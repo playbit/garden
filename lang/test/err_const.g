@@ -34,7 +34,7 @@ const N int = 3;
 fn f x N -> int = 1;
 fn g = { N = 4; };
 const NEG int = -1;
-fn h -> int = { let xs = fix NEG int; 0; };
+fn h -> int = { let xs = arr NEG int; 0; };
 const Item u32 = 1;
 const SMALL byte = 1;
 const BIG64 u64 = 300;

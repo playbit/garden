@@ -19,7 +19,7 @@ type Entry = rec
   prev opt link Entry,
   weight int;
 
-type Chain = rec boots int, wide int, entries vec Entry;
+type Chain = rec boots int, wide int, entries buffer Entry;
 
 persist chain Chain;
 

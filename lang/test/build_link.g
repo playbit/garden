@@ -7,7 +7,7 @@
 -- None as the offset 0, and a walk in key order by successor search, since
 -- there is no recursion.
 type Node = rec key int, left opt link Node, right opt link Node;
-fn insert pool ref vec Node, key int = {
+fn insert pool ref buffer Node, key int = {
   if pool.len == 0 then { push pool Node { key, None, None }; return; };
   var cur = ref pool[0];
   loop {
@@ -31,7 +31,7 @@ fn after pool view Node, key int -> opt int = {
   if found then Some best else None;
 };
 fn main = {
-  var pool = vec Node;
+  var pool = buffer Node;
   insert pool 5;
   insert pool 3;
   insert pool 8;

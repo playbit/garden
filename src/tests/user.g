@@ -14,10 +14,10 @@
 -- run: user: read Ann, age 31, born 1996, email ann@example.org
 
 type User = rec
-  name bound 32 byte,
+  name buffer 32 byte,
   age int deprecated,
   born int,
-  email bound 32 byte;
+  email buffer 32 byte;
 
 persist user User;
 persist starts int;

@@ -26,7 +26,7 @@ global probe int = { let m = try memcreate 41943040; drop m; 1; };
 
 fn main = {
   let tx, rx = channel arr byte 16;
-  let page = encode (fix 1000 byte);
+  let page = encode (arr 1000 byte);
   for i in 0..16 { try send tx page; };
   let done, count = channel int 1;
   let r = spawn reader rx done;

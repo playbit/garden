@@ -8,7 +8,7 @@
 -- view into a new arr and copy of a reference to an arr, an arr parameter
 -- copied in, an arr returned from a function, and write of an arr.
 fn upper s ref arr byte = { for i in 0..s.len { if s[i] >= 97 && s[i] <= 122 then s[i] = s[i] - 32; }; };
-fn twice a arr byte -> arr byte = { var out = vec byte; for b in a { push out b; }; for b in a { push out b; }; copy out[0..out.len]; };
+fn twice a arr byte -> arr byte = { var out = buffer byte; for b in a { push out b; }; for b in a { push out b; }; copy out[0..out.len]; };
 fn tail s view byte -> arr byte = copy s[1..s.len];
 fn main = {
   let s = "hello";

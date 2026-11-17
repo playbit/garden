@@ -15,7 +15,7 @@
 -- when its values do. A program's boot channel has one message type. m
 -- and p spawn, so they suspend and are inlined into main, whose refusals
 -- come before those of the functions it calls.
-type Doc = rec items vec int;
+type Doc = rec items buffer int;
 type Gift = rec m cap Memory;
 type Held = rec t task int;
 fn one -> int = 1;

@@ -1,16 +1,16 @@
 -- expect: ok
 -- Roots that are objects of their own (lang.md 3, "Persistent roots";
--- lang_plan.md A8b): a vec, a rec holding one with links between its
+-- lang_plan.md A8b): a buffer, a rec holding one with links between its
 -- elements, an arr, a packed enum, an enum one of whose variants holds an
 -- arr and an opt of an arr, each a space mapped in the high half; a
 -- fixed-size root beside them, an entry of the table; one commit of roots
 -- of both kinds; a root's bytes printed, which go through RAM; and a trim
 -- of a root, which empties it and keeps its blocks.
 type Item = rec key int, next opt link Item;
-type List = rec count int, items vec Item;
+type List = rec count int, items buffer Item;
 type Shape = enum Dot | Circle r float;
 type Label = enum Num n int | Str s arr byte;
-persist log vec int;
+persist log buffer int;
 persist list List;
 persist name arr byte;
 persist shape packed Shape;

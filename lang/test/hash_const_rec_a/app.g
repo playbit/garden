@@ -4,7 +4,7 @@
 -- this tree with worker's body changed, which changes APP's code hash and
 -- leaves its text.
 
-type App = rec name bound 8 byte, n int, main prog arr byte;
+type App = rec name buffer 8 byte, n int, main prog arr byte;
 fn worker = exit 1;
 const APP App = App { name = "one", n = 1, main = prog worker };
 const FOLD App = App { "one", 2 - 1, prog worker };

@@ -30,7 +30,7 @@
  *    root (the message, or for an arr the element the link lands in), has
  *    a value of the link's type that the check reads as one, and will have
  *    while the value lives: never a byte inside a part, inside an enum's
- *    variant, past a bound's length. Decision: the root's layout is walked
+ *    variant, past a counted buffer's length. Decision: the root's layout is walked
  *    in C, by a function per container and target type (g_at), with
  *    __builtin_offsetof and sizeof, as the descriptor's offsets are, and
  *    the check of a type that holds a link is emitted once per root
@@ -255,7 +255,7 @@ static int needs_ok(struct emitter* em, uint32_t t, uint32_t depth) {
 }
 
 /* Whether a value of c is a value of u or holds one that a link may land
- * on: in a field of a rec, an element of a fix or a bound, the value of an
+ * on: in a field of a rec, an element of a counted arr or buffer, the value of an
  * opt, each always a value of its type while the value is. Decision: not
  * in a field of an enum's variant, whose bytes are another variant's
  * fields once the tag changes, so that a link there would be read as
@@ -424,7 +424,7 @@ static void at_body(struct emitter* em, struct ebuf* b, uint32_t c, uint32_t u) 
 /* g_at<u>_<c>(p, a): whether a value of u that the check reads as one
  * begins a bytes into the value of c at p, c not a u and 0 <= a < sizeof
  * c: in the part that covers a, if that part is live (an opt's value when
- * it has one, an element of a bound below its length), down to a part
+ * it has one, an element of a counted buffer below its length), down to a part
  * that is a u and begins at a. The offsets and sizes are C's, as the
  * descriptor's are. Emitted once per pair into the declarations, after the
  * functions of the parts it descends into. */
@@ -799,7 +799,7 @@ const char* check_fn(struct emitter* em, uint32_t t, char* buf) {
  * mistake. Decision: only where t crosses cells and holds a link, the one
  * part of a value the program made that the check can find wrong, since
  * its tags, lengths and opts are the language's own, while a link may
- * land on what is no value now, an element past a bound's length or the
+ * land on what is no value now, an element past a counted buffer's length or the
  * value of an opt that became None; and on every channel, so that a
  * program that leaves a link dangling fails the same between coroutines
  * as across cells. An arr's check takes its elements alone. */
@@ -833,7 +833,7 @@ void out_check(struct emitter* em, uint32_t t, const char* p, const char* what) 
 /* The handles of t, a part of the message type whose C type is ct, at the
  * member path, as descriptor entries into the declarations; the count is
  * returned. A handle counts where lang/stacks.c's desc_walk let it: in a
- * rec before any variable-size field, a fix, an opt of a handle. opt is the
+ * rec before any variable-size field, a counted arr, an opt of a handle. opt is the
  * path of the tag of the opt the handle is in, or NULL. */
 static uint32_t caps_walk(
     struct emitter* em,
@@ -1023,7 +1023,7 @@ void emit_msg_table(struct emitter* em) {
 
 /* ---- the forms --------------------------------------------------------------- */
 
-/* The view byte of an argument: a view, or a fix, bound, arr or vec of bytes. */
+/* The view byte of an argument: a view, or an arr or buffer of bytes. */
 static void view_arg(struct emitter* em, uint32_t a, char* out) {
     uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
     char     v[CX_MAX];
@@ -1407,7 +1407,7 @@ void xload(struct emitter* em, uint32_t n, char* out) {
     eline(em, "memcpy(&%s, %s.data + %s, sizeof %s);", out, v, o, out);
 }
 
-/* sha256 bytes -> fix 32 byte: lib/sha256.c, linked into every app. */
+/* sha256 bytes -> arr 32 byte: lib/sha256.c, linked into every app. */
 void xsha256(struct emitter* em, uint32_t n, char* out) {
     uint32_t a = at(em, n)->b;
     char     v[CX_MAX];

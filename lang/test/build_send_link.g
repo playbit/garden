@@ -11,11 +11,11 @@
 -- store and a select's send case, which the program reaches only on a
 -- length it never has.
 type Item = rec key int, next opt link Item;
-type Shelf = rec list bound 3 Item, head opt link Item;
+type Shelf = rec list buffer 3 Item, head opt link Item;
 fn shelve s Shelf = { print "shelved " s.list.len "\n"; };
 fn main = {
   let w, r = channel Shelf 1;
-  var s = Shelf { bound 3 Item, None };
+  var s = Shelf { buffer 3 Item, None };
   push s.list Item { 1, None };
   push s.list Item { 2, None };
   s.head = push s.list Item { 3, None };
@@ -30,7 +30,7 @@ fn main = {
   };
   try send w s;
   if let t = recv r then if let h = t.head then print "received: head " h.key "\n";
-  s.list = bound 3 Item;
+  s.list = buffer 3 Item;
   try send w s;
   print "not reached\n";
 };

@@ -34,11 +34,11 @@
 -- into xs (mc): the walk does not know where the binding's references
 -- point once it moved.
 type Item = rec id int, w float;
-fn f = { var xs = vec Item; push xs Item { 1, 0 }; let r = ref xs[0]; trim xs; r.w = 2; };
-fn g = { var xs = vec Item; let r = push xs Item { 1, 0 }; trim xs; };
+fn f = { var xs = buffer Item; push xs Item { 1, 0 }; let r = ref xs[0]; trim xs; r.w = 2; };
+fn g = { var xs = buffer Item; let r = push xs Item { 1, 0 }; trim xs; };
 fn h = { let m = try memcreate 4096; let bytes = try map m; drop m; };
-fn k = { var xs = vec Item; { let r = push xs Item { 1, 0 }; r.w = 1; }; trim xs; };
-fn m = { var xs = vec Item; let r = push xs Item { 1, 0 }; xs = vec Item; r.w = 2; };
+fn k = { var xs = buffer Item; { let r = push xs Item { 1, 0 }; r.w = 1; }; trim xs; };
+fn m = { var xs = buffer Item; let r = push xs Item { 1, 0 }; xs = buffer Item; r.w = 2; };
 fn p tx wchan cap Memory = { let m = try memcreate 4096; let bytes = try map m; try send tx m; };
 fn q ch cap Channel = { let m = try memcreate 4096; let bytes = try map m; try sendraw ch bytes (Some m); };
 fn r tx wchan int, text view byte -> wchan int = { let v = text; let other = tx; other; };
@@ -54,7 +54,7 @@ fn fr = { var b = Both { try memcreate 4096, 1 }; let r = ref b; let bytes = try
 fn fs = { var b = Both { try memcreate 4096, 1 }; let r = ref b; r.m = try memcreate 8192; };
 type One = enum Has r ref Item | Nil;
 fn has p ref Item -> One = Has { p };
-fn ma = { var xs = vec Item; push xs Item { 1, 0 }; match (Has { ref xs[0] }) { Has r => { trim xs; r.w = 1; }; Nil => {}; }; };
-fn mb = { var xs = vec Item; push xs Item { 1, 0 }; match has xs[0] { Has r => { trim xs; r.w = 1; }; Nil => {}; }; };
+fn ma = { var xs = buffer Item; push xs Item { 1, 0 }; match (Has { ref xs[0] }) { Has r => { trim xs; r.w = 1; }; Nil => {}; }; };
+fn mb = { var xs = buffer Item; push xs Item { 1, 0 }; match has xs[0] { Has r => { trim xs; r.w = 1; }; Nil => {}; }; };
 type Two = enum Carry r ref Item, m cap Memory | Zero;
-fn mc = { var xs = vec Item; push xs Item { 1, 0 }; let h = Carry { ref xs[0], try memcreate 4096 }; match h { Carry r m => { drop m; trim xs; r.w = 1; }; Zero => {}; }; };
+fn mc = { var xs = buffer Item; push xs Item { 1, 0 }; let h = Carry { ref xs[0], try memcreate 4096 }; match h { Carry r m => { drop m; trim xs; r.w = 1; }; Zero => {}; }; };

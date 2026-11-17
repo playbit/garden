@@ -21,9 +21,9 @@ fn printbool b bool = if b then printbytes "true" else printbytes "false";
 -- (lang.md 4). A print of literals alone never comes here: it is a write
 -- of their one literal. A fixed-size global is static data in RAM
 -- (lang.md 3), so the write takes its address straight. Nothing in the
--- printers needs a data stack: a digit buffer is a fix, and a string
+-- printers needs a data stack: a digit buffer is an arr n byte, and a string
 -- literal indexed is the digit table.
-global printbuf fix PRINT_PAGE byte;
+global printbuf arr PRINT_PAGE byte;
 
 -- A text longer than the buffer is written a page at a time as the buffer
 -- fills, a loop bounded by the text's length: nothing is lost or cut.
@@ -57,7 +57,7 @@ fn printflush = { if printlen > 0 then { write printbuf[0..printlen]; printlen =
 -- The six decimals of a float below 9e12: the scaled integer's low digits,
 -- zero-padded, trailing zeros trimmed to one.
 fn printfrac scaled int = {
-  var buf = fix 6 byte;
+  var buf = arr 6 byte;
   var f = scaled % 1000000;
   var i = 6;
   loop { i = i - 1; buf[i] = digit (f % 10); f = f / 10; if i == 0 then break; };
@@ -68,7 +68,7 @@ fn printfrac scaled int = {
 };
 
 fn printint n int = {
-  var buf = fix 20 byte;
+  var buf = arr 20 byte;
   var i = 20;
   var m = n;
   if n < 0 then printbytes "-";
@@ -85,7 +85,7 @@ fn printint n int = {
 global printlen int;
 
 fn printuint n u64 = {
-  var buf = fix 20 byte;
+  var buf = arr 20 byte;
   var i = 20;
   var m = n;
   loop { i = i - 1; buf[i] = udigit (m % 10); m = m / 10; if m == 0 then break; };
@@ -98,4 +98,4 @@ fn udigit d u64 -> byte = if d == 0 then 48 else if d == 1 then 49 else if d == 
 -- An app: a program a person or an agent picks from a list (docs/source.md
 -- 11), a compositor's client, and what the list shows of it. A constant of
 -- this type names one; the graph's app index holds each, folded.
-type App = rec name bound 64 byte, about bound 256 byte, main prog scene.Msg;
+type App = rec name buffer 64 byte, about buffer 256 byte, main prog scene.Msg;

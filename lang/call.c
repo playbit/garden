@@ -4,7 +4,7 @@
  * the arguments and its block parameters filled by trailing blocks; a call
  * through a fn-typed parameter; the builtins and the sys surface of
  * lang/sys.c; go and spawn; and construction, "Item { 1, 0 }". A type
- * written where an expression is ("channel int", "vec Item") is read here
+ * written where an expression is ("channel int", "buffer Item") is read here
  * too. Decisions where lang.md leaves a rule open are marked "Decision:". */
 #include <stdio.h>
 #include <string.h>
@@ -21,8 +21,16 @@ static int is_upper(const struct checker* ck, uint32_t tok) {
 /* ---- types written as expressions ------------------------------------- */
 
 /* A type written where an expression is, as the argument of channel,
- * endpoint and decode, or the empty value "vec Item": a run of name atoms
- * read with the type grammar. c is the current node of the argument list. */
+ * endpoint and decode, or the empty value "buffer Item": a run of name
+ * atoms read with the type grammar. c is the current node of the argument
+ * list. After arr or buffer the next atom is the count when it is a
+ * literal or a constant and the element type when it is anything else,
+ * so "channel arr Item DEPTH" is a channel of arr Item of depth DEPTH and
+ * "channel arr N Item" one of arr N Item, unbuffered; lang/resolve.c
+ * type_run reads the run by the same rule. A lower-case name that is no
+ * type word, before a type, is read as a count that is none
+ * (const_miscount): "channel arr n Item" with a local n is refused for its
+ * count, and Item is still its element type. */
 static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
     uint32_t n = *c;
     if (n == 0 || at(ck, n)->kind != N_NAME) {
@@ -36,8 +44,9 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
     }
     if (ck->u->toks[tok].qual || names_lookup(ck, tok) != 0) {
         /* A definition named as a type word hides the word here, as one
-         * named as a builtin hides the builtin: lib.vec, and vec where a
-         * definition vec is in sight, are that definition and no type.
+         * named as a builtin hides the builtin: lib.buffer, and buffer
+         * where a definition buffer is in sight, are that definition and
+         * no type.
          * The resolver has it as a reference, so the checker must too. A
          * local of the word's name hides nothing: both passes read the
          * word (lang/resolve.c types_follow). */
@@ -54,23 +63,28 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
         const char* word;
         uint8_t     kind;
     } cons[] = {
-        { "arr", TY_ARR },       { "vec", TY_VEC },   { "view", TY_VIEW },   { "ref", TY_REF },
-        { "link", TY_LINK },     { "opt", TY_OPT },   { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN },
-        { "packed", TY_PACKED }, { "task", TY_TASK }, { "prog", TY_PROG },
+        { "arr", TY_ARR },       { "buffer", TY_VEC }, { "view", TY_VIEW },   { "ref", TY_REF },
+        { "link", TY_LINK },     { "opt", TY_OPT },    { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN },
+        { "packed", TY_PACKED }, { "task", TY_TASK },  { "prog", TY_PROG },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
-        if (tok_is(ck, tok, cons[i].word)) {
-            return type_new(ck, cons[i].kind, type_from_exprs(ck, c), 0);
+        if (!tok_is(ck, tok, cons[i].word)) {
+            continue;
         }
-    }
-    if (tok_is(ck, tok, "fix") || tok_is(ck, tok, "bound")) {
-        uint32_t count = const_count(ck, *c, UINT32_MAX); /* a literal or a constant */
-        if (count == 0) {
-            return TY_ERR;
+        if ((cons[i].kind == TY_ARR || cons[i].kind == TY_VEC)
+            && (const_is_count(ck, *c) || const_miscount(ck, *c)))
+        {
+            /* A count refused still ends at its element type, so that what
+             * follows the type is read as what it is. */
+            uint32_t count = const_count(ck, *c, UINT32_MAX);
+            *c = at(ck, *c)->next;
+            uint32_t elem = type_from_exprs(ck, c);
+            if (count == 0) {
+                return TY_ERR;
+            }
+            return type_new(ck, type_counted(cons[i].kind), elem, count);
         }
-        *c = at(ck, *c)->next;
-        uint32_t elem = type_from_exprs(ck, c);
-        return type_new(ck, tok_is(ck, tok, "fix") ? TY_FIX : TY_BOUND, elem, count);
+        return type_new(ck, cons[i].kind, type_from_exprs(ck, c), 0);
     }
     if (tok_is(ck, tok, "cap")) {
         uint32_t k = *c;
@@ -867,12 +881,7 @@ static uint32_t call_builtin(
             }
             if (ck->types[through].kind != TY_VEC && ck->types[through].kind != TY_BOUND) {
                 check_error(
-                    ck,
-                    8,
-                    "Type",
-                    "%s needs a vec or bound, got %s",
-                    bi->name,
-                    type_str(ck, xs, buf));
+                    ck, 8, "Type", "%s needs a buffer, got %s", bi->name, type_str(ck, xs, buf));
                 return TY_ERR;
             }
             if (through == xs && !pl.writable) {
@@ -901,7 +910,7 @@ static uint32_t call_builtin(
             uint32_t t = type_from_exprs(ck, &c);
             if (bi->special == SB_CHANNEL && c != 0) {
                 /* Decision: the buffer's count is a literal or a constant,
-                 * as a fix's or a bound's is, since the buffer is laid out
+                 * as a counted arr's or buffer's is, since the buffer is laid out
                  * at compile time (lang.md 4); at least one, "channel T"
                  * being the unbuffered form. */
                 if (const_count(ck, c, UINT16_MAX) == 0) {
@@ -1044,22 +1053,34 @@ static uint32_t call_builtin(
             check_error(ck, 35, "Timer", "sleep waits for a timer op in sv, which has none");
             return TY_ERR;
         case SB_EMPTY: {
-            /* Decision: a vec, bound or fix type written as a value is its
-             * empty or zero value, as "var items = vec Item;" in
-             * lang_research.md; a fix of a type with no zero value has
-             * none, since its all-zero bytes are no value of it. */
+            /* Decision: a buffer, or an arr with a count, written as a
+             * value is its empty or zero value, as "var items = buffer
+             * Item;" in lang_research.md; an arr of a type with no zero
+             * value has none, since its all-zero bytes are no value of it.
+             * The count is read as type_from_exprs reads it. */
             uint32_t c = args;
+            uint8_t  kind = tok_is(ck, name, "arr") ? TY_ARR : TY_VEC;
             uint32_t t;
-            if (tok_is(ck, name, "vec")) {
-                t = type_new(ck, TY_VEC, type_from_exprs(ck, &c), 0);
-            } else {
-                uint32_t count = const_count(ck, c, UINT32_MAX); /* a literal or a constant */
+            if (const_is_count(ck, c) || const_miscount(ck, c)) {
+                uint32_t count = const_count(ck, c, UINT32_MAX);
+                c = at(ck, c)->next;
+                uint32_t elem = type_from_exprs(ck, &c);
                 if (count == 0) {
                     return TY_ERR;
                 }
-                c = at(ck, c)->next;
-                uint32_t elem = type_from_exprs(ck, &c);
-                t = type_new(ck, tok_is(ck, name, "fix") ? TY_FIX : TY_BOUND, elem, count);
+                t = type_new(ck, type_counted(kind), elem, count);
+            } else {
+                t = type_new(ck, kind, type_from_exprs(ck, &c), 0);
+            }
+            if (ck->types[t].kind == TY_ARR) {
+                char buf[TYPE_STR_MAX];
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "%s has no empty value: an arr without a count is sized where it is made",
+                    type_str(ck, t, buf));
+                return TY_ERR;
             }
             if (c != 0) {
                 check_error(ck, 9, "Arity", "%s has too many arguments", bi->name);
@@ -1166,9 +1187,9 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
 
 /* ---- construction ------------------------------------------------------- */
 
-/* In a constant's construction (X_CONST) a bound n byte field takes a
+/* In a constant's construction (X_CONST) a buffer n byte field takes a
  * string, which lang/const.c measures and folds, and refuses unless it is
- * a literal or a string constant; nowhere else does an arr fit a bound. */
+ * a literal or a string constant; nowhere else does an arr fit a buffer. */
 static int const_string(const struct checker* ck, uint32_t flags, uint32_t from, uint32_t to) {
     const struct type* f = &ck->types[from];
     return (flags & X_CONST) != 0 && const_field(ck, to) == CF_BOUND && f->kind == TY_ARR

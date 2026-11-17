@@ -42,7 +42,7 @@ static const struct builtin builtins[] = {
     { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
     { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
-    { "sha256", "view byte -> fix 32 byte", SB_NONE }, /* lib/sha256.c: the content address */
+    { "sha256", "view byte -> arr 32 byte", SB_NONE }, /* lib/sha256.c: the content address */
     /* conversions (lang.md 2): a scalar's name is the checked conversion to it */
     { "int", "", SB_CONV },
     { "byte", "", SB_CONV },
@@ -65,13 +65,12 @@ static const struct builtin builtins[] = {
     { "sleep", "", SB_SLEEP },       /* sleep n: refused until sv has a timer op (lang.md 4) */
     /* values (lang.md 2 and 3) */
     { "print", "", SB_PRINT },   /* the one variadic builtin, a statement */
-    { "push", "", SB_PUSH },     /* push xs v -> ref T, xs a vec T or bound n T */
+    { "push", "", SB_PUSH },     /* push xs v -> ref T, xs a buffer T or buffer n T */
     { "trim", "", SB_TRIM },     /* trim xs: gives the pages above its top back */
     { "commit", "", SB_COMMIT }, /* commit a b: the roots named written back, durable */
     { "decode", "", SB_DECODE }, /* decode T bytes -> opt T */
-    { "vec", "", SB_EMPTY },     /* a type written as a value is its empty value */
-    { "bound", "", SB_EMPTY },
-    { "fix", "", SB_EMPTY },
+    { "buffer", "", SB_EMPTY },  /* a type written as a value is its empty value */
+    { "arr", "", SB_EMPTY },     /* arr n T, its zero value; arr T has none */
     /* programs (docs/source.md 8, 11) */
     { "prog", "", SB_PROG }, /* prog f -> prog T: f's code hash, T its boot endpoint's type */
 };
@@ -124,12 +123,23 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
         const char* word;
         uint8_t     kind;
     } cons[] = {
-        { "view", TY_VIEW },   { "arr", TY_ARR },     { "vec", TY_VEC },
+        { "view", TY_VIEW },   { "arr", TY_ARR },     { "buffer", TY_VEC },
         { "ref", TY_REF },     { "opt", TY_OPT },     { "link", TY_LINK },
         { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN }, { "task", TY_TASK },
     };
     const char* word;
     uint32_t    len = sig_word(s, &word);
+    const char* after = *s;
+    const char* digits;
+    uint32_t    count_len = sig_word(&after, &digits);
+    if (word_is(word, len, "arr") && count_len > 0 && digits[0] >= '0' && digits[0] <= '9') {
+        uint32_t count = 0; /* arr n T */
+        for (uint32_t i = 0; i < count_len; i++) {
+            count = count * 10 + (uint32_t)(digits[i] - '0');
+        }
+        *s = after;
+        return type_new(ck, TY_FIX, sig_type(ck, s), count);
+    }
     for (uint32_t i = 0; i < sizeof scalars / sizeof scalars[0]; i++) {
         if (word_is(word, len, scalars[i])) {
             return TY_INT + i;
@@ -139,14 +149,6 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
         if (word_is(word, len, cons[i].word)) {
             return type_new(ck, cons[i].kind, sig_type(ck, s), 0);
         }
-    }
-    if (word_is(word, len, "fix")) {
-        len = sig_word(s, &word);
-        uint32_t count = 0;
-        for (uint32_t i = 0; i < len; i++) {
-            count = count * 10 + (uint32_t)(word[i] - '0');
-        }
-        return type_new(ck, TY_FIX, sig_type(ck, s), count);
     }
     if (word_is(word, len, "cap")) {
         len = sig_word(s, &word);

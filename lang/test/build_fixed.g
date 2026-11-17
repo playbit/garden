@@ -4,7 +4,7 @@
 -- run: 30 4 2 -3 255
 -- Everything fixed-size that A4 emits (docs/lang_plan.md A4): rec, enum
 -- with match, opt narrowed by if, assert, if let and match, two results,
--- globals with and without an initializer, fix with indexing, a slice and
+-- globals with and without an initializer, arr n T with indexing, a slice and
 -- a view parameter, while, loop, break, continue, a block as a value,
 -- short-circuit bools, the narrow widths, print of every kind, trunc.
 type Item = rec id int, w float;
@@ -19,7 +19,7 @@ fn pick o opt int -> int = match o { Some x => x; None => 0; };
 fn narrow o opt int -> int = { if o then return o; assert o; o + 1; };
 fn widths a byte, b i8, c u64, d f32 -> f32 = d;
 fn sum xs view int -> int = { var n = 0; for x in xs { n = n + x; }; n; };
-fn fill buf ref fix 4 int = { for i in 0..4 { buf[i] = i * 10; }; };
+fn fill buf ref arr 4 int = { for i in 0..4 { buf[i] = i * 10; }; };
 fn main = {
   let q, r = divmod 7 2;
   let s = area (Rect { w = 2, h = 3 });
@@ -32,7 +32,7 @@ fn main = {
   let d = Dot;
   let circle = Circle { 1 };
   let both = if q > 0 then area d else area circle;
-  var buf = fix 4 int;
+  var buf = arr 4 int;
   fill buf;
   let total = sum buf;
   let part = sum buf[1..3];

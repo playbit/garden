@@ -13,7 +13,7 @@ $ check alone
 E007 alone:1 Unresolved lib
 $ check word
 = 1
-E005 word:1 UnknownType "vec" is a definition here, not a type
+E005 word:1 UnknownType "buffer" is a definition here, not a type
 E015 word:1 Escape byte is a function, not a value
 E009 word:1 Arity decode has too many arguments
 $ check capped
@@ -33,7 +33,7 @@ $ full lib.chan
 fn chan n @lib.Memory -> int = { let tx, rx = channel cap Memory; drop tx; drop rx; n.a; };
 $ check lib.hidden
 = 1
-E005 lib.hidden:1 UnknownType "vec" is a definition here, not a type
+E005 lib.hidden:1 UnknownType "buffer" is a definition here, not a type
 E015 lib.hidden:1 Escape byte is a function, not a value
 E009 lib.hidden:1 Arity decode has too many arguments
 $ check lib.local

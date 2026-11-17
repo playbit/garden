@@ -11,7 +11,7 @@
 -- run: userold: read Ann, age 30
 -- run: userold: committed Ann, age 31
 
-type User = rec name bound 32 byte, age int;
+type User = rec name buffer 32 byte, age int;
 
 persist user User;
 

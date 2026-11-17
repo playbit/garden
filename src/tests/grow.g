@@ -1,11 +1,11 @@
--- tests.grow: growing a vec byte to 1 MiB by push, timed with the counter
+-- tests.grow: growing a buffer byte to 1 MiB by push, timed with the counter
 -- as tests/stack.c times its 1 MiB (docs/lang_plan.md A5,
 -- docs/measurements/lang-a5-growable-values.md): first on RAM the cell has
 -- never touched, where the host's
 -- first touch is in the number; then after a trim, on the same pages, the
 -- page-ins alone; then with the pages mapped, the cost of push itself.
 -- Then every element read back by index, with a bounds check each, against
--- for over the vec, which has none. Exit 0.
+-- for over the buffer, which has none. Exit 0.
 -- run: grow: 1048576 pushes on fresh RAM: <ticks> ticks, <ns> ns, <n.nn> ns each
 -- run: grow: 1048576 pushes after a trim, the page-ins alone: <ticks> ticks, <ns> ns, <n.nn> ns each
 -- run: grow: 1048576 pushes with the pages mapped: <ticks> ticks, <ns> ns, <n.nn> ns each
@@ -13,13 +13,13 @@
 -- run: grow: 1048576 reads by for, no check: <ticks> ticks, <ns> ns, <n.nn> ns each
 -- run: grow: ok
 
-fn fill xs ref vec byte, n int = { for i in 0..n { push xs 1; }; };
+fn fill xs ref buffer byte, n int = { for i in 0..n { push xs 1; }; };
 
 fn main = {
   let freq = hz ();
   if freq == 0 then panic "grow: CNTFRQ_EL0 is zero\n";
   let n = 1048576;
-  var xs = vec byte;
+  var xs = buffer byte;
   let t0 = ticks ();
   fill xs n;
   let t1 = ticks ();
@@ -29,7 +29,7 @@ fn main = {
   fill xs n;
   let t3 = ticks ();
   report "pushes after a trim, the page-ins alone" n (t3 - t2) freq;
-  xs = vec byte;
+  xs = buffer byte;
   let t4 = ticks ();
   fill xs n;
   let t5 = ticks ();

@@ -3,18 +3,18 @@
 -- entries of the instance's table, read before main and read and written
 -- as plain memory, written back by commit, one root or several in one
 -- transaction. A fixed-size type with a zero value persists: a number, a
--- rec, an enum, an opt, a fix, a bound, and links between the parts of
+-- rec, an enum, an opt, an arr and a buffer with a count, and links between the parts of
 -- one root, which the read of its entry checks as decode checks bytes.
 type Mode = enum Idle | Run speed float | Done;
 type Node = rec key int, next opt int;
-type Ring = rec nodes fix 4 Node, head int;
-type Settings = rec size float, name bound 16 byte, mode Mode;
+type Ring = rec nodes arr 4 Node, head int;
+type Settings = rec size float, name buffer 16 byte, mode Mode;
 type Item = rec key int, next opt link Item;
-type Chain = rec items fix 3 Item, head opt link Item;
+type Chain = rec items arr 3 Item, head opt link Item;
 persist count int;
 persist settings Settings;
 persist ring Ring;
-persist marks fix 8 byte;
+persist marks arr 8 byte;
 persist chain Chain;
 fn main = {
   if let h = chain.head then { if let n = h.next then print "chain " h.key " " n.key "\n"; };

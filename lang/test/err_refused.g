@@ -18,6 +18,6 @@ fn k = { let m = try memcreate 4096; map m; };
 fn p = { if memcreate 4096 then print "room\n"; };
 type Hold = rec o opt cap Memory, n int;
 fn mk -> Hold = Hold { memcreate 4096, 1 };
-fn mkfix -> fix 2 Hold = { var b = fix 2 Hold; b; };
+fn mkfix -> arr 2 Hold = { var b = arr 2 Hold; b; };
 fn q = { if (mk ()).o then print "room\n"; };
 fn r = { assert (mkfix ())[0].o; };

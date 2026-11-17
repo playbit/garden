@@ -56,10 +56,10 @@ enum type_kind {
     TY_CELL,  /* the kinds up to here are interned first, so a scalar's id is its kind */
     TY_REC,   /* a = the definition */
     TY_ENUM,  /* a = the definition */
-    TY_FIX,   /* a = element, b = count */
-    TY_ARR,   /* a = element */
-    TY_BOUND, /* a = element, b = capacity */
-    TY_VEC,
+    TY_FIX,   /* arr n T: a = element, b = count */
+    TY_ARR,   /* arr T: a = element */
+    TY_BOUND, /* buffer n T: a = element, b = capacity */
+    TY_VEC,   /* buffer T: a = element */
     TY_VIEW,
     TY_REF,
     TY_LINK,
@@ -315,7 +315,7 @@ struct place {
 
 #define X_STMT  1u /* the value is unused: a bool or opt here is an error */
 #define X_TOP   2u /* a definition's outermost block: its statements are numbered */
-#define X_CONST 4u /* a constant's construction: its bound n byte fields take strings */
+#define X_CONST 4u /* a constant's construction: its buffer n byte fields take strings */
 
 uint32_t check_expr(
     struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl);
@@ -345,7 +345,7 @@ uint32_t count_types(const struct checker* ck, uint32_t l);
 /* Checks a constant: its type, a scalar, an arr byte or a rec of what
  * const_field takes, and its value, folded. */
 void check_const(struct checker* ck, uint32_t d);
-/* What a field of type t is to a constant of a rec: a scalar, a bound n
+/* What a field of type t is to a constant of a rec: a scalar, a buffer n
  * byte or a prog T; CF_NONE for any other type, which waits for a constant
  * that needs one. */
 enum cfield_kind { CF_NONE, CF_SCALAR, CF_BOUND, CF_PROG };
@@ -358,12 +358,25 @@ int str_escape(char c);
 uint32_t str_decode(const struct checker* ck, uint32_t n, uint8_t* out, uint32_t max);
 /* A constant named where one being checked is: the cycle, reported once. */
 void const_cycle(struct checker* ck, uint32_t d);
-/* The count a literal or a constant names where a fix, bound or channel
- * takes one: 1 to max, else E010 and 0. n is 0 when nothing stands there. */
+/* The count a literal or a constant names where an arr, a buffer or a
+ * channel takes one: 1 to max, else E010 and 0. n is 0 when nothing stands there. */
 uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max);
+/* Whether the argument n, after arr or buffer where a type is written as
+ * an expression, is the count: a literal, or a name the resolver found a
+ * constant by. Anything else is the element type (lang.md 2, "Types"),
+ * but for what const_miscount takes. */
+int const_is_count(struct checker* ck, uint32_t n);
+/* Whether the argument n, where const_is_count says no, is a name meant
+ * as the count that is none: a lower-case name with no qualifier that is
+ * no type word, before an argument that begins a type, a constant being
+ * none. No type is such a
+ * name, so it is read as the count, which const_count refuses with what a
+ * count may be. lang/resolve.c type_run reads the run by the same rule. */
+int const_miscount(struct checker* ck, uint32_t n);
 /* Whether every value of t has a zero: all-zero bytes that are a value of
- * t (lang.md 3): a number, a bool, an opt, an arr, vec or bound, a prog, a
- * fix or packed of one, a rec whose fields all have one, an enum whose
+ * t (lang.md 3): a number, a bool, an opt, a buffer or an arr without a
+ * count, a prog, a counted arr or packed of one, a rec whose fields all
+ * have one, an enum whose
  * first variant's fields all have one. Not a ref, view, link or handle. */
 int type_has_zero(struct checker* ck, uint32_t t);
 
@@ -454,11 +467,17 @@ uint32_t type_plain(struct checker* ck, uint32_t t);
 /* The scalar t is to an operator: a scalar's own id, a named type's of a
  * scalar, or t itself for any other type. */
 uint32_t type_scalar(const struct checker* ck, uint32_t t);
-/* The word a type of this kind is written with, "int", "arr", "fix", "cap";
+/* The word a type of this kind is written with, "int", "arr", "buffer", "cap";
  * NULL for a kind no word writes. And a capability kind's, "Memory",
  * NULL for no kind: every kind of enum cap_kind has its word. */
 const char* type_word(uint8_t kind);
 const char* cap_word(uint32_t kind);
+/* The kind of arr n T or buffer n T, a count before the element type,
+ * from TY_ARR or TY_VEC, the kind of the word without one. */
+uint8_t type_counted(uint8_t kind);
+/* Whether the word at tok is a type word, a scalar's or a constructor's:
+ * int, byte, arr, buffer, cap and the others. Its text alone says it. */
+int type_word_at(const struct checker* ck, uint32_t tok);
 
 /* ---- lang/sys.c ------------------------------------------------------- */
 

@@ -44,7 +44,7 @@
 enum shape {
     SH_FIXED, /* a compile-time size: scalars, handles, references, recs of these */
     SH_SIZED, /* sized at construction, then frozen: arr, packed, anything holding one */
-    SH_GROW,  /* grows after construction: vec, anything holding one */
+    SH_GROW,  /* grows after construction: buffer T, anything holding one */
 };
 
 struct tinfo {
@@ -52,7 +52,7 @@ struct tinfo {
     uint8_t  shape;      /* enum shape */
     uint8_t  has_ref;    /* a ref or view at any depth: not flat */
     uint8_t  has_root;   /* has_ref, an in field's view aside: rooted outside the value */
-    uint8_t  has_link;   /* a link not under a vec or arr: only valid in place */
+    uint8_t  has_link;   /* a link not under a buffer or arr: only valid in place */
     uint8_t  has_cap;    /* a cap, wchan or rchan at any depth: what sv moves in a message */
     uint8_t  has_chan;   /* a wchan or rchan at any depth: the channel runtime is needed */
     uint8_t  has_handle; /* a handle at any depth (lang.md 4): moves, drops at scope exit */

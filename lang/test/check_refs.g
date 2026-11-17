@@ -4,7 +4,7 @@
 -- the implicit ref at a ref T parameter, link fields read as references.
 type Node = rec key int, left opt link Node, right opt link Node;
 type Item = rec id int, w float;
-fn insert pool ref vec Node, key int = {
+fn insert pool ref buffer Node, key int = {
   if pool.len == 0 then { push pool Node { key, None, None }; return; };
   var cur = ref pool[0];
   loop {
@@ -18,11 +18,11 @@ fn insert pool ref vec Node, key int = {
 };
 fn count pool view Node -> int = { var n = 0; for node in pool { n = n + 1; }; n; };
 fn main = {
-  var pool = vec Node;
+  var pool = buffer Node;
   insert pool 5;
   insert pool 3;
   insert pool 8;
-  var items = vec Item;
+  var items = buffer Item;
   push items Item { 1, 0 };
   let first = ref items[0];
   first.w = 2;

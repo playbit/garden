@@ -1,7 +1,7 @@
 -- fmt: same
 -- Definitions (lang.md 2, "Definitions"): type, fn, global, persist, const, raw fn.
 type Item = rec id int, w float;
-type Todo = rec done bool, text bound 64 byte;
+type Todo = rec done bool, text buffer 64 byte;
 type Shape = enum Circle r float | Rect w float, h float | Dot;
 type Unit = rec;
 type Big = rec
@@ -18,10 +18,10 @@ type Widths = rec
   f u64,
   g f32;
 type Every = rec
-  a fix 4 int,
+  a arr 4 int,
   b arr byte,
-  c bound 64 byte,
-  d vec Item,
+  c buffer 64 byte,
+  d buffer Item,
   e view byte,
   f ref Item,
   g link Node,
@@ -37,12 +37,12 @@ fn send ch cap Channel, msg view byte, gift opt cap Any;
 fn clock -> int;
 fn divmod a int, b int -> int, int = a / b, a % b;
 fn each xs, n int;
-fn filter xs view T, keep (fn T -> bool) -> vec T;
+fn filter xs view T, keep (fn T -> bool) -> buffer T;
 fn apply f (fn), g (fn -> int), h (fn int, int -> int, int);
 fn main = { exit 0; };
 raw fn flush = asm "dsb ishst";
 global count int = 0;
-global table fix 512 u64 align 4096 section ".bss.pgtable";
+global table arr 512 u64 align 4096 section ".bss.pgtable";
 global zero int;
 persist doc Doc;
 const KIND_PRESENT u32 = 3;

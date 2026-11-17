@@ -3,7 +3,7 @@
 
 fn long -> int = {
   let s = @lib.Circle { @lib.FACTOR };
-  var buf = fix @N byte;
+  var buf = arr @N byte;
   buf[0] = 7;
   let y = match s { @lib.Circle r => r; @lib.Dot => 0; };
   @lib.scale (@helper ()) + @count.a + @lib.total.b + @long.typed s @Pair { 1, 2 } + y + int buf[0];

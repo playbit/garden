@@ -7,7 +7,7 @@
 type Item = rec id int, w float;
 type Msg = enum Ping n int | Text t view byte;
 type Reply = rec item ref Item;
-type Doc = rec head ref Item, items vec Item;
+type Doc = rec head ref Item, items buffer Item;
 persist doc Doc;
 fn f = { let tx, rx = channel Msg; let m = decode Msg "x"; };
 fn g ch wchan Reply = { try send ch (Reply { ref doc.items[0] }); };

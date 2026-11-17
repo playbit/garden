@@ -53,7 +53,7 @@ static void rec(struct w* w, uint32_t n) {
     k(w, SCHEMA_REC);
     u16(w, n);
 }
-static void bound(struct w* w, uint32_t n) {
+static void bufn(struct w* w, uint32_t n) {
     k(w, SCHEMA_BUFN);
     u32(w, n);
 }
@@ -78,11 +78,11 @@ static void parse_ok(struct schema* s, const struct w* w) {
 
 /* ---- the forms ---------------------------------------------------------------- */
 
-/* user: rec name bound 16 byte, age int[, born int, email bound 32 byte] */
+/* user: rec name buffer 16 byte, age int[, born int, email buffer 32 byte] */
 static void user(struct w* w, int later) {
     rec(w, later ? 4 : 2);
     nm(w, "name");
-    bound(w, 16);
+    bufn(w, 16);
     k(w, SCHEMA_BYTE);
     nm(w, "age");
     k(w, SCHEMA_INT);
@@ -90,7 +90,7 @@ static void user(struct w* w, int later) {
         nm(w, "born");
         k(w, SCHEMA_INT);
         nm(w, "email");
-        bound(w, 32);
+        bufn(w, 32);
         k(w, SCHEMA_BYTE);
     }
 }
@@ -171,7 +171,7 @@ struct shape2 {
     } u;
 };
 
-/* list: rec items bound 4 Item, head opt link Item, where Item is rec v
+/* list: rec items buffer 4 Item, head opt link Item, where Item is rec v
  * int, next opt link Item[, w int], the link a back reference */
 static void item(struct w* w, int later) {
     rec(w, later ? 3 : 2);
@@ -190,7 +190,7 @@ static void item(struct w* w, int later) {
 static void list(struct w* w, int later) {
     rec(w, 2);
     nm(w, "items");
-    bound(w, 4);
+    bufn(w, 4);
     item(w, later);
     nm(w, "head");
     k(w, SCHEMA_OPT);
@@ -358,8 +358,8 @@ static void variants(void) {
     CHECK(small[0] == 1 && small[1] == 7);
 }
 
-/* Links whose targets move when the element grows, both ways; a bound
- * cut short over a kept value zeroes what lies past its length. */
+/* Links whose targets move when the element grows, both ways; a counted
+ * buffer cut short over a kept value zeroes what lies past its length. */
 static void links(void) {
     struct w     a = { .n = 0 }, b = { .n = 0 };
     char         why[SCHEMA_WHY_MAX];
@@ -573,7 +573,7 @@ static void wide(void) {
     CHECK(schema_check(&sa, v, sizeof v) == SCHEMA_E_VALUE);
 }
 
-/* chain: rec boots int[, wide int], entries vec Entry, where Entry is rec
+/* chain: rec boots int[, wide int], entries buffer Entry, where Entry is rec
  * boot int, n int, prev opt link Entry[, weight int]: an object's value,
  * which grows (docs/lang.md 3, "A root that is an object"). */
 static void chain(struct w* w, int later) {
@@ -739,7 +739,7 @@ static void cut(void) {
     struct w           a = { .n = 0 }, b = { .n = 0 };
     char               why[SCHEMA_WHY_MAX];
     struct schema_conv r;
-    /* enum A a int, b int | B v vec int, gaining C: one byte, tag 0 */
+    /* enum A a int, b int | B v buffer int, gaining C: one byte, tag 0 */
     for (int later = 0; later < 2; later++) {
         struct w* x = later ? &b : &a;
         k(x, SCHEMA_ENUM);
@@ -830,7 +830,7 @@ static void cut(void) {
     memset(none, 0, sizeof none);
     CHECK(schema_convert(&sa, none, sizeof none, &sb, NULL, UINT64_MAX, 0, "t", why, &r) == 0);
     CHECK(r.end == sb.nodes[1].size && r.end == 32);
-    /* enum A | B v vec int | C big fix 4 int gaining D, live A: the whole
+    /* enum A | B v buffer int | C big arr 4 int gaining D, live A: the whole
      * enum, 40 bytes, as the program's check wants a fixed variant's */
     a.n = 0;
     b.n = 0;
@@ -866,7 +866,7 @@ static void cut(void) {
     a.n = 0;
     rec(&a, 2);
     nm(&a, "xs");
-    bound(&a, 2);
+    bufn(&a, 2);
     rec(&a, 1);
     nm(&a, "v");
     k(&a, SCHEMA_INT);
@@ -912,7 +912,7 @@ static void differences(void) {
     parse_ok(&sa, &a);
     rec(&b, 2);
     nm(&b, "name");
-    bound(&b, 16);
+    bufn(&b, 16);
     k(&b, SCHEMA_BYTE);
     nm(&b, "born");
     k(&b, SCHEMA_INT);
@@ -922,17 +922,17 @@ static void differences(void) {
     b.n = 0;
     rec(&b, 2);
     nm(&b, "name");
-    bound(&b, 32);
+    bufn(&b, 32);
     k(&b, SCHEMA_BYTE);
     nm(&b, "age");
     k(&b, SCHEMA_FLOAT);
     parse_ok(&sb, &b);
     CHECK(schema_compare(&sa, &sb, "user", "entry", why, &more) == SCHEMA_E_SHAPE);
-    CHECK(strcmp(why, "user.name is bound 16 in its entry and bound 32 in the program") == 0);
+    CHECK(strcmp(why, "user.name is buffer 16 in its entry and buffer 32 in the program") == 0);
     b.n = 0;
     rec(&b, 2);
     nm(&b, "name");
-    bound(&b, 16);
+    bufn(&b, 16);
     k(&b, SCHEMA_BYTE);
     nm(&b, "age");
     k(&b, SCHEMA_FLOAT);

@@ -7,7 +7,7 @@
 -- A named construction may leave out a field whose type has a zero value,
 -- which the field gets (lang.md 2, "Expressions and statements", and 3;
 -- docs/lang_plan.md A6d): every kind of zero in one rec, a rec whose last
--- field is an arr, a vec and a packed enum, "Fixed { }" naming nothing, a
+-- field is an arr, a buffer and a packed enum, "Fixed { }" naming nothing, a
 -- construction assigned over the place it reads from, one pushed in place
 -- and a variant built by name.
 type Node = rec id int, next opt link Node;
@@ -20,14 +20,14 @@ type Fixed = rec
   d bool,
   e opt int,
   f opt link Node,
-  g fix 3 int,
-  h bound 8 byte,
+  g arr 3 int,
+  h buffer 8 byte,
   i Tag,
   j Shape,
   k i32,
   l Node;
 type Text = rec id int, s arr byte;
-type Items = rec id int, xs vec int;
+type Items = rec id int, xs buffer int;
 type Packed = rec id int, p packed Shape;
 fn main = {
   let f = Fixed { k = 7 };
@@ -39,7 +39,7 @@ fn main = {
   var x = Fixed { a = 5, k = 6 };
   x = Fixed { a = int x.k };
   print x.a " " x.k "\n";
-  var v = vec Fixed;
+  var v = buffer Fixed;
   push v (Fixed { b = 9 });
   print v[0].b " " v[0].a "\n";
   let s = Rect { w = 2 };

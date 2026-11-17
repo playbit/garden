@@ -144,14 +144,14 @@ global written Screen = Screen { };
 
 -- The resources' textures, one for each client that sent the resource,
 -- at resource * CLIENTS + slot, as the compositor holds their objects.
-global images fix 1344 Image = fix 1344 Image;
+global images arr 1344 Image = arr 1344 Image;
 
 -- The instances written and not yet drawn, how many, and for each the
 -- texture it reads: 0 for none, a rect, 1 and its place in images, or
 -- USE_CURSOR.
-global staged fix 393216 byte;
+global staged arr 393216 byte;
 
-global uses fix 8192 u16 = fix 8192 u16;
+global uses arr 8192 u16 = arr 8192 u16;
 global count int = 0;
 
 const USE_CURSOR int = 1345;
@@ -176,15 +176,15 @@ fn start g ref wgpu.Gpu, s opt wgpu.Surface = {
   let adapter = try wgpu.requestadapter g;
   let device = try wgpu.adapter.requestdevice g adapter;
   let module = wgpu.device.createshadermodule g device SHADER;
-  var buffers = fix 1 wgpu.VertexBufferLayout;
+  var buffers = arr 1 wgpu.VertexBufferLayout;
   buffers[0] = wgpu.VertexBufferLayout { u64 INSTANCE, wgpu.STEP_INSTANCE, 4 };
-  var attributes = fix 4 wgpu.VertexAttribute;
+  var attributes = arr 4 wgpu.VertexAttribute;
   attributes[0] = wgpu.VertexAttribute { wgpu.VERTEX_SINT32X4, 0, 0 };
   attributes[1] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X4, 16, 1 };
   attributes[2] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X2, 32, 2 };
   attributes[3] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X2, 40, 3 };
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA };
-  var targets = fix 1 wgpu.ColorTargetState;
+  var targets = arr 1 wgpu.ColorTargetState;
   targets[0] = wgpu.ColorTargetState { wgpu.FORMAT_BGRA8UNORM, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } };
   let pipeline = wgpu.device.createrenderpipeline g device wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..4] "fs" targets[0..1];
   let queue = wgpu.device.getqueue g device;
@@ -194,7 +194,7 @@ fn start g ref wgpu.Gpu, s opt wgpu.Surface = {
     scene.onsurface = true;
     scene.surface = surface;
   } else maketarget g mode.w mode.h;
-  var arrow = fix 836 byte;
+  var arrow = arr 836 byte;
   let shape = CURSOR;
   for i in 0..209 {
     if shape[i] != 32 then {
@@ -260,7 +260,7 @@ fn picture g ref wgpu.Gpu, w u32, h u32, bytes view byte -> Image = {
   let texture = wgpu.device.createtexture g scene.device wgpu.TextureDescriptor { size, wgpu.FORMAT_RGBA8UINT, wgpu.TEXTURE_TEXTURE_BINDING + wgpu.TEXTURE_COPY_DST };
   wgpu.queue.writetexture g scene.queue wgpu.TexelCopyTextureInfo { texture = texture } bytes wgpu.TexelCopyBufferLayout { 0, w * 4 } size;
   let view = wgpu.texture.createview g texture;
-  var entries = fix 2 wgpu.BindGroupEntry;
+  var entries = arr 2 wgpu.BindGroupEntry;
   entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = scene.screen, size = 16 };
   entries[1] = wgpu.BindGroupEntry { binding = 1, textureview = view };
   Image { made = true, texture = texture, view = view, group = wgpu.device.createbindgroup g scene.device scene.layout entries[0..2] };
@@ -444,7 +444,7 @@ fn quad b Clip, q Instance, use int = {
 fn part g ref wgpu.Gpu, view wgpu.TextureView = {
   if count != 0 then wgpu.queue.writebuffer g scene.queue scene.instances 0 staged[0..count * INSTANCE];
   let encoder = wgpu.device.createcommandencoder g scene.device;
-  var attachments = fix 1 wgpu.RenderPassColorAttachment;
+  var attachments = arr 1 wgpu.RenderPassColorAttachment;
   attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, (if cleared then wgpu.LOAD_LOAD else wgpu.LOAD_CLEAR), wgpu.STORE_STORE };
   let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1];
   wgpu.renderpass.setpipeline g pass scene.pipeline;

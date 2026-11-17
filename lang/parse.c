@@ -357,7 +357,7 @@ static const char* const prim_types[] = {
     "int", "byte", "float", "bool", "i8", "i16", "i32", "u16", "u32", "u64", "f32", "cell",
 };
 static const char* const con_types[] = {
-    "arr", "vec", "view", "ref", "link", "opt", "packed", "cap", "wchan", "rchan", "task", "prog",
+    "view", "ref", "link", "opt", "packed", "cap", "wchan", "rchan", "task", "prog",
 };
 
 static int word_in(const struct parser* p, uint32_t i, const char* const* words, uint32_t count) {
@@ -367,6 +367,86 @@ static int word_in(const struct parser* p, uint32_t i, const char* const* words,
         }
     }
     return 0;
+}
+
+/* The token after i that is no comment. */
+static uint32_t code_after(const struct parser* p, uint32_t i) {
+    uint32_t j = i + 1;
+    while (kind_at(p, j) == T_COMMENT) {
+        j++;
+    }
+    return j;
+}
+
+/* Whether a type begins at token i: a type word, a name of a type, a
+ * qualified one (its dot directly after its first word, as at_qualified
+ * reads it), an "@" or a fn type's "(". */
+static int type_at(const struct parser* p, uint32_t i) {
+    switch (kind_at(p, i)) {
+        case T_UPPER:
+        case T_REF:
+        case T_FULL:
+        case T_LPAREN: return 1;
+        case T_LOWER:
+            return word_in(p, i, prim_types, sizeof prim_types / sizeof prim_types[0])
+                || word_in(p, i, con_types, sizeof con_types / sizeof con_types[0])
+                || tok_is_word(p, i, "arr") || tok_is_word(p, i, "buffer")
+                || kind_at(p, i + 1) == T_DOT;
+        default: return 0;
+    }
+}
+
+/* Whether the cursor, just after arr or buffer, is at a count: a literal,
+ * or a constant's name, "N", "lib.N" or "@lib.N", with a type after it
+ * (lang.md 2, "Types": arr n T, buffer n T). A type ends where its last
+ * argument ends, and no token that may follow a whole type begins one, in
+ * a declaration or after "at addr", so a name with a type after it is the
+ * count and one without is the element type: "arr Item" and "arr N Item".
+ * The checker then holds the count to be a constant (lang/const.c
+ * const_count). A type written as an expression, where a channel's depth
+ * or a call's next argument may follow it, is read where names are
+ * resolved instead (lang/resolve.c type_run, lang/call.c type_from_exprs). */
+static int at_count(const struct parser* p) {
+    uint32_t i = p->pos;
+    if (kind_at(p, i) == T_INT) {
+        return 1;
+    }
+    if (kind_at(p, i) == T_FULL) {
+        i = code_after(p, i);
+    }
+    /* The qualifier as parse_count reads it: the first word's dot directly
+     * after it, as at_qualified asks, and a later word's after the
+     * comments parse_qualifier passes. Bound: each turn consumes a word
+     * and its dot. */
+    if (kind_at(p, i) == T_LOWER && kind_at(p, i + 1) == T_DOT) {
+        i = code_after(p, i + 1);
+        while (kind_at(p, i) == T_LOWER && kind_at(p, code_after(p, i)) == T_DOT) {
+            i = code_after(p, code_after(p, i));
+        }
+    }
+    /* A lower-case name that is no type word, with a type after it, is no
+     * type, since none is such a name: it is meant as the count, which the
+     * checker refuses with what a count may be, "arr n byte". */
+    return (kind_at(p, i) == T_UPPER || (kind_at(p, i) == T_LOWER && !type_at(p, i)))
+        && type_at(p, code_after(p, i));
+}
+
+/* The count at_count found: a literal, or the name of a constant (A6d),
+ * which the checker resolves. */
+static uint32_t parse_count(struct parser* p) {
+    if (kind(p) == T_INT) {
+        return leaf(p, N_INT);
+    }
+    accept_full(p);
+    uint32_t q = 0;
+    if (at_qualified(p) && !parse_qualifier(p, &q)) {
+        return 0;
+    }
+    uint32_t count = leaf(p, N_NAME);
+    if (count != 0) {
+        p->u->nodes[count].a = q;
+    }
+    return count;
 }
 
 static uint32_t parse_type(struct parser* p);
@@ -413,7 +493,7 @@ static uint32_t parse_type(struct parser* p) {
         case T_LOWER:
             if (at_qualified(p)) {
                 /* Decision: a lower word before a "." is a namespace, whatever
-                 * the word: "vec.Item" is Item of the namespace vec. */
+                 * the word: "buffer.Item" is Item of the namespace buffer. */
                 uint32_t q = 0;
                 if (parse_qualifier(p, &q)) {
                     n = leaf(p, N_TNAME);
@@ -425,51 +505,28 @@ static uint32_t parse_type(struct parser* p) {
                 n = leaf(p, N_TPRIM);
             } else if (
                 kind(p) == T_REF
-                || word_in(p, p->pos, con_types, sizeof con_types / sizeof con_types[0]))
+                || word_in(p, p->pos, con_types, sizeof con_types / sizeof con_types[0])
+                || tok_is_word(p, p->pos, "arr") || tok_is_word(p, p->pos, "buffer"))
             {
+                int array = tok_is_word(p, p->pos, "arr") || tok_is_word(p, p->pos, "buffer");
                 n = leaf(p, N_TCON);
-                uint32_t arg = parse_type(p);
-                if (arg == 0) {
-                    n = 0;
-                } else {
-                    p->u->nodes[n].a = arg;
-                }
-            } else if (tok_is_word(p, p->pos, "fix") || tok_is_word(p, p->pos, "bound")) {
-                /* The count is a literal or the name of a constant (A6d),
-                 * which the checker resolves. */
-                n = leaf(p, N_TFIX);
                 uint32_t count = 0;
-                if (accept_full(p) && kind(p) != T_UPPER && !at_qualified(p)) {
-                    unexpected(p, "a constant's full name");
-                    n = 0;
-                    break;
-                }
-                if (kind(p) == T_INT) {
-                    count = leaf(p, N_INT);
-                } else if (kind(p) == T_UPPER) {
-                    count = leaf(p, N_NAME);
-                } else if (at_qualified(p)) {
-                    uint32_t q = 0;
-                    if (!parse_qualifier(p, &q)) {
+                if (n != 0 && array && at_count(p)) {
+                    p->u->nodes[n].kind = N_TFIX; /* arr n T, buffer n T */
+                    count = parse_count(p);
+                    if (count == 0) {
                         n = 0;
                         break;
                     }
-                    count = leaf(p, N_NAME);
-                    if (count != 0) {
-                        p->u->nodes[count].a = q;
-                    }
                 }
-                if (count == 0) {
-                    unexpected(p, "a count");
+                uint32_t arg = parse_type(p);
+                if (arg == 0) {
                     n = 0;
-                    break;
-                }
-                uint32_t elem = parse_type(p);
-                if (elem == 0) {
-                    n = 0;
-                } else {
+                } else if (count != 0) {
                     p->u->nodes[n].a = count;
-                    p->u->nodes[n].b = elem;
+                    p->u->nodes[n].b = arg;
+                } else {
+                    p->u->nodes[n].a = arg;
                 }
             } else {
                 report_token(p, 5, "UnknownType", "\"", p->pos, "\" is not a type");

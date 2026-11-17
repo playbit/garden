@@ -15,10 +15,10 @@
 -- run: rootgrow: commit of them: <ticks> ticks, <ns> ns
 -- run: rootgrow: ok
 
-persist xs vec byte;
+persist xs buffer byte;
 
--- tests.grow's fill, the vec by reference, so that the loops are one.
-fn fill xs ref vec byte, n int = { for i in 0..n { push xs 1; }; };
+-- tests.grow's fill, the buffer by reference, so that the loops are one.
+fn fill xs ref buffer byte, n int = { for i in 0..n { push xs 1; }; };
 
 -- the header's 64 bytes and the length's 8 before the first element
 fn main = {
@@ -26,7 +26,7 @@ fn main = {
   if freq == 0 then panic "rootgrow: CNTFRQ_EL0 is zero\n";
   let n = 1048576;
   let head = 2097152 - 72;
-  xs = vec byte;
+  xs = buffer byte;
   fill xs head;
   let t0 = ticks ();
   fill xs n;
@@ -36,13 +36,13 @@ fn main = {
   commit xs;
   let t3 = ticks ();
   once "commit of them with block 0" (t3 - t2) freq;
-  xs = vec byte;
+  xs = buffer byte;
   fill xs head;
   let t4 = ticks ();
   fill xs n;
   let t5 = ticks ();
   report "pushes on mapped blocks, clean since the commit" n (t5 - t4) freq;
-  xs = vec byte;
+  xs = buffer byte;
   fill xs head;
   let t8 = ticks ();
   fill xs n;

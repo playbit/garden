@@ -9,7 +9,7 @@
 -- initializers and a spawned cell's roots would be its spawner's (A8g). A
 -- spawn that reaches none is built, and so is a root whose type is not
 -- fixed-size, doc.
-type Doc = rec items vec int;
+type Doc = rec items buffer int;
 persist doc Doc;
 persist count int;
 global seed int = count + 1;

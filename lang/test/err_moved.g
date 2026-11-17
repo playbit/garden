@@ -40,7 +40,7 @@ fn part h Holder = { let t = h.h; };
 fn narrowed h Maybe = if h.o then { let t = h.o; };
 fn glob = { let t = g; };
 fn copied r ref Holder = { let c = copy r; };
-fn each hs vec Holder = { for h in hs { try send h.h 1; }; };
+fn each hs buffer Holder = { for h in hs { try send h.h 1; }; };
 fn looped = { let tx, rx = channel int; for i in 0..2 { let t = tx; }; };
 fn branched c bool = { let tx, rx = channel int; if c then { let t = tx; } else { try send tx 1; }; try send tx 2; };
 fn times n int, f (fn int -> bool) = { for i in 0..n { let k = f i; }; };

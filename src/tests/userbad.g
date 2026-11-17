@@ -7,7 +7,7 @@
 -- run: persist user: user has age in its entry where the program has born
 -- run: (a fault record)
 
-type User = rec name bound 32 byte, born int;
+type User = rec name buffer 32 byte, born int;
 
 persist user User;
 

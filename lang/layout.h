@@ -14,7 +14,7 @@ struct rec_layout {
 };
 
 /* The layout of the rec type t when each of its fields is a scalar, a
- * bound n byte or a prog T (const_field): 1, with l filled; 0 for any
+ * buffer n byte or a prog T (const_field): 1, with l filled; 0 for any
  * other type, and for such a rec of more than UINT32_MAX bytes, which l
  * does not describe. */
 int rec_layout(struct checker* ck, uint32_t t, struct rec_layout* l);

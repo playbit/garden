@@ -10,5 +10,5 @@ fn main = { let a = lib.nothere 1; let b = lib.Nothere { 1 }; let c = lib.NOTHER
 
 fn typed x lib.Nope, y nolib.Item -> int = 1;
 
--- lib.vec is a function of lib, not the type word vec.
-fn word m view byte -> bool = if let v = decode lib.vec byte m then true else false;
+-- lib.buffer is a function of lib, not the type word buffer.
+fn word m view byte -> bool = if let v = decode lib.buffer byte m then true else false;

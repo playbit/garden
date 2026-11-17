@@ -50,13 +50,13 @@ fn send ch cap Channel, msg view byte, gift opt cap Any;
 fn pong a rchan int, b wchan int;
 --        ^^^^^ storage.type.glang
 --                     ^^^^^ storage.type.glang
-fn filter xs view T, keep (fn T -> bool) -> vec T;
+fn filter xs view T, keep (fn T -> bool) -> buffer T;
 --                   ^^^^ variable.parameter.glang
 --                        ^ punctuation.section.parens.begin.glang
 --                         ^^ keyword.declaration.function.glang
 --                                 ^^^^ storage.type.primitive.glang
 --                                     ^ punctuation.section.parens.end.glang
---                                          ^^^ storage.type.glang
+--                                          ^^^^^^ storage.type.glang
 fn same x, y = x == y;
 --      ^ variable.parameter.glang
 --         ^ variable.parameter.glang
@@ -94,11 +94,16 @@ fn main = {
 --             ^^ constant.numeric.base.glang
 --               ^^ constant.numeric.integer.hexadecimal.glang
 --                  ^^^ constant.numeric.float.decimal.glang
-  var pool = vec Node;
+  var pool = buffer Node;
 --^^^ keyword.declaration.variable.glang
 --    ^^^^ variable.other.readwrite.glang
---           ^^^ storage.type.glang
---               ^^^^ support.type.glang
+--           ^^^^^^ storage.type.glang
+--                  ^^^^ support.type.glang
+  let buffer = encode pool;
+--    ^^^^^^ variable.other.readwrite.glang
+  let back = decode buffer 4 Node buffer;
+--                  ^^^^^^ storage.type.glang
+--                                ^^^^^^ variable.other.glang
   var cur = ref pool[0];
 --          ^^^ storage.modifier.reference.glang
 --                  ^ punctuation.section.brackets.begin.glang

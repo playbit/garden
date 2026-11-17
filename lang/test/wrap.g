@@ -30,7 +30,7 @@ fn cases a rchan int, b wchan int -> int = select {
   send b 1 => 1;
   default => 2;
 };
-fn args xs view int -> vec int = filter xs {
+fn args xs view int -> buffer int = filter xs {
   let keep = it > 0 && it < 100 && it != 50 && it != 51 && it != 52 && it != 53 && it != 54;
   keep;
 };

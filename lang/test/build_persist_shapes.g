@@ -4,9 +4,9 @@
 -- layout by a static assertion per type and field, so that this program
 -- compiles only where the walk at a start lays a value out as C does:
 -- every scalar, a prog, recs nested and empty, an enum whose variants
--- differ in size and alignment, an opt of a value and an opt link, fix and
--- bound of records, a type that reaches itself through a link, and the
--- object kinds, an arr, a vec and a packed enum. A deprecated field is
+-- differ in size and alignment, an opt of a value and an opt link, arr and
+-- buffer of records with a count, a type that reaches itself through a link, and the
+-- object kinds, an arr, a buffer and a packed enum. A deprecated field is
 -- read, copied and matched, and a record with one constructed by name.
 type Empty = rec;
 type Scalars = rec
@@ -26,19 +26,19 @@ type Node = rec v int, next opt link Node, back opt link Node;
 type Inner = rec x byte, y i32;
 type Outer = rec tag byte, inner Inner, after byte, maybe opt Inner, none Empty;
 type User = rec
-  name bound 16 byte,
+  name buffer 16 byte,
   age int deprecated,
   born int,
-  email bound 8 byte;
+  email buffer 8 byte;
 type All = rec
   s Scalars,
   shape Shape,
-  nodes bound 4 Node,
+  nodes buffer 4 Node,
   head opt link Node,
-  outer fix 3 Outer,
+  outer arr 3 Outer,
   user User,
   hash prog arr byte;
-type Doc = rec id int, users vec User;
+type Doc = rec id int, users buffer User;
 persist all All;
 persist doc Doc;
 persist bytes arr byte;

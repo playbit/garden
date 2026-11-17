@@ -12,7 +12,7 @@ fn variants s Shape -> Shape = Circle { 1 };
 fn dot -> Shape = Dot;
 fn opts x int -> opt int = Some x;
 fn none -> opt int = None;
-fn blocks xs view int -> vec int = filter xs { it > 0; };
+fn blocks xs view int -> buffer int = filter xs { it > 0; };
 fn params xs view int -> int = fold xs 0 { a b => a + b; };
 fn heads x int -> int = (f x) y + { 1; } 2;
 fn nested a bool -> int = if a then (if b then 1) else 2;
@@ -22,7 +22,7 @@ fn await2 a task int, b task int -> int, int = await a, b + 1;
 fn strings -> arr byte = "a \"quoted\" \\ string\n";
 fn numbers -> float = 3.14 * 0 + 1000000 + 0x43FF0000;
 fn bools -> bool = true == !false;
-fn headers xs vec Item -> int = {
+fn headers xs buffer Item -> int = {
   for x in (Item { 1, 0 }) { f x; };
   for x in f xs ({ it; }) { g x; };
   while f ({ 1; }) { break; };

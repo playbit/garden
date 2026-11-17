@@ -664,6 +664,18 @@ to the port.
   the session's base moves an unedited session to that commit, so that
   its commit is the merge of section 5; an edited session is refused,
   since the import would drop its edits.
+- **A change of the language's words.** A definition is kept as its
+  text (docs/store.md, "A definition"), which the build that reads the
+  graph parses. After a change that retires a word, as A11 retired
+  `vec`, `fix` and `bound` (rsms/garden#208), a graph written before it
+  holds text the new build cannot read: every operation that reads a
+  tree ends with `lang: the stored tree does not parse`. So the graph
+  is exported with the build before the change, `garden src export src`
+  for `main`'s head and `garden src export <session> <directory>` for a
+  session to keep; what it holds that `src/` lacks is written in the
+  new words, and `garden src import src` with the new build takes the
+  tree. Its commits from before the change stay readable only by a
+  build that reads their words.
 - **The round trip is tested on every build.** `make` imports
   `src/` into an empty graph, exports it, compares every `.g` file's
   bytes with `src/`'s and the two lists of them, and imports the
@@ -1026,8 +1038,8 @@ flowchart LR
 
   ```
   type App = rec
-    name bound 64 byte,
-    about bound 256 byte,
+    name buffer 64 byte,
+    about buffer 256 byte,
     main prog scene.Msg;
 
   const APP App = App {
@@ -1039,7 +1051,7 @@ flowchart LR
   `App` is in `src/prelude.g`, on one line, and `tests.clicker.APP` is
   the first app. A tree whose root `App` is no `rec`, or that has none,
   has no apps. `App`'s fields are fixed-size, so that `decode App` reads
-  an entry in place: `name` and `about` are `bound`s, 64 bytes for a
+  an entry in place: `name` and `about` are counted `buffer`s, 64 bytes for a
   line of a list and 256 for a sentence or two, and the record is 368
   bytes, C's layout, `name` at 0, `about` at 72 and `main` at 336. It
   has no label, which the starter chooses as `garden start` has it; no
@@ -1452,7 +1464,7 @@ Each of these is open to being overruled:
     exactly the entries of the `App` it knows, where a size alone lets
     reordered fields through.
 47. **A hash that arrived as data is decoded, `decode prog T b`, with no
-    conversion word**, over `prog T h` from a `fix 32 byte`: a `prog T`
+    conversion word**, over `prog T h` from an `arr 32 byte`: a `prog T`
     is 32 flat bytes like any value, and the word would be a second way
     to say what `decode` says, told from `prog f` by its arguments
     alone.

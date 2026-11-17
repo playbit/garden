@@ -124,7 +124,7 @@ fn squares g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, freq
   wgpu.queue.writebuffer g queue storage 0 numbers[0..12];
   wgpu.queue.writebuffer g queue storage 12 numbers[12..COUNT * 4];
   let layout = wgpu.computepipeline.getbindgrouplayout g pipeline 0;
-  var entries = fix 1 wgpu.BindGroupEntry;
+  var entries = arr 1 wgpu.BindGroupEntry;
   entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = storage, size = bytes };
   let group = wgpu.device.createbindgroup g dev layout entries[0..1];
   let encoder = wgpu.device.createcommandencoder g dev;
@@ -162,17 +162,17 @@ fn squares g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, freq
 fn triangle g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, freq int = {
   let t = ticks ();
   let module = wgpu.device.createshadermodule g dev TRIANGLE;
-  var entries = fix 1 wgpu.BindGroupLayoutEntry;
+  var entries = arr 1 wgpu.BindGroupLayoutEntry;
   entries[0] = wgpu.BindGroupLayoutEntry { 0, wgpu.STAGE_FRAGMENT, wgpu.BINDING_UNIFORM };
   let layout = wgpu.device.createbindgrouplayout g dev entries[0..1];
-  var layouts = fix 1 wgpu.BindGroupLayout;
+  var layouts = arr 1 wgpu.BindGroupLayout;
   layouts[0] = layout;
   let plan = wgpu.device.createpipelinelayout g dev layouts[0..1];
-  var buffers = fix 1 wgpu.VertexBufferLayout;
+  var buffers = arr 1 wgpu.VertexBufferLayout;
   buffers[0] = wgpu.VertexBufferLayout { 8, wgpu.STEP_VERTEX, 1 };
-  var attributes = fix 1 wgpu.VertexAttribute;
+  var attributes = arr 1 wgpu.VertexAttribute;
   attributes[0] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X2, 0, 0 };
-  var targets = fix 1 wgpu.ColorTargetState;
+  var targets = arr 1 wgpu.ColorTargetState;
   targets[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_RGBA8UNORM, writemask = wgpu.COLOR_WRITE_ALL };
   let desc = wgpu.RenderPipelineDescriptor { plan, module, module, wgpu.TOPOLOGY_TRIANGLE_LIST };
   let pipeline = wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..1] attributes[0..1] "fs" targets[0..1];
@@ -185,11 +185,11 @@ fn triangle g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, fre
   let readback = wgpu.device.createbuffer g dev wgpu.BufferDescriptor { u64 PIXELS, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST };
   wgpu.queue.writebuffer g queue vertices 0 (encode Corners { -0.5, -0.5, 0.5, -0.5, 0.0, 0.5 });
   wgpu.queue.writebuffer g queue color 0 (encode Rgba { 1.0, 0.4, 0.2, 1.0 });
-  var groupentries = fix 1 wgpu.BindGroupEntry;
+  var groupentries = arr 1 wgpu.BindGroupEntry;
   groupentries[0] = wgpu.BindGroupEntry { binding = 0, buffer = color, size = 16 };
   let group = wgpu.device.createbindgroup g dev layout groupentries[0..1];
   let encoder = wgpu.device.createcommandencoder g dev;
-  var attachments = fix 1 wgpu.RenderPassColorAttachment;
+  var attachments = arr 1 wgpu.RenderPassColorAttachment;
   attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 1.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE };
   let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1];
   wgpu.renderpass.setpipeline g pass pipeline;
@@ -202,7 +202,7 @@ fn triangle g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, fre
   wgpu.commandencoder.copytexturetobuffer g encoder source destination size;
   let commands = wgpu.commandencoder.finish g encoder;
   wgpu.queue.submit g queue commands;
-  var pixels = fix PIXELS byte;
+  var pixels = arr PIXELS byte;
   if !wgpu.buffer.mapasync g readback wgpu.MAP_READ 0 (u64 PIXELS) pixels[0..PIXELS] then fail "the triangle's readback buffer was not mapped";
   wgpu.buffer.unmap g readback;
   var drawn = 0;
@@ -261,26 +261,26 @@ type Quad = rec
 fn quads g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, freq int = {
   let t = ticks ();
   let module = wgpu.device.createshadermodule g dev QUADS;
-  var buffers = fix 1 wgpu.VertexBufferLayout;
+  var buffers = arr 1 wgpu.VertexBufferLayout;
   buffers[0] = wgpu.VertexBufferLayout { 24, wgpu.STEP_INSTANCE, 2 };
-  var attributes = fix 2 wgpu.VertexAttribute;
+  var attributes = arr 2 wgpu.VertexAttribute;
   attributes[0] = wgpu.VertexAttribute { wgpu.VERTEX_SINT32X4, 0, 0 };
   attributes[1] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X2, 16, 1 };
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA };
-  var targets = fix 1 wgpu.ColorTargetState;
+  var targets = arr 1 wgpu.ColorTargetState;
   targets[0] = wgpu.ColorTargetState { wgpu.FORMAT_RGBA8UNORM, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } };
   let desc = wgpu.RenderPipelineDescriptor { vertex = module, fragment = module };
   let pipeline = wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..1] attributes[0..2] "fs" targets[0..1];
   let layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0;
   let image = wgpu.device.createtexture g dev wgpu.TextureDescriptor { wgpu.Extent3D { 2, 1, 1 }, wgpu.FORMAT_RGBA8UINT, wgpu.TEXTURE_TEXTURE_BINDING + wgpu.TEXTURE_COPY_DST };
-  var texels = fix 8 byte;
+  var texels = arr 8 byte;
   texels[0] = 255;
   texels[3] = 255;
   texels[6] = 128;
   texels[7] = 128;
   wgpu.queue.writetexture g queue wgpu.TexelCopyTextureInfo { texture = image } texels[0..8] wgpu.TexelCopyBufferLayout { 0, 8 } wgpu.Extent3D { 2, 1, 1 };
   let imageview = wgpu.texture.createview g image;
-  var entries = fix 1 wgpu.BindGroupEntry;
+  var entries = arr 1 wgpu.BindGroupEntry;
   entries[0] = wgpu.BindGroupEntry { binding = 0, textureview = imageview };
   let group = wgpu.device.createbindgroup g dev layout entries[0..1];
   let size = wgpu.Extent3D { u32 SIDE, u32 SIDE, 1 };
@@ -291,7 +291,7 @@ fn quads g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, freq i
   wgpu.queue.writebuffer g queue instances 0 (encode Quad { 0, 0, 48, 64, 0, 0 });
   wgpu.queue.writebuffer g queue instances 24 (encode Quad { 16, 0, 64, 64, 1, 0 });
   let encoder = wgpu.device.createcommandencoder g dev;
-  var attachments = fix 1 wgpu.RenderPassColorAttachment;
+  var attachments = arr 1 wgpu.RenderPassColorAttachment;
   attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 1.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE };
   let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1];
   wgpu.renderpass.setpipeline g pass pipeline;
@@ -304,7 +304,7 @@ fn quads g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, freq i
   wgpu.commandencoder.copytexturetobuffer g encoder source destination size;
   let commands = wgpu.commandencoder.finish g encoder;
   wgpu.queue.submit g queue commands;
-  var pixels = fix PIXELS byte;
+  var pixels = arr PIXELS byte;
   if !wgpu.buffer.mapasync g readback wgpu.MAP_READ 0 (u64 PIXELS) pixels[0..PIXELS] then fail "the quads' readback buffer was not mapped";
   wgpu.buffer.unmap g readback;
   var wrong = 0;
@@ -372,8 +372,8 @@ fn quiet g ref wgpu.Gpu = select { recv g.events e => unexpected e; default => {
 fn unexpected e wgpu.Event = { print "wgputest: FAILED: the device said "; wgpu.say e; exit 1; };
 
 -- The 32 bytes of a hash as 64 hexadecimal digits.
-fn hex h fix 32 byte -> fix 64 byte = {
-  var s = fix 64 byte;
+fn hex h arr 32 byte -> arr 64 byte = {
+  var s = arr 64 byte;
   for i in 0..32 { s[2 * i] = digit (h[i] / 16); s[2 * i + 1] = digit (h[i] % 16); };
   s;
 };

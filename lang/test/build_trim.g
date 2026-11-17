@@ -1,12 +1,12 @@
 -- expect: ok
 -- run: 3 0 2
 -- run: 3 c 2 ab 0 1
--- trim (lang.md 2, 3): a vec emptied, its pages given back, then grown
--- again; a bound pushed, read, sliced, emptied and pushed again; a vec
+-- trim (lang.md 2, 3): a buffer emptied, its pages given back, then grown
+-- again; a counted buffer pushed, read, sliced, emptied and pushed again; a buffer
 -- reached through a reference parameter trimmed.
-fn reset xs ref vec int = { trim xs; push xs 9; };
+fn reset xs ref buffer int = { trim xs; push xs 9; };
 fn main = {
-  var xs = vec int;
+  var xs = buffer int;
   push xs 1;
   push xs 2;
   push xs 3;
@@ -16,7 +16,7 @@ fn main = {
   push xs 4;
   push xs 5;
   print n " " m " " xs.len "\n";
-  var b = bound 4 byte;
+  var b = buffer 4 byte;
   push b 97;
   push b 98;
   push b 99;

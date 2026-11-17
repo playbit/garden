@@ -28,7 +28,7 @@
 -- returned and stored through a ref, and a view rooted elsewhere beside
 -- it bounds it as any reference does.
 type Mapped = rec mem cap Memory, bytes view byte in mem;
-type Caps = rec rings fix 2 opt Mapped, n int;
+type Caps = rec rings arr 2 opt Mapped, n int;
 type Mixed = rec mem cap Memory, bytes view byte in mem, name view byte;
 type Pair = rec b view byte, a Mapped;
 type Pair2 = rec a Mapped, b view byte;

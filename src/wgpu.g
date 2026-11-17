@@ -92,7 +92,7 @@ type Gpu = rec
   stream u32,
   opened bool,
   gone u32,
-  ids fix 32 u32,
+  ids arr 32 u32,
   future u64,
   answered u64,
   status u32,
@@ -700,7 +700,7 @@ fn take g ref Gpu, into view byte -> bool = {
 };
 
 -- A frame that wraps around the queue's end, put together.
-global got fix FRAME_MAX byte;
+global got arr FRAME_MAX byte;
 
 -- A frame of the gpu cell's, by its kind: the answers of the wire, the
 -- answer to the open, the stream's end, a tick, cell/gpu.h's struct
@@ -752,7 +752,7 @@ fn flush g ref Gpu = { if len == 0 then return; frame g GPU_WIRE batch[0..len] "
 
 -- The commands not yet sent, whole, back to back, and how many bytes
 -- they take.
-global batch fix FRAME_MAX byte;
+global batch arr FRAME_MAX byte;
 
 global len int;
 
@@ -813,10 +813,10 @@ fn newid g ref Gpu, kind u32 -> Handle = {
 -- kind has SPARES is not used again, nor any once a kind's generations
 -- are used up, after 2^32 of them: the table then grows by each object
 -- made, as it did for every object before ids were used again.
-global spare fix 2048 u32;
+global spare arr 2048 u32;
 
-global spares fix 32 int;
-global generations fix 32 u32;
+global spares arr 32 int;
+global generations arr 32 u32;
 
 const SPARES int = 64;
 
@@ -985,7 +985,7 @@ fn blit dst view byte, d int, src view byte, s int, n int = {
   while k < n { dst[d + k] = src[s + k]; k = k + 1; };
 };
 
-type Page = rec b fix 4096 byte;
+type Page = rec b arr 4096 byte;
 
 fn fail what view byte = { print "wgpu: FAILED: " what "\n"; exit 1; };
 

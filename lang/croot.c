@@ -56,7 +56,7 @@
  *    every fixed-size root's bytes are checked first by the g_check its
  *    read runs, and a root that would not read back ends the cell before
  *    the writer is opened: a link the program left on what is no value
- *    now, an element past a bound's length, would otherwise end every
+ *    now, an element past a counted buffer's length, would otherwise end every
  *    later start of the program. An object is not checked, as its open
  *    does not check its links.
  *  - Refused, naming the step that brings it: a spawn whose function

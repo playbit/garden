@@ -5,12 +5,12 @@
 -- of its own. Decision: a second stack, never a refusal; a scope's exit
 -- frees it for the next local, so c takes the stack d's block gave back.
 fn main = {
-  var a = vec int;
-  var b = vec int;
+  var a = buffer int;
+  var b = buffer int;
   push a 1;
   push b 2;
-  { var d = vec int; push d 3; print d.len "\n"; };
-  var c = vec int;
+  { var d = buffer int; push d 3; print d.len "\n"; };
+  var c = buffer int;
   push c 4;
   print a.len " " b.len " " c.len "\n";
   exit 0;

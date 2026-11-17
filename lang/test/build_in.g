@@ -5,7 +5,7 @@
 -- reached through a ref and put back after each use, written through its
 -- view, and dropped with the table; the object is mapped once.
 type Mapped = rec mem cap Memory, bytes view byte in mem;
-type Caps = rec rings fix 2 opt Mapped, n int;
+type Caps = rec rings arr 2 opt Mapped, n int;
 
 fn keep m cap Memory -> opt Mapped = if let v = map m then Some Mapped { mem = m, bytes = v } else None;
 

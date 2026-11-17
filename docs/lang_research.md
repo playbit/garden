@@ -25,14 +25,17 @@ the first open item in section 7.
 | function | `fn send(ch: cap Channel, msg: view byte, gift: opt cap Any);` | 18 |
 | call | `mul a b` | 3 |
 | call | `mul(a, b)` | 5 |
-| type | `vec int` | 2 |
+| type | `buffer int` | 2, as `vec int` |
 | type | `Vec<i32>` | 4 |
 | type | `i32[>..]` (goose) | 6 |
 | type | `link Node` | 2 |
 | type | `Node&<u32>` (goose) | 6 |
 | loop | `var items: Item[>..] = []; for i in 0..n { items.push(Item { i, 0.0 }); }` (goose) | 30 |
-| loop | `var items = vec Item; for i in 0..n { push items Item { i, 0 }; };` | 24 |
+| loop | `var items = buffer Item; for i in 0..n { push items Item { i, 0 }; };` | 24, with `vec` |
 | layout | one function on one line / the same over three indented lines | 14 / 16 |
+
+Two rows were measured with `vec`, the word `buffer` replaced in A11
+(rsms/garden#208, 2026-11-16), and not measured again with `buffer`.
 
 What the pieces show (`o200k` splits `mul(bob: i32` as `mul` `(b` `ob` `:`
 `i` `32`):
@@ -41,7 +44,7 @@ What the pieces show (`o200k` splits `mul(bob: i32` as `mul` `(b` `ob` `:`
    `(bob` is two tokens, ` bob` is one. Every delimiter that touches an
    identifier costs about a token, and the first letter of the identifier
    can be lost to it. Juxtaposition (`mul a b`) is the cheapest call syntax
-   there is, and words as type constructors (`vec int`, `ref Node`) beat
+   there is, and words as type constructors (`buffer int`, `ref Node`) beat
    symbol forms (`i32[>..]`, `Node&<u32>`) by two to four tokens each.
 2. **`i32` is two tokens; `int` is one.** The fixed-width names cost a
    token every time they are written. Hence `int`, `byte` and `float` as
@@ -165,7 +168,7 @@ standard library, and the same convention for apps.
   reference, gets the word `copy`, so every alias and every whole-value
   copy of a referenced value is visible at the binding.
 - Taking the reference implicitly at a call site (`insert items 5` for a
-  `ref vec Node` parameter) was chosen over Rust's `&mut` at the call
+  `ref buffer Node` parameter) was chosen over Rust's `&mut` at the call
   because the signature is where the mutation is declared and reviewed,
   and a forgotten call-site marker is a retry that buys nothing.
 

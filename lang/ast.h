@@ -50,8 +50,8 @@ enum node_kind {
     /* Types: prefix words of fixed arity (lang.md 2, "Types"). */
     N_TPRIM, /* tok = int byte float bool i8 i16 i32 u16 u32 u64 f32 cell */
     N_TNAME, /* tok = a rec, enum or generic name, a = its qualifier */
-    N_TCON,  /* tok = arr vec view ref link opt packed cap wchan rchan task, a = argument */
-    N_TFIX,  /* tok = fix or bound, a = count (N_INT, or N_NAME of a constant), b = element type */
+    N_TCON,  /* tok = arr buffer view ref link opt packed cap wchan rchan task, a = argument */
+    N_TFIX,  /* tok = arr or buffer, a = count (N_INT, or N_NAME of a constant), b = element type */
     N_TFN,   /* a = parameter types, b = result types: (fn T, U -> V) */
     /* Expressions. */
     N_INT,

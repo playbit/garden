@@ -362,7 +362,7 @@ static void kind_word(struct resolver* rs, uint32_t n) {
         rs->u->tok_def[at(rs, q)->tok] = 0;
     }
     /* "cap @Memory": a kind has no full name. What is no name after cap,
-     * "cap vec T", is the checker's to refuse. */
+     * "cap buffer T", is the checker's to refuse. */
     int name = at(rs, n)->kind == N_TNAME || at(rs, n)->kind == N_NAME;
     if (name && rs->u->toks[at(rs, n)->a != 0 ? at(rs, at(rs, n)->a)->tok : at(rs, n)->tok].full) {
         unresolved(rs, at(rs, n)->a, at(rs, n)->tok);
@@ -389,10 +389,11 @@ static uint32_t builtin_at(struct resolver* rs, uint32_t head) {
 
 /* Whether the builtin s, which a call's head names (builtin_at), reads a
  * type from its arguments, as the checker's type_from_exprs does
- * (lang/call.c): channel, endpoint, decode, load and the empty values vec,
- * fix and bound. 0 for no, 1 when the type is the first argument, 2 when a
- * count stands before it (fix n T, bound n T). */
-static int types_follow(struct resolver* rs, uint32_t s, uint32_t head) {
+ * (lang/call.c): channel, endpoint, decode, load and the empty values
+ * buffer and arr. 0 for no, 1 when the type is the first argument, 2 when
+ * a count may stand before it, as after arr and buffer in a type
+ * (buffer Item, buffer n Item, arr n Item). */
+static int types_follow(uint32_t s) {
     if (s == 0) {
         return 0;
     }
@@ -404,29 +405,113 @@ static int types_follow(struct resolver* rs, uint32_t s, uint32_t head) {
         case SB_FRAMES:
         case SB_INPUTS:
         case SB_LOAD:        return 1;
-        case SB_EMPTY:       return tok_word(rs, at(rs, head)->tok, "vec") ? 1 : 2;
+        case SB_EMPTY:       return 2;
         default:             return 0;
     }
 }
 
 static void walk(struct resolver* rs, uint32_t n);
 
+/* Whether the argument a, which walk has resolved, is a count after arr or
+ * buffer: a literal, or a name of a constant (lang/const.c
+ * const_is_count, which the checker asks of the same node). */
+static int count_arg(struct resolver* rs, uint32_t a) {
+    if (at(rs, a)->kind == N_INT) {
+        return 1;
+    }
+    if (at(rs, a)->kind != N_NAME || rs->u->toks[at(rs, a)->tok].kind != T_UPPER) {
+        return 0;
+    }
+    uint32_t d = rs->u->tok_def[at(rs, a)->tok];
+    return d != 0 && d != UINT32_MAX && rs->ck->defs[d].kind == D_CONST;
+}
+
+/* Whether the argument a, after arr or buffer and not yet walked, is meant
+ * as the count though it is none, as the checker's const_miscount says: a
+ * lower-case name with no qualifier that is no type word, which no type
+ * is, before an argument that begins a type, a type's name or a type
+ * word. An upper-case name that finds a constant by the rule begins none
+ * (lang/const.c type_begins says why); one with a qualifier or a full name,
+ * "lib.DEPTH" or "@DEPTH", is taken to begin one, since only its walk
+ * resolves it, so that the two passes read such a run apart, which changes
+ * nothing: the checker refuses item either way, with one message, and every
+ * argument is walked once. */
+static int miscount_arg(struct resolver* rs, uint32_t a) {
+    const struct node* x = at(rs, a);
+    if (x->kind != N_NAME || x->a != 0 || rs->u->toks[x->tok].kind != T_LOWER
+        || rs->u->toks[x->tok].full || type_word_at(rs->ck, x->tok) || x->next == 0)
+    {
+        return 0;
+    }
+    const struct node* y = at(rs, x->next);
+    uint32_t           kind = rs->u->toks[y->tok].kind;
+    if (y->kind != N_NAME) {
+        return 0;
+    }
+    if (kind == T_UPPER) {
+        uint32_t d =
+            y->a == 0 && !rs->u->toks[y->tok].full
+                ? lookup_up(rs, text(rs, y->tok), length(rs, y->tok))
+                : 0;
+        return d == 0 || rs->ck->defs[d].kind != D_CONST;
+    }
+    return kind == T_LOWER && y->a == 0 && !rs->u->toks[y->tok].full
+        && type_word_at(rs->ck, y->tok);
+}
+
 /* The arguments that are one type written as an expression, from a: the
  * run the checker's type_from_exprs reads (lang/call.c), word for word.
  * Each is walked as the name it is, but for the word after cap, which is
  * a kind. Returns the argument after the type. Past the type, "cap OFF"
- * is a local and a constant again ("load int cap OFF"). */
-static uint32_t type_run(struct resolver* rs, uint32_t a) {
+ * is a local and a constant again ("load int cap OFF"). counted says that
+ * a count may stand at a, as one may after arr and buffer: a literal or a
+ * name walk finds a constant by is the count, anything else the element
+ * type, so that in "channel arr Item DEPTH" the run is "arr Item" and in
+ * "channel arr N Item" it is all three; where names are resolved, since
+ * the text alone does not say which. A name miscount_arg takes is a count
+ * too, which the checker refuses. A word of the run is the word whatever
+ * local has its name (lang.md 2, "Types"), so it is no local's reference:
+ * the hash writes it as the word (lang/hash.c put_name). */
+static uint32_t type_run(struct resolver* rs, uint32_t a, int counted) {
     static const char* const cons[] = {
-        "arr", "vec", "view", "ref", "link", "opt", "wchan", "rchan", "packed", "task", "prog",
+        "view", "ref", "link", "opt", "wchan", "rchan", "packed", "task", "prog",
     };
     /* Bound: every turn consumes an argument or returns. */
-    while (a != 0 && at(rs, a)->kind == N_NAME) {
-        uint32_t tok = at(rs, a)->tok;
+    while (a != 0) {
         uint32_t next = at(rs, a)->next;
+        if (counted) {
+            counted = 0;
+            if (at(rs, a)->kind == N_INT) {
+                a = next; /* the count; the element type follows */
+                continue;
+            }
+            if (miscount_arg(rs, a)) {
+                walk(rs, a); /* meant as the count: the checker refuses it */
+                a = next;
+                continue;
+            }
+            const struct node* x = at(rs, a);
+            if (x->kind == N_FIELD
+                || (x->kind == N_NAME && (x->a != 0 || rs->u->toks[x->tok].kind == T_UPPER)))
+            {
+                walk(rs, a); /* a qualified name is one node once walked (walk_chain) */
+                if (count_arg(rs, a)) {
+                    a = next;
+                    continue;
+                }
+                return next; /* the element type's name, or what the checker refuses */
+            }
+        }
+        if (at(rs, a)->kind != N_NAME) {
+            return a;
+        }
+        uint32_t tok = at(rs, a)->tok;
         int      qualified = at(rs, a)->a != 0;
         int      more = 0;
         walk(rs, a);
+        if (rs->u->toks[tok].kind == T_LOWER && !qualified) {
+            rs->u->tok_local[tok] = 0; /* the word, not a local of its name */
+        }
         if (rs->u->toks[tok].kind != T_LOWER || qualified || rs->u->tok_def[tok] != 0) {
             return next; /* a type's name, or a definition, which the checker refuses */
         }
@@ -435,12 +520,9 @@ static uint32_t type_run(struct resolver* rs, uint32_t a) {
         }
         if (more) {
             a = next; /* its argument is a type */
-        } else if (tok_word(rs, tok, "fix") || tok_word(rs, tok, "bound")) {
-            if (next == 0) {
-                return 0;
-            }
-            walk(rs, next); /* the count */
-            a = at(rs, next)->next;
+        } else if (tok_word(rs, tok, "arr") || tok_word(rs, tok, "buffer")) {
+            a = next; /* a count, or its argument */
+            counted = 1;
         } else if (tok_word(rs, tok, "cap")) {
             if (next == 0 || at(rs, next)->kind != N_NAME) {
                 return next;
@@ -584,15 +666,11 @@ static void walk(struct resolver* rs, uint32_t n) {
             break;
         case N_CALL: {
             uint32_t s = builtin_at(rs, e->a);
-            int      types = types_follow(rs, s, e->a);
+            int      types = types_follow(s);
             uint32_t a = e->b;
             walk(rs, e->a);
-            if (types == 2 && a != 0) {
-                walk(rs, a); /* the count of fix n T */
-                a = at(rs, a)->next;
-            }
             if (types != 0) {
-                a = type_run(rs, a);
+                a = type_run(rs, a, types == 2);
             }
             for (; a != 0; a = at(rs, a)->next) {
                 if (at(rs, a)->kind == N_BLOCK) {

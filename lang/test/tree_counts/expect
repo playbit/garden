@@ -1,0 +1,6 @@
+$ cc app.main
+= 0
+$ full app.Rows
+= 0
+-- before the dot of a later word
+type Rows = rec a arr @app.deep.inner.K byte, b buffer @app.deep.inner.K byte, n int;

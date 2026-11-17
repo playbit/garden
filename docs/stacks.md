@@ -427,7 +427,7 @@ many pages). `tests/stack` takes the numbers; the full table is
   nothing, so `sv` does not pre-populate.
 - **Pages per fault stays 1.** The page-in is a twentieth of what a
   fresh page costs anyway; a value of a hundred bytes takes one page and
-  not four; and the number to revisit is A5's, where the fill of a `vec
+  not four; and the number to revisit is A5's, where the fill of a `buffer
   byte` is in the measurement with the faults.
 
 ## 8) Decisions

@@ -788,7 +788,7 @@ static void body_type(struct hasher* h, uint32_t d) {
 
 /* A constant of a rec, after the reference to the rec put_type wrote: each
  * field's folded value in field order (lang/const.c), a scalar's as a
- * scalar constant's value is written, a bound's bytes as a string, and a
+ * scalar constant's value is written, a buffer n byte's bytes as a string, and a
  * prog as prog f is, X_PROG and a reference to the program's instance, or
  * X_NONE for the zero prog a construction left out. So its code hash
  * changes with the rec, a field's value and the program's code hash, and

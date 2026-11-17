@@ -268,10 +268,9 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
         const char* word;
         uint8_t     kind;
     } cons[] = {
-        { "arr", TY_ARR },     { "vec", TY_VEC },   { "view", TY_VIEW },     { "ref", TY_REF },
-        { "link", TY_LINK },   { "opt", TY_OPT },   { "packed", TY_PACKED }, { "wchan", TY_WCHAN },
-        { "rchan", TY_RCHAN }, { "task", TY_TASK }, { "cap", TY_CAP },       { "fix", TY_FIX },
-        { "bound", TY_BOUND }, { "prog", TY_PROG },
+        { "arr", TY_ARR },     { "buffer", TY_VEC }, { "view", TY_VIEW },     { "ref", TY_REF },
+        { "link", TY_LINK },   { "opt", TY_OPT },    { "packed", TY_PACKED }, { "wchan", TY_WCHAN },
+        { "rchan", TY_RCHAN }, { "task", TY_TASK },  { "cap", TY_CAP },       { "prog", TY_PROG },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (tok_is(ck, tok, cons[i].word)) {
@@ -279,6 +278,14 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
         }
     }
     return TY_NONE;
+}
+
+int type_word_at(const struct checker* ck, uint32_t tok) {
+    return scalar_of_word(ck, tok) != 0 || con_of_word(ck, tok) != TY_NONE;
+}
+
+uint8_t type_counted(uint8_t kind) {
+    return kind == TY_ARR ? TY_FIX : TY_BOUND;
 }
 
 /* cap Memory, Channel, Any, Display and Input: the capability kinds of cell/sys.h,
@@ -318,7 +325,7 @@ static uint32_t cap_of_name(struct checker* ck, uint32_t n) {
 
 /* A single upper-case letter that no definition names is a type variable
  * of the function whose signature it is in (lang.md 2: "fn filter xs view
- * T, keep (fn T -> bool) -> vec T"). Decision: one letter, so that a
+ * T, keep (fn T -> bool) -> buffer T"). Decision: one letter, so that a
  * misspelled type name is an error rather than a silent generic. In a body
  * it is the instance's binding. */
 static uint32_t type_variable(struct checker* ck, uint32_t tok) {
@@ -351,7 +358,7 @@ static uint32_t type_variable(struct checker* ck, uint32_t tok) {
 }
 
 /* A named type that its own body reaches with no rec or enum in between
- * holds itself and has no layout, "type A = vec A;": said at it, as the
+ * holds itself and has no layout, "type A = buffer A;": said at it, as the
  * stacks pass says it of a rec (E025). */
 static void named_cycle(struct checker* ck, uint32_t d) {
     uint32_t saved_def = ck->def;
@@ -448,7 +455,7 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
                 return TY_ERR;
             }
             uint32_t elem = resolve_type(ck, t->b);
-            return type_new(ck, con_of_word(ck, t->tok), elem, count);
+            return type_new(ck, type_counted(con_of_word(ck, t->tok)), elem, count);
         }
         case N_TFN: {
             uint32_t items[FN_PARAMS_MAX];
@@ -703,9 +710,9 @@ uint32_t type_scalar(const struct checker* ck, uint32_t t) {
 
 const char* type_word(uint8_t kind) {
     static const char* const words[TY_KIND_COUNT] = {
-        [TY_ARR] = "arr",     [TY_VEC] = "vec",   [TY_VIEW] = "view",     [TY_REF] = "ref",
-        [TY_LINK] = "link",   [TY_OPT] = "opt",   [TY_PACKED] = "packed", [TY_WCHAN] = "wchan",
-        [TY_RCHAN] = "rchan", [TY_TASK] = "task", [TY_FIX] = "fix",       [TY_BOUND] = "bound",
+        [TY_ARR] = "arr",     [TY_VEC] = "buffer", [TY_VIEW] = "view",     [TY_REF] = "ref",
+        [TY_LINK] = "link",   [TY_OPT] = "opt",    [TY_PACKED] = "packed", [TY_WCHAN] = "wchan",
+        [TY_RCHAN] = "rchan", [TY_TASK] = "task",  [TY_FIX] = "arr",       [TY_BOUND] = "buffer",
         [TY_CAP] = "cap",     [TY_PROG] = "prog",
     };
     if (kind >= TY_INT && kind <= TY_CELL) {
@@ -793,9 +800,10 @@ static void tw_list(struct checker* ck, struct tw* w, uint32_t l, uint32_t depth
 
 static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth) {
     static const char* const con_names[TY_KIND_COUNT] = {
-        [TY_ARR] = "arr ",     [TY_VEC] = "vec ",   [TY_VIEW] = "view ",     [TY_REF] = "ref ",
-        [TY_LINK] = "link ",   [TY_OPT] = "opt ",   [TY_PACKED] = "packed ", [TY_WCHAN] = "wchan ",
-        [TY_RCHAN] = "rchan ", [TY_TASK] = "task ", [TY_FIX] = "fix ",       [TY_BOUND] = "bound ",
+        [TY_ARR] = "arr ",       [TY_VEC] = "buffer ",  [TY_VIEW] = "view ",
+        [TY_REF] = "ref ",       [TY_LINK] = "link ",   [TY_OPT] = "opt ",
+        [TY_PACKED] = "packed ", [TY_WCHAN] = "wchan ", [TY_RCHAN] = "rchan ",
+        [TY_TASK] = "task ",     [TY_FIX] = "arr ",     [TY_BOUND] = "buffer ",
         [TY_PROG] = "prog ",
     };
     static const char* const cap_names[] = {

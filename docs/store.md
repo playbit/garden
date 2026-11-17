@@ -658,7 +658,7 @@ where the hash is, is not read: nothing was released (docs/lang_plan.md
 A8c). An entry whose schema hash is the program's is read as one of the
 program's own type: its size the type's and, of kind 0, its value one of
 the type, every `bool` 0 or 1, every enum's tag one of its variants,
-every `bound`'s length within its capacity, every link on a value of its
+every counted `buffer`'s length within its capacity, every link on a value of its
 type. Of kind 0 and another schema hash, the schema is checked to be
 what the hash says, parsed, compared with the program's and the value
 checked by it and converted into the program's type by the rules of
@@ -676,9 +676,8 @@ every named object's space in one transaction with `SYNC`.
 The shape of a root's type (docs/lang.md 3, "A type that changed"): a
 node per type, in pre-order, its first byte its kind; integers are
 little-endian, and a name is its length, 1 to 255, and its bytes,
-letters, digits and `_`. The kinds are named in the words of
-docs/lang.md 2's second table, to be built in A11, the program's words
-today in brackets:
+letters, digits and `_`. The kinds are named in the program's words,
+docs/lang.md 2, "Types":
 
 | kind | node | after the kind byte |
 |---|---|---|
@@ -686,10 +685,10 @@ today in brackets:
 | 12 | `prog T`, 32 bytes | nothing: `T` is not stored, as no code depends on it |
 | 16 | `rec` | a count of fields, 2 bytes, then each field's name and its type's node |
 | 17 | `enum` | a count of variants, 2 bytes, at least 1, then each variant's name, its count of fields, 2 bytes, and the fields as a rec's |
-| 18 | `arr n T` (`fix n T`) | `n`, 4 bytes, at least 1, then `T`'s node |
-| 19 | `buffer n T` (`bound n T`) | `n`, 4 bytes, at least 1, then `T`'s node |
+| 18 | `arr n T` | `n`, 4 bytes, at least 1, then `T`'s node |
+| 19 | `buffer n T` | `n`, 4 bytes, at least 1, then `T`'s node |
 | 20 | `arr T` | `T`'s node |
-| 21 | `buffer T` (`vec T`) | `T`'s node |
+| 21 | `buffer T` | `T`'s node |
 | 22 | `opt T` | `T`'s node |
 | 23 | `link T` | `T`'s node |
 | 24 | `packed T` | `T`'s node, an enum |
@@ -708,8 +707,8 @@ an enum a byte tag, then at the alignment of its widest variant a union
 of the variants that have fields, each a struct of them, an enum whose
 variants have none one byte; an `opt` of a `link` the link, 0 its
 `None`, an `opt` of any other a byte tag, 1 for a value, then the value
-at its alignment; a `link` 4 bytes; `fix n T` `n` of `T`; `bound n T` its
-length, 8 bytes, then `n` of `T`; `arr T` and `vec T` their length, 8
+at its alignment; a `link` 4 bytes; `arr n T` `n` of `T`; `buffer n T` its
+length, 8 bytes, then `n` of `T`; `arr T` and `buffer T` their length, 8
 bytes, then the elements; `packed T` the enum cut at the end of its live
 variant (docs/lang.md 3, "What the emitter settled"). `lib/schema.c`
 lays it out, and the compiler holds that layout to C's by a static
@@ -735,7 +734,7 @@ that at the header's offset:
 | 56 | 8 | | zero |
 | 64 | s | schema | the root's schema, as its entry's |
 | 64 + s | | | zero to the offset |
-| offset | | value | the root's value, laid out as the schema's type is (above), a variable-size value as docs/lang.md 3, "What the emitter settled", says: an `arr` or `vec` its length, 8 bytes, then its elements; a rec its fixed fields, then its one variable-size field; a `packed` value the enum's layout cut at the end of the live variant. A `link` is 4 bytes, the offset from its own field to its target, 0 for `None` |
+| offset | | value | the root's value, laid out as the schema's type is (above), a variable-size value as docs/lang.md 3, "What the emitter settled", says: an `arr` or `buffer` without a count its length, 8 bytes, then its elements; a rec its fixed fields, then its one variable-size field; a `packed` value the enum's layout cut at the end of the live variant. A `link` is 4 bytes, the offset from its own field to its target, 0 for `None` |
 
 Version 1, with no schema and the value at 64, is not read: nothing was
 released (docs/lang_plan.md A8c); a development start gives the root a

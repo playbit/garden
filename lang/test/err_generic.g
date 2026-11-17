@@ -4,5 +4,5 @@
 -- types in one call, and a result the arguments do not determine.
 fn same a T, b T -> bool = true;
 fn g x int, y float -> bool = same x y;
-fn mk -> vec T = vec T;
+fn mk -> buffer T = buffer T;
 fn k = { let v = mk (); };

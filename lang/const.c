@@ -6,7 +6,7 @@
  * expression of literals, other constants and the operators, folded here
  * with checked arithmetic, so that an overflow or a division by zero in it
  * is a compile error naming the constant rather than a fault at run time.
- * T may also be a rec whose fields are scalars, bound n byte and prog T,
+ * T may also be a rec whose fields are scalars, buffer n byte and prog T,
  * and e a construction of it, each field folded (docs/source.md 11: an
  * App). A constant has no storage and no address: the emitter writes the
  * folded value as a C literal where the name stands (lang/cexpr.c), and
@@ -384,7 +384,7 @@ static uint32_t rec_fields(const struct checker* ck, uint32_t t) {
     return at(ck, at(ck, ck->defs[ck->types[t].a].node)->a)->a;
 }
 
-/* The string literal a bound n byte field's value v is: v itself, or the
+/* The string literal a buffer n byte field's value v is: v itself, or the
  * literal of the string constant v names; 0 for anything else. */
 static uint32_t str_node(struct checker* ck, uint32_t v) {
     if (at(ck, v)->kind == N_STR) {
@@ -460,18 +460,18 @@ static int fold_field(struct checker* ck, uint32_t f, uint32_t ft, uint32_t v, u
 }
 
 /* A constant of a rec (docs/source.md 11): each field of the rec a scalar,
- * a bound n byte or a prog T, and the value a construction of it, checked
- * as any construction is but that a bound n byte field takes a string
+ * a buffer n byte or a prog T, and the value a construction of it, checked
+ * as any construction is but that a buffer n byte field takes a string
  * (X_CONST, lang/call.c check_cons); then each field folded, a scalar as a
  * scalar constant's value, a string of at most n bytes, a prog f.
  * Decision: the folded fields are kept in the checker's table, in field
  * order from def.value, so that the hasher and the layout (lang/hash.c,
  * lang/layout.c) read the value with nothing folded again and nothing
  * allocated: a scalar's bits as def.value keeps a scalar constant's, a
- * bound's string literal (N_STR, its own or a string constant's) and 0 for
- * the empty bound, a prog's instance of the program's root function and 0
+ * buffer's string literal (N_STR, its own or a string constant's) and 0 for
+ * the empty buffer, a prog's instance of the program's root function and 0
  * for the zero prog; a field the construction leaves out is 0, its type's
- * zero. A nested rec, a fix, an enum and every other field wait for a
+ * zero. A nested rec, a counted arr, an enum and every other field wait for a
  * constant that needs one. */
 static void check_const_rec(struct checker* ck, uint32_t d, uint32_t t) {
     struct def*        def = &ck->defs[d];
@@ -629,6 +629,46 @@ void const_cycle(struct checker* ck, uint32_t d) {
 }
 
 /* ---- counts ------------------------------------------------------------- */
+
+int const_is_count(struct checker* ck, uint32_t n) {
+    if (n == 0) {
+        return 0;
+    }
+    if (at(ck, n)->kind == N_INT) {
+        return 1;
+    }
+    if (at(ck, n)->kind != N_NAME || ck->u->toks[at(ck, n)->tok].kind != T_UPPER) {
+        return 0;
+    }
+    uint32_t d = names_lookup(ck, at(ck, n)->tok);
+    return d != 0 && ck->defs[d].kind == D_CONST;
+}
+
+/* Whether a type begins at the argument n: a name of upper case that
+ * names no constant, or a type word with no qualifier. A constant after a
+ * type written as an expression is the builtin's own argument, a channel's
+ * depth or the value decode and load take, so "channel arr item DEPTH" has
+ * item, a type's name mistyped, as its element type, refused as no type.
+ * In a declaration nothing follows a type, so there lang/parse.c type_at
+ * takes any name of upper case to begin one, and "arr item DEPTH" refuses
+ * item as no count. */
+static int type_begins(struct checker* ck, uint32_t n) {
+    if (n == 0 || at(ck, n)->kind != N_NAME || const_is_count(ck, n)) {
+        return 0;
+    }
+    const struct tok* t = &ck->u->toks[at(ck, n)->tok];
+    return t->kind == T_UPPER
+        || (t->kind == T_LOWER && !t->qual && !t->full && type_word_at(ck, at(ck, n)->tok));
+}
+
+int const_miscount(struct checker* ck, uint32_t n) {
+    if (n == 0 || at(ck, n)->kind != N_NAME) {
+        return 0;
+    }
+    const struct tok* t = &ck->u->toks[at(ck, n)->tok];
+    return t->kind == T_LOWER && !t->qual && !t->full && !type_word_at(ck, at(ck, n)->tok)
+        && type_begins(ck, at(ck, n)->next);
+}
 
 uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
     uint64_t v = 0;

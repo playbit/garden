@@ -4,8 +4,8 @@
 -- use, a generic is checked once per distinct use, a block is a function
 -- value typed by the fn parameter it fills, "it" is its one parameter when
 -- it names none, and return from leaves the enclosing definition.
-fn filter xs view T, keep (fn T -> bool) -> vec T = {
-  var out = vec T;
+fn filter xs view T, keep (fn T -> bool) -> buffer T = {
+  var out = buffer T;
   for x in xs { if keep x then push out x; };
   out;
 };
@@ -17,12 +17,12 @@ fn find xs view int, key int -> int = {
   -1;
 };
 fn main = {
-  var xs = vec int;
+  var xs = buffer int;
   push xs 1;
   push xs 2;
   let pos = filter xs { it > 0; };
   let sum = fold xs 0 { a b => a + b; };
-  var fs = vec float;
+  var fs = buffer float;
   push fs 1;
   let big = filter fs { it > 0.5; };
   let total = fold fs 0 { a b => a + b; };

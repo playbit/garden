@@ -9,7 +9,7 @@ global g Pair = @Pair { 1, @K };
 fn a -> int = 1;
 fn b p @Pair -> int = {
   let a = p.x;
-  var buf = fix @K byte;
+  var buf = arr @K byte;
   buf[0] = 1;
   a + @a () + @g.y + int buf[0];
 };

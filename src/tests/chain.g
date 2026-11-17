@@ -1,7 +1,7 @@
 -- tests.chain: a persistent root that grows across boots (docs/lang.md 3,
--- "Persistent roots"; docs/lang_plan.md A8b): a vec that is not
+-- "Persistent roots"; docs/lang_plan.md A8b): a buffer that is not
 -- fixed-size, so the root is an object of its own, a space mapped in the
--- high half that grows as the vec does. Every start walks the chain back
+-- high half that grows as the buffer does. Every start walks the chain back
 -- from its last entry by the links between the entries, checking each,
 -- pushes 100,000 more, 2.4 MB, each linked to the one before, more than a
 -- block, and commits the chain, which waits for the drive. The first
@@ -12,7 +12,7 @@
 -- run: chain: boot 2 committed, 200000 entries
 
 type Entry = rec boot int, n int, prev opt link Entry;
-type Chain = rec boots int, entries vec Entry;
+type Chain = rec boots int, entries buffer Entry;
 
 persist chain Chain;
 

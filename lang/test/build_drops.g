@@ -1,7 +1,7 @@
 -- expect: ok
 -- run: drops: 0
 -- Every place a value holding a handle drops (lang.md 4, "Handles are
--- single-owner"): the elements of a vec given a new value or trimmed, an
+-- single-owner"): the elements of a buffer given a new value or trimmed, an
 -- opt and a rec assigned over, a field assigned over, a value a buffered
 -- channel still holds when its last rchan drops, the result of a task
 -- dropped before it ran, and the bindings at main's exit. Every clone of
@@ -9,17 +9,17 @@
 -- and prints 0; a leaked clone would leave main asleep on the recv and
 -- the cell would end with the deadlock report instead.
 type Holder = rec id int, h wchan int;
-type Box = rec items vec Holder;
+type Box = rec items buffer Holder;
 fn sink h wchan int -> Holder = Holder { 7, h };
 fn main = {
   let tx, rx = channel int;
-  var b = Box { vec Holder };
+  var b = Box { buffer Holder };
   push b.items Holder { 1, clone tx };
   push b.items Holder { 2, clone tx };
-  var hs = vec Holder;
+  var hs = buffer Holder;
   push hs Holder { 3, clone tx };
-  b.items = vec Holder;
-  hs = vec Holder;
+  b.items = buffer Holder;
+  hs = buffer Holder;
   var o = Some (clone tx);
   o = None;
   var r = Holder { 4, clone tx };

@@ -3,7 +3,7 @@
  * check, on a clean unit, and applies four rules of lang.md 2 and 3:
  *
  *  - Stacks. A value is fixed-size, sized (arr, packed: sized at
- *    construction, then frozen) or growable (vec). Every variable-size
+ *    construction, then frozen) or growable (buffer). Every variable-size
  *    local, parameter copied in and temporary has a data stack of its own
  *    while it is live, so the growable one on it is always on top. An
  *    instance's stacks are numbered from its base, its callees' bases
@@ -151,11 +151,12 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
  * defines one; a link is a 4-byte offset; a view is 16 bytes; a prog is a
  * code hash, 32 bytes whatever it speaks. A4 emits C that matches, and the
  * message descriptors below are offsets in it.
- * Decision: a vec, arr or bound element may not grow (a value grows only
+ * Decision: an arr or buffer element may not grow (a value grows only
  * on top of its stack), a rec or variant holds at most one growable part,
- * and a bound's element is fixed-size, since its capacity is inline.
- * Decision (A5): the element of a fix, arr or vec is fixed-size too, so
- * that every element is at a constant offset and indexable; a vec of
+ * and a counted buffer's element is fixed-size, since its capacity is
+ * inline. Decision (A5): the element of an arr or a buffer without a
+ * count is fixed-size too, so that every element is at a constant offset
+ * and indexable; a buffer of
  * variable-size elements, iterated and not indexed, comes with the first
  * program that needs one (docs/lang_plan.md A6). */
 static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uint32_t depth) {
@@ -210,7 +211,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             tinfo_scalar(info, 4);
             info->has_link = 1;
             break;
-        case TY_PROG: /* a program's code hash, laid out as a fix 32 byte is */
+        case TY_PROG: /* a program's code hash, laid out as an arr 32 byte is */
             tinfo_scalar(info, 1);
             info->size = 32;
             break;
@@ -290,7 +291,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
 }
 
 /* Bounded by TINFO_DEPTH_MAX through definitions; a type that holds
- * itself without a link or vec between has no layout and is reported. */
+ * itself without a link or buffer between has no layout and is reported. */
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth) {
     struct tinfo* info = &st->tinfo[t];
     if (info->state == 2) {
@@ -406,8 +407,9 @@ static uint32_t first_ref(struct stacks* st, uint32_t t, uint32_t depth) {
 }
 
 /* The capability offsets of t at base, into m. A capability counts only at
- * a fixed offset: in a rec, a fix, an opt cap, before any variable-size
- * field. Decision: one inside an enum, arr, vec, packed or bound is
+ * a fixed offset: in a rec, a counted arr, an opt cap, before any
+ * variable-size field. Decision: one inside an enum, an arr without a
+ * count, a buffer or a packed is
  * refused, since sv reads the descriptor without reading the value. */
 static void desc_walk(
     struct stacks* st, struct msg* m, uint32_t msgt, uint32_t t, uint32_t base, uint32_t depth) {

@@ -148,8 +148,8 @@ is over boots. The entry has the method and the spread.
 | 16 MiB written into a buffer from a client in the language, after the first | 2,102 to 2,707 MiB/s | 2026-11-12 | [m7-a2-wgpu](m7-a2-wgpu.md) |
 | 16 MiB of a buffer mapped and read by a client in the language, after the first | 3,635 to 3,777 MiB/s | 2026-11-12 | [m7-a2-wgpu](m7-a2-wgpu.md) |
 | **The app language** | | | |
-| a `push` on a `vec byte`, the pages mapped | 1.13 to 1.20 ns | 2026-11-07 | [lang-a5-growable-values](lang-a5-growable-values.md) |
-| a `push` on a persistent root's `vec byte`, its blocks written since the last commit; clean since it | 1.08 to 1.15 ns; 1.50 to 1.53 ns | 2026-11-13 | [lang-a8b-growable-roots](lang-a8b-growable-roots.md) |
+| a `push` on a `buffer byte`, the pages mapped | 1.13 to 1.20 ns | 2026-11-07 | [lang-a5-growable-values](lang-a5-growable-values.md) |
+| a `push` on a persistent root's `buffer byte`, its blocks written since the last commit; clean since it | 1.08 to 1.15 ns; 1.50 to 1.53 ns | 2026-11-13 | [lang-a8b-growable-roots](lang-a8b-growable-roots.md) |
 | a megabyte of `push` into a block a persistent root's space did not have, its grow, map and first load | 3.37 to 3.58 ms | 2026-11-13 | [lang-a8b-growable-roots](lang-a8b-growable-roots.md) |
 | a start's read of a persistent root's entry, warm: of the program's schema; of an earlier form, walked; of a later form, its fields kept | 31.2 to 43.2 ns; 308 to 326 ns; 128 to 129 µs | 2026-11-13 | [lang-a8c-schema](lang-a8c-schema.md) |
 | a start's rewrite of a persistent root's object of an earlier form, 200,000 elements of 24 bytes into 32 | 60.3 to 63.7 ms | 2026-11-13 | [lang-a8c-objects](lang-a8c-objects.md) |

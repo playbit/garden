@@ -25,7 +25,7 @@ fn main = {
   print "sized: boot " boots " left " squares.len " squares, the last " last ", a shape of area " (area ()) " and ";
   match label { Num n => print "the label of length " n "\n"; Str s => print "the label " s "\n"; };
   boots = boots + 1;
-  var xs = vec int;
+  var xs = buffer int;
   let n = boots * 1000;
   for i in 0..n { push xs (i * i); };
   squares = copy xs[0..xs.len];

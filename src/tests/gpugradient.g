@@ -81,15 +81,15 @@ fn gradient g ref wgpu.Gpu, it wgpu.Surface = {
   let adapter = try wgpu.requestadapter g;
   let dev = try wgpu.adapter.requestdevice g adapter;
   let module = wgpu.device.createshadermodule g dev GRADIENT;
-  var buffers = fix 1 wgpu.VertexBufferLayout;
-  var attributes = fix 1 wgpu.VertexAttribute;
-  var targets = fix 1 wgpu.ColorTargetState;
+  var buffers = arr 1 wgpu.VertexBufferLayout;
+  var attributes = arr 1 wgpu.VertexAttribute;
+  var targets = arr 1 wgpu.ColorTargetState;
   targets[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_BGRA8UNORM, writemask = wgpu.COLOR_WRITE_ALL };
   let desc = wgpu.RenderPipelineDescriptor { vertex = module, fragment = module };
   let pipeline = wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1];
   let uniform = wgpu.device.createbuffer g dev wgpu.BufferDescriptor { 16, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST };
   let layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0;
-  var entries = fix 1 wgpu.BindGroupEntry;
+  var entries = arr 1 wgpu.BindGroupEntry;
   entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 16 };
   let group = wgpu.device.createbindgroup g dev layout entries[0..1];
   let queue = wgpu.device.getqueue g dev;
@@ -104,7 +104,7 @@ fn gradient g ref wgpu.Gpu, it wgpu.Surface = {
   var last = 0;
   var gaps = 0;
   var longest = 0;
-  var where = fix 8 int;
+  var where = arr 8 int;
   let t0 = ticks ();
   for k in 0..FRAMES {
     draw g scene (start + k);
@@ -136,7 +136,7 @@ fn draw g ref wgpu.Gpu, scene Scene, k int = {
   let texture = wgpu.surface.getcurrenttexture g scene.surface;
   let view = wgpu.texture.createview g texture;
   let encoder = wgpu.device.createcommandencoder g scene.device;
-  var attachments = fix 1 wgpu.RenderPassColorAttachment;
+  var attachments = arr 1 wgpu.RenderPassColorAttachment;
   attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE };
   let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1];
   wgpu.renderpass.setpipeline g pass scene.pipeline;

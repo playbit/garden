@@ -6,8 +6,8 @@ const OFF int = 4;
 -- The same where a type is written as an expression.
 fn chan n Memory -> int = { let tx, rx = channel cap Memory; drop tx; drop rx; n.a; };
 
--- vec is lib.vec here, a function, so it is no type word.
-fn hidden m view byte -> bool = if let v = decode vec byte m then true else false;
+-- buffer is lib.buffer here, a function, so it is no type word.
+fn hidden m view byte -> bool = if let v = decode buffer byte m then true else false;
 
 -- After cap, Memory is the capability kind, not lib.Memory beside it.
 fn kind m cap Memory, n Memory -> int = n.a;
@@ -26,5 +26,5 @@ fn local n Memory -> int = {
 -- the constant.
 fn off cap view byte -> int = load int cap OFF;
 
-fn vec x int -> int = x;
+fn buffer x int -> int = x;
 fn write x int -> int = x;

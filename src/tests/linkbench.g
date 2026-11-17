@@ -26,17 +26,17 @@
 
 type Item = rec key int, next opt link Item;
 type Twin = rec key int, next i32;
-type Chain = rec items fix 65000 Item;
-type Plain = rec items fix 65000 Twin;
+type Chain = rec items arr 65000 Item;
+type Plain = rec items arr 65000 Twin;
 
 persist chain Chain;
 persist plain Plain;
 persist again Plain;
 
-type Long = rec items fix 16000 Item;
-type Wide = rec items fix 16000 Twin;
-type Batch = rec items fix 240 Item;
-type Flat = rec items fix 240 Twin;
+type Long = rec items arr 16000 Item;
+type Wide = rec items arr 16000 Twin;
+type Batch = rec items arr 240 Item;
+type Flat = rec items arr 240 Twin;
 
 fn main = {
   let freq = hz ();
@@ -50,8 +50,8 @@ fn main = {
     again.items[i].next = i32 8;
   };
   let rounds = 30;
-  var sums = fix 3 int;
-  var best = fix 3 int;
+  var sums = arr 3 int;
+  var best = arr 3 int;
   for k in 0..3 { best[k] = 1000000000000; };
   for r in 0..rounds {
     for j in 0..3 {
@@ -73,8 +73,8 @@ fn main = {
     decodes "links" (longs bytes[0..256000] 200) freq;
     decodes "numbers" (wides bytes[0..256000] 200) freq;
   };
-  var b = Batch { fix 240 Item };
-  var f = Flat { fix 240 Twin };
+  var b = Batch { arr 240 Item };
+  var f = Flat { arr 240 Twin };
   for i in 0..239 { b.items[i].next = ref b.items[i + 1]; f.items[i].next = i32 8; };
   let bw, br = channel Batch 1;
   let fw, fr = channel Flat 1;

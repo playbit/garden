@@ -1,7 +1,7 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a to A8c, B1 and B2 are built; A8e to A8g, A9, A10,
-A11 and A12 to A12c are not.
+Status: A1 to A7, A8a to A8c, A11, B1 and B2 are built; A8e to A8g, A9,
+A10 and A12 to A12c are not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
 makes it the app language: new apps are written in it, and the C apps
@@ -1042,14 +1042,14 @@ which build what [docs/source.md](source.md) specifies.
 
 ### A11 The array words
 
-The design is docs/lang.md 2, "Types", its second table.
+The design is docs/lang.md 2, "Types".
 
 - **Builds:** `vec T` under the word `buffer T`; `fix n T` as `arr n T`
   and `bound n T` as `buffer n T`, the count before the element type,
   where `fix` and `bound` have it. Nothing else changes: a counted `arr`
   has no length in front, as a `fix` has none; a counted `buffer` is
   full at its count, and the `push` past it ends the cell as a `bound`'s
-  does (`bound full`); both `buffer`s have the operations `vec` and
+  did, the line now `buffer full`; both `buffer`s have the operations `vec` and
   `bound` share, `push`, `trim` and the assignment of a whole value.
   `push` keeps its name and its form. A count may be a constant, as
   today, and so may a channel's depth, so `channel arr Item DEPTH` is
@@ -1062,6 +1062,22 @@ The design is docs/lang.md 2, "Types", its second table.
   byte what it was.
 - **Deletes:** the words `vec`, `fix` and `bound`, which no longer
   parse, and the first table's rows for them.
+- **Done** (rsms/garden#208). In a type the parser takes a name after
+  `arr` or `buffer` as the count when a type follows it, since nothing
+  that follows a whole type begins one (`lang/parse.c`, `at_count`), and
+  the checker holds it to a constant; where a type is written as an
+  expression the resolver and the checker take the name as the count
+  when it resolves to a constant and as the element type when it does
+  not (`lang/resolve.c`, `type_run`; `lang/call.c`, `type_from_exprs`;
+  `lang/const.c`, `const_is_count`). `lang/test/build_counts.g`,
+  `err_counts.g` and `tree_typewords/` hold each place and the names a
+  type word leaves free. The C of every program is what it was but for
+  a type's name where the C prints one, the runtime's comment over
+  `g_write`, and `buffer full`; a program's code hash changed where it
+  writes one of the words as an expression, which the prelude's
+  printers do (`arr 20 byte`). The stored form did not change: A8c's
+  schema had the kinds of the new words from its first form, and a
+  store written before the step reads back after it.
 
 ### A12 `slice T` and `str`
 
@@ -1089,7 +1105,7 @@ The design is docs/lang.md 3, "Slices". Three steps.
   report's count.
 - **Measured:** a `str` argument against an `arr byte` copied onto the
   parameter's stack, and a copy of a `buffer` of records with slices
-  against the same records with `bound`s.
+  against the same records with counted `buffer`s.
 - **Deletes:** the literal as an `arr byte` copied at its binding, and
   `const NAME arr byte = "..."`, which becomes `const NAME str`.
 
@@ -1114,7 +1130,7 @@ The design is docs/lang.md 3, "Slices". Three steps.
   the cell with its line and leaves the entry as it was; an object
   whose slices were replaced says how many bytes of it are dead.
 - **Measured:** the start and the commit of a root with slices against
-  the same bytes in `bound`s, as docs/measurements/lang-link-check.md
+  the same bytes in counted `buffer`s, as docs/measurements/lang-link-check.md
   did for links.
 
 #### A12c Slices across cells

@@ -103,7 +103,7 @@ void param_copy(
     copy_line(em, type, v, src);
 }
 
-/* The empty value: an arr or vec of length 0; a rec, opt or enum with its
+/* The empty value: an arr or buffer of length 0; a rec, opt or enum with its
  * fixed prefix cleared (the first variant, None) and its variable-size
  * part empty, so that no byte read by a copy is indeterminate. */
 void vzero(struct emitter* em, uint32_t t, const char* dst) {
@@ -219,7 +219,7 @@ static void vemit_some(struct emitter* em, uint32_t v, const char* dst, uint32_t
     vemit(em, v, part, ty(em, want)->a);
 }
 
-/* A call in a value position: Some, an empty vec, or a result. */
+/* A call in a value position: Some, an empty buffer, or a result. */
 static void vemit_call(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
     const struct node* e = at(em, n);
     uint32_t           tok = at(em, e->a)->tok;
@@ -321,8 +321,8 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
 /* ---- push, trim, map ------------------------------------------------------- */
 
 /* push xs v -> ref T (lang.md 2): the element written past the end, into a
- * vec on its stack, where the runtime maps the page, or into a bound with
- * room; then the length. The reference is to the new element. */
+ * buffer on its stack, where the runtime maps the page, or into a counted
+ * buffer with room; then the length. The reference is to the new element. */
 void xpush(struct emitter* em, uint32_t n, char* out) {
     uint32_t xs = at(em, n)->b;
     uint32_t v = at(em, xs)->next;
@@ -349,7 +349,7 @@ void xpush(struct emitter* em, uint32_t n, char* out) {
         lvalue(em, p, xt, b);
         eline(em, "if (!(%s.len < %u)) {", b, ty(em, xt)->b);
         em->indent++;
-        emit_fail(em, "bound full");
+        emit_fail(em, "buffer full");
         eclose(em);
         snprintf(init, sizeof init, "&%s.b[%s.len]", b, b);
         temp_c(em, pt, init, out);
@@ -361,7 +361,7 @@ void xpush(struct emitter* em, uint32_t n, char* out) {
         xemit(em, v, val);
         coerce(em, val, ntype(em, v), elem, val);
         eline(em, "%s = %s;", slot, val);
-        consume(em, v); /* the vec holds the handles now */
+        consume(em, v); /* the buffer holds the handles now */
     }
     if (ty(em, xt)->kind == TY_VEC) {
         eline(em, "%s->len += 1;", p);
@@ -372,7 +372,7 @@ void xpush(struct emitter* em, uint32_t n, char* out) {
 
 /* trim xs: the value is empty again and the pages of its stack above its
  * header go back to the pool (cell_stack_trim); the references into it
- * the checker refused to keep live (E022). A bound only empties. */
+ * the checker refused to keep live (E022). A counted buffer only empties. */
 void xtrim(struct emitter* em, uint32_t n) {
     uint32_t xs = at(em, n)->b;
     uint32_t xt;

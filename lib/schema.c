@@ -248,8 +248,8 @@ static void put_name(struct line* l, const struct schema* s, uint32_t x) {
     put(l, (const char*)s->bytes + s->nodes[x].name, s->nodes[x].name_len);
 }
 
-/* A node's kind in the program's words (docs/lang.md 2, the first table,
- * until A11 renames them), a count with it. */
+/* A node's kind in the program's words (docs/lang.md 2, "Types"), a count
+ * with it. */
 static void put_kind(struct line* l, const struct schema* s, uint32_t x) {
     const struct schema_node* a = &s->nodes[x];
     static const char* const  scalar[] = {
@@ -259,15 +259,15 @@ static void put_kind(struct line* l, const struct schema* s, uint32_t x) {
         case SCHEMA_REC:  puts0(l, "a rec"); return;
         case SCHEMA_ENUM: puts0(l, "an enum"); return;
         case SCHEMA_ARRN:
-            puts0(l, "fix ");
+            puts0(l, "arr ");
             putu(l, a->n);
             return;
         case SCHEMA_BUFN:
-            puts0(l, "bound ");
+            puts0(l, "buffer ");
             putu(l, a->n);
             return;
         case SCHEMA_ARR:    puts0(l, "arr"); return;
-        case SCHEMA_BUF:    puts0(l, "vec"); return;
+        case SCHEMA_BUF:    puts0(l, "buffer"); return;
         case SCHEMA_OPT:    puts0(l, "opt"); return;
         case SCHEMA_LINK:   puts0(l, "link"); return;
         case SCHEMA_PACKED: puts0(l, "packed"); return;
@@ -1182,7 +1182,7 @@ static int64_t convert_link(struct conv* c, uint64_t sa, uint64_t sb, uint32_t t
         } else if (nx->kind == SCHEMA_ARRN) {
             oy = k * c->to->nodes[cy].size;
         } else {
-            oy = 8 + k * c->to->nodes[cy].size; /* bound, arr, vec */
+            oy = 8 + k * c->to->nodes[cy].size; /* buffer n T, arr T, buffer T */
         }
         x = cx;
         y = cy;
@@ -1225,7 +1225,7 @@ static void put_tag(struct conv* c, uint64_t sb, uint32_t size, uint8_t tag) {
     }
 }
 
-/* A length of an arr, a vec or a bound at sa, its elements of xs bytes
+/* A length of an arr or a buffer at sa, its elements of xs bytes
  * after it, inside from's n bytes and, at sb with elements of ys, inside
  * cap; written at sb. */
 static int64_t put_len(
@@ -1259,7 +1259,7 @@ static int alike(const struct conv* c, uint32_t x, uint32_t y) {
  * for a variant with no fields, whose enum holds its tag; of a
  * variable-size one, which a packed enum cut at its live variant can be,
  * the tag of an enum, a packed one or an opt, the length of an arr or a
- * vec, and of a rec or a variant nothing, each field checking its own. */
+ * buffer, and of a rec or a variant nothing, each field checking its own. */
 static uint64_t extent(const struct schema_node* x) {
     if (!x->var && x->kind == SCHEMA_VARIANT) {
         return x->count != 0 ? (uint64_t)x->off + x->size : 0; /* no fields: the tag alone */

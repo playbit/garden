@@ -20,7 +20,7 @@
 -- EXIT and the four of every cell's start, STARTED the last (an empty
 -- main costs 5); the same program cost 80 when print wrote each argument.
 const HELLO arr byte = "hello";
-global long fix 4200 byte;
+global long arr 4200 byte;
 fn producer tx wchan int = {
   print "producer: sending\n";
   try send tx 7;

@@ -1206,7 +1206,7 @@ anywhere: no packages, no init system, no shell inside the image.
   with the refusals a program meets as `None`: a `memcreate` of a size
   that is not whole pages and of more than the pool holds, and a `map`
   once its window region is full), `tests.grow`
-  (1 MiB of `push` on a `vec byte`, timed on fresh RAM, after a trim and
+  (1 MiB of `push` on a `buffer byte`, timed on fresh RAM, after a trim and
   with the pages mapped, then the elements read back with and without a
   bounds check; the numbers of
   docs/measurements/lang-a5-growable-values.md), `tests.mapbench` (a
@@ -1319,7 +1319,7 @@ anywhere: no packages, no init system, no shell inside the image.
   roots, each a 56th of the space slots the store leaves, grown until
   `persist r0: grew past its run of 55 blocks of 2 MiB` and a fault
   record) and `tests.rootgrow` (with `incognito=1`: `tests.grow`'s
-  megabyte of `push` on a persistent `vec byte`, into blocks the space
+  megabyte of `push` on a persistent `buffer byte`, into blocks the space
   did not have, over blocks clean since a commit and over blocks
   written since, and a commit with `SYNC` after each; the numbers of
   docs/measurements/lang-a8b-growable-roots.md). Under `fork=` a

@@ -261,7 +261,7 @@ type Boot = rec
   code int,
   flags u32,
   incarnation u32,
-  path fix 232 byte,
+  path arr 232 byte,
   display opt cap Display,
   input opt cap Input,
   memory opt cap Memory,
@@ -390,7 +390,7 @@ type SNode = rec
   srch u32,
   textsize u32,
   reserved u32,
-  resource fix 32 byte;
+  resource arr 32 byte;
 
 -- A ring's record header, struct scene_record.
 type RecordHead = rec size u32, kind u32, seq u64;
@@ -407,7 +407,7 @@ type Resource = rec
   count u32,
   reserved u32,
   size u64,
-  hash fix 32 byte;
+  hash arr 32 byte;
 
 -- What a client sends, struct scene_msg_client: every kind in one layout,
 -- the object of a RING or a RESOURCE in the slot.
@@ -499,7 +499,7 @@ type TreeHeader = rec
   grabcell u32,
   grabnode u32,
   writeus u32,
-  pad fix 48 byte;
+  pad arr 48 byte;
 
 type TreeNode = rec
   cell u32,
@@ -515,7 +515,7 @@ type TreeNode = rec
   scrolly i32,
   reserved u32,
   node SNode,
-  text fix 256 byte;
+  text arr 256 byte;
 
 -- ---- The state: globals, but for the handles, which are main's ----
 
@@ -527,11 +527,11 @@ type TreeNode = rec
 -- and the Input's records; and the channel the forwarders put the
 -- clients' messages into, with the end a new forwarder gets a clone of.
 type Caps = rec
-  txs fix 7 opt wchan arr byte,
-  fw fix 7 opt task int,
-  stops fix 7 opt wchan bool,
-  rings fix 7 opt Mapped,
-  res fix 1344 opt Mapped,
+  txs arr 7 opt wchan arr byte,
+  fw arr 7 opt task int,
+  stops arr 7 opt wchan bool,
+  rings arr 7 opt Mapped,
+  res arr 1344 opt Mapped,
   input opt cap Input,
   tree opt Mapped,
   display cap Display,
@@ -569,7 +569,7 @@ type Node = rec
   fromsy i32,
   startframe u64,
   frames u32,
-  text fix 256 byte;
+  text arr 256 byte;
 
 -- A client: its slot is its tile, for the rest of the run; held is the
 -- bytes of the resources it sent, and informed that it has asked for
@@ -598,7 +598,7 @@ type Client = rec
 type Res = rec
   used bool,
   r Resource,
-  sent fix 7 bool,
+  sent arr 7 bool,
   serial int;
 
 type Stat = rec
@@ -623,11 +623,11 @@ global displayw int = 1;
 
 global displayh int = 1;
 global stay bool = false;
-global clients fix 7 Client = fix 7 Client;
+global clients arr 7 Client = arr 7 Client;
 global seen int = 0;
 global gones int = 0;
-global nodes fix 28672 Node = fix 28672 Node;
-global resources fix 192 Res = fix 192 Res;
+global nodes arr 28672 Node = arr 28672 Node;
+global resources arr 192 Res = arr 192 Res;
 global resourcecount int = 0;
 global resourcesheld int = 0;
 global resourcecaps int = 0;
@@ -651,7 +651,7 @@ global grab Hit = Hit { slot = -1 };
 global focus Hit = Hit { slot = -1 };
 global inputdirtyns u64 = 0;
 global frameinputns u64 = 0;
-global turnbins fix 5 int = fix 5 int;
+global turnbins arr 5 int = arr 5 int;
 global turnus Stat = Stat { };
 global compositeus Stat = Stat { };
 global hitus Stat = Stat { };
@@ -1035,9 +1035,9 @@ fn depthof k int, id u32 -> int = {
 };
 
 -- The walks' stack of node ids, and of their depths.
-global stack fix 4096 u16 = fix 4096 u16;
+global stack arr 4096 u16 = arr 4096 u16;
 
-global stackdepth fix 4096 u16 = fix 4096 u16;
+global stackdepth arr 4096 u16 = arr 4096 u16;
 
 -- The longest chain from id down, id included.
 fn heightof k int, id u32 -> int = {
@@ -1077,14 +1077,14 @@ fn freesubtree k int, id u32 = {
 };
 
 -- The resource of that hash, or -1.
-fn resourceof hash fix 32 byte -> int = {
+fn resourceof hash arr 32 byte -> int = {
   for i in 0..resourcecount {
     if resources[i].used && same resources[i].r.hash hash then return i;
   };
   -1;
 };
 
-fn same a fix 32 byte, b fix 32 byte -> bool = {
+fn same a arr 32 byte, b arr 32 byte -> bool = {
   for i in 0..32 { if a[i] != b[i] then return false; };
   true;
 };
@@ -1231,9 +1231,9 @@ fn hold c ref Caps, k int, r Resource, o Mapped = {
 };
 
 -- The first 8 bytes of a hash in hexadecimal.
-fn hex16 h fix 32 byte -> fix 16 byte = {
+fn hex16 h arr 32 byte -> arr 16 byte = {
   let digits = "0123456789abcdef";
-  var s = fix 16 byte;
+  var s = arr 16 byte;
   for i in 0..8 { s[2 * i] = digits[int (h[i] >> 4)]; s[2 * i + 1] = digits[int (h[i] & 0xF)]; };
   s;
 };
@@ -1258,7 +1258,7 @@ type Walk = rec
   depth int;
 
 -- The walks' stack: a node's next sibling and its first child per level.
-global walks fix 68 Walk = fix 68 Walk;
+global walks arr 68 Walk = arr 68 Walk;
 
 fn max a int, b int -> int = if a > b then a else b;
 

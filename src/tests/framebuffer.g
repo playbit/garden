@@ -79,7 +79,7 @@ type Boot = rec
   code int,
   flags u32,
   incarnation u32,
-  path fix 232 byte,
+  path arr 232 byte,
   display opt cap Display,
   input opt cap Input,
   memory opt cap Memory,

@@ -24,8 +24,8 @@
 /* The App this reader decodes, src/prelude.g's: its code hash, the second
  * hash `lang hash src App` prints, which lang/test.sh holds this to, so
  * that a change to App in src/ without its reader fails make; and its
- * layout, as encode gives it: name, a bound 64 byte, at 0 (a length of 8
- * bytes, then the bytes), about, a bound 256 byte, at 72, main, a prog,
+ * layout, as encode gives it: name, a buffer 64 byte, at 0 (a length of 8
+ * bytes, then the bytes), about, a buffer 256 byte, at 72, main, a prog,
  * at 336, 368 bytes. */
 static const char APP_SCHEMA[] = "47052f10959f4e51466b4d0083da53b7b5f2aad0d939cf215daa610db3397b84";
 #define APP_SIZE      368u
@@ -242,7 +242,7 @@ static int by_name(const void* x, const void* y) {
 /* Bytes of a name or an about as they are, but a control byte, which
  * would break the line, written \x and two digits.
  * Decision: the list is lines, one an app, and a string's escapes may put
- * a line feed into a bound byte; nothing else is changed. */
+ * a line feed into a buffer n byte; nothing else is changed. */
 static void put_text(struct out* out, const uint8_t* s, uint64_t len) {
     for (uint64_t i = 0; i < len; i++) {
         if (s[i] < 0x20 || s[i] == 0x7F) {

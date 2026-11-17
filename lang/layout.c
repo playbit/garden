@@ -33,7 +33,7 @@ static uint32_t scalar_size(uint32_t t) {
 }
 
 /* A field's size and alignment, as C lays out what the emitter declares
- * for it (lang/emit.c ctype): a scalar its C type, a bound n byte
+ * for it (lang/emit.c ctype): a scalar its C type, a buffer n byte
  * "struct { int64_t len; uint8_t b[n]; }", a prog struct g_prog, 32 bytes
  * of alignment 1. 0 for a type no constant's field may have. */
 static int field_layout(const struct checker* ck, uint32_t t, uint64_t* size, uint32_t* align) {
@@ -57,8 +57,8 @@ static int field_layout(const struct checker* ck, uint32_t t, uint64_t* size, ui
 /* Decision: a rec without fields is one byte, the padding byte the
  * emitter declares since C11 has no empty struct, so that the layout is
  * what sizeof says of every rec it covers.
- * Decision: the offsets and sizes are counted in 64 bits, where a bound
- * of n near 2^32 cannot wrap, and a rec of more than UINT32_MAX bytes is
+ * Decision: the offsets and sizes are counted in 64 bits, where a buffer
+ * n byte of n near 2^32 cannot wrap, and a rec of more than UINT32_MAX bytes is
  * not covered: the layout's numbers are 32 bits, as the emitter's
  * assertions print them and an app entry's size field holds them. The
  * store's value, KV_VALUE_MAX, is not this bound: it is the app index's

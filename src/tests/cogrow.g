@@ -1,20 +1,20 @@
--- tests.cogrow: tests.grow's fill of a vec byte to 1 MiB by push, inside
+-- tests.cogrow: tests.grow's fill of a buffer byte to 1 MiB by push, inside
 -- a coroutine started by go, on stacks the coroutine took from the free
 -- list at its start (lang.md 3, "Stacks are a coroutine's"; docs/lang_plan.md
 -- A6b, docs/measurements/lang-a6b-handles.md). Every stack address in the
 -- coroutine is its base plus a number, which is what this measures against
 -- grow.g's constant addresses: first on fresh pages, then after a trim, on
 -- the same pages, then with the pages mapped, the cost of push itself. The
--- vec's length comes back as the task's result. Exit 0.
+-- buffer's length comes back as the task's result. Exit 0.
 -- run: cogrow: 1048576 pushes on fresh RAM: <ticks> ticks, <ns> ns, <n.nn> ns each
 -- run: cogrow: 1048576 pushes after a trim, the page-ins alone: <ticks> ticks, <ns> ns, <n.nn> ns each
 -- run: cogrow: 1048576 pushes with the pages mapped: <ticks> ticks, <ns> ns, <n.nn> ns each
 -- run: cogrow: ok
 
-fn fill xs ref vec byte, n int = { for i in 0..n { push xs 1; }; };
+fn fill xs ref buffer byte, n int = { for i in 0..n { push xs 1; }; };
 
 fn grow n int, freq int -> int = {
-  var xs = vec byte;
+  var xs = buffer byte;
   let t0 = ticks ();
   fill xs n;
   let t1 = ticks ();
@@ -24,7 +24,7 @@ fn grow n int, freq int -> int = {
   fill xs n;
   let t3 = ticks ();
   report "pushes after a trim, the page-ins alone" n (t3 - t2) freq;
-  xs = vec byte;
+  xs = buffer byte;
   let t4 = ticks ();
   fill xs n;
   let t5 = ticks ();

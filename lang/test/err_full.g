@@ -19,6 +19,6 @@ fn i -> int = @ g;
 fn j -> int = @1;
 fn k -> int = g.@h;
 fn l -> int = @fn;
-fn m x fix @4 byte = 1;
+fn m x arr @4 byte = 1;
 type Pair = rec a int, b int;
 fn n -> int = Pair { @a = 1, b = 2 }.a;

@@ -368,8 +368,9 @@ static void place_grow(struct emitter* em, uint32_t base_type, char* base, const
     strcat(base, suffix);
 }
 
-/* An arr or vec is a pointer to its length, with the elements following
- * it in memory (lang.md 3); a bound and a fix hold theirs inline. */
+/* An arr or buffer without a count is a pointer to its length, with the
+ * elements following it in memory (lang.md 3); one with a count holds
+ * them inline. */
 int view_parts(struct emitter* em, const char* s, uint32_t t, char* data, char* len) {
     char cb[CX_MAX];
     switch (ty(em, t)->kind) {
@@ -477,7 +478,7 @@ static void xfield(struct emitter* em, uint32_t n, char* out) {
  * <= len checked: every index is bounds-checked (lang.md 5; the removal
  * of checks a linear fact proves waits for a measurement that finds one
  * worth removing, docs/measurements/lang-a5-growable-values.md). The base
- * is a fix, a bound, a view, an arr or a vec, through a reference or not;
+ * is an arr, a buffer or a view, through a reference or not;
  * every element is fixed-size (lang/stacks.c), so an element is an lvalue. */
 static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32_t* decl) {
     const struct node* e = at(em, n);
@@ -1050,7 +1051,7 @@ void xemit(struct emitter* em, uint32_t n, char* out) {
             return;
         case N_CALL:
             if (varsize(em, t)) {
-                xnew(em, n, out); /* a new value: a result, Some, or an empty vec */
+                xnew(em, n, out); /* a new value: a result, Some, or an empty buffer */
                 return;
             }
             xcall(em, n, out);
@@ -1455,7 +1456,7 @@ static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_
     eclose(em);
 }
 
-/* for x in lo..hi, for x in xs over a fix or a view (each element copied),
+/* for x in lo..hi, for x in xs over a counted arr or a view (each element copied),
  * loop and while: C loops, so break and continue are C's. */
 void emit_loop(struct emitter* em, uint32_t n, int pushed) {
     const struct node* e = at(em, n);

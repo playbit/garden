@@ -10,11 +10,11 @@ type Item = rec id int, w float;
 type Node = rec key int, next opt ref Node;
 fn bump r ref int = { r = 3; };
 fn inc item ref Item = { item.id = item.id + 1; };
-fn first xs ref fix 3 Item -> ref Item = ref xs[0];
+fn first xs ref arr 3 Item -> ref Item = ref xs[0];
 fn main = {
   var x = 1;
   bump x;
-  var items = fix 3 Item;
+  var items = arr 3 Item;
   items[1] = Item { 7, 0.5 };
   inc items[1];
   let f = first items;

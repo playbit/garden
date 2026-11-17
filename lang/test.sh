@@ -329,6 +329,13 @@ same "locals: a local named as a global" "$(code_of hash_locals a.total)" "$(cod
 differ "locals: the function's own name" "$(code_of hash_locals a.total)" "$(code_of hash_locals a.other)"
 same "locals: a template has no code hash" - "$(code_of hash_locals fold)"
 
+# In a type written as an expression a type word is the word whatever
+# local has its name (docs/lang.md 2, "Types"), so that local's name is
+# not in the code hash, and buffer and arr are two types.
+same "type words: a local named buffer" "$(code_of hash_typewords a.f)" "$(code_of hash_typewords b.f)"
+same "type words: a local named arr" "$(code_of hash_typewords c.f)" "$(code_of hash_typewords d.f)"
+differ "type words: buffer and arr" "$(code_of hash_typewords a.f)" "$(code_of hash_typewords c.f)"
+
 # Structure: field and variant names are erased, order and types are not;
 # a cycle through link is hashed as a unit.
 same "types: fields renamed" "$(code_of hash_types t.A)" "$(code_of hash_types t.B)"
@@ -397,7 +404,7 @@ same "prog: a program a prog names or none" "$(code_of hash_prog_a app.worker)" 
 # constant is or what its rec and fields are called.
 same "constant of a rec: folded" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a app.FOLD)"
 differ "constant of a rec: a scalar field" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a app.TWO)"
-differ "constant of a rec: a bound field" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a app.NAME)"
+differ "constant of a rec: a buffer field" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a app.NAME)"
 differ "constant of a rec: the zero prog" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a app.ZERO)"
 same "constant of a rec: moved" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a moved.APP)"
 same "constant of a rec: its rec renamed" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a renamed.APP)"
@@ -513,7 +520,7 @@ limit_graph() { # <status> <operation> [arguments]: lang graph on the store ends
     return 1
   }
 }
-printf 'type App = rec about bound 1000000 byte;\n' > "$LIMITS/base/prelude.g"
+printf 'type App = rec about buffer 1000000 byte;\n' > "$LIMITS/base/prelude.g"
 printf 'const A%d App = App { about = "a" };\n' 1 2 > "$LIMITS/a.g"
 printf 'const B%d App = App { about = "b" };\n' 1 2 3 > "$LIMITS/b.g"
 if limit_graph 0 open main w && limit_graph 0 import w "$LIMITS/base" &&

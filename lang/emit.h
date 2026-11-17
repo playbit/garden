@@ -325,7 +325,7 @@ void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* out);
 /* Converts value s of type from to the type to, with the implicit
  * conversions of lang.md 2, into out. */
 void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char* out);
-/* A view of a fix, a bound, an arr, a vec or a view: its data and length
+/* A view of an arr, a buffer or a view: its data and length
  * expressions, from its value expression. */
 int view_parts(struct emitter* em, const char* s, uint32_t t, char* data, char* len);
 /* The value expression of n read through a reference: for a fixed-size

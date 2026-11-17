@@ -9,7 +9,7 @@
 -- in the pool, and the links stored into it are into the pool.
 type Node = rec key int, left opt link Node, right opt link Node;
 
-fn insert pool ref vec Node, key int = {
+fn insert pool ref buffer Node, key int = {
   if pool.len == 0 then { push pool Node { key, None, None }; return; };
   var cur = ref pool[0];
   loop {
@@ -23,7 +23,7 @@ fn insert pool ref vec Node, key int = {
 };
 
 fn main = {
-  var pool = vec Node;
+  var pool = buffer Node;
   insert pool 5;
   insert pool 3;
   insert pool 8;

@@ -204,7 +204,8 @@ static int def_text(const struct mdef* d, int short_form, char* out, size_t max)
              + snprintf(
                    out + n,
                    max - (size_t)n,
-                   "type %s = rec name bound 64 byte, about bound 256 byte, main prog arr byte;\n",
+                   "type %s = rec name buffer 64 byte, about buffer 256 byte, main prog arr "
+                   "byte;\n",
                    d->name);
     }
     if (d->kind == K_APP) {
@@ -1810,8 +1811,10 @@ static void directed(void) {
     /* a bare name the merge reads otherwise: rebound */
     branch("fn a -> int = 1;\n");
     expect(
-        graph_put(&ga, "sx", "", "fn push xs ref vec int, x int = { };\n", 37, NULL), 0, "a push");
-    put_x("sy", "fn grow = { var v = vec int; push v 1; };\n");
+        graph_put(&ga, "sx", "", "fn push xs ref buffer int, x int = { };\n", 40, NULL),
+        0,
+        "a push");
+    put_x("sy", "fn grow = { var v = buffer int; push v 1; };\n");
     commit_both();
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, "mg"), 3, "a rebound name");

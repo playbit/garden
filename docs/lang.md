@@ -104,10 +104,10 @@ its last argument ends and needs no brackets:
 int byte float bool            one token each: i64, u8, f64, one byte
 i8 i16 i32 u16 u32 u64 f32     the narrow widths, where the width matters
 Name                           a rec, an enum or a named type
-fix 4 int                      fixed array, inline
+arr 4 int                      4 elements, the count in the type: inline
 arr byte                       sized at construction, then frozen, inline (length prefix)
-bound 64 byte                  inline capacity of 64; grows and shrinks within it
-vec Item                       grow-only: the common array; references into it stay valid
+buffer 64 byte                 up to 64 elements, the count in the type: grows and shrinks within it
+buffer Item                    grow-only: the common array; references into it stay valid
 view byte                      a slice (data, len) into something rooted
 ref Item                       a reference with a static root
 link Node                      a relative reference: an offset inside the same array or pool
@@ -120,39 +120,56 @@ cell                           a cell spawn started; its drop ends the cell (sec
 prog Msg                       a program's hash, 32 bytes; Msg what it speaks on its boot endpoint
 ```
 
-Storage rules: a value is laid out inline and contains no pointers; every
-element of a `fix`, `arr` or `vec` is fixed-size, so every element is at a
-constant offset (a `vec` of variable-size elements, iterated and not
-indexed, waits for the first program that needs one); a `rec` or variant
-holds its one variable-size field last, so every field is at a constant
-offset too; a `packed` enum can be pointed into but not overwritten;
-`bound` keeps a small string inside a record so the record stays fixed-size
-and indexable.
-
-Decided and not built (lang_plan.md A11 and A12): the array words
-change, and a read-only array joins them. Until then the table above is
-what the compiler takes.
-
-| today | to be | |
-|---|---|---|
-| `fix n T` | `arr n T` | `n` elements, the count in the type |
-| `arr T` | `arr T` | as it is: sized at construction, its elements written in place |
-| `bound n T` | `buffer n T` | up to `n` elements, the count in the type |
-| `vec T` | `buffer T` | grow-only, as it is |
-| `view T` | `view T` | as it is: a window, an address and a length, read and written |
-| | `slice T` | a read-only array, 16 bytes: a borrow as a local or a parameter, kept by its holder as a field (section 3, "Slices") |
-| | `str` | `slice byte`: text, UTF-8 by convention, which nothing checks |
-
-One word then says whether a length changes, `buffer`, or is set once,
+One word says whether a length changes, `buffer`, or is set once,
 `arr`, and a count before the element type says that the size is the
 type's, so that the value lies in a frame, a record or an element, where
-one without a count lies on a data stack. The count stands first, where
-`fix` and `bound` have it, so that a type still ends where its last
-argument ends: after the element type it would make `channel arr byte 1`
-read two ways, a channel of depth 1 or one of `arr 1 byte`.
+one without a count lies on a data stack. A counted `arr` has no length
+in front; a counted `buffer` is full at its count, and a `push` past it
+ends the cell (`buffer full`). Both `buffer`s have `push`, `trim` and the
+assignment of a whole value.
 
-A `prog T` is a program's code hash ("The two hashes"), laid out as a
-`fix 32 byte`: flat, with a zero value, so it crosses cells and comes
+The count is a literal or a constant, and it stands first, so that a
+type still ends where its last argument ends: after the element type it
+would make `channel arr byte 1` read two ways, a channel of depth 1 or
+one of `arr 1 byte`. A name after `arr` or `buffer` is the count or the
+element type. In a type the grammar says which: nothing that follows a
+whole type begins one, so a name with a type after it is the count,
+`arr N Item`, and one without is the element type, `arr Item`. Where a
+type is written as an expression, as the argument of a builtin that
+takes one (`channel`, `decode` and the others of lang/sys.c) or as an
+empty value, the arguments after the type are the builtin's own, a
+channel's depth or the bytes, so the name is the count when it resolves
+to a constant and the element type when it does not: `channel arr Item
+DEPTH` is a channel of `arr Item` of depth `DEPTH`, and `channel arr N
+Item DEPTH` one of `arr N Item`. In both places a lower-case name that
+is no type word, with a type after it, is read as the count, since no
+type is such a name, and refused as none: `arr n Item` with a local `n`
+says that a count is a literal or a constant. A
+type word is no reserved name: a local, a field or a namespace may be
+called `buffer` or `arr` (`wgpu.buffer`, a field `buffer`). In a type,
+and inside a type written as an expression, the word is the type's
+whatever local has its name; as the head of a call a local hides it as
+it hides any builtin, so where a local `buffer` is in scope `buffer
+Item` is a call of the local, which is refused.
+
+Storage rules: a value is laid out inline and contains no pointers; every
+element of an `arr` or a `buffer` is fixed-size, so every element is at a
+constant offset (a `buffer` of variable-size elements, iterated and not
+indexed, waits for the first program that needs one); a `rec` or variant
+holds its one variable-size field last, so every field is at a constant
+offset too; a `packed` enum can be pointed into but not overwritten; a
+counted `buffer` keeps a small string inside a record so the record stays
+fixed-size and indexable.
+
+Decided and not built (lang_plan.md A12): a read-only array joins them.
+
+| | |
+|---|---|
+| `slice T` | a read-only array, 16 bytes: a borrow as a local or a parameter, kept by its holder as a field (section 3, "Slices") |
+| `str` | `slice byte`: text, UTF-8 by convention, which nothing checks |
+
+A `prog T` is a program's code hash ("The two hashes"), laid out as an
+`arr 32 byte`: flat, with a zero value, so it crosses cells and comes
 out of bytes like any value (docs/source.md 11). `prog f` is the hash of
 the program rooted at `f`, a function of the tree named by a lower name
 or a full name, with no parameters (`E009`) and no type variables or
@@ -187,9 +204,9 @@ written, which is how a stored type keeps a field it no longer uses
 
 ```
 type Item = rec id int, w float;
-type Todo = rec done bool, text bound 64 byte;
+type Todo = rec done bool, text buffer 64 byte;
 type Shape = enum Circle r float | Rect w float, h float | Dot;
-type Doc = rec items vec Todo;
+type Doc = rec items buffer Todo;
 
 fn mul a int, b int -> int = a * b;
 fn area s Shape -> float = match s { Circle r => 3.14 * r * r; Rect w h => w * h; Dot => 0; };
@@ -212,8 +229,8 @@ structure never fit each other. A value fits across the name at the top
 and only there, Go's rule for a defined type: an `arr byte` fits where a
 `Msg` is wanted and a `Msg` where an `arr byte` is, so `encode`'s bytes
 go out on a `wchan Msg` and a `Msg` received is read by `load` and
-`decode` as bytes are; but a `wchan Msg` is no `wchan arr byte`, a `vec
-Msg` no `vec arr byte` and a `prog Msg` no `prog arr byte`. A named
+`decode` as bytes are; but a `wchan Msg` is no `wchan arr byte`, a
+`buffer Msg` no `buffer arr byte` and a `prog Msg` no `prog arr byte`. A named
 number keeps its operators and takes a literal it can hold, `n + 1`, but
 is no other number: `Count + int` is `E008`. A named type has no fields,
 and a generic function given a `Msg` and an `arr byte` makes two
@@ -240,16 +257,16 @@ width or more in it is a compile error naming the constant; for `arr byte`
 the value is a string literal. A constant has no storage and no address:
 it is a value wherever an expression of its type is, never a place, and
 the emitted C carries the folded value as a literal. Where a literal is
-required, a `fix` or `bound` count or a `channel`'s depth, a constant
+required, the count of an `arr` or a `buffer` or a `channel`'s depth, a constant
 stands too. Constants resolve in any order like every definition; a
 constant defined through itself, directly or through other constants and
 globals, is a cycle (`E017`).
 
 A **constant of a record** is of a `rec` each of whose fields is a
-scalar, a `bound n byte` or a `prog T`; any other field is refused,
-naming it (`E008`: `field xs is fix 2 int, which waits for a constant
+scalar, a `buffer n byte` or a `prog T`; any other field is refused,
+naming it (`E008`: `field xs is arr 2 int, which waits for a constant
 that needs one`). Its value is a construction of the rec, named or
-positional: a scalar field folded as a scalar constant is, a `bound n
+positional: a scalar field folded as a scalar constant is, a `buffer n
 byte` field a string literal or a string constant of at most `n` bytes
 (`E010` past it), a `prog T` field `prog f`, and a field left out zero.
 No program reads one yet: the emitter refuses one in a program
@@ -260,12 +277,12 @@ that layout (`lang/layout.c`), for a rec of at most 4,294,967,295 bytes,
 and the C of every program that declares such a rec asserts its size,
 its alignment and each field's offset with `_Static_assert`, so that the
 C compiler checks it. The prelude's `App`
-is such a record, `type App = rec name bound 64 byte, about bound 256
+is such a record, `type App = rec name buffer 64 byte, about buffer 256
 byte, main prog scene.Msg;`, 368 bytes, and an app is a constant of it,
 `tests.clicker.APP`.
 
 ```
-type Card = rec name bound 16 byte, n int, main prog arr byte;
+type Card = rec name buffer 16 byte, n int, main prog arr byte;
 
 fn quiet = exit 0;
 
@@ -278,7 +295,7 @@ An untyped parameter is a generic one, monomorphized at each use. A
 function value is passed as a trailing block and is a compile-time entity
 that cannot escape; there are no closures and no function pointers. The
 parameter that receives a block is declared with a parenthesized `fn` type:
-`fn filter xs view T, keep (fn T -> bool) -> vec T`.
+`fn filter xs view T, keep (fn T -> bool) -> buffer T`.
 
 ### Namespaces and files
 
@@ -362,7 +379,7 @@ namespace it is in; where it is stored says so.
   the capability kind after `cap` (`cap Memory` beside a type `Memory`
   is still the kind), and a type word where a type is written as an
   expression, after `decode`, `channel`, `endpoint` or `load` and in
-  the empty values `vec T`, `fix n T` and `bound n T`, where a
+  the empty values `buffer T`, `buffer n T` and `arr n T`, where a
   definition of that name in sight hides the word and is refused as no
   type. `Some` and `None` are the opt constructors and `it` is a
   block's parameter: no definition may have their names. A constructor is a name like any other, in a construction
@@ -466,7 +483,7 @@ namespace it is in; where it is stored says so.
   it stands in every form; `cap @Memory` is one, since a kind is no
   definition. Where a name is defined or bound, before a field's name
   or a keyword, an `@` is `E001`, and so it is in a type before a lower
-  word that no `.` follows, `@int` or `@vec`: a type's full name ends
+  word that no `.` follows, `@int` or `@buffer`: a type's full name ends
   in an upper word. In an expression `@int` is the root's definition
   named `int`, or `E007` without one.
   - So a text may mix the two forms, and a tree with every file in its
@@ -837,8 +854,8 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   signature is where mutation is declared.
 - Every reference has a static root: the variable that bounds its
   target's lifetime. The compiler infers roots and rejects a reference
-  that could outlive its root or be stored where it would. A `vec` is
-  grow-only, so a reference into it stays valid as long as the `vec` does;
+  that could outlive its root or be stored where it would. A `buffer T` is
+  grow-only, so a reference into it stays valid as long as the `buffer T` does;
   an operation that shrinks a value invalidates references into it, and
   the compiler treats it as it treats a scope's exit. Two operations
   shrink: `trim xs`, which empties `xs` and gives the pages of its stack
@@ -915,7 +932,7 @@ type Mapped = rec mem cap Memory, bytes view byte in mem;
 fn keep m cap Memory -> opt Mapped = if let v = map m then Some Mapped { mem = m, bytes = v } else None;
 
 fn main = {
-  var kept = fix 2 opt Mapped;
+  var kept = arr 2 opt Mapped;
   kept[0] = keep (try memcreate 4096);
   for i in 0..3 {
     if let k = kept[0] then { k.bytes[i] = byte (i + 1); kept[0] = Some k; };
@@ -955,7 +972,7 @@ The binary search tree in one grow-only array, with 12-byte nodes:
 ```
 type Node = rec key int, left opt link Node, right opt link Node;
 
-fn insert pool ref vec Node, key int = {
+fn insert pool ref buffer Node, key int = {
   if pool.len == 0 then { push pool Node { key, None, None }; return; };
   var cur = ref pool[0];
   loop {
@@ -1002,7 +1019,7 @@ function per op, with the ring behind it:
 | `FRAME`, an event | `frames T -> rchan T`: the cell's frame events, one per frame of its presents that reached the screen, each `SYS_EVENT_FRAME`'s three `u64`, the frame, when it was shown and the period, read as a `T` as a message is, which the C compiler holds to 24 bytes (`type Shown = rec frame u64, when u64, period u64;`). One `T` a program (`E008` for a second); the record is made before `main` runs, so no frame is lost before the first `frames`, and it is the cell's for its life, as the boot channel's: another `frames T` gives another handle of it and drops reach nothing. A frame waits in the record until a coroutine receives it, `SYS_CQ_ENTRIES` of them at most; one more drops the oldest, as `sv` drops the oldest input record, so that events nobody reads never stop the messages behind them on the completion queue |
 | `INPUT`, an event | `inputs T -> rchan T`: what a person does, `SYS_EVENT_INPUT`'s `struct sys_input`, a pointer's move, a button, a wheel step or a key (docs/m5.md 3), read as a `T` as a message is, which the C compiler holds to the struct's 32 bytes (`type Record = rec kind u32, code u32, value i32, x i32, y i32, reserved u32, time u64;`). The events come to the cell while it holds a `cap Input` with READ, which arrives in a message and has no op of its own: a program keeps it for as long as it is to hear them. The rest is `frames`': one `T` a program, a record made before `main` and the cell's for its life, whose oldest record goes when it is full. It holds `SYS_INPUT_QUEUE` records, what `sv` holds for a slow holder: the scheduler reads the completion queue out before a coroutine runs, so a burst of records waits in the record where a C cell would leave it in `sv`'s queue. Moves count among them, where `sv` keeps a slow holder's latest move beside its `SYS_INPUT_QUEUE` others: a program that leaves a long run of moves unread loses an older button or key that `sv` would have kept |
 | `CAP_DROP` | `fn drop c cap Any;`, what the last handle of a side of a channel that crosses does at its drop, and the drop of a `cell`, which ends the cell it names; the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
-| bytes, no op | `fn decode T b view byte -> opt T;` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte;` a flat value's bytes, the inverse; `fn store b view byte, off int, v T;` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b view byte, off int -> T;` a number at `off`, bounds-checked; `fn sha256 b view byte -> fix 32 byte;` the content address (lib/sha256.c) |
+| bytes, no op | `fn decode T b view byte -> opt T;` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte;` a flat value's bytes, the inverse; `fn store b view byte, off int, v T;` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b view byte, off int -> T;` a number at `off`, bounds-checked; `fn sha256 b view byte -> arr 32 byte;` the content address (lib/sha256.c) |
 
 Consecutive `sys` calls whose results the program does not read before the
 next are pushed and flushed with one doorbell, which is what `hcall_push`
@@ -1015,7 +1032,7 @@ read the counter and are not ops.
 The emitted C (lang_plan.md A4) is one file against `cell/`: a `rec` is a
 struct, an `enum` a byte tag and a union, an `opt` of a value a tag and
 the value, an `opt` of a reference the pointer with null for `None`, a
-`fix` a struct around the array, a `view` a pointer and a length, two
+counted `arr` a struct around the array, a `view` a pointer and a length, two
 results a struct; each function instance is a C function, except one with
 block parameters, which is inlined at its one call site with its blocks
 inlined where it calls them. Integer arithmetic is checked with the
@@ -1030,14 +1047,14 @@ text is longer than a page; a `print` of literals alone is a `write` of
 their one literal, joined at compile time, and is pushed as a literal's
 `write` is. A string literal is static, writable data, and binding it
 copies it onto the binding's stack like any `arr`. A variable-size value (an `arr`,
-a `vec`, a `packed` enum, anything holding one) lives at the base of its
+a `buffer` without a count, a `packed` enum, anything holding one) lives at the base of its
 data stack (section 3) and is reached through a pointer to its fixed
-prefix: an `arr` or `vec` is its length, with the elements following it
+prefix: an `arr` or `buffer` without a count is its length, with the elements following it
 in memory; a local, a parameter, a temporary and a result of such a type
 are that pointer, a field of such a type is the prefix inline, and a
 `ref` to one is the same pointer. `WRITE` of bytes that lie on a data
 stack goes through a page of RAM at a time, since a stack is an address
-`sv` does not know (docs/stacks.md 1); a literal, a `fix` and a mapped
+`sv` does not know (docs/stacks.md 1); a literal, a counted `arr` and a mapped
 object go straight, and only a literal is pushed.
 
 ### Raw code
@@ -1244,8 +1261,8 @@ flowchart TB
   the stacks have: their base is above the IPA space (docs/stacks.md 1).
 - **Persistent roots (lang_plan.md A8).** `persist name T;` declares
   state that outlives the cell. A root of a fixed-size type is built
-  (A8a), and so is one whose type is not fixed-size, a `vec`, an `arr`
-  or a `packed` in it (A8b). A root declares no capacity, since it
+  (A8a), and so is one whose type is not fixed-size, a `buffer T`, an
+  `arr T` or a `packed` in it (A8b). A root declares no capacity, since it
   reserves address space as a data stack does (docs/project.md, item
   10).
   - **Its name.** A cell is started under a name in one namespace with
@@ -1364,7 +1381,7 @@ flowchart TB
     index the program checks against a length inside the object. It
     does not check a tag or a link inside an element, nor does `commit`
     check one: a link the program left dangling, after a `trim` of the
-    vec it pointed into, reads back as it was committed, as the running
+    buffer it pointed into, reads back as it was committed, as the running
     program would have read it. A rewrite of an object of an earlier
     form reads the whole value (A8c, "A type that changed", below):
     every length it reads is checked against the old object's blocks
@@ -1385,7 +1402,7 @@ flowchart TB
     of its type ("Messages are flat" below). `commit` checks every root
     it names the same way before it writes anything, and ends the cell
     where a link the program left lands on what is no value now, an
-    element past a bound's length, so that a stored root always reads
+    element past a counted buffer's length, so that a stored root always reads
     back.
   - **`commit a b;`** writes back the roots it names and makes them
     durable: a statement, and a builtin as `push` is, of one or more
@@ -1405,7 +1422,7 @@ flowchart TB
     does. What was not committed is gone at the next start, an object's
     growth with it: its blocks read as they were committed, a block it
     grew into reads as zero, and its value's lengths are the committed
-    ones. `trim` of a root's vec empties it and keeps its blocks, since
+    ones. `trim` of a root's buffer empties it and keeps its blocks, since
     `sv` has no op that shrinks a space.
   - **A spawned cell** reads no table yet: it would share its
     spawner's store, which one cell writes. So a spawn whose function
@@ -1434,10 +1451,10 @@ flowchart TB
     slots the interrupted code had pushed and not rung. Measured
     (docs/measurements/lang-a8b-growable-roots.md): a megabyte of `push`
     into a block the space did not have, its first touch `sv`'s first
-    load too, 3.3 to 3.6 ms where a volatile `vec`'s on fresh RAM is
+    load too, 3.3 to 3.6 ms where a volatile `buffer`'s on fresh RAM is
     1.4; over blocks mapped and clean since a commit, where the host
     tracks the first write to each page, 1.6 ms; over blocks written
-    since, 1.1 to 1.2 ms, a volatile `vec`'s on mapped pages; and a
+    since, 1.1 to 1.2 ms, a volatile `buffer`'s on mapped pages; and a
     commit of it with `SYNC` 13.5 to 18 ms, the wait for the drive most
     of it. The limits, each a line that
     names the root, then the fault record: the root's run, `persist r0:
@@ -1640,7 +1657,7 @@ flowchart TB
       (at every rec and enum the longer list), the value converted into
       it; `commit` converts the root over it, so that the unknown fields
       are written back as they were. Where the program changed the
-      value around them: the elements of a `bound` keep their unknown
+      value around them: the elements of a counted `buffer` keep their unknown
       fields by position and one past its length is zeroed, an enum or
       `opt` whose tag changed has its unknown fields zeroed, and a kept
       link the program's change left on no value ends the `commit`
@@ -1727,10 +1744,10 @@ flowchart TB
   a mapped object with WRITE cannot change a tag between the check and
   the value. A link passes when it lands where the value's own layout has
   a value of the link's type that the check reads as one: the value
-  itself, a field of a `rec`, an element of a `fix`, an element of a
-  `bound` below its length, or the value of an `opt` that has one, at
+  itself, a field of a `rec`, an element of a counted `arr`, an element of a
+  counted `buffer` below its length, or the value of an `opt` that has one, at
   C's offsets; in an `arr` message the same, in the element the link
-  lands in. A link into the middle of one of them, past a bound's length
+  lands in. A link into the middle of one of them, past a counted buffer's length
   or into an enum's variant makes the message malformed, the variant
   even when the tag names it, since its bytes are another variant's once
   the tag changes and no program makes such a link (an arm binds a
@@ -1743,7 +1760,7 @@ flowchart TB
   every channel, between coroutines too, by `spawn` for an argument, by
   `encode` and by `store`; a `select` checks every send case's value it
   evaluates, whichever case runs. A link the program left on what is no
-  value now, an element past a bound's length or the value of an `opt`
+  value now, an element past a counted buffer's length or the value of an `opt`
   that became `None`, ends the cell with a line that names the statement
   (`main:10 send: a link in the value lands on no value of its type`),
   since the reader would drop the value as malformed and the sender
@@ -1801,10 +1818,10 @@ flowchart TB
 - **What the compiler settles (lang_plan.md A3).** The rules
   above held on every example; these are the choices made where they
   left room, each marked `Decision:` in `lang/stacks.c` and
-  `lang/roots.c`. A value is fixed-size, sized (`arr`, `packed`, anything
-  holding one: sized at construction, then frozen) or growable (`vec`,
+  `lang/roots.c`. A value is fixed-size, sized (`arr T`, `packed`, anything
+  holding one: sized at construction, then frozen) or growable (`buffer T`,
   anything holding one); a `rec` holds at most one growable part, no
-  element of a `vec`, `arr` or `fix` grows, and a `bound`'s element is
+  element of a `buffer` or an `arr` grows, and a counted `buffer`'s element is
   fixed-size. Every variable-size local, parameter copied in and
   temporary has a data stack of its own while it is live, the sized ones
   too, so that any of them can be assigned a new value of another size
@@ -1832,20 +1849,20 @@ flowchart TB
   it is not stored, pushed, sent or returned. A persistent root's type
   holds no `ref` or `view`, so the only reference into it is a `link`
   rooted in it. A message's capabilities lie at fixed offsets, in a
-  `rec` or `fix` and before any variable-size field, never inside a
-  variant, `arr`, `vec`, `packed` or `bound`; the layout is C's with
+  `rec` or a counted `arr` and before any variable-size field, never inside a
+  variant, an `arr` without a count, a `buffer` or a `packed`; the layout is C's with
   natural alignment, an enum a byte tag then its largest variant, a
   handle 8 bytes, a `link` a 4-byte offset with 0 for `None`, a `view`
   16 bytes.
 - **What the emitter settled (lang_plan.md A5),** each marked
   `Decision:` in `lang/stacks.c`, `lang/cstack.c` and `lang/cexpr.c`.
-  Every element of a `fix`, `arr` or `vec` is fixed-size and a
+  Every element of an `arr` or a `buffer` is fixed-size and a
   variable-size field is its record's or variant's last, so that every
   field and element is at a constant offset and the one growable part
   grows at the end. The tops are kept nowhere: with one value per stack,
   at its base, a stack's top is the end of its value, computed from the
   value's length when `push` or `trim` needs it, so a scope's exit stores
-  nothing. An `arr` or `vec` is laid out as its length then its elements;
+  nothing. An `arr` or `buffer` without a count is laid out as its length then its elements;
   a `packed` value is the enum's layout cut at the end of the live
   variant. A construction that is pushed or assigned is built in place,
   with its fixed-size field values read into temporaries before the first
@@ -1870,16 +1887,19 @@ flowchart TB
   | `float`, `f32` | 0.0 |
   | `bool` | `false` |
   | `opt T`, `opt link T` | `None`, whatever `T` |
-  | `arr T`, `vec T`, `bound n T` | the empty value |
-  | `fix n T` | `n` zeros of `T`, when `T` has one |
+  | `arr T`, `buffer T`, `buffer n T` | the empty value |
+  | `arr n T` | `n` zeros of `T`, when `T` has one |
   | `rec` | every field's zero, when every field has one |
   | `enum`, `packed` | the first variant with its fields' zeros, when they have them (`Idle`, or `Circle { 0 }`) |
   | `prog T` | 32 zero bytes, a hash that names no program |
   | `ref`, `view`, a bare `link`, a handle (`wchan`, `rchan`, `task`, `cell`, `cap`), anything holding one | none: the field must be named |
 
   A bare `link T` has no zero since 0 is no offset to a value and the type
-  has no `None`. The empty value `fix n T` is the zero value, refused
-  (`E009`) where `T` has none. In the emitted C each omitted field is zeroed by itself,
+  has no `None`. The empty value `arr n T` is the zero value, refused
+  (`E009`) where `T` has none. `arr T` has a zero value, the empty array
+  a field of the type is given, and no empty value to write: an `arr`
+  without a count is sized where it is made, so `arr T` written as a
+  value is refused (`E008`). In the emitted C each omitted field is zeroed by itself,
   a fixed-size one by a `memset` of the field and a variable-size one by
   its empty value, after the named fields' values are read into
   temporaries and before they are stored, so that a construction assigned
@@ -1888,9 +1908,9 @@ flowchart TB
   never cleared before it is read.
 - **Slices (lang_plan.md A12), decided and not built.** `slice T` is a
   read-only array, and `str` is `slice byte`. It is what a record that
-  persists holds a string in: a `bound`'s capacity is part of its type,
+  persists holds a string in: a counted `buffer`'s capacity is part of its type,
   and a stored root's type does not change under its data, so a string
-  in a `bound` can never be given more room.
+  in a counted `buffer` can never be given more room.
 
   ```mermaid
   flowchart LR
@@ -1974,7 +1994,7 @@ flowchart TB
     entry is written and sent whole. That is a blob, which is not
     designed ([docs/blobs.md](blobs.md)). Until it is, the entry's limit
     stands, and large bytes are a root of their own that is an object,
-    `persist photo vec byte;` today, on one machine.
+    `persist photo buffer byte;` today, on one machine.
   - **Left out:** a `buffer` inside an element, which needs free lists
     or a collector that moves what it keeps, a heap. A root's own
     `buffer`, `link`s between its elements and `obj T` (A8f) serve
@@ -2070,8 +2090,8 @@ fn worker work rchan int, done wchan int = {
   its own, but for one kind of part, a **take**: an `opt` field or element
   of a `var`, or of what a reference reaches, at any depth, which is to
   say a part an assignment may write, gives its value up to a move, a binding, an argument, a send, `if let` or
-  `match`, and is `None` after, the rest staying the binding's. So a `fix`
-  or a `vec` of `opt` handles is a table of them, found by index and put
+  `match`, and is `None` after, the rest staying the binding's. So an `arr`
+  or a `buffer` of `opt` handles is a table of them, found by index and put
   back with an assignment, `txs[k] = Some t`, which drops what the part
   held; and a record received into a `var` hands out the handles in its
   slots (`lang/test/build_take.g`). Any other field or element, an `opt`
@@ -2154,7 +2174,7 @@ fn worker work rchan int, done wchan int = {
   receiver's binding, which lives on the receiving coroutine's own stacks
   (section 3); a buffered channel of a variable-size `T` keeps its values
   in a byte queue with their lengths, first in first out, the one place a
-  `vec` of variable-size elements exists, with 1 KiB of room per value of
+  `buffer` of variable-size elements exists, with 1 KiB of room per value of
   its count (Decision, `lang/co.h`), and a value that does not fit the
   channel's bytes waits as if there were no room. A value sent is built
   on a stack of the sender's and copied from there, so it stays put
@@ -2382,7 +2402,7 @@ or `more than 4294967295 bytes` for an `App` past the layout's 32 bits;
 type: `a named type is no second name for the rec Point`; a `prog` of
 what is no function of the tree, or of a program whose boot channel has
 two types; a field of a constant of a record that is no scalar,
-`bound n byte` or `prog T`; and an `in` after what is no view, on a
+`buffer n byte` or `prog T`; and an `in` after what is no view, on a
 variant's field, or naming no `cap Memory` field before it: `bytes in
 mem names no cap Memory field before it`), `E009 Arity` (an argument or field count, a
 named construction that leaves out a field whose type has no zero value:
@@ -2391,7 +2411,7 @@ function with parameters), `E010 Literal` (a literal that fits no
 context, a count that is not a literal or a constant from 1 to its
 limit, a constant's value that is not literals, constants and operators,
 or overflows, divides by zero or shifts by the width or more, and a
-string longer than its `bound`
+string longer than its `buffer`'s count
 in a constant of a record: `field name holds at most 8 bytes, got 12`),
 `E011 Generic` (among them a `prog` of a template, or of a program whose
 boot type names a type variable), `E012
@@ -2424,7 +2444,7 @@ two, a link read from a copy, a copy that holds links stored, a construction hol
 elsewhere), `E024 NotFlat` (a message or persistent root type holding a
 `ref` or `view`, and a persistent root's holding a handle), `E025
 Schema` (a type with no layout: one that holds itself, a named type
-among them, `Loop contains itself`, a `bound` of a
+among them, `Loop contains itself`, a counted `buffer` of a
 variable-size element, a capability without a fixed offset in a message;
 a value holding a handle given to `encode`, `store` or `decode`, which
 bytes cannot carry; and, from the emitter, a message type on the boot

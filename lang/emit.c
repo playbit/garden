@@ -195,9 +195,12 @@ static void sappend(char* buf, uint32_t max, const char* fmt, ...) {
 }
 
 /* The structural name of t inside a C name: a scalar's word, a definition's
- * name, a constructor word and its argument joined by "_", a fix with its
- * count, a tuple with its arity: "opt_ref_Item", "fix4_byte",
- * "tup2_int_int". Prefix words of fixed arity, so the name is unique. A
+ * name, a constructor word and its argument joined by "_", an arr or a
+ * buffer with a count with it, a tuple with its arity: "opt_ref_Item",
+ * "fix4_byte", "tup2_int_int". Prefix words of fixed arity, so the name is
+ * unique. Decision: the names are the checker's kinds' (TY_VEC, TY_FIX
+ * and TY_BOUND, lang/check.h), not the words that write them: "vec_" for
+ * a buffer, "fix4_" for an arr 4 and "bound4_" for a buffer 4. A
  * prog's T is in it too, "opt_prog_arr_byte", though a prog is one C type
  * whatever its T (ctype): two types that hold a prog are two names. */
 static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, uint32_t depth) {
@@ -407,7 +410,7 @@ static void layout_asserts(struct emitter* em, uint32_t t, uint32_t fields, cons
  * Decision: a variant without fields has no union member, an enum whose
  * variants have none has no union, and a rec without fields gets one
  * padding byte, since C11 has no empty struct. A variable-size field is
- * the last and is its fixed prefix here: an arr or vec its length, with
+ * the last and is its fixed prefix here: an arr or buffer its length, with
  * the elements following the struct in memory. */
 static void type_decl_def(struct emitter* em, uint32_t t) {
     const struct type* x = ty(em, t);
@@ -566,7 +569,7 @@ static void type_decl(struct emitter* em, uint32_t t) {
 
 /* The C type of t. An opt of a reference or a view is the reference or
  * view itself, with a null pointer for None (lang.md 3). Decision: bool is
- * uint8_t holding 0 or 1, a capability is its int64_t handle, a fix is a
+ * uint8_t holding 0 or 1, a capability is its int64_t handle, a counted arr is a
  * struct around the array so that it is copied and returned by value, a
  * link and an opt link are the int32_t offset with 0 for None, a packed
  * enum is the enum's struct; a wchan and an rchan are the int64_t index of their
@@ -586,7 +589,7 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
         case TY_TASK:  strcpy(buf, "int64_t"); return buf;
         case TY_LINK:  strcpy(buf, "int32_t"); return buf;
         case TY_PROG:
-            /* a program's code hash, 32 bytes as a fix 32 byte's, one C type
+            /* a program's code hash, 32 bytes as an arr 32 byte's, one C type
              * whatever the program speaks, which no code depends on */
             if (!em->prog_decl) {
                 em->prog_decl = 1;
@@ -1087,7 +1090,7 @@ static void emit_function(struct emitter* em, uint32_t g) {
 /* ---- definitions --------------------------------------------------------- */
 
 /* Whether n is a call of a builtin that writes a type as its empty value,
- * fix N T, bound N T or vec T, and no local or definition of that name:
+ * arr N T, buffer N T or buffer T, and no local or definition of that name:
  * the test vemit_call makes (lang/cstack.c). */
 static int empty_call(struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
@@ -1161,7 +1164,7 @@ static void emit_globals(struct emitter* em) {
             ctype(em, def->type, cb),
             def_cstr(em, d, name));
         /* Decision: a global whose initializer is the empty value of its
-         * own type, "fix N T" or "bound N T", is cleared in place where the
+         * own type, "arr N T" or "buffer N T", is cleared in place where the
          * initializer runs, not built in a temporary and copied: the
          * temporary is a C local of its whole size on the native stack,
          * 11 MiB for apps.compositor's nodes, past the stack's 1 MiB and
@@ -1213,9 +1216,9 @@ static void emit_prologue(struct emitter* em) {
         "/* Bytes on a data stack or in a persistent root's object are at an address\n"
         " * sv does not know (docs/stacks.md 1: a stack maps RAM a second time; an\n"
         " * object is in the high half), so they go through RAM, a page at a time.\n"
-        " * Decision: the copy is the price of writing from a stack; a literal and a\n"
-        " * fix are in RAM's first GiB, where sv takes an op's buffer from (cell/sys.h,\n"
-        " * SYS_BOOT_END), and go straight. */\n"
+        " * Decision: the copy is the price of writing from a stack; a literal and an\n"
+        " * arr with a count are in RAM's first GiB, where sv takes an op's buffer\n"
+        " * from (cell/sys.h, SYS_BOOT_END), and go straight. */\n"
         "static uint8_t g_bounce[SYS_PAGE_SIZE];\n"
         "static inline __attribute__((unused)) void g_write(const void* p, int64_t n) {\n"
         "    uint64_t a = (uint64_t)(uintptr_t)p;\n"

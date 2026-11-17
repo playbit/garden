@@ -21,9 +21,8 @@
 #define SCHEMA_WHY_MAX   256u /* a line that says what differs, NUL included */
 
 /* A node's kind byte (docs/store.md, "A persistent root's schema"), named
- * in the words of docs/lang.md 2's second table: ARRN is `arr n T`, today
- * `fix n T`; BUFN `buffer n T`, today `bound n T`; BUF `buffer T`, today
- * `vec T`. SLICE is reserved: no program writes one yet and this library
+ * in the words of docs/lang.md 2, "Types": ARRN is `arr n T`, BUFN
+ * `buffer n T` and BUF `buffer T`. SLICE is reserved: no program writes one yet and this library
  * reads none. VARIANT is no byte: the parse's node for an enum's variant. */
 enum {
     SCHEMA_INT = 1,
@@ -120,7 +119,7 @@ int64_t schema_compare(
 int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* out, uint32_t max);
 
 /* Whether the n bytes at v are a value of s: every bool 0 or 1, every tag
- * a variant's, an opt's tag 0 or 1, a bound's length within its count, a
+ * a variant's, an opt's tag 0 or 1, a counted buffer's length within its count, a
  * link landing on a value of its type, not inside a variant, an element
  * past a length or an opt with none. 0 or SCHEMA_E_VALUE. */
 int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n);
@@ -128,7 +127,7 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n);
 /* The value of from in the n bytes at v written over out, cap bytes, as a
  * value of to, from and to comparing with 0: each field both have
  * converted; a field only out's shape has kept as out holds it, zeroed
- * where the value around it changed (an element past a bound's length, a
+ * where the value around it changed (an element past a counted buffer's length, a
  * variant or an opt whose tag changed); a link put at its target's place
  * in to's layout. A variable-size value, an object's (docs/lang.md 3, "A
  * root that is an object"), has every length checked against n before it
@@ -144,7 +143,7 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n);
 #define SCHEMA_LOOSE 1u
 struct schema_conv {
     uint64_t end;      /* how far into out the value reaches */
-    uint64_t elements; /* the elements of arr, vec and buffer converted */
+    uint64_t elements; /* the elements of arr and buffer converted */
     uint64_t loose;    /* the links written 0 under SCHEMA_LOOSE */
 };
 int64_t schema_convert(

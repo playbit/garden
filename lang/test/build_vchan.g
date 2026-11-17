@@ -13,15 +13,15 @@
 -- with a variable-size parameter, copied onto its own stacks at go, and a
 -- variable-size result, copied into the awaiter's binding at await; a
 -- variable-size local live across the await. The suspension report names
--- each root's stack need: its parameter, its vec and the copy it sends or
+-- each root's stack need: its parameter, its buffer and the copy it sends or
 -- returns, upper's as a root that never suspends.
 fn shout name arr byte, out wchan arr byte = {
-  var s = vec byte;
+  var s = buffer byte;
   for b in name { push s b; };
   push s 33;
   try send out (copy s[0..s.len]);
 };
-fn upper name arr byte -> arr byte = { var s = vec byte; for b in name { push s (b - 32); }; copy s[0..s.len]; };
+fn upper name arr byte -> arr byte = { var s = buffer byte; for b in name { push s (b - 32); }; copy s[0..s.len]; };
 fn main = {
   let tx, rx = channel arr byte;
   let t = go shout "hey" tx;
@@ -38,7 +38,7 @@ fn main = {
   print "vchan: " a " " b "\n";
   if c then panic "vchan: a value after the drain\n" else print "vchan: drained\n";
   let u = go upper "abc";
-  var xs = vec int;
+  var xs = buffer int;
   push xs 1;
   let r = try await u;
   push xs 2;

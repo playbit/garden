@@ -9,7 +9,7 @@
 -- the branch could assign, nor through a ref, which a callee could; and
 -- not when its value is an opt itself, which if let takes.
 type Node = rec key int, left opt link Node, right opt link Node;
-fn walk pool ref vec Node = { var cur = ref pool[0]; let next = cur.left; if next then cur = next; cur = next; };
+fn walk pool ref buffer Node = { var cur = ref pool[0]; let next = cur.left; if next then cur = next; cur = next; };
 type Note = rec kind u32, mine opt cap Memory;
 fn later = { let n = Note { 1, memcreate 4096 }; if n.mine then print "x\n"; let b = try map n.mine; };
 fn mutable = { var n = Note { 1, memcreate 4096 }; if n.mine then { let b = try map n.mine; }; };

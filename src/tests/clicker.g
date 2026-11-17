@@ -71,7 +71,7 @@ const OFF u32 = 0xFF505860;
 const ON u32 = 0xFF40C080;
 const WHITE u32 = 0xFFFFFFFF;
 
-global on fix RECTS bool;
+global on arr RECTS bool;
 global pointers int;
 global keys int;
 global first u64;
@@ -103,7 +103,7 @@ fn rect ring view byte, i int = put ring Node { id = FIRST_RECT + u32 i, kind = 
 -- first pointer message, to 10 ms, so that a scripted boot's frames hash
 -- the same as the last boot's.
 fn line ring view byte, id u32, when u64 = {
-  var t = bound 64 byte;
+  var t = buffer 64 byte;
   for c in "clicked: " { push t c; };
   if id == 0 then {
     for c in "none" { push t c; };
@@ -116,8 +116,8 @@ fn line ring view byte, id u32, when u64 = {
   put ring Node { id = LINE_ID, kind = NODE_TEXT, x = 40, y = 440, color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len];
 };
 
-fn digits t ref bound 64 byte, v int = {
-  var d = fix 20 byte;
+fn digits t ref buffer 64 byte, v int = {
+  var d = arr 20 byte;
   var m = 20;
   var x = v;
   loop { m = m - 1; d[m] = digit (x % 10); x = x / 10; if x == 0 then break; };
@@ -146,7 +146,7 @@ type Up = rec
   reserved u32,
   resource Resource,
   tag byte,
-  pad fix 7 byte,
+  pad arr 7 byte,
   handle u64;
 
 type Info = rec
@@ -211,7 +211,7 @@ type Ring = rec
   magic u32,
   size u32,
   head u64,
-  pad fix 48 byte;
+  pad arr 48 byte;
 
 const RECORD_NODE_PUT u32 = 1;
 const RECORD_PAD u32 = 3;
@@ -243,7 +243,7 @@ type Node = rec
   srch u32,
   textsize u32,
   reserved u32,
-  resource fix 32 byte;
+  resource arr 32 byte;
 
 global seq u64;
 global tail int;
@@ -280,7 +280,7 @@ fn put ring view byte, n Node, text view byte = {
 -- The font: the runtime's glyphs drawn into an atlas and sent as a
 -- resource, whose hash text nodes name.
 
-global font fix 32 byte;
+global font arr 32 byte;
 
 const RESOURCE_FONT u32 = 2;
 
@@ -295,13 +295,13 @@ type Resource = rec
   count u32,
   reserved u32,
   size u64,
-  hash fix 32 byte;
+  hash arr 32 byte;
 
 -- The runtime's font as a resource (docs/m4.md 5.2): 95 cells of 8 x 16
 -- for code points 32 to 126 in a row, a glyph of 5 x 9 drawn in each one
 -- pixel in from the left and three down, RGBA8 premultiplied white; the
 -- hash of the atlas is the name text nodes use.
-fn sendfont ch wchan scene.Msg -> fix 32 byte = {
+fn sendfont ch wchan scene.Msg -> arr 32 byte = {
   let obj = try memcreate 49152;
   let px = try map obj;
   for i in 0..48640 { px[i] = 0; };

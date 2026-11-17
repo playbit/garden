@@ -6,7 +6,7 @@
 -- byte, and one that names endpoint int. A text has the prelude's App
 -- beside it, without scene, so this one is Card.
 type Msg = arr byte;
-type Card = rec name bound 64 byte, about bound 256 byte, main prog Msg;
+type Card = rec name buffer 64 byte, about buffer 256 byte, main prog Msg;
 fn client = { let out, inbox = endpoint Msg; exit 0; };
 fn hello = exit 0;
 fn other = { let out, inbox = endpoint int; exit 0; };

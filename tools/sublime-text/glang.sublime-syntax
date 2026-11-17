@@ -19,7 +19,7 @@ variables:
   # one: a backslash keeps the byte after it unless that is the line end.
   unterminated: '"(?:[^"\\\n]|\\.)*\\?$'
   primitive: '(?:int|byte|float|bool|i8|i16|i32|u16|u32|u64|f32|cell)'
-  typector: '(?:fix|arr|bound|vec|view|link|opt|packed|cap|wchan|rchan|task)'
+  typector: '(?:arr|buffer|view|link|opt|packed|cap|wchan|rchan|task)'
   builtin: >-
     (?x:write|exit|clock|nop|ticks|hz|memcreate|map|drop|trunc|sendraw
     |send|recv|clone|channel|endpoint|print|push|trim|decode|commit)
@@ -281,14 +281,18 @@ contexts:
     - match: '\bconst{{wordend}}'
       scope: keyword.declaration.constant.glang
 
-  # A type word written as a value: vec Node is an empty vec, fix 4 int an
-  # array of zeros, ref place a reference.
+  # A type word written as a value: buffer Node is an empty buffer, arr 4
+  # int an array of zeros, ref place a reference.
   types-in-expressions:
     - match: '\b{{primitive}}{{wordend}}'
       scope: storage.type.primitive.glang
     - match: '\bref{{wordend}}'
       scope: storage.modifier.reference.glang
-    - match: '\b{{typector}}{{wordend}}'
+    # A constructor word begins a type written as an expression only with
+    # the type's next word after it: a count, a type's name or a type word,
+    # as in "decode buffer N Item bytes". Anywhere else it is a name, a
+    # local, a parameter or a field called buffer, which words scopes.
+    - match: '\b{{typector}}{{wordend}}(?=\s+(?:[0-9A-Z@(]|(?:{{primitive}}|{{typector}}|ref){{wordend}}|{{lower}}\.))'
       scope: storage.type.glang
 
   constants:

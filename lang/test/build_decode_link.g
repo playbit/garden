@@ -5,8 +5,8 @@
 -- run: past the end: none
 -- run: a bare link of 0: none
 -- run: into the variant the tag names: none
--- run: in a bound: 9
--- run: past a bound's length: none
+-- run: in a buffer: 9
+-- run: past a buffer's length: none
 -- run: the element live, its link out of range: none
 -- run: the element live: 10
 -- run: the value itself: 5
@@ -19,7 +19,7 @@
 -- the third and two bare links to the first and the last, decodes and its
 -- links read back; the same bytes with the head moved into the middle of an
 -- item, to a misaligned byte or past the end, or with a bare link of 0, are
--- None. A shelf's link lands in an element of a bound below its length,
+-- None. A shelf's link lands in an element of a buffer below its length,
 -- and not in the item of a variant, even one the tag names, whose bytes
 -- are another variant's once the tag changes, nor in an element past the
 -- length, which the check did not read: once the length takes the element
@@ -27,9 +27,9 @@
 -- link lands on the node itself, and one to a type the node does not hold
 -- lands nowhere.
 type Item = rec key int, next opt link Item;
-type Ring = rec items fix 4 Item, head opt link Item, to fix 2 link Item;
+type Ring = rec items arr 4 Item, head opt link Item, to arr 2 link Item;
 type Slot = enum Empty | Full item Item;
-type Shelf = rec slots fix 2 Slot, list bound 3 Item, pick opt link Item;
+type Shelf = rec slots arr 2 Slot, list buffer 3 Item, pick opt link Item;
 type Node = rec key int, up opt link Node, far opt link Item;
 fn ring what view byte, b view byte = {
   if let r = decode Ring b[0..80] then {
@@ -75,9 +75,9 @@ fn main = {
   store s 104 (i32 (8 - 104));
   shelf "into the variant the tag names" s;
   store s 104 (i32 (56 - 104));
-  shelf "in a bound" s;
+  shelf "in a buffer" s;
   store s 104 (i32 (72 - 104));
-  shelf "past a bound's length" s;
+  shelf "past a buffer's length" s;
   store s 48 2;
   shelf "the element live, its link out of range" s;
   store s 80 (i32 0);

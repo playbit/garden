@@ -8,7 +8,7 @@
 -- run: growlost: read back 0, committed 100000, then 500000 without commit
 -- run: growlost: read back 100000, committed 200000, then 600000 without commit, on the next boot
 
-persist list vec int;
+persist list buffer int;
 
 fn main = {
   let found = list.len;
