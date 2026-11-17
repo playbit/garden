@@ -403,16 +403,20 @@
  * kinds of window, so that either can grow to 256 GiB mapped at once. */
 #define SYS_SPACE_WINDOW_IPA SYS_U64(0xC000000000)
 #define SYS_SPACE_WINDOWS    2048
-/* Host memory for blocks: 1 GiB in units of one block on the host's huge
- * pages, a cache of what cells touch (docs/project.md 10). A block is
- * loaded into a unit at the first access through a window that maps it,
- * not at the map, and stays while a window maps it, until a load finds no
- * free unit and evicts it: a block with writes not yet committed, or that
- * a snapshot window maps, is not evicted. Block 0 of every space is not
- * in it: sv holds it in a unit of its own on the host's small pages,
+/* Host memory for blocks, the least of it: 1 GiB in units of one block on
+ * the host's huge pages, a cache of what cells touch (docs/project.md 10).
+ * sv sizes it at startup, half of what the machine holds then and never
+ * less than this, and keeps that size for the run: a machine of
+ * 2,048 MiB has this, one of 128 GiB caches 64 GiB of blocks
+ * (sv/space.c, space_init). A block is loaded into a unit at the first
+ * access through a window that maps it, not at the map, and stays while a
+ * window maps it, until a load finds no free unit and evicts it: a block
+ * with writes not yet committed, or that a snapshot window maps, is not
+ * evicted. Block 0 of every space is not in it: sv holds it in a unit of
+ * its own on the host's small pages, 512 of them whatever the machine,
  * which takes what the block holds and no more (sv/space.c), so that a
  * small object costs what it touches. */
-#define SYS_BLOCK_POOL_SIZE SYS_U64(0x40000000)
+#define SYS_BLOCK_POOL_LEAST SYS_U64(0x40000000)
 /* A slot's share of the block pool's units that hold writes not yet
  * committed, in units of each kind: of the huge units, and as many of
  * the small ones that hold the spaces' blocks 0. A unit with such writes
@@ -425,20 +429,30 @@
  * clean, as a Memory object is charged, until a commit writes it or its
  * space's last capability goes, which discards the writes, so that what
  * a cell leaves uncommitted at its end is charged on only while another
- * holder can still commit it. Half, where the others are an eighth: the
- * largest transaction a program makes, tests/bench's 512 MiB, is 255 huge
- * units and a small one, and a program at its share leaves the other
- * half of the pool to every other cell. A quota and no reservation: two
- * programs at theirs fill it. It goes when a block's writes can leave RAM
- * for the drive before their commit (docs/project.md 10). */
-#define SYS_DIRTY_SHARE (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE / 2)
+ * holder can still commit it. Half of the least pool, whatever the
+ * machine, where the others are an eighth: the largest transaction a
+ * program makes, tests/bench's 512 MiB, is 255 huge units and a small
+ * one, a slot's whole share is half of what one COMMIT writes at the most
+ * (lib/ostore.h, OSTORE_TX_BLOCKS_MAX, 1,024 blocks), and on the least
+ * pool a program at its share leaves the other half to every other cell.
+ * A quota and no reservation: two programs at theirs fill the least
+ * pool. The dirty blocks of one space, every slot's together, are no
+ * more than one COMMIT writes either, so that a COMMIT of the space alone
+ * can always write them: a store past that ends the storing cell as one
+ * past the share does, which only a space that cells of three slots or
+ * more write can meet (sv/space.c, SPACE_DIRTY_MAX); and a COMMIT of
+ * several spaces whose dirty blocks are more is SYS_E_FULL (SYS_OP_COMMIT).
+ * Both go when a block's writes can leave RAM for the drive before their
+ * commit (docs/project.md 10). */
+#define SYS_DIRTY_SHARE (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE / 2)
 /* Where a cell sees its heap: the first address of the high half, which
  * TTBR1_EL1 translates with T1SZ 16 (48-bit VA), block i at the base plus
  * i blocks, in every cell and every run, so that a pointer into the heap
  * is just a pointer (docs/m2.md 1). The runtime maps it before cell_main. */
 #define SYS_HEAP_VA SYS_U64(0xFFFF000000000000)
 /* The largest heap in M2: one level-2 table of 512 blocks, 1 GiB, the
- * block pool. The terabyte above the base is reserved for a bigger one. */
+ * least block pool. The terabyte above the base is reserved for a bigger
+ * one. */
 #define SYS_HEAP_BLOCKS_MAX 512
 /* Where the runtime maps other spaces: SYS_SPACE_SLOTS slots of one block
  * from one TiB above the heap's base, chosen per mapping and per run, so
@@ -820,16 +834,22 @@
                                   /* handle lacks WRITE, before anything is    */
                                   /* written; SYS_E_FULL when the store has no */
                                   /* room for the transaction's pages and      */
-                                  /* nodes, likewise before, or, in a commit   */
-                                  /* that writes no block, for its new spaces' */
-                                  /* records, those that had room made to      */
-                                  /* exist (docs/store_plan.md 13). With SYNC  */
-                                  /* the transaction is on the drive when the  */
-                                  /* doorbell returns; without, it is written  */
-                                  /* and the flush begins within SYS_FLUSH_NS, */
-                                  /* after a flush being written then, or as   */
-                                  /* soon as no cell can run, and the cell     */
-                                  /* gets SYS_EVENT_COMMITTED at its end.      */
+                                  /* nodes, or the spaces' dirty blocks are    */
+                                  /* more than one transaction writes, 1,024   */
+                                  /* (lib/ostore.h, OSTORE_TX_BLOCKS_MAX),     */
+                                  /* likewise before: a COMMIT of fewer of     */
+                                  /* them can succeed, since one space's are   */
+                                  /* at most that (SYS_DIRTY_SHARE); or, in a  */
+                                  /* commit that writes no block, for its new  */
+                                  /* spaces' records, those that had room made */
+                                  /* to exist (docs/store_plan.md 13). With    */
+                                  /* SYNC the transaction is on the drive when */
+                                  /* the doorbell returns; without, it is      */
+                                  /* written and the flush begins within       */
+                                  /* SYS_FLUSH_NS, after a flush being written */
+                                  /* then, or as soon as no cell can run, and  */
+                                  /* the cell gets SYS_EVENT_COMMITTED at its  */
+                                  /* end.                                      */
 #define SYS_OP_DISPLAY_INFO 16    /* a = Display handle, b = IPA of a struct    */
                                   /* sys_display_info that sv fills. result = 0 */
 #define SYS_OP_DISPLAY_MAP 17     /* a = Display handle (WRITE), b = buffer, 0  */
@@ -1683,7 +1703,7 @@ _Static_assert(
     SYS_SPACE_WINDOW_IPA == SYS_U64(3) << 38,
     "space windows begin the last quarter of the 40-bit IPA space, 768 GiB");
 _Static_assert(SYS_SPACE_WINDOWS == SYS_SPACE_BLOCKS_MAX, "a cell can map a whole space");
-_Static_assert(SYS_BLOCK_POOL_SIZE % SYS_BLOCK_SIZE == 0, "the block pool is whole blocks");
+_Static_assert(SYS_BLOCK_POOL_LEAST % SYS_BLOCK_SIZE == 0, "the block pool is whole blocks");
 _Static_assert(SYS_HEAP_VA == ~SYS_U64(0) << 48, "the heap starts the 48-bit high half");
 _Static_assert(
     SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_U64(0x40000000),

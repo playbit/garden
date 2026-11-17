@@ -15,7 +15,7 @@
  * step of a cell's capability table, a Memory object's creation and a
  * unit of the block pool ask (sv/main.c, start_memory; sv/cell.c,
  * ram_access and cell_cap_grow; sv/cap.c, object_create_memory;
- * sv/space.c, unit_free), and the answer no is SYS_E_FULL to the cell,
+ * sv/space.c, unit_room), and the answer no is SYS_E_FULL to the cell,
  * for a unit of RAM its refusal (sv/cell.c, ram_refuse), or for a unit
  * the eviction of a clean block's (sv/space.c, unit_take).
  *
@@ -44,7 +44,7 @@
  * eight their three huge pages are within it. And a small unit of the
  * block pool, block 0 of a space, is asked for the pages of its block
  * that are not zero, and a page a cell writes into it later the host
- * backs at the fault (sv/space.c, unit_free); only a space's own unit for
+ * backs at the fault (sv/space.c, unit_room); only a space's own unit for
  * its block 0 is written to, its shadows and old revisions being copies
  * whose pages were asked for, so that is up to 2 MiB a space beside what
  * was asked, 1 GiB over the pool's 512 small units, whichever cells write

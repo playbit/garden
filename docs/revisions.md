@@ -103,7 +103,8 @@ delta extents are in this file's history.
   or it holds writes not yet committed, until a commit writes them or
   they go with the space's last capability, half of each kind at most
   for the cells charged to one slot (docs/m6.md decision 5,
-  `SYS_DIRTY_SHARE`); a load that finds no unit of its
+  `SYS_DIRTY_SHARE`) and 1,024 for one space, every slot's, what one
+  `COMMIT` writes (sv/space.c, `SPACE_DIRTY_MAX`); a load that finds no unit of its
   kind free takes a disposable shadow's (below), else evicts the clean
   block taken longest ago from every window onto it, which loads it
   again at its next access (docs/project.md 10; sv/space.c,
@@ -115,9 +116,14 @@ delta extents are in this file's history.
   shadow. Every later block is in a huge unit, 2 MiB on one huge page,
   as a large object needs: written on small pages it is 10 to 40 times
   slower, a stage-2 fault for each page where a huge page is one for
-  2 MiB (docs/measurements/pool-small-block-zero.md). 512 of each kind;
-  a free small unit holds none of the host's, its pages given back
-  (`MADV_DONTNEED`), a free huge unit keeps its pages for the next block.
+  2 MiB (docs/measurements/pool-small-block-zero.md). 512 small units,
+  and huge ones half of what the machine holds at startup, never fewer
+  than 512 (cell/sys.h, `SYS_BLOCK_POOL_LEAST`); a block's unit is found
+  by a table from its space and index, and a load's free unit, a
+  disposable shadow and the block to evict by lists, so that what they
+  cost does not grow with the pool (sv/space.c). A free small unit holds
+  none of the host's, its pages given back (`MADV_DONTNEED`), a free
+  huge unit keeps its pages for the next block.
 - **The shadow.** A writable window's first store in a transaction
   already leaves the cell (docs/m2.md 3). Before `sv` opens the window it
   copies the block's unit to a free unit of its kind, the shadow: a huge
@@ -129,7 +135,7 @@ delta extents are in this file's history.
   disposable: a load that finds no free unit of its kind takes such
   a shadow's before it evicts a block, and that block is hashed at its
   commit, so each kind holds as many loaded blocks as it did without
-  shadows, 512 units less the dirty ones, and a commit's line says how
+  shadows, its units less the dirty ones, and a commit's line says how
   many of its blocks were hashed without one. Snapshot windows
   map a shadow too, since it is the committed content, and keep it
   (docs/snapshots.md 2). Otherwise the shadow stays with the
@@ -334,7 +340,9 @@ What else was considered is in parentheses.
    block changed everywhere would still fold its way to a whole one, in
    more steps.)
 8. **The level 1 node in memory per unit**, 20 KiB, 20 MiB over the
-   pool's 1,024 units, the host backing each as its unit is first used.
+   least pool's 1,024 units and 1% of the units' memory on any pool,
+   the host backing each as its unit is first used, when the room is
+   asked for it with the unit (sv/space.c, `unit_room`).
    The commit needs the block's page hashes and places, and the load has
    them in hand. (Reading the node from the drive at commit: 20 KiB a
    dirty block on the commit path.)

@@ -836,7 +836,8 @@ anywhere: no packages, no init system, no shell inside the image.
   blocks read back from the drive),
   `tests/evict` (the pool a cache of what cells touch, docs/project.md
   10, with `incognito=1`: a space of 640 blocks, a quarter more than the
-  pool's huge units, written and committed in batches, what a first
+  pool's huge units of 2,048 MiB, 512 (a larger VM's pool, half of
+  what it holds, keeps all 640), written and committed in batches, what a first
   access costs by kind of block, then the whole space in one map that
   loads nothing, read and verified start to end, 640 first accesses
   that evict the clean block loaded longest ago once the pool is full,
@@ -845,12 +846,24 @@ anywhere: no packages, no init system, no shell inside the image.
   of NOP round trips beside a cell that reads the space in a loop say
   what a doorbell waits while another cell's loads hold `sv`'s lock;
   `sv`'s pool line at the end counts the first accesses, the blocks loaded
-  and the units evicted), `tests/dirty` (a program that stores and never
+  and the units evicted; two of it with `mem=4096`, 1,280 blocks over a
+  pool of 896 huge units, evict there too), `tests/dirty` (a program that stores and never
   commits, with `incognito=1` beside `tests/hello`: a byte stored in
   each of 600 blocks, none committed, until its slot holds half the
-  pool's huge units dirty, `SYS_DIRTY_SHARE`; `sv` ends the cell at the
+  least pool's huge units dirty, `SYS_DIRTY_SHARE`; `sv` ends the cell at the
   next store with a line that names the share and what the slot holds,
-  the writes go with the space, and `tests/hello` runs on),
+  the writes go with the space, and `tests/hello` runs on; five of it
+  with `mem=8192`, a pool of 1,920 huge units, each ends at its own
+  share, whatever the others hold dirty),
+  `tests/spacedirt` (one space written past what one `COMMIT` writes,
+  with `incognito=1 mem=8192` and the binary four times, four slots on
+  the binary's default store: three store into 256 blocks each, the
+  fourth into 256 more and `sv` ends it at its 256th with a line that
+  says the space would hold more than one `COMMIT` writes, 1,024; then a
+  `COMMIT` of the store and a space of its own, 1,025 blocks, is
+  `SYS_E_FULL`, and each alone commits, the store's 1,024 blocks of
+  four slots' writes in one; on 2,048 MiB the pool ends the cells
+  first),
   `tests/hoard` with `tests/tidy` (one program's uncommitted writes do
   not end another cell, docs/m6.md decision 5, with `incognito=1`: a
   cell the hoard spawns stores into 256 blocks, the whole share, and

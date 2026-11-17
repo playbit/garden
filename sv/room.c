@@ -85,7 +85,7 @@ void room_init(uint64_t host_page) {
     }
     const uint8_t* from = (const uint8_t*)((uintptr_t)__bss_start & ~(uintptr_t)(page - 1));
     const uint8_t* to = (const uint8_t*)(((uintptr_t)_end + page - 1) & ~(uintptr_t)(page - 1));
-    room_own(from, (uint64_t)(to - from)); /* 95 MiB, most of them the endpoints' queues */
+    room_own(from, (uint64_t)(to - from)); /* 107 MiB, most the endpoints' queues and the store */
 }
 
 void room_own(const uint8_t* at, uint64_t size) {
@@ -265,8 +265,9 @@ void room_ram_release(uint64_t bytes) {
  * promised whole. The Memory objects: the blocks of their pool that hold
  * one, and each object of a block or more, a mapping of its own
  * (sv/cap.h, memory_owed). And the blocks of cells' RAM past their first
- * two (ram_owed). The block pool owes nothing: a unit's pages are written
- * where it is taken (sv/space.c, unit_free). What a cell writes into a
+ * two (ram_owed). The block pool owes nothing: a unit's pages and its
+ * node are written where it is taken (sv/space.c, unit_room), and its
+ * records are sv's own. What a cell writes into a
  * small unit's pages that were zero, or into its first two blocks and its
  * boot state, is in none: sv/room.h says what that leaves. Each part is
  * counted from the host here. */

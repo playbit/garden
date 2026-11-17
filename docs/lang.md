@@ -1651,14 +1651,15 @@ flowchart TB
     source, a copy longer than the run touches the guard before anything
     after it; the
     space's 2,048 blocks; the cell's 2,048 windows; and `sv`'s own,
-    which `sv` ends the cell at with its line: a block it has no unit
-    of its pool to load into, every one of its 512 units of 2 MiB
-    holding writes not yet committed, the whole Garden's. Growth before
-    a commit holds those units, so a root that grows by more than the
-    pool between two commits ends there, and sooner once a program's
-    share of those units is a limit of its own, which is being built: a
-    program that grows a root that far commits on the way, which makes
-    the units clean and `sv` free to evict them.
+    which `sv` ends the cell at with its line: a store that would make
+    its slot hold more than its share of the block pool's units dirty,
+    256 of 2 MiB (cell/sys.h, `SYS_DIRTY_SHARE`), or its space more than
+    one `COMMIT` writes, 1,024 of every slot's together; and a block it
+    has no unit of the pool to load into, every unit holding writes not
+    yet committed or pinned. Growth before a commit holds those units,
+    so a root that grows by more than 512 MiB between two commits ends
+    at its share: a program that grows a root that far commits on the
+    way, which makes the units clean and `sv` free to evict them.
   - **A type that changed (A8c), built.** A stored
     root's type changes by three rules, and under them a program reads
     a value an earlier form of the type wrote and one a later form

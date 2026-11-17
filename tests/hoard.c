@@ -18,8 +18,8 @@
  * and say so, and knock again: tidy's next cell would find no unit. */
 #include "cell/cell.h"
 
-#define UNITS  (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE) /* the pool's huge units, 512 */
-#define SHARE  SYS_DIRTY_SHARE                        /* 256 */
+#define UNITS  (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE) /* the huge units of 2,048 MiB, 512 */
+#define SHARE  SYS_DIRTY_SHARE                         /* 256 */
 #define SAY(s) cell_write(s, sizeof s - 1)
 
 static void put_u64(uint64_t v) {

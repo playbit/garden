@@ -79,7 +79,7 @@ is over boots. The entry has the method and the spread.
 | a cell that waits, of the host's memory, in a slot after the eighth, `tests/cells` | 442 to 496 KiB, median 452, ten boots | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
 | the same in the first eight slots | 4.0 MiB | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | the source cell, of the guest's memory, in a line's slot: idle, and after an import of `src/`, five puts and checks and a commit | 4 to 9 MiB, and 71 to 87 | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |
-| cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | 1,759 to 1,767 | 2026-11-13 | [store-limits](store-limits.md) |
+| cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | 1,783, the block pool's nodes no longer promised | 2026-11-17 | [block-cache](block-cache.md) |
 | the most a line's eight trees of `tests/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
 | what a slot's cells may hold of RAM past their first two blocks and of Memory objects before `sv` refuses, with 2,048 MiB; a data stack that runs away, refused at | 220 MiB, an eighth of the room at startup; byte 233,791,488, and no panic | 2026-11-16 | [memory-large](memory-large.md) |
@@ -122,6 +122,9 @@ is over boots. The entry has the method and the spread.
 | the store opened: with 2 objects, with 1,022, with every record in use, 16,382 | 6.5 to 6.9 ms, 10.1 to 10.5, 72 to 82 | 2026-11-13 | [store-limits](store-limits.md) |
 | the core's tables in `sv`'s static data, promised whatever the store holds | 23.7 MiB | 2026-11-13 | [store-limits](store-limits.md) |
 | a cell's round trips beside a cell whose every access loads a block, mean | 91 to 95 µs | 2026-11-13 | [store-v3](store-v3.md) |
+| the same where the block pool holds the space, `tests/evict` on 8,192 and 32,768 MiB | 31.3 to 35.0 µs | 2026-11-17 | [block-cache](block-cache.md) |
+| the block pool's huge units, on 2,048, 8,192 and 32,768 MiB; its records, which `sv` promises whole, and its nodes, asked for by the unit | 512, 1,920 and 7,936; about 64 bytes a unit, and 20 KiB | 2026-11-17 | [block-cache](block-cache.md) |
+| a drop of a space capability whose windows have memslots, about 450, the hold of `sv`'s lock | 31.4 to 33.4 ms | 2026-11-17 | [block-cache](block-cache.md) |
 | `REVISION` after a commit | 787 to 950 µs | 2026-11-13 | [store-v3](store-v3.md) |
 | fill 64 MiB, a Memory object, the cell's first touch | 39.0 to 42.1 ms | 2026-11-10 | [memory-object-blocks](memory-object-blocks.md) |
 | **The key-value store, the tree and the sync** | | | |

@@ -1,12 +1,12 @@
 /* tests/dirty: a program that stores and never commits (docs/project.md
- * 10, docs/m6.md decision 5). A space of 600 blocks, more than the pool's
- * huge units, is mapped and a byte stored in each, none committed: each
- * store loads its block and makes it dirty, the first ones taking a
- * shadow too, until its slot holds SYS_DIRTY_SHARE huge units dirty, half
- * the pool. The next store would hold one more and has no result to
- * return, so sv ends the cell there with a line that names the share, and
- * the run goes on for the cells beside it, with the other half of the
- * pool. The writes go with the space, whose only capability went with the
+ * 10, docs/m6.md decision 5). A space of 600 blocks, more than the huge
+ * units of the pool of 2,048 MiB, is mapped and a byte stored in each,
+ * none committed: each store loads its block and makes it dirty, the
+ * first ones taking a shadow too, until its slot holds SYS_DIRTY_SHARE
+ * huge units dirty, half that pool. The next store would hold one more
+ * and has no result to return, so sv ends the cell there with a line that
+ * names the share, and the run goes on for the cells beside it, with the
+ * other half of the pool. The writes go with the space, whose only capability went with the
  * cell. Run with incognito=1, beside a cell that goes on:
  *   ./run.sh incognito=1 _build/tests/dirty.bin _build/tests/hello.bin */
 #include "cell/cell.h"

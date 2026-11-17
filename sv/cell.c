@@ -677,6 +677,16 @@ static int mapping_large(const struct cap* k) {
     return o->kind == SYS_OBJ_MEMORY && (k->memslot & CAP_MEMSLOT_GONE) == 0 && o->mapping != NULL;
 }
 
+/* The space windows with a memslot that a cell may end with before its
+ * VM goes first (cell_finish): four, whose deletions are about 0.3 ms at
+ * some 70 us each, where a VM's end is 0.2 to 0.4 ms, and 14 to 15 the
+ * first in a boot (docs/measurements/ram-end.md, block-cache.md). Most
+ * cells have two, the blocks 0 of their heap and their default store, and
+ * end as they did. A cell that read a space of 2,048 blocks the block
+ * pool kept, which the pool sized by the machine lets it, would hold the
+ * lock about 150 ms at its end by the windows alone, by that rate. */
+#define CELL_WINDOWS_VM_FIRST 4
+
 /* Whether c holds such a mapping, its memslot there or deleted ahead of
  * an op: counted (sv/cell.h, large_maps), so that a cell's end, every op
  * that takes a capability out of a table and every turn of a lend ask
@@ -708,31 +718,35 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
         o->code = code;
         cell_tell(o);
     }
-    space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
-                           /* until a space's last capability goes, below (cap_release) */
-    if (c->snapshot) {
-        space_snapshot(c);
-    }
-    /* A cell that maps a Memory object of a block or more: its VM goes
-     * before its capabilities, and their memslots with it. Deleting a
-     * memslot the cell touched is 40 to 110 ms a GiB of it, in this
-     * hold of the lock (docs/measurements/memory-large.md), where a
-     * VM's end frees the tables without a visit to their entries, 0.2 to
-     * 0.4 ms whatever it mapped. It costs nothing more: the slot's next
-     * start ends the last cell's VM and makes its own (slot_vm), so the
-     * end is this one's sooner. Its vCPU is out of KVM_RUN: the cell is
-     * done, and the thread that ends it is the one that served it.
-     * Nothing of the VM is used from here: cap_leave and display_unmap
-     * look at vm_made, and cell_ended, which ends the VM of a cell whose
-     * RAM went past its first GiB, finds it gone. Decision: these cells
-     * and those, and not every cell, whose VM could end with it the same
-     * way and take the windows' memslots along: a cell with neither
-     * ends as it did, its VM at the slot's next start. */
-    if (c->vm_made && maps_large(c)) {
+    /* A cell that maps a Memory object of a block or more, or whose space
+     * windows have more memslots than CELL_WINDOWS_VM_FIRST: its VM goes
+     * before its windows and its capabilities, and their memslots with
+     * it. Deleting a memslot the cell touched is 40 to 110 ms a GiB of
+     * it, in this hold of the lock (docs/measurements/memory-large.md),
+     * a window's about 70 us, where a VM's end frees the tables
+     * without a visit to their entries, 0.2 to 0.4 ms whatever it mapped.
+     * It costs nothing more: the slot's next start ends the last cell's
+     * VM and makes its own (slot_vm), so the end is this one's sooner;
+     * the boot's first VM end, 14 to 15 ms, is then this cell's, where it
+     * was the slot's next start's (docs/measurements/ram-end.md).
+     * Its vCPU is out of KVM_RUN: the cell is done, and the thread that
+     * ends it is the one that served it. Nothing of the VM is used from
+     * here: window_memslot_set, cap_leave and display_unmap look at
+     * vm_made, and cell_ended, which ends the VM of a cell whose RAM went
+     * past its first GiB, finds it gone. Decision: these cells and those,
+     * and not every cell, whose VM could end with it the same way: a cell
+     * with none of them ends as it did, its VM at the slot's next
+     * start. */
+    if (c->vm_made && (maps_large(c) || space_memslots(c) > CELL_WINDOWS_VM_FIRST)) {
         if (vm_destroy(&c->vm) < 0) {
             sv_exit(SV_EXIT_SV_ERROR);
         }
         c->vm_made = 0;
+    }
+    space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
+                           /* until a space's last capability goes, below (cap_release) */
+    if (c->snapshot) {
+        space_snapshot(c);
     }
     /* A cell's end is a cold place for a check of the lists of the
      * endpoints it takes from: once an endpoint, by the cell's records,
@@ -3562,8 +3576,10 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
  * host decoded it or not: sv completes no access. A first access that
  * finds no unit of the pool to load the block into, or no revision of it
  * that verifies, and a store that would take the cell's share past what
- * it may hold uncommitted (cell/sys.h, SYS_DIRTY_SHARE), have no result
- * to return: the cell ends there, as at a fault, and the run goes on. */
+ * it may hold uncommitted (cell/sys.h, SYS_DIRTY_SHARE) or its space's
+ * dirt past what one COMMIT writes (sv/space.c, SPACE_DIRTY_MAX), have no
+ * result to return: the cell ends there, as at a fault, and the run goes
+ * on. */
 static void cell_access(struct cell* c, const struct vm_exit* e) {
     if (e->addr >= SYS_CELL_RAM_IPA && e->addr < SYS_CELL_RAM_END) {
         ram_access(c, e);

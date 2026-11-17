@@ -571,11 +571,20 @@ what follows them are not started.
     is built. Block 0 of a space takes a small unit, one of 512 on the
     host's small pages that holds the block's pages that are not zero,
     so that a small object costs what it touches; every later block a
-    huge unit, one of 512 of 2 MiB for every cell together. What is not
+    huge unit of 2 MiB, for every cell together, the units half of what
+    the machine holds at startup and never fewer than 512. What is not
     built is the rest of this item: a block with writes not yet
     committed stays in its unit, so what all cells have written and not
-    committed is bounded by the pool, and a first access that finds
-    every unit dirty or pinned ends its cell with a message. Until that
+    committed is bounded by the pool, and a space's by what one commit
+    writes, 1,024 blocks, and a first access that finds every unit dirty or
+    pinned ends its cell with a message. The pool keeps its size and
+    what it holds: a clean block read once stays in memory a cell wants
+    until a load evicts it, and a free huge unit keeps its pages for the
+    next block, so the pool holds what it held at its fullest, up to
+    half the machine. Giving that memory back to cells that find no
+    room is a design of its own: the free units' pages first, which
+    cost no memslot, then clean blocks, whose eviction deletes memslots
+    under `sv`'s lock. Until that
     is built, the cells charged to one slot may hold half of each kind's
     units dirty (`SYS_DIRTY_SHARE`), the store that would pass it ends
     the storing cell, and a space's writes not yet committed go with its

@@ -67,7 +67,9 @@ enum space_access {
     SPACE_ACCESS_UNREADABLE, /* the block cannot be read here, a page or a node of it
                                 failing, which the store reported: likewise */
     SPACE_ACCESS_LIMIT,      /* a store would make a clean block dirty past the share of the
-                                storing cell's slot (cell/sys.h, SYS_DIRTY_SHARE): likewise */
+                                storing cell's slot (cell/sys.h, SYS_DIRTY_SHARE), or past
+                                what one COMMIT writes of its space's, every slot's
+                                together (sv/space.c, SPACE_DIRTY_MAX): likewise */
 };
 
 /* A store the cell made faulted at ipa, in the window region with no
@@ -91,6 +93,11 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
  * stay with their blocks until a commit, or until space_discard. */
 void space_release_cap(struct cell* c, uint32_t cap_index);
 void space_release_cell(struct cell* c);
+/* How many of c's windows its VM has a memslot for: the windows with a
+ * unit, and those released or detached while the VM was busy and not
+ * settled since. A cell whose VM has ended has its windows released with
+ * no call to the host (sv/cell.c, cell_finish). */
+uint32_t space_memslots(const struct cell* c);
 /* c's VM is busy from here, in a call to the host that sv's lock is given
  * up for (sv/cell.h, vm_busy), or busy no longer: then every window whose
  * record changed meanwhile gets the memslot its record says, before the

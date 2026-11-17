@@ -21,7 +21,7 @@
  * map after it finds the unit without snapshot windows of its own. */
 #include "cell/cell.h"
 
-#define UNITS (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE) /* the huge units, 512 */
+#define UNITS (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE) /* the huge units of 2,048 MiB, 512 */
 #define DIRTY (UNITS * 2 / 5) /* 204 blocks stored into: block 0 and 203 huge ones */
 #define SHORT 8               /* of them the last stores, which find no free unit for a shadow */
 /* The blocks loaded first: so many that the stores' blocks and shadows

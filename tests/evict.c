@@ -21,8 +21,8 @@
  *   ./run.sh incognito=1 _build/tests/evict.bin */
 #include "cell/cell.h"
 
-#define UNITS  (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE) /* the pool's huge units, 512 */
-#define BLOCKS (UNITS + UNITS / 4)                    /* 640 */
+#define UNITS  (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE) /* the huge units of 2,048 MiB, 512 */
+#define BLOCKS (UNITS + UNITS / 4)                     /* 640 */
 #define BATCH  64
 #define WHOLE  8 /* blocks 1 to 8 are whole revisions */
 #define PAGES  (SYS_BLOCK_SIZE / SYS_PAGE_SIZE)

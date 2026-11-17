@@ -7,7 +7,7 @@
  * after the hoard's end has the pool. Its exit code is 0 when both did. */
 #include "cell/cell.h"
 
-#define BLOCKS (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE) /* 512 */
+#define BLOCKS (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE) /* 512: the pool of 2,048 MiB */
 #define BATCH  32
 #define SAY(s) cell_write(s, sizeof s - 1)
 
