@@ -26,9 +26,11 @@
 // written.
 //
 // A disk is the app's to boot when its version is the bundle's: the store's
-// format, the boot slot's and what sv, the kernel and vzrun say to each
-// other may each change from one app to the next, and a disk an earlier
-// app made holds an sv of that app. A disk of another version is not
+// format, the boot slot's, what sv, the kernel and vzrun say to each other,
+// the cell ABI a program the app's SDK builds speaks, what garden says to
+// the root's gateway and source cell and the language its lang and the
+// root's source cell read may each change from one app to the next, and a
+// disk an earlier app made holds an sv and cells of that app. A disk of another version is not
 // touched without the person's word: a dialog offers to quit, or to set it
 // aside under another name and unpack the bundle's.
 import AppKit

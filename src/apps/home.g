@@ -29,7 +29,7 @@ fn main = {
   line bytes 5 PLAIN "Claude Code, run this in a terminal on this Mac, with the path of your copy of Garden.app:";
   line bytes 7 COMMAND "    claude mcp add garden -- /Applications/Garden.app/Contents/MacOS/garden mcp";
   line bytes 9 PLAIN "Then ask the agent what is on Garden's screen, what runs here, or to show you and change";
-  line bytes 10 PLAIN "the source Garden is made of. Building a program from that source comes next.";
+  line bytes 10 PLAIN "the source Garden is made of, or to write a program, build it and run it here.";
   line bytes 12 QUIET "Everything Garden keeps is in its profile on this Mac: ~/.garden, unless it was given another.";
   try send out (encode scene.Up { kind = scene.KIND_PRESENT });
   print "home: on screen\n";

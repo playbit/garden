@@ -36,11 +36,12 @@ log=$out/notarytool.log
   || _err "no $app that runs by itself: run host/macos/package.sh first"
 rm -f "$zip" "$log"
 
-# garden first: code nested in a bundle is signed before the bundle, whose
-# signature seals it. The bundle's own is vzrun's, with the virtualization
-# entitlement. The notary service takes only code signed with the hardened
-# runtime and a timestamp of Apple's.
+# garden and lang first: code nested in a bundle is signed before the
+# bundle, whose signature seals it. The bundle's own is vzrun's, with the
+# virtualization entitlement. The notary service takes only code signed
+# with the hardened runtime and a timestamp of Apple's.
 codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/garden"
+codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/lang"
 codesign --force --options runtime --timestamp --sign "$identity" \
   --entitlements host/macos/Garden.entitlements "$app"
 codesign --verify --strict --deep "$app"

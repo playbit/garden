@@ -17,7 +17,7 @@ let sourceForms: [(op: String, words: String)] = [
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
     ("show", "<where> <name>"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
     ("hash", "<where> <name>"), ("log", "<where>"), ("diff", "<where> <where>"),
-    ("import", "<directory>"), ("export", "[<where>] <directory>"),
+    ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
 ]
 
 func sourceForm(_ op: String) -> String {
@@ -71,6 +71,7 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
         let files = try mirrorFiles(w[0])
         return .mirrorImport(dir: w[0], base: base, text: files.text, files: files.count)
     case "export" where w.count == 1 || w.count == 2: return .mirrorExport(at: w.count == 2 ? w[0] : "main", dir: w[w.count - 1])
+    case "apps" where w.count == 1: return .request(SourceRequest(kind: SOURCE_APPS, at: w[0]))
     default: return nil
     }
 }

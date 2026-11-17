@@ -316,6 +316,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_LOG] = F_WHERE,
     [SOURCE_DIFF] = F_WHERE | F_OTHER,
     [SOURCE_EXPORT] = F_WHERE,
+    [SOURCE_APPS] = F_WHERE,
 };
 
 static int zero(const void* p, uint32_t n) {
@@ -521,6 +522,7 @@ static int64_t run(const struct source_request* q) {
             }
             return status;
         }
+        case SOURCE_APPS: return graph_apps(g, q->where);
     }
     return SYS_E_INVALID;
 }

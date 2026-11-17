@@ -17,7 +17,7 @@ also read a directory (docs/lang.md 2, "The tree's check" and
 (section 11 and the `apps` of section 6, but what an instance does with
 them, which is G3's; docs/lang.md 2 states `prog`, named types and
 constants of a record), and the source cell: section 6's operations but
-`apps` and `build` in a cell of an instance, through the gateway and
+`build` in a cell of an instance, through the gateway and
 `garden src`, with the refs' meeting of section 5 and the mirror of
 section 7. Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
@@ -627,8 +627,8 @@ to the port.
   words, on the instance's graph: a text on the standard input, the
   output on the standard output, the diagnostics on the standard error
   as they come, and the status as the exit status. Every operation but
-  `apps` and `build` is served (G3 and G2), and `import` and `export`
-  are the mirror's (section 7).
+  `build` is served (G2), and `import` and `export` are the mirror's
+  (section 7).
 
 ## 7) The mirror
 

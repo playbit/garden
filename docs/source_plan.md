@@ -397,9 +397,9 @@ note first, after the trial above.
 
 - **Builds:** what is missing to do it in one sitting, and the server's
   instructions rewritten around put, commit, build, try, activate.
-  Of L5 in an instance: `apps` among the source cell's records,
-  `garden src apps`, `garden_apps` with an `instance`, and a full name
-  where `garden start` and `garden_start` take a hash.
+  Of L5 in an instance: `garden_apps` with an `instance`, and a full
+  name where `garden start` and `garden_start` take a hash; `apps`
+  among the source cell's records and `garden src apps` are built.
 - **Observable:** acceptance 7 and 8, by an agent through `garden mcp`
   with no file edited on the Mac but the C it rebuilds: a definition of
   an app found in `garden_apps`' list of the instance, started by the

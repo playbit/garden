@@ -293,12 +293,13 @@ anywhere: no packages, no init system, no shell inside the image.
     store; a store of format version 2, from before the store's step 2
     of docs/store_plan.md, `sv` refuses with a message naming the
     version, and it goes the same way) and
-    builds `_build/Garden.app`, the Mac's two programs in one app bundle:
+    builds `_build/Garden.app`, the Mac's programs in one app bundle:
     the runner, `vzrun`, is the bundle's executable, so that `garden
     boot` can launch it as the person would, under the name `GardenVM`,
     which is what a list of the Mac's processes shows, and `garden` is
     beside it in `Contents/MacOS`, with `_build/vzrun` and
-    `_build/garden` links to the two. The first build downloads 160 MB and takes about
+    `_build/garden` links to the two, and `lang` too, built without
+    `_build/lang`'s sanitizers, for the app by itself (below). The first build downloads 160 MB and takes about
     a minute; after that the kernel is a no-op unless its configuration
     changes.
   - Boot by hand: `_build/vzrun <Image> <initramfs.cpio> "<command line>"
@@ -384,11 +385,23 @@ anywhere: no packages, no init system, no shell inside the image.
   `<host/macos/disk.version>.<the store's format>.<the boot slot's>`,
   is not booted: a dialog offers to quit or to set it aside and unpack
   the app's. Raise `host/macos/disk.version` when a disk an earlier
-  app made no longer boots under this one for a reason the other two
-  numbers do not say. The `garden` in that bundle works on the
-  profile, with one instance, and refuses what needs a repository;
+  app made no longer works with this one for a reason the other two
+  numbers do not say: through the files by which what the app brings
+  speaks to what the disk's root holds (`cell/`, `lib/`, `sv/`, the
+  kernel's build and configuration and the language; docs/vzrun.md 9
+  says why each). `package.sh` refuses to package while
+  they differ from `host/macos/disk.interfaces`, their hashes when the
+  number was last weighed, and names them: raise the number or judge
+  the change one an earlier disk works with, then `cp
+  _build/disk.interfaces host/macos/disk.interfaces`. The `garden` in
+  that bundle works on the profile, with one instance, and refuses what needs a repository; its
+  `garden mcp` builds a program of the instance's source graph,
+  `garden_build apps.<name>.main`, from `main`'s head written into
+  `<profile>/src` into `<profile>/_build/apps/<name>.g.bin`, with the
+  bundle's `lang` and SDK and the person's LLVM (`brew install llvm
+  lld`), and `garden_apps` lists the graph's apps;
   `host/macos/notarize.sh <identity> <profile>` signs the app for other
-  Macs and has Apple notarize it. Nothing builds an app there yet.
+  Macs and has Apple notarize it.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. `sv` ran there as a normal process in M0; since M2
   step 4 it refuses to run cells without a store, because every cell gets
@@ -454,7 +467,12 @@ anywhere: no packages, no init system, no shell inside the image.
   binary is what a run reads: `garden load` and the boot of a binary on
   the share both take `_build/tests/<name>.bin` from the Mac, so no
   reboot and no initramfs follow the build of one app; the initramfs
-  holds the binaries only for the shipped form without a share.
+  holds the binaries only for the shipped form without a share. In a
+  `Garden.app` by itself the script is its SDK's, beside a record for
+  it, `_build/sdk.env`, and builds a program from the source tree and
+  into the directory it is given, none of the checks above but the
+  tools', with the bundle's `lang` and the person's LLVM
+  (docs/vzrun.md 9).
 - **Run:** `./run.sh _build/tests/hello.bin` on the Mac, after `make`.
   Several binaries run as several cells: `./run.sh _build/tests/hello.bin
   _build/tests/wait.bin`. The other tests: `tests/fault` (a fault record, the

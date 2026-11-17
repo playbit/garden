@@ -16,11 +16,11 @@
 #                            root file system (macOS only, see below)
 #   _build/loader.cpio       sv as /init alone: the root file system of a
 #                            Garden.app that runs by itself
-#   _build/Garden.app        the Mac's two programs in one app bundle (macOS
+#   _build/Garden.app        the Mac's programs in one app bundle (macOS
 #                            only): vzrun, the Virtualization.framework
 #                            runner, which is the application, as GardenVM,
-#                            and garden; _build/vzrun and _build/garden
-#                            link to them
+#                            garden, and lang for a Garden.app by itself;
+#                            _build/vzrun and _build/garden link to two
 #
 # sv and the binaries build anywhere with clang, lld and llvm-objcopy (Homebrew
 # LLVM on macOS): sv includes no host headers. The kernel they boot on comes
@@ -143,7 +143,8 @@ clean:
 # lib/civil.c is a day as a date, for the source graph's log.
 LANG_LIB := lib/sha256.c lib/kv.c lib/kvt.c lib/schema.c lib/civil.c
 LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h lib/schema.h lib/civil.h
-_build/lang: $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H) Makefile
+LANG_SOURCES := $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H)
+_build/lang: $(LANG_SOURCES) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
@@ -517,18 +518,19 @@ _build/loader.cpio: _build/sv _build/linux/gen_init_cpio Makefile
 	} > _build/loader.list
 	@_build/linux/gen_init_cpio _build/loader.list > $@
 
-# Garden.app (docs/vzrun.md 2): the Mac's two programs in one app bundle,
+# Garden.app (docs/vzrun.md 2): the Mac's programs in one app bundle,
 # whose sources are host/macos/. vzrun is the application, the bundle's
 # executable, so that garden boot can launch it through LaunchServices, the
 # one way a window may take the front since macOS 14. Its file there is
 # GardenVM, the name a list of processes shows. garden, which speaks
-# the agent port and MCP (docs/m6.md 7), is beside it in Contents/MacOS.
+# the agent port and MCP (docs/m6.md 7), is beside it in Contents/MacOS,
+# and so is lang, for a Garden.app by itself (below).
 # _build/vzrun and _build/garden are links to the two, for run.sh, a boot
 # by hand and every command line that names one. Each program is rebuilt
 # only when its own source changed: swiftc takes seconds.
 GARDEN_APP := _build/Garden.app
 GARDEN_BIN := $(GARDEN_APP)/Contents/MacOS
-# The oldest macOS the two programs run on, which the compilers are told
+# The oldest macOS the programs run on, which the compilers are told
 # and host/macos/Info.plist says: 27.0, where the custom virtio device the
 # GPU ring is mapped through first is (docs/vzrun.md, Scope). Without it
 # they are built for the Mac that builds them and no older one, by the
@@ -597,6 +599,18 @@ $(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) Makefile
 	@mkdir -p $(GARDEN_BIN)
 	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) host/macos/cli/*.swift -o $@
 
+# lang for a Garden.app that runs by itself, which builds a program with it
+# (docs/vzrun.md 9): _build/lang's sources, optimized and without the
+# sanitizers, whose runtime is a library of the Mac's toolchain and of no
+# Mac the app is given to. _build/lang, which the build and the compiler's
+# tests run, is not this one; host/macos/package.sh checks that this one
+# builds a program byte for byte as make does.
+$(GARDEN_BIN)/lang: $(LANG_SOURCES) Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I. -march=armv8.2-a+crypto -mmacosx-version-min=$(MACOS_MIN) $(filter %.c,$^) -o $@
+
 # The app's icon: host/macos/Garden.icon, an Icon Composer document, which
 # actool compiles into Assets.car, the icon macOS 26 and later draw, and
 # Garden.icns, the one an older macOS would; the property list names both.
@@ -619,16 +633,17 @@ $(GARDEN_APP)/Contents/Resources/Assets.car: host/macos/Garden.icon/icon.json $(
 	@[ -f $@ ] || { echo "Makefile: actool wrote no $@ from host/macos/Garden.icon: Xcode 26 or later" >&2; exit 1; }
 
 # The bundle is signed whenever a program, its property list or the icon
-# changed, since its signature seals them all: garden first, as code nested
-# in the bundle, then the bundle, which signs vzrun with the virtualization
-# entitlement, without which the framework refuses. Ad hoc, which is enough
-# on the Mac that built it; host/macos/notarize.sh signs a copy for other
-# Macs. Signing rewrites both programs, so the rule's target is a file of
-# its own, made last.
-_build/Garden.app.ok: $(GARDEN_BIN)/GardenVM $(GARDEN_BIN)/garden host/macos/Info.plist host/macos/Garden.entitlements $(GARDEN_ICON)
+# changed, since its signature seals them all: garden and lang first, as
+# code nested in the bundle, then the bundle, which signs vzrun with the
+# virtualization entitlement, without which the framework refuses. Ad hoc,
+# which is enough on the Mac that built it; host/macos/notarize.sh signs a
+# copy for other Macs. Signing rewrites the programs, so the rule's target
+# is a file of its own, made last.
+_build/Garden.app.ok: $(GARDEN_BIN)/GardenVM $(GARDEN_BIN)/garden $(GARDEN_BIN)/lang host/macos/Info.plist host/macos/Garden.entitlements $(GARDEN_ICON)
 	@echo "sign $(GARDEN_APP)$(if $(GARDEN_ICON),, (no actool, which is Xcode's: without its icon))"
 	@cp host/macos/Info.plist $(GARDEN_APP)/Contents/Info.plist
 	@codesign --force --sign - $(GARDEN_BIN)/garden
+	@codesign --force --sign - $(GARDEN_BIN)/lang
 	@codesign --force --sign - --entitlements host/macos/Garden.entitlements $(GARDEN_APP)
 	@ln -sfn Garden.app/Contents/MacOS/GardenVM _build/vzrun
 	@ln -sfn Garden.app/Contents/MacOS/garden _build/garden
@@ -640,6 +655,33 @@ _build/vzrun: | _build/Garden.app.ok
 	@ln -sfn Garden.app/Contents/MacOS/GardenVM $@
 _build/garden: | _build/Garden.app.ok
 	@ln -sfn Garden.app/Contents/MacOS/garden $@
+
+# The record of a Garden.app by itself (docs/vzrun.md 9), which
+# host/macos/package.sh puts in the bundle's SDK as app.env, beside the
+# runtime's objects, its linker script and the headers a program's C
+# includes, each at its path here, so that the record above serves a
+# build in the SDK's directory as it is but for two things. Its lang is
+# the bundle's, and its tools are named and not placed: they are the
+# person's, which tools/build-app.sh looks for in APP_PATH, Homebrew's
+# places for LLVM and for lld, before PATH (docs/vzrun.md 9 says why that
+# order). Phony, as the record above is.
+SDK_APP_LANG := ../../MacOS/lang
+SDK_APP_CC := $(subst $(LLVM_BIN)/,,$(APP_CC))
+SDK_APP_LD := $(subst $(LLVM_BIN)/,,$(APP_LD))
+SDK_APP_OBJS := $(APP_OBJS)
+SDK_APP_NM := $(notdir $(APP_NM))
+SDK_APP_OBJCOPY := $(notdir $(APP_OBJCOPY))
+SDK_APP_START := $(APP_START)
+SDK_APP_PATH := $(LLVM_BIN):/opt/homebrew/opt/lld/bin
+SDK_RECORD := APP_LANG APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_PATH
+.PHONY: _build/sdk.env
+build: _build/sdk.env
+_build/sdk.env: _build/app.env
+	@{ \
+	  echo "# app.env of a Garden.app's SDK: what build-app.sh beside it builds a program with. Written by make: the Makefile is the source."; \
+	  $(foreach v,$(SDK_RECORD),echo "$(v)='$(SDK_$(v))'";) \
+	} > $@.tmp
+	@mv $@.tmp $@
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
 # and sv keeps its own layout on (docs/store.md): 16 GiB, 8192 extents of

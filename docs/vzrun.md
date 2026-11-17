@@ -140,17 +140,22 @@ or for USB.
   `pid=<file>` writes the process id first thing, since `vzrun` is then
   launchd's child and not `garden`'s. Without `display=` there is no
   window and `vzrun` is not in the Dock (`.accessory`).
-- `Garden.app` holds the Mac's two programs: `vzrun`, whose file is
+- `Garden.app` holds the Mac's programs: `vzrun`, whose file is
   named `GardenVM` so that a list of the Mac's processes says what it
   is: `top` shows that name however it was started, and `ps` shows the
   link's, `vzrun`, for one started through the link, as `run.sh`
-  starts it; and, beside it in
+  starts it; beside it in
   `Contents/MacOS`, `garden` (docs/m6.md 7), which launches the bundle
-  it is in, with `_build/garden` a link to it. The bundle's identifier
+  it is in, with `_build/garden` a link to it; and `lang`, the app
+  language's compiler built from `_build/lang`'s sources without the
+  sanitizers, whose runtime is a library of the toolchain that built
+  it, for a `Garden.app` by itself to build programs with (section
+  9). The bundle's identifier
   is `playbit.garden`, and its icon is `host/macos/Garden.icon`. `make`
-  signs the bundle ad hoc with the virtualization entitlement, which is
+  signs `garden` and `lang` ad hoc, then the bundle with the
+  virtualization entitlement, which is
   enough on the Mac that built it. This bundle is a repository's: it
-  holds the two programs, `vzrun` in it runs when given a kernel, an
+  holds the programs, `vzrun` in it runs when given a kernel, an
   initramfs and a line, and `garden` works on the repository's
   `_build`. The app a person is given, which runs by itself, is made
   from it (section 9).
@@ -482,7 +487,11 @@ and of a changed clock or zone are delivered there.
 
 `host/macos/package.sh` makes `_build/release/Garden.app`, the app a
 person is given: a copy of the bundle `make` built, with what a
-repository otherwise hands `vzrun` on its line in `Contents/Resources`.
+repository otherwise hands `vzrun` on its line in `Contents/Resources`,
+and what it hands the build of a program. It removes the last run's
+app first, makes this one in `_build/release/part` and moves it into
+place when every step and check has passed, so that a run that fails,
+however early, leaves no app for `notarize.sh` to take.
 
 | file | what |
 |---|---|
@@ -490,6 +499,7 @@ repository otherwise hands `vzrun` on its line in `Contents/Resources`.
 | `initramfs.cpio` | the loader, `_build/loader.cpio`: `sv` as `/init` and nothing to run |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 16 GiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
+| `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |
 
 - **The disk** is a store whose boot space holds a root, current and
   good (docs/store.md, "The boot space"): this build's `sv` and init,
@@ -505,6 +515,34 @@ repository otherwise hands `vzrun` on its line in `Contents/Resources`.
   about 650 KB packed and unpack in a few hundredths of a second; `xz`
   over the whole device was five times the size and took seconds to
   unpack, and macOS has no `xz` of its own, where its `tar` reads one.
+- **The SDK** is what the build of a program reads in a repository,
+  each at its path there, so that `tools/build-app.sh` runs its steps
+  in it as it does in a repository: the script; `app.env`, a record
+  `make` writes from the variables `_build/app.env` is written from
+  (`_build/sdk.env`), naming the bundle's `lang` and each tool by its
+  name alone; the cell runtime's objects and `cell/cell.ld`, which the
+  record names; and the headers a program's C includes, which
+  `package.sh` takes from the compiler, `-MM` over the C of every
+  program the build emitted. Given a program, a source tree and a
+  directory, the script builds the program's binary there with the
+  bundle's `lang` and the person's LLVM, which Garden does not bring:
+  `clang`, `ld.lld`, `llvm-nm` and `llvm-objcopy`, looked for in
+  Homebrew's places, `/opt/homebrew/opt/llvm/bin` and
+  `/opt/homebrew/opt/lld/bin`, then on `PATH`. In that order because
+  the `clang` on `PATH` is Apple's on every Mac, which compiles a
+  program's C with a cell's flags but has no `lld`, refusing
+  `-fuse-ld=lld`, and with Homebrew's `ld.lld` links a binary other
+  than `make`'s, being another compiler; Xcode has an `llvm-nm` and no
+  `llvm-objcopy`. Homebrew's `clang` is the one `make` builds with, so
+  on a Mac whose Homebrew LLVM is the version that built the app a
+  program the SDK builds is the binary a repository builds, which
+  `package.sh` checks for the home and for a program with a persistent
+  root before it seals the bundle. Another version compiles the
+  program and links it with the runtime's objects as they were built,
+  which runs the same and is other bytes, and may warn where this one
+  does not, which `-Werror` makes a failed build; nothing checks the
+  version yet. Without one of the four the build fails with one
+  message that names what is missing and `brew install llvm lld`.
 - **The loader.** With no binary on the line `sv` boots the root the
   disk holds, executing the root's `sv` when that is not itself, so the
   initramfs needs `sv` and nothing else: 244 KB where the repository's,
@@ -538,15 +576,33 @@ repository otherwise hands `vzrun` on its line in `Contents/Resources`.
   version and the boot slot's, which `package.sh` reads from
   `lib/ostore.h` and `cell/sys.h`, after the number in
   `host/macos/disk.version`. That number is raised by hand when a disk
-  an earlier app made no longer boots under this one for another
-  reason: what `sv`, the kernel and `vzrun` say to each other, since
-  the `sv` a disk boots is the one in its root, which an app does not
-  replace. A profile's `disk.version` is the version of the app that
-  unpacked its disk. With no disk, the bundle's is unpacked. With a
-  disk of the bundle's version, it is booted. With a disk of another
-  version, or of none, a dialog says both versions and offers **Quit**,
-  the default, which leaves the disk as it is, and **Backup &
-  Replace**, which renames the disk and its version to
+  an earlier app made no longer works with this one for a reason the
+  other two do not say. What an app brings speaks to what a disk's root
+  holds, which no app replaces, the `sv` a disk boots being its root's:
+  the kernel, the loader and `vzrun` to that `sv` (`linux/build.sh` and
+  `linux/garden.config`; every file of `sv/`, since the loader is the
+  app's `sv`, which hands the boot to the root's, and the words of the
+  kernel's line and the ports are read across it; `cell/agent.h`,
+  `cell/gpu.h`); a program the app's SDK builds to that `sv` and to
+  the root's cells and stores, through the headers of `cell/` and the
+  runtime the SDK holds, `cell/` and `lib/`, which reads and writes
+  what earlier programs stored; the app's
+  `garden` to the root's gateway and source cell (`cell/agent.h`,
+  `cell/source.h`); and the app's `lang` to the tree the disk's graph
+  holds, whose commits the root's source cell checks with its own
+  (`lang/*.c`, `lang/*.h`, `src/prelude.g`). `package.sh` holds the one
+  who packages to it: `host/macos/disk.interfaces` is those files'
+  SHA-256 as of the last time a person weighed the number against them,
+  and an app is not packaged while they differ, the changed files named.
+  The person raises the number, or judges that a disk an earlier app
+  made works with the change, and writes the file anew, `cp
+  _build/disk.interfaces host/macos/disk.interfaces`. A profile's
+  `disk.version` is the version of the app that unpacked its disk. With
+  no disk, the bundle's is unpacked. With a disk of the bundle's
+  version, it is booted. With a disk of another version, or of none, a
+  dialog says both versions and
+  offers **Quit**, the default, which leaves the disk as it is, and
+  **Backup & Replace**, which renames the disk and its version to
   `disk-backup-<date>-<time>.img` and `.version` beside them and
   unpacks the bundle's. Nothing converts a disk: those who have the app
   now are asked to replace theirs when the version changes.
@@ -602,8 +658,32 @@ repository otherwise hands `vzrun` on its line in `Contents/Resources`.
   arguments, passing `GARDEN_PROFILE` on, since `open` gives an app none
   of its caller's environment. What needs a repository is refused with
   a message: binaries and options on a boot's line, another instance's
-  name, `garden try`, and the tools `garden_apps` and `garden_build`.
-  A binary file's name, for `garden load`, is its path whole.
+  name and `garden try`. The profile stands in for the repository: a
+  file in it is named by its path there, so that a binary built there
+  is loaded under the name a repository gives it,
+  `/garden/_build/apps/<name>.g.bin`, and a persistent root or a heap
+  made under one is found under the other; a file elsewhere is named by
+  its path whole.
+- **A program is built from the instance's source graph** (docs/m6.md
+  7). `garden_build apps.<name>.main`, or `tests.<name>.main`, writes
+  the tree at `main`'s head with the mirror's export (docs/source.md 7)
+  into a new directory, which takes the place of `<profile>/src` whole,
+  so that no link a person put in the last one is written through, and
+  runs the SDK's `build-app.sh` on it, which writes the binary into
+  `<profile>/_build/apps`, or `_build/tests`: about a third of a
+  second on an M5 Max, the export of every file some 35 ms of it. The instance holds
+  one connection at a time and the server makes one call at a time, so
+  two builds never share the directory. `<profile>/src` is the build's,
+  written again at every build: the source is changed through
+  `garden_src`, which the agent is told. A program that does not check
+  never reaches `main`: the graph refuses the commit with the
+  compiler's diagnostics (docs/source.md 6), and the tree's check holds
+  every `main` to what a build of it refuses. A build fails, then, for
+  a program `main` does not hold, with `lang`'s line, and for a tool
+  the Mac lacks. `garden_apps` lists the app index of `main`'s head
+  through `garden src apps`: each record's program, the namespace's
+  `main` when that main's code hash is the one in the record, and
+  whether its binary is built in the profile.
 - **For another Mac**, `host/macos/notarize.sh <identity> <profile>`
   signs that app where it is with a Developer ID certificate and the
   hardened runtime, under which `vzrun` needs no entitlement but the
@@ -629,16 +709,28 @@ flowchart TD
   B --> H["compositor, gateway, source, gpu, home"]
 ```
 
+```mermaid
+flowchart LR
+  A["agent"] -- "garden_src: open, put, commit" --> G["the source cell's graph"]
+  A -- "garden_build apps.(name).main" --> E["export of main's head"]
+  G --> E
+  E --> T["(profile)/src"]
+  T --> L["the bundle's lang build"]
+  L --> C["Homebrew's clang#59; ld.lld with<br/>the SDK's runtime and cell.ld#59;<br/>llvm-nm, llvm-objcopy"]
+  C --> B["(profile)/_build/apps/(name).g.bin"]
+  B -- "garden_load, client" --> I["init starts it as<br/>/garden/_build/apps/(name).g.bin"]
+```
+
 The programs are built for macOS 27.0 and later (`MACOS_MIN` in the
 `Makefile`, `LSMinimumSystemVersion`), the first with the custom virtio
 device. The Dawn package they link was built for the Mac that made it,
 27.2: until the package is made again for 27.0 (deps/dawn/build.sh),
 nothing here says the app runs on 27.0 or 27.1.
 
-Not built: an app built without a repository, for which `lang` is to be
-in the bundle and `clang` found on the person's `PATH`; anything that
-brings a disk a person has to a newer root than the one it was made
-with, short of replacing it; and a home that keeps the screen to itself
-or follows its tile: the compositor gives a second client half the
-display and tells the first nothing, so the home's text is cut at the
-tile's edge while another program runs.
+Not built: anything that brings a disk a person has to a newer root
+than the one it was made with, short of replacing it; a build with no
+LLVM on the person's Mac, which waits for a compiler in Garden; and a
+home that keeps the screen to itself or follows its tile: the
+compositor gives a second client half the display and tells the first
+nothing, so the home's text is cut at the tile's edge while another
+program runs.

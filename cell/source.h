@@ -54,7 +54,8 @@
 #define SOURCE_LOG       18 /* where */
 #define SOURCE_DIFF      19 /* where; other: the second where */
 #define SOURCE_EXPORT    20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
-#define SOURCE_KINDS     20
+#define SOURCE_APPS      21 /* where: the ref, whose head's app index is listed */
+#define SOURCE_KINDS     21
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's

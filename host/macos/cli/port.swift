@@ -79,10 +79,19 @@ let home = standalone ? profile ?? NSHomeDirectory() + "/.garden" : repo + "/_bu
 // A path as the share sees it, relative to the repository: an absolute path
 // inside the repository loses the prefix, one outside is refused, since the
 // repository is the share and a cell's name is its binary's path on it. By
-// itself there is no share: a path is the file's, whole and without its
-// first slash, so that one file is one name wherever garden was run.
+// itself there is no share, and the profile stands in for the repository: a
+// file in it is named by its path there, so that a binary garden_build
+// wrote, <profile>/_build/apps/<name>.g.bin, is loaded under the name a
+// repository's is, and a persistent root or a heap made under one is found
+// under the other. A file elsewhere is named by its path whole, without its
+// first slash. Either way one file is one name wherever garden was run.
 func repoPath(_ path: String) throws -> String {
-    if standalone { return String(URL(fileURLWithPath: path).standardizedFileURL.path.dropFirst()) }
+    if standalone {
+        let whole = URL(fileURLWithPath: path).standardizedFileURL
+        let resolved = whole.resolvingSymlinksInPath().path
+        let inside = URL(fileURLWithPath: home).resolvingSymlinksInPath().path + "/"
+        return resolved.hasPrefix(inside) ? String(resolved.dropFirst(inside.count)) : String(whole.path.dropFirst())
+    }
     if !path.hasPrefix("/") { return path }
     let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     if resolved.hasPrefix(repo + "/") { return String(resolved.dropFirst(repo.count + 1)) }
@@ -1350,6 +1359,7 @@ let SOURCE_OPEN: UInt32 = 1, SOURCE_SESSIONS: UInt32 = 2, SOURCE_ABORT: UInt32 =
 let SOURCE_DELETE: UInt32 = 6, SOURCE_MOVE: UInt32 = 7, SOURCE_PLACE: UInt32 = 8, SOURCE_IMPORT: UInt32 = 9, SOURCE_COMMIT: UInt32 = 10
 let SOURCE_MERGE: UInt32 = 11, SOURCE_CONFLICTS: UInt32 = 12, SOURCE_SHOW: UInt32 = 13, SOURCE_LIST: UInt32 = 14, SOURCE_FIND: UInt32 = 15
 let SOURCE_CHECK: UInt32 = 16, SOURCE_HASH: UInt32 = 17, SOURCE_LOG: UInt32 = 18, SOURCE_DIFF: UInt32 = 19, SOURCE_EXPORT: UInt32 = 20
+let SOURCE_APPS: UInt32 = 21
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
 let SOURCE_WORD_SIZE = 72 // its session and where: a name of 64 bytes at most, its NUL, rounded to 8
@@ -1376,7 +1386,7 @@ struct SourceRequest {
 // What each name of a request is to its kind, for a refusal that says which.
 func sourceFieldNames(_ kind: UInt32) -> (at: String, name: String, other: String) {
     switch kind {
-    case SOURCE_OPEN: return ("the ref", "", "")
+    case SOURCE_OPEN, SOURCE_APPS: return ("the ref", "", "")
     case SOURCE_MERGE: return ("the ref", "", "the where merged in")
     case SOURCE_PUT, SOURCE_REPLACE, SOURCE_LIST: return ("where", "the namespace", "the name after")
     case SOURCE_MOVE: return ("where", "the name", "the new name")
