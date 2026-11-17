@@ -864,6 +864,16 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   shrink: `trim xs`, which empties `xs` and gives the pages of its stack
   back, and assigning a whole new value to a growable `var`, which resets
   its stack and builds the value there.
+- A scope's value, a block's, a branch's, an arm's or a case's, outlives
+  the bindings the scope made, which its end drops, as a function's
+  result outlives its locals. A reference into a variable-size one is a
+  temporary of the statement, which holds its data stack until the
+  statement ends; one into a fixed-size one is refused, and so is a
+  value that holds references rooted in any of them, a record of a
+  reference to a local or of a view mapped from one, since a bound
+  value's references may point anywhere in the scope (`E021`, `x -> the
+  arm's value`). A statement's value, which no one uses, is refused
+  nothing.
 - A shrink through a `ref` is the caller's too. A function that shrinks
   what a `ref` parameter reaches, by `trim`, by a whole new value written
   over it or over a growable part of it, by dropping, replacing or taking
@@ -2636,11 +2646,14 @@ into another root: `gxs joined with it`, and a block's or a coroutine's
 result: `gxs -> the block's result`, `gxs -> the coroutine's result`;
 an `arr` borrowed as a `str` or a `view` where one is wanted, rooted
 where it lies, as a reference read from it is: `a -> the result`; a
-block's, a branch's, an arm's or a case's value that lies in one of its
-own bindings, or is rooted in one, which holds that binding's data
-stack until the statement ends and is a temporary of it, kept past it:
-`a temporary -> s`; one rooted in a fixed-size binding of the scope, a
-C local gone with it: `a -> the block's value`; and an
+block's, a branch's, an arm's or a case's value that is used, not a
+statement's: one that lies in one of its own bindings, or a reference
+rooted in one, holds that binding's data stack until the statement
+ends and is a temporary of it, kept past it: `a temporary -> s`; a
+reference rooted in a fixed-size binding of the scope, a C local gone
+with it: `a -> the block's value`; and a value that holds references
+rooted in any binding of the scope, whatever its stack and wherever
+they point: `x -> the arm's value`; and an
 argument of `go` that holds a reference, or a block: `m -> the
 coroutine`), `E022 Shrunk` (a `trim`, a `drop`, a move of a Memory
 capability or a whole new value written over one, through a `ref` too,

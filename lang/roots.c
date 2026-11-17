@@ -93,9 +93,10 @@ static int is_link_type(const struct stacks* st, uint32_t t) {
  * and changes no count here but the callee's. */
 #define P_VALUE 0u
 #define P_SINK  1u
-#define P_MOVE  2u /* the context takes the value: a handle in it moves (lang.md 4) */
-#define P_KEPT  4u /* with P_MOVE: what is mapped from the binding's capability stays valid */
-#define P_ALONG 8u /* with P_MOVE: the views rooted in the binding go with it, into an in field */
+#define P_MOVE  2u  /* the context takes the value: a handle in it moves (lang.md 4) */
+#define P_KEPT  4u  /* with P_MOVE: what is mapped from the binding's capability stays valid */
+#define P_ALONG 8u  /* with P_MOVE: the views rooted in the binding go with it, into an in field */
+#define P_STMT  16u /* statement position (X_STMT): the value is unused (scope_end) */
 
 /* What an expression came out as. */
 struct xr {
@@ -1065,19 +1066,34 @@ static int push_slice(struct stacks* st, uint32_t xs) {
  * and refused past it. A fixed-size value has no stack and is copied into
  * a temporary where the scope ends; a reference rooted in a fixed-size
  * binding points into a C local that is gone with the scope, and is
- * refused here, said as what. */
-static void scope_end(struct stacks* st, uint32_t mark, struct xr* out, const char* what) {
+ * refused here, said as what, unless the value is unused (pos, P_STMT):
+ * a block's last statement that pushes onto its own buffer 4 T, say. */
+static void scope_end(
+    struct stacks* st, uint32_t mark, uint32_t pos, struct xr* out, const char* what) {
     /* a borrow, of the value itself (as_borrow) or of a part of it, or of
-     * two results; a value that holds references rooted elsewhere has its
-     * own binding as its root, which says nothing of where they point */
+     * two results; a value that holds references is rooted in the binding
+     * it lies in (bind_new) or where its references point (walk_cons), and
+     * one rooted in a binding of the scope may point into the scope, which
+     * the walk cannot tell: refused, as a function's result is
+     * (return_check), whatever stack the binding has */
     int borrow = is_ref_type(st, out->type) || ty(st, out->type)->kind == TY_TUPLE
               || !has_root(st, out->type);
+    if (!borrow && out->root.kind == R_BIND && out->root.id >= mark) {
+        char x[TYPE_STR_MAX];
+        if (!(pos & P_STMT)) {
+            check_error(
+                st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, out->root, x), what);
+        }
+        out->root = root_of(R_NONE, 0);
+    }
     if (borrow && out->root.kind == R_BIND && out->root.id >= mark) {
         uint32_t s = st->binds[out->root.id].stack;
         if (s == NO_STACK) {
             char x[TYPE_STR_MAX];
-            check_error(
-                st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, out->root, x), what);
+            if (!(pos & P_STMT)) {
+                check_error(
+                    st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, out->root, x), what);
+            }
             out->root = root_of(R_NONE, 0);
             return;
         }
@@ -1340,7 +1356,7 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     uint32_t saved_want = st->want;
     st->blk_result = bresult;
     st->want = bresult;
-    walk_stmts(st, block, has_result ? P_VALUE | P_MOVE : P_VALUE, 0, out);
+    walk_stmts(st, block, has_result ? P_VALUE | P_MOVE : P_STMT, 0, out);
     st->blk_result = saved_result;
     st->want = saved_want;
     if (has_result) {
@@ -2342,7 +2358,7 @@ static void walk_branch(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
     uint32_t mark = wscope_push(st);
     xwalk(st, n, pos, out);
     wscope_pop(st, mark);
-    scope_end(st, mark, out, "the branch's value");
+    scope_end(st, mark, pos, out, "the branch's value");
 }
 
 static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
@@ -2365,10 +2381,11 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
     }
     moved_save(st, snap);
     moved_save(st, acc);
-    xwalk(st, e->b, pos, out);
+    uint32_t then = e->c != 0 ? pos : pos | P_STMT; /* an if without else has no value */
+    xwalk(st, e->b, then, out);
     as_borrow(st, ntype(st, n), out);
     wscope_pop(st, mark);
-    scope_end(st, mark, out, "the branch's value"); /* an if let's binding, say */
+    scope_end(st, mark, then, out, "the branch's value"); /* an if let's binding, say */
     int place = by_address(st, ntype(st, n));
     out->is_place = 0;
     moved_branch(st, snap, acc);
@@ -2461,7 +2478,7 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         xwalk(st, at(st, arm)->b, pos, &v);
         as_borrow(st, ntype(st, n), &v); /* while the arm's bindings are live */
         wscope_pop(st, mark);
-        scope_end(st, mark, &v, "the arm's value");
+        scope_end(st, mark, pos, &v, "the arm's value");
         join_into(st, out, &v);
         if (by_address(st, ntype(st, n)) && yields_place(&v)) {
             join_place(st, out, &v, first);
@@ -2512,7 +2529,7 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
         xwalk(st, cs->c, pos, &v);
         as_borrow(st, ntype(st, n), &v);
         wscope_pop(st, mark);
-        scope_end(st, mark, &v, "the case's value");
+        scope_end(st, mark, pos, &v, "the case's value");
         join_into(st, out, &v);
         if (by_address(st, ntype(st, n)) && yields_place(&v)) {
             join_place(st, out, &v, first);
@@ -2564,7 +2581,7 @@ static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
         }
         bind_new(st, WB_LOCAL, e->tok, NULL, n, it, &x);
     }
-    walk_branch(st, e->kind == N_LOOP ? e->a : e->b, P_VALUE, &v);
+    walk_branch(st, e->kind == N_LOOP ? e->a : e->b, P_STMT, &v);
     wscope_pop(st, mark);
     st->repeat_floor = saved_floor;
     st->repeat_node = saved_node;
@@ -2837,7 +2854,7 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
             uint32_t mark = wscope_push(st);
             walk_stmts(st, n, pos, 0, out);
             wscope_pop(st, mark);
-            scope_end(st, mark, out, "the block's value");
+            scope_end(st, mark, pos, out, "the block's value");
             out->is_place = 0;
             break;
         }
@@ -2881,7 +2898,7 @@ static void walk_stmts(struct stacks* st, uint32_t n, uint32_t pos, int top, str
             st->blocks_in_stmt = 0;
         }
         st->temps = 0;
-        xwalk(st, s, at(st, s)->next == 0 ? pos : P_VALUE, out);
+        xwalk(st, s, at(st, s)->next == 0 ? pos : P_STMT, out);
         if (at(st, s)->next == 0) {
             st->temps |= saved; /* the value's temporary lives on with the block's */
         } else {
@@ -2948,7 +2965,7 @@ void walk_instance(struct stacks* st, uint32_t g) {
     }
     uint32_t  result = type_subst(ck, type_results(ck, ty(st, sig)->b), gn->bindings);
     uint32_t  mark = wscope_push(st);
-    uint32_t  pos = result != TY_UNIT ? P_VALUE | P_MOVE | P_KEPT : P_VALUE; /* the caller's */
+    uint32_t  pos = result != TY_UNIT ? P_VALUE | P_MOVE | P_KEPT : P_STMT; /* the caller's */
     struct xr v;
     ck->stmt = 1;
     st->fn_result = result;
