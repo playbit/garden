@@ -29,18 +29,18 @@ fn main = {
   let page = encode (arr 1000 byte);
   for i in 0..16 { try send tx page; };
   let done, count = channel int 1;
-  let r = spawn reader rx done;
+  let r = try spawn reader rx done;
   drop tx;
   print "startfail: the reader read " (try recv count) " bytes after 20 spawns behind them\n";
   drop r;
   let hold = try memcreate 41943040;
   print "startfail: main holds 40 MiB and spawns a worker\n";
-  let w = spawn worker;
+  let w = try spawn worker;
   panic "startfail: the spawn of a cell that ended in its start returned\n";
 };
 
 fn reader rx rchan arr byte, done wchan int = {
-  for i in 0..20 { let c = spawn idle; };
+  for i in 0..20 { let c = try spawn idle; };
   var n = 0;
   for v in rx { n = n + v.len; };
   try send done n;

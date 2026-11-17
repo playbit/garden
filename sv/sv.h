@@ -85,10 +85,16 @@ void sv_thread_kick(int64_t tid);
  * writes its heap or store, SYS_E_INVALID for a named slot that is not
  * free, a second live replicator or a binary that does not fit; nothing
  * moved on an error. sv_cell_spawn (docs/mailbox.md 6): a cell in a free
- * slot from the parent's binary, named by the parent's name and the entry,
- * on the binary's heap and store, with the payload and the capabilities as
- * its first message; the index of its Cell object, or SYS_E_FULL and
- * SYS_E_BUSY as a start's, SYS_E_INVALID for a name that does not fit.
+ * slot from the parent's binary, with the payload and the capabilities as
+ * its first message; without word (NULL), named by the parent's name and
+ * the entry and on the binary's heap and store; with one, a word op_spawn
+ * checked, named by the parent's name, "." and the word, on the binary's
+ * heap and its table, a store whose id is chained from the parent's key
+ * and the word (sv/space.c, space_table_id), its Space object charged to
+ * the parent's share. The index of its Cell object, or SYS_E_FULL as a
+ * start's, SYS_E_BUSY as a start's and for a table a live named cell
+ * holds, SYS_E_INVALID for a name that does not fit or a word from a
+ * parent spawned without a name.
  * sv_cell_stop: the cell ends as if it had exited, by its own thread, a
  * waiting one made runnable first, a thread lent or borrowed (docs/m3.md 2)
  * taken out of the vCPU it runs; 0, or SYS_E_INVALID for a slot not
@@ -106,6 +112,7 @@ int64_t sv_cell_start(
 int64_t sv_cell_spawn(
     struct cell*          parent,
     uint64_t              entry,
+    const char*           word,
     const uint8_t*        payload,
     uint64_t              size,
     const struct msg_cap* caps,

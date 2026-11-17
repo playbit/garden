@@ -59,11 +59,11 @@
  *    now, an element past a counted buffer's length, would otherwise end every
  *    later start of the program. An object is not checked, as its open
  *    does not check its links.
- *  - Refused, naming the step that brings it: a spawn whose function
- *    reaches a root, and in a program that spawns, a global whose
- *    initializer reaches one, since every cell runs the initializers and a
- *    spawned cell shares its spawner's store today, which one cell writes
- *    (A8g).
+ *  - A spawned cell (A8g): a spawn that names its cell (roots_named) gives
+ *    sv a word, and sv gives the cell the table of its name, which it
+ *    reads as the program's own cell reads its own: every cell
+ *    with a table reads every root of the program at its start. A spawn
+ *    that names none gives sv none, and its cell reads no table.
  *
  * The schema is emitted as bytes and its hash, SHA-256 of them, as 32,
  * into the entry and the object's header alike, and the layout
@@ -84,7 +84,7 @@ static const struct node* at(const struct emitter* em, uint32_t n) {
 /* The first persistent root the graph node g reaches through its calls, go
  * starts and the blocks it runs, or 0: a walk with an explicit stack, each
  * node's answer kept, since the call graph has no cycle (E017). A spawn adds
- * no edge, and is judged where it is emitted. */
+ * no call edge: what it reaches is its own cell's (roots_named). */
 static uint32_t root_reach(struct emitter* em, uint32_t g) {
     struct checker* ck = em->ck;
     uint32_t        top = 0;
@@ -121,64 +121,114 @@ static uint32_t root_reach(struct emitter* em, uint32_t g) {
     return em->reach[g];
 }
 
-int roots_spawn_refused(struct emitter* em, uint32_t g) {
-    uint32_t r = root_reach(em, g);
-    char     f[DEF_STR_MAX];
-    char     name[DEF_STR_MAX];
-    if (r == 0) {
-        return 0;
-    }
-    refuse(
-        em,
-        E_PERSISTENT,
-        "Persistent",
-        "spawn %s reaches persist %s, which a spawned cell's own table will hold (A8g)",
-        def_str(em->ck, em->ck->gnodes[g].def, f),
-        def_str(em->ck, r, name));
-    return 1;
-}
-
-/* In a program that spawns: every cell runs the globals' initializers
- * (lang/emit.c emit_main), so one that reaches a root would read a table a
- * spawned cell does not have yet. The calls an initializer makes are
- * recorded on the instance called (lang/call.c), since no edge holds them. */
-void roots_spawn_globals(struct emitter* em) {
+/* Whether a global's initializer reaches a root: one the initializer names
+ * itself, or one a function it calls reaches. */
+static int init_reaches_root(struct emitter* em) {
     struct checker* ck = em->ck;
-    char            g[DEF_STR_MAX];
-    char            name[DEF_STR_MAX];
-    if (!em->spawns) {
-        return;
-    }
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t d = ck->prog[i];
         if (ck->defs[d].kind == D_GLOBAL && ck->defs[d].root != 0) {
-            ck->def = d;
-            ck->stmt = 0;
-            refuse(
-                em,
-                E_PERSISTENT,
-                "Persistent",
-                "global %s reads persist %s in every cell, a spawned one too (A8g)",
-                def_str(ck, d, g),
-                def_str(ck, ck->defs[d].root, name));
+            return 1;
         }
     }
     for (uint32_t n = 1; n < ck->gnode_count; n++) {
-        uint32_t d = ck->gnodes[n].init;
-        uint32_t r = d != 0 ? root_reach(em, n) : 0;
-        if (r != 0) {
-            ck->def = d;
-            ck->stmt = 0;
-            refuse(
-                em,
-                E_PERSISTENT,
-                "Persistent",
-                "global %s reads persist %s in every cell, a spawned one too (A8g)",
-                def_str(ck, d, g),
-                def_str(ck, r, name));
+        if (ck->gnodes[n].init != 0 && root_reach(em, n) != 0) {
+            return 1;
         }
     }
-    ck->def = 0;
+    return 0;
+}
+
+/* A spawn of g names its cell, and the cell has a table (lang.md 4,
+ * "Actors"), when g reaches a root through what it calls, starts with go
+ * and the blocks it runs; when it reaches so a spawn that names its cell,
+ * so that a named cell's ancestors are all named and its name holds no
+ * entry index (sv refuses a word from a cell spawned without one); and in
+ * every program where a global's initializer reaches a root, since every
+ * cell runs the initializers. The least fixed point, pass after pass over
+ * the calls and the spawns until none marks another node: each pass marks
+ * one more node or ends, so there are at most as many as nodes. */
+void roots_named(struct emitter* em) {
+    struct checker* ck = em->ck;
+    int             all = init_reaches_root(em);
+    for (uint32_t g = 1; g < ck->gnode_count; g++) {
+        em->named[g] = (uint8_t)(all || ck->gnodes[g].root != 0);
+    }
+    int changed = 1;
+    for (uint32_t pass = 0; changed && pass < ck->gnode_count; pass++) { /* Bound: the nodes */
+        changed = 0;
+        for (uint32_t g = 1; g < ck->gnode_count; g++) {
+            if (em->named[g]) {
+                continue;
+            }
+            for (uint32_t e = ck->gnodes[g].edges; e != 0 && !em->named[g]; e = ck->edges[e].next) {
+                em->named[g] = em->named[ck->edges[e].to];
+            }
+            for (uint32_t e = ck->gnodes[g].spawns; e != 0 && !em->named[g]; e = ck->edges[e].next)
+            {
+                em->named[g] = em->named[ck->edges[e].to];
+            }
+            changed |= em->named[g];
+        }
+    }
+}
+
+int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
+    struct checker* ck = em->ck;
+    char            f[DEF_STR_MAX];
+    char            full[DEF_STR_MAX];
+    uint32_t        given = spawn_name_node(ck, n);
+    def_str(ck, ck->gnodes[g].def, f);
+    word[0] = 0;
+    if (!em->named[g]) {
+        if (given == 0) {
+            return 0;
+        }
+        refuse(
+            em,
+            E_PERSISTENT,
+            "Persistent",
+            "spawn %s %.*s names a cell that keeps no persistent root",
+            f,
+            (int)ck->u->toks[at(em, given)->tok].len,
+            tok_text(ck, at(em, given)->tok));
+        return -1;
+    }
+    if (given != 0) {
+        uint32_t len = ck->u->toks[at(em, given)->tok].len - 2; /* checked: lang/call.c */
+        memcpy(word, tok_text(ck, at(em, given)->tok) + 1, len);
+        word[len] = 0;
+        return 1;
+    }
+    /* the last word of the function's namespace: f is "a.b.name" */
+    char* last = strrchr(f, '.');
+    if (last == NULL) {
+        refuse(
+            em,
+            E_PERSISTENT,
+            "Persistent",
+            "spawn %s names its cell, and the root namespace has no word for it: write "
+            "spawn %s \"name\"",
+            f,
+            f);
+        return -1;
+    }
+    *last = 0;
+    const char* ns = strrchr(f, '.');
+    ns = ns != NULL ? ns + 1 : f;
+    if (strlen(ns) > SPAWN_WORD_MAX) {
+        refuse(
+            em,
+            E_PERSISTENT,
+            "Persistent",
+            "spawn %s names its cell by %s, longer than a spawn's name of %u bytes",
+            def_str(ck, ck->gnodes[g].def, full),
+            ns,
+            SPAWN_WORD_MAX);
+        return -1;
+    }
+    memcpy(word, ns, strlen(ns) + 1);
+    return 1;
 }
 
 /* ---- the runtime ---------------------------------------------------------------- */

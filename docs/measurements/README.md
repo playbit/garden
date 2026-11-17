@@ -160,6 +160,8 @@ is over boots. The entry has the method and the spread.
 | a round trip between two coroutines in one cell | 16.7 to 18.0 ns | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
 | a round trip between two cells, `src/tests/ping.g` | 99.6 to 101.5 µs | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
 | a spawn in the language, which waits for the cell's start: into a slot never used, and on average into one used before | 3.4 to 3.9 ms, and 2.6 to 2.8 | 2026-11-14 | [lang-spawn-start](lang-spawn-start.md) |
+| a spawn in the language to its cell's start, into the slot the last cell left, a slot's first reuse (the next row) left out, which the row above's average holds: one that names its cell, its table read, against one that names none, on average | 1.27 to 1.50 ms against 1.20 to 1.43, eight boots | 2026-11-15 | [lang-a8g-spawn-names](lang-a8g-spawn-names.md) |
+| the first spawn into a slot a cell left, which no later spawn into it is | 17 to 27 ms, not explained | 2026-11-15 | [lang-a8g-spawn-names](lang-a8g-spawn-names.md) |
 | the check of a value's links at `decode` and `send`, a link; the most a root's entry holds, 65,000, at `commit`, by that cost | 1.63 to 1.74 ns; about 0.11 ms, about 1% of a commit, which the commits do not resolve | 2026-11-13 | [lang-link-check](lang-link-check.md) |
 | **Boot and build** | | | |
 | the kernel to `Run /init`, four virtio devices | 22.5 to 27.9 ms, mean 25.2 of 20 | 2026-11-10 | [virtio-probe](virtio-probe.md) |

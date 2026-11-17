@@ -785,7 +785,7 @@ static void graph_bases(struct stacks* st) {
         }
     }
     for (uint32_t e = 1; e < ck->edge_count; e++) {
-        if (!ck->edges[e].go) {
+        if (!ck->edges[e].go && !ck->edges[e].spawn) { /* a spawn's record is no call */
             st->ginfo[ck->edges[e].to].go_only = 0;
         }
     }

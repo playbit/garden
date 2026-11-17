@@ -45,11 +45,13 @@ _Static_assert(
 
 /* ---- the refusals (lang.md 5) ----------------------------------------- */
 
-#define E_ACTOR      29 /* Actor: a variable-size message across cells or decoded */
-#define E_PERSISTENT 30 /* Persistent: a root a spawned cell reaches (A8g) */
-#define E_RAW        31 /* Raw: raw fn, asm, at, align, section (A9) */
-#define E_UNDEFINED  32 /* Undefined: a function declared without a body is called */
-#define E_PROG       36 /* Prog: prog f (until A8g and G4) or a constant of a rec in a program */
+#define E_ACTOR 29 /* Actor: a variable-size message across cells or decoded */
+#define E_PERSISTENT                                                                            \
+    30                 /* Persistent: a spawn's name where its cell has none, or none to be had \
+                        */
+#define E_RAW       31 /* Raw: raw fn, asm, at, align, section (A9) */
+#define E_UNDEFINED 32 /* Undefined: a function declared without a body is called */
+#define E_PROG      36 /* Prog: prog f (until A8g and G4) or a constant of a rec in a program */
 
 /* ---- the scope ----------------------------------------------------------- */
 
@@ -174,6 +176,8 @@ struct emitter {
     uint32_t cross_bad[TYPES_MAX]; /* the type inside it that does not */
     /* persistent roots (lang/croot.c) */
     uint8_t  spawns;                  /* the program has a spawn */
+    uint8_t  named[GNODES_MAX];       /* a spawn of it names its cell, which has a table */
+    uint8_t  entry_named;             /* cell_main asks g_entry_named (lang/crtsv.c) */
     uint8_t  reach_state[GNODES_MAX]; /* the walk of what reaches a root: 0, 1 open, 2 done */
     uint32_t reach[GNODES_MAX];       /* done: the first root the node reaches, or 0 */
     uint32_t reach_edge[GNODES_MAX];  /* open: the next edge to follow */
@@ -469,12 +473,14 @@ void xsha256(struct emitter* em, uint32_t n, char* out);
 uint32_t emit_roots(struct emitter* em);
 /* commit a b: the roots named written back and made durable (lang.md 3). */
 void xcommit(struct emitter* em, uint32_t n);
-/* Whether a spawn of the instance g is refused, said, for a root it
- * reaches (A8g). */
-int roots_spawn_refused(struct emitter* em, uint32_t g);
-/* In a program that spawns, the refusal of every global whose initializer
- * reaches a root, which every cell runs (A8g). */
-void roots_spawn_globals(struct emitter* em);
+/* Which spawns of the program name their cell (lang.md 4, "Actors"),
+ * computed once before anything is emitted, into em->named. */
+void roots_named(struct emitter* em);
+/* The spawn n of the instance g: 1 and its word into word when it names
+ * its cell, the word given or the last word of g's namespace; 0 when it
+ * names none; -1, refused, for a word given to a spawn that names none or
+ * none to be had. */
+int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word);
 
 /* ---- lang/crt.c ----------------------------------------------------------- */
 

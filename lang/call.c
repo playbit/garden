@@ -342,6 +342,8 @@ static uint32_t call_fn(
     ck->ninst[n] = g;
     if (start != 2) {
         edge_add(ck, ck->gnode, g, start == 1);
+    } else {
+        spawn_add(ck, ck->gnode, g);
     }
     if (g != 0 && ck->gnode == 0 && ck->def != 0 && ck->defs[ck->def].kind == D_GLOBAL
         && ck->gnodes[g].init == 0)
@@ -1154,11 +1156,52 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
     return TY_ERR;
 }
 
+uint32_t spawn_name_node(const struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    if (at(ck, e->a)->kind != N_CALL) {
+        return 0;
+    }
+    uint32_t first = at(ck, e->a)->b;
+    return first != 0 && at(ck, first)->kind == N_STR ? first : 0;
+}
+
+/* A spawn's name as written is a word: 1 to SYS_SPAWN_WORD_MAX - 1 bytes of
+ * ASCII letters, digits, "-" and "_" between the quotes (cell/sys.h), so
+ * that a named cell's name is its spawner's and one word more. 1 when it
+ * is one, else reported. */
+static int spawn_word_ok(struct checker* ck, uint32_t s) {
+    uint32_t    tok = at(ck, s)->tok;
+    const char* text = tok_text(ck, tok);
+    uint32_t    len = ck->u->toks[tok].len;
+    int         ok = len >= 3 && len - 2 <= SPAWN_WORD_MAX;
+    for (uint32_t i = 1; ok && i + 1 < len; i++) {
+        char b = text[i];
+        ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-'
+          || b == '_';
+    }
+    if (!ok) {
+        check_error(
+            ck,
+            10,
+            "Literal",
+            "a spawn's name is 1 to %u letters, digits, - and _, got %.*s",
+            SPAWN_WORD_MAX,
+            (int)len,
+            text);
+    }
+    return ok;
+}
+
 /* go f a b and spawn f a b: f is a function of the program. Decision: a
  * bare f is the call with no arguments, since the word says it is started.
  * Decision: spawn starts a function with no result and no block parameter,
  * since it is the main of a cell, which nobody awaits and no block of this
- * cell can run in (lang.md 4, "Actors"). */
+ * cell can run in (lang.md 4, "Actors"). spawn f "word" a b names the cell
+ * by the word, a string literal no argument can be, since a spawn's
+ * arguments are fixed-size. Decision: every spawn is an opt cell, None
+ * when sv answers that the name is held, since whether a spawn names its
+ * cell is known only once the program's call graph is whole (lang/croot.c,
+ * roots_named), after this check has typed it. */
 uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
     const struct node* e = at(ck, n);
     uint32_t           head = at(ck, e->a)->kind == N_CALL ? at(ck, e->a)->a : e->a;
@@ -1167,6 +1210,13 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
     if (d == 0 || ck->defs[d].kind != D_FN) {
         check_error(ck, 8, "Type", "%s starts a function of the program", spawn ? "spawn" : "go");
         return TY_ERR;
+    }
+    uint32_t word = spawn ? spawn_name_node(ck, n) : 0;
+    if (word != 0) {
+        if (!spawn_word_ok(ck, word)) {
+            return TY_ERR;
+        }
+        args = at(ck, word)->next;
     }
     uint32_t r = call_fn(ck, n, d, args, 0, spawn ? 2 : 1);
     if (r == TY_ERR) {
@@ -1182,7 +1232,7 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
         check_error(ck, 8, "Type", "spawn starts a function with no block parameter");
         return TY_ERR;
     }
-    return spawn ? TY_CELL : type_new(ck, TY_TASK, r, 0);
+    return spawn ? type_new(ck, TY_OPT, TY_CELL, 0) : type_new(ck, TY_TASK, r, 0);
 }
 
 /* ---- construction ------------------------------------------------------- */

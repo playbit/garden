@@ -8,6 +8,6 @@
 fn one -> int = 1;
 fn idle = { };
 fn f = { let t = go one; let u = clone t; };
-fn g = { let c = spawn idle; let d = clone c; };
+fn g = { let c = try spawn idle; let d = clone c; };
 fn h = { let tx, rx = channel int; drop (clone tx); };
 fn k = { let n = 1; drop n; };

@@ -2070,6 +2070,23 @@ static void cell_forget(struct cell* c) {
  * for a client and EXITED to the replicator, as sv told them before init;
  * then a start that waited for this slot is wired and answered. An index
  * init has no record of is some other cell's, which cells spawn too. */
+/* Whether an EXITED is of a cell spawned with a word (docs/mailbox.md 6),
+ * which init did not start: its name, its spawner's and a word, holds no
+ * "#", where an unnamed spawn's has its entry after one and a label may
+ * not have one (start_prepare). The replicator hears its end, since the
+ * table the cell kept may be one no scan of its has found, and a pull may
+ * have waited for the cell (docs/kvr.md 3); an unnamed cell has none, and
+ * its end, which a pool of workers makes often, would be a scan for
+ * nothing. */
+static int spawned_named(const struct sys_boot_message* m) {
+    for (uint32_t i = 0; i < SYS_BOOT_PATH_MAX && m->path[i] != 0; i++) { /* Bound: the path */
+        if (m->path[i] == '#') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void exited(const struct sys_boot_message* m) {
     int64_t      k = m->cell;
     struct cell* c = cell_of(k);
@@ -2078,6 +2095,9 @@ static void exited(const struct sys_boot_message* m) {
         tell_or_say(to_gateway, 0, k, m);
     }
     if (!ours) {
+        if (to_replicator != 0 && (c == NULL || !c->live) && spawned_named(m)) {
+            tell_or_say(to_replicator, 0, k, m); /* its table may be new: a scan */
+        }
         return; /* a cell init did not start, or one whose slot was reused */
     }
     c->live = 0;
@@ -2149,7 +2169,12 @@ static int64_t park(
 
 /* START's checks before anything is made, then its binary object: its
  * index, or the refusal. A label with '#' is refused, so that a name
- * with one is a spawned cell's alone, its parent's, '#' and the entry; a
+ * with one is an unnamed spawned cell's alone, its parent's, '#' and the
+ * entry (spawned_named tells the named ones by it). A label equal to a
+ * named spawned cell's name, its spawner's, '.' and a word, is not
+ * refused: the two print one name and reach no space of each other, since
+ * a named cell's table is chained from its start's name and its words
+ * (sv/space.c, space_table_id); a
  * system cell's label is refused, since its heap and store are the
  * system's. A start pins nothing: a running cell roots its binary, and
  * pins are the person's. */

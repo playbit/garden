@@ -603,12 +603,41 @@ static void put_case(struct hasher* h, uint32_t n) {
 }
 
 /* go f a b, spawn f a b: the instance started and its arguments. */
+/* A spawn with no name given names its cell, when it names one, by the
+ * last word of its function's namespace (lang/croot.c, roots_spawn_word),
+ * which is in no node the hash covers: the word is put, so that a spawned
+ * function moved to another namespace changes the spawner's code hash.
+ * Decision: put for every such spawn, named or not, since which spawns
+ * name a cell is known from the whole program alone (lang/croot.c,
+ * roots_named), and a hash that differs where the emitted code does not
+ * is safe, where one alike for two tables is not. */
+static void put_spawn_word(struct hasher* h, uint32_t n) {
+    char     f[DEF_STR_MAX];
+    uint32_t g = h->ck->ninst[n];
+    if (g == 0) {
+        internal(h, "a spawn with no instance");
+    }
+    def_str(h->ck, h->ck->gnodes[g].def, f);
+    char* last = strrchr(f, '.');
+    if (last == NULL) {
+        put_str(h, "", 0); /* the root namespace: no word, which the emitter refuses */
+        return;
+    }
+    *last = 0;
+    const char* word = strrchr(f, '.');
+    word = word != NULL ? word + 1 : f;
+    put_str(h, word, (uint32_t)strlen(word));
+}
+
 static void put_start(struct hasher* h, uint32_t n) {
     const struct node* e = at(h, n);
     put_u8(h, X_START);
     put_tok(h, e->tok);
     put_instance(h, n);
     put_list(h, at(h, e->a)->kind == N_CALL ? at(h, e->a)->b : 0);
+    if (h->ck->u->toks[e->tok].kind == T_SPAWN && spawn_name_node(h->ck, n) == 0) {
+        put_spawn_word(h, n);
+    }
 }
 
 /* The nodes that are a byte and their parts in order: a, b, c as far as

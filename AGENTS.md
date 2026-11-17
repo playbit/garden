@@ -1331,9 +1331,27 @@ anywhere: no packages, no init system, no shell inside the image.
   megabyte of `push` on a persistent `buffer byte`, into blocks the space
   did not have, over blocks clean since a commit and over blocks
   written since, and a commit with `SYNC` after each; the numbers of
-  docs/measurements/lang-a8b-growable-roots.md). Under `fork=` a
+  docs/measurements/lang-a8b-growable-roots.md); and two whose spawned
+  cells keep roots of their own, each in the table `sv` names by the
+  cell's name, its spawner's, `.` and a word (docs/lang.md 4,
+  "Actors"): `tests.spawncount` (its cell's count and the count of a
+  cell spawned as `fred`, `<binary path>.fred`, each its own, one more
+  on every boot; a second spawn under `fred` while fred lives is
+  `None`, and one after fred ended, which the close of its channel
+  says, finds fred's count; a cell spawned with no name given, named
+  by its namespace's last word, `spawncount`, keeping a root that is an
+  object; four workers that reach no root and have no name; with a store
+  image of its own or `incognito=1`) and `tests.spawnbench` (twenty
+  spawns that name no cell and twenty under one name, each timed to its
+  cell's start; the numbers of docs/measurements/lang-a8g-spawn-names.md).
+  `garden boot -n a gateway=0 replicator=1 _build/apps/gateway.bin
+  _build/apps/replicator.bin`, the same as `b`, and `garden link -w <s>
+  a b` carry a spawned cell's table to the other Garden, whose program
+  under the same path names it alike. Under `fork=` a
   program whose forked table names an object ends at its start, since
-  the fork does not copy the object. The C apps stay beside their twins
+  the fork does not copy the object; a spawned cell is never forked, so
+  under `fork=` a named cell's table changes for good where its
+  spawner's fork does not. The C apps stay beside their twins
   until the language is stable; the compositor is in the language alone
   (docs/m7.md decisions 5 and 16).
 

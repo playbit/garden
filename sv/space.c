@@ -1606,40 +1606,76 @@ static void derived_id(
     memcpy(id, h, 2 * sizeof(uint64_t));
 }
 
-/* The id of the heap (store 0) or the default store (1) of the binary at
- * path: the one derivation every boot and every check share. */
-static void boot_space_id(const char* path, int store, uint64_t id[2]) {
+/* The heap and the default store of the binary or label a cell was
+ * started under, each derived from the name under a salt of its own. */
+#define BOOT_HEAP  0
+#define BOOT_STORE 1
+
+/* The id of the space of that kind under the name: the one derivation
+ * every boot, every spawn and every check share. */
+static void boot_space_id(const char* path, int kind, uint64_t id[2]) {
     static const char heap_salt[] = "garden heap";
     static const char store_salt[] = "garden store";
-    if (store) {
-        derived_id(store_salt, sizeof store_salt, path, NULL, 0, id);
-    } else {
-        derived_id(heap_salt, sizeof heap_salt, path, NULL, 0, id);
+    switch (kind) {
+        case BOOT_HEAP:  derived_id(heap_salt, sizeof heap_salt, path, NULL, 0, id); return;
+        case BOOT_STORE: derived_id(store_salt, sizeof store_salt, path, NULL, 0, id); return;
+        default:         sv_die("bug: a boot space of no kind");
     }
 }
 
+/* A named spawn's table (docs/mailbox.md 6): an id chained from the cell
+ * the chain of names began at, a started one, through every word since,
+ * never a string of the names. A started parent's key is derived from its
+ * start's name under a salt of its own, a named parent's key is its own
+ * table's id, and the child's table is derived from the word and that
+ * key, 16 bytes after the word, so that the input says where the word
+ * ends. So no start's name reaches a table, and no table another: a
+ * started "P.m" spawning "x" and the "m" of a started "P" spawning "x"
+ * are two tables, though sv's lines name both "P.m.x". Two Gardens that
+ * start a program under one name derive its cells' tables alike, which
+ * the replicator pairs by id (docs/kvr.md decision 7). */
+void space_table_id(const char* start, const uint64_t parent[2], const char* word, uint64_t id[2]) {
+    static const char root_salt[] = "garden table root";
+    static const char table_salt[] = "garden spawned table";
+    uint64_t          key[2];
+    if (parent != NULL) {
+        key[0] = parent[0];
+        key[1] = parent[1];
+    } else {
+        derived_id(root_salt, sizeof root_salt, start, NULL, 0, key);
+    }
+    derived_id(table_salt, sizeof table_salt, word, key, sizeof key, id);
+}
+
 /* The store's index of that space, or -1 when the store has none yet. */
-static int64_t boot_space_find(const char* path, int store) {
+static int64_t boot_space_find(const char* path, int kind) {
     locked();
     uint64_t id[2];
-    boot_space_id(path, store, id);
+    boot_space_id(path, kind, id);
     return store_space_find(id);
 }
 
-/* A space a cell gets at spawn under the binary's name: the heap (store 0)
- * or the default store (1), its id derived from the path, created with
- * one block when the store does not have it; with fork, a copy-on-write
- * fork under a new id, printed. The handle, READ and WRITE. */
-static int64_t boot_space(struct cell* c, const char* path, int store, int fork) {
+/* The same of the default store of the name, or of the table when table
+ * is not NULL. */
+static int64_t boot_store_find(const char* path, const uint64_t table[2]) {
     locked();
-    const char* what = store ? "store" : "heap";
-    uint64_t    id[2];
-    boot_space_id(path, store, id);
+    return table != NULL ? store_space_find(table) : boot_space_find(path, BOOT_STORE);
+}
+
+/* A space a cell gets at its start under the id: the heap, the default
+ * store or a spawned cell's table, created with one block when the store
+ * does not have it; with fork, a copy-on-write fork under a new id,
+ * printed. The handle, READ and WRITE. With own, its Space object, when
+ * the handle is its first, is charged to the cell's share, as a
+ * SPACE_CREATE's is (cell/sys.h, SYS_OBJECTS_SHARE); else it is sv's. */
+static int64_t boot_space_at(
+    struct cell* c, const uint64_t id[2], const char* what, int fork, int own) {
+    locked();
     int64_t space = store_space_find(id);
     if (space < 0) {
         space = store_space_create(id, 1, 0);
         if (space < 0) {
-            sv_die("no room in the store for a cell's heap or default store");
+            sv_die("no room in the store for a cell's heap, default store or table");
         }
     }
     if (fork) {
@@ -1666,36 +1702,56 @@ static int64_t boot_space(struct cell* c, const char* path, int store, int fork)
         print_str(SV_STDERR, "\n");
         space = f;
     }
-    int64_t handle = new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE, 0);
+    int64_t handle = new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE, own);
     if (handle < 0) {
-        sv_die("no room for the handle of a cell's heap or default store");
+        sv_die("no room for the handle of a cell's heap, default store or table");
     }
     return handle;
 }
 
-/* The objects the heap and the default store of the binary at path still
- * need: a space not in the store yet, or one without an object, as under
- * fork= where only the forks have objects (docs/mailbox.md 6). */
-uint32_t space_boot_objects(const char* path) {
+static int64_t boot_space(struct cell* c, const char* path, int kind, int fork) {
+    uint64_t id[2];
+    boot_space_id(path, kind, id);
+    return boot_space_at(c, id, kind == BOOT_HEAP ? "heap" : "store", fork, 0);
+}
+
+/* Whether the space at index space, -1 for one not in the store yet,
+ * has no Space object now, which its next handle makes. */
+static uint32_t space_objectless(int64_t space) {
+    return space < 0 || object_find_space((uint32_t)space) < 0;
+}
+
+/* The objects sv makes for itself at a start, charged to no slot: the
+ * heap of the binary at path and, when table is NULL, its default store,
+ * each when it has none now, as under fork= where only the forks have
+ * objects (docs/mailbox.md 6). */
+uint32_t space_boot_objects(const char* path, const uint64_t table[2]) {
     locked();
-    uint32_t n = 0;
-    for (int store = 0; store < 2; store++) { /* the heap, then the default store */
-        int64_t space = boot_space_find(path, store);
-        if (space < 0 || object_find_space((uint32_t)space) < 0) {
-            n++;
-        }
+    uint32_t n = space_objectless(boot_space_find(path, BOOT_HEAP));
+    if (table == NULL) {
+        n += space_objectless(boot_space_find(path, BOOT_STORE));
     }
     return n;
 }
 
-int space_boot_room(const char* path) {
+uint32_t space_table_objects(const uint64_t table[2]) {
+    locked();
+    return space_objectless(store_space_find(table));
+}
+
+int space_boot_room(const char* path, const uint64_t table[2]) {
     locked();
     uint64_t ids[4];
     uint32_t n = 0;
-    for (int store = 0; store < 2; store++) { /* the heap, then the default store */
-        boot_space_id(path, store, ids + 2 * n);
-        n += store_space_find(ids + 2 * n) < 0;
+    boot_space_id(path, BOOT_HEAP, ids);
+    n += store_space_find(ids) < 0;
+    if (table != NULL) {
+        ids[2 * n] = table[0];
+        ids[2 * n + 1] = table[1];
+    } else {
+        boot_space_id(path, BOOT_STORE, ids + 2 * n);
     }
+    n += store_space_find(ids + 2 * n) < 0;
     return store_space_room(ids, n);
 }
 
@@ -1710,7 +1766,7 @@ int space_boot_room(const char* path) {
  * machine for with the cell's own (sv/main.c, start_memory). */
 uint64_t space_boot_fresh(const char* path) {
     locked();
-    int64_t space = boot_space_find(path, 0);
+    int64_t space = boot_space_find(path, BOOT_HEAP);
     if (space < 0 || unit_find((uint32_t)space, 0) != NONE) {
         return 0; /* boot_space makes a heap of one block, of zeros */
     }
@@ -1719,22 +1775,25 @@ uint64_t space_boot_fresh(const char* path) {
     return pages_bytes(pages);
 }
 
-/* sv_cell_start's check: the replicator writes the heap or the default
- * store of the binary at path (docs/kvr.md 2). */
-int space_boot_busy(const char* path) {
+/* A start's and a spawn's check: the replicator writes the heap of the
+ * binary at path, or its default store or the table (docs/kvr.md 2). */
+int space_boot_busy(const char* path, const uint64_t table[2]) {
     locked();
-    int64_t heap = boot_space_find(path, 0);
-    int64_t store = boot_space_find(path, 1);
-    return (heap >= 0 && replicator_writes((uint32_t)heap))
-        || (store >= 0 && replicator_writes((uint32_t)store));
+    int64_t h = boot_space_find(path, BOOT_HEAP);
+    int64_t s = boot_store_find(path, table);
+    return (h >= 0 && replicator_writes((uint32_t)h)) || (s >= 0 && replicator_writes((uint32_t)s));
 }
 
 void space_heap(struct cell* c, const char* path, int fork) {
-    cell_set_heap(c, boot_space(c, path, 0, fork));
+    cell_set_heap(c, boot_space(c, path, BOOT_HEAP, fork));
 }
 
 void space_default_store(struct cell* c, const char* path, int fork) {
-    cell_set_store(c, boot_space(c, path, 1, fork));
+    cell_set_store(c, boot_space(c, path, BOOT_STORE, fork));
+}
+
+void space_table(struct cell* c, const uint64_t table[2]) {
+    cell_set_store(c, boot_space_at(c, table, "table", 0, 1));
 }
 
 void space_report(void) {

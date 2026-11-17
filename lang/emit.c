@@ -1351,9 +1351,10 @@ static void emit_prologue(struct emitter* em) {
  * program that uses concurrency main is the first coroutine, tag 1, and
  * the scheduler runs until it returns (lang.md 4, "The scheduler"); a cell
  * spawn started runs the root its entry names instead, with its own copy of
- * the globals (lang.md 4, "Actors"), and reads no root, since none it
- * reaches is built (lang/croot.c); its g_enter rings STARTED once the
- * first message is verified (lang/crtsv.c). */
+ * the globals (lang.md 4, "Actors"), and reads every root from its own
+ * table when its spawn named it (g_entry_named, lang/crtsv.c), none when
+ * not, since it has no table; its g_enter rings STARTED once the first
+ * message is verified (lang/crtsv.c). */
 static uint32_t emit_main(struct emitter* em, uint32_t d) {
     char name[CX_MAX];
     em->temps = 0;
@@ -1369,7 +1370,11 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
         return UINT32_MAX;
     }
     if (roots != 0 && em->co->conc) {
-        eline(em, "if (boot->entry == 0) {");
+        em->entry_named = 1;
+        ebuf_put(
+            &em->decls,
+            "static int g_entry_named(uint64_t entry); /* its cell has a table: lang/crtsv.c */\n");
+        eline(em, "if (boot->entry == 0 || g_entry_named(boot->entry)) {");
         em->indent++;
         eline(em, "g_roots_load();");
         eclose(em);
@@ -1446,6 +1451,7 @@ uint32_t emit(
         return ck->errors - errors;
     }
     emit_prologue(em);
+    roots_named(em);
     if (emit_main(em, d) == UINT32_MAX) {
         return UINT32_MAX;
     }
@@ -1457,7 +1463,6 @@ uint32_t emit(
             emit_coroutine(em, em->rwork[em->rwork_head++]);
         }
     }
-    roots_spawn_globals(em);
     if (em->co->conc) {
         emit_runtime(em);
     }

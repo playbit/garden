@@ -47,8 +47,9 @@ in one store transaction; `_build/kvtest` passes under the sanitizers;
   every page. Names are the app's business.
 - **One cell maps a store, with WRITE** (decision 8). A store is named
   from the heap by its space id, as a photo is (docs/m2.md 6), or is the
-  cell's **default store**, which `sv` names by the binary as it names the
-  heap and gives in the boot info (section 5, decision 13).
+  cell's **default store**, which `sv` names by the cell's name, the binary
+  path or label it was started under as it names the heap, or a named
+  spawn's own, and gives in the boot info (section 5, decision 13).
 - **Compaction copies every root** into fresh blocks and frees the rest:
   no free list, no reference counts (decision 3). It runs when the app
   says, with no transaction open.
@@ -436,15 +437,37 @@ flowchart LR
   (docs/measurements/demand-loading.md); that is `sv`'s, not the
   store's.
 - **The default store.** Every cell gets a store beside its heap: `sv`
-  derives its id from the binary path under its own salt, creates the
+  derives its id from the cell's name under its own salt, creates the
   space with one block the first time, forks it with the heap under
   `fork=`, and puts its handle, READ and WRITE, in the boot info's `store`
-  word, at boot and when the gateway starts a cell (docs/m6.md 5). The
+  word, at boot, when the gateway starts a cell (docs/m6.md 5) and at a
+  `SPAWN` (docs/mailbox.md 6). A started cell's name is its binary path
+  or its label, which names its heap too. A cell spawned with a word is
+  named by its spawner's name, `.` and the word, and its store is its
+  table (docs/lang.md 3 and 4), on its binary's heap and never forked.
+  The table's id is not derived from the name's string, which a binary
+  path or a label holding a `.` could equal: it is chained, the
+  word and its spawner's key under a salt of its own, the key a named
+  spawner's own table's id or, for a started one, its start's name under
+  another salt (sv/space.c, `space_table_id`), so that a table is reached
+  by its chain of words from a started cell alone, and no start's store
+  is a table. One spawned without a word has its binary's heap and store,
+  as two started cells of one binary do. Since the chain begins at the
+  start's name, the same program started under the same path on two
+  Gardens names its spawned cells' tables alike, and the replicator
+  pairs them by id (docs/kvr.md decision 7): it finds a table at a scan,
+  which init has it make when a named cell ends as when a started one
+  does, and pulls into it while no cell holds it, a named cell having no
+  sync Channel. The table's Space object is charged to the spawner's
+  share, as a `SPACE_CREATE`'s is, since a cell names as many tables as
+  it has words (cell/sys.h, `SYS_OBJECTS_SHARE`). The
   runtime keeps the handle at init and maps the store at the first
   `cell_store()`, so a cell that never stores anything pays nothing but
   `sv`'s table entry; `cell_store_handle()` is the space's handle for
-  `cell_commit`. Two cells of one binary share it as they share the heap,
-  under the heap's single-writer convention. A program that wants several
+  `cell_commit`. Two cells started of one binary share it as they share
+  the heap, under the heap's single-writer convention; two cells of one
+  spawned name cannot live at once, since `sv` refuses a `SPAWN` under a
+  live named cell's name with `SYS_E_BUSY`. A program that wants several
   stores, or one shared on purpose, still creates and opens spaces by id.
 - **The `Makefile`** compiles `lib/kv.c` into the cell runtime's objects beside
   `lib/sha256.c`, leaves it out of `sv`'s, since `sv` never reads a store

@@ -7,6 +7,6 @@
 -- function of the program, not a builtin.
 fn one -> int = 1;
 fn each xs view int, f (fn int) = { for x in xs { f x; }; };
-fn f = { let c = spawn one; };
-fn g = { let xs = arr 4 int; let c = spawn each xs { print it "\n"; }; };
-fn h = { let c = spawn exit 0; };
+fn f = { let c = try spawn one; };
+fn g = { let xs = arr 4 int; let c = try spawn each xs { print it "\n"; }; };
+fn h = { let c = try spawn exit 0; };

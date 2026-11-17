@@ -344,15 +344,58 @@ static void args_struct(struct emitter* em, uint32_t g, const char* rn) {
     ebuf_printf(&em->types, "};\n");
 }
 
-/* spawn f a b -> cell: the arguments into the record that is the new cell's
- * first message, their handles prepared as its capabilities (g_msg_out by
- * each parameter's message type), then SPAWN of the entry, which is the
- * root's tag in the frames enum: the child is this binary, so its g_enter
- * reads the same number (lang/crtsv.c). The handles moved into the cell;
- * the result is the Cell capability, whose drop ends it. Then a suspension
- * point, where the coroutine waits for the cell's start, and the resume,
- * which ends this cell when the start failed. Decision: every parameter is
- * fixed-size (lang/roots.c spawn_params) and the function has no result
+/* After SPAWN, its result in r: a cell, for which the coroutine waits for
+ * its start, or None, for which the k arguments' handles in the record rec
+ * are dropped; the opt cell into out. */
+static void spawn_result(
+    struct emitter* em,
+    uint32_t        n,
+    const char*     r,
+    uint32_t        tag,
+    const char*     rec,
+    const uint32_t* pts,
+    uint32_t        k,
+    char*           out) {
+    eline(em, "if (%s != 0) {", r);
+    em->indent++;
+    suspend_point(em);
+    eline(em, "g_spawn_resume(co, %u);", tag);
+    em->indent--;
+    int drops = 0;
+    for (uint32_t i = 0; i < k; i++) {
+        drops |= has_handle(em->st, pts[i]);
+    }
+    if (drops) {
+        eline(em, "} else {");
+        em->indent++;
+        for (uint32_t i = 0; i < k; i++) {
+            char lv[CX_MAX + 16];
+            snprintf(lv, sizeof lv, "%s.p%u", rec, i);
+            if (has_handle(em->st, pts[i])) {
+                handle_drop(em, pts[i], lv, 0);
+            }
+        }
+        em->indent--;
+    }
+    eline(em, "}");
+    temp_new(em, ntype(em, n), out);
+    eline(em, "%s.tag = (uint8_t)(%s != 0);", out, r);
+    eline(em, "%s.v = %s;", out, r);
+}
+
+/* spawn f a b -> opt cell: the arguments into the record that is the new
+ * cell's first message, their handles prepared as its capabilities
+ * (g_msg_out by each parameter's message type), then SPAWN of the entry,
+ * which is the root's tag in the frames enum: the child is this binary, so
+ * its g_enter reads the same number (lang/crtsv.c), with the cell's word
+ * when the spawn names it (lang/croot.c, roots_spawn_word). The handles
+ * moved into the cell; the result is the Cell capability, whose drop ends
+ * it. Then a suspension point, where the coroutine waits for the cell's
+ * start, and the resume, which ends this cell when the start failed. When
+ * sv answers that the name is held the result is None and nothing waits:
+ * the handles that moved into the spawn are dropped here, as any moved
+ * into what did not take them. Decision: every parameter is fixed-size
+ * (lang/roots.c spawn_params) and the function has no result
  * (lang/call.c). */
 void xspawn(struct emitter* em, uint32_t n, char* out) {
     struct checker*    ck = em->ck;
@@ -378,8 +421,15 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
         return;
     }
     em->spawns = 1;
-    if (roots_spawn_refused(em, g)) {
+    char word[SPAWN_WORD_MAX + 1];
+    char wc[SPAWN_WORD_MAX + 3];
+    int  named = roots_spawn_word(em, n, g, word);
+    if (named < 0) {
         return;
+    }
+    snprintf(wc, sizeof wc, named ? "\"%s\"" : "(const char*)0", word);
+    if (spawn_name_node(ck, n) != 0) {
+        args = at(em, spawn_name_node(ck, n))->next;
     }
     uint32_t tag = root_tag(em, g);
     em->spawned[g] = 1;
@@ -400,11 +450,11 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     }
     temp_c(em, "struct g_xfer", NULL, x);
     eline(em, "%s.n = 0;", x);
+    char r[CX_MAX];
     if (k == 0) {
-        snprintf(init, sizeof init, "g_spawn(%u, (void*)0, 0, &%s)", tag, x);
-        temp_init(em, TY_CELL, init, out);
-        suspend_point(em);
-        eline(em, "g_spawn_resume(co, %u);", tag);
+        snprintf(init, sizeof init, "g_spawn(%u, %s, (void*)0, 0, &%s)", tag, wc, x);
+        temp_init(em, TY_CELL, init, r);
+        spawn_result(em, n, r, tag, NULL, NULL, 0, out);
         return;
     }
     args_struct(em, g, rn);
@@ -425,10 +475,10 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
             consume(em, a); /* the cell holds it now */
         }
     }
-    snprintf(init, sizeof init, "g_spawn(%u, &%s, (int64_t)sizeof %s, &%s)", tag, rec, rec, x);
-    temp_init(em, TY_CELL, init, out);
-    suspend_point(em);
-    eline(em, "g_spawn_resume(co, %u);", tag);
+    snprintf(
+        init, sizeof init, "g_spawn(%u, %s, &%s, (int64_t)sizeof %s, &%s)", tag, wc, rec, rec, x);
+    temp_init(em, TY_CELL, init, r);
+    spawn_result(em, n, r, tag, rec, pts, k, out);
 }
 
 /* await t: opt T, or bool for a task without a result (lang/expr.c). A
@@ -818,6 +868,20 @@ void try_fail(struct emitter* em, uint32_t v) {
     }
     if (is_builtin_call(em, v, "memcreate")) {
         emit_fail(em, "memcreate failed");
+        return;
+    }
+    if (at(em, v)->kind == N_PREFIX && tok_kind(em, at(em, v)->tok) == T_SPAWN) {
+        char     f[DEF_STR_MAX];
+        char     what[DEF_STR_MAX + 96];
+        uint32_t g = em->ck->ninst[v];
+        snprintf(
+            what,
+            sizeof what,
+            g != 0 && em->named[g]
+                ? "spawn %s failed: its name is a live cell's, or the replicator writes its table"
+                : "spawn %s failed: the replicator writes the binary's heap or store",
+            g != 0 ? def_str(em->ck, em->ck->gnodes[g].def, f) : "");
+        emit_fail(em, what);
         return;
     }
     if (is_builtin_call(em, v, "map")) {

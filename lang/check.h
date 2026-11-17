@@ -32,6 +32,9 @@
 #define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
 #define SYS_MAX        64u                   /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
+/* A spawn's word, without its NUL: cell/sys.h's SYS_SPAWN_WORD_MAX less
+ * one, which the emitted C holds it to (lang/cco.c, xspawn). */
+#define SPAWN_WORD_MAX 63u
 /* A definition's full name: its namespaces, a "." after each, and its name. */
 #define DEF_STR_MAX (NS_DEPTH_MAX * (NAME_MAX_BYTES + 1) + NAME_MAX_BYTES + 1)
 
@@ -163,16 +166,18 @@ struct gnode {
     uint32_t blocks[FN_BLOCKS_MAX]; /* the block filling each fn-typed parameter, in order */
     uint32_t edges;                 /* head of the edge list */
     uint32_t chain;                 /* the next gnode in the same hash bucket */
-    uint32_t root; /* the first persistent root its body names, or 0: what a spawned cell
-                      may not reach yet (lang/croot.c) */
-    uint32_t init; /* the global whose initializer calls it, the first, or 0 */
+    uint32_t root;   /* the first persistent root its body names, or 0: what names a spawn's
+                        cell (lang/croot.c, roots_named) */
+    uint32_t init;   /* the global whose initializer calls it, the first, or 0 */
+    uint32_t spawns; /* head of the list of what its body spawns, edges of their own */
 };
 
 struct edge {
     uint32_t to;
     uint32_t stmt; /* the statement index of the call, for the Recursion message */
     uint32_t next;
-    uint8_t  go; /* a go start: the callee runs as a coroutine root, on stacks of its own */
+    uint8_t  go;    /* a go start: the callee runs as a coroutine root, on stacks of its own */
+    uint8_t  spawn; /* a spawn's record, on its node's spawns list: no call (check.c) */
 };
 
 enum frame_kind { FR_FN, FR_BLOCK };
@@ -296,6 +301,10 @@ void     persist_named(struct checker* ck, uint32_t d);
  * deeper than a schema may be, or holds a type no root may have. */
 uint32_t shape_write(struct checker* ck, uint32_t t, uint8_t* out);
 void     edge_add(struct checker* ck, uint32_t from, uint32_t to, int go);
+void     spawn_add(struct checker* ck, uint32_t from, uint32_t to);
+/* A spawn's name, the string literal after its function (lang.md 4,
+ * "Actors"): the N_STR node, or 0 when the spawn gives none. */
+uint32_t spawn_name_node(const struct checker* ck, uint32_t n);
 void     check_instance(struct checker* ck, uint32_t g);
 
 /* ---- lang/expr.c ------------------------------------------------------ */

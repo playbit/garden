@@ -14,7 +14,7 @@ fn main = {
   print (try y) "\n";
   let jobs, work = channel int;
   let done, results = channel int 16;
-  let w = spawn worker (clone work) (clone done);
+  let w = try spawn worker (clone work) (clone done);
   try send jobs 3;
   let r = try recv results;
   assert r == 30;

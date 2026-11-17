@@ -23,7 +23,7 @@ fn main = {
   for i in 0..WORDS { store bytes (i * 8) (pattern i); };
   let atx, arx = channel int;
   let btx, brx = channel int;
-  let p = spawn pong (clone mem) arx btx;
+  let p = try spawn pong (clone mem) arx btx;
   let freq = hz ();
   if freq == 0 then panic "ping: CNTFRQ_EL0 is zero\n";
   try send atx 0;

@@ -1,21 +1,24 @@
 -- expect: ok
--- build: E030 main:1 Persistent spawn worker reaches persist count, which a spawned cell's own table will hold (A8g)
--- build: E030 seed:0 Persistent global seed reads persist count in every cell, a spawned one too (A8g)
--- build: E030 start:0 Persistent global start reads persist count in every cell, a spawned one too (A8g)
--- What check accepts and build refuses until a later step (lang.md 5,
--- "Persistent roots"): a spawn whose function reaches a root, through what
--- it calls, and in a program that spawns, a global whose initializer
--- reaches one, directly or through a call, since every cell runs the
--- initializers and a spawned cell's roots would be its spawner's (A8g). A
--- spawn that reaches none is built, and so is a root whose type is not
--- fixed-size, doc.
+-- build: E030 main:1 Persistent spawn worker names its cell, and the root namespace has no word for it: write spawn worker "name"
+-- build: E030 main:2 Persistent spawn idle "x" names a cell that keeps no persistent root
+-- What check accepts and build refuses about a spawn's name (lang.md 4,
+-- "Actors"; lang.md 5): a spawn whose function reaches a root names its
+-- cell, by the last word of the function's namespace, which a text's
+-- root namespace has none of, or by a name given; a name given to a spawn
+-- whose cell keeps no root is refused. A spawn that names its cell with a
+-- name given is built, through what its function calls, and so is a root
+-- whose type is not fixed-size, doc.
 type Doc = rec items buffer int;
 persist doc Doc;
 persist count int;
-global seed int = count + 1;
-global start int = first ();
 fn first -> int = count;
 fn bump = { count = count + 1; commit count; };
 fn worker = { bump (); };
 fn idle = { print "idle\n"; };
-fn main = { let a = spawn worker; let b = spawn idle; push doc.items (seed + start); exit 0; };
+fn main = {
+  let a = try spawn worker;
+  let b = try spawn idle "x";
+  let c = try spawn worker "fred-and_anne2";
+  push doc.items (first () + 1);
+  exit 0;
+};

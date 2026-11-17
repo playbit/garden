@@ -1,7 +1,7 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a to A8c, A11, B1 and B2 are built; A8e to A8g, A9,
-A10 and A12 to A12c are not.
+Status: A1 to A7, A8a to A8c, A8g's first change, A11, B1 and B2 are
+built; A8e, A8f, A8g's second change, A9, A10 and A12 to A12c are not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
 makes it the app language: new apps are written in it, and the C apps
@@ -760,9 +760,9 @@ item 10 and docs/concurrency.md 5.1; M2's spaces and the key-value
 store's tree (docs/kvt.md) are the runtime below it. Six steps, each a
 change of its own but A8g, which is two, with no A8d, since a root's
 name does not change (lang.md 3); the refusals of a step not yet built
-name it (lang.md 5, `E030`). Of the three not built that the spawn
-needs, the order is A8g's first change, A8e, A8g's second: a namespace
-is bound at a `spawn`, so the spawn names cells before it binds.
+name it (lang.md 5). Of the three that the spawn needs, the order is
+A8g's first change, built, A8e, A8g's second: a namespace is bound at a
+`spawn`, so the spawn names cells before it binds.
 
 #### A8a Fixed-size roots, entries of the instance's table
 
@@ -788,7 +788,7 @@ Done.
   then `COMMIT` of the store's space with `SYNC`. Refused at build,
   naming the step: a root whose type is not fixed-size (A8b, since
   built); a spawn whose function reaches a root, and in a program that
-  spawns a global whose initializer does (A8g).
+  spawns a global whose initializer does (A8g, since built).
 - **Observable:** `tests.counter`, the twin of `tests/counter.c`, prints
   1, then 2 on the next boot; `tests.uncommitted` is one ahead on the next
   boot, not two; `tests.settings` keeps `tests.settings.brush.size` as
@@ -799,7 +799,8 @@ Done.
   `lang/test.sh` has the refusals: a type that may not persist, one with
   no zero value, a value larger than an entry, two roots of one key
   (`lang/test/tree_persist/`), a commit of what is not a root, a
-  spawn and an initializer that reach a root, and the capacity form,
+  spawn and an initializer that reach a root (until A8g), and the
+  capacity form,
   which no longer parses; a growable root's build was one until A8b.
 - **Deletes:** the capacity form, `persist doc Doc 4;`. Keeps the C
   `tests/counter` and `tests/uncommitted`, which test `sv`'s heap, which
@@ -990,14 +991,42 @@ its start (lang.md 3).
 
 Two changes: the first before A8e, the second after it.
 
-- **Builds, first:** `spawn` naming the new cell, the spawner's name
-  and the function's or a name given, with a table of its own; a spawn
-  under a name a live cell holds refused. Lifts A8a's refusal of a
-  spawn and an initializer that reach a root.
-- **Observable:** a spawned cell that keeps its own count across boots
-  beside its spawner's; a second spawn under the name while the first
-  cell lives refused, and one after it ended finding its count.
-- **Builds, second:** `spawn` of a `prog`, which step L5 of
+The first, done:
+
+- **Builds:** `spawn` naming the new cell when its function reaches a
+  root, through what it calls, or spawns a cell that is named, and in a
+  program where a global's initializer reaches one: the spawner's name,
+  `.` and the last word of the function's namespace or a name given,
+  `spawn counter "fred" out`, a string literal after the function, 1 to
+  63 letters, digits, `-` and `_` (`E010`). `SPAWN`'s `f`, 0 until then,
+  the word's IPA (`SYS_SPAWN_WORD_MAX`); `sv` names the cell
+  `<spawner>.<word>` and gives it its table, a store whose id is chained
+  from its spawner's key and the word, which no start's name reaches, on
+  its binary's heap, never forked, its spawner's development start
+  passed on; the cell's start reads every root of the program from it.
+  `SYS_E_BUSY` for a table a live named cell holds, which `spawn` gives as
+  `None`: every spawn is an `opt cell`, since whether one names its
+  cell is known only from the whole call graph, after the checker typed
+  it, and `try spawn` is the old form. `sv` refuses a word from a cell
+  spawned without one. Lifts A8a's refusal of a spawn and an
+  initializer that reach a root; `E030` is now a name where there is
+  none to give, a name given to a spawn whose cell keeps no root and a
+  named spawn of a function of the root namespace with none given.
+- **Observable:** `tests.spawncount`: its cell's count and fred's, each
+  its own across boots; a second spawn under fred while fred lives
+  `None`, and one after it ended finding fred's count; a cell named by
+  its namespace's word keeping a root that is an object; four unnamed
+  workers as before. Two Gardens joined by `garden link` with a
+  replicator carry a spawned cell's table between them, its id the
+  same on both. `lang/test.sh` has `E030`'s two refusals and the
+  program whose initializer names every spawn.
+- **Measured** (docs/measurements/lang-a8g-spawn-names.md): a named
+  spawn to its cell's start against an unnamed one, `tests.spawnbench`;
+  `tests/spawn`, `tests.actors` and `tests/cells` against main.
+
+The second, not built:
+
+- **Builds:** `spawn` of a `prog`, which step L5 of
   docs/source_plan.md built the Mac's side of, with the namespaces its
   binary lists bound as A8e binds a function's.
 - **Observable:** a program that spawns another by its hash, and the
@@ -1157,7 +1186,7 @@ hash, which waits for a blob (docs/blobs.md); `slice n T`; and a
 | B2 | mailbox Channels, pull receive, the taken event, holder counts, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
 | A8a | nothing in `sv` or `cell/`; generated code over the default store's tree | `cell/kv.c`, `lib/kvt.c` used, not changed | none |
 | A8b | runs of the space slots that grow: a block mapped at its first touch, after a grow when past the space's end, by the fault handler's second classification, a translation fault in the space slots; no change to `sv`, `cell/sys.h` or the tables | `cell/vectors.S`, `cell/mmu_space.c`, `cell/cell.h` | exception vectors: flagged, human review |
-| A8c, A8e to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g gives a spawned cell a name and a table of its own, which `SPAWN` and `sv`'s store do not do today | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
+| A8c, A8e to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g's first change gives a spawned cell a name and a table of its own: a word in `SPAWN`'s `f`, a table whose id is chained from the spawner's and the word, the refusal of a table a live named cell holds | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
 | A11, A12 to A12c | nothing in `sv` or `cell/sys.h`; A12b gives an object's run a second part that grows and its header a count | `cell/mmu_space.c`, `cell/cell.h` for A12b, if the run's split is the runtime's | A12b: what a cell may map, flagged if `cell/` changes |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 

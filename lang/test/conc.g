@@ -12,8 +12,8 @@ fn fetch name view byte -> arr byte = { let src = open name; try recv src; };
 fn actors = {
   let jobs, work = channel int;
   let done, results = channel int 16;
-  let w = spawn worker (clone work) (clone done);
-  let w2 = spawn worker work done;
+  let w = try spawn worker (clone work) (clone done);
+  let w2 = try spawn worker work done;
   try send jobs 3;
   let r = try recv results;
   assert r == 30;

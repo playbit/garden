@@ -12,7 +12,7 @@ fn get -> int = { let tx, rx = channel int 1; try send tx 3; try recv rx; };
 fn idle = { };
 global init opt int = await (go one);
 global later int = get ();
-global cell int = { let c = spawn idle; 1; };
+global cell int = { let c = try spawn idle; 1; };
 global task int = { let t = go get; 1; };
 fn start -> task int = go get;
 global bg task int = start ();

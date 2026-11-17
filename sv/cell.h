@@ -92,10 +92,17 @@ struct cell {
                               /* whose VM ends with it (sv/cell.c, cell_ended) */
     uint32_t has_thread;      /* 1: the slot's thread exists */
     bool     started;         /* it rang STARTED: its start is done (cell/sys.h) */
+    bool     unnamed;         /* SPAWN gave it no name: its store is its binary's, */
+                              /* and it names no child (docs/mailbox.md 6)        */
+    bool named;               /* SPAWN gave it a word: its store is its table,    */
+                              /* which no other live named cell holds             */
+    bool     discard;         /* its start is a development start: SYS_CELL_DISCARD */
     uint32_t cell_object;     /* the Cell object SPAWN made for it, CELL_NO_OBJECT for */
                               /* a cell CELL_START or sv started, and once it is freed */
     uint32_t cell_tells;      /* Cell objects in its table whose holder an event waits */
                               /* for (struct object, tell) */
+    uint64_t table[2];        /* named: its table's id, the key of the tables it names */
+                              /* (sv/space.c, space_table_id)                         */
     struct vm vm;
     uint8_t*  ram; /* host view of the first GiB of the cell's RAM, CELL_RAM_OWN; NULL until */
                    /* the slot's first start */

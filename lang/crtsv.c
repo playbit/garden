@@ -1078,16 +1078,23 @@ static void rt_spawn(struct emitter* em) {
         &em->decls,
         "/* spawn f args (lang.md 4): SPAWN of the entry, the root's tag, with the\n"
         " * n bytes at p, the arguments' record, as the first message and their\n"
-        " * handles, prepared in x, as its capabilities; the Cell capability, whose\n"
-        " * drop ends the cell, with the running coroutine parked on it until the\n"
-        " * cell's STARTED or ENDED (g_sv_cell), which g_spawn_resume reads after\n"
-        " * the suspension point. Decision: a refusal ends the cell with what sv's\n"
-        " * limits are, since spawn gives a cell and has no None. Decision: a\n"
-        " * coroutine whose task was dropped waits for the start too, and\n"
-        " * g_task_drop wakes none parked here: spawn has no None to give it, and\n"
-        " * a start needs nothing from this cell, its first message on its queue\n"
-        " * before it runs and its initializers unable to suspend. */\n"
-        "G_RT int64_t g_spawn(uint64_t entry, void* p, int64_t n, struct g_xfer* x) {\n"
+        " * handles, prepared in x, as its capabilities, and the word that names\n"
+        " * the cell when the spawn names it, copied into a buffer of\n"
+        " * SYS_SPAWN_WORD_MAX bytes, which sv reads whole; the Cell capability,\n"
+        " * whose drop ends the cell, with the running coroutine parked on it\n"
+        " * until the cell's STARTED or ENDED (g_sv_cell), which g_spawn_resume\n"
+        " * reads after the suspension point; 0 when sv answers that the name is a\n"
+        " * live cell's, or that the replicator writes the cell's store or heap,\n"
+        " * nothing moved, which the spawn gives as None. Decision: any other\n"
+        " * refusal ends the cell with what sv's limits are, as it did before\n"
+        " * spawns had names: None is the one refusal that a later spawn of the\n"
+        " * same name may not meet. Decision: a coroutine whose\n"
+        " * task was dropped waits for the start too, and g_task_drop wakes none\n"
+        " * parked here: a start needs nothing from this cell, its first message\n"
+        " * on its queue before it runs and its initializers unable to suspend. */\n"
+        "static char g_spawn_word[SYS_SPAWN_WORD_MAX];\n"
+        "G_RT int64_t g_spawn(uint64_t entry, const char* word, void* p, int64_t n, "
+        "struct g_xfer* x) {\n"
         "    if (n > (int64_t)SYS_MSG_MAX) {\n"
         "        G_FAIL(\"spawn: arguments larger than SYS_MSG_MAX\\n\");\n"
         "    }\n"
@@ -1097,6 +1104,12 @@ static void rt_spawn(struct emitter* em) {
         "    for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */\n"
         "        memset(g_bounce + ((const uint8_t*)x->field[i] - (const uint8_t*)p), 0, 8);\n"
         "    }\n"
+        "    if (word != (const char*)0) {\n"
+        "        memset(g_spawn_word, 0, sizeof g_spawn_word);\n"
+        "        for (uint32_t i = 0; word[i] != 0 && i + 1 < sizeof g_spawn_word; i++) {\n"
+        "            g_spawn_word[i] = word[i]; /* Bound: the buffer */\n"
+        "        }\n"
+        "    }\n"
         "    int64_t r = hcall(\n"
         "        SYS_OP_SPAWN,\n"
         "        entry,\n"
@@ -1104,7 +1117,7 @@ static void rt_spawn(struct emitter* em) {
         "        (uint64_t)n,\n"
         "        x->n != 0 ? (uint64_t)(uintptr_t)x->caps : 0,\n"
         "        x->n,\n"
-        "        0);\n"
+        "        word != (const char*)0 ? (uint64_t)(uintptr_t)g_spawn_word : 0);\n"
         "    if (r > 0) {\n"
         "        g_out_sent(x);\n"
         "        struct g_co* me = &g_cos[g_current];\n"
@@ -1115,10 +1128,24 @@ static void rt_spawn(struct emitter* em) {
         "        return r;\n"
         "    }\n"
         "    g_out_refused(x);\n"
+        "    if (r == SYS_E_BUSY) {\n"
+        "        return 0;\n"
+        "    }\n"
+        "    /* A named spawn's other INVALIDs, a word that is none and a word\n"
+        "     * from a cell spawned without one, the compiler never emits\n"
+        "     * (lang/call.c, lang/croot.c): what is left is the name's length. */\n"
+        "    if (r == SYS_E_INVALID && word != (const char*)0) {\n"
+        "        g_put_s(\"spawn \");\n"
+        "        g_put_s(g_co_names[entry]);\n"
+        "        g_put_s(\": the new cell's name, this cell's and \\\".\");\n"
+        "        g_put_s(word);\n"
+        "        g_put_s(\"\\\", is longer than the 231 bytes of a name in sv\\n\");\n"
+        "        __asm__ volatile(\"brk #0\");\n"
+        "        __builtin_unreachable();\n"
+        "    }\n"
         "    G_FAIL(\"spawn: refused by sv (no free cell slot, no room in the machine's \"\n"
-        "           \"memory or in the program's share of RAM for the binary's .bss, \"\n"
-        "           \"SYS_OBJECTS_SHARE objects a program, or the replicator holds the \"\n"
-        "           \"binary's store)\\n\");\n"
+        "           \"memory or in the program's share of RAM for the binary's .bss, or \"\n"
+        "           \"SYS_OBJECTS_SHARE objects a program)\\n\");\n"
         "}\n"
         "\n"
         "/* After a spawn's park: the cell started, or was stopped before it did,\n"
@@ -1203,6 +1230,25 @@ void emit_runtime_enter(struct emitter* em) {
         ebuf_printf(b, "    g_inputs_chan = g_events_open(%u, SYS_INPUT_QUEUE);\n", em->inputs_tag);
     }
     ebuf_put(b, "}\n\n");
+    if (em->entry_named) {
+        ebuf_put(
+            b,
+            "/* Whether a spawned cell of the entry was named, and has a table of its\n"
+            " * own, which it reads before its initializers (lang/croot.c). */\n"
+            "static int g_entry_named(uint64_t entry) {\n");
+        uint32_t cases = 0;
+        for (uint32_t k = 1; k <= em->co_count; k++) {
+            uint32_t g = em->co_roots[k];
+            if (em->spawned[g] && em->named[g]) {
+                ebuf_printf(b, "%s    case %u:\n", cases == 0 ? "    switch (entry) {\n" : "", k);
+                cases++;
+            }
+        }
+        ebuf_put(
+            b,
+            cases == 0 ? "    (void)entry;\n    return 0;\n}\n\n"
+                       : "        return 1;\n    default: return 0;\n    }\n}\n\n");
+    }
     ebuf_put(
         b,
         "/* The entry of a spawned cell (lang.md 4, docs/mailbox.md 6). */\n"

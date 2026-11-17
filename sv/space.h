@@ -96,28 +96,46 @@ void space_discard(uint32_t space);
  * no room. */
 void space_heap(struct cell* c, const char* path, int fork);
 /* The cell's default store (docs/kv.md 5): the space whose id sv derives
- * from the path under another salt, created with one block the first
+ * from the path, the cell's binary's or a named spawn's own name, under
+ * another salt, created with one block the first
  * time; with fork, a copy-on-write fork of it, as the heap's. Its handle,
  * READ and WRITE, goes into the cell's boot info; the runtime maps it when
  * the app first asks for it. */
 void space_default_store(struct cell* c, const char* path, int fork);
+/* A cell spawned with a word (docs/mailbox.md 6): the id of its table,
+ * chained from its spawner's key and the word, the spawner's key its own
+ * table's id when it was spawned with a word, else derived from start,
+ * the name it was started under; and the table, the space of that id,
+ * created with one block the first time and never forked, its handle in
+ * the boot info's store as a default store's is (docs/kv.md 5), its Space
+ * object charged to the cell's share, which is its spawner's, when the
+ * handle is its first. */
+void space_table_id(const char* start, const uint64_t parent[2], const char* word, uint64_t id[2]);
+void space_table(struct cell* c, const uint64_t table[2]);
 /* The bytes of the machine's memory that the heap of the binary at path
  * takes before the cell's main: the pages of its block 0 that are not
  * zero, when no unit holds the block, since the runtime reads the heap's
  * header there at start. Its later blocks are loaded at their first
  * access, which evicts a clean block's unit when the machine is short. */
 uint64_t space_boot_fresh(const char* path);
-/* Whether the replicator maps the heap or the default store of the binary
- * at path with WRITE (docs/kvr.md 2): a cell of it cannot start now. */
-int space_boot_busy(const char* path);
-/* How many objects space_heap and space_default_store would create for a
- * cell of the binary at path without fork: one for each of the two spaces
- * that has no object yet (docs/mailbox.md 6: a spawn is refused up front). */
-uint32_t space_boot_objects(const char* path);
-/* Whether the store has room for the spaces they would create, the two
- * the store does not have yet: its records and its index's slots
+/* Whether the replicator maps the heap of the binary or label at path,
+ * or its default store, or with table not NULL the table, a named
+ * spawn's, whose heap is its binary's (docs/mailbox.md 6), with WRITE
+ * (docs/kvr.md 2): a cell on them cannot start now. */
+int space_boot_busy(const char* path, const uint64_t table[2]);
+/* How many objects space_heap and, when table is NULL, space_default_store
+ * would create without fork, charged to no slot: one for each that has no
+ * object yet (docs/mailbox.md 6: a spawn is refused up front). */
+uint32_t space_boot_objects(const char* path, const uint64_t table[2]);
+/* The same of space_table: 1 when the table has no Space object now. Its
+ * object is charged to the share of the cell that gets it, its spawner's,
+ * as a SPACE_CREATE's is, since a cell names as many tables as it has
+ * words (cell/sys.h, SYS_OBJECTS_SHARE). */
+uint32_t space_table_objects(const uint64_t table[2]);
+/* Whether the store has room for the spaces they would create, those of
+ * the two the store does not have yet: its records and its index's slots
  * (store_space_room). */
-int space_boot_room(const char* path);
+int space_boot_room(const char* path, const uint64_t table[2]);
 
 /* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32
  * blocks under an id derived from the binary path and the cell's index.

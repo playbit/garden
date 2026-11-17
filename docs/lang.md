@@ -624,7 +624,11 @@ hashed.
   code and two schemas to a root.
 - **So** renaming a type, a field, a variant, a constant, a parameter
   or a local changes text hashes and no code hash, and so does moving a
-  function, a type or a constant to another namespace. Two types of one
+  function, a type or a constant to another namespace, but for a
+  function a `spawn` with no name given starts: the last word of its
+  namespace may name the spawned cell and so its table (section 4,
+  "Actors"), and the spawn's code hash holds it (`lang/hash.c`,
+  `put_spawn_word`), whether the spawn names its cell or not. Two types of one
   structure have one code hash: `rec id int, w float` whatever the
   record and its fields are called. Renaming a function changes its
   code hash and those of what reaches it; so does renaming or moving a
@@ -785,7 +789,8 @@ if c then e1 else e2;   branches are expressions and a block is one; else is opt
 if let x = e then e1 else e2;   e is opt T; x is T in e1
 try e;                  e is opt T or bool: its value, or panic on None or false
 go f a b;  await t;     start a coroutine, a task T; wait for it: opt T, or bool for a task of no value (section 4)
-spawn f a b;            start a cell of this binary at f, the arguments its first message: a cell (section 4)
+spawn f a b;            start a cell of this binary at f, the arguments its first message: an opt cell (section 4)
+spawn f "fred" a b;     the same, the cell named by the spawner's name and ".fred" (section 4)
 send tx v;  recv rx;    bool, and opt T; clone tx;  drop tx;  for v in rx { };  select { ... }; (section 4)
 for x in xs { };  for i in 0..n { };  loop { break; };  while c { };
 match e { Pat a b => e; ... };
@@ -1047,7 +1052,7 @@ function per op, with the ring behind it:
 | `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
 | `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
 | `CAP_CLONE` | `clone m` of a `cap Memory`, with READ: a second handle that reads and never writes, so a `store` through its mapping ends the cell with a fault record (`tests.readonly`); and behind a channel's handle that leaves the cell while another holder of the same side stays. `clone` of a `wchan` or `rchan` counts in the cell and is no op |
-| `SPAWN` | `spawn f args -> cell` (section 4): the entry is `f`, the arguments' record the first message, their handles its capabilities; `spawn` returns once the cell's `STARTED` or `ENDED` is on the Cell handle, and ends the cell when the cell ended in its start |
+| `SPAWN` | `spawn f args -> opt cell` (section 4): the entry is `f`, the arguments' record the first message, their handles its capabilities, and the cell's word when the spawn names it; `spawn` returns once the cell's `STARTED` or `ENDED` is on the Cell handle, and ends the cell when the cell ended in its start; `None` for `SYS_E_BUSY`, a table a live named cell holds or a store the replicator writes, the arguments' handles dropped |
 | `STARTED` | the runtime's, rung in every program just before its entry, after its persistent roots and its globals' initializers (lang/emit.c, `cell_starts_itself`): what a spawner's `spawn` waits for (section 4) |
 | `WAIT` | the scheduler's (section 4), when every coroutine is suspended and one waits on a channel that crosses or in a `spawn`: the events of the completion queue go to their channels and their spawns, a message verified as the channel's `T` (a malformed one is dropped and counted) |
 | the boot endpoint | `endpoint T -> wchan T, rchan T`, the Channel `sv` gave the cell at boot (section 4); `T` is a message type that crosses cells (section 3), one for the program (`E008` for a second), and a C peer's payload is an `arr byte`; its record is made before `main` runs, so that what the peer sent first is kept for the first `recv`; a cell with no boot channel ends with a message |
@@ -1316,13 +1321,19 @@ flowchart TB
     function, or its full name outside it (`lang/names.c`,
     `root_key`); two roots of one key are `E033 lib.k:0 Persist a.lib.k
     and lib.k are both kept as lib.k`, and so is a key longer than a
-    tree's, 510 bytes. Until the spawn side of A8 names cells, the table
-    is the cell's default store, which `sv` names by the binary path the
-    cell was started under (docs/kv.md 5), so two cells of one binary
-    share it, as they share the heap, under its single-writer
-    convention (docs/m2.md 1): two of them that both commit break the
-    store, which has one writer, and a table per cell ends that. A root
-    that is an object is shared more closely still (A8b): the two cells
+    tree's, 510 bytes. The table is the cell's default store, which
+    `sv` names by the cell's name (docs/kv.md 5): the binary path or the
+    label a started cell was started under, or for a named spawn the
+    chain of words from the started cell it was spawned under, from
+    which `sv` derives its table, so that no start's name reaches a
+    spawned cell's table, whatever `.` the name holds (section 4,
+    "Actors"; A8g). So two cells started of one binary share
+    it, as they share the heap, under its single-writer convention
+    (docs/m2.md 1): two of them that both commit break the store, which
+    has one writer; two cells spawned under one name cannot both live,
+    since a spawn under a live cell's name is `None`. A root that is an
+    object of two cells started of one binary is shared more closely
+    still (A8b): the two cells
     open the one space the table names and map its blocks live, so each
     sees the other's writes as they happen, where a fixed-size root is
     each cell's own copy until a commit; one that grows the space past
@@ -1462,13 +1473,24 @@ flowchart TB
     grew into reads as zero, and its value's lengths are the committed
     ones. `trim` of a root's buffer empties it and keeps its blocks, since
     `sv` has no op that shrinks a space.
-  - **A spawned cell** reads no table yet: it would share its
-    spawner's store, which one cell writes. So a spawn whose function
-    reaches a root, through what it calls, is refused, `E030 main:1
-    Persistent spawn worker reaches persist count, which a spawned
-    cell's own table will hold (A8g)`, and in a program that spawns so
-    is a global whose initializer reaches one, since every cell runs
-    the initializers. A spawn that reaches none is built.
+  - **A spawned cell (A8g), built.** A spawn whose function reaches a
+    root names its cell (section 4, "Actors"), and `sv` gives the cell
+    its table, the store of its name, which its start reads as the
+    program's own cell reads its own: every root of the program, before
+    the initializers, from that table, a root that is an object made
+    there at the cell's first start (A8b), so that the same program's
+    cells keep each its own value of every root. A spawn that names no
+    cell gives it no table and its start reads no root. Decision: every
+    cell with a table reads every root, and not only those its entry
+    reaches; reading those alone waits for a program in which only some
+    of its cells keep an object. A global whose initializer reaches a
+    root names every spawn of its program, since every cell runs the
+    initializers: such a program's pool of workers from one function
+    meets `None` from its second spawn while the first lives. A spawned
+    cell is never forked: under `fork=` its spawner runs on a fork of its
+    own table and the named cell on its real one, which changes for
+    good where the spawner's fork does not, so a run that must leave the
+    store as it was uses `incognito=1`.
   - **Growth (A8b).** `push` and every other operation that grows a root
     ends the cell, with a message that names the root, when the store
     has no room for it after `sv` has evicted what it may
@@ -1590,9 +1612,11 @@ flowchart TB
       word `discard` after `garden load`'s or `garden start`'s others
       and `discard` in `garden_load` and `garden_start` for a load; the
       starter's `SYS_CELL_DISCARD` in `CELL_START`, which `sv` sets in
-      the cell's boot info (cell/sys.h), and which a spawned cell does
-      not have. Under it a root whose entry or object is of another form
-      the start cannot read is its zero value, or for an object a new,
+      the cell's boot info (cell/sys.h), and which a cell it spawns
+      has as well, so that a program's named cells read past what its
+      own start reads past (A8g). Under it a root whose entry or object
+      is of another form the start cannot read is its zero value, or for
+      an object a new,
       empty one beside the old: an entry or an object of version 1, an
       entry of the other kind, a change the rules refuse, a value holding
       a variant, a field or a link the program cannot hold (an object's
@@ -2065,8 +2089,8 @@ fn open id int -> rchan arr byte;        -- declared here, defined elsewhere (te
 fn actors = {
   let jobs, work = channel int;          -- unbuffered, a wchan int and an rchan int: a send completes when a recv takes it
   let done, results = channel int 16;    -- buffered: a send completes while there is room
-  let w = spawn worker (clone work) (clone done);  -- a new cell from this binary; a second holder is a clone
-  let w2 = spawn worker work done;       -- the last holders move into the second worker
+  let w = try spawn worker (clone work) (clone done);  -- a new cell from this binary; a second holder is a clone
+  let w2 = try spawn worker work done;   -- the last holders move into the second worker
   try send jobs 3;                       -- try: panic if no receiver is left
   let r = try recv results;              -- try: panic if no value is there and no sender is left
   assert r == 30;
@@ -2331,18 +2355,44 @@ fn worker work rchan int, done wchan int = {
   exclusive, and the caller's handle is gone after the call. Nothing else is shared: not globals, whose
   initializers run again in the new cell, not the
   persistent root. Sharing is a capability passed on purpose, with
-  rights, which `sv` enforces. With A8 a spawn may name the new cell:
-  its name is the spawner's and then the name given, or the last word
-  of the function's namespace when none is, and its persistent roots
-  are kept under it (section 3), so that a spawn under the name of a
-  cell that has ended finds what that cell kept. The new cell's own
+  rights, which `sv` enforces. A spawn names the new cell when its
+  function reaches a persistent root (A8g, built): its name is the
+  spawner's, `.` and the name given, `spawn counter "fred" out` (a
+  string literal after the function, which no argument can be, since a
+  spawn's arguments are fixed-size), or the last word of the
+  function's namespace when none is (`tests.app.counter.run` is
+  `counter`), and its persistent roots are kept under it, in the table
+  `sv` names by it (section 3), so that a spawn under the name of a
+  cell that has ended finds what that cell kept. Two functions of one
+  namespace spawned without a name given have one name, and one table:
+  the second is `None` while the first lives, and finds what the first
+  kept once it has ended. A name is 1 to 63
+  ASCII letters, digits, `-` and `_` (`E010` otherwise), so it holds no
+  `.` and a cell names nothing outside its own namespace; a name given
+  to a spawn that names no cell, and a named spawn of a function of the
+  root namespace with none given, are `E030`. The new cell's own
   namespace is so a child of its spawner's, unless the spawner places
-  it under another namespace it holds. A spawn under a name
-  a live cell holds is refused. A function that reaches no persistent
-  root needs no name, which the compiler knows, so any number of cells
-  run from one. A spawn of a function that reaches a root `in` a
+  it under another namespace it holds, which no step builds yet. A spawn
+  under a name a live named cell holds is `None`, a name being the chain
+  of words from the started cell the spawns began at, which `sv` writes
+  as `<spawner>.<word>` and derives the table from, so that two cells of
+  one written name under two chains, a started `P.m` spawning `x` and
+  the `m` of a started `P` spawning `x`, live at once on two tables: a
+  cell holds its name until
+  it has ended, which the close of a channel it held says, a moment
+  after the drop of its `cell` handle for a cell that drop stops. A
+  function that reaches no persistent root needs no name, which the
+  compiler knows, so any number of cells run from one, each with no
+  table and named in `sv`'s lines by its spawner's name, `#` and the
+  entry, as before names. A spawn of a function that spawns a named
+  cell names its own, so that a named cell's spawners are all named,
+  and `sv` refuses a name from a cell spawned without one. Nothing but
+  the 231 bytes of a name in `sv` bounds how deep named cells nest: a
+  spawn whose name would be longer ends the spawner, `spawn counter: the
+  new cell's name, this cell's and ".fred", is longer than the 231 bytes
+  of a name in sv`. A spawn of a function that reaches a root `in` a
   namespace binds that namespace to a clone of one the spawner holds,
-  which reads (section 3). And
+  which reads (section 3; A8e). And
   `spawn` takes a `prog` where it takes a function (docs/source.md 11):
   another program, named by its hash, whose one argument is an end of a
   channel the spawner made, the program's boot endpoint. So the language
@@ -2350,7 +2400,16 @@ fn worker work rchan int, done wchan int = {
   cell's memory and `spawn` for a cell with its own. What it costs is
   that every spawn's result can be a refusal: a name a live cell holds,
   a namespace left unbound, and for a `prog` a binary that is not on
-  this machine. `spawn` is `SPAWN` (docs/mailbox.md 6):
+  this machine. So `spawn` is an `opt cell`, whether or not it names
+  its cell, `try spawn worker` the cell or the end of this one with
+  `spawn worker failed: ...`. Decision: every spawn, since whether one
+  names its cell is known only from the program's whole call graph, after
+  its type is checked, and a type that followed the name would change at
+  every spawn of a function when a root is added three calls below it.
+  `None` is today `sv`'s `SYS_E_BUSY`: the name a live cell's, or the
+  store or heap the cell would have the replicator's for the moment of
+  a pull (docs/kvr.md 2); the handles the arguments moved are dropped.
+  `spawn` is `SPAWN` (docs/mailbox.md 6):
   the entry index is the root's tag in the frames enum, which parent and
   child, one binary, agree on; the child verifies the first message as
   its entry's arguments and runs the root as its first coroutine, whose
@@ -2369,22 +2428,40 @@ fn worker work rchan int, done wchan int = {
   a receive across cells; and a cell that ended in
   its start ends the spawner too, `spawn worker: the cell ended in its start
   (faulted); sv's lines above say how`, since a spawn that gives a cell
-  that never ran has nothing to give and `spawn` has no `None`; a cell
+  that never ran has nothing to give, and its `None` says the name is
+  held; a cell
   stopped in its start is somebody's act, not a failed start, and its
   `spawn` returns it, ended. The end of a cell after its start is the
   holder's to hear, which nothing in the language reads yet: what tells
   a parent that a cell ended is what the cell held, a channel whose last
   `wchan` was the cell's closing with it, which ends the parent's `for`
-  over it. A `spawn` that `sv` refuses ends the
-  cell with a message naming `sv`'s limits, no free cell slot and
-  `SYS_OBJECTS_SHARE` objects a program, since `spawn` gives a cell and
-  has no `None`. A spawned cell has no share of `sv`'s pool and table of
+  over it. A `spawn` that `sv` refuses for its limits ends the
+  cell with a message naming them, no free cell slot and
+  `SYS_OBJECTS_SHARE` objects a program, since `None` says the name is
+  held. A spawned cell has no share of `sv`'s pool and table of
   its own: what it makes is charged to its parent's (docs/m6.md decision
   5), so a `memcreate` in a worker is `None` once the program as a
   whole holds 64 MiB, and what a worker held is the program's to have
   again once the worker has ended, which is a moment after the drop of
   its `cell` handle, and a moment more for a cell the worker spawned:
   the close of a channel a cell held says when it has.
+
+A named spawn, the shape `tests.spawncount` runs:
+
+```
+persist count int;
+
+fn main = {
+  let out, got = channel int;
+  if let c = spawn counter "fred" out then {
+    print "fred " (try recv got) "\n";
+  } else print "a live cell holds fred\n";
+  exit 0;
+};
+
+fn counter out wchan int = { count = count + 1; commit count; try send out count; };
+```
+
 - **The scheduler** is runtime code generated per program that uses
   concurrency: a run queue of frame indices, first in first out, each
   coroutine run by a switch on its tag until it returns to the scheduler
@@ -2538,9 +2615,7 @@ construct it by name`); the emitter's refusals of what a later step
 brings, each naming the construct: `E029 Actor` (a variable-size message
 type other than an `arr` of fixed-size elements on the boot channel,
 among `spawn`'s arguments, as the values of a channel given to either,
-or in `decode`: with the program that sends one), `E030 Persistent` (a
-spawn whose function reaches a root, and in a program that spawns a
-global whose initializer does: A8g), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`: A9),
+or in `decode`: with the program that sends one), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`: A9),
 `E036 Prog` (`prog f` in a program, until spawn of a `prog`, A8g, and
 `start`, docs/source_plan.md G4: `prog worker: a program's hash in
 another's binary waits for ...`; and a constant of a record in one, until
@@ -2550,7 +2625,17 @@ is called); the checker's `E034 Select` (a `select` with no cases) and `E035 Tim
 timer op); a global whose initializer suspends is `E020 Flow`, and a
 value holding a handle discarded in statement position `E013 Discarded`;
 and the names table's `E028 Namespace` (a namespace and a definition of
-one name in one namespace: `scene is a namespace and a definition`).
+one name in one namespace: `scene is a namespace and a definition`); and
+the emitter's `E030 Persistent`, a spawn's name where it has none to
+give: a name given to a spawn whose cell keeps no root, `spawn idle
+"x" names a cell that keeps no persistent root`, and a named spawn of a
+function of the root namespace with none given, `spawn worker names its
+cell, and the root namespace has no word for it: write spawn worker
+"name"`, or of a function whose namespace's last word is longer than a
+name, `spawn w.<word>.run names its cell by <word>, longer than a
+spawn's name of 63 bytes`; and the checker's `E010` for a name given
+that is no word, `a spawn's name is 1 to 63 letters, digits, - and _,
+got "a.b"`.
 
 ### The stack report
 
@@ -2645,8 +2730,9 @@ cell, is a later bet, not a first-version goal.
 
 ## 8) Open questions
 
-- Persistent roots (section 3) leave to the rest of A8: how a spawn
-  writes the new cell's name; the words that make and open an `obj T`;
+- Persistent roots (section 3) leave to the rest of A8: a spawn's name
+  computed at run time, where a literal is all a spawn takes now; the
+  words that make and open an `obj T`;
   a check at build of a root's type against the forms it had in earlier
   commits of the source graph, which would refuse a change the start now
   ends the cell for;

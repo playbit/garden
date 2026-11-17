@@ -223,20 +223,18 @@
 #define SYS_CAP_SLOTS   256
 #define SYS_OBJECTS_MAX 1024
 /* A slot's share of the table: the objects its cells' ops made (MEM_CREATE
- * one, CHANNEL_CREATE two, SPAWN one, the first capability to a space one)
- * that are not freed yet; an op that would pass it is SYS_E_FULL. An
- * eighth, however many cells there are: the cells of one share do not
- * take the table from the others. Init makes Channels for the cells it
- * wires, each two objects of its own share, so its share is what bounds
- * the cells it wires at once, a SYS_E_FULL it passes on (apps/init.c,
- * INIT_CELLS_MAX). A spawned cell has no share of its own: what it makes
- * is charged to the slot its spawner is charged to, for its life, so that
- * a booted or started cell and every cell spawned under it have one share
- * between them, and a program gains nothing by spawning into the slots
- * that are free. A quota and no reservation: the table can still be full
- * when eight slots are at theirs. What sv makes for itself (a cell's
- * binary, its heap's and store's Space objects, the ports) is charged to
- * no slot. */
+ * one, CHANNEL_CREATE two, SPAWN one and a named spawn's table one, the
+ * first capability to a space one) that are not freed yet; an op that
+ * would pass it is SYS_E_FULL. An eighth, however many cells there are: the cells of one share do
+ * not take the table from the others. Init makes Channels for the cells it wires, each two objects
+ * of its own share, so its share is what bounds the cells it wires at once, a SYS_E_FULL it passes
+ * on (apps/init.c, INIT_CELLS_MAX). A spawned cell has no share of its own: what it makes is
+ * charged to the slot its spawner is charged to, for its life, so that a booted or started cell and
+ * every cell spawned under it have one share between them, and a program gains nothing by spawning
+ * into the slots that are free. A quota and no reservation: the table can still be full when eight
+ * slots are at theirs. What sv makes for itself (a cell's binary, its heap's and its binary's
+ * store's Space objects, the ports) is charged to no slot; a named spawn's table is the spawner's
+ * to have, one a word. */
 #define SYS_OBJECTS_SHARE (SYS_OBJECTS_MAX / 8)
 
 /* A handle names a slot of the cell's table: the index in bits 0..15, the
@@ -886,21 +884,36 @@
                                   /* free slot (docs/mailbox.md 5).               */
 #define SYS_OP_SPAWN 27           /* a = the entry index, b = payload IPA, c =    */
                                   /* its size, d = IPA of a uint64_t handles[e]   */
-                                  /* or 0, e = their count, as MSG_SEND's. A new  */
-                                  /* cell from a copy of this cell's binary, with */
-                                  /* boot_cap 0 and entry a, named by this cell's */
-                                  /* name, "#" and a, on this binary's heap and   */
-                                  /* store; its first event the message          */
-                                  /* (docs/mailbox.md 6). result = a Cell handle, */
-                                  /* WRITE, whose drop ends the cell; SYS_E_FULL  */
-                                  /* with no free slot, object or handle slot, or */
-                                  /* a host that refuses the cell a thread, its   */
-                                  /* RAM or a VM, the handles left in this table; */
-                                  /* SYS_E_INVALID, SYS_E_BOUNDS as MSG_SEND, or  */
-                                  /* a name past SYS_BOOT_PATH_MAX; SYS_E_BUSY    */
-                                  /* when the replicator writes the binary's heap */
-                                  /* or store (docs/kvr.md 2). The holder of the  */
-                                  /* Cell capability, wherever it moves, gets     */
+                                  /* or 0, e = their count, as MSG_SEND's; f = 0, */
+                                  /* or the IPA of a word, SYS_SPAWN_WORD_MAX     */
+                                  /* bytes holding its NUL, in RAM's first GiB,   */
+                                  /* below SYS_BOOT_END, as an op's buffer is. A  */
+                                  /* new cell from a copy of this cell's binary,  */
+                                  /* with boot_cap 0 and entry a, on this         */
+                                  /* binary's heap; with f = 0 named by this      */
+                                  /* cell's name, "#" and a, on this binary's     */
+                                  /* store; with a word named by this cell's      */
+                                  /* name, "." and the word, on its table, a      */
+                                  /* store whose id is chained from this cell's   */
+                                  /* table and the word, or this cell's start     */
+                                  /* name and the word, so that no name reaches   */
+                                  /* it but this chain of words (docs/mailbox.md  */
+                                  /* 6). Its first event the message. result = a  */
+                                  /* Cell handle, WRITE, whose drop ends the      */
+                                  /* cell; SYS_E_FULL with no free slot, object   */
+                                  /* or handle slot, or a host that refuses the   */
+                                  /* cell a thread, its RAM or a VM, the handles  */
+                                  /* left in this table; SYS_E_INVALID,           */
+                                  /* SYS_E_BOUNDS as MSG_SEND, a word that is no  */
+                                  /* word, a word from a cell spawned without     */
+                                  /* one, or a name past SYS_BOOT_PATH_MAX;       */
+                                  /* SYS_E_BOUNDS for a word not there;           */
+                                  /* SYS_E_BUSY for a table a cell spawned with a */
+                                  /* word that runs or waits holds, its chain of  */
+                                  /* words the same, or when the replicator       */
+                                  /* writes the binary's heap or the store        */
+                                  /* (docs/kvr.md 2). The holder of the Cell      */
+                                  /* capability, wherever it moves, gets          */
                                   /* SYS_EVENT_STARTED when the cell rings        */
                                   /* STARTED and SYS_EVENT_ENDED when it ends.    */
 #define SYS_OP_STARTED 28         /* a .. f = 0: the cell's start is done and its */
@@ -941,9 +954,16 @@
 #define SYS_BOOT_CLIENT  2
 #define SYS_BOOT_GONE    3
 /* The binary path in a CLIENT, EXITED, OWNER or BINARY message, a test
- * run's words in WORDS, and a CELL_START's name, with its NUL: sv refuses
- * a longer one. */
+ * run's words in WORDS, a CELL_START's name and a spawned cell's, with
+ * its NUL: sv refuses a longer one. */
 #define SYS_BOOT_PATH_MAX 232
+/* A spawn's word, with its NUL: 1 to 63 bytes of ASCII letters, digits,
+ * "-" and "_", so that no word holds a ".", "/", "#" or NUL and a named
+ * cell's name is its spawner's and one word more, never a name outside
+ * it. 64: a namespace's word, the language's default, is an identifier,
+ * and three words of 63 still fit SYS_BOOT_PATH_MAX below a path of 39
+ * bytes. */
+#define SYS_SPAWN_WORD_MAX 64
 /* INPUT: the Input as its capability, with READ for the compositor
  * (docs/m5.md 3), with WRITE for the gateway: the agent's records through
  * INPUT_WRITE (docs/m6.md 4). Init gets both, the WRITE one with the flag
@@ -1168,8 +1188,9 @@ struct sys_boot_info {
     uint64_t boot_cap;    /* the Channel endpoint sv or the starter gave this cell, 0 if none */
     uint64_t heap;        /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
     uint64_t store;       /* the cell's default store space, READ and WRITE, named by */
-                          /* the binary as the heap is and forked with it; the runtime */
-                          /* maps it at the first cell_store() (docs/kv.md 5)         */
+                          /* the binary as the heap is and forked with it, or a named  */
+                          /* spawn's table, by its chain of words; the runtime maps it */
+                          /* at the first cell_store() (docs/kv.md 5)                 */
     uint64_t identity[2]; /* the store's identity (docs/store.md, the superblock),  */
                           /* the same for every cell of a run: what tells this     */
                           /* Garden's copy of a tree from another Garden's, in the */
@@ -1181,7 +1202,7 @@ struct sys_boot_info {
                           /* given for a spawned one, whose first event is its     */
                           /* first message (docs/mailbox.md 6)                     */
     uint64_t flags;       /* SYS_CELL_DISCARD or 0: how the starter started it; a   */
-                          /* spawned cell's 0                                      */
+                          /* spawned cell's its spawner's                          */
 };
 
 struct sys_slot { /* 64 bytes */
@@ -1385,8 +1406,9 @@ struct sys_input { /* 32 bytes */
     /* What INSPECT writes (docs/m6.md 6). */
     #define SYS_E_BUSY (-7)             /* a space the replicator maps with WRITE, or one */
                                         /* another live cell holds when the replicator   */
-                                        /* maps it with WRITE (docs/kvr.md 2); and the   */
-                                        /* gateway's SHOT: ask again (cell/agent.h)      */
+                                        /* maps it with WRITE (docs/kvr.md 2); a SPAWN's */
+                                        /* table a live named cell holds; the gateway's  */
+                                        /* SHOT: ask again (cell/agent.h)                */
     #define SYS_CELL_STATE_FREE       0 /* no cell in the slot */
     #define SYS_CELL_STATE_RUNNABLE   1
     #define SYS_CELL_STATE_WAITING    2

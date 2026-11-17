@@ -382,6 +382,11 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->exit_count = 0;
     c->exit_code = 0;
     c->started = false;
+    c->unnamed = false; /* sv_cell_spawn marks an unnamed spawn */
+    c->named = false;   /* and a named one */
+    c->table[0] = 0;    /* sv_cell_spawn's for a named one */
+    c->table[1] = 0;
+    c->discard = false;              /* cell_set_discard */
     c->cell_object = CELL_NO_OBJECT; /* sv_cell_spawn names it after this */
     if (c->cell_tells != 0) {
         sv_die("bug: a cell made in a slot whose last cell's table still counts Cell events");
@@ -525,6 +530,7 @@ void cell_set_entry(struct cell* c, uint64_t entry) {
 void cell_set_discard(struct cell* c) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
     boot->flags |= SYS_CELL_DISCARD;
+    c->discard = true; /* sv's own record, for the cells it spawns: the boot info is the cell's */
 }
 
 void cell_set_heap(struct cell* c, int64_t handle) {
@@ -2055,18 +2061,47 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
     return cell_cap_give(c, k->object, (uint32_t)s->b);
 }
 
+/* A spawn's word (cell/sys.h, SYS_SPAWN_WORD_MAX), copied from the cell,
+ * whose memory is untrusted, into word: 0, or SYS_E_BOUNDS for one not in
+ * its RAM and SYS_E_INVALID for one that is empty, has no NUL within the
+ * limit or holds a byte that is not a letter, a digit, "-" or "_". */
+static int64_t spawn_word(struct cell* c, uint64_t ipa, char* word) {
+    if (!cell_in_ram(c, ipa, SYS_SPAWN_WORD_MAX)) {
+        return SYS_E_BOUNDS;
+    }
+    memcpy(word, cell_ram_at(c, ipa), SYS_SPAWN_WORD_MAX);
+    uint32_t n = 0;
+    while (n < SYS_SPAWN_WORD_MAX && word[n] != 0) { /* Bound: the word */
+        char b = word[n];
+        if (!((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-'
+              || b == '_'))
+        {
+            return SYS_E_INVALID;
+        }
+        n++;
+    }
+    return n == 0 || n == SYS_SPAWN_WORD_MAX ? SYS_E_INVALID : 0;
+}
+
 /* SPAWN (docs/mailbox.md 6; Decision 9 of docs/mailbox.md 13: no System
  * handle, an entry index, a Cell capability with WRITE alone whose drop
  * ends the cell): a cell from this cell's binary with the entry a, its
- * first message the payload and the handles as MSG_SEND takes them; the
- * handles leave this table for the new cell's, and the Cell capability
- * comes back. */
+ * first message the payload and the handles as MSG_SEND takes them, named
+ * by the word at f when f is not 0; the handles leave this table for the
+ * new cell's, and the Cell capability comes back. */
 static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
-    if (s->f != 0 || s->c > SYS_MSG_MAX) {
+    if (s->c > SYS_MSG_MAX) {
         return SYS_E_INVALID;
     }
     if (s->c == 0 ? s->b != 0 : !cell_in_ram(c, s->b, s->c)) {
         return s->c == 0 ? SYS_E_INVALID : SYS_E_BOUNDS;
+    }
+    char word[SYS_SPAWN_WORD_MAX];
+    if (s->f != 0) {
+        int64_t w = spawn_word(c, s->f, word);
+        if (w < 0) {
+            return w;
+        }
     }
     struct cap*    sent[SYS_MSG_CAPS];
     struct msg_cap caps[SYS_MSG_CAPS];
@@ -2078,7 +2113,8 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
         return SYS_E_FULL; /* no slot for the Cell handle */
     }
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
-    int64_t        object = sv_cell_spawn(c, s->a, payload, s->c, caps, (uint32_t)n);
+    int64_t        object = sv_cell_spawn(
+        c, s->a, s->f != 0 ? word : NULL, payload, s->c, caps, (uint32_t)n);
     if (object < 0) {
         return object;
     }

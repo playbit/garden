@@ -4,4 +4,4 @@
 -- nothing (lang.md 3, "Persistent roots").
 persist count int;
 fn idle = { print "idle\n"; };
-fn main = { count = count + 1; commit count; let c = spawn idle; exit 0; };
+fn main = { count = count + 1; commit count; let c = try spawn idle; exit 0; };

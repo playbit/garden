@@ -1275,8 +1275,10 @@ Open:
   place with its capabilities kept, which is also what a reload of the
   compositor waits for (docs/m6.md 5).
 - A cell made by `SPAWN` under a replicator gets no owner Channel since
-  init, which never hears of a spawn. Its binary's store is filled
-  through its parent's while the parent lives.
+  init, which never hears of a spawn. An unnamed one's store is its
+  binary's, filled through its parent's while the parent lives; a named
+  one's is its table, which its parent never holds, so the replicator
+  pulls into it once the cell has ended, which init tells it (A8g).
 - What an app's icon is: pixels in the record, which every scan of the
   index then reads, or the hash of a constant that holds them, which
   the language cannot yet write.

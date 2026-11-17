@@ -2042,9 +2042,15 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             }
             return;
         default: { /* go, spawn: the function's arguments as a call's */
-            uint32_t  call = e->a;
-            uint32_t  head = at(st, call)->kind == N_CALL ? at(st, call)->a : call;
-            uint32_t  args = at(st, call)->kind == N_CALL ? at(st, call)->b : 0;
+            uint32_t call = e->a;
+            uint32_t head = at(st, call)->kind == N_CALL ? at(st, call)->a : call;
+            uint32_t args = at(st, call)->kind == N_CALL ? at(st, call)->b : 0;
+            int      spawn = st->ck->u->toks[e->tok].kind == T_SPAWN;
+            uint32_t word = spawn ? spawn_name_node(st->ck, n) : 0;
+            if (word != 0) {
+                args =
+                    at(st, word)->next; /* a spawn's name is no argument; a go's literal is one */
+            }
             uint32_t  d = names_lookup(st->ck, at(st, head)->tok);
             uint32_t  sig = d != 0 ? fn_sig(st->ck, d) : TY_ERR;
             struct xr xa[FN_PARAMS_MAX];
