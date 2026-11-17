@@ -199,8 +199,9 @@ struct stacks {
                                     the parts of two results (lang/roots.c as_borrow) */
     uint32_t bind_stack;         /* a stack taken for the next binding before its value
                                     was walked (walk_let), or NO_STACK */
-    uint32_t pre_node;           /* a construction whose temporary's stack was taken
-                                    before its fields were walked (xwalk), and that stack */
+    uint32_t pre_node;           /* a temporary whose stack was taken before its operands
+                                    were walked (lang/roots.c written_first), and that
+                                    stack */
     uint32_t pre_stack;
     uint64_t moved[SCOPE_MAX / 64]; /* the bindings whose handles moved, one bit each */
     uint64_t lent[SCOPE_MAX / 64];  /* the bindings a reference rooted in went where the walk

@@ -1929,7 +1929,11 @@ flowchart TB
   temporary has a data stack of its own while it is live, the sized ones
   too, so that any of them can be assigned a new value of another size
   by resetting its stack; two growable locals live at once are two
-  stacks, never a refusal. A function's variable-size result is left on
+  stacks, never a refusal. A value written where it goes while its
+  value is evaluated, a binding of `let`, a construction, a `Some` or a
+  call's result or copy, is live from before that value: its stack is
+  taken first, so that no binding of a block inside the value lies
+  there. A function's variable-size result is left on
   a stack of the callee and the caller copies it into its binding, which
   is what `let` does with a value; building it in the caller's stack in
   place is an optimization to measure. An instance's stacks are

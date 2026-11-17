@@ -44,6 +44,10 @@
 #define F_DANGLE                                               \
     4u /* an if without else gets parentheses: the then branch \
           of an if with one */
+#define F_UPPER                                                   \
+    8u /* after an upper-case name: Name { begins a construction  \
+          (upper_name), so a block gets parentheses, at the start \
+          of what follows too */
 
 /* Precedence, loosest first; a child whose level is below what its place
  * needs is parenthesized. An if is open to the right and gets level 0. */
@@ -379,6 +383,14 @@ static void fmt_if(struct fmt* f, const struct node* e, uint32_t flags, uint32_t
     }
 }
 
+/* Whether n is an upper-case name, a variant's, a constant's or a type's,
+ * qualified or not: the parser reads one followed by "{" as a construction
+ * (lang/parse.c parse_atom), so what comes after it in a call, the head's
+ * argument or the next one, does not begin with a block. */
+static int upper_name(const struct fmt* f, uint32_t n) {
+    return at(f, n)->kind == N_NAME && f->u->toks[at(f, n)->tok].kind == T_UPPER;
+}
+
 static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
     int                paren = prec(f, n) < need;
@@ -388,11 +400,15 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
     if ((flags & F_DANGLE) && (e->kind == N_IF || e->kind == N_IFLET) && e->c == 0) {
         paren = 1;
     }
+    if ((flags & F_UPPER) && e->kind == N_BLOCK) {
+        paren = 1;
+    }
     if (paren) {
         put_s(f, "(");
-        flags &= ~(F_NB | F_DANGLE);
+        flags &= ~(F_NB | F_DANGLE | F_UPPER);
     }
-    uint32_t keep = flags & (F_WRAP | F_NB); /* what a closed sub-expression inherits */
+    /* what a closed sub-expression inherits */
+    uint32_t keep = flags & (F_WRAP | F_NB | F_UPPER);
     uint32_t wrap = flags & F_WRAP;
     switch (e->kind) {
         case N_INT:
@@ -432,9 +448,9 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             if (e->b == 0) {
                 put_s(f, " ()");
             }
-            for (uint32_t a = e->b; a != 0; a = at(f, a)->next) {
+            for (uint32_t a = e->b, before = e->a; a != 0; before = a, a = at(f, a)->next) {
                 put_s(f, " ");
-                fmt_expr(f, a, P_ATOM, keep, indent);
+                fmt_expr(f, a, P_ATOM, keep | (upper_name(f, before) ? F_UPPER : 0), indent);
             }
             break;
         case N_CONS:

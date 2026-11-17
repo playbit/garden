@@ -2368,8 +2368,10 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
     struct xr          b;
     uint64_t           snap[SCOPE_MAX / 64];
     uint64_t           acc[SCOPE_MAX / 64];
-    /* if let takes the opt's value: a handle in it moves into the name */
-    xwalk(st, e->a, e->kind == N_IFLET ? P_SINK | P_MOVE : P_VALUE, &v);
+    /* if let takes the opt's value: a handle in it moves into the name,
+     * which is a copy of it (lang/cexpr.c emit_if), so a new one is a
+     * temporary until the statement ends */
+    xwalk(st, e->a, e->kind == N_IFLET ? P_VALUE | P_MOVE : P_VALUE, &v);
     if (e->kind == N_IFLET) {
         uint32_t inner = ty(st, v.type)->kind == TY_OPT ? ty(st, v.type)->a : TY_ERR;
         char     buf[TYPE_STR_MAX];
@@ -2593,20 +2595,34 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
     struct xr          v;
     char               buf[TYPE_STR_MAX];
     /* A variable-size value is built where the binding is, while it is
-     * evaluated (lang/cexpr.c emit_let): the binding's stack is taken
-     * first, so that no binding of a block inside the value, whose stack
-     * its end frees, lies there too. */
-    uint32_t pre =
-        at(st, e->a)->next == 0 && is_varsize(st, ntype(st, e->b)) ? stack_take(st, 0) : NO_STACK;
-    xwalk(st, e->b, P_SINK | P_MOVE, &v);
-    uint32_t l = ty(st, v.type)->kind == TY_TUPLE ? ty(st, v.type)->a : 0;
-    for (uint32_t p = e->a; p != 0; p = at(st, p)->next) {
+     * evaluated (lang/cexpr.c emit_let), and each of two results is
+     * copied onto its binding's stack while the next is still read from
+     * where the value left it: every binding's stack is taken first, so
+     * that no binding of a block inside the value, whose stack its end
+     * frees, lies there too. */
+    uint32_t pre[FN_PARAMS_MAX];
+    uint32_t names = 0;
+    uint32_t l = ty(st, ntype(st, e->b))->kind == TY_TUPLE ? ty(st, ntype(st, e->b))->a : 0;
+    for (uint32_t p = e->a; p != 0 && names < FN_PARAMS_MAX; p = at(st, p)->next) {
+        uint32_t t = ntype(st, e->b);
+        if (l != 0) {
+            t = ty(st, l)->a;
+            l = ty(st, l)->b;
+        }
+        pre[names++] = is_varsize(st, t) && t != TY_ERR ? stack_take(st, 0) : NO_STACK;
+    }
+    /* two results are a value the parts are copied from (emit_let): a new
+     * part is a temporary until the statement ends */
+    xwalk(st, e->b, names == 1 ? P_SINK | P_MOVE : P_VALUE | P_MOVE, &v);
+    l = ty(st, v.type)->kind == TY_TUPLE ? ty(st, v.type)->a : 0;
+    uint32_t i = 0;
+    for (uint32_t p = e->a; p != 0; p = at(st, p)->next, i++) {
         uint32_t t = v.type;
         if (l != 0) {
             t = ty(st, l)->a;
             l = ty(st, l)->b;
         }
-        st->bind_stack = pre;
+        st->bind_stack = i < names ? pre[i] : NO_STACK;
         uint32_t b = bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, t, &v);
         st->bind_stack = NO_STACK;
         if (b == 0) {
@@ -2800,6 +2816,20 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
 
 static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out);
 
+/* Whether n, when its value is a new variable-size temporary, is one the
+ * emitted C writes before its operands are evaluated (lang/cstack.c
+ * xnew): a construction or a Some is built where the temporary is while
+ * its fields or its value are, and a call's result or a copy is given a
+ * holder's top there first (held_init). Such a temporary's stack is
+ * taken before its operands are walked, as a let's binding's is
+ * (walk_let), so that no binding of a block among them, whose stack its
+ * end frees, lies there too. */
+static int written_first(const struct stacks* st, uint32_t n) {
+    const struct node* e = at(st, n);
+    return e->kind == N_CONS || e->kind == N_CALL
+        || (e->kind == N_PREFIX && st->ck->u->toks[e->tok].kind == T_COPY);
+}
+
 /* Every expression's walk. The result a value is returned as (want) goes
  * down only the forms whose value is a branch's or the last statement's,
  * to the a, b of two results (walk_plain); any other part of a form is
@@ -2815,13 +2845,10 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     } else if (want == 0 && ty(st, ntype(st, n))->kind == TY_TUPLE) {
         st->want = ntype(st, n);
     }
-    /* a construction that becomes a temporary is built where the
-     * temporary is while its fields are walked (lang/cstack.c xnew): its
-     * stack is taken first, as a let's is (walk_let) */
     uint32_t saved_node = st->pre_node;
     uint32_t saved_stack = st->pre_stack;
     st->pre_node = 0;
-    if (k == N_CONS && !(pos & P_SINK) && is_varsize(st, ntype(st, n))) {
+    if (written_first(st, n) && !(pos & P_SINK) && is_varsize(st, ntype(st, n))) {
         st->pre_node = n;
         st->pre_stack = stack_take(st, 1);
     }
