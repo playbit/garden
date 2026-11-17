@@ -622,7 +622,8 @@ however early, leaves no app for `notarize.sh` to take.
   half a second; with more left, of a record whose size a client may
   put at 4 GiB, the guest cannot be asked in time, and `vzrun` ends the
   run at once as a cut of the power ends it, with the reason in the
-  console and status 3. A guest that
+  console and status 3, whether the client stalled before the Quit or
+  left its record unfinished and went. A guest that
   has not stopped ten seconds after it was asked is not going to: the
   run is ended then as a cut of the power ends it, which the store is
   made for, the console says so, and the status is 3. A run that was
@@ -644,11 +645,16 @@ however early, leaves no app for `notarize.sh` to take.
   `sv` refusing a disk with no root to boot or init gone. That one
   quotes the console's last six lines, where `sv` says that it ended
   the run and why; what led there, a cell's fault record, is further up
-  in the console, which the next start replaces. A start that failed
-  and a run the guest ended have no VM, and give the profile up before
-  their alert waits for the person: the pid file and the socket are
-  removed and the lock dropped, so that `garden` sees no Garden running
-  there and can start one. While a dialog or an alert is up the
+  in the console, which the next start replaces. A failure with no
+  guest running, before the call that starts the VM, when that call
+  fails, or after the VM's stop, and a run the guest ended give the
+  profile up before their alert waits for the person: the pid file and
+  the socket are removed, the `garden` whose connection is being
+  served hears it end, and the lock is dropped, so that `garden` sees
+  no Garden running there and can start one. A failure
+  while the guest runs, a port's or the bridge's, keeps the profile
+  until the alert is answered, since the guest may still write the
+  disk. While a dialog or an alert is up the
   application takes no Quit from the Dock or from a logout: its own
   button ends it.
 - **`garden` by itself** (docs/m6.md 7) is the `garden` of such a

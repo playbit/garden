@@ -64,9 +64,10 @@ func standaloneAlert(_ title: String, _ message: String) {
 // file, which the next start replaces. The bytes are read as they are: a
 // cell may have printed what is no UTF-8. The run is over, so the profile
 // is given up before the alert waits for the person: a garden that asks
-// sees no Garden running, and can start one.
+// sees no Garden running, and can start one. Said whoever gave the profile
+// up: a thread that failed as the guest stopped may have been first.
 func standaloneStopped() {
-    guard let home = standaloneProfile else { return }
+    guard let home = standaloneHome else { return }
     let bytes = FileManager.default.contents(atPath: home + "/garden.console") ?? Data()
     let lines = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\r", with: "").split(separator: "\n")
         .filter { !$0.hasPrefix("vzrun: ") }
@@ -89,20 +90,39 @@ func standaloneFail(_ message: String) -> Never {
 // descriptor; its end, with which the pid file goes; and the giving up of
 // the profile before that, by a process that is done with the disk and
 // only waits for a person at an alert: the pid file and the socket's name
-// removed and the lock dropped, after which the profile is not this
-// process's to touch, another start's files among it.
-var standaloneProfile: String? = nil
+// removed, a connected garden told by its connection's end, and the lock
+// dropped, after which the profile is not this process's to touch,
+// another start's files among it. The console is one of them: this
+// process's output goes nowhere from here, since the next start begins
+// the file anew and a line written at this process's place in it would
+// land in the middle of that start's.
+// Once, whichever thread comes first: a port's thread may fail while the
+// main one handles the guest's stop.
+var standaloneHome: String? = nil // the profile's directory from the lock on, for what is said of it
+var standaloneProfile: String? = nil // the same while this process holds it
 var standaloneLock: Int32 = -1
+let standaloneGuard = NSLock()
 func standaloneRelease() {
+    standaloneGuard.lock()
+    defer { standaloneGuard.unlock() }
     guard let home = standaloneProfile else { return }
     unlink(home + "/garden.pid")
     unlink(home + "/garden.sock")
+    agent?.end()
+    let null = open("/dev/null", O_WRONLY)
+    if null >= 0 {
+        dup2(null, 1)
+        dup2(null, 2)
+        close(null)
+    }
     close(standaloneLock)
     standaloneLock = -1
     standaloneProfile = nil
 }
 func standaloneExit(_ status: Int32) -> Never {
+    standaloneGuard.lock()
     if let home = standaloneProfile { unlink(home + "/garden.pid") }
+    standaloneGuard.unlock()
     exit(status)
 }
 
@@ -125,6 +145,7 @@ func lockProfile(_ home: String) {
         }
         standaloneFail("cannot lock \(path): \(String(cString: strerror(errno)))")
     }
+    standaloneHome = home
     standaloneProfile = home
     standaloneLock = fd // stays open: closing it drops the lock (standaloneRelease)
     do {

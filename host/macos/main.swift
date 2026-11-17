@@ -84,10 +84,26 @@ let timeoutSeconds = 120.0
 // the VM holds it open: a failure before that takes it along.
 var clonePath: String? = nil
 
+// Whether the guest runs: from the call that starts the VM to its stop,
+// or to that call's failure. From the call, not from its completion, which
+// the main queue serves later: the guest may be up by then, and sv counts
+// its boot attempt on the disk within milliseconds. By itself, a failure
+// while the guest does not run has nothing that writes the disk, and gives
+// the profile up before its alert (fail); one while it does keeps the
+// profile until the process ends.
+var guestRuns = false
+
+// The agent port's bridge, once there is one (below). Here, before the
+// first thing that can fail: giving a profile up ends its connection.
+var agent: PortBridge? = nil
+
 func fail(_ message: String, status: Int32 = 1) -> Never {
     FileHandle.standardError.write(("vzrun: " + message + "\n").data(using: .utf8)!)
     if let clone = clonePath { unlink(clone) }
-    if standalone != nil { standaloneAlert("Garden stopped", message) } // by itself: to the person, who has no terminal
+    if standalone != nil { // by itself: to the person, who has no terminal
+        if !guestRuns { standaloneRelease() }
+        standaloneAlert("Garden stopped", message)
+    }
     standaloneExit(status)
 }
 
@@ -114,7 +130,6 @@ var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/
 var eventView: EventView? = nil // the window's events, for the run's numbers
 var surfaceView: SurfaceView? = nil // the window's WebGPU surface, with display= and gpu=1 (docs/m7.md 6)
 var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
-var agent: PortBridge? = nil
 var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
@@ -372,7 +387,9 @@ final class PortBridge {
     let label: String
     let records: Bool // the agent's records go to the guest whole (forward); the peer's bytes as they come
     let writing = NSLock() // a record to the guest is one holder's, a connection's or vzrun's own (send)
-    var closing = false // vzrun's own HALT is on its way (halt): the guest's bytes go to nobody now
+    var closing = false // the connection is being ended (halt, end): the guest's bytes go to nobody now
+    var halting = false // vzrun's own HALT waits to be written (halt)
+    var over = false // the run ended and nobody asked the guest for it (end): nothing reads the pipe
     var haltPassed = false // a connection's HALT went to the guest: the run's end is asked for
     var haltWasAsked: Bool {
         condition.lock()
@@ -513,17 +530,21 @@ final class PortBridge {
             // behind it (halt) that is time the ten seconds do not have
             // past a few MiB: the guest cannot be asked, and the run is
             // ended at once as a cut of the power ends it, with its reason.
-            condition.lock()
-            let ending = closing
-            condition.unlock()
-            if ending && passing > PortBridge.padMax {
-                FileHandle.standardError.write(
-                    "vzrun: \(label): a client left a record \(passing) bytes short as the run was ending: the guest cannot be asked to halt, and the run is ended as it is\n"
-                        .data(using: .utf8)!)
-                standaloneExit(3)
-            }
+            // Looked at before every piece: a Quit may come while a pad
+            // that began before it is under way.
             let zeros = [UInt8](repeating: 0, count: 65536)
             while passing > 0 { // Bound: the record's size
+                condition.lock()
+                let ending = halting
+                let done = over
+                condition.unlock()
+                if done { break } // the guest is gone: the zeros would be for nobody
+                if ending && passing > PortBridge.padMax {
+                    FileHandle.standardError.write(
+                        "vzrun: \(label): a client left a record \(passing) bytes short as the run was ending: the guest cannot be asked to halt, and the run is ended as it is\n"
+                            .data(using: .utf8)!)
+                    standaloneExit(3)
+                }
                 let take = min(passing, zeros.count)
                 if !PortBridge.writeAll(guest, zeros, take) { fail("the \(label) port's pipe is closed") }
                 passing -= take
@@ -559,9 +580,21 @@ final class PortBridge {
     func halt() {
         condition.lock()
         closing = true
+        halting = true
         if connection >= 0 { shutdown(connection, SHUT_RDWR) }
         condition.unlock()
         send([8, 0, 0, 0, 0, 0, 0, 0])
+    }
+
+    // The run is over and nobody asked the guest for it (standaloneRelease):
+    // a client that is connected hears the end now, and the guest's bytes,
+    // if any are left, go to nobody.
+    func end() {
+        condition.lock()
+        closing = true
+        over = true
+        if connection >= 0 { shutdown(connection, SHUT_RDWR) }
+        condition.unlock()
     }
 
     static func writeAll(_ fd: Int32, _ buf: [UInt8], _ count: Int) -> Bool {
@@ -1234,6 +1267,7 @@ let terminator = Terminator()
 // and the timeout fire there too.
 final class Delegate: NSObject, VZVirtualMachineDelegate {
     func guestDidStop(_ vm: VZVirtualMachine) {
+        guestRuns = false
         // What the GPU's side still has to say, before the exit below ends
         // every thread. The ring's thread may not have come to the cell's
         // last frames yet, a stream's close among them, and the surface's
@@ -1265,6 +1299,7 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
         standaloneExit(0) // exit, and by itself the pid file with it
     }
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) {
+        guestRuns = false
         fail("the VM stopped with an error: \(error.localizedDescription)", status: 2)
     }
 }
@@ -1300,8 +1335,10 @@ vm.delegate = delegate
 // fullscreen (WindowDelegate), so that nothing of the run is shown in the
 // window or in the change from it.
 func startVM() {
+    guestRuns = true
     vm.start { result in
         if case .failure(let error) = result {
+            guestRuns = false
             fail("cannot start the VM: \(error.localizedDescription)")
         }
         if let clone = clonePath { // the VM holds the file now

@@ -1184,6 +1184,7 @@ func push(_ c: Connection, binary: String) throws -> PushResult {
     switch result {
     case INIT_E_TOOBIG: throw tooBig(binary, bytes.count)
     case SYS_E_FULL: throw Failure("the binary cache is at its cap with nothing to collect, so \(binary) has no room: garden unpin binaries, then garden collect")
+    case SYS_E_INVALID: throw Failure("the push was refused (-1): a size init does not take, or " + collectionRefused)
     case ..<0: throw Failure("the push was refused: \(result)")
     default: break
     }
@@ -1239,6 +1240,7 @@ func pin(_ c: Connection, name: String, hash: String) throws {
     try sendRecord(c, AGENT_PIN, try parseHash(hash) + b + [UInt8](repeating: 0, count: 248 - b.count))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the pin within 5 s", lost: true) }
     if result == SYS_E_FULL { throw Failure("the pin was refused (-5): 64 pins already, or the binary cache at its cap with nothing to collect: garden unpin binaries, then garden collect") }
+    if result == SYS_E_INVALID { throw Failure("the pin was refused (-1): a name init does not take, or " + collectionRefused) }
     if result < 0 { throw Failure("the pin was refused: \(result)") }
 }
 
@@ -1250,6 +1252,10 @@ func unpin(_ c: Connection, name: String) throws {
 }
 
 // Mark and sweep of the cache: the count of entries deleted, and the time.
+// A push or a pin into a cache at its cap runs a collection for room, and
+// is refused with that collection when it is (apps/init.c, room).
+let collectionRefused = "the binary cache is at its cap and the collection for room was refused, since a slot of the boot space holds a root this init cannot read: garden collect says the same and garden roots shows the slots; when it is the trial slot, a root staged from binaries the cache holds replaces it"
+
 func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_COLLECT, [])

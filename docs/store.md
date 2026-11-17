@@ -593,8 +593,9 @@ garbage since the last collection (a push that stored, a pin moved or
 deleted, a cell started from the cache that ended, a pin or a push
 refused after its collection kept an entry nothing else names), and
 refuses the
-write when the store is still at the cap; the hash the request is about
-is kept by that collection. A delete, an unpin or the drop of a corrupt
+write when the store is still at the cap, or when the collection itself
+was refused, for a slot of the boot space it cannot read (below); the
+hash the request is about is kept by that collection. A delete, an unpin or the drop of a corrupt
 entry, is never refused: the store may grow to 256 blocks, a delete
 needs a page, and it is what makes room, so a cache full of pinned
 binaries is shrunk by unpinning and collecting. The cap counts blocks: a
@@ -1051,7 +1052,8 @@ with it and no compositor is refused where a root is staged. It is no
 role of a test run's line, and it is watched as a role is: a home that
 ends badly ends the run, so that a root whose home fails is a root that
 failed, `garden stop` refuses its cell, and nothing else starts under
-its label.
+its label, for as long as the run lasts: a home that ends without a
+fault is gone until the next boot, as a role is.
 
 A word added with no new version is a line an earlier init cannot read.
 An init from before `home=`, and one from before `gpu=`, kept such a

@@ -49,9 +49,11 @@
 #define INIT_HALT 3     /* HALT: the run ends */
 #define INIT_PUSH 4     /* the size bytes in the gateway's object into the cache, the hash */
                         /* in the reply: 0 stored, 1 held already, byte for byte; SYS_E_FULL */
-                        /* at the cache's cap */
+                        /* at the cache's cap, or the refusal of the collection that would */
+                        /* have made room (COLLECT) */
 #define INIT_PIN 5      /* name pinned to hash, which need not be cached: 0; SYS_E_FULL for */
-                        /* a 65th pin or at the cache's cap. Pins are only PIN's */
+                        /* a 65th pin or at the cache's cap, or that collection's refusal. */
+                        /* Pins are only PIN's */
 #define INIT_UNPIN 6    /* the pin name deleted: 0, or INIT_E_NOBINARY for no such pin; never */
                         /* refused by the cap */
 #define INIT_BINARIES 7 /* the listing into init's object: the count of binaries */
