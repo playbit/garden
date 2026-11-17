@@ -3,12 +3,56 @@
 -- expect: E023 f:10 Link n.left is read from a copy
 -- expect: E023 f:11 Link n is a copy of Node, which holds links
 -- expect: E023 f:12 Link a link into pool is stored in m
+-- expect: E023 first:1 Link the result is a copy of Node, which holds links
+-- expect: E023 two:1 Link the result is a copy of Node, int, which holds links
+-- expect: E023 parts:1 Link pool[] is a copy of Node, which holds links
+-- expect: E023 parts:2 Link pool[] is a copy of Node, which holds links
+-- expect: E023 parts:4 Link pool[] is a copy of Node, which holds links
+-- expect: E023 parts:5 Link pool[] is a copy of Node, which holds links
+-- expect: E023 parts:6 Link the value.a is a copy of Node, which holds links
+-- expect: E023 parts:8 Link t.left is read from a copy
+-- expect: E023 parts:9 Link e.left is read from a copy
+-- expect: E023 parts:11 Link x.left is read from a copy
+-- expect: E023 sends:2 Link the message is a copy of Node, which holds links
+-- expect: E023 sends:3 Link pool[] is a copy of Node, which holds links
+-- expect: E023 choices:1 Link the value.left is read from a copy
+-- expect: E023 choices:3 Link q.left is read from a copy
+-- expect: E023 choices:5 Link m.right is read from a copy
+-- expect: E023 choices:7 Link b.right is read from a copy
+-- expect: E023 refs:3 Link r.left is read from a copy
+-- expect: E023 refs:4 Link n is a copy of Node, which holds links
+-- expect: E023 refs:6 Link v[].left is read from a copy
+-- expect: E023 refs:7 Link a is a copy of arr 2 Node, which holds links
+-- expect: E023 blocks:1 Link it.left is read from a copy
+-- expect: E023 rd:1 Link t.nodes[].left is read from a copy
+-- expect: E023 under:2 Link x.nodes[].left is read from a copy
+-- expect: E023 under:3 Link f.t.nodes is a copy of buffer Node, which holds links
+-- expect: E023 under:4 Link f.t.nodes is a copy of buffer Node, which holds links
+-- expect: E023 under:5 Link f.t.nodes is a copy of buffer Node, which holds links
+-- expect: E023 retarget:3 Link r.left is read from a copy
+-- expect: E023 armref:3 Link x.left is read from a copy
+-- expect: E023 copies:2 Link y[].left is read from a copy
+-- expect: E023 copyjoin:3 Link y.nodes[].left is read from a copy
 -- A link target must be in the same array or pool as the link (lang.md
 -- 2): a reference into another buffer is refused. Decision: a link is an
 -- offset from its own field, so a value that holds links is read and
--- written in place; a copy of it, by for, let or copy, is pinned: its
--- links are not read and it is not stored, pushed, sent or returned, and
--- a construction with a link into a pool is only stored into that pool.
+-- written in place; a copy of it, by for, let, copy, an arm, a parameter
+-- (a block's too), or an if, a match or a block that copies a part, is
+-- pinned: its links are not read, it is not stored, pushed, sent or
+-- returned, and no reference to it is given to a parameter; and a
+-- construction with a link into a pool is only stored into that pool. A
+-- part of a value, a field or an element, that holds links is not copied
+-- where it goes (first to sends): its links may point outside it. A whole
+-- value's point into itself, so it is (push other n), and a part without
+-- links is no copy of links (keys). A part's links under a buffer or an
+-- arr are its links too: through a parameter's copy (rd), a part of a
+-- copy (under:2), and a part copied into a construction, an assignment
+-- or a parameter that pins nothing (under:3 to 5). A reference into a
+-- copy keeps the pin, pushed onto it (retarget) or bound by an arm
+-- (armref); of two results, a reference to the pool itself takes none
+-- (tworefs). A copy's links under a buffer are its own too, through a
+-- reference that may reach a part (copies), or either of two roots
+-- (copyjoin), and a copy of a whole binding keeps them (copywhole).
 type Node = rec key int, left opt link Node, right opt link Node;
 fn f = {
   var pool = buffer Node;
@@ -23,4 +67,98 @@ fn f = {
   let l = n.left;
   push other n;
   let m = Node { 4, c, None };
+};
+type Pair = rec a Node, k int;
+fn first pool view Node -> Node = pool[0];
+fn two pool view Node -> Node, int = { pool[0], 1; };
+fn mk -> Pair = Pair { Node { 1, None, None }, 2 };
+fn mkb -> buffer Node = buffer Node;
+fn parts pool view Node, other ref buffer Node = {
+  push other pool[0];
+  other[0] = pool[1];
+  var n = Node { 1, None, None };
+  n = pool[0];
+  let p = Pair { pool[0], 1 };
+  push other (mk ()).a;
+  let t = (mk ()).a;
+  let tl = t.left;
+  for e in mkb () { let el = e.left; };
+  let o = Some pool[0];
+  if let x = o then { let xl = x.left; };
+  push other n;
+};
+fn worker n Node = print n.key "\n";
+fn sends pool view Node = {
+  let w, r = channel Node 1;
+  try send w pool[0];
+  let c = try spawn worker pool[0];
+};
+fn choices pool view Node, c bool, k opt int = {
+  if (if c then pool[0] else pool[1]).left then print "x";
+  let q = if c then pool[0] else pool[1];
+  let ql = q.left;
+  let m = match k { Some y => pool[0]; None => pool[1]; };
+  let ml = m.right;
+  let b = { pool[1]; };
+  let br = b.right;
+};
+fn keyof p ref Node -> int = p.key;
+fn refs pool view Node, a arr 2 Node = {
+  var n = pool[0];
+  let r = ref n;
+  let rl = r.left;
+  let kn = keyof n;
+  let v = a[0..1];
+  let vl = v[0].left;
+  let w = first a;
+};
+fn each pool view Node, f (fn Node) = f pool[0];
+fn blocks pool view Node = each pool { let il = it.left; };
+fn keys a arr 2 Node, c bool -> int = {
+  let n = a[0];
+  n.key + a[1].key + (if c then a[0] else a[1]).key;
+};
+type Tree = rec head Node, nodes buffer Node;
+type Fo = rec extra Node, t Tree;
+type Big = rec p Node, nodes buffer Node;
+fn rd t Tree -> int = if let l = t.nodes[0].left then l.key else 0;
+fn total v buffer Node -> int = v.len;
+fn under f ref Fo, g ref Fo, c bool = {
+  var x = f.t;
+  let xl = if let l = x.nodes[0].left then l.key else 0;
+  let b = Big { Node { 1, None, None }, f.t.nodes };
+  g.t.nodes = f.t.nodes;
+  let n = total f.t.nodes;
+};
+type Two = rec a buffer 4 Node, b Node;
+fn retarget w ref Two = {
+  var c = w.a;
+  var r = push c Node { 2, None, None };
+  let rl = r.left;
+  r = ref c[0];
+};
+fn armref w ref Pair = {
+  var c = w.a;
+  let o = Some (ref c);
+  match o { Some x => { let xl = x.left; }; None => print "none"; };
+};
+fn tworefs pool ref buffer Node = {
+  let r, n = { ref pool[1], pool[0]; };
+  let rl = r.left;
+  let k = n.key;
+};
+fn copies v ref buffer Node -> int = { let y = copy v; if let l = y[0].left then l.key else 0; };
+fn copywhole -> int = {
+  var pool = buffer Node;
+  let a = push pool Node { 1, None, None };
+  a.left = push pool Node { 2, None, None };
+  let y = copy ref pool;
+  if let l = y[0].left then l.key else 0;
+};
+type Holder = rec head int, nodes buffer Node;
+type Outer = rec n Node, t Holder;
+fn copyjoin c bool, w ref Outer -> int = {
+  var t = Holder { 1, buffer Node };
+  let y = copy (if c then ref t else ref w.t);
+  if let l = y.nodes[0].left then l.key else 0;
 };

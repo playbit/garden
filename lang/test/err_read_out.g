@@ -35,7 +35,7 @@
 -- expect: E021 s:4 RootEscapes w -> r
 -- expect: E021 mp:2 RootEscapes a temporary -> v
 -- expect: E022 nb:3 Shrunk the value.b is read out of a temporary
--- expect: E022 nm:4 Shrunk the value.b is read out of a value
+-- expect: E022 nm:4 Shrunk the value.b is read out of a temporary
 type Item = rec id int, w float;
 type Both = rec m cap Memory, n int;
 type RB = rec b ref Both;

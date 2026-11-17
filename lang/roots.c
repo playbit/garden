@@ -82,6 +82,20 @@ static int is_link_type(const struct stacks* st, uint32_t t) {
     return x->kind == TY_LINK;
 }
 
+/* Whether a pinned value of type t reads links from the copy it is of: a
+ * value that holds one at any depth, a buffer's or an arr's elements' too,
+ * or a reference to what does (has_any_link). */
+static int holds_links(struct stacks* st, uint32_t t) {
+    const struct type* x = ty(st, t);
+    if (x->kind == TY_OPT && is_ref_type(st, t)) {
+        x = ty(st, x->a);
+    }
+    if (x->kind == TY_REF || x->kind == TY_VIEW) {
+        t = x->a;
+    }
+    return t != TY_ERR && has_any_link(st, t);
+}
+
 /* The position of an expression: whether its value, when variable-size and
  * new, needs a temporary stack of its own (P_VALUE) or is built where it
  * goes (P_SINK: a binding's initializer, an assignment's right side, a
@@ -108,7 +122,10 @@ struct xr {
     uint8_t     wide;     /* the reference may reach another root than root (join_into) */
     uint8_t     far;      /* read out of a value, or a part of what such a reference reaches */
     uint8_t     pfar;     /* the place's own storage is: a reference stored there goes far */
-    uint8_t     pinned;   /* a copy of a value with links, or a part of one */
+    uint8_t     pinned;   /* a copy of a value with links, or a part of one that holds links */
+    uint8_t     part;     /* a field or an element: its links may point outside it (part_read) */
+    uint32_t    pins;     /* of two results, the pinned ones, a bit each (walk_let) */
+    struct root lost;     /* a C local a join dropped, which root does not say (join_root) */
     struct root root;     /* the root a reference, or a value holding references, carries */
     struct root place;    /* the root of the storage the expression denotes */
     struct root link;     /* the root a ref stored into a link field of a construction needs */
@@ -159,7 +176,53 @@ static struct root root_join(const struct stacks* st, struct root a, struct root
         a.field = 0;
         return a;
     }
+    /* A binding and a temporary of one rank: the binding's scope opened
+     * inside the statement the temporary dies with, so it ends first. Of
+     * two bindings of one rank, one scope's, the fixed-size one, a C local
+     * its scope's end refuses (scope_end), over one whose stack it holds. */
+    if (rank_of(st, a) == rank_of(st, b) && b.kind == R_BIND
+        && (a.kind == R_TEMP
+            || (a.kind == R_BIND && st->binds[a.id].stack != NO_STACK
+                && st->binds[b.id].stack == NO_STACK)))
+    {
+        return b;
+    }
     return rank_of(st, b) > rank_of(st, a) ? b : a;
+}
+
+/* Whether root r may be a C local, which nothing holds past its scope: a
+ * binding with no data stack, or a temporary that is none (struct root,
+ * field). */
+static int c_local(const struct stacks* st, struct root r) {
+    return (r.kind == R_BIND && st->binds[r.id].stack == NO_STACK)
+        || (r.kind == R_TEMP && r.field == 0);
+}
+
+/* What a join dropped, r, kept in out->lost when it may be a C local:
+ * the deepest such, of a binding and a temporary of one rank the binding,
+ * which ends first (root_join). The end of its scope refuses the value
+ * (scope_end). */
+static void lost_note(const struct stacks* st, struct xr* out, struct root r) {
+    if (!c_local(st, r)) {
+        return;
+    }
+    uint32_t a = rank_of(st, out->lost);
+    uint32_t b = rank_of(st, r);
+    if (out->lost.kind == R_NONE || b > a || (b == a && r.kind == R_BIND)) {
+        out->lost = r;
+    }
+}
+
+/* Joins root r into what out reaches. Decision: a join keeps one root,
+ * the shortest-lived (root_join), so a reference that may be either of
+ * two is held to that one; the other, when it may be a C local, which a
+ * scope's end must refuse, is kept in out->lost. */
+static void join_root(struct stacks* st, struct xr* out, struct root r) {
+    struct root kept = root_join(st, out->root, r);
+    if (out->root.kind != R_NONE && r.kind != R_NONE && !root_eq(out->root, r)) {
+        lost_note(st, out, root_eq(kept, r) ? out->root : r);
+    }
+    out->root = kept;
 }
 
 static const char* bind_name(const struct stacks* st, uint32_t b, char* buf) {
@@ -577,13 +640,14 @@ static uint32_t stack_take(struct stacks* st, int temp) {
 }
 
 /* Binds a name in the current scope. A reference aliases: its root is the
- * value's. A value is on a stack of its own when it is variable-size.
- * Decision: a value that holds references is a root of its own, since a
- * reference read out of it is bounded by it (conservatively: by its
- * contents' roots, which outlive it by the store rule), and a copy of a
- * value that holds links, made from a place by let, var, for, an arm or a
- * parameter, is pinned: its links are offsets from where they were, so
- * they are not read from it and it goes nowhere. */
+ * value's, and it is pinned when what it reaches is. A value is on a stack
+ * of its own when it is variable-size. Decision: a value that holds
+ * references is a root of its own, since a reference read out of it is
+ * bounded by it (conservatively: by its contents' roots, which outlive it
+ * by the store rule), and a copy of a value that holds links, made by
+ * let, var, for, an arm or a parameter from a place or from a part of a
+ * value, is pinned: its links are offsets from where they were, so they
+ * are not read from it and it goes nowhere. */
 static uint32_t bind_new(
     struct stacks*   st,
     uint8_t          kind,
@@ -616,10 +680,13 @@ static uint32_t bind_new(
         wb->rtop = v != NULL ? v->rtop : 1;
         wb->wide = v != NULL ? v->wide : 0;
         wb->far = v != NULL ? v->far : 0;
+        wb->pinned = v != NULL && v->pinned;
+        wb->lost = v != NULL ? v->lost : root_of(R_NONE, 0);
         return b;
     }
     if (v != NULL) {
-        wb->pinned = v->pinned || (v->is_place && has_link(st, type));
+        wb->pinned = ((v->pinned || v->part) && has_any_link(st, type))
+                  || (v->is_place && has_link(st, type));
     } else if (kind == WB_PARAM_VAL) {
         wb->pinned = has_link(st, type);
     }
@@ -633,6 +700,18 @@ static uint32_t bind_new(
 }
 
 /* ---- the root rules --------------------------------------------------------- */
+
+/* Whether a copy of v, made where v goes (stored, pushed, sent, put in a
+ * construction or returned), holds links that point nowhere: v is pinned,
+ * or v is a part of a value that holds links, whose links may point
+ * outside it. Decision: a value's whole is copied with its links, since
+ * they point into the value itself (store_check: a link is stored only
+ * within its root) and the value is contiguous (lang.md 3); a part is
+ * not, whatever its links point at, and nothing relocates them. A value
+ * given where a reference is wanted is no copy (as_borrow). */
+static int copy_pinned(struct stacks* st, const struct xr* v) {
+    return v->pinned || (v->part && has_any_link(st, v->type));
+}
 
 /* A reference (or a value holding one) bound or stored at a destination
  * whose root outlives the reference's: the reference escapes. Decision:
@@ -663,9 +742,10 @@ static void escape_check(
 }
 
 /* A value stored where "where" is, whose storage is rooted at dest and
- * declared as decl: a pinned copy goes nowhere; a reference into a link
- * field, and a construction holding one, must share the destination's
- * root; a reference into a global that can shrink goes into no storage
+ * declared as decl: a pinned copy, or a part that holds links, goes
+ * nowhere (copy_pinned); a reference into a link field, and a
+ * construction holding one, must share the destination's root; a
+ * reference into a global that can shrink goes into no storage
  * (global_shrinks); anything else must not outlive the destination, and
  * a reference goes through no wide destination, which may be another
  * root: a join's (join_into), or what a reference read out of a value
@@ -697,7 +777,7 @@ static void store_check(
         check_error(st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, v->root, x), where);
         return;
     }
-    if (v->pinned) {
+    if (copy_pinned(st, v)) {
         check_error(
             st->ck,
             E_LINK,
@@ -747,7 +827,9 @@ static void store_check(
  * own bindings start at, 0 for a function. Decision: a block's result may
  * be rooted in what encloses the block but not in the block's own
  * parameters, and no result carries a link, since the caller would have
- * to resolve it against a storage the callee cannot name. A result that
+ * to resolve it against a storage the callee cannot name, nor is a pinned
+ * copy or a part that holds links (copy_pinned): so a call's result that
+ * holds links is a whole value, whose links point into it. A result that
  * may reach more than one root (join_into) kept only one of them: it may
  * be rooted in any ref parameter, and a call's result is wide (call_root). */
 /* A result of the instance being walked that may be a reference into
@@ -781,7 +863,7 @@ static void result_global(struct stacks* st, struct ginfo* gi, uint32_t d) {
 static void return_check(struct stacks* st, const struct xr* v, uint32_t floor, const char* what) {
     char x[TYPE_STR_MAX];
     char y[TYPE_STR_MAX];
-    if (v->pinned) {
+    if (copy_pinned(st, v)) {
         check_error(
             st->ck,
             E_LINK,
@@ -1168,7 +1250,12 @@ static void as_borrow(struct stacks* st, uint32_t want, struct xr* v) {
     } else if (!is_ref_type(st, want) || is_ref_type(st, v->type)) {
         return;
     }
-    v->root = ty(st, want)->kind == TY_TUPLE ? root_join(st, v->root, v->place) : v->place;
+    if (ty(st, want)->kind == TY_TUPLE) {
+        join_root(st, v, v->place);
+    } else {
+        v->root = v->place;
+    }
+    v->part = 0; /* a reference to the part, not a copy of it (copy_pinned) */
 }
 
 /* Whether xs, a buffer pushed onto, holds slices as its elements: a push
@@ -1178,81 +1265,113 @@ static int push_slice(struct stacks* st, uint32_t xs) {
     return type_is_sized(st->ck, t) && ty(st, ty(st, t)->a)->kind == TY_SLICE;
 }
 
+/* Whether root r ends with a scope of depth d whose bindings begin at
+ * mark: one of its bindings, or a temporary of its statements, which
+ * ranks above them; a temporary of the statement the scope is in ranks d. */
+static int of_scope(struct root r, uint32_t mark, uint32_t d) {
+    return (r.kind == R_BIND && r.id >= mark) || (r.kind == R_TEMP && r.id > d);
+}
+
+/* Holds the data stack of binding b of a scope that ends until the
+ * statement ends, as a temporary's is (walk_stmts). Returns 0 when it has
+ * none: a fixed-size binding is a C local of the scope, gone with it. */
+static int scope_hold(struct stacks* st, uint32_t b) {
+    uint32_t s = st->binds[b].stack;
+    if (s == NO_STACK) {
+        return 0;
+    }
+    st->used |= 1ull << s;
+    st->temps |= 1ull << s;
+    return 1;
+}
+
 /* The end of a scope whose value is out, the bindings from mark its own:
  * a block's, an if's or an if let's branch, a match's arm, a select's
- * case. Their slots are free for the next bindings, so a later check by
- * rank would find a later binding where one of them was, and their data
- * stacks are free for the next value, which the emitted C would write
- * while the scope's value is still read from one, by the rest of the
- * statement (lang.md 3: a value that lies in a binding is reached by its
- * pointer). So a value that lies in one of them, or a reference rooted in
- * one, holds that binding's stack until the statement ends, as a
- * temporary does, and is rooted there: a temporary, used in the statement
- * and refused past it. A fixed-size value has no stack and is copied into
- * a temporary where the scope ends; a reference rooted in a fixed-size
- * binding points into a C local that is gone with the scope, and is
- * refused here, said as what, unless the value is unused (pos, P_STMT):
- * a block's last statement that pushes onto its own buffer 4 T, say. */
+ * case; it pops them. Their slots are free for the next bindings, so a
+ * later check by rank would find a later binding where one of them was,
+ * and their data stacks are free for the next value, which the emitted C
+ * would write while the scope's value is still read from one, by the
+ * rest of the statement (lang.md 3: a value that lies in a binding is
+ * reached by its pointer). So a value that lies in one of them, or a
+ * reference rooted in one, holds that binding's stack until the
+ * statement ends, as a temporary does, and is rooted there: a temporary,
+ * used in the statement and refused past it. One that may reach more than
+ * one of them (join_into) holds every one's, since the join kept one. A
+ * fixed-size value has no stack and is copied into a temporary where the
+ * scope ends; what points into a C local gone with the scope is refused
+ * here, said as what, unless the value is unused (pos, P_STMT): a
+ * reference rooted in a fixed-size binding, in a temporary of the scope's
+ * statements that is no data stack (struct root, field), or in what a
+ * join dropped (join_root), say a block's last statement that pushes onto
+ * its own buffer 4 T. So is a value that holds references, or a
+ * reference read out of one (far), rooted in a binding of the scope,
+ * where they point is not known: refused, as a function's result is
+ * (return_check), whatever stack the binding has. */
 static void scope_end(
     struct stacks* st, uint32_t mark, uint32_t pos, struct xr* out, const char* what) {
+    uint32_t end = st->bind_count;
+    uint32_t d = st->depth;
+    wscope_pop(st, mark);
     /* a borrow, of the value itself (as_borrow) or of a part of it, or of
      * two results; a value that holds references is rooted in the binding
-     * it lies in (bind_new) or where its references point (walk_cons), and
-     * one rooted in a binding of the scope may point into the scope, which
-     * the walk cannot tell: refused, as a function's result is
-     * (return_check), whatever stack the binding has */
+     * it lies in (bind_new) or where its references point (walk_cons) */
     int borrow = is_ref_type(st, out->type) || ty(st, out->type)->kind == TY_TUPLE
               || !has_root(st, out->type);
-    if (!borrow && out->root.kind == R_BIND && out->root.id >= mark) {
+    int root = of_scope(out->root, mark, d);
+    int held =
+        !root                      ? 1
+        : out->root.kind == R_TEMP ? out->root.field
+        : borrow && !out->far
+            ? scope_hold(st, out->root.id)
+            : 0;
+    struct root gone = root && !held ? out->root : root_of(R_NONE, 0);
+    if (gone.kind == R_NONE && of_scope(out->lost, mark, d)) {
+        gone = out->lost;
+    }
+    for (uint32_t b = mark; out->wide && (root || of_scope(out->place, mark, d)) && b < end; b++) {
+        scope_hold(st, b); /* any of them the join may have kept another for */
+    }
+    if (gone.kind != R_NONE) {
         char x[TYPE_STR_MAX];
         if (!(pos & P_STMT)) {
-            check_error(
-                st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, out->root, x), what);
+            check_error(st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, gone, x), what);
         }
         out->root = root_of(R_NONE, 0);
-    }
-    if (borrow && out->root.kind == R_BIND && out->root.id >= mark) {
-        uint32_t s = st->binds[out->root.id].stack;
-        if (s == NO_STACK) {
-            char x[TYPE_STR_MAX];
-            if (!(pos & P_STMT)) {
-                check_error(
-                    st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, out->root, x), what);
-            }
-            out->root = root_of(R_NONE, 0);
-            return;
-        }
-        st->used |= 1ull << s;
-        st->temps |= 1ull << s; /* until the statement ends (walk_stmts) */
+        out->lost = root_of(R_NONE, 0);
+    } else if (root) {
         out->root = root_of(R_TEMP, st->depth + 1);
+        out->root.field = 1; /* on a data stack the statement holds */
     }
-    if (out->place.kind == R_BIND && out->place.id >= mark) {
-        uint32_t s = st->binds[out->place.id].stack;
-        if (s != NO_STACK) {
-            st->used |= 1ull << s;
-            st->temps |= 1ull << s;
-        }
+    if (of_scope(out->place, mark, d)) {
+        int stack = out->place.kind == R_TEMP ? out->place.field : scope_hold(st, out->place.id);
         out->place = root_of(R_TEMP, st->depth + 1);
+        out->place.field = (uint8_t)stack;
     }
 }
 
 /* A field or element read from base: a reference or a link read out of a
  * container is rooted in the container (Decision: in the container, not
  * in what the reference points at, which the store rule made at least as
- * long-lived); a link is not read from a copy. So the root bounds how
+ * long-lived), and out of a value that lies in no storage, a temporary,
+ * where that value's references point, its root, since the temporary is
+ * not what the reference reaches; a link is not read from a copy. So the
+ * root bounds how
  * long a reference read out of a value lives, and not what it reaches:
  * that, and every part of it, is far, and nothing is shrunk through it
  * (shrunk_check) nor a reference rooted in a binding stored through it
  * (store_check), as through a join (join_into). Decision: refused rather
  * than tracked, since a value's references may have been stored into it
  * anywhere in a loop the walk passes once. A link is not far: its target
- * lies in the container's own root. */
+ * lies in the container's own root. A part of a pinned copy is pinned
+ * when it holds links at any depth (holds_links), and is a part
+ * (copy_pinned) either way. */
 static void part_read(
     struct stacks* st, const struct xr* base, uint32_t decl, uint32_t n, struct xr* out) {
     xr_none(out, ntype(st, n));
     out->decl = decl;
     out->is_place = base->is_place;
-    out->pinned = base->pinned;
+    out->pinned = base->pinned && holds_links(st, out->type);
+    out->part = 1;
     out->place = base->place;
     if (out->place.kind == R_NONE && is_ref_type(st, base->type)) {
         out->place = base->root; /* in what a reference that is no place reaches */
@@ -1265,9 +1384,16 @@ static void part_read(
     out->wide = base->wide;
     out->far = base->far;
     out->pfar = base->far;
+    out->lost = base->lost;
     if (is_ref_type(st, out->type) || has_root(st, out->type)) {
-        out->root = out->place;
-        out->root.field = 0; /* it may point into any part of the container */
+        /* out of storage, rooted in it; out of a value that is none, a
+         * construction's, a call's result or a copy, where that value's
+         * references point, as an arm's (bind_arm) */
+        int stored = out->place.kind == R_BIND || out->place.kind == R_DEF;
+        out->root = stored ? out->place : base->root;
+        if (out->root.kind == R_BIND) {
+            out->root.field = 0; /* it may point into any part of the container */
+        }
     }
     if (is_ref_type(st, decl) && !is_link_type(st, decl)) {
         out->far = 1;
@@ -1329,6 +1455,7 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
         out->rtop = wb->rtop;
         out->wide = wb->wide;
         out->far = wb->far;
+        out->lost = wb->lost;
         return;
     }
     uint32_t d = names_lookup(st->ck, tok);
@@ -1397,22 +1524,26 @@ static void walk_index(struct stacks* st, uint32_t n, struct xr* out) {
     xwalk(st, e->a, P_VALUE, &base);
     xwalk(st, e->b, P_VALUE, &i);
     if (at(st, e->b)->kind == N_RANGE) {
-        xr_none(out, ntype(st, n)); /* a view into the base */
-        out->root = base.place;
-        out->place = base.place;
+        xr_none(out, ntype(st, n)); /* a view into the base, or into what a reference reaches */
+        out->root = is_ref_type(st, base.type) ? base.root : base.place;
+        out->place = out->root;
+        out->lost = base.lost;
         out->wide = base.wide; /* a base of either of two places (join_place) */
         out->far = base.far;
+        out->pinned = base.pinned; /* it reaches the copy (bind_new) */
         return;
     }
     uint32_t through = type_through(st->ck, base.type);
     part_read(st, &base, type_is_sized(st->ck, through) ? ty(st, through)->a : TY_ERR, n, out);
 }
 
-/* The value of an argument copied into a callee, pushed, sent or placed in
- * a construction: a pinned copy or a link-carrying value goes nowhere. */
-static void copied_check(struct stacks* st, const struct xr* v, const char* where) {
+/* The value of an argument copied into a callee, sent or placed in a
+ * construction: a pinned copy or a link-carrying value goes nowhere, nor
+ * does a part that holds links where the copy is made here (part, and
+ * copy_pinned), not where a callee's parameter is (bind_new). */
+static void copied_check(struct stacks* st, const struct xr* v, int part, const char* where) {
     char x[TYPE_STR_MAX];
-    if (v->pinned) {
+    if (part ? copy_pinned(st, v) : v->pinned) {
         check_error(
             st->ck,
             E_LINK,
@@ -1474,14 +1605,17 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
      * arguments, the call that runs the block checks (wait_check) */
     st->block_floor = floor;
     st->gheld = 0;
+    /* a parameter that holds links is a copy, as a function's is (bind_new) */
     uint32_t l = ty(st, fn)->a;
     if (b->a == 0 && l != 0) {
         uint32_t pb = bind_new(st, WB_LOCAL, 0, "it", block, ty(st, l)->a, NULL);
         st->binds[pb].bparam = pb != 0;
+        st->binds[pb].pinned = pb != 0 && has_link(st, ty(st, l)->a);
     } else {
         for (uint32_t p = b->a; p != 0 && l != 0; p = at(st, p)->next, l = ty(st, l)->b) {
             uint32_t pb = bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, ty(st, l)->a, NULL);
             st->binds[pb].bparam = pb != 0; /* the caller's storage (escape_check) */
+            st->binds[pb].pinned = pb != 0 && has_link(st, ty(st, l)->a);
         }
     }
     uint32_t bresult = type_results(st->ck, ty(st, fn)->b);
@@ -1528,11 +1662,13 @@ static struct root arg_root(const struct stacks* st, uint32_t pt, const struct x
  * handle passed moves), and the binding each argument holds a reference
  * rooted in is held, its id in held, 0 for none or one held already, for
  * the caller to end (call_shrinks); a builtin's argument is used in
- * place, and held is NULL. */
+ * place, and held is NULL. A pinned copy goes to no parameter, a reference
+ * one included, whose links the callee would read. */
 static uint32_t walk_args(
     struct stacks* st, uint32_t first, uint32_t list, struct xr* args, int move, uint32_t* held) {
     uint32_t count = 0;
     char     buf[TYPE_STR_MAX];
+    char     buf2[TYPE_STR_MAX];
     uint64_t gheld = st->gheld;
     /* Decision: the blocks after the other arguments, as they run: inside
      * the call, every argument evaluated, so that what a block moves or
@@ -1570,7 +1706,24 @@ static uint32_t walk_args(
             }
             if (pt != 0 && !is_ref_type(st, pt)) {
                 place_text(st, a, buf, 0);
-                copied_check(st, &args[count], buf);
+                /* a parameter that holds links not under a buffer or an
+                 * arr is pinned (bind_new); one whose links lie only
+                 * there is not, so a part is refused here */
+                copied_check(st, &args[count], held == NULL || !has_link(st, pt), buf);
+            } else if (pt != 0 && held != NULL && args[count].pinned) {
+                /* the callee reads its links where it lies (part_read) */
+                uint32_t t = type_through(st->ck, args[count].type);
+                if (ty(st, t)->kind == TY_VIEW) {
+                    t = ty(st, t)->a; /* the copy a view reaches */
+                }
+                place_text(st, a, buf, 0);
+                check_error(
+                    st->ck,
+                    E_LINK,
+                    "Link",
+                    "%s is a copy of %s, which holds links",
+                    buf,
+                    type_str(st->ck, t, buf2));
             }
         }
     }
@@ -1597,7 +1750,12 @@ static struct root call_root(
             }
             out->wide |= args[k].wide;
             out->far |= args[k].far;
-            r = root_join(st, r, a);
+            struct root kept = root_join(st, r, a);
+            if (r.kind != R_NONE && a.kind != R_NONE && !root_eq(r, a)) {
+                lost_note(st, out, root_eq(kept, a) ? r : a); /* as a join's (join_root) */
+            }
+            lost_note(st, out, args[k].lost);
+            r = kept;
         }
     }
     if (r.kind != R_NONE) {
@@ -1640,6 +1798,9 @@ static void shrink_arg(
             check_error(st->ck, E_SHRUNK, "Shrunk", "%s under argument %u", x, j + 1);
             return;
         }
+    }
+    if (s.far) {
+        s.place = xa[k].place; /* named by what it was read out of (shrunk_check) */
     }
     shrunk_check(st, &s, a, 0);
 }
@@ -1880,7 +2041,12 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
     } else {
         out->root = call_root(st, g, xa, na, out);
     }
-    out->place = out->root;
+    /* a reference is where it points; a value lies in its own temporary
+     * (xwalk), and a reference read out of it is rooted where its
+     * references point (part_read) */
+    if (is_ref_type(st, out->type) || ty(st, out->type)->kind == TY_TUPLE) {
+        out->place = out->root;
+    }
     if (global_shrinks(st, out->root) && holds_value(st, out->type)) {
         char x[TYPE_STR_MAX];
         char f[TYPE_STR_MAX];
@@ -1958,6 +2124,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             out->root = xa[0].place;
             out->place = out->root;
             out->far = xa[0].far;
+            out->pinned = xa[0].pinned && holds_links(st, out->type); /* into the copy */
             return;
         }
         case SB_TRIM:
@@ -2094,7 +2261,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         xwalk(st, at(st, args)->next, P_VALUE | P_MOVE, &xa[1]);
         hold_end(st, &hs);
         place_text(st, at(st, args)->next, buf, 0);
-        copied_check(st, &xa[1], "the message");
+        copied_check(st, &xa[1], 1, "the message");
         wait_check(st, 0, NULL, 0);
         return;
     }
@@ -2249,7 +2416,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                 bit_set(st->rebuilt, rb, was);
             }
             place_text(st, value, buf, 0);
-            copied_check(st, &v, buf);
+            copied_check(st, &v, !is_ref_type(st, ft), buf); /* a view field takes no copy */
             if (ty(st, ft)->kind == TY_SLICE) {
                 continue; /* its elements copied behind the holder: no reference kept */
             }
@@ -2311,7 +2478,8 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                 {
                     out->wide = 1; /* references into two roots: bounded by both (return_check) */
                 }
-                out->root = root_join(st, out->root, v.root);
+                join_root(st, out, v.root);
+                lost_note(st, out, v.lost);
                 out->far |= v.far; /* what a match reads out of it unstored (bind_arm) */
             }
         }
@@ -2375,7 +2543,19 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
         case T_COPY:
             xwalk(st, e->a, P_VALUE, &v);
             xr_none(out, ntype(st, n));
-            out->pinned = has_link(st, out->type);
+            /* Decision: copy takes a reference (lang/expr.c). Through one
+             * straight to a whole local binding of the function's, whose
+             * links point within it (store_check), the copy keeps them, as
+             * a let of it does, but as before for links not under a buffer
+             * or an arr (has_link). Through any other, which the walk does
+             * not know to reach one such whole, it is pinned for links at
+             * any depth: a parameter's, a view's, a var reference's, a
+             * global's, a call's result, either of two roots (wide). */
+            struct root cr = ref_root(st, &v);
+            int         whole = !v.wide && v.rtop && cr.kind == R_BIND && !st->binds[cr.id].bparam
+                             && st->binds[cr.id].kind == WB_LOCAL;
+            out->pinned =
+                v.pinned || has_link(st, out->type) || (!whole && has_any_link(st, out->type));
             if (has_root(st, out->type)) {
                 out->root = v.root;
             }
@@ -2448,6 +2628,15 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                     char x[TYPE_STR_MAX];
                     check_error(
                         st->ck, E_ROOT, "RootEscapes", "%s -> the coroutine", root_name(st, r, x));
+                } else if (
+                    spawn && pt != 0 && !is_ref_type(st, pt) && !xa[k].pinned
+                    && copy_pinned(st, &xa[k]))
+                {
+                    /* a part copied into the cell's first message, as one
+                     * sent is (walk_args left it to the parameter) */
+                    char x[TYPE_STR_MAX];
+                    place_text(st, a, x, 0);
+                    copied_check(st, &xa[k], 1, x);
                 }
             }
             if (!go) {
@@ -2474,9 +2663,12 @@ static void join_into(struct stacks* st, struct xr* out, const struct xr* branch
     {
         out->wide = 1; /* a reference of either branch: shrunk_check and stores refuse it */
     }
-    out->root = root_join(st, out->root, v->root);
+    join_root(st, out, v->root);
+    lost_note(st, out, v->lost);
     out->far |= v->far;
     out->pinned |= v->pinned;
+    out->pins |= v->pins;
+    out->part |= v->part;
     if (v->link.kind != R_NONE) {
         if (out->link.kind != R_NONE && !root_eq(out->link, v->link)) {
             check_error(st->ck, E_LINK, "Link", "links into two roots in one value");
@@ -2520,10 +2712,39 @@ static void join_place(struct stacks* st, struct xr* out, const struct xr* v, in
     out->place = root_join(st, out->place, v->place);
 }
 
+/* Whether a fixed-size value of type t is copied where a choice or a
+ * block yields it, into a temporary of the statement, a C local
+ * (lang/emit.c): no reference, which is its root's, no two results, whose
+ * parts lie where each was (as_borrow), and nothing the emitter takes by
+ * address (join_place). */
+static int copied(struct stacks* st, uint32_t t) {
+    return !is_ref_type(st, t) && ty(st, t)->kind != TY_TUPLE && !by_address(st, t);
+}
+
+/* Such a copy: a whole value of its own in the temporary, pinned when it
+ * is a copy of a part that holds links (copy_pinned), as a let's copy of
+ * one is (bind_new). */
+static void copy_into_temp(struct stacks* st, struct xr* out) {
+    out->place = root_of(R_TEMP, st->depth + 1);
+    out->pinned = copy_pinned(st, out);
+    out->part = 0;
+}
+
+/* What a choice of an if, a match or a select is where it is used: a
+ * reference's place is its root, the join of every branch's (join_into),
+ * and a copied value's is the temporary, so that a slice of it or a
+ * reference read out of it is rooted there. */
+static void choice_place(struct stacks* st, struct xr* out) {
+    if (is_ref_type(st, out->type)) {
+        out->place = out->root;
+    } else if (copied(st, out->type)) {
+        copy_into_temp(st, out);
+    }
+}
+
 static void walk_branch(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     uint32_t mark = wscope_push(st);
     xwalk(st, n, pos, out);
-    wscope_pop(st, mark);
     scope_end(st, mark, pos, out, "the branch's value");
 }
 
@@ -2552,26 +2773,25 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
     uint32_t then = e->c != 0 ? pos : pos | P_STMT; /* an if without else has no value */
     xwalk(st, e->b, then, out);
     as_borrow(st, ntype(st, n), out);
-    wscope_pop(st, mark);
     scope_end(st, mark, then, out, "the branch's value"); /* an if let's binding, say */
     int place = by_address(st, ntype(st, n));
     out->is_place = 0;
     moved_branch(st, snap, acc);
     if (e->c != 0) {
-        walk_branch(st, e->c, pos, &b);
+        /* borrowed while its bindings are live, as the then branch is */
+        uint32_t m = wscope_push(st);
+        xwalk(st, e->c, pos, &b);
         as_borrow(st, ntype(st, n), &b);
+        scope_end(st, m, pos, &b, "the branch's value");
         join_into(st, out, &b);
         if (place) {
             join_place(st, out, &b, 0);
-        } else if (is_ref_type(st, ntype(st, n))) {
-            /* a reference reaches its root, which joined both branches'
-             * (root_join): the then-branch's place is one of them */
-            out->place = out->root;
         }
         moved_branch(st, snap, acc);
     }
     moved_join(st, acc);
     out->type = ntype(st, n);
+    choice_place(st, out);
 }
 
 /* One arm's names, bound to the variant's fields, read out of the
@@ -2600,17 +2820,21 @@ static int bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
         struct xr v;
         part_read(st, s, decl, p, &v);
         v.type = read_type(st->ck, decl);
+        v.pinned = s->pinned && holds_links(st, v.type); /* by the pattern's type */
         if (opt_elem != 0) {
             v.root = s->root;
             v.place = s->place;
             v.far = s->far;
+            v.part = s->part; /* the opt's own value, as an if let's (walk_if) */
         } else if (is_ref_type(st, v.type) || has_root(st, v.type)) {
             /* read out of the scrutinee as a field is (part_read, which saw
              * the pattern's type): rooted in its storage, or, for a
              * construction's or a call's value, where its references are */
             int stored = s->place.kind == R_BIND || s->place.kind == R_DEF;
             v.root = stored ? s->place : s->root;
-            v.root.field = 0;
+            if (v.root.kind == R_BIND) {
+                v.root.field = 0; /* not a temporary's flag (struct root) */
+            }
             if (!stored) {
                 v.far = s->far; /* unstored, where its references are */
             }
@@ -2645,7 +2869,6 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         }
         xwalk(st, at(st, arm)->b, pos, &v);
         as_borrow(st, ntype(st, n), &v); /* while the arm's bindings are live */
-        wscope_pop(st, mark);
         scope_end(st, mark, pos, &v, "the arm's value");
         join_into(st, out, &v);
         if (by_address(st, ntype(st, n)) && yields_place(&v)) {
@@ -2655,6 +2878,7 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         moved_branch(st, snap, acc);
     }
     moved_join(st, acc);
+    choice_place(st, out);
 }
 
 /* The channels and the values sent are evaluated before any case runs,
@@ -2677,7 +2901,7 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             hold_channel(st, &ch);
             if (!tok_is(st->ck, cs->tok, "recv")) {
                 xwalk(st, cs->b, P_VALUE | P_MOVE, &v);
-                copied_check(st, &v, "the message");
+                copied_check(st, &v, 1, "the message");
             }
         }
     }
@@ -2702,7 +2926,6 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
         }
         xwalk(st, cs->c, pos, &v);
         as_borrow(st, ntype(st, n), &v);
-        wscope_pop(st, mark);
         scope_end(st, mark, pos, &v, "the case's value");
         join_into(st, out, &v);
         if (by_address(st, ntype(st, n)) && yields_place(&v)) {
@@ -2712,6 +2935,7 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
         moved_branch(st, snap, acc);
     }
     moved_join(st, acc);
+    choice_place(st, out);
 }
 
 /* A loop's body may not move a binding of the loop's outside (consume);
@@ -2795,7 +3019,11 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
             l = ty(st, l)->b;
         }
         st->bind_stack = i < names ? pre[i] : NO_STACK;
-        uint32_t b = bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, t, &v);
+        struct xr vi = v;
+        if (ty(st, v.type)->kind == TY_TUPLE) {
+            vi.pinned = i < 32 ? (v.pins >> i) & 1 : v.pinned; /* its own result's */
+        }
+        uint32_t b = bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, t, &vi);
         st->bind_stack = NO_STACK;
         if (b == 0) {
             continue;
@@ -2916,6 +3144,7 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
                 check_error(
                     st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, v.root, x), buf);
             }
+            st->binds[b].pinned |= v.pinned; /* into a copy, for the rest of its scope */
             return;
         }
         /* a whole value written through the reference: what the target
@@ -2983,15 +3212,24 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
              * own result type is a reference (as_borrow) */
             uint32_t l =
                 st->want != 0 && ty(st, st->want)->kind == TY_TUPLE ? ty(st, st->want)->a : 0;
-            for (uint32_t a = e->a; a != 0; a = at(st, a)->next) {
+            uint32_t k = 0;
+            for (uint32_t a = e->a; a != 0; a = at(st, a)->next, k++) {
                 xwalk(st, a, pos, &v);
                 if (l != 0) {
                     as_borrow(st, ty(st, l)->a, &v);
                     l = ty(st, l)->b;
                 }
                 join_into(st, out, &v);
+                /* copied where the results go: each result's pin is its own
+                 * (pins), for the name a let binds of it (walk_let); the
+                 * results' together refuse their copy as a whole */
+                if (copy_pinned(st, &v)) {
+                    out->pinned = 1;
+                    out->pins |= k < 32 ? 1u << k : 0;
+                }
                 hold_value(st, &v, 0);
             }
+            out->part = 0; /* each value's part is judged above, not the results' */
             st->gheld = gheld;
             return;
         }
@@ -3101,9 +3339,11 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         case N_BLOCK:  {
             uint32_t mark = wscope_push(st);
             walk_stmts(st, n, pos, 0, out);
-            wscope_pop(st, mark);
             scope_end(st, mark, pos, out, "the block's value");
             out->is_place = 0;
+            if (copied(st, out->type)) {
+                copy_into_temp(st, out);
+            }
             break;
         }
         default: walk_plain(st, n, pos, out); break;
@@ -3129,6 +3369,9 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     if (!(pos & P_SINK) && is_varsize(st, out->type)) {
         uint32_t s = st->pre_node == n ? st->pre_stack : stack_take(st, 1);
         item_add(st, 0, n, s);
+        if (out->place.kind == R_TEMP && out->place.id == st->depth + 1) {
+            out->place.field = 1; /* a data stack, held until the statement ends */
+        }
     }
 }
 

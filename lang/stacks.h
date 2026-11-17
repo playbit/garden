@@ -57,6 +57,7 @@ struct tinfo {
     uint8_t  has_ref;    /* a ref or view at any depth: not flat */
     uint8_t  has_root;   /* has_ref, an in field's view aside: rooted outside the value */
     uint8_t  has_link;   /* a link not under a buffer or arr: only valid in place */
+    uint8_t  any_link;   /* a link at any depth, under a buffer or arr too */
     uint8_t  has_cap;    /* a cap, wchan or rchan at any depth: what sv moves in a message */
     uint8_t  has_chan;   /* a wchan or rchan at any depth: the channel runtime is needed */
     uint8_t  has_handle; /* a handle at any depth (lang.md 4): moves, drops at scope exit */
@@ -81,8 +82,12 @@ enum root_kind {
 };
 
 struct root {
-    uint8_t  kind;
-    uint8_t  field; /* R_BIND: 1 + the binding's field it is in, 0 the whole binding */
+    uint8_t kind;
+    /* R_BIND: 1 + the binding's field it is in, 0 the whole binding;
+     * R_TEMP: 1 when it lies on a data stack its statement holds, 0 when
+     * it may be a C local of the scope it is made in (lang/roots.c
+     * scope_end) */
+    uint8_t  field;
     uint32_t id;
 };
 
@@ -112,6 +117,7 @@ struct wbind {
     uint32_t    type;
     uint32_t    stack; /* the stack of a variable-size value, UINT32_MAX for none */
     struct root root;  /* a reference's root; a value's own binding when it holds references */
+    struct root lost;  /* a reference's: a C local its join dropped (lang/roots.c join_root) */
 };
 
 /* ---- what an instance and a message type come out as --------------------- */
@@ -259,6 +265,7 @@ int  is_resized(struct stacks* st, uint32_t t);
 int  has_ref(struct stacks* st, uint32_t t);
 int  has_root(struct stacks* st, uint32_t t);
 int  has_link(struct stacks* st, uint32_t t);
+int  has_any_link(struct stacks* st, uint32_t t); /* a link at any depth */
 int  has_handle(struct stacks* st, uint32_t t);
 int  is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */
 void msg_check(struct stacks* st, uint32_t t);      /* a message type: flat, described */

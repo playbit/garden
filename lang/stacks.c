@@ -74,6 +74,7 @@ static uint32_t tinfo_fields(
             info->has_root |= fi->has_root; /* an in field's view is the record's own */
         }
         info->has_link |= fi->has_link;
+        info->any_link |= fi->any_link;
         info->has_cap |= fi->has_cap;
         info->has_chan |= fi->has_chan;
         info->has_handle |= fi->has_handle;
@@ -128,6 +129,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         info->has_ref |= vi.has_ref;
         info->has_root |= vi.has_root;
         info->has_link |= vi.has_link;
+        info->any_link |= vi.any_link;
         info->has_cap |= vi.has_cap;
         info->has_chan |= vi.has_chan;
         info->has_handle |= vi.has_handle;
@@ -246,6 +248,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
         case TY_LINK:
             tinfo_scalar(info, 4);
             info->has_link = 1;
+            info->any_link = 1;
             break;
         case TY_PROG: /* a program's code hash, laid out as an arr 32 byte is */
             tinfo_scalar(info, 1);
@@ -297,6 +300,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_handle = in->has_handle;
             info->has_mem = in->has_mem;
             info->has_slice = in->has_slice;
+            info->any_link = in->any_link; /* links between its elements, or out of them */
             info->shape = ty_->kind == TY_VEC ? SH_GROW : SH_SIZED;
             if (in->shape >= SH_SIZED) {
                 tinfo_error(
@@ -414,6 +418,10 @@ int has_root(struct stacks* st, uint32_t t) {
 
 int has_link(struct stacks* st, uint32_t t) {
     return tinfo_get(st, t, 0)->has_link;
+}
+
+int has_any_link(struct stacks* st, uint32_t t) {
+    return tinfo_get(st, t, 0)->any_link;
 }
 
 int has_handle(struct stacks* st, uint32_t t) {

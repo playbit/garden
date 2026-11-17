@@ -922,8 +922,20 @@ that nothing runs between:
   value that holds references rooted in any of them, a record of a
   reference to a local or of a view mapped from one, since a bound
   value's references may point anywhere in the scope (`E021`, `x -> the
-  arm's value`). A statement's value, which no one uses, is refused
-  nothing.
+  arm's value`), as is a reference read out of one (`hb -> the block's
+  value`). So is a reference into a temporary of the scope's statements
+  that is a C local, a call's fixed-size result say (`a temporary -> the
+  branch's value`). One that may be either of two roots holds the data
+  stack of every binding of the scope, and is refused when either may
+  be a C local of it, whichever the join kept. A statement's value,
+  which no one uses, is refused nothing. A choice or a block whose
+  fixed-size value the emitter copies, not two results nor one holding a
+  Memory capability, is a copy in a temporary of the statement, and a
+  call's result lies in its own: a slice of either, or of a part of
+  either, is the temporary's, used in the statement and bound by no
+  `let`, and a reference read out of either points where its references
+  do. A slice of a choice of references is rooted in every branch's
+  root.
 - A known limitation of that rule, kept on purpose: it refuses more than
   it must, and its message can mislead, a person and an agent alike. A
   record of references unwrapped from an `opt` or a variant cannot leave
@@ -933,11 +945,13 @@ that nothing runs between:
   where the scrutinee's do, outside it. The message names `x` (`x -> the
   arm's value`), as if `x` were at fault, and the same shape with a
   plain reference, an `opt ref T` in place of the record, is let
-  through. Such a record is used where it is unwrapped, or unwrapped
-  with `try`, or the program keeps the reference itself, `opt ref T`,
-  rather than a record of references. The precise rule would record
-  what a bound record was bound to; it waits for a program that needs
-  it.
+  through. A reference read out of such a record, `h.r` as the arm's
+  value, is refused as the record is (`h -> the arm's value`), though
+  it points where the scrutinee's references do. Such a
+  record is used where it is unwrapped, or unwrapped with `try`, or the
+  program keeps the reference itself, `opt ref T`, rather than a record
+  of references. The precise rule would record what a bound record was
+  bound to; it waits for a program that needs it.
 - A shrink through a `ref` is the caller's too. A function that shrinks
   what a `ref` parameter reaches, by `trim`, by a whole new value written
   over it or over a growable part of it, by dropping, replacing or taking
@@ -2024,9 +2038,28 @@ flowchart TB
   record's `in` field does not count among them: its view is rooted in
   the record's own handle (section 2, "Binding and references"), so it
   bounds nothing. A value
-  that holds links is read and written in place: a copy of it, by `let`,
-  `for`, an arm or a parameter, is pinned, so its links are not read and
-  it is not stored, pushed, sent or returned. A persistent root's type
+  that holds links is read and written in place. Its links point into
+  its root's own value, the only place a link is stored, and a value is
+  contiguous, so a copy of the whole keeps them; a part of it, a field,
+  an element or a variant's field, may link outside itself, and nothing
+  relocates a link, so a copy of a part points nowhere. A part that
+  holds links is not stored, pushed, sent, put in a construction or
+  returned (`pool[] is a copy of Node, which holds links`), so a call's
+  result that holds links is a whole value. A copy of a place or a part,
+  by `let`, `for`, an arm or a parameter, a block's too, the copy an
+  `if`, a `match` or a block makes of a part it yields, and `copy`
+  through any reference but one straight to a whole local binding of the
+  function's, a parameter's, a view's, a `var` reference's, a global's,
+  a call's result or one of either of two roots, is pinned: its
+  links are not read, it is not stored, pushed, sent or returned, and no
+  reference to it is given to a parameter, whose callee would read them.
+  A part's links are its own whatever they lie under, a `buffer`'s or an
+  `arr`'s elements too, and a parameter whose type holds links only
+  there is not pinned, so such a part is refused where it is passed. A
+  part of a pinned value is pinned when it holds links, and so is a
+  reference or a view that reaches one: one an arm binds, one `push`
+  returns, one a `var` reference is retargeted to. Of two results, each
+  name a `let` binds takes its own result's pin. A persistent root's type
   holds no `ref` or `view`, so the only reference into it is a `link`
   rooted in it. A message's capabilities lie at fixed offsets, in a
   `rec` or a counted `arr` and before any variable-size field, never inside a
@@ -2738,10 +2771,13 @@ block's, a branch's, an arm's or a case's value that is used, not a
 statement's: one that lies in one of its own bindings, or a reference
 rooted in one, holds that binding's data stack until the statement
 ends and is a temporary of it, kept past it: `a temporary -> s`; a
-reference rooted in a fixed-size binding of the scope, a C local gone
-with it: `a -> the block's value`; and a value that holds references
-rooted in any binding of the scope, whatever its stack and wherever
-they point: `x -> the arm's value`; and an
+reference rooted in a fixed-size binding of the scope, or in a
+temporary of its statements that is no data stack, or that may be
+either of two roots one of which is, a C local gone with it: `a -> the
+block's value`, `a temporary -> the branch's value`; and a value that
+holds references, or a reference read out of one, rooted in any
+binding of the scope, whatever its stack and wherever they point: `x
+-> the arm's value`; and an
 argument of `go` that holds a reference, or a block: `m -> the
 coroutine`), `E022 Shrunk` (a `trim`, a `drop`, a move of a Memory
 capability or a whole new value written over one, through a `ref` too,
@@ -2766,7 +2802,8 @@ a reference into it went into another value, a store or an argument of
 a call not yet returned, or, one that reaches two roots, any of those
 for the scope: `m under a reference into it held elsewhere`),
 `E023 Link` (a link target in another array or pool, or in either of
-two, a link read from a copy, a copy that holds links stored, a construction holding a link kept
+two, a link read from a copy, a copy or a part that holds links stored or a copy given to a
+parameter, a construction holding a link kept
 elsewhere), `E024 NotFlat` (a message or persistent root type holding a
 `ref`, a `view` or, until A12c and A12b, a `slice`, `User holds str`,
 or that is one, `ref int is a reference`; and a persistent root's
