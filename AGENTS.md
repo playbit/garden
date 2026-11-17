@@ -439,7 +439,19 @@ anywhere: no packages, no init system, no shell inside the image.
   cells spawned and ended, and 20 that each end with two Channels
   parked in each other's queues, which `sv` discards where the cell
   ends; `sv`'s "objects" line at the end of every
-  run says what is left in use, its own), `tests/channel`
+  run says what is left in use, its own), `tests/captable` (a cell's
+  capability table grows a step at a time to every index a handle has,
+  cell/sys.h `SYS_CAP_SLOTS`, with `incognito=1`: READ clones of a Memory
+  capability until `CAP_CLONE` is `SYS_E_FULL`, 65,535 handles in all,
+  each dropped, refused when dropped again, and the table filled again,
+  both fills timed, the first growing the table 511 steps; a clone and
+  its drop timed with a few held and with all but one, and a message
+  the cell sends itself with a few and with every slot held, the same,
+  since a delivery walks the cell's records of the endpoints it takes
+  from and not its table; then cells spawned from it
+  each fill a table, charged to its slot's share of RAM, until one is
+  refused before its table is full; `sv`'s "capability tables" line at
+  the end says the largest table and the steps refused), `tests/channel`
   (the mailbox end to end in one cell, docs/mailbox.md 11: a Channel of
   depth 1 with a SEND-only and a RECV-only end, a send taken at once,
   one into the buffer and one pending with its TAKEN, several events
@@ -450,8 +462,10 @@ anywhere: no packages, no init system, no shell inside the image.
   the handle it went through was dropped, a rendezvous, a send and its
   WAIT in one doorbell, which a refused send does not wait in, 128 sends pending and
   the 129th refused, twenty capabilities with RECV on one endpoint, each
-  pulled on, and a message arriving once when all but one are dropped;
-  beside `tests/wait` its knock on the boot
+  pulled on, and a message arriving once when all but one are dropped,
+  the handle a message names moving to another of the cell's when its
+  slot is dropped, standing and counted; beside `tests/wait` its knock
+  on the boot
   Channel wakes the other cell), `tests/spawn` (SPAWN: two cells of entry
   1 from a clone of a SEND end each, their lines back on the parent's
   RECV end, then an entry 2 that only waits, ended by the drop of its

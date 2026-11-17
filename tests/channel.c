@@ -300,6 +300,32 @@ static void many_receivers(void) {
     SAY("channel: twenty capabilities with RECV on an endpoint, each receives, a message once\n");
 }
 
+/* The handle a cell's events on an endpoint name goes with its slot to
+ * another the cell holds the endpoint through (docs/mailbox.md 4):
+ * standing, the first handle, and once it is dropped the other; counted,
+ * the latest pull's, and once that is dropped the other. */
+static void named_moves(void) {
+    int64_t s;
+    int64_t a = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    int64_t b = cell_cap_clone(a, SYS_RIGHT_RECV);
+    EXPECT(a > 0 && b > 0, "a Channel's RECV end and a clone of it");
+    EXPECT(send(s, "a", 0) == 0, "a send to the end held twice");
+    byte(a, 'a', "standing, on the first handle");
+    EXPECT(cell_cap_drop(a) == 0, "the first handle dropped");
+    EXPECT(send(s, "b", 0) == 0, "a send to the end held once");
+    byte(b, 'b', "standing, on the other once the first was dropped");
+    int64_t c = cell_cap_clone(b, SYS_RIGHT_RECV);
+    EXPECT(c > 0 && pull(c, 2) == 2, "a clone, pulled on with two credits");
+    EXPECT(send(s, "c", 0) == 0, "a send a credit takes");
+    byte(c, 'c', "counted, on the handle pulled on");
+    EXPECT(cell_cap_drop(c) == 0, "the handle pulled on dropped");
+    EXPECT(send(s, "d", 0) == 0, "a send the other credit takes");
+    byte(b, 'd', "counted, on the other once the handle pulled on was dropped");
+    EXPECT(cell_event_next() == NULL, "an event too many");
+    EXPECT(cell_cap_drop(b) == 0 && cell_cap_drop(s) == 0, "the Channel dropped");
+    SAY("channel: the handle a message names goes with its slot to another the cell holds\n");
+}
+
 /* Closing by drop, both ways, and a rendezvous that completes. */
 static void closing(void) {
     /* For receivers: the last SEND goes while two messages wait in a
@@ -479,6 +505,7 @@ void cell_main(const struct sys_boot_info* boot) {
     pending_bound();
     dropped_sender_owed();
     many_receivers();
+    named_moves();
 
     /* CAP_DROP retires the slot: the handle is dead for every later use. */
     EXPECT(cell_cap_drop(got) == 0, "CAP_DROP");

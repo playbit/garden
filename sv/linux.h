@@ -61,6 +61,7 @@
 #define LINUX_MAP_SHARED      1       /* <linux/mman.h> */
 #define LINUX_MAP_PRIVATE     2       /* <linux/mman.h> */
 #define LINUX_MAP_ANONYMOUS   0x20    /* <asm-generic/mman-common.h> */
+#define LINUX_MAP_NORESERVE   0x4000  /* <asm-generic/mman.h>; sv/cap.c, cap_tables_init */
 #define LINUX_CLOCK_REALTIME  0       /* <linux/time.h> */
 #define LINUX_CLOCK_MONOTONIC 1
 #define LINUX_EPOLL_CLOEXEC   LINUX_O_CLOEXEC /* <linux/eventpoll.h> */

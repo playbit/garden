@@ -11,8 +11,9 @@
  * promised already and the host has not backed yet, and what it keeps
  * free (sv/room.c, ROOM_KEPT), and says whether the rest holds what is
  * asked. A cell's start, a unit of a cell's RAM at its first touch, a
- * Memory object's creation and a unit of the block pool ask (sv/main.c,
- * start_memory; sv/cell.c, ram_access; sv/cap.c, object_create_memory;
+ * step of a cell's capability table, a Memory object's creation and a
+ * unit of the block pool ask (sv/main.c, start_memory; sv/cell.c,
+ * ram_access and cell_cap_grow; sv/cap.c, object_create_memory;
  * sv/space.c, unit_free), and the answer no is SYS_E_FULL to the cell,
  * for a unit of RAM its refusal (sv/cell.c, ram_refuse), or for a unit
  * the eviction of a clean block's (sv/space.c, unit_take).
@@ -57,6 +58,7 @@ enum room_use {
     ROOM_MEMORY, /* a Memory object */
     ROOM_UNIT,   /* a unit of the block pool, for a block or a shadow */
     ROOM_RAM,    /* a unit of a cell's RAM at its first touch (sv/cell.c, ram_access) */
+    ROOM_TABLE,  /* a step of a cell's capability table (sv/cell.c, cell_cap_grow) */
     ROOM_USES,
 };
 

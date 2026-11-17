@@ -232,7 +232,7 @@ fn turn c ref Caps = {
 
 -- The forwarders' channel is unbuffered: a message forwarded and not
 -- taken holds a capability until it is taken, in its forwarder's hand,
--- and the compositor's table has SYS_CAP_SLOTS. At most RESOURCES of the
+-- which is the compositor's table too. At most RESOURCES of the
 -- resources' objects, three a client (its two ends and its ring) and its
 -- own ten (the boot endpoint, the heap's and the store's spaces, the
 -- Display, the Input, the tree, the two ends of its Channel to the GPU's
@@ -241,8 +241,8 @@ fn turn c ref Caps = {
 -- queue, one more for a CLIENT's second end, and a message in each
 -- forwarder's hand and one asked for by each, since a forwarder parked
 -- in recv asks for one at a time (docs/lang.md 4): 192 + 21 + 10 + 17 +
--- 14 = 254, of the 255 slots a table has for capabilities, slot 0 of
--- its SYS_CAP_SLOTS being never used.
+-- 14 = 254 capabilities, two steps of a table, which grows a step at a
+-- time to SYS_CAP_SLOTS where its slot's share of RAM has room.
 
 -- Every coroutine that is ready runs before this returns: the forwarders
 -- woken by what the completion queue brought put it into the one channel

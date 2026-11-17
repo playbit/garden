@@ -44,28 +44,140 @@ static int receiver_used(const struct receiver* r) {
     return r->recv_held != 0 || r->counted;
 }
 
+/* ---- The tables' region ---------------------------------------------- */
+
+/* A cell slot's span of the region: room for its slots, then for its
+ * records, the slots' 2 MiB being whole host pages on every host, so that
+ * the records start on one, and the span whole units of
+ * SYS_MEMSLOT_ALIGN, so that the next span does. 5.1 MiB, and the spans
+ * of every index there is 648 GiB of address space, which the host would
+ * refuse as one mapping larger than the machine's memory
+ * (mm/util.c, __vm_enough_memory, OVERCOMMIT_GUESS) were it counted: it
+ * backs the pages that tables have grown into and no others, and the
+ * room is asked for those (sv/cell.c, cell_cap_grow). */
+#define SLOTS_BYTES   ((uint64_t)SYS_CAP_SLOTS * sizeof(struct cap))
+#define RECORDS_BYTES ((uint64_t)CAP_RECORDS_MAX * sizeof(struct receiver))
+#define SPAN_BYTES \
+    ((SLOTS_BYTES + RECORDS_BYTES + SYS_MEMSLOT_ALIGN - 1) & ~(uint64_t)(SYS_MEMSLOT_ALIGN - 1))
+_Static_assert(SLOTS_BYTES % SYS_MEMSLOT_ALIGN == 0, "a span's records start on a host page");
+static uint8_t* tables;
+
+static void host_refused(const char* what, int64_t err) {
+    print_str(SV_STDERR, "sv: ");
+    print_str(SV_STDERR, what);
+    print_str(SV_STDERR, ": errno ");
+    print_u64(SV_STDERR, (uint64_t)-err);
+    print_str(SV_STDERR, "\n");
+}
+
+int64_t cap_tables_init(void) {
+    uint64_t size = (uint64_t)SYS_CELL_INDEX_LIMIT * SPAN_BYTES;
+    int64_t  p = linux_mmap(
+        size,
+        LINUX_PROT_READ | LINUX_PROT_WRITE,
+        LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS | LINUX_MAP_NORESERVE,
+        -1);
+    if (p < 0) {
+        host_refused("mmap of the capability tables", p);
+        return -1;
+    }
+    /* With transparent huge pages always (thp_anon=2M:always), the first
+     * touch of a 2 MiB range would take a huge page for a step of 10 KiB. */
+    int64_t r = linux_madvise((uint8_t*)(uintptr_t)p, size, LINUX_MADV_NOHUGEPAGE);
+    if (r < 0) {
+        host_refused("madvise of the capability tables", r);
+        return -1;
+    }
+    tables = (uint8_t*)(uintptr_t)p;
+    return 0;
+}
+
+void cap_table_place(struct cap_table* t, uint32_t index) {
+    if (tables == NULL || index >= SYS_CELL_INDEX_LIMIT || t->top != 0) {
+        bug("a table placed before the region, past every index, or over a table made");
+    }
+    uint8_t* span = tables + (uint64_t)index * SPAN_BYTES;
+    t->slots = (struct cap*)(void*)span;
+    t->records = (struct receiver*)(void*)(span + SLOTS_BYTES);
+}
+
+/* The records a table of top slots has (sv/cap.h, CAP_RECORDS_MAX). */
+static uint32_t records_made(const struct cap_table* t) {
+    return t->top == 0 ? 0 : t->top - 1 + CAP_AHEAD_MAX;
+}
+
+/* The slots from from to the top and the records from first to the
+ * records made, written free and put on the fronts of their free lists,
+ * the lowest index first: what a start or a growth made. Slot 0 is
+ * written and never listed. Bound: a step, and CAP_AHEAD_MAX - 1 records
+ * more at a start. */
+static void step_free(struct cap_table* t, uint32_t from, uint32_t first) {
+    for (uint32_t i = t->top; i > from; i--) {
+        struct cap* c = &t->slots[i - 1];
+        memset(c, 0, sizeof *c);
+        if (i - 1 != 0) {
+            c->object = t->free_first;
+            t->free_first = i - 1;
+            t->free++;
+        }
+    }
+    for (uint32_t i = records_made(t); i > first; i--) {
+        struct receiver* r = &t->records[i - 1];
+        memset(r, 0, sizeof *r);
+        r->next = t->receiver_free;
+        t->receiver_free = r;
+    }
+}
+
 void cap_table_init(struct cap_table* t) {
-    for (uint32_t i = 0; i < CAP_RECEIVERS; i++) { /* Bound: the records */
-        if (receiver_used(&t->receivers[i])) {
+    if (t->slots == NULL) {
+        bug("a table made before it was placed");
+    }
+    uint32_t made = records_made(t);
+    for (uint32_t i = 0; i < made; i++) { /* Bound: the records made */
+        if (receiver_used(&t->records[i])) {
             bug("a table made anew with a record an endpoint lists");
         }
     }
-    memset(t, 0, sizeof *t); /* every slot free: generation 0 */
+    t->top = CAP_STEP;
+    t->free = 0;
+    t->free_first = 0;
+    t->ahead = 0;
+    t->records_first = 0;
     t->next_generation = 1;
-    for (uint32_t i = 0; i + 1 < CAP_RECEIVERS; i++) { /* Bound: the records */
-        t->receivers[i].next = &t->receivers[i + 1];
-    }
-    t->receiver_free = &t->receivers[0];
+    t->receiver_free = NULL;
+    step_free(t, 0, 0); /* every slot free: generation 0 */
 }
 
-uint32_t cap_free_count(const struct cap_table* t) {
-    uint32_t n = 0;
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) {
-        if (t->slots[i].generation == 0) {
-            n++;
-        }
+int64_t cap_table_grow(struct cap_table* t) {
+    locked();
+    if (t->top == 0 || t->top % CAP_STEP != 0 || t->top > SYS_CAP_SLOTS) {
+        bug("a table grown that was not made, or is no whole steps");
     }
-    return n;
+    if (t->top == SYS_CAP_SLOTS) {
+        return SYS_E_FULL; /* every index a handle has */
+    }
+    uint32_t from = t->top;
+    uint32_t first = records_made(t);
+    t->top += CAP_STEP;
+    step_free(t, from, first);
+    return 0;
+}
+
+uint64_t cap_table_bytes(const struct cap_table* t) {
+    return t->top <= CAP_STEP ? 0 : (uint64_t)(t->top - CAP_STEP) / CAP_STEP * CAP_STEP_BYTES;
+}
+
+/* The index of a slot of t, by the addresses as numbers, since a pointer
+ * into another array, which is the bug looked for, does not compare or
+ * subtract in C (C11 6.5.6, 6.5.8). */
+static uint32_t slot_index(const struct cap_table* t, const struct cap* c) {
+    uintptr_t a = (uintptr_t)c;
+    uintptr_t lo = (uintptr_t)t->slots;
+    if (a < lo || (a - lo) % sizeof *c != 0 || (a - lo) / sizeof *c >= t->top) {
+        bug("a slot that is not one of its table's");
+    }
+    return (uint32_t)((a - lo) / sizeof *c);
 }
 
 int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
@@ -79,34 +191,37 @@ int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
     if (t->next_generation == 0 || t->next_generation > SYS_HANDLE_GENERATION_MAX) {
         bug("a table's next generation is none a handle has");
     }
-    /* Index 0 is invalid by the encoding, so the search starts at 1. */
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) {
-        struct cap* c = &t->slots[i];
-        if (c->generation != 0) {
-            continue;
-        }
-        /* The table's generations go round, 0 being none (cell/sys.h, SYS_HANDLE). */
-        c->generation = t->next_generation;
-        t->next_generation =
-            t->next_generation == SYS_HANDLE_GENERATION_MAX ? 1 : t->next_generation + 1;
-        c->object = object;
-        c->rights = rights;
-        c->mapped_ipa = 0;
-        c->memslot = 0;
-        c->receiver = 0; /* endpoint_enter's */
-        int64_t handle = (int64_t)SYS_HANDLE(c->generation, (uint64_t)i);
-        if (handle <= 0) {
-            bug("handle is not positive");
-        }
-        return handle;
+    /* A reserve before the op made sure of a free slot (cell_cap_reserve). */
+    uint32_t i = t->free_first;
+    if (t->free == 0 || i == 0 || i >= t->top) {
+        bug("cap_alloc with no free slot reserved");
     }
-    return SYS_E_FULL;
+    struct cap* c = &t->slots[i];
+    if (c->generation != 0 || c->object >= t->top || (c->object == 0) != (t->free == 1)) {
+        bug("a table's free list holds a slot in use, or ends where its count does not");
+    }
+    t->free_first = c->object;
+    t->free--;
+    /* The table's generations go round, 0 being none (cell/sys.h, SYS_HANDLE). */
+    c->generation = t->next_generation;
+    t->next_generation =
+        t->next_generation == SYS_HANDLE_GENERATION_MAX ? 1 : t->next_generation + 1;
+    c->object = object;
+    c->rights = rights;
+    c->mapped_ipa = 0;
+    c->memslot = 0;
+    c->receiver = 0; /* endpoint_enter's */
+    int64_t handle = (int64_t)SYS_HANDLE(c->generation, (uint64_t)i);
+    if (handle <= 0) {
+        bug("handle is not positive");
+    }
+    return handle;
 }
 
 struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind) {
     uint64_t index = SYS_HANDLE_INDEX(handle);
     uint64_t generation = SYS_HANDLE_GENERATION(handle);
-    if ((handle >> 63) != 0 || index == 0 || index >= SYS_CAP_SLOTS || generation == 0) {
+    if ((handle >> 63) != 0 || index == 0 || index >= t->top || generation == 0) {
         return NULL;
     }
     struct cap* c = &t->slots[index];
@@ -120,22 +235,29 @@ struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind) {
 }
 
 int64_t cap_handle(const struct cap_table* t, const struct cap* c) {
-    uint64_t index = (uint64_t)(c - t->slots);
-    if (index == 0 || index >= SYS_CAP_SLOTS || c->generation == 0) {
+    uint32_t index = slot_index(t, c);
+    if (index == 0 || c->generation == 0) {
         bug("cap_handle of a slot that is not in use");
     }
-    return (int64_t)SYS_HANDLE(c->generation, index);
+    return (int64_t)SYS_HANDLE(c->generation, (uint64_t)index);
 }
 
-void cap_drop(struct cap* c) {
+void cap_drop(struct cap_table* t, struct cap* c) {
     locked();
-    if (c->generation == 0) {
+    uint32_t index = slot_index(t, c);
+    if (index == 0 || c->generation == 0) {
         bug("cap_drop of a free slot");
     }
     if (c->receiver != 0) {
         bug("cap_drop of a slot whose record was not left"); /* endpoint_leave first */
     }
-    c->generation = 0; /* the next allocation of this slot gets the table's next generation */
+    /* The next allocation of this slot gets the table's next generation.
+     * The builtin, which the compiler writes inline, since sv is built
+     * with -fno-builtin and a call costs a drop a few percent. */
+    __builtin_memset(c, 0, sizeof *c);
+    c->object = t->free_first;
+    t->free_first = index;
+    t->free++;
 }
 
 int64_t objects_init(void) {
@@ -419,6 +541,16 @@ int64_t object_find_space(uint32_t space) {
     return -1;
 }
 
+int64_t object_next_told(uint32_t holder) {
+    for (uint32_t i = 0; i < object_top; i++) { /* Bound: the table */
+        const struct object* o = &objects[i];
+        if (o->kind == SYS_OBJ_CELL && o->tell && o->holder == holder) {
+            return (int64_t)i;
+        }
+    }
+    return -1;
+}
+
 int64_t object_next_space(uint32_t from) {
     for (uint32_t i = from; i < object_top; i++) { /* Bound: the table */
         if (objects[i].kind == SYS_OBJ_SPACE) {
@@ -661,7 +793,7 @@ struct receiver* endpoint_receiver_from(const struct object* o, uint64_t from) {
 
 /* cell's record of the endpoint o, made if it has none: zero, a standing
  * cell that holds no slot yet, which the caller makes one in use, at its
- * place in o's list. A free record is there by what CAP_RECEIVERS says;
+ * place in o's list. A free record is there by what CAP_RECORDS_MAX says;
  * none is a bug. */
 static struct receiver* receiver_make(
     struct object* o, uint32_t object, struct cap_table* t, uint32_t cell) {
@@ -672,8 +804,8 @@ static struct receiver* receiver_make(
          * since two pointers into different arrays, which is the bug
          * looked for, do not compare in C (C11 6.5.8). */
         uintptr_t a = (uintptr_t)at;
-        uintptr_t lo = (uintptr_t)&t->receivers[0];
-        uintptr_t hi = (uintptr_t)&t->receivers[CAP_RECEIVERS];
+        uintptr_t lo = (uintptr_t)&t->records[0];
+        uintptr_t hi = (uintptr_t)&t->records[records_made(t)];
         if (a < lo || a >= hi || at->object != object || !receiver_used(at)) {
             bug("an endpoint lists for a cell a record that is not the cell's of it");
         }
@@ -703,16 +835,40 @@ static struct receiver* receiver_make(
     if ((before != NULL && before->cell >= cell) || (at != NULL && at->cell <= cell)) {
         bug("a record entered an endpoint's list out of the order of its cells");
     }
+    /* At the front of the cell's records in use. */
+    uint32_t index = 1 + (uint32_t)(r - t->records);
+    r->cell_prev = 0;
+    r->cell_next = t->records_first;
+    if (t->records_first != 0) {
+        t->records[t->records_first - 1].cell_prev = index;
+    }
+    t->records_first = index;
     return r;
 }
 
-/* r leaves o's list and is free again: zero, so that the cell is standing
- * if it ever holds the endpoint again. */
+/* r leaves o's list and its cell's and is free again: zero, so that the
+ * cell is standing if it ever holds the endpoint again. */
 static void receiver_drop(struct object* o, struct cap_table* t, struct receiver* r) {
     if (o->recv_count == 0 || (r->prev != NULL ? r->prev->next : o->recv_first) != r
         || (r->next != NULL && r->next->prev != r))
     {
         bug("an endpoint's list does not hold a record it is to lose");
+    }
+    uint32_t index = 1 + (uint32_t)(r - t->records);
+    uint32_t made = records_made(t);
+    if (r->slots != 0 || r->cell_next > made || r->cell_prev > made
+        || (r->cell_prev != 0 ? t->records[r->cell_prev - 1].cell_next : t->records_first) != index
+        || (r->cell_next != 0 && t->records[r->cell_next - 1].cell_prev != index))
+    {
+        bug("a record to lose that names a slot, or that its cell's list does not hold");
+    }
+    if (r->cell_prev != 0) {
+        t->records[r->cell_prev - 1].cell_next = r->cell_next;
+    } else {
+        t->records_first = r->cell_next;
+    }
+    if (r->cell_next != 0) {
+        t->records[r->cell_next - 1].cell_prev = r->cell_prev;
     }
     if (r->prev != NULL) {
         r->prev->next = r->next;
@@ -729,10 +885,10 @@ static void receiver_drop(struct object* o, struct cap_table* t, struct receiver
 }
 
 struct receiver* cap_receiver(struct cap_table* t, const struct cap* k) {
-    if (k->receiver == 0 || k->receiver > CAP_RECEIVERS) {
+    if (k->receiver == 0 || k->receiver > records_made(t)) {
         bug("a slot with RECV on an endpoint names no record");
     }
-    struct receiver* r = &t->receivers[k->receiver - 1];
+    struct receiver* r = &t->records[k->receiver - 1];
     if (r->object != k->object || r->recv_held == 0) {
         bug("a slot's record is not its endpoint's, or holds no slot");
     }
@@ -760,7 +916,19 @@ void endpoint_enter(struct cap_table* t, struct cap* k, uint32_t cell) {
         bug("endpoint_enter: more RECV slots than a table has");
     }
     r->recv_held++;
-    k->receiver = 1 + (uint32_t)(r - t->receivers);
+    k->receiver = 1 + (uint32_t)(r - t->records);
+    /* At the front of the record's slots; the first names the events of a
+     * cell that stands (struct receiver, pull_handle). */
+    uint32_t index = slot_index(t, k);
+    k->recv_prev = 0;
+    k->recv_next = r->slots;
+    if (r->slots != 0) {
+        t->slots[r->slots].recv_prev = index;
+    }
+    r->slots = index;
+    if (r->pull_handle == 0) {
+        r->pull_handle = SYS_HANDLE(k->generation, (uint64_t)index);
+    }
 }
 
 void endpoint_leave(struct cap_table* t, struct cap* k) {
@@ -773,7 +941,31 @@ void endpoint_leave(struct cap_table* t, struct cap* k) {
         return;
     }
     struct receiver* r = cap_receiver(t, k);
+    uint32_t         index = slot_index(t, k);
+    if (k->recv_next >= t->top || k->recv_prev >= t->top
+        || (k->recv_prev != 0 ? t->slots[k->recv_prev].recv_next : r->slots) != index
+        || (k->recv_next != 0 && t->slots[k->recv_next].recv_prev != index))
+    {
+        bug("a slot with RECV that its record's list does not hold");
+    }
+    if (k->recv_prev != 0) {
+        t->slots[k->recv_prev].recv_next = k->recv_next;
+    } else {
+        r->slots = k->recv_next;
+    }
+    if (k->recv_next != 0) {
+        t->slots[k->recv_next].recv_prev = k->recv_prev;
+    }
+    k->recv_next = 0;
+    k->recv_prev = 0;
     k->receiver = 0;
+    /* The events named this slot: another of the record's names them from
+     * now on, so that no event names a handle the cell no longer holds
+     * (docs/mailbox.md 4); with none the record goes below. */
+    if (r->pull_handle == SYS_HANDLE(k->generation, (uint64_t)index)) {
+        r->pull_handle =
+            r->slots == 0 ? 0 : SYS_HANDLE(t->slots[r->slots].generation, (uint64_t)r->slots);
+    }
     if (--r->recv_held == 0) {
         /* The record goes, and with it counted, the credits and the
          * handle: standing again, if the cell ever holds a slot again. */
@@ -820,13 +1012,30 @@ void endpoint_check(uint32_t object) {
     }
 }
 
+/* The host's pages of the bytes of an array from keep to used, past the
+ * page that byte keep is on, given back: they read as zero next time
+ * (LINUX_MADV_DONTNEED, sv/linux.h). */
+static void pages_give_back(void* array, uint64_t keep, uint64_t used) {
+    uint64_t page = room_page();
+    uint64_t from = (keep + page - 1) & ~(page - 1);
+    uint64_t to = (used + page - 1) & ~(page - 1);
+    if (to > from && linux_madvise((uint8_t*)array + from, to - from, LINUX_MADV_DONTNEED) < 0) {
+        bug("the host refused a capability table's pages back");
+    }
+}
+
 void cap_table_end(struct cap_table* t) {
     locked();
-    if (cap_free_count(t) != SYS_CAP_SLOTS - 1) {
+    uint32_t free = 0;
+    for (uint32_t i = 1; i < t->top; i++) { /* Bound: the slots made */
+        free += t->slots[i].generation == 0;
+    }
+    if (free != t->top - 1 || t->free != free) {
         bug("a cell ended with a slot in use");
     }
-    for (uint32_t i = 0; i < CAP_RECEIVERS; i++) { /* Bound: the records */
-        struct receiver* r = &t->receivers[i];
+    uint32_t made = records_made(t);
+    for (uint32_t i = 0; i < made; i++) { /* Bound: the records made */
+        struct receiver* r = &t->records[i];
         if (r->recv_held != 0) {
             bug("a cell ended with a record that holds a slot");
         }
@@ -838,15 +1047,27 @@ void cap_table_end(struct cap_table* t) {
             receiver_drop(object_at(r->object), t, r);
         }
     }
-    uint32_t free = 0;
+    uint32_t listed = 0;
     for (const struct receiver* r = t->receiver_free; r != NULL; r = r->next) {
-        if (free++ == CAP_RECEIVERS) { /* Bound: the records */
+        if (listed++ == made) { /* Bound: the records made */
             bug("a table's free list is longer than its records");
         }
     }
-    if (free != CAP_RECEIVERS || t->ahead != 0) {
+    if (listed != made || t->ahead != 0 || t->records_first != 0) {
         bug("a cell ended with a record that is neither free nor in use");
     }
+    /* The first step stays, for the slot's next cell, whose start writes it
+     * anew (cap_table_init); nothing is on the lists until then. */
+    pages_give_back(
+        t->slots, (uint64_t)CAP_STEP * sizeof(struct cap), (uint64_t)t->top * sizeof(struct cap));
+    pages_give_back(
+        t->records,
+        (uint64_t)(CAP_STEP - 1 + CAP_AHEAD_MAX) * sizeof(struct receiver),
+        (uint64_t)made * sizeof(struct receiver));
+    t->top = CAP_STEP;
+    t->free = 0;
+    t->free_first = 0;
+    t->receiver_free = NULL;
 }
 
 static uint8_t  reached[SYS_OBJECTS_MAX];
@@ -871,7 +1092,7 @@ static void reach_root(uint32_t object, uint32_t rights) {
  * on the endpoint (sv/cap.h, struct receiver; endpoint_check). What the
  * walk costs is the object table, whatever the cells there are: it is made
  * where a cell ends, and a walk of every cell's table there was the cells
- * times SYS_CAP_SLOTS. Bound: the table, and each list up to its first
+ * times their tables. Bound: the table, and each list up to its first
  * record that holds a slot; the ones before it were counted ahead of a
  * capability, CAP_AHEAD_MAX a cell at the most. */
 static void reach_tables(void) {
@@ -925,25 +1146,6 @@ int endpoint_receiving(uint32_t index) {
         bug("endpoint_receiving past the table");
     }
     return objects[index].kind == SYS_OBJ_CHANNEL && objects[index].receivers != 0;
-}
-
-int object_in_transit(uint32_t object) { /* Decision 18 of docs/mailbox.md 13: in transit is held */
-    locked();
-    for (uint32_t e = 0; e < object_top; e++) { /* Bound: the table */
-        if (objects[e].kind != SYS_OBJ_CHANNEL) {
-            continue;
-        }
-        const struct queue* q = &queues[e];
-        for (uint32_t i = 0; i < q->count; i++) { /* Bound: SYS_CHANNEL_DEPTH */
-            const struct message* m = &q->msgs[(q->head + i) % SYS_CHANNEL_DEPTH];
-            for (uint32_t k = 0; k < m->ncaps; k++) { /* Bound: SYS_MSG_CAPS */
-                if (m->caps[k].object == object) {
-                    return 1;
-                }
-            }
-        }
-    }
-    return 0;
 }
 
 uint64_t message_seq_next(void) {

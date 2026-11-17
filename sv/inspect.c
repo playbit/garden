@@ -25,17 +25,11 @@ static uint32_t state_of(const struct cell* c) {
     sv_die("bug: a cell in no state");
 }
 
-/* Whether cell k holds the System with WRITE: changes what runs. */
+/* Whether cell k holds the System with WRITE: changes what runs. Its
+ * count, kept as its slots enter and leave (sv/cell.c, holder_enter),
+ * not a walk of its table. */
 static int holds_system(const struct cell* k) {
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
-        const struct cap* c = &k->caps.slots[i];
-        if (c->generation != 0 && object_at(c->object)->kind == SYS_OBJ_SYSTEM
-            && (c->rights & SYS_RIGHT_WRITE) != 0)
-        {
-            return 1;
-        }
-    }
-    return 0;
+    return k->system_writes != 0;
 }
 
 /* A page's walk is over the slots from start, in use or not, and ends
@@ -88,7 +82,9 @@ int64_t inspect_cells(uint64_t start, uint8_t* dst, uint64_t size) {
     return (int64_t)n;
 }
 
-int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size) {
+/* A page's walk is over the slots from start, in use or not, and ends
+ * with the buffer or the slots the table made. */
+int64_t inspect_caps(uint64_t index, uint64_t start, uint8_t* dst, uint64_t size) {
     if (!sv_locked()) {
         sv_die("bug: an inspection without the lock");
     }
@@ -97,8 +93,9 @@ int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size) {
     }
     const struct cell* c = sv_cell(index);
     uint64_t           n = 0;
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS && (n + 1) * sizeof(struct sys_inspect_cap) <= size;
-         i++) { /* Bound: the table */
+    for (uint64_t i = start < 1 ? 1 : start;
+         i < c->caps.top && (n + 1) * sizeof(struct sys_inspect_cap) <= size;
+         i++) { /* Bound: the slots the table made */
         const struct cap* k = &c->caps.slots[i];
         if (k->generation == 0) {
             continue;
@@ -106,15 +103,17 @@ int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size) {
         const struct object*   o = object_at(k->object);
         struct sys_inspect_cap r;
         memset(&r, 0, sizeof r);
-        r.slot = i;
+        r.slot = (uint32_t)i;
         r.kind = o->kind;
         r.rights = k->rights;
         r.object = k->object;
         r.holds = o->holds;
-        r.mapped_ipa = k->mapped_ipa;
         r.peer = -1;
         switch (o->kind) {
-            case SYS_OBJ_MEMORY: r.size = o->size; break;
+            case SYS_OBJ_MEMORY:
+                r.size = o->size;
+                r.mapped_ipa = k->mapped_ipa; /* a Space's slot has its REVISION there */
+                break;
             case SYS_OBJ_CHANNEL:
                 r.size = object_queue(k->object)->count;
                 r.peer = o->peer; /* the other endpoint's object, held or not */

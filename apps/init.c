@@ -37,6 +37,8 @@
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/rects.bin
  * _build/apps/gpu.bin
  * appends this binary and first=3 to the line. */
+#include <stdbool.h>
+
 #include "cell/cell.h"
 #include "cell/init.h"
 
@@ -1297,59 +1299,89 @@ static int64_t object_make(void) {
     return object_count++;
 }
 
-/* INSPECT's buffer for init's own table, whole, and which objects of the
- * pool anyone but init holds, as objects_held found them. */
-static struct sys_inspect_cap inspect_caps[SYS_CAP_SLOTS - 1];
-static uint8_t                object_held[OBJECTS_MAX];
+/* INSPECT's buffer for a page of init's own table; and for each object of
+ * the pool what objects_held found: the object its capability names, how
+ * many capabilities name that object, how many of those are init's, and
+ * whether anyone but init holds it. */
+static struct sys_inspect_cap inspect_caps[256];
+static struct {
+    uint32_t object; /* sv's index; SYS_INSPECT_NO_OBJECT until its record is found */
+    uint32_t holds;
+    uint32_t own;
+} binary_caps[OBJECTS_MAX];
+static uint8_t object_held[OBJECTS_MAX];
 
-/* Whether anyone but init holds the object of init's capability mem, by
- * the n records of init's table: the object's count of capabilities
- * against those of init's own to it, which are in the same records. */
-static int held_by_another(int64_t mem, int64_t n) {
-    uint32_t                      slot = (uint32_t)SYS_HANDLE_INDEX((uint64_t)mem);
-    const struct sys_inspect_cap* mine = NULL;
-    for (int64_t i = 0; i < n; i++) { /* Bound: init's table */
-        if (inspect_caps[i].slot == slot) {
-            mine = &inspect_caps[i];
+/* One walk of init's own table, a page of INSPECT at a time: each binary
+ * object's own record noted, its object and how many hold it, or with
+ * count_own each record that names such an object counted as init's. 0,
+ * or sv's error. */
+static int64_t own_walk(bool count_own) {
+    uint64_t from = 0;
+    while (from <= UINT16_MAX) { /* Bound: a page starts past the one before */
+        int64_t n = hcall(
+            SYS_OP_INSPECT,
+            (uint64_t)system_,
+            (uint64_t)inspect_caps,
+            sizeof inspect_caps,
+            SYS_INSPECT_CAPS,
+            self_index,
+            from);
+        if (n <= 0) {
+            return n;
+        }
+        for (int64_t i = 0; i < n; i++) { /* Bound: the page */
+            const struct sys_inspect_cap* r = &inspect_caps[i];
+            from = (uint64_t)r->slot + 1;
+            for (uint32_t o = 0; o < object_count; o++) { /* Bound: OBJECTS_MAX */
+                if (count_own) {
+                    binary_caps[o].own += r->object == binary_caps[o].object;
+                } else if (r->slot == SYS_HANDLE_INDEX((uint64_t)objects[o].mem)) {
+                    if (r->kind != SYS_OBJ_MEMORY) {
+                        fail("bug: a binary object's capability is no Memory capability");
+                    }
+                    binary_caps[o].object = r->object;
+                    binary_caps[o].holds = r->holds;
+                }
+            }
         }
     }
-    if (mine == NULL || mine->kind != SYS_OBJ_MEMORY) {
-        fail("bug: a binary object's capability is not in init's table");
-    }
-    uint32_t own = 0;
-    for (int64_t i = 0; i < n; i++) { /* Bound: init's table */
-        own += inspect_caps[i].object == mine->object;
-    }
-    return mine->holds > own;
+    return 0;
 }
 
-/* object_held filled, by one INSPECT of init's own table: 0, or sv's
+/* object_held filled, by two walks of init's own table: 0, or sv's
  * error. A binary object is held by another exactly while a cell runs
  * from it: sv's own capability to a cell's binary, taken where the cell is
  * made, by CELL_START or by SPAWN from its parent's, and released where it
- * ends (sv/cell.c, cell_prepare and cell_finish). One call under sv's
- * lock, so of one moment; a cell spawned after it has a parent that ran
- * then, from the same object. Init hands a binary object's capability to
- * nobody; were one in another table or inside a message, the object
- * would count as held, which is right: it would not be init's alone to
- * write. */
+ * ends (sv/cell.c, cell_prepare and cell_finish). That is the object's
+ * count of capabilities past init's own. The count is read with the
+ * object's own record, under sv's lock, so of one moment; a cell spawned
+ * after it has a parent that ran then, from the same object. Init's own
+ * capabilities to a binary object change only by init's ops, none of
+ * which runs between the pages, so the second walk counts them as they
+ * were then: init hands a binary object's capability to nobody, and were
+ * one in another table or inside a message, the object would count as
+ * held, which is right: it would not be init's alone to write. */
 static int64_t objects_held(void) {
     if (!self_known) {
         fail("bug: init's own table asked for before init knows its index");
     }
-    int64_t n = hcall(
-        SYS_OP_INSPECT,
-        (uint64_t)system_,
-        (uint64_t)inspect_caps,
-        sizeof inspect_caps,
-        SYS_INSPECT_CAPS,
-        self_index,
-        0);
-    if (n < 0) {
-        return n;
+    for (uint32_t o = 0; o < object_count; o++) {
+        binary_caps[o].object = SYS_INSPECT_NO_OBJECT;
+        binary_caps[o].holds = 0;
+        binary_caps[o].own = 0;
+    }
+    int64_t r = own_walk(false);
+    if (r == 0) {
+        r = own_walk(true);
+    }
+    if (r < 0) {
+        return r;
     }
     for (uint32_t o = 0; o < object_count; o++) {
-        object_held[o] = (uint8_t)held_by_another(objects[o].mem, n);
+        if (binary_caps[o].object == SYS_INSPECT_NO_OBJECT) {
+            fail("bug: a binary object's capability is not in init's table");
+        }
+        object_held[o] = binary_caps[o].holds > binary_caps[o].own;
     }
     return 0;
 }

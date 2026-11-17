@@ -583,7 +583,7 @@ static void give_line(void) {
 static void give_init(
     struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu) {
     /* The GPU's are three more: the ring and the port's two endpoints. */
-    if (objects_room(NULL) < 10 + binaries + (gpu ? 3u : 0u) || cap_free_count(&c->caps) < 1) {
+    if (objects_room(NULL) < 10 + binaries + (gpu ? 3u : 0u) || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
     }
     uint32_t b0;
@@ -798,8 +798,10 @@ static int64_t chunk_make(uint32_t index) {
 
 /* The slot index, never used, made: free, which is zero, with its index,
  * its stack and its windows, which are the slot's own in its chunk, every
- * window free: what a cell of the slot and the slot's thread find from
- * then on (sv/cell.c, fresh_state and cell_thread_start). At boot, or at
+ * window free, and its capability table's span of the tables' region
+ * (sv/cap.h, struct cap_table): what a cell of the slot and the slot's
+ * thread find from then on (sv/cell.c, fresh_state and
+ * cell_thread_start). At boot, or at
  * the first start into it, and again at the next when that start was
  * refused before the slot had a thread (a clone the host refused), which
  * leaves it never used; one refused after that is a slot in use, free,
@@ -817,6 +819,7 @@ static struct cell* slot_make(uint32_t index) {
     c->stack = slot->stack;
     c->windows = slot->windows;
     space_windows_empty(c->windows);
+    cap_table_place(&c->caps, index);
     return c;
 }
 
@@ -2516,7 +2519,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         sv_die(
             "more binaries than a line has: SYS_BOOT_BINARIES_MAX and init, or one more without");
     }
-    if (vm_init() < 0 || objects_init() < 0) {
+    if (vm_init() < 0 || objects_init() < 0 || cap_tables_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
     room_init(auxv_get(envp, LINUX_AT_PAGESZ));

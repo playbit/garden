@@ -71,9 +71,12 @@ is over boots. The entry has the method and the spread.
 | a cell's round trips beside another cell's commits with `SYNC`, mean | 41 to 73 µs | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | a Memory object of 1 MiB made and dropped, two doorbells | 65.0 to 65.5 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
-| a `CAP_CLONE` and the `CAP_DROP` of the clone, pushed 500 pairs to a doorbell | 84.8 to 88.3 ns, five boots | 2026-11-15 | [handle-wrap](handle-wrap.md) |
+| a `CAP_CLONE` and the `CAP_DROP` of the clone, pushed 500 pairs to a doorbell, with a few handles held and with 250 more | medians 84.9 and 85.3 ns, ten boots (80.3 to 149.8 and 80.5 to 139.1, the Mac three times as busy as usual) | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
+| the same in a table of 65,535 held but one slot, and a message a cell sends itself and its event, with a few held and with every slot | 83 ns; 31.1 and 31.5 µs, one boot | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
+| a capability table's step of 128 slots, written and asked of the room | 3.9 to 7.8 µs, median 6.7, six boots | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
+| a cell's end with a full table, 65,530 capabilities of any kind, beside 100 cells that receive on its endpoint too: another cell's longest `NOP` meanwhile | 1.5 to 3.2 ms, against 0.4 to 0.5 for a table of none | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
 | **Cells** | | | |
-| a cell that waits, of the host's memory, in a slot after the eighth, `tests/cells` | 445 to 509 KiB, median 469, seven boots | 2026-11-16 | [ram-end](ram-end.md) |
+| a cell that waits, of the host's memory, in a slot after the eighth, `tests/cells` | 442 to 496 KiB, median 452, ten boots | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
 | the same in the first eight slots | 4.0 MiB | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | the source cell, of the guest's memory, in a line's slot: idle, and after an import of `src/`, five puts and checks and a commit | 4 to 9 MiB, and 71 to 87 | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |
 | cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | 1,759 to 1,767 | 2026-11-13 | [store-limits](store-limits.md) |

@@ -14,8 +14,9 @@
 /* A struct sys_inspect_cell per slot in use with an index of start or
  * above, in the order of the indices; 0 when there is none. */
 int64_t inspect_cells(uint64_t start, uint8_t* dst, uint64_t size);
-/* A struct sys_inspect_cap per capability of cell index. */
-int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size);
+/* A struct sys_inspect_cap per capability of cell index in a slot of
+ * start or above, in the order of the slots; 0 when there is none. */
+int64_t inspect_caps(uint64_t index, uint64_t start, uint8_t* dst, uint64_t size);
 /* A struct sys_inspect_space per space in the store, from its start-th
  * on; 0 when the store has no more. */
 int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size);

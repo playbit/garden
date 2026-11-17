@@ -388,8 +388,10 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->table[1] = 0;
     c->discard = false;              /* cell_set_discard */
     c->cell_object = CELL_NO_OBJECT; /* sv_cell_spawn names it after this */
-    if (c->cell_tells != 0) {
-        sv_die("bug: a cell made in a slot whose last cell's table still counts Cell events");
+    if (c->cell_tells != 0 || (c->display_writes | c->input_reads | c->system_writes) != 0) {
+        sv_die(
+            "bug: a cell made in a slot whose last cell's table still counts Cell events or "
+            "holders' slots");
     }
     cap_table_init(&c->caps);
     if (c->ram_blocks != 0) {
@@ -415,7 +417,8 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->line_len = 0;
     c->frame_pending = 0;
     c->frame_pending_ns = 0;
-    c->revision_count = 0;
+    c->revision_first = 0;
+    c->revision_last = 0;
     c->input_move_pending = 0;
     c->input_head = 0;
     c->input_tail = 0;
@@ -599,7 +602,8 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
 
 static void           cell_finish(struct cell* c, int64_t code, uint32_t fault);
 static void           cap_leave(struct cell* c, struct cap* k);
-static void           revision_forget(struct cell* c, uint64_t handle);
+static void           revision_forget(struct cell* c, struct cap* k);
+static void           cap_table_release(struct cell* c);
 static void           cap_release(uint32_t object, uint32_t rights);
 static void           discard_run(void);
 static void           untakeable_discard(void);
@@ -675,14 +679,25 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     if (c->snapshot) {
         space_snapshot(c);
     }
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
+    /* A cell's end is a cold place for a check of the lists of the
+     * endpoints it takes from: once an endpoint, by the cell's records,
+     * whatever number of its slots name each. Bound: the records made. */
+    uint32_t checked = 0;
+    for (struct receiver* r = cap_records_first(&c->caps); r != NULL;
+         r = cap_records_next(&c->caps, r))
+    {
+        if (checked++ == c->caps.top - 1 + CAP_AHEAD_MAX) {
+            sv_die("bug: a cell's records in use are more than its table made");
+        }
+        endpoint_check(r->object);
+    }
+    for (uint32_t i = 1; i < c->caps.top; i++) { /* Bound: the slots the table made */
         struct cap* k = &c->caps.slots[i];
         if (k->generation == 0) {
             continue;
         }
         uint32_t object = k->object;
         uint32_t rights = k->rights;
-        endpoint_check(object); /* a cell's end is a cold place for it */
         cap_leave(c, k);
         cap_release(object, rights);
     }
@@ -693,7 +708,7 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
      * is init's of a port's end, whose pair stays for the run, since sv
      * never drops its own end (sv/main.c, give_port): so the order is a
      * precaution today, and endpoint_pair_free checks what it is for. */
-    cap_table_end(&c->caps);
+    cap_table_release(c);
     cap_release(c->binary_object, SYS_RIGHT_READ); /* sv's own, taken where the cell was made */
     untakeable_discard();
     discard_run();
@@ -727,8 +742,9 @@ static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     if (s->a == 0 || s->a % SYS_PAGE_SIZE != 0 || s->a > SYS_MEMORY_POOL_SIZE) {
         return SYS_E_INVALID;
     }
-    if (cap_free_count(&c->caps) == 0) {
-        return SYS_E_FULL;
+    int64_t r = cell_cap_reserve(c, 1);
+    if (r < 0) {
+        return r;
     }
     int64_t object = object_create_memory(s->a, c->charged, cell_share(c));
     if (object < 0) {
@@ -926,6 +942,78 @@ static void holder_changed(struct cell* c) {
     }
 }
 
+/* ---- A cell's capability table (sv/cap.h, struct cap_table) ----------- */
+
+/* What a slot's share holds of RAM and of capability tables, in bytes, and
+ * what it may hold: a cell's table past its first step counts against the
+ * same share as the RAM its cells take, cell_ram_limit blocks, the
+ * slot's named share or the default, so that neither a cell's stacks nor
+ * its handles take the machine from the others (cell/sys.h,
+ * SYS_CAP_SLOTS). */
+static uint64_t share_held(const struct share* share) {
+    return (uint64_t)share->ram * SYS_BLOCK_SIZE + share->cap_bytes;
+}
+
+static uint64_t share_limit(const struct share* share) {
+    return (uint64_t)cell_ram_limit(share) * SYS_BLOCK_SIZE;
+}
+
+/* For the report: the most slots one table made, and the steps refused. */
+static struct {
+    uint32_t top;
+    uint64_t share; /* steps past their slot's share */
+    uint64_t room;  /* steps the machine had no room for */
+    uint64_t index; /* reserves of a table at every index there is */
+} cap_tables;
+
+/* A step is written as it is made (cap_table_grow), so the host backs its
+ * pages at once and nothing of it is owed to the room afterwards (sv/room.h):
+ * the room is asked for it, and not told of a promise. */
+int64_t cell_cap_grow(struct cell* c, uint32_t n) {
+    struct cap_table* t = &c->caps;
+    if (n > CAP_STEP || t->free >= n) {
+        sv_die("bug: a reserve of more slots than a step, or a growth with the slots free");
+    }
+    struct share* share = cell_share(c);
+    if (t->top == SYS_CAP_SLOTS) {
+        cap_tables.index++;
+        return SYS_E_FULL;
+    }
+    if (share_held(share) > share_limit(share)
+        || share_limit(share) - share_held(share) < CAP_STEP_BYTES)
+    {
+        cap_tables.share++;
+        return SYS_E_FULL;
+    }
+    if (!room_has(CAP_STEP_BYTES, ROOM_TABLE)) {
+        cap_tables.room++;
+        return SYS_E_FULL;
+    }
+    if (cap_table_grow(t) < 0) {
+        sv_die("bug: a table below every index did not grow");
+    }
+    share->cap_bytes += CAP_STEP_BYTES;
+    if (t->top > cap_tables.top) {
+        cap_tables.top = t->top;
+    }
+    if (t->free < n) {
+        sv_die("bug: a step grown that holds fewer slots than reserved");
+    }
+    return 0;
+}
+
+/* At c's end, after its every slot left: its table's steps off the share
+ * that paid for them, and the table back to its first step. */
+static void cap_table_release(struct cell* c) {
+    struct share* share = cell_share(c);
+    uint64_t      bytes = cap_table_bytes(&c->caps);
+    if (share->cap_bytes < bytes) {
+        sv_die("bug: a table's steps given back to a share that does not hold them");
+    }
+    share->cap_bytes -= bytes;
+    cap_table_end(&c->caps);
+}
+
 /* ---- Capabilities and their holders (docs/mailbox.md 2, 5, 6) ---------- */
 
 /* The holders follow the capabilities (docs/source.md 8): a cell whose
@@ -935,51 +1023,44 @@ static void holder_changed(struct cell* c) {
  * to the Input may be cloned, and then the last cell to get one hears.
  * Init is never the Input's holder: it holds the Input only to pass it on
  * and reads no records, so until it has, a record has no holder and is
- * said on the console rather than lost in init's queue. */
+ * said on the console rather than lost in init's queue. A cell's slots
+ * with each of those rights, and with WRITE on the System, are counted
+ * as they enter and leave (struct cell, display_writes), so that whether
+ * it holds one more, or which other cell holds one, asks no walk of a
+ * table, which may be of 65,535 slots. */
 static void holder_enter(struct cell* c, uint32_t object, uint32_t rights) {
     uint32_t kind = object_at(object)->kind;
-    if (kind == SYS_OBJ_DISPLAY && (rights & SYS_RIGHT_WRITE) != 0) {
+    if (kind == SYS_OBJ_SYSTEM && (rights & SYS_RIGHT_WRITE) != 0) {
+        c->system_writes++;
+    } else if (kind == SYS_OBJ_DISPLAY && (rights & SYS_RIGHT_WRITE) != 0) {
+        c->display_writes++;
         sv_display_holder = c;
         holder_changed(c);
-    } else if (
-        kind == SYS_OBJ_INPUT && (rights & SYS_RIGHT_READ) != 0 && sv_input_holder != c
-        && c != sv_init_cell)
-    {
-        if (sv_input_holder != NULL) {
-            input_holder_gone(sv_input_holder);
+    } else if (kind == SYS_OBJ_INPUT && (rights & SYS_RIGHT_READ) != 0) {
+        c->input_reads++;
+        if (sv_input_holder != c && c != sv_init_cell) {
+            if (sv_input_holder != NULL) {
+                input_holder_gone(sv_input_holder);
+            }
+            sv_input_holder = c;
         }
-        sv_input_holder = c;
     }
 }
 
-/* Does c hold, in a slot other than k, the object k names with right? */
-static int holds_other(const struct cell* c, const struct cap* k, uint32_t right) {
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
-        const struct cap* o = &c->caps.slots[i];
-        if (o != k && o->generation != 0 && o->object == k->object && (o->rights & right) != 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Another live cell than c that holds object with right, or NULL; never
- * init for the Input. Bound: the slots, then each table: where the
- * Display's or the Input's holder lets go of it, a few times a run. */
-static struct cell* holder_find(const struct cell* c, uint32_t object, uint32_t right) {
-    int input = object_at(object)->kind == SYS_OBJ_INPUT;
+/* Another live cell than c that holds the Display with WRITE, or the
+ * Input with READ, never init for the Input; or NULL. Bound: the slots,
+ * each its count (holder_enter): where the holder lets go of it. */
+static struct cell* holder_find(const struct cell* c, uint32_t kind) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         struct cell* o = sv_cell(i);
-        if (o == c || (o->state != CELL_RUNNABLE && o->state != CELL_WAITING)
-            || (input && o == sv_init_cell))
-        {
+        if (o == c || (o->state != CELL_RUNNABLE && o->state != CELL_WAITING)) {
             continue;
         }
-        for (uint32_t j = 1; j < SYS_CAP_SLOTS; j++) {
-            const struct cap* k = &o->caps.slots[j];
-            if (k->generation != 0 && k->object == object && (k->rights & right) != 0) {
-                return o;
-            }
+        if (kind == SYS_OBJ_DISPLAY
+                ? o->display_writes != 0
+                : o->input_reads != 0 && o != sv_init_cell)
+        {
+            return o;
         }
     }
     return NULL;
@@ -992,24 +1073,35 @@ static struct cell* holder_find(const struct cell* c, uint32_t object, uint32_t 
  * c's thread policy follows the holder. */
 static void holder_leave(struct cell* c, const struct cap* k) {
     uint32_t kind = object_at(k->object)->kind;
-    uint32_t right = kind == SYS_OBJ_DISPLAY ? SYS_RIGHT_WRITE : SYS_RIGHT_READ;
-    if ((kind != SYS_OBJ_DISPLAY && kind != SYS_OBJ_INPUT) || (k->rights & right) == 0
-        || holds_other(c, k, right))
-    {
-        return;
-    }
-    if (kind == SYS_OBJ_DISPLAY) {
+    if (kind == SYS_OBJ_SYSTEM && (k->rights & SYS_RIGHT_WRITE) != 0) {
+        if (c->system_writes == 0) {
+            sv_die("bug: a slot with WRITE on the System leaves a table that counts none");
+        }
+        c->system_writes--;
+    } else if (kind == SYS_OBJ_DISPLAY && (k->rights & SYS_RIGHT_WRITE) != 0) {
+        if (c->display_writes == 0) {
+            sv_die("bug: a slot with WRITE on the Display leaves a table that counts none");
+        }
+        if (--c->display_writes != 0) {
+            return;
+        }
         display_unmap(c);
         if (sv_display_holder == c) {
-            sv_display_holder = holder_find(c, k->object, right);
+            sv_display_holder = holder_find(c, SYS_OBJ_DISPLAY);
             if (sv_display_holder != NULL) {
                 holder_changed(sv_display_holder);
             }
         }
         holder_changed(c);
-    } else if (sv_input_holder == c) {
+    } else if (kind == SYS_OBJ_INPUT && (k->rights & SYS_RIGHT_READ) != 0) {
+        if (c->input_reads == 0) {
+            sv_die("bug: a slot with READ on the Input leaves a table that counts none");
+        }
+        if (--c->input_reads != 0 || sv_input_holder != c) {
+            return;
+        }
         input_holder_gone(c);
-        sv_input_holder = holder_find(c, k->object, right);
+        sv_input_holder = holder_find(c, SYS_OBJ_INPUT);
     }
 }
 
@@ -1036,21 +1128,17 @@ static void cell_holder_enter(struct cell* c, uint32_t object, int64_t h) {
 }
 
 /* A Cell capability's slot leaves c's table: in transit, dropped, or
- * already in the table it moved to, which holds it then. When another slot
- * of c's table names the object, the capability moved within the table (a
- * message to the cell's own endpoint), and that slot holds it. Bound: the
- * table, and only where a Cell capability leaves one. */
+ * already in the table it moved to, which holds it then. A Cell capability
+ * cannot be cloned (it has WRITE alone), so the table holds it in this
+ * slot alone, but while it moves within the table (a message to the
+ * cell's own endpoint): then it entered its new slot first, which holds it
+ * and whose handle the object has (cell_holder_enter), and not this one's. */
 static void cell_holder_leave(struct cell* c, const struct cap* k) {
     struct object* o = object_at(k->object);
-    if (o->kind != SYS_OBJ_CELL || o->holder != c->index) {
+    if (o->kind != SYS_OBJ_CELL || o->holder != c->index
+        || o->holder_handle != (uint64_t)cap_handle(&c->caps, k))
+    {
         return;
-    }
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
-        const struct cap* other = &c->caps.slots[i];
-        if (other != k && other->generation != 0 && other->object == k->object) {
-            o->holder_handle = (uint64_t)cap_handle(&c->caps, other);
-            return;
-        }
     }
     if (o->tell) {
         if (c->cell_tells == 0) {
@@ -1086,32 +1174,6 @@ int64_t cell_cap_give(struct cell* c, uint32_t object, uint32_t rights) {
     return h;
 }
 
-/* The slot k, about to leave the table, is the handle the cell's events
- * on its endpoint name (docs/mailbox.md 4): another slot of the cell with
- * RECV on the endpoint names them from now on, so that no event names a
- * handle the cell no longer holds; with none, the cell is standing again
- * (endpoint_leave) and the handle is unused. */
-static void pull_handle_move(struct cell* c, const struct cap* k) {
-    struct object* o = object_at(k->object);
-    if (o->kind != SYS_OBJ_CHANNEL || (k->rights & SYS_RIGHT_RECV) == 0) {
-        return;
-    }
-    struct receiver* r = cap_receiver(&c->caps, k); /* the slot's own: no search */
-    if (r->pull_handle != (uint64_t)cap_handle(&c->caps, k)) {
-        return;
-    }
-    r->pull_handle = 0;
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
-        const struct cap* other = &c->caps.slots[i];
-        if (other != k && other->generation != 0 && other->object == k->object
-            && (other->rights & SYS_RIGHT_RECV) != 0)
-        {
-            r->pull_handle = (uint64_t)cap_handle(&c->caps, other);
-            return;
-        }
-    }
-}
-
 /* A Channel capability with SEND leaves c's table as handle: the TAKEN
  * and CLOSED c is owed for its sends through it, those in its notes and
  * those its pending messages queued at the endpoint's peer will bring,
@@ -1140,25 +1202,27 @@ static void sends_forget(struct cell* c, uint64_t handle, uint32_t endpoint) {
 
 /* The slot leaves the table: its mappings go, as cell/sys.h says of
  * CAP_DROP, the cell's record of its endpoint with the cell's last slot
- * for it, and the holders. The capability itself goes on inside a message
- * or into another table, or the caller releases it. */
+ * for it, the handle the record's events name with the slot (sv/cap.c,
+ * endpoint_leave), and the holders. The capability itself goes on inside
+ * a message or into another table, or the caller releases it. A slot's
+ * two words of its kind's own are read by its kind (struct cap). */
 static void cap_leave(struct cell* c, struct cap* k) {
     holder_leave(c, k);
     cell_holder_leave(c, k);
-    if (object_at(k->object)->kind == SYS_OBJ_SPACE) {
-        revision_forget(c, (uint64_t)cap_handle(&c->caps, k)); /* its event goes with it */
+    uint32_t kind = object_at(k->object)->kind;
+    if (kind == SYS_OBJ_SPACE) {
+        revision_forget(c, k); /* its event goes with it */
         space_release_cap(c, (uint32_t)(k - c->caps.slots));
-    } else if (object_at(k->object)->kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_SEND) != 0) {
+    } else if (kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_SEND) != 0) {
         sends_forget(c, (uint64_t)cap_handle(&c->caps, k), k->object);
-    } else if (k->mapped_ipa != 0) {
+    } else if (kind == SYS_OBJ_MEMORY && k->mapped_ipa != 0) {
         if (vm_unmap(&c->vm, k->memslot) < 0) {
             sv_die("cannot unmap a Memory object");
         }
         memslot_give(c, k->memslot);
     }
-    pull_handle_move(c, k);
     endpoint_leave(&c->caps, k);
-    cap_drop(k);
+    cap_drop(&c->caps, k);
 }
 
 /* Into the new table before out of the old: for a moment both cells have
@@ -1355,8 +1419,12 @@ static int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(c, s->a, sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
-    if (cap_free_count(&c->caps) < 2 || objects_room(cell_share(c)) < 2) {
+    if (objects_room(cell_share(c)) < 2) {
         return SYS_E_FULL;
+    }
+    int64_t r = cell_cap_reserve(c, 2);
+    if (r < 0) {
+        return r;
     }
     uint32_t e0;
     uint32_t e1;
@@ -1384,36 +1452,42 @@ static int taker(const struct receiver* r, const struct cell* k) {
 }
 
 /* The oldest message queued at any endpoint the cell may take from now,
- * and the slot it holds that endpoint through (the first in table order
- * when two name it); NULL when there is none. The same pass finds in
- * *closed a slot whose endpoint the cell pulls from with a credit left,
- * closed for receivers and drained, which is owed CLOSED (docs/mailbox.md
- * 2): one scan of the table per doorbell, as before B2. */
-static struct message* oldest_takeable(struct cell* c, struct cap** holder, struct cap** closed) {
+ * and the cell's record of that endpoint; NULL when there is none. The
+ * same pass finds in *closed a record of an endpoint the cell pulls from
+ * with a credit left, closed for receivers and drained, which is owed
+ * CLOSED (docs/mailbox.md 2). One walk per delivered event of the cell's
+ * records in use (struct cap_table, records_first), one an endpoint it
+ * holds RECV on, as many as the endpoints there are at most: what it
+ * costs is the endpoints the cell takes from, and not the capabilities it
+ * holds, so that a cell of a full table does not hold sv's lock longer for
+ * it, which every other cell's doorbell waits for. Bound: the records
+ * made. */
+static struct message* oldest_takeable(
+    struct cell* c, struct receiver** taker, struct receiver** closed) {
     struct message* best = NULL;
-    *holder = NULL;
+    *taker = NULL;
     *closed = NULL;
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
-        struct cap* k = &c->caps.slots[i];
-        if (k->generation == 0 || (k->rights & SYS_RIGHT_RECV) == 0) {
-            continue;
+    uint32_t made = c->caps.top - 1 + CAP_AHEAD_MAX;
+    uint32_t n = 0;
+    for (struct receiver* r = cap_records_first(&c->caps); r != NULL;
+         r = cap_records_next(&c->caps, r))
+    {
+        if (n++ == made) {
+            sv_die("bug: a cell's records in use are more than its table made");
         }
-        struct object* o = object_at(k->object);
-        if (o->kind != SYS_OBJ_CHANNEL) {
-            continue;
+        if (r->recv_held == 0 || (r->counted && r->credit == 0)) {
+            continue; /* counted ahead of a capability that has not come, or no credit */
         }
-        const struct receiver* r = cap_receiver(&c->caps, k); /* the slot's own: no search */
-        if (r->counted && r->credit == 0) {
-            continue;
-        }
-        struct message* m = queue_peek(object_queue(k->object));
+        struct message* m = queue_peek(object_queue(r->object));
         if (m != NULL) {
             if (best == NULL || m->seq < best->seq) {
                 best = m;
-                *holder = k;
+                *taker = r;
             }
-        } else if (*closed == NULL && r->counted && object_at(o->peer)->senders == 0) {
-            *closed = k;
+        } else if (
+            *closed == NULL && r->counted && object_at(object_at(r->object)->peer)->senders == 0)
+        {
+            *closed = r;
         }
     }
     return best;
@@ -1487,16 +1561,30 @@ static void event_header(
     memset(e->caps, 0, sizeof e->caps);
 }
 
-/* The oldest REVISION pending into e, the rest moving up (docs/kvr.md 2). */
+/* The slot whose REVISION waits, at index i of c's list (struct cell,
+ * revision_first): a Space capability's, in use. */
+static struct cap* revision_slot(struct cell* c, uint32_t i) {
+    struct cap* k = &c->caps.slots[i];
+    if (i == 0 || i >= c->caps.top || k->generation == 0 || k->revision == 0
+        || object_at(k->object)->kind != SYS_OBJ_SPACE)
+    {
+        sv_die("bug: a REVISION waits on a slot that is no Space capability's");
+    }
+    return k;
+}
+
+/* The oldest REVISION pending into e, its slot off the list (docs/kvr.md 2). */
 static void revision_event(struct cell* c, struct sys_event* e) {
-    uint64_t v[2] = { c->revision_handle[0], c->revision_generation[0] };
+    struct cap* k = revision_slot(c, c->revision_first);
+    uint64_t    v[2] = { (uint64_t)cap_handle(&c->caps, k), k->revision };
     event_header(e, 0, SYS_EVENT_REVISION, 0, sizeof v);
     memcpy(e->payload, v, sizeof v);
-    c->revision_count--;
-    for (uint32_t i = 0; i < c->revision_count; i++) { /* Bound: the table */
-        c->revision_handle[i] = c->revision_handle[i + 1];
-        c->revision_generation[i] = c->revision_generation[i + 1];
+    c->revision_first = k->revision_next;
+    if (c->revision_first == 0) {
+        c->revision_last = 0;
     }
+    k->revision = 0;
+    k->revision_next = 0;
 }
 
 /* The Cell object SPAWN made for c, which names c's slot and incarnation
@@ -1526,34 +1614,28 @@ static void cell_tell(struct object* o) {
     }
 }
 
-/* One STARTED or ENDED into e, for the first Cell object c's table names
- * that has an event waiting for c: ENDED once its cell has ended, saying
- * whether it had rung STARTED, else STARTED; named by the handle c holds
- * it by, which in the middle of a move within the table is the slot that
- * stays (cell_holder_leave). */
+/* One STARTED or ENDED into e, for the Cell object of the lowest index
+ * that c's table holds and that has an event waiting for c: ENDED once
+ * its cell has ended, saying whether it had rung STARTED, else STARTED;
+ * named by the handle c holds it by, which in the middle of a move within
+ * the table is the slot that stays (cell_holder_leave). Found in the
+ * object table, whatever c's table holds (sv/cap.c, object_next_told). */
 static void cell_tell_event(struct cell* c, struct sys_event* e) {
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
-        struct cap* k = &c->caps.slots[i];
-        if (k->generation == 0) {
-            continue;
-        }
-        struct object* o = object_at(k->object);
-        if (o->kind != SYS_OBJ_CELL || !o->tell || o->holder != c->index) {
-            continue;
-        }
-        uint64_t handle = o->holder_handle;
-        if (o->ended) {
-            struct sys_ended v = { o->code, o->started ? SYS_ENDED_STARTED : 0 };
-            event_header(e, handle, SYS_EVENT_ENDED, 0, sizeof v);
-            memcpy(e->payload, &v, sizeof v);
-        } else {
-            event_header(e, handle, SYS_EVENT_STARTED, 0, 0);
-        }
-        o->tell = false;
-        c->cell_tells--;
-        return;
+    int64_t i = object_next_told(c->index);
+    if (i < 0) {
+        sv_die("bug: a cell counts Cell events its table does not hold");
     }
-    sv_die("bug: a cell counts Cell events its table does not hold");
+    struct object* o = object_at((uint32_t)i);
+    uint64_t       handle = o->holder_handle;
+    if (o->ended) {
+        struct sys_ended v = { o->code, o->started ? SYS_ENDED_STARTED : 0 };
+        event_header(e, handle, SYS_EVENT_ENDED, 0, sizeof v);
+        memcpy(e->payload, &v, sizeof v);
+    } else {
+        event_header(e, handle, SYS_EVENT_STARTED, 0, 0);
+    }
+    o->tell = false;
+    c->cell_tells--;
 }
 
 /* The cell's own events, in their order: COMMITTED (the flush is done),
@@ -1573,7 +1655,7 @@ static int deliver_own(struct cell* c, struct sys_event* e) {
         c->frame_pending = 0;
         return 1;
     }
-    if (c->revision_count != 0) {
+    if (c->revision_first != 0) {
         revision_event(c, e);
         return 1;
     }
@@ -1616,18 +1698,20 @@ static int deliver_note(struct cell* c, struct sys_event* e) {
 }
 
 /* The message at the head of a queue carries more capabilities than the
- * cell's table has room for: the cell ends, as a fault ends it, since it
- * can no longer take what is sent to it; the message stays for another
- * taker or the close (docs/mailbox.md 5). Decision 18 of docs/mailbox.md
- * 13: the cell, not the run, where before B2 one capability a message
- * ended the run through cell_dead; init's end is still the run's, since
- * nothing could start or hear cells after it (docs/source.md 8), and init
- * ends the run when a role cell ends this way. */
+ * cell's table has free and the table cannot grow by a step for them, at
+ * every index or at its share or the machine's room (cell_cap_reserve):
+ * the cell ends, as a fault ends it, since it can no longer take what is
+ * sent to it; the message stays for another taker or the close
+ * (docs/mailbox.md 5). Decision 18 of docs/mailbox.md 13: the cell, not
+ * the run, where before B2 one capability a message ended the run through
+ * cell_dead; init's end is still the run's, since nothing could start or
+ * hear cells after it (docs/source.md 8), and init ends the run when a
+ * role cell ends this way. */
 static void receiver_full(struct cell* c) {
     cell_out_flush(c);
-    say(c, "capability table full while receiving a message's capabilities: ended\n");
+    say(c, "no room in its capability table for a message's capabilities: ended\n");
     if (c == sv_init_cell) {
-        cell_dead(c, "init's capability table is full");
+        cell_dead(c, "no room in init's capability table");
     }
     if (sv_cell_stop(c->index) < 0) {
         sv_die("bug: a live cell could not be stopped");
@@ -1641,30 +1725,34 @@ static void receiver_full(struct cell* c) {
  * endpoint the cell pulls from with a credit left, closed for receivers
  * and drained, its credits cleared (docs/mailbox.md 2). */
 static int deliver_message(struct cell* c, struct sys_event* e) {
-    struct cap*     holder;
-    struct cap*     closed;
-    struct message* m = oldest_takeable(c, &holder, &closed);
+    struct receiver* r;
+    struct receiver* closed;
+    struct message*  m = oldest_takeable(c, &r, &closed);
     if (m == NULL) {
         if (closed == NULL) {
             return 0;
         }
-        struct receiver* r = cap_receiver(&c->caps, closed);
-        event_header(e, r->pull_handle, SYS_EVENT_CLOSED, 0, sizeof(uint64_t));
+        event_header(e, closed->pull_handle, SYS_EVENT_CLOSED, 0, sizeof(uint64_t));
         memset(e->payload, 0, sizeof(uint64_t));
-        r->credit = 0;
+        closed->credit = 0;
         return 1;
     }
-    if (m->ncaps != 0 && cap_free_count(&c->caps) < m->ncaps) {
+    if (cell_cap_reserve(c, m->ncaps) < 0) {
         receiver_full(c);
         return 0;
     }
-    /* The record of the slot the message is taken through, good to the
+    /* The record of the endpoint the message is taken from, good to the
      * end: it goes with the cell's last slot for the endpoint, and nothing
-     * here takes a slot from c; the capabilities that enter below enter
-     * records of their own, and what the take owes (queue_take) is
-     * delivered after this delivery, not inside it (deliver). */
-    struct receiver* r = cap_receiver(&c->caps, holder);
-    uint64_t endpoint = r->counted ? r->pull_handle : (uint64_t)cap_handle(&c->caps, holder);
+     * here takes a slot from c, nor moves a record, a growth included; the
+     * capabilities that enter below enter records of their own, and what
+     * the take owes (queue_take) is delivered after this delivery, not
+     * inside it (deliver). The event names the record's handle, one of its
+     * slots with RECV (struct receiver, pull_handle). */
+    uint64_t    endpoint = r->pull_handle;
+    struct cap* named = cap_lookup(&c->caps, endpoint, SYS_OBJ_CHANNEL);
+    if (named == NULL || named->object != r->object || (named->rights & SYS_RIGHT_RECV) == 0) {
+        sv_die("bug: a record's handle names no slot of the cell's with RECV on its endpoint");
+    }
     event_header(e, endpoint, SYS_EVENT_MESSAGE, m->seq, (uint32_t)m->size);
     e->ncaps = m->ncaps;
     for (uint32_t i = 0; i < m->ncaps; i++) { /* Bound: SYS_MSG_CAPS */
@@ -1683,7 +1771,7 @@ static int deliver_message(struct cell* c, struct sys_event* e) {
         }
         r->credit--;
     }
-    queue_take(holder->object);
+    queue_take(r->object);
     return 1;
 }
 
@@ -2058,6 +2146,10 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
     if ((s->b & ~(uint64_t)k->rights) != 0 || (s->b & SYS_RIGHT_WRITE) != 0) {
         return SYS_E_RIGHTS;
     }
+    int64_t r = cell_cap_reserve(c, 1); /* k stays where it is: the table never moves */
+    if (r < 0) {
+        return r;
+    }
     return cell_cap_give(c, k->object, (uint32_t)s->b);
 }
 
@@ -2109,8 +2201,9 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
     if (n < 0) {
         return n;
     }
-    if (cap_free_count(&c->caps) == 0) {
-        return SYS_E_FULL; /* no slot for the Cell handle */
+    int64_t r = cell_cap_reserve(c, 1); /* for the Cell handle */
+    if (r < 0) {
+        return r;
     }
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     int64_t        object = sv_cell_spawn(
@@ -2179,41 +2272,60 @@ void cell_committed(struct cell* c, uint64_t generation) {
     deliver_and_wake(c);
 }
 
-/* The REVISION pending for handle, if one is, leaves the table: the handle
- * is leaving the cell, and an event naming it would name nothing. What
- * keeps the table within a cell's live handles. */
-static void revision_forget(struct cell* c, uint64_t handle) {
-    for (uint32_t i = 0; i < c->revision_count; i++) { /* Bound: the table */
-        if (c->revision_handle[i] != handle) {
-            continue;
-        }
-        c->revision_count--;
-        for (uint32_t j = i; j < c->revision_count; j++) { /* Bound: the table */
-            c->revision_handle[j] = c->revision_handle[j + 1];
-            c->revision_generation[j] = c->revision_generation[j + 1];
-        }
+/* The REVISION pending for the slot k, if one is, leaves the list: the
+ * handle is leaving the cell, and an event naming it would name nothing.
+ * What keeps the list within a cell's live handles. Bound: the list, at
+ * most the slots the table made. */
+static void revision_forget(struct cell* c, struct cap* k) {
+    if (k->revision == 0) {
         return;
     }
+    uint32_t index = (uint32_t)(k - c->caps.slots);
+    uint32_t before = 0;
+    uint32_t i = c->revision_first;
+    for (uint32_t n = 0; i != index; n++) {
+        if (i == 0 || n == c->caps.top) {
+            sv_die("bug: a slot's REVISION waits on no list of its cell's");
+        }
+        before = i;
+        i = revision_slot(c, i)->revision_next;
+    }
+    if (before == 0) {
+        c->revision_first = k->revision_next;
+    } else {
+        revision_slot(c, before)->revision_next = k->revision_next;
+    }
+    if (c->revision_last == index) {
+        c->revision_last = before;
+    }
+    k->revision = 0;
+    k->revision_next = 0;
 }
 
-void cell_revision(struct cell* c, uint64_t handle, uint64_t generation) {
+int cell_revision(struct cell* c, uint32_t slot, uint64_t generation) {
     if (c->state == CELL_DONE || c->state == CELL_FREE) {
-        return;
+        return 0;
     }
-    for (uint32_t i = 0; i < c->revision_count; i++) { /* Bound: the table */
-        if (c->revision_handle[i] == handle) {
-            c->revision_generation[i] = generation; /* one event, the newest revision */
-            deliver_and_wake(c);
-            return;
+    struct cap* k = &c->caps.slots[slot];
+    if (slot == 0 || slot >= c->caps.top || generation == 0 || k->generation == 0
+        || object_at(k->object)->kind != SYS_OBJ_SPACE)
+    {
+        sv_die("bug: a REVISION for a slot that is no Space capability's, or of no generation");
+    }
+    if (k->revision == generation) {
+        return 0; /* noted for another window of the handle's */
+    }
+    if (k->revision == 0) { /* at the end of the list */
+        k->revision_next = 0;
+        if (c->revision_last == 0) {
+            c->revision_first = slot;
+        } else {
+            revision_slot(c, c->revision_last)->revision_next = slot;
         }
+        c->revision_last = slot;
     }
-    if (c->revision_count == SYS_CAP_SLOTS) {
-        sv_die("bug: more REVISION events pending than a cell has handles"); /* revision_forget */
-    }
-    c->revision_handle[c->revision_count] = handle;
-    c->revision_generation[c->revision_count] = generation;
-    c->revision_count++;
-    deliver_and_wake(c);
+    k->revision = generation; /* one event, the newest revision */
+    return 1;
 }
 
 void cell_input(struct cell* c, const struct sys_input* r) {
@@ -2545,7 +2657,7 @@ static int64_t op_cell_stop(struct cell* c, const struct sys_slot* s) {
 /* INSPECT (docs/m6.md 6): the records of what d names, into the cell's
  * buffer at b, by the System's holder of READ. */
 static int64_t op_inspect(struct cell* c, const struct sys_slot* s) {
-    if (s->f != 0) {
+    if (s->f != 0 && s->d != SYS_INSPECT_CAPS) {
         return SYS_E_INVALID;
     }
     struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
@@ -2561,7 +2673,7 @@ static int64_t op_inspect(struct cell* c, const struct sys_slot* s) {
     uint8_t* dst = cell_ram_at(c, s->b);
     switch (s->d) {
         case SYS_INSPECT_CELLS:   return inspect_cells(s->e, dst, s->c);
-        case SYS_INSPECT_CAPS:    return inspect_caps(s->e, dst, s->c);
+        case SYS_INSPECT_CAPS:    return inspect_caps(s->e, s->f, dst, s->c);
         case SYS_INSPECT_SPACES:  return inspect_spaces(s->e, dst, s->c);
         case SYS_INSPECT_DISPLAY: return inspect_display(s->e, dst, s->c);
         default:                  return SYS_E_INVALID;
@@ -2805,7 +2917,8 @@ static void cell_drain(struct cell* c) {
 /* What a cell's RAM costs the machine, past the start's count of its first
  * CELL_RAM_START_LEAST blocks (sv/main.c, start_memory): every block it
  * holds after them, its start's and those of the units committed at a
- * first touch, is charged to its slot's share, cell_ram_share blocks, and
+ * first touch, is charged to its slot's share, cell_ram_limit blocks,
+ * with the steps of its cells' capability tables (cell_cap_grow), and
  * promised to the machine's room whole when committed, owed until the
  * host backs it (sv/room.h). A start the share or the room cannot hold is
  * SYS_E_FULL to whoever asked; a first touch is refused to the cell
@@ -2934,12 +3047,14 @@ uint32_t cell_ram_limit(const struct share* share) {
 int64_t cell_ram_start_room(
     uint32_t blocks, const struct share* share, uint32_t limit, uint64_t* bytes) {
     uint32_t past = blocks > CELL_RAM_START_LEAST ? blocks - CELL_RAM_START_LEAST : 0;
-    uint32_t held = share == NULL ? 0 : share->ram;
-    if (past > limit || held > limit - past) {
+    uint64_t want = (uint64_t)past * SYS_BLOCK_SIZE;
+    uint64_t held = share == NULL ? 0 : share_held(share);
+    uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
+    if (want > most || held > most - want) {
         ram_refusals.starts++;
         return SYS_E_FULL;
     }
-    *bytes = (uint64_t)past * SYS_BLOCK_SIZE;
+    *bytes = want;
     return 0;
 }
 
@@ -2958,11 +3073,14 @@ static void ram_charge_start(struct cell* c) {
 }
 
 void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
-    if (from->ram < c->ram_blocks) {
-        sv_die("bug: a cell's RAM moved off a share that does not hold it");
+    uint64_t cap_bytes = cap_table_bytes(&c->caps);
+    if (from->ram < c->ram_blocks || from->cap_bytes < cap_bytes) {
+        sv_die("bug: a cell's RAM or table moved off a share that does not hold it");
     }
     from->ram -= c->ram_blocks;
     to->ram += c->ram_blocks;
+    from->cap_bytes -= cap_bytes;
+    to->cap_bytes += cap_bytes;
 }
 
 /* What the units of c past its first two blocks lack of the host's pages,
@@ -3147,8 +3265,9 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
     uint64_t      size = sys_ram_unit_size(u);
     uint32_t      blocks = (uint32_t)(size / SYS_BLOCK_SIZE);
     struct share* share = cell_share(c);
-    uint32_t      limit = cell_ram_limit(share);
-    if (blocks > limit || share->ram > limit - blocks) {
+    uint64_t      held = share_held(share);
+    uint64_t      most = share_limit(share);
+    if (size > most || held > most - size) {
         ram_refusals.share++;
         ram_refuse(c, e, ram_past_share);
         return;
@@ -3602,6 +3721,17 @@ static void refusals_report(void) {
 
 void cell_report(void) {
     refusals_report();
+    if (cap_tables.top > CAP_STEP || (cap_tables.share | cap_tables.room | cap_tables.index) != 0) {
+        print_str(SV_STDERR, "sv: capability tables: the largest made ");
+        print_u64(SV_STDERR, cap_tables.top);
+        print_str(SV_STDERR, " slots; steps refused: ");
+        print_u64(SV_STDERR, cap_tables.share);
+        print_str(SV_STDERR, " past a slot's share, ");
+        print_u64(SV_STDERR, cap_tables.room);
+        print_str(SV_STDERR, " the machine had no room for, ");
+        print_u64(SV_STDERR, cap_tables.index);
+        print_str(SV_STDERR, " past every index\n");
+    }
     if ((ram_refusals.starts | ram_refusals.share | ram_refusals.room | ram_refusals.host
          | ram_refusals.guard | ram_refusals.stray)
         != 0)

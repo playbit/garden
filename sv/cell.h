@@ -101,6 +101,11 @@ struct cell {
                               /* a cell CELL_START or sv started, and once it is freed */
     uint32_t cell_tells;      /* Cell objects in its table whose holder an event waits */
                               /* for (struct object, tell) */
+    uint32_t display_writes;  /* its slots with WRITE on the Display, with READ on the */
+    uint32_t input_reads;     /* Input and with WRITE on the System, one object each  */
+    uint32_t system_writes;   /* for the run: counted as slots enter and leave, so   */
+                              /* that whether it holds one asks no walk of its table */
+                              /* (sv/cell.c, holder_enter and holder_leave)          */
     uint64_t table[2];        /* named: its table's id, the key of the tables it names */
                               /* (sv/space.c, space_table_id)                         */
     struct vm vm;
@@ -188,13 +193,14 @@ struct cell {
     uint32_t         note_head;
     uint32_t         note_count;
     /* REVISION events waiting (docs/kvr.md 2): one per snapshot handle,
-     * the newest generation, in the order they first came. A handle's
-     * entry goes with the handle when it leaves the table (cap_leave), so
-     * there is at most one per live handle and the table never fills,
-     * whatever a cell does with its queue. */
-    uint64_t revision_handle[SYS_CAP_SLOTS];
-    uint64_t revision_generation[SYS_CAP_SLOTS];
-    uint32_t revision_count;
+     * the newest generation, in the order they first came, a list through
+     * the handles' slots (struct cap, revision and revision_next) from the
+     * first to the last, 0 for none. A handle's entry goes with the handle
+     * when it leaves the table (cap_leave), so there is at most one per
+     * live handle and the list never outgrows the table, whatever a cell
+     * does with its queue. */
+    uint32_t revision_first;
+    uint32_t revision_last;
     /* The Input's holder (docs/m5.md 3): the latest move not yet delivered,
      * and a queue of the rest, oldest first, dropped from the front when full. */
     struct sys_input input_move;
@@ -304,12 +310,25 @@ void cell_first_message(
     uint64_t              size,
     const struct msg_cap* caps,
     uint32_t              ncaps);
+/* c's table has n free slots, at most CAP_STEP, for what the op that asks
+ * is about to give it: grown by a step where it has fewer (cell_cap_grow),
+ * the step charged to the share of the slot c is charged to, which counts
+ * it with the RAM its cells hold against cell_ram_limit, and asked of the
+ * machine's room. 0, or SYS_E_FULL when the table has every index there
+ * is or the share or the machine has no room for the step. Nothing
+ * between the reserve and the op's gives c a capability or takes one.
+ * Inline: every op that gives a capability asks, and most find a slot. */
+int64_t               cell_cap_grow(struct cell* c, uint32_t n);
+static inline int64_t cell_cap_reserve(struct cell* c, uint32_t n) {
+    return c->caps.free >= n ? 0 : cell_cap_grow(c, n);
+}
 /* A capability made for c: a slot with rights on object, the object's and
- * the endpoint's counts of holders kept; its handle, or SYS_E_FULL. */
+ * the endpoint's counts of holders kept; its handle. The slot is reserved
+ * (cell_cap_reserve). */
 int64_t cell_cap_give(struct cell* c, uint32_t object, uint32_t rights);
 /* The capability in from's slot k moves into to's table with its rights,
  * as a sent one does (docs/mailbox.md 5): its handle there. to has room:
- * a cell that is not running yet. */
+ * a cell that is not running yet, whose first step is free. */
 int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to);
 /* The binary at path in a Memory object of the pool, READ for whoever gets
  * it, its bytes at *size: the object's index. Terminates sv with a message
@@ -365,8 +384,8 @@ void cell_ram_check(void);
  * the host: the bytes the host has no page for in every live cell's
  * blocks past its first two that a recount has not found whole. */
 uint64_t cell_ram_recount(void);
-/* At a spawn, c's charge moved from its own slot's share to the
- * spawner's (sv/main.c, sv_cell_spawn). */
+/* At a spawn, c's charge of RAM and of its table's steps moved from its
+ * own slot's share to the spawner's (sv/main.c, sv_cell_spawn). */
 void cell_ram_recharge(struct cell* c, struct share* from, struct share* to);
 
 /* Is [ipa, ipa + len) inside the first GiB of c's RAM as committed: the
@@ -401,10 +420,13 @@ void cell_committed(struct cell* c, uint64_t generation);
 /* A frame the cell presented is on screen (docs/m4.md 2): the
  * SYS_EVENT_FRAME event, like cell_committed. */
 void cell_frame(struct cell* c, uint64_t frame, uint64_t when_ns);
-/* A space c maps as a snapshot through handle committed generation
- * (docs/kvr.md 2): one SYS_EVENT_REVISION per handle pending, with the
- * newest generation, like cell_committed. Under the lock. */
-void cell_revision(struct cell* c, uint64_t handle, uint64_t generation);
+/* A space c maps as a snapshot through the handle in its table's slot
+ * committed generation (docs/kvr.md 2): one SYS_EVENT_REVISION per handle
+ * pending, with the newest generation. 1 when that is news to the cell,
+ * which cell_deliver then gives it once all of its windows are noted, so
+ * that a handle with two windows onto the space is told once; 0 when it
+ * was noted already or c has ended. Under the lock. */
+int cell_revision(struct cell* c, uint32_t slot, uint64_t generation);
 /* An input record for its holder c (docs/m5.md 3): a move replaces the one
  * pending, the rest queue; delivered as SYS_EVENT_INPUT, c woken. Under the lock. */
 void cell_input(struct cell* c, const struct sys_input* r);

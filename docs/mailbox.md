@@ -353,18 +353,22 @@ sequenceDiagram
   `sv/cap.h`: how many of the cell's slots hold RECV on the endpoint,
   whether the cell is counted there, its credits, and the handle the
   event names, the latest pull's for a counted cell, and for a standing
-  cell the first slot in table order that names the endpoint. A cell
-  that holds two handles on one endpoint, or twenty, is one taker with
-  one credit count. The record is made with the cell's first slot for
-  the endpoint and goes with its last.
+  cell its first slot for the endpoint; when that slot leaves the table,
+  another of the cell's slots for the endpoint, which the record lists,
+  so that no event names a handle the cell no longer holds. A cell that
+  holds two handles on one endpoint, or twenty, is one taker with one
+  credit count. The record is made with the cell's first slot for the
+  endpoint and goes with its last.
 - **The record lives in the receiving cell**, in its capability table,
   which has one for each slot: a cell holds RECV on no more endpoints
   than it has slots, so what bounds a cell's records is its table, and
   an endpoint has any number of capabilities with RECV and of cells
   holding them. Every slot with RECV on an endpoint names its cell's
-  record, so a cell that walks its own table, as a delivery does, and an
-  op on a handle reach the record without a search. A record never
-  moves while it is in use.
+  record, so that an op on a handle reaches the record without a search,
+  and the record lists those slots. The cell's records in use are a list
+  of the cell's, which a delivery walks for the oldest message the cell
+  may take: one record an endpoint the cell takes from, whatever else
+  its table holds. A record never moves while it is in use.
 - **The endpoint lists its receivers' records**, in the order of the
   cells' indices, linked both ways through the records, with their
   count. A slot that enters a table finds its cell's record, or the
@@ -413,9 +417,11 @@ flowchart LR
   handle's that never includes WRITE, c to f = 0. Result = a new handle in
   the same cell to the same object with those rights and no mapping, or
   `SYS_E_RIGHTS` for rights the handle lacks or WRITE, `SYS_E_FULL` with
-  no free slot. The counts of a Channel endpoint grow by the clone's
-  rights. This is the language's `clone h`, and the way to a READ-only
-  handle.
+  no free slot and none a step of the table can give: past every index,
+  or where the slot's share or the machine's room has not the step
+  (`cell/sys.h`, `SYS_CAP_SLOTS`). The counts of a Channel endpoint grow
+  by the clone's rights. This is the language's `clone h`, and the way to
+  a READ-only handle.
 - **`MSG_SEND` moves.** Every handle in the message is validated before
   anything moves, so a bad one refuses the whole send and nothing is half
   sent; then each capability leaves the sender's table with its rights as
@@ -718,8 +724,9 @@ flowchart TB
   CLOSED notes wait in a ring of `SYS_SENDS_PENDING_MAX` in `struct cell`,
   bounded by the pending count they come from; the CLOSED of a credited
   receiver needs no note, since the endpoint's state (closed, empty, a
-  credit) is the event until `deliver` emits it. The scan of the table
-  at a doorbell is measured (section 10).
+  credit) is the event until `deliver` emits it. The walk of the cell's
+  records at a doorbell is measured (section 10, and
+  docs/measurements/cap-table-growth.md).
 - **The cascade.** A count reaching zero for RECV on E marks E for
   discard; a loop takes marked endpoints one at a time until none is
   marked, releasing each queued message's capabilities, which may mark
@@ -973,5 +980,6 @@ Each is a `Decision:` comment at the place in the code.
     transit, which a program of two cells meets by sending clones of one
     `rchan` faster than they are read, and which one holder can use up
     for another. In the cell, the bound is the table's, which a cell has
-    always had: `CAP_CLONE` is refused for a full table and for nothing
-    else (section 4).
+    always had: `CAP_CLONE` is refused for a full table, one that cannot
+    grow by a step past every index or its slot's share or the machine's
+    room, and for nothing else (section 4).

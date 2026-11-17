@@ -212,15 +212,19 @@
 
 /* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
 
-/* Slots per cell, and objects in all of sv; both tables are allocated at
- * startup. A slot is retired by CAP_DROP and filled again under another
- * generation (SYS_HANDLE); an object lives while a capability names it, in
- * a table or in a queued message, and its entry is the next object's after
- * that.
- * 256 and 1024: spaces are few even when blocks are many (docs/m2.md 5),
- * every cell may hold a handle to each, and a slot's share below is an
- * eighth of the table. */
-#define SYS_CAP_SLOTS   256
+/* The slots a cell's table grows to, and the objects in all of sv. A
+ * table starts with a step of slots and grows a step at a time as its
+ * cell takes capabilities, each step charged to its slot's share of RAM
+ * (sv/cap.h, CAP_STEP), and gives them back at the cell's end: 65,536,
+ * every index a handle has (SYS_HANDLE), so 65,535 capabilities at once,
+ * slot 0 being none, where the share has room; a network server holds a
+ * handle a connection. The object table is allocated at startup. A slot is
+ * retired by CAP_DROP and filled again under another generation
+ * (SYS_HANDLE); an object lives while a capability names it, in a table or
+ * in a queued message, and its entry is the next object's after that.
+ * 1024 objects: spaces are few even when blocks are many (docs/m2.md 5),
+ * and a slot's share below is an eighth of the table. */
+#define SYS_CAP_SLOTS   65536
 #define SYS_OBJECTS_MAX 1024
 /* A slot's share of the table: the objects its cells' ops made (MEM_CREATE
  * one, CHANNEL_CREATE two, SPAWN one and a named spawn's table one, the
@@ -248,11 +252,11 @@
  * generation again. The generation catches a use after a drop, which no
  * correct program makes, and nothing ends for its going round: a table is
  * never out of generations, whatever another cell sends it. 16 bits of
- * index: tables of up to 65,535 capabilities, where SYS_CAP_SLOTS is 256
- * today. 47 bits of generation: a cell that does nothing but CAP_CLONE and
- * CAP_DROP, 86 ns a pair (docs/measurements/handle-wrap.md), goes round in
- * 140 days; a program that keeps a handle's value after the handle left
- * the cell may take a later capability for it then. */
+ * index: a table's 65,535 capabilities (SYS_CAP_SLOTS). 47 bits of
+ * generation: a cell that does nothing but CAP_CLONE and CAP_DROP, 86 ns
+ * a pair (docs/measurements/handle-wrap.md), goes round in 140 days; a
+ * program that keeps a handle's value after the handle left the cell may
+ * take a later capability for it then. */
 #define SYS_HANDLE_INDEX_BITS         16
 #define SYS_HANDLE_GENERATION_MAX     ((SYS_U64(1) << 47) - 1)
 #define SYS_HANDLE(generation, index) (((generation) << SYS_HANDLE_INDEX_BITS) | (index))
@@ -832,17 +836,21 @@
                                   /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
                                   /* e = for CELLS and SPACES the index to      */
                                   /* start from, for CAPS the cell's index, for */
-                                  /* DISPLAY a rectangle. As many whole records */
-                                  /* as fit, in the order of their indices      */
-                                  /* (docs/m6.md 6). result = their count, for  */
-                                  /* CELLS and SPACES 0 when there is none at   */
-                                  /* or above e, which ends a listing;          */
-                                  /* SYS_E_INVALID when the buffer holds none   */
-                                  /* or e names no cell's table.                */
+                                  /* DISPLAY a rectangle; f = for CAPS the slot */
+                                  /* to start from, else 0. As many whole       */
+                                  /* records as fit, in the order of their      */
+                                  /* indices (docs/m6.md 6). result = their     */
+                                  /* count, for CELLS, CAPS and SPACES 0 when   */
+                                  /* there is none from where the page starts,  */
+                                  /* which ends a listing; SYS_E_INVALID when   */
+                                  /* the buffer holds none or e names no cell's */
+                                  /* table.                                     */
 #define SYS_INSPECT_CELLS 1       /* a struct sys_inspect_cell per slot in use   */
                                   /* with an index of e or above: the next page  */
                                   /* starts at the last record's index + 1       */
-#define SYS_INSPECT_CAPS   2      /* a struct sys_inspect_cap per capability     */
+#define SYS_INSPECT_CAPS 2        /* a struct sys_inspect_cap per capability     */
+                                  /* in a slot of f or above: the next page      */
+                                  /* starts at the last record's slot + 1        */
 #define SYS_INSPECT_SPACES 3      /* a struct sys_inspect_space per space, from  */
                                   /* the store's e-th: the next page starts at   */
                                   /* e + the count                               */
@@ -881,7 +889,10 @@
                                   /* handle to the same object with those rights  */
                                   /* and no mapping; SYS_E_RIGHTS for rights the  */
                                   /* handle lacks or WRITE; SYS_E_FULL with no    */
-                                  /* free slot (docs/mailbox.md 5).               */
+                                  /* free slot and none a step of the table can   */
+                                  /* give: past every index, or the slot's share  */
+                                  /* or the machine's room has not the step       */
+                                  /* (SYS_CAP_SLOTS; docs/mailbox.md 5).          */
 #define SYS_OP_SPAWN 27           /* a = the entry index, b = payload IPA, c =    */
                                   /* its size, d = IPA of a uint64_t handles[e]   */
                                   /* or 0, e = their count, as MSG_SEND's; f = 0, */
@@ -1135,8 +1146,12 @@
                                /* the table is spent, the host refused a new   */
                                /* cell, or the machine has not the memory for  */
                                /* a cell, a Memory object or a block to map,   */
-                               /* or a start's RAM passes its slot's share     */
-                               /* (docs/m6.md 5); sv never waits for one       */
+                               /* or a start's RAM passes its slot's share, or */
+                               /* a capability table has no free slot and      */
+                               /* cannot grow by a step: at every index, past  */
+                               /* its slot's share or the machine's room       */
+                               /* (SYS_CAP_SLOTS; docs/m6.md 5); sv never      */
+                               /* waits for one                                */
 #define SYS_E_RIGHTS (-6)      /* the handle lacks the right the op needs, or  */
                                /* a clone asks for rights its handle lacks or  */
                                /* for WRITE                                    */

@@ -178,16 +178,17 @@ flowchart LR
   object (`holds`), and of a cell's table what each capability names
   (docs/m6.md 6). So the replicator joins: the spaces' records, a page
   at a time, give each store's object and its holds; its own table,
-  one `SYS_INSPECT_CAPS`, gives the capabilities of its own to take
-  off, the watches and its own heap's and store's; what is left is
-  held by another, in a table or on its way inside a message, and only
-  then are the owners' tables asked for, one `SYS_INSPECT_CAPS` each:
+  a page of `SYS_INSPECT_CAPS` at a time, gives the capabilities of its
+  own to take off, the watches and its own heap's and store's; what is
+  left is held by another, in a table or on its way inside a message,
+  and only then are the owners' tables asked for, a page at a time each:
   the owner of the lowest index with a capability to the object is the
   one, and when none has one the holder has no sync Channel. The look
   is once for a step of the turn, that is before each OPEN, and not
-  kept across a pull, since cells start and end meanwhile: two
-  `INSPECT`s a step while no other cell holds a store wanted, and one
-  more for every owner when one does. The exclusion rule (section 2)
+  kept across a pull, since cells start and end meanwhile: a page of
+  spaces and a page of the replicator's table and the empty one that
+  ends each a step while no other cell holds a store wanted, and the
+  pages of every owner's table when one does. The exclusion rule (section 2)
   is `sv`'s own and is what makes the answer safe to act on: a holder
   that came after the look meets `SYS_E_BUSY`, or the replicator does.
   The join's two looks are of two moments too, so the count can come

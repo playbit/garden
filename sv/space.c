@@ -792,7 +792,10 @@ static void window_release(struct cell* c, uint32_t w) {
 
 void space_release_cap(struct cell* c, uint32_t cap_index) {
     locked();
-    for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
+    /* Bound: the windows below the cell's top, every window in use, which
+     * window_release lowers as it goes: none at a cell's end, after
+     * space_release_cell, however many Space capabilities leave then. */
+    for (uint32_t w = 0; w < c->space_window_top; w++) {
         if (c->windows[w].space != NONE && c->windows[w].cap == cap_index) {
             window_release(c, w);
         }
@@ -843,8 +846,9 @@ void space_discard(uint32_t space) {
  * at its start. SYS_E_FULL with no slot in the table, before an object is
  * made that nothing would hold, or with no room for the object. */
 static int64_t new_handle(struct cell* c, uint32_t space, uint32_t rights, int own) {
-    if (cap_free_count(&c->caps) == 0) {
-        return SYS_E_FULL;
+    int64_t r = cell_cap_reserve(c, 1);
+    if (r < 0) {
+        return r;
     }
     int64_t obj = object_find_space(space);
     if (obj < 0) {
@@ -889,7 +893,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(c, s->c, 2 * sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
-    if (cap_free_count(&c->caps) == 0 || objects_room(cell_share(c)) == 0) {
+    if (objects_room(cell_share(c)) == 0 || cell_cap_reserve(c, 1) < 0) {
         return SYS_E_FULL; /* before the store has an entry nobody holds */
     }
     uint64_t id[2];
@@ -924,30 +928,22 @@ static int replicator_writes(uint32_t space) {
 
 /* Whether a live cell other than c holds a capability to the space, or
  * one waits in a queued message, which its receiver will hold
- * (docs/mailbox.md 2: in transit counts as held). A walk of every live
- * cell's table, 8 KiB a cell: asked by the replicator alone, once for
- * each writable map it makes, and 4 MiB to read beside 500 cells, about
- * half a millisecond by the Mac's memory, not measured. */
+ * (docs/mailbox.md 2: in transit counts as held). The space's object
+ * counts both, a capability in every table and one in transit, nothing of
+ * sv's own (struct object, holds; a cell that ends has dropped its every
+ * slot when it is CELL_DONE): another holds it where the count passes c's
+ * own capabilities to it. Bound: c's table, the replicator's own, and no
+ * other cell's; asked once for each writable map the replicator makes. */
 static int held_by_other(const struct cell* c, uint32_t space) {
     int64_t obj = object_find_space(space);
     if (obj < 0) {
         return 0;
     }
-    if (object_in_transit((uint32_t)obj)) {
-        return 1;
+    uint32_t own = 0;
+    for (uint32_t i = 1; i < c->caps.top; i++) { /* Bound: the slots c's table made */
+        own += c->caps.slots[i].generation != 0 && c->caps.slots[i].object == (uint32_t)obj;
     }
-    for (uint32_t k = 0; k < sv_cell_count; k++) {
-        const struct cell* o = sv_cell(k);
-        if (o == c || o->state == CELL_FREE || o->state == CELL_DONE) {
-            continue;
-        }
-        for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
-            if (o->caps.slots[i].generation != 0 && o->caps.slots[i].object == (uint32_t)obj) {
-                return 1;
-            }
-        }
-    }
-    return 0;
+    return object_at((uint32_t)obj)->holds > own;
 }
 
 int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
@@ -1518,29 +1514,27 @@ static void commit_write(uint32_t count) {
 /* Every handle with a snapshot window onto one of these spaces hears that
  * the space committed (docs/kvr.md 2): one REVISION per such handle per
  * cell, naming it, so that a cell holding a watch and a session on one
- * space hears for each, and keys what it does by the handle. */
+ * space hears for each, and keys what it does by the handle. A cell's
+ * windows are noted first and the cell is delivered to once, so that a
+ * handle of two windows is told once (cell_revision). */
 static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generation) {
-    _Static_assert(SYS_CAP_SLOTS % 64 == 0, "a bit per capability slot, in whole words");
     for (uint32_t k = 0; k < sv_cell_count; k++) { /* Bound: the slots, "The walks" above */
         struct cell* c = sv_cell(k);
-        uint64_t     told[SYS_CAP_SLOTS / 64] = { 0 }; /* a bit per capability: told once */
+        int          told = 0;
         for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
             if (win->unit == NONE || (win->flags & WINDOW_SNAPSHOT) == 0) {
                 continue;
             }
-            uint32_t ci = win->cap;
-            if ((told[ci / 64] & (SYS_U64(1) << (ci % 64))) != 0) {
-                continue;
-            }
             for (uint32_t i = 0; i < n; i++) {
                 if (spaces[i] == win->space) {
-                    told[ci / 64] |= SYS_U64(1) << (ci % 64);
-                    cell_revision(
-                        c, (uint64_t)cap_handle(&c->caps, &c->caps.slots[ci]), generation);
+                    told |= cell_revision(c, win->cap, generation);
                     break;
                 }
             }
+        }
+        if (told) {
+            cell_deliver(c);
         }
     }
 }

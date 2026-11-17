@@ -16,8 +16,9 @@
  *
  *   ./run.sh incognito=1 _build/tests/hog.bin _build/tests/neighbour.bin
  *
- * 4 MiB a piece first, so that the handles, at most SYS_CAP_SLOTS - 1,
- * are not what runs out before the memory does. */
+ * 4 MiB a piece first, so that the objects, at most SYS_OBJECTS_SHARE
+ * for the cells of a share, are not what runs out before the memory
+ * does. */
 #include "cell/cell.h"
 
 #define PIECE (4 * 1024 * 1024)
@@ -41,7 +42,7 @@ static void put_u64(uint64_t v) {
     cell_write(buf + i, sizeof buf - i);
 }
 
-static int64_t  held[SYS_CAP_SLOTS];
+static int64_t  held[SYS_OBJECTS_SHARE];
 static uint64_t held_count;
 
 /* Objects of size until sv refuses or the handles are spent: how many,
@@ -65,8 +66,8 @@ static uint64_t take(uint64_t size, uint64_t handles, int64_t* refusal) {
  * SYS_E_FULL. */
 static int take_all(uint64_t* pieces, uint64_t* crumbs) {
     int64_t r;
-    *pieces = take(PIECE, SYS_CAP_SLOTS / 2, &r);
-    *crumbs = r == SYS_E_FULL ? take(CRUMB, SYS_CAP_SLOTS / 4, &r) : 0;
+    *pieces = take(PIECE, SYS_OBJECTS_SHARE / 2, &r);
+    *crumbs = r == SYS_E_FULL ? take(CRUMB, SYS_OBJECTS_SHARE / 4, &r) : 0;
     put_str("hog: ");
     put_u64(*pieces);
     put_str(" objects of 4 MiB and ");
@@ -89,9 +90,9 @@ static void spawned(void) {
     int64_t out = (int64_t)e->caps[0];
     cell_event_done();
     int64_t  r;
-    uint64_t kib = take(PIECE, SYS_CAP_SLOTS / 2, &r) * (PIECE / 1024);
+    uint64_t kib = take(PIECE, SYS_OBJECTS_SHARE / 2, &r) * (PIECE / 1024);
     if (r == SYS_E_FULL) {
-        kib += take(CRUMB, SYS_CAP_SLOTS / 4, &r) * (CRUMB / 1024);
+        kib += take(CRUMB, SYS_OBJECTS_SHARE / 4, &r) * (CRUMB / 1024);
     }
     if (r != SYS_E_FULL || cell_msg_send(out, &kib, sizeof kib, NULL, 0, 0) != 0) {
         put_str("hog: a spawned cell that was not refused, or could not say so\n");

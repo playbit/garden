@@ -1,9 +1,11 @@
 /* sv/cap.h: objects and capability tables. docs/m1.md 2.1, docs/mailbox.md.
  *
- * Fixed tables, allocated at startup. An object lives while a capability
- * names it: in a cell's table, inside a queued message, or one sv keeps
- * for itself. When the last one is destroyed the object is freed: its
- * entry, and a Memory object's units of the pool, are the next object's.
+ * The object table is fixed, allocated at startup; a cell's capability
+ * table grows as its cell takes capabilities (struct cap_table). An
+ * object lives while a capability names it: in a cell's table, inside a
+ * queued message, or one sv keeps for itself. When the last one is
+ * destroyed the object is freed: its entry, and a Memory object's units of
+ * the pool, are the next object's.
  * What a cell's ops make is charged to a slot until it is freed, the
  * cell's own or for a spawned cell the one its spawner is charged to
  * (sv/sv.h, cell_share),
@@ -35,22 +37,35 @@
  *
  * A record is in use while recv_held != 0 or counted: a cell is counted
  * before it holds a slot only where sv says so (endpoint_count_ahead). In
- * use, it is in its endpoint's list, and every slot of the table with RECV
- * on the endpoint names it (struct cap, receiver). It never moves: a
- * pointer to it is good until the cell's last slot for the endpoint
- * leaves, when it is free again, zero, on the table's free list through
- * next. */
+ * use, it is in its endpoint's list and in its cell's (struct cap_table,
+ * records_first), which a delivery walks for the oldest message the cell
+ * may take, so that a delivery costs the endpoints the cell takes from and
+ * not the capabilities it holds; and every slot of the table with RECV on
+ * the endpoint names it (struct cap, receiver) and is in its list of
+ * slots, so that the handle its events name moves to another of them,
+ * without a search, when that slot leaves. It never moves: a pointer to it
+ * is good until the cell's last slot for the endpoint leaves, when it is
+ * free again, zero, on the table's free list through next. */
 struct receiver {
     struct receiver* next; /* the endpoint's next, of a cell above this one; NULL: the last */
     struct receiver* prev; /* the one before, of a cell below; NULL: the first */
-    uint64_t         pull_handle; /* the handle a counted cell's events name: its latest pull's */
-    uint32_t         object;      /* the endpoint */
-    uint32_t         cell;        /* the cell's index */
-    uint8_t          recv_held;   /* the cell's slots with RECV on the endpoint */
-    uint8_t          counted;     /* 1: it takes a message only against a credit */
-    uint8_t          credit;      /* the messages it may still take, 0..SYS_CQ_ENTRIES */
-    uint8_t          reserved;    /* 0 */
+    /* The handle the cell's events on the endpoint name: its latest pull's
+     * once it is counted, and before, standing, its first slot's for the
+     * endpoint; when that slot leaves, another of slots, the list's first;
+     * 0 with no slot. Always a slot of slots while there is one. */
+    uint64_t pull_handle;
+    uint32_t object;    /* the endpoint */
+    uint32_t cell;      /* the cell's index */
+    uint16_t recv_held; /* the cell's slots with RECV on the endpoint */
+    uint8_t  counted;   /* 1: it takes a message only against a credit */
+    uint8_t  credit;    /* the messages it may still take, 0..SYS_CQ_ENTRIES */
+    uint32_t slots;     /* the slots with RECV on the endpoint, a list through them (struct */
+                        /* cap, recv_next and recv_prev): the first's index, 0 for none */
+    uint32_t cell_next; /* the cell's records in use, a list: 1 + the index of the next in */
+    uint32_t cell_prev; /* the table's records, and of the one before; 0 for none */
 };
+_Static_assert(SYS_CAP_SLOTS - 1 <= UINT16_MAX, "a record counts every slot of its table");
+_Static_assert(sizeof(struct receiver) == 48, "a record is 48 bytes");
 
 /* What the cells charged to one slot made and is not freed yet: the
  * slot's own cells, but for the spawned ones, and the cells spawned under
@@ -73,6 +88,9 @@ struct share {
     uint32_t ram_named; /* the most ram may be, in blocks, when the CELL_START that began */
                         /* in the slot named one; 0 for the default (sv/cell.c, */
                         /* cell_ram_limit) */
+    uint64_t cap_bytes; /* bytes of its cells' capability tables past their first step */
+                        /* (cap_table_bytes), counted with ram against the slot's limit */
+                        /* (sv/cell.c, cell_cap_grow), until each cell ends */
 };
 
 /* The owner of an object sv made for itself: charged to no slot. */
@@ -152,57 +170,128 @@ struct queue {
     uint32_t       count; /* 0..SYS_CHANNEL_DEPTH */
 };
 
+/* A slot of a cell's table. Free, generation 0, it is on the table's free
+ * list, object naming the next free slot. In use, two words are the kind's
+ * own: a Memory capability's mapping, a Space capability's REVISION
+ * waiting for the cell (sv/cell.c, "REVISION events"), and a Channel
+ * capability's place in its record's list of slots with RECV, so that a
+ * slot is 32 bytes, as before it held the second. */
 struct cap {
     uint64_t generation; /* 0: the slot is free; else the generation in the handle */
-    uint32_t object;     /* index into the object table */
+    uint32_t object;     /* index into the object table; free: the next free slot, 0 for none */
     uint32_t rights;     /* SYS_RIGHT_* */
-    uint64_t mapped_ipa; /* Memory: where MEM_MAP put it in this cell, 0 if not yet */
-    uint32_t memslot;    /* Memory: the memslot of that mapping */
-    uint32_t receiver;   /* an endpoint held with RECV: 1 + the index of the cell's record */
-                         /* of it in the table's receivers; 0 for every other slot */
+    union {
+        uint64_t mapped_ipa; /* Memory: where MEM_MAP put it in this cell, 0 if not yet */
+        uint64_t revision;   /* Space: the generation of the REVISION waiting, 0 for none */
+        struct {
+            uint32_t recv_next; /* Channel with RECV: the next and the one before in its */
+            uint32_t recv_prev; /* record's slots (struct receiver), indices, 0 for none */
+        };
+    };
+    union {
+        uint32_t memslot;       /* Memory: the memslot of that mapping */
+        uint32_t revision_next; /* Space: the slot whose REVISION waits after this one's; 0 */
+    };
+    uint32_t receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
+                       /* of it in the table's records; 0 for every other slot */
 };
+_Static_assert(sizeof(struct cap) == 32, "a slot is 32 bytes");
 
 /* The endpoints a cell may be counted on at once before it holds them
  * (endpoint_count_ahead). 3: the ports' ends, which init is counted on at
  * boot (sv/main.c, give_port, which asserts that the ports are no more). */
 #define CAP_AHEAD_MAX 3
 
-/* A table's records (struct receiver): one for each slot that can hold a
- * capability, since a cell holds RECV on no more endpoints than it has
- * slots, and one for each endpoint it may be counted on ahead of a slot.
- * So a slot that enters finds a free record, and what bounds a cell's
- * records is its table. */
-#define CAP_RECEIVERS (SYS_CAP_SLOTS - 1 + CAP_AHEAD_MAX)
+/* What a table grows by: slots, and records with them. 128 slots are a
+ * page of 4 KiB and their records 6 KiB: a cell of a few capabilities,
+ * which most are, keeps its first step for life, and a cell of thousands
+ * takes 10 KiB of its slot's share for 128 more. The share counts a step's
+ * bytes: on a host of 16 KiB pages a step shares its pages with the steps
+ * beside it, and the host backs up to a page more of slots and of records
+ * than the share counts. */
+#define CAP_STEP       128
+#define CAP_STEP_BYTES (CAP_STEP * (sizeof(struct cap) + sizeof(struct receiver)))
+_Static_assert(SYS_CAP_SLOTS % CAP_STEP == 0, "a table's steps reach every index there is");
+/* The records a table has at most (struct receiver): one for each slot
+ * that can hold a capability, since a cell holds RECV on no more endpoints
+ * than it holds slots, and one for each endpoint it may be counted on
+ * ahead of a slot. A table of top slots has top - 1 + CAP_AHEAD_MAX,
+ * grown with its slots, so that a slot that enters finds a free record,
+ * and what bounds a cell's records is its table. */
+#define CAP_RECORDS_MAX (SYS_CAP_SLOTS - 1 + CAP_AHEAD_MAX)
 
+/* A cell's capability table. Its slots and records are its cell slot's
+ * span of one region that sv maps at its start (cap_tables_init), room
+ * for SYS_CAP_SLOTS slots and CAP_RECORDS_MAX records, of which the host
+ * backs what the table has grown into: so the table never moves, and a
+ * pointer to a slot or a record is good while it is in use, whatever the
+ * table grows by meanwhile. top slots are made: a step at the cell's
+ * start, then a step more where too few are free for what an op is about
+ * to make (sv/cell.c, cell_cap_grow). Nothing reads past them. No step
+ * goes back while the cell lives: a cell that once held tens of thousands
+ * of capabilities, or was sent them, keeps their steps charged to its
+ * slot's share until it ends (cap_table_end). */
 struct cap_table {
-    struct cap       slots[SYS_CAP_SLOTS]; /* slot 0 is never used: index 0 is invalid */
-    uint64_t         next_generation;      /* 1..SYS_HANDLE_GENERATION_MAX, then 1 again */
-    struct receiver  receivers[CAP_RECEIVERS];
-    struct receiver* receiver_free; /* the free records, through next; NULL for none */
-    uint32_t         ahead;         /* records in use that no slot names yet, 0..CAP_AHEAD_MAX */
+    struct cap*      slots;   /* SYS_CAP_SLOTS of room; slot 0 is never used: index 0 is invalid */
+    struct receiver* records; /* CAP_RECORDS_MAX of room */
+    uint32_t         top;     /* slots made, a multiple of CAP_STEP; 0 before the first start */
+    uint32_t         free;    /* the free slots of those, 0..top - 1 */
+    uint32_t         free_first;      /* the free slots, the last dropped first, through object */
+                                      /* (struct cap); 0 for none */
+    uint32_t ahead;                   /* records in use that no slot names yet, 0..CAP_AHEAD_MAX */
+    uint32_t records_first;           /* the records in use, a list through cell_next: 1 + */
+                                      /* the first's index; 0 for none */
+    uint64_t         next_generation; /* 1..SYS_HANDLE_GENERATION_MAX, then 1 again */
+    struct receiver* receiver_free;   /* the free records, through next; NULL for none */
 };
 
-/* Every slot and every record free. No record of the table is in use: an
- * endpoint would list it still. */
+/* The cell's records in use (struct receiver), a list: the first, and the
+ * one after r; NULL past the last. Bound a walk by the records made. */
+static inline struct receiver* cap_records_first(struct cap_table* t) {
+    return t->records_first == 0 ? NULL : &t->records[t->records_first - 1];
+}
+static inline struct receiver* cap_records_next(struct cap_table* t, const struct receiver* r) {
+    return r->cell_next == 0 ? NULL : &t->records[r->cell_next - 1];
+}
+
+/* The region of every cell slot's table, mapped at sv's start: address
+ * space the host backs a page at a time where tables grow, never with a
+ * huge page. -1 after printing why, if the host refuses. */
+int64_t cap_tables_init(void);
+/* The table of cell slot index: its span of the region, where the slot is
+ * made (sv/main.c, slot_make). Nothing made yet: top 0. */
+void cap_table_place(struct cap_table* t, uint32_t index);
+/* A cell's start: the first step, every slot and every record free. No
+ * record of the table is in use: an endpoint would list it still. */
 void cap_table_init(struct cap_table* t);
+/* A step more: CAP_STEP slots and their records, each written as it goes
+ * onto its free list, which has the host back their pages here. 0, or
+ * SYS_E_FULL when the table has every index there is. The caller asked
+ * the slot's share and the machine's room for CAP_STEP_BYTES. */
+int64_t cap_table_grow(struct cap_table* t);
+/* What the table holds past its first step, in bytes: its part of its
+ * slot's share. */
+uint64_t cap_table_bytes(const struct cap_table* t);
 /* A cell's end, after its every slot left: what it was counted on ahead of
  * a capability that never came is forgotten, and then no slot is in use,
- * no record is, and every record is on the free list. */
+ * no record is, and every record is on the free list. The pages past the
+ * first step go back to the host, and the table is its first step again,
+ * which the next cell's start writes anew. */
 void cap_table_end(struct cap_table* t);
-/* Free slots left. */
-uint32_t cap_free_count(const struct cap_table* t);
-/* A free slot naming object with rights: its handle, or SYS_E_FULL. The
- * slot alone: the object's counts are object_hold's and the cell's
- * record of an endpoint is endpoint_enter's. */
+/* A free slot naming object with rights: its handle. The slot alone: the
+ * object's counts are object_hold's and the cell's record of an endpoint
+ * is endpoint_enter's. The caller made sure of the slot
+ * (sv/cell.c, cell_cap_grow): none free is a bug. */
 int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights);
 /* The slot a handle names, if the handle is well formed, current and names
  * an object of the given kind (0: any kind). NULL otherwise. */
 struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind);
 /* The handle of a slot of t. */
 int64_t cap_handle(const struct cap_table* t, const struct cap* c);
-/* Retires the slot: its handle is refused until the table has gone round
- * and filled the slot at its generation again (cell/sys.h, SYS_HANDLE). */
-void cap_drop(struct cap* c);
+/* Retires the slot onto t's free list: its handle is refused until the
+ * table has gone round and filled the slot at its generation again
+ * (cell/sys.h, SYS_HANDLE). */
+void cap_drop(struct cap_table* t, struct cap* c);
 
 /* Maps the Memory pool. -1 after printing why, if the host refuses. */
 int64_t objects_init(void);
@@ -243,6 +332,10 @@ int64_t object_find_space(uint32_t space);
 /* The Space object with the lowest index of from or above, or -1: every
  * Space object, each once, in a walk of the table from 0. */
 int64_t object_next_space(uint32_t from);
+/* The Cell object of the lowest index that the cell holder's table holds
+ * and that has an event waiting for it (struct object, tell), or -1: a
+ * walk of the object table, whatever the holder's table holds. */
+int64_t object_next_told(uint32_t holder);
 /* A new object for a space: its index, or SYS_E_FULL. */
 int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share);
 /* The objects for the display (docs/m4.md 2), the input (docs/m5.md 3) and
@@ -332,9 +425,6 @@ uint32_t reach_unreached(uint32_t* out);
 /* Whether the entry at index, any index of the table, is an endpoint that
  * counts a receiver; 0 also for an entry that is free. */
 int endpoint_receiving(uint32_t index);
-/* Whether a capability to object waits inside a queued message of any
- * endpoint: in transit, held by nobody's table (docs/mailbox.md 2). */
-int object_in_transit(uint32_t object);
 /* The next message sequence number: send order across every endpoint. */
 uint64_t message_seq_next(void);
 /* Appends a message: the payload and the capabilities are copied now, the

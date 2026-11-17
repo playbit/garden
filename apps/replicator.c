@@ -17,16 +17,11 @@
 /* The owners at once: the cells whose sync Channels the replicator holds,
  * each found by its cell's index, which is a key and no place (owner_of).
  * As many as the stores it follows: an owner is there for a pull into a
- * store its cell holds, and a cell has one default store. With the
- * watches they leave half of the replicator's capability table free. An
- * OWNER past them is refused with a line (owner_add). */
+ * store its cell holds, and a cell has one default store. An OWNER past
+ * them is refused with a line (owner_add). */
 #define KVR_OWNERS_MAX 64
-_Static_assert(
-    KVR_STORES_MAX + KVR_OWNERS_MAX + SYS_CQ_ENTRIES + 16 < SYS_CAP_SLOTS,
-    "the watches and the owners' Channels leave room for the queue's capabilities and the "
-    "replicator's own");
-#define KVR_VERSION 1
-#define SAY(s)      cell_write(s, sizeof s - 1)
+#define KVR_VERSION    1
+#define SAY(s)         cell_write(s, sizeof s - 1)
 #define EXPECT(cond, what) \
     do {                   \
         if (!(cond)) {     \
@@ -89,12 +84,8 @@ static struct kvts_serve serve;
 static uint8_t           in[KVTS_FRAME_MAX]; /* the stream's frames, reassembled here */
 static uint32_t          in_len;
 static uint8_t           piece[SYS_MSG_MAX];
-/* INSPECT's buffer: a page of 256 spaces, or a table's capabilities,
- * which one call must hold since CAPS has no pages. */
+/* INSPECT's buffer: a page of 256 spaces or of 341 capabilities. */
 static uint8_t inspect_buf[16384];
-_Static_assert(
-    sizeof inspect_buf >= (SYS_CAP_SLOTS - 1) * sizeof(struct sys_inspect_cap),
-    "a cell's every capability in one INSPECT");
 /* The owner path (docs/kvr.md 5): each cell's sync Channel from its OWNER
  * message, the Memory object the batches ride in, and the pull going
  * through a cell's runtime. */
@@ -321,8 +312,9 @@ static void store_add(const uint64_t id[2]) {
 
 /* INSPECT of what into inspect_buf: the records' count. which is the
  * index to start from for SPACES, the cell for CAPS: this cell's or an
- * owner's, which sv knows. */
-static int64_t inspect(uint64_t what, uint64_t which) {
+ * owner's, which sv knows; from the slot to start from for CAPS, 0 for
+ * SPACES. */
+static int64_t inspect(uint64_t what, uint64_t which, uint64_t from) {
     int64_t n = hcall(
         SYS_OP_INSPECT,
         (uint64_t)system_,
@@ -330,7 +322,7 @@ static int64_t inspect(uint64_t what, uint64_t which) {
         sizeof inspect_buf,
         what,
         which,
-        0);
+        from);
     EXPECT(n >= 0, "INSPECT of the spaces or of a cell's capabilities");
     return n;
 }
@@ -340,7 +332,7 @@ static int64_t inspect(uint64_t what, uint64_t which) {
 static void scan(void) {
     uint64_t start = 0;
     while (start <= UINT32_MAX) { /* Bound: a page starts past the one before */
-        int64_t n = inspect(SYS_INSPECT_SPACES, start);
+        int64_t n = inspect(SYS_INSPECT_SPACES, start, 0);
         if (n == 0) {
             return;
         }
@@ -423,7 +415,7 @@ static void holders_look(void) {
     }
     uint64_t start = 0;
     while (start <= UINT32_MAX) { /* Bound: a page starts past the one before */
-        int64_t n = inspect(SYS_INSPECT_SPACES, start);
+        int64_t n = inspect(SYS_INSPECT_SPACES, start, 0);
         if (n == 0) {
             break;
         }
@@ -438,22 +430,30 @@ static void holders_look(void) {
         }
         start += (uint64_t)n;
     }
-    int64_t n = inspect(SYS_INSPECT_CAPS, self_index);
-    for (int64_t i = 0; i < n; i++) { /* Bound: this cell's table */
-        struct sys_inspect_cap r;
-        memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
-        struct store* s = r.kind == SYS_OBJ_SPACE ? store_by_object(r.object) : NULL;
-        /* The spaces' records and this table are of two moments: a
-         * capability made and delivered to this cell between them is in
-         * this table and not in the holds read before. Then one too many
-         * would be taken off, and the count stays at none. A count that
-         * is wrong picks the wrong way for this step and no more: too
-         * low, the store is opened directly and sv's exclusion rule
-         * refuses the map (docs/kvr.md 2); too high, the pull waits for a
-         * holder that is not there. Either way the store is kept for the
-         * next change, as after a look a holder came or went behind. */
-        if (s != NULL && s->others != 0) {
-            s->others--;
+    uint64_t from = 0;
+    while (from <= UINT16_MAX) { /* Bound: a page starts past the one before */
+        int64_t n = inspect(SYS_INSPECT_CAPS, self_index, from);
+        if (n == 0) {
+            break;
+        }
+        for (int64_t i = 0; i < n; i++) { /* Bound: the page */
+            struct sys_inspect_cap r;
+            memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
+            from = (uint64_t)r.slot + 1;
+            struct store* s = r.kind == SYS_OBJ_SPACE ? store_by_object(r.object) : NULL;
+            /* The spaces' records and this table's pages are of several
+             * moments: a capability made and delivered to this cell
+             * between them is in this table and not in the holds read
+             * before. Then one too many would be taken off, and the count
+             * stays at none. A count that is wrong picks the wrong way for
+             * this step and no more: too low, the store is opened directly
+             * and sv's exclusion rule refuses the map (docs/kvr.md 2); too
+             * high, the pull waits for a holder that is not there. Either
+             * way the store is kept for the next change, as after a look a
+             * holder came or went behind. */
+            if (s != NULL && s->others != 0) {
+                s->others--;
+            }
         }
     }
 }
@@ -467,13 +467,20 @@ static void owners_look(void) {
         if (!owners[k].used) {
             continue;
         }
-        int64_t n = inspect(SYS_INSPECT_CAPS, owners[k].cell);
-        for (int64_t i = 0; i < n; i++) { /* Bound: the owner's table */
-            struct sys_inspect_cap r;
-            memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
-            struct store* s = r.kind == SYS_OBJ_SPACE ? store_by_object(r.object) : NULL;
-            if (s != NULL && s->others != 0 && (s->owner < 0 || owners[k].cell < s->owner)) {
-                s->owner = owners[k].cell;
+        uint64_t from = 0;
+        while (from <= UINT16_MAX) { /* Bound: a page starts past the one before */
+            int64_t n = inspect(SYS_INSPECT_CAPS, owners[k].cell, from);
+            if (n == 0) {
+                break;
+            }
+            for (int64_t i = 0; i < n; i++) { /* Bound: the page */
+                struct sys_inspect_cap r;
+                memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
+                from = (uint64_t)r.slot + 1;
+                struct store* s = r.kind == SYS_OBJ_SPACE ? store_by_object(r.object) : NULL;
+                if (s != NULL && s->others != 0 && (s->owner < 0 || owners[k].cell < s->owner)) {
+                    s->owner = owners[k].cell;
+                }
             }
         }
     }
