@@ -876,6 +876,20 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   value's references may point anywhere in the scope (`E021`, `x -> the
   arm's value`). A statement's value, which no one uses, is refused
   nothing.
+- A known limitation of that rule, kept on purpose: it refuses more than
+  it must, and its message can mislead, a person and an agent alike. A
+  record of references unwrapped from an `opt` or a variant cannot leave
+  the arm or `if let` branch that bound it, as its value, `let y =
+  match o { Some x => x; None => RB { ref it }; }`, rebuilt, `RB { x.r
+  }`, or assigned to a binding outside it, though `x`'s references point
+  where the scrutinee's do, outside it. The message names `x` (`x -> the
+  arm's value`), as if `x` were at fault, and the same shape with a
+  plain reference, an `opt ref T` in place of the record, is let
+  through. Such a record is used where it is unwrapped, or unwrapped
+  with `try`, or the program keeps the reference itself, `opt ref T`,
+  rather than a record of references. The precise rule would record
+  what a bound record was bound to; it waits for a program that needs
+  it.
 - A shrink through a `ref` is the caller's too. A function that shrinks
   what a `ref` parameter reaches, by `trim`, by a whole new value written
   over it or over a growable part of it, by dropping, replacing or taking
