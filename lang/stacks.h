@@ -105,6 +105,7 @@ struct wbind {
     uint8_t     rtop;     /* a reference to its root's whole value, not to a part */
     uint8_t     wide;     /* a reference that may reach another root than root */
     uint8_t     bparam;   /* a block's parameter: its target is the block's caller's */
+    uint8_t     far;      /* a reference read out of a value: what it reaches is not its root's */
     uint32_t    moved_at; /* the statement that moved or dropped it, for the message */
     uint32_t    tok;      /* the name, or 0 when word names it */
     const char* word;
@@ -129,6 +130,7 @@ struct ginfo {
     uint8_t  walked; /* items are recorded once per graph node */
     uint8_t  res_static;
     uint8_t  res_wide; /* a returned reference may reach more than one root (join_into) */
+    uint8_t  res_far;  /* a returned reference may be read out of a value (part_read) */
     uint32_t res_mask; /* the ref parameters a returned reference may be rooted in */
     uint32_t shrinks;  /* 1 + its first slot of st->shrinks, a slot a parameter; 0 for none */
     uint64_t globals;  /* the globals that can shrink it may shrink, a bit each (shrinkable) */

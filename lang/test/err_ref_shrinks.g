@@ -18,6 +18,11 @@
 -- expect: E022 y2:5 Shrunk x.m under r
 -- expect: E022 y3:4 Shrunk x.m under v
 -- expect: E021 y4:3 RootEscapes y -> r
+-- expect: E022 bk:1 Shrunk the value is returned by body
+-- expect: E022 ym:3 Shrunk x under v
+-- expect: E022 yn:3 Shrunk x under v
+-- expect: E022 yi:3 Shrunk x.b under v
+-- expect: E022 yj:3 Shrunk x under v
 -- What a function shrinks through a ref parameter it shrinks at every
 -- call, of the argument (lang.md 2, "Binding and references"): a whole
 -- value written through it (a, e), a Memory capability replaced (c, d),
@@ -40,7 +45,13 @@
 -- kept, the shorter-lived, does not hide it from a shrink of the other
 -- (y1, and y2 through a view mapped from it), and a view mapped through
 -- a returned reference is rooted where it points (y3). A record built of
--- references to two parameters is bounded by both (y4).
+-- references to two parameters is bounded by both (y4). Nothing is
+-- shrunk through what a block's call returns, the caller's storage,
+-- which the caller is not told of (bk, bkc's view of x). A view mapped
+-- through a match's reference is rooted where the reference points (ym),
+-- an arm's of an unstored scrutinee too (yn), and an if's of two fields
+-- of one binding, which reaches both: mapped (yi), or written through
+-- (yj); of one field it reaches that field alone (yk).
 type Item = rec id int, w float;
 type Both = rec m cap Memory, n int;
 type Two = rec a cap Memory, b cap Memory;
@@ -84,3 +95,12 @@ fn y1 c bool = { var xs = buffer Item; push xs Item { 1, 0 }; if c then { var ys
 fn y2 c bool = { var x = Both { try memcreate 4096, 1 }; var y = Both { try memcreate 4096, 1 }; let r = if c then ref x else ref y; let v = try map r.m; setm x.m; store v 0 (u32 1); };
 fn y3 c bool = { var x = Both { try memcreate 4096, 1 }; var y = Both { try memcreate 4096, 1 }; let v = try map (early x y c).m; setm x.m; store v 0 (u32 1); };
 fn y4 = { var x = Item { 1, 0 }; var r = mk x x; { var y = Item { 2, 0 }; r = mk x y; }; r.b.w = 1; };
+fn bk body (fn -> ref Both) = { reset (body ()); };
+fn bkc = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; bk { ref x; }; store v 0 (u32 1); };
+type Pick = enum Hit b ref Both | Miss;
+fn ym k Pick = { var x = Both { try memcreate 4096, 1 }; let v = try map (match k { Hit q => ref x; Miss => ref x; }).m; drop x; store v 0 (u32 1); };
+fn yn = { var x = Both { try memcreate 4096, 1 }; let v = try map (match (Hit { ref x }) { Hit q => q; Miss => panic "miss"; }).m; reset x; store v 0 (u32 1); };
+type BB = rec a Both, b Both;
+fn yi c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map (if c then ref x.a else ref x.b).m; reset x.b; store v 0 (u32 1); };
+fn yj c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map x.a.m; (if c then ref x.b else ref x.a).m = try memcreate 4096; store v 0 (u32 1); };
+fn yk c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map (if c then ref x.a else ref x.a).m; reset x.b; store v 0 (u32 1); };

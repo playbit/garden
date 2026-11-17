@@ -6,6 +6,8 @@
 -- expect: E021 swap:3 RootEscapes p -> p[].a
 -- expect: E021 retarget:3 RootEscapes p -> p.q
 -- expect: E021 through:1 RootEscapes x -> h.inner.r
+-- expect: E021 each2:1 RootEscapes rs -> p.r
+-- expect: E021 each3:1 RootEscapes rs -> p.r
 -- expect: E021 viablock:2 RootEscapes x -> q.r
 -- expect: E021 blockparams:1 RootEscapes v -> h.v
 -- expect: E022 a:5 Shrunk m under a reference into it held elsewhere
@@ -38,7 +40,8 @@
 -- (own, deep, retarget) or copied within it (swap), which the caller
 -- would not see; a link it may store (link), the way to point within a
 -- pool. The caller's storage is also what a reference held in a value
--- parameter reaches (through), what a block's call returns (viablock)
+-- parameter reaches (through) or an element a for binds of one
+-- (each2), of a match's too (each3), what a block's call returns (viablock)
 -- and a block's parameters (blockparams). A reference that may reach
 -- either of two roots is no link (u). A var reference is retargeted
 -- within its root alone (b).
@@ -69,6 +72,9 @@ fn swap p ref buffer Pair = { let t = p[0].a; p[0].a = p[1].a; p[1].a = t; };
 fn retarget p ref S3 = { var q = p.r; q = ref p.items[0]; p.q = q; };
 type RR = rec inner ref R;
 fn through h RR, x ref Item = { h.inner.r = x; };
+fn each2 p ref R, rs view opt ref Item = { for x in rs { if let q = x then p.r = q; }; };
+type Way = enum Ahead | Aback;
+fn each3 p ref R, k Way, rs view opt ref Item = { for x in (match k { Ahead => rs; Aback => rs; }) { if let q = x then p.r = q; }; };
 fn viablock h ref R, x ref Item, f (fn ref R -> ref R) = { let q = f h; q.r = x; };
 fn callsvia = { var zs = buffer Item; push zs Item { 0, 0 }; var r = R { ref zs[0] }; var r2 = R { ref zs[0] }; var xs = buffer Item; push xs Item { 1, 0 }; viablock r xs[0] { p => ref r2; }; };
 fn run f (fn ref H, view byte -> bool) -> u32 = { let m = try memcreate 4096; var h = H { try map m }; let m2 = try memcreate 4096; let k = f h (try map m2); drop m2; load u32 h.v 0; };

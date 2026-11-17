@@ -878,7 +878,9 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   reference read out of a part, which may point into another part. A
   call through a `fn`-typed parameter, or of a function without a body,
   shrinks the whole of what each `ref` argument reaches that holds a
-  Memory capability or grows.
+  Memory capability or grows, and nothing is shrunk through what such a
+  call of a block returns, the caller's (`E022`, `the value is returned
+  by body`).
 - A shrink of a global is the caller's too. A global or a persistent root
   that can shrink, a variable-size one, which a `trim` or a whole new
   value resets, or one that holds a Memory capability, which a
@@ -922,15 +924,18 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   stored into the storage of another binding, made before the root too,
   or into its root's own, but as a `link`, until the root's scope ends;
   one in a field of a construction, while the value is built, which then
-  holds it wherever it goes; an argument, until its call returns, so that
+  holds it wherever it goes; one in a value whose binding gave it up, by
+  a move into a call, a store or another value, or by a drop, until the
+  binding's scope ends, since the walk does not follow where it went
+  (`b under w`); an argument,
+  until its call returns, so that
   a later argument of the call that shrinks the root is refused, and the
   call's own shrink of what another argument reaches (`xs under argument
   1`) and a block argument's, which runs once every argument is
   evaluated. A call holds its arguments no longer, since a function
   keeps none past its return but in its result: into its caller's
-  storage, what a `ref` parameter reaches, what a reference read out of
-  a value parameter reaches, a block's parameters and what a block's
-  call returns, it stores no reference rooted in a binding (`E021`, `v -> h.v`, `p ->
+  storage, what a `ref` parameter reaches, a block's parameters and
+  what a block's call returns, it stores no reference rooted in a binding (`E021`, `v -> h.v`, `p ->
   p.v`), but as a `link`, which is how a pool points within itself, and
   starts no coroutine with one (section 4, "Structured").
 - A reference that may be either of two, `if c then ref x else ref y` or
@@ -941,6 +946,20 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   reaches more than one root`), no reference is stored through it
   (`E021`), and a function's result, a record of references into two
   parameters too, is bounded by every parameter it may be.
+- A reference read out of a value, a `ref` or `view` field or element of
+  a record, an array or a variant, is rooted in the value, which bounds
+  how long it lives, and reaches what the value's references reach,
+  which the walk does not know, since a reference may be stored into the
+  value anywhere in a loop. So nothing is shrunk through it or through
+  what it reaches (`E022`, `h.b is read out of h`), no reference rooted
+  in a binding is stored through it (`E021`, `x -> w.inner.r`), and a
+  `var` reference bound to another is not retargeted to one (`E021`); a
+  function's result that may be one is one, and a view mapped from a
+  capability one reaches is rooted where the value is, a temporary for a
+  value not bound (`E021`, `a temporary -> v`). A `link` read out of a
+  pool is not one, since its target lies in the pool. A function that shrinks
+  what a record of references reaches takes the reference itself, as a
+  `ref` parameter.
 - A record keeps a mapped object with its view. A field `f view T in g`
   of a `rec` is a view rooted in the record's own field `g`, a `cap
   Memory` declared before it, where `map`'s view is otherwise rooted in
@@ -1903,7 +1922,8 @@ flowchart TB
   long, returned only when rooted in a `ref` or `view` parameter, static
   data or a definition, and a `var` reference keeps the root it was
   bound with. A value that holds references is a root of its own; a
-  reference read out of a container is rooted in the container. A
+  reference read out of a container is rooted in the container, which
+  bounds how long it lives and not what it reaches (section 2). A
   record's `in` field does not count among them: its view is rooted in
   the record's own handle (section 2, "Binding and references"), so it
   bounds nothing. A value
@@ -2603,8 +2623,9 @@ is read-only`), `E015 Escape`, `E016
 ReturnFrom`, `E017 Recursion` (a cycle of calls, and a constant defined
 through itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory
 model's `E021 RootEscapes` (a reference returned, bound or stored past
-its root, or through a reference that reaches two, a `var` reference
-retargeted to another root, and a view given to an `in` field that is
+its root, or through a reference that reaches two or is read out of a
+value, a `var` reference retargeted to another root or to one read out
+of a value, and a view given to an `in` field that is
 not rooted in the binding the construction moves into the handle's
 field, a reference rooted in a binding stored into the caller's
 storage but as a link: `root -> where`; a reference into a global that
@@ -2626,7 +2647,9 @@ capability or a whole new value written over one, through a `ref` too,
 and a call of a function that makes one through a `ref` parameter,
 under a live reference rooted in it: `what under binding`, or held by
 another argument of the call: `xs under argument 1`, or through a
-reference that reaches two roots: `r reaches more than one root`; a
+reference that reaches two roots: `r reaches more than one root`, or
+one read out of a value: `h.b is read out of h`, or what a block's call
+returns: `the value is returned by body`; a
 call of a function that shrinks a global, under a live reference into
 it or an argument for a `ref` parameter that reaches into it: `gxs
 under r, by reset`, and a block that shrinks one: `gxs in a block,
