@@ -641,7 +641,10 @@ however early, leaves no app for `notarize.sh` to take.
   which `package.sh` writes beside the disk when it has staged that
   root. A root is named by its `sv`, its init and the binaries of its
   roles (docs/store.md, "The boot space"), so the version is another
-  exactly when the system an app brings is. What an app brings speaks
+  when the system an app brings is, and when the compiler and the
+  linker that built it are, whose versions its binaries name: one tree
+  packaged twice with one toolchain has one version. What an app brings
+  speaks
   to what a disk's root holds: the kernel, the loader and `vzrun` to
   the root's `sv`; a program the app's SDK builds to that `sv` and to
   the root's cells and stores; the app's `garden` to the root's gateway
@@ -653,9 +656,15 @@ however early, leaves no app for `notarize.sh` to take.
   and no file in the repository records it. It asks more often than a
   disk needs replacing: at every app whose root is another, also where
   the earlier disk would have gone on working. And it does not see a
-  change to what an app brings that leaves the root as it was, the
-  kernel's configuration for one: such an app boots the disk an
-  earlier one unpacked. A profile's `disk.version` is the version of
+  change to what an app brings that leaves the root's binaries as they
+  were: such an app boots the disk an earlier one unpacked. With that
+  disk's root it goes as with its own, which is the same root. It
+  matters for what a disk holds that the root does not name: a root
+  the person activated themself, which then meets another kernel,
+  loader or `vzrun`; and what programs stored and the source in the
+  graph, which a program of the newer SDK and the newer `lang` then
+  read, where the store's contract (docs/store.md) is what holds a
+  stored format. A profile's `disk.version` is the version of
   the app that unpacked its disk, not the root the disk boots now,
   which a person may have changed (`garden activate`). With no disk,
   the bundle's is unpacked. With a disk of the bundle's version, it is
