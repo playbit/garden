@@ -36,6 +36,10 @@ void type_error(struct checker* ck, uint32_t expected, uint32_t got) {
 
 /* Why a place may not be written: the binding at its root. */
 void immutable_error(struct checker* ck, const struct place* pl) {
+    if (pl->slice) {
+        check_error(ck, 14, "Immutable", "an element of a slice, which is read-only");
+        return;
+    }
     if (pl->bind == 0) {
         check_error(ck, 14, "Immutable", "not writable");
         return;
@@ -354,9 +358,11 @@ static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
         return TY_ERR;
     }
     uint32_t elem = ck->types[through].a;
+    int      slice = ck->types[through].kind == TY_SLICE;
     if (at(ck, e->b)->kind == N_RANGE) {
         check_expr(ck, e->b, 0, 0, NULL);
-        return type_new(ck, TY_VIEW, elem, 0);
+        /* a range of a slice is a slice: read-only stays read-only */
+        return type_new(ck, slice ? TY_SLICE : TY_VIEW, elem, 0);
     }
     struct place ip;
     uint32_t     i = check_expr(ck, e->b, TY_INT, 0, &ip);
@@ -369,8 +375,13 @@ static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
     int via = through != base || ck->types[base].kind == TY_VIEW;
     *pl = bp;
     pl->is_place = 1;
-    pl->writable = bp.writable || via;
+    pl->writable = (bp.writable || via) && !slice;
     if (via) {
+        pl->made = 0;
+    }
+    if (slice) {
+        pl->slice = 1; /* an element of a slice is never written (lang.md 3, "Slices") */
+        pl->dep = 0;
         pl->made = 0;
     }
     return read_type(ck, elem);
@@ -990,12 +1001,14 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
             return type_new(ck, TY_REF, v, 0);
         }
         case T_COPY: {
-            /* Decision: copy of a view is an arr of its elements. */
+            /* Decision: copy of a view is an arr of its elements, and so is
+             * copy of a slice, for a program that wants to write them
+             * (lang.md 3, "Slices"). */
             uint32_t v = check_expr(ck, e->a, 0, 0, NULL);
             if (ck->types[v].kind == TY_REF) {
                 return ck->types[v].a;
             }
-            if (ck->types[v].kind == TY_VIEW) {
+            if (ck->types[v].kind == TY_VIEW || ck->types[v].kind == TY_SLICE) {
                 return type_new(ck, TY_ARR, ck->types[v].a, 0);
             }
             if (v != TY_ERR) {
@@ -1280,7 +1293,7 @@ static uint32_t check_assert(struct checker* ck, uint32_t n) {
 }
 
 static uint32_t check_panic(struct checker* ck, uint32_t n) {
-    uint32_t view = type_new(ck, TY_VIEW, TY_BYTE, 0);
+    uint32_t view = type_new(ck, TY_SLICE, TY_BYTE, 0); /* the message: a str */
     uint32_t m = check_expr(ck, at(ck, n)->a, view, 0, NULL);
     if (!type_fits(ck, m, view, 0)) {
         type_error(ck, view, m);
@@ -1307,7 +1320,7 @@ uint32_t check_expr(
     switch (e->kind) {
         case N_INT:
         case N_DEC:   t = check_literal(ck, n, expected, 0); break;
-        case N_STR:   t = type_new(ck, TY_ARR, TY_BYTE, 0); break;
+        case N_STR:   t = type_new(ck, TY_SLICE, TY_BYTE, 0); break; /* a str (lang.md 3) */
         case N_BOOL:  t = TY_BOOL; break;
         case N_NAME:  t = check_name(ck, n, expected, pl); break;
         case N_MULTI: t = check_multi(ck, n, expected, flags); break;

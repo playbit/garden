@@ -65,7 +65,7 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
     } cons[] = {
         { "arr", TY_ARR },       { "buffer", TY_VEC }, { "view", TY_VIEW },   { "ref", TY_REF },
         { "link", TY_LINK },     { "opt", TY_OPT },    { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN },
-        { "packed", TY_PACKED }, { "task", TY_TASK },  { "prog", TY_PROG },
+        { "packed", TY_PACKED }, { "task", TY_TASK },  { "prog", TY_PROG },   { "slice", TY_SLICE },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (!tok_is(ck, tok, cons[i].word)) {
@@ -365,12 +365,12 @@ static uint32_t call_param(struct checker* ck, uint32_t b, uint32_t args, uint32
     return type_results(ck, ck->types[sig].b);
 }
 
-/* Decision: print takes numbers, bools and bytes (anything a view byte
- * takes), each argument on its own. */
+/* Decision: print takes numbers, bools and bytes (anything a str takes),
+ * each argument on its own. */
 static int is_printable(struct checker* ck, uint32_t t) {
     uint32_t through = type_scalar(ck, type_through(ck, t));
     return type_is_numeric(through) || through == TY_BOOL
-        || type_fits(ck, t, type_new(ck, TY_VIEW, TY_BYTE, 0), 0);
+        || type_fits(ck, t, type_new(ck, TY_SLICE, TY_BYTE, 0), 0);
 }
 
 /* The gift of sendraw is a Memory capability, which crosses as a READ clone
@@ -450,7 +450,7 @@ static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
 static uint32_t check_load(struct checker* ck, uint32_t args) {
     uint32_t c = args;
     uint32_t t = type_from_exprs(ck, &c);
-    uint32_t view = type_new(ck, TY_VIEW, TY_BYTE, 0);
+    uint32_t view = type_new(ck, TY_SLICE, TY_BYTE, 0); /* read, never written: a str */
     char     buf[TYPE_STR_MAX];
     if (t != TY_ERR && !type_is_numeric(type_scalar(ck, t))) {
         check_error(ck, 8, "Type", "load takes a number type, got %s", type_str(ck, t, buf));
@@ -899,6 +899,12 @@ static uint32_t call_builtin(
             if (!type_fits(ck, v, elem, 0)) {
                 type_error(ck, elem, v);
             }
+            /* Decision: the new element of a buffer of slices is a borrow of
+             * it, since a slice is passed as itself (lang/stacks.c
+             * holder_shape): no ref of one. */
+            if (ck->types[elem].kind == TY_SLICE) {
+                return elem;
+            }
             return type_new(ck, TY_REF, elem, 0);
         }
         case SB_ENDPOINT:    return endpoint_type(ck, n);
@@ -926,7 +932,7 @@ static uint32_t call_builtin(
                     return TY_ERR;
                 }
                 struct place bp;
-                uint32_t     view = type_new(ck, TY_VIEW, TY_BYTE, 0);
+                uint32_t     view = type_new(ck, TY_SLICE, TY_BYTE, 0); /* a str */
                 uint32_t     bt = check_expr(ck, c, view, 0, &bp);
                 if (!type_fits(ck, bt, view, 0)) {
                     type_error(ck, view, bt);
@@ -1239,10 +1245,10 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
 
 /* In a constant's construction (X_CONST) a buffer n byte field takes a
  * string, which lang/const.c measures and folds, and refuses unless it is
- * a literal or a string constant; nowhere else does an arr fit a buffer. */
+ * a literal or a string constant; nowhere else does a str fit a buffer. */
 static int const_string(const struct checker* ck, uint32_t flags, uint32_t from, uint32_t to) {
     const struct type* f = &ck->types[from];
-    return (flags & X_CONST) != 0 && const_field(ck, to) == CF_BOUND && f->kind == TY_ARR
+    return (flags & X_CONST) != 0 && const_field(ck, to) == CF_BOUND && f->kind == TY_SLICE
         && type_scalar(ck, f->a) == TY_BYTE;
 }
 

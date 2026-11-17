@@ -64,6 +64,7 @@ enum type_kind {
     TY_BOUND, /* buffer n T: a = element, b = capacity */
     TY_VEC,   /* buffer T: a = element */
     TY_VIEW,
+    TY_SLICE, /* slice T: a = element; str is slice byte (lang.md 3, "Slices") */
     TY_REF,
     TY_LINK,
     TY_OPT,
@@ -320,6 +321,7 @@ struct place {
     uint32_t dep_rec;  /* that field's rec */
     uint32_t made;     /* an in field or the handle one names on its path, or 0 */
     uint32_t made_rec; /* that field's rec */
+    uint8_t  slice;    /* reached through a slice, which is never written (lang.md 3) */
 };
 
 #define X_STMT  1u /* the value is unused: a bool or opt here is an error */
@@ -384,8 +386,8 @@ int const_is_count(struct checker* ck, uint32_t n);
 int const_miscount(struct checker* ck, uint32_t n);
 /* Whether every value of t has a zero: all-zero bytes that are a value of
  * t (lang.md 3): a number, a bool, an opt, a buffer or an arr without a
- * count, a prog, a counted arr or packed of one, a rec whose fields all
- * have one, an enum whose
+ * count, a slice, a prog, a counted arr or packed of one, a rec whose
+ * fields all have one, an enum whose
  * first variant's fields all have one. Not a ref, view, link or handle. */
 int type_has_zero(struct checker* ck, uint32_t t);
 
@@ -484,8 +486,9 @@ const char* cap_word(uint32_t kind);
 /* The kind of arr n T or buffer n T, a count before the element type,
  * from TY_ARR or TY_VEC, the kind of the word without one. */
 uint8_t type_counted(uint8_t kind);
-/* Whether the word at tok is a type word, a scalar's or a constructor's:
- * int, byte, arr, buffer, cap and the others. Its text alone says it. */
+/* Whether the word at tok is a type word, a scalar's or a constructor's,
+ * or str: int, byte, arr, buffer, cap, slice and the others. Its text
+ * alone says it. */
 int type_word_at(const struct checker* ck, uint32_t tok);
 
 /* ---- lang/sys.c ------------------------------------------------------- */

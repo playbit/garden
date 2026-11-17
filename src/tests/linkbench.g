@@ -96,7 +96,7 @@ fn main = {
 
 fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
 
-fn commits what view byte, mean int, best int, freq int = {
+fn commits what str, mean int, best int, freq int = {
   print "linkbench: commit of 65000 " what ": " (ns mean freq) " ns on average, the fastest " (ns best freq) " ns\n";
 };
 
@@ -122,10 +122,10 @@ fn wides bytes view byte, n int -> int = {
   return t1 - t0;
 };
 
-fn decodes what view byte, ticks int, freq int = {
+fn decodes what str, ticks int, freq int = {
   print "linkbench: decode of 16000 " what ": " (ns ticks freq / 200) " ns each\n";
 };
 
-fn sends what view byte, n int, ticks int, freq int = {
+fn sends what str, n int, ticks int, freq int = {
   print "linkbench: send and recv of 240 " what ": " (ns ticks freq / n) " ns each\n";
 };

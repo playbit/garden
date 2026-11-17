@@ -24,7 +24,7 @@ persist doc Doc;
 global log buffer int;
 fn fill xs ref buffer int -> arr int = { push xs 1; push log 2; copy xs[0..1]; };
 fn count xs view int -> int = { var n = 0; for x in xs { n = n + 1; }; n; };
-fn fetch name view byte -> arr byte = copy name;
+fn fetch name str -> arr byte = copy name;
 fn twice a arr byte, b arr byte -> int = a.len + b.len;
 fn each xs, f (fn int) = { for x in xs { f x; }; };
 fn main = {

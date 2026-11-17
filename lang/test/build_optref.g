@@ -20,7 +20,7 @@ fn through h ref Hold -> bool = if (first h).o then true else false;
 fn param h Hold -> bool = if h.o then true else false;
 fn all v view byte -> opt view byte = Some v;
 fn main = {
-  let text = "abc";
+  let text = copy "abc";
   print (size (all text)) " " (size None) " " (some (all text)) " " (some None) " ";
   print (must (all text)) " " (held None) " " (passed None) " " (passed (memcreate 4096));
   let t = tested ();

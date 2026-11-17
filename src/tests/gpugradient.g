@@ -37,7 +37,7 @@ const STARTNS int = 500000000;
 
 -- One triangle that covers the target, colored by where a pixel is and
 -- by the frame's number, the one thing that changes from frame to frame.
-const GRADIENT arr byte = "\n@group(0) @binding(0) var<uniform> frame: vec4<u32>;\n@vertex\nfn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {\n    return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);\n}\n@fragment\nfn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {\n    let t = f32(frame.x);\n    let r = abs(fract((p.x + 4.0 * t) / 640.0) * 2.0 - 1.0);\n    let g = abs(fract((p.y + 2.0 * t) / 400.0) * 2.0 - 1.0);\n    let b = abs(fract(t / 240.0) * 2.0 - 1.0);\n    return vec4<f32>(r, g, b, 1.0);\n}\n";
+const GRADIENT str = "\n@group(0) @binding(0) var<uniform> frame: vec4<u32>;\n@vertex\nfn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {\n    return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);\n}\n@fragment\nfn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {\n    let t = f32(frame.x);\n    let r = abs(fract((p.x + 4.0 * t) / 640.0) * 2.0 - 1.0);\n    let g = abs(fract((p.y + 2.0 * t) / 400.0) * 2.0 - 1.0);\n    let b = abs(fract(t / 240.0) * 2.0 - 1.0);\n    return vec4<f32>(r, g, b, 1.0);\n}\n";
 
 -- The shader's uniform, the frame's number first.
 type Number = rec
@@ -227,4 +227,4 @@ fn said = { print "gpugradient: the surface is now "; size (); print "\n"; };
 -- point.
 fn size = print surface.width "x" surface.height " pixels, " surface.scale " to a point";
 
-fn fail what view byte = { print "gpugradient: FAILED: " what "\n"; exit 1; };
+fn fail what str = { print "gpugradient: FAILED: " what "\n"; exit 1; };

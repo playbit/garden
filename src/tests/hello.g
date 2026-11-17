@@ -35,7 +35,7 @@ fn main = {
 
 fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
 
-fn report name view byte, ops int, ticks int, freq int, clock int, unit view byte = {
+fn report name str, ops int, ticks int, freq int, clock int, unit str = {
   let t = ns ticks freq;
   print name ": " ops " ops in " (t / 1000000) " ms (CLOCK says " (clock / 1000000) " ms): " (t / ops) " ns " unit "\n";
 };

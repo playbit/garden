@@ -31,17 +31,17 @@ type Ring = rec items arr 4 Item, head opt link Item, to arr 2 link Item;
 type Slot = enum Empty | Full item Item;
 type Shelf = rec slots arr 2 Slot, list buffer 3 Item, pick opt link Item;
 type Node = rec key int, up opt link Node, far opt link Item;
-fn ring what view byte, b view byte = {
+fn ring what str, b view byte = {
   if let r = decode Ring b[0..80] then {
     if let h = r.head then print what ": " h.key " " r.to[0].key " " r.to[1].key "\n";
   } else print what ": none\n";
 };
-fn shelf what view byte, b view byte = {
+fn shelf what str, b view byte = {
   if let s = decode Shelf b[0..112] then {
     if let p = s.pick then print what ": " p.key "\n";
   } else print what ": none\n";
 };
-fn node what view byte, b view byte = {
+fn node what str, b view byte = {
   if let x = decode Node b[0..16] then {
     if let u = x.up then print what ": " u.key "\n";
   } else print what ": none\n";

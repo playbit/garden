@@ -69,7 +69,7 @@ const FRAMES int = 300;
 -- frames reported one by one
 const REPORTED int = 3;
 
-fn fail what view byte = { print "framebuffer: FAILED: " what "\n"; exit 1; };
+fn fail what str = { print "framebuffer: FAILED: " what "\n"; exit 1; };
 
 -- The boot message, struct sys_boot_message: its fields, then the
 -- capability in the slot of its kind.
@@ -146,7 +146,7 @@ fn add s ref Stat, v int = {
   s.n = s.n + 1;
 };
 
-fn report what view byte, s Stat = print "framebuffer: " what ": min " s.min ", mean " (if s.n == 0 then 0 else s.sum / s.n) ", max " s.max " us over " s.n "\n";
+fn report what str, s Stat = print "framebuffer: " what ": min " s.min ", mean " (if s.n == 0 then 0 else s.sum / s.n) ", max " s.max " us over " s.n "\n";
 
 -- Frame f: the gradient, then the slow disc, then the fast one, as bytes
 -- of XRGB8888, blue first.

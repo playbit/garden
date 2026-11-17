@@ -354,10 +354,10 @@ uint32_t chain_qualifier(struct unit* u, uint32_t chain) {
 /* ---- types ------------------------------------------------------------ */
 
 static const char* const prim_types[] = {
-    "int", "byte", "float", "bool", "i8", "i16", "i32", "u16", "u32", "u64", "f32", "cell",
+    "int", "byte", "float", "bool", "i8", "i16", "i32", "u16", "u32", "u64", "f32", "cell", "str",
 };
 static const char* const con_types[] = {
-    "view", "ref", "link", "opt", "packed", "cap", "wchan", "rchan", "task", "prog",
+    "view", "slice", "ref", "link", "opt", "packed", "cap", "wchan", "rchan", "task", "prog",
 };
 
 static int word_in(const struct parser* p, uint32_t i, const char* const* words, uint32_t count) {

@@ -216,6 +216,7 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
         case TY_REF:    sappend(buf, max, "ref_"); break;
         case TY_LINK:   sappend(buf, max, "link_"); break;
         case TY_VIEW:   sappend(buf, max, "view_"); break;
+        case TY_SLICE:  sappend(buf, max, "slice_"); break;
         case TY_ARR:    sappend(buf, max, "arr_"); break;
         case TY_VEC:    sappend(buf, max, "vec_"); break;
         case TY_PACKED: sappend(buf, max, "packed_"); break;
@@ -275,6 +276,7 @@ int type_refused(struct emitter* em, uint32_t t) {
         case TY_REF:
         case TY_LINK:
         case TY_VIEW:
+        case TY_SLICE:
         case TY_FIX:
         case TY_ARR:
         case TY_VEC:
@@ -404,6 +406,105 @@ static void layout_asserts(struct emitter* em, uint32_t t, uint32_t fields, cons
     }
 }
 
+/* What a copy of a holder does with one part p of type t of the value at
+ * s, the copy d (lang/stacks.c is_holder): a slice's elements kept behind
+ * d's top, a holder's slices the same, anything else nothing, since the
+ * bytes were copied. */
+static void hkeep_part(
+    struct emitter* em, uint32_t t, const char* d, const char* s, const char* indent) {
+    char cb[CX_MAX];
+    char tn[CX_MAX];
+    if (ty(em, t)->kind == TY_SLICE) {
+        ebuf_printf(
+            &em->types,
+            "%sg_slice_keep(&%s, &%s, (int64_t)sizeof(%s));\n",
+            indent,
+            d,
+            s,
+            ctype(em, ty(em, t)->a, cb));
+    } else if (is_holder(em->st, t)) {
+        ebuf_printf(&em->types, "%sg_hkeep_%s(&%s, &%s);\n", indent, tname(em, t, tn), d, s);
+    }
+}
+
+/* A holder's functions (lang.md 3, "Slices"; lang/emit.c slice_decl):
+ * g_hkeep_T, after the bytes of a rec or an arr n T at s were copied to d,
+ * puts each slice's elements behind d's top; g_hcopy_T copies the value
+ * at s to d, the record or the buffer and the live elements alone, which
+ * is every copy of a holder, a let, a push, an assignment, an argument
+ * and a result. A buffer's copy starts its second part over, since d is
+ * a whole new buffer; any other holder's goes behind d's top, which its
+ * maker set (held_init), or which an outer holder has. */
+static void holder_fns(struct emitter* em, uint32_t t) {
+    const struct type* x = ty(em, t);
+    char               tn[CX_MAX];
+    char               cb[CX_MAX];
+    char               ec[CX_MAX];
+    char               d[CX_MAX];
+    char               s[CX_MAX];
+    if (!is_holder(em->st, t)) {
+        return;
+    }
+    tname(em, t, tn);
+    ctype(em, t, cb);
+    if (x->kind == TY_VEC) {
+        ctype(em, x->a, ec);
+        ebuf_printf(
+            &em->types,
+            "static __attribute__((unused)) void g_hcopy_%s(%s* d, const %s* s) {\n"
+            "    if (d == s) {\n"
+            "        return;\n"
+            "    }\n"
+            "    g_held_init(d, (uint64_t)(uintptr_t)d - 8 + G_HELD_SPLIT);\n"
+            "    d->len = s->len;\n"
+            "    memcpy(d + 1, s + 1, (size_t)s->len * sizeof(%s));\n"
+            "    for (int64_t i = 0; i < s->len; i++) {\n",
+            tn,
+            cb,
+            cb,
+            ec);
+        snprintf(d, sizeof d, "((%s*)(d + 1))[i]", ec);
+        snprintf(s, sizeof s, "((const %s*)(s + 1))[i]", ec);
+        hkeep_part(em, x->a, d, s, "        ");
+        ebuf_printf(&em->types, "    }\n}\n");
+        return;
+    }
+    ebuf_printf(
+        &em->types,
+        "static __attribute__((unused)) void g_hkeep_%s(%s* d, const %s* s) {\n",
+        tn,
+        cb,
+        cb);
+    if (x->kind == TY_FIX) {
+        ebuf_printf(&em->types, "    for (uint32_t i = 0; i < %uu; i++) {\n", x->b);
+        hkeep_part(em, x->a, "d->a[i]", "s->a[i]", "        ");
+        ebuf_printf(&em->types, "    }\n");
+    } else {
+        uint32_t fields = at(em, at(em, em->ck->defs[x->a].node)->a)->a;
+        for (uint32_t p = fields; p != 0; p = at(em, p)->next) {
+            char fname[40];
+            tok_cstr(em, at(em, p)->tok, fname);
+            snprintf(d, sizeof d, "d->f_%s", fname);
+            snprintf(s, sizeof s, "s->f_%s", fname);
+            hkeep_part(em, field_type(em->ck, p), d, s, "    ");
+        }
+    }
+    ebuf_printf(
+        &em->types,
+        "}\n"
+        "static __attribute__((unused)) void g_hcopy_%s(%s* d, const %s* s) {\n"
+        "    if (d == s) {\n"
+        "        return;\n"
+        "    }\n"
+        "    memcpy(d, s, sizeof *d);\n"
+        "    g_hkeep_%s(d, s);\n"
+        "}\n",
+        tn,
+        cb,
+        cb,
+        tn);
+}
+
 /* A rec as a struct of its fields in declaration order, an enum as a byte
  * tag and a union of its variants' fields (lang.md 3, "What the compiler
  * settles"): C's natural alignment reproduces the layout of lang/stacks.c.
@@ -443,9 +544,10 @@ static void type_decl_def(struct emitter* em, uint32_t t) {
         }
         ebuf_printf(&em->types, "};\n");
         layout_asserts(em, t, body->a, name);
-        if (varsize(em, t)) {
+        if (is_resized(em->st, t)) {
             size_fn_def(em, t, t);
         }
+        holder_fns(em, t);
         return;
     }
     ebuf_printf(&em->types, "    uint8_t tag;\n");
@@ -522,6 +624,7 @@ static void type_decl(struct emitter* em, uint32_t t) {
                 name,
                 name,
                 ctype(em, x->a, cb));
+            holder_fns(em, t);
             return;
         case TY_BOUND:
             /* the length and the capacity inline: fixed-size (lang.md 2) */
@@ -550,6 +653,7 @@ static void type_decl(struct emitter* em, uint32_t t) {
                 ctype(em, x->a, cb),
                 x->b,
                 name);
+            holder_fns(em, t);
             return;
         case TY_TUPLE: {
             uint32_t i = 0;
@@ -565,6 +669,138 @@ static void type_decl(struct emitter* em, uint32_t t) {
         }
         default: return;
     }
+}
+
+/* A slice (lang.md 3, "Slices"): 16 bytes, the last of them its head. A
+ * head below 16 is the short form, that many elements in the bytes before
+ * it, the rest zero, so that sixteen zero bytes are the empty slice and
+ * the zero value. G_SLICE_KEPT is the long form a holder keeps, its first 8
+ * bytes the offset from the slice's own address to its elements, written
+ * once behind the holder (lang/cstack.c); G_SLICE_LENT is the form of a
+ * local, a parameter, a temporary and a result, a borrow, its first 8
+ * bytes the elements' address; G_SLICE_HASH is kept free for an array
+ * named by its hash (docs/blobs.md). A long form's other 7 bytes are its
+ * count. Decision: the head last, so that the short form's elements begin
+ * at the slice's own address, aligned as a field of 8 bytes is; the type
+ * may alias anything, since a short form's bytes are read as its
+ * elements' type. g_slice_lend makes a borrow of n elements at p, and
+ * g_slice_range the slice of elements lo to hi of s, each esize bytes: a
+ * short one's are copied, so that a borrow never points into the 16
+ * bytes of a local, which die with it.
+ *
+ * A holder, a value that keeps slices (lang/stacks.c is_holder), lies on a
+ * data stack 8 bytes past its base, G_HELD(k), and those 8 bytes hold
+ * the top of its elements: past the value for a rec or an arr n T, from
+ * the stack's second half, G_HELD_SPLIT, for a buffer, whose own elements
+ * fill the first. Every holder is the outermost value on its stack or
+ * lies inside the one that is, so the stack its address is in finds the
+ * top (g_held_top). g_slice_put stores n elements at data into the slice
+ * at f: in its 16 bytes when they fit 15, else written behind the top,
+ * which moves past them, the slice the offset to them. Nothing is
+ * written over: what a slice held before stays, dead, so a borrow taken
+ * of it reads what it read. g_slice_borrow is a stored slice as a borrow,
+ * and g_slice_keep the slice s of one holder put into d of another, its
+ * elements written behind d's top: what a copy of a holder does with each
+ * of its slices, so that the copy holds the live elements alone. */
+static void slice_decl(struct emitter* em) {
+    if (em->slice_decl) {
+        return;
+    }
+    em->slice_decl = 1;
+    ebuf_put(
+        &em->types,
+        "struct __attribute__((may_alias)) g_slice {\n"
+        "    uint64_t lo;\n"
+        "    uint64_t hi;\n"
+        "};\n"
+        "#define G_SLICE_KEPT  0x40u\n"
+        "#define G_SLICE_LENT  0x80u\n"
+        "#define G_SLICE_HASH  0xC0u\n"
+        "#define G_SLICE_COUNT 0x00FFFFFFFFFFFFFFull\n"
+        "static inline __attribute__((unused)) uint32_t g_slice_head(const struct g_slice* s) {\n"
+        "    return (uint32_t)(s->hi >> 56);\n"
+        "}\n"
+        "static inline __attribute__((unused)) int64_t g_slice_len(const struct g_slice* s) {\n"
+        "    uint32_t h = g_slice_head(s);\n"
+        "    return h < 16 ? (int64_t)h : (int64_t)(s->hi & G_SLICE_COUNT);\n"
+        "}\n"
+        "static inline __attribute__((unused)) const void* g_slice_data(const struct g_slice* s) "
+        "{\n"
+        "    return g_slice_head(s) < 16 ? (const void*)s : (const void*)(uintptr_t)s->lo;\n"
+        "}\n"
+        "static inline __attribute__((unused)) struct g_slice g_slice_lend(const void* p, int64_t "
+        "n) {\n"
+        "    struct g_slice s;\n"
+        "    s.lo = (uint64_t)(uintptr_t)p;\n"
+        "    s.hi = (uint64_t)n | (uint64_t)G_SLICE_LENT << 56;\n"
+        "    return s;\n"
+        "}\n"
+        "static inline __attribute__((unused)) struct g_slice g_slice_range(\n"
+        "    const struct g_slice* s, int64_t lo, int64_t hi, int64_t esize) {\n"
+        "    const uint8_t* p = (const uint8_t*)g_slice_data(s) + lo * esize;\n"
+        "    if (g_slice_head(s) >= 16) {\n"
+        "        return g_slice_lend(p, hi - lo);\n"
+        "    }\n"
+        "    struct g_slice r;\n"
+        "    r.lo = 0;\n"
+        "    r.hi = 0;\n"
+        "    memcpy(&r, p, (size_t)((hi - lo) * esize));\n"
+        "    r.hi |= (uint64_t)(hi - lo) << 56;\n"
+        "    return r;\n"
+        "}\n"
+        "#define G_HELD(k)    ((void*)((uint8_t*)G_STACK(k) + 8))\n"
+        "#define G_HELD_SPLIT (SYS_DATA_STACK_SIZE / 2)\n"
+        "static inline __attribute__((unused)) void g_held_init(void* p, uint64_t top) {\n"
+        "    ((uint64_t*)p)[-1] = (top + 7) & ~(uint64_t)7;\n"
+        "}\n"
+        "static inline __attribute__((unused)) uint64_t* g_held_top(const void* p) {\n"
+        "    uint64_t a = (uint64_t)(uintptr_t)p;\n"
+        "    uint64_t off = a - SYS_DATA_STACK_VA;\n"
+        "    if (a < SYS_DATA_STACK_VA || off / SYS_DATA_STACK_STRIDE >= SYS_DATA_STACKS_MAX\n"
+        "        || off % SYS_DATA_STACK_STRIDE >= SYS_DATA_STACK_SIZE) {\n"
+        "        G_FAIL(\"a slice's holder on no data stack\\n\");\n"
+        "    }\n"
+        "    return (uint64_t*)(uintptr_t)(a - off % SYS_DATA_STACK_STRIDE);\n"
+        "}\n"
+        "static __attribute__((unused)) void g_slice_put(\n"
+        "    struct g_slice* f, const void* data, int64_t n, int64_t esize) {\n"
+        "    uint64_t bytes = (uint64_t)n * (uint64_t)esize;\n"
+        "    if (bytes <= 15) {\n"
+        "        struct g_slice s;\n"
+        "        s.lo = 0;\n"
+        "        s.hi = 0;\n"
+        "        memcpy(&s, data, (size_t)bytes);\n"
+        "        s.hi |= (uint64_t)n << 56;\n"
+        "        *f = s;\n"
+        "        return;\n"
+        "    }\n"
+        "    uint64_t* top = g_held_top(f);\n"
+        "    uint64_t  at = *top;\n"
+        "    if (bytes > (uint64_t)(uintptr_t)top + SYS_DATA_STACK_SIZE - at) {\n"
+        "        G_FAIL(\"slices past their stack\\n\");\n"
+        "    }\n"
+        "    memcpy((void*)(uintptr_t)at, data, (size_t)bytes);\n"
+        "    *top = (at + bytes + 7) & ~(uint64_t)7;\n"
+        "    f->lo = at - (uint64_t)(uintptr_t)f;\n"
+        "    f->hi = (uint64_t)n | (uint64_t)G_SLICE_KEPT << 56;\n"
+        "}\n"
+        "static inline __attribute__((unused)) struct g_slice g_slice_borrow(const struct g_slice* "
+        "f) {\n"
+        "    if (g_slice_head(f) != G_SLICE_KEPT) {\n"
+        "        return *f;\n"
+        "    }\n"
+        "    return g_slice_lend((const uint8_t*)f + (int64_t)f->lo, (int64_t)(f->hi & "
+        "G_SLICE_COUNT));\n"
+        "}\n"
+        "static inline __attribute__((unused)) void g_slice_keep(\n"
+        "    struct g_slice* d, const struct g_slice* s, int64_t esize) {\n"
+        "    if (g_slice_head(s) != G_SLICE_KEPT) {\n"
+        "        *d = *s;\n"
+        "        return;\n"
+        "    }\n"
+        "    struct g_slice b = g_slice_borrow(s);\n"
+        "    g_slice_put(d, g_slice_data(&b), g_slice_len(&b), esize);\n"
+        "}\n");
 }
 
 /* The C type of t. An opt of a reference or a view is the reference or
@@ -596,6 +832,11 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
                 ebuf_printf(&em->types, "struct g_prog {\n    uint8_t a[32];\n};\n");
             }
             strcpy(buf, "struct g_prog");
+            return buf;
+        case TY_SLICE:
+            /* 16 bytes whatever the element, which only an access names */
+            slice_decl(em);
+            strcpy(buf, "struct g_slice");
             return buf;
         case TY_REF:
             ctype(em, x->a, buf);
@@ -1145,7 +1386,12 @@ static void emit_globals(struct emitter* em) {
                 "static %s* %s __attribute__((unused));\n",
                 ctype(em, def->type, cb),
                 dst);
-            eline(em, "%s = (%s*)G_STACK(%u);", dst, cb, em->st->global_stack[d]);
+            if (is_holder(em->st, def->type)) {
+                eline(em, "%s = (%s*)G_HELD(%u);", dst, cb, em->st->global_stack[d]);
+                held_init(em, def->type, dst);
+            } else {
+                eline(em, "%s = (%s*)G_STACK(%u);", dst, cb, em->st->global_stack[d]);
+            }
             if (g->b != 0) {
                 ck->stmt = 1;
                 vemit(em, g->b, dst, def->type);

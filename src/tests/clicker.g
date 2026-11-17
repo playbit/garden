@@ -61,7 +61,7 @@ fn main = {
 -- a pointer or a key message does to them, and what is counted for the
 -- last line.
 
-const CLICKER arr byte = "clicker: ";
+const CLICKER str = "clicker: ";
 const RECTS int = 12;
 const FIRST_RECT u32 = 10;
 const BACKGROUND_ID u32 = 1;
@@ -184,7 +184,7 @@ type Pointer = rec
   buttons u32,
   time u64;
 
-fn what w u32 -> view byte = if w == POINTER_ENTER then "enter" else if w == POINTER_LEAVE then "leave" else if w == POINTER_MOVE then "move" else if w == POINTER_DOWN then "down" else if w == POINTER_UP then "up" else if w == POINTER_WHEEL then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n";
+fn what w u32 -> str = if w == POINTER_ENTER then "enter" else if w == POINTER_LEAVE then "leave" else if w == POINTER_MOVE then "move" else if w == POINTER_DOWN then "down" else if w == POINTER_UP then "up" else if w == POINTER_WHEEL then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n";
 
 const KEY_UP u32 = 0;
 const KEY_DOWN u32 = 1;
@@ -198,7 +198,7 @@ type Key = rec
   reserved u32,
   time u64;
 
-fn keyword v u32 -> view byte = if v == KEY_DOWN then " down" else if v == KEY_UP then " up" else " repeat";
+fn keyword v u32 -> str = if v == KEY_DOWN then " down" else if v == KEY_UP then " up" else " repeat";
 
 -- The ring of node records, a Memory object the compositor reads: its
 -- header, a record's, the node a record carries, and the one writer.
@@ -253,7 +253,7 @@ global tail int;
 -- the free-running count of bytes written, the tail the compositor's of
 -- bytes read, told in its last Frame, and the store of the head is what
 -- publishes the record.
-fn put ring view byte, n Node, text view byte = {
+fn put ring view byte, n Node, text str = {
   let body = 112 + text.len;
   let size = (16 + body + 15) / 16 * 16;
   let cap = RING_SIZE - RING_HEADER;
@@ -412,7 +412,7 @@ fn atlas px view byte = {
   glyph px 94 "...../...../.#..#/#.#.#/#..#./...../...../...../.....";
 };
 
-fn glyph px view byte, g int, s view byte = {
+fn glyph px view byte, g int, s str = {
   for r in 0..9 {
     for c in 0..5 {
       if s[r * 6 + c] == 35 then {

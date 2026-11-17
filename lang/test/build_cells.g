@@ -176,9 +176,9 @@ fn main = {
   let stx, srx = channel arr byte 4;
   let lens, lensrx = channel int 4;
   let ms = try spawn measure srx lens;
-  try send stx "";
-  try send stx "ab";
-  try send stx "";
+  try send stx (copy "");
+  try send stx (copy "ab");
+  try send stx (copy "");
   drop stx;
   print "cells: strings of length " (try recv lensrx) " " (try recv lensrx) " " (try recv lensrx) " crossed\n";
   let ptx, prx = channel int 4;

@@ -4,7 +4,7 @@
 -- select, try on a bool and on an opt; endpoint, decode and sendraw; and
 -- the actor forms: spawn and the cell handle it gives.
 type Msg = enum Ping n int | Pong n int;
-fn fetch name view byte -> int = { let tx, rx = channel int 1; try send tx name.len; try recv rx; };
+fn fetch name str -> int = { let tx, rx = channel int 1; try send tx name.len; try recv rx; };
 fn worker jobs rchan int, results wchan int = { for v in jobs { try send results (v * 10); }; };
 fn main = {
   let a = go fetch "info_a";

@@ -7,4 +7,4 @@
 type View = rec v view byte;
 fn p v View = { let b = encode v; };
 fn l = { let tx, rx = channel int; let b = encode tx; };
-fn m b view byte = { let s = "abc"; store b 0 s; };
+fn m b view byte = { let s = copy "abc"; store b 0 s; };

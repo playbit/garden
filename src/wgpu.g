@@ -161,7 +161,7 @@ fn connect tx wchan Note, rx rchan Note, surface bool, body (fn ref Gpu) = {
   let post, events = channel Event EVENTS;
   var g = Gpu { tx = tx, rx = rx, ours = ours, theirs = theirs, events = events, post = post, stream = q.stream };
   frame g GPU_OPEN (encode Open { instance = INSTANCE, surface = (if surface then SURFACE else 0) }) "" "";
-  while !g.opened { if g.gone != 0 then gone g; if !take g "" then idle g; };
+  while !g.opened { if g.gone != 0 then gone g; if !take g (nowhere ()) then idle g; };
   body g;
   flush g;
   var more = true;
@@ -213,7 +213,10 @@ fn tick g ref Gpu -> opt Tick = {
   flush g;
   if g.window.asleep then return None;
   if g.asked && g.stale then {
-    while !g.ticked && !g.window.asleep { if g.gone != 0 then gone g; if !take g "" then idle g; };
+    while !g.ticked && !g.window.asleep {
+      if g.gone != 0 then gone g;
+      if !take g (nowhere ()) then idle g;
+    };
     if !g.ticked then return None;
   };
   if !g.asked then {
@@ -222,7 +225,10 @@ fn tick g ref Gpu -> opt Tick = {
     g.asked = true;
     frame g GPU_VSYNC "" "" "";
   };
-  while !g.ticked && !g.window.asleep { if g.gone != 0 then gone g; if !take g "" then idle g; };
+  while !g.ticked && !g.window.asleep {
+    if g.gone != 0 then gone g;
+    if !take g (nowhere ()) then idle g;
+  };
   if g.ticked then Some g.lasttick else None;
 };
 
@@ -246,7 +252,11 @@ fn asktick g ref Gpu = {
 -- it says is applied and every frame the gpu cell has sent is taken, so
 -- that g.window, what ticked gives and g.events are as the gpu cell last
 -- said them.
-fn heard g ref Gpu, n Note = { note g n; while take g "" { }; if g.gone != 0 then gone g; };
+fn heard g ref Gpu, n Note = {
+  note g n;
+  while take g (nowhere ()) { };
+  if g.gone != 0 then gone g;
+};
 
 -- The tick that came since asktick, given once: None when none has come;
 -- for one that was asked for before the surface was last configured,
@@ -266,7 +276,7 @@ fn ticked g ref Gpu -> opt Tick = {
 -- surface's size for the wake.
 fn wake g ref Gpu = {
   flush g;
-  while g.window.asleep { if g.gone != 0 then gone g; if !take g "" then idle g; };
+  while g.window.asleep { if g.gone != 0 then gone g; if !take g (nowhere ()) then idle g; };
 };
 
 -- What a device says unasked, as g.events gives it: an Error, Dawn's
@@ -303,7 +313,7 @@ fn requestadapter g ref Gpu -> opt Adapter = {
   put RequestAdapter { cmd = CMD_INSTANCE_REQUEST_ADAPTER, instance = INSTANCE, manager = Handle { INSTANCE, 0 }, future = future, adapter = h, hasoptions = 1 } 48;
   put AdapterOptions { backend = BACKEND_METAL } 24;
   done start;
-  if wait g future "" != STATUS_SUCCESS then return None;
+  if wait g future (nowhere ()) != STATUS_SUCCESS then return None;
   Some Adapter { h.id, g.backend };
 };
 
@@ -626,7 +636,7 @@ const SURFACE u32 = 1;
 -- each a multiple of 8 with its padding, so its size counts the zeros
 -- that end the last one: a write command whose data is 4 bytes past a
 -- multiple of 8 says it is that much longer than its data.
-fn frame g ref Gpu, kind u16, a view byte, b view byte, c view byte = {
+fn frame g ref Gpu, kind u16, a str, b str, c str = {
   let ab = if c.len == 0 then a.len + b.len else pad8 (a.len + b.len);
   let n = ab + c.len;
   if n > FRAME_MAX then fail "a frame larger than GPU_FRAME_MAX";
@@ -634,7 +644,7 @@ fn frame g ref Gpu, kind u16, a view byte, b view byte, c view byte = {
   let payload = if kind == GPU_WIRE then pad8 n else n;
   while QUEUE - (g.ourhead - g.ourtail) < size {
     if g.gone != 0 then gone g;
-    if !take g "" then idle g;
+    if !take g (nowhere ()) then idle g;
   };
   store g.ours (g.ourhead % QUEUE) Frame { size = u32 payload, kind = kind };
   into g.ours (g.ourhead + 8) a 0 a.len;
@@ -702,6 +712,10 @@ fn take g ref Gpu, into view byte -> bool = {
 -- A frame that wraps around the queue's end, put together.
 global got arr FRAME_MAX byte;
 
+-- Where a frame takes a mapped range when no call waits for one: no
+-- bytes, of which a literal is none, since a literal is read-only.
+fn nowhere -> view byte = got[0..0];
+
 -- A frame of the gpu cell's, by its kind: the answers of the wire, the
 -- answer to the open, the stream's end, a tick, cell/gpu.h's struct
 -- gpu_vsync, and what the surface is now, which comes at any time once
@@ -732,7 +746,7 @@ fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
 -- cell/gpu.h, struct gpu_surface, as a Window: a width, a height and a
 -- scale that are all 0, for no surface, or none 0; the period; and the
 -- flags, of which GPU_SURFACE_ASLEEP, 1, is the one.
-fn window p view byte -> Window = {
+fn window p str -> Window = {
   let w = Window { width = load u32 p 0, height = load u32 p 4, scale = load u32 p 16, periodns = load u32 p 8, asleep = load u32 p 12 % 2 == 1 };
   if (w.width == 0 || w.height == 0 || w.scale == 0) && (w.width != 0 || w.height != 0 || w.scale != 0) then fail "a surface of no size or no scale";
   w;
@@ -779,7 +793,7 @@ fn put v, n int = {
 
 -- A string's or an array's bytes into the batch, and zeros to the next
 -- multiple of 8.
-fn text s view byte = {
+fn text s str = {
   blit batch[0..FRAME_MAX] len s 0 s.len;
   for i in len + s.len..len + pad8 s.len { batch[i] = 0; };
   len = len + pad8 s.len;
@@ -841,7 +855,7 @@ fn unregister g ref Gpu, kind u32, id u32 = {
 };
 
 -- The return commands of a GPU_WIRE frame, whole, back to back.
-fn answers g ref Gpu, p view byte, into view byte = {
+fn answers g ref Gpu, p str, into view byte = {
   var k = 0;
   while k < p.len {
     if p.len - k < 16 then fail "an answer of the server's that does not fit its frame";
@@ -870,7 +884,7 @@ fn answers g ref Gpu, p view byte, into view byte = {
 --   the device at 12, the type at 20, the message at 24, its bytes at 40.
 --
 -- Any other is not read: no call here asks for it.
-fn answer g ref Gpu, c view byte, into view byte = {
+fn answer g ref Gpu, c str, into view byte = {
   let cmd = load u32 c 8;
   if cmd == CMD_CHUNKED then { chunk g c into; return; };
   if cmd == RETURN_INSTANCE_REQUEST_ADAPTER then {
@@ -914,7 +928,7 @@ fn answer g ref Gpu, c view byte, into view byte = {
 -- The answer to a future, of a command at least fixed bytes long: its
 -- future and status are what wait looks at. A status that is no success
 -- is printed with its message.
-fn answered g ref Gpu, c view byte, fixed int, what view byte = {
+fn answered g ref Gpu, c str, fixed int, what str = {
   if c.len < fixed then fail "an answer shorter than its kind";
   g.answered = load u64 c 24;
   g.status = load u32 c 32;
@@ -923,7 +937,7 @@ fn answered g ref Gpu, c view byte, fixed int, what view byte = {
 
 -- The message of a command whose WGPUStringViewTransfer is at view and
 -- its bytes at bytes: none when it has no data.
-fn message c view byte, view int, bytes int -> view byte = {
+fn message c str, view int, bytes int -> str = {
   if c[view] == 0 then return c[0..0];
   let n = load u64 c (view + 8);
   if bytes > c.len || n > u64 (c.len - bytes) then fail "a message that does not fit its answer";
@@ -937,7 +951,7 @@ fn message c view byte, view int, bytes int -> view byte = {
 -- command that long here is the answer to a map of more than a frame,
 -- and its mapped range goes into into as the pieces come; the head of the
 -- answer is in the first.
-fn chunk g ref Gpu, c view byte, into view byte = {
+fn chunk g ref Gpu, c str, into view byte = {
   if c.len < 40 then fail "a chunked command shorter than its header";
   let total = int (load u64 c 24);
   let n = int (load u32 c 32);
@@ -968,7 +982,7 @@ fn chunk g ref Gpu, c view byte, into view byte = {
 };
 
 -- n bytes from src at s into the queue q at the count pos, around its end.
-fn into q view byte, pos int, src view byte, s int, n int = {
+fn into q view byte, pos int, src str, s int, n int = {
   let o = pos % QUEUE;
   let first = if QUEUE - o < n then QUEUE - o else n;
   blit q o src s first;
@@ -976,7 +990,7 @@ fn into q view byte, pos int, src view byte, s int, n int = {
 };
 
 -- n bytes from src at s to dst at d, a page at a time where there is one.
-fn blit dst view byte, d int, src view byte, s int, n int = {
+fn blit dst view byte, d int, src str, s int, n int = {
   var k = 0;
   while n - k >= 4096 {
     store dst (d + k) (try decode Page src[s + k..s + k + 4096]);
@@ -987,7 +1001,7 @@ fn blit dst view byte, d int, src view byte, s int, n int = {
 
 type Page = rec b arr 4096 byte;
 
-fn fail what view byte = { print "wgpu: FAILED: " what "\n"; exit 1; };
+fn fail what str = { print "wgpu: FAILED: " what "\n"; exit 1; };
 
 -- The wire's records and numbers.
 

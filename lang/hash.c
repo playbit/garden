@@ -79,7 +79,7 @@ static const uint8_t type_byte[TY_KIND_COUNT] = {
     [TY_ENUM] = HT_NAMED, [TY_FIX] = 16,   [TY_ARR] = 17,  [TY_BOUND] = 18, [TY_VEC] = 19,
     [TY_VIEW] = 20,       [TY_REF] = 21,   [TY_LINK] = 22, [TY_OPT] = 23,   [TY_PACKED] = 24,
     [TY_WCHAN] = 25,      [TY_RCHAN] = 26, [TY_TASK] = 27, [TY_CAP] = 28,   [TY_FN] = 29,
-    [TY_TUPLE] = 30,      [TY_RANGE] = 31, [TY_VAR] = 32,  [TY_PROG] = 33,
+    [TY_TUPLE] = 30,      [TY_RANGE] = 31, [TY_VAR] = 32,  [TY_PROG] = 33,  [TY_SLICE] = 34,
 };
 
 /* A capability kind's byte, after cap's. */
@@ -265,6 +265,7 @@ static void put_type(struct hasher* h, uint32_t t) {
         case TY_ARR:
         case TY_VEC:
         case TY_VIEW:
+        case TY_SLICE:
         case TY_REF:
         case TY_LINK:
         case TY_OPT:
@@ -869,7 +870,7 @@ static void body_def(struct hasher* h, uint32_t d) {
         case D_CONST:
             put_u8(h, K_CONST);
             put_type(h, def->type);
-            if (ck->types[def->type].kind == TY_ARR) {
+            if (ck->types[def->type].kind == TY_SLICE) {
                 put_tok(h, at(h, (uint32_t)def->value)->tok); /* the literal as written */
             } else if (ck->types[def->type].kind == TY_REC) {
                 put_const_rec(h, d);

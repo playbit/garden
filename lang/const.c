@@ -42,7 +42,7 @@ static int is_scalar(uint32_t t) {
 }
 
 static int is_str_type(const struct checker* ck, uint32_t t) {
-    return ck->types[t].kind == TY_ARR && ck->types[t].a == TY_BYTE;
+    return ck->types[t].kind == TY_SLICE && ck->types[t].a == TY_BYTE;
 }
 
 /* Whether v lies in the range of its type after an operation computed in
@@ -562,11 +562,7 @@ void check_const(struct checker* ck, uint32_t d) {
     }
     if (!is_scalar(type_scalar(ck, t)) && !is_str_type(ck, t)) {
         check_error(
-            ck,
-            8,
-            "Type",
-            "a constant is a scalar, an arr byte or a rec, not %s",
-            type_str(ck, t, buf));
+            ck, 8, "Type", "a constant is a scalar, a str or a rec, not %s", type_str(ck, t, buf));
         return;
     }
     struct place pl;
@@ -748,6 +744,7 @@ static int has_zero(struct checker* ck, uint32_t t, uint32_t depth) {
         case TY_ARR:
         case TY_BOUND:
         case TY_VEC:
+        case TY_SLICE:  /* sixteen zero bytes, the empty slice (lang.md 3, "Slices") */
         case TY_PROG:   return 1;
         case TY_FIX:
         case TY_PACKED: return has_zero(ck, ty->a, depth + 1);

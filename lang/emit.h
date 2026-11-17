@@ -151,6 +151,7 @@ struct emitter {
     uint8_t  fitsfn[TYPES_MAX];  /* its g_fits function (lang/croot.c) */
     uint8_t  shaped[TYPES_MAX];  /* its layout held to its schema's (lang/croot.c) */
     uint8_t  prog_decl;          /* struct g_prog was emitted */
+    uint8_t  slice_decl;         /* struct g_slice and its functions were emitted */
     uint8_t  rt_protos;          /* the runtime's drop prototypes were emitted */
     /* coroutines (lang/cco.c) */
     uint32_t co_root;              /* the root instance being emitted as a state machine, else 0 */
@@ -324,8 +325,8 @@ void declare_local(
  * (lang/const.c), or 0 when n is neither. */
 uint32_t str_literal_tok(struct emitter* em, uint32_t n);
 /* The count literals n.. (string literals and string constants) as one
- * static arr byte; out names a pointer to its header. */
-void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* out);
+ * static array of bytes, read-only: data names it and len its count. */
+void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* data, char* len);
 /* Converts value s of type from to the type to, with the implicit
  * conversions of lang.md 2, into out. */
 void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char* out);
@@ -358,13 +359,26 @@ void vzero(struct emitter* em, uint32_t t, const char* dst);
  * stack lang/stacks.c gave the node; out names the pointer. */
 void xnew(struct emitter* em, uint32_t n, char* out);
 /* A variable-size local on its stack, bound; its pointer name into out.
- * node is what lang/stacks.c keyed its item by. */
+ * node is what lang/stacks.c keyed its item by. A new holder's top is its
+ * caller's to set (held_init), since a root's parameter lies there
+ * already. */
 void declare_stack_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out);
 /* "g_size_T(p)": the bytes of the value at p. */
 void size_expr(struct emitter* em, uint32_t t, const char* p, char* out);
-/* "g_copy(dst, src, size)": one value onto another's place. */
+/* "g_copy(dst, src, size)": one value onto another's place; a holder's
+ * copy, g_hcopy_T, for a value that keeps slices (lang/stacks.c). */
 void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src);
+/* The pointer to the value on stack k, the C expression of its number:
+ * at its base, or 8 bytes past it for a holder, whose top is there. */
+void stack_ptr(struct emitter* em, uint32_t t, const char* k, char* out);
+/* The top of a new holder's elements at p, which it lies at the base of:
+ * past it, or a buffer's at its stack's second half (lang/emit.c
+ * slice_decl). Nothing for any other type. */
+void held_init(struct emitter* em, uint32_t t, const char* p);
+/* The slice value v of type vt stored into the slice place at lvalue f of
+ * type st: its elements behind the holder's top, or in its 16 bytes. */
+void slice_store(struct emitter* em, const char* f, const char* v, uint32_t vt, uint32_t st);
 /* The builtins of lang.md 2 and 3 on growable values. */
 void xpush(struct emitter* em, uint32_t n, char* out);
 void xtrim(struct emitter* em, uint32_t n);

@@ -1264,7 +1264,14 @@ anywhere: no packages, no init system, no shell inside the image.
   (faulted); sv's lines above say how` and its own) and
   `tests.cogrow` (`tests.grow`'s 1 MiB fill inside a coroutine `go`
   started, on stacks of its own; the numbers of
-  docs/measurements/lang-a6b-handles.md) and `tests.clicker` (the twin of `tests/clicker.c`, the
+  docs/measurements/lang-a6b-handles.md), `tests.names` (records of a
+  name and an email, each a `str`, in a buffer, docs/lang.md 3,
+  "Slices": a name and a record replaced, the buffer copied, the
+  original changed after, both printed, the copy as it was, and a name
+  borrowed before its field was written again reading what it read),
+  `tests.slicebench` (a `str` argument against an `arr byte` one, and a
+  copy of a buffer of records with `str` fields against counted
+  buffers; the numbers of docs/measurements/lang-a12-slices.md) and `tests.clicker` (the twin of `tests/clicker.c`, the
   compositor client in the language: the protocol of `cell/scene.h` as
   `rec`s sent as bytes on the boot channel, `endpoint arr byte`, and
   decoded per kind, the ring written with `store`; beside the compositor

@@ -24,10 +24,10 @@ fn main = {
   let second = push list.items Item { 2, None };
   second.next = first;
   list.count = list.items.len;
-  name = "garden";
+  name = copy "garden";
   shape = Circle { 1 };
-  label = Str { "root" };
-  note = Some "kept";
+  label = Str { copy "root" };
+  note = Some (copy "kept");
   print name "\n";
   commit starts log list name shape label note;
   trim log;

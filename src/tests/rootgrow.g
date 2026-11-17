@@ -59,9 +59,9 @@ fn main = {
 
 fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
 
-fn report what view byte, n int, ticks int, freq int = {
+fn report what str, n int, ticks int, freq int = {
   let t = ns ticks freq;
   print "rootgrow: " n " " what ": " ticks " ticks, " t " ns, " (t / n) "." (t % n * 100 / n / 10) (t % n * 100 / n % 10) " ns each\n";
 };
 
-fn once what view byte, ticks int, freq int = print "rootgrow: " what ": " ticks " ticks, " (ns ticks freq) " ns\n";
+fn once what str, ticks int, freq int = print "rootgrow: " what ": " ticks " ticks, " (ns ticks freq) " ns\n";

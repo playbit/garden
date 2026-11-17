@@ -1,7 +1,8 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a to A8c, A8g's first change, A11, B1 and B2 are
-built; A8e, A8f, A8g's second change, A9, A10 and A12 to A12c are not.
+Status: A1 to A7, A8a to A8c, A8g's first change, A11, A12, B1 and B2
+are built; A8e, A8f, A8g's second change, A9, A10, A12b and A12c are
+not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
 makes it the app language: new apps are written in it, and the C apps
@@ -1137,6 +1138,34 @@ The design is docs/lang.md 3, "Slices". Three steps.
   against the same records with counted `buffer`s.
 - **Deletes:** the literal as an `arr byte` copied at its binding, and
   `const NAME arr byte = "..."`, which becomes `const NAME str`.
+- **Done** (rsms/garden#220). The 16 bytes' last is the head: below 16 the short form,
+  `0x40` the form a holder keeps, an offset from the slice, `0x80` a
+  borrow's, an address, and `0xC0` free (lang/emit.c, `slice_decl`). A
+  value that holds a slice, a rec or an `arr n T`, is a shape of its own
+  in the stacks pass, `SH_HELD`: a fixed layout, so a field or an
+  element, and a value on a data stack, 8 bytes past its base, where
+  the top of its elements is; a buffer of them keeps their slices'
+  elements in its stack's second GiB (lang/stacks.c `holder_shape`,
+  lang/emit.c `holder_fns`, lang/cstack.c). A slice stored goes behind
+  the top and a field read is borrowed; every copy is the record and its
+  live elements. A whole new value of a record that holds slices goes
+  behind the old one, so it shrinks nothing; a buffer's still does. An
+  `opt`, an enum, an `arr T` and a counted buffer that hold one, and a
+  record with one and a variable-size field, are refused (`E026`), and
+  so is a `ref` of a slice (`E025`): `push` of a slice returns the new
+  element borrowed. The prelude's printers, `write`, `sendraw`,
+  `sha256`, `decode`, `load` and `panic` take a `str`; the programs of
+  `src/` and the compiler's tests that gave a literal where an `arr
+  byte` is wanted copy it, `copy "..."`, and their functions that only
+  read bytes take a `str`. `tests.names` is the program; the refusals
+  are `lang/test/err_slices.g`, `err_slice_elems.g` and
+  `err_holders.g`, and `stacks_literal.g` binds a literal with no stack,
+  where the step before took one a binding. Measured
+  (docs/measurements/lang-a12-slices.md): a `str` argument costs 0.6 to
+  0.7 ns at every length, an `arr byte` one 42 ns at 4 KiB; a copy of a
+  buffer of records with two `str` fields costs what one with counted
+  buffers does, 1.4 against 1.3 ns a record, when the names fit 16
+  bytes, and 5.2 to 5.6 when they do not.
 
 #### A12b Slices in persistent roots
 
@@ -1173,7 +1202,7 @@ The design is docs/lang.md 3, "Slices". Three steps.
   dropped as malformed.
 
 Not steps yet, each built when a program needs it: a slice of slices
-(`slice str`); the compaction of an object at a start, when its dead
+(`slice str`); an `==` of two slices, which A12 refuses (`E008`); the compaction of an object at a start, when its dead
 elements outweigh its live ones; an array past a threshold kept by its
 hash, which waits for a blob (docs/blobs.md); `slice n T`; and a
 `buffer` inside an element, which this plan leaves out.

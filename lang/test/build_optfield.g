@@ -23,8 +23,8 @@ fn main = {
   let none = Note { 2, None, None };
   print (size n) " " (size none) " ";
   let o = Outer { Note { 3, None, memcreate 8192 }, 4 };
-  print (theirs o) " " (named Named { 1, Some "abc" });
-  let text = "abc";
+  print (theirs o) " " (named Named { 1, Some (copy "abc") });
+  let text = copy "abc";
   var box = Box { 1 };
   print " " (refs Refs { Some text[0..2], Some (ref box) }) " " (refs Refs { Some text[0..3], None }) "\n";
   exit 0;

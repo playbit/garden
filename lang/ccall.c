@@ -321,8 +321,12 @@ static void sys_slot_args(
         return;
     }
     if (strcmp(name, "print") == 0) {
-        xstr_cat(em, arg, count_list(em->ck, arg), v);
-        from = type_new(em->ck, TY_ARR, TY_BYTE, 0);
+        char data[CX_MAX];
+        char len[CX_MAX];
+        xstr_cat(em, arg, count_list(em->ck, arg), data, len);
+        snprintf(a, CX_MAX, "(uint64_t)(uintptr_t)%s", data);
+        snprintf(b, CX_MAX, "(uint64_t)%s", len);
+        return;
     } else {
         xemit(em, arg, v);
         from = ntype(em, arg);
@@ -555,16 +559,17 @@ static void prelude_call(struct emitter* em, const char* fn, const char* arg) {
  * buffer, which the next print refills, could not be pushed). */
 static void xprint(struct emitter* em, uint32_t n) {
     uint32_t    args = at(em, n)->b;
-    uint32_t    view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
+    uint32_t    view = type_new(em->ck, TY_SLICE, TY_BYTE, 0); /* printbytes takes a str */
     const char* fns[PRINT_ARGS_MAX];
     const char* casts[PRINT_ARGS_MAX];
     char        vals[PRINT_ARGS_MAX][CX_MAX];
     char        v[CX_MAX];
     uint32_t    k = 0;
     if (print_is_literal(em, args)) {
-        xstr_cat(em, args, count_list(em->ck, args), v);
-        coerce(em, v, type_new(em->ck, TY_ARR, TY_BYTE, 0), view, v);
-        eline(em, "g_write(%s.data, %s.len);", v, v);
+        char data[CX_MAX];
+        char len[CX_MAX];
+        xstr_cat(em, args, count_list(em->ck, args), data, len);
+        eline(em, "g_write(%s, %s);", data, len);
         return;
     }
     for (uint32_t a = args; a != 0 && k < PRINT_ARGS_MAX; a = at(em, a)->next, k++) {

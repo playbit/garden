@@ -64,7 +64,8 @@ statement boundaries with two-space indentation.
   nowhere else:
   `@ x` and `@1` are `E002 Lexical`.
 - Literals: integers and decimals with no suffix, typed by context, so a
-  float written `0` is fine; `"..."` is an `arr byte`; `true`, `false`.
+  float written `0` is fine; `"..."` is a `str` (section 3, "Slices");
+  `true`, `false`.
 - Comments: `-- ...` to end of line (so `a - -b` needs its space). There
   is no block form: every line of a comment says that it is one, in a diff
   or a search hit as in the whole unit, and no text needs escaping to be
@@ -108,7 +109,9 @@ arr 4 int                      4 elements, the count in the type: inline
 arr byte                       sized at construction, then frozen, inline (length prefix)
 buffer 64 byte                 up to 64 elements, the count in the type: grows and shrinks within it
 buffer Item                    grow-only: the common array; references into it stay valid
-view byte                      a slice (data, len) into something rooted
+view byte                      a view (data, len) into something rooted, read and written
+slice Point                    a read-only array, 16 bytes: a borrow, or a field's own elements (section 3)
+str                            slice byte: text, UTF-8 by convention, which nothing checks
 ref Item                       a reference with a static root
 link Node                      a relative reference: an offset inside the same array or pool
 opt link Node                  nullable; opt applies to ref and link
@@ -158,15 +161,9 @@ constant offset (a `buffer` of variable-size elements, iterated and not
 indexed, waits for the first program that needs one); a `rec` or variant
 holds its one variable-size field last, so every field is at a constant
 offset too; a `packed` enum can be pointed into but not overwritten; a
-counted `buffer` keeps a small string inside a record so the record stays
-fixed-size and indexable.
-
-Decided and not built (lang_plan.md A12): a read-only array joins them.
-
-| | |
-|---|---|
-| `slice T` | a read-only array, 16 bytes: a borrow as a local or a parameter, kept by its holder as a field (section 3, "Slices") |
-| `str` | `slice byte`: text, UTF-8 by convention, which nothing checks |
+`str` keeps a string of any length inside a record, which stays
+fixed-size and indexable, its bytes behind it (section 3, "Slices"),
+and a counted `buffer` keeps a small buffer edited in place.
 
 A `prog T` is a program's code hash ("The two hashes"), laid out as an
 `arr 32 byte`: flat, with a zero value, so it crosses cells and comes
@@ -249,11 +246,11 @@ fn kind m Msg -> u32 = load u32 m 0;    -- a Msg is read as bytes are
 ```
 
 A constant is `const NAME T = e;`: `T` a scalar type (the integer types,
-`byte`, the floats, `bool`, or a named type of one), `arr byte` or a
+`byte`, the floats, `bool`, or a named type of one), `str` or a
 record (below), and `e` an expression of
 literals, other constants and the operators, which the compiler folds with
 checked arithmetic, so an overflow, a division by zero or a shift by the
-width or more in it is a compile error naming the constant; for `arr byte`
+width or more in it is a compile error naming the constant; for `str`
 the value is a string literal. A constant has no storage and no address:
 it is a value wherever an expression of its type is, never a place, and
 the emitted C carries the folded value as a literal. Where a literal is
@@ -286,7 +283,7 @@ type Card = rec name buffer 16 byte, n int, main prog arr byte;
 
 fn quiet = exit 0;
 
-const NAME arr byte = "quiet";
+const NAME str = "quiet";
 const QUIET Card = Card { name = NAME, n = 4 * 1024, main = prog quiet };
 const BLANK Card = Card { };            -- an empty name, 0 and the zero prog
 ```
@@ -781,7 +778,7 @@ x = e;  x.f = e;        assignment through a place or a reference
 f a b;  f (g a) b;      application by juxtaposition, tighter than operators
 f a, b;                 refused where nothing takes two values (E013): the comma ends the call
 clock ()                a zero-argument call; a bare name is never a call
-xs[i]  s.w  0..n  xs[i..n]   index, field, range, slice
+xs[i]  s.w  0..n  xs[i..n]   index, field, range, and a range of xs: a view, or of a slice a slice
 Item { 1, 0 }           construction, positional: every field; Item { id = 1, w = 0 } named
 Item { id = 1 }         named: a field not named is its type's zero value (section 3); Item { } names none
 Circle { 1 }  Dot       variants;  Some e  None  for opt
@@ -834,11 +831,12 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
 ### Binding and references
 
 - `let x = e;` and `var x = e;` copy the value of `e`, unless `e` has a
-  reference type (`ref T`, `view T`, `opt ref T`), in which case `x`
-  aliases what `e` refers to. A reference comes from `ref place`, from a
-  call that returns one (`push` returns `ref T` to the new element), from
-  a parameter or variable of reference type, from reading a `link` field,
-  or from a slice.
+  reference type (`ref T`, `view T`, `slice T`, `opt ref T`), in which
+  case `x` aliases what `e` refers to. A reference comes from `ref
+  place`, from a call that returns one (`push` returns `ref T` to the new
+  element, and a buffer of slices the new slice borrowed), from a
+  parameter or variable of reference type, from reading a `link` field
+  or a slice field, from a range `xs[a..b]`, or from a literal.
 - References are transparent: `r.f`, `r[i]` and `r.f = v` reach through.
   `copy r` is the referenced value as a value, which is the only way to
   copy a whole value out through a reference.
@@ -1007,8 +1005,10 @@ maps nothing again.
   `match` with `Some x` and `None` also works. A record received into a
   `var` gives the handle up instead: `if let t = n.mine` takes it, and the
   field is `None` after (section 4, a take).
-- References are read-write. A read-only form comes with the first API
-  that needs one.
+- References are read-write but for `slice T`, which is read-only:
+  an element of one is not written, referenced or given to a `ref`
+  parameter (`E014`), and one is no `view` (section 3, "Slices"). A
+  `ref` of a slice is none (`E025`): a slice is passed as itself.
 
 The binary search tree in one grow-only array, with 12-byte nodes:
 
@@ -1043,13 +1043,13 @@ function per op, with the ring behind it:
 | op | signature |
 |---|---|
 | `NOP` | `fn nop -> int;` the slot's result, 0 |
-| `WRITE` | `fn write b view byte;` |
+| `WRITE` | `fn write b str;` |
 | `EXIT` | `fn exit code int;` |
 | `CLOCK` | `fn clock -> int;` |
 | `MEM_CREATE` | `fn memcreate size int -> opt cap Memory;` `None` when `sv` refuses: no room in its pool or its table, or a size that is not a positive number of whole pages. How much room there is depends on what other cells hold, so the refusal is the program's to meet; `try memcreate n` ends the cell with `memcreate failed` |
 | `MEM_MAP` | `fn map m cap Memory -> opt view byte;` `None` when `sv` refuses the mapping: the cell's window region has no room for the object, whose size was its maker's choice and may be another cell's, or the cell holds as many mappings as it may at once; `try map m` ends the cell with `map failed`. Each map asks `sv`, and the runtime installs the object's pages again, so a program that uses an object again keeps the view it got: in a local beside the handle, or with the handle in a record (section 2, "Binding and references", `in`). The view is rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return, and a construction that moves the handle into the field an `in` field names takes the view along |
 | `CHANNEL_CREATE` | behind `channel T` and `channel T n` once a handle of the channel leaves the cell (section 4): the depth `n`, at most `SYS_CHANNEL_DEPTH`, SEND on one endpoint and RECV on the other; until then a channel is the cell's own and no op is involved |
-| `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
+| `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg str, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
 | `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
 | `CAP_CLONE` | `clone m` of a `cap Memory`, with READ: a second handle that reads and never writes, so a `store` through its mapping ends the cell with a fault record (`tests.readonly`); and behind a channel's handle that leaves the cell while another holder of the same side stays. `clone` of a `wchan` or `rchan` counts in the cell and is no op |
 | `SPAWN` | `spawn f args -> opt cell` (section 4): the entry is `f`, the arguments' record the first message, their handles its capabilities, and the cell's word when the spawn names it; `spawn` returns once the cell's `STARTED` or `ENDED` is on the Cell handle, and ends the cell when the cell ended in its start; `None` for `SYS_E_BUSY`, a table a live named cell holds or a store the replicator writes, the arguments' handles dropped |
@@ -1062,7 +1062,7 @@ function per op, with the ring behind it:
 | `FRAME`, an event | `frames T -> rchan T`: the cell's frame events, one per frame of its presents that reached the screen, each `SYS_EVENT_FRAME`'s three `u64`, the frame, when it was shown and the period, read as a `T` as a message is, which the C compiler holds to 24 bytes (`type Shown = rec frame u64, when u64, period u64;`). One `T` a program (`E008` for a second); the record is made before `main` runs, so no frame is lost before the first `frames`, and it is the cell's for its life, as the boot channel's: another `frames T` gives another handle of it and drops reach nothing. A frame waits in the record until a coroutine receives it, `SYS_CQ_ENTRIES` of them at most; one more drops the oldest, as `sv` drops the oldest input record, so that events nobody reads never stop the messages behind them on the completion queue |
 | `INPUT`, an event | `inputs T -> rchan T`: what a person does, `SYS_EVENT_INPUT`'s `struct sys_input`, a pointer's move, a button, a wheel step or a key (docs/m5.md 3), read as a `T` as a message is, which the C compiler holds to the struct's 32 bytes (`type Record = rec kind u32, code u32, value i32, x i32, y i32, reserved u32, time u64;`). The events come to the cell while it holds a `cap Input` with READ, which arrives in a message and has no op of its own: a program keeps it for as long as it is to hear them. The rest is `frames`': one `T` a program, a record made before `main` and the cell's for its life, whose oldest record goes when it is full. It holds `SYS_INPUT_QUEUE` records, what `sv` holds for a slow holder: the scheduler reads the completion queue out before a coroutine runs, so a burst of records waits in the record where a C cell would leave it in `sv`'s queue. Moves count among them, where `sv` keeps a slow holder's latest move beside its `SYS_INPUT_QUEUE` others: a program that leaves a long run of moves unread loses an older button or key that `sv` would have kept |
 | `CAP_DROP` | `fn drop c cap Any;`, what the last handle of a side of a channel that crosses does at its drop, and the drop of a `cell`, which ends the cell it names; the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
-| bytes, no op | `fn decode T b view byte -> opt T;` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte;` a flat value's bytes, the inverse; `fn store b view byte, off int, v T;` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b view byte, off int -> T;` a number at `off`, bounds-checked; `fn sha256 b view byte -> arr 32 byte;` the content address (lib/sha256.c) |
+| bytes, no op | `fn decode T b str -> opt T;` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte;` a flat value's bytes, the inverse; `fn store b view byte, off int, v T;` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b str, off int -> T;` a number at `off`, bounds-checked; `fn sha256 b str -> arr 32 byte;` the content address (lib/sha256.c) |
 
 Consecutive `sys` calls whose results the program does not read before the
 next are pushed and flushed with one doorbell, which is what `hcall_push`
@@ -1088,8 +1088,9 @@ buffer of one page in static data, which one `write` empties, a page at
 a time when the text is longer, so a `print` is one doorbell unless its
 text is longer than a page; a `print` of literals alone is a `write` of
 their one literal, joined at compile time, and is pushed as a literal's
-`write` is. A string literal is static, writable data, and binding it
-copies it onto the binding's stack like any `arr`. A variable-size value (an `arr`,
+`write` is. A string literal is a `str` borrowing its bytes in static
+read-only data, and binding it copies nothing and takes no data stack.
+A variable-size value (an `arr`,
 a `buffer` without a count, a `packed` enum, anything holding one) lives at the base of its
 data stack (section 3) and is reached through a pointer to its fixed
 prefix: an `arr` or `buffer` without a count is its length, with the elements following it
@@ -1968,11 +1969,15 @@ flowchart TB
   over the place it reads from (`x = Item { s = x.s }`) keeps the
   write-before-read guarantee above and a named field built in place is
   never cleared before it is read.
-- **Slices (lang_plan.md A12), decided and not built.** `slice T` is a
-  read-only array, and `str` is `slice byte`. It is what a record that
+- **Slices (lang_plan.md A12, built; A12b and A12c not).** `slice T` is
+  a read-only array, and `str` is `slice byte`. It is what a record that
   persists holds a string in: a counted `buffer`'s capacity is part of its type,
   and a stored root's type does not change under its data, so a string
-  in a counted `buffer` can never be given more room.
+  in a counted `buffer` can never be given more room. A12 built the
+  type, its borrows and literals, and a slice as a field of a value on
+  a data stack; a slice in a persistent root (A12b) and in a message
+  (A12c) are refused until those steps (`E024`), as is any other value
+  that holds one (below).
 
   ```mermaid
   flowchart LR
@@ -1999,35 +2004,81 @@ flowchart TB
     |---|---|---|
     | 0 | `name` | `Ada`: 3 bytes, in the 16 |
     | 16 | `age` | 36 |
-    | 24 | `email` | the length 25, and the offset to 40 |
+    | 24 | `email` | the length 25, and the offset 16, to byte 40 |
     | 40 | | `ada@a-long-domain.example`, written once |
 
-    Which bits say what is the build's to settle, with one case kept
-    free for an array named by its hash (below).
+    The 16 bytes' last is the head (lang/emit.c, `slice_decl`): below 16
+    the short form, that many elements in the bytes before it and the
+    rest zero, so that they begin at the slice's own address, aligned as
+    a field of 8 bytes is; `0x40` the long form a holder keeps, its
+    first 8 bytes the offset from the slice to its elements; `0x80` a
+    borrow's, the elements' address; `0xC0` kept free for an array named
+    by its hash (below). A long form's other 7 bytes are its count.
   - **Where the elements are.** With the value that holds the slice:
     behind it when its size is fixed, a record or an `arr n T` of them,
     and in a second part of its region when it grows, a `buffer` of
-    records, whose own elements stay contiguous.
+    records, whose own elements stay contiguous. Built for a value on a
+    data stack: such a holder lies 8 bytes past its stack's base, and
+    those 8 bytes are the top of its elements, past the value for a
+    record or an `arr n T`, from the stack's second GiB for a buffer,
+    whose records fill the first and whose `push` past it ends the cell
+    (`buffer past half its stack`). A holder inside another, a field or
+    an element, writes behind the outermost one's top, which the stack
+    its address is in finds. A global that holds one is on a stack of
+    its own, as a variable-size global is. An `opt`, an enum, a `packed`,
+    an `arr T` and a counted `buffer` that hold a slice, and a record
+    that holds one and a variable-size field, wait for a program that
+    needs one (`E026`).
   - **Assignment and copies.** Assigning to a slice field copies the new
     elements in behind those already there and leaves the old ones
     dead. Nothing is written over, which is what keeps a borrow taken
     earlier reading what it read. A copy of the holding value, by `let`,
-    `push`, an assignment, a `send` or the `commit` of an entry, writes
-    the record and the live elements alone, so a copy holds no dead
-    ones, and it is never pinned as a copy of a value that holds links
-    is.
+    `push`, an assignment, an argument, a result, a `go`'s argument, and
+    with A12c and A12b a `send` or the `commit` of an entry, writes the
+    record and the live elements alone, so a copy holds no dead ones,
+    and it is never pinned as a copy of a value that holds links is. A
+    whole new value assigned to a record or an `arr n T` that holds
+    slices goes behind the old one's elements too, so it shrinks nothing
+    and a borrow of the old value stays live; a whole new buffer is a
+    new buffer, which shrinks it (`E022`), as `trim` does.
   - **A local or a parameter** of the type is a borrow: the same 16
     bytes, the long form an address into its root, rooted as a `view`
     is and never written through, so passing one copies nothing. An
     `arr`, a `buffer` or a `view` is borrowed as a slice where one is
-    expected, a range of a slice is a slice, and `copy s` is an `arr` of
-    the slice's elements, for a program that wants to write them. A
-    string literal is a `str` in static data, and binding it copies
-    nothing, where today it is an `arr byte` copied onto the binding's
-    stack; a constant of one is a `str`.
-  - **Elements** are of a fixed-size type that holds no slice. A slice
-    of slices, `slice str` for a note's tags, follows when a program
-    needs one; the form does not rule it out.
+    expected, a range of a slice is a slice, a short one's elements
+    copied so that no borrow points into a local's 16 bytes, and `copy
+    s` is an `arr` of the slice's elements, for a program that wants to
+    write them; a slice where an `arr` is wanted is refused (`E008`), and
+    so a literal given to an `arr byte` is `copy "..."`. A field or an
+    element read is borrowed, its root the holder's. A string literal is
+    a `str` in static read-only data, and binding it copies nothing and
+    takes no data stack; a constant of one is a `str`, `const NAME str =
+    "..."`. `write`, `sendraw`, `sha256`, `decode`, `load`, `panic` and the
+    prelude's printers take a `str`; `store`, which writes, a `view`.
+
+```
+type User = rec name str, age int, email str;
+
+fn name u ref User -> str = u.name;     -- a borrow of the field, rooted where u is
+
+fn main = {
+  var users = buffer User;
+  push users User { name = "Ada", age = 36, email = "ada@a-long-domain.example" };
+  let before = name users[0];
+  users[0].name = "Ada Lovelace, past fifteen";  -- behind the buffer's top; "Ada" stays
+  let kept = users;                              -- the records and their live strings
+  print before " " kept[0].name " " kept[0].email "\n";
+};
+```
+
+`before` reads `Ada` after the field was written again, and `kept`
+holds the new name and the email, and not the old name, which it never
+copied.
+  - **Elements** are of a fixed-size type that holds no slice, and no
+    reference, handle or link, since a holder keeps them as bytes
+    (`E025`; a sized element `E026`). A slice of slices, `slice str` for
+    a note's tags, follows when a program needs one; the form does not
+    rule it out.
   - **In a persistent root** a slice counts as its 16 bytes when the
     compiler decides whether the root's type is fixed-size, so `persist
     user User;` is an entry of the table and merges between a person's
@@ -2060,7 +2111,8 @@ flowchart TB
   - **Left out:** a `buffer` inside an element, which needs free lists
     or a collector that moves what it keeps, a heap. A root's own
     `buffer`, `link`s between its elements and `obj T` (A8f) serve
-    those cases. And `slice n T`, until a program needs one.
+    those cases. And `slice n T`, and an `==` of two slices, which is
+    refused (`E008 == on str`), until a program needs one.
 
 ## 4) Concurrency: coroutines in a cell, actors across cells
 
@@ -2545,7 +2597,9 @@ boot type names a type variable), `E012
 NonExhaustive`, `E013 Discarded` (among them values after a comma where
 nothing takes two, `commit a, b`), `E014 Immutable` (among them a
 write of a record's `in` field or of the handle one names: `Mapped.bytes
-is set where Mapped is made`), `E015 Escape`, `E016
+is set where Mapped is made`; and an element of a slice written,
+referenced or given to a `ref` parameter: `an element of a slice, which
+is read-only`), `E015 Escape`, `E016
 ReturnFrom`, `E017 Recursion` (a cycle of calls, and a constant defined
 through itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory
 model's `E021 RootEscapes` (a reference returned, bound or stored past
@@ -2559,7 +2613,13 @@ or what a `ref` parameter reaches, or a value a function builds from
 one: `gxs -> h.r`, `gxs -> the result of mk`, joined with a reference
 into another root: `gxs joined with it`, and a block's or a coroutine's
 result: `gxs -> the block's result`, `gxs -> the coroutine's result`;
-and an
+an `arr` borrowed as a `str` or a `view` where one is wanted, rooted
+where it lies, as a reference read from it is: `a -> the result`; a
+block's, a branch's, an arm's or a case's value that lies in one of its
+own bindings, or is rooted in one, which holds that binding's data
+stack until the statement ends and is a temporary of it, kept past it:
+`a temporary -> s`; one rooted in a fixed-size binding of the scope, a
+C local gone with it: `a -> the block's value`; and an
 argument of `go` that holds a reference, or a block: `m -> the
 coroutine`), `E022 Shrunk` (a `trim`, a `drop`, a move of a Memory
 capability or a whole new value written over one, through a `ref` too,
@@ -2584,17 +2644,23 @@ for the scope: `m under a reference into it held elsewhere`),
 `E023 Link` (a link target in another array or pool, or in either of
 two, a link read from a copy, a copy that holds links stored, a construction holding a link kept
 elsewhere), `E024 NotFlat` (a message or persistent root type holding a
-`ref` or `view`, and a persistent root's holding a handle), `E025
+`ref`, a `view` or, until A12c and A12b, a `slice`, `User holds str`,
+or that is one, `ref int is a reference`; and a persistent root's
+holding a handle), `E025
 Schema` (a type with no layout: one that holds itself, a named type
 among them, `Loop contains itself`, a counted `buffer` of a
 variable-size element, a capability without a fixed offset in a message;
+a slice whose elements hold a slice, a reference, a handle or a link,
+`slice str has elements that hold a slice`, and a `ref` of a slice;
 a value holding a handle given to `encode`, `store` or `decode`, which
 bytes cannot carry; and, from the emitter, a message type on the boot
 channel or among `spawn`'s arguments that holds what stays in its cell:
 `Held holds task int, which stays in its cell`), `E026 Stacks` (more
 than 64 stacks, a value with two growable parts, a growable or sized
 element, a value converted to a variable-size `opt` or `packed` outside
-a binding, a variable-size argument of `spawn`), `E027 Moved` (a handle
+a binding, a variable-size argument of `spawn`, and a slice held by what
+holds none yet: `opt str holds a slice, which a rec, an arr n T and a
+buffer hold, and nothing else yet`), `E027 Moved` (a handle
 used after it moved or was dropped: `jobs moved at actors:3`, `jobs
 dropped at actors:5`, the place being where it happened, and a view
 whose handle a construction moved into a record with it; and the moves
@@ -2716,8 +2782,8 @@ one `persist` root; the `sys` surface over `cell/sys.h`;
 `spawn` and `cell`; `print`; the `raw` subset for the runtime.
 
 Out, until an app needs it: `stack T` (grow-shrink), slot and slice pools
-as a library, strings beyond `arr byte` and `print`, which `str` is to
-bring (section 3, "Slices"), read-only references beyond a `slice`,
+as a library, strings beyond `str` and `print` (section 3, "Slices"):
+comparison, search, formatting into one; read-only references beyond a `slice`,
 `sleep` and timers, `move` on a send (hand over
 memory without a copy), a variable-size message across cells other than
 an `arr`, a `select` that waits on a send to another cell, modules beyond one program, traits or interfaces (ADTs are the

@@ -30,7 +30,7 @@ fn main = {
   for i in 0..n { push xs (i * i); };
   squares = copy xs[0..xs.len];
   if boots % 2 == 1 then shape = Circle { 1 } else shape = Rect { 2, 3 };
-  if boots % 2 == 1 then label = Str { "boot" } else label = Num { boots };
+  if boots % 2 == 1 then label = Str { copy "boot" } else label = Num { boots };
   commit boots squares shape label;
   print "sized: boot " boots " committed " squares.len " squares\n";
 };

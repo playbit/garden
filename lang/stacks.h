@@ -45,6 +45,8 @@ struct co; /* lang/co.h: which instances suspend, marked before this pass */
 
 enum shape {
     SH_FIXED, /* a compile-time size: scalars, handles, references, recs of these */
+    SH_HELD,  /* a compile-time layout and slices' elements behind it: a rec or an arr n T
+                 holding a slice (lang.md 3, "Slices"), kept on a data stack */
     SH_SIZED, /* sized at construction, then frozen: arr, packed, anything holding one */
     SH_GROW,  /* grows after construction: buffer T, anything holding one */
 };
@@ -59,6 +61,7 @@ struct tinfo {
     uint8_t  has_chan;   /* a wchan or rchan at any depth: the channel runtime is needed */
     uint8_t  has_handle; /* a handle at any depth (lang.md 4): moves, drops at scope exit */
     uint8_t  has_mem;    /* a cap that may be a Memory capability: what a view is mapped from */
+    uint8_t  has_slice;  /* a slice at any depth: a holder keeps its elements (lang.md 3) */
     uint32_t size;       /* bytes, SH_FIXED only; the layout A4's C must reproduce */
     uint32_t align;
 };
@@ -179,22 +182,31 @@ struct stacks {
     /* the walk of one instance */
     struct wbind binds[SCOPE_MAX];
     uint32_t     bind_count;
-    uint32_t     depth;                 /* the scope depth: 1 for parameters, 2 for the body */
-    uint32_t     gnode;                 /* the graph node whose stacks are being assigned */
-    uint32_t     inst;                  /* the instance being walked */
-    uint32_t     inst_params;           /* its parameter count */
-    uint64_t     used;                  /* its stacks holding a live value, one bit each */
-    uint64_t     temps;                 /* those holding a temporary of the current statement */
-    uint32_t     need;                  /* the highest stack it used, plus one */
-    uint32_t     blocks_in_stmt;        /* blocks met in the current statement, for their names */
-    uint32_t     fn_result;             /* the result type of the instance being walked */
-    uint64_t     moved[SCOPE_MAX / 64]; /* the bindings whose handles moved, one bit each */
-    uint64_t     lent[SCOPE_MAX / 64];  /* the bindings a reference rooted in went where the walk
-                                           loses it, one bit each (lang/roots.c lent_mark) */
-    uint64_t held[SCOPE_MAX / 64];      /* those a reference rooted in is an argument of a call
-                                           being walked, until it returns (lang/roots.c held_get) */
-    uint64_t gheld;        /* the globals that can shrink a value evaluated before the rest
-                              of its form reaches, a bit each (lang/roots.c global_hold) */
+    uint32_t     depth;          /* the scope depth: 1 for parameters, 2 for the body */
+    uint32_t     gnode;          /* the graph node whose stacks are being assigned */
+    uint32_t     inst;           /* the instance being walked */
+    uint32_t     inst_params;    /* its parameter count */
+    uint64_t     used;           /* its stacks holding a live value, one bit each */
+    uint64_t     temps;          /* those holding a temporary of the current statement */
+    uint32_t     need;           /* the highest stack it used, plus one */
+    uint32_t     blocks_in_stmt; /* blocks met in the current statement, for their names */
+    uint32_t     fn_result;      /* the result type of the instance being walked */
+    uint32_t     blk_result;     /* the innermost block argument's, 0 outside one: what a
+                                    return without from returns from */
+    uint32_t want;               /* the result the value being walked is returned as, for
+                                    the parts of two results (lang/roots.c as_borrow) */
+    uint32_t bind_stack;         /* a stack taken for the next binding before its value
+                                    was walked (walk_let), or NO_STACK */
+    uint32_t pre_node;           /* a construction whose temporary's stack was taken
+                                    before its fields were walked (xwalk), and that stack */
+    uint32_t pre_stack;
+    uint64_t moved[SCOPE_MAX / 64]; /* the bindings whose handles moved, one bit each */
+    uint64_t lent[SCOPE_MAX / 64];  /* the bindings a reference rooted in went where the walk
+                                       loses it, one bit each (lang/roots.c lent_mark) */
+    uint64_t held[SCOPE_MAX / 64];  /* those a reference rooted in is an argument of a call
+                                       being walked, until it returns (lang/roots.c held_get) */
+    uint64_t gheld;                 /* the globals that can shrink a value evaluated before the rest
+                                       of its form reaches, a bit each (lang/roots.c global_hold) */
     uint32_t block_floor;  /* the scope depth of the innermost block argument, 0 outside one:
                               a binding below it is checked at the call that runs the block */
     uint32_t repeat_floor; /* the scope depth of the innermost loop or block argument,
@@ -223,15 +235,23 @@ struct stacks {
 
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
 int           is_varsize(struct stacks* st, uint32_t t);
-int           has_ref(struct stacks* st, uint32_t t);
-int           has_root(struct stacks* st, uint32_t t);
-int           has_link(struct stacks* st, uint32_t t);
-int           has_handle(struct stacks* st, uint32_t t);
-int           is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */
-void          msg_check(struct stacks* st, uint32_t t);      /* a message type: flat, described */
-void          handle_check(struct stacks* st, uint32_t t);   /* a wchan T or rchan T met anywhere */
-void          walk_instance(struct stacks* st, uint32_t g);
-void          walk_global(struct stacks* st, uint32_t d); /* a global's initializer, as a store */
+/* Whether t holds slices that its value keeps (lang.md 3, "Slices"): a
+ * holder, a rec or an arr n T (SH_HELD), or a buffer of them or of slices.
+ * Its value lies on a data stack, with the top of its elements in the 8
+ * bytes before it (lang/cstack.c). */
+int is_holder(struct stacks* st, uint32_t t);
+/* Whether a whole new value written over a place of t resets it, which
+ * shrinks it: sized and growable values; a holder appends instead. */
+int  is_resized(struct stacks* st, uint32_t t);
+int  has_ref(struct stacks* st, uint32_t t);
+int  has_root(struct stacks* st, uint32_t t);
+int  has_link(struct stacks* st, uint32_t t);
+int  has_handle(struct stacks* st, uint32_t t);
+int  is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */
+void msg_check(struct stacks* st, uint32_t t);      /* a message type: flat, described */
+void handle_check(struct stacks* st, uint32_t t);   /* a wchan T or rchan T met anywhere */
+void walk_instance(struct stacks* st, uint32_t g);
+void walk_global(struct stacks* st, uint32_t d); /* a global's initializer, as a store */
 /* The report's name of a graph node: "fn f T=int {main:4}", "block main:4.2". */
 void report_name(struct stacks* st, struct out* out, uint32_t g);
 

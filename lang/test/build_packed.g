@@ -13,18 +13,18 @@ fn area s Shape -> float = match s { Circle r => 3.14 * r * r; Rect w h => w * h
 fn parea p ref Pick -> float = match p.s { Circle r => 3.14 * r * r; Rect w h => w * h; Dot => 0; };
 fn size t ref Text -> int = match t { Str s => s.len; Num n => n; };
 fn describe o opt arr byte -> int = if let s = o then s.len else 0;
-fn pick o opt arr byte -> arr byte = if let s = o then s else "none";
+fn pick o opt arr byte -> arr byte = if let s = o then s else copy "none";
 fn main = {
   var a = Pick { 1, Circle { 1 } };
   var b = Pick { 2, Rect { 2, 3 } };
   var c = Pick { 3, Dot };
   print (parea a) " " (parea b) " " (parea c) " " a.id "\n";
   a = Pick { 4, Rect { 1, 1 } };
-  var x = Str { "abc" };
+  var x = Str { copy "abc" };
   var y = Num { 7 };
-  let name = match x { Str s => s; Num n => "num"; };
+  let name = match x { Str s => s; Num n => copy "num"; };
   print (size y) " " (size x) " " name " " (match x { Str s => 2; Num n => 1; }) "\n";
-  let k = describe (Some "four");
+  let k = describe (Some (copy "four"));
   print k " " (pick None) "\n";
   assert (parea a) == 1.0 && (describe None) == 0;
   exit 0;

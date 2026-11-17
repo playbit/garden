@@ -35,19 +35,19 @@ const COUNT int = 1048576;
 -- data[i] * data[i], the shader of the compute job that A2 compared with
 -- Dawn's own client doing it, its first newline too: u32 arithmetic,
 -- which wraps.
-const SQUARE arr byte = "\n@group(0) @binding(0) var<storage, read_write> data: array<u32>;\n@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) id: vec3<u32>) {\n    let i = id.x;\n    if (i < arrayLength(&data)) {\n        data[i] = data[i] * data[i];\n    }\n}\n";
+const SQUARE str = "\n@group(0) @binding(0) var<storage, read_write> data: array<u32>;\n@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) id: vec3<u32>) {\n    let i = id.x;\n    if (i < arrayLength(&data)) {\n        data[i] = data[i] * data[i];\n    }\n}\n";
 
 -- The triangle: its corners from a vertex buffer, its color from a
 -- uniform buffer.
-const TRIANGLE arr byte = "@group(0) @binding(0) var<uniform> color: vec4<f32>;\n@vertex\nfn vs(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> {\n    return vec4<f32>(p, 0.0, 1.0);\n}\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return color;\n}\n";
+const TRIANGLE str = "@group(0) @binding(0) var<uniform> color: vec4<f32>;\n@vertex\nfn vs(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> {\n    return vec4<f32>(p, 0.0, 1.0);\n}\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return color;\n}\n";
 
 -- The quads: an instance is a quad's corners on the target, in pixels,
 -- and the texel whose four numbers, each 0 to 255, are its color, read
 -- without a sampler.
-const QUADS arr byte = "@group(0) @binding(0) var image: texture_2d<u32>;\nstruct Out {\n    @builtin(position) p: vec4<f32>,\n    @location(0) @interpolate(flat) texel: vec2<u32>,\n};\n@vertex\nfn vs(@builtin(vertex_index) v: u32, @location(0) box: vec4<i32>, @location(1) texel: vec2<u32>) -> Out {\n    let x = f32(select(box.x, box.z, v == 1u || v == 4u || v == 5u));\n    let y = f32(select(box.y, box.w, v == 2u || v == 3u || v == 5u));\n    var o: Out;\n    o.p = vec4<f32>(x / 32.0 - 1.0, 1.0 - y / 32.0, 0.0, 1.0);\n    o.texel = texel;\n    return o;\n}\n@fragment\nfn fs(i: Out) -> @location(0) vec4<f32> {\n    return vec4<f32>(textureLoad(image, i.texel, 0)) / 255.0;\n}\n";
+const QUADS str = "@group(0) @binding(0) var image: texture_2d<u32>;\nstruct Out {\n    @builtin(position) p: vec4<f32>,\n    @location(0) @interpolate(flat) texel: vec2<u32>,\n};\n@vertex\nfn vs(@builtin(vertex_index) v: u32, @location(0) box: vec4<i32>, @location(1) texel: vec2<u32>) -> Out {\n    let x = f32(select(box.x, box.z, v == 1u || v == 4u || v == 5u));\n    let y = f32(select(box.y, box.w, v == 2u || v == 3u || v == 5u));\n    var o: Out;\n    o.p = vec4<f32>(x / 32.0 - 1.0, 1.0 - y / 32.0, 0.0, 1.0);\n    o.texel = texel;\n    return o;\n}\n@fragment\nfn fs(i: Out) -> @location(0) vec4<f32> {\n    return vec4<f32>(textureLoad(image, i.texel, 0)) / 255.0;\n}\n";
 
 -- A name the shader never declared.
-const BROKEN arr byte = "@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return colour;\n}\n";
+const BROKEN str = "@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return colour;\n}\n";
 
 -- The texture's side, in pixels: a row of it is 256 bytes, which a copy
 -- to a buffer wants a row to be a multiple of.
@@ -380,4 +380,4 @@ fn hex h arr 32 byte -> arr 64 byte = {
 
 fn digit d byte -> byte = if d < 10 then 48 + d else 87 + d;
 fn ms t int, freq int -> int = t * 1000 / freq;
-fn fail what view byte = { print "wgputest: FAILED: " what "\n"; exit 1; };
+fn fail what str = { print "wgputest: FAILED: " what "\n"; exit 1; };

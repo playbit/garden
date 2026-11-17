@@ -18,8 +18,8 @@ variables:
   # A string whose line ends before its closing quote, as lang/lex.c reads
   # one: a backslash keeps the byte after it unless that is the line end.
   unterminated: '"(?:[^"\\\n]|\\.)*\\?$'
-  primitive: '(?:int|byte|float|bool|i8|i16|i32|u16|u32|u64|f32|cell)'
-  typector: '(?:arr|buffer|view|link|opt|packed|cap|wchan|rchan|task)'
+  primitive: '(?:int|byte|float|bool|i8|i16|i32|u16|u32|u64|f32|cell|str)'
+  typector: '(?:arr|buffer|view|slice|link|opt|packed|cap|wchan|rchan|task)'
   builtin: >-
     (?x:write|exit|clock|nop|ticks|hz|memcreate|map|drop|trunc|sendraw
     |send|recv|clone|channel|endpoint|print|push|trim|decode|commit)

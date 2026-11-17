@@ -67,8 +67,30 @@ void size_expr(struct emitter* em, uint32_t t, const char* p, char* out) {
 
 void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src) {
     char sz[CX_MAX];
+    if (is_holder(em->st, t)) {
+        /* the record and its live elements (lang/emit.c holder_fns) */
+        eline(em, "g_hcopy_%s(%s, %s);", tname(em, t, sz), dst, src);
+        return;
+    }
     size_expr(em, t, src, sz);
     eline(em, "g_copy(%s, %s, %s);", dst, src, sz);
+}
+
+void stack_ptr(struct emitter* em, uint32_t t, const char* k, char* out) {
+    char cb[CX_MAX];
+    ctype(em, t, cb);
+    snprintf(out, CX_MAX, "(%s*)%s(%s)", cb, is_holder(em->st, t) ? "G_HELD" : "G_STACK", k);
+}
+
+void held_init(struct emitter* em, uint32_t t, const char* p) {
+    if (!is_holder(em->st, t)) {
+        return;
+    }
+    if (ty(em, t)->kind == TY_VEC) {
+        eline(em, "g_held_init(%s, (uint64_t)(uintptr_t)%s - 8 + G_HELD_SPLIT);", p, p);
+        return;
+    }
+    eline(em, "g_held_init(%s, (uint64_t)(uintptr_t)(%s + 1));", p, p);
 }
 
 void declare_stack_local(
@@ -83,7 +105,7 @@ void declare_stack_local(
         strcpy(k, "0");
     }
     ctype(em, type, cb);
-    snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k);
+    stack_ptr(em, type, k, init);
     strcat(cb, "*");
     cvar(em, cb, name, init, out);
     eline(em, "(void)%s;", out);
@@ -100,6 +122,7 @@ void param_copy(
     const char*     src) {
     char v[CX_MAX];
     declare_stack_local(em, tok, word, type, node, v);
+    held_init(em, type, v);
     copy_line(em, type, v, src);
 }
 
@@ -112,7 +135,11 @@ void vzero(struct emitter* em, uint32_t t, const char* dst) {
     char               name[40];
     switch (x->kind) {
         case TY_ARR:
-        case TY_VEC: eline(em, "%s->len = 0;", dst); return;
+        case TY_VEC:
+            eline(em, "%s->len = 0;", dst);
+            held_init(em, t, dst); /* a buffer of slices: its second part empty too */
+            return;
+        case TY_FIX: eline(em, "memset(%s, 0, sizeof *%s);", dst, dst); return;
         case TY_OPT:
             eline(em, "memset(%s, 0, sizeof *%s);", dst, dst);
             snprintf(part, sizeof part, "(&%s->v)", dst);
@@ -171,9 +198,10 @@ void xnew(struct emitter* em, uint32_t n, char* out) {
     }
     char init[CX_MAX * 2];
     ctype(em, t, cb);
-    snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k);
+    stack_ptr(em, t, k, init);
     strcat(cb, "*");
     temp_c(em, cb, init, out);
+    held_init(em, t, out);
     vemit(em, n, out, t);
 }
 
@@ -189,7 +217,8 @@ static uint32_t variant_tag(struct emitter* em, uint32_t d) {
     return tag;
 }
 
-/* copy v, a view, as an arr at dst: the length, then each element. */
+/* copy v, a view or a slice, as an arr at dst: the length, then each
+ * element. */
 static void copy_view(struct emitter* em, uint32_t v, const char* dst, uint32_t want) {
     char s[CX_MAX];
     char data[CX_MAX];
@@ -293,7 +322,8 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
         case N_CALL: vemit_call(em, n, dst, want); return;
         case N_PREFIX:
             if (tok_kind(em, e->tok) == T_COPY) {
-                if (ty(em, ntype(em, e->a))->kind == TY_VIEW) {
+                uint8_t k = ty(em, ntype(em, e->a))->kind;
+                if (k == TY_VIEW || k == TY_SLICE) {
                     copy_view(em, e->a, dst, want);
                 } else {
                     xemit(em, e->a, p);
@@ -343,6 +373,14 @@ void xpush(struct emitter* em, uint32_t n, char* out) {
     ctype(em, elem, cb);
     snprintf(pt, sizeof pt, "%s*", cb);
     if (ty(em, xt)->kind == TY_VEC) {
+        if (is_holder(em->st, xt)) {
+            /* the elements in the stack's first half, their slices' in the
+             * second (lang/emit.c slice_decl) */
+            eline(em, "if (!((uint64_t)(%s->len + 1) * sizeof(%s) <= G_HELD_SPLIT - 16)) {", p, cb);
+            em->indent++;
+            emit_fail(em, "buffer past half its stack");
+            eclose(em);
+        }
         snprintf(init, sizeof init, "((%s*)(%s + 1)) + %s->len", cb, p, p);
         temp_c(em, pt, init, out);
     } else {
@@ -357,6 +395,21 @@ void xpush(struct emitter* em, uint32_t n, char* out) {
     snprintf(slot, sizeof slot, "(*%s)", out);
     if (at(em, v)->kind == N_CONS) {
         xcons(em, v, slot, val); /* in place: a link in it is from here */
+    } else if (varsize(em, elem)) {
+        vemit(em, v, out, elem); /* a holder, its slices' elements behind the buffer's top */
+    } else if (ty(em, elem)->kind == TY_SLICE) {
+        char init[CX_MAX + 24];
+        xemit(em, v, val);
+        slice_store(em, slot, val, ntype(em, v), elem);
+        /* the result: the new element borrowed, as push of a slice has it */
+        if (ty(em, xt)->kind == TY_VEC) {
+            eline(em, "%s->len += 1;", p);
+        } else {
+            eline(em, "%s.len += 1;", b);
+        }
+        snprintf(init, sizeof init, "g_slice_borrow(%s)", out);
+        temp_init(em, elem, init, out);
+        return;
     } else {
         xemit(em, v, val);
         coerce(em, val, ntype(em, v), elem, val);
@@ -388,6 +441,7 @@ void xtrim(struct emitter* em, uint32_t n) {
     if (ty(em, xt)->kind == TY_VEC) {
         eline(em, "%s->len = 0;", p);
         eline(em, "g_trim(%s + 1);", p);
+        held_init(em, xt, p); /* its slices' part empty again */
         return;
     }
     eline(em, "%s.len = 0;", lvalue(em, p, xt, b));
@@ -497,6 +551,19 @@ void link_read(struct emitter* em, uint32_t t, const char* f, char* out) {
 
 /* A reference stored into the link field at f; None, the one value of a
  * link type an expression can have (xzero), is the offset 0. */
+void slice_store(struct emitter* em, const char* f, const char* v, uint32_t vt, uint32_t st) {
+    char s[CX_MAX];
+    char cb[CX_MAX];
+    coerce(em, v, vt, st, s); /* a borrow: a local, a temporary or a literal's */
+    eline(
+        em,
+        "g_slice_put(&%s, g_slice_data(&%s), g_slice_len(&%s), (int64_t)sizeof(%s));",
+        f,
+        s,
+        s,
+        ctype(em, ty(em, st)->a, cb));
+}
+
 void link_write(struct emitter* em, const char* f, const char* v, uint32_t vt) {
     if (is_link_type(em, vt)) {
         eline(em, "%s = 0;", f);

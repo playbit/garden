@@ -1,4 +1,4 @@
--- expect: E024 f:2 NotFlat ref int holds ref int
+-- expect: E024 f:2 NotFlat ref int is a reference
 -- expect: E026 g:1 Stacks argument 1 of spawn is variable-size, Doc; a cell's first message is fixed-size
 -- spawn's arguments are the new cell's first message (lang.md 4, "Actors"),
 -- so each parameter's type is flat, as every message type is, and

@@ -23,7 +23,7 @@ fn createbuffer g ref Gpu, device Device, desc BufferDescriptor -> Buffer = {
 -- DeviceCreateShaderModuleTransfer, WGPUShaderModuleDescriptorTransfer,
 -- the chained WGPUShaderSourceWGSLTransfer and the WGSL source, which
 -- Dawn compiles: a module from text made at run time.
-fn createshadermodule g ref Gpu, device Device, code view byte -> ShaderModule = {
+fn createshadermodule g ref Gpu, device Device, code str -> ShaderModule = {
   room (72 + pad8 code.len);
   let start = len;
   let h = newid g OBJ_SHADER_MODULE;
@@ -39,7 +39,7 @@ fn createshadermodule g ref Gpu, device Device, code view byte -> ShaderModule =
 -- and the entry point's name: the pipeline of module's entrypoint, with
 -- the layout "auto", which Dawn derives from the shader and
 -- wgpu.computepipeline.getbindgrouplayout gives.
-fn createcomputepipeline g ref Gpu, device Device, module ShaderModule, entrypoint view byte -> ComputePipeline = {
+fn createcomputepipeline g ref Gpu, device Device, module ShaderModule, entrypoint str -> ComputePipeline = {
   room (88 + pad8 entrypoint.len);
   let start = len;
   let h = newid g OBJ_COMPUTE_PIPELINE;
@@ -122,7 +122,7 @@ fn createpipelinelayout g ref Gpu, device Device, layouts view BindGroupLayout -
 -- attributecount of attributes, and desc.fragment's fragmententry, whose
 -- outputs go to targets, one a location, each blended with what is there
 -- as its blend says.
-fn createrenderpipeline g ref Gpu, device Device, desc RenderPipelineDescriptor, vertexentry view byte, buffers view VertexBufferLayout, attributes view VertexAttribute, fragmententry view byte, targets view ColorTargetState -> RenderPipeline = {
+fn createrenderpipeline g ref Gpu, device Device, desc RenderPipelineDescriptor, vertexentry str, buffers view VertexBufferLayout, attributes view VertexAttribute, fragmententry str, targets view ColorTargetState -> RenderPipeline = {
   var n = 0;
   for b in buffers { n = n + int b.attributecount; };
   if n != attributes.len then fail "createrenderpipeline: buffers whose attributes are not the attributes given";
@@ -165,7 +165,7 @@ fn destroy g ref Gpu, device Device = {
 fn lost g ref Gpu, device Device = {
   if device.id != g.lostdevice then fail "lost: a device other than the connection's";
   flush g;
-  while !g.lostcame { if g.gone != 0 then gone g; if !take g "" then idle g; };
+  while !g.lostcame { if g.gone != 0 then gone g; if !take g (nowhere ()) then idle g; };
 };
 
 fn release g ref Gpu, device Device = unregister g OBJ_DEVICE device.id;

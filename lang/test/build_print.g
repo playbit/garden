@@ -19,7 +19,7 @@
 -- is one WRITE: sv counts 14 exits, the nine doorbells of the writes, the
 -- EXIT and the four of every cell's start, STARTED the last (an empty
 -- main costs 5); the same program cost 80 when print wrote each argument.
-const HELLO arr byte = "hello";
+const HELLO str = "hello";
 global long arr 4200 byte;
 fn producer tx wchan int = {
   print "producer: sending\n";

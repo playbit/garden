@@ -121,7 +121,8 @@ uint32_t str_literal_tok(struct emitter* em, uint32_t n) {
         return 0;
     }
     uint32_t d = names_lookup(em->ck, e->tok);
-    if (d == 0 || em->ck->defs[d].kind != D_CONST || ty(em, em->ck->defs[d].type)->kind != TY_ARR) {
+    if (d == 0 || em->ck->defs[d].kind != D_CONST || ty(em, em->ck->defs[d].type)->kind != TY_SLICE)
+    {
         return 0;
     }
     return at(em, (uint32_t)em->ck->defs[d].value)->tok; /* its value is its literal */
@@ -165,46 +166,47 @@ static void str_bytes(struct emitter* em, const struct tok* tk, uint32_t* k, uin
     }
 }
 
-/* A string literal as static data in A3's layout for an arr byte: a length
- * then the bytes (lang.md 2, "Types"), named by a pointer to its header as
- * every arr is; the count literals n.. joined as one, which is what a
- * print of literals alone writes (lang/ccall.c xprint). Decision: the
- * data is static and writable, since the literal is rooted in static data
- * (lang/roots.c) and a view of it may be written through until there is a
- * read-only reference; a write changes what the literal reads as from
- * then on. */
-void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* out) {
+/* String literals as static data: the bytes alone, read-only, since a
+ * literal is a str (lang.md 3, "Slices"), which nothing writes through;
+ * the count literals n.. joined as one, which is what a print of literals
+ * alone writes (lang/ccall.c xprint). data names the bytes and len their
+ * count. */
+void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* data, char* len) {
     const struct tok* toks = em->ck->u->toks;
     uint32_t          total = 0;
     uint32_t          k = 0;
     uint32_t          a = n;
-    char              cb[CX_MAX];
-    ctype(em, type_new(em->ck, TY_ARR, TY_BYTE, 0), cb);
     for (uint32_t i = 0; i < count && a != 0; i++, a = at(em, a)->next) {
         uint32_t tk = str_literal_tok(em, a); /* the caller checked: a literal */
         total += tk != 0 ? str_count(em, &toks[tk]) : 0;
     }
     uint32_t id = ++em->strings;
-    eline(
-        em,
-        "static struct { %s h; uint8_t b[%u]; } s%u = { { %u }, {",
-        cb,
-        total > 0 ? total : 1,
-        id,
-        total);
-    a = n;
-    for (uint32_t i = 0; i < count && a != 0; i++, a = at(em, a)->next) {
-        uint32_t tk = str_literal_tok(em, a);
-        if (tk != 0) {
-            str_bytes(em, &toks[tk], &k, total);
+    if (total == 0) {
+        eline(em, "static const uint8_t s%u[1] = { 0 };", id);
+    } else {
+        eline(em, "static const uint8_t s%u[%u] = {", id, total);
+        a = n;
+        for (uint32_t i = 0; i < count && a != 0; i++, a = at(em, a)->next) {
+            uint32_t tk = str_literal_tok(em, a);
+            if (tk != 0) {
+                str_bytes(em, &toks[tk], &k, total);
+            }
         }
+        eline(em, "};");
     }
-    eline(em, "} };");
-    snprintf(out, CX_MAX, "(&s%u.h)", id);
+    snprintf(data, CX_MAX, "s%u", id);
+    snprintf(len, CX_MAX, "(int64_t)%u", total);
 }
 
+/* A string literal where its value is read: a str borrowing its static
+ * bytes, which binding it copies none of (lang.md 3, "Slices"). */
 static void xstr(struct emitter* em, uint32_t n, char* out) {
-    xstr_cat(em, n, 1, out);
+    char data[CX_MAX];
+    char len[CX_MAX];
+    char init[CX_MAX * 2 + 24];
+    xstr_cat(em, n, 1, data, len);
+    snprintf(init, sizeof init, "g_slice_lend(%s, %s)", data, len);
+    temp_init(em, type_new(em->ck, TY_SLICE, TY_BYTE, 0), init, out);
 }
 
 /* ---- names, fields, indexes ------------------------------------------- */
@@ -250,8 +252,8 @@ static void xconst(struct emitter* em, uint32_t d, char* out) {
             def_str(em->ck, d, name));
         return;
     }
-    if (ty(em, t)->kind == TY_ARR) {
-        xstr(em, (uint32_t)def->value, out);
+    if (ty(em, t)->kind == TY_SLICE) {
+        xstr(em, (uint32_t)def->value, out); /* a string constant: its literal */
         return;
     }
     ctype(em, t, cb);
@@ -373,9 +375,11 @@ static void place_grow(struct emitter* em, uint32_t base_type, char* base, const
  * them inline. */
 int view_parts(struct emitter* em, const char* s, uint32_t t, char* data, char* len) {
     char cb[CX_MAX];
+    char lv[CX_MAX];
     switch (ty(em, t)->kind) {
         case TY_FIX:
-            snprintf(data, CX_MAX, "%s.a", s);
+            /* a holder of slices is its pointer (lang/stacks.c is_holder) */
+            snprintf(data, CX_MAX, "%s.a", lvalue(em, s, t, lv));
             snprintf(len, CX_MAX, "(int64_t)%u", ty(em, t)->b);
             return 1;
         case TY_BOUND:
@@ -385,6 +389,12 @@ int view_parts(struct emitter* em, const char* s, uint32_t t, char* data, char* 
         case TY_VIEW:
             snprintf(data, CX_MAX, "%s.data", s);
             snprintf(len, CX_MAX, "%s.len", s);
+            return 1;
+        case TY_SLICE:
+            /* a borrow, its elements read where the head says (lang/emit.c
+             * slice_decl): s is an lvalue, a local or a temporary */
+            snprintf(data, CX_MAX, "((%s*)g_slice_data(&%s))", ctype(em, ty(em, t)->a, cb), s);
+            snprintf(len, CX_MAX, "g_slice_len(&%s)", s);
             return 1;
         case TY_ARR:
         case TY_VEC:
@@ -396,6 +406,16 @@ int view_parts(struct emitter* em, const char* s, uint32_t t, char* data, char* 
 }
 
 static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32_t* decl);
+
+/* A slice read out of a field or an element, the place at out: a borrow
+ * of what it holds into a temporary (lang/emit.c slice_decl), since a
+ * holder's slice is an offset from its own address, which a copy of its
+ * 16 bytes would not keep. */
+static void slice_read(struct emitter* em, uint32_t t, char* out) {
+    char init[CX_MAX + 24];
+    snprintf(init, sizeof init, "g_slice_borrow(&%s)", out);
+    temp_init(em, t, init, out);
+}
 
 /* The declared type of the field tok of the rec t, or TY_ERR. */
 static uint32_t field_decl(struct emitter* em, uint32_t t, uint32_t tok) {
@@ -461,6 +481,10 @@ static void xfield(struct emitter* em, uint32_t n, char* out) {
      * any other opt's value is .v. A link's read is the same either way. */
     uint32_t t = ntype(em, n);
     int narrowed = ty(em, decl)->kind == TY_OPT && ty(em, t)->kind != TY_OPT && !is_ref_type(em, t);
+    if (ty(em, decl)->kind == TY_SLICE) {
+        slice_read(em, decl, out);
+        return;
+    }
     if (ty(em, decl)->kind == TY_LINK
         || (ty(em, decl)->kind == TY_OPT && ty(em, ty(em, decl)->a)->kind == TY_LINK))
     {
@@ -509,6 +533,20 @@ static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32
         em->indent++;
         emit_fail(em, "slice out of bounds");
         eclose(em);
+        if (ty(em, bt)->kind == TY_SLICE) {
+            char init[CX_MAX * 4];
+            char cb[CX_MAX];
+            snprintf(
+                init,
+                sizeof init,
+                "g_slice_range(&%s, %s, %s, (int64_t)sizeof(%s))",
+                base,
+                lo,
+                hi,
+                ctype(em, ty(em, bt)->a, cb));
+            temp_init(em, ntype(em, n), init, out);
+            return;
+        }
         temp_new(em, ntype(em, n), out);
         ctype(em, ntype(em, n), vb);
         eline(em, "%s.data = %s + %s;", out, data, lo);
@@ -530,6 +568,16 @@ static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32
     snprintf(out, CX_MAX, "%s[%s]", data, i);
     *decl = type_is_sized(em->ck, bt) ? ty(em, bt)->a : TY_ERR;
     if (raw || *decl == TY_ERR) {
+        return;
+    }
+    if (ty(em, *decl)->kind == TY_SLICE) {
+        slice_read(em, *decl, out);
+        return;
+    }
+    if (varsize(em, *decl)) {
+        char tmp[CX_MAX];
+        snprintf(tmp, sizeof tmp, "(&%s)", out); /* a holder of slices is its pointer */
+        strcpy(out, tmp);
         return;
     }
     if (ty(em, *decl)->kind == TY_LINK
@@ -617,10 +665,55 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
                 return;
             }
             temp_new(em, to, out);
-            eline(em, "%s.data = %s;", out, data);
+            if (ty(em, v)->kind == TY_SLICE) {
+                /* the emitter's own reading of a slice as bytes, which the
+                 * checker never lets a program write through */
+                char cb[CX_MAX];
+                eline(em, "%s.data = (%s*)%s;", out, ctype(em, t->a, cb), data);
+            } else {
+                eline(em, "%s.data = %s;", out, data);
+            }
             eline(em, "%s.len = %s;", out, len);
             return;
         }
+        case TY_SLICE: {
+            /* an arr, a buffer or a view borrowed as a slice (lang.md 3) */
+            uint32_t v = type_through(em->ck, from);
+            char     init[CX_MAX * 2 + 24];
+            if (ty(em, v)->kind == TY_SLICE) {
+                strcpy(out, tmp);
+                return;
+            }
+            if (ty(em, from)->kind == TY_REF && !varsize(em, v)) {
+                snprintf(tmp, sizeof tmp, "(*%s)", s);
+            }
+            if (!view_parts(em, tmp, v, data, len)) {
+                strcpy(out, "0");
+                return;
+            }
+            snprintf(init, sizeof init, "g_slice_lend(%s, %s)", data, len);
+            temp_init(em, to, init, out);
+            return;
+        }
+        case TY_TUPLE:
+            if (ty(em, from)->kind == TY_TUPLE) {
+                /* two results as two of other types, a part at a time: a
+                 * call's arr byte where the result wants a str (lang/roots.c
+                 * as_borrow roots it) */
+                uint32_t fl = ty(em, from)->a;
+                uint32_t tl = t->a;
+                uint32_t i = 0;
+                char     part[CX_MAX];
+                char     src[CX_MAX];
+                temp_new(em, to, out);
+                for (; fl != 0 && tl != 0; fl = ty(em, fl)->b, tl = ty(em, tl)->b, i++) {
+                    snprintf(src, sizeof src, "%s.r%u", tmp, i);
+                    coerce(em, src, ty(em, fl)->a, ty(em, tl)->a, part);
+                    eline(em, "%s.r%u = %s;", out, i, part);
+                }
+                return;
+            }
+            break;
         case TY_LINK:
             /* a reference into a link field: only emit_assign and xcons
              * know the field's address (lang/cstack.c) */
@@ -952,6 +1045,8 @@ void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
             || (ty(em, ft)->kind == TY_OPT && ty(em, ty(em, ft)->a)->kind == TY_LINK))
         {
             link_write(em, place, vals[count], ntype(em, value));
+        } else if (ty(em, ft)->kind == TY_SLICE) {
+            slice_store(em, place, vals[count], ft, ft); /* behind the holder's top */
         } else {
             eline(em, "%s = %s;", place, vals[count]);
             consume(em, value);
@@ -1095,6 +1190,7 @@ void declare_local(
     if (varsize(em, type)) {
         /* the item of the binding's name node, or of the form that binds it */
         declare_stack_local(em, tok, word, type, 0, name);
+        held_init(em, type, name);
         copy_line(em, type, name, init);
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
         return;
@@ -1122,6 +1218,7 @@ static void emit_let(struct emitter* em, uint32_t n) {
         em->bind_node = e->a;
         declare_stack_local(em, at(em, e->a)->tok, NULL, vt, e->a, v);
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
+        held_init(em, vt, v);
         vemit(em, e->b, v, vt); /* consumes a binding it copies from */
         return;
     }
@@ -1222,6 +1319,12 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         return;
     }
     xemit(em, e->b, v);
+    if (ty(em, decl)->kind == TY_SLICE) {
+        /* a slice field or element: the new elements behind the holder's
+         * top, the old ones left dead (lang.md 3, "Slices") */
+        slice_store(em, p, v, ntype(em, e->b), decl);
+        return;
+    }
     coerce(em, v, ntype(em, e->b), decl, v);
     drop_old(em, b, p, decl, 0); /* what it held is its no more */
     eline(em, "%s = %s;", p, v);
@@ -1496,7 +1599,17 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
         snprintf(name, sizeof name, "t%u", ++em->temps);
         for_head(em, name, "0", b, i);
         em->indent++;
-        snprintf(elem, sizeof elem, "%s[%s]", data, i);
+        snprintf(
+            elem,
+            sizeof elem,
+            "%s%s[%s]%s",
+            varsize(em, ty(em, it)->a) ? "(&" : "",
+            data,
+            i,
+            varsize(em, ty(em, it)->a) ? ")" : "");
+        if (ty(em, ty(em, it)->a)->kind == TY_SLICE) {
+            slice_read(em, ty(em, it)->a, elem); /* a holder's slice, borrowed */
+        }
         em->bind_node = n;
         declare_local(em, e->tok, NULL, read_type(em->ck, ty(em, it)->a), elem, 0);
     } else {

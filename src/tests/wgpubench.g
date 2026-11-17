@@ -102,10 +102,10 @@ fn empty g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue = {
   wgpu.commandencoder.release g encoder;
 };
 
-fn rate what view byte, t int, freq int, tail view byte = {
+fn rate what str, t int, freq int, tail str = {
   let n = ns t freq;
   print "wgpubench: 16 MiB " what ": " (n / 1000000) " ms, " (SIZE / 1048576 * 1000000000 / n) " MiB/s" tail;
 };
 
 fn ns t int, freq int -> int = t / freq * 1000000000 + t % freq * 1000000000 / freq;
-fn fail what view byte = { print "wgpubench: FAILED: " what "\n"; exit 1; };
+fn fail what str = { print "wgpubench: FAILED: " what "\n"; exit 1; };

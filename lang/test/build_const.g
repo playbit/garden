@@ -17,7 +17,7 @@ const OFF i32 = -40;
 const BIG u64 = 18446744073709551615;
 const FLAG bool = SIZE > 100 && !(NEG == 0) && BIG > 1;
 const COUNT int = 3;
-const PREFIX arr byte = "hello";
+const PREFIX str = "hello";
 type Grid = rec cells arr COUNT int, kind u32;
 fn main = {
   var g = Grid { kind = KIND_PRESENT };

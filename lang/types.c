@@ -34,6 +34,7 @@ static int kind_has_elem(uint8_t kind) {
         case TY_BOUND:
         case TY_VEC:
         case TY_VIEW:
+        case TY_SLICE:
         case TY_REF:
         case TY_LINK:
         case TY_OPT:
@@ -173,19 +174,22 @@ int type_is_sized(const struct checker* ck, uint32_t t) {
         case TY_ARR:
         case TY_BOUND:
         case TY_VEC:
-        case TY_VIEW:  return 1;
+        case TY_VIEW:
+        case TY_SLICE: return 1;
         default:       return 0;
     }
 }
 
-/* A reference type: ref T, view T, opt ref T (lang.md 2, "Binding and
- * references"). Binding one aliases; assigning one retargets. */
+/* A reference type: ref T, view T, slice T, opt ref T (lang.md 2, "Binding
+ * and references"; 3, "Slices"). Binding one aliases; assigning one
+ * retargets. A slice is one as a local or a parameter, a borrow; as a
+ * field it holds its elements (lang/stacks.c). */
 int type_is_reference(const struct checker* ck, uint32_t t) {
     const struct type* ty = &ck->types[t];
     if (ty->kind == TY_OPT) {
         ty = &ck->types[ty->a];
     }
-    return ty->kind == TY_REF || ty->kind == TY_VIEW;
+    return ty->kind == TY_REF || ty->kind == TY_VIEW || ty->kind == TY_SLICE;
 }
 
 int type_is_bool_or_opt(const struct checker* ck, uint32_t t) {
@@ -268,9 +272,10 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
         const char* word;
         uint8_t     kind;
     } cons[] = {
-        { "arr", TY_ARR },     { "buffer", TY_VEC }, { "view", TY_VIEW },     { "ref", TY_REF },
-        { "link", TY_LINK },   { "opt", TY_OPT },    { "packed", TY_PACKED }, { "wchan", TY_WCHAN },
-        { "rchan", TY_RCHAN }, { "task", TY_TASK },  { "cap", TY_CAP },       { "prog", TY_PROG },
+        { "arr", TY_ARR },     { "buffer", TY_VEC },  { "view", TY_VIEW }, { "ref", TY_REF },
+        { "slice", TY_SLICE }, { "link", TY_LINK },   { "opt", TY_OPT },   { "packed", TY_PACKED },
+        { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN }, { "task", TY_TASK }, { "cap", TY_CAP },
+        { "prog", TY_PROG },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (tok_is(ck, tok, cons[i].word)) {
@@ -281,7 +286,8 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
 }
 
 int type_word_at(const struct checker* ck, uint32_t tok) {
-    return scalar_of_word(ck, tok) != 0 || con_of_word(ck, tok) != TY_NONE;
+    return scalar_of_word(ck, tok) != 0 || con_of_word(ck, tok) != TY_NONE
+        || tok_is(ck, tok, "str");
 }
 
 uint8_t type_counted(uint8_t kind) {
@@ -405,6 +411,9 @@ uint32_t resolve_type_name(struct checker* ck, uint32_t tok) {
     if (ck->u->toks[tok].kind == T_UPPER) {
         return resolve_name(ck, tok);
     }
+    if (tok_is(ck, tok, "str")) {
+        return type_new(ck, TY_SLICE, TY_BYTE, 0); /* str is slice byte (lang.md 3, "Slices") */
+    }
     uint32_t s = scalar_of_word(ck, tok);
     if (s == 0) {
         check_error(
@@ -419,6 +428,9 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
     const struct node* t = &ck->u->nodes[n];
     switch (t->kind) {
         case N_TPRIM: {
+            if (tok_is(ck, t->tok, "str")) {
+                return type_new(ck, TY_SLICE, TY_BYTE, 0);
+            }
             uint32_t s = scalar_of_word(ck, t->tok);
             if (s == 0) {
                 check_error(
@@ -536,8 +548,15 @@ int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
         case TY_LINK: return (f->kind == TY_REF || f->kind == TY_LINK) && f->a == t->a;
         case TY_REF:  return f->kind == TY_REF ? f->a == t->a : is_place && from == t->a;
         case TY_VIEW: {
+            /* a slice is read-only: never a view, which is written through */
             uint32_t v = type_through(ck, from);
-            return (type_is_sized(ck, v)) && ck->types[v].a == t->a;
+            return type_is_sized(ck, v) && ck->types[v].kind != TY_SLICE && ck->types[v].a == t->a;
+        }
+        case TY_SLICE: {
+            /* an arr, a buffer, a view or a slice borrowed where a slice is
+             * expected (lang.md 3, "Slices") */
+            uint32_t v = type_through(ck, from);
+            return type_is_sized(ck, v) && ck->types[v].a == t->a;
         }
         case TY_CAP:
             return t->a == CAP_ANY
@@ -644,6 +663,11 @@ static int unify(
             return is_place && unify(ck, p->a, actual, bindings, 0, 0);
         case TY_VIEW: {
             uint32_t v = type_through(ck, actual);
+            return type_is_sized(ck, v) && ck->types[v].kind != TY_SLICE
+                && unify(ck, p->a, ck->types[v].a, bindings, 0, 0);
+        }
+        case TY_SLICE: {
+            uint32_t v = type_through(ck, actual);
             return type_is_sized(ck, v) && unify(ck, p->a, ck->types[v].a, bindings, 0, 0);
         }
         case TY_PACKED: return a->kind == TY_ENUM && unify(ck, p->a, actual, bindings, 0, 0);
@@ -713,7 +737,7 @@ const char* type_word(uint8_t kind) {
         [TY_ARR] = "arr",     [TY_VEC] = "buffer", [TY_VIEW] = "view",     [TY_REF] = "ref",
         [TY_LINK] = "link",   [TY_OPT] = "opt",    [TY_PACKED] = "packed", [TY_WCHAN] = "wchan",
         [TY_RCHAN] = "rchan", [TY_TASK] = "task",  [TY_FIX] = "arr",       [TY_BOUND] = "buffer",
-        [TY_CAP] = "cap",     [TY_PROG] = "prog",
+        [TY_CAP] = "cap",     [TY_PROG] = "prog",  [TY_SLICE] = "slice",
     };
     if (kind >= TY_INT && kind <= TY_CELL) {
         return scalar_names[kind];
@@ -804,7 +828,7 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         [TY_REF] = "ref ",       [TY_LINK] = "link ",   [TY_OPT] = "opt ",
         [TY_PACKED] = "packed ", [TY_WCHAN] = "wchan ", [TY_RCHAN] = "rchan ",
         [TY_TASK] = "task ",     [TY_FIX] = "arr ",     [TY_BOUND] = "buffer ",
-        [TY_PROG] = "prog ",
+        [TY_PROG] = "prog ",     [TY_SLICE] = "slice ",
     };
     static const char* const cap_names[] = {
         "cap Memory", "cap Channel", "cap Any", "cap Display", "cap Input"
@@ -831,6 +855,14 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
             tw_puts(w, con_names[ty->kind]);
             tw_num(w, ty->b);
             tw_puts(w, " ");
+            tw_type(ck, w, ty->a, depth + 1);
+            break;
+        case TY_SLICE:
+            if (ty->a == TY_BYTE) {
+                tw_puts(w, "str"); /* as a program writes it */
+                break;
+            }
+            tw_puts(w, con_names[ty->kind]);
             tw_type(ck, w, ty->a, depth + 1);
             break;
         case TY_ARR:

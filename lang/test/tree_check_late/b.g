@@ -1,1 +1,1 @@
-fn fill b view byte = { let s = "abc"; store b 0 s; };
+fn fill b view byte = { let s = copy "abc"; store b 0 s; };

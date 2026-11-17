@@ -16,7 +16,7 @@ type Pad = rec b byte, n int;
 type Mixed = rec s buffer 3 byte, n u32, p prog arr byte;
 type Every = rec i int, b byte, f float, t bool, a i8, c i16, d i32, e u16, g u32, h u64, k f32, s buffer 5 byte, p prog arr byte;
 const LIMIT int = 4;
-const NAME arr byte = "card";
+const NAME str = "card";
 fn client = { let out, inbox = endpoint Msg; exit 0; };
 const CARD Card = Card { name = "abc", about = "what it is", n = LIMIT * 2, main = prog client };
 const PLACED Card = Card { NAME, "", 3, prog client };

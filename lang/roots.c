@@ -368,6 +368,7 @@ int is_taken(const struct stacks* st, uint32_t n) {
  * record (walk_cons), and every view rooted in the binding is dead after. */
 static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n, int along);
 static void shrink_note(struct stacks* st, struct root r);
+static void as_borrow(struct stacks* st, uint32_t want, struct xr* v);
 
 static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct xr* out) {
     char buf[TYPE_STR_MAX];
@@ -555,6 +556,7 @@ static uint32_t bind_new(
     st->lent[b / 64] &= ~(1ull << (b % 64));
     held_set(st, b, 0);
     if (is_ref_type(st, type)) {
+        tinfo_get(st, type, 0); /* a slice's element is held to its rules (lang/stacks.c) */
         wb->root = v != NULL ? v->root : root_of(R_BIND, b);
         wb->rtop = v != NULL ? v->rtop : 1;
         wb->wide = v != NULL ? v->wide : 0;
@@ -567,9 +569,10 @@ static uint32_t bind_new(
     }
     wb->root = has_root(st, type) ? root_of(R_BIND, b) : root_of(R_NONE, 0);
     if (is_varsize(st, type) && type != TY_ERR) {
-        wb->stack = stack_take(st, 0);
+        wb->stack = st->bind_stack != NO_STACK ? st->bind_stack : stack_take(st, 0);
         item_add(st, tok, node, wb->stack);
     }
+    st->bind_stack = NO_STACK;
     return b;
 }
 
@@ -624,6 +627,12 @@ static void store_check(
     const char*      where) {
     char x[TYPE_STR_MAX];
     char y[TYPE_STR_MAX];
+    if (ty(st, decl)->kind == TY_SLICE) {
+        return; /* a slice stored is its elements copied behind the holder (lang.md 3) */
+    }
+    struct xr b = *v;
+    as_borrow(st, decl, &b); /* an arr into a view field is a view of the arr */
+    v = &b;
     if (!root_eq(dest, v->root) || !is_link_type(st, decl) || v->wide) {
         lent_mark(st, v);
     }
@@ -981,6 +990,86 @@ static struct root ref_root(const struct stacks* st, const struct xr* v) {
     return is_ref_type(st, v->type) ? v->root : v->place;
 }
 
+/* A value that goes where a reference is wanted, want, a view or a slice
+ * of it or a ref of a place (lang.md 2, "Binding and references"), is
+ * that reference: rooted where the value lies, as an argument at a ref
+ * parameter is (ref_root). So an arr local returned as a str, a branch
+ * of an if whose value is a view, and an arr given to a view field are
+ * held to its root as a reference read from it is. */
+static void as_borrow(struct stacks* st, uint32_t want, struct xr* v) {
+    if (want == 0 || want == TY_ERR || v->type == TY_NEVER || v->type == TY_UNIT
+        || v->type == TY_ERR)
+    {
+        return;
+    }
+    if (ty(st, want)->kind == TY_TUPLE && ty(st, v->type)->kind == TY_TUPLE) {
+        /* two results that are no a, b: a call's or a branch's, whose
+         * parts lie where the value does */
+        uint32_t w = ty(st, want)->a;
+        uint32_t p = ty(st, v->type)->a;
+        int      lent = 0;
+        for (; w != 0 && p != 0; w = ty(st, w)->b, p = ty(st, p)->b) {
+            lent |= is_ref_type(st, ty(st, w)->a) && !is_ref_type(st, ty(st, p)->a);
+        }
+        if (!lent) {
+            return;
+        }
+    } else if (!is_ref_type(st, want) || is_ref_type(st, v->type)) {
+        return;
+    }
+    v->root = ty(st, want)->kind == TY_TUPLE ? root_join(st, v->root, v->place) : v->place;
+}
+
+/* Whether xs, a buffer pushed onto, holds slices as its elements: a push
+ * reads its value then, as a slice store does (lang/cstack.c xpush). */
+static int push_slice(struct stacks* st, uint32_t xs) {
+    uint32_t t = type_through(st->ck, xs);
+    return type_is_sized(st->ck, t) && ty(st, ty(st, t)->a)->kind == TY_SLICE;
+}
+
+/* The end of a scope whose value is out, the bindings from mark its own:
+ * a block's, an if's or an if let's branch, a match's arm, a select's
+ * case. Their slots are free for the next bindings, so a later check by
+ * rank would find a later binding where one of them was, and their data
+ * stacks are free for the next value, which the emitted C would write
+ * while the scope's value is still read from one, by the rest of the
+ * statement (lang.md 3: a value that lies in a binding is reached by its
+ * pointer). So a value that lies in one of them, or a reference rooted in
+ * one, holds that binding's stack until the statement ends, as a
+ * temporary does, and is rooted there: a temporary, used in the statement
+ * and refused past it. A fixed-size value has no stack and is copied into
+ * a temporary where the scope ends; a reference rooted in a fixed-size
+ * binding points into a C local that is gone with the scope, and is
+ * refused here, said as what. */
+static void scope_end(struct stacks* st, uint32_t mark, struct xr* out, const char* what) {
+    /* a borrow, of the value itself (as_borrow) or of a part of it, or of
+     * two results; a value that holds references rooted elsewhere has its
+     * own binding as its root, which says nothing of where they point */
+    int borrow = is_ref_type(st, out->type) || ty(st, out->type)->kind == TY_TUPLE
+              || !has_root(st, out->type);
+    if (borrow && out->root.kind == R_BIND && out->root.id >= mark) {
+        uint32_t s = st->binds[out->root.id].stack;
+        if (s == NO_STACK) {
+            char x[TYPE_STR_MAX];
+            check_error(
+                st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, out->root, x), what);
+            out->root = root_of(R_NONE, 0);
+            return;
+        }
+        st->used |= 1ull << s;
+        st->temps |= 1ull << s; /* until the statement ends (walk_stmts) */
+        out->root = root_of(R_TEMP, st->depth + 1);
+    }
+    if (out->place.kind == R_BIND && out->place.id >= mark) {
+        uint32_t s = st->binds[out->place.id].stack;
+        if (s != NO_STACK) {
+            st->used |= 1ull << s;
+            st->temps |= 1ull << s;
+        }
+        out->place = root_of(R_TEMP, st->depth + 1);
+    }
+}
+
 /* A field or element read from base: a reference or a link read out of a
  * container is rooted in the container (Decision: in the container, not
  * in what the reference points at, which the store rule made at least as
@@ -1019,7 +1108,7 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
     uint32_t tok = at(st, n)->tok;
     xr_none(out, ntype(st, n));
     if (st->ck->u->toks[tok].kind == T_UPPER) {
-        if (is_const_name(st, n) && is_varsize(st, out->type)) {
+        if (is_const_name(st, n) && ty(st, out->type)->kind == TY_SLICE) {
             out->root = root_of(R_STATIC, 0); /* a string constant: its literal (N_STR) */
             out->place = out->root;
         }
@@ -1203,9 +1292,17 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
             st->binds[pb].bparam = pb != 0; /* the caller's storage (escape_check) */
         }
     }
-    int has_result = type_results(st->ck, ty(st, fn)->b) != TY_UNIT;
+    uint32_t bresult = type_results(st->ck, ty(st, fn)->b);
+    int      has_result = bresult != TY_UNIT;
+    uint32_t saved_result = st->blk_result;
+    uint32_t saved_want = st->want;
+    st->blk_result = bresult;
+    st->want = bresult;
     walk_stmts(st, block, has_result ? P_VALUE | P_MOVE : P_VALUE, 0, out);
+    st->blk_result = saved_result;
+    st->want = saved_want;
     if (has_result) {
+        as_borrow(st, bresult, out);
         return_check(st, out, floor, "the block's result");
     }
     wscope_pop(st, mark);
@@ -1269,6 +1366,8 @@ static uint32_t walk_args(
             }
             uint32_t pos = move && pt != 0 && !is_ref_type(st, pt) ? P_VALUE | P_MOVE : P_VALUE;
             xwalk(st, a, pos, &args[count]);
+            as_borrow(
+                st, pt, &args[count]); /* a value given at a reference: as ref_root roots it */
             struct root r = arg_root(st, pt, &args[count]);
             global_hold(st, r); /* until the call's arguments are evaluated */
             if (held != NULL && move && args[count].wide) {
@@ -1639,7 +1738,11 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             uint64_t gheld = st->gheld;
             xwalk(st, args, P_VALUE, &xa[0]);
             global_hold(st, ref_root(st, &xa[0]));
-            xwalk(st, at(st, args)->next, P_SINK | P_MOVE, &xa[1]);
+            xwalk(
+                st,
+                at(st, args)->next,
+                push_slice(st, xa[0].type) ? P_VALUE | P_MOVE : P_SINK | P_MOVE,
+                &xa[1]);
             st->gheld = gheld;
             uint32_t through = type_through(st->ck, xa[0].type);
             uint32_t elem = type_is_sized(st->ck, through) ? ty(st, through)->a : TY_ERR;
@@ -1908,9 +2011,16 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             }
             /* a field's value goes where the construction goes: a function's
              * result keeps what is mapped from a capability in it (P_KEPT) */
-            xwalk(st, value, P_SINK | P_MOVE | (pos & P_KEPT) | (handle ? P_ALONG : 0), &v);
+            /* a slice field reads its value, which is built nowhere: a new
+             * one is a temporary (lang/cstack.c slice_store) */
+            uint32_t vpos = ty(st, ft)->kind == TY_SLICE ? P_VALUE : P_SINK;
+            xwalk(st, value, vpos | P_MOVE | (pos & P_KEPT) | (handle ? P_ALONG : 0), &v);
             place_text(st, value, buf, 0);
             copied_check(st, &v, buf);
+            if (ty(st, ft)->kind == TY_SLICE) {
+                continue; /* its elements copied behind the holder: no reference kept */
+            }
+            as_borrow(st, ft, &v); /* an arr given to a view field is a view of it */
             if ((p == 0 || at(st, p)->b == 0) && v.wide) {
                 lent_mark(st, &v); /* every root it may reach, for the scope */
             } else if (
@@ -2120,7 +2230,10 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
 
 /* The arms of a match or the cases of a select: each in a scope of its own,
  * the value the shortest-lived of all. */
-static void join_into(struct stacks* st, struct xr* out, const struct xr* v) {
+static void join_into(struct stacks* st, struct xr* out, const struct xr* branch) {
+    struct xr w = *branch;
+    as_borrow(st, out->type, &w); /* a branch borrowed as the form's reference */
+    const struct xr* v = &w;
     if (v->wide
         || (out->root.kind != R_NONE && v->root.kind != R_NONE && !root_eq(out->root, v->root)))
     {
@@ -2175,6 +2288,7 @@ static void walk_branch(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
     uint32_t mark = wscope_push(st);
     xwalk(st, n, pos, out);
     wscope_pop(st, mark);
+    scope_end(st, mark, out, "the branch's value");
 }
 
 static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
@@ -2198,12 +2312,15 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
     moved_save(st, snap);
     moved_save(st, acc);
     xwalk(st, e->b, pos, out);
+    as_borrow(st, ntype(st, n), out);
     wscope_pop(st, mark);
+    scope_end(st, mark, out, "the branch's value"); /* an if let's binding, say */
     int place = by_address(st, ntype(st, n));
     out->is_place = 0;
     moved_branch(st, snap, acc);
     if (e->c != 0) {
         walk_branch(st, e->c, pos, &b);
+        as_borrow(st, ntype(st, n), &b);
         join_into(st, out, &b);
         if (place) {
             join_place(st, out, &b, 0);
@@ -2280,7 +2397,9 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
             moved_save(st, snap); /* the scrutinee is gone on every path */
         }
         xwalk(st, at(st, arm)->b, pos, &v);
+        as_borrow(st, ntype(st, n), &v); /* while the arm's bindings are live */
         wscope_pop(st, mark);
+        scope_end(st, mark, &v, "the arm's value");
         join_into(st, out, &v);
         if (by_address(st, ntype(st, n)) && yields_place(&v)) {
             join_place(st, out, &v, first);
@@ -2329,7 +2448,9 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             bind_new(st, WB_LOCAL, at(st, cs->b)->tok, NULL, cs->b, elem, NULL);
         }
         xwalk(st, cs->c, pos, &v);
+        as_borrow(st, ntype(st, n), &v);
         wscope_pop(st, mark);
+        scope_end(st, mark, &v, "the case's value");
         join_into(st, out, &v);
         if (by_address(st, ntype(st, n)) && yields_place(&v)) {
             join_place(st, out, &v, first);
@@ -2386,6 +2507,12 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          v;
     char               buf[TYPE_STR_MAX];
+    /* A variable-size value is built where the binding is, while it is
+     * evaluated (lang/cexpr.c emit_let): the binding's stack is taken
+     * first, so that no binding of a block inside the value, whose stack
+     * its end frees, lies there too. */
+    uint32_t pre =
+        at(st, e->a)->next == 0 && is_varsize(st, ntype(st, e->b)) ? stack_take(st, 0) : NO_STACK;
     xwalk(st, e->b, P_SINK | P_MOVE, &v);
     uint32_t l = ty(st, v.type)->kind == TY_TUPLE ? ty(st, v.type)->a : 0;
     for (uint32_t p = e->a; p != 0; p = at(st, p)->next) {
@@ -2394,7 +2521,9 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
             t = ty(st, l)->a;
             l = ty(st, l)->b;
         }
+        st->bind_stack = pre;
         uint32_t b = bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, t, &v);
+        st->bind_stack = NO_STACK;
         if (b == 0) {
             continue;
         }
@@ -2434,8 +2563,11 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     char               buf[TYPE_STR_MAX];
     char               what[TYPE_STR_MAX];
     /* The value first, then the place: a var assigned over holds a value
-     * again, moved or not before (lang.md 4). */
-    xwalk(st, e->b, P_SINK | P_MOVE, &v);
+     * again, moved or not before (lang.md 4). A slice place reads its
+     * value, which is built nowhere: a new one is a temporary
+     * (lang/cstack.c slice_store). */
+    uint32_t vpos = ty(st, ntype(st, e->a))->kind == TY_SLICE ? P_VALUE : P_SINK;
+    xwalk(st, e->b, vpos | P_MOVE, &v);
     if (at(st, e->a)->kind == N_NAME) {
         uint32_t b = find_bind(st, at(st, e->a)->tok);
         if (b != 0) {
@@ -2465,9 +2597,9 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
         }
         /* a whole value written through the reference: what the target
          * held is dropped where it lands, and a growable one is rebuilt,
-         * as below */
+         * as below; a holder of slices appends */
         uint32_t through = type_through(st->ck, wb->type);
-        if (tinfo_get(st, through, 0)->has_mem || is_varsize(st, through)) {
+        if (tinfo_get(st, through, 0)->has_mem || is_resized(st, through)) {
             shrunk_check(st, &pl, e->a, 0);
         }
         store_check(st, wb->root, wb->wide, type_through(st->ck, wb->type), &v, what, buf);
@@ -2475,10 +2607,12 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     }
     /* A variable-size place given a whole new value is reset and rebuilt
      * (lang.md 3), which shrinks it: a reference into it may not be live.
-     * A place holding a Memory capability likewise: the one it held is
-     * dropped where the new value lands, and sv unmaps it, so a view
-     * mapped through it may not be live, as at its drop (move_check). */
-    if (is_varsize(st, pl.decl) || tinfo_get(st, pl.decl, 0)->has_mem) {
+     * A holder of slices is not: its new elements go behind the old ones,
+     * which stay, so a slice borrowed from it reads what it read (lang.md
+     * 3, "Slices"). A place holding a Memory capability likewise: the one
+     * it held is dropped where the new value lands, and sv unmaps it, so a
+     * view mapped through it may not be live, as at its drop (move_check). */
+    if (is_resized(st, pl.decl) || tinfo_get(st, pl.decl, 0)->has_mem) {
         shrunk_check(st, &pl, e->a, 0);
     }
     store_check(st, pl.place, pl.wide, pl.decl, &v, what, buf);
@@ -2488,9 +2622,18 @@ static void walk_return(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          v;
     if (e->a != 0) {
+        /* a return without from in a block returns from the block, its
+         * value checked as the block's last value is (walk_block_arg) */
+        int      block = e->b == 0 && st->blk_result != 0;
+        uint32_t want = block ? st->blk_result : st->fn_result;
+        uint32_t saved_want = st->want;
+        st->want = want;
         xwalk(st, e->a, P_VALUE | P_MOVE | P_KEPT, &v);
+        st->want = saved_want;
+        as_borrow(st, want, &v);
         if (v.type != TY_UNIT && v.type != TY_NEVER) {
-            return_check(st, &v, 0, "the result");
+            return_check(
+                st, &v, block ? st->block_floor : 0, block ? "the block's result" : "the result");
         }
     }
     xr_none(out, TY_NEVER);
@@ -2512,8 +2655,16 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     switch (e->kind) {
         case N_MULTI: {
             uint64_t gheld = st->gheld; /* each value held while the next is evaluated */
+            /* the results a, b of a function or block: each borrowed as its
+             * own result type is a reference (as_borrow) */
+            uint32_t l =
+                st->want != 0 && ty(st, st->want)->kind == TY_TUPLE ? ty(st, st->want)->a : 0;
             for (uint32_t a = e->a; a != 0; a = at(st, a)->next) {
                 xwalk(st, a, pos, &v);
+                if (l != 0) {
+                    as_borrow(st, ty(st, l)->a, &v);
+                    l = ty(st, l)->b;
+                }
                 join_into(st, out, &v);
                 hold_value(st, &v, 0);
             }
@@ -2560,7 +2711,40 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     }
 }
 
+static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out);
+
+/* Every expression's walk. The result a value is returned as (want) goes
+ * down only the forms whose value is a branch's or the last statement's,
+ * to the a, b of two results (walk_plain); any other part of a form is
+ * no result. Such a form of two results that is no result, a let's value
+ * say, wants its own type, so that each part is borrowed as it becomes,
+ * inside the block it lies in (scope_end). */
 static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
+    uint8_t  k = at(st, n)->kind;
+    uint32_t want = st->want;
+    if (k != N_IF && k != N_IFLET && k != N_MATCH && k != N_SELECT && k != N_BLOCK && k != N_MULTI)
+    {
+        st->want = 0;
+    } else if (want == 0 && ty(st, ntype(st, n))->kind == TY_TUPLE) {
+        st->want = ntype(st, n);
+    }
+    /* a construction that becomes a temporary is built where the
+     * temporary is while its fields are walked (lang/cstack.c xnew): its
+     * stack is taken first, as a let's is (walk_let) */
+    uint32_t saved_node = st->pre_node;
+    uint32_t saved_stack = st->pre_stack;
+    st->pre_node = 0;
+    if (k == N_CONS && !(pos & P_SINK) && is_varsize(st, ntype(st, n))) {
+        st->pre_node = n;
+        st->pre_stack = stack_take(st, 1);
+    }
+    xwalk_form(st, n, pos, out);
+    st->pre_node = saved_node;
+    st->pre_stack = saved_stack;
+    st->want = want;
+}
+
+static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     const struct node* e = at(st, n);
     switch (e->kind) {
         case N_NAME:   walk_name(st, n, out); break;
@@ -2583,6 +2767,7 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
             uint32_t mark = wscope_push(st);
             walk_stmts(st, n, pos, 0, out);
             wscope_pop(st, mark);
+            scope_end(st, mark, out, "the block's value");
             out->is_place = 0;
             break;
         }
@@ -2607,7 +2792,7 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
         out->place = root_of(R_TEMP, st->depth + 1);
     }
     if (!(pos & P_SINK) && is_varsize(st, out->type)) {
-        uint32_t s = stack_take(st, 1);
+        uint32_t s = st->pre_node == n ? st->pre_stack : stack_take(st, 1);
         item_add(st, 0, n, s);
     }
 }
@@ -2662,6 +2847,8 @@ void walk_instance(struct stacks* st, uint32_t g) {
         st->inst_params++;
     }
     st->bind_count = 1;
+    st->bind_stack = NO_STACK; /* no stack taken ahead for a binding (walk_let) */
+    st->pre_node = 0;
     st->depth = 1;
     st->used = 0;
     st->temps = 0;
@@ -2694,12 +2881,16 @@ void walk_instance(struct stacks* st, uint32_t g) {
     uint32_t  pos = result != TY_UNIT ? P_VALUE | P_MOVE | P_KEPT : P_VALUE; /* the caller's */
     struct xr v;
     ck->stmt = 1;
+    st->fn_result = result;
+    st->blk_result = 0;
+    st->want = result;
     if (fn->c != 0 && at(st, fn->c)->kind == N_BLOCK && at(st, fn->c)->a == 0) {
         walk_stmts(st, fn->c, pos, 1, &v);
     } else {
         xwalk(st, fn->c, pos, &v);
     }
     if (result != TY_UNIT) {
+        as_borrow(st, result, &v);
         return_check(st, &v, 0, "the result");
     }
     wscope_pop(st, mark);
@@ -2731,6 +2922,8 @@ void walk_global(struct stacks* st, uint32_t d) {
     st->inst = 0;
     st->ginfo[0].walked = 1;
     st->bind_count = 1;
+    st->bind_stack = NO_STACK; /* no stack taken ahead for a binding (walk_let) */
+    st->pre_node = 0;
     st->depth = 1;
     st->used = 0;
     st->temps = 0;
@@ -2739,6 +2932,9 @@ void walk_global(struct stacks* st, uint32_t d) {
     st->repeat_floor = 0;
     st->repeat_node = 0;
     st->block_floor = 0;
+    st->fn_result = 0; /* no function's: a return here is a block's */
+    st->blk_result = 0;
+    st->want = 0;
     st->gheld = 0;
     memset(st->moved, 0, sizeof st->moved);
     memset(st->lent, 0, sizeof st->lent);

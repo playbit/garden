@@ -250,7 +250,7 @@ fn turn c ref Caps = {
 fn yield = { let t = go nothing (); let done = await t; };
 
 fn nothing -> int = 0;
-fn fail what view byte = { print "compositor: FAILED: " what "\n"; exit 1; };
+fn fail what str = { print "compositor: FAILED: " what "\n"; exit 1; };
 
 -- The boot messages init sends, struct sys_boot_message (cell/sys.h): its
 -- fields, then the capability in the slot of its kind; a client's Channel
@@ -703,7 +703,7 @@ fn node k int, id u32 -> int = k * NODES + int id - 1;
 -- A message to client k, never a wait: a queue with no room, or a closed
 -- Channel, loses it with a line. The language's send says only that it
 -- did not go, so the line says that.
-fn tell c ref Caps, k int, bytes arr byte, what view byte = {
+fn tell c ref Caps, k int, bytes arr byte, what str = {
   if let t = c.txs[k] then {
     if !send t bytes then print "compositor: cell " clients[k].cell ": " what " did not go: its queue is full or its Channel closed\n";
     c.txs[k] = Some t;
@@ -1294,7 +1294,7 @@ fn codepoint i int, b int -> u32, int = {
 
 -- The cursor: an arrow of 11 x 19, '#' black, '.' white, drawn last over
 -- every tile at the pointer, so that a scripted frame has it too.
-const CURSOR arr byte = "#          ##         #.#        #..#       #...#      #....#     #.....#    #......#   #.......#  #........# #.....######..#..#    #.# #..#   ##  #..#   #    #..#       #..#        ##                                ";
+const CURSOR str = "#          ##         #.#        #..#       #...#      #....#     #.....#    #......#   #.......#  #........# #.....######..#..#    #.# #..#   ##  #..#   #    #..#       #..#        ##                                ";
 
 -- Where t of the motion is, in 16.16: linear, or ease-out, 1 - (1 - t)^2.
 fn eased easing u32, t int -> int = if easing == EASE_OUT then 65536 - (65536 - t) * (65536 - t) / 65536 else t;

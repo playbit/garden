@@ -304,9 +304,22 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
                 check_error(ck, E_STACKS, "Stacks", "a parameter of a root has no stack");
                 continue;
             }
-            snprintf(dst, sizeof dst, "G_STACK(g_cos[%s].sbase + %u)", slot, s);
-            size_expr(em, pts[k], vals[k], sz);
-            eline(em, "g_copy(%s, %s, %s);", dst, vals[k], sz);
+            if (is_holder(em->st, pts[k])) {
+                /* the record and its live elements, behind its own top */
+                char kx[CX_MAX];
+                char p[CX_MAX];
+                snprintf(kx, sizeof kx, "g_cos[%s].sbase + %u", slot, s);
+                stack_ptr(em, pts[k], kx, dst);
+                temp_c(em, "void*", dst, p);
+                ctype(em, pts[k], sz);
+                snprintf(dst, sizeof dst, "((%s*)%s)", sz, p);
+                held_init(em, pts[k], dst);
+                copy_line(em, pts[k], dst, vals[k]);
+            } else {
+                snprintf(dst, sizeof dst, "G_STACK(g_cos[%s].sbase + %u)", slot, s);
+                size_expr(em, pts[k], vals[k], sz);
+                eline(em, "g_copy(%s, %s, %s);", dst, vals[k], sz);
+            }
         }
         if (!type_is_reference(ck, pts[k])) {
             consume(em, a); /* the coroutine holds it now */
@@ -553,7 +566,7 @@ static void await_var(struct emitter* em, uint32_t a, uint32_t rt, uint32_t stac
         return;
     }
     ctype(em, rt, cb);
-    snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k);
+    snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k); /* an opt, which holds no slice */
     strcat(cb, "*");
     temp_c(em, cb, init, out);
     await_var_park(em, a, r, p, h);

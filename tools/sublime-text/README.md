@@ -20,9 +20,9 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
   begins no token (`_`, `&`, `@`) are marked invalid, since the lexer
   refuses them.
 - **Type words** follow `lang/sys.c`: the primitives (`int byte float bool
-  i8 ... f32 cell`) and the type constructors (`arr buffer view ref link
-  opt packed cap wchan rchan task`), also where they are written as values
-  (`buffer Node` is an empty buffer).
+  i8 ... f32 cell`) and `str`, and the type constructors (`arr buffer view
+  slice ref link opt packed cap wchan rchan task`), also where they are
+  written as values (`buffer Node` is an empty buffer).
 - **Builtins** are the table at the top of `lang/sys.c` (`write exit print
   push trim recv send ...`) and `commit` from docs/lang.md section 3.
 - **Definitions** are scoped for the symbol list: a function's parameters

@@ -47,6 +47,7 @@ static uint32_t roundup(uint32_t x, uint32_t a) {
 }
 
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
+static void   holder_shape(struct stacks* st, struct tinfo* info, uint32_t t);
 
 static void tinfo_error(
     struct stacks* st, int code, const char* kind, uint32_t t, const char* why) {
@@ -77,13 +78,14 @@ static uint32_t tinfo_fields(
         info->has_chan |= fi->has_chan;
         info->has_handle |= fi->has_handle;
         info->has_mem |= fi->has_mem;
+        info->has_slice |= fi->has_slice;
         if (fi->shape > info->shape) {
             info->shape = fi->shape;
         }
         if (fi->shape == SH_GROW) {
             grows++;
         }
-        if (fi->shape != SH_FIXED && at(st, p)->next != 0 && !late) {
+        if (fi->shape >= SH_SIZED && at(st, p)->next != 0 && !late) {
             late = 1;
             tinfo_error(st, E_SCHEMA, "Schema", t, "has a variable-size field before its last");
         }
@@ -130,6 +132,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         info->has_chan |= vi.has_chan;
         info->has_handle |= vi.has_handle;
         info->has_mem |= vi.has_mem;
+        info->has_slice |= vi.has_slice;
         if (vi.shape > info->shape) {
             info->shape = vi.shape;
         }
@@ -207,6 +210,39 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_ref = 1;
             info->has_root = 1;
             break;
+        case TY_SLICE:
+            /* 16 bytes (lang.md 3, "Slices"). A local's is a borrow, which
+             * lang/roots.c roots as a view's; a field's or an element's
+             * holds its elements behind its holder, so it is rooted in
+             * nothing outside: has_root stays clear. Not flat: a message
+             * and a persistent root that hold one wait for A12c and A12b.
+             * Decision: an element is a value that a holder can keep, so
+             * it holds no slice, reference, handle or link. */
+            in = tinfo_get(st, ty_->a, depth + 1);
+            tinfo_scalar(info, 8);
+            info->size = 16;
+            info->has_ref = 1;
+            info->has_slice = 1;
+            if (in->shape != SH_FIXED) {
+                tinfo_error(
+                    st,
+                    E_STACKS,
+                    "Stacks",
+                    t,
+                    in->shape == SH_GROW ? "has growable elements" : "has sized elements");
+            } else if (in->has_slice) {
+                tinfo_error(st, E_SCHEMA, "Schema", t, "has elements that hold a slice");
+            } else if (in->has_ref || in->has_handle || in->has_link) {
+                tinfo_error(
+                    st,
+                    E_SCHEMA,
+                    "Schema",
+                    t,
+                    in->has_handle ? "has elements that hold a handle"
+                    : in->has_ref  ? "has elements that hold a reference"
+                                   : "has elements that hold a link");
+            }
+            break;
         case TY_LINK:
             tinfo_scalar(info, 4);
             info->has_link = 1;
@@ -229,7 +265,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             in = tinfo_get(st, ty_->a, depth + 1);
             *info = *in;
             info->size = in->size * ty_->b;
-            if (in->shape != SH_FIXED) {
+            if (in->shape >= SH_SIZED) {
                 tinfo_error(
                     st,
                     E_STACKS,
@@ -260,8 +296,9 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_chan = in->has_chan;
             info->has_handle = in->has_handle;
             info->has_mem = in->has_mem;
+            info->has_slice = in->has_slice;
             info->shape = ty_->kind == TY_VEC ? SH_GROW : SH_SIZED;
-            if (in->shape != SH_FIXED) {
+            if (in->shape >= SH_SIZED) {
                 tinfo_error(
                     st,
                     E_STACKS,
@@ -284,7 +321,8 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->align = 1;
             break;
     }
-    if (info->shape != SH_FIXED) {
+    holder_shape(st, info, t);
+    if (info->shape >= SH_SIZED) {
         info->size = 0;
         info->align = 0;
     }
@@ -292,6 +330,42 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
 
 /* Bounded by TINFO_DEPTH_MAX through definitions; a type that holds
  * itself without a link or buffer between has no layout and is reported. */
+/* A type that holds a slice keeps its elements (lang.md 3, "Slices"):
+ * behind it when its layout is fixed, a rec or an arr n T, which is so a
+ * holder (SH_HELD) and lies on a data stack as a sized value does; in the
+ * second part of its stack when it grows, a buffer, whose own elements
+ * stay contiguous. Decision: those three hold slices, and nothing else
+ * yet: an opt, an enum, a packed, an arr T and a counted buffer of them
+ * wait for a program that needs one, and so does a rec that holds a
+ * slice and a variable-size field, whose elements would have no fixed
+ * place behind it. A ref of a slice is none: a slice is a borrow, passed
+ * as itself. */
+static void holder_shape(struct stacks* st, struct tinfo* info, uint32_t t) {
+    const struct type* x = ty(st, t);
+    if (x->kind == TY_REF && ty(st, x->a)->kind == TY_SLICE) {
+        tinfo_error(
+            st, E_SCHEMA, "Schema", t, "is a reference to a slice, which is passed as itself");
+        return;
+    }
+    if (!info->has_slice || x->kind == TY_SLICE || x->kind == TY_VEC) {
+        return;
+    }
+    if ((x->kind == TY_REC || x->kind == TY_FIX) && info->shape <= SH_HELD) {
+        info->shape = SH_HELD;
+        return;
+    }
+    tinfo_error(
+        st,
+        E_STACKS,
+        "Stacks",
+        t,
+        x->kind == TY_REC
+            ? "holds a slice and a variable-size field"
+            : "holds a slice, which a rec, an arr n T and a buffer hold, and "
+              "nothing else yet");
+    info->has_slice = 0; /* said once, here */
+}
+
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth) {
     struct tinfo* info = &st->tinfo[t];
     if (info->state == 2) {
@@ -319,6 +393,15 @@ struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth) {
 
 int is_varsize(struct stacks* st, uint32_t t) {
     return tinfo_get(st, t, 0)->shape != SH_FIXED;
+}
+
+int is_holder(struct stacks* st, uint32_t t) {
+    const struct tinfo* info = tinfo_get(st, t, 0);
+    return info->shape == SH_HELD || (ty(st, t)->kind == TY_VEC && info->has_slice);
+}
+
+int is_resized(struct stacks* st, uint32_t t) {
+    return tinfo_get(st, t, 0)->shape >= SH_SIZED;
 }
 
 int has_ref(struct stacks* st, uint32_t t) {
@@ -354,7 +437,7 @@ static int has_part(struct stacks* st, uint32_t t, enum part what) {
 static int is_part(struct stacks* st, uint32_t t, enum part what) {
     uint8_t k = ty(st, t)->kind;
     switch (what) {
-        case PART_REF:    return k == TY_REF || k == TY_VIEW;
+        case PART_REF:    return k == TY_REF || k == TY_VIEW || k == TY_SLICE;
         case PART_HANDLE: return type_is_handle(st->ck, t);
     }
     return 0;
@@ -459,7 +542,7 @@ static void desc_walk(
                     desc_walk(st, m, msgt, ft, base + off, depth + 1);
                 }
                 off += fi->size;
-                moving |= fi->shape != SH_FIXED;
+                moving |= fi->shape >= SH_SIZED;
             }
             if (!late) {
                 return;
@@ -484,6 +567,11 @@ void msg_check(struct stacks* st, uint32_t t) {
     }
     st->msg_seen[t] = 1;
     uint32_t r = first_ref(st, t, 0);
+    if (r == t) {
+        char x[TYPE_STR_MAX];
+        check_error(st->ck, E_NOTFLAT, "NotFlat", "%s is a reference", type_str(st->ck, t, x));
+        return;
+    }
     if (r != 0) {
         char x[TYPE_STR_MAX];
         char y[TYPE_STR_MAX];
@@ -934,6 +1022,8 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
     memset(st->tinfo, 0, sizeof(struct tinfo) * ck->type_count);
     memset(st->ginfo, 0, sizeof(struct ginfo) * ck->gnode_count);
     memset(st->msg_seen, 0, sizeof(uint8_t) * ck->type_count);
+    st->bind_stack = NO_STACK; /* lang/roots.c walk_let */
+    st->pre_node = 0;
     st->item_count = 1; /* index 0 ends a list */
     st->msg_count = 0;
     st->shrink_count = 0;

@@ -33,7 +33,7 @@ fn printbyte c byte = {
   printlen = printlen + 1;
 };
 
-fn printbytes s view byte = { for c in s { printbyte c; }; };
+fn printbytes s str = { for c in s { printbyte c; }; };
 
 -- Decision: a float prints with six decimals, trailing zeros trimmed to
 -- one, when its magnitude is below 9e12, its integer part alone below

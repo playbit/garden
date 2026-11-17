@@ -1,5 +1,5 @@
 -- expect: E006 Item:0 Duplicate Item is defined twice
--- expect: E008 BAD:1 Type a constant is a scalar, an arr byte or a rec, not opt int
+-- expect: E008 BAD:1 Type a constant is a scalar, a str or a rec, not opt int
 -- expect: E010 OVER:1 Literal overflow in i8
 -- expect: E010 ZERO:1 Literal division by zero
 -- expect: E017 A:1 Recursion A -> B -> A
@@ -28,8 +28,8 @@ const B int = A + 1;
 const CALL int = clock ();
 global count int = 3;
 const GLOB int = count;
-fn mk -> arr byte = "x";
-const STR arr byte = mk ();
+fn mk -> str = "x";
+const STR str = mk ();
 const N int = 3;
 fn f x N -> int = 1;
 fn g = { N = 4; };

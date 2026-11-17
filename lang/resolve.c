@@ -474,7 +474,7 @@ static int miscount_arg(struct resolver* rs, uint32_t a) {
  * the hash writes it as the word (lang/hash.c put_name). */
 static uint32_t type_run(struct resolver* rs, uint32_t a, int counted) {
     static const char* const cons[] = {
-        "view", "ref", "link", "opt", "wchan", "rchan", "packed", "task", "prog",
+        "view", "slice", "ref", "link", "opt", "wchan", "rchan", "packed", "task", "prog",
     };
     /* Bound: every turn consumes an argument or returns. */
     while (a != 0) {

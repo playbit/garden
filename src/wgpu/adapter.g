@@ -19,8 +19,8 @@ fn requestdevice g ref Gpu, adapter Adapter -> opt Device = {
   g.lostfuture = lost;
   g.lostdevice = h.id;
   g.lostcame = false;
-  if wait g future "" == STATUS_SUCCESS then return Some Device { h.id };
-  while !g.lostcame { if g.gone != 0 then gone g; if !take g "" then idle g; };
+  if wait g future (nowhere ()) == STATUS_SUCCESS then return Some Device { h.id };
+  while !g.lostcame { if g.gone != 0 then gone g; if !take g (nowhere ()) then idle g; };
   None;
 };
 

@@ -5,7 +5,7 @@
 -- most a frame (docs/m7.md 3), so the data goes as commands of at most
 -- WRITE_MAX bytes, each a frame of its own, written straight into the
 -- queue after what the batch held.
-fn writebuffer g ref Gpu, queue Queue, buffer Buffer, offset u64, data view byte = {
+fn writebuffer g ref Gpu, queue Queue, buffer Buffer, offset u64, data str = {
   flush g;
   var k = 0;
   while k < data.len {
@@ -28,7 +28,7 @@ const WRITE_MAX int = 1048536;
 -- each a frame of its own written straight into the queue after what the
 -- batch held: layout.bytesperrow says where a row begins, and is not 0
 -- for more rows than one, as WebGPU has it. One layer.
-fn writetexture g ref Gpu, queue Queue, destination TexelCopyTextureInfo, data view byte, layout TexelCopyBufferLayout, size Extent3D = {
+fn writetexture g ref Gpu, queue Queue, destination TexelCopyTextureInfo, data str, layout TexelCopyBufferLayout, size Extent3D = {
   if size.depthorarraylayers != 1 then fail "writetexture: more layers than one";
   let rowbytes = int layout.bytesperrow;
   let rows = int size.height;
@@ -67,7 +67,7 @@ fn onsubmittedworkdone g ref Gpu, queue Queue -> bool = {
   room 32;
   let future = newfuture g;
   put Ask { 32, CMD_QUEUE_ON_SUBMITTED_WORK_DONE, queue.id, Handle { INSTANCE, 0 }, future } 32;
-  wait g future "" == STATUS_SUCCESS;
+  wait g future (nowhere ()) == STATUS_SUCCESS;
 };
 
 fn release g ref Gpu, queue Queue = unregister g OBJ_QUEUE queue.id;

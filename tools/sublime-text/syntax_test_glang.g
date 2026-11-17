@@ -50,6 +50,11 @@ fn send ch cap Channel, msg view byte, gift opt cap Any;
 fn pong a rchan int, b wchan int;
 --        ^^^^^ storage.type.glang
 --                     ^^^^^ storage.type.glang
+fn tail s str, xs slice int -> str;
+--        ^^^ storage.type.primitive.glang
+--                ^^^^^ storage.type.glang
+--                      ^^^ storage.type.primitive.glang
+--                             ^^^ storage.type.primitive.glang
 fn filter xs view T, keep (fn T -> bool) -> buffer T;
 --                   ^^^^ variable.parameter.glang
 --                        ^ punctuation.section.parens.begin.glang

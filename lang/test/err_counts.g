@@ -11,6 +11,7 @@
 -- expect: E010 q:2 Literal n is not a count from 1 to 4294967295: a literal or a constant
 -- expect: E010 r:1 Literal ZERO is not a count from 1 to 4294967295: a literal or a constant
 -- expect: E005 s:2 UnknownType "item" is not a type
+-- expect: E010 t:2 Literal n is not a count from 1 to 4294967295: a literal or a constant
 -- What a count after arr and buffer may not be (lang.md 2, "Types";
 -- docs/lang_plan.md A11). In a type a constant with no type after it is
 -- read as the element type, and a type with a type after it as the count;
@@ -22,7 +23,8 @@
 -- A lower-case name that is no type word, with a type after it, is meant
 -- as the count, since no type is such a name, and is refused as none, in
 -- a type and in an expression, the type still ending at its element
--- (D, p, q); a constant refused as a count ends there too (r). A constant
+-- (D, p, q), str among the type words (t); a constant refused as a count
+-- ends there too (r). A constant
 -- after such a name is no type but a depth, so the name is the element
 -- type, a type's name mistyped, and refused as no type (s).
 const N int = 3;
@@ -42,3 +44,4 @@ fn p = { let n = 3; let tx, rx = channel arr n Item; drop tx; drop rx; };
 fn q = { let n = 3; var a = arr n Item; };
 fn r = { let tx, rx = channel arr ZERO Item; drop tx; drop rx; };
 fn s = { let item = 3; let tx, rx = channel arr item DEPTH; drop tx; drop rx; };
+fn t = { let n = 3; var a = arr n str; };

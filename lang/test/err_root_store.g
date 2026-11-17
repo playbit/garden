@@ -16,6 +16,6 @@ fn h pool ref buffer Item = {
   var cur = ref pool[0];
   { var items = buffer Item; push items Item { 1, 0 }; cur = ref items[0]; };
 };
-fn fetch -> arr byte = "abc";
+fn fetch -> arr byte = copy "abc";
 fn k = { let s = (fetch ())[0..1]; };
 fn m = { var x = Item { 1, 0 }; var p = Pair { ref base }; p.a = ref x; };
