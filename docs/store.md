@@ -930,7 +930,7 @@ prefix on and no other's.
 | 4 | 32 | base | the base's text hash, zero for none |
 | 36 | 32 | ours | the text hash of the side the session holds, zero for none |
 | 68 | 32 | theirs | the other side's text hash, zero for none |
-| 100 | name | | the full name: `tests.clicker.put`, or a namespace's, `tests.clicker` |
+| 100 | name | | the full name: `scene.put`, or a namespace's, `tests.clicker` |
 
 A comment's text hash is SHA-256 of its lines as the namespace object
 holds them, and zero means no comment. A rebound definition's three
@@ -1037,13 +1037,32 @@ binary's hash, init's, the line's length as 4 bytes and the line's bytes
 without the padding. **The line** is words one space apart, each a role
 and the SHA-256 of the binary init starts for it, 64 lowercase hexadecimal
 digits: `compositor=`, `gateway=`, `replicator=`, `source=`, `gpu=`,
-each at most once, the gateway required; the five with their hashes are
-365 bytes. The binaries the line names live in the binary cache, above, whose
-collection keeps every hash a slot names. `gpu=` came after the other
+`home=`, each at most once, the gateway required; the six with their
+hashes are 435 bytes. The binaries the line names live in the binary cache, above, whose
+collection keeps every hash a slot names, and deletes nothing when it
+cannot read a slot whole. `gpu=` came after the other
 four, with no new version: a line without it is read as before, an init
 from before it refuses a line that has it and an `sv` from before it
 makes no ring for one, so a root that pairs either with a GPU cell ends
-at its init's start.
+at its init's start. `home=` came after it the same way: it names the
+binary that is on screen when nothing else is (apps.home), which init
+starts as a client of the compositor under the label `home`, so a line
+with it and no compositor is refused where a root is staged. It is no
+role of a test run's line, and it is watched as a role is: a home that
+ends badly ends the run, so that a root whose home fails is a root that
+failed, `garden stop` refuses its cell, and nothing else starts under
+its label.
+
+A word added with no new version is a line an earlier init cannot read.
+An init from before `home=`, and one from before `gpu=`, kept such a
+slot's `sv` and init at a collection and took what its line names for
+garbage: run on a store whose other slots hold a later root, by
+`system=`, an activation or an earlier checkout, its collection deletes
+that root's binaries, and the root does not boot until they are pushed
+again. This init's collection refuses there, `SYS_E_INVALID`, and so
+does one that meets a slot of another version; the earlier ones cannot
+be mended from here. Whether the next word comes with a new slot
+version is not decided.
 
 **What `sv` checks** before it trusts a slot, each a refusal that says
 which: the magic, the version, the state; both sizes at least 1 and

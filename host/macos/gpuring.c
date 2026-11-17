@@ -1,4 +1,4 @@
-// tools/vzrun/gpuring.c: the Mac's side of the GPU ring (docs/m7.md 3;
+// host/macos/gpuring.c: the Mac's side of the GPU ring (docs/m7.md 3;
 // cell/gpu.h). In C, not Swift, so that the ring's indices are read and
 // written with the same atomic operations as in the cell.
 //

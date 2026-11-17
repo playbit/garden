@@ -98,7 +98,7 @@ flowchart TB
 1. **One level of virtualization.** The OS runs at EL2, cells at EL1. The Pi 5
    boots the kernel at EL2 and KVM works there. Cortex-A76 has no FEAT_NV so
    nothing can nest *on* the Pi, and nothing needs to. "Nested" only comes up
-   when the whole OS runs as a VM on a Mac (M3 or later, macOS 15 or later).
+   when the whole OS runs as a VM on a Mac (M3 or later, macOS 27 or later).
 2. **Linux + KVM as the host now; Linux caged later.** seL4 has Pi 5 support
    (kernel, Microkit, hyp mode) but no SMMU support and no display/GPU drivers,
    so Linux would run as a driver VM anyway. Make Linux the host today and keep
@@ -684,7 +684,7 @@ what follows them are not started.
 
 ## 9) Dev environment
 
-- **Mac (M3 or later, macOS 15 or later):** our own kernel (stable Linux,
+- **Mac (M3 or later, macOS 27 or later):** our own kernel (stable Linux,
   built on the Mac by `linux/build.sh`) + initramfs booted directly by
   Virtualization.framework with nested virtualization on. No distribution;
   the one disk is the store's image, in `sv`'s own layout. `sv` is

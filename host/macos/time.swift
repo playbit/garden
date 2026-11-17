@@ -1,4 +1,4 @@
-// tools/vzrun/time.swift: the time port (docs/time.md), port 4 of the
+// host/macos/time.swift: the time port (docs/time.md), port 4 of the
 // console device, /dev/vport<n>p4 in the guest. The guest has no clock of
 // its own that knows the time, and the one it counts with stops while the
 // VM does: a pause, or the Mac asleep. So sv asks and vzrun answers. An ask

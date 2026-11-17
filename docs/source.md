@@ -181,14 +181,14 @@ flowchart TB
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
   resolves to its definition. The **full form** writes every reference
-  to a definition as `@` and its full name, `@tests.clicker.put`, and is
+  to a definition as `@` and its full name, `@scene.put`, and is
   what the graph stores and hashes, so that what a stored definition
   means does not depend on what else exists: the `@` tells a definition
   from a field of a local that has its namespace's name, and a root
   definition from a builtin of its name (docs/lang.md 2).
 - **`@` is the language's** (docs/lang.md 2, "A full name is the
   language's", states what is built). A
-  reference written `@tests.clicker.put` names the definition of that
+  reference written `@scene.put` names the definition of that
   full name from anywhere: no local hides it and no nearer definition
   takes its place. After the `@` the words are namespaces from the
   root until one is a definition of the namespace reached, and what
@@ -644,7 +644,7 @@ to the port.
   `.base` names it; a merge session, status 3, leaves the session and
   the directory as they are for a person to resolve. The mirror needs
   no mechanism of its own: both are loops over section 6's operations,
-  the directory read and written by `garden` (tools/garden/source.swift)
+  the directory read and written by `garden` (host/macos/cli/source.swift)
   by the rules `lang/dir.c` and `lang/mirror.c` follow on the Mac.
 - **What each touches.** A file that does not end in `.g` is not the
   graph's until G2 brings the `binary` kind: an import skips it, as the

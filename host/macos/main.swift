@@ -1,4 +1,4 @@
-// tools/vzrun/main.swift: boots the Garden kernel and initramfs in a VM made
+// host/macos/main.swift: boots the Garden kernel and initramfs in a VM made
 // by Virtualization.framework, with nested virtualization on so that the
 // kernel's KVM can run cells. docs/m1.md section 1.3; the window, its
 // input and the GPU's side are docs/vzrun.md.
@@ -7,6 +7,11 @@
 //         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
 //         [fullscreen=1]
 //         [agent=<socket>] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
+//   vzrun
+//
+// With no arguments, in a Garden.app that holds a disk: Garden by itself,
+// the person's disk in ~/.garden booted in a window (standalone.swift;
+// docs/vzrun.md 9).
 //
 // The virtio console is the terminal: the guest's hvc0 reads stdin and writes
 // stdout. With share=<dir>, that directory is shared as virtio-fs tag
@@ -61,8 +66,12 @@
 // off; 1 for a usage or setup error; 2 when the VM stopped with an error;
 // 3 when the guest was still running after the timeout.
 //
-// The Makefile compiles tools/vzrun/*.swift with swiftc and ad-hoc signs the
-// binary with tools/vzrun.entitlements (com.apple.security.virtualization).
+// vzrun is the application of Garden.app, the bundle's executable, with
+// garden (cli/) beside it. Its file in the bundle is GardenVM, so that a
+// list of the Mac's processes says what it is; _build/vzrun links to it. The Makefile compiles host/macos/*.swift with
+// swiftc into _build/Garden.app and signs the bundle ad hoc with
+// host/macos/Garden.entitlements (com.apple.security.virtualization);
+// host/macos/notarize.sh signs a copy for other Macs (docs/vzrun.md 2).
 import AppKit
 import Foundation
 import Virtualization
@@ -78,12 +87,16 @@ var clonePath: String? = nil
 func fail(_ message: String, status: Int32 = 1) -> Never {
     FileHandle.standardError.write(("vzrun: " + message + "\n").data(using: .utf8)!)
     if let clone = clonePath { unlink(clone) }
-    exit(status)
+    if standalone != nil { standaloneAlert("Garden stopped", message) } // by itself: to the person, who has no terminal
+    standaloneExit(status)
 }
 
 let usage =
     "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket>] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
-let args = CommandLine.arguments
+// With no arguments in a Garden.app that holds a disk, the arguments are
+// standalone.swift's: Garden by itself (docs/vzrun.md 9).
+let standalone = CommandLine.arguments.count == 1 ? standaloneArguments() : nil
+let args = standalone ?? CommandLine.arguments
 if args.count < 6 || args.count > 18 {
     fail(usage)
 }
@@ -170,7 +183,7 @@ for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPa
     fail("cannot read \(url.path)")
 }
 if !VZGenericPlatformConfiguration.isNestedVirtualizationSupported {
-    fail("nested virtualization is not supported on this machine (needs an M3 or later and macOS 15 or later)")
+    fail("nested virtualization is not supported on this machine (needs an M3 or later)")
 }
 
 // Two words of sv's that are vzrun's to say, which the kernel passes to
@@ -358,6 +371,14 @@ final class PortBridge {
 
     let label: String
     let records: Bool // the agent's records go to the guest whole (forward); the peer's bytes as they come
+    let writing = NSLock() // a record to the guest is one holder's, a connection's or vzrun's own (send)
+    var closing = false // vzrun's own HALT is on its way (halt): the guest's bytes go to nobody now
+    var haltPassed = false // a connection's HALT went to the guest: the run's end is asked for
+    var haltWasAsked: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return haltPassed
+    }
 
     init(label: String, path: String, holds: Bool, records: Bool) {
         self.label = label
@@ -404,6 +425,10 @@ final class PortBridge {
                 if n <= 0 { fail("the \(label) port's pipe is closed") }
                 condition.lock()
                 while holds && connection < 0 { condition.wait() } // the peer's bytes wait for a link
+                if closing { // the answer to vzrun's own HALT, which nobody outside asked for
+                    condition.unlock()
+                    continue
+                }
                 let c = connection
                 condition.unlock()
                 if c < 0 || !PortBridge.writeAll(c, buf, n) {
@@ -433,6 +458,9 @@ final class PortBridge {
     // record past the gateway's limit is not held: it passes through as it
     // comes, padded with zeros to its size if the connection ends inside it,
     // since the gateway skips its payload either way.
+    // A record of vzrun's own goes between two of a connection's (send):
+    // the lock is held for a whole record's write, and for an oversize
+    // one's from its header to its last byte.
     func forward(_ c: Int32, to guest: Int32) {
         let recordMax = 0x100000 // AGENT_RECORD_MAX
         var buf = [UInt8](repeating: 0, count: 65536)
@@ -449,6 +477,7 @@ final class PortBridge {
                     if !PortBridge.writeAll(guest, Array(buf[at..<at + take]), take) { fail("the \(label) port's pipe is closed") }
                     passing -= take
                     at += take
+                    if passing == 0 { writing.unlock() }
                     continue
                 }
                 let take = min(need, n - at)
@@ -465,16 +494,74 @@ final class PortBridge {
                         continue
                     }
                 }
+                if record == [8, 0, 0, 0, 0, 0, 0, 0] {
+                    condition.lock()
+                    haltPassed = true // AGENT_HALT with no payload (cell/agent.h): one with a size the gateway refuses
+                    condition.unlock()
+                }
+                writing.lock()
                 if !PortBridge.writeAll(guest, record, record.count) { fail("the \(label) port's pipe is closed") }
+                if passing == 0 { writing.unlock() } // an oversize record's header: held until its payload's end
                 record = []
                 need = 8
             }
         }
         if passing > 0 {
-            let zeros = [UInt8](repeating: 0, count: passing)
-            if !PortBridge.writeAll(guest, zeros, passing) { fail("the \(label) port's pipe is closed") }
+            // The rest of an oversize record, as zeros, a piece at a time:
+            // its size is a u32 of the client's, up to 4 GiB, and the port
+            // takes some 40 MiB a second. While vzrun's own HALT waits
+            // behind it (halt) that is time the ten seconds do not have
+            // past a few MiB: the guest cannot be asked, and the run is
+            // ended at once as a cut of the power ends it, with its reason.
+            condition.lock()
+            let ending = closing
+            condition.unlock()
+            if ending && passing > PortBridge.padMax {
+                FileHandle.standardError.write(
+                    "vzrun: \(label): a client left a record \(passing) bytes short as the run was ending: the guest cannot be asked to halt, and the run is ended as it is\n"
+                        .data(using: .utf8)!)
+                standaloneExit(3)
+            }
+            let zeros = [UInt8](repeating: 0, count: 65536)
+            while passing > 0 { // Bound: the record's size
+                let take = min(passing, zeros.count)
+                if !PortBridge.writeAll(guest, zeros, take) { fail("the \(label) port's pipe is closed") }
+                passing -= take
+            }
+            writing.unlock()
         }
         // a record the connection did not finish is dropped with it
+    }
+    static let padMax = 16 << 20 // what vzrun's HALT waits for behind an unfinished record: under half a second
+
+    // A record of vzrun's own to the guest, whole, between a connection's.
+    // It may wait for a connection's record that the guest is slow to take:
+    // not for the main thread.
+    func send(_ record: [UInt8]) {
+        writing.lock()
+        defer { writing.unlock() }
+        if !PortBridge.writeAll(toGuest.fileHandleForWriting.fileDescriptor, record, record.count) {
+            fail("the \(label) port's pipe is closed")
+        }
+    }
+
+    // vzrun's own HALT (shutDown; cell/agent.h: a header of type 8 and size
+    // 0). The run is ending, so the connection is ended first: a record it
+    // left unfinished, an oversize one that holds the lock for its payload,
+    // ends with it (forward pads up to padMax of it, and ends the run
+    // itself past that), and a client that stalled cannot keep the run
+    // from ending. From then on the guest's bytes go to nobody:
+    // its DONE answers a record no client sent, and a client that took it
+    // for its own request's would report work that was never done.
+    // The shutdown is under the lock the accept thread clears connection
+    // under before it closes the descriptor: the number is this
+    // connection's while it is read here.
+    func halt() {
+        condition.lock()
+        closing = true
+        if connection >= 0 { shutdown(connection, SHUT_RDWR) }
+        condition.unlock()
+        send([8, 0, 0, 0, 0, 0, 0, 0])
     }
 
     static func writeAll(_ fd: Int32, _ buf: [UInt8], _ count: Int) -> Bool {
@@ -1053,6 +1140,7 @@ final class WindowDelegate: NSObject, NSWindowDelegate {
         [.fullScreen, .hideDock, .hideMenuBar]
     }
     func windowDidEnterFullScreen(_ notification: Notification) {
+        quitItem?.keyEquivalent = ""
         if !started {
             started = true
             startVM()
@@ -1060,6 +1148,22 @@ final class WindowDelegate: NSObject, NSWindowDelegate {
     }
     // macOS refuses while another fullscreen window is closing, as that of
     // a run that has just ended: asked again, a few times.
+    // By itself, the window is Garden: closing it asks the guest to halt,
+    // and the window stays until the guest has (shutDown). A run that was
+    // given its arguments ends when the guest does, and its window with it.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if standalone == nil { return true }
+        shutDown()
+        return false
+    }
+    // Command-Q is the menu's Quit while Garden is a window among the
+    // Mac's. Fullscreen, Garden has the keyboard as a game would: the key
+    // is the guest's like any other, and what the Mac does not let an
+    // application take, with the menu's fullscreen keys to come back by,
+    // is all that is not.
+    func windowDidExitFullScreen(_ notification: Notification) {
+        quitItem?.keyEquivalent = "q"
+    }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         if started {
             return // the person's own try, which the system refused
@@ -1074,18 +1178,57 @@ let windowDelegate = WindowDelegate()
 // The application's menu, of one item: the window made fullscreen and
 // back. The system's shortcuts for that, Control-Command-F and Globe-F,
 // are the item's: without it they are keys like any other, and every
-// other key is the guest's (EventView).
+// other key is the guest's (EventView). By itself, a second: Quit, with
+// Command-Q while the window is not fullscreen (WindowDelegate), which
+// ends the run as closing the window does, by asking the guest to halt
+// (Terminator).
+var quitItem: NSMenuItem? = nil
 func fullscreenMenu() -> NSMenu {
     let items = NSMenu()
     let item = items.addItem(
         withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
     item.keyEquivalentModifierMask = [.control, .command]
+    if standalone != nil {
+        quitItem = items.addItem(withTitle: "Quit Garden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
     let first = NSMenuItem()
     first.submenu = items
     let menu = NSMenu()
     menu.addItem(first)
     return menu
 }
+
+// Garden by itself is ended by asking the guest to halt: a HALT on the
+// agent port, the record garden halt sends (PortBridge.halt), which the
+// gateway passes to init and sv ends the run on, its stores as a halt
+// leaves them. vzrun exits when the guest has stopped
+// (Delegate), and the window is there until then. A guest that has not
+// stopped in ten seconds is not going to, its gateway gone or stuck: the
+// run is ended then as a cut of the power ends it, which the store is made
+// for, and the console says so. Asked twice, it is asked once.
+let haltSeconds = 10.0
+var shuttingDown = false
+func shutDown() {
+    if shuttingDown { return }
+    shuttingDown = true
+    guard let bridge = agent else { standaloneExit(0) } // no agent port: nobody to ask
+    DispatchQueue.global().async { bridge.halt() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + haltSeconds) {
+        FileHandle.standardError.write(
+            "vzrun: the guest did not halt within \(Int(haltSeconds)) s of being asked: the run is ended as it is\n".data(using: .utf8)!)
+        standaloneExit(3)
+    }
+}
+
+// The application's end, by the menu's Quit, the Dock's or the Mac's own at
+// a logout: later, when the guest has halted.
+final class Terminator: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        shutDown()
+        return .terminateLater
+    }
+}
+let terminator = Terminator()
 
 // The VM is created on, and must be driven from, the main queue; the delegate
 // and the timeout fire there too.
@@ -1115,7 +1258,11 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
             FileHandle.standardError.write(
                 "vzrun: peer: \(p.dropped) bytes from the guest dropped as the link closed\n".data(using: .utf8)!)
         }
-        exit(0)
+        // By itself, a run that nobody asked to end is one the system
+        // ended: sv refused something or init is gone. The person has no
+        // terminal, and the next start begins the console anew.
+        if standalone != nil && !shuttingDown && !(agent?.haltWasAsked ?? false) { standaloneStopped() }
+        standaloneExit(0) // exit, and by itself the pid file with it
     }
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) {
         fail("the VM stopped with an error: \(error.localizedDescription)", status: 2)
@@ -1232,6 +1379,7 @@ if let size = displaySize {
     window.contentMinSize = NSSize(width: 64, height: 64)
     window.delegate = windowDelegate
     app.mainMenu = fullscreenMenu()
+    if standalone != nil { app.delegate = terminator }
     window.setFrameOrigin(NSPoint(x: 40, y: 40))
     if background {
         // Shown, not activated: an inactive application's orderFront keeps

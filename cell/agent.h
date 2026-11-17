@@ -1,6 +1,6 @@
 /* cell/agent.h: the records on the agent port (docs/m6.md 2 and 3): what
  * the Mac's `garden` sends the gateway cell and what the gateway answers.
- * Both ends are ours; tools/garden mirrors this file in Swift as vzrun
+ * Both ends are ours; host/macos/cli mirrors this file in Swift as vzrun
  * mirrors virtio. A record is a header and size payload bytes. The port is
  * a byte stream, so a record may arrive in pieces, which the gateway
  * reassembles, and a reply is written whole, in order. */

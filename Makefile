@@ -14,8 +14,13 @@
 #   _build/tests/<name>.bin  and the tests, benchmarks and demos
 #   _build/initramfs.cpio    sv as /init plus the binaries: the Garden image's
 #                            root file system (macOS only, see below)
-#   _build/vzrun.app         the Virtualization.framework runner (macOS only);
-#                            _build/vzrun is its binary
+#   _build/loader.cpio       sv as /init alone: the root file system of a
+#                            Garden.app that runs by itself
+#   _build/Garden.app        the Mac's two programs in one app bundle (macOS
+#                            only): vzrun, the Virtualization.framework
+#                            runner, which is the application, as GardenVM,
+#                            and garden; _build/vzrun and _build/garden
+#                            link to them
 #
 # sv and the binaries build anywhere with clang, lld and llvm-objcopy (Homebrew
 # LLVM on macOS): sv includes no host headers. The kernel they boot on comes
@@ -457,9 +462,9 @@ build: _build/lang.ok _build/lang-link.ok $(LIB_TESTS_OK) _build/app.env $(APP_B
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
 ifeq ($(MACOS),)
 build:
-	@echo "Makefile: not macOS: skipping _build/initramfs.cpio and _build/vzrun"
+	@echo "Makefile: not macOS: skipping _build/initramfs.cpio and _build/Garden.app"
 else
-build: _build/initramfs.cpio _build/vzrun _build/garden _build/store.img
+build: _build/initramfs.cpio _build/loader.cpio _build/Garden.app.ok _build/vzrun _build/garden _build/store.img
 
 # The kernel, and the initramfs writer with it, are linux/build.sh's: the one
 # script that knows about the kernel (docs/m1.md 1.1). It runs GNU make 4 of
@@ -498,12 +503,40 @@ _build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	} > _build/initramfs.list
 	@_build/linux/gen_init_cpio _build/initramfs.list > $@
 
-# Rebuilt only when its source changed: swiftc takes seconds. An app
-# bundle, so that garden boot can launch it through LaunchServices, the one
-# way a window may take the front since macOS 14 (docs/vzrun.md 2);
-# _build/vzrun is a link to its binary, for run.sh and a boot by hand, and
-# its time is the binary's. Ad-hoc signed with the virtualization
-# entitlement, without which the framework refuses.
+# The loader: the initramfs of a Garden.app that runs by itself, which
+# host/macos/package.sh puts in the bundle (docs/vzrun.md 9). sv as /init
+# and nothing to run: with no image on the line sv boots the root the
+# disk's boot space holds, whose sv it executes when that is not itself.
+_build/loader.cpio: _build/sv _build/linux/gen_init_cpio Makefile
+	@echo "build $@"
+	@{ \
+	  echo "dir /dev 0755 0 0"; \
+	  echo "nod /dev/console 0600 0 0 c 5 1"; \
+	  echo "dir /proc 0755 0 0"; \
+	  echo "file /init _build/sv 0755 0 0"; \
+	} > _build/loader.list
+	@_build/linux/gen_init_cpio _build/loader.list > $@
+
+# Garden.app (docs/vzrun.md 2): the Mac's two programs in one app bundle,
+# whose sources are host/macos/. vzrun is the application, the bundle's
+# executable, so that garden boot can launch it through LaunchServices, the
+# one way a window may take the front since macOS 14. Its file there is
+# GardenVM, the name a list of processes shows. garden, which speaks
+# the agent port and MCP (docs/m6.md 7), is beside it in Contents/MacOS.
+# _build/vzrun and _build/garden are links to the two, for run.sh, a boot
+# by hand and every command line that names one. Each program is rebuilt
+# only when its own source changed: swiftc takes seconds.
+GARDEN_APP := _build/Garden.app
+GARDEN_BIN := $(GARDEN_APP)/Contents/MacOS
+# The oldest macOS the two programs run on, which the compilers are told
+# and host/macos/Info.plist says: 27.0, where the custom virtio device the
+# GPU ring is mapped through first is (docs/vzrun.md, Scope). Without it
+# they are built for the Mac that builds them and no older one, by the
+# point release. The Dawn package's objects are built for the Mac that
+# made the package (deps/dawn/build.sh), which the linker says of each
+# and the rule below says once. The programs list this file, so that a
+# changed flag builds them again, as an object does.
+MACOS_MIN := 27.0
 SWIFTC := command -v swiftc >/dev/null || { echo "Makefile: swiftc not found (xcode-select --install)" >&2; exit 1; }
 
 # vzrun links Dawn (docs/m7.md 2): a package of static libraries and headers
@@ -511,9 +544,9 @@ SWIFTC := command -v swiftc >/dev/null || { echo "Makefile: swiftc not found (xc
 # here, once, from the address in deps/dawn/package and checked against the
 # SHA-256 beside it, into a directory named by that sum, so that another
 # package is another directory and nothing is ever unpacked over a different
-# one. Nothing of Dawn's own build runs in this one. tools/vzrun/dawn.cc is
+# one. Nothing of Dawn's own build runs in this one. host/macos/dawn.cc is
 # the repository's only C++, since Dawn's wire server is a C++ class;
-# tools/vzrun/bridge.h is what Swift imports of it and of gpuring.c.
+# host/macos/bridge.h is what Swift imports of it and of gpuring.c.
 DAWN_URL := $(shell sed -n 's/^url=//p' deps/dawn/package)
 DAWN_SUM := $(shell sed -n 's/^sha256=//p' deps/dawn/package)
 DAWN := _build/deps/dawn-$(DAWN_SUM)
@@ -540,28 +573,73 @@ $(DAWN)/package.ok:
 # another package, one fetched before or not, vzrun is linked again against
 # that one, three seconds and no download; package.ok's time alone would
 # leave a vzrun of the other package standing.
-_build/vzrun: $(wildcard tools/vzrun/*.swift) $(wildcard tools/vzrun/*.cc) $(wildcard tools/vzrun/*.h) tools/vzrun/gpuring.c cell/gpu.h tools/vzrun/Info.plist tools/vzrun.entitlements deps/dawn/package $(DAWN)/package.ok
-	@echo "build _build/vzrun.app"
-	@$(SWIFTC)
-	@mkdir -p _build/vzrun.app/Contents/MacOS
-	@cp tools/vzrun/Info.plist _build/vzrun.app/Contents/Info.plist
-	@mkdir -p _build/obj/vzrun
-	@xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -c tools/vzrun/gpuring.c -o _build/obj/vzrun/gpuring.o
-	@xcrun clang++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wall -Wextra -Werror -I$(DAWN)/include -I. \
-	  -c tools/vzrun/dawn.cc -o _build/obj/vzrun/dawn.o
-	@swiftc -O tools/vzrun/*.swift -import-objc-header tools/vzrun/bridge.h \
-	  _build/obj/vzrun/gpuring.o _build/obj/vzrun/dawn.o \
-	  $(DAWN)/lib/libdawn_wire.a $(DAWN)/lib/libwebgpu_dawn.a -lc++ $(DAWN_FRAMEWORKS) \
-	  -o _build/vzrun.app/Contents/MacOS/vzrun
-	@codesign --force --sign - --entitlements tools/vzrun.entitlements _build/vzrun.app
-	@ln -sfn vzrun.app/Contents/MacOS/vzrun $@
-
-# garden (docs/m6.md 7): the Mac program that speaks the agent port and
-# MCP, built as vzrun is; it needs no entitlement.
-_build/garden: $(wildcard tools/garden/*.swift)
+$(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.cc) $(wildcard host/macos/*.h) host/macos/gpuring.c cell/gpu.h deps/dawn/package $(DAWN)/package.ok Makefile
 	@echo "build $@"
 	@$(SWIFTC)
-	@swiftc -O tools/garden/*.swift -o $@
+	@mkdir -p $(GARDEN_BIN) _build/obj/vzrun
+	@xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -mmacosx-version-min=$(MACOS_MIN) \
+	  -c host/macos/gpuring.c -o _build/obj/vzrun/gpuring.o
+	@xcrun clang++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wall -Wextra -Werror -mmacosx-version-min=$(MACOS_MIN) \
+	  -I$(DAWN)/include -I. -c host/macos/dawn.cc -o _build/obj/vzrun/dawn.o
+	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) host/macos/*.swift -import-objc-header host/macos/bridge.h \
+	  _build/obj/vzrun/gpuring.o _build/obj/vzrun/dawn.o \
+	  $(DAWN)/lib/libdawn_wire.a $(DAWN)/lib/libwebgpu_dawn.a -lc++ $(DAWN_FRAMEWORKS) \
+	  -o $@ 2> _build/obj/vzrun/link.err; status=$$?; \
+	  grep -v "was built for newer 'macOS' version" _build/obj/vzrun/link.err >&2; \
+	  newer=$$(grep -c "was built for newer 'macOS' version" _build/obj/vzrun/link.err); \
+	  [ "$$newer" = 0 ] || echo "Makefile: $$newer objects of the Dawn package are built for a newer macOS than $(MACOS_MIN), which the programs are built for (deps/dawn/build.sh)" >&2; \
+	  exit $$status
+
+# garden (docs/m6.md 7), host/macos/cli/: it needs no entitlement.
+$(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) Makefile
+	@echo "build $@"
+	@$(SWIFTC)
+	@mkdir -p $(GARDEN_BIN)
+	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) host/macos/cli/*.swift -o $@
+
+# The app's icon: host/macos/Garden.icon, an Icon Composer document, which
+# actool compiles into Assets.car, the icon macOS 26 and later draw, and
+# Garden.icns, the one an older macOS would; the property list names both.
+# actool is Xcode's and not the Command Line Tools': without it the bundle
+# is built without the icon, which the signing says, and runs the same. An
+# actool from before Xcode 26 does not read the document, and fails here.
+# Its paths are whole: actool hands the work to a daemon, ibtoold, that
+# lives two minutes past its last use and reads a relative path from the
+# directory it was first started in, which is another checkout's when
+# that one built last. It then wrote that checkout's icon into that
+# checkout's bundle, after its signature, and nothing here.
+GARDEN_ICON := $(if $(shell xcrun -f actool 2>/dev/null),$(GARDEN_APP)/Contents/Resources/Assets.car)
+$(GARDEN_APP)/Contents/Resources/Assets.car: host/macos/Garden.icon/icon.json $(wildcard host/macos/Garden.icon/Assets/*) Makefile
+	@echo "build $@"
+	@mkdir -p $(@D) _build/obj
+	@xcrun actool $(abspath host/macos/Garden.icon) --compile $(abspath $(@D)) --platform macosx \
+	  --minimum-deployment-target $(MACOS_MIN) --app-icon Garden \
+	  --output-partial-info-plist $(abspath _build/obj/icon.plist) >/dev/null \
+	  || { echo "Makefile: actool could not compile host/macos/Garden.icon, an Icon Composer document, which Xcode 26 and later read" >&2; exit 1; }
+	@[ -f $@ ] || { echo "Makefile: actool wrote no $@ from host/macos/Garden.icon: Xcode 26 or later" >&2; exit 1; }
+
+# The bundle is signed whenever a program, its property list or the icon
+# changed, since its signature seals them all: garden first, as code nested
+# in the bundle, then the bundle, which signs vzrun with the virtualization
+# entitlement, without which the framework refuses. Ad hoc, which is enough
+# on the Mac that built it; host/macos/notarize.sh signs a copy for other
+# Macs. Signing rewrites both programs, so the rule's target is a file of
+# its own, made last.
+_build/Garden.app.ok: $(GARDEN_BIN)/GardenVM $(GARDEN_BIN)/garden host/macos/Info.plist host/macos/Garden.entitlements $(GARDEN_ICON)
+	@echo "sign $(GARDEN_APP)$(if $(GARDEN_ICON),, (no actool, which is Xcode's: without its icon))"
+	@cp host/macos/Info.plist $(GARDEN_APP)/Contents/Info.plist
+	@codesign --force --sign - $(GARDEN_BIN)/garden
+	@codesign --force --sign - --entitlements host/macos/Garden.entitlements $(GARDEN_APP)
+	@ln -sfn Garden.app/Contents/MacOS/GardenVM _build/vzrun
+	@ln -sfn Garden.app/Contents/MacOS/garden _build/garden
+	@touch $@
+# A link that is gone is made again, and only then: the signing above
+# points both at the bundle it signed, and a link's own time is its
+# program's, which the signing has just rewritten.
+_build/vzrun: | _build/Garden.app.ok
+	@ln -sfn Garden.app/Contents/MacOS/GardenVM $@
+_build/garden: | _build/Garden.app.ok
+	@ln -sfn Garden.app/Contents/MacOS/garden $@
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
 # and sv keeps its own layout on (docs/store.md): 16 GiB, 8192 extents of

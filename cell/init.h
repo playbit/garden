@@ -22,8 +22,10 @@
  * and commits it with SYNC, with its own store, at every change. A
  * root's line is words one space apart, each a role and a binary's hash,
  * 64 lowercase hexadecimal digits: compositor=, gateway=, replicator=,
- * source=, gpu=, each at most once, the gateway required, below
- * SYS_BOOT_LINE_MAX bytes (docs/store.md, "The boot space"). */
+ * source=, gpu=, each at most once, the gateway required, and home=, the
+ * binary that is on screen when nothing else is, a client of the
+ * compositor, below SYS_BOOT_LINE_MAX bytes (docs/store.md, "The boot
+ * space"). */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H
 
@@ -42,8 +44,8 @@
                         /* no slot, every binary object in use, or as many cells of init's */
                         /* running as its table holds (apps/init.c, INIT_CELLS_MAX) */
 #define INIT_STOP 2     /* CELL_STOP of cell, unless it holds a role: the compositor, the */
-                        /* gateway, the replicator, the GPU's cell or the source cell: */
-                        /* SYS_E_INVALID */
+                        /* gateway, the replicator, the GPU's cell or the source cell, or */
+                        /* is a root's home: SYS_E_INVALID */
 #define INIT_HALT 3     /* HALT: the run ends */
 #define INIT_PUSH 4     /* the size bytes in the gateway's object into the cache, the hash */
                         /* in the reply: 0 stored, 1 held already, byte for byte; SYS_E_FULL */
@@ -55,14 +57,17 @@
 #define INIT_BINARIES 7 /* the listing into init's object: the count of binaries */
 #define INIT_COLLECT  8 /* mark and sweep of the cache, then a compaction: the count deleted; */
                         /* the roots are the pins, the running cells and every hash a slot */
-                        /* of the boot space names */
+                        /* of the boot space names; SYS_E_INVALID, with nothing deleted, */
+                        /* when a slot holds a root this init cannot read, another */
+                        /* version's or one whose line has a word it does not know */
 #define INIT_STAGE 9    /* a root into the trial slot: hash the sv's binary, init_hash init's, */
                         /* name the line, each binary in the cache: 0 and the root's hash, the */
                         /* listing then ROOTS's; INIT_E_NOBINARY for a binary the cache does */
                         /* not hold, INIT_E_TOOBIG for a binary larger than its region of the */
                         /* slot, KV_E_CORRUPT for an entry that is not its binary (deleted), */
-                        /* SYS_E_INVALID for a bad line, and for one with a compositor */
-                        /* and no gpu, the cell it draws with */
+                        /* SYS_E_INVALID for a bad line, for one with a compositor */
+                        /* and no gpu, the cell it draws with, and for one with a home */
+                        /* and no compositor, whose client it is */
 #define INIT_ACTIVATE                                                                          \
     10                /* the slot holding root hash, trial, good or current, copied to current \
                        */

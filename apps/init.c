@@ -88,7 +88,9 @@ static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs
 static int64_t       compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
 static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) */
-static int64_t       source_end;         /* the gateway's end of the source cell's Channel */
+static int64_t       home_cell = NONE;   /* a root's home (root_images): the compositor's client */
+                                         /* that is on screen when nothing else is */
+static int64_t source_end;               /* the gateway's end of the source cell's Channel */
 #define ROLES 6                          /* compositor, gateway, peer, replicator, gpu, source */
 static int64_t to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                   /* the same, to the GPU's cell */
@@ -516,7 +518,7 @@ static void roles(void) {
  * is the only cell, and the role cells' binaries'. A label names a heap and
  * a default store, and theirs hold what the system runs on, init's the
  * binary cache itself: a START under one of them is refused (system_label). */
-#define SYSTEM_NAMES (1 + ROLES)
+#define SYSTEM_NAMES (2 + ROLES) /* init's own, the roles', a root's home's */
 static char system_names[SYSTEM_NAMES][SYS_BOOT_PATH_MAX];
 /* INSPECT's buffer at boot: init's own record, and room for a second
  * that must not be there. */
@@ -553,6 +555,9 @@ static void system_labels(void) {
         if (r[i] != NONE) {
             memcpy(system_names[1 + i], binaries[r[i]].path, SYS_BOOT_PATH_MAX);
         }
+    }
+    if (home_cell != NONE) {
+        memcpy(system_names[1 + ROLES], binaries[home_cell].path, SYS_BOOT_PATH_MAX);
     }
 }
 
@@ -1177,7 +1182,8 @@ static int64_t sweep(struct kv* s) {
 /* COLLECT: mark (the pins, the running cells and the boot space's slots),
  * sweep, compact, commit.
  * The count deleted, or the first error; deletions made stay, since what
- * they deleted was garbage. */
+ * they deleted was garbage. Nothing is deleted when the mark cannot be
+ * made whole: a slot this init cannot read (slot_hashes_load). */
 static int collected_held; /* a collection ran inside the request being served, keeping held */
 
 static int64_t collect(void) {
@@ -1589,17 +1595,21 @@ static int64_t pin_request(const struct init_request* q) {
 /* ---- The boot space (docs/store.md, "The boot space") ----------------- */
 
 /* A root's line names these roles; in a boot from the boot space each runs
- * under its label in the slot of its index. */
-#define ROOT_ROLES 5
+ * under its label in the slot of its index. The last is no role of a test
+ * run's line: home= names the binary that is on screen when nothing else
+ * is (src/apps/home.g), a binary without a role, which is the compositor's
+ * client as such a binary of a test run is (plain). */
+#define ROOT_ROLES 6
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=", "replicator=", "source=", "gpu="
+    "compositor=", "gateway=", "replicator=", "source=", "gpu=", "home="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway", "replicator", "source", "gpu"
+    "compositor", "gateway", "replicator", "source", "gpu", "home"
 };
 #define ROLE_COMPOSITOR 0
 #define ROLE_GATEWAY    1
 #define ROLE_GPU        4
+#define ROLE_HOME       5
 
 struct root_line {
     uint8_t has[ROOT_ROLES];
@@ -1662,6 +1672,13 @@ static struct sys_boot_slot* slot_at(uint32_t k) {
     return (struct sys_boot_slot*)(slots + (uint64_t)k * SYS_BLOCK_SIZE);
 }
 
+/* Whether slot k holds nothing, as sv reads one (sv/boot.c, slot_check): a
+ * slot never written, or emptied, is zero there. */
+static int slot_empty(uint32_t k) {
+    const struct sys_boot_slot* s = slot_at(k);
+    return s->magic == 0 && s->state == SYS_BOOT_SLOT_EMPTY;
+}
+
 /* Whether slot k's header says it holds a root; sv checks the rest. */
 static int slot_root(uint32_t k) {
     const struct sys_boot_slot* s = slot_at(k);
@@ -1705,6 +1722,10 @@ static void root_binaries(void) {
         memcpy(binaries[k].path, root_labels[k], length(root_labels[k], 16) + 1);
         binaries[k].object = (uint8_t)(o + 1);
         binary_count++;
+        if (k == ROLE_HOME) {
+            home_cell = k; /* no word: a binary without a role, wired as one (plain) */
+            continue;
+        }
         memcpy(words + n, root_keys[k], length(root_keys[k], 16));
         n += length(root_keys[k], 16);
         words[n++] = (char)('0' + k);
@@ -1728,22 +1749,29 @@ static int64_t slots_commit(void) {
 }
 
 /* Every hash the slots name, their binaries' and their lines', for a
- * collection: 0, or the map's refusal. */
+ * collection: 0, the map's refusal, or SYS_E_INVALID when a slot holds
+ * what this init cannot read whole, a header of another version or a line
+ * with a word it does not know. What such a root names is not known here,
+ * and a collection that went on would delete it as garbage: a later
+ * init's root, booted back from, would find its binaries gone. */
 static int64_t slot_hashes_load(void) {
     slot_hash_count = 0;
     if (slots_map() == NULL) {
         return SYS_E_FULL;
     }
     for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
-        if (!slot_root(k)) {
+        if (slot_empty(k)) {
             continue;
+        }
+        if (!slot_root(k)) {
+            return SYS_E_INVALID; /* a header this init does not read: another version's */
         }
         const struct sys_boot_slot* s = slot_at(k);
         struct root_line            r;
         memcpy(slot_hashes[slot_hash_count++], s->sv_hash, SHA256_SIZE);
         memcpy(slot_hashes[slot_hash_count++], s->init_hash, SHA256_SIZE);
         if (line_parse(s->line, s->line_len, &r) < 0) {
-            continue;
+            return SYS_E_INVALID; /* a line with a word this init does not know */
         }
         for (uint32_t i = 0; i < ROOT_ROLES; i++) {
             if (r.has[i]) {
@@ -1869,14 +1897,17 @@ static int64_t stage_write(
  * with the slot as it was. A line with a compositor and no GPU's cell is
  * refused here, where a root is made: the compositor draws with that cell
  * and with nothing else (docs/m7.md 7), so such a root would come up with
- * nothing on screen. */
+ * nothing on screen. So is a line with a home and no compositor, whose
+ * client the home is. */
 static int64_t stage(const struct init_request* q, uint8_t root[SHA256_SIZE]) {
     struct root_line r;
     uint64_t         len = length(q->name, sizeof q->name);
     if (len >= SYS_BOOT_LINE_MAX || line_parse(q->name, len, &r) < 0) {
         return SYS_E_INVALID;
     }
-    if (r.has[ROLE_COMPOSITOR] && !r.has[ROLE_GPU]) {
+    if ((r.has[ROLE_COMPOSITOR] && !r.has[ROLE_GPU])
+        || (r.has[ROLE_HOME] && !r.has[ROLE_COMPOSITOR]))
+    {
         return SYS_E_INVALID;
     }
     int64_t made = listing_make(); /* the reply's listing: made before anything changes */
@@ -2025,14 +2056,18 @@ static void tell_or_say(
     }
 }
 
-/* A role cell ended: badly, and the run ends; else its role is gone. */
+/* A role cell ended, or a root's home: badly, and the run ends; else its
+ * role is gone. The home is watched as a role is: a root whose home ends
+ * badly has nothing on screen, which is a root that failed, to fall back
+ * from as from any other (docs/store.md, "The boot space"). */
 static void role_ended(int64_t k, int64_t code) {
     if (code < 0) {
         say_cell(
             k,
-            k == compositor ? "was the compositor: it ended badly, and the run ends"
-            : k == gateway  ? "was the gateway: it ended badly, and the run ends"
-            : k == gpu_cell ? "held the GPU: it ended badly, and the run ends"
+            k == compositor  ? "was the compositor: it ended badly, and the run ends"
+            : k == gateway   ? "was the gateway: it ended badly, and the run ends"
+            : k == gpu_cell  ? "held the GPU: it ended badly, and the run ends"
+            : k == home_cell ? "was the home: it ended badly, and the run ends"
             : k == source_cell
                 ? "was the source cell: it ended badly, and the run ends"
                 : "was the replicator: it ended badly, and the run ends");
@@ -2053,6 +2088,8 @@ static void role_ended(int64_t k, int64_t code) {
         gpu_cell = NONE;
     } else if (k == source_cell) {
         source_cell = NONE; /* the gateway hears its EXITED and drops the Channel */
+    } else if (k == home_cell) {
+        home_cell = NONE; /* the compositor heard GONE, as of any client */
     } else {
         drop(to_replicator);
         to_replicator = 0;
@@ -2150,7 +2187,9 @@ static void exited(const struct sys_boot_message* m) {
     if (to_replicator != 0 && k != replicator) {
         tell_or_say(to_replicator, 0, k, m);
     }
-    if (k == compositor || k == gateway || k == replicator || k == gpu_cell || k == source_cell) {
+    if (k == compositor || k == gateway || k == replicator || k == gpu_cell || k == source_cell
+        || k == home_cell)
+    {
         role_ended(k, m->code);
     }
     struct pending* p = pending_behind(k, m->incarnation);
@@ -2321,7 +2360,7 @@ static void request(const struct sys_event* e) {
         case INIT_STOP:
             if ((int64_t)q.cell != compositor && (int64_t)q.cell != gateway
                 && (int64_t)q.cell != replicator && (int64_t)q.cell != gpu_cell
-                && (int64_t)q.cell != source_cell)
+                && (int64_t)q.cell != source_cell && (int64_t)q.cell != home_cell)
             {
                 result = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, q.cell, 0, 0, 0, 0);
             }

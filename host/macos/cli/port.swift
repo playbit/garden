@@ -1,4 +1,4 @@
-// tools/garden/port.swift: the agent port's records (cell/agent.h, mirrored
+// host/macos/cli/port.swift: the agent port's records (cell/agent.h, mirrored
 // here as vzrun mirrors virtio), the connection to an instance's socket, and
 // everything garden does over it as data: boot, ping, halt, input, the
 // binary cache (push, start, pin, unpin, binaries, collect) and load, stop,
@@ -46,16 +46,43 @@ func say(_ message: String) {
     FileHandle.standardOutput.write((message + "\n").data(using: .utf8)!)
 }
 
-// The repository: this binary is <repo>/_build/garden.
-let repo: String = {
-    let binary = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
-    return binary.deletingLastPathComponent().deletingLastPathComponent().path
+// The app bundle this binary is in, as Garden.app/Contents/MacOS/garden,
+// whose application is vzrun, as GardenVM, and the repository that built the bundle, as
+// <repo>/_build/Garden.app; _build/garden is a link to this binary.
+// From the program's own file as the kernel was asked for it, not argv[0]:
+// called by its bare name, through PATH, argv[0] is that word, which is no
+// path from where the person stands.
+let bundle: String = {
+    var size: UInt32 = 0
+    _ = _NSGetExecutablePath(nil, &size)
+    var path = [CChar](repeating: 0, count: Int(size) + 1)
+    let asked = _NSGetExecutablePath(&path, &size) == 0 ? String(cString: path) : CommandLine.arguments[0]
+    let binary = URL(fileURLWithPath: asked).resolvingSymlinksInPath()
+    return binary.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
 }()
+let repo = URL(fileURLWithPath: bundle).deletingLastPathComponent().deletingLastPathComponent().path
+
+// A Garden.app that host/macos/package.sh made runs by itself (docs/vzrun.md
+// 9): it holds a disk, and there is no repository. Its one instance,
+// garden, is the one a double click starts, and its files are in the
+// profile, where vzrun puts them (host/macos/standalone.swift): ~/.garden,
+// or the directory GARDEN_PROFILE names, which garden boot passes on.
+let standalone = FileManager.default.fileExists(atPath: bundle + "/Contents/Resources/disk.tar.xz")
+let profile: String? = {
+    guard let named = ProcessInfo.processInfo.environment["GARDEN_PROFILE"], !named.isEmpty else { return nil }
+    return URL(fileURLWithPath: named).standardizedFileURL.path
+}()
+
+// Where the instances' files are: the repository's _build, or the profile.
+let home = standalone ? profile ?? NSHomeDirectory() + "/.garden" : repo + "/_build"
 
 // A path as the share sees it, relative to the repository: an absolute path
 // inside the repository loses the prefix, one outside is refused, since the
-// repository is the share and a cell's name is its binary's path on it.
+// repository is the share and a cell's name is its binary's path on it. By
+// itself there is no share: a path is the file's, whole and without its
+// first slash, so that one file is one name wherever garden was run.
 func repoPath(_ path: String) throws -> String {
+    if standalone { return String(URL(fileURLWithPath: path).standardizedFileURL.path.dropFirst()) }
     if !path.hasPrefix("/") { return path }
     let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     if resolved.hasPrefix(repo + "/") { return String(resolved.dropFirst(repo.count + 1)) }
@@ -63,19 +90,23 @@ func repoPath(_ path: String) throws -> String {
 }
 
 // An instance is a vzrun process: its console in _build/<name>.console, its
-// socket at _build/<name>.sock, its pid in _build/<name>.pid.
+// socket at _build/<name>.sock, its pid in _build/<name>.pid; by itself
+// the same files of the one instance in the profile.
 struct Instance {
     let name: String
     init(_ name: String) throws {
         if name.isEmpty || name.contains("/") || name.hasPrefix(".") {
             throw Failure("an instance's name is a word, not a path: \"\(name)\"")
         }
+        if standalone && name != "garden" {
+            throw Failure("this Garden.app runs by itself, as the one instance garden: not \"\(name)\"")
+        }
         self.name = name
     }
-    var socketPath: String { "\(repo)/_build/\(name).sock" }
-    var peerSocketPath: String { "\(repo)/_build/\(name).peer.sock" } // every boot has it (docs/kvts.md 5)
-    var consolePath: String { "\(repo)/_build/\(name).console" }
-    var pidPath: String { "\(repo)/_build/\(name).pid" }
+    var socketPath: String { "\(home)/\(name).sock" }
+    var peerSocketPath: String { "\(home)/\(name).peer.sock" } // every boot of a repository's has it (docs/kvts.md 5)
+    var consolePath: String { "\(home)/\(name).console" }
+    var pidPath: String { "\(home)/\(name).pid" }
     // The default instance shares run.sh's store; a named one has its own.
     var storePath: String { name == "garden" ? "_build/store.img" : "_build/\(name).store.img" }
 }
@@ -139,6 +170,11 @@ func connectPath(_ path: String) throws -> Int32? {
 func connect(_ instance: Instance) throws -> Connection {
     guard let fd = try connectSocket(instance) else {
         if let pid = readPid(instance), alive(pid) {
+            // By itself vzrun removes the last run's socket as it takes the
+            // profile: none there is a vzrun that has not come to its port.
+            if standalone && !FileManager.default.fileExists(atPath: instance.socketPath) {
+                throw Failure("\(instance.name) (pid \(pid)) has not opened its agent port: it is starting, or waiting for the person at a dialog, which its console says")
+            }
             throw Failure("\(instance.name)'s socket refuses a connection: vzrun (pid \(pid)) takes one at a time, and its queue is full of connections it has not taken, so another garden holds it (a garden mcp of another session?)")
         }
         throw Failure("\(instance.name) is not running: no socket at \(instance.socketPath)")
@@ -335,9 +371,17 @@ func readPid(_ instance: Instance) -> pid_t? {
 }
 
 // Whether the process runs. A vzrun is launchd's child, not ours (boot()),
-// so there is no zombie to reap before asking.
+// so there is no zombie to reap before asking. By itself the question is
+// who holds the profile's lock (host/macos/standalone.swift): a pid file
+// outlives a vzrun that was killed, and its number may be another
+// process's by now. Asked with F_GETLK, which takes nothing.
 func alive(_ pid: pid_t) -> Bool {
-    return kill(pid, 0) == 0
+    if !standalone { return kill(pid, 0) == 0 }
+    let fd = open(home + "/garden.lock", O_RDWR)
+    if fd < 0 { return false }
+    defer { close(fd) }
+    var lock = flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_WRLCK), l_whence: Int16(SEEK_SET))
+    return fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type != Int16(F_UNLCK) && lock.l_pid == pid
 }
 
 func consoleTail(_ instance: Instance, _ n: Int) -> [String] {
@@ -363,7 +407,7 @@ struct InstanceInfo {
 }
 
 func instanceNames() -> [String] {
-    let files = (try? FileManager.default.contentsOfDirectory(atPath: "_build")) ?? []
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: home)) ?? []
     return files.filter { $0.hasSuffix(".pid") }.map { String($0.dropLast(4)) }.sorted()
 }
 
@@ -422,6 +466,22 @@ struct BootSpec {
 // driver.
 func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if let pid = readPid(instance), alive(pid) { throw Failure("\(instance.name) is running as pid \(pid): garden halt first") }
+    if standalone {
+        // Nothing to choose: the app opened as a double click opens it, with no
+        // arguments, and vzrun boots the profile's disk, which it unpacks first
+        // when there is none and asks the person about when it is another
+        // version's (host/macos/standalone.swift). It writes its own console.
+        // open gives the app none of this process's environment, so the
+        // profile's name is passed by its own option.
+        if !spec.binaries.isEmpty || !spec.options.isEmpty || spec.size != nil || spec.offscreen || spec.background
+            || spec.incognito || spec.store != nil
+        {
+            throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary and no option")
+        }
+        try? FileManager.default.removeItem(atPath: instance.pidPath)
+        let env = profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []
+        return try launch(instance, ["/usr/bin/open", "-n"] + env + ["-a", bundle], created: nil)
+    }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
     // No binary boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
     let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source="]
@@ -469,7 +529,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         binaries += " /garden/" + initBinary
         options += " first=\(spec.binaries.count)"
     }
-    for f in ["_build/vzrun.app", "_build/linux/Image", "_build/initramfs.cpio"]
+    for f in ["_build/Garden.app/Contents/MacOS/GardenVM", "_build/linux/Image", "_build/initramfs.cpio"]
     where !FileManager.default.isReadableFile(atPath: f) {
         throw Failure("\(f): no such file (did you run make?)")
     }
@@ -488,7 +548,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     let cmdline = "console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1" + options + (binaries.isEmpty ? "" : " --" + binaries)
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
     if spec.background { argv.append("-g") }
-    argv += ["-a", "\(repo)/_build/vzrun.app", "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
+    argv += ["-a", bundle, "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
              "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
     if spec.incognito { argv.append("incognito=1") }
     if !spec.offscreen { argv.append("display=" + (spec.size ?? "1")) }
@@ -504,6 +564,12 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     argv += vzrunWords
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
+    return try launch(instance, argv, created: created)
+}
+
+// open run, which launches the bundle, then the wait: for the pid file,
+// then for the gateway's pong.
+func launch(_ instance: Instance, _ argv: [String], created: String?) throws -> BootResult {
     let start = DispatchTime.now().uptimeNanoseconds
     var opener: pid_t = 0
     let cargs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
@@ -511,7 +577,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if r != 0 { throw Failure("cannot run open: \(String(cString: strerror(r)))") }
     var status: Int32 = 0
     if waitpid(opener, &status, 0) != opener { throw Failure("waitpid for open failed: \(String(cString: strerror(errno)))") }
-    if status != 0 { throw Failure("open could not launch _build/vzrun.app: status \(status >> 8)") }
+    if status != 0 { throw Failure("open could not launch \(bundle): status \(status >> 8)") }
     var pid: pid_t = 0
     while DispatchTime.now().uptimeNanoseconds - start < 30_000_000_000 {
         if pid == 0 { pid = readPid(instance) ?? 0 }
@@ -528,6 +594,9 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
             close(fd)
         }
         usleep(100_000)
+    }
+    if standalone, pid != 0, alive(pid), ((try? connectSocket(instance)) ?? nil) == nil {
+        throw Failure("pid \(pid) has not come to its agent port within 30 s: it may be waiting for the person at its dialog about a disk of another version")
     }
     throw Failure("the gateway of \(instance.name) did not answer within 30 s; the console:\n  " + consoleTail(instance, 20).joined(separator: "\n  "))
 }
@@ -906,7 +975,7 @@ struct StageResult {
 }
 
 // A root into the trial slot: the sv's and init's binaries and the roles'
-// (compositor, gateway, replicator, source, gpu; the gateway required), each a
+// (compositor, gateway, replicator, source, gpu, home; the gateway required), each a
 // hash in the cache or a file pushed first. The line is the roles in that
 // order, apps/init.c's root_keys.
 func stage(_ c: Connection, sv: String, initBinary: String, roles: [(key: String, binary: String)]) throws -> StageResult {
@@ -924,7 +993,7 @@ func stage(_ c: Connection, sv: String, initBinary: String, roles: [(key: String
     case INIT_E_TOOBIG: throw Failure("a binary is larger than its region of a slot: 1,044,480 bytes for the sv, 1 MiB for init")
     case KV_E_CORRUPT: throw Failure("the binary cache's entry for a binary the root names is not that binary, and was deleted: push it again")
     case SYS_E_INVALID:
-        throw Failure("the stage was refused (-1): a bad line, no gateway, or a compositor without gpu=<x>, which it draws with")
+        throw Failure("the stage was refused (-1): a bad line, no gateway, a compositor without gpu=<x>, which it draws with, or a home without the compositor it is a client of")
     case ..<0: throw Failure("the stage was refused: \(result)")
     default: break
     }
@@ -1009,7 +1078,8 @@ func activate(_ c: Connection, root: String) throws -> ActivateResult {
         // vzrun ended: a VM that powered off where it would restart, as sv
         // does when vzrun did not give the GPU ring back in time (docs/m7.md
         // 4), comes up from nothing; sv's lines say why.
-        if conn == nil, let pid = readPid(c.instance), !alive(pid) {
+        // By itself vzrun removes its pid file as it exits: no file is no vzrun.
+        if conn == nil, readPid(c.instance).map({ !alive($0) }) ?? standalone {
             throw Failure("\(c.instance.name)'s vzrun ended before it came up from the root \(want); the console:\n  "
                 + consoleTail(c.instance, 20).joined(separator: "\n  "), lost: true)
         }
@@ -1175,6 +1245,9 @@ func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_COLLECT, [])
     guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the collection within 10 s", lost: true) }
+    if result == SYS_E_INVALID {
+        throw Failure("the collection was refused (-1), and nothing was deleted: a slot of the boot space holds a root this init cannot read, another version's or one whose line has a word it does not know, and it cannot tell which binaries that root names")
+    }
     if result < 0 { throw Failure("the collection was refused: \(result)") }
     return (result, (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }
@@ -1266,7 +1339,7 @@ func firstFrame(_ c: Connection, seconds: Double, cell: UInt32) throws -> FirstF
 func stop(_ c: Connection, cell: UInt32) throws {
     try sendRecord(c, AGENT_STOP, le32(cell))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the stop within 5 s", lost: true) }
-    if result < 0 { throw Failure("the stop was refused: \(result) (not a running cell, or init or a cell that holds a role: the compositor, the gateway, the replicator, the GPU's cell or the source cell)") }
+    if result < 0 { throw Failure("the stop was refused: \(result) (not a running cell, or init, a cell that holds a role: the compositor, the gateway, the replicator, the GPU's cell or the source cell, or a root's home)") }
 }
 
 // ---- The source graph (docs/source.md 6, cell/source.h) -----------------------

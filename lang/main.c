@@ -30,7 +30,7 @@
  *                                    fmt_list): a line a definition, the
  *                                    headings, the namespaces under it; the
  *                                    root's without a name
- *   lang show src tests.clicker.put   the definition, then the comment and
+ *   lang show src scene.put           the definition, then the comment and
  *                                    the head of each definition it refers
  *                                    to (lang/read.c)
  *   lang find src put                the definitions named so, by a full

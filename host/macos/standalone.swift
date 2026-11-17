@@ -1,0 +1,255 @@
+// host/macos/standalone.swift: Garden.app by itself (docs/vzrun.md 9). A
+// Garden.app that host/macos/package.sh made holds, beside its programs,
+// what vzrun is otherwise given by a repository: in Contents/Resources the
+// kernel (Image), the loader (initramfs.cpio, sv alone), the first disk
+// (disk.tar.xz, a tar of one sparse file, disk.img, a store with a root in
+// its boot space) and that disk's version (disk.version). Started with no
+// arguments, as a double click starts it, vzrun in such a bundle boots the
+// person's disk in a window. The disk and the run's files are the
+// profile, a directory: ~/.garden, or the one GARDEN_PROFILE names in the
+// environment, for a second Garden beside the first and for a test:
+//
+//   disk.img        the disk, unpacked from the bundle's when there is none
+//   disk.version    the version of the app that unpacked it
+//   garden.console  the console, new at every start
+//   garden.sock     the agent port's socket, which garden connects to
+//   garden.pid      the process, while it runs
+//   garden.lock     locked by that process for as long as it lives
+//
+// A profile is one vzrun's at a time, from its first look at the disk to
+// its end: a record lock of fcntl's on garden.lock, which the kernel
+// drops when the process ends, however it ends, and which garden asks
+// about without taking it (host/macos/cli/port.swift, alive). The pid
+// file alone would not do: it outlives a vzrun that was killed, its
+// number may be another process's by then, and a vzrun that waits for
+// the person at a dialog has not come to its arguments, where pid= is
+// written.
+//
+// A disk is the app's to boot when its version is the bundle's: the store's
+// format, the boot slot's and what sv, the kernel and vzrun say to each
+// other may each change from one app to the next, and a disk an earlier
+// app made holds an sv of that app. A disk of another version is not
+// touched without the person's word: a dialog offers to quit, or to set it
+// aside under another name and unpack the bundle's.
+import AppKit
+import Foundation
+
+// The kernel's words: run.sh's, which says what each is for. No share and
+// no binary: sv boots the root the disk's boot space holds as current.
+let standaloneLine = "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1"
+
+// What cannot go on, said where a person who double-clicked sees it: they
+// have no terminal, and the console is a file they have not been told of.
+// On the main thread, which is where an alert may run: a failure on
+// another thread, the bridge's or a port's, waits for it there.
+func standaloneAlert(_ title: String, _ message: String) {
+    let show = {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "Quit")
+        Application.shared.setActivationPolicy(.regular)
+        Application.shared.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+    if Thread.isMainThread { show() } else { DispatchQueue.main.sync(execute: show) }
+}
+
+// A run the guest ended that nobody asked to end (main.swift, Delegate):
+// said with the console's last lines, where sv says that it ended the run
+// and why; what led there, a cell's fault record, is further up in the
+// file, which the next start replaces. The bytes are read as they are: a
+// cell may have printed what is no UTF-8. The run is over, so the profile
+// is given up before the alert waits for the person: a garden that asks
+// sees no Garden running, and can start one.
+func standaloneStopped() {
+    guard let home = standaloneProfile else { return }
+    let bytes = FileManager.default.contents(atPath: home + "/garden.console") ?? Data()
+    let lines = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\r", with: "").split(separator: "\n")
+        .filter { !$0.hasPrefix("vzrun: ") }
+    let last = lines.suffix(6).map { String($0.prefix(200)) }.joined(separator: "\n")
+    FileHandle.standardError.write("vzrun: the guest ended the run and nobody asked it to\n".data(using: .utf8)!)
+    standaloneRelease()
+    standaloneAlert("Garden stopped", "Its system ended the run by itself. The console, \(home)/garden.console, ends:\n\n\(last)")
+}
+
+// The same before vzrun has its arguments, and in the console's file when
+// that is open already.
+func standaloneFail(_ message: String) -> Never {
+    FileHandle.standardError.write(("vzrun: " + message + "\n").data(using: .utf8)!)
+    standaloneRelease() // no VM was started: the profile is nobody's while the alert waits
+    standaloneAlert("Garden cannot start", message)
+    exit(1)
+}
+
+// The profile this process holds the lock of, once it does, and the lock's
+// descriptor; its end, with which the pid file goes; and the giving up of
+// the profile before that, by a process that is done with the disk and
+// only waits for a person at an alert: the pid file and the socket's name
+// removed and the lock dropped, after which the profile is not this
+// process's to touch, another start's files among it.
+var standaloneProfile: String? = nil
+var standaloneLock: Int32 = -1
+func standaloneRelease() {
+    guard let home = standaloneProfile else { return }
+    unlink(home + "/garden.pid")
+    unlink(home + "/garden.sock")
+    close(standaloneLock)
+    standaloneLock = -1
+    standaloneProfile = nil
+}
+func standaloneExit(_ status: Int32) -> Never {
+    if let home = standaloneProfile { unlink(home + "/garden.pid") }
+    exit(status)
+}
+
+// The profile's lock, taken or the start refused: another vzrun has it,
+// running or still at its dialog, which is what F_SETLK's EAGAIN and
+// EACCES say; any other failure is the file's or the file system's, and is
+// said as that. Then the pid file, at once, so that a garden boot that
+// waits sees a process; and what the last holder left that is no longer
+// true is removed, which only the lock's holder may do: the socket of a
+// run that is over, which a garden would take for one that does not
+// answer, and what an unpack that was cut short left behind.
+func lockProfile(_ home: String) {
+    let path = home + "/garden.lock"
+    let fd = open(path, O_RDWR | O_CREAT, 0o644)
+    if fd < 0 { standaloneFail("cannot open \(path): \(String(cString: strerror(errno)))") }
+    var lock = flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_WRLCK), l_whence: Int16(SEEK_SET))
+    if fcntl(fd, F_SETLK, &lock) != 0 {
+        if errno == EAGAIN || errno == EACCES {
+            standaloneFail("Garden is running already, or starting, on the profile \(home): one at a time")
+        }
+        standaloneFail("cannot lock \(path): \(String(cString: strerror(errno)))")
+    }
+    standaloneProfile = home
+    standaloneLock = fd // stays open: closing it drops the lock (standaloneRelease)
+    do {
+        try "\(getpid())\n".write(toFile: home + "/garden.pid", atomically: true, encoding: .utf8)
+    } catch {
+        standaloneFail("cannot write \(home)/garden.pid: \(error.localizedDescription)")
+    }
+    unlink(home + "/garden.sock")
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: home)) ?? [] where name.hasPrefix("unpack.") {
+        try? FileManager.default.removeItem(atPath: home + "/" + name)
+    }
+}
+
+// A version file's word, nil when there is no such file.
+func diskVersion(_ path: String) -> String? {
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+// The profile's directory: GARDEN_PROFILE's, made whole from where this
+// process was started, or ~/.garden. host/macos/cli/port.swift has the same.
+func profileDirectory() -> String {
+    if let named = ProcessInfo.processInfo.environment["GARDEN_PROFILE"], !named.isEmpty {
+        return URL(fileURLWithPath: named).standardizedFileURL.path
+    }
+    return NSHomeDirectory() + "/.garden"
+}
+
+// The bundle's disk into the profile: the tar unpacked beside its place by
+// the Mac's tar, which reads xz and makes the file's holes again, then the
+// version written and the file renamed into place, in that order: a start
+// cut short leaves a version without a disk, which is unpacked again, and
+// never a disk without its version.
+func unpackDisk(resources: String, home: String, version: String) {
+    let scratch = home + "/unpack.\(getpid())"
+    try? FileManager.default.removeItem(atPath: scratch)
+    do {
+        try FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: false)
+        let tar = Process()
+        tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        tar.arguments = ["-xJf", resources + "/disk.tar.xz", "-C", scratch]
+        try tar.run()
+        tar.waitUntilExit()
+        if tar.terminationStatus != 0 { standaloneFail("tar could not unpack the disk in \(resources): status \(tar.terminationStatus)") }
+        try (version + "\n").write(toFile: home + "/disk.version", atomically: true, encoding: .utf8)
+        try FileManager.default.moveItem(atPath: scratch + "/disk.img", toPath: home + "/disk.img")
+        try FileManager.default.removeItem(atPath: scratch)
+    } catch {
+        standaloneFail("cannot unpack the disk into \(home): \(error.localizedDescription)")
+    }
+}
+
+// The person's word on a disk of another version: quit, the default, which
+// leaves the disk as it is, or the disk and its version set aside under a
+// name with the time in it, for the bundle's to be unpacked. The console
+// says that the start waits, for a garden boot that waits for it.
+func replaceDisk(home: String, have: String?, want: String) {
+    FileHandle.standardError.write(
+        "vzrun: \(home)/disk.img is of version \(have ?? "unknown") and this Garden runs \(want): waiting for the person's word at a dialog\n"
+            .data(using: .utf8)!)
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = "This disk is from another version of Garden"
+    alert.informativeText =
+        "\(home)/disk.img is of version \(have ?? "unknown"), and this Garden runs version \(want). "
+        + "Quit to leave it as it is, or back it up under another name beside it and start with a new disk."
+    alert.addButton(withTitle: "Quit")
+    alert.addButton(withTitle: "Backup & Replace")
+    Application.shared.setActivationPolicy(.regular)
+    Application.shared.activate(ignoringOtherApps: true)
+    if alert.runModal() != .alertSecondButtonReturn { standaloneExit(0) }
+    let stamp = DateFormatter()
+    stamp.locale = Locale(identifier: "en_US_POSIX")
+    stamp.dateFormat = "yyyyMMdd-HHmmss"
+    let aside = home + "/disk-backup-" + stamp.string(from: Date())
+    do {
+        try FileManager.default.moveItem(atPath: home + "/disk.img", toPath: aside + ".img")
+        if have != nil { try FileManager.default.moveItem(atPath: home + "/disk.version", toPath: aside + ".version") }
+    } catch {
+        standaloneFail("cannot set \(home)/disk.img aside as \(aside).img: \(error.localizedDescription)")
+    }
+}
+
+// vzrun's arguments for a start with none, or nil in a bundle that holds no
+// disk, which is a repository's and is given its arguments. Before it
+// returns: the profile is there and this process's, the console's file is
+// this process's output, and disk.img is a disk of the bundle's version.
+// The console as soon as the profile is this process's: what a start says
+// before it has a disk, tar's lines among it, is this start's to read, by
+// a garden boot that waits for it too. A start that fails before that,
+// with no profile or no lock, has no console: its alert says why, and the
+// file is the last run's still.
+func standaloneArguments() -> [String]? {
+    guard let resources = Bundle.main.resourcePath, FileManager.default.fileExists(atPath: resources + "/disk.tar.xz") else {
+        return nil
+    }
+    let home = profileDirectory()
+    do {
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+    } catch {
+        standaloneFail("cannot make \(home): \(error.localizedDescription)")
+    }
+    lockProfile(home)
+    // The console: the guest's and vzrun's own lines, where garden console
+    // and the person find them, since a double click gives a process no
+    // terminal.
+    let console = open(home + "/garden.console", O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+    let null = open("/dev/null", O_RDONLY)
+    if console < 0 || null < 0 || dup2(console, 1) < 0 || dup2(console, 2) < 0 || dup2(null, 0) < 0 {
+        standaloneFail("cannot open \(home)/garden.console: \(String(cString: strerror(errno)))")
+    }
+    close(console)
+    close(null)
+    guard let want = diskVersion(resources + "/disk.version"), !want.isEmpty else {
+        standaloneFail("\(resources)/disk.version is missing or empty: this Garden.app is not whole")
+    }
+    if FileManager.default.fileExists(atPath: home + "/disk.img") {
+        let have = diskVersion(home + "/disk.version")
+        if have != want {
+            replaceDisk(home: home, have: have, want: want)
+            unpackDisk(resources: resources, home: home, version: want)
+        }
+    } else {
+        unpackDisk(resources: resources, home: home, version: want)
+    }
+    return [
+        CommandLine.arguments[0], resources + "/Image", resources + "/initramfs.cpio", standaloneLine, "2048", "4",
+        "disk=" + home + "/disk.img", "display=1", "gpu=1", "agent=" + home + "/garden.sock", "pid=" + home + "/garden.pid",
+    ]
+}

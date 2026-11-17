@@ -11,7 +11,7 @@
  * of the tree: the fewest words of the definition's namespace that still
  * resolve to it from here, which lang/resolve.c counted, or the full name
  * where no such form reads back as the definition. Full: "@" and
- * every word from the root, "@tests.clicker.put", a root definition's being
+ * every word from the root, "@scene.put", a root definition's being
  * "@name": what the source graph stores and the text hash is over
  * (lang/hash.c), so that what a definition means does not depend on what
  * else exists. A local, a field, a builtin, a type variable and the

@@ -23,11 +23,11 @@ or for USB.
 
 ## Scope
 
-- **Mac only, macOS 27 and later.** `vzrun` refuses with a message on
-  an older macOS, where the framework's custom device API does not
-  exist, with which the ring's device is made (section 6); nothing is
-  kept for an older one, since nothing is released and the development
-  machine runs 27.
+- **Mac only, macOS 27 and later.** `vzrun` is built for 27.0 and an
+  older macOS does not load it: the framework's custom device API,
+  with which the ring's device is made (section 6), does not exist
+  there; nothing is kept for an older one, since nothing is released
+  and the development machine runs 27.
 - **The window's picture is a WebGPU surface**: a `CAMetalLayer` that
   Dawn owns, on which the stream of the GPU ring that has the surface
   draws (sections 2 and 7; docs/m7.md 6). `vzrun` draws nothing on it,
@@ -116,9 +116,10 @@ or for USB.
   WebGPU surface`. Without `display=` nothing of this exists. `sv`'s
   Display is in memory either way (docs/m4.md 2), and what a window
   shows is not on it. The VM's configuration keeps everything else.
-- `vzrun` is built as an app bundle, `_build/vzrun.app`, with
-  `_build/vzrun` a link to its binary, so that `garden boot` can launch
-  it through LaunchServices with `open`: since macOS 14 a process may
+- `vzrun` is the application of an app bundle, `_build/Garden.app`,
+  the bundle's executable, `Contents/MacOS/GardenVM`, with
+  `_build/vzrun` a link to it, so
+  that `garden boot` can launch it through LaunchServices with `open`: since macOS 14 a process may
   bring itself to the front only when the user launched it or the
   application in front yields, and `open` counts as the user, where a
   `vzrun` spawned by `garden` is refused and its window stays behind.
@@ -139,6 +140,20 @@ or for USB.
   `pid=<file>` writes the process id first thing, since `vzrun` is then
   launchd's child and not `garden`'s. Without `display=` there is no
   window and `vzrun` is not in the Dock (`.accessory`).
+- `Garden.app` holds the Mac's two programs: `vzrun`, whose file is
+  named `GardenVM` so that a list of the Mac's processes says what it
+  is: `top` shows that name however it was started, and `ps` shows the
+  link's, `vzrun`, for one started through the link, as `run.sh`
+  starts it; and, beside it in
+  `Contents/MacOS`, `garden` (docs/m6.md 7), which launches the bundle
+  it is in, with `_build/garden` a link to it. The bundle's identifier
+  is `playbit.garden`, and its icon is `host/macos/Garden.icon`. `make`
+  signs the bundle ad hoc with the virtualization entitlement, which is
+  enough on the Mac that built it. This bundle is a repository's: it
+  holds the two programs, `vzrun` in it runs when given a kernel, an
+  initramfs and a line, and `garden` works on the repository's
+  `_build`. The app a person is given, which runs by itself, is made
+  from it (section 9).
 - `incognito=1` with `disk=` attaches an APFS clone of the image in its
   place, made with `clonefile` as `<image>.<pid>` beside it (135 to
   231 µs for the 17 GB sparse store, no block copied) and unlinked once
@@ -308,7 +323,7 @@ cell/gpu.h.
   look and returns, `vzrun` drops the mappings, prints how long that
   took and answers `GPU_RING_RELEASED`. The next life's
   `GPU_RING_SETUP` starts a new ring's thread (docs/m7.md 4).
-- **In C.** tools/vzrun/gpuring.c serves the ring, with a bridging
+- **In C.** host/macos/gpuring.c serves the ring, with a bridging
   header for Swift: the ring's indices are read and written with the
   same atomic operations on both sides, from the same header. It is
   `vzrun`'s first file that is not Swift, compiled with the Command
@@ -345,15 +360,15 @@ The design and the numbers are in docs/m7.md section 2.
   It is the one third-party code in the repository's programs
   (docs/project.md decision 10), and it is here because the Mac's GPU
   is: Dawn owns the Metal layer of the window.
-- **One C++ file**, tools/vzrun/dawn.cc, since Dawn's wire server is a
+- **One C++ file**, host/macos/dawn.cc, since Dawn's wire server is a
   C++ class. Swift imports it, and gpuring.c, through
-  tools/vzrun/bridge.h.
+  host/macos/bridge.h.
 - **The streams' servers.** A wire server per open stream of the ring
   (section 6), over one native instance that is made when the first
   stream opens, on whatever backend the client's adapter request names;
   with `wgpu=null` beside `gpu=1`, on Dawn's Null backend whatever it
   names, which runs nothing and answers everything (docs/m7.md 6).
-  tools/vzrun/gpuring.c calls dawn.cc for each frame, on the one thread
+  host/macos/gpuring.c calls dawn.cc for each frame, on the one thread
   that serves the ring, and runs Dawn's events after every frame and at
   every tick a stream asked for, which is when callbacks that are due
   are written back. An answer no frame brings, a map or a submit's
@@ -429,7 +444,7 @@ The design and the numbers are in docs/m7.md section 2.
   the window is first shown, the display sleeps.
 - **Dawn is given the drawable.** The streams' wire servers call Dawn
   through its table of calls with four of the surface's replaced, as
-  well as the queue's submit and work-done (tools/vzrun/dawn.cc): the
+  well as the queue's submit and work-done (host/macos/dawn.cc): the
   texture of a frame is made of the drawable handed over, by the call
   deps/dawn's patch adds, after a check in Swift that the drawable is of the layer as configured now, which a
   tick's telling makes as well; a drawable that waits is taken by the
@@ -457,8 +472,173 @@ always, so the console device is there with or without a window: `sv`
 asks for the Mac's time and zone on it and `vzrun` answers, and says
 unasked when the Mac woke or its clock or zone changed. The design, the
 record and the test are docs/time.md; `vzrun`'s half is
-tools/vzrun/time.swift. `pause=<seconds>` pauses the VM three seconds
+host/macos/time.swift. `pause=<seconds>` pauses the VM three seconds
 after the start for that long, which stops the guest's clocks as a
 sleep of the Mac does. Without a window `vzrun` runs the main run loop
 where it ran the main queue alone, since the notifications of a wake
 and of a changed clock or zone are delivered there.
+
+## 9) Garden.app by itself
+
+`host/macos/package.sh` makes `_build/release/Garden.app`, the app a
+person is given: a copy of the bundle `make` built, with what a
+repository otherwise hands `vzrun` on its line in `Contents/Resources`.
+
+| file | what |
+|---|---|
+| `Image` | the kernel |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`: `sv` as `/init` and nothing to run |
+| `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 16 GiB of which a few MiB are written |
+| `disk.version` | that disk's version, one line |
+
+- **The disk** is a store whose boot space holds a root, current and
+  good (docs/store.md, "The boot space"): this build's `sv` and init,
+  and a line that names the compositor, the gateway, the source cell,
+  the GPU's cell and the home, `apps.home`, which is on screen when
+  nothing else is. Its source graph holds `src/`. `package.sh` makes it
+  by running it: an instance named `package` booted without a window on
+  a new store, the root staged and activated and `src/` imported with
+  `garden`, as a person would, then halted. `src/` is imported from a
+  copy, since an import writes `.base` into the directory. Two runs
+  make two disks, since a store's ids are random, that hold the same
+  root. The Mac's `tar` records the file's holes, so the 16 GiB are
+  about 650 KB packed and unpack in a few hundredths of a second; `xz`
+  over the whole device was five times the size and took seconds to
+  unpack, and macOS has no `xz` of its own, where its `tar` reads one.
+- **The loader.** With no binary on the line `sv` boots the root the
+  disk holds, executing the root's `sv` when that is not itself, so the
+  initramfs needs `sv` and nothing else: 244 KB where the repository's,
+  with every app and test, is 10.8 MB.
+- **A start with no arguments**, which is what a double click, `open`
+  and `garden boot` give it, in a bundle that holds a disk
+  (host/macos/standalone.swift). The disk and the run's files are the
+  **profile**, a directory: `~/.garden`, or the one `GARDEN_PROFILE`
+  names in the environment, for a second Garden beside the first and
+  for a test. `vzrun` makes the directory, takes its lock (below),
+  opens `garden.console` as its own output and the guest's, checks the
+  disk (below), and then runs as if given
+  `<Image> <initramfs.cpio> "<the kernel's words>" 2048 4
+  disk=<profile>/disk.img display=1 gpu=1 agent=<profile>/garden.sock
+  pid=<profile>/garden.pid`: no share and no binary.
+- **One `vzrun` to a profile**, from its first look at the disk to its
+  end: a record lock on `garden.lock`, which the kernel drops when the
+  process ends, however it ends. A second start is refused with an
+  alert while the first runs, and while it waits for the person at its
+  dialog, when it has not come to its arguments yet. The pid file is
+  written as the lock is taken and removed when `vzrun` exits; one that
+  a killed `vzrun` left names nobody, since `garden` by itself asks who
+  holds the lock, with `F_GETLK`, which takes nothing, and not whether
+  a process of that number exists. The last run's socket is removed
+  with the lock in hand, so that a `garden` finds no socket where it
+  would find one nobody answers. The console is opened next and is
+  this start's from there: what is said before there is a disk, `tar`'s
+  lines and that the start waits at its dialog among it, is what a
+  `garden boot` that waits for the start reads.
+- **The disk's version** is `<n>.<store>.<slot>`: the store's format
+  version and the boot slot's, which `package.sh` reads from
+  `lib/ostore.h` and `cell/sys.h`, after the number in
+  `host/macos/disk.version`. That number is raised by hand when a disk
+  an earlier app made no longer boots under this one for another
+  reason: what `sv`, the kernel and `vzrun` say to each other, since
+  the `sv` a disk boots is the one in its root, which an app does not
+  replace. A profile's `disk.version` is the version of the app that
+  unpacked its disk. With no disk, the bundle's is unpacked. With a
+  disk of the bundle's version, it is booted. With a disk of another
+  version, or of none, a dialog says both versions and offers **Quit**,
+  the default, which leaves the disk as it is, and **Backup &
+  Replace**, which renames the disk and its version to
+  `disk-backup-<date>-<time>.img` and `.version` beside them and
+  unpacks the bundle's. Nothing converts a disk: those who have the app
+  now are asked to replace theirs when the version changes.
+- **What ends it** is a halt, whoever asks: `garden halt`, as anywhere,
+  and closing the window, Quit in the menu or the Dock, and the Mac's
+  own end of the application at a logout, for each of which `vzrun`
+  sends the record `garden halt` sends, a HALT on the agent port, and
+  exits when the guest has stopped; the window is there until then. The
+  bridge writes a record to the guest under a lock, so `vzrun`'s goes
+  between two of a connected `garden`'s, never into one; and since the
+  run is ending, `vzrun` ends the connection first and drops what the
+  guest sends from then on, the DONE that answers a record no client
+  sent among it. A client that stalled inside a record cannot keep the
+  run from ending: the gateway reads on to the end of a record it was
+  promised, so what the client left unfinished is filled with zeros
+  before the HALT, up to 16 MiB of it, which the port takes in under
+  half a second; with more left, of a record whose size a client may
+  put at 4 GiB, the guest cannot be asked in time, and `vzrun` ends the
+  run at once as a cut of the power ends it, with the reason in the
+  console and status 3. A guest that
+  has not stopped ten seconds after it was asked is not going to: the
+  run is ended then as a cut of the power ends it, which the store is
+  made for, the console says so, and the status is 3. A run that was
+  given its arguments has none of this: its window closes with the
+  guest.
+- **Command-Q** is the menu's Quit while Garden is a window among the
+  Mac's. Fullscreen, Garden has the keyboard as a game has: the key is
+  the guest's like any other, and what is not is what macOS lets no
+  application take, and the menu's fullscreen keys, Control-Command-F
+  and Globe-F, which are the way back to a window until Garden has one
+  of its own.
+- **What cannot go on** is said in an alert, since a person who
+  double-clicked has no terminal, and in the console when the start had
+  come to have one: a profile that cannot be made or locked and a
+  second start beside a running one, in the alert alone, the console
+  being the first one's; then a bundle that is not whole, a disk that
+  cannot be unpacked, whatever `vzrun` fails on after that, on whichever
+  of its threads, and a run the guest ended that nobody asked to end,
+  `sv` refusing a disk with no root to boot or init gone. That one
+  quotes the console's last six lines, where `sv` says that it ended
+  the run and why; what led there, a cell's fault record, is further up
+  in the console, which the next start replaces. A start that failed
+  and a run the guest ended have no VM, and give the profile up before
+  their alert waits for the person: the pid file and the socket are
+  removed and the lock dropped, so that `garden` sees no Garden running
+  there and can start one. While a dialog or an alert is up the
+  application takes no Quit from the Dock or from a logout: its own
+  button ends it.
+- **`garden` by itself** (docs/m6.md 7) is the `garden` of such a
+  bundle. Its one instance, `garden`, is the app as a double click
+  starts it, and its files are the profile's, so `garden mcp` reaches
+  the Garden a person opened. `garden boot` opens the app with no
+  arguments, passing `GARDEN_PROFILE` on, since `open` gives an app none
+  of its caller's environment. What needs a repository is refused with
+  a message: binaries and options on a boot's line, another instance's
+  name, `garden try`, and the tools `garden_apps` and `garden_build`.
+  A binary file's name, for `garden load`, is its path whole.
+- **For another Mac**, `host/macos/notarize.sh <identity> <profile>`
+  signs that app where it is with a Developer ID certificate and the
+  hardened runtime, under which `vzrun` needs no entitlement but the
+  virtualization one, sends it to Apple's notary service, staples the
+  ticket and writes `_build/release/Garden.zip`. The zip is made
+  without extended attributes: macOS puts `com.apple.provenance` on
+  every file, a zip carries each as a `._` entry, and `unzip` on the
+  other Mac makes files of those, which the bundle's seal does not
+  know.
+
+```mermaid
+flowchart TD
+  S["GardenVM, no arguments,<br/>Resources holds disk.tar.xz"] --> R{"the profile's lock<br/>is another's?"}
+  R -- yes --> A1["alert: running already"] --> X["exit"]
+  R -- no --> P["lock taken: pid file written,<br/>console opened"] --> D{"profile has<br/>disk.img?"}
+  D -- no --> U["unpack disk.tar.xz,<br/>write disk.version"]
+  D -- yes --> V{"disk.version is<br/>the bundle's?"}
+  V -- yes --> B
+  V -- no --> Q{"dialog"}
+  Q -- "Quit" --> X
+  Q -- "Backup & Replace" --> N["rename disk.img and disk.version<br/>to disk-backup-(time)"] --> U
+  U --> B["boot: kernel, loader, disk#59;<br/>sv boots the root in slot current"]
+  B --> H["compositor, gateway, source, gpu, home"]
+```
+
+The programs are built for macOS 27.0 and later (`MACOS_MIN` in the
+`Makefile`, `LSMinimumSystemVersion`), the first with the custom virtio
+device. The Dawn package they link was built for the Mac that made it,
+27.2: until the package is made again for 27.0 (deps/dawn/build.sh),
+nothing here says the app runs on 27.0 or 27.1.
+
+Not built: an app built without a repository, for which `lang` is to be
+in the bundle and `clang` found on the person's `PATH`; anything that
+brings a disk a person has to a newer root than the one it was made
+with, short of replacing it; and a home that keeps the screen to itself
+or follows its tile: the compositor gives a second client half the
+display and tells the first nothing, so the home's text is cut at the
+tile's edge while another program runs.

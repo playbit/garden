@@ -1,4 +1,4 @@
-// tools/garden/shot.swift: the display's pixels (docs/m6.md 6), as a
+// host/macos/cli/shot.swift: the display's pixels (docs/m6.md 6), as a
 // picture and as text.
 //
 // A shot is a rectangle of the frame the Display's holder presented last,
@@ -173,8 +173,12 @@ func png(_ s: Shot, scale: Int) throws -> [UInt8] {
         + chunk("IDAT", try zlibStream(raw)) + chunk("IEND", [])
 }
 
+// The pictures' directory: the repository's, a path relative to it, or by
+// itself the profile's.
+let shots = standalone ? home + "/shots" : "_build/shots"
+
 // Where garden shot keeps a picture it was given no file for:
-// _build/shots/<instance>-<the Mac's time>-<frame>[-x-y-wxh].png. The time
+// <shots>/<instance>-<the Mac's time>-<frame>[-x-y-wxh].png. The time
 // is in it since a frame's number starts over with every boot, and the
 // rectangle since two of one frame may be taken within a second.
 func shotPath(_ instance: String, _ s: Shot) -> String {
@@ -182,18 +186,18 @@ func shotPath(_ instance: String, _ s: Shot) -> String {
     f.locale = Locale(identifier: "en_US_POSIX")
     f.dateFormat = "yyyyMMdd-HHmmss"
     let whole = s.x == 0 && s.y == 0 && s.w == s.displayW && s.h == s.displayH
-    return "_build/shots/\(instance)-\(f.string(from: Date()))-\(s.frame)" + (whole ? "" : "-\(s.x)-\(s.y)-\(s.w)x\(s.h)") + ".png"
+    return "\(shots)/\(instance)-\(f.string(from: Date()))-\(s.frame)" + (whole ? "" : "-\(s.x)-\(s.y)-\(s.w)x\(s.h)") + ".png"
 }
 
 // The file of a picture an agent asked to be kept under a name of its
-// own, to compare with another: _build/shots/<name>.png, the name letters,
+// own, to compare with another: <shots>/<name>.png, the name letters,
 // digits, ".", "_" and "-", so that it names a file there and nowhere else.
 func savedShotPath(_ name: String) throws -> String {
     let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
     if name.isEmpty || name.count > 64 || name.hasPrefix(".") || !name.allSatisfy({ allowed.contains($0) }) {
-        throw Failure("save: a name of 1 to 64 letters, digits, \".\", \"_\" and \"-\", not beginning with \".\"; the file is _build/shots/<name>.png")
+        throw Failure("save: a name of 1 to 64 letters, digits, \".\", \"_\" and \"-\", not beginning with \".\"; the file is \(shots)/<name>.png")
     }
-    return "_build/shots/\(name).png"
+    return "\(shots)/\(name).png"
 }
 
 func writeShot(_ path: String, _ bytes: [UInt8]) throws {

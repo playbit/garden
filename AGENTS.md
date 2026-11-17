@@ -55,6 +55,15 @@ Repository layout:
 ```
 cell/sys.h             the ABI between sv and cells, single source of truth
 sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall layer
+host/macos/           the Mac's side, built into Garden.app: vzrun, the
+                      Virtualization.framework runner, which is the app's
+                      executable, GardenVM (docs/vzrun.md), and under cli/ garden,
+                      which boots instances, speaks the agent port and
+                      serves MCP (docs/m6.md 7); package.sh makes the
+                      app that runs by itself, with a kernel, a loader
+                      and a first disk in it (docs/vzrun.md 9), and
+                      notarize.sh signs and notarizes that app for
+                      other Macs
 cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
 apps/<name>.c         the cells the system runs, one source file each, each
@@ -71,7 +80,11 @@ src/                  the source tree of the app language (docs/lang.md 2): a
 src/apps/<name>.g     apps in the app language: the program apps.<name>.main,
                       compiled to C by lang build; the binary is
                       _build/apps/<name>.g.bin: apps.compositor, the
-                      compositor, which draws with the GPU (docs/m7.md 7)
+                      compositor, which draws with the GPU (docs/m7.md 7),
+                      and apps.home, the first Garden Home, a placeholder:
+                      what is on screen when nothing else is; src/scene.g
+                      is a compositor client's side of the protocol, the
+                      messages, the ring of node records and the font
 src/tests/<name>.g    the tests and examples in the app language, the same:
                       the program tests.<name>.main, the binary
                       _build/tests/<name>.g.bin
@@ -261,7 +274,7 @@ or a Raspberry Pi 5 natively later. Apps are written and compiled on the
 Mac; nothing compiles on the OS itself for now. There is no distribution
 anywhere: no packages, no init system, no shell inside the image.
 
-- **Mac (M3 or later, macOS 15 or later).** The dev loop is two commands:
+- **Mac (M3 or later, macOS 27 or later).** The dev loop is two commands:
   `make` builds everything, and `./run.sh _build/tests/hello.bin` boots
   the image with this repository shared over virtio-fs as `garden` and has
   `sv` run the binaries from the share (`tools/run.sh` does both). A run ends
@@ -280,9 +293,12 @@ anywhere: no packages, no init system, no shell inside the image.
     store; a store of format version 2, from before the store's step 2
     of docs/store_plan.md, `sv` refuses with a message naming the
     version, and it goes the same way) and
-    builds `_build/vzrun.app`, the runner as an app bundle so that `garden
-    boot` can launch it as the person would, with `_build/vzrun` a link to
-    its binary. The first build downloads 160 MB and takes about
+    builds `_build/Garden.app`, the Mac's two programs in one app bundle:
+    the runner, `vzrun`, is the bundle's executable, so that `garden
+    boot` can launch it as the person would, under the name `GardenVM`,
+    which is what a list of the Mac's processes shows, and `garden` is
+    beside it in `Contents/MacOS`, with `_build/vzrun` and
+    `_build/garden` links to the two. The first build downloads 160 MB and takes about
     a minute; after that the kernel is a no-op unless its configuration
     changes.
   - Boot by hand: `_build/vzrun <Image> <initramfs.cpio> "<command line>"
@@ -354,6 +370,25 @@ anywhere: no packages, no init system, no shell inside the image.
     never shows the kernel's own power-off line; `sv`'s lines always
     arrive. The kernel has no console yet when it opens one for init,
     so `sv` opens `/dev/console` itself (sv/main.c, `console_open`).
+- **Garden.app by itself** (docs/vzrun.md 9). `host/macos/package.sh`,
+  after a `make`, writes `_build/release/Garden.app`: the bundle with a
+  kernel, a loader (`_build/loader.cpio`, `sv` alone) and a first disk
+  in it, a store whose root starts the compositor, the gateway, the
+  source cell, the GPU's cell and the home, `apps.home`, and whose
+  source graph holds `src/`. Opened with no arguments, as a double
+  click opens it, it boots the disk of its profile in a window:
+  `~/.garden`, or the directory `GARDEN_PROFILE` names, which is how to
+  try it beside a person's own, `GARDEN_PROFILE=/tmp/g
+  _build/release/Garden.app/Contents/MacOS/garden boot`. The first start
+  unpacks the disk there. A disk of another version than the app's,
+  `<host/macos/disk.version>.<the store's format>.<the boot slot's>`,
+  is not booted: a dialog offers to quit or to set it aside and unpack
+  the app's. Raise `host/macos/disk.version` when a disk an earlier
+  app made no longer boots under this one for a reason the other two
+  numbers do not say. The `garden` in that bundle works on the
+  profile, with one instance, and refuses what needs a repository;
+  `host/macos/notarize.sh <identity> <profile>` signs the app for other
+  Macs and has Apple notarize it. Nothing builds an app there yet.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. `sv` ran there as a normal process in M0; since M2
   step 4 it refuses to run cells without a store, because every cell gets
@@ -367,7 +402,7 @@ anywhere: no packages, no init system, no shell inside the image.
   which the `Makefile` refuses, section 5). It produces
   `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
   and `_build/apps/<name>.bin` and `_build/tests/<name>.bin`; on macOS
-  also the initramfs and `vzrun`.
+  also the initramfs and `Garden.app`.
   One `Makefile`, no cmake or cargo. It rebuilds what is out of date:
   every object lists the headers it read and the `Makefile` itself, so a
   build after no change runs the formatter and nothing else, and
@@ -854,10 +889,11 @@ anywhere: no packages, no init system, no shell inside the image.
   below), `test`, `console` and `halt` speak to it, and
   `instances` lists the instances. The boot space's: `garden stage
   sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
-  [source=<x>] [gpu=<x>]` (each a
+  [source=<x>] [gpu=<x>] [home=<x>]` (each a
   hash or a binary pushed first; a root into the trial slot, its hash
   printed; a root with a compositor names a `gpu` cell, and one
-  without is refused), `roots` (the three slots and which one booted), `try <root>`
+  without is refused, as is a home, `_build/apps/home.g.bin`, without a
+  compositor, whose client it is), `roots` (the three slots and which one booted), `try <root>`
   (a second instance, `<name>-try`, incognito on a clone of this one's
   store with `system=<root>`), `activate <root>` (the root made current,
   the instance restarted into it, then declared good, or the failure
@@ -866,7 +902,9 @@ anywhere: no packages, no init system, no shell inside the image.
   name a test run's has, `/garden/_build/apps/init.bin`, so that the
   binary cache is the one a test run filled, and starts the roles from
   the cache under the labels `compositor`, `gateway`, `replicator`,
-  `source` and `gpu`, in slots 0 to 4: with `gpu=`, `sv` makes the GPU
+  `source` and `gpu`, in slots 0 to 4, and the root's home, when its
+  line names one, under `home` in slot 5, as the compositor's client:
+  with `gpu=`, `sv` makes the GPU
   ring for the root and opens the GPU port, and the compositor,
   `_build/apps/compositor.g.bin`, draws with the GPU (docs/m7.md 4).
   `garden mcp` serves the same to an
@@ -1175,7 +1213,7 @@ anywhere: no packages, no init system, no shell inside the image.
   definition of `tests.clicker` and its `main` is `tests.clicker.main`; a
   directory `src/tests/clicker/` would hold the namespaces under it, and
   `src/prelude.g` is the root's. A name is found in its own namespace, then in
-  the enclosing ones, else it is written qualified, `tests.clicker.put`;
+  the enclosing ones, else it is written qualified, `scene.put`;
   there are no imports. The root's definitions are the prelude, which
   every program has. A program is a function and what it reaches: `lang
   build src tests.hello.main` prints its C and `lang check src
@@ -1195,7 +1233,7 @@ anywhere: no packages, no init system, no shell inside the image.
   `lang fmt src <name>` prints one definition's short form and `lang
   full src <name>` its full form, every reference as `@` and its full
   name, and `lang full src <file>` a file's. A full name,
-  `@tests.clicker.put`, may be written in a file too: it names that
+  `@scene.put`, may be written in a file too: it names that
   definition from anywhere, whatever local or nearer definition has the
   name, and the formatter shortens it unless nothing shorter reads
   back. To read the tree, ask by name in place of opening a file
@@ -1227,7 +1265,7 @@ anywhere: no packages, no init system, no shell inside the image.
   `_build/apps/<name>.g.bin`; a test is the same under `tests`, from
   `src/tests/<name>.g` to `_build/tests/<name>.g.bin`, and every
   program in the language so far is one, but the compositor,
-  `apps.compositor`. `tests.hello` is the twin of `tests/hello.c`
+  `apps.compositor`, and the home, `apps.home`. `tests.hello` is the twin of `tests/hello.c`
   and prints the same lines (`./run.sh _build/tests/hello.g.bin`);
   `tests.panic` ends with a fault record whose ELR is the `panic`;
   `tests.tree` (the binary tree of docs/lang.md in one grow-only array,
@@ -1292,7 +1330,8 @@ anywhere: no packages, no init system, no shell inside the image.
   `tests.slicebench` (a `str` argument against an `arr byte` one, and a
   copy of a buffer of records with `str` fields against counted
   buffers; the numbers of docs/measurements/lang-a12-slices.md) and `tests.clicker` (the twin of `tests/clicker.c`, the
-  compositor client in the language: the protocol of `cell/scene.h` as
+  compositor client in the language, on `scene` (`src/scene.g`): the
+  protocol of `cell/scene.h` as
   `rec`s sent as bytes on the boot channel, `endpoint arr byte`, and
   decoded per kind, the ring written with `store`; beside the compositor
   with `input=tests/clicker.input` it prints the C clicker's transcript
@@ -1422,11 +1461,25 @@ can read in one sitting to a dependency.
     and end on a Mac with Apple silicon, and a build runs the compiler
     450 times (docs/measurements/host-asan-start.md).
   - For the VZ runner and `garden` (`Makefile`): `swiftc`, `codesign` and,
-    for the runner's one C file and its two C++ files, that `clang` and
+    for the runner's one C file and its one C++ file, that `clang` and
     its `clang++`; and `curl` and `shasum` from macOS,
     with the network once, for the Dawn package the runner links: 2.9 MB
     from the address in `deps/dawn/package`, checked against the SHA-256
-    beside it, unpacked under `_build/deps/` (docs/m7.md 2).
+    beside it, unpacked under `_build/deps/` (docs/m7.md 2). And for
+    the app's icon, `host/macos/Garden.icon`, `actool`, which is Xcode's
+    and not the Command Line Tools', of Xcode 26 or later: without it
+    `make` builds the bundle without its icon and says so.
+  - For a `Garden.app` that runs by itself (`host/macos/package.sh`),
+    run by hand and never by `make`: the icon, so Xcode's `actool`, and
+    `tar`, `ditto` and `codesign` from macOS; it boots an instance to
+    make the first disk, so it needs what a run needs. And for one that
+    another Mac opens (`host/macos/notarize.sh`), the same way:
+    `codesign`, `ditto` and `spctl` from
+    macOS, `notarytool` and `stapler` from the Xcode Command Line
+    Tools, a Developer ID
+    Application certificate in the keychain, a keychain profile of
+    `notarytool`'s for the Apple account, and the network: the app is
+    sent to Apple's notary service.
   - For the Dawn package itself (`deps/dawn/build.sh`), run by hand and only
     when the pinned Dawn or a patch to it (`deps/dawn/*.patch`) changes,
     never by `make`: `cmake` and `ninja` from

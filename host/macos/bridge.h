@@ -1,4 +1,4 @@
-// tools/vzrun/bridge.h: what Swift sees of vzrun's C and C++: the one header
+// host/macos/bridge.h: what Swift sees of vzrun's C and C++: the one header
 // swiftc imports.
 #ifndef VZRUN_BRIDGE_H
 #define VZRUN_BRIDGE_H

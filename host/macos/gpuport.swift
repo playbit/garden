@@ -1,11 +1,11 @@
-// tools/vzrun/gpuport.swift: the GPU port, the ring port and the ring
+// host/macos/gpuport.swift: the GPU port, the ring port and the ring
 // behind them (docs/m7.md 3; cell/gpu.h). With gpu=1, vzrun attaches ports
 // 3 and 5 of the console device and a virtio device of its own that the
 // guest has no driver for. The device is there for one call,
 // guestMemoryMapping: sv writes where the ring's three pieces are in the
 // guest's physical memory on the ring port, which only sv holds, vzrun maps
 // them, and from then on the cell that holds the ring and
-// tools/vzrun/gpuring.c pass frames through that memory, the GPU port
+// host/macos/gpuring.c pass frames through that memory, the GPU port
 // carrying only the bytes that wake a sleeping side. Before sv executes
 // itself it asks for the ring back on the ring port, and its next life
 // makes a ring of its own.

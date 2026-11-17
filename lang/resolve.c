@@ -10,7 +10,7 @@
  * dotted name whose first word is a local, or a definition found before a
  * namespace of that name, is a field of a value, as it always was.
  *
- * A full name, "@tests.clicker.put", is read from the root and by nothing
+ * A full name, "@scene.put", is read from the root and by nothing
  * else: its words are namespaces until one is a definition of the
  * namespace reached, no local hides it, and one that names nothing is
  * reported as a qualified name of nothing is. The parser marked its first

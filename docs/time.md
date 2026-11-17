@@ -40,7 +40,7 @@ the VM or a sleep of the Mac leaves it behind by that long for good.
 - `sv/time.c` and `sv/time.h`, the time port's reader: about 300 lines.
 - Its two calls in `sv/main.c`: `time_open` when the line has
   `time=host`, and `time_readable` in the main thread's wait.
-- `tools/vzrun/time.swift`, and in `tools/vzrun/main.swift` the port,
+- `host/macos/time.swift`, and in `host/macos/main.swift` the port,
   the word `time=host` and `pause=`.
 
 Without `time=host` none of it runs and `sv` serves the kernel's clock

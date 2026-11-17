@@ -1,4 +1,4 @@
-// tools/garden/main.swift: the Mac's program for Garden from the outside
+// host/macos/cli/main.swift: the Mac's program for Garden from the outside
 // (docs/m6.md 7). It boots instances of Garden through vzrun, speaks the
 // agent port's records (cell/agent.h) to the gateway cell, and speaks MCP
 // to an agent. One program, one implementation of the records: port.swift
@@ -15,7 +15,7 @@
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
 //   garden stop [-n <name>] [-w <seconds>] <cell>
-//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>]
+//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>] [home=<x>]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import <directory> | export [<where>] <directory>
@@ -36,7 +36,12 @@
 // run.sh's _build/store.img) and its peer
 // socket at _build/<name>.peer.sock, which garden link joins to another
 // instance's (docs/kvts.md 5). The repository is the one this binary was
-// built into, as _build/garden. A boot with no binary boots a root out of
+// built into, as _build/Garden.app/Contents/MacOS/garden, which
+// _build/garden links to. In a Garden.app that runs by itself (docs/vzrun.md
+// 9) there is none: the one instance, garden, is the app as a double click
+// starts it, its files are in the profile, ~/.garden or GARDEN_PROFILE's
+// directory, and what needs a repository, the
+// binaries of a boot's line and the build of an app, is refused. A boot with no binary boots a root out of
 // the instance's boot space (docs/store.md, "The boot space"), which
 // stage, roots, try, activate and good work on. src is an operation on
 // the instance's source graph, which its source cell holds: the
@@ -52,8 +57,17 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-if !FileManager.default.changeCurrentDirectoryPath(repo) {
-    fail("cannot enter \(repo)")
+// Everything garden works on is the repository's: the kernel and the binaries
+// it boots, the share, and the instances' files under _build. A Garden.app
+// that runs by itself has no repository and what it boots within it
+// (port.swift, standalone); a path is then the caller's.
+if !standalone {
+    if URL(fileURLWithPath: bundle).deletingLastPathComponent().lastPathComponent != "_build" {
+        fail("\(bundle) is not in a repository's _build and holds no disk of its own: garden boots what the repository that built it holds, or the disk of a Garden.app that host/macos/package.sh made")
+    }
+    if !FileManager.default.changeCurrentDirectoryPath(repo) {
+        fail("cannot enter \(repo)")
+    }
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
@@ -234,16 +248,16 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 // ---- The boot space (docs/store.md, "The boot space") ------------------------
 
 // garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
-// [source=<x>] [gpu=<x>]: each <x> a hash in the cache or a binary file, pushed
-// first; the root's hash. The line names the roles in apps/init.c's order,
+// [source=<x>] [gpu=<x>] [home=<x>]: each <x> a hash in the cache or a binary
+// file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
-    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu"]
+    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home"]
     var parts: [String: String] = [:]
     for a in rest {
         guard let eq = a.firstIndex(of: "="), (["sv", "init"] + roleKeys).contains(String(a[..<eq])),
             parts[String(a[..<eq])] == nil
-        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>], each once") }
+        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>] [home=<x>], each once") }
         parts[String(a[..<eq])] = String(a[a.index(after: eq)...])
     }
     guard let sv = parts["sv"], let initBinary = parts["init"], parts["gateway"] != nil else {

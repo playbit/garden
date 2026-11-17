@@ -10,10 +10,10 @@ export MTL_HUD_ALIGNMENT=12
 export MTL_HUD_ENCODER_TIMING_ENABLED=1
 export MTL_HUD_ELEMENTS=memory,device,layersize,layerscale,fps,frameinterval,gputime,thermal,frameintervalgraph,presentdelay,frameintervalhistogram,metalcpu,gputimeline,shaders,framenumber,disk,fpsgraph,toplabeledcommandbuffers,toplabeledencoders
 
-mkdir -p _build/vzrun.app/Contents/MacOS _build/vzrun.app/Contents/Resources
-cp _archive/pbapp.icns _build/vzrun.app/Contents/Resources/icon.icns
-cp _build/vzrun _build/vzrun.app/Contents/MacOS/vzrun
-cat <<END > _build/vzrun.app/Contents/Info.plist
+mkdir -p _build/metal-debug.app/Contents/MacOS _build/metal-debug.app/Contents/Resources
+cp _archive/pbapp.icns _build/metal-debug.app/Contents/Resources/icon.icns
+cp _build/vzrun _build/metal-debug.app/Contents/MacOS/vzrun
+cat <<END > _build/metal-debug.app/Contents/Info.plist
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -28,7 +28,7 @@ cat <<END > _build/vzrun.app/Contents/Info.plist
     <key>CFBundleInfoDictionaryVersion</key> <string>6.0</string>
     <key>CFBundlePackageType</key>           <string>APPL</string>
     <key>CFBundleSupportedPlatforms</key>    <array><string>MacOSX</string></array>
-    <key>LSMinimumSystemVersion</key>        <string>15.0</string>
+    <key>LSMinimumSystemVersion</key>        <string>27.0</string>
     <key>NSHumanReadableCopyright</key>      <string>Copyright © 2020-$(date +%Y) Playbit, inc. All rights reserved.</string>
     <!-- <key>NSMainNibFile</key>            <string>MainMenu</string> -->
     <!-- <key>LSSupportsGameMode</key>       <true/> -->
@@ -50,7 +50,7 @@ display=${display:-800x600}
 cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1 compositor=0 --$binaries"
 
 set -x
-exec _build/vzrun.app/Contents/MacOS/vzrun \
+exec _build/metal-debug.app/Contents/MacOS/vzrun \
     _build/linux/Image \
     _build/initramfs.cpio \
     "$cmdline" $mem $ncpu share="$PWD" disk=_build/store.img display=$display

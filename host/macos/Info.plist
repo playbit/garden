@@ -3,9 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key>
-	<string>vzrun</string>
+	<string>GardenVM</string>
+	<key>CFBundleIconFile</key>
+	<string>Garden</string>
+	<key>CFBundleIconName</key>
+	<string>Garden</string>
 	<key>CFBundleIdentifier</key>
-	<string>garden.vzrun</string>
+	<string>playbit.garden</string>
 	<key>CFBundleName</key>
 	<string>Garden</string>
 	<key>CFBundlePackageType</key>
@@ -15,7 +19,7 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>15.0</string>
+	<string>27.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

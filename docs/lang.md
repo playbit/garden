@@ -59,7 +59,7 @@ statement boundaries with two-space indentation.
   go await spawn select default raw asm at align section`. A keyword where a
   name could stand is reported as one (`expected a name, got the keyword
   "at"`), so that the reader knows the word is taken.
-- `@` directly before a word begins a full name, `@tests.clicker.put`
+- `@` directly before a word begins a full name, `@scene.put`
   ("Namespaces and files", "A full name is the language's"), and stands
   nowhere else:
   `@ x` and `@1` are `E002 Lexical`.
@@ -454,7 +454,7 @@ namespace it is in; where it is stored says so.
   form. The **full form**, `lang
   full src tests.hello.main`, writes every reference to a definition, a
   type, a constant and a variant constructor among them, as `@` and its
-  full name from the root, `@tests.clicker.put`, a root definition's
+  full name from the root, `@scene.put`, a root definition's
   being `@printint`, and is what the source graph stores and the text
   hash is over ("The two hashes"), so that what a stored definition
   means does not depend on what else exists. A local, a field, a
@@ -468,7 +468,7 @@ namespace it is in; where it is stored says so.
   a field of a local that has its namespace's name, `@scene.put scene`
   beside `scene.n`, and a root definition from a builtin or a type
   variable of its name, `@write` beside `write`.
-- **A full name is the language's.** `@tests.clicker.put`, where a
+- **A full name is the language's.** `@scene.put`, where a
   reference to a definition may stand, names the definition of that
   full name from anywhere. Its words are namespaces from the root until
   one is a definition of the namespace reached, and what follows that
@@ -519,14 +519,16 @@ namespace it is in; where it is stored says so.
     full name standing where its name does. That is what a change to
     the definition has to know.
   - `lang find src put` prints every definition whose full name is the
-    name given or ends with it at a word, `tests.clicker.put` and any
+    name given or ends with it at a word, `scene.put` and any
     other namespace's `put`, each as its head with its full name, a
     variant constructor as `variant lib.Circle of lib.Shape`; and under
     each, indented, the places that refer to it, a definition and a
     statement as a diagnostic names them (section 5):
 
     ```text
-    fn tests.clicker.put ring view byte, n Node, text view byte
+    fn scene.put ring view byte, n Node, text str
+      apps.home.background:1
+      apps.home.line:1
       tests.clicker.main:11
       tests.clicker.rect:1
       tests.clicker.line:4

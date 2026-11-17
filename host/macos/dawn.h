@@ -1,4 +1,4 @@
-// tools/vzrun/dawn.h: what Swift calls of tools/vzrun/dawn.cc, Dawn inside
+// host/macos/dawn.h: what Swift calls of host/macos/dawn.cc, Dawn inside
 // vzrun (docs/m7.md 2).
 #ifndef VZRUN_DAWN_H
 #define VZRUN_DAWN_H

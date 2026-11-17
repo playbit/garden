@@ -1,4 +1,4 @@
-// tools/garden/source.swift: garden src and garden_src, the source graph of
+// host/macos/cli/source.swift: garden src and garden_src, the source graph of
 // an instance from the Mac (docs/source.md 6 and 7). An operation's words
 // are lang graph <store>'s (lang/cmdgraph.c), made a request that
 // port.swift's sourceRequest sends and the gateway forwards to the source

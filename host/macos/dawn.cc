@@ -1,6 +1,6 @@
-// tools/vzrun/dawn.cc: Dawn inside vzrun (docs/m7.md 2 and 6): the native
+// host/macos/dawn.cc: Dawn inside vzrun (docs/m7.md 2 and 6): the native
 // instance on Metal, or on Dawn's Null backend, and a wire server over it
-// for each stream of the GPU ring, fed by tools/vzrun/gpuring.c, which owns
+// for each stream of the GPU ring, fed by host/macos/gpuring.c, which owns
 // the ring and its thread. The client is the app language's wgpu
 // (src/wgpu.g), in a cell.
 //

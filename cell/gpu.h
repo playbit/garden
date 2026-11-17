@@ -4,7 +4,7 @@
  * that memory is and when to let go of it; and, at the end, what that
  * cell and a client of it say to each other (docs/m7.md 4). Included by
  * the cell that holds the ring, by its clients, by sv/gpu.c and by
- * tools/vzrun/gpuring.c: plain C, nothing of a host or of a cell.
+ * host/macos/gpuring.c: plain C, nothing of a host or of a cell.
  *
  * The ring is a Memory object of GPU_PIECES pieces of 2 MiB, each one huge
  * page of the guest, which is why a piece is contiguous on the Mac's side
@@ -47,7 +47,7 @@
 /* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
- * tools/vzrun/dawn.cc asserts that the package linked is it. */
+ * host/macos/dawn.cc asserts that the package linked is it. */
 #define GPU_DAWN      7895u
 #define GPU_PIECE     0x200000u /* 2 MiB: SYS_BLOCK_SIZE, a huge page of the guest */
 #define GPU_PIECES    3u

@@ -1,4 +1,4 @@
-// tools/vzrun/gpuring.h: what Swift calls of tools/vzrun/gpuring.c, the
+// host/macos/gpuring.h: what Swift calls of host/macos/gpuring.c, the
 // Mac's side of the GPU ring (docs/m7.md 3; cell/gpu.h).
 #ifndef VZRUN_GPURING_H
 #define VZRUN_GPURING_H

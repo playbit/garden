@@ -1378,8 +1378,8 @@ struct sys_boot_slot {
     uint8_t  init_hash[32];           /* SHA-256 of init's binary */
     uint8_t  zero[120];               /* zero */
     char     line[SYS_BOOT_LINE_MAX]; /* the line: compositor=, gateway=, replicator=, */
-                                      /* source=, gpu= and a hash each, one space */
-                                      /* apart; NUL-padded */
+                                      /* source=, gpu=, home= and a hash each, one */
+                                      /* space apart; NUL-padded */
 };
 
     /* What CELL_START reads at its b (docs/m6.md 5). boot and sync are checked

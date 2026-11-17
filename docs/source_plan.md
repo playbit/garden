@@ -45,7 +45,7 @@ flowchart LR
 Two tracks run side by side. **S** is the system: `sv/`, `cell/sys.h`,
 `apps/init.c`, `apps/gateway.c`, `tools/`. **L** is the language:
 `lang/`, `src/`, the `Makefile`'s language part, and in L1 the one tool of
-`tools/garden/mcp.swift` that names an app's source. They meet in
+`host/macos/cli/mcp.swift` that names an app's source. They meet in
 **G**. G3 is the edit loop of docs/source.md's goal, with a root that
 is still a binary and a line; G4 makes the root a function, which is
 the goal's second statement, and is the last step.
@@ -211,7 +211,7 @@ Three pull requests, each a concern of its own, in this order:
 
 - **L3a, `@` in the language.** Built (docs/lang.md 2, "Two
   renderings"). The lexer, the parser and the resolver read
-  `@tests.clicker.put`; the short form writes one where nothing shorter
+  `@scene.put`; the short form writes one where nothing shorter
   reads back, and the formatter shortens every other. `lang/test.sh`
   writes `src/` and every test tree with each file in its full form and
   holds the copy to two things: its full form is itself, and its short
