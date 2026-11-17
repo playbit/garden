@@ -2386,7 +2386,19 @@ fn worker work rchan int, done wchan int = {
   statement or as its result, since its callee may call it again, and a
   move in one branch of an `if`, `match` or
   `select` is a move after it; a value holding a handle cannot be
-  discarded in statement position (`E013`), as a `bool` or `opt` cannot;
+  discarded in statement position (`E013`), as a `bool` or `opt` cannot,
+  nor used where nothing takes it while no binding holds it, since only a
+  binding drops: a part read out of a call's result, a construction or a
+  block's value, a capability mapped or cloned, a channel sent or
+  received on and a task awaited that are no binding's are `E013`, `Both,
+  which no binding holds: bind it first`; an `if`, a `match`, a
+  `select` or a block whose storage is followed (section 2, "Binding and
+  references": growable, or holding a Memory capability) and whose every
+  branch yields a binding or a global outside it lends the one that ran,
+  which keeps its value and drops it, so `map (if c then a else b).m`
+  moves neither, where a `match` takes its scrutinee's handles as a `let`
+  of it would: of a choice, the value of the branch that ran, every
+  branch's binding moved after it, and the binding `Some` wraps;
   `clone` takes a `wchan` or an `rchan`, or a `cap Memory`, whose clone
   reads and never writes, since write rights to an object are exclusive
   (`CAP_CLONE`, docs/mailbox.md 5); a `task` has one awaiter (the first
@@ -2749,7 +2761,9 @@ in a constant of a record: `field name holds at most 8 bytes, got 12`),
 `E011 Generic` (among them a `prog` of a template, or of a program whose
 boot type names a type variable), `E012
 NonExhaustive`, `E013 Discarded` (among them values after a comma where
-nothing takes two, `commit a, b`), `E014 Immutable` (among them a
+nothing takes two, `commit a, b`, and, from the memory model's walk, a
+value holding a handle used where nothing takes it and no binding holds
+it: `Both, which no binding holds: bind it first`), `E014 Immutable` (among them a
 write of a record's `in` field or of the handle one names: `Mapped.bytes
 is set where Mapped is made`; and an element of a slice written,
 referenced or given to a `ref` parameter: `an element of a slice, which

@@ -111,6 +111,7 @@ static int holds_links(struct stacks* st, uint32_t t) {
 #define P_KEPT  4u  /* with P_MOVE: what is mapped from the binding's capability stays valid */
 #define P_ALONG 8u  /* with P_MOVE: the views rooted in the binding go with it, into an in field */
 #define P_STMT  16u /* statement position (X_STMT): the value is unused (scope_end) */
+#define P_TAKEN 32u /* the form around uses or takes the value (inplace_check) */
 
 /* What an expression came out as. */
 struct xr {
@@ -428,6 +429,10 @@ static uint32_t place_root(const struct stacks* st, uint32_t n) {
 
 int is_taken(const struct stacks* st, uint32_t n) {
     return (st->take[n / 8] >> (n % 8)) & 1;
+}
+
+int is_lent(const struct stacks* st, uint32_t n) {
+    return (st->lend[n / 8] >> (n % 8)) & 1;
 }
 
 /* The value of n is taken by its context (P_MOVE): a handle in it moves.
@@ -2273,15 +2278,14 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         || (strcmp(bi->name, "displaymap") == 0 && na == 2))
     {
         /* Decision: a view of a mapped object is rooted at the handle it
-         * was mapped through, a place or one a returned reference reaches,
-         * and a handle in no storage is never dropped, so the view lives
-         * for the program. A handle reached through a reference read out
+         * was mapped through, a place, one a returned reference reaches or
+         * the places a choice lends; a handle in no storage is not mapped
+         * (inplace_check). A handle reached through a reference read out
          * of a value (part_read) is in storage, the referent's, though the
          * value is none: the view is rooted where the value is, a
          * temporary's for one not bound. A frame buffer of the Display is
          * mapped the same way and rooted the same way. */
-        int stored = xa[0].place.kind == R_BIND || xa[0].place.kind == R_DEF;
-        out->root = xa[0].is_place || stored || xa[0].far ? xa[0].place : root_of(R_STATIC, 0);
+        out->root = xa[0].place;
         out->place = out->root;
         out->wide = xa[0].wide;
         out->far = xa[0].far;
@@ -2855,7 +2859,21 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     uint64_t           acc[SCOPE_MAX / 64];
     int                consumed = 0;
     int                first = 1;
-    xwalk(st, e->a, P_VALUE, &s);
+    /* An arm takes every handle its variant holds, so a scrutinee that
+     * holds one is taken: a binding, a field or an element, under try or
+     * not, below, once an arm binds (move_check); anything else now, as a
+     * let of it is taken, since move_check sees no binding in it where
+     * the emitter moves one: a choice's branch into the choice's
+     * temporary, the value Some wraps (lang/emit.c consume). */
+    uint32_t sm = e->a;
+    while (at(st, sm)->kind == N_PREFIX && st->ck->u->toks[at(st, sm)->tok].kind == T_TRY) {
+        sm = at(st, sm)->a;
+    }
+    uint8_t  sk = at(st, sm)->kind;
+    int      later = sk == N_NAME || sk == N_FIELD || sk == N_INDEX;
+    uint32_t spos =
+        !later && has_handle(st, ntype(st, e->a)) ? P_VALUE | P_TAKEN | P_MOVE : P_VALUE | P_TAKEN;
+    xwalk(st, e->a, spos, &s);
     xr_none(out, ntype(st, n));
     moved_save(st, snap);
     moved_save(st, acc);
@@ -3199,6 +3217,92 @@ static int propagates(uint8_t kind, const struct stacks* st, uint32_t n) {
         || kind == N_MULTI || (kind == N_PREFIX && st->ck->u->toks[at(st, n)->tok].kind == T_TRY);
 }
 
+/* The values a choice's branches yield, each marked lent: what the
+ * emitter writes into the choice's temporary from them stays their
+ * places', which drop it (lang/cexpr.c semit). Bounded by the depth the
+ * parser bounds. */
+static void lend_mark(struct stacks* st, uint32_t n) {
+    const struct node* e = at(st, n);
+    switch (e->kind) {
+        case N_IF:
+        case N_IFLET:
+            lend_mark(st, e->b);
+            if (e->c != 0) {
+                lend_mark(st, e->c);
+            }
+            return;
+        case N_MATCH:
+            for (uint32_t arm = e->b; arm != 0; arm = at(st, arm)->next) {
+                lend_mark(st, at(st, arm)->b);
+            }
+            return;
+        case N_SELECT:
+            for (uint32_t c = e->a; c != 0; c = at(st, c)->next) {
+                lend_mark(st, at(st, c)->c);
+            }
+            return;
+        case N_BLOCK: {
+            uint32_t last = e->b;
+            while (last != 0 && at(st, last)->next != 0) {
+                last = at(st, last)->next;
+            }
+            if (last != 0) {
+                lend_mark(st, last);
+            }
+            return;
+        }
+        default: st->lend[n / 8] |= (uint8_t)(1u << (n % 8)); return;
+    }
+}
+
+/* A value holding a handle where its context does not take it (lang.md
+ * 4, "Handles are single-owner"): used in place, a part read out of it,
+ * mapped, cloned, awaited, sent or received on. The emitter drops what a
+ * binding holds (lang/emit.c handle_drops) and moves anything else into
+ * what takes it, so one that lies nowhere, a call's result or a
+ * construction, would be dropped by nothing: E013, as a tested one is
+ * (lang/expr.c check_cond). A choice whose storage the walk follows
+ * (by_address) is the storage of whichever branch ran: where every branch
+ * yields a place outside it, a binding or a global, it lends that place,
+ * which keeps its value and drops it, and the emitter moves nothing out
+ * (lend_mark); where a branch yields a new value or one of its own
+ * bindings, whose scope ends before the use (scope_end: a temporary), it
+ * is refused as one that lies nowhere, and so is any other choice. A
+ * branch's or a block's value is the form's, checked once there
+ * (P_TAKEN); a match's scrutinee is not used in place, since the arm that
+ * runs takes every handle its variant holds; try's operand is checked as
+ * itself, and a field's or an element's base, whose part it is.
+ * Decision: refused rather than dropped at the end of its statement by
+ * the emitter, which no program needs yet and which would also have to
+ * bound what is mapped from it by the statement. */
+static void inplace_check(struct stacks* st, uint32_t n, uint32_t pos, const struct xr* out) {
+    char buf[TYPE_STR_MAX];
+    if ((pos & (P_MOVE | P_SINK | P_STMT | P_TAKEN)) || out->is_place || out->type == TY_ERR
+        || is_ref_type(st, out->type) || !has_handle(st, out->type))
+    {
+        return;
+    }
+    uint8_t k = at(st, n)->kind;
+    if (k == N_FIELD || k == N_INDEX
+        || (k == N_PREFIX && st->ck->u->toks[at(st, n)->tok].kind == T_TRY))
+    {
+        return;
+    }
+    int choice = k == N_IF || k == N_IFLET || k == N_MATCH || k == N_SELECT || k == N_BLOCK;
+    if (choice && by_address(st, out->type)
+        && (out->place.kind == R_BIND || out->place.kind == R_DEF))
+    {
+        lend_mark(st, n);
+        return;
+    }
+    check_error(
+        st->ck,
+        E_DISCARDED,
+        "Discarded",
+        "%s, which no binding holds: bind it first",
+        type_str(st->ck, out->type, buf));
+}
+
 /* The forms with nothing of their own to root: operands walked, the value
  * none, a string literal or an at static. */
 static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
@@ -3326,10 +3430,11 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         case N_CALL:   walk_call(st, n, pos, out); break;
         case N_CONS:   walk_cons(st, n, pos, out); break;
         case N_PREFIX: walk_prefix(st, n, pos, out); break;
+        /* a branch's value is the form's, used or taken as the form is */
         case N_IF:
-        case N_IFLET:  walk_if(st, n, pos, out); break;
-        case N_MATCH:  walk_match(st, n, pos, out); break;
-        case N_SELECT: walk_select(st, n, pos, out); break;
+        case N_IFLET:  walk_if(st, n, pos | P_TAKEN, out); break;
+        case N_MATCH:  walk_match(st, n, pos | P_TAKEN, out); break;
+        case N_SELECT: walk_select(st, n, pos | P_TAKEN, out); break;
         case N_LOOP:
         case N_WHILE:
         case N_FOR:    walk_loop(st, n, out); break;
@@ -3338,7 +3443,7 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         case N_RETURN: walk_return(st, n, out); break;
         case N_BLOCK:  {
             uint32_t mark = wscope_push(st);
-            walk_stmts(st, n, pos, 0, out);
+            walk_stmts(st, n, pos | P_TAKEN, 0, out);
             scope_end(st, mark, pos, out, "the block's value");
             out->is_place = 0;
             if (copied(st, out->type)) {
@@ -3352,6 +3457,7 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     if (pos & P_MOVE) {
         move_check(st, n, pos, out);
     }
+    inplace_check(st, n, pos, out);
     /* A new variable-size value that is not built where it goes: a
      * temporary with a stack of its own until the statement ends, so that
      * a callee's locals cannot overwrite it, since every callee's stacks

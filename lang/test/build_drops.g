@@ -4,13 +4,21 @@
 -- single-owner"): the elements of a buffer given a new value or trimmed, an
 -- opt and a rec assigned over, a field assigned over, a value a buffered
 -- channel still holds when its last rchan drops, the result of a task
--- dropped before it ran, and the bindings at main's exit. Every clone of
+-- dropped before it ran, the bindings a choice used in place lends, which
+-- keep their values, and the bindings at main's exit. Every clone of
 -- tx is in one of those, so after drop tx the recv finds no sender left
 -- and prints 0; a leaked clone would leave main asleep on the recv and
 -- the cell would end with the deadlock report instead.
 type Holder = rec id int, h wchan int;
 type Box = rec items buffer Holder;
+type Lent = rec h wchan int, m cap Memory;
 fn sink h wchan int -> Holder = Holder { 7, h };
+fn lends c bool, tx wchan int = {
+  let a = Lent { clone tx, try memcreate 4096 };
+  let b = Lent { clone tx, try memcreate 4096 };
+  let v = try map (if c then a else b).m;
+  store v 0 (u32 1);
+};
 fn main = {
   let tx, rx = channel int;
   var b = Box { buffer Holder };
@@ -32,6 +40,7 @@ fn main = {
   drop orx;
   let t = go sink (clone tx);
   drop t;
+  lends true (clone tx);
   drop r;
   drop tx;
   print "drops: " (if recv rx then 1 else 0) "\n";

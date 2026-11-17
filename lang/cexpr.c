@@ -1938,7 +1938,12 @@ void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
     }
     coerce(em, v, ntype(em, n), want, v);
     eline(em, "%s = %s;", dest, v);
-    consume(em, n); /* the destination takes the value */
+    /* the destination takes the value, but for a branch's value a choice
+     * used in place lends, which its place keeps and drops (lang/roots.c
+     * inplace_check) */
+    if (!is_lent(em->st, n)) {
+        consume(em, n);
+    }
 }
 
 /* The statements of a block: each in order, the last into dest; a run of

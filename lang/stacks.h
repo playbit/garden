@@ -233,6 +233,8 @@ struct stacks {
     uint32_t repeat_node;  /* that loop's or block's node, for E027's word */
     uint8_t  take[AST_NODES_MAX / 8]; /* the fields and elements a move takes, leaving None,
                                          one bit a node (lang/roots.c move_check) */
+    uint8_t lend[AST_NODES_MAX / 8];  /* the branches' values a choice used in place lends,
+                                         which stay their places' (lang/roots.c lend_mark) */
     /* results */
     uint32_t globals;  /* stacks taken by variable-size globals */
     uint32_t objects;  /* persistent roots that are objects of their own */
@@ -242,15 +244,16 @@ struct stacks {
 
 /* ---- between lang/stacks.c and lang/roots.c ------------------------------- */
 
-#define NO_STACK  UINT32_MAX /* a binding or item with no stack */
-#define E_ROOT    21         /* RootEscapes */
-#define E_SHRUNK  22         /* Shrunk */
-#define E_LINK    23         /* Link */
-#define E_NOTFLAT 24         /* NotFlat */
-#define E_SCHEMA  25         /* Schema */
-#define E_STACKS  26         /* Stacks */
-#define E_MOVED   27         /* Moved: a handle used after it moved (lang.md 4) */
-#define E_PERSIST 33         /* Persist: a root with no zero value, too large, or of one key */
+#define NO_STACK    UINT32_MAX /* a binding or item with no stack */
+#define E_DISCARDED 13         /* Discarded: a value holding a handle that nothing would drop */
+#define E_ROOT      21         /* RootEscapes */
+#define E_SHRUNK    22         /* Shrunk */
+#define E_LINK      23         /* Link */
+#define E_NOTFLAT   24         /* NotFlat */
+#define E_SCHEMA    25         /* Schema */
+#define E_STACKS    26         /* Stacks */
+#define E_MOVED     27         /* Moved: a handle used after it moved (lang.md 4) */
+#define E_PERSIST   33         /* Persist: a root with no zero value, too large, or of one key */
 
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
 int           is_varsize(struct stacks* st, uint32_t t);
@@ -268,6 +271,7 @@ int  has_link(struct stacks* st, uint32_t t);
 int  has_any_link(struct stacks* st, uint32_t t); /* a link at any depth */
 int  has_handle(struct stacks* st, uint32_t t);
 int  is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */
+int  is_lent(const struct stacks* st, uint32_t n);  /* a branch's value a choice lends */
 void msg_check(struct stacks* st, uint32_t t);      /* a message type: flat, described */
 void handle_check(struct stacks* st, uint32_t t);   /* a wchan T or rchan T met anywhere */
 void walk_instance(struct stacks* st, uint32_t g);

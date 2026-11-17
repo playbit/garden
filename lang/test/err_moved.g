@@ -17,6 +17,9 @@
 -- expect: E027 rebuildall:2 Moved h used in the value its assignment builds after dropping its old handles
 -- expect: E027 rebuildif:2 Moved h used in the value its assignment builds after dropping its old handles
 -- expect: E027 rebuildopt:2 Moved x used in the value its assignment builds after dropping its old handles
+-- expect: E027 matched:6 Moved o moved at matched:5
+-- expect: E027 somed:3 Moved tx moved at somed:2
+-- expect: E027 somechoice:4 Moved tx moved at somechoice:3
 -- Handles are single-owner (lang.md 4): a handle bound to another name,
 -- passed to a function, sent, stored in a construction or given to go
 -- moves, and the name it came from is dead; so is a dropped one. A handle
@@ -35,7 +38,10 @@
 -- of the place's type, an opt's too, may not use the place at all
 -- (rebuildall, rebuildif, rebuildopt); taken into a
 -- binding first, or out of a fixed-size record, a handle goes on too
--- (rebuildok, rebuildfix).
+-- (rebuildok, rebuildfix). A match on a choice of two
+-- bindings takes the one that ran, and both are moved after (matched);
+-- one on Some of a binding or of such a choice takes what it wraps (somed,
+-- somechoice).
 type Holder = rec h wchan int;
 type Maybe = rec o opt wchan int;
 fn take t wchan int;
@@ -75,3 +81,22 @@ type HA = rec c opt cap Memory, name arr byte;
 fn tailx s str -> arr byte = copy s[1..s.len];
 fn takex x opt HA -> opt cap Memory = { if let v = x then { var g = v; let c = g.c; c; } else None; };
 fn rebuildopt = { var x = Some HA { memcreate 4096, tailx "xa" }; x = HA { takex x, tailx "xb" }; };
+fn matched c bool = {
+  let tx, rx = channel int;
+  let ty, ry = channel int;
+  let o = Some tx;
+  let q = Some ty;
+  match (if c then o else q) { Some t => try send t 1; None => {}; };
+  match o { Some t => try send t 2; None => {}; };
+};
+fn somed = {
+  let tx, rx = channel int;
+  match Some tx { Some t => try send t 1; None => {}; };
+  try send tx 2;
+};
+fn somechoice c bool = {
+  let tx, rx = channel int;
+  let ty, ry = channel int;
+  match Some (if c then tx else ty) { Some t => try send t 1; None => {}; };
+  try send tx 2;
+};
