@@ -38,8 +38,9 @@
 // always attached: sv's ids are random. Nothing else: no network, no
 // balloon. With agent=<path>, a second port of the console device carries
 // the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
-// which the Mac's garden connects to; the run then has no timeout, since
-// the agent ends it with HALT. With pid=<file>, the process id is written
+// which the Mac's garden connects to; the run then has no timeout but the
+// start's (startSeconds), since the agent ends it with HALT. With
+// pid=<file>, the process id is written
 // there first thing, for a garden that launched vzrun through LaunchServices
 // and is not its parent (docs/vzrun.md 2).
 // With peer=<path>, a third port carries another Garden's bytes both ways
@@ -64,7 +65,8 @@
 //
 // vzrun does not parse the console. Exit status: 0 when the guest powered
 // off; 1 for a usage or setup error; 2 when the VM stopped with an error;
-// 3 when the guest was still running after the timeout.
+// 3 when the guest was still running after the timeout, or had not
+// brought sv up ten seconds after the VM started.
 //
 // vzrun is the application of Garden.app, the bundle's executable, with
 // garden (cli/) beside it. Its file in the bundle is GardenVM, so that a
@@ -79,6 +81,17 @@ import Virtualization
 // Long enough for tests/hello's million synchronous round trips (M0 measured
 // 33 s nested); a guest that is still up after this has hung.
 let timeoutSeconds = 120.0
+
+// How long a guest has to bring sv up. sv asks for the time once it has
+// the store and before any cell runs (sv/main.c, devices_open), and vzrun
+// puts time=host on every line, so the first ask on the time port says
+// that sv is up. A guest that has not asked after this long is not going
+// to: its kernel hung on the way to init, as it does when Virtualization
+// refuses the console's first bytes and never gives the buffer back
+// (docs/vzrun.md 8), or it has no console to start sv on. It never ends
+// by itself, so the run is ended for it, with agent= as well, which has
+// no other clock. vzrun knows that sv is not up, not why.
+let startSeconds = 10.0
 
 // The clone of the disk image an incognito=1 run is on (below), named until
 // the VM holds it open: a failure before that takes it along.
@@ -1344,6 +1357,19 @@ func startVM() {
         if let clone = clonePath { // the VM holds the file now
             unlink(clone)
             clonePath = nil
+        }
+        // The guest's time to bring sv up (startSeconds), which a pause=
+        // takes its seconds out of: those are added.
+        let limit = startSeconds + (pauseSeconds ?? 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) {
+            if !timePort.hasAsked() {
+                // By itself the reader is a person at an alert, who has
+                // no docs/vzrun.md: what to do is said in its place.
+                fail(
+                    "sv has not asked for the time \(String(format: "%g", limit)) s after the VM started: the guest stalled before sv was up, and the run is ended"
+                        + (standalone != nil ? ". Open Garden again" : " (docs/vzrun.md 8)"),
+                    status: 3)
+            }
         }
     }
     if let seconds = pauseSeconds {

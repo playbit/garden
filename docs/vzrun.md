@@ -483,6 +483,71 @@ sleep of the Mac does. Without a window `vzrun` runs the main run loop
 where it ran the main queue alone, since the notifications of a wake
 and of a changed clock or zone are delivered there.
 
+The first ask is also how `vzrun` knows that `sv` is up. `sv` asks
+once it has the store and before any cell runs, and `vzrun` puts
+`time=host` on every line: the ask came 89 to 385 ms after the VM had
+started, over 24 boots on a busy Mac
+(docs/measurements/vzrun-start-check.md). A guest that has not asked
+ten seconds after the VM started has no `sv` and is not going to have
+one. It never ends by itself, so `vzrun` ends the run, with `agent=`
+as well, where no other clock would: `vzrun: sv has not asked for the
+time 10 s after the VM started: the guest stalled before sv was up,
+and the run is ended (docs/vzrun.md 8)`, status 3. The seconds of a
+`pause=` are not the guest's and are added to the ten, and
+`Garden.app` by itself says it in its alert with, in place of the
+pointer here, what to do: to open Garden again.
+
+One such guest is known, and its console shows nothing at all, not the
+kernel's two lines before init. Virtualization.framework's console
+device refuses the first bytes the kernel sends on `hvc0`, says so
+once in the Mac's log, `VirtioConsoleDevice: Cannot transmit data for
+closed port id 0.`, and never gives the kernel its buffer back: by the
+disassembly of the VM service, `com.apple.Virtualization.VirtualMachine`
+308.2.7 of macOS 27.2, its transmit path writes that line, returns
+without marking the buffer used and stops reading the queue. The
+kernel's console write waits for that buffer with interrupts off and
+the console held (Linux 7.3.3, drivers/char/virtio_console.c,
+`__send_to_port`), every later line of the kernel's waits behind it,
+and init is never run. It is rare, three of the 4,242 VMs started on
+the Mac in a morning, and was seen only while the Mac was busy: the
+same entry has the counts. The cause is the framework's, and why it
+has the port closed at that moment is not known. `vzrun` knows that
+`sv` is not up, not why, so the Mac's log decides. A boot with that
+line there at its time stalled before init: a change to what runs from
+init on, `sv`, the cell runtime or a cell, did not stall it, and it is
+run again. A change to what runs before init, the kernel, its
+configuration or its line, or `vzrun`'s devices, may move how often
+the stall happens, which only a count of boots shows; the entry's
+boots were all of one kernel and one line. One with `vzrun`'s line
+alone and no such line in the log stalled another way, as a kernel
+started with `console=ttyS0` does, which has no console to run `sv`
+on, and that is the change's to explain. The Mac's log has the line
+for as long as it keeps its entries:
+
+```
+/usr/bin/log show --last 10m --predicate 'process == "com.apple.Virtualization.VirtualMachine" AND eventMessage CONTAINS "Cannot transmit data for closed port"'
+```
+
+```mermaid
+sequenceDiagram
+  participant V as vzrun
+  participant F as Virtualization.framework
+  participant G as the guest
+  V->>F: start the VM
+  F->>G: the kernel boots
+  alt a boot as it goes
+    G->>F: the kernel's two lines and sv's on hvc0
+    G->>V: sv's first ask on the time port, 0.1 to 0.4 s in
+    Note over V: sv is up, and the run ends when the guest powers off
+  else the console's first bytes refused
+    G->>F: the kernel's first line on hvc0
+    F--xG: port 0 is closed#59; the buffer is never given back
+    Note over G: the console write waits, interrupts off: no init, no sv
+    Note over V: ten seconds and no ask
+    V->>F: the run is ended, status 3
+  end
+```
+
 ## 9) Garden.app by itself
 
 `host/macos/package.sh` makes `_build/release/Garden.app`, the app a

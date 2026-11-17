@@ -405,6 +405,24 @@ anywhere: no packages, no init system, no shell inside the image.
     never shows the kernel's own power-off line; `sv`'s lines always
     arrive. The kernel has no console yet when it opens one for init,
     so `sv` opens `/dev/console` itself (sv/main.c, `console_open`).
+  - A run whose `sv` has not asked for the time ten seconds after the
+    VM started is ended by `vzrun`, with `agent=1` as well: `vzrun: sv
+    has not asked for the time 10 s after the VM started: the guest
+    stalled before sv was up, and the run is ended (docs/vzrun.md 8)`,
+    status 3. `vzrun` knows that `sv` is not up, not why. When that
+    line is all a boot printed, not a line of the kernel's before it,
+    ask the Mac's log, with the command of docs/vzrun.md 8. With
+    `VirtioConsoleDevice: Cannot transmit data for closed port id 0.`
+    there at the boot's time, Virtualization.framework refused the
+    kernel's first bytes and the kernel waits for them for ever, which
+    happened to three of 4,242 VMs in a morning, the Mac busy. That is
+    before init, so a change to what runs from init on, `sv`, the cell
+    runtime or a cell, did not do it, and the boot is run again; a
+    change to what runs before, the kernel, its configuration or its
+    line, or `vzrun`'s devices, may have moved how often it happens,
+    which only a count of boots shows. Without that line the guest
+    lost its console or hung before it another way, and that is the
+    change's to explain.
 - **Garden.app by itself** (docs/vzrun.md 9). `host/macos/package.sh`,
   after a `make`, writes `_build/release/Garden.app`: the bundle with a
   kernel, a loader (`_build/loader.cpio`, `sv` alone) and a first disk

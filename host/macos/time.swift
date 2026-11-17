@@ -60,6 +60,14 @@ final class TimePort {
         }
     }
 
+    // Whether sv has asked. It asks at its start, before any cell runs, so
+    // a guest that has not is one whose sv is not up (main.swift, startVM).
+    func hasAsked() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return asked
+    }
+
     // The Mac's clock may have moved against the guest's.
     func notice() {
         send(ask: [UInt8](repeating: 0, count: 8))
