@@ -1359,9 +1359,19 @@ flowchart TB
     spawned cell's table, whatever `.` the name holds (section 4,
     "Actors"; A8g). So two cells started of one binary share
     it, as they share the heap, under its single-writer convention
-    (docs/m2.md 1): two of them that both commit break the store, which
-    has one writer; two cells spawned under one name cannot both live,
-    since a spawn under a live cell's name is `None`. A root that is an
+    (docs/m2.md 1): each has a writer of its own over the store's pages
+    and nothing orders the two, so two of them that both commit can
+    break the store, leaving a table the next start cannot read; two
+    cells spawned under one name cannot both live, since a spawn under a
+    live cell's name is `None`. The runtime writes the store at a first
+    start too, before `main`: the open formats a store of zeros, and a
+    start that finds no object for a root makes one and commits its
+    entry. So of two cells that start at once on an empty store, one
+    may end at its start, with a line that says the table cannot be
+    read or root 0 cannot become a tree; one that finds root 0 made a
+    tree by the other since it looked takes that tree and goes on. What
+    orders the two is the single-writer lease docs/m2.md 1 leaves for
+    later. A root that is an
     object of two cells started of one binary is shared more closely
     still (A8b): the two cells
     open the one space the table names and map its blocks live, so each
@@ -1372,8 +1382,9 @@ flowchart TB
     its end now; two that grow it at once may grow the space past the
     root's run, whose blocks past it are never mapped and which the
     next start opens while the value fits the run; and two that start
-    at once on a table that names no object each make one, of which the
-    table keeps the later.
+    at once on a table that names no object, when neither ends there,
+    each make one and commits its entry, two commits nothing orders:
+    the table names one of the two, or is left unreadable as above.
   - **Where it is kept.** A root of a fixed-size type is an entry in
     one key-value table per instance (docs/kv.md), keyed by its name:
     read before `main`, read and written as plain memory, written back
