@@ -12,6 +12,7 @@
  * Moved; what it finds is one line each in the format of lang.md section
  * 5. */
 #include <string.h>
+#include "lang/co.h"
 #include "lang/stacks.h"
 
 static const struct node* at(const struct stacks* st, uint32_t n) {
@@ -47,6 +48,24 @@ static int root_overlap(struct root a, struct root b) {
 
 static int root_eq(struct root a, struct root b) {
     return a.kind == b.kind && a.id == b.id;
+}
+
+/* Whether r is a global or a persistent root that can shrink (struct
+ * stacks, shrinkable). It lives for the program, so no scope's exit ends
+ * what is rooted in it: a shrink of it anywhere is checked against what
+ * may hold a reference into it then, the bindings of the function that
+ * shrinks it and those of every function on the way to it (global_note,
+ * call_globals). A reference into one is held only where those show
+ * it: by a reference binding, an argument or a result, never inside a
+ * value, another global or what a ref parameter reaches (store_check,
+ * walk_cons, root_join, walk_call_fn; a var reference stays within the
+ * root it was bound with, walk_assign). */
+static int global_shrinks(const struct stacks* st, struct root r) {
+    return r.kind == R_DEF && st->shrinkable[r.id] != 0;
+}
+
+static uint64_t global_bit(const struct stacks* st, uint32_t d) {
+    return 1ull << (st->shrinkable[d] - 1);
 }
 
 /* ref T, view T, opt of those: a reference value (lang/types.c). */
@@ -102,14 +121,36 @@ static uint32_t rank_of(const struct stacks* st, struct root r) {
     }
 }
 
+static const char* root_name(const struct stacks* st, struct root r, char* buf);
+
 /* The shorter-lived of two roots: what a value holding both is bounded by;
- * two fields of one binding are the binding. */
+ * two fields of one binding are the binding. A global that can shrink is
+ * kept over static data and a global that cannot, which outlive it, and a
+ * reference that may be into it or into another root is E021: one root
+ * cannot say both, and a shrink of the one it does not say would miss it
+ * (global_shrinks). */
 static struct root root_join(const struct stacks* st, struct root a, struct root b) {
     if (a.kind == R_NONE) {
         return b;
     }
     if (b.kind == R_NONE) {
         return a;
+    }
+    if (global_shrinks(st, a) || global_shrinks(st, b)) {
+        struct root g = global_shrinks(st, a) ? a : b;
+        struct root o = global_shrinks(st, a) ? b : a;
+        if (root_eq(g, o) || o.kind == R_STATIC || (o.kind == R_DEF && !global_shrinks(st, o))) {
+            return g;
+        }
+        char x[TYPE_STR_MAX];
+        char y[TYPE_STR_MAX];
+        check_error(
+            st->ck,
+            E_ROOT,
+            "RootEscapes",
+            "%s joined with %s",
+            root_name(st, g, x),
+            root_name(st, o, y));
     }
     if (a.kind == b.kind && a.id == b.id && a.field != b.field) {
         a.field = 0;
@@ -565,13 +606,14 @@ static void escape_check(
 /* A value stored where "where" is, whose storage is rooted at dest and
  * declared as decl: a pinned copy goes nowhere; a reference into a link
  * field, and a construction holding one, must share the destination's
- * root; anything else must not outlive the destination, and a reference
- * goes through no wide destination (join_into), which may be another
- * root. A reference stored anywhere but a binding is lent, since no
- * binding shows it: into another root's storage, and into its own root's
- * but as a link, an offset whose target lies in the same array, which
- * goes with it. A reference made from the storage, ref x.f or map x.m,
- * stored into it would dangle once that part shrinks. */
+ * root; a reference into a global that can shrink goes into no storage
+ * (global_shrinks); anything else must not outlive the destination, and
+ * a reference goes through no wide destination (join_into), which may be
+ * another root. A reference stored anywhere but a binding is lent, since
+ * no binding shows it: into another root's storage, and into its own
+ * root's but as a link, an offset whose target lies in the same array,
+ * which goes with it. A reference made from the storage, ref x.f or map
+ * x.m, stored into it would dangle once that part shrinks. */
 static void store_check(
     struct stacks*   st,
     struct root      dest,
@@ -609,6 +651,10 @@ static void store_check(
             where);
         return;
     }
+    if (global_shrinks(st, v->root) && !is_link_type(st, decl)) {
+        check_error(st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, v->root, x), where);
+        return;
+    }
     if (is_link_type(st, decl) && is_ref_type(st, v->type) && v->root.kind != R_NONE) {
         if (v->wide) {
             check_error(st->ck, E_LINK, "Link", "%s may be in another root than %s", what, where);
@@ -638,8 +684,37 @@ static void store_check(
  * to resolve it against a storage the callee cannot name. A result that
  * may reach more than one root (join_into) kept only one of them: it may
  * be rooted in any ref parameter, and a call's result is wide (call_root). */
+/* A result of the instance being walked that may be a reference into
+ * global d, which can shrink: rooted in d, so that a call's result is
+ * (call_root). One beside a reference rooted in a parameter, or in
+ * another such global, would be rooted in that alone and lose d, as a
+ * join would (root_join): E021. */
+static void result_global(struct stacks* st, struct ginfo* gi, uint32_t d) {
+    char x[TYPE_STR_MAX];
+    char y[TYPE_STR_MAX];
+    root_name(st, root_of(R_DEF, d), x);
+    if (global_shrinks(st, root_of(R_DEF, gi->res_def)) && gi->res_def != d) {
+        check_error(
+            st->ck,
+            E_ROOT,
+            "RootEscapes",
+            "%s joined with %s",
+            x,
+            root_name(st, root_of(R_DEF, gi->res_def), y));
+    }
+    for (uint32_t b = 1; gi->res_mask != 0 && b < st->bind_count; b++) {
+        const struct wbind* wb = &st->binds[b];
+        if (wb->kind == WB_PARAM_REF && wb->param < 32 && ((gi->res_mask >> wb->param) & 1)) {
+            check_error(st->ck, E_ROOT, "RootEscapes", "%s joined with %s", x, bind_name(st, b, y));
+            break;
+        }
+    }
+    gi->res_def = d;
+}
+
 static void return_check(struct stacks* st, const struct xr* v, uint32_t floor, const char* what) {
     char x[TYPE_STR_MAX];
+    char y[TYPE_STR_MAX];
     if (v->pinned) {
         check_error(
             st->ck,
@@ -667,13 +742,37 @@ static void return_check(struct stacks* st, const struct xr* v, uint32_t floor, 
             }
             return;
         case R_DEF:
-            if (floor == 0 && (gi->res_def == 0 || st->ck->defs[v->root.id].kind == D_GLOBAL)) {
+            if (floor != 0) {
+                /* a block's result is rooted in its parameter where it is
+                 * called (walk_call_block), which a shrink of the global
+                 * there would miss (global_shrinks) */
+                if (global_shrinks(st, v->root)) {
+                    check_error(
+                        st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, v->root, x), what);
+                }
+                return;
+            }
+            if (global_shrinks(st, v->root)) {
+                result_global(st, gi, v->root.id);
+            } else if (
+                !global_shrinks(st, root_of(R_DEF, gi->res_def))
+                && (gi->res_def == 0 || st->ck->defs[v->root.id].kind == D_GLOBAL))
+            {
                 gi->res_def = v->root.id;
             }
             return;
         case R_BIND: {
             const struct wbind* wb = &st->binds[v->root.id];
             if (floor == 0 && wb->kind == WB_PARAM_REF) {
+                if (global_shrinks(st, root_of(R_DEF, gi->res_def))) {
+                    check_error(
+                        st->ck,
+                        E_ROOT,
+                        "RootEscapes",
+                        "%s joined with %s",
+                        root_name(st, root_of(R_DEF, gi->res_def), x),
+                        bind_name(st, v->root.id, y));
+                }
                 gi->res_mask |= 1u << wb->param;
                 /* a join kept one root: the result may be any parameter's */
                 for (uint32_t b = 1; v->wide && b < st->bind_count; b++) {
@@ -728,6 +827,60 @@ static uint64_t shrink_of(const struct stacks* st, uint32_t g, uint32_t k) {
     return gi->shrinks == 0 ? 0 : st->shrinks[gi->shrinks - 1 + k];
 }
 
+/* A value evaluated before the rest of its form, a reference into a
+ * global that can shrink, r: held until the form is done (st->gheld), as
+ * held_get holds a binding: an argument while the later ones and the
+ * call's blocks are walked (walk_args), a value printed or returned
+ * beside later ones, the bytes a load reads before its offset. A shrink
+ * of the global then (global_note) and a suspension point (wait_check)
+ * are refused. */
+static void global_hold(struct stacks* st, struct root r) {
+    if (global_shrinks(st, r)) {
+        st->gheld |= global_bit(st, r.id);
+    }
+}
+
+/* What a value evaluated before the rest of its form holds: a reference
+ * its global, and with in_place a variable-size value read where it is,
+ * which is a view of its place until it is used. A fixed-size value is
+ * copied when it is evaluated and holds nothing. */
+static void hold_value(struct stacks* st, const struct xr* v, int in_place) {
+    if (is_ref_type(st, v->type)) {
+        global_hold(st, v->root);
+    } else if (in_place && is_varsize(st, v->type)) {
+        global_hold(st, v->place);
+    }
+}
+
+/* Instance st->inst shrinks global d, itself or by a call: noted in its
+ * summary, which a call of it makes where the call is (call_globals),
+ * and refused while a value evaluated before it holds a reference into it
+ * (global_hold).
+ * Decision: a block may not shrink a global, since the function it is
+ * given to may hold a reference into it across the call, and neither
+ * sees the other's half. */
+static void global_note(struct stacks* st, uint32_t d) {
+    if (st->gheld & global_bit(st, d)) {
+        char x[TYPE_STR_MAX];
+        check_error(
+            st->ck,
+            E_SHRUNK,
+            "Shrunk",
+            "%s under a reference into it held elsewhere",
+            root_name(st, root_of(R_DEF, d), x));
+    }
+    if (st->gnode != st->inst) {
+        char x[TYPE_STR_MAX];
+        check_error(
+            st->ck,
+            E_SHRUNK,
+            "Shrunk",
+            "%s in a block, which the function it is given to does not see",
+            root_name(st, root_of(R_DEF, d), x));
+    }
+    st->ginfo[st->inst].globals |= global_bit(st, d);
+}
+
 /* What a shrink names in its message: its place as written, or the root
  * it reaches for a value that is no place, such as Some (ref b). */
 static void shrunk_text(const struct stacks* st, uint32_t n, struct root r, char* buf) {
@@ -749,7 +902,9 @@ static void shrunk_text(const struct stacks* st, uint32_t n, struct root r, char
  * against the references rooted in that field or in the whole. Decision:
  * the value is refused without looking inside, since what was stored into
  * it is not tracked through loops; the rule is lang.md 2's "as it treats
- * a scope's exit" for a scope that ends at the trim. With along, a
+ * a scope's exit" for a scope that ends at the trim. A global's shrink
+ * looks at every binding and at no value, which holds no reference into
+ * it (global_shrinks). With along, a
  * reference rooted there goes with the capability instead, into an in
  * field (move_check): it is dead from here, as a moved binding is, and a
  * use of it is E027. A shrink of what a parameter reaches goes into the
@@ -774,6 +929,9 @@ static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n, int
         return;
     }
     shrink_note(st, r);
+    if (global_shrinks(st, r)) {
+        global_note(st, r.id);
+    }
     if (r.kind == R_BIND && (lent_get(st, r.id) || held_get(st, r.id))) {
         shrunk_text(st, n, r, x);
         check_error(st->ck, E_SHRUNK, "Shrunk", "%s under a reference into it held elsewhere", x);
@@ -785,16 +943,19 @@ static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n, int
             continue; /* a dead binding is no live reference */
         }
         /* a wide reference kept the shortest-lived of the roots it may
-         * reach: the others live at least as long (join_into) */
-        int reach =
-            root_overlap(wb->root, r) || (wb->wide && rank_of(st, r) <= rank_of(st, wb->root));
+         * reach: the others live at least as long (join_into), but for a
+         * global that can shrink, which a join or a function's result
+         * keeps when it may be one (root_join, result_global) */
+        int reach = root_overlap(wb->root, r)
+                 || (wb->wide && r.kind != R_DEF && rank_of(st, r) <= rank_of(st, wb->root));
         if (along && is_ref_type(st, wb->type) && reach) {
             moved_set(st, b, 1);
             wb->moved_at = st->ck->stmt;
             wb->dropped = 0;
             continue;
         }
-        int refs = is_ref_type(st, wb->type) ? reach : has_root(st, wb->type);
+        /* a value holds no reference into a global that can shrink */
+        int refs = is_ref_type(st, wb->type) ? reach : r.kind != R_DEF && has_root(st, wb->type);
         if (refs) {
             shrunk_text(st, n, r, x);
             check_error(st->ck, E_SHRUNK, "Shrunk", "%s under %s", x, bind_name(st, b, y));
@@ -959,6 +1120,7 @@ static void walk_index(struct stacks* st, uint32_t n, struct xr* out) {
         xr_none(out, ntype(st, n)); /* a view into the base */
         out->root = base.place;
         out->place = base.place;
+        out->wide = base.wide; /* a base of either of two places (join_place) */
         return;
     }
     uint32_t through = type_through(st->ck, base.type);
@@ -1005,6 +1167,15 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     uint32_t           saved_need = st->need;
     uint32_t           saved_floor = st->repeat_floor;
     uint32_t           saved_node = st->repeat_node;
+    uint32_t           saved_bfloor = st->block_floor;
+    uint64_t           saved_gheld = st->gheld;
+    /* in a global's initializer (walk_global) the walk is for its roots:
+     * the block's stacks and name are left as the stacks pass has them */
+    int          init = st->inst == 0;
+    struct ginfo saved_gi = *gi;
+    if (init) {
+        gi->walked = 1;
+    }
     if (gi->bdef == 0) {
         gi->bdef = st->ck->def;
         gi->bstmt = st->ck->stmt;
@@ -1018,6 +1189,10 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     uint32_t floor = st->depth;
     st->repeat_floor = floor;
     st->repeat_node = block;
+    /* what the block's outside holds, its bindings and the call's other
+     * arguments, the call that runs the block checks (wait_check) */
+    st->block_floor = floor;
+    st->gheld = 0;
     uint32_t l = ty(st, fn)->a;
     if (b->a == 0 && l != 0) {
         uint32_t pb = bind_new(st, WB_LOCAL, 0, "it", block, ty(st, l)->a, NULL);
@@ -1036,8 +1211,13 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     wscope_pop(st, mark);
     st->repeat_floor = saved_floor;
     st->repeat_node = saved_node;
+    st->block_floor = saved_bfloor;
+    st->gheld = saved_gheld;
     gi->need = st->need;
     gi->walked = 1;
+    if (init) {
+        *gi = saved_gi;
+    }
     st->need = saved_need;
     st->temps = saved_temps;
     st->used = saved_used;
@@ -1064,6 +1244,7 @@ static uint32_t walk_args(
     struct stacks* st, uint32_t first, uint32_t list, struct xr* args, int move, uint32_t* held) {
     uint32_t count = 0;
     char     buf[TYPE_STR_MAX];
+    uint64_t gheld = st->gheld;
     /* Decision: the blocks after the other arguments, as they run: inside
      * the call, every argument evaluated, so that what a block moves or
      * shrinks of its outside meets the arguments moved and held. */
@@ -1089,6 +1270,7 @@ static uint32_t walk_args(
             uint32_t pos = move && pt != 0 && !is_ref_type(st, pt) ? P_VALUE | P_MOVE : P_VALUE;
             xwalk(st, a, pos, &args[count]);
             struct root r = arg_root(st, pt, &args[count]);
+            global_hold(st, r); /* until the call's arguments are evaluated */
             if (held != NULL && move && args[count].wide) {
                 lent_root(st, r, 1); /* every root it may reach, for the scope */
             } else if (held != NULL && move && r.kind == R_BIND && !held_get(st, r.id)) {
@@ -1101,6 +1283,7 @@ static uint32_t walk_args(
             }
         }
     }
+    st->gheld = gheld; /* the call's own shrinks and wait are checked against args */
     return count;
 }
 
@@ -1138,8 +1321,8 @@ static struct root call_root(
 /* A shrink a callee makes of what argument k reaches, made at the call:
  * of field f of the place the argument reaches, or with f 0 of the place
  * as its root has it. Another argument that holds a reference into it,
- * ar its roots (arg_root), is refused, and the caller's bindings as at
- * any shrink (shrunk_check). */
+ * ar its roots (arg_root), is refused, a binding's or a global's that can
+ * shrink, and the caller's bindings as at any shrink (shrunk_check). */
 static void shrink_arg(
     struct stacks*     st,
     uint32_t           a,
@@ -1154,7 +1337,9 @@ static void shrink_arg(
         s.place.field = (uint8_t)f;
     }
     for (uint32_t j = 0; j < na; j++) {
-        if (j != k && s.place.kind == R_BIND && root_overlap(ar[j], s.place)) {
+        if (j != k && (s.place.kind == R_BIND || global_shrinks(st, s.place))
+            && root_overlap(ar[j], s.place))
+        {
             char x[TYPE_STR_MAX];
             shrunk_text(st, a, s.place, x);
             check_error(st->ck, E_SHRUNK, "Shrunk", "%s under argument %u", x, j + 1);
@@ -1227,6 +1412,151 @@ static void call_shrinks(
     }
 }
 
+/* The globals instance g shrinks (its summary, global_note), shrunk where
+ * its call is, as the caller's own shrink would be: refused under an
+ * argument for a ref parameter that reaches into one, which the callee
+ * holds while it shrinks it, and under a live binding of the caller's
+ * that is a reference rooted in one; no value holds such a reference
+ * (global_shrinks). d is the callee, for the message. */
+static void call_globals(
+    struct stacks* st, uint32_t d, uint32_t g, uint32_t list, const struct xr* xa, uint32_t na) {
+    char f[TYPE_STR_MAX];
+    char x[TYPE_STR_MAX];
+    char y[TYPE_STR_MAX];
+    root_name(st, root_of(R_DEF, d), f);
+    for (uint32_t i = 0; i < st->ck->prog_count; i++) {
+        uint32_t    gd = st->ck->prog[i];
+        struct root r = root_of(R_DEF, gd);
+        if (!global_shrinks(st, r) || (global_bit(st, gd) & st->ginfo[g].globals) == 0) {
+            continue;
+        }
+        global_note(st, gd);
+        root_name(st, r, x);
+        int      found = 0;
+        uint32_t l = list;
+        for (uint32_t k = 0; k < na && !found; k++) {
+            uint32_t pt = l != 0 ? ty(st, l)->a : 0;
+            if (l != 0) {
+                l = ty(st, l)->b;
+            }
+            if (pt != 0 && is_ref_type(st, pt) && root_eq(ref_root(st, &xa[k]), r)) {
+                check_error(st->ck, E_SHRUNK, "Shrunk", "%s under argument %u, by %s", x, k + 1, f);
+                found = 1;
+            }
+        }
+        for (uint32_t b = 1; b < st->bind_count && !found; b++) {
+            const struct wbind* wb = &st->binds[b];
+            if (wb->kind == WB_BLOCK || moved_get(st, b)) {
+                continue;
+            }
+            if (is_ref_type(st, wb->type) && root_eq(wb->root, r)) {
+                check_error(
+                    st->ck, E_SHRUNK, "Shrunk", "%s under %s, by %s", x, bind_name(st, b, y), f);
+                found = 1;
+            }
+        }
+    }
+}
+
+/* A suspension point (lang.md 4, "Suspension points are words"): in a
+ * program that starts a coroutine, another may run here and shrink a
+ * global, and no binding of the function that shrinks it shows what this
+ * one holds. So a live reference into a global that can shrink is E022
+ * here, and so is an argument of the suspending call that reaches into
+ * one, which the callee may hold across its own (list and xa its
+ * parameters and arguments, na 0 for a word). Decision: whether any
+ * function shrinks the global is not asked: the reference is taken again
+ * after the suspension point; and no value holds one (global_shrinks).
+ * Held too is what a value evaluated before the suspension point in the
+ * same form reaches (global_hold). In a block, only the block's own
+ * bindings and holds are checked: the call that runs it suspends with
+ * it, and checks its outside there. */
+static void wait_check(struct stacks* st, uint32_t list, const struct xr* xa, uint32_t na) {
+    char x[TYPE_STR_MAX];
+    char y[TYPE_STR_MAX];
+    if (!st->has_go) {
+        return;
+    }
+    for (uint32_t k = 0; k < na; k++) {
+        uint32_t pt = list != 0 ? ty(st, list)->a : 0;
+        if (list != 0) {
+            list = ty(st, list)->b;
+        }
+        struct root r = arg_root(st, pt, &xa[k]);
+        if (global_shrinks(st, r)) {
+            check_error(
+                st->ck,
+                E_SHRUNK,
+                "Shrunk",
+                "%s under argument %u across a suspension point",
+                root_name(st, r, x),
+                k + 1);
+            return;
+        }
+    }
+    for (uint32_t i = 0; st->gheld != 0 && i < st->ck->prog_count; i++) {
+        struct root r = root_of(R_DEF, st->ck->prog[i]);
+        if (global_shrinks(st, r) && (st->gheld & global_bit(st, r.id))) {
+            check_error(
+                st->ck,
+                E_SHRUNK,
+                "Shrunk",
+                "%s under a reference into it held elsewhere across a suspension point",
+                root_name(st, r, x));
+            return;
+        }
+    }
+    for (uint32_t b = 1; b < st->bind_count; b++) {
+        const struct wbind* wb = &st->binds[b];
+        if (wb->depth < st->block_floor) {
+            continue; /* the outside of a block: checked at the call that runs it */
+        }
+        if (wb->kind != WB_BLOCK && !moved_get(st, b) && is_ref_type(st, wb->type)
+            && global_shrinks(st, wb->root))
+        {
+            check_error(
+                st->ck,
+                E_SHRUNK,
+                "Shrunk",
+                "%s under %s across a suspension point",
+                root_name(st, wb->root, x),
+                bind_name(st, b, y));
+            return;
+        }
+    }
+}
+
+/* Whether a result of type t is, or has among its results, a value that
+ * holds references: a function that builds one from a reference argument
+ * puts that reference inside a value. */
+static int holds_value(struct stacks* st, uint32_t t) {
+    if (ty(st, t)->kind != TY_TUPLE) {
+        return !is_ref_type(st, t) && has_root(st, t);
+    }
+    for (uint32_t l = ty(st, t)->a; l != 0; l = ty(st, l)->b) {
+        if (!is_ref_type(st, ty(st, l)->a) && has_root(st, ty(st, l)->a)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether a result of type t is, or has among its results, a reference or
+ * a value that holds one: has_root does not look into a tuple of results,
+ * whose elements are bound by name each with the tuple's root (walk_let),
+ * so a call's root is kept for one (walk_call_fn, walk_call_block). */
+static int result_refs(struct stacks* st, uint32_t t) {
+    if (ty(st, t)->kind != TY_TUPLE) {
+        return is_ref_type(st, t) || has_root(st, t);
+    }
+    for (uint32_t l = ty(st, t)->a; l != 0; l = ty(st, l)->b) {
+        if (is_ref_type(st, ty(st, l)->a) || has_root(st, ty(st, l)->a)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* A call of a function of the program, through the instance check left on
  * the node; a declaration's reference result is rooted in static data.
  * Decision: that is the one trust the checker extends, to a function
@@ -1240,8 +1570,14 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
     uint32_t  na = walk_args(st, args, list, xa, 1, held);
     int       body = g != 0 && at(st, st->ck->defs[d].node)->c != 0;
     call_shrinks(st, args, list, xa, na, body ? g : 0, held);
+    if (body && st->ginfo[g].globals != 0) {
+        call_globals(st, d, g, list, xa, na);
+    }
+    if (g != 0 && st->co->suspends[g]) {
+        wait_check(st, list, xa, na);
+    }
     xr_none(out, ntype(st, n));
-    if (!is_ref_type(st, out->type) && !has_root(st, out->type)) {
+    if (!result_refs(st, out->type)) {
         return;
     }
     if (g == 0 || at(st, st->ck->defs[d].node)->c == 0) {
@@ -1250,6 +1586,17 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
         out->root = call_root(st, g, xa, na, &out->wide);
     }
     out->place = out->root;
+    if (global_shrinks(st, out->root) && holds_value(st, out->type)) {
+        char x[TYPE_STR_MAX];
+        char f[TYPE_STR_MAX];
+        check_error(
+            st->ck,
+            E_ROOT,
+            "RootEscapes",
+            "%s -> the result of %s",
+            root_name(st, out->root, x),
+            root_name(st, root_of(R_DEF, d), f));
+    }
 }
 
 /* A call through a fn-typed parameter: the block is the caller's, so its
@@ -1263,8 +1610,17 @@ static void walk_call_block(
     uint32_t  list = ty(st, st->binds[b].type)->a;
     uint32_t  na = walk_args(st, args, list, xa, 1, held);
     call_shrinks(st, args, list, xa, na, 0, held);
+    /* the block this instance was given for b, the k-th fn-typed parameter */
+    uint32_t k = 0;
+    for (uint32_t p = 1; p < b; p++) {
+        k += st->binds[p].kind == WB_BLOCK;
+    }
+    uint32_t block = k < FN_BLOCKS_MAX ? st->ck->gnodes[st->inst].blocks[k] : 0;
+    if (block != 0 && st->co->suspends[block_gnode(st->ck, block)]) {
+        wait_check(st, list, xa, na);
+    }
     xr_none(out, ntype(st, n));
-    if (is_ref_type(st, out->type) || has_root(st, out->type)) {
+    if (result_refs(st, out->type)) {
         out->root = root_of(R_BIND, b);
         out->place = out->root;
     }
@@ -1278,8 +1634,13 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     xr_none(out, ntype(st, n));
     switch (bi->special) {
         case SB_PUSH: {
+            /* the new element's slot is taken before its value is built
+             * (lang/emit.c): the buffer is held while the value is evaluated */
+            uint64_t gheld = st->gheld;
             xwalk(st, args, P_VALUE, &xa[0]);
+            global_hold(st, ref_root(st, &xa[0]));
             xwalk(st, at(st, args)->next, P_SINK | P_MOVE, &xa[1]);
+            st->gheld = gheld;
             uint32_t through = type_through(st->ck, xa[0].type);
             uint32_t elem = type_is_sized(st->ck, through) ? ty(st, through)->a : TY_ERR;
             char     where[TYPE_STR_MAX];
@@ -1328,26 +1689,34 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             }
             return;
         case SB_EMPTY:
-        case SB_PROG:  return; /* prog f: a hash, rooted nowhere; f is no value */
+        case SB_PROG:   return; /* prog f: a hash, rooted nowhere; f is no value */
         case SB_PRINT:
-        case SB_COMMIT:
+        case SB_COMMIT: {
+            /* every argument evaluated before any is used (lang.md 4) */
+            uint64_t gheld = st->gheld;
             for (uint32_t a = args; a != 0; a = at(st, a)->next) {
                 xwalk(st, a, P_VALUE, &xa[0]);
+                hold_value(st, &xa[0], 1); /* a buffer printed is read in place */
             }
+            st->gheld = gheld;
             return;
+        }
         case SB_LOAD: {
             /* the type's words, then the bytes and the offset */
             uint32_t a = args;
             uint32_t prev = 0;
+            uint64_t gheld = st->gheld;
             for (; a != 0 && at(st, a)->next != 0; a = at(st, a)->next) {
                 prev = a;
             }
             if (prev != 0) {
                 xwalk(st, prev, P_VALUE, &xa[0]);
+                hold_value(st, &xa[0], 0);
             }
             if (a != 0) {
                 xwalk(st, a, P_VALUE, &xa[0]);
             }
+            st->gheld = gheld;
             return;
         }
         case SB_CONV:
@@ -1362,9 +1731,12 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         /* the channel and the bytes are used in place; the gift's binding
          * is dead after, and its capability and mapping stay (P_KEPT) */
         uint32_t a = args;
+        uint64_t gheld = st->gheld;
         for (uint32_t i = 0; a != 0 && i < 3; a = at(st, a)->next, i++) {
             xwalk(st, a, i == 2 ? P_VALUE | P_MOVE | P_KEPT : P_VALUE, &xa[i]);
+            hold_value(st, &xa[i], 0); /* the bytes, while the gift is evaluated */
         }
+        st->gheld = gheld;
         return;
     }
     if (strcmp(bi->name, "encode") == 0 || strcmp(bi->name, "store") == 0) {
@@ -1403,9 +1775,13 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         xwalk(st, at(st, args)->next, P_VALUE | P_MOVE, &xa[1]);
         place_text(st, at(st, args)->next, buf, 0);
         copied_check(st, &xa[1], "the message");
+        wait_check(st, 0, NULL, 0);
         return;
     }
     uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0, NULL);
+    if (strcmp(bi->name, "recv") == 0) {
+        wait_check(st, 0, NULL, 0);
+    }
     if ((strcmp(bi->name, "map") == 0 && na == 1)
         || (strcmp(bi->name, "displaymap") == 0 && na == 2))
     {
@@ -1495,8 +1871,10 @@ static uint32_t cons_binding(
  * reference placed in a ref field makes the construction carry its root.
  * A view placed in an in field is rooted in the binding the construction
  * moves into the handle's field, or it is E021, and is the record's own,
- * so it carries no root (lang.md 2, "Binding and references"). Decision:
- * the handle fields in fields name are walked after the rest, so that the
+ * so it carries no root (lang.md 2, "Binding and references"). A
+ * reference into a global that can shrink goes into no field but a link
+ * (global_shrinks). Decision: the handle fields in fields name are
+ * walked after the rest, so that the
  * views given to them are read before the handles' moves take every view
  * rooted in them along (P_ALONG). A field's reference holds its root while
  * the value is built (held_get), so that a later field's shrink of it is
@@ -1561,6 +1939,21 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                         tok_len(st->ck, f),
                         tok_text(st->ck, f));
                 }
+                continue;
+            }
+            if (global_shrinks(st, v.root) && !is_link_type(st, ft)) {
+                uint32_t rec = st->ck->defs[d].tok;
+                uint32_t f = at(st, p != 0 ? p : a)->tok;
+                check_error(
+                    st->ck,
+                    E_ROOT,
+                    "RootEscapes",
+                    "%s -> %.*s.%.*s",
+                    root_name(st, v.root, buf),
+                    tok_len(st->ck, rec),
+                    tok_text(st->ck, rec),
+                    tok_len(st->ck, f),
+                    tok_text(st->ck, f));
                 continue;
             }
             if (is_link_type(st, ft) && is_ref_type(st, v.type) && v.root.kind != R_NONE) {
@@ -1659,13 +2052,27 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             uint32_t  list = sig != TY_ERR ? ty(st, sig)->a : 0;
             uint32_t  na = walk_args(st, args, list, xa, 1, held);
             int       go = st->ck->u->toks[e->tok].kind == T_GO;
+            uint32_t  g = st->ck->ninst[n];
             xr_none(out, ntype(st, n));
+            /* an await's result is rooted nowhere, and the coroutine holds it
+             * from its return until then: no reference into a global that
+             * can shrink is a coroutine's result (wait_check) */
+            if (go && g != 0 && global_shrinks(st, root_of(R_DEF, st->ginfo[g].res_def))) {
+                char x[TYPE_STR_MAX];
+                check_error(
+                    st->ck,
+                    E_ROOT,
+                    "RootEscapes",
+                    "%s -> the coroutine's result",
+                    root_name(st, root_of(R_DEF, st->ginfo[g].res_def), x));
+            }
             /* Decision: a coroutine borrows nothing. Its frame lasts until
              * it returns, which nothing where it was started bounds:
              * dropping its task cancels it, and a canceled coroutine still
              * runs to its return (lang.md 4, "Structured"). So no argument
-             * of go holds a reference rooted in a binding, a parameter or a
-             * temporary, nor is a block, which reads the starter's frame,
+             * of go holds a reference rooted in a binding, a parameter, a
+             * temporary or a global that can shrink (wait_check), nor is a
+             * block, which reads the starter's frame,
              * and a function's result keeps what it mapped (P_KEPT); a
              * coroutine reads what it was given as a value, a handle moved
              * or cloned in, which it maps itself. A spawn's arguments are
@@ -1684,11 +2091,16 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                                 || has_root(st, xa[k].type);
                 if (go && at(st, a)->kind == N_BLOCK) {
                     check_error(st->ck, E_ROOT, "RootEscapes", "a block -> the coroutine");
-                } else if (go && refs && (r.kind == R_BIND || r.kind == R_TEMP)) {
+                } else if (
+                    go && refs && (r.kind == R_BIND || r.kind == R_TEMP || global_shrinks(st, r)))
+                {
                     char x[TYPE_STR_MAX];
                     check_error(
                         st->ck, E_ROOT, "RootEscapes", "%s -> the coroutine", root_name(st, r, x));
                 }
+            }
+            if (!go) {
+                wait_check(st, 0, NULL, 0); /* spawn waits for the cell's start */
             }
             if (st->ck->u->toks[e->tok].kind == T_SPAWN && sig != TY_ERR) {
                 spawn_params(st, n, sig);
@@ -1716,6 +2128,41 @@ static void join_into(struct stacks* st, struct xr* out, const struct xr* v) {
         }
         out->link = v->link;
     }
+}
+
+/* An if, a match or a select is the storage of whichever branch ran where
+ * the emitter takes the value by address, a variable-size one (a slice of
+ * it) or a Memory capability (map): its storage is the join of every
+ * branch's, a place, a block's value or a new value on a temporary, wide
+ * where they differ, as a reference's root is (join_into), and a global
+ * that can shrink joins only what outlives it (root_join). Decision: a
+ * fixed-size value is copied where it is chosen, and joins nothing; and
+ * the choice is joined whatever is made of it, so that a growable global
+ * chosen beside other storage is refused even where it is only read. A
+ * branch with no storage joins nothing, nor does one that never yields
+ * (a return, a panic), whose temporary the choice never is (lang/emit.c).
+ * first is the first branch that has storage. */
+static int by_address(struct stacks* st, uint32_t t) {
+    return t != TY_ERR && (is_varsize(st, t) || tinfo_get(st, t, 0)->has_mem);
+}
+
+static int yields_place(const struct xr* v) {
+    return v->place.kind != R_NONE && v->type != TY_NEVER;
+}
+
+static void join_place(struct stacks* st, struct xr* out, const struct xr* v, int first) {
+    if (!yields_place(v)) {
+        return;
+    }
+    if (first || out->place.kind == R_NONE || out->type == TY_NEVER) {
+        out->place = v->place;
+        out->wide |= v->wide;
+        return;
+    }
+    if (!root_eq(out->place, v->place) || out->place.field != v->place.field || v->wide) {
+        out->wide = 1;
+    }
+    out->place = root_join(st, out->place, v->place);
 }
 
 static void walk_branch(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
@@ -1746,11 +2193,15 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
     moved_save(st, acc);
     xwalk(st, e->b, pos, out);
     wscope_pop(st, mark);
+    int place = by_address(st, ntype(st, n));
     out->is_place = 0;
     moved_branch(st, snap, acc);
     if (e->c != 0) {
         walk_branch(st, e->c, pos, &b);
         join_into(st, out, &b);
+        if (place) {
+            join_place(st, out, &b, 0);
+        }
         moved_branch(st, snap, acc);
     }
     moved_join(st, acc);
@@ -1809,6 +2260,7 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     uint64_t           snap[SCOPE_MAX / 64];
     uint64_t           acc[SCOPE_MAX / 64];
     int                consumed = 0;
+    int                first = 1;
     xwalk(st, e->a, P_VALUE, &s);
     xr_none(out, ntype(st, n));
     moved_save(st, snap);
@@ -1824,6 +2276,10 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         xwalk(st, at(st, arm)->b, pos, &v);
         wscope_pop(st, mark);
         join_into(st, out, &v);
+        if (by_address(st, ntype(st, n)) && yields_place(&v)) {
+            join_place(st, out, &v, first);
+            first = 0;
+        }
         moved_branch(st, snap, acc);
     }
     moved_join(st, acc);
@@ -1832,6 +2288,7 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
 /* The channels and the values sent are evaluated before any case runs,
  * then one body; the sent values are taken by their send. */
 static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
+    int      first = 1;
     uint64_t snap[SCOPE_MAX / 64];
     uint64_t acc[SCOPE_MAX / 64];
     xr_none(out, ntype(st, n));
@@ -1847,6 +2304,13 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             }
         }
     }
+    int waits = 1; /* a select without default suspends */
+    for (uint32_t c = at(st, n)->a; c != 0; c = at(st, c)->next) {
+        waits &= at(st, c)->a != 0;
+    }
+    if (waits) {
+        wait_check(st, 0, NULL, 0);
+    }
     moved_save(st, snap);
     moved_save(st, acc);
     for (uint32_t c = at(st, n)->a; c != 0; c = at(st, c)->next) {
@@ -1861,6 +2325,10 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
         xwalk(st, cs->c, pos, &v);
         wscope_pop(st, mark);
         join_into(st, out, &v);
+        if (by_address(st, ntype(st, n)) && yields_place(&v)) {
+            join_place(st, out, &v, first);
+            first = 0;
+        }
         moved_branch(st, snap, acc);
     }
     moved_join(st, acc);
@@ -1887,6 +2355,7 @@ static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
         if (ty(st, v.type)->kind == TY_RCHAN) {
             it = ty(st, v.type)->a;
             x.type = it;
+            wait_check(st, 0, NULL, 0); /* each receive, the body's bindings gone */
         } else if (type_is_sized(st->ck, type_through(st->ck, v.type))) {
             uint32_t decl = ty(st, type_through(st->ck, v.type))->a;
             part_read(st, &v, decl, n, &x);
@@ -2035,12 +2504,16 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     struct xr          v;
     xr_none(out, ntype(st, n));
     switch (e->kind) {
-        case N_MULTI:
+        case N_MULTI: {
+            uint64_t gheld = st->gheld; /* each value held while the next is evaluated */
             for (uint32_t a = e->a; a != 0; a = at(st, a)->next) {
                 xwalk(st, a, pos, &v);
                 join_into(st, out, &v);
+                hold_value(st, &v, 0);
             }
+            st->gheld = gheld;
             return;
+        }
         case N_AT:
             xwalk(st, e->a, P_VALUE, &v);
             out->is_place = 1;
@@ -2070,6 +2543,7 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
                     item_add(st, 0, a, stack_take(st, 1));
                 }
             }
+            wait_check(st, 0, NULL, 0);
             return;
         case N_ASM:
             for (uint32_t a = e->b; a != 0; a = at(st, a)->next) {
@@ -2189,6 +2663,8 @@ void walk_instance(struct stacks* st, uint32_t g) {
     st->blocks_in_stmt = 0;
     st->repeat_floor = 0;
     st->repeat_node = 0;
+    st->block_floor = 0;
+    st->gheld = 0;
     memset(st->moved, 0, sizeof st->moved);
     memset(st->lent, 0, sizeof st->lent);
     memset(st->held, 0, sizeof st->held);
@@ -2223,6 +2699,50 @@ void walk_instance(struct stacks* st, uint32_t g) {
     wscope_pop(st, mark);
     st->ginfo[g].need = st->need;
     st->ginfo[g].walked = 1;
+    ck->def = 0;
+    ck->stmt = 0;
+}
+
+/* A global's initializer, walked as a body is, once every instance is
+ * (lang/stacks.c): what it gives the global is checked as a store into
+ * it (store_check), so that no global holds a reference into a global
+ * that can shrink, nor into a temporary. Decision: its temporaries are no
+ * instance's (struct ginfo of graph node 0, walked, records no items): a
+ * global's initializer is emitted in the cell's start, not by the stacks
+ * pass's numbering, and a block given to a call in it takes none either
+ * (walk_block_arg). */
+void walk_global(struct stacks* st, uint32_t d) {
+    struct checker*   ck = st->ck;
+    const struct def* def = &ck->defs[d];
+    uint32_t          init = at(st, def->node)->b;
+    char              name[TYPE_STR_MAX];
+    if (init == 0 || def->type == TY_ERR) {
+        return;
+    }
+    ck->def = d;
+    ck->stmt = 1;
+    st->gnode = 0;
+    st->inst = 0;
+    st->ginfo[0].walked = 1;
+    st->bind_count = 1;
+    st->depth = 1;
+    st->used = 0;
+    st->temps = 0;
+    st->need = 0;
+    st->blocks_in_stmt = 0;
+    st->repeat_floor = 0;
+    st->repeat_node = 0;
+    st->block_floor = 0;
+    st->gheld = 0;
+    memset(st->moved, 0, sizeof st->moved);
+    memset(st->lent, 0, sizeof st->lent);
+    memset(st->held, 0, sizeof st->held);
+    uint32_t  mark = wscope_push(st);
+    struct xr v;
+    xwalk(st, init, P_SINK | P_MOVE, &v);
+    root_name(st, root_of(R_DEF, d), name);
+    store_check(st, root_of(R_DEF, d), 0, def->type, &v, name, name);
+    wscope_pop(st, mark);
     ck->def = 0;
     ck->stmt = 0;
 }

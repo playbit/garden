@@ -135,7 +135,10 @@ int run_program(struct checker* ck, char* after, const char* name, int bld, stru
     uint32_t errors = check(ck);
     if (errors == 0) {
         check_structural(ck);
-        errors = stacks(st, ck, bld ? NULL : out);
+        errors = co_mark(co, ck);
+    }
+    if (errors == 0) {
+        errors = stacks(st, ck, co, bld ? NULL : out);
     }
     if (errors == 0) {
         errors = coroutines(co, ck, st, bld ? NULL : out);
@@ -178,7 +181,10 @@ static uint32_t root_checks(
     }
     if (errors == 0) {
         check_structural(ck);
-        errors = stacks(st, ck, NULL);
+        errors = co_mark(co, ck);
+    }
+    if (errors == 0) {
+        errors = stacks(st, ck, co, NULL);
     }
     if (errors == 0) {
         errors = coroutines(co, ck, st, NULL);

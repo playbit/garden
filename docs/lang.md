@@ -876,6 +876,44 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   call through a `fn`-typed parameter, or of a function without a body,
   shrinks the whole of what each `ref` argument reaches that holds a
   Memory capability or grows.
+- A shrink of a global is the caller's too. A global or a persistent root
+  that can shrink, a variable-size one, which a `trim` or a whole new
+  value resets, or one that holds a Memory capability, which a
+  replacement drops, lives for the program, and the function that shrinks
+  it sees only its own references into it. So a function that shrinks
+  one, itself or by a call, shrinks it at every call of it: the call is
+  refused under a live reference into it, as the shrink would be in the
+  caller (`E022`, `gxs under r, by reset`), and under an argument for a
+  `ref` parameter that reaches into it, which the function holds while
+  it shrinks it (`gxs under argument 1, by f`). A value evaluated before
+  the shrink in the same form holds the global too: an earlier argument
+  of the call a later argument shrinks it in, a reference printed or
+  returned beside a later one, a growable value printed, which is read
+  in place, the bytes a `load` or `sendraw` reads before its last
+  argument, and the buffer `push` takes the new element's slot of before
+  its value is built (`gxs under a reference into it held elsewhere`); a
+  value copied out of the global holds nothing. A block may not shrink a
+  global, since the function it is given to may hold a reference into
+  it across the block's call, and neither sees the other (`gxs in a
+  block, which the function it is given to does not see`).
+- A reference into a global that can shrink is held only where a shrink
+  of the global sees it: by a reference binding, an argument or a
+  result. It goes into no value, no other global, by an assignment or
+  by the global's initializer, and nothing a `ref` parameter reaches,
+  and it is joined with no reference into another
+  root, by a branch or by a function that may return either, since a
+  root says one place; an `if` or a `match` whose value is growable or
+  holds a Memory capability, which the emitter takes by address, is the
+  storage of whichever branch ran, a place, a block's value or a new
+  value on a temporary, and joins them so, however it is used; nor is it
+  a block's result, which the function
+  the block is given to sees rooted in its parameter (`E021`, `gxs ->
+  h.r`, `gxs joined with it`, `gxs -> the result of mk`, `gxs -> the
+  block's result`); static data and a global that cannot
+  shrink outlive it and join it, and a link into the global's own
+  elements is the global's. So a shrink of a global is checked against
+  references and no value, where a shrink of a local is refused under
+  any value that holds references.
 - A reference that went where no binding shows it keeps its root from
   shrinking (`E022`, `m under a reference into it held elsewhere`): one
   stored into the storage of another binding, made before the root too,
@@ -2054,7 +2092,19 @@ fn worker work rchan int, done wchan int = {
   `spawn`, a `select` without `default`, `for` over a channel and calls
   to functions that contain them suspend. Everything else runs to completion, so a
   reader sees every point where another coroutine may have run in
-  between. `sleep` is the one word of this list without a runtime: `sv`
+  between, and may have shrunk a global (section 2, "Binding and
+  references"), which no binding of the function that shrinks it shows.
+  So in a program that starts a coroutine a reference into a global that
+  can shrink is not held across a suspension point, by a binding live
+  there, an argument of the call that suspends or one evaluated before
+  it in the same form (`E022`, `gxs under r across a suspension point`,
+  `gxs under a reference into it held elsewhere across a suspension
+  point`), nor is it a coroutine's result, which its `await` gives
+  rooted nowhere (`gxs -> the coroutine's result`), nor given to `go`,
+  whose coroutine holds
+  it from its start (`E021`, `gxs -> the coroutine`): it is taken again
+  after the suspension point. A program that starts none runs nothing
+  beside `main` while `main` waits. `sleep` is the one word of this list without a runtime: `sv`
   has no timer op, so `sleep` is refused (`E035`) until it has one.
 - **Frames are fixed-size values; stacks are the coroutine's.** A
   coroutine started by `go` compiles to a state machine over a frame that
@@ -2426,15 +2476,30 @@ its root, or through a reference that reaches two, a `var` reference
 retargeted to another root, and a view given to an `in` field that is
 not rooted in the binding the construction moves into the handle's
 field, a reference rooted in a binding stored into the caller's
-storage but as a link: `root -> where`; and an
+storage but as a link: `root -> where`; a reference into a global that
+can shrink stored into a value, another global, by its initializer too,
+or what a `ref` parameter reaches, or a value a function builds from
+one: `gxs -> h.r`, `gxs -> the result of mk`, joined with a reference
+into another root: `gxs joined with it`, and a block's or a coroutine's
+result: `gxs -> the block's result`, `gxs -> the coroutine's result`;
+and an
 argument of `go` that holds a reference, or a block: `m -> the
 coroutine`), `E022 Shrunk` (a `trim`, a `drop`, a move of a Memory
 capability or a whole new value written over one, through a `ref` too,
 and a call of a function that makes one through a `ref` parameter,
 under a live reference rooted in it: `what under binding`, or held by
 another argument of the call: `xs under argument 1`, or through a
-reference that reaches two roots: `r reaches more than one root`; and
-any of those,
+reference that reaches two roots: `r reaches more than one root`; a
+call of a function that shrinks a global, under a live reference into
+it or an argument for a `ref` parameter that reaches into it: `gxs
+under r, by reset`, and a block that shrinks one: `gxs in a block,
+which the function it is given to does not see`; a global that can
+shrink shrunk while a value evaluated before in the same form holds a
+reference into it: `gxs under a reference into it held elsewhere`; a
+reference into a global that can shrink live across a suspension point,
+or an argument of the call that suspends or one evaluated before it
+that reaches into one, in a program that starts a coroutine: `gxs under
+r across a suspension point`; and any of those,
 a capability moved into the field an `in` field names among them, after
 a reference into it went into another value, a store or an argument of
 a call not yet returned, or, one that reaches two roots, any of those

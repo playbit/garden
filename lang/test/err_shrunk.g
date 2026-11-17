@@ -12,6 +12,11 @@
 -- expect: E022 ma:3 Shrunk xs under r
 -- expect: E022 mb:3 Shrunk xs under r
 -- expect: E022 mc:4 Shrunk h under r
+-- expect: E022 tu:4 Shrunk xs under r
+-- expect: E022 ij:5 Shrunk ys under s
+-- expect: E022 im:4 Shrunk m2 under v
+-- expect: E022 ib:5 Shrunk ys under s
+-- expect: E021 iv:3 RootEscapes a temporary -> s
 -- A growable value shrunk under a live reference (lang.md 2): trim
 -- invalidates references into the value, as a scope's exit does, so a
 -- reference rooted in it may not be live at the trim; dropping a Memory
@@ -32,7 +37,13 @@
 -- from a binding it is rooted in the binding, which the arm moves when it
 -- takes a Memory capability too, so that is refused, though r points
 -- into xs (mc): the walk does not know where the binding's references
--- point once it moved.
+-- point once it moved. A reference among a call's two results is rooted
+-- where the call's result is, as one alone would be (tu). An if of two
+-- places is a place of either, wide, when it is sliced (ij) or mapped
+-- (im), a branch written as a block too (ib): a shrink of either is
+-- refused under what was made from it, and a new value beside a place
+-- is a temporary, which a slice of the choice may not outlive (iv); a
+-- branch that returns is no storage of the choice (ir).
 type Item = rec id int, w float;
 fn f = { var xs = buffer Item; push xs Item { 1, 0 }; let r = ref xs[0]; trim xs; r.w = 2; };
 fn g = { var xs = buffer Item; let r = push xs Item { 1, 0 }; trim xs; };
@@ -58,3 +69,11 @@ fn ma = { var xs = buffer Item; push xs Item { 1, 0 }; match (Has { ref xs[0] })
 fn mb = { var xs = buffer Item; push xs Item { 1, 0 }; match has xs[0] { Has r => { trim xs; r.w = 1; }; Nil => {}; }; };
 type Two = enum Carry r ref Item, m cap Memory | Zero;
 fn mc = { var xs = buffer Item; push xs Item { 1, 0 }; let h = Carry { ref xs[0], try memcreate 4096 }; match h { Carry r m => { drop m; trim xs; r.w = 1; }; Zero => {}; }; };
+fn pr x ref Item -> ref Item, int = x, 1;
+fn tu = { var xs = buffer Item; push xs Item { 1, 0 }; let r, k = pr (ref xs[0]); trim xs; r.w = 2; };
+fn ij c bool = { var xs = buffer Item; var ys = buffer Item; push ys Item { 1, 0 }; let s = (if c then xs else ys)[0..1]; trim ys; s[0].w = 2; };
+fn im c bool = { var m1 = try memcreate 4096; var m2 = try memcreate 4096; let v = try map (if c then m1 else m2); m2 = try memcreate 4096; store v 0 (u32 1); };
+fn mkv -> buffer Item = { var v = buffer Item; push v Item { 1, 0 }; v; };
+fn ib c bool = { var xs = buffer Item; var ys = buffer Item; push ys Item { 1, 0 }; let s = (if c then xs else { ys; })[0..1]; trim ys; s[0].w = 2; };
+fn iv c bool = { var xs = buffer Item; push xs Item { 1, 0 }; let s = (if c then xs else mkv ())[0..1]; s[0].w = 2; };
+fn ir c bool, ys buffer Item -> int = { let s = (if c then ys else return 0)[0..1]; s.len; };

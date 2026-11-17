@@ -902,9 +902,35 @@ static void report(struct stacks* st, struct out* out) {
 
 /* ---- the driver -------------------------------------------------------------------- */
 
-uint32_t stacks(struct stacks* st, struct checker* ck, struct out* out) {
+/* The globals and persistent roots that can shrink, each its bit of a
+ * summary (struct stacks, shrinkable), in the program's order. */
+static void shrinkables(struct stacks* st) {
+    struct checker* ck = st->ck;
+    uint32_t        count = 0;
+    memset(st->shrinkable, 0, sizeof(uint8_t) * ck->def_count);
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t          d = ck->prog[i];
+        const struct def* def = &ck->defs[d];
+        if ((def->kind != D_GLOBAL && def->kind != D_PERSIST) || def->state != DS_DONE
+            || def->type == TY_ERR)
+        {
+            continue;
+        }
+        if (is_varsize(st, def->type) || tinfo_get(st, def->type, 0)->has_mem) {
+            st->shrinkable[d] = (uint8_t)(count < 64 ? count + 1 : 64);
+            count++;
+        }
+    }
+}
+
+uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, struct out* out) {
     uint32_t errors = ck->errors;
     st->ck = ck;
+    st->co = co;
+    st->has_go = 0;
+    for (uint32_t e = 1; e < ck->edge_count; e++) {
+        st->has_go |= ck->edges[e].go;
+    }
     memset(st->tinfo, 0, sizeof(struct tinfo) * ck->type_count);
     memset(st->ginfo, 0, sizeof(struct ginfo) * ck->gnode_count);
     memset(st->msg_seen, 0, sizeof(uint8_t) * ck->type_count);
@@ -916,10 +942,18 @@ uint32_t stacks(struct stacks* st, struct checker* ck, struct out* out) {
     walk_defs(st);
     persist_keys(st);
     graph_order(st);
+    shrinkables(st);
     for (uint32_t i = 0; i < st->order_count; i++) {
         uint32_t g = st->order[i];
         if (ck->gnodes[g].kind == G_FN) {
             walk_instance(st, g);
+        }
+    }
+    /* after every instance, whose summaries a call in one reads */
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t d = ck->prog[i];
+        if (ck->defs[d].kind == D_GLOBAL && ck->defs[d].state == DS_DONE) {
+            walk_global(st, d);
         }
     }
     graph_bases(st);

@@ -12,6 +12,8 @@
 #include "lang/check.h"
 #include "lib/kvt.h"
 
+struct co; /* lang/co.h: which instances suspend, marked before this pass */
+
 /* ---- limits ----------------------------------------------------------- */
 
 #define STACKS_MAX      64u        /* data stacks of one program (lang.md 3, "Fixed limits") */
@@ -126,6 +128,7 @@ struct ginfo {
     uint8_t  res_wide; /* a returned reference may reach more than one root (join_into) */
     uint32_t res_mask; /* the ref parameters a returned reference may be rooted in */
     uint32_t shrinks;  /* 1 + its first slot of st->shrinks, a slot a parameter; 0 for none */
+    uint64_t globals;  /* the globals that can shrink it may shrink, a bit each (shrinkable) */
     uint32_t res_def;  /* the global or persistent root one may be rooted in */
     uint32_t base;     /* the first stack of the instance */
     uint32_t need;     /* how many it uses at once */
@@ -161,8 +164,18 @@ struct stacks {
     uint32_t        order_count;
     uint32_t        gstack[GNODES_MAX];     /* the search's explicit stack */
     uint32_t        global_stack[DEFS_MAX]; /* the stack of a global or root, or UINT32_MAX */
-    uint32_t        root_slot[ROOT_SLOTS];  /* the roots by their keys' hash, 0 empty */
-    uint32_t        root_taken[DEFS_MAX];   /* the slots taken, emptied after the check */
+    /* 1 + the bit in a summary (struct ginfo, globals) of a global or a
+     * persistent root that can shrink: variable-size, which a trim or a
+     * whole new value resets, or holding a Memory capability, which a
+     * replacement drops; 0 for any other definition. Decision: the 64th
+     * and later share the last bit, which only joins what they refuse. */
+    uint8_t shrinkable[DEFS_MAX];
+    /* Which instances suspend (co_mark), and whether the program starts a
+     * coroutine, so that another may run at a suspension point. */
+    const struct co* co;
+    uint8_t          has_go;
+    uint32_t         root_slot[ROOT_SLOTS]; /* the roots by their keys' hash, 0 empty */
+    uint32_t         root_taken[DEFS_MAX];  /* the slots taken, emptied after the check */
     /* the walk of one instance */
     struct wbind binds[SCOPE_MAX];
     uint32_t     bind_count;
@@ -180,11 +193,15 @@ struct stacks {
                                            loses it, one bit each (lang/roots.c lent_mark) */
     uint64_t held[SCOPE_MAX / 64];      /* those a reference rooted in is an argument of a call
                                            being walked, until it returns (lang/roots.c held_get) */
-    uint32_t repeat_floor;              /* the scope depth of the innermost loop or block argument,
-                                           0 outside both: a binding below it is their outside */
-    uint32_t repeat_node;               /* that loop's or block's node, for E027's word */
-    uint8_t  take[AST_NODES_MAX / 8];   /* the fields and elements a move takes, leaving None,
-                                           one bit a node (lang/roots.c move_check) */
+    uint64_t gheld;        /* the globals that can shrink a value evaluated before the rest
+                              of its form reaches, a bit each (lang/roots.c global_hold) */
+    uint32_t block_floor;  /* the scope depth of the innermost block argument, 0 outside one:
+                              a binding below it is checked at the call that runs the block */
+    uint32_t repeat_floor; /* the scope depth of the innermost loop or block argument,
+                              0 outside both: a binding below it is their outside */
+    uint32_t repeat_node;  /* that loop's or block's node, for E027's word */
+    uint8_t  take[AST_NODES_MAX / 8]; /* the fields and elements a move takes, leaving None,
+                                         one bit a node (lang/roots.c move_check) */
     /* results */
     uint32_t globals;  /* stacks taken by variable-size globals */
     uint32_t objects;  /* persistent roots that are objects of their own */
@@ -214,13 +231,15 @@ int           is_taken(const struct stacks* st, uint32_t n); /* a part a move ta
 void          msg_check(struct stacks* st, uint32_t t);      /* a message type: flat, described */
 void          handle_check(struct stacks* st, uint32_t t);   /* a wchan T or rchan T met anywhere */
 void          walk_instance(struct stacks* st, uint32_t g);
+void          walk_global(struct stacks* st, uint32_t d); /* a global's initializer, as a store */
 /* The report's name of a graph node: "fn f T=int {main:4}", "block main:4.2". */
 void report_name(struct stacks* st, struct out* out, uint32_t g);
 
-/* Runs the pass over a checked, clean unit: reports every violation of
- * lang.md section 3 as a diagnostic in the format of lang.md section 5 and
- * returns the error count; when it is zero and out is not NULL, prints the
- * stack report to out (lang.md 5, "The stack report"). */
-uint32_t stacks(struct stacks* st, struct checker* ck, struct out* out);
+/* Runs the pass over a checked, clean unit whose suspending instances co
+ * marked (co_mark): reports every violation of lang.md section 3 as a
+ * diagnostic in the format of lang.md section 5 and returns the error
+ * count; when it is zero and out is not NULL, prints the stack report to
+ * out (lang.md 5, "The stack report"). */
+uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, struct out* out);
 
 #endif

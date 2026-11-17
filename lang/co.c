@@ -433,10 +433,10 @@ static void report(struct co* co, struct out* out) {
     }
 }
 
-uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct out* out) {
+uint32_t co_mark(struct co* co, struct checker* ck) {
     uint32_t errors = ck->errors;
     co->ck = ck;
-    co->st = st;
+    co->st = NULL;
     memset(co->direct, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->suspends, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->root, 0, sizeof(uint8_t) * ck->gnode_count);
@@ -461,6 +461,12 @@ uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct
     }
     propagate(co);
     globals_calls(co);
+    return ck->errors - errors;
+}
+
+uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct out* out) {
+    uint32_t errors = ck->errors;
+    co->st = st;
     root_needs(co);
     if (ck->errors == errors && out != NULL) {
         report(co, out);
