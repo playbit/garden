@@ -261,7 +261,9 @@ int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s);
  * nothing never pays for. cell_store: the store, open; cell_store_handle:
  * its space's handle, for cell_commit with whatever belongs in the same
  * transaction. Two cells of one binary share it, as they share the heap,
- * under the same single-writer convention (docs/m2.md 1). */
+ * under the same single-writer convention (docs/m2.md 1), unless the binary
+ * says that its store has one writer, which sv then holds every start of
+ * it to (cell/sys.h, SYS_BINARY_ONE_WRITER; docs/kv.md 5). */
 struct kv* cell_store(void);
 int64_t    cell_store_handle(void);
 void       cell_store_id(uint64_t id[2]); /* its space's id, which names the store */

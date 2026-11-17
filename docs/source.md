@@ -919,7 +919,9 @@ sequenceDiagram
   build, no longer pinned, is what a collection deletes. Until then
   nothing reads such a pin, so a start pins nothing, a second start
   under a label is a second cell on the same heap as two cells of one
-  binary are, and a binary that no pin names and no cell runs is deleted
+  binary are, or, for a program with persistent roots, refused while
+  the first runs (docs/kv.md 5), and a binary that no pin names and no
+  cell runs is deleted
   by the next collection and pushed again by the next load. Only a
   change to what the root itself names restarts the instance.
 - **Trying a change** uses what exists. The root is staged, which

@@ -452,7 +452,8 @@ flowchart LR
   another salt (sv/space.c, `space_table_id`), so that a table is reached
   by its chain of words from a started cell alone, and no start's store
   is a table. One spawned without a word has its binary's heap and store,
-  as two started cells of one binary do. Since the chain begins at the
+  as two started cells of one binary do, the store with READ alone when
+  the binary's store has one writer (below). Since the chain begins at the
   start's name, the same program started under the same path on two
   Gardens names its spawned cells' tables alike, and the replicator
   pairs them by id (docs/kvr.md decision 7): it finds a table at a scan,
@@ -465,12 +466,33 @@ flowchart LR
   `cell_store()`, so a cell that never stores anything pays nothing but
   `sv`'s table entry; `cell_store_handle()` is the space's handle for
   `cell_commit`. Two cells started of one binary share it as they share
-  the heap, under the heap's single-writer convention; two cells of one
-  spawned name cannot live at once, since `sv` refuses a `SPAWN` under a
-  live named cell's name with `SYS_E_BUSY`. A program that wants several
-  stores creates them under one it holds, the default store or the heap,
-  and opens them by id through it (cell/sys.h, `SPACE_CREATE`); one
-  shared with another binary is given to it, a clone that reads.
+  the heap, under the heap's single-writer convention, unless the
+  binary says that its store has one writer (cell/sys.h,
+  `SYS_BINARY_ONE_WRITER`), as every program of the language with a
+  persistent root does, since its cell writes its table at its start
+  and at its commits (docs/lang.md 3): `sv` then refuses a start of it
+  with `SYS_E_BUSY`, and says so on the console, while a live cell
+  other than the replicator holds a capability with WRITE to the store
+  the start would get. The capability is the authority, as it is for
+  every object (docs/mailbox.md 5): the space's object counts those
+  with WRITE, in every table and in transit, and `sv` leaves out the
+  replicator's own, which the exclusion rule of docs/kvr.md 2 governs.
+  No cell opens a default store by id, since it has no owner
+  (cell/sys.h, `SPACE_OPEN`), and the cells the program spawns without
+  a word, which reach no root and write no table, get it with READ
+  alone, so the program's own cell holds its store's one capability
+  with WRITE unless it sends it away, and its end, which init hears
+  once its capabilities are dropped, is the store's release: a start
+  after it, or under `fork=`, which gets a fork, is a start as before.
+  A capability sent into a queue that nobody takes from still counts,
+  and refuses every start until the queue goes. The rule is the
+  starting binary's: one without the flag started under the same name
+  is not refused, and gets the store with WRITE. Two cells of one spawned name cannot live at once,
+  since `sv` refuses a `SPAWN` under a live named cell's name with
+  `SYS_E_BUSY`. A program that wants several stores creates them under
+  one it holds, the default store or the heap, and opens them by id
+  through it (cell/sys.h, `SPACE_CREATE`); one shared with another
+  binary is given to it, a clone that reads.
 - **The `Makefile`** compiles `lib/kv.c` into the cell runtime's objects beside
   `lib/sha256.c`, leaves it out of `sv`'s, since `sv` never reads a store
   (the `Makefile` names the files it takes from `lib/` per program), and

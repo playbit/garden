@@ -974,7 +974,10 @@ its start (lang.md 3).
 - **The step's note settles:** how a `spawn` writes a binding; the key
   of a root in a given namespace; how the cell reads the table, where a
   mapping of a space at its committed revision is built (docs/kvr.md
-  2); and what that costs a start.
+  2); what that costs a start; and how the list takes the place of the
+  binary's flag that is its first entry already, that the program writes
+  its own table, which `sv` holds a start to (cell/sys.h,
+  `SYS_BINARY_ONE_WRITER`; docs/kv.md 5).
 - **Observable:** a spawned cell reads what its spawner committed, and
   a cell spawned later what the spawner committed since; a spawn
   without the binding is refused with its line, and so is a spawn of a

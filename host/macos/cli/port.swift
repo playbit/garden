@@ -27,7 +27,7 @@ let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
 let BINARY_MAX = 1_048_576 - 16 // INIT_BINARY_MAX (cell/init.h): a store's value less the entry's header
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
-let SYS_E_INVALID: Int64 = -1
+let SYS_E_INVALID: Int64 = -1, SYS_E_BUSY: Int64 = -7
 let CELL_CLIENT: UInt32 = 1
 let CELL_DISCARD: UInt32 = 4 // SYS_CELL_DISCARD: a development start (docs/lang.md 3)
 let INPUT_MOVE: UInt32 = 1, INPUT_BUTTON: UInt32 = 2, INPUT_WHEEL: UInt32 = 3, INPUT_KEY: UInt32 = 4
@@ -1232,7 +1232,8 @@ func start(_ c: Connection, hash: String, label: String, client: Bool, discard: 
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("the binary cache's entry for \(hash) is not that binary, and was deleted: garden push it again")
-    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, or a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, is -1)")
+    case SYS_E_BUSY: throw Failure("the start was refused (-7), and the instance's console says which way: its program keeps persistent roots and a cell holds the store of \(label) with WRITE, its one writer (docs/kv.md 5), the console naming the cell when it was started under that label: garden cells, then garden stop that cell, and start again; or the replicator was writing its heap or store for a few ms: start again")
+    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with a flag at byte 4 this sv does not know, is -1)")
     default: return StartResult(cell: UInt32(result), label: label, us: us)
     }
 }

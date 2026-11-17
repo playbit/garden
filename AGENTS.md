@@ -1474,7 +1474,9 @@ anywhere: no packages, no init system, no shell inside the image.
   docs/store.md, "A persistent root's entry"), whose runs leave the
   store changed: `tests.counter` (the twin of `tests/counter.c`: a root
   read before `main` and committed with `SYNC`, 1 on the first boot, 2
-  on the next), `tests.uncommitted` (the twin of `tests/uncommitted.c`:
+  on the next; twice on one line the second is not started, `sv` saying
+  that cell 0, started under its name, holds its store with WRITE, since
+  a program with a root is its store's one writer, docs/kv.md 5), `tests.uncommitted` (the twin of `tests/uncommitted.c`:
   one ahead on the next boot, not two) and `tests.settings` (a root of
   `tests.settings.brush` kept as `brush.size`, its name relative to the
   program's namespace, committed in one statement with a root of the

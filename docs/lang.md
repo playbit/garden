@@ -1444,34 +1444,25 @@ flowchart TB
     chain of words from the started cell it was spawned under, from
     which `sv` derives its table, so that no start's name reaches a
     spawned cell's table, whatever `.` the name holds (section 4,
-    "Actors"; A8g). So two cells started of one binary share
-    it, as they share the heap, under its single-writer convention
-    (docs/m2.md 1): each has a writer of its own over the store's pages
-    and nothing orders the two, so two of them that both commit can
-    break the store, leaving a table the next start cannot read; two
-    cells spawned under one name cannot both live, since a spawn under a
-    live cell's name is `None`. The runtime writes the store at a first
-    start too, before `main`: the open formats a store of zeros, and a
-    start that finds no object for a root makes one and commits its
-    entry. So of two cells that start at once on an empty store, one
-    may end at its start, with a line that says the table cannot be
-    read or root 0 cannot become a tree; one that finds root 0 made a
-    tree by the other since it looked takes that tree and goes on. What
-    orders the two is the single-writer lease docs/m2.md 1 leaves for
-    later. A root that is an
-    object of two cells started of one binary is shared more closely
-    still (A8b): the two cells
-    open the one space the table names and map its blocks live, so each
-    sees the other's writes as they happen, where a fixed-size root is
-    each cell's own copy until a commit; one that grows the space past
-    what the other mapped is no fault, the other maps the new blocks at
-    its touch and grows the space only where `sv` says the touch is past
-    its end now; two that grow it at once may grow the space past the
-    root's run, whose blocks past it are never mapped and which the
-    next start opens while the value fits the run; and two that start
-    at once on a table that names no object, when neither ends there,
-    each make one and commits its entry, two commits nothing orders:
-    the table names one of the two, or is left unreadable as above.
+    "Actors"; A8g). The table has one writer, the cell that holds its
+    store: a program with a root says so in its binary (cell/sys.h,
+    `SYS_BINARY_ONE_WRITER`), and `sv` refuses a start of it while a
+    capability with WRITE to the store is held other than the
+    replicator's (docs/kv.md 5), with a line on the console, `<name>:
+    not started: cell <n>, started under its name, holds its store with
+    WRITE`, and `SYS_E_BUSY` to the starter, which `garden load` says.
+    So a second start of a program under one name is refused until the
+    first has ended, as two cells spawned under one name cannot both
+    live, since a spawn under a live cell's name is `None`; no two cells
+    of the program write the store at once, which nothing would order,
+    and only its one writer formats it at a first start or makes the
+    objects of a start that finds none. A cell the program spawns
+    without a name reaches no root (section 4) and writes no table, and
+    is given its binary's store with READ alone; a start under `fork=`
+    gets a fork of the store that nobody holds. What `sv` does not
+    refuse is another binary, one without a root or built before the
+    flag, started under the program's name: it gets the store with
+    WRITE as two C programs of one binary do.
   - **Where it is kept.** A root of a fixed-size type is an entry in
     one key-value table per instance (docs/kv.md), keyed by its name:
     read before `main`, read and written as plain memory, written back
@@ -1563,7 +1554,8 @@ flowchart TB
     has no `None`, ends the cell at the rewrite. What remains is another writer: the object is
     made under the program's table, its default store, and opened by its id through it
     (docs/store_plan.md 13), so a cell that learns the id opens it only with a handle of the
-    table, which the cells of the binary share, and the replicator, which opens any space.
+    table, which the program's own cell holds with WRITE and its unnamed spawns with READ, and
+    the replicator, which opens any space.
   - **What may persist.** A type with no `ref`, `view` or handle at any
     depth (`E024 held:0 NotFlat Held holds wchan int`), since a
     capability is this cell's and this run's, with a zero value, which

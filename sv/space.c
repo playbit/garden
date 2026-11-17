@@ -2443,7 +2443,13 @@ static int64_t boot_store_find(const char* path, const uint64_t table[2]) {
  * the handle is its first, is charged to the cell's share, as a
  * SPACE_CREATE's is (cell/sys.h, SYS_OBJECTS_SHARE); else it is sv's. */
 static int64_t boot_space_at(
-    struct cell* c, const uint64_t id[2], const char* what, int fork, int own, int64_t owner) {
+    struct cell*   c,
+    const uint64_t id[2],
+    const char*    what,
+    int            fork,
+    int            own,
+    int64_t        owner,
+    uint32_t       rights) {
     locked();
     int64_t space = store_space_find(id);
     if (space < 0) {
@@ -2479,7 +2485,7 @@ static int64_t boot_space_at(
         print_str(SV_STDERR, "\n");
         space = f;
     }
-    int64_t handle = new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE, own);
+    int64_t handle = new_handle(c, (uint32_t)space, rights, own);
     if (handle < 0) {
         sv_die("no room for the handle of a cell's heap, default store or table");
     }
@@ -2489,7 +2495,14 @@ static int64_t boot_space_at(
 static int64_t boot_space(struct cell* c, const char* path, int kind, int fork) {
     uint64_t id[2];
     boot_space_id(path, kind, id);
-    return boot_space_at(c, id, kind == BOOT_HEAP ? "heap" : "store", fork, 0, STORE_NO_OWNER);
+    return boot_space_at(
+        c,
+        id,
+        kind == BOOT_HEAP ? "heap" : "store",
+        fork,
+        0,
+        STORE_NO_OWNER,
+        SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
 
 /* Whether the space at index space, -1 for one not in the store yet,
@@ -2562,6 +2575,92 @@ int space_boot_busy(const char* path, const uint64_t table[2]) {
     return (h >= 0 && replicator_writes((uint32_t)h)) || (s >= 0 && replicator_writes((uint32_t)s));
 }
 
+/* The replicator's capabilities with WRITE to the space object obj: those
+ * its SPACE_OPEN gave it, which it maps writably only while no other cell
+ * holds the space (docs/kvr.md 2). Bound: the replicator's table. */
+static uint32_t replicator_writers(uint32_t obj) {
+    if (sv_replicator_cell == NULL) {
+        return 0;
+    }
+    const struct cap_table* t = &sv_replicator_cell->caps;
+    uint32_t                n = 0;
+    for (uint32_t i = 1; i < t->top; i++) { /* Bound: the slots its table made */
+        const struct cap* k = &t->slots[i];
+        n += k->generation != 0 && k->object == obj && (k->rights & SYS_RIGHT_WRITE) != 0;
+    }
+    return n;
+}
+
+/* A start's check of the one writer of a store (cell/sys.h,
+ * SYS_BINARY_ONE_WRITER): the space's object counts the capabilities with
+ * WRITE to it, in every table and in transit (struct object, writers),
+ * and a cell that ends has dropped every slot by the time it is
+ * CELL_DONE, so another holds it where the count passes the replicator's
+ * own. The program's own cell holds the only one a start gave: the cells
+ * it spawns without a word get the store READ alone
+ * (space_default_store_read), so that its end, which init hears after its
+ * slots are dropped, is the store's release. A store not in the store
+ * yet, or with no object, nobody holds. */
+int space_store_held(const char* path) {
+    locked();
+    int64_t space = boot_space_find(path, BOOT_STORE);
+    if (space < 0) {
+        return 0;
+    }
+    int64_t obj = object_find_space((uint32_t)space);
+    if (obj < 0) {
+        return 0;
+    }
+    const struct object* o = object_at((uint32_t)obj);
+    uint32_t             own = replicator_writers((uint32_t)obj);
+    if (own > o->writers) {
+        sv_die("bug: the replicator holds more capabilities with WRITE than a space counts");
+    }
+    return o->writers > own;
+}
+
+/* Whether the cell's table holds a capability with WRITE to the object.
+ * Bound: the slots its table made. */
+static bool cell_writes(const struct cell* c, uint32_t obj) {
+    for (uint32_t i = 1; i < c->caps.top; i++) { /* Bound: the slots c's table made */
+        const struct cap* k = &c->caps.slots[i];
+        if (k->generation != 0 && k->object == obj && (k->rights & SYS_RIGHT_WRITE) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Whether the cell was started under the name: neither spawned with a
+ * word nor without one, its name compared to its NUL. */
+static bool started_under(const struct cell* c, const char* path) {
+    if (c->named || c->unnamed) {
+        return false;
+    }
+    uint32_t n = 0;
+    while (n < SYS_BOOT_PATH_MAX - 1 && c->heap_name[n] == path[n] && path[n] != 0) {
+        n++; /* Bound: a name's bytes, SYS_BOOT_PATH_MAX with its NUL */
+    }
+    return c->heap_name[n] == path[n];
+}
+
+int64_t space_store_holder(const char* path) {
+    locked();
+    int64_t space = boot_space_find(path, BOOT_STORE);
+    int64_t obj = space < 0 ? -1 : object_find_space((uint32_t)space);
+    if (obj < 0) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots, each name compared */
+        const struct cell* c = sv_cell(i);
+        bool               live = c->state == CELL_RUNNABLE || c->state == CELL_WAITING;
+        if (live && started_under(c, path) && cell_writes(c, (uint32_t)obj)) {
+            return (int64_t)i;
+        }
+    }
+    return -1;
+}
+
 void space_heap(struct cell* c, const char* path, int fork) {
     cell_set_heap(c, boot_space(c, path, BOOT_HEAP, fork));
 }
@@ -2570,12 +2669,19 @@ void space_default_store(struct cell* c, const char* path, int fork) {
     cell_set_store(c, boot_space(c, path, BOOT_STORE, fork));
 }
 
+void space_default_store_read(struct cell* c, const char* path) {
+    uint64_t id[2];
+    boot_space_id(path, BOOT_STORE, id);
+    cell_set_store(c, boot_space_at(c, id, "store", 0, 0, STORE_NO_OWNER, SYS_RIGHT_READ));
+}
+
 void space_table(struct cell* c, const struct cell* parent, const uint64_t table[2]) {
     int64_t owner = boot_store_find(parent->heap_name, parent->named ? parent->table : NULL);
     if (owner < 0) {
         sv_die("bug: a spawner with no store for its spawn's table to be made under");
     }
-    cell_set_store(c, boot_space_at(c, table, "table", 0, 1, owner));
+    cell_set_store(
+        c, boot_space_at(c, table, "table", 0, 1, owner, SYS_RIGHT_READ | SYS_RIGHT_WRITE));
 }
 
 void space_report(void) {

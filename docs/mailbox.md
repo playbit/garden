@@ -453,7 +453,9 @@ flowchart LR
   4 says a writable Memory capability is and lang.md 8 asked `sv` to
   enforce. What `sv` hands out at boot is `sv`'s: two cells of one binary
   hold WRITE on one heap and one default store (docs/m2.md 1, the
-  single-writer convention).
+  single-writer convention), but for a binary whose store has one writer
+  (cell/sys.h, `SYS_BINARY_ONE_WRITER`), a start of which `sv` refuses
+  while another live cell holds the store with WRITE (docs/kv.md 5).
 - **The scene ring's tail.** The client writes the ring of cell/scene.h,
   `head` and the records. The compositor holds a READ clone of the ring
   and keeps the tail itself, and the client learns it from the
@@ -613,7 +615,8 @@ sequenceDiagram
   one, `/garden/_build/tests/spawncount.g.bin.fred`, which names its
   store; else its parent's name, `#` and the entry index,
   `/garden/_build/tests/spawn.bin#1`, which names nothing: its heap and
-  store are its binary's, named by the path alone. A word holds no `.`,
+  store are its binary's, named by the path alone, the store with READ
+  alone when the binary's store has one writer (docs/kv.md 5). A word holds no `.`,
   `/`, `#` or NUL, so a cell names a table only below its own name, and
   only a named cell gives a word, so that no name of a table holds an
   entry index, which a recompile may renumber.

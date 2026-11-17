@@ -1368,6 +1368,42 @@ static void by_cell(char by[32], const char* what, uint32_t index) {
     by[n] = 0;
 }
 
+/* Whether a start of the binary under name is one its store's one writer
+ * refuses (cell/sys.h, SYS_BINARY_ONE_WRITER; docs/kv.md 5): a program
+ * that keeps persistent roots, whose store's capability with WRITE is
+ * held, in a live cell's table or in transit. The console says so, with
+ * the slot in the bare form, where the line chose it, and without one
+ * (-1) for a CELL_START, whose slot, named or the lowest free one, is not
+ * checked or chosen yet: init's line after a refused start of its own
+ * line names the cell. It names the cell started under the name whose
+ * table holds the store with WRITE when there is one, which garden stop
+ * ends (space_store_holder). */
+static bool one_writer_refuses(int64_t slot, const char* name, uint32_t flags) {
+    if ((flags & SYS_BINARY_ONE_WRITER) == 0 || !space_store_held(name)) {
+        return false;
+    }
+    int64_t holder = space_store_holder(name);
+    print_str(SV_STDERR, "sv: ");
+    if (slot >= 0) {
+        print_str(SV_STDERR, "cell ");
+        print_u64(SV_STDERR, (uint64_t)slot);
+        print_str(SV_STDERR, ": ");
+    }
+    print_str(SV_STDERR, name);
+    if (holder >= 0) {
+        print_str(SV_STDERR, ": not started: cell ");
+        print_u64(SV_STDERR, (uint64_t)holder);
+        print_str(SV_STDERR, ", started under its name, holds its store with WRITE");
+    } else {
+        print_str(SV_STDERR, ": not started: its store's capability with WRITE is held");
+    }
+    print_str(
+        SV_STDERR,
+        ", and its program keeps persistent roots, so that the store has one writer "
+        "(docs/kv.md 5)\n");
+    return true;
+}
+
 int64_t sv_cell_start(
     struct cell*                 parent,
     uint32_t                     binary_object,
@@ -1380,8 +1416,27 @@ int64_t sv_cell_start(
     if ((a->flags & SYS_CELL_REPLICATOR) != 0 && cell_live(sv_replicator_cell)) {
         return SYS_E_INVALID; /* one replicator: the exclusion rule names one cell */
     }
+    /* The binary's flags and word, read once: the cell that holds the
+     * object may write them, and what is asked and checked must be what is
+     * committed (cell_binary_blocks). */
+    uint32_t flags;
+    uint32_t blocks = cell_binary_blocks(binary_object, a->size, &flags);
+    if (blocks == 0) {
+        return SYS_E_INVALID; /* before the host is asked for anything */
+    }
     if (space_boot_busy(a->name, NULL)) {
-        return SYS_E_BUSY; /* the replicator writes its heap or store (docs/kvr.md 2) */
+        /* Said, as the one writer's refusal is, so that a starter's line
+         * after either has a line of sv's before it (apps/init.c). */
+        print_str(SV_STDERR, "sv: ");
+        print_str(SV_STDERR, a->name);
+        print_str(
+            SV_STDERR,
+            ": not started: the replicator writes its heap or store for a moment: ask again "
+            "(docs/kvr.md 2)\n");
+        return SYS_E_BUSY;
+    }
+    if (one_writer_refuses(-1, a->name, flags)) {
+        return SYS_E_BUSY;
     }
     int64_t r = start_room(a->name, NULL, NULL, 0);
     if (r < 0) {
@@ -1390,12 +1445,6 @@ int64_t sv_cell_start(
     int64_t index = a->slot == SYS_CELL_ANY ? free_slot(true) : named_slot(a->slot);
     if (index < 0) {
         return index;
-    }
-    /* The binary's word, read once: the cell that holds the object may write
-     * it, and what is asked must be what is committed (cell_binary_blocks). */
-    uint32_t blocks = cell_binary_blocks(binary_object, a->size);
-    if (blocks == 0) {
-        return SYS_E_INVALID; /* before the host is asked for anything */
     }
     /* The slot's share: what cells it started or spawned still hold, if
      * the slot was made before; a cell started in it begins there. */
@@ -1445,6 +1494,7 @@ int64_t sv_cell_start(
         reserved[c->index] = 0; /* named or not: the slot is a cell's now */
     }
     c->client = (a->flags & SYS_CELL_CLIENT) != 0;
+    c->one_writer = (flags & SYS_BINARY_ONE_WRITER) != 0;
     if ((a->flags & SYS_CELL_DISCARD) != 0) {
         cell_set_discard(c);
     }
@@ -1552,20 +1602,22 @@ static int64_t spawn_check(
 }
 
 /* A spawned cell's heap, its binary's, and its store, its table or its
- * binary's, into its boot info, with its entry and its spawner's
- * development start. After the cell is charged to its spawner's share, so
- * that a table's object, which start_room counted there, is charged
- * there. */
+ * binary's, READ alone when the binary's store has one writer, into its
+ * boot info, with its entry and its spawner's development start. After the cell is charged to its
+ * spawner's share, so that a table's object, which start_room counted there, is charged there. */
 static void spawn_spaces(
     struct cell* c, const struct cell* parent, const uint64_t* table, uint64_t entry) {
     memcpy(c->heap_name, parent->heap_name, sizeof c->heap_name); /* the binary's, shared */
     c->unnamed = table == NULL;
     c->named = table != NULL;
+    c->one_writer = parent->one_writer; /* its binary's, read at the started cell's start */
     space_heap(c, c->heap_name, 0);
     if (table != NULL) {
         c->table[0] = table[0];
         c->table[1] = table[1];
         space_table(c, parent, table);
+    } else if (c->one_writer) {
+        space_default_store_read(c, c->heap_name); /* the program's own cell is its writer */
     } else {
         space_default_store(c, c->heap_name, 0);
     }
@@ -2390,16 +2442,31 @@ static void boot_memory(uint32_t index, const char* path, uint64_t binary_size, 
 
 /* The bare form: a cell per binary, and the boot Channel (docs/m1.md 2.1,
  * section 3) between cells 0 and 1, each holding its endpoint with SEND
- * and RECV. */
+ * and RECV. A binary whose store has one writer that a cell before it on
+ * the line holds is not started, said, and its slot left free, as a start
+ * at run time would be refused; the Channel then is not made, and a
+ * snapshot= or discard= that names it is a word that means nothing on
+ * the line, which ends the boot. */
 static void boot_bare(
     const char** argv, uint64_t fork_cell, uint64_t snapshot_cell, uint64_t discard_cell) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         struct cell* c = slot_make(i);
         uint64_t     size;
         uint32_t     binary = cell_binary_load(argv[1 + i], &size);
-        uint32_t     blocks = cell_binary_blocks(binary, size); /* checked by the load */
+        uint32_t     flags;
+        uint32_t     blocks = cell_binary_blocks(binary, size, &flags); /* checked by the load */
+        if (fork_cell != i && one_writer_refuses(i, argv[1 + i], flags)) {
+            if (snapshot_cell == i || discard_cell == i) {
+                sv_die(
+                    "snapshot=, discard=: the cell named is not started, so the word means "
+                    "nothing on the line");
+            }
+            object_free(binary, NULL); /* sv's, and nothing holds it */
+            continue;
+        }
         boot_memory(i, argv[1 + i], size, blocks);
         cell_create(c, i, argv[1 + i], binary, size, blocks);
+        c->one_writer = (flags & SYS_BINARY_ONE_WRITER) != 0;
         space_heap(c, argv[1 + i], fork_cell == i);
         space_default_store(c, argv[1 + i], fork_cell == i);
         if (snapshot_cell == i) {
@@ -2410,7 +2477,7 @@ static void boot_bare(
             cell_set_discard(c);
         }
     }
-    if (sv_cell_count < 2) {
+    if (sv_cell_count < 2 || sv_cell(0)->state == CELL_FREE || sv_cell(1)->state == CELL_FREE) {
         return;
     }
     if (objects_room(NULL) < 2) {
@@ -2444,7 +2511,7 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
     struct cell* init = slot_make(SV_INIT_SLOT);
     uint64_t     size;
     uint32_t     binary = cell_binary_load(argv[1 + first], &size);
-    uint32_t     blocks = cell_binary_blocks(binary, size); /* checked by the load */
+    uint32_t     blocks = cell_binary_blocks(binary, size, NULL); /* checked by the load */
     boot_memory(SV_INIT_SLOT, argv[1 + first], size, blocks);
     cell_create(init, SV_INIT_SLOT, argv[1 + first], binary, size, blocks);
     space_heap(init, argv[1 + first], 0);
@@ -2489,11 +2556,12 @@ static void boot_root_cells(const char** envp) {
     }
     uint64_t size;
     uint32_t binary = boot_root_init(&size);
-    uint32_t blocks = cell_binary_blocks(binary, size);
+    uint32_t blocks = cell_binary_blocks(binary, size, NULL);
     if (blocks == 0) {
         sv_die(
             "the root's init does not fit a cell: a binary linked before the word at byte 8 "
-            "(cell/sys.h, SYS_BINARY_RAM) is not one; stage a root from a build that has it");
+            "(cell/sys.h, SYS_BINARY_RAM) is not one, nor one with a flag at byte 4 this sv "
+            "does not know (SYS_BINARY_FLAGS); stage a root from a build that fits");
     }
     boot_memory(SV_INIT_SLOT, root_init_name, size, blocks);
     int64_t r = cell_prepare(init, SV_INIT_SLOT, binary, size, blocks, root_init_name, by);

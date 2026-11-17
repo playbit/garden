@@ -180,6 +180,25 @@
  * no exit (Linux 7.3.3, arch/arm64/kvm/mmu.c, kvm_handle_guest_abort). */
 #define SYS_BINARY_RAM 8
 
+/* The binary's flags, 32 bits at this byte, before its word, which
+ * cell/start.S branches over too: what the program says of itself that
+ * sv holds a start to. The value of the absolute symbol cell_binary_flags
+ * when the program defines one, which lang does, and 0 when it does not,
+ * the value a weak reference to it takes. sv reads them with the word at
+ * every start and refuses a binary with a bit it does not know. */
+#define SYS_BINARY_FLAGS 4
+/* The program keeps persistent roots, which it writes in its default
+ * store's table at its start and at its commits (docs/lang.md 3): the
+ * store has one writer. sv refuses its start with SYS_E_BUSY while a
+ * capability with WRITE to the default store the start would get is
+ * held other than the replicator's, in a live cell's table or in a
+ * message in transit (docs/kv.md 5): another cell of the program, or one
+ * it gave the handle to. A cell it spawns without a word gets the store
+ * with READ alone. A start under fork= gets a fork that nobody holds.
+ * lang sets it in every program with a root, as the literal 1, which the
+ * C it writes holds to this value. */
+#define SYS_BINARY_ONE_WRITER 1
+
 /* sv aligns the host address of every memslot to this, so one binary works on
  * 4 KiB, 16 KiB and 64 KiB host kernels. */
 #define SYS_MEMSLOT_ALIGN SYS_U64(0x10000)
@@ -894,10 +913,14 @@
                                   /* with no handle moved and nothing of the    */
                                   /* cell written; SYS_E_BUSY                   */
                                   /* when the replicator writes its heap or     */
-                                  /* store; SYS_E_INVALID for a slot that runs  */
-                                  /* a cell, bad handles, a bad name, a binary  */
-                                  /* that does not fit, a share of RAM that is  */
-                                  /* not whole blocks or is more than RAM, or   */
+                                  /* store, or for a binary of                  */
+                                  /* SYS_BINARY_ONE_WRITER while another live   */
+                                  /* cell holds its store with WRITE, which sv  */
+                                  /* says on the console; SYS_E_INVALID for a   */
+                                  /* slot that runs a cell, bad handles, a bad  */
+                                  /* name, a binary that does not fit or has a  */
+                                  /* flag sv does not know, a share of RAM that */
+                                  /* is not whole blocks or is more than RAM, or*/
                                   /* REPLICATOR while a replicator lives.       */
 #define SYS_OP_CELL_STOP 22       /* a = System handle (WRITE), b = a cell's     */
                                   /* index. The cell ends as if it had exited   */
@@ -1286,8 +1309,9 @@ struct sys_boot_info {
     uint64_t heap;        /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
     uint64_t store;       /* the cell's default store space, READ and WRITE, named by */
                           /* the binary as the heap is and forked with it, or a named  */
-                          /* spawn's table, by its chain of words; the runtime maps it */
-                          /* at the first cell_store() (docs/kv.md 5)                 */
+                          /* spawn's table, by its chain of words; READ alone for a    */
+                          /* spawn without a word of SYS_BINARY_ONE_WRITER; the runtime */
+                          /* maps it at the first cell_store() (docs/kv.md 5)         */
     uint64_t identity[2]; /* the store's identity (docs/store.md, the superblock),  */
                           /* the same for every cell of a run: what tells this     */
                           /* Garden's copy of a tree from another Garden's, in the */
@@ -1506,8 +1530,10 @@ struct sys_input { /* 32 bytes */
     #define SYS_E_BUSY (-7)             /* a space the replicator maps with WRITE, or one */
                                         /* another live cell holds when the replicator   */
                                         /* maps it with WRITE (docs/kvr.md 2); a SPAWN's */
-                                        /* table a live named cell holds; the gateway's  */
-                                        /* SHOT: ask again (cell/agent.h)                */
+                                        /* table a live named cell holds; a start's      */
+                                        /* store that has one writer and another live    */
+                                        /* cell holds (SYS_BINARY_ONE_WRITER); the       */
+                                        /* gateway's SHOT: ask again (cell/agent.h)      */
     #define SYS_CELL_STATE_FREE       0 /* no cell in the slot */
     #define SYS_CELL_STATE_RUNNABLE   1
     #define SYS_CELL_STATE_WAITING    2
@@ -1689,6 +1715,9 @@ _Static_assert(
     SYS_RAM_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_BOOT_BLOCK_IPA - SYS_CELL_RAM_IPA,
     "the blocks a start may commit are those of RAM's first GiB but the last");
 _Static_assert(SYS_BINARY_RAM % 8 == 0, "the binary's word is aligned");
+_Static_assert(
+    SYS_BINARY_FLAGS % 4 == 0 && SYS_BINARY_FLAGS + 4 == SYS_BINARY_RAM,
+    "the binary's flags are aligned, between its branch and its word");
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
 _Static_assert(sizeof(struct sys_zone) == 48, "a zone is 48 bytes");

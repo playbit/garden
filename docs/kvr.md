@@ -141,7 +141,11 @@ flowchart LR
   that meets BUSY tries again; the rule is what makes "no live cell holds
   it" a fact rather than a race. Two cells of one binary sharing a store
   under the single-writer convention (docs/m2.md 1) are untouched: the
-  rule is about the replicator only.
+  rule is about the replicator only. The one writer of a program's store
+  (docs/kv.md 5) is the other way round: a start it refuses counts every
+  live cell's capability with WRITE but the replicator's, which this
+  rule governs, so that a watch does not keep the program from
+  starting.
 
 ## 3) The replicator
 

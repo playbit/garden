@@ -293,11 +293,10 @@ static int64_t run_refused(const struct grow_run* g, uint64_t b, int64_t r) {
 
 /* The space grown to at least count blocks, from a size below count that
  * this cell does not know: one block, whose grow says the size, then the
- * rest. Another cell growing the space between the two calls grows it
- * further, past the run even when both grow it at the run's end, as two
- * cells that both grow one root do to its length anyway (docs/lang.md 3,
- * "Its name"): the blocks past the run are never mapped, and the root's
- * open takes such a space while its value fits the run (lang/croot.c).
+ * rest. Another cell that holds the space growing it between the two
+ * calls grows it further, past the run even when both grow it at the
+ * run's end: the blocks past the run are never mapped, and the root's open
+ * takes such a space while its value fits the run (lang/croot.c).
  * The new size, or sv's error. */
 static int64_t grow_to(struct grow_run* g, uint64_t count) {
     int64_t r = cell_space_grow(g->handle, 1);
@@ -340,9 +339,8 @@ int64_t cell_space_fault(uint64_t far) {
     }
     if (b >= g->blocks) {
         /* Past the count this cell last saw, which another cell that maps
-         * the space, one of the same binary whose table names the same
-         * object, may have grown since: sv's map says whether the block is
-         * in the space now, and the space is grown only when it is not,
+         * the space may have grown since: sv's map says whether the block
+         * is in the space now, and the space is grown only when it is not,
          * to the touched block: a cell that reads what another grew grows
          * nothing. */
         struct sys_space_info info;

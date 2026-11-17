@@ -805,8 +805,8 @@ opened through, or its header's version,
 offset, schema or table is not as above, or the value's lengths and tags
 reach past the space's blocks, or past the root's run, the space slots
 its blocks may be mapped at: a space larger than the run, which two cells
-of one binary growing the root at once can make, opens while the value
-fits the run, since the blocks past it are never mapped. Nothing else in
+that hold the object growing the root at once can make, opens while the
+value fits the run, since the blocks past it are never mapped. Nothing else in
 the value is checked at the start (docs/lang.md 3, "What an object is
 trusted with").
 

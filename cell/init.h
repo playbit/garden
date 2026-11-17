@@ -42,7 +42,10 @@
                         /* for a system cell's name or one with '#', KV_E_CORRUPT for an */
                         /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
                         /* no slot, every binary object in use, or as many cells of init's */
-                        /* running as its table holds (apps/init.c, INIT_CELLS_MAX) */
+                        /* running as its table holds (apps/init.c, INIT_CELLS_MAX), */
+                        /* SYS_E_BUSY when sv refuses it so: its program keeps persistent */
+                        /* roots and a cell under the name holds its store, or the */
+                        /* replicator writes its heap or store (cell/sys.h, CELL_START) */
 #define INIT_STOP 2     /* CELL_STOP of cell, unless it holds a role: the compositor, the */
                         /* gateway, the replicator, the GPU's cell or the source cell, or */
                         /* is a root's home: SYS_E_INVALID */

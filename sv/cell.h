@@ -97,6 +97,9 @@ struct cell {
     bool named;               /* SPAWN gave it a word: its store is its table,    */
                               /* which no other live named cell holds             */
     bool discard;             /* its start is a development start: SYS_CELL_DISCARD */
+    bool one_writer;          /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
+                              /* start, its spawner's for a spawned cell: a spawn  */
+                              /* without a word gets the store READ alone          */
     /* The cell's VM is in a call to the host that the thread serving the
      * cell's doorbell gave sv's lock up for (sv/cell.c, mappings_ahead):
      * no other thread calls into the VM, and a window of the cell's that
@@ -284,13 +287,14 @@ void cell_create(
     uint32_t     blocks);
 /* The blocks of RAM from its base a start of the binary commits: its word
  * at SYS_BINARY_RAM, and at least CELL_RAM_START_LEAST; 0 for a binary that
- * does not fit a cell: not within the Memory object, or a word that does
- * not hold the binary or is past SYS_RAM_BLOCKS_MAX. A start reads it once
- * and passes it on to what it asks and what it commits (sv/main.c,
- * start_memory; cell_prepare), since a cell that holds the object with
- * WRITE may change the word between two reads; a spawn takes its parent's
- * ram_start, read at the parent's start. */
-uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size);
+ * does not fit a cell: not within the Memory object, a word that does not
+ * hold the binary or is past SYS_RAM_BLOCKS_MAX, or a flag at
+ * SYS_BINARY_FLAGS that sv does not know. The flags into *flags, unless it
+ * is NULL. A start reads them once and passes them on to what it asks,
+ * checks and commits (sv/main.c, start_memory; cell_prepare), since a cell
+ * that holds the object with WRITE may change the word between two reads;
+ * a spawn takes its parent's ram_start, read at the parent's start. */
+uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32_t* flags);
 /* The slots whose RAM the host backs with huge pages throughout, the
  * first eight, those a line may boot; a later slot's has its two ends on
  * small pages (sv/cell.c, "What backs a slot's RAM"). What a start asks

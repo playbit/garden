@@ -228,7 +228,9 @@ let tools: [Tool] = [
              + "notification. A loaded cell runs until it exits or garden_stop ends it; the test apps that end on their own are "
              + "named in the instructions. discard true is a development start, for a program whose persistent roots' types "
              + "changed in a way their stored values cannot be read by: each such root starts as its zero value. Damage still "
-             + "ends the cell.",
+             + "ends the cell. A program with persistent roots is its store's one writer: a load of it while a cell of it still "
+             + "runs under the same label is refused with -7, and the instance's console names that cell, which garden_stop ends "
+             + "first.",
          properties: ["binary": prop("string", "the binary, " + pathsAre), "client": prop("boolean", "a client of the compositor; false by default"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
                       "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
@@ -241,7 +243,9 @@ let tools: [Tool] = [
          properties: ["binary": prop("string", "the binary, " + pathsAre)], required: ["binary"], readOnly: false),
     Tool(name: "garden_start",
          description: "Start a cell from a binary in the cache by its hash, under a label: the label names the cell, its heap and its "
-             + "default store, so that two starts under one label share them; it pins nothing, and a running cell keeps its binary. "
+             + "default store, so that two starts under one label share them, but for a program with persistent roots, whose "
+             + "start is refused with -7 while a cell under the label holds its store; it pins nothing, and a running cell keeps "
+             + "its binary. "
              + "client true makes it a client of the compositor and the result names its first frame. A hash the cache does not hold "
              + "is refused, and so is a label with # or one a system cell runs under (init, the compositor, the gateway, the "
              + "replicator, the peer cell).",
@@ -1113,8 +1117,9 @@ let standaloneInstructions = "Garden is an operating system in which every app i
     + "from it into \(home)/_build/apps/<name>.g.bin, in about a third of a second, with this Mac's LLVM, which Garden does not bring: "
     + "when the build says it is missing, the person installs it with brew install llvm lld. A program that does not compile "
     + "fails with the compiler's lines. garden_load the binary garden_build names, with client true for a client of the "
-    + "compositor, and garden_tree shows its nodes; after a change, commit, build and load it again, which finds the "
-    + "persistent roots of the run before. \(home)/src is the build's copy of the graph, replaced whole at every build, with "
+    + "compositor, and garden_tree shows its nodes; after a change, commit, build, garden_stop the cell that runs it, "
+    + "since a program with persistent roots is their one writer and a second load of it beside the first is refused, and "
+    + "load it again, which finds the persistent roots of the run before. \(home)/src is the build's copy of the graph, replaced whole at every build, with "
     + "whatever else was put in it: change the source through garden_src, not there. garden_binaries lists the binary cache, which outlives a boot and names a binary "
     + "by the SHA-256 of its bytes, garden_start starts one of its binaries under a label, and garden_push adds a binary file of "
     + "this Mac to it. A cell's end arrives as a log notification."

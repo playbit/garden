@@ -876,6 +876,9 @@ void object_hold(uint32_t object, uint32_t rights) {
         bug("a capability with no rights, or more capabilities than a count holds");
     }
     o->holds++;
+    if (o->kind == SYS_OBJ_SPACE && (rights & SYS_RIGHT_WRITE) != 0) {
+        o->writers++; /* at most holds, which did not pass UINT32_MAX */
+    }
     if (o->kind != SYS_OBJ_CHANNEL) {
         return;
     }
@@ -894,6 +897,15 @@ uint32_t object_release(uint32_t object, uint32_t rights) {
         bug("an object's holders below zero");
     }
     o->holds--;
+    if (o->kind == SYS_OBJ_SPACE && (rights & SYS_RIGHT_WRITE) != 0) {
+        if (o->writers == 0) {
+            bug("a space's capabilities with WRITE below zero");
+        }
+        o->writers--;
+    }
+    if (o->kind == SYS_OBJ_SPACE && o->writers > o->holds) {
+        bug("a space with more capabilities with WRITE than capabilities");
+    }
     if (o->kind != SYS_OBJ_CHANNEL) {
         return 0;
     }

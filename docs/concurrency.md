@@ -274,4 +274,8 @@ device the account is signed in to.
   [kvts.md](kvts.md) decision 3.
 - Whether a single-writer raw object's lease should be a capability (it
   probably should: holding the write capability is holding the lease).
+  On one machine, for a program's default store, it is: `sv` refuses a
+  start of a program that keeps persistent roots while another live
+  cell holds its store with WRITE (docs/kv.md 5). Open: every other
+  space, and the lease between machines.
 - How much of placement is automatic versus explicit ("run this on the Pi").

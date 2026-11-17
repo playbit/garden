@@ -131,6 +131,12 @@ void space_heap(struct cell* c, const char* path, int fork);
  * READ and WRITE, goes into the cell's boot info; the runtime maps it when
  * the app first asks for it. */
 void space_default_store(struct cell* c, const char* path, int fork);
+/* The same with READ alone, never forked: what a cell spawned without a
+ * word gets of the store of a binary whose store has one writer
+ * (cell/sys.h, SYS_BINARY_ONE_WRITER), so that the program's own cell is
+ * the store's one writer and its end is the store's release: such a cell
+ * reaches no persistent root and writes no table (docs/lang.md 4). */
+void space_default_store_read(struct cell* c, const char* path);
 /* A cell spawned with a word (docs/mailbox.md 6): the id of its table,
  * chained from its spawner's key and the word, the spawner's key its own
  * table's id when it was spawned with a word, else derived from start,
@@ -154,6 +160,20 @@ uint64_t space_boot_fresh(const char* path);
  * spawn's, whose heap is its binary's (docs/mailbox.md 6), with WRITE
  * (docs/kvr.md 2): a cell on them cannot start now. */
 int space_boot_busy(const char* path, const uint64_t table[2]);
+/* Whether a capability with WRITE to the default store of the binary or
+ * label at path is held other than the replicator's, in a live cell's
+ * table or in a message in transit, which a start of a program whose
+ * store has one writer may not meet (cell/sys.h, SYS_BINARY_ONE_WRITER;
+ * docs/kv.md 5). The replicator's own is left out: the exclusion rule
+ * governs it (space_boot_busy). */
+int space_store_held(const char* path);
+/* The slot of a live cell started under path whose table holds a
+ * capability with WRITE to that store, the holder a person would stop, or
+ * -1: a cell under the name on a fork= copy holds another space, and one
+ * the started cell gave its handle to is no cell started under the name.
+ * A walk of the slots, and of the tables of the cells started under the
+ * name alone, for the line of a refused start. */
+int64_t space_store_holder(const char* path);
 /* How many objects space_heap and, when table is NULL, space_default_store
  * would create without fork, charged to no slot: one for each that has no
  * object yet (docs/mailbox.md 6: a spawn is refused up front). */

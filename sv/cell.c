@@ -121,11 +121,12 @@ uint32_t cell_binary_load(const char* path, uint64_t* size) {
     if (linux_close(fd) < 0) {
         binary_dead(path, "cannot close the binary");
     }
-    if (cell_binary_blocks((uint32_t)object, n) == 0) {
+    if (cell_binary_blocks((uint32_t)object, n, NULL) == 0) {
         binary_dead(
             path,
             "byte 8 is not the blocks of RAM the binary needs before main (cell/sys.h, "
-            "SYS_BINARY_RAM): linked before that word, or not by cell/cell.ld");
+            "SYS_BINARY_RAM), or byte 4 has a flag sv does not know (SYS_BINARY_FLAGS): "
+            "linked before those words, or not by cell/cell.ld");
     }
     *size = n;
     return (uint32_t)object;
@@ -389,6 +390,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->table[0] = 0;    /* sv_cell_spawn's for a named one */
     c->table[1] = 0;
     c->discard = false;              /* cell_set_discard */
+    c->one_writer = false;           /* the start's, or the spawner's */
     c->cell_object = CELL_NO_OBJECT; /* sv_cell_spawn names it after this */
     if (c->cell_tells != 0 || (c->display_writes | c->input_reads | c->system_writes) != 0) {
         sv_die(
@@ -473,18 +475,25 @@ void cell_create(
     write_boot_state(c);
 }
 
-uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size) {
+uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32_t* flags) {
     const struct object* binary = object_at(binary_object);
     if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_RAM + sizeof(uint64_t)
         || binary_size > binary->size)
     {
         return 0;
     }
-    uint64_t word; /* sv's own copy of the binary, not the cell's RAM: read once, here */
+    /* sv's own copy of the binary, not the cell's RAM: read once, here. */
+    uint32_t given;
+    uint64_t word;
+    memcpy(&given, binary->host + SYS_BINARY_FLAGS, sizeof given);
     memcpy(&word, binary->host + SYS_BINARY_RAM, sizeof word);
     uint64_t own = (binary_size + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
-    if (word < own || word > SYS_RAM_BLOCKS_MAX) {
+    if ((given & ~(uint32_t)SYS_BINARY_ONE_WRITER) != 0 || word < own || word > SYS_RAM_BLOCKS_MAX)
+    {
         return 0;
+    }
+    if (flags != NULL) {
+        *flags = given;
     }
     return word < CELL_RAM_START_LEAST ? CELL_RAM_START_LEAST : (uint32_t)word;
 }

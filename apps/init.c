@@ -373,7 +373,19 @@ static int64_t finish(
     return k;
 }
 
-/* A binary of the line in its slot, at boot, an owner under a replicator. */
+static int  plain(int64_t k);
+static void tell_or_say(
+    int64_t endpoint, uint32_t kind, int64_t cell, const struct sys_boot_message* m);
+
+/* A binary of the line in its slot, at boot, an owner under a replicator.
+ * A plain one that sv refuses with SYS_E_BUSY is said and left: sv's line
+ * before says why, its store's one writer another cell of the line
+ * (cell/sys.h, SYS_BINARY_ONE_WRITER) or the replicator writing its heap
+ * or store for a moment. The compositor and the GPU's cell, told of every
+ * plain binary as a client before any starts, hear it gone as they would
+ * had it ended, so that they do not wait for it, and as there, a message
+ * they cannot take, one of them having ended, is said and init goes on
+ * with the cells it starts. Any other refusal, and a role's, ends init. */
 static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     int64_t o0 = 0;
     int64_t o1 = 0;
@@ -381,18 +393,22 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         pair_or_fail(&o0, &o1);
     }
     uint32_t inc;
-    if (cell_start(
-            (uint64_t)k,
-            flags,
-            binaries[k].mem,
-            binaries[k].size,
-            binaries[k].path,
-            boot,
-            o0,
-            0,
-            &inc)
-        != k)
-    {
+    int64_t  r = cell_start(
+        (uint64_t)k, flags, binaries[k].mem, binaries[k].size, binaries[k].path, boot, o0, 0, &inc);
+    if (r == SYS_E_BUSY && plain(k)) {
+        say_cell(k, "is not started: sv refused it, busy, as sv's line above says why");
+        drop(boot); /* left in this table, as every handle of a refused start */
+        drop(o0);
+        drop(o1);
+        if (to_compositor != 0) {
+            tell_or_say(to_compositor, SYS_BOOT_GONE, k, NULL);
+        }
+        if (binaries[k].gpu_client && to_gpu != 0) {
+            tell_or_say(to_gpu, SYS_BOOT_GONE, k, NULL);
+        }
+        return;
+    }
+    if (r != k) {
         fail("CELL_START of a binary of the line");
     }
     struct cell* c = cell_add(k, inc);

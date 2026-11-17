@@ -82,7 +82,9 @@ void sv_thread_kick(int64_t tid);
  * which op_cell_start checked, move from parent's table into the cell's
  * as its boot_cap and sync. Its index, SYS_E_FULL with no slot or without
  * room for its spaces (docs/mailbox.md 6), SYS_E_BUSY when the replicator
- * writes its heap or store, SYS_E_INVALID for a named slot that is not
+ * writes its heap or store or, for a program whose store has one writer,
+ * a live cell holds the store with WRITE (cell/sys.h,
+ * SYS_BINARY_ONE_WRITER), SYS_E_INVALID for a named slot that is not
  * free, a second live replicator or a binary that does not fit; nothing
  * moved on an error. sv_cell_spawn (docs/mailbox.md 6): a cell in a free
  * slot from the parent's binary, with the payload and the capabilities as
@@ -91,9 +93,12 @@ void sv_thread_kick(int64_t tid);
  * checked, named by the parent's name, "." and the word, on the binary's
  * heap and its table, a store whose id is chained from the parent's key
  * and the word (sv/space.c, space_table_id), its Space object charged to
- * the parent's share. The index of its Cell object, or SYS_E_FULL as a
- * start's, SYS_E_BUSY as a start's and for a table a live named cell
- * holds, SYS_E_INVALID for a name that does not fit or a word from a
+ * the parent's share; a spawn of a program whose store has one writer is
+ * not refused for its parent's holding it, since the compiler names every
+ * cell whose function reaches a root, and only those write a table. The
+ * index of its Cell object, or SYS_E_FULL as a start's, SYS_E_BUSY when
+ * the replicator writes the binary's heap or the store and for a table a
+ * live named cell holds, SYS_E_INVALID for a name that does not fit or a word from a
  * parent spawned without a name.
  * sv_cell_stop: the cell ends as if it had exited, by its own thread, a
  * waiting one made runnable first, a thread lent or borrowed (docs/m3.md 2)

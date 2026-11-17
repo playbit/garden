@@ -132,7 +132,7 @@ struct object {
     uint8_t* mapping;
     uint64_t owed;
     bool     whole;
-    uint32_t space; /* Space: the store's index of it (sv/store.h) */
+    uint32_t space; /* Space: the store's index of it (sv/store.h); its writers below */
     /* A Channel endpoint, a mailbox (docs/mailbox.md 1, 2, 4; Decision 1
      * of docs/mailbox.md 13: a Channel stays a pair of endpoints, each
      * direction a mailbox): the
@@ -167,6 +167,13 @@ struct object {
     bool     started;
     bool     ended;
     bool     tell;
+    /* Space: the capabilities with WRITE on it, in every table and in
+     * transit inside messages, as holds counts them: a start of a program
+     * whose store has one writer is refused while a live cell's is among
+     * them (cell/sys.h, SYS_BINARY_ONE_WRITER; sv/space.c,
+     * space_store_held). Here, in the padding before code, so that the
+     * table of objects, sv's static data, does not grow by it. */
+    uint32_t writers;
     int64_t  code;
 };
 

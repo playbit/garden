@@ -25,8 +25,17 @@
   .globl _start
   .type _start, %function
 _start:
-  b 1f                               // over the binary's word
-  .word 0
+  b 1f                               // over the binary's flags and word
+  // The binary's flags at byte SYS_BINARY_FLAGS (cell/sys.h): the value of
+  // the absolute symbol cell_binary_flags, which the program defines when
+  // it has a flag to give, as lang does for a program with a persistent
+  // root (SYS_BINARY_ONE_WRITER); 0, a weak reference's value, when it does
+  // not. sv reads them at every start. Nothing here touches them.
+  .if (. - _start) != SYS_BINARY_FLAGS
+  .error "the binary's flags are not at SYS_BINARY_FLAGS"
+  .endif
+  .weak cell_binary_flags
+  .word cell_binary_flags
   // The binary's word at byte SYS_BINARY_RAM (cell/sys.h): the blocks of RAM
   // from its base that this binary and its .bss and the pool's first
   // SYS_POOL_MIN take, which sv reads and commits before the cell runs.
