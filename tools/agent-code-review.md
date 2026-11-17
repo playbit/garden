@@ -38,17 +38,18 @@ the author.
   `make` rebuilds the kernel (about a minute and a 160 MB download).
   Remove the worktree when the review is posted.
 - A PR you review as its reviewer (section 1): before anything else, label
-  it, so that the person sees a review is running. Note whether it has the
-  `READY` label, then take that off and put `IN REVIEW` on:
+  it, so that the person sees a review is running. Note which of the
+  `READY` and `ISSUES` labels it has, then take that off and put
+  `IN REVIEW` on:
 
   ```sh
   gh pr view <N> --json labels
-  gh pr edit <N> --remove-label READY --add-label "IN REVIEW"
+  gh pr edit <N> --remove-label "READY,ISSUES" --add-label "IN REVIEW"
   ```
 
-  A PR never has both labels. `IN REVIEW` stays until the last review of
-  the PR is posted (Report, below). An agent that an author launched
-  (section 3) changes no label: the author does.
+  A PR has at most one of the three labels. `IN REVIEW` stays until the
+  last review of the PR is posted (Report, below). An agent that an author
+  launched (section 3) changes no label: the author does.
 - A branch: the change is everything since its merge base with `origin/main`
   (`git fetch origin` first), committed or not. Review it where it is; change
   nothing in it.
@@ -187,19 +188,27 @@ asks of PR descriptions. A branch's review goes to the person who asked, in
 the reply, and on the branch's PR too when it has one.
 
 When the review is posted, the last area's for a large PR, the review is
-complete: take `IN REVIEW` off. Put `READY` back only when the PR had it
-before the review began and the review posted no finding: a finding posted
-is a thread open on the PR, and `READY` waits until the PR's author has
-addressed and resolved it (section 3, "Findings posted on the PR").
+complete: take `IN REVIEW` off and label the PR by what the review found.
+A review that posted a finding puts `ISSUES` on, whatever label the PR had
+before, and takes `READY` off should the author have put it back
+meanwhile: a finding posted is a thread open on the PR, and `READY` waits
+until the PR's author has addressed and resolved it (section 3, "Findings
+posted on the PR"). A review that posted none puts back the label the PR
+had before the review began, `READY` or `ISSUES`, and none when it had
+neither.
 
 ```sh
-gh pr edit <N> --remove-label "IN REVIEW" --add-label READY   # it had READY, nothing found
-gh pr edit <N> --remove-label "IN REVIEW"                     # otherwise
+gh pr edit <N> --remove-label "IN REVIEW,READY" --add-label ISSUES   # a finding posted
+gh pr edit <N> --remove-label "IN REVIEW" --add-label READY          # nothing found, it had READY
+gh pr edit <N> --remove-label "IN REVIEW" --add-label ISSUES         # nothing found, it had ISSUES
+gh pr edit <N> --remove-label "IN REVIEW"                            # nothing found, it had neither
 ```
 
-Putting `READY` back approves nothing: the label was the author's. A review
-that stops before it is complete takes `IN REVIEW` off too, puts `READY`
-back by the same rule and says what is pending under "not checked".
+Putting `READY` back approves nothing: the label was the author's. So is
+`ISSUES` to exchange for `READY`: a reviewer only puts it on, or back. A
+review that stops before it is complete takes `IN REVIEW` off too, labels
+the PR by the same rule, from what it has posted so far, and says what is
+pending under "not checked".
 
 ## 3) Reviewing a change you made
 
@@ -212,7 +221,7 @@ trigger it; the human review that AGENTS.md 3.9 asks for still applies.
 flowchart TD
   A[PR with code changes] --> B{Every change trivial?}
   B -- yes --> C[Say the review was skipped, and why]
-  B -- no --> L[Take the READY label off, put IN REVIEW on]
+  B -- no --> L[Take the READY or ISSUES label off, put IN REVIEW on]
   L --> D[Commit everything, launch an independent reviewer on the head]
   D --> E[Findings and coverage, returned to you]
   E --> F{Anything actionable?}
@@ -241,9 +250,9 @@ exception never waives a review the person or another procedure asked for.
 
 When the change has a PR, label it before the reviewer starts, so that the
 person sees a review is running and the PR may still change:
-`gh pr edit <number> --remove-label READY --add-label "IN REVIEW"`. The
-label stays through every round of the loop, the fixes and the reviews of
-them included.
+`gh pr edit <number> --remove-label "READY,ISSUES" --add-label "IN REVIEW"`.
+The label stays through every round of the loop, the fixes and the reviews
+of them included.
 
 Commit everything first; the reviewer reads a head, not a working tree, and
 you change nothing on the branch until it has reported. Launch an agent that
@@ -292,9 +301,12 @@ Findings also reach you as a GitHub review on the PR: a reviewer's under
 section 2, whose comments begin `[review-bot] `, or a person's. Each inline
 comment is a thread, and the threads are how the person sees what has been
 addressed and what has not: an open thread reads as not addressed, a
-resolved one as done. A review can be posted at any time, so list the
-threads before the first reviewer is launched, after every push and before
-`READY` goes on:
+resolved one as done. A reviewer's review that posted a finding also leaves
+the PR with the `ISSUES` label in place of `READY` (section 2, Report),
+which is yours to take off once its findings are addressed ("Mark the PR
+ready", below). A review can be posted at any time, so list the threads
+before the first reviewer is launched, after every push and before `READY`
+goes on:
 
 ```sh
 gh api graphql -F n=<number> -f query='
@@ -337,18 +349,47 @@ with a reply that says what remains.
 
 ### Mark the PR ready
 
-Two labels say where a PR stands, and a PR never has both: `IN REVIEW` while
-a review of it runs, `READY` when the author's part is done and the PR is
-the person's to look at.
+Three labels say where a PR stands, and a PR has at most one of them:
+`IN REVIEW` while a review of it runs, `ISSUES` when a review posted
+findings that the PR's author has not yet addressed, `READY` when the
+author's part is done and the PR is the person's to look at.
+
+```mermaid
+stateDiagram-v2
+  IN_REVIEW: IN REVIEW
+  NONE: no label
+  [*] --> READY: opened, no review needed
+  [*] --> IN_REVIEW: opened with code changes
+  READY --> IN_REVIEW: a review starts, or a code change is pushed
+  ISSUES --> IN_REVIEW: a review starts, of the author's fixes or another
+  NONE --> IN_REVIEW: a review starts
+  IN_REVIEW --> READY: nothing actionable left and no thread open
+  IN_REVIEW --> ISSUES: a finding posted, or a posted one still open when the review stops
+  IN_REVIEW --> NONE: stopped incomplete, or nothing found on a PR without a label
+  ISSUES --> READY: every finding addressed and no head to review
+```
 
 When nothing actionable remains, no thread on the PR is open and the
 "Review" section is written, the review is complete: take `IN REVIEW` off
 and put `READY` on:
 `gh pr edit <number> --remove-label "IN REVIEW" --add-label READY`. A PR
 whose review was skipped as trivial, and one without code changes, never
-has `IN REVIEW` and gets `READY` when it is opened. A review that stops
-incomplete, or with a finding waiting on a person's decision, gets neither:
-take `IN REVIEW` off (`--remove-label "IN REVIEW"`), since no review is
-running, and report the blocker. A code change pushed after `READY` reopens
-the review: the labels go back to `IN REVIEW` without `READY`, as at the
-launch above, until the new head is reviewed.
+has `IN REVIEW` and gets `READY` when it is opened.
+
+A PR with `ISSUES` gets `READY` back the same way, and only from its
+author. Its findings are threads ("Findings posted on the PR", above), and
+a fix for one is a code change whose head a reviewer checks: the launch
+above puts `IN REVIEW` in place of `ISSUES`, and the end of the loop
+`READY` in place of that. When no head needs a review, every finding
+rejected with evidence or fixed by a change whose review can be skipped,
+`ISSUES` goes straight to `READY` once every thread is answered and
+resolved: `gh pr edit <number> --remove-label ISSUES --add-label READY`.
+
+A review that stops incomplete, or with a finding waiting on a person's
+decision, does not get `READY`: take `IN REVIEW` off, since no review is
+running, put `ISSUES` in its place while a thread of a posted review is
+still open (`--remove-label "IN REVIEW" --add-label ISSUES`) and no label
+otherwise (`--remove-label "IN REVIEW"`), and report the blocker. A code
+change pushed after `READY` reopens the review: the labels go back to
+`IN REVIEW` without `READY`, as at the launch above, until the new head is
+reviewed.

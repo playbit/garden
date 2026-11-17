@@ -251,23 +251,34 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
     still waits, on the rest of a fix or on a decision, stays open with a
     reply that says what remains.
 
-    Two labels say where a PR stands, and a PR never has both. While a
-    review of it runs, yours of someone else's PR or the loop on your
-    own, the PR has `IN REVIEW` in place of `READY`
-    (`gh pr edit <number> --remove-label READY --add-label "IN REVIEW"`).
+    Three labels say where a PR stands, and a PR has at most one of
+    them. While a review of it runs, yours of someone else's PR or the
+    loop on your own, the PR has `IN REVIEW` in place of the other two
+    (`gh pr edit <number> --remove-label "READY,ISSUES" --add-label "IN REVIEW"`).
+    A reviewer of someone else's PR takes `IN REVIEW` off when its review
+    is posted. A review that posted a finding leaves the PR with `ISSUES`
+    and without `READY`
+    (`gh pr edit <number> --remove-label "IN REVIEW,READY" --add-label ISSUES`);
+    one that posted none puts back the label the PR had before. `ISSUES`
+    is the PR's author's to exchange for `READY`, by addressing every
+    finding of the review, each thread answered and resolved. Fixes are
+    a code change, whose head the loop reviews under `IN REVIEW` in
+    place of `ISSUES`; where no head needs a review, `ISSUES` goes
+    straight to `READY`
+    (`gh pr edit <number> --remove-label ISSUES --add-label READY`).
     When the loop has finished with nothing actionable left and no thread
     on the PR open, the review is complete: take `IN REVIEW` off and add
     `READY`
     (`gh pr edit <number> --remove-label "IN REVIEW" --add-label READY`).
-    A reviewer of someone else's PR takes `IN REVIEW` off when its review
-    is posted, and puts `READY` back when the PR had it before and the
-    review posted no finding. A PR that needs no review, one without code
-    changes or one whose review the procedure lets you skip, never has
-    `IN REVIEW` and gets `READY` when you open it. `IN REVIEW` tells the
-    person that a review is running and the PR may still change; `READY`
-    that your part is done and the PR is theirs to look at. A review that
-    stops incomplete, or with a finding that waits on a decision, leaves
-    the PR with neither label, and a code change you push after `READY`
+    A PR that needs no review, one without code changes or one whose
+    review the procedure lets you skip, never has `IN REVIEW` and gets
+    `READY` when you open it. `IN REVIEW` tells the person that a review
+    is running and the PR may still change; `ISSUES` that a review found
+    issues its author has yet to address; `READY` that your part is done
+    and the PR is theirs to look at. A review that stops incomplete, or
+    with a finding that waits on a decision, leaves the PR without
+    `READY`, with `ISSUES` while a thread of a posted review is open and
+    with no label otherwise, and a code change you push after `READY`
     reopens the review and puts `IN REVIEW` back in its place.
 12. **Remove what the work no longer needs.** When a step is complete,
     delete what you created only to do it: notes, spike write-ups, the
