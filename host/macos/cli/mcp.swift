@@ -231,7 +231,7 @@ let tools: [Tool] = [
              + "ends the cell.",
          properties: ["binary": prop("string", "the binary, " + pathsAre), "client": prop("boolean", "a client of the compositor; false by default"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
-                      "ram": prop("number", "the share of RAM of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended; the machine's memory is asked all the same"),
+                      "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["binary"], readOnly: false),
     Tool(name: "garden_push",
@@ -249,7 +249,7 @@ let tools: [Tool] = [
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
                       "client": prop("boolean", "a client of the compositor; false by default"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
-                      "ram": prop("number", "the share of RAM of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended; the machine's memory is asked all the same"),
+                      "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["hash", "label"], readOnly: false),
     Tool(name: "garden_binaries",
@@ -427,7 +427,7 @@ struct Arguments {
     var instance: String { get throws { try string("instance") ?? "garden" } }
 }
 
-// A load's or a start's ram: the share of RAM in MiB, 0 for the default.
+// A load's or a start's ram: the share of memory in MiB, 0 for the default.
 func ramMiB(_ a: Arguments) throws -> UInt32 {
     guard let n = try a.int("ram") else { return 0 }
     guard n > 0, n <= Int(UInt32.max), ramShareValid(UInt32(n)) else { throw RPCError(-32602, "ram: \(ramShareRule)") }

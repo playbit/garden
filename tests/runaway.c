@@ -10,8 +10,8 @@
  *   _build/garden load _build/tests/runaway.bin ram=512
  *   _build/garden console
  *   _build/garden halt
- * The first ends 222 MiB into its stack, `past its slot's share of
- * 220 MiB`, the second 513 MiB in, `of 512 MiB`: the first 4 MiB of a
+ * The first ends 223 MiB into its stack, `past its slot's share of
+ * 220 MiB`, the second 514 MiB in, `of 512 MiB`: the first 4 MiB of a
  * cell's RAM, which hold the first megabytes of its pool, are outside a
  * share. Alone on a line, ./run.sh incognito=1 _build/tests/runaway.bin,
  * it ends where the first does, at the same byte. */

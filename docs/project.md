@@ -205,8 +205,8 @@ BOOT_INFO_IPA   BOOT_END - 0x20000   written by sv before boot
 CQ_IPA          BOOT_END - 0x30000   the completion queue: 16 events of one page, written by sv
 STACK_TOP       CQ_IPA               the native stack, 1 MiB, grows down, set by cell _start
 entry           CELL_RAM_IPA         binary loaded at RAM base, _start is the first byte
-WINDOW_IPA      0x80_0000_0000       the window region, 512 MiB from 512 GiB: Memory objects
-SPACE_WINDOW_IPA 0x81_0000_0000      the space windows, 2048 of 2 MiB from 516 GiB
+WINDOW_IPA      0x80_0000_0000       the window region, 256 GiB from 512 GiB: Memory objects
+SPACE_WINDOW_IPA 0xC0_0000_0000      the space windows, 2048 of 2 MiB from 768 GiB
 ```
 
 The first 512 GiB above the doorbell's GiB are RAM's to grow into. The

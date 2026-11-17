@@ -524,8 +524,8 @@ void xtrim(struct emitter* em, uint32_t n) {
  * refused: no room left in the cell's window region for an object of its
  * size, which is its sender's choice, or no mapping left of those a cell
  * may hold at once. Each map asks sv and installs the object's pages
- * again, 30 us for a page and 152 for 4 MiB
- * (docs/measurements/lang-map-syscall.md), so a program that uses an object
+ * again, 31 to 35 us for a page and for 4 MiB alike, a block being one
+ * entry (docs/measurements/memory-large.md), so a program that uses an object
  * again keeps the view it got, beside its handle (lang.md 2, "Binding and
  * references"). */
 void xmap(struct emitter* em, uint32_t n, char* out) {

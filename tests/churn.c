@@ -1,13 +1,14 @@
 /* tests/churn: what a cell gives back is its to have again (sv/cap.h): an
- * object is freed when its last capability is destroyed, its units of the
- * pool and its entry of the table the next object's, and a slot's share
- * (cell/sys.h, SYS_MEMORY_SHARE and SYS_OBJECTS_SHARE) counts only what is
- * not freed. Each pass makes and drops far more than the share or the
- * pool holds at once:
+ * object is freed when its last capability is destroyed, its memory and
+ * its entry of the table the next object's, and a slot's share
+ * (cell/sys.h, SYS_MEMORY_SIZE_MAX and SYS_OBJECTS_SHARE) counts only what
+ * is not freed. Each pass makes and drops far more than the share or the
+ * table holds at once:
  *   1. 2,000 objects of 64 KiB, each mapped, found zero, written and
  *      dropped: a freed object's bytes are not the next one's;
- *   2. 16 of 4 MiB the same way, whose whole blocks go back to the host;
- *   3. 2,000 of 1 MiB, 2 GiB through a share of 64 MiB, timed;
+ *   2. 16 of 4 MiB the same way, each a mapping of sv's own that goes
+ *      back to the host;
+ *   3. 2,000 of 1 MiB, 2 GiB through a share of 220 MiB, timed;
  *   4. 2,000 Channels, 4,000 endpoints through a share of 128, timed;
  *   5. 150 cells spawned from this binary at entry 1, each saying a byte
  *      and ending, its Cell handle dropped: 150 Cell objects;

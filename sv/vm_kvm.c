@@ -136,11 +136,11 @@ static int64_t make_ioctl(int64_t fd, uint64_t request, void* arg) {
  * (docs/measurements/m2-step-8-huge-pages.md). The address, or the
  * negative errno; *mapping is where the mapping it is in begins, size +
  * SYS_BLOCK_SIZE bytes, for a caller that gives it back. */
-static int64_t host_alloc(uint64_t size, uint8_t** mapping) {
+static int64_t host_alloc(uint64_t size, uint8_t** mapping, int64_t flags) {
     int64_t p = linux_mmap(
         size + SYS_BLOCK_SIZE,
         LINUX_PROT_READ | LINUX_PROT_WRITE,
-        LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS,
+        LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS | flags,
         -1);
     if (p < 0) {
         return p;
@@ -155,9 +155,24 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
         return -1;
     }
     uint8_t* mapping; /* kept for the run */
-    int64_t  p = host_alloc(size, &mapping);
+    int64_t  p = host_alloc(size, &mapping, 0);
     if (p < 0) {
         fail("mmap", p);
+        return -1;
+    }
+    *host = (uint8_t*)(uintptr_t)p;
+    return 0;
+}
+
+int64_t vm_alloc_host_wide(uint64_t size, uint8_t** host) {
+    if (size == 0 || size % SYS_MEMSLOT_ALIGN != 0) {
+        print_str(SV_STDERR, "sv: host allocation is not whole 64 KiB units\n");
+        return -1;
+    }
+    uint8_t* mapping; /* kept for the run */
+    int64_t  p = host_alloc(size, &mapping, LINUX_MAP_NORESERVE);
+    if (p < 0) {
+        fail("mmap of a range wider than the machine", p);
         return -1;
     }
     *host = (uint8_t*)(uintptr_t)p;
@@ -168,7 +183,7 @@ int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping) {
     if (size == 0 || size % SYS_BLOCK_SIZE != 0) {
         sv_die("bug: an extent of a cell's RAM that is not whole blocks");
     }
-    int64_t p = host_alloc(size, mapping);
+    int64_t p = host_alloc(size, mapping, 0);
     if (p < 0) {
         return p;
     }
@@ -176,11 +191,31 @@ int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping) {
     return 0;
 }
 
+/* In steps. Before the host takes a range's pages it tells every VM of
+ * the process (the MMU notifier), and a memslot set on any VM waits for
+ * the telling to end, whether or not that VM maps the range (Linux
+ * 7.3.3, virt/kvm/kvm_main.c: mn_active_invalidate_count, which
+ * invalidate_range_start raises, and kvm_swap_active_memslots, which
+ * sleeps on it). sv sets memslots under its lock, so the set waits with
+ * every cell behind it: 0.4 to 0.6 ms beside an unmapping of 4 GiB in
+ * one call (docs/measurements/memory-large.md). The telling is for the
+ * entries' going; the pages are freed after it, the longer part. So a
+ * step at a time: a set waits for one step's entries at the most, and
+ * finds the gap in which that step's pages are freed. 256 MiB: 128 of
+ * the host's 2 MiB pages a step. */
+#define EXTENT_FREE_STEP (SYS_U64(256) << 20)
+
 void vm_extent_free(uint8_t* mapping, uint64_t size) {
-    int64_t r = linux_munmap(mapping, size + SYS_BLOCK_SIZE);
-    if (r < 0) {
-        fail("munmap of an extent of a cell's RAM", r);
-        sv_exit(SV_EXIT_SV_ERROR);
+    uint64_t left = size + SYS_BLOCK_SIZE;
+    while (left != 0) { /* Bound: the largest mapping in steps, 2,045 */
+        uint64_t step = left < EXTENT_FREE_STEP ? left : EXTENT_FREE_STEP;
+        int64_t  r = linux_munmap(mapping, step);
+        if (r < 0) {
+            fail("munmap of an extent of a cell's RAM", r);
+            sv_exit(SV_EXIT_SV_ERROR);
+        }
+        mapping += step;
+        left -= step;
     }
 }
 
@@ -195,7 +230,7 @@ static int64_t ram_alloc_steps(
     uint8_t**          mapping,
     uint8_t**          host,
     struct vm_refusal* why) {
-    int64_t p = vm_refuse() ? -LINUX_ENOMEM : host_alloc(size, mapping);
+    int64_t p = vm_refuse() ? -LINUX_ENOMEM : host_alloc(size, mapping, 0);
     if (p < 0) {
         return refused(why, VM_PART_RAM, "mmap of a cell's RAM", p);
     }
@@ -354,6 +389,27 @@ int64_t vm_unmap(struct vm* vm, uint32_t slot) {
     int64_t r = memslot_set(vm->vm_fd, &region);
     if (r < 0) {
         fail("KVM_SET_USER_MEMORY_REGION (delete)", r);
+        return -1;
+    }
+    return 0;
+}
+
+int64_t vm_unmap_unlocked(struct vm* vm, uint32_t slot) {
+    vm_whole(vm, "a memslot's end, the lock given up");
+    if (sv_locked()) {
+        print_str(SV_STDERR, "sv: bug: a memslot's slow end under the lock\n");
+        linux_exit_group(2);
+    }
+    struct kvm_userspace_memory_region region = {
+        .slot = slot,
+        .flags = 0,
+        .guest_phys_addr = 0,
+        .memory_size = 0,
+        .userspace_addr = 0,
+    };
+    int64_t r = linux_ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
+    if (r < 0) {
+        fail("KVM_SET_USER_MEMORY_REGION (delete, the lock given up)", r);
         return -1;
     }
     return 0;

@@ -261,8 +261,9 @@ struct gpu_gone {
  * run: a client has a place in the gpu cell's table, whatever its cell's
  * index is, its stream is the place plus one, and a place is used once
  * (apps/gpu.c). 8: a stream is a wire server of Dawn's in vzrun and two
- * queues of GPU_QUEUE that the gpu cell makes, so eight are 32 MiB, half
- * of what a slot's cells may hold of sv's Memory pool (SYS_MEMORY_SHARE). */
+ * queues of GPU_QUEUE that the gpu cell makes, so eight are 32 MiB, a
+ * seventh of its slot's share of memory on a machine of 2 GiB (cell/sys.h,
+ * SYS_MEMORY_SIZE_MAX). */
 #define GPU_STREAMS_MAX 8u
 
 /* What sv and vzrun say to each other about the ring, on the ring port,

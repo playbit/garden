@@ -55,6 +55,10 @@ struct unit {
                            never written; NONE for every other unit */
     uint64_t taken;     /* when the unit was taken, by the count of units taken: the
                            order evictions go in, the oldest first (unit_victim) */
+    uint32_t left;      /* idle_count + 1 as it was when a window of a busy cell left the
+                           unit with its memslot still in that cell's VM, which may map
+                           the unit's pages until every VM has been idle once more
+                           (unit_left, unit_release); 0 for never */
 };
 
 static uint8_t*            pool_huge;  /* the huge units, from a block boundary */
@@ -81,7 +85,21 @@ static struct {
     uint32_t dirty_most[2]; /* the most units of each kind, huge and small, one slot's cells
                                held dirty at once (cell/sys.h, SYS_DIRTY_SHARE) */
     uint64_t discards;      /* dirty units whose writes went with their space's last capability */
+    uint64_t settled;       /* windows whose memslot waited for their cell's VM, busy in a
+                               call the lock was given up for (window_memslot_set) */
+    uint64_t cleared;       /* small units freed while a busy VM may still map them: cleared
+                               in place, their pages not given back (unit_release) */
 } fills;
+
+/* The cells whose VM is busy in a call to the host that sv's lock was
+ * given up for (sv/cell.h, vm_busy; space_vm_busy): while there is one,
+ * no page that its VM may still map is taken from under it (unit_release).
+ * And the times that count came back to none: at each, every memslot a
+ * busy cell's window left behind has been settled, so what a unit's left
+ * says of an earlier time no longer holds. It may go round: an old mark
+ * that reads as this time's has a unit cleared in place for nothing. */
+static uint32_t vms_busy;
+static uint32_t idle_count;
 
 /* Every entry here runs under sv's lock (docs/m3.md 1): the units and the
  * windows are every cell's. */
@@ -182,18 +200,68 @@ static uint32_t unit_find(uint32_t space, uint32_t index) {
 
 /* Unit u is free: its space NONE, and a small unit's pages given back to
  * the host, so that a free small unit holds none of the machine's and
- * reads as zero (LINUX_MADV_DONTNEED, sv/linux.h). Nothing maps it: a
+ * reads as zero (LINUX_MADV_DONTNEED, sv/linux.h). No window maps it: a
  * window's release, a commit or an eviction frees a unit once the last
  * window has gone. A huge unit keeps its pages for the next block, which
- * is written over it whole. */
+ * is written over it whole.
+ *
+ * A window that is gone may have its memslot still, in a VM that is busy
+ * (window_memslot_set leaves it for the cell's thread), and to take pages
+ * a VM maps the host asks that VM first, which is held for as long as
+ * the memslot's slow end takes it (Linux 7.3.3, virt/kvm/kvm_main.c, the
+ * MMU notifier's invalidate_range_start; arch/arm64/kvm/mmu.c:2694,
+ * kvm_arch_flush_shadow_memslot under the VM's mmu_lock): this thread
+ * would wait there for it, under sv's lock, with every cell behind it.
+ * So a unit that a busy cell's window left with its memslot in place
+ * (unit_left), freed before every VM has been idle again, has its pages
+ * cleared where they are, those that hold something, a store to each and
+ * no call that asks a VM. It reads as zero all the same and keeps those
+ * pages until it is freed again. And it is given to no block until
+ * every VM has been idle (unit_free): a page of it that a cell only
+ * read is the host's zero page, and the store that fills it would be a
+ * copy, which asks the VMs as the madvise does (mm/memory.c:4035,
+ * wp_page_copy). A block that takes it after that asks the room for all
+ * its pages as if the unit held none, which errs to the refusal
+ * (unit_fill). Only such a unit: every other goes back to the host as
+ * ever, so that an eviction made for the machine's room (unit_take)
+ * gives the room what it was made for. */
+static void unit_pages_held(uint32_t u, uint64_t pages[PAGE_WORDS]);
+
+/* Window win of c is about to leave unit u, by a detach or a split. */
+static void unit_left(const struct cell* c, const struct window* win, uint32_t u) {
+    if (c->vm_busy && (win->flags & WINDOW_SLOT) != 0) {
+        units[u].left = idle_count + 1;
+    }
+}
+
+/* Whether a busy VM may map u's pages still, through a memslot a window
+ * left behind. */
+static int unit_marked(uint32_t u) {
+    return vms_busy != 0 && units[u].left == idle_count + 1;
+}
+
 static void unit_release(uint32_t u) {
     if (units[u].maps != 0) {
         sv_die("bug: a unit freed while a window maps it");
     }
     units[u].space = NONE;
-    if (unit_small(u) && linux_madvise(unit_pages(u), SYS_BLOCK_SIZE, LINUX_MADV_DONTNEED) < 0) {
-        sv_die("cannot give a small unit's pages back to the host");
+    if (!unit_small(u)) {
+        return;
     }
+    if (!unit_marked(u)) {
+        if (linux_madvise(unit_pages(u), SYS_BLOCK_SIZE, LINUX_MADV_DONTNEED) < 0) {
+            sv_die("cannot give a small unit's pages back to the host");
+        }
+        return;
+    }
+    uint64_t held[PAGE_WORDS];
+    unit_pages_held(u, held);
+    for (uint32_t i = 0; i < STORE_PAGES; i++) { /* Bound: a block's pages */
+        if ((held[i / 64] >> (i % 64) & 1) != 0) {
+            memset(unit_pages(u) + (uint64_t)i * SYS_PAGE_SIZE, 0, SYS_PAGE_SIZE);
+        }
+    }
+    fills.cleared++;
 }
 
 /* What the host pages holding the pages set in pages take of the machine,
@@ -219,13 +287,15 @@ static uint64_t pages_bytes(const uint64_t pages[PAGE_WORDS]) {
  * and a huge unit that was taken before is in memory still, since nothing
  * gives a free huge unit's pages back, and the units ever taken are the
  * lowest, so the lowest free one costs the least. A small unit is zero
- * and holds nothing when free, and is given only the pages of its block
- * that are not zero: bytes, which the caller counted, is what it takes. */
+ * when free and holds nothing, or pages cleared in place (unit_release),
+ * and is given only the pages of its block that are not zero: bytes,
+ * which the caller counted, is what it takes, or more than it takes. One
+ * that a busy VM may still map is passed over. */
 static uint32_t unit_free(int small, uint64_t bytes) {
     uint32_t u = small ? UNITS_HUGE : 0;
     uint32_t end = small ? UNITS : UNITS_HUGE;
-    while (u < end && units[u].space != NONE) {
-        u++;
+    while (u < end && (units[u].space != NONE || (small && unit_marked(u)))) {
+        u++; /* a small unit a busy VM may map is nobody's to fill yet (unit_release) */
     }
     if (u == end) {
         return NONE;
@@ -309,6 +379,7 @@ static uint32_t unit_victim(int small, uint32_t keep) {
 }
 
 static void window_detach(struct cell* c, uint32_t w);
+static void window_memslot_set(struct cell* c, uint32_t w);
 
 /* Unit u evicted: every window onto it, in every cell, loses its memslot,
  * so that the cell's next access there exits and loads the block again
@@ -372,11 +443,15 @@ static uint32_t unit_take(int small, uint64_t bytes, uint32_t keep) {
 /* Whether unit_take could find a unit of the kind, the machine's memory
  * aside: one free, a shadow no window maps, or one to evict. Asked before
  * a small block is read, so that a full pool refuses before 2 MiB is read
- * and verified under the lock, as it did when the unit came first. */
+ * and verified under the lock, as it did when the unit came first. It
+ * says yes of a unit to evict that a busy cell's window maps, which the
+ * eviction then leaves for nobody until the VMs are idle (unit_release):
+ * unit_take evicts the next, and may find none. */
 static int unit_takeable(int small, uint32_t keep) {
     uint32_t end = small ? UNITS : UNITS_HUGE;
     for (uint32_t u = small ? UNITS_HUGE : 0; u < end; u++) {
-        if (units[u].space == NONE || (units[u].shadow_of != NONE && units[u].maps == 0)
+        if ((units[u].space == NONE && !(small && unit_marked(u)))
+            || (units[u].shadow_of != NONE && units[u].maps == 0)
             || (u != keep && unit_evictable(u)))
         {
             return 1;
@@ -388,7 +463,9 @@ static int unit_takeable(int small, uint32_t keep) {
 /* Unit s's fields as a fresh unit's of block index of space, its content
  * written: no window, no dirt, no shadow, a shadow of nothing. */
 static void unit_set(uint32_t s, uint32_t space, uint32_t index) {
+    uint32_t left = units[s].left; /* the pages' own, whatever block they hold next */
     memset(&units[s], 0, sizeof units[s]);
+    units[s].left = left;
     units[s].space = space;
     units[s].index = index;
     units[s].charged = NONE;
@@ -487,13 +564,14 @@ static void unit_pages_held(uint32_t u, uint64_t pages[PAGE_WORDS]) {
 }
 
 /* The pages set in pages copied from src into small unit s, which holds
- * no page of the host's, as unit_release left it: the rest of it stays
- * zero and the host gives it no page. */
+ * nothing, as unit_release left it: no page of the host's, or pages it
+ * cleared in place where it could not give them back. The rest of it
+ * stays zero. */
 static void unit_fill(uint32_t s, const uint8_t* src, const uint64_t pages[PAGE_WORDS]) {
-    uint64_t had[PAGE_WORDS] = { 0 };
-    pages_present(unit_pages(s), had);
+    uint64_t had[PAGE_WORDS];
+    unit_pages_held(s, had);
     if (!pages_none(had)) {
-        sv_die("bug: a small unit taken with pages of the host's in it");
+        sv_die("bug: a small unit taken with something in it");
     }
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
         if (((pages[i / 64] >> (i % 64)) & 1) != 0) {
@@ -655,17 +733,13 @@ static int64_t unit_split(uint32_t u) {
             if (win->unit != u || (win->flags & WINDOW_SNAPSHOT) == 0) {
                 continue;
             }
-            if (vm_unmap(&c->vm, window_slot(w)) < 0
-                || vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, unit_pages(s), 0)
-                       < 0)
-            {
-                sv_die("cannot move a snapshot window onto the shadow");
-            }
+            unit_left(c, win, u);
             win->unit = s;
             units[u].maps--;
             units[u].snaps--;
             units[s].maps++;
             units[s].snaps++;
+            window_memslot_set(c, w); /* onto the shadow, read-only as a snapshot's is */
         }
     }
     if (units[u].snaps != 0) {
@@ -697,14 +771,75 @@ static void unit_idle(uint32_t u) {
     unit_release(u);
 }
 
-/* Window w of cell c as a memslot, read-only or writable, made anew: the
- * host does not change a slot's read-only flag in place (sv/kvm_abi.h). */
-static void window_remap(struct cell* c, uint32_t w, int writable) {
-    uint8_t* pages = unit_pages(c->windows[w].unit);
-    if (vm_unmap(&c->vm, window_slot(w)) < 0
-        || vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, pages, writable) < 0)
+/* The memslot of window w of cell c, made what the window's record says:
+ * none while the window has no unit, else one of the block onto its unit's
+ * pages, writable while the window is open. Made anew: the host changes
+ * neither a slot's read-only flag nor its memory in place (sv/kvm_abi.h),
+ * so what the VM has under the window's id (WINDOW_SLOT) is deleted
+ * first.
+ *
+ * Not while the cell's VM is busy (sv/cell.h, vm_busy): the thread that
+ * serves the cell is in a call to the host on that VM with sv's lock
+ * given up, a memslot's slow end, and a second call would wait in the
+ * host for the first, under the lock, with every cell behind it. The
+ * window is left unsettled, and that thread settles it once it has the
+ * lock again (space_vm_busy), before the cell runs: the cell is in
+ * its doorbell until then and touches no window, so nobody sees the
+ * memslot the record no longer describes. What the record says is done,
+ * the unit's counts and its windows: only the host's part waits. */
+static void window_memslot_set(struct cell* c, uint32_t w) {
+    struct window* win = &c->windows[w];
+    if (c->vm_busy) {
+        win->flags |= WINDOW_UNSETTLED;
+        c->windows_unsettled = true;
+        return;
+    }
+    win->flags &= (uint16_t)~WINDOW_UNSETTLED;
+    if ((win->flags & WINDOW_SLOT) != 0) {
+        if (vm_unmap(&c->vm, window_slot(w)) < 0) {
+            sv_die("cannot unmap a space window");
+        }
+        win->flags &= (uint16_t)~WINDOW_SLOT;
+    }
+    if (win->space == NONE || win->unit == NONE) {
+        return;
+    }
+    int writable = (win->flags & WINDOW_OPEN) != 0;
+    if (vm_map(
+            &c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, unit_pages(win->unit), writable)
+        < 0)
     {
-        sv_die("cannot remap a space window");
+        sv_die("cannot map a block into a cell");
+    }
+    win->flags |= WINDOW_SLOT;
+}
+
+void space_vm_busy(struct cell* c, bool busy) {
+    locked();
+    if (c->vm_busy == busy) {
+        sv_die("bug: a cell's VM made busy twice, or idle twice");
+    }
+    c->vm_busy = busy;
+    if (busy) {
+        vms_busy++;
+        return;
+    }
+    if (vms_busy == 0) {
+        sv_die("bug: more VMs idle than were busy");
+    }
+    vms_busy--;
+    idle_count += vms_busy == 0; /* c's are settled below, before the lock goes */
+    if (!c->windows_unsettled) {
+        return;
+    }
+    c->windows_unsettled = false;
+    /* Every window, not only those below space_window_top: one released
+     * meanwhile is free and has its memslot still. Bound: a slot's windows. */
+    for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
+        if ((c->windows[w].flags & WINDOW_UNSETTLED) != 0) {
+            window_memslot_set(c, w);
+            fills.settled++;
+        }
     }
 }
 
@@ -722,7 +857,7 @@ static void window_remap(struct cell* c, uint32_t w, int writable) {
  * there are; not before a machine runs that many cells. */
 
 /* Window w of cell c onto unit u, its memslot made: read-only, or
- * writable for a store that opens it. The unit's counts with it. */
+ * writable for a store, which opens it. The unit's counts with it. */
 static void window_attach(struct cell* c, uint32_t w, uint32_t u, int writable) {
     struct window* win = &c->windows[w];
     if (win->space == NONE || win->unit != NONE || units[u].space != win->space
@@ -730,17 +865,17 @@ static void window_attach(struct cell* c, uint32_t w, uint32_t u, int writable) 
     {
         sv_die("bug: a window given a unit while free, onto one, or onto another block");
     }
-    if (vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, unit_pages(u), writable) < 0)
-    {
-        sv_die("cannot map a block into a cell");
-    }
     win->unit = u;
+    if (writable) {
+        win->flags |= WINDOW_OPEN;
+    }
     units[u].maps++;
     if ((win->flags & WINDOW_SNAPSHOT) != 0) {
         units[u].snaps++;
     } else if ((win->flags & WINDOW_WRITABLE) != 0) {
         units[u].writers++;
     }
+    window_memslot_set(c, w);
 }
 
 /* Window w of cell c without its unit: its memslot deleted, the unit's
@@ -748,10 +883,7 @@ static void window_attach(struct cell* c, uint32_t w, uint32_t u, int writable) 
  * caller decides what becomes of a unit no window maps. */
 static void window_detach(struct cell* c, uint32_t w) {
     struct window* win = &c->windows[w];
-    if (vm_unmap(&c->vm, window_slot(w)) < 0) {
-        sv_die("cannot unmap a space window");
-    }
-    struct unit* u = &units[win->unit];
+    struct unit*   u = &units[win->unit];
     if (u->maps == 0) {
         sv_die("a window onto a unit nothing maps");
     }
@@ -761,13 +893,15 @@ static void window_detach(struct cell* c, uint32_t w) {
     } else if ((win->flags & WINDOW_WRITABLE) != 0) {
         u->writers--;
     }
+    unit_left(c, win, win->unit);
     win->unit = NONE;
     win->flags &= (uint16_t)~WINDOW_OPEN;
+    window_memslot_set(c, w);
 }
 
 /* Window w of cell c free again, keeping its writes with the unit; a unit
  * with no window and no dirt is free again. A window that has no unit has
- * no memslot either. */
+ * no memslot either, but one left unsettled (window_memslot_set). */
 static void window_release(struct cell* c, uint32_t w) {
     struct window* win = &c->windows[w];
     uint32_t       u = win->unit;
@@ -780,7 +914,7 @@ static void window_release(struct cell* c, uint32_t w) {
     win->space = NONE;
     win->index = 0;
     win->cap = 0;
-    win->flags = 0;
+    win->flags &= WINDOW_VM; /* the VM's state, which is not the mapping's (sv/space.h) */
     if (c->space_keep == w + 1) {
         c->space_keep = 0;
     }
@@ -1101,7 +1235,11 @@ static void window_set(
     win->space = space;
     win->index = index;
     win->cap = (uint16_t)ci;
-    win->flags = (uint16_t)(snapshot ? WINDOW_SNAPSHOT : writable ? WINDOW_WRITABLE : 0);
+    win->flags =
+        (uint16_t)((win->flags & WINDOW_VM)
+                   | (snapshot   ? WINDOW_SNAPSHOT
+                      : writable ? WINDOW_WRITABLE
+                                 : 0));
     if (w >= c->space_window_top) {
         c->space_window_top = w + 1;
     }
@@ -1270,8 +1408,8 @@ static void window_open(struct cell* c, uint32_t w) {
         sv_die("bug: a store left the cell at an open window");
     }
     unit_dirty(c, win->unit);
-    window_remap(c, w, 1);
     win->flags |= WINDOW_OPEN;
+    window_memslot_set(c, w);
 }
 
 /* The unit cell c's next fill leaves alone: the one the window its last
@@ -1322,9 +1460,6 @@ static enum space_access window_fill(struct cell* c, uint32_t w, int store) {
         unit_dirty(c, u);
     }
     window_attach(c, w, u, store);
-    if (store) {
-        win->flags |= WINDOW_OPEN;
-    }
     c->space_keep = w + 1;
     uint64_t ns = sv_now_ns() - start;
     fills.fills++;
@@ -1428,12 +1563,14 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
     uint32_t dirty = 0;
     uint32_t pinned = 0;
     uint32_t free = 0;
+    uint32_t held = 0;  /* free, and no block's while a busy VM may map them (unit_marked) */
     uint32_t clean = 0; /* evictable: the cell's kept one, or ones the room refused */
     uint32_t kept = 0;
     uint32_t end = small ? UNITS : UNITS_HUGE;
     for (uint32_t u = small ? UNITS_HUGE : 0; u < end; u++) {
         if (units[u].space == NONE) {
             free++;
+            held += small && unit_marked(u);
         } else if (units[u].dirt) {
             dirty++;
         } else if (unit_evictable(u)) {
@@ -1456,7 +1593,12 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
     print_str(SV_STDERR, " of them the block of the cell's last first access, ");
     print_u64(SV_STDERR, free);
     print_str(SV_STDERR, " are free");
-    if (free != 0 || clean > kept) {
+    if (held != 0) {
+        print_str(SV_STDERR, ", ");
+        print_u64(SV_STDERR, held);
+        print_str(SV_STDERR, " of them held back while a VM that may map them is busy");
+    }
+    if (free != held || clean > kept) {
         print_str(SV_STDERR, ", and the machine's memory has no room for another");
     }
     print_str(SV_STDERR, "\n");
@@ -1478,8 +1620,8 @@ static void commit_close(const uint32_t* spaces, uint32_t n) {
             }
             for (uint32_t i = 0; i < n; i++) {
                 if (spaces[i] == win->space) {
-                    window_remap(c, w, 0);
                     win->flags &= (uint16_t)~WINDOW_OPEN;
+                    window_memslot_set(c, w);
                     break;
                 }
             }
@@ -2013,6 +2155,22 @@ void space_report(void) {
     uint64_t absent = room_absent(pool_huge, (uint64_t)UNITS_HUGE * SYS_BLOCK_SIZE)
                     + room_absent(pool_small, (uint64_t)UNITS_SMALL * SYS_BLOCK_SIZE);
     uint64_t held = (uint64_t)UNITS * SYS_BLOCK_SIZE - absent;
+    if (fills.settled + fills.cleared != 0) {
+        print_str(SV_STDERR, "sv: pool: ");
+        print_u64(SV_STDERR, fills.settled);
+        print_str(
+            SV_STDERR,
+            " windows changed while their cell's VM was busy with a mapping's end, and were "
+            "settled after it");
+        if (fills.cleared != 0) {
+            print_str(SV_STDERR, "; ");
+            print_u64(SV_STDERR, fills.cleared);
+            print_str(
+                SV_STDERR,
+                " small units freed while a busy VM might map them were cleared in place");
+        }
+        print_str(SV_STDERR, "\n");
+    }
     if (fills.dirty_most[0] + fills.dirty_most[1] != 0) {
         print_str(SV_STDERR, "sv: pool: writes not yet committed: at most ");
         print_u64(SV_STDERR, fills.dirty_most[0]);

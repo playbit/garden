@@ -23,8 +23,8 @@ flowchart TB
       RAM["entries 1 to 511: 0x4000_0000 RAM, 511 GiB, identity-mapped: the first GiB as 2 MiB blocks, each GiB after it a block of 1 GiB#59; binary, .bss, the page pool, and at the first GiB's end the native stack (1 MiB), the CQ, boot info, ring"]
     end
     subgraph e1["level-0 entry 1, from 512 GiB: its level-1 table"]
-      WIN["entry 0: 0x80_0000_0000 the window region#59; Memory objects as 4 KiB pages"]
-      E1["entries 1..511: invalid"]
+      WIN["entries 0..255: 0x80_0000_0000 the window region, 256 GiB#59; Memory objects as 2 MiB blocks and 4 KiB pages, in tables from the page pool"]
+      E1["entries 256..511: invalid"]
     end
     subgraph e2["level-0 entry 2, from 1 TiB: the stacks' level-1 table"]
       S0["entries 0 and 1: stack 0 at 0x100_0000_0000, 2 GiB usable, 4 KiB pages mapped on first touch"]
@@ -61,7 +61,7 @@ flowchart TB
   for RAM, the doorbell and the window region only; a stack page's IPA is
   a RAM page's, somewhere in the pool, and the address a program holds is
   the stack address. M2's `SYS_SPACE_WINDOW_IPA`, 2048 windows at IPA
-  516 GiB, is a different thing: an IPA that the high half's block entries
+  768 GiB, is a different thing: an IPA that the high half's block entries
   point at, which sv backs with memslots, and which no low-half entry
   names.
 - **The attributes are RAM's** (`cell/mmu.S`, `RAM_BLOCK`), as page
@@ -92,18 +92,20 @@ for no gain. Two shapes remain:
 | an undeclared stack's range | faults at level 2 (its level-2 table is zero); the handler refuses it by the count | faults at level 1, no count check |
 
 **Decision: the first.** The level-0 table, with its three entries, and
-the three level-1 tables under them stay constants in `.rodata.pgtable`:
+two of the level-1 tables under them stay constants in `.rodata.pgtable`:
 the first, with the doorbell's table, the table of RAM's first GiB and a
-block entry for each GiB of RAM after it; the window region's, with its
-one entry; and the stacks' own, which for every k < 64 has entries 4k
+block entry for each GiB of RAM after it; and the stacks' own, which
+for every k < 64 has entries 4k
 and 4k + 1 pointing
 at `cell_l2_stack[k]`, two zero level-2 tables side by side in
 `.bss.pgtable`, one for each GiB of the stack, and entries 4k + 2 and
 4k + 3 zero. 512 KiB of RAM's address space, backed where a stack is
 used, buys a handler with no run-time level-1 state, a promise that
 stays what it is, and one fewer thing `cell_init` does. The per-stack
-level-2 tables are the window's and the heap's pattern
-(`cell_l2_window`, `cell_l2_heap`).
+level-2 tables are the heap's pattern (`cell_l2_heap`). The window
+region's level-1 table is zero in `.bss.pgtable`, and its level-2 and
+level-3 tables are pool pages taken when a mapping first needs one
+(cell/mmu_window.c).
 Level-3 tables are pool pages, taken at the first touch of each 2 MiB of
 a stack, zeroed when taken since a page from the pool may hold what its
 last user left, and returned when a trim empties them: at most 1,024 a
@@ -412,7 +414,7 @@ many pages). `tests/stack` takes the numbers; the full table is
 | the same on RAM the cell had never touched: the host's first touch too | 2,435, 2,427 and 2,361 ns per page; 9, 11 and 9 pages, one per 2 MiB block, at about 750 µs; about every second page at 1 to 10 µs |
 | growing by 1 MiB, 256 page-ins, warm RAM | 23.0, 23.1 and 22.0 µs; the same pages touched once mapped, 1.9 µs |
 | trim of 4,096 pages and 8 level-3 tables | 525, 507 and 503 µs: 124 ns per page, the TLBI mostly |
-| the pool with `tests/stack`'s binary | 15,562 pages, 60.8 MiB, when RAM was 64 MiB; 261,330 pages, 1,020.8 MiB, at 1 GiB (docs/measurements/cell-ram-1g.md); 133,954,659 pages, 511 GiB less the binary, `.bss` and the boot state's block, with RAM's range to 512 GiB (docs/measurements/ram-511g.md) |
+| the pool with `tests/stack`'s binary | 15,562 pages, 60.8 MiB, when RAM was 64 MiB; 261,330 pages, 1,020.8 MiB, at 1 GiB (docs/measurements/cell-ram-1g.md); 133,954,659 pages, 511 GiB less the binary, `.bss` and the boot state's block, with RAM's range to 512 GiB (docs/measurements/ram-511g.md); 133,954,915 with the window region's tables out of `.bss` (docs/measurements/window-blocks.md) |
 
 - **The page-in** is about 108 ns, 2.6 ticks, from the exception to the
   retry. Growing by 1 MiB on warm RAM costs 23 µs in page-ins, against

@@ -3,18 +3,25 @@
 -- bytes, writes a pattern over every byte and reads every byte back, then
 -- maps the same handle again and reads the same bytes through the second
 -- mapping. Then the refusals, which the program meets as None (lang.md 2,
--- "The ABI, generated"): a size that is not whole pages, more than the
--- pool holds, and a mapping its window region has no room for, reached by
--- mapping one object of 32 MiB through clone after clone, since a
--- mapping's addresses are not given back. What the C app also does has no
--- form in the language and stays in tests/memory.c: the handle and the
--- address are not printable, since a capability is opaque and a view has
--- no address, and a stale handle and handle 0 cannot be written.
+-- "The ABI, generated"): a size that is not whole pages, and more than its
+-- slot's share of memory holds, 256 GiB. Then an object of a block and
+-- sixteen pages, which the runtime maps as one block entry and sixteen
+-- pages (cell/mmu_window.c): bytes stored either side of where the two
+-- meet, and at both ends, read back through a second mapping of a clone.
+-- Last, the third refusal, a mapping the cell's window region has no
+-- room for: 256 GiB of addresses, handed out once, so an object of
+-- 128 MiB mapped through clone after clone, each dropped, is refused at
+-- the 2,048th; the object wants a share of 131 MiB, which a machine of
+-- 2,048 MiB gives. What the C app also does has no form in the language
+-- and stays in tests/memory.c: the handle and the address are not
+-- printable, since a capability is opaque and a view has no address, and
+-- a stale handle and handle 0 cannot be written.
 -- run: memory: 1048576 bytes mapped
 -- run: memory: wrote and read back every byte
 -- run: memory: the second mapping of the handle reads the same bytes
--- run: memory: memcreate refused a size that is not whole pages, and the pool's
--- run: memory: map refused after 15 mappings of 32 MiB
+-- run: memory: memcreate refused a size that is not whole pages, and one past its share
+-- run: memory: 2162688 bytes, a block and 16 pages, stored across the boundary and read back
+-- run: memory: map refused after 2047 mappings of 128 MiB
 -- run: memory: ok
 
 fn main = {
@@ -37,17 +44,31 @@ fn main = {
   };
   print "memory: the second mapping of the handle reads the same bytes\n";
   if let x = memcreate 1048577 then panic "memory: memcreate took a size that is not whole pages\n";
-  if let x = memcreate 536870912 then panic "memory: memcreate took more than the pool has left\n";
-  print "memory: memcreate refused a size that is not whole pages, and the pool's\n";
-  let big = try memcreate 33554432;
+  if let x = memcreate 274877906944 then panic "memory: memcreate took more than its share holds\n";
+  print "memory: memcreate refused a size that is not whole pages, and one past its share\n";
+  let big = try memcreate 2162688;
+  let w = try map big;
+  w[0] = 11;
+  w[2097151] = 22;
+  w[2097152] = 33;
+  w[w.len - 1] = 44;
+  let r = try map (clone big);
+  if r.len != 2162688 then panic "memory: the clone's mapping has another size\n";
+  if r[0] != 11 then panic "memory: the block's first byte reads wrong\n";
+  if r[2097151] != 22 then panic "memory: the block's last byte reads wrong\n";
+  if r[2097152] != 33 then panic "memory: the first page's first byte reads wrong\n";
+  if r[r.len - 1] != 44 then panic "memory: the last byte reads wrong\n";
+  print "memory: " r.len " bytes, a block and 16 pages, stored across the boundary and read back\n";
+  let wide = try memcreate 134217728;
   var maps = 0;
   var refused = false;
   while !refused {
-    if maps > 32 then panic "memory: map was never refused\n";
-    let c = clone big;
+    if maps > 4096 then panic "memory: map was never refused\n";
+    let c = clone wide;
     if let window = map c then maps = maps + 1 else refused = true;
+    drop c;
   };
-  print "memory: map refused after " maps " mappings of 32 MiB\n";
+  print "memory: map refused after " maps " mappings of 128 MiB\n";
   print "memory: ok\n";
   exit 0;
 };

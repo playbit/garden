@@ -505,9 +505,9 @@ uint32_t boot_root_init(uint64_t* size) {
         sv_die("bug: init from a slot in a test run");
     }
     int64_t object = object_create_memory(
-        (s->init_size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1), OBJECT_OWNER_SV, NULL);
+        (s->init_size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1), OBJECT_OWNER_SV, NULL, 0);
     if (object < 0) {
-        sv_die("no room in the pool for the root's init");
+        sv_die("no room for the root's init");
     }
     memcpy(object_at((uint32_t)object)->host, slot_buf + SYS_BOOT_SLOT_INIT, s->init_size);
     *size = s->init_size;

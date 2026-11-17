@@ -127,10 +127,11 @@ struct agent_rows {
 struct agent_start {
     uint8_t  hash[32];
     uint32_t flags;                /* SYS_CELL_CLIENT, SYS_CELL_DISCARD, or 0 */
-    uint32_t ram_mib;              /* its slot's share of RAM in MiB, for the cell and */
-                                   /* the cells spawned under it; 0 for the default, an */
-                                   /* eighth of the machine (cell/sys.h, struct */
-                                   /* sys_cell_start) */
+    uint32_t ram_mib;              /* its slot's share of memory in MiB, for the cell and */
+                                   /* the cells spawned under it, their RAM, their Memory */
+                                   /* objects and their capability tables; 0 for the */
+                                   /* default, an eighth of the machine (cell/sys.h, */
+                                   /* struct sys_cell_start) */
     char label[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's and default store's */
                                    /* too; NUL-terminated, no '#' */
 };

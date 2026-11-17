@@ -72,7 +72,7 @@ is over boots. The entry has the method and the spread.
 | a Memory object of 1 MiB made and dropped, two doorbells | 65.0 to 65.5 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | a `CAP_CLONE` and the `CAP_DROP` of the clone, pushed 500 pairs to a doorbell, with a few handles held and with 250 more | medians 84.9 and 85.3 ns, ten boots (80.3 to 149.8 and 80.5 to 139.1, the Mac three times as busy as usual) | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
-| the same in a table of 65,535 held but one slot, and a message a cell sends itself and its event, with a few held and with every slot | 83 ns; 31.1 and 31.5 µs, one boot | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
+| a `CAP_CLONE` and the `CAP_DROP` of the clone in `tests/captable`, a few handles held and 65,535 held but one slot; and a message a cell sends itself and its event, a few held and every slot | 82.4 to 83.2 and 82.5 to 84.4 ns; 30.5 to 31.2 and 30.4 to 32.7 µs, six boots of main at 482ee96; the pools' first step asks a count before it looks ahead of a drop, and was not told from main on a busy Mac | 2026-11-17 | [memory-large](memory-large.md) |
 | a capability table's step of 128 slots, written and asked of the room | 3.9 to 7.8 µs, median 6.7, six boots | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
 | a cell's end with a full table, 65,530 capabilities of any kind, beside 100 cells that receive on its endpoint too: another cell's longest `NOP` meanwhile | 1.5 to 3.2 ms, against 0.4 to 0.5 for a table of none | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
 | **Cells** | | | |
@@ -82,7 +82,7 @@ is over boots. The entry has the method and the spread.
 | cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | 1,759 to 1,767 | 2026-11-13 | [store-limits](store-limits.md) |
 | the most a line's eight trees of `tests/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
-| what a slot's cells may hold of RAM past their first two blocks before `sv` refuses, with 2,048 MiB; a data stack that runs away, refused at | 220 MiB, an eighth of the room at startup; byte 232,742,912, and no panic | 2026-11-16 | [ram-end](ram-end.md) |
+| what a slot's cells may hold of RAM past their first two blocks and of Memory objects before `sv` refuses, with 2,048 MiB; a data stack that runs away, refused at | 220 MiB, an eighth of the room at startup; byte 233,791,488, and no panic | 2026-11-16 | [memory-large](memory-large.md) |
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
 | the same beside two other trees of `tests/cells` growing, at a tree's 10th cell and its 100th, the median of 30 boots | 2.86 and 3.48 ms | 2026-11-12 | [sched-mc](sched-mc.md) |
 | a memslot call under `sv`'s lock while three trees of `tests/cells` grow, about three to a start: the step up to real time and the ioctl | 18.6 µs at the median, 106 at the 99th of a hundred; 0.5 ms or more in 2 of 4,438 calls; the step back to the default policy, after the lock, 3 µs at the median, 0.3 ms or more in one hold of 34, at most 5.5 ms | 2026-11-12 | [hold-realtime](hold-realtime.md) |
@@ -91,12 +91,18 @@ is over boots. The entry has the method and the spread.
 | a GiB of data stack touched for the first time, a word a page, in a cell's RAM to 2 GiB, from 2 to 4 and from 4 to 5, where `sv` commits units of 2, 4 and 8 MiB; and the cell's memslots for 5 GiB | 599 to 612, 581 to 596 and 561 to 592 ms; 1,663 units, where blocks would be 2,565 | 2026-11-15 | [ram-511g](ram-511g.md) |
 | a megabyte of data stack touched for the first time: on huge pages, and in the small-page start of a later slot's RAM | 1.3 to 1.4 ms, and 8.0 to 8.2 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |
+| a Memory object of 16 GiB: made, and mapped by the runtime; a word stored in every page of memory the kernel had not used, and read back | 40 to 50 µs, and 1.1 to 1.3 ms; 10.9 to 11.6 s, and 4.5 to 4.7 s | 2026-11-16 | [memory-large](memory-large.md) |
+| the end of a mapping of 16 GiB in a cell that lives on, a drop or a send: the cell's own wait; `sv`'s lock held by it; what the Mac's nested virtualization stops every cell for | 0.63 to 1.81 s; no hold of 3 ms; 15 stops of 22 to 31 ms | 2026-11-16 | [memory-large](memory-large.md) |
+| the same for 128 MiB: the end; the longest turn of a cell beside it, the Mac's stop, once | 7.0 to 26.0 ms; 3.9 to 5.6 ms | 2026-11-17 | [memory-large](memory-large.md) |
+| a small unit of the block pool that a busy VM may still map, freed: cleared in place; and by `madvise`, as it was | 4 to 5 µs, the longest 54; a millisecond or more one time in twelve, up to 8.6 ms, under the lock | 2026-11-17 | [memory-large](memory-large.md) |
+| a memslot set under the lock while another thread unmaps 4 GiB after it: in steps of 256 MiB; and in one call, as it was | 0.15 ms at the most, as any set; 0.43 to 0.56 ms | 2026-11-17 | [memory-large](memory-large.md) |
+| a third cell's message to a lender whose thread would run a cell that drops 128 MiB: the cell not lent the thread; and lent it, as it was | within 0.4 ms; up to 3.5 ms | 2026-11-17 | [memory-large](memory-large.md) |
 | what another cell waits at the end of a cell past its first GiB: one that filled 5 GiB and 16; one that committed 64 GiB and touched a byte a unit, 7 GiB | 4.1 to 4.2 and 11.5 to 11.8 ms; 5.3 to 7.0 ms | 2026-11-16 | [ram-end](ram-end.md) |
 | **The cell runtime** | | | |
-| a binary: `tests/hello`, `tests.user` with two persistent roots | 57,684 and 107,088 bytes | 2026-11-16 | [ram-end](ram-end.md) |
+| a binary: `tests/hello`, `tests.user` with two persistent roots | 53,588 and 107,066 bytes, the second 22 fewer than the entry has, since two changes to the language on main (rsms/garden#220, rsms/garden#221) | 2026-11-17 | [window-blocks](window-blocks.md) |
 | `memset` of 4 KiB and of 4.6 MiB, `tests/membench` | 31.0 to 32.0 ns, and 61.4 to 65.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
 | `memcpy` of 4 KiB, on 16 bytes and off them, and of 4.6 MiB | 31.5 to 31.7 and 43.6 to 43.9 ns, and 74.5 to 82.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
-| a `map` in the language, a call to `sv` every time: of a handle mapped before, and the first of one: 4 KiB and 4 MiB | 30.1 to 30.4 and 152 to 156 µs; 47 to 64 and 168 to 181 µs | 2026-11-16 | [lang-map-syscall](lang-map-syscall.md) |
+| a `map` in the language, a call to `sv` every time: of a handle mapped before, and the first of one: 4 KiB and 4 MiB | 31.3 to 35.4 and 31.4 to 35.1 µs; 49 to 57 and 47 to 100 µs | 2026-11-16 | [memory-large](memory-large.md) |
 | a call with a `str` argument of 4 KiB, and with an `arr byte` one, which is copied | 0.6 to 0.7 ns, and 41.7 to 42.1 | 2026-11-16 | [lang-a12-slices](lang-a12-slices.md) |
 | a copy of a buffer of 10,000 records with two `str` fields, a record: names in the slices' 16 bytes, names behind; with counted buffers instead | 1.4 to 1.5 ns, 5.2 to 5.6; 1.3 | 2026-11-16 | [lang-a12-slices](lang-a12-slices.md) |
 | **The store** | | | |

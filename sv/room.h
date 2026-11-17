@@ -1,9 +1,10 @@
 /* sv/room.h: the machine's memory, asked before sv promises more of it
  * (docs/m6.md 5, "How many cells"; docs/measurements/memory-room.md).
  *
- * sv's mappings are larger than the machine: a cell's RAM, the Memory pool
- * and the block pool are address space the host backs with a page when
- * one is touched, and Linux grants a mapping it cannot back. A touch that
+ * sv's mappings are larger than the machine: a cell's RAM, the Memory
+ * objects' pool and the mappings of the large ones, and the block pool
+ * are address space the host backs with a page when one is touched, and
+ * Linux grants a mapping it cannot back. A touch that
  * finds no page is not an error sv could return: with sv the one process
  * it is the kernel's panic ("Out of memory and no killable processes").
  * So what would take memory later is refused here, while there is some.
@@ -20,8 +21,9 @@
  *
  * What is promised and not backed is three sums, each no less than what
  * is owed, since pages only come while a thing is held: sv's own
- * mappings (room_own), the Memory pool's blocks that hold an object
- * (sv/cap.h, memory_owed) and the blocks of cells' RAM past their first
+ * mappings (room_own), the Memory objects, by the pool's blocks that hold
+ * one and by each large object (sv/cap.h, memory_owed), and the blocks of
+ * cells' RAM past their first
  * two (room_ram_promise). A sum rises by what a new thing lacks and falls
  * by what a thing that goes lacked; and where the sums would say no, sv
  * asks the host which pages it has given (/proc/self/pagemap,

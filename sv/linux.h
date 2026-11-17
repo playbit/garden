@@ -48,21 +48,22 @@
 #define LINUX_NR_prlimit64              261
 #define LINUX_NR_getrandom              278
 
-#define LINUX_AT_FDCWD        (-100)  /* <linux/fcntl.h> */
-#define LINUX_O_RDONLY        0       /* <asm-generic/fcntl.h> */
-#define LINUX_O_RDWR          2       /* <asm-generic/fcntl.h> */
-#define LINUX_O_WRONLY        1       /* <asm-generic/fcntl.h> */
-#define LINUX_O_CREAT         0x40    /* <asm-generic/fcntl.h>, 0100 octal */
-#define LINUX_O_TRUNC         0x200   /* <asm-generic/fcntl.h>, 01000 octal */
-#define LINUX_O_CLOEXEC       0x80000 /* <asm-generic/fcntl.h>, 02000000 octal */
-#define LINUX_O_NONBLOCK      0x800   /* <asm-generic/fcntl.h>, 04000 octal */
-#define LINUX_PROT_READ       1       /* <asm-generic/mman-common.h> */
-#define LINUX_PROT_WRITE      2       /* <asm-generic/mman-common.h> */
-#define LINUX_MAP_SHARED      1       /* <linux/mman.h> */
-#define LINUX_MAP_PRIVATE     2       /* <linux/mman.h> */
-#define LINUX_MAP_ANONYMOUS   0x20    /* <asm-generic/mman-common.h> */
-#define LINUX_MAP_NORESERVE   0x4000  /* <asm-generic/mman.h>; sv/cap.c, cap_tables_init */
-#define LINUX_CLOCK_REALTIME  0       /* <linux/time.h> */
+#define LINUX_AT_FDCWD      (-100)  /* <linux/fcntl.h> */
+#define LINUX_O_RDONLY      0       /* <asm-generic/fcntl.h> */
+#define LINUX_O_RDWR        2       /* <asm-generic/fcntl.h> */
+#define LINUX_O_WRONLY      1       /* <asm-generic/fcntl.h> */
+#define LINUX_O_CREAT       0x40    /* <asm-generic/fcntl.h>, 0100 octal */
+#define LINUX_O_TRUNC       0x200   /* <asm-generic/fcntl.h>, 01000 octal */
+#define LINUX_O_CLOEXEC     0x80000 /* <asm-generic/fcntl.h>, 02000000 octal */
+#define LINUX_O_NONBLOCK    0x800   /* <asm-generic/fcntl.h>, 04000 octal */
+#define LINUX_PROT_READ     1       /* <asm-generic/mman-common.h> */
+#define LINUX_PROT_WRITE    2       /* <asm-generic/mman-common.h> */
+#define LINUX_MAP_SHARED    1       /* <linux/mman.h> */
+#define LINUX_MAP_PRIVATE   2       /* <linux/mman.h> */
+#define LINUX_MAP_ANONYMOUS 0x20    /* <asm-generic/mman-common.h> */
+#define LINUX_MAP_NORESERVE 0x4000  /* <asm-generic/mman.h>; sv/cap.c, cap_tables_init, and the */
+                                    /* Memory pool (sv/vm.h, vm_alloc_host_wide) */
+#define LINUX_CLOCK_REALTIME  0     /* <linux/time.h> */
 #define LINUX_CLOCK_MONOTONIC 1
 #define LINUX_EPOLL_CLOEXEC   LINUX_O_CLOEXEC /* <linux/eventpoll.h> */
 #define LINUX_EPOLL_CTL_ADD   1               /* <linux/eventpoll.h> */

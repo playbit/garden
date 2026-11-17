@@ -435,11 +435,17 @@ flowchart LR
   that takes its own message needs room for them beside the ones it sends.
   A mapping's memslot id goes back at the unmap, so a clone, map, drop
   loop never runs `sv` out of ids; the window region's IPA space is not
-  given back, so the same loop is refused `SYS_E_FULL` once 512 MiB are
+  given back, so the same loop is refused `SYS_E_FULL` once 256 GiB are
   spent, a cell's lifetime bound on what it maps: the spans, and in front
   of each mapping of 2 MiB or more the IPAs up to the next one that agrees
   with its host memory modulo 2 MiB, less than 2 MiB each time
-  (`cell/sys.h`, the window region).
+  (`cell/sys.h`, the window region). The runtime's tables for the region
+  are not given back either, 4 KiB of the cell's RAM for each 2 MiB of it
+  mapped by pages and 513 MiB for all of it, and they are charged to the
+  slot's share of memory: where the share is less than that, the loop
+  does not reach the refusal, and the cell is ended at a table's page, as
+  at a data stack's, after about 110 GiB of objects under a block at a
+  share of 220 MiB.
 - **WRITE is exclusive by construction.** Only the creator's capability
   ever has WRITE (`MEM_CREATE`, `SPACE_CREATE`, `SPAWN`, and what `sv`
   gives at boot), a clone never has it, and a send moves it. Among what
@@ -533,7 +539,7 @@ sequenceDiagram
   capabilities, so a Channel it held closes after its name is free,
   which is how a spawner learns that it may spawn the name again.
 - **A pristine copy of the binary.** Every cell's binary lives in a Memory
-  object from the pool, kept in `struct cell` with its size: `cell_create`
+  object of `sv`'s, kept in `struct cell` with its size: `cell_create`
   loads the file into one at boot, and `CELL_START` has one already (its
   caller's). A spawned cell shares its parent's binary object and its RAM
   is a copy of it, through `sv_cell_spawn` and `cell_prepare`: a
@@ -749,8 +755,9 @@ flowchart TB
   its slots and three more, for the ports' ends that init is counted on
   before it holds them (`sv/main.c`, `give_port`); the notes in
   `struct cell`; the
-  binary objects in the pool, one per booted binary, which the pool's 512
-  MiB holds many times over. Nothing allocates on the cell-to-`sv` path.
+  binary objects, one per booted binary, each from the pool of the
+  objects under 2 MiB, or a mapping of its own for a binary of 2 MiB or
+  more. Nothing allocates on the cell-to-`sv` path.
 
 ## 9) The runtime and the language
 

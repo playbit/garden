@@ -42,10 +42,11 @@
                                /* one for each client that sent a resource, of its    */
                                /* table of 255 (src/apps/compositor.g, resourcecaps)  */
 /* A resource's bytes at most, 64 MiB, a 4096 x 4096 image, and what the
- * resources one client sent may hold in all: what its own Memory objects
- * can (SYS_MEMORY_SHARE), so a client that sends each object once never
- * meets it. The compositor on the GPU keeps a texture of each resource a
- * client sent, and one object sent under 192 names, a byte changed
+ * resources one client sent may hold in all: less than a third of what its
+ * own Memory objects can on a machine of 2 GiB, where a slot's share of
+ * memory is least (cell/sys.h, SYS_MEMORY_SIZE_MAX), so a client that
+ * sends each object once and few of the largest never meets it. The compositor on the GPU keeps a
+ * texture of each resource a client sent, and one object sent under 192 names, a byte changed
  * between, would else be 192 textures of its size (docs/m7.md 7). */
 #define SCENE_RESOURCE_SIZE_MAX SYS_U64(0x4000000)
 #define SCENE_RING_MAGIC        0x474E4952 /* "RING" */

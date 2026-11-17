@@ -168,6 +168,23 @@ static void pool_give(uint32_t page) {
     pool_backs++;
 }
 
+/* A zero page of the pool for a table of the window region
+ * (cell/mmu_window.c), which keeps it: its address, or 0 when the pool has
+ * none. Zeroed as a stack's table is (map_page), and at once, so that the
+ * pool's pages are touched in the order they leave it (cell/sys.h,
+ * SYS_CELL_RAM_SIZE). Not from the page-in: nothing here touches a data
+ * stack, so no stack's fault is taken inside it. sv may refuse the page's
+ * unit of RAM at the zeroing, past the slot's share or the machine's
+ * room, which ends the cell with sv's line and a fault record. */
+uint64_t cell_pool_table(void) {
+    if (pool_left() == 0) {
+        return 0;
+    }
+    uint64_t ipa = page_ipa(pool_take());
+    memset((void*)(uintptr_t)ipa, 0, SYS_PAGE_SIZE);
+    return ipa;
+}
+
 /* Called from cell_init: what the handler relies on. The count is within
  * the tables, .bss ended inside RAM with room for the pool, and the pool
  * is every page between them, none handed out. The level-2 tables are

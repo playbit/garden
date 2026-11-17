@@ -4,6 +4,7 @@
 #ifndef SV_SPACE_H
 #define SV_SPACE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "cell/sys.h"
@@ -30,6 +31,14 @@ struct window {
 #define WINDOW_OPEN     2u /* the memslot is writable: a store came, no commit since */
 #define WINDOW_SNAPSHOT 4u /* a snapshot window, read-only whatever the rights, onto the */
                            /* block's committed content (docs/snapshots.md 2) */
+/* What the cell's VM has for the window, which is what the window's record
+ * says but while the VM is busy (sv/cell.h, vm_busy): these two outlive
+ * the window's release, being the VM's state and not the mapping's. */
+#define WINDOW_SLOT      8u  /* the VM has a memslot with the window's id */
+#define WINDOW_UNSETTLED 16u /* the record changed while the VM was busy: the memslot */
+                             /* is not what the record says until the cell's thread */
+                             /* settles it (space_vm_busy) */
+#define WINDOW_VM (WINDOW_SLOT | WINDOW_UNSETTLED)
 
 /* Maps the block pool. Terminates sv if the host refuses. */
 void space_init(void);
@@ -82,6 +91,14 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
  * stay with their blocks until a commit, or until space_discard. */
 void space_release_cap(struct cell* c, uint32_t cap_index);
 void space_release_cell(struct cell* c);
+/* c's VM is busy from here, in a call to the host that sv's lock is given
+ * up for (sv/cell.h, vm_busy), or busy no longer: then every window whose
+ * record changed meanwhile gets the memslot its record says, before the
+ * cell runs again. A small unit that such a window left is cleared in
+ * place where it is freed, and given to no block, until every VM has
+ * been idle once more (sv/space.c, unit_release). Under the lock, on the
+ * thread that serves the cell. */
+void space_vm_busy(struct cell* c, bool busy);
 /* The last capability to the space went, from a table or a message
  * (sv/cell.c, cap_release): its writes not yet committed go with it, its
  * units free and no longer charged to any share, so that the next to open

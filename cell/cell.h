@@ -56,9 +56,14 @@ uint64_t cell_ticks_per_second(void); /* CNTFRQ_EL0 */
  * Memory object of size bytes, a multiple of SYS_PAGE_SIZE; its handle, or
  * a negative SYS_E_* error. cell_mem_map: the object appears in the window
  * region with the capability's rights and its pages are installed; the
- * address, or NULL when sv refused the handle. The same handle maps to the
- * same address every time. info, when not NULL, receives the size and
- * rights sv reported. */
+ * address, or NULL when sv refused the handle. A mapping's tables are
+ * pages of the cell's page pool, one for each GiB of the window region it
+ * reaches first and one for each 2 MiB it maps by pages: where the slot's
+ * share or the machine has no room for the pool's next unit of RAM, the
+ * cell ends at that page, as it does at a data stack's (cell/stack.c,
+ * cell_pool_table), and NULL is for a pool with no page left at all. The
+ * same handle maps to the same address every time. info, when not NULL, receives the
+ * size and rights sv reported. */
 int64_t cell_mem_create(uint64_t size);
 void*   cell_mem_map(int64_t handle, struct sys_mem_info* info);
 
@@ -323,6 +328,10 @@ extern uint32_t cell_fault_depth;
  * mapped or 1 when the pool is empty, the message written. */
 void    cell_stack_init(void);
 int64_t cell_stack_fault(uint64_t far);
+/* Internal, between cell/stack.c and cell/mmu_window.c: a zero page of the
+ * page pool for a table of the window region, never given back; 0 when
+ * the pool has none. */
+uint64_t cell_pool_table(void);
 /* Internal, between cell/stack.c, cell/vectors.S and cell/hcall.c: the
  * stack's address the page-in is paging in, 0 while it is not; and the
  * line a refused unit of RAM gives a stack before its fault record

@@ -69,8 +69,9 @@
  *
  * What the machine is asked for (sv/room.h): every block past the first
  * two, the start's and those of a unit committed at a first touch, is
- * promised whole and charged to the slot's share of RAM, as
- * SYS_MEMORY_SHARE is charged: an eighth of what the machine held at
+ * promised whole and charged to the slot's share of memory, to which its
+ * cells' Memory objects are charged too (SYS_MEMORY_SIZE_MAX, below): an
+ * eighth of what the machine held at
  * sv's startup, or what the CELL_START that began in the slot named
  * (struct sys_cell_start, ram_share), so that a cell that needs more than
  * an eighth can be given it by whoever starts it, and one that runs away
@@ -319,39 +320,57 @@
 /* Object sizes are multiples of the smallest page any host has. */
 #define SYS_PAGE_SIZE SYS_U64(0x1000)
 
-/* The pool sv maps at startup and makes Memory objects from, in units of
- * SYS_MEMSLOT_ALIGN, so that each object can be a memslot on any host page
- * size, like RAM above. An object of SYS_BLOCK_SIZE or more starts on a
- * block of the pool, so that the host maps its whole blocks as stage-2
- * blocks. An object's units go back to the pool, zero, when its last
- * capability is destroyed. */
-#define SYS_MEMORY_POOL_SIZE \
-    SYS_U64(0x20000000) /* 512 MiB: the compositor maps every client's images (docs/m4.md 3) */
-/* A slot's share of the pool: the units of the Memory objects its cells
- * made that are not freed yet; a MEM_CREATE that would pass it is
- * SYS_E_FULL. An eighth, 64 MiB: the cells of one slot do not take the
- * pool from the others; the largest object an app makes today is
- * tests/bench's 64 MiB. Charged to the slot, not the cell, and until the
- * object is freed, whoever holds it by then: a cell cannot shed its
- * charge by handing what it made to another and ending, and the slot's
- * next cell starts with what is left until that holder lets go. The slot
- * is the cell's own, or for a spawned cell the one its spawner is charged
- * to, as SYS_OBJECTS_SHARE says. A quota and no reservation, as it is. */
-#define SYS_MEMORY_SHARE (SYS_MEMORY_POOL_SIZE / 8)
+/* A Memory object is as large as its maker asks, to SYS_MEMORY_SIZE_MAX,
+ * the window region a cell maps it in (SYS_WINDOW_SIZE, below): what
+ * bounds it is the machine's room and its slot's share, and no pool. sv
+ * keeps one of a block or more in a mapping of its own, whose blocks are
+ * the host's huge pages, and gives that back to the host when the
+ * object's last capability is destroyed; the smaller ones it cuts from a
+ * pool of its own in units of SYS_MEMSLOT_ALIGN, so that each can be a
+ * memslot on any host page size, and clears when they are freed. The
+ * pool is address space of sv's, twice what the objects of its table
+ * hold at the most, so that it is not what refuses a small object before
+ * the table, the share or the room does (sv/cap.c, POOL_SIZE).
+ *
+ * An object is promised whole when it is made: the machine is asked for
+ * all of it then (sv/room.h), whatever a cell touches of it later, which
+ * sv is not told of; one of a block or more as whole blocks, since the
+ * host backs a block at the touch of a byte. And it is charged whole to
+ * its slot's share of memory, the one RAM is charged to
+ * (SYS_CELL_RAM_SIZE): what a slot's cells hold of RAM past their first
+ * blocks, what the Memory objects they made hold, and their capability
+ * tables past the first step of each (SYS_CAP_SLOTS), stay within the
+ * share together, an eighth of the machine or what the start named. A
+ * MEM_CREATE that would pass it is SYS_E_FULL, as a start is, and a unit
+ * of RAM past it is refused. One number for a slot: a program holds a
+ * large value as a data stack or as an object, and whoever gives it room
+ * should not have to know which. Charged to the slot, not the cell, and
+ * until the object is freed, whoever holds it by then: a cell cannot shed
+ * its charge by handing what it made to another and ending, and no cell
+ * is started in the slot until that holder lets go (a CELL_START that
+ * names the slot is SYS_E_FULL, and SYS_CELL_ANY passes it over), so
+ * that none is charged with memory it never made.
+ * The slot is the cell's own, or for a spawned cell the one its spawner
+ * is charged to, as SYS_OBJECTS_SHARE says. A quota and no reservation. */
+#define SYS_MEMORY_SIZE_MAX SYS_WINDOW_SIZE
 
-/* Where mapped objects appear inside a cell: 512 MiB at 512 GiB, the start
- * of the second half of the 40 bits of guest-physical addresses, whose
- * first half is RAM's to grow into, in the first level-1 entry of level-0
- * entry 1 of the cell's stage-1 map. sv picks each object's IPA inside it,
- * SYS_MEMSLOT_ALIGN aligned, and
- * for a mapping of SYS_BLOCK_SIZE or more at the same place in a block as
- * its host memory, for the stage-2 blocks: up to a block less one unit of
- * IPAs is skipped in front of each such mapping. An IPA is handed out once
- * in a cell's life. The cell runtime installs the pages from a static pool
- * of one level-3 table per 2 MiB (docs/m1.md 2.5). */
-#define SYS_WINDOW_IPA    SYS_U64(0x8000000000)
-#define SYS_WINDOW_SIZE   SYS_U64(0x20000000) /* 512 MiB: as large as the pool */
-#define SYS_WINDOW_TABLES 256
+/* Where mapped objects appear inside a cell: 256 GiB from 512 GiB, the
+ * third quarter of the 40 bits of guest-physical addresses, whose first
+ * half is RAM's to grow into and whose last quarter is the space windows'
+ * (SYS_SPACE_WINDOW_IPA), under level-0 entry 1 of the cell's stage-1
+ * map, where an address is its own. sv picks each object's IPA inside it,
+ * SYS_MEMSLOT_ALIGN aligned, and for a mapping of SYS_BLOCK_SIZE or more
+ * at the same place in a block as its host memory, for the stage-2
+ * blocks: up to a block less one unit of IPAs is skipped in front of each
+ * such mapping. An IPA is handed out once in a cell's life. The cell
+ * runtime maps each whole block of a mapping with one level-2 block entry
+ * and the rest of it a page at a time, in tables it takes from the page
+ * pool when a mapping first needs one (cell/mmu_window.c). 256 GiB: the
+ * largest object a cell can map, and what a cell maps in its life, where
+ * its slot's share of memory holds the tables, which are not given back
+ * either: 4 KiB of the cell's RAM for each 2 MiB mapped by pages. */
+#define SYS_WINDOW_IPA  SYS_U64(0x8000000000)
+#define SYS_WINDOW_SIZE SYS_U64(0x4000000000)
 
 /* ---- Persistent spaces (docs/m2.md) ----------------------------------- */
 
@@ -376,10 +395,13 @@
 /* The largest space a cell may map at once: every window it has. */
 #define SYS_SPACE_BLOCKS_MAX 2048
 /* Where mapped blocks appear in a cell: 2048 windows of one block from
- * 516 GiB, 4 GiB above the Memory window region's base and below the
- * 40-bit IPA limit, one memslot each, allocated in runs for a SPACE_MAP
- * so that a run is one array. */
-#define SYS_SPACE_WINDOW_IPA SYS_U64(0x8100000000)
+ * 768 GiB, the start of the last quarter of the 40 bits of
+ * guest-physical addresses, one memslot each, allocated in runs for a
+ * SPACE_MAP so that a run is one array. The quarter below it, from
+ * 512 GiB, is the Memory objects' windows' (SYS_WINDOW_IPA): the half of
+ * the addresses that RAM does not have is split even between the two
+ * kinds of window, so that either can grow to 256 GiB mapped at once. */
+#define SYS_SPACE_WINDOW_IPA SYS_U64(0xC000000000)
 #define SYS_SPACE_WINDOWS    2048
 /* Host memory for blocks: 1 GiB in units of one block on the host's huge
  * pages, a cache of what cells touch (docs/project.md 10). A block is
@@ -400,7 +422,7 @@
  * dirty past the share ends the storing cell instead, with a line that
  * names it, since a store has no result to return (docs/project.md 10).
  * A dirty unit is charged to the slot of the cell whose store found it
- * clean, as SYS_MEMORY_SHARE charges, until a commit writes it or its
+ * clean, as a Memory object is charged, until a commit writes it or its
  * space's last capability goes, which discards the writes, so that what
  * a cell leaves uncommitted at its end is charged on only while another
  * holder can still commit it. Half, where the others are an eighth: the
@@ -658,15 +680,15 @@
 #define SYS_OP_CLOCK 3            /* no args. result = host CLOCK_MONOTONIC in ns.      */
 #define SYS_OP_PANIC 4            /* a = IPA of a struct sys_fault. sv prints the       */
                                   /* record and terminates the cell. Does not return.   */
-#define SYS_OP_MEM_CREATE 5       /* a = size, a multiple of SYS_PAGE_SIZE.        */
-                                  /* result = a Memory handle with READ and WRITE  */
-                                  /* to a new object, every byte zero; SYS_E_FULL  */
-                                  /* with no free slot, no room in the pool or the */
-                                  /* table, past the slot's share of either        */
-                                  /* (SYS_MEMORY_SHARE, SYS_OBJECTS_SHARE), or     */
+#define SYS_OP_MEM_CREATE 5       /* a = size, a multiple of SYS_PAGE_SIZE, at     */
+                                  /* most SYS_MEMORY_SIZE_MAX. result = a Memory   */
+                                  /* handle with READ and WRITE to a new object,   */
+                                  /* every byte zero; SYS_E_FULL with no free      */
+                                  /* slot, no room in the table, past the slot's   */
+                                  /* share of the table or of memory               */
+                                  /* (SYS_OBJECTS_SHARE, SYS_MEMORY_SIZE_MAX), or  */
                                   /* with less memory left in the machine than the */
-                                  /* 2 MiB blocks of the pool the object would be  */
-                                  /* the first in (docs/m6.md 5, "How many cells").*/
+                                  /* object (docs/m6.md 5, "How many cells").      */
 #define SYS_OP_MEM_MAP 6          /* a = Memory handle, b = IPA of a struct        */
                                   /* sys_mem_info that sv fills. result = IPA of   */
                                   /* the window the object is now visible at, with */
@@ -1182,7 +1204,7 @@
                                /* read: a page fails its hash, or both copies  */
                                /* of a node do                                 */
 #define SYS_E_FULL (-5)        /* no free slot, object, pool space, window or  */
-                               /* queue room, the slot's share of the pool or  */
+                               /* queue room, the slot's share of memory or of */
                                /* the table is spent, the host refused a new   */
                                /* cell, or the machine has not the memory for  */
                                /* a cell, a Memory object or a block to map,   */
@@ -1442,9 +1464,11 @@ struct sys_cell_start {   /* 296 bytes */
     uint64_t slot;        /* the slot to run in, which must be free, or SYS_CELL_ANY */
     uint64_t incarnation; /* out: 0 on entry; on success sv writes the new cell's */
                           /* incarnation, which its EXITED carries (low 32 bits) */
-    uint64_t ram_share;   /* the slot's share of RAM in bytes, whole blocks, for the cell */
-                          /* and every cell spawned under it; 0 for the default, an */
-                          /* eighth of the machine (SYS_CELL_RAM_SIZE) */
+    uint64_t ram_share;   /* the slot's share of memory in bytes, whole blocks, for the */
+                          /* cell and every cell spawned under it, their RAM, their */
+                          /* Memory objects and their capability tables; 0 for the */
+                          /* default, an eighth of the machine (SYS_CELL_RAM_SIZE, */
+                          /* SYS_MEMORY_SIZE_MAX) */
     char name[SYS_BOOT_PATH_MAX]; /* the label, NUL-terminated: names heap and store */
 };
 
@@ -1655,6 +1679,9 @@ _Static_assert(
 _Static_assert(
     SYS_SPACE_WINDOW_IPA + SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE <= SYS_U64(1) << 40,
     "space windows are inside the 40-bit IPA space");
+_Static_assert(
+    SYS_SPACE_WINDOW_IPA == SYS_U64(3) << 38,
+    "space windows begin the last quarter of the 40-bit IPA space, 768 GiB");
 _Static_assert(SYS_SPACE_WINDOWS == SYS_SPACE_BLOCKS_MAX, "a cell can map a whole space");
 _Static_assert(SYS_BLOCK_POOL_SIZE % SYS_BLOCK_SIZE == 0, "the block pool is whole blocks");
 _Static_assert(SYS_HEAP_VA == ~SYS_U64(0) << 48, "the heap starts the 48-bit high half");
@@ -1668,16 +1695,12 @@ _Static_assert(
     "the slots fill four level-2 tables, 4 GiB");
 _Static_assert(
     sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
-_Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");
-_Static_assert(
-    SYS_MEMORY_SHARE % SYS_BLOCK_SIZE == 0 && SYS_MEMORY_SHARE >= SYS_BLOCK_SIZE,
-    "a slot's share of the pool is whole blocks, at least one");
 _Static_assert(
     SYS_OBJECTS_SHARE >= 2 && SYS_OBJECTS_SHARE <= SYS_OBJECTS_MAX,
     "a slot's share of the table holds a Channel and is no more than the table");
 _Static_assert(
-    SYS_MEMORY_POOL_SIZE % SYS_BLOCK_SIZE == 0,
-    "pool is whole blocks: an object's start rounded up to a block is not past its end");
+    SYS_MEMORY_SIZE_MAX % SYS_BLOCK_SIZE == 0 && SYS_MEMORY_SIZE_MAX <= SYS_WINDOW_SIZE,
+    "the largest object is whole blocks, and no more than a cell can map");
 _Static_assert(
     SYS_WINDOW_IPA == SYS_U64(1) << 39,
     "the window region begins level-0 entry 1 of the cell's map: RAM has entry 0 to grow in");
@@ -1703,12 +1726,14 @@ _Static_assert(
     SYS_RAM_BLOCKS_MAX < SYS_RAM_UNIT_STEP,
     "the boot state's block is a unit of one block, of RAM's first GiB");
 _Static_assert(
-    SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE <= SYS_U64(0x40000000),
-    "window is inside one level-1 entry of the cell's map");
+    SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE % SYS_U64(0x40000000) == 0
+        && SYS_WINDOW_SIZE <= SYS_U64(0x40000000) << 9,
+    "the window region is whole level-1 entries, 1 GiB each, of one level-1 table of the "
+    "cell's map");
 _Static_assert(SYS_WINDOW_IPA >= SYS_CELL_RAM_END, "window is above RAM");
 _Static_assert(
-    SYS_WINDOW_SIZE == SYS_WINDOW_TABLES * SYS_U64(0x200000),
-    "one level-3 table per 2 MiB of window");
+    SYS_WINDOW_IPA + SYS_WINDOW_SIZE == SYS_SPACE_WINDOW_IPA,
+    "the Memory objects' windows end where the space windows begin");
 _Static_assert(
     SYS_WINDOW_IPA + SYS_WINDOW_SIZE <= SYS_U64(1) << 40, "window is inside the 40-bit IPA space");
 _Static_assert(

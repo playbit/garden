@@ -514,9 +514,10 @@ anywhere: no packages, no init system, no shell inside the image.
   read, and one of two blocks mapped on a block boundary), `tests/wait`
   (a cell that only waits: not run while others work, and a reported
   deadlock once nothing else can run), `tests/hog` with `tests/neighbour`
-  (a slot's share of `sv`'s Memory pool, with `incognito=1`: the hog
-  takes objects until `sv` refuses, at 64 MiB, the neighbour beside it
-  is then given 1 MiB, and the hog drops all it took and takes the same
+  (a slot's share of memory, which its cells' Memory objects are
+  charged to with their RAM, with `incognito=1`: the hog takes objects
+  until `sv` refuses, at 220 MiB, an eighth of the machine, the
+  neighbour beside it is then given 1 MiB, and the hog drops all it took and takes the same
   again; then a cell spawned by a cell it spawned, neither with a share
   of its own, gets nothing while the hog holds its share, a cell it
   spawns after dropping 8 MiB gets those and the hog none of them, and
@@ -601,16 +602,18 @@ anywhere: no packages, no init system, no shell inside the image.
   with `incognito=1` and the binary three times: each root makes 64 MiB
   of Memory objects and touches none, spawns cells whose 10 MiB of
   `.bss` is promised at their SPAWN and of which they take 6, and wait,
-  until a SPAWN is `SYS_E_FULL`, 21 a tree at the tree's share of RAM,
-  then writes and reads back every page of its 64 MiB beside them),
+  until a SPAWN is `SYS_E_FULL`, 14 a tree at the tree's share of
+  memory, which holds the 64 MiB too, then writes and reads back every
+  page of its 64 MiB beside them),
   `tests/swell` (what `sv` refuses of the RAM cells take, the same
   section, with `incognito=1`: each root makes 32 MiB of Memory objects
   and touches none, spawns cells whose `.bss` is promised at their
   SPAWN until one is refused, then grows data stack 0 by 48 MiB, saying
   each megabyte, until a block is refused, its stack's line and fault
-  record ending it and its cells; the binary four times, every refusal
-  is for a slot's share, `sv`'s "RAM refused" line at the end says
-  which; eight times, their 256 MiB of objects leave the room less
+  record ending it and its cells; the binary four times, 17 cells a
+  tree and 10 MiB of each root's stack, every refusal is for a slot's
+  share, which `sv`'s line says holds 32 MiB of Memory objects, and
+  `sv`'s "RAM refused" line at the end says which; eight times, their 256 MiB of objects leave the room less
   than the eight shares, and later refusals are the machine's room's,
   `sv`'s "memory" lines; never the kernel's panic), `tests/readonly` (a write
   through a READ-only clone: a permission fault, the run ends),
@@ -723,7 +726,27 @@ anywhere: no packages, no init system, no shell inside the image.
   trimmed and 1 GiB filled again from the pages given back; the second
   runs because the first one's end gave its RAM back; `sv`'s last line
   says 1,663 units at first touches in 3 extents; on the usual 2,048 MiB
-  it is refused at its share and exits 1), `tests/kv` (the key-value
+  it is refused at its share and exits 1), `tests/large` (a large
+  Memory object, with `incognito=1`: the largest of a power of two that
+  the share holds, 128 MiB on the usual machine, made, mapped, found
+  zero, a word stored in every page and read back, by three cells in
+  turn, each in the slot the last one left: one drops it, one sends it
+  to the first cell, which maps and reads it, and one has a send of it
+  refused, finds it mapped where it was and exits with it mapped; the
+  first cell times its own turns beside each, a NOP and what it takes
+  from its queue, counts the round trips it made while each mapping
+  ended, about a hundred, runs a cell once more at fewer than 16 and
+  fails at fewer than 16 twice, a doorbell that waited for the end, or
+  at a turn of 500 ms; its longest turn beside each cell, 4 to 6 ms, is
+  the Mac's stop at a mapping's end, which it shows and does not check;
+  it commits the heap they share at the moment a mapping ends, so that
+  `sv`'s "pool" line says 2 or 3 windows were settled after a cell's VM
+  was busy; for objects of 16 GiB, `./run.sh incognito=1
+  agent=1 gateway=0 mem=40000 _build/apps/gateway.bin` and `garden load
+  -w 200 _build/tests/large.bin ram=20000`: a drop is the dropping
+  cell's 1.5 to 1.8 s and nobody else's, but for what the Mac's nested
+  virtualization takes of every cell, about 25 ms a GiB,
+  docs/measurements/memory-large.md), `tests/kv` (the key-value
   store of docs/kv.md in a cell: its first boot fills 1,000 entries,
   pins a reader across a write, aborts, rolls back to a savepoint, forks
   and lands, opens the same space READ-only, earns every refusal,
@@ -936,8 +959,10 @@ anywhere: no packages, no init system, no shell inside the image.
   named by the SHA-256 of its bytes, which it prints; docs/source.md 9,
   docs/store.md), `start <hash> <label> [client] [discard] [ram=<MiB>]` (a cell from the
   cache under the label, without a reboot, pinning nothing; `ram=` names
-  the share of RAM of the cell's slot, for it and the cells spawned
-  under it, where the default is an eighth of the machine, cell/sys.h
+  the share of memory of the cell's slot, for it and the cells spawned
+  under it, their RAM, the Memory objects they make and their capability
+  tables together, where the default is an eighth of the machine, past
+  which a Memory object is refused as a stack is, cell/sys.h
   `struct sys_cell_start`;
   `stop <cell>` ends it, a fault ends only its cell), `binaries` (the
   cache and its pins), `pin <name> <hash>`, `unpin <name>`, `collect`
@@ -946,9 +971,9 @@ anywhere: no packages, no init system, no shell inside the image.
   <binary> [client] [discard] [ram=<MiB>]` (a push and a start under `/garden/<path>`, the name
   a boot gives the binary; `tests/runaway`, a program whose data stack
   grows for ever, loaded so into an instance booted with `offscreen=1
-  incognito=1 gateway=0 _build/apps/gateway.bin`, ends 222 MiB
+  incognito=1 gateway=0 _build/apps/gateway.bin`, ends 223 MiB
   into its stack, `past its slot's share of 220 MiB`, and with `ram=512`
-  513 MiB in, `of 512 MiB`, each with the stack's line and its
+  514 MiB in, `of 512 MiB`, each with the stack's line and its
   fault record, which `garden console` shows; such an instance has
   2,048 MiB, so a share past the machine's room ends at `the machine
   has no room for a unit more`, and a larger cell wants `./run.sh
@@ -1346,8 +1371,12 @@ anywhere: no packages, no init system, no shell inside the image.
   `tests.tree` (the binary tree of docs/lang.md in one grow-only array,
   walked in key order), `tests.memory` (the twin of `tests/memory.c`,
   with the refusals a program meets as `None`: a `memcreate` of a size
-  that is not whole pages and of more than the pool holds, and a `map`
-  once its window region is full), `tests.grow`
+  that is not whole pages and of more than its share holds; then an
+  object of a block and sixteen pages, which the runtime maps as one
+  block entry and sixteen pages, stored either side of where they meet
+  and read back through a clone's mapping, and a `map` once its window
+  region is full, the 2,048th of an object of 128 MiB mapped through
+  clone after clone), `tests.grow`
   (1 MiB of `push` on a `buffer byte`, timed on fresh RAM, after a trim and
   with the pages mapped, then the elements read back with and without a
   bounds check; the numbers of
@@ -1391,8 +1420,8 @@ anywhere: no packages, no init system, no shell inside the image.
   spawns twenty cells before it reads sixteen values of 1,000 bytes that
   came unasked, reading each one's `STARTED` from behind them, then reads
   all 16,000 bytes; then a spawn whose cell ends in its start: main
-  holds 40 MiB of the program's 64 and spawns a worker whose global's
-  initializer makes 40 more, `probe:1 memcreate failed` and the worker's
+  holds 120 MiB of the program's 220 and spawns a worker whose global's
+  initializer makes 120 more, `probe:1 memcreate failed` and the worker's
   fault record, then main's `spawn worker: the cell ended in its start
   (faulted); sv's lines above say how` and its own) and
   `tests.cogrow` (`tests.grow`'s 1 MiB fill inside a coroutine `go`

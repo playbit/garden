@@ -262,7 +262,8 @@ void room_ram_release(uint64_t bytes) {
 
 /* What sv has promised and the host has not backed, in three parts. Its
  * own mappings: its static data and the display's buffers (room_own),
- * promised whole. The blocks of the Memory pool that hold an object
+ * promised whole. The Memory objects: the blocks of their pool that hold
+ * one, and each object of a block or more, a mapping of its own
  * (sv/cap.h, memory_owed). And the blocks of cells' RAM past their first
  * two (ram_owed). The block pool owes nothing: a unit's pages are written
  * where it is taken (sv/space.c, unit_free). What a cell writes into a
@@ -298,6 +299,13 @@ int room_has(uint64_t bytes, enum room_use use) {
     if (holds(have, own_absent + memory_owed() + ram_owed, bytes)) {
         return 1;
     }
+    /* What this hold of the lock let go of is the host's still, to be
+     * unmapped once the lock is given up (sv/sv.h, sv_unmap_later): a
+     * large object dropped, or a cell ended, by an earlier op of this
+     * doorbell. Unmapped now, so that the count that follows finds its
+     * memory. In the hold, 0.67 ms a GiB: here only, where the answer
+     * would otherwise be no. */
+    sv_unmap_now();
     uint64_t owe = owed_recount();
     have = available();
     if (holds(have, owe, bytes)) {

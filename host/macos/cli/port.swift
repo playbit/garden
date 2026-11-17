@@ -1205,14 +1205,16 @@ struct StartResult {
     var line: String { "cell \(cell) runs \(label), in \(us) us" }
 }
 
-// A slot's share of RAM as a start names it: whole blocks of 2 MiB, up to
-// RAM's 511 GiB (cell/sys.h, SYS_CELL_RAM_SIZE), which sv checks too.
-let ramShareRule = "a share of RAM is a number of MiB, a multiple of 2 from 2 to 523264"
+// A slot's share of memory as a start names it, of its cells' RAM, their
+// Memory objects and their capability tables together: whole blocks of
+// 2 MiB, up to RAM's 511 GiB (cell/sys.h, SYS_CELL_RAM_SIZE), which sv
+// checks too.
+let ramShareRule = "a share of memory is a number of MiB, a multiple of 2 from 2 to 523264"
 func ramShareValid(_ mib: UInt32) -> Bool { mib >= 2 && mib % 2 == 0 && mib <= 523264 }
 
 // A cell from the cached binary under the label, which names its heap and
 // its default store; the cell's index comes back. A start pins nothing.
-// ramMiB is its slot's share of RAM, 0 for the default (cell/agent.h,
+// ramMiB is its slot's share of memory, 0 for the default (cell/agent.h,
 // struct agent_start).
 func start(_ c: Connection, hash: String, label: String, client: Bool, discard: Bool, ramMiB: UInt32 = 0) throws -> StartResult {
     let h = try parseHash(hash)
@@ -1228,9 +1230,9 @@ func start(_ c: Connection, hash: String, label: String, client: Bool, discard: 
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
-    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of RAM does not hold")
+    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("the binary cache's entry for \(hash) is not that binary, and was deleted: garden push it again")
-    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, or a share of RAM that is not whole blocks of 2 MiB or more than 523,264 MiB, is -1)")
+    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, or a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, is -1)")
     default: return StartResult(cell: UInt32(result), label: label, us: us)
     }
 }

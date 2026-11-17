@@ -86,8 +86,11 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_mem_create(SIZE + 1) != SYS_E_INVALID) {
         fail("MEM_CREATE took a size that is not whole pages");
     }
-    if (cell_mem_create(SYS_MEMORY_POOL_SIZE) != SYS_E_FULL) {
-        fail("MEM_CREATE took more than the pool has left");
+    if (cell_mem_create(SYS_MEMORY_SIZE_MAX + SYS_PAGE_SIZE) != SYS_E_INVALID) {
+        fail("MEM_CREATE took a size past the largest object's");
+    }
+    if (cell_mem_create(SYS_MEMORY_SIZE_MAX) != SYS_E_FULL) {
+        fail("MEM_CREATE took more than its slot's share of memory holds");
     }
     uint64_t later = SYS_HANDLE(
         SYS_HANDLE_GENERATION((uint64_t)h) + 1, SYS_HANDLE_INDEX((uint64_t)h));
@@ -99,8 +102,9 @@ void cell_main(const struct sys_boot_info* boot) {
     }
 
     /* A mapping of a block or more is where its host memory is in a block,
-     * and such an object starts on a block of the pool: the host can then
-     * back it with stage-2 blocks. The cell sees the boundary. */
+     * and such an object is a mapping of sv's own that begins on one: the
+     * host can then back it with stage-2 blocks, and the runtime maps each
+     * with one level-2 block entry. The cell sees the boundary. */
     int64_t            big = cell_mem_create(2 * SYS_BLOCK_SIZE);
     volatile uint64_t* q = cell_mem_map(big, NULL);
     if (big <= 0 || q == NULL) {

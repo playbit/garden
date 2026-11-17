@@ -1,9 +1,9 @@
 /* sv/gpu.c: the GPU ring's memory (docs/m7.md 3; cell/gpu.h).
  *
  * The ring is an ordinary Memory object: object_create_memory gives an
- * object of a block or more whole blocks of the pool, and a block of the
- * pool is a 2 MiB page of the host's when the pool is on huge pages
- * (thp_anon=2M:always, linux/garden.config). vzrun maps each piece by its
+ * object of a block or more a mapping of its own that begins on a block,
+ * and a block of it is a 2 MiB page of the host's when sv's memory is on
+ * huge pages (thp_anon=2M:always, linux/garden.config). vzrun maps each piece by its
  * guest-physical address, so two things have to hold that sv cannot take
  * on trust: that a piece is one huge page, contiguous, and that it stays
  * where it is. The first sv reads in /proc/self/pagemap and
@@ -20,13 +20,12 @@
  * split one. mlock would not help: compaction moves locked small pages
  * (docs/measurements/m7-a1-gpu-ring.md).
  *
- * vzrun's mapping outlives every cell: it is of the pool's memory, and an
- * object's units go back to the pool when its last capability is
+ * vzrun's mapping outlives every cell: it is of the object's memory, and
+ * an object's mapping goes back to the host when its last capability is
  * destroyed (sv/cap.h), so sv keeps one of its own to the ring for the
- * run: the pages are the ring's whoever drops its handle. What the pool
- * gives back to the host is whole blocks of other objects, never part of
- * the ring's. A restart of sv gives every page back, and its next life
- * has a pool of its own on the same memory, so before it sv asks vzrun
+ * run: the pages are the ring's whoever drops its handle. A restart of
+ * sv gives every page back, and its next life may have another object's
+ * on the same memory, so before it sv asks vzrun
  * on the ring port to let go of the ring, and executes itself only once
  * vzrun has said that it did (sv/main.c, restart).
  *
@@ -176,7 +175,7 @@ uint32_t gpu_ring_create(uint64_t host_page) {
         sv_die("gpu: the ring needs a host of 4 KiB pages");
     }
     ring_port_open();
-    int64_t object = object_create_memory(GPU_RING_SIZE, OBJECT_OWNER_SV, NULL);
+    int64_t object = object_create_memory(GPU_RING_SIZE, OBJECT_OWNER_SV, NULL, 0);
     if (object < 0) {
         sv_die("gpu: no room for the ring");
     }

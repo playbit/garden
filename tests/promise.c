@@ -1,13 +1,13 @@
 /* tests/promise: memory sv promised is memory the cells that start after it
- * do not get (sv/room.h; docs/m6.md 5, "How many cells"). The root takes
- * its whole share of the Memory pool, 16 objects of 4 MiB, and touches
- * none of it: the host has given nothing yet. Then it spawns cells that
+ * do not get (sv/room.h; docs/m6.md 5, "How many cells"). The root makes
+ * 64 MiB of Memory objects, 16 of 4 MiB, and touches none of it: the
+ * host has given nothing yet. Then it spawns cells that
  * take 6 MiB of their RAM and wait, entry 1, each heard before the next,
  * until a SPAWN is refused. Each cell's 10 MiB of .bss is promised at its
- * SPAWN and charged to the tree's share of RAM (cell/sys.h,
- * SYS_CELL_RAM_SIZE), which with three of this binary on a line refuses
- * first, at 21 cells a tree; the 64 MiB counts against the machine for
- * every tree all the same, which eight trees would reach. Then the
+ * SPAWN and charged to the tree's share of memory, which holds the 64 MiB
+ * of objects too (cell/sys.h, SYS_MEMORY_SIZE_MAX), and with three of
+ * this binary on a line it is the share that refuses first, at 14 cells
+ * a tree; the machine's room would, with eight trees. Then the
  * root maps every object and writes and reads back every page of it,
  * with the machine as full as sv lets it be. Before sv counted what it
  * had promised, that was the kernel's panic; now every byte is there,
@@ -17,7 +17,7 @@
 #include "cell/cell.h"
 
 #define PIECE  (4 * 1024 * 1024)
-#define PIECES (SYS_MEMORY_SHARE / PIECE)
+#define PIECES 16
 
 /* What a leaf takes of its RAM before it waits, a byte in each of three
  * blocks: 6 MiB, since past the first 4 MiB of a cell's RAM a huge page

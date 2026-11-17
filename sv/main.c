@@ -305,6 +305,69 @@ static void hold_step_back(uint32_t seen) {
     lock_release();
 }
 
+/* Memory back to the host, after the lock. A mapping of sv's that nothing
+ * reaches any more, a freed Memory object's own or an extent of an ended
+ * cell's RAM, is unmapped by the thread that let go of it, once that
+ * thread has given the lock up (sv_unlock). Unmapping what the host
+ * backed is 0.67 ms a GiB (docs/measurements/ram-end.md), 43 ms for
+ * 64 GiB, and in the hold every other cell's doorbell waited through it.
+ * Nothing can reach such a mapping: its object is freed and no memslot
+ * has it, or its cell's VM is gone; and the host gives its addresses to
+ * nothing until they are unmapped.
+ *
+ * Out of the hold is not out of every cell's way: a memslot set by
+ * another thread, which is under the lock, waits in the host while a
+ * range's entries go, so the unmapping is made in steps and the set
+ * waits for one step's at the most, 0.15 ms where one call for 4 GiB
+ * had it wait 0.5 (sv/vm_kvm.c, vm_extent_free).
+ *
+ * What it held of the host's memory is the machine's again when the
+ * unmapping is done, and not when the cell's end or the object's last
+ * drop is seen: for that long, 0.67 ms a GiB, the room reads smaller than
+ * it will be, and a start or a unit that needed that very memory in that
+ * time is refused where a moment later it would not be. It errs to the
+ * refusal: sv/room.c's sums fell in the hold by what was owed and not
+ * backed, which is all they held of it. Not in the hold that let go of
+ * it, though: an op of the same doorbell that the room would refuse has
+ * the hold's mappings unmapped first, there and then (sv_unmap_now;
+ * sv/room.c, room_has), so that a drop and a making in one doorbell are
+ * not refused for memory the drop gave up.
+ *
+ * A hold lets go of UNMAP_LATER_MAX mappings this way; one more is
+ * unmapped where it is let go of, in the hold, as every one was. 32: an
+ * ended cell has nine extents at the most (sv/cell.h, CELL_RAM_EXTENTS),
+ * and beside them the large objects its end frees. */
+#define UNMAP_LATER_MAX 32
+struct unmap_later {
+    uint8_t* mapping;
+    uint64_t size;
+};
+static struct unmap_later unmap_later[UNMAP_LATER_MAX];
+static uint32_t           unmap_later_count;
+
+void sv_unmap_later(uint8_t* mapping, uint64_t size) {
+    if (!sv_locked()) {
+        sv_die("bug: a mapping let go of without the lock");
+    }
+    if (unmap_later_count == UNMAP_LATER_MAX) {
+        vm_extent_free(mapping, size);
+        return;
+    }
+    unmap_later[unmap_later_count].mapping = mapping;
+    unmap_later[unmap_later_count].size = size;
+    unmap_later_count++;
+}
+
+void sv_unmap_now(void) {
+    if (!sv_locked()) {
+        sv_die("bug: mappings unmapped in a hold that is not the caller's");
+    }
+    for (uint32_t i = 0; i < unmap_later_count; i++) { /* Bound: UNMAP_LATER_MAX */
+        vm_extent_free(unmap_later[i].mapping, unmap_later[i].size);
+    }
+    unmap_later_count = 0;
+}
+
 void sv_unlock(void) {
     if (!sv_locked()) {
         sv_die("bug: unlock by a thread that does not hold the lock");
@@ -312,9 +375,20 @@ void sv_unlock(void) {
     bool     raised = hold_raised;
     uint32_t seen = __atomic_load_n(&policy_changes, __ATOMIC_SEQ_CST);
     hold_raised = false;
+    /* The mappings this hold let go of are this thread's to unmap: taken
+     * off the list here, under the lock, which the next holder fills. */
+    struct unmap_later gone[UNMAP_LATER_MAX];
+    uint32_t           count = unmap_later_count;
+    if (count != 0) {
+        memcpy(gone, unmap_later, count * sizeof gone[0]);
+        unmap_later_count = 0;
+    }
     lock_release();
     if (raised) {
         hold_step_back(seen);
+    }
+    for (uint32_t i = 0; i < count; i++) { /* Bound: UNMAP_LATER_MAX */
+        vm_extent_free(gone[i].mapping, gone[i].size);
     }
 }
 
@@ -1036,7 +1110,8 @@ static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
  * line that says it, with what the machine's memory holds now, before any
  * cell: "sv: cells: the machine's memory holds about 1765 more at 1 MiB a
  * cell; at most 131072 at once, every index there is; a slot's share of
- * RAM past its cells' first 4 MiB 220 MiB". About: the number
+ * RAM past its cells' first 4 MiB and of Memory objects 220 MiB". About:
+ * the number
  * is the room there is now over SV_CELL_RAM, what a start past the first
  * eight slots asks for, and each start asks again.
  * line_slots are the slots the boot makes whatever the limit. */
@@ -1060,10 +1135,11 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     }
     descriptors_table(fds);
     cell_ram_check();
-    /* A slot's share of RAM past its cells' first blocks (sv/cell.h,
-     * cell_ram_share): an eighth of what the machine holds now, before any
-     * cell, so that one program whose RAM runs away leaves the rest to the
-     * cells beside it, as the Memory pool's share does. */
+    /* A slot's share of memory, its cells' RAM past their first blocks and
+     * their Memory objects (sv/cell.h, cell_ram_share): an eighth of what
+     * the machine holds now, before any cell, so that one program whose
+     * RAM runs away, or that makes objects without end, leaves the rest
+     * to the cells beside it. */
     uint64_t room = room_now();
     cell_ram_share = (uint32_t)(room / 8 / SYS_BLOCK_SIZE);
     print_str(SV_STDERR, "sv: cells: the machine's memory holds about ");
@@ -1074,7 +1150,8 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     print_u64(SV_STDERR, cells_limit);
     print_str(SV_STDERR, " at once, ");
     print_str(SV_STDERR, from);
-    print_str(SV_STDERR, "; a slot's share of RAM past its cells' first 4 MiB ");
+    print_str(
+        SV_STDERR, "; a slot's share of RAM past its cells' first 4 MiB and of Memory objects ");
     print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
     print_str(SV_STDERR, " MiB\n");
 }
@@ -1144,28 +1221,33 @@ static int slot_reserved(uint32_t index) {
     return index < SV_INIT_SLOT && reserved[index];
 }
 
-/* Whether slot i's share is held by more than objects (cell/sys.h,
- * SYS_DIRTY_SHARE): by units of the block pool with writes not yet
- * committed, which a program charged to the slot left in spaces another
- * cell still holds, or by a live cell charged to it, spawned by such a
- * program and outliving it through a Cell capability sent away, which may
- * write more. A cell started there would be charged with those writes and
- * ended at a store that its own did not take past the share, so a start
- * passes the slot over until the writes are committed or let go of and
- * the cells have ended; a spawned cell, charged to its spawner's share,
- * may take it. */
+/* Whether slot i's share is held by more than entries of the object
+ * table (cell/sys.h, SYS_DIRTY_SHARE and SYS_MEMORY_SIZE_MAX): by units
+ * of the block pool with writes not yet committed, which a program
+ * charged to the slot left in spaces another cell still holds; by a live
+ * cell charged to it, spawned by such a program and outliving it through
+ * a Cell capability sent away, which may write more; or by Memory objects
+ * its cells made that another cell still holds, whose bytes are in the
+ * one sum the slot's RAM and its tables are held against (sv/cap.h,
+ * share_held). A cell started there would be charged with those writes
+ * and ended at a store that its own did not take past the share, or
+ * refused its start, or ended at its first unit of RAM, for memory it
+ * never made, so a start passes the slot over until the writes are
+ * committed or let go of, the cells have ended and the objects are
+ * freed; a spawned cell, charged to its spawner's share, may take it. */
 static bool slot_share_held(uint32_t i) {
     const struct share* share = &sv_cell(i)->share;
-    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0;
+    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0;
 }
 
 /* The index of a slot for a cell at run time: the lowest one a cell left,
  * or the next never used; for a start, not one whose share holds dirty
- * units or live cells (slot_share_held); SYS_E_FULL when every slot of the table runs a
- * cell or keeps one whose EXITED init's queue has no room for yet ("The
- * exits owed to init" below), which is done and not free. The lowest:
- * cell/sys.h says so of SYS_CELL_ANY, and a cell's index is what a person
- * types and a transcript shows. A slot is nobody's once its cell is gone:
+ * units, live cells or Memory objects (slot_share_held); SYS_E_FULL when
+ * every slot of the table runs a cell or keeps one whose EXITED init's
+ * queue has no room for yet ("The exits owed to init" below), which is
+ * done and not free. The lowest: cell/sys.h says so of SYS_CELL_ANY, and
+ * a cell's index is what a person types and a transcript shows. A slot
+ * is nobody's once its cell is gone:
  * the Display's and the Input's holders follow their capabilities, the
  * replicator's mark goes with it, and init, whose slot it could not be,
  * ends the run when it ends. A walk of the slots in use, a state read at
@@ -1188,7 +1270,7 @@ static int64_t free_slot(bool start) {
 
 /* The index a CELL_START names when a cell may start there: a slot in use
  * that is free, or the next never used, SYS_E_FULL when that is one more
- * than the limit or a free slot whose share holds dirty units
+ * than the limit or a free slot whose share is held still
  * (slot_share_held); SYS_E_INVALID otherwise. */
 static int64_t named_slot(uint64_t index) {
     if (index < sv_cell_count) {
@@ -1546,7 +1628,7 @@ int64_t sv_cell_spawn(
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
 
-    /* One share for a cell and all it spawns (cell/sys.h, SYS_MEMORY_SHARE):
+    /* One share for a cell and all it spawns (cell/sys.h, SYS_MEMORY_SIZE_MAX):
      * the spawner's, which is its own spawner's, and so the share of the
      * cell that was started. cell_prepare gave the cell its slot's. */
     if (c->charged != c->index || c->state != CELL_RUNNABLE) {

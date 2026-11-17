@@ -163,6 +163,15 @@ void sv_flush_due(void);
  * assertions. */
 void sv_lock(void);
 void sv_unlock(void);
+/* A mapping of sv's from vm_extent_alloc that nothing reaches any more,
+ * with its size: unmapped by the calling thread after it gives the lock
+ * up, so that the unmapping is in no hold of it, and in steps, so that a
+ * memslot set by another thread meanwhile waits for one step of it at
+ * the most (sv/main.c; sv/vm_kvm.c, vm_extent_free). */
+void sv_unmap_later(uint8_t* mapping, uint64_t size);
+/* The mappings this hold of the lock let go of so far, unmapped now, in
+ * the hold: for the machine's room, where it would refuse (sv/room.c). */
+void sv_unmap_now(void);
 int  sv_locked(void);
 /* The calling thread, which holds the lock, on SCHED_FIFO's lowest
  * priority for the rest of its hold when it is on the default policy:
@@ -217,7 +226,7 @@ static inline struct cell* sv_cell_slot(uint64_t i) {
     return &sv_slot_at(i)->cell;
 }
 
-/* The share c's objects are charged to (cell/sys.h, SYS_MEMORY_SHARE): its
+/* The share c's objects are charged to (cell/sys.h, SYS_MEMORY_SIZE_MAX): its
  * slot's, or for a spawned cell the slot's its spawner was charged to at
  * the SPAWN, which is fixed for the cell's life, whoever holds its Cell
  * capability by then. That slot may be free or run another cell by now:

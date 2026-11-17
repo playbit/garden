@@ -96,18 +96,30 @@ struct cell {
                               /* and it names no child (docs/mailbox.md 6)        */
     bool named;               /* SPAWN gave it a word: its store is its table,    */
                               /* which no other live named cell holds             */
-    bool     discard;         /* its start is a development start: SYS_CELL_DISCARD */
-    uint32_t cell_object;     /* the Cell object SPAWN made for it, CELL_NO_OBJECT for */
-                              /* a cell CELL_START or sv started, and once it is freed */
-    uint32_t cell_tells;      /* Cell objects in its table whose holder an event waits */
-                              /* for (struct object, tell) */
-    uint32_t display_writes;  /* its slots with WRITE on the Display, with READ on the */
-    uint32_t input_reads;     /* Input and with WRITE on the System, one object each  */
-    uint32_t system_writes;   /* for the run: counted as slots enter and leave, so   */
-                              /* that whether it holds one asks no walk of its table */
-                              /* (sv/cell.c, holder_enter and holder_leave)          */
-    uint64_t table[2];        /* named: its table's id, the key of the tables it names */
-                              /* (sv/space.c, space_table_id)                         */
+    bool discard;             /* its start is a development start: SYS_CELL_DISCARD */
+    /* The cell's VM is in a call to the host that the thread serving the
+     * cell's doorbell gave sv's lock up for (sv/cell.c, mappings_ahead):
+     * no other thread calls into the VM, and a window of the cell's that
+     * another cell's op changes meanwhile is left for the cell's thread
+     * to settle before the cell runs (sv/space.c, space_vm_busy),
+     * which windows_unsettled says there are. */
+    bool     vm_busy;
+    bool     windows_unsettled;
+    uint32_t large_maps;     /* its Memory capabilities that are mapped, of objects of a */
+                             /* block or more: counted as MEM_MAP maps one and as the  */
+                             /* capability leaves, so that whether it has one asks no  */
+                             /* walk of its table (sv/cell.c, mapping_large)           */
+    uint32_t cell_object;    /* the Cell object SPAWN made for it, CELL_NO_OBJECT for */
+                             /* a cell CELL_START or sv started, and once it is freed */
+    uint32_t cell_tells;     /* Cell objects in its table whose holder an event waits */
+                             /* for (struct object, tell) */
+    uint32_t display_writes; /* its slots with WRITE on the Display, with READ on the */
+    uint32_t input_reads;    /* Input and with WRITE on the System, one object each  */
+    uint32_t system_writes;  /* for the run: counted as slots enter and leave, so   */
+                             /* that whether it holds one asks no walk of its table */
+                             /* (sv/cell.c, holder_enter and holder_leave)          */
+    uint64_t table[2];       /* named: its table's id, the key of the tables it names */
+                             /* (sv/space.c, space_table_id)                         */
     struct vm vm;
     uint8_t*  ram; /* host view of the first GiB of the cell's RAM, CELL_RAM_OWN; NULL until */
                    /* the slot's first start */
@@ -161,12 +173,18 @@ struct cell {
      * buffers: ids 1 to CELL_MEMSLOTS_MAX - 1, 0 being RAM, a bit each,
      * taken at a map and given back at the unmap, so that a cell mapping
      * and unmapping forever never runs out of ids; the space windows'
-     * memslots start at CELL_MEMSLOTS_MAX (sv/space.c). 2048: a quarter
-     * of the window region's 8,192 units of 64 KiB, so the ids bound the
-     * mappings a cell holds at once, and the region's IPA space, whose
-     * spans are not given back, bounds a cell that maps and drops for its
-     * life: SYS_E_FULL after 512 MiB of spans and of what window_place
-     * (sv/cell.c) skipped in front of them (docs/mailbox.md 5). */
+     * memslots start at CELL_MEMSLOTS_MAX (sv/space.c). 2048: eight
+     * times a table's capability slots, so the ids bound the mappings a
+     * cell holds at once and are never what a cell runs out of first,
+     * and the region's IPA space, whose spans are not given back, bounds
+     * a cell that maps and drops for its life: SYS_E_FULL after
+     * SYS_WINDOW_SIZE, 256 GiB, of spans and of what window_place
+     * (sv/cell.c) skipped in front of them (docs/mailbox.md 5). Where
+     * the slot's share holds the runtime's tables for that, which are
+     * not given back either: 4 KiB of the cell's RAM for each 2 MiB of
+     * the region mapped by pages, 513 MiB for all of it. A cell whose
+     * share is less is ended at a table's page first (cell/mmu_window.c),
+     * after about 110 GiB of small objects at a share of 220 MiB. */
     uint64_t memslot_used[32];
     uint32_t snapshot;          /* 1: its RAM is committed as a space when it exits */
     uint32_t tx_unflushed;      /* CELL_TX_* bits: its transactions without SYNC that no */
@@ -364,10 +382,12 @@ void cell_set_heap(struct cell* c, int64_t handle);
 void cell_set_store(struct cell* c, int64_t handle);
 void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
 
-/* A slot's share of RAM past its cells' first CELL_RAM_START_LEAST blocks,
- * in blocks: an eighth of what the machine held at startup, set then
- * (sv/main.c, cells_limit_set), as the Memory pool and the object table
- * are shared (cell/sys.h, SYS_MEMORY_SHARE). */
+/* A slot's share of memory, in blocks: of its cells' RAM past each one's
+ * first CELL_RAM_START_LEAST blocks, of the Memory objects they made and
+ * of their capability tables past the first step of each, together
+ * (sv/cap.h, share_held; cell/sys.h, SYS_MEMORY_SIZE_MAX). An
+ * eighth of what the machine held at startup, set then (sv/main.c,
+ * cells_limit_set), as the object table is shared. */
 extern uint32_t cell_ram_share;
 /* Whether a start of a binary of that many blocks of RAM fits the share,
  * charged with what share already holds (NULL: a slot that holds none),

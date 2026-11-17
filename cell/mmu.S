@@ -5,8 +5,10 @@
  *   1 GiB..512 GiB          RAM, Normal write-back, RWX at EL1: its first
  *                           GiB in blocks of 2 MiB, each GiB after it a
  *                           level-1 block entry
- *   512 GiB..512.5 GiB      the window region: Memory objects, installed as
- *                           4 KiB Normal pages at run time by cell/mmu_window.c
+ *   512 GiB..768 GiB        the window region: Memory objects, installed at
+ *                           run time by cell/mmu_window.c, a level-2 block
+ *                           entry for each whole 2 MiB of a mapping and
+ *                           4 KiB pages for the rest
  *   1 TiB + 4k GiB          data stack k, k < SYS_DATA_STACKS_MAX, 2 GiB of
  *                           RAM pages mapped a second time, 4 KiB at a time
  *                           on first touch by cell/stack.c (docs/stacks.md);
@@ -19,11 +21,10 @@
  * Every other address is invalid and faults inside the cell, so a wild
  * access produces a fault record rather than an MMIO exit (acceptance 3).
  *
- * The tables down to each level-2 table that is filled at run time are
- * constants in the binary, written by sv's copy of it, never by the cell.
- * The window's level-2 table and its pool of level-3 tables, the heap's
- * level-2 table, the four of the space slots and the 128 of the data stacks
- * are zero in .bss (sv's RAM is zero-filled and nothing in those regions is
+ * The tables down to each table that is filled at run time are constants
+ * in the binary, written by sv's copy of it, never by the cell. The window
+ * region's level-1 table, the heap's level-2 table, the four of the space
+ * slots and the 128 of the data stacks are zero in .bss (sv's RAM is zero-filled and nothing in those regions is
  * touched before the runtime fills them). KVM cleans and invalidates each page to the point of
  * coherency when it first maps it at stage 2, so the walker (which uses the
  * cacheable attributes from TCR_EL1.IRGN0/ORGN0) and Device reads before the
@@ -60,8 +61,8 @@
     || SYS_BOOT_END != 0x80000000
   .error "RAM is not 511 x 1 GiB at 1 GiB, its first GiB ending at SYS_BOOT_END"
 .endif
-.if SYS_WINDOW_IPA != 0x8000000000 || SYS_WINDOW_SIZE != SYS_WINDOW_TABLES * 0x200000
-  .error "window is not SYS_WINDOW_TABLES x 2 MiB at 512 GiB"
+.if SYS_WINDOW_IPA != 0x8000000000 || SYS_WINDOW_SIZE != 256 * 0x40000000
+  .error "the window region is not 256 x 1 GiB at 512 GiB"
 .endif
 .if SYS_HEAP_VA != 0xFFFF000000000000 || SYS_HEAP_BLOCKS_MAX != 512
   .error "the heap is not 512 x 2 MiB at the start of the high half"
@@ -80,6 +81,7 @@
 cell_l0:                             // level 0, 512 GiB per entry
   .quad cell_l1 + PT_TABLE            // [0]: 0..512 GiB
   .quad cell_l1_window + PT_TABLE    // [1]: 512 GiB..1 TiB, holds the window region
+                                     // (below, in .bss: filled at run time)
   .quad cell_l1_stack + PT_TABLE     // [2]: 1 TiB..1.5 TiB, the data stacks
   .fill 509, 8, 0
 
@@ -108,12 +110,6 @@ cell_l1:                             // level 1, 1 GiB per entry
   .quad gib + RAM_BLOCK
   .set gib, gib + 0x40000000
   .endr
-
-  .balign 4096
-cell_l1_window:                      // level 1 for 512 GiB..1 TiB, 1 GiB per entry
-  .quad cell_l2_window + PT_TABLE    // [0]: 512..513 GiB, the window region (below, in .bss)
-  .fill 511, 8, 0                    // [1..511]: invalid: the space windows, at 516 GiB,
-                                     // are guest-physical only, the high half's to map
 
   .balign 4096
 cell_l1_stack:                       // level 1 for 1 TiB..1.5 TiB, 1 GiB per entry
@@ -174,20 +170,20 @@ cell_l1_space:                       // level 1, 1 GiB per entry
   .quad cell_l2_space + 12288 + PT_TABLE   // [3]: slots 1536..2047
   .fill 508, 8, 0
 
-  // The tables filled at run time, zero until then. The window's level 2
-  // covers 512..513 GiB; entries [0..SYS_WINDOW_TABLES) each get one table from
-  // the level-3 pool, the rest stay invalid. The heap's level 2 and the four
+  // The tables filled at run time, zero until then. The window region's
+  // level 1 covers 512 GiB..1 TiB, 1 GiB per entry: entries [0..255], the
+  // region, each get a level-2 table from the page pool when a mapping
+  // first reaches their GiB (cell/mmu_window.c); [256..511] stay invalid,
+  // the space windows, from 768 GiB, being guest-physical only, the high
+  // half's to map. The heap's level 2 and the four
   // of the space slots take one block entry per mapped block. The data
   // stacks' level-2 tables, two per stack, one for each GiB of it, get a
   // level-3 table from the page pool per 2 MiB touched (cell/stack.c).
   .section .bss.pgtable, "aw", %nobits
   .balign 4096
-  .globl cell_l2_window
-cell_l2_window:
+  .globl cell_l1_window
+cell_l1_window:
   .skip 4096
-  .globl cell_l3_window
-cell_l3_window:
-  .skip SYS_WINDOW_TABLES * 4096
   .globl cell_l2_heap
 cell_l2_heap:
   .skip 4096

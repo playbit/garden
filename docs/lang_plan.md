@@ -629,7 +629,7 @@ Done, as the note says.
   mapping's memslot id is given back at its unmap, two thousand and
   forty-seven of them a cell, so that a clone, map, drop loop never runs
   `sv` out of ids, while the window's IPA space, whose spans are not
-  given back, refuses such a loop with `SYS_E_FULL` after 512 MiB of
+  given back, refuses such a loop with `SYS_E_FULL` after 256 GiB of
   spans and of the IPAs skipped in front of mappings of 2 MiB or more
   (docs/mailbox.md 5); a port's bytes go to the endpoint's takers,
   wherever the endpoint went, a paused port resumes whichever cell took,
@@ -830,7 +830,7 @@ Done.
   at the start that finds none, with its entry in one `COMMIT` without
   `SYNC`. Decision: the plan said the first commit. A root's address may
   not move while the cell runs, so until that commit its growth would
-  have to live in RAM's pool or Memory objects, 64 MiB at most, and be
+  have to live in RAM's pool or Memory objects, 64 MiB at most then, and be
   copied and remapped at the commit; and a space made earlier and not
   named by the table at once stays in the store when the boot ends
   without a commit, since no op deletes one. Growth with no capacity

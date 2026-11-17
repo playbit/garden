@@ -47,6 +47,14 @@ struct vm_exit {
 int64_t vm_init(void);
 /* size bytes of zeroed host memory aligned to a block, SYS_BLOCK_SIZE, for memslots. */
 int64_t vm_alloc_host(uint64_t size, uint8_t** host);
+/* The same for a range that may be wider than the machine's memory, of
+ * which sv promises only the parts it puts something in (sv/room.h). The
+ * host refuses one mapping larger than the memory it has when it counts
+ * the mapping against it (Linux 7.3.3, mm/util.c:972, __vm_enough_memory
+ * under OVERCOMMIT_GUESS), and does not count one made with MAP_NORESERVE
+ * (mm/vma.c:2463, accountable_mapping): sv's own count is the one that
+ * refuses. */
+int64_t vm_alloc_host_wide(uint64_t size, uint8_t** host);
 
 /* What of a cell the host refused, and by which call with which errno,
  * negative: for the caller to print (vm_refusal_print) or to count. */
@@ -85,7 +93,8 @@ struct vm_region {
     uint8_t* host;
 };
 /* Host memory for an extent of a cell's RAM past its first GiB (sv/cell.c,
- * ram_extent_of): size bytes, a multiple of SYS_BLOCK_SIZE, at *host,
+ * ram_extent_of), and for a Memory object of a block or more (sv/cap.c,
+ * object_create_memory): size bytes, a multiple of SYS_BLOCK_SIZE, at *host,
  * block-aligned so that the host maps its blocks as stage-2 blocks, in a
  * mapping that begins at *mapping, which vm_extent_free takes with the
  * same size and gives back, pages and addresses. No page of it is backed
@@ -124,8 +133,16 @@ int  vm_refuse(void);
  * flag does not change in place: vm_unmap and vm_map again. */
 int64_t vm_map(
     struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable);
-/* Removes memslot slot: the guest faults on its IPAs from now on. */
+/* Removes memslot slot: the guest faults on its IPAs from now on.
+ * vm_unmap_unlocked is the same call for a caller that has given sv's
+ * lock up for it, the VM's cell being in its doorbell on the calling
+ * thread: deleting a memslot the guest touched is 40 to 110 ms a GiB of
+ * it, the host taking its stage-2 entries away one by one
+ * (docs/measurements/memory-large.md), and no other call may be made on
+ * the VM meanwhile, which would wait in the host for this one. It is made
+ * at the thread's own policy: nobody waits for the lock through it. */
 int64_t vm_unmap(struct vm* vm, uint32_t slot);
+int64_t vm_unmap_unlocked(struct vm* vm, uint32_t slot);
 /* Ends the VM: its vCPU, its memslots, its descriptors. The host memory
  * behind the memslots is the caller's and stays. *vm is left with no
  * record and no descriptor, and every other function here but vm_make

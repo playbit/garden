@@ -1162,8 +1162,8 @@ function per op, with the ring behind it:
 | `WRITE` | `fn write b str;` |
 | `EXIT` | `fn exit code int;` |
 | `CLOCK` | `fn clock -> int;` |
-| `MEM_CREATE` | `fn memcreate size int -> opt cap Memory;` `None` when `sv` refuses: no room in its pool or its table, or a size that is not a positive number of whole pages. How much room there is depends on what other cells hold, so the refusal is the program's to meet; `try memcreate n` ends the cell with `memcreate failed` |
-| `MEM_MAP` | `fn map m cap Memory -> opt view byte;` `None` when `sv` refuses the mapping: the cell's window region has no room for the object, whose size was its maker's choice and may be another cell's, or the cell holds as many mappings as it may at once; `try map m` ends the cell with `map failed`. Each map asks `sv`, and the runtime installs the object's pages again, so a program that uses an object again keeps the view it got: in a local beside the handle, or with the handle in a record (section 2, "Binding and references", `in`). The view is rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return, and a construction that moves the handle into the field an `in` field names takes the view along |
+| `MEM_CREATE` | `fn memcreate size int -> opt cap Memory;` `None` when `sv` refuses: no room in the machine, in the slot's share of memory or in its table, or a size that is not a positive number of whole pages or is past `SYS_MEMORY_SIZE_MAX`. How much room there is depends on what other cells hold, so the refusal is the program's to meet; `try memcreate n` ends the cell with `memcreate failed` |
+| `MEM_MAP` | `fn map m cap Memory -> opt view byte;` `None` when `sv` refuses the mapping: the cell's window region has no room for the object, whose size was its maker's choice and may be another cell's, or the cell holds as many mappings as it may at once. A map takes a page of the cell's RAM for a table where its part of the window region has none yet, and a cell whose share of memory is spent ends at that page, as it does at a data stack's; `try map m` ends the cell with `map failed`. Each map asks `sv`, and the runtime installs the object's pages again, so a program that uses an object again keeps the view it got: in a local beside the handle, or with the handle in a record (section 2, "Binding and references", `in`). The view is rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return, and a construction that moves the handle into the field an `in` field names takes the view along |
 | `CHANNEL_CREATE` | behind `channel T` and `channel T n` once a handle of the channel leaves the cell (section 4): the depth `n`, at most `SYS_CHANNEL_DEPTH`, SEND on one endpoint and RECV on the other; until then a channel is the cell's own and no op is involved |
 | `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg str, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
 | `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
@@ -2641,10 +2641,12 @@ fn worker work rchan int, done wchan int = {
   over it. A `spawn` that `sv` refuses for its limits ends the
   cell with a message naming them, no free cell slot and
   `SYS_OBJECTS_SHARE` objects a program, since `None` says the name is
-  held. A spawned cell has no share of `sv`'s pool and table of
-  its own: what it makes is charged to its parent's (docs/m6.md decision
-  5), so a `memcreate` in a worker is `None` once the program as a
-  whole holds 64 MiB, and what a worker held is the program's to have
+  held. A spawned cell has no share of memory and of `sv`'s
+  table of its own: what it makes is charged to its parent's (docs/m6.md
+  decision 5), so a `memcreate` in a worker is `None` once the program
+  as a whole holds its share, 220 MiB of RAM past each cell's first
+  4 MiB and of Memory objects together on a machine of 2,048 MiB, and
+  what a worker held is the program's to have
   again once the worker has ended, which is a moment after the drop of
   its `cell` handle, and a moment more for a cell the worker spawned:
   the close of a channel a cell held says when it has.

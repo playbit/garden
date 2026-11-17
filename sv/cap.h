@@ -10,8 +10,9 @@
  * cell's own or for a spawned cell the one its spawner is charged to
  * (sv/sv.h, cell_share),
  * and a slot's charge never passes its share (cell/sys.h,
- * SYS_MEMORY_SHARE): the cells of one slot, and the cells they spawn, do
- * not take the pool or the table from the others.
+ * SYS_MEMORY_SIZE_MAX, SYS_OBJECTS_SHARE): the cells of one slot, and the
+ * cells they spawn, do not take the machine's memory or the table from
+ * the others.
  * Handles are encoded as cell/sys.h says. Every function that takes a
  * handle validates it: a handle is untrusted input like everything else a
  * cell writes.
@@ -74,7 +75,9 @@ _Static_assert(sizeof(struct receiver) == 48, "a record is 48 bytes");
  * stays charged to the slot, so that a cell cannot shed its charge by
  * handing what it made to another and ending. */
 struct share {
-    uint64_t bytes;     /* of the Memory pool, in whole units */
+    uint64_t bytes;     /* of its cells' Memory objects not freed yet, as each was */
+                        /* promised (sv/cap.c, memory_taken); with ram, against one */
+                        /* limit (share_held) */
     uint32_t objects;   /* entries of the object table */
     uint32_t dirty[2];  /* units of the block pool with writes not yet committed, huge and */
                         /* small, the slot's cells' stores having found them clean; kept by */
@@ -93,6 +96,19 @@ struct share {
                         /* (sv/cell.c, cell_cap_grow), until each cell ends */
 };
 
+/* What a share holds of the machine's memory, in bytes: its cells' RAM
+ * past each one's first blocks, their Memory objects, and their
+ * capability tables past the first step. One count against one limit,
+ * the slot's share of memory, cell_ram_limit blocks, its named share or
+ * the default, so that neither a cell's stacks nor its objects nor its
+ * handles take the machine from the others (sv/cell.c, cell_ram_limit;
+ * cell/sys.h, SYS_MEMORY_SIZE_MAX and SYS_CAP_SLOTS). No overflow: ram is
+ * 32 bits of blocks, and the other two were each within a limit of that
+ * many. */
+static inline uint64_t share_held(const struct share* share) {
+    return (uint64_t)share->ram * SYS_BLOCK_SIZE + share->bytes + share->cap_bytes;
+}
+
 /* The owner of an object sv made for itself: charged to no slot. */
 #define OBJECT_OWNER_SV UINT32_MAX
 /* A Cell object's holder while its capability is in no table: in transit
@@ -107,6 +123,15 @@ struct object {
     uint32_t peer;  /* Channel: the index of the other endpoint */
     uint64_t size;  /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
     uint8_t* host;  /* Memory: the pages, SYS_MEMSLOT_ALIGN aligned */
+    /* Memory, an object of a block or more: the mapping of sv's that is
+     * the object's alone, as vm_extent_free takes it (NULL for an object
+     * of the pool); the object's part of what sv owes for such objects
+     * (sv/cap.c, large_owed), its promise when it is made and what a
+     * recount found it to lack after that; and whether a recount found
+     * it whole, which it then stays, no page leaving a mapping sv holds. */
+    uint8_t* mapping;
+    uint64_t owed;
+    bool     whole;
     uint32_t space; /* Space: the store's index of it (sv/store.h) */
     /* A Channel endpoint, a mailbox (docs/mailbox.md 1, 2, 4; Decision 1
      * of docs/mailbox.md 13: a Channel stays a pair of endpoints, each
@@ -189,13 +214,21 @@ struct cap {
         };
     };
     union {
-        uint32_t memslot;       /* Memory: the memslot of that mapping */
+        uint32_t memslot;       /* Memory: the memslot of that mapping, and CAP_MEMSLOT_GONE */
         uint32_t revision_next; /* Space: the slot whose REVISION waits after this one's; 0 */
     };
     uint32_t receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
                        /* of it in the table's records; 0 for every other slot */
 };
 _Static_assert(sizeof(struct cap) == 32, "a slot is 32 bytes");
+
+/* In a capability's memslot word, beside the id: the VM has no memslot
+ * for the mapping just now. Set for the length of one op, the one that
+ * may take the capability out of the table: sv deleted the memslot ahead
+ * of it, with its lock given up, and makes it again after the op when the
+ * capability stayed (sv/cell.c, mappings_ahead). An id is below
+ * CELL_MEMSLOTS_MAX, so the bit is never one of an id. */
+#define CAP_MEMSLOT_GONE (UINT32_C(1) << 31)
 
 /* The endpoints a cell may be counted on at once before it holds them
  * (endpoint_count_ahead). 3: the ports' ends, which init is counted on at
@@ -293,27 +326,36 @@ int64_t cap_handle(const struct cap_table* t, const struct cap* c);
  * (cell/sys.h, SYS_HANDLE). */
 void cap_drop(struct cap_table* t, struct cap* c);
 
-/* Maps the Memory pool. -1 after printing why, if the host refuses. */
+/* Maps the pool of the small Memory objects. -1 after printing why, if
+ * the host refuses. */
 int64_t objects_init(void);
 /* Every maker below takes the slot to charge, owner, and its share, or
  * OBJECT_OWNER_SV and NULL for an object of sv's own; a new object has no
  * holder yet (object_hold).
  *
- * A Memory object of size bytes (a multiple of SYS_PAGE_SIZE, checked by
- * the caller) from the pool, every byte zero: its index, or SYS_E_FULL
- * when the pool has no run of units for it, the table no entry, the
- * share no room, or the machine no memory for it (sv/room.h). */
-int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share);
-/* The Memory pool's part of what sv has promised and the host has not
- * backed (sv/room.h): the bytes the host has no page for in the blocks of
- * the pool that hold an object. An object's bytes are promised whole
- * when it is made, and taken from the host when a cell or sv touches
- * them, which sv is not told of. memory_owed is a sum kept as they come
- * and go, never below what is owed, since a block's pages only come
- * while it holds an object: it rises by what a new object's blocks lack
- * and falls by what a freed block lacked when it went. memory_recount
- * asks the host, for each block that holds an object and was not found
- * whole before (room_absent, 1.2 us a block on the Mac,
+ * A Memory object of size bytes (a multiple of SYS_PAGE_SIZE to
+ * SYS_MEMORY_SIZE_MAX, checked by the caller), every byte zero: one of a
+ * block or more in a mapping of its own, a smaller one from the pool.
+ * limit is the share's, in blocks (sv/cell.c, cell_ram_limit), read for a
+ * share that is not NULL. Its index, or SYS_E_FULL when the table has no
+ * entry, the share no room for what the object takes, the machine no
+ * memory for it (sv/room.h), the pool no run of units for a small one, or
+ * the host no mapping for a large one. */
+int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share, uint32_t limit);
+/* The Memory objects' part of what sv has promised and the host has not
+ * backed (sv/room.h). An object's bytes are promised whole when it is
+ * made, and taken from the host when a cell or sv touches them, which sv
+ * is not told of. For the pool: the bytes the host has no page for in
+ * the blocks that hold an object; a sum that rises by what a new object's
+ * blocks lack and falls by what a freed block lacked when it went. For
+ * the objects of a block or more: the sum of each one's part (struct
+ * object, owed), its whole promise when it is made, a mapping new from
+ * the host holding no page, and off the sum when it is freed, with no
+ * read of the host. memory_owed is the two sums, never below what is
+ * owed. memory_recount gives the pool's blocks that hold no object back
+ * to the host, then asks the host, for each block of the pool that
+ * holds an object and each large object that was not found whole before
+ * (room_absent, 1.2 us for each 2 MiB on the Mac,
  * docs/measurements/memory-room.md), and is the sum from then on: for
  * room_has, when the sum alone would say no. */
 uint64_t memory_owed(void);
