@@ -30,10 +30,23 @@
 -- expect: E022 lc:3 Shrunk ps under a reference into it held elsewhere
 -- expect: E022 ln:3 Shrunk ps under a reference into it held elsewhere
 -- expect: E022 lv:7 Shrunk as under a reference into it held elsewhere
+-- expect: E022 lvb:7 Shrunk bs while its form uses a value or a place that may be one of several, which holds every binding as long-lived
 -- expect: E022 ls:4 Shrunk qs under a reference into it held elsewhere
 -- expect: E022 lsel:4 Shrunk qs under a reference into it held elsewhere
 -- expect: E022 lraw:6 Shrunk rqs under a reference into it held elsewhere
 -- expect: E027 lmv:2 Moved w, which its form uses as a channel after this
+-- expect: E022 lmw:4 Shrunk b while its form uses a value or a place that may be one of several, which holds every binding as long-lived
+-- expect: E027 lmw:4 Moved b while its form uses a channel from a place that may be one of several, which holds every binding as long-lived
+-- expect: E022 lselw:4 Shrunk b while its form uses a value or a place that may be one of several, which holds every binding as long-lived
+-- expect: E027 lselw:4 Moved b while its form uses a channel from a place that may be one of several, which holds every binding as long-lived
+-- expect: E022 lpw:4 Shrunk qs while its form uses a value or a place that may be one of several, which holds every binding as long-lived
+-- expect: E022 lhw:5 Shrunk qs while its form uses a value or a place that may be one of several, which holds every binding as long-lived
+-- expect: E027 lax:3 Moved x assigned over, which drops the handle its form uses as a channel after this
+-- expect: E027 laxw:4 Moved b.tx assigned over while its form uses a channel from a place that may be one of several, which holds every binding as long-lived
+-- expect: E027 laxp:4 Moved p assigned over, which drops the handle its form uses as a channel after this
+-- expect: E027 laxs:3 Moved a.u assigned over, in a, whose channel its form uses after this
+-- expect: E027 laxv:5 Moved the value.tx assigned over, a place that may be one of several, while its form uses a channel that may be in x after this
+-- expect: E027 laxq:4 Moved p assigned over, in a, whose channel its form uses after this
 -- A reference that went where no binding shows it holds its root
 -- (lang.md 2, "Binding and references"): a store into the storage of a
 -- binding made before the root (a), into its own root's, a field of it
@@ -63,10 +76,22 @@
 -- A string a construction's field borrows holds what it lies in until
 -- the construction is built, which copies its bytes (ln).
 -- A string that may be either of two holds both while the place runs
--- (lv), and nothing after, since it was copied (lw). A send's channel,
+-- (lv), the one the walk does not keep too (lvb), and nothing after,
+-- since it was copied (lw). A send's channel,
 -- read before its value, holds what it was read from (ls), a select's
 -- send case's (lsel) and sendraw's (lraw) too, and its binding may not
--- be moved in the value (lmv).
+-- be moved in the value (lmv); read from a place that may be either of
+-- two, every binding as long-lived, since the walk keeps one of the two
+-- (lmw, lselw). A buffer that may be either of two holds every binding
+-- as long-lived while an element holding slices is built in it, pushed
+-- (lpw) or assigned (lhw); and nothing after its form (lmk). An
+-- assignment over the channel's handle in the value drops it, and is
+-- refused as a move is (lax), into any binding a wide place may be
+-- (laxw), through a reference into it (laxp), over another part of its
+-- binding (laxs), through a reference to one (laxq) or through a place
+-- that may be one of several (laxv); one over a part without a handle,
+-- or after the send, is not (lak), nor a reference field retargeted
+-- (laxr).
 type Item = rec id int, w float;
 type H = rec v view byte;
 type M = rec v opt view byte, m cap Memory;
@@ -130,6 +155,7 @@ fn lc = { var ps = buffer Pn; push ps Pn { "a", 1 }; push ps Pn { "x", trp ps };
 fn ln = { var ps = buffer Pn; push ps Pn { "a name past fifteen bytes", 1 }; let p = Pn { ps[0].name, trp ps }; };
 fn trs xs ref buffer str -> int = { trim xs; 0; };
 fn lv c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var hs = buffer Pn; push hs Pn { "x", 1 }; hs[trs as].name = if c then as[0] else bs[0]; };
+fn lvb c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var hs = buffer Pn; push hs Pn { "x", 1 }; hs[trs bs].name = if c then as[0] else bs[0]; };
 fn lw c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var ss = buffer str; push ss (if c then as[0] else bs[0]); trim as; };
 type Qs = rec tx wchan int, n int;
 fn trq xs ref buffer Qs -> int = { trim xs; 1; };
@@ -141,3 +167,20 @@ fn consumew w wchan int -> int = { drop w; 7; };
 fn lsel = { var qs = buffer Qs; let w, r = channel int 1; push qs Qs { w, 0 }; select { send qs[0].tx (trq qs) => { }; default => { }; }; };
 fn lraw = { var rqs = buffer RQs; let out, inbox = endpoint Msgb; push rqs RQs { out, 0 }; var bs = buffer byte; push bs 1; let ok = sendraw rqs[0].o bs[0..1] (trrq rqs); };
 fn lmv = { let w, r = channel int 1; let ok = send w (consumew w); };
+type Wm = rec tx wchan int, m cap Memory;
+fn sinkm x Wm -> int = 1;
+fn lmw c bool = { let w, r = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let ok = send (if c then a else b).tx (sinkm b); };
+fn lselw c bool = { let w, r = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; select { send (if c then a else b).tx (sinkm b) => { }; default => { }; }; };
+fn lpw c bool = { var ps = buffer Pn; var qs = buffer Pn; push qs Pn { "a", 1 }; push (if c then ref ps else ref qs) (mkp (trp qs)); };
+fn lhw c bool = { var ps = buffer Pn; var qs = buffer Pn; push ps Pn { "a", 1 }; push qs Pn { "a", 1 }; (if c then ref ps else ref qs)[0] = mkp (trp qs); };
+fn lmk c bool = { let w, r = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let ok = send (if c then a else b).tx 1; let n = sinkm b; };
+fn lax c bool = { let w, r = channel int 1; var x = clone w; let ok = send x (if c then { x = clone w; 1; } else 0); };
+fn laxw c bool = { let w, r = channel int 1; var a = Wm { clone w, try memcreate 4096 }; var b = Wm { clone w, try memcreate 4096 }; let ok = send (if c then a else b).tx (if c then 0 else { b.tx = clone w; 1; }); };
+fn lak c bool = { let w, r = channel int 1; var a = Qs { clone w, 0 }; let ok = send a.tx (if c then { a.n = 5; 1; } else 0); a.tx = clone w; };
+fn laxp c bool = { let w, r = channel int 1; var x = clone w; let p = ref x; let ok = send x (if c then { p = clone w; 1; } else 0); };
+type Qu = rec tx wchan int, u wchan int;
+fn laxs c bool = { let w, r = channel int 1; var a = Qu { clone w, clone w }; let ok = send a.tx (if c then { a.u = clone w; 1; } else 0); };
+fn laxv c bool = { let w, r = channel int 1; var a = Qs { clone w, 0 }; var b = Qs { clone w, 0 }; var x = clone w; let ok = send x (if c then 0 else { (if c then ref a else ref b).tx = clone w; 1; }); };
+fn laxq c bool = { let w, r = channel int 1; var a = Qu { clone w, clone w }; let p = ref a.u; let ok = send a.tx (if c then { p = clone w; 1; } else 0); };
+type Hr = rec tx wchan int, r ref Qs;
+fn laxr c bool = { let w, r = channel int 1; var a = Qs { clone w, 0 }; var b = Qs { clone w, 0 }; var h = Hr { clone w, ref a }; let ok = send h.tx (if c then { h.r = ref b; 1; } else 0); };

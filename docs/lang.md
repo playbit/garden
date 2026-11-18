@@ -857,9 +857,11 @@ that nothing runs between:
   and writes. A variable-size value is built where its place is, after
   the place: a binding, a field of one, or an element holding slices
   (section 3, "Slices"), whose value may not shrink the buffer it is
-  built in (`E022`). The place's old handles are dropped before the
-  value is built, but after the values of a construction of the place's
-  type are evaluated, so one may take a handle of the old value along,
+  built in (`E022`), nor, when that buffer may be one of several,
+  `(if c then ref xs else ref ys)[0]`, any binding as long-lived. The
+  place's old handles are dropped before the value is built, but after
+  the values of a construction of the place's type are evaluated, so
+  one may take a handle of the old value along,
   `h = HC { "delta", h.c }`; any other value, a construction wrapped in
   an `opt` or made `packed` too, and a construction's variable-size
   field, are built after the drop and may not use the place at all
@@ -882,8 +884,9 @@ that nothing runs between:
   element's slot and checks a counted buffer's room, so a `v` that trims
   `xs` or pushes onto it runs first. An element holding slices is built
   where it goes, after the slot: its value may not shrink `xs` (`E022`),
-  and one that pushes onto `xs` ends the cell where the element is stored
-  (`buffer grown while its element was built`).
+  nor, when `xs` may be one of several buffers, any binding as
+  long-lived, and one that pushes onto `xs` ends the cell where the
+  element is stored (`buffer grown while its element was built`).
 - **`for x in xs`** over a buffer or an `arr` runs once for each element
   `xs` has when the loop begins, reads each element when it reaches it,
   and ends at the first one `xs` no longer has: a `trim xs` in the body,
@@ -1038,7 +1041,18 @@ that nothing runs between:
   a `sendraw`'s and every channel of a `select`'s cases too, a handle a
   shrink would drop, while what comes after it in the form is
   evaluated, whose move of the channel's binding is refused as well
-  (`E027`, `w, which its form uses as a channel after this`); an
+  (`E027`, `w, which its form uses as a channel after this`), and so
+  is an assignment over a handle in that binding, directly or through
+  a reference bound to it, which drops it (`E027`, `x assigned over,
+  which drops the handle its form uses as a channel after this`); a
+  global's handle, and one reached through a reference stored in
+  another binding's value, are not held so yet; of a place that may be
+  one of several,
+  `(if c then a else b).w`, of which the walk keeps one, every binding
+  as long-lived, an unrelated one too, is held: its shrink, its move
+  and an assignment over a handle in it are refused, and the message
+  says why (`E027`, `t while its form uses a channel from a place that
+  may be one of several, which holds every binding as long-lived`); an
   argument, until its call returns, so
   that
   a later argument of the call that shrinks the root is refused, and the

@@ -216,9 +216,16 @@ struct stacks {
                                        being walked, until it returns (lang/roots.c held_get) */
     uint64_t gheld;                 /* the globals that can shrink a value evaluated before the rest
                                        of its form reaches, a bit each (lang/roots.c global_hold) */
-    uint64_t borrowed[SCOPE_MAX / 64]; /* those an earlier operand of a form borrows a handle out
-                                          of, a channel, while the later ones are walked: a move
-                                          out of one is refused (lang/roots.c borrowed_check) */
+    uint64_t borrowed[SCOPE_MAX / 64];  /* those an earlier operand of a form borrows a handle out
+                                           of, a channel, while the later ones are walked: a move
+                                           out of one is refused (lang/roots.c borrowed_check) */
+    uint64_t wborrowed[SCOPE_MAX / 64]; /* those borrowed because the channel's place may be one
+                                           of several, of which a join keeps one: every binding as
+                                           long-lived, apart from borrowed's exact ones
+                                           (lang/roots.c hold_wide) */
+    uint64_t wheld[SCOPE_MAX / 64];     /* those held for the same reason, a channel's, a buffer's
+                                           or a value's place, apart from held's exact holds: a
+                                           shrink is refused as under held (lang/roots.c hold_wide) */
     uint64_t rebuilt[SCOPE_MAX / 64]; /* those a variable-size place holding handles is reached from
                                          while the part of its assignment's value built after the
                                          old handles are dropped is walked: a use is refused

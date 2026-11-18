@@ -11,6 +11,9 @@
 -- expect: E027 each:1 Moved for over hs copies a handle
 -- expect: E027 looped:2 Moved tx moved in a loop
 -- expect: E027 branched:3 Moved tx moved at branched:2
+-- expect: E027 indexed:3 Moved a moved at indexed:3
+-- expect: E027 ranged:3 Moved a moved at ranged:3
+-- expect: E027 nested:4 Moved a moved at nested:4
 -- expect: E027 blocked:2 Moved tx moved in a block
 -- expect: E027 blockdrop:2 Moved tx dropped in a block
 -- expect: E027 blockres:2 Moved tx moved in a block
@@ -30,7 +33,10 @@
 -- inside the block, by a statement or as its result, since its callee may
 -- call it again; the block's own bindings and parameters move, and the
 -- outside's after the call. A move in one branch is a move after the if;
--- the other branch may still use the handle. A variable-size place that
+-- the other branch may still use the handle. An index is evaluated before
+-- what it indexes, so a move in it is one before the buffer is read
+-- (indexed), a range's bound too (ranged), and an index over a range
+-- whose bound reads the buffer moved (nested). A variable-size place that
 -- holds handles, a record holding a string or an element of one, has its
 -- old handles dropped before its new value is built: a construction's
 -- values are evaluated before the drop, so one takes a handle of the old
@@ -60,6 +66,9 @@ fn copied r ref Holder = { let c = copy r; };
 fn each hs buffer Holder = { for h in hs { try send h.h 1; }; };
 fn looped = { let tx, rx = channel int; for i in 0..2 { let t = tx; }; };
 fn branched c bool = { let tx, rx = channel int; if c then { let t = tx; } else { try send tx 1; }; try send tx 2; };
+fn indexed = { var a = buffer Holder; var z = buffer Holder; try send a[{ z = a; 0; }].h 1; };
+fn ranged = { var a = buffer Holder; var z = buffer Holder; try send a[{ z = a; 0; }..1][0].h 1; };
+fn nested = { var a = buffer Holder; var b = buffer Holder; var z = buffer Holder; try send b[a.len - 1..1][{ z = a; 0; }].h 1; };
 fn times n int, f (fn int -> bool) = { for i in 0..n { let k = f i; }; };
 fn apply f (fn -> wchan int) -> wchan int = f ();
 fn lend f (fn wchan int) = { let tx, rx = channel int; f tx; };
