@@ -9,12 +9,12 @@
 -- a signed integer, a float and a bool, a count of another type than the
 -- value's, a constant shifted by its width, and a constant whose count
 -- is of another type, which says only that.
-fn signed a int, b int -> int = a & b;
-fn float a float -> float = a << 1;
-fn bools a bool, b bool -> bool = a | b;
-fn count a u32, b byte -> u32 = a >> b;
-const WIDE u32 = 1 << 32;
-const A u32 = 1;
-const W u64 = 40;
-const V u32 = A << W;
-const B bool = A << W == 0;
+fn signed a int, b int -> int = a & b
+fn float a float -> float = a << 1
+fn bools a bool, b bool -> bool = a | b
+fn count a u32, b byte -> u32 = a >> b
+const WIDE u32 = 1 << 32
+const A u32 = 1
+const W u64 = 40
+const V u32 = A << W
+const B bool = A << W == 0

@@ -3,14 +3,14 @@
 -- reaches, and beside them the words still write the types, buffer int
 -- and arr 2 int as empty values.
 
-fn sized n int -> int = buffer.size n + arr.first n;
+fn sized n int -> int = buffer.size n + arr.first n
 
 fn empty n int -> int = {
-  var b = buffer int;
-  push b (buffer.size n);
-  var a = arr 2 int;
-  a[1] = arr.first n;
-  b.len + a[1];
-};
+  var b = buffer int
+  push b (buffer.size n)
+  var a = arr 2 int
+  a[1] = arr.first n
+  b.len + a[1]
+}
 
-fn main = exit (empty 1 + sized 2);
+fn main = exit (empty 1 + sized 2)

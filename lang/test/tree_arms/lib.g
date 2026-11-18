@@ -1,1 +1,1 @@
-type Kind = enum One | Two n int;
+type Kind = enum One | Two n int

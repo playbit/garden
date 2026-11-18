@@ -1,1 +1,1 @@
-fn get = { let a, b = channel cap Display; };
+fn get = { let a, b = channel cap Display }

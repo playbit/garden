@@ -5,9 +5,9 @@
 -- expect: E006 h:0 Duplicate parameter a is defined twice
 -- A name is defined once: a definition, a variant, a field, a parameter,
 -- and a local while another of the name is visible.
-fn f = 1;
-fn f = 2;
-type Shape = enum Dot | Dot;
-type Item = rec a int, a int;
-fn g = { let x = 1; let x = 2; };
-fn h a int, a int = 1;
+fn f = 1
+fn f = 2
+type Shape = enum Dot | Dot
+type Item = rec a int, a int
+fn g = { let x = 1; let x = 2; }
+fn h a int, a int = 1

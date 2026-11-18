@@ -1,1 +1,1 @@
-fn f -> int = 1;
+fn f -> int = 1

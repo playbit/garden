@@ -1,1 +1,1 @@
-fn put x int -> int = x;
+fn put x int -> int = x

@@ -31,61 +31,61 @@
 -- it is in (callpart, callpartlet). fine borrows a block's buffer, held,
 -- and within their statement a call's buffer, an arm's view into one and
 -- a view read out of a call's result that points into one, data stacks.
-type Item = rec id int, w float;
-type Hold = rec v view Item, b buffer Item;
-type H = rec r view Item, xs arr 4 Item;
-type HB = rec r view Item, b buffer Item;
-type Pair = enum Both v view Item, b buffer Item | Neither;
-type HV = rec r view Item, n int;
-global gfa arr 4 Item;
-global gfb arr 4 Item;
-fn usev s view Item -> int = s[0].id;
-fn mkarr -> arr 4 Item = gfa;
-fn mkbuf n int -> buffer Item = { var v = buffer Item; push v Item { n, 0 }; v; };
-fn mkh a view Item, n int -> H = { var x = arr 4 Item; x[0].id = n; H { a, x }; };
-fn mkhb a view Item, n int -> HB = HB { a, mkbuf n };
-fn mkhv a view Item, n int -> HV = HV { a, n };
-fn temp c bool -> int = usev (if c then (mkarr ())[0..1] else gfb[0..1]);
+type Item = rec id int, w float
+type Hold = rec v view Item, b buffer Item
+type H = rec r view Item, xs arr 4 Item
+type HB = rec r view Item, b buffer Item
+type Pair = enum Both v view Item, b buffer Item | Neither
+type HV = rec r view Item, n int
+global gfa arr 4 Item
+global gfb arr 4 Item
+fn usev s view Item -> int = s[0].id
+fn mkarr -> arr 4 Item = gfa
+fn mkbuf n int -> buffer Item = { var v = buffer Item; push v Item { n, 0 }; v; }
+fn mkh a view Item, n int -> H = { var x = arr 4 Item; x[0].id = n; H { a, x }; }
+fn mkhb a view Item, n int -> HB = HB { a, mkbuf n }
+fn mkhv a view Item, n int -> HV = HV { a, n }
+fn temp c bool -> int = usev (if c then (mkarr ())[0..1] else gfb[0..1])
 fn either c bool, d bool -> int = usev (if c then {
-  var t = mkbuf 1;
-  var a = arr 4 Item;
-  if d then t[0..1] else a[0..1];
-} else gfb[0..1]);
-fn ifcopy c bool -> view Item = (if c then gfa else gfb)[0..1];
-fn armcopy o opt int -> view Item = (match o { Some x => gfa; None => gfb; })[0..1];
-fn blockcopy -> view Item = { gfa; }[0..1];
+  var t = mkbuf 1
+  var a = arr 4 Item
+  if d then t[0..1] else a[0..1]
+} else gfb[0..1])
+fn ifcopy c bool -> view Item = (if c then gfa else gfb)[0..1]
+fn armcopy o opt int -> view Item = (match o { Some x => gfa; None => gfb; })[0..1]
+fn blockcopy -> view Item = { gfa; }[0..1]
 fn views o opt int, a view Item -> view Item = {
-  var t = mkbuf 5;
-  (match o { Some x => a; None => t[0..1]; })[0..1];
-};
-fn elsecopy c bool -> int = usev (if c then gfb[0..1] else { var a = arr 4 Item; a[0].id = 5; a; });
-fn resliced c bool -> int = usev (if c then Hold { v = (mkarr ())[0..1], b = mkbuf 1 }.v[0..1] else gfb[0..1]);
-fn callpart -> view Item = (mkh gfa[0..1] 7).xs[0..2];
-fn callpartlet -> int = { let v = (mkhb gfa[0..1] 7).b[0..1]; usev v; };
+  var t = mkbuf 5
+  (match o { Some x => a; None => t[0..1]; })[0..1]
+}
+fn elsecopy c bool -> int = usev (if c then gfb[0..1] else { var a = arr 4 Item; a[0].id = 5; a; })
+fn resliced c bool -> int = usev (if c then Hold { v = (mkarr ())[0..1], b = mkbuf 1 }.v[0..1] else gfb[0..1])
+fn callpart -> view Item = (mkh gfa[0..1] 7).xs[0..2]
+fn callpartlet -> int = { let v = (mkhb gfa[0..1] 7).b[0..1]; usev v; }
 fn readout c bool -> int = usev (if c then {
-  var t = mkbuf 5;
-  var hb = HB { t[0..1], mkbuf 1 };
-  hb.r;
-} else gfb[0..1]);
+  var t = mkbuf 5
+  var hb = HB { t[0..1], mkbuf 1 }
+  hb.r
+} else gfb[0..1])
 fn deeper c bool, d bool -> int = usev (if c then {
-  var a = arr 4 Item;
-  a[0].id = 5;
-  if d then (mkbuf 1)[0..1] else a[0..1];
-} else gfb[0..1]);
-fn selcopy r rchan int -> view Item = (select { recv r v => gfa; default => gfb; })[0..1];
+  var a = arr 4 Item
+  a[0].id = 5
+  if d then (mkbuf 1)[0..1] else a[0..1]
+} else gfb[0..1])
+fn selcopy r rchan int -> view Item = (select { recv r v => gfa; default => gfb; })[0..1]
 fn selviews r rchan int, a view Item -> view Item = {
-  var t = mkbuf 5;
-  (select { recv r v => a; default => t[0..1]; })[0..1];
-};
+  var t = mkbuf 5
+  (select { recv r v => a; default => t[0..1]; })[0..1]
+}
 fn fine c bool -> int = {
   let x = usev (if c then {
-    var t = mkbuf 1;
-    let k = 0;
-    t[k..k + 1];
-  } else gfb[0..1]) + usev (if c then (mkbuf 4)[0..1] else gfb[0..1]);
+    var t = mkbuf 1
+    let k = 0
+    t[k..k + 1]
+  } else gfb[0..1]) + usev (if c then (mkbuf 4)[0..1] else gfb[0..1])
   let y = usev (if c then match (Both { v = (mkbuf 1)[0..1], b = mkbuf 2 }) {
-    Both v b => v;
-    Neither => gfa[0..1];
-  } else gfa[0..1]);
-  x + y + usev (if c then (mkhv (mkbuf 1)[0..1] 7).r else gfa[0..1]);
-};
+    Both v b => v
+    Neither => gfa[0..1]
+  } else gfa[0..1])
+  x + y + usev (if c then (mkhv (mkbuf 1)[0..1] 7).r else gfa[0..1])
+}

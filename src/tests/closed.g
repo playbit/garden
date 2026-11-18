@@ -6,10 +6,10 @@
 -- run: main:4 send on a closed channel
 
 fn main = {
-  let tx, rx = channel int 1;
-  drop rx;
-  print "closed: sending on a closed channel\n";
-  try send tx 1;
-  print "closed: not reached\n";
-  exit 0;
-};
+  let tx, rx = channel int 1
+  drop rx
+  print "closed: sending on a closed channel\n"
+  try send tx 1
+  print "closed: not reached\n"
+  exit 0
+}

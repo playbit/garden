@@ -3,6 +3,6 @@
 -- declaration, which a definition no program reaches may make.
 -- tree_prog_clean is this tree without the prog, and checks.
 
-fn helper;
-fn worker = { helper (); };
-fn starter = { let p = prog worker; };
+fn helper
+fn worker = { helper () }
+fn starter = { let p = prog worker }

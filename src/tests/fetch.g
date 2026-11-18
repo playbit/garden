@@ -13,37 +13,44 @@
 -- run: fetch: aaaa bbbb
 -- run: fetch: ok
 
-type Queue = rec tx wchan Req, rx rchan Req;
-type Req = rec id int, reply wchan arr byte;
+type Queue = rec tx wchan Req, rx rchan Req
+type Req = rec id int, reply wchan arr byte
 
 fn document id int -> arr byte = {
-  var d = buffer byte;
-  for i in 0..id * 100 { push d (if id == 1 then 97 else 98); };
-  copy d[0..d.len];
-};
+  var d = buffer byte
+  for i in 0..id * 100 { push d (if id == 1 then 97 else 98) }
+  copy d[0..d.len]
+}
 
-fn fetch id int -> arr byte = { let src = open id; try recv src; };
+fn fetch id int -> arr byte = {
+  let src = open id
+  try recv src
+}
 
 fn main = {
-  let s = go serve;
-  let a = go fetch 1;
-  let b = go fetch 2;
-  let x, y = await a, b;
-  let dx = try x;
-  let dy = try y;
-  print "fetch: " dx.len " " dy.len "\n";
-  print "fetch: " dx[0..4] " " dy[0..4] "\n";
-  print "fetch: ok\n";
-  exit 0;
-};
+  let s = go serve
+  let a = go fetch 1
+  let b = go fetch 2
+  let x, y = await a, b
+  let dx = try x
+  let dy = try y
+  print "fetch: " dx.len " " dy.len "\n"
+  print "fetch: " dx[0..4] " " dy[0..4] "\n"
+  print "fetch: ok\n"
+  exit 0
+}
 
 fn open id int -> rchan arr byte = {
-  let tx, rx = channel arr byte 1;
-  try send q.tx Req { id, tx };
-  rx;
-};
+  let tx, rx = channel arr byte 1
+  try send q.tx Req { id, tx }
+  rx
+}
 
-global q Queue = queue ();
+global q Queue = queue ()
 
-fn queue -> Queue = { let t, r = channel Req; Queue { t, r }; };
-fn serve = { for r in q.rx { try send r.reply (document r.id); }; };
+fn queue -> Queue = {
+  let t, r = channel Req
+  Queue { t, r }
+}
+
+fn serve = { for r in q.rx { try send r.reply (document r.id) } }

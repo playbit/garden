@@ -19,31 +19,31 @@
 -- is one WRITE: sv counts 14 exits, the nine doorbells of the writes, the
 -- EXIT and the four of every cell's start, STARTED the last (an empty
 -- main costs 5); the same program cost 80 when print wrote each argument.
-const HELLO str = "hello";
-global long arr 4200 byte;
+const HELLO str = "hello"
+global long arr 4200 byte
 fn producer tx wchan int = {
-  print "producer: sending\n";
-  try send tx 7;
-};
+  print "producer: sending\n"
+  try send tx 7
+}
 fn ints a int, b i8, c i16, d i32, r ref int = {
-  print "print: " a " " 0 " " 9223372036854775807 " " b " " c " " d " ref " r "\n";
-};
+  print "print: " a " " 0 " " 9223372036854775807 " " b " " c " " d " ref " r "\n"
+}
 fn main = {
-  let tx, rx = channel int;
-  let p = go producer tx;
-  print "main: got " (try recv rx) " from the producer\n";
-  try await p;
-  var x = 7;
-  ints (-5) (i8 (-128)) (i16 (-32768)) (i32 (-2147483648)) x;
-  print "print: " (byte 255) " " (u16 65535) " " (u32 4294967295) " " (u64 1234567890123) " " true " " false "\n";
-  let zero = 0.0;
-  let huge = 3000000000000.0 * 3000000000.0;
-  print "print: " 1.5 " " (-0.25) " " 3.0 " " (f32 0.5) " " 10000000000000.0 " " (zero / zero) " " huge "\n";
-  let s = "view bytes";
-  print "print: " "str" " " s[0..4] " " HELLO " " s[5..10] "\n";
-  for k in 0..4200 { long[k] = byte (48 + k % 10); };
-  print "long: " long[0..4200] "\n";
-  print "print: " "ok" "\n";
-  print "print: " "end\n";
-  exit 0;
-};
+  let tx, rx = channel int
+  let p = go producer tx
+  print "main: got " (try recv rx) " from the producer\n"
+  try await p
+  var x = 7
+  ints (-5) (i8 (-128)) (i16 (-32768)) (i32 (-2147483648)) x
+  print "print: " (byte 255) " " (u16 65535) " " (u32 4294967295) " " (u64 1234567890123) " " true " " false "\n"
+  let zero = 0.0
+  let huge = 3000000000000.0 * 3000000000.0
+  print "print: " 1.5 " " (-0.25) " " 3.0 " " (f32 0.5) " " 10000000000000.0 " " (zero / zero) " " huge "\n"
+  let s = "view bytes"
+  print "print: " "str" " " s[0..4] " " HELLO " " s[5..10] "\n"
+  for k in 0..4200 { long[k] = byte (48 + k % 10) }
+  print "long: " long[0..4200] "\n"
+  print "print: " "ok" "\n"
+  print "print: " "end\n"
+  exit 0
+}

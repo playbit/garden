@@ -10,16 +10,16 @@
 -- one must be named; a positional construction still gives every field.
 -- The empty value of an arr n T is its elements' zeros, which a rec holding one
 -- of them does not have.
-type Node = rec id int;
-type Wrap = rec t task int;
+type Node = rec id int
+type Wrap = rec t task int
 type Refs = rec
   n int,
   r ref int,
   v view byte,
   tx wchan int,
   l link Node,
-  w Wrap;
-type Item = rec id int, w float;
-fn a -> Refs = Refs { n = 1 };
-fn b -> Item = Item { 1 };
-fn c = { let f = arr 2 Refs; };
+  w Wrap
+type Item = rec id int, w float
+fn a -> Refs = Refs { n = 1 }
+fn b -> Item = Item { 1 }
+fn c = { let f = arr 2 Refs; }

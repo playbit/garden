@@ -17,29 +17,29 @@
 -- no template, which has no code hash. A program has one boot type, here
 -- two in what left reaches; and one that names a type variable, which
 -- only an instance of boot binds, is no program's.
-type Msg = arr byte;
-const LIMIT int = 3;
-fn client = { let out, inbox = endpoint Msg; exit 0; };
-fn silent = exit 0;
-fn want p prog Msg = { };
-fn bytes p prog arr byte = { };
-fn count n int = exit n;
-fn none -> opt T = None;
-fn each f (fn int) = f 1;
-fn left = { let a, b = endpoint Msg; right (); };
-fn right = { let c, d = endpoint arr byte; };
-fn boot x T -> bool = { let o, i = endpoint T; send o x; };
-fn caller = { let ok = boot 7; };
+type Msg = arr byte
+const LIMIT int = 3
+fn client = { let out, inbox = endpoint Msg; exit 0; }
+fn silent = exit 0
+fn want p prog Msg = { }
+fn bytes p prog arr byte = { }
+fn count n int = exit n
+fn none -> opt T = None
+fn each f (fn int) = f 1
+fn left = { let a, b = endpoint Msg; right (); }
+fn right = { let c, d = endpoint arr byte; }
+fn boot x T -> bool = { let o, i = endpoint T; send o x; }
+fn caller = { let ok = boot 7; }
 fn starter n int = {
-  want (prog silent);
-  bytes (prog client);
-  let a = prog Msg;
-  let b = prog LIMIT;
-  let c = prog n;
-  let d = prog write;
-  let e = prog count;
-  let f = prog none;
-  let g = prog each;
-  let h = prog left;
-  let i = prog caller;
-};
+  want (prog silent)
+  bytes (prog client)
+  let a = prog Msg
+  let b = prog LIMIT
+  let c = prog n
+  let d = prog write
+  let e = prog count
+  let f = prog none
+  let g = prog each
+  let h = prog left
+  let i = prog caller
+}

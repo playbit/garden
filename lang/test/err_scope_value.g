@@ -18,34 +18,34 @@
 -- an if's branch without else, a loop's body, the last statement of a
 -- function with no result and of a block given to one whose block has
 -- none, and a record of a reference to the local (w).
-type Item = rec id int, w float;
-type Both = rec m cap Memory, n int;
-type RB = rec b ref Both;
-type VB = rec v view byte;
-fn app f (fn) = f ();
-fn a = { let r = { var z = Both { try memcreate 4096, 1 }; ref z; }; r.n = 1; };
-fn b = { let r = { var xs = buffer 4 Item; push xs Item { 1, 0 }; }; r.w = 2; };
-fn f = { let r = { var z = Both { try memcreate 4096, 1 }; RB { ref z }; }; r.b.n = 1; };
+type Item = rec id int, w float
+type Both = rec m cap Memory, n int
+type RB = rec b ref Both
+type VB = rec v view byte
+fn app f (fn) = f ()
+fn a = { let r = { var z = Both { try memcreate 4096, 1 }; ref z; }; r.n = 1; }
+fn b = { let r = { var xs = buffer 4 Item; push xs Item { 1, 0 }; }; r.w = 2; }
+fn f = { let r = { var z = Both { try memcreate 4096, 1 }; RB { ref z }; }; r.b.n = 1; }
 fn v = {
-  let r = { var z = Both { try memcreate 4096, 1 }; let m = try map z.m; VB { m }; };
-  store r.v 0 (u32 1);
-};
+  let r = { var z = Both { try memcreate 4096, 1 }; let m = try map z.m; VB { m }; }
+  store r.v 0 (u32 1)
+}
 fn h = {
-  var y = Both { try memcreate 4096, 1 };
-  let r = { var x = RB { ref y }; var z = Both { try memcreate 4096, 1 }; x.b = ref z; x; };
-  r.b.n = 1;
-};
+  var y = Both { try memcreate 4096, 1 }
+  let r = { var x = RB { ref y }; var z = Both { try memcreate 4096, 1 }; x.b = ref z; x; }
+  r.b.n = 1
+}
 fn k o opt RB = {
-  var y = Both { try memcreate 4096, 1 };
-  let r = match o { Some x => x; None => RB { ref y }; };
-  r.b.n = 1;
-};
+  var y = Both { try memcreate 4096, 1 }
+  let r = match o { Some x => x; None => RB { ref y }; }
+  r.b.n = 1
+}
 fn w c bool = {
-  { var xs = buffer 4 Item; push xs Item { 1, 0 }; };
-  if c then { var xs = buffer 4 Item; push xs Item { 2, 0 }; };
-  for i in 0..2 { var xs = buffer 4 Item; push xs Item { i, 0 }; };
-  { var z = Both { try memcreate 4096, 1 }; RB { ref z }; };
-  app { { var xs = buffer 4 Item; push xs Item { 4, 0 }; }; };
-  { var xs = buffer 4 Item; push xs Item { 3, 0 }; };
-};
-fn main = { };
+  { var xs = buffer 4 Item; push xs Item { 1, 0 }; }
+  if c then { var xs = buffer 4 Item; push xs Item { 2, 0 }; }
+  for i in 0..2 { var xs = buffer 4 Item; push xs Item { i, 0 }; }
+  { var z = Both { try memcreate 4096, 1 }; RB { ref z }; }
+  app { { var xs = buffer 4 Item; push xs Item { 4, 0 }; }; }
+  { var xs = buffer 4 Item; push xs Item { 3, 0 }; }
+}
+fn main = { }

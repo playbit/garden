@@ -1,1 +1,1 @@
-fn get -> int = t.first t.R2 { 1, 2 };
+fn get -> int = t.first t.R2 { 1, 2 }

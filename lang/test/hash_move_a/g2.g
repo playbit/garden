@@ -1,1 +1,1 @@
-global count int = 0;
+global count int = 0

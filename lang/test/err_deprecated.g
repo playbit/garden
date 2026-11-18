@@ -12,15 +12,15 @@
 -- a ref parameter, a push and a trim of it, and a construction that names
 -- it are refused, and a positional construction of a record or a variant
 -- with one, which would write it.
-type User = rec name buffer 16 byte, age int deprecated, born int;
-type Bag = rec n int, old buffer int deprecated;
-type Shape = enum Dot | Circle r float deprecated, d float;
-fn bump x ref int = { x = 2; };
-fn assign = { var u = User { born = 1990 }; u.age = 3; };
-fn reference = { var u = User { born = 1990 }; let r = ref u.age; };
-fn argument = { var u = User { born = 1990 }; bump u.age; };
-fn through = { var u = User { born = 1990 }; var r = ref u; r.age = 1; };
-fn grow = { var b = Bag { n = 1 }; push b.old 3; trim b.old; };
-fn named = { let u = User { age = 4, born = 1 }; };
-fn positional = { let u = User { buffer 16 byte, 4, 1 }; };
-fn variant = { let s = Circle { 1, 2 }; };
+type User = rec name buffer 16 byte, age int deprecated, born int
+type Bag = rec n int, old buffer int deprecated
+type Shape = enum Dot | Circle r float deprecated, d float
+fn bump x ref int = { x = 2; }
+fn assign = { var u = User { born = 1990 }; u.age = 3; }
+fn reference = { var u = User { born = 1990 }; let r = ref u.age; }
+fn argument = { var u = User { born = 1990 }; bump u.age; }
+fn through = { var u = User { born = 1990 }; var r = ref u; r.age = 1; }
+fn grow = { var b = Bag { n = 1 }; push b.old 3; trim b.old; }
+fn named = { let u = User { age = 4, born = 1 }; }
+fn positional = { let u = User { buffer 16 byte, 4, 1 }; }
+fn variant = { let s = Circle { 1, 2 }; }

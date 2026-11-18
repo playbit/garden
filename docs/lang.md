@@ -29,8 +29,9 @@ gets built is in [docs/lang_plan.md](lang_plan.md).
 ## 1) Principles
 
 - **Written by models, reviewed by people.** One way to write each thing.
-  Whitespace carries no meaning. One canonical rendering, produced by the
-  store, is the only form a model sees.
+  Whitespace carries no meaning but a line's end, which ends a statement
+  where one can end. One canonical rendering, produced by the store, is
+  the only form a model sees.
 - **Familiar where it is free, cheap where it is measured.** ML and Rust
   shapes wherever they cost nothing; every deviation is regular and was
   measured in tokens.
@@ -43,10 +44,104 @@ gets built is in [docs/lang_plan.md](lang_plan.md).
 
 ## 2) Syntax
 
-Every definition and every statement ends in `;`. Blocks are `{ ... }` and
-are expressions. The parser accepts any whitespace; the renderer emits one
-definition per unit, on one line up to 100 columns, otherwise wrapped at
-statement boundaries with two-space indentation.
+Every definition and every statement ends where its line ends, or in a
+`;` ("Semicolons", below). Blocks are `{ ... }` and are expressions. The
+parser accepts any other whitespace; the renderer emits one definition per
+unit, on one line up to 100 columns, otherwise wrapped at statement
+boundaries with two-space indentation, and writes no `;` but a record of
+no fields' ("Semicolons"): a block of two statements or more, and a
+`match` or a `select` of two arms or more, is wrapped however short it
+is, a statement a line.
+
+### Semicolons
+
+The grammar ends every definition, every statement, every arm of a
+`match` and every case of a `select` with a `;`, and a text seldom writes
+one: the end of a line is a `;` when the line's last token can end a
+statement. The rule is Go's:
+
+- **A line's end is a `;`** after a name, a number, a string, `true`,
+  `false`, `break`, `continue`, `return`, `)`, `]` or `}`. Every
+  statement and every definition ends in one of these. A comment at the
+  end of the line changes nothing, and neither does the end of the text.
+- **A line that ends in anything else goes on**: after an operator, a
+  `,`, a `.`, `=`, `=>`, `->`, an opening bracket or any other keyword,
+  the statement continues on the next line. So a record's fields follow
+  `rec` on the lines after it, a `,` after each but the last, and a long
+  expression is broken after an operator, never before one: a line that
+  begins with an operator begins a statement.
+- **A `;` may be left out before a `}`**, so that a list fits on a line:
+  `{ a; b }`.
+
+The four texts below are one function, and the first is its canonical
+form:
+
+```
+fn countdown n int = {
+  var left = n
+  while left != 0 {
+    print left "\n"
+    left = left - 1
+  }
+}
+```
+
+```
+fn countdown n int = {
+  var left = n;
+  while left != 0 { print left "\n"; left = left - 1
+  }
+}
+```
+
+```
+fn countdown n int = {
+  var left = n;
+  while left != 0 { print left "\n"; left = left - 1; }
+}
+```
+
+```
+fn countdown n int = { var left = n; while left != 0 { print left "\n"; left = left - 1; } }
+```
+
+What follows from the rule:
+
+- An `else` stands on the line of the `}` before it, `} else {`: at the
+  start of a line it would follow that line's `;`. A call's arguments
+  stand on the call's line, since an argument on the next line is a
+  statement of its own; a construction goes over lines with a `,` after
+  each field, the last too.
+- **What is cut off is not always refused.** The rest of a statement on
+  the next line is a statement of its own, and the compiler says so only
+  when one of the two is wrong alone: a line that begins with `+`, `*`
+  or another operator that is no sign is no expression (`E001`), a call
+  left short of an argument is `E009`, a `return` left without its value
+  in a function that has a result `E008`, and a `bool`, an `opt` or a
+  handle left as a statement is `E013`. Where both halves stand alone
+  the text checks clean and does less than it reads: `let y = a` and
+  under it `- b` binds `a` and drops `-b`, since `-` is a sign too, as
+  `return a` with `- b` under it returns `a`; under it `(b + 1)` is
+  dropped the same way; `print "a"` with `"b\n"` under it prints `a`;
+  and in a function of no result a `return` with `g a` under it returns
+  before the call. The canonical
+  form has no such line, so the texts at risk are the ones written by
+  hand in the old habit; no check refuses a statement that is only a
+  value yet.
+- A record of no fields is the one definition whose last token ends no
+  line: it is written `type Unit = rec;`, the only `;` the renderer
+  writes in a file. A head ("Reading") is one line whatever it holds,
+  so a block of two statements in one, a constant's value, has them
+  parted by `; `.
+- Where a `;` was wanted the parser says `expected the end of the line or
+  ";"`, and what it got in its place is `the end of the line` when that
+  is what stood there.
+
+A statement a line is what a reviewer's diff wants: it shows the
+statement that changed and no other. It is not cheaper: a `;` at a
+line's end cost no token, a line costs one, and the source tree is 0.28%
+more tokens in this form than in the one before
+(docs/lang_research.md 1).
 
 ### Lexical
 
@@ -71,13 +166,13 @@ statement boundaries with two-space indentation.
   or a search hit as in the whole unit, and no text needs escaping to be
   one.
   - A comment belongs to a definition: the one that follows it, the one it
-    is written inside, or the one whose `;` is on its line. In a text,
+    is written inside, or the one that ends on its line. In a text,
     comments after the last definition are the text's. In a file of the
     tree a comment outside every definition that an empty line or the
     file's end follows belongs to none: it is a free comment, the
     namespace's own at the top and a heading elsewhere, unless it stands
-    directly under a comment beside a `;`, which it then goes on
-    ("Namespaces and files").
+    directly under a comment beside a definition's end, which it then
+    goes on ("Namespaces and files").
   - A definition has one comment, never several, and a free comment is
     one. The comment is one text, and in the store a field of what it
     belongs to or an entry of its namespace. The text is Markdown by
@@ -187,11 +282,11 @@ so it is in the program, and all of a checked program is emitted.
 
 ### Definitions
 
-A function is `fn name params -> type = expr;`. A parameter is `name type`
+A function is `fn name params -> type = expr`. A parameter is `name type`
 and parameters are separated by commas: Go's parameter list without the
 parentheses. A record's fields and a variant's fields are written the same
 way. The result type follows `->` and is omitted when there is none; two
-results are `-> int, int` and are bound with `let a, b = f;`. The body is
+results are `-> int, int` and are bound with `let a, b = f`. The body is
 always one expression after `=`. The renderer puts a record of
 more than three fields one field per line. A field of a record or a
 variant may be marked `deprecated` after its type, `age int deprecated`,
@@ -200,24 +295,28 @@ written, which is how a stored type keeps a field it no longer uses
 (section 3, "A type that changed").
 
 ```
-type Item = rec id int, w float;
-type Todo = rec done bool, text buffer 64 byte;
-type Shape = enum Circle r float | Rect w float, h float | Dot;
-type Doc = rec items buffer Todo;
+type Item = rec id int, w float
+type Todo = rec done bool, text buffer 64 byte
+type Shape = enum Circle r float | Rect w float, h float | Dot
+type Doc = rec items buffer Todo
 
-fn mul a int, b int -> int = a * b;
-fn area s Shape -> float = match s { Circle r => 3.14 * r * r; Rect w h => w * h; Dot => 0; };
-fn send ch cap Channel, msg view byte, gift opt cap Any;  -- no arrow: no result
-fn blank -> Todo = Todo { done = false };  -- the field not named, text, is empty
-fn main = { exit 0; };
+fn mul a int, b int -> int = a * b
+fn area s Shape -> float = match s {
+  Circle r => 3.14 * r * r
+  Rect w h => w * h
+  Dot => 0
+}
+fn send ch cap Channel, msg view byte, gift opt cap Any  -- no arrow: no result
+fn blank -> Todo = Todo { done = false }  -- the field not named, text, is empty
+fn main = { exit 0 }
 
-global count int = 0;                   -- a global, on a stack of its own
-const KIND_PRESENT u32 = 3;             -- a constant: no storage, folded where it is used
-const LIMIT int = 4 * 1024;                 -- folded with checked arithmetic
-persist boots int;                      -- a persistent root, an entry of the instance's table (section 3)
+global count int = 0                   -- a global, on a stack of its own
+const KIND_PRESENT u32 = 3             -- a constant: no storage, folded where it is used
+const LIMIT int = 4 * 1024                 -- folded with checked arithmetic
+persist boots int                      -- a persistent root, an entry of the instance's table (section 3)
 ```
 
-A **named type** is `type Name = T;`, `T` any type but the name of a
+A **named type** is `type Name = T`, `T` any type but the name of a
 rec, an enum or another named type, which would be a second name for a
 type that has one (`E008`); one that holds itself with no rec between
 has no layout (`E025`). It is a type of its own: two types are one when
@@ -237,15 +336,15 @@ hash are the structure's ("The two hashes"), so a program written with
 byte`, byte for byte.
 
 ```
-type Msg = arr byte;                    -- arr byte under a name of its own
-type Count = int;
-type Hello = rec kind u32, n Count;
+type Msg = arr byte                    -- arr byte under a name of its own
+type Count = int
+type Hello = rec kind u32, n Count
 
-fn hello out wchan Msg, n Count -> bool = send out (encode Hello { 1, n + 1 });
-fn kind m Msg -> u32 = load u32 m 0;    -- a Msg is read as bytes are
+fn hello out wchan Msg, n Count -> bool = send out (encode Hello { 1, n + 1 })
+fn kind m Msg -> u32 = load u32 m 0    -- a Msg is read as bytes are
 ```
 
-A constant is `const NAME T = e;`: `T` a scalar type (the integer types,
+A constant is `const NAME T = e`: `T` a scalar type (the integer types,
 `byte`, the floats, `bool`, or a named type of one), `str` or a
 record (below), and `e` an expression of
 literals, other constants and the operators, which the compiler folds with
@@ -279,13 +378,13 @@ byte, main prog scene.Msg;`, 368 bytes, and an app is a constant of it,
 `tests.clicker.APP`.
 
 ```
-type Card = rec name buffer 16 byte, n int, main prog arr byte;
+type Card = rec name buffer 16 byte, n int, main prog arr byte
 
-fn quiet = exit 0;
+fn quiet = exit 0
 
-const NAME str = "quiet";
-const QUIET Card = Card { name = NAME, n = 4 * 1024, main = prog quiet };
-const BLANK Card = Card { };            -- an empty name, 0 and the zero prog
+const NAME str = "quiet"
+const QUIET Card = Card { name = NAME, n = 4 * 1024, main = prog quiet }
+const BLANK Card = Card { }            -- an empty name, 0 and the zero prog
 ```
 
 An untyped parameter is a generic one, monomorphized at each use. A
@@ -327,10 +426,10 @@ namespace it is in; where it is stored says so.
   the definitions after it, up to the next free comment: a heading.
   Comment lines that a definition follows on the next line are that
   definition's, as every comment before a definition is. A comment
-  inside a definition and one beside its `;` are the definition's
-  whatever follows them, and the comment lines directly under one
-  beside a `;` go on with it when an empty line or the file's end
-  follows them: one comment written over several lines. A comment is one run of lines: a
+  inside a definition and one beside its end, on its last line, are the
+  definition's whatever follows them, and the comment lines directly
+  under one beside its end go on with it when an empty line or the
+  file's end follows them: one comment written over several lines. A comment is one run of lines: a
   paragraph inside it ends with an empty comment line, `--`, not an
   empty line.
 - **A namespace's comment.** A namespace has a comment as a definition
@@ -351,7 +450,8 @@ namespace it is in; where it is stored says so.
   constant stand apart. An empty line means something in one place,
   directly after comment lines that stand outside every definition:
   it parts them from the definition after it, so that they are a free
-  comment, or the end of the comment beside the `;` above them. The
+  comment, or the end of the comment beside the definition's end above
+  them. The
   formatter writes the others and reads none of them. So the file is a function
   of the namespace, its entries in their order, and the namespace of
   the file. A text alone keeps the order it was written in as well,
@@ -497,7 +597,7 @@ namespace it is in; where it is stored says so.
   opens no file to learn what a namespace holds, what a definition needs
   or who uses it. They print listings, which read like the source and
   are not it: a **head** is a definition on one line without a
-  function's body, a global's value and the `;`, a type and a constant
+  function's body and a global's value, a type and a constant
   whole, a record's fields on the one line. Where a head stands outside
   its file, in `show` and `find`, its own name is written in full,
   `lib.widen`, and every other name in it as its file has it, short from
@@ -609,7 +709,7 @@ hashed.
 - **A function with type variables or block parameters is a template**
   and has no code hash of its own: `lang hash` prints `-` for it. A
   field of an untyped parameter is found by its name in each instance's
-  type, so `fn first x -> int = x.id;` reads another position for
+  type, so `fn first x -> int = x.id` reads another position for
   another record, and only an instance has code to hash. A function
   without them has one instance, whose hash is the function's.
 - **A persistent root's schema hash** is SHA-256 of its schema, the
@@ -649,7 +749,7 @@ hashed.
   unit's classes; the unit's hash is over each class's member with the
   references into the unit as the numbers of their classes; and a
   member's code hash is over the unit's hash and its class's number. So
-  `type A = rec n opt link B; type B = rec n opt link A;` and `type N =
+  `type A = rec n opt link B; type B = rec n opt link A` and `type N =
   rec n opt link N;` are one structure with one code hash, and where
   `A` and `B` are two structures, `rec x opt link A, y opt link B` is
   told from `rec x opt link B, y opt link A`. A cycle of more than 256
@@ -774,30 +874,30 @@ to records on its Channel.
 ### Expressions and statements
 
 ```
-let x = e;              binding, not written through its name (section "Binding and references")
-var x = e;              mutable binding
-x = e;  x.f = e;        assignment through a place or a reference
-f a b;  f (g a) b;      application by juxtaposition, tighter than operators
-f a, b;                 refused where nothing takes two values (E013): the comma ends the call
+let x = e               binding, not written through its name (section "Binding and references")
+var x = e               mutable binding
+x = e   x.f = e         assignment through a place or a reference
+f a b   f (g a) b       application by juxtaposition, tighter than operators
+f a, b                  refused where nothing takes two values (E013): the comma ends the call
 clock ()                a zero-argument call; a bare name is never a call
 xs[i]  s.w  0..n  xs[i..n]   index, field, range, and a range of xs: a view, or of a slice a slice
 Item { 1, 0 }           construction, positional: every field; Item { id = 1, w = 0 } named
 Item { id = 1 }         named: a field not named is its type's zero value (section 3); Item { } names none
 Circle { 1 }  Dot       variants;  Some e  None  for opt
-if c then e1 else e2;   branches are expressions and a block is one; else is optional
-if let x = e then e1 else e2;   e is opt T; x is T in e1
-try e;                  e is opt T or bool: its value, or panic on None or false
-go f a b;  await t;     start a coroutine, a task T; wait for it: opt T, or bool for a task of no value (section 4)
-spawn f a b;            start a cell of this binary at f, the arguments its first message: an opt cell (section 4)
-spawn f "fred" a b;     the same, the cell named by the spawner's name and ".fred" (section 4)
-send tx v;  recv rx;    bool, and opt T; clone tx;  drop tx;  for v in rx { };  select { ... }; (section 4)
-for x in xs { };  for i in 0..n { };  loop { break; };  while c { };
-match e { Pat a b => e; ... };
-return e;  return e from outer;      the latter returns from an enclosing call, checked statically
-assert c;               a fact the compiler may use and a check the program keeps
-panic "message";        ends the cell with a message, through SYS_OP_PANIC
-filter xs { it > 0; }   a trailing block is a function value; params: { a b => a + b; }
-print "n = " n "\n";    print is the one variadic builtin, statement only: evaluates its arguments, then one WRITE
+if c then e1 else e2    branches are expressions and a block is one; else is optional
+if let x = e then e1 else e2    e is opt T; x is T in e1
+try e                   e is opt T or bool: its value, or panic on None or false
+go f a b   await t      start a coroutine, a task T; wait for it: opt T, or bool for a task of no value (section 4)
+spawn f a b             start a cell of this binary at f, the arguments its first message: an opt cell (section 4)
+spawn f "fred" a b      the same, the cell named by the spawner's name and ".fred" (section 4)
+send tx v   recv rx     bool, and opt T; clone tx   drop tx   for v in rx { }   select { ... } (section 4)
+for x in xs { }   for i in 0..n { }   loop { break }   while c { }
+match e { Pat a b => e; ... }
+return e   return e from outer       the latter returns from an enclosing call, checked statically
+assert c                a fact the compiler may use and a check the program keeps
+panic "message"         ends the cell with a message, through SYS_OP_PANIC
+filter xs { it > 0 }    a trailing block is a function value; params: { a b => a + b }
+print "n = " n "\n"     print is the one variadic builtin, statement only: evaluates its arguments, then one WRITE
 trunc x                 the integer part of a float, toward zero
 int e  u32 e  float e   a number as another type, by the type's name; out of range ends the cell
 ```
@@ -896,7 +996,7 @@ that nothing runs between:
 
 ### Binding and references
 
-- `let x = e;` and `var x = e;` copy the value of `e`, unless `e` has a
+- `let x = e` and `var x = e` copy the value of `e`, unless `e` has a
   reference type (`ref T`, `view T`, `slice T`, `opt ref T`), in which
   case `x` aliases what `e` refers to. A reference comes from `ref
   place`, from a call that returns one (`push` returns `ref T` to the new
@@ -956,7 +1056,7 @@ that nothing runs between:
   it must, and its message can mislead, a person and an agent alike. A
   record of references unwrapped from an `opt` or a variant cannot leave
   the arm or `if let` branch that bound it, as its value, `let y =
-  match o { Some x => x; None => RB { ref it }; }`, rebuilt, `RB { x.r
+  match o { Some x => x; None => RB { ref it } }`, rebuilt, `RB { x.r
   }`, or assigned to a binding outside it, though `x`'s references point
   where the scrutinee's do, outside it. The message names `x` (`x -> the
   arm's value`), as if `x` were at fault, and the same shape with a
@@ -1113,18 +1213,21 @@ that nothing runs between:
 ```
 -- A Memory object kept mapped: its handle and its view, which go
 -- together wherever the record goes.
-type Mapped = rec mem cap Memory, bytes view byte in mem;
+type Mapped = rec mem cap Memory, bytes view byte in mem
 
-fn keep m cap Memory -> opt Mapped = if let v = map m then Some Mapped { mem = m, bytes = v } else None;
+fn keep m cap Memory -> opt Mapped = if let v = map m then Some Mapped { mem = m, bytes = v } else None
 
 fn main = {
-  var kept = arr 2 opt Mapped;
-  kept[0] = keep (try memcreate 4096);
+  var kept = arr 2 opt Mapped
+  kept[0] = keep (try memcreate 4096)
   for i in 0..3 {
-    if let k = kept[0] then { k.bytes[i] = byte (i + 1); kept[0] = Some k; };
-  };
-  if let k = kept[0] then print "kept: " k.bytes[0] " " k.bytes[1] " " k.bytes[2] "\n";
-};
+    if let k = kept[0] then {
+      k.bytes[i] = byte (i + 1)
+      kept[0] = Some k
+    }
+  }
+  if let k = kept[0] then print "kept: " k.bytes[0] " " k.bytes[1] " " k.bytes[2] "\n"
+}
 ```
 
 `keep` maps once and returns the handle with its view; `main` keeps
@@ -1137,7 +1240,7 @@ maps nothing again.
   offset, since 0 is `None`, and storing it ends the cell with a
   message, as storing an offset past 2 GiB does.
 - An `opt` in a condition is narrowed in the branch it guards, and after
-  `assert r;`: a `let` or a parameter named bare, or a field of one
+  `assert r`: a `let` or a parameter named bare, or a field of one
   reached through no reference, `n.mine` or `o.n.mine`. Such a field is
   not written through its `let` or parameter, and a view of one reaches
   only elements, which a narrowed field is never reached through
@@ -1158,20 +1261,26 @@ maps nothing again.
 The binary search tree in one grow-only array, with 12-byte nodes:
 
 ```
-type Node = rec key int, left opt link Node, right opt link Node;
+type Node = rec key int, left opt link Node, right opt link Node
 
 fn insert pool ref buffer Node, key int = {
-  if pool.len == 0 then { push pool Node { key, None, None }; return; };
-  var cur = ref pool[0];
+  if pool.len == 0 then {
+    push pool Node { key, None, None }
+    return
+  }
+  var cur = ref pool[0]
   loop {
-    if key == cur.key then return;
-    let next = if key < cur.key then cur.left else cur.right;
-    if next then { cur = next; continue; };
-    let leaf = push pool Node { key, None, None };
-    if key < cur.key then cur.left = leaf else cur.right = leaf;
-    return;
-  };
-};
+    if key == cur.key then return
+    let next = if key < cur.key then cur.left else cur.right
+    if next then {
+      cur = next
+      continue
+    }
+    let leaf = push pool Node { key, None, None }
+    if key < cur.key then cur.left = leaf else cur.right = leaf
+    return
+  }
+}
 ```
 
 `cur` is a reference the `push` cannot invalidate, `next` is an `opt ref
@@ -1187,27 +1296,27 @@ function per op, with the ring behind it:
 
 | op | signature |
 |---|---|
-| `NOP` | `fn nop -> int;` the slot's result, 0 |
-| `WRITE` | `fn write b str;` |
-| `EXIT` | `fn exit code int;` |
-| `CLOCK` | `fn clock -> int;` |
-| `MEM_CREATE` | `fn memcreate size int -> opt cap Memory;` `None` when `sv` refuses: no room in the machine, in the slot's share of memory or in its table, or a size that is not a positive number of whole pages or is past `SYS_MEMORY_SIZE_MAX`. How much room there is depends on what other cells hold, so the refusal is the program's to meet; `try memcreate n` ends the cell with `memcreate failed` |
-| `MEM_MAP` | `fn map m cap Memory -> opt view byte;` `None` when `sv` refuses the mapping: the cell's window region has no room for the object, whose size was its maker's choice and may be another cell's, or the cell holds as many mappings as it may at once. A map takes a page of the cell's RAM for a table where its part of the window region has none yet, and a cell whose share of memory is spent ends at that page, as it does at a data stack's; `try map m` ends the cell with `map failed`. Each map asks `sv`, and the runtime installs the object's pages again, so a program that uses an object again keeps the view it got: in a local beside the handle, or with the handle in a record (section 2, "Binding and references", `in`). The view is rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return, and a construction that moves the handle into the field an `in` field names takes the view along |
+| `NOP` | `fn nop -> int` the slot's result, 0 |
+| `WRITE` | `fn write b str` |
+| `EXIT` | `fn exit code int` |
+| `CLOCK` | `fn clock -> int` |
+| `MEM_CREATE` | `fn memcreate size int -> opt cap Memory` `None` when `sv` refuses: no room in the machine, in the slot's share of memory or in its table, or a size that is not a positive number of whole pages or is past `SYS_MEMORY_SIZE_MAX`. How much room there is depends on what other cells hold, so the refusal is the program's to meet; `try memcreate n` ends the cell with `memcreate failed` |
+| `MEM_MAP` | `fn map m cap Memory -> opt view byte` `None` when `sv` refuses the mapping: the cell's window region has no room for the object, whose size was its maker's choice and may be another cell's, or the cell holds as many mappings as it may at once. A map takes a page of the cell's RAM for a table where its part of the window region has none yet, and a cell whose share of memory is spent ends at that page, as it does at a data stack's; `try map m` ends the cell with `map failed`. Each map asks `sv`, and the runtime installs the object's pages again, so a program that uses an object again keeps the view it got: in a local beside the handle, or with the handle in a record (section 2, "Binding and references", `in`). The view is rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return, and a construction that moves the handle into the field an `in` field names takes the view along |
 | `CHANNEL_CREATE` | behind `channel T` and `channel T n` once a handle of the channel leaves the cell (section 4): the depth `n`, at most `SYS_CHANNEL_DEPTH`, SEND on one endpoint and RECV on the other; until then a channel is the cell's own and no op is involved |
-| `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg str, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
+| `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg str, gift opt cap Memory -> bool`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
 | `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
 | `CAP_CLONE` | `clone m` of a `cap Memory`, with READ: a second handle that reads and never writes, so a `store` through its mapping ends the cell with a fault record (`tests.readonly`); and behind a channel's handle that leaves the cell while another holder of the same side stays. `clone` of a `wchan` or `rchan` counts in the cell and is no op |
 | `SPAWN` | `spawn f args -> opt cell` (section 4): the entry is `f`, the arguments' record the first message, their handles its capabilities, and the cell's word when the spawn names it; `spawn` returns once the cell's `STARTED` or `ENDED` is on the Cell handle, and ends the cell when the cell ended in its start; `None` for `SYS_E_BUSY`, a table a live named cell holds or a store the replicator writes, the arguments' handles dropped |
 | `STARTED` | the runtime's, rung in every program just before its entry, after its persistent roots and its globals' initializers (lang/emit.c, `cell_starts_itself`): what a spawner's `spawn` waits for (section 4) |
 | `WAIT` | the scheduler's (section 4), when every coroutine is suspended and one waits on a channel that crosses or in a `spawn`: the events of the completion queue go to their channels and their spawns, a message verified as the channel's `T` (a malformed one is dropped and counted) |
 | the boot endpoint | `endpoint T -> wchan T, rchan T`, the Channel `sv` gave the cell at boot (section 4); `T` is a message type that crosses cells (section 3), one for the program (`E008` for a second), and a C peer's payload is an `arr byte`; its record is made before `main` runs, so that what the peer sent first is kept for the first `recv`; a cell with no boot channel ends with a message |
-| `DISPLAY_INFO` | `displayinfo T d -> opt T`, `d` a `cap Display`: the mode and the last frame shown, `struct sys_display_info`, read as a `T` the way `decode` reads bytes, so a program names its fields (`type Mode = rec w u32, h u32, pitch u32, format u32, period u64, frame u64, shown u64;`); `T` is fixed-size, flat and holds no handle, and the C compiler holds it to the report's 40 bytes. `None` when `sv` refuses, which a capability the sender called a Display and is none brings about (section 3, "Messages are flat"); `try` ends the cell with `displayinfo failed` |
-| `DISPLAY_MAP` | `fn displaymap d cap Display, k int -> opt view byte;` frame buffer `k`, 0 or 1, mapped and rooted at the handle as `map`'s view is; the same view again for a buffer mapped before. `None` for another `k` and when `sv` refuses: a Display without WRITE, or none |
-| `DISPLAY_PRESENT` | `fn displaypresent d cap Display, k int -> opt int;` buffer `k` becomes the next frame, whose number is the result. `None` while the frame before it is not on screen yet (`SYS_E_FULL`), which a frame event says when it is, and for the refusals `displaymap` has |
-| `FRAME`, an event | `frames T -> rchan T`: the cell's frame events, one per frame of its presents that reached the screen, each `SYS_EVENT_FRAME`'s three `u64`, the frame, when it was shown and the period, read as a `T` as a message is, which the C compiler holds to 24 bytes (`type Shown = rec frame u64, when u64, period u64;`). One `T` a program (`E008` for a second); the record is made before `main` runs, so no frame is lost before the first `frames`, and it is the cell's for its life, as the boot channel's: another `frames T` gives another handle of it and drops reach nothing. A frame waits in the record until a coroutine receives it, `SYS_CQ_ENTRIES` of them at most; one more drops the oldest, as `sv` drops the oldest input record, so that events nobody reads never stop the messages behind them on the completion queue |
-| `INPUT`, an event | `inputs T -> rchan T`: what a person does, `SYS_EVENT_INPUT`'s `struct sys_input`, a pointer's move, a button, a wheel step or a key (docs/m5.md 3), read as a `T` as a message is, which the C compiler holds to the struct's 32 bytes (`type Record = rec kind u32, code u32, value i32, x i32, y i32, reserved u32, time u64;`). The events come to the cell while it holds a `cap Input` with READ, which arrives in a message and has no op of its own: a program keeps it for as long as it is to hear them. The rest is `frames`': one `T` a program, a record made before `main` and the cell's for its life, whose oldest record goes when it is full. It holds `SYS_INPUT_QUEUE` records, what `sv` holds for a slow holder: the scheduler reads the completion queue out before a coroutine runs, so a burst of records waits in the record where a C cell would leave it in `sv`'s queue. Moves count among them, where `sv` keeps a slow holder's latest move beside its `SYS_INPUT_QUEUE` others: a program that leaves a long run of moves unread loses an older button or key that `sv` would have kept |
-| `CAP_DROP` | `fn drop c cap Any;`, what the last handle of a side of a channel that crosses does at its drop, and the drop of a `cell`, which ends the cell it names; the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
-| bytes, no op | `fn decode T b str -> opt T;` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte;` a flat value's bytes, the inverse; `fn store b view byte, off int, v T;` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b str, off int -> T;` a number at `off`, bounds-checked; `fn sha256 b str -> arr 32 byte;` the content address (lib/sha256.c) |
+| `DISPLAY_INFO` | `displayinfo T d -> opt T`, `d` a `cap Display`: the mode and the last frame shown, `struct sys_display_info`, read as a `T` the way `decode` reads bytes, so a program names its fields (`type Mode = rec w u32, h u32, pitch u32, format u32, period u64, frame u64, shown u64`); `T` is fixed-size, flat and holds no handle, and the C compiler holds it to the report's 40 bytes. `None` when `sv` refuses, which a capability the sender called a Display and is none brings about (section 3, "Messages are flat"); `try` ends the cell with `displayinfo failed` |
+| `DISPLAY_MAP` | `fn displaymap d cap Display, k int -> opt view byte` frame buffer `k`, 0 or 1, mapped and rooted at the handle as `map`'s view is; the same view again for a buffer mapped before. `None` for another `k` and when `sv` refuses: a Display without WRITE, or none |
+| `DISPLAY_PRESENT` | `fn displaypresent d cap Display, k int -> opt int` buffer `k` becomes the next frame, whose number is the result. `None` while the frame before it is not on screen yet (`SYS_E_FULL`), which a frame event says when it is, and for the refusals `displaymap` has |
+| `FRAME`, an event | `frames T -> rchan T`: the cell's frame events, one per frame of its presents that reached the screen, each `SYS_EVENT_FRAME`'s three `u64`, the frame, when it was shown and the period, read as a `T` as a message is, which the C compiler holds to 24 bytes (`type Shown = rec frame u64, when u64, period u64`). One `T` a program (`E008` for a second); the record is made before `main` runs, so no frame is lost before the first `frames`, and it is the cell's for its life, as the boot channel's: another `frames T` gives another handle of it and drops reach nothing. A frame waits in the record until a coroutine receives it, `SYS_CQ_ENTRIES` of them at most; one more drops the oldest, as `sv` drops the oldest input record, so that events nobody reads never stop the messages behind them on the completion queue |
+| `INPUT`, an event | `inputs T -> rchan T`: what a person does, `SYS_EVENT_INPUT`'s `struct sys_input`, a pointer's move, a button, a wheel step or a key (docs/m5.md 3), read as a `T` as a message is, which the C compiler holds to the struct's 32 bytes (`type Record = rec kind u32, code u32, value i32, x i32, y i32, reserved u32, time u64`). The events come to the cell while it holds a `cap Input` with READ, which arrives in a message and has no op of its own: a program keeps it for as long as it is to hear them. The rest is `frames`': one `T` a program, a record made before `main` and the cell's for its life, whose oldest record goes when it is full. It holds `SYS_INPUT_QUEUE` records, what `sv` holds for a slow holder: the scheduler reads the completion queue out before a coroutine runs, so a burst of records waits in the record where a C cell would leave it in `sv`'s queue. Moves count among them, where `sv` keeps a slow holder's latest move beside its `SYS_INPUT_QUEUE` others: a program that leaves a long run of moves unread loses an older button or key that `sv` would have kept |
+| `CAP_DROP` | `fn drop c cap Any`, what the last handle of a side of a channel that crosses does at its drop, and the drop of a `cell`, which ends the cell it names; the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
+| bytes, no op | `fn decode T b str -> opt T` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte` a flat value's bytes, the inverse; `fn store b view byte, off int, v T` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b str, off int -> T` a number at `off`, bounds-checked; `fn sha256 b str -> arr 32 byte` the content address (lib/sha256.c) |
 
 Consecutive `sys` calls whose results the program does not read before the
 next are pushed and flushed with one doorbell, which is what `hcall_push`
@@ -1261,7 +1370,7 @@ and the seventh stays in assembly.
   the trusted base: every certificate that depends on one names it. The
   compiler refuses `raw` outside the runtime package, so an app cannot
   write one.
-- `asm "..."` with operands bound by name: `asm "msr sctlr_el1, {v}" v;`.
+- `asm "..."` with operands bound by name: `asm "msr sctlr_el1, {v}" v`.
   Emitted as the C compiler's inline assembly, which is what `cell/` uses
   today. The mnemonics are the architecture's, not a dialect of ours.
 - `at addr T` treats an integer address as a place of type `T`. Every
@@ -1292,31 +1401,34 @@ flushed once.
 
 ```
 fn main = {
-  write "hello from cell\n";
-  let n = 1000000;
-  let t0 = ticks ();
-  for i in 0..n { assert nop () == 0; };
-  let t1 = ticks ();
-  print "sync " ((t1 - t0) * 1000000000 / (hz () * n)) " ns per round trip\n";
-  for b in 0..1000 { for i in 0..1000 { nop (); }; };
-  exit 0;
-};
+  write "hello from cell\n"
+  let n = 1000000
+  let t0 = ticks ()
+  for i in 0..n { assert nop () == 0 }
+  let t1 = ticks ()
+  print "sync " ((t1 - t0) * 1000000000 / (hz () * n)) " ns per round trip\n"
+  for b in 0..1000 { for i in 0..1000 { nop () } }
+  exit 0
+}
 ```
 
 A cell that answers messages, the M1 shape:
 
 ```
-type Msg = enum Ping n int | Pong n int;
+type Msg = enum Ping n int | Pong n int
 
 fn main = {
-  let out, inbox = endpoint Msg;            -- the endpoint sv handed this cell at boot, typed: a wchan to the peer and an rchan from it
+  let out, inbox = endpoint Msg            -- the endpoint sv handed this cell at boot, typed: a wchan to the peer and an rchan from it
   loop {
     if let m = recv inbox then match m {    -- recv verifies the bytes before they are a value
-      Ping n => try send out (Pong { n + 1 });
-      Pong n => { print "pong " n "\n"; exit 0; };
-    } else exit 1;                          -- None: the channel is closed
-  };
-};
+      Ping n => try send out (Pong { n + 1 })
+      Pong n => {
+        print "pong " n "\n"
+        exit 0
+      }
+    } else exit 1                          -- None: the channel is closed
+  }
+}
 ```
 
 ## 3) Memory: data stacks, roots and persistence
@@ -1448,7 +1560,7 @@ flowchart TB
   undeclared one (docs/stacks.md 4); the static count is the report's.
   Raising 64 is a page-table constant, to 128 with the level-1 table
   the stacks have: their base is above the IPA space (docs/stacks.md 1).
-- **Persistent roots (lang_plan.md A8).** `persist name T;` declares
+- **Persistent roots (lang_plan.md A8).** `persist name T` declares
   state that outlives the cell. A root of a fixed-size type is built
   (A8a), and so is one whose type is not fixed-size, a `buffer T`, an
   `arr T` or a `packed` in it (A8b). A root declares no capacity, since it
@@ -1599,10 +1711,10 @@ flowchart TB
     where a link the program left lands on what is no value now, an
     element past a counted buffer's length, so that a stored root always reads
     back.
-  - **`commit a b;`** writes back the roots it names and makes them
+  - **`commit a b`** writes back the roots it names and makes them
     durable: a statement, and a builtin as `push` is, of one or more
     roots each by its name and whole (`E019`), since an entry is a
-    root's whole value; `commit a, b;` is `E013`, `commit a, b: the
+    root's whole value; `commit a, b` is `E013`, `commit a, b: the
     comma ends the call; write commit a b`, where it would commit `a`
     alone. Built (A8a): one write transaction of the
     table, every root named put at the transaction's clock, then
@@ -1696,16 +1808,16 @@ flowchart TB
     The example is in the words of A11 and A12, a `str` for a string:
 
     ```
-    type User = rec name str, age int;                                  -- day 1
-    type User = rec name str, age int deprecated, born int;             -- day 2
-    type User = rec name str, age int deprecated, born int, email str;  -- day 3
-    persist user User;
+    type User = rec name str, age int                                  -- day 1
+    type User = rec name str, age int deprecated, born int             -- day 2
+    type User = rec name str, age int deprecated, born int, email str  -- day 3
+    persist user User
 
     fn main = {
-      if user.born == 0 then user.born = year () - user.age;  -- day 2: plain code, at each start
+      if user.born == 0 then user.born = year () - user.age  -- day 2: plain code, at each start
       -- ...
-    };
-    fn year -> int;                                           -- declared here, defined elsewhere
+    }
+    fn year -> int                                           -- declared here, defined elsewhere
     ```
 
     Day 2 could not have renamed `age` to `born`: that is another field,
@@ -1793,8 +1905,8 @@ flowchart TB
       A size does not either: `rec a int, b byte` and `rec a int, b
       byte, c byte` are both 16 bytes, `c` lying where the padding was.
       And a field appended to a record inside the root moves what lies
-      behind that record: with `type A = rec a int, b B, c int;` and
-      `type B = rec x int, y int;`, `c` is at 24, and at 32 once `B`
+      behind that record: with `type A = rec a int, b B, c int` and
+      `type B = rec x int, y int`, `c` is at 24, and at 32 once `B`
       gains `z`. So every entry holds its schema, and the start's read
       is one walk over the entry's schema and the program's, the same
       walk for a value from before and one from after. In memory the
@@ -2232,18 +2344,18 @@ flowchart TB
     prelude's printers take a `str`; `store`, which writes, a `view`.
 
 ```
-type User = rec name str, age int, email str;
+type User = rec name str, age int, email str
 
-fn name u ref User -> str = u.name;     -- a borrow of the field, rooted where u is
+fn name u ref User -> str = u.name     -- a borrow of the field, rooted where u is
 
 fn main = {
-  var users = buffer User;
-  push users User { name = "Ada", age = 36, email = "ada@a-long-domain.example" };
-  let before = name users[0];
-  users[0].name = "Ada Lovelace, past fifteen";  -- behind the buffer's top; "Ada" stays
-  let kept = users;                              -- the records and their live strings
-  print before " " kept[0].name " " kept[0].email "\n";
-};
+  var users = buffer User
+  push users User { name = "Ada", age = 36, email = "ada@a-long-domain.example" }
+  let before = name users[0]
+  users[0].name = "Ada Lovelace, past fifteen"  -- behind the buffer's top; "Ada" stays
+  let kept = users                              -- the records and their live strings
+  print before " " kept[0].name " " kept[0].email "\n"
+}
 ```
 
 `before` reads `Ada` after the field was written again, and `kept`
@@ -2282,7 +2394,7 @@ copied.
     entry is written and sent whole. That is a blob, which is not
     designed ([docs/blobs.md](blobs.md)). Until it is, the entry's limit
     stands, and large bytes are a root of their own that is an object,
-    `persist photo buffer byte;` today, on one machine.
+    `persist photo buffer byte` today, on one machine.
   - **Left out:** a `buffer` inside an element, which needs free lists
     or a collector that moves what it keeps, a heap. A root's own
     `buffer`, `link`s between its elements and `obj T` (A8f) serve
@@ -2301,32 +2413,32 @@ this example in one cell, and `tests.actors` the second across cells.
 
 ```
 fn main = {
-  let a = go fetch 1;                    -- start a coroutine; a is a task arr byte
-  let b = go fetch 2;
-  let x, y = await a, b;                 -- suspend until both are done; x and y are opt arr byte
+  let a = go fetch 1                    -- start a coroutine; a is a task arr byte
+  let b = go fetch 2
+  let x, y = await a, b                 -- suspend until both are done; x and y are opt arr byte
   -- ...
-};
+}
 
 fn fetch id int -> arr byte = {          -- suspends inside; the signature does not say so
-  let src = open id;                     -- a call that suspends is written as a call
-  try recv src;                          -- the document lands on fetch's own stack (section 3)
-};
-fn open id int -> rchan arr byte;        -- declared here, defined elsewhere (tests.fetch has one)
+  let src = open id                     -- a call that suspends is written as a call
+  try recv src                          -- the document lands on fetch's own stack (section 3)
+}
+fn open id int -> rchan arr byte        -- declared here, defined elsewhere (tests.fetch has one)
 
 fn actors = {
-  let jobs, work = channel int;          -- unbuffered, a wchan int and an rchan int: a send completes when a recv takes it
-  let done, results = channel int 16;    -- buffered: a send completes while there is room
-  let w = try spawn worker (clone work) (clone done);  -- a new cell from this binary; a second holder is a clone
-  let w2 = try spawn worker work done;   -- the last holders move into the second worker
-  try send jobs 3;                       -- try: panic if no receiver is left
-  let r = try recv results;              -- try: panic if no value is there and no sender is left
-  assert r == 30;
-  drop jobs;                             -- the last wchan int: both workers' loops end
-};                                       -- results, w2 and w drop here, newest first: a running cell ends
+  let jobs, work = channel int          -- unbuffered, a wchan int and an rchan int: a send completes when a recv takes it
+  let done, results = channel int 16    -- buffered: a send completes while there is room
+  let w = try spawn worker (clone work) (clone done)  -- a new cell from this binary; a second holder is a clone
+  let w2 = try spawn worker work done   -- the last holders move into the second worker
+  try send jobs 3                       -- try: panic if no receiver is left
+  let r = try recv results              -- try: panic if no value is there and no sender is left
+  assert r == 30
+  drop jobs                             -- the last wchan int: both workers' loops end
+}                                       -- results, w2 and w drop here, newest first: a running cell ends
 
 fn worker work rchan int, done wchan int = {
-  for v in work { try send done (v * 10); };   -- each value once, until the last wchan int is dropped
-};
+  for v in work { try send done (v * 10) }   -- each value once, until the last wchan int is dropped
+}
 ```
 
 - **Coroutines.** `go f args` starts `f` as a coroutine and returns a
@@ -2459,7 +2571,7 @@ fn worker work rchan int, done wchan int = {
   false when the channel is closed, that is, when no receiver is left,
   and across cells also when the value cannot go there now (below). A `bool` or `opt` result cannot be
   discarded: `try e` panics on `false` or `None`, `if let` and `match`
-  handle it, `let` keeps it. `send tx v;` and `await t;` alone are
+  handle it, `let` keeps it. `send tx v` and `await t` alone are
   compile errors; `try send` on a closed channel ends the cell with
   `send on a closed channel`. `memcreate` and `map` are `opt` for the
   same reason: what `sv` has room for is not the program's alone to
@@ -2690,17 +2802,21 @@ fn worker work rchan int, done wchan int = {
 A named spawn, the shape `tests.spawncount` runs:
 
 ```
-persist count int;
+persist count int
 
 fn main = {
-  let out, got = channel int;
+  let out, got = channel int
   if let c = spawn counter "fred" out then {
-    print "fred " (try recv got) "\n";
-  } else print "a live cell holds fred\n";
-  exit 0;
-};
+    print "fred " (try recv got) "\n"
+  } else print "a live cell holds fred\n"
+  exit 0
+}
 
-fn counter out wchan int = { count = count + 1; commit count; try send out count; };
+fn counter out wchan int = {
+  count = count + 1
+  commit count
+  try send out count
+}
 ```
 
 - **The scheduler** is runtime code generated per program that uses
@@ -3014,10 +3130,6 @@ cell, is a later bet, not a first-version goal.
   `x` and `a.x`. A program that has roots needs its namespace in its
   hash, or keys relative to something the hash covers; it matters once
   a program is started by its hash (docs/source.md 8).
-- Whether the canonical rendering should put every statement on its own
-  line after all, trading one token a line for the diff readability a
-  reviewer wants. The store makes this a renderer flag, not a language
-  decision.
 - Across cells the runtime works around three things `sv` does not say
   (section 4, docs/mailbox.md): a cell stands on an endpoint from the
   moment a capability with RECV is in its table, so messages reach it

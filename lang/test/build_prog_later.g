@@ -6,5 +6,5 @@
 -- all of a checked program is emitted, so f's code would be in this binary.
 -- A prog of the program's own root is a cycle, which the hash takes as
 -- one (hash_prog_b).
-fn worker = exit 0;
-fn main = { let p = prog worker; let q = prog main; exit 0; };
+fn worker = exit 0
+fn main = { let p = prog worker; let q = prog main; exit 0 }

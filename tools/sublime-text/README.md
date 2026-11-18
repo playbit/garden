@@ -27,7 +27,9 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
   push trim recv send ...`) and `commit` from docs/lang.md section 3.
 - **Definitions** are scoped for the symbol list: a function's parameters
   and its parameter types, a record's fields, an enum's variants and their
-  fields.
+  fields. A definition's header ends at a `;` or where its line ends after
+  a name, a literal or a closing bracket, as the lexer ends it (docs/lang.md
+  2, "Semicolons").
 
 When the lexer, the keywords or the builtins change, change
 `glang.sublime-syntax` with them and add a line to `syntax_test_glang.g`.

@@ -4,4 +4,7 @@
 -- run: panic: the message
 -- run: sv: cell 0: fault: BRK instruction, with elr inside main
 
-fn main = { write "panic: about to panic\n"; panic "panic: the message\n"; };
+fn main = {
+  write "panic: about to panic\n"
+  panic "panic: the message\n"
+}

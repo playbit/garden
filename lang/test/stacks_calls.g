@@ -18,22 +18,22 @@
 -- variable-size result is a temporary of the callee that the caller
 -- copies into its own binding, and an argument that is a new value is a
 -- temporary of the caller until the statement ends.
-type Todo = rec done bool, text buffer 64 byte;
-type Doc = rec items buffer Todo;
-persist doc Doc;
-global log buffer int;
-fn fill xs ref buffer int -> arr int = { push xs 1; push log 2; copy xs[0..1]; };
-fn count xs view int -> int = { var n = 0; for x in xs { n = n + 1; }; n; };
-fn fetch name str -> arr byte = copy name;
-fn twice a arr byte, b arr byte -> int = a.len + b.len;
-fn each xs, f (fn int) = { for x in xs { f x; }; };
+type Todo = rec done bool, text buffer 64 byte
+type Doc = rec items buffer Todo
+persist doc Doc
+global log buffer int
+fn fill xs ref buffer int -> arr int = { push xs 1; push log 2; copy xs[0..1] }
+fn count xs view int -> int = { var n = 0; for x in xs { n = n + 1 }; n }
+fn fetch name str -> arr byte = copy name
+fn twice a arr byte, b arr byte -> int = a.len + b.len
+fn each xs, f (fn int) = { for x in xs { f x } }
 fn main = {
-  var xs = buffer int;
-  let ys = fill xs;
-  print (count xs) " " (count (fill xs)) "\n";
-  let name = fetch "abc";
-  print (twice (fetch name) (fetch "x")) "\n";
-  each xs { print it "\n"; };
-  push doc.items Todo { true, buffer 64 byte };
-  exit 0;
-};
+  var xs = buffer int
+  let ys = fill xs
+  print (count xs) " " (count (fill xs)) "\n"
+  let name = fetch "abc"
+  print (twice (fetch name) (fetch "x")) "\n"
+  each xs { print it "\n" }
+  push doc.items Todo { true, buffer 64 byte }
+  exit 0
+}

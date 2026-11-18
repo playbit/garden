@@ -17,21 +17,21 @@ type User = rec
   name buffer 32 byte,
   age int deprecated,
   born int,
-  email buffer 32 byte;
+  email buffer 32 byte
 
-persist user User;
-persist starts int;
+persist user User
+persist starts int
 
 fn main = {
-  starts = starts + 1;
-  print "user: read " user.name[0..user.name.len] ", age " user.age ", born " user.born ", email " user.email[0..user.email.len] "\n";
+  starts = starts + 1
+  print "user: read " user.name[0..user.name.len] ", age " user.age ", born " user.born ", email " user.email[0..user.email.len] "\n"
   if user.name.len == 0 then {
-    commit starts;
-    print "user: no user yet, start " starts "\n";
-    return;
-  };
-  if user.born == 0 then user.born = 2026 - user.age;
-  if user.email.len == 0 then for c in "ann@example.org" { push user.email c; };
-  commit user starts;
-  print "user: committed " user.name[0..user.name.len] ", born " user.born ", email " user.email[0..user.email.len] "\n";
-};
+    commit starts
+    print "user: no user yet, start " starts "\n"
+    return
+  }
+  if user.born == 0 then user.born = 2026 - user.age
+  if user.email.len == 0 then for c in "ann@example.org" { push user.email c }
+  commit user starts
+  print "user: committed " user.name[0..user.name.len] ", born " user.born ", email " user.email[0..user.email.len] "\n"
+}

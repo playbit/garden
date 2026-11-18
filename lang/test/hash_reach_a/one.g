@@ -1,1 +1,1 @@
-fn main = { exit (lib.f 1 + lib.g 2); };
+fn main = { exit (lib.f 1 + lib.g 2) }

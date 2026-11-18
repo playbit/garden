@@ -5,7 +5,7 @@
 -- binding it takes no data stack, nor does binding it again: it was an
 -- arr byte copied onto each binding's.
 fn main = {
-  let s = "hello";
-  let t = s;
-  print s " " t "\n";
-};
+  let s = "hello"
+  let t = s
+  print s " " t "\n"
+}

@@ -19,25 +19,25 @@
 -- and operands of two types, which is that error alone, the fold of the
 -- two in either type being no value: but for an overflow in an operand,
 -- which is one.
-type Item = rec id int, w float;
-const BAD opt int = None;
-const OVER i8 = 100 + 100;
-const ZERO int = 1 / (2 - 2);
-const A int = B;
-const B int = A + 1;
-const CALL int = clock ();
-global count int = 3;
-const GLOB int = count;
-fn mk -> str = "x";
-const STR str = mk ();
-const N int = 3;
-fn f x N -> int = 1;
-fn g = { N = 4; };
-const NEG int = -1;
-fn h -> int = { let xs = arr NEG int; 0; };
-const Item u32 = 1;
-const SMALL byte = 1;
-const BIG64 u64 = 300;
-const MIXED byte = SMALL + BIG64;
-const BOTH i8 = (100 + 100) + COUNTED;
-const COUNTED int = 1;
+type Item = rec id int, w float
+const BAD opt int = None
+const OVER i8 = 100 + 100
+const ZERO int = 1 / (2 - 2)
+const A int = B
+const B int = A + 1
+const CALL int = clock ()
+global count int = 3
+const GLOB int = count
+fn mk -> str = "x"
+const STR str = mk ()
+const N int = 3
+fn f x N -> int = 1
+fn g = { N = 4; }
+const NEG int = -1
+fn h -> int = { let xs = arr NEG int; 0; }
+const Item u32 = 1
+const SMALL byte = 1
+const BIG64 u64 = 300
+const MIXED byte = SMALL + BIG64
+const BOTH i8 = (100 + 100) + COUNTED
+const COUNTED int = 1

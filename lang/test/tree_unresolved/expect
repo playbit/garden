@@ -26,11 +26,16 @@ fn lib.kind none
 $ full lib.kind
 = 0
 -- After cap, Memory is the capability kind, not lib.Memory beside it.
-fn kind m cap Memory, n @lib.Memory -> int = n.a;
+fn kind m cap Memory, n @lib.Memory -> int = n.a
 $ full lib.chan
 = 0
 -- The same where a type is written as an expression.
-fn chan n @lib.Memory -> int = { let tx, rx = channel cap Memory; drop tx; drop rx; n.a; };
+fn chan n @lib.Memory -> int = {
+  let tx, rx = channel cap Memory
+  drop tx
+  drop rx
+  n.a
+}
 $ check lib.hidden
 = 1
 E005 lib.hidden:1 UnknownType "buffer" is a definition here, not a type
@@ -45,12 +50,12 @@ $ full lib.local
 -- A local named cap changes nothing where a type is read: cap Memory is
 -- still the capability type, and the local is still the local after it.
 fn local n @lib.Memory -> int = {
-  let cap = 1;
-  let tx, rx = channel cap Memory;
-  drop tx;
-  drop rx;
-  n.a + cap;
-};
+  let cap = 1
+  let tx, rx = channel cap Memory
+  drop tx
+  drop rx
+  n.a + cap
+}
 $ check lib.off
 = 0
 stacks 0
@@ -59,6 +64,6 @@ $ full lib.off
 = 0
 -- Past the type the words are names again: cap is the parameter and OFF
 -- the constant.
-fn off cap view byte -> int = load int cap @lib.OFF;
+fn off cap view byte -> int = load int cap @lib.OFF
 $ fmt
 = 0

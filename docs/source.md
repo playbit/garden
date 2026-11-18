@@ -1042,12 +1042,12 @@ flowchart LR
   type App = rec
     name buffer 64 byte,
     about buffer 256 byte,
-    main prog scene.Msg;
+    main prog scene.Msg
 
   const APP App = App {
     name = "Clicker",
     about = "Twelve rects that turn on and off at a click",
-    main = prog main };
+    main = prog main }
   ```
 
   `App` is in `src/prelude.g`, on one line, and `tests.clicker.APP` is

@@ -6,18 +6,18 @@
 -- local buffer stored into the root's link field is refused, and so is a
 -- construction holding a link into the root kept in a local. h is fine:
 -- the node is in the root's own pool.
-type Node = rec key int, left opt link Node, right opt link Node;
-type Doc = rec head opt link Node, nodes buffer Node;
-persist doc Doc;
+type Node = rec key int, left opt link Node, right opt link Node
+type Doc = rec head opt link Node, nodes buffer Node
+persist doc Doc
 fn f = {
-  var tmp = buffer Node;
-  let n = push tmp Node { 1, None, None };
-  push doc.nodes Node { 2, None, None };
-  doc.head = n;
-};
+  var tmp = buffer Node
+  let n = push tmp Node { 1, None, None }
+  push doc.nodes Node { 2, None, None }
+  doc.head = n
+}
 fn g = {
-  let n = push doc.nodes Node { 1, None, None };
-  push doc.nodes Node { 2, None, None };
-  let local = Node { 3, n, None };
-};
-fn h = { let n = push doc.nodes Node { 1, None, None }; doc.head = n; };
+  let n = push doc.nodes Node { 1, None, None }
+  push doc.nodes Node { 2, None, None }
+  let local = Node { 3, n, None }
+}
+fn h = { let n = push doc.nodes Node { 1, None, None }; doc.head = n; }

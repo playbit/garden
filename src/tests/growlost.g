@@ -8,14 +8,14 @@
 -- run: growlost: read back 0, committed 100000, then 500000 without commit
 -- run: growlost: read back 100000, committed 200000, then 600000 without commit, on the next boot
 
-persist list buffer int;
+persist list buffer int
 
 fn main = {
-  let found = list.len;
-  for k in 0..found { assert list[k] == k; };
-  for i in 0..100000 { push list (found + i); };
-  commit list;
-  let committed = list.len;
-  for i in 0..400000 { push list (0 - 1); };
-  print "growlost: read back " found ", committed " committed ", then " list.len " without commit\n";
-};
+  let found = list.len
+  for k in 0..found { assert list[k] == k }
+  for i in 0..100000 { push list (found + i) }
+  commit list
+  let committed = list.len
+  for i in 0..400000 { push list (0 - 1) }
+  print "growlost: read back " found ", committed " committed ", then " list.len " without commit\n"
+}

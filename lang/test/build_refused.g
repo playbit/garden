@@ -6,18 +6,18 @@
 -- written through the view that if let binds.
 fn main = {
   match memcreate 4097 {
-    Some m => print "made\n";
-    None => print "refused";
-  };
+    Some m => print "made\n"
+    None => print "refused"
+  }
   if let m = memcreate 4096 then {
     if let bytes = map m then {
-      bytes[0] = 9;
-      print " " bytes.len " " bytes[0] "\n";
+      bytes[0] = 9
+      print " " bytes.len " " bytes[0] "\n"
     } else {
-      print " no window\n";
-    };
+      print " no window\n"
+    }
   } else {
-    print " no room\n";
-  };
-  exit 0;
-};
+    print " no room\n"
+  }
+  exit 0
+}

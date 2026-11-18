@@ -7,13 +7,13 @@
 -- view (err_notflat.g): a handle at any depth, since a capability is this
 -- cell's and this run's; a type with no zero value, which is what a root
 -- holds before anything was committed; a value larger than an entry.
-type Held = rec ch wchan int;
-type Node = rec key int, next link Node;
-persist cap opt cap Memory;
-persist held Held;
-persist c cell;
-persist node Node;
-persist big arr 200000 int;
+type Held = rec ch wchan int
+type Node = rec key int, next link Node
+persist cap opt cap Memory
+persist held Held
+persist c cell
+persist node Node
+persist big arr 200000 int
 fn main = {
-  commit cap held c node big;
-};
+  commit cap held c node big
+}

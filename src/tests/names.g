@@ -21,32 +21,32 @@
 -- run: names: borrowed before the change: Grace Hopper
 -- run: names: ok
 
-type Person = rec name str, age int, email str;
+type Person = rec name str, age int, email str
 
-fn person name str, age int, email str -> Person = Person { name, age, email };
+fn person name str, age int, email str -> Person = Person { name, age, email }
 
 fn show title str, people view Person = {
-  print "names: " title "\n";
-  for p in people { print "names:   " p.name ", " p.age ", " p.email "\n"; };
-};
+  print "names: " title "\n"
+  for p in people { print "names:   " p.name ", " p.age ", " p.email "\n" }
+}
 
 fn main = {
-  var people = buffer Person;
-  push people Person { name = "Ada", age = 36, email = "ada@example.com" };
-  push people (person "Grace Hopper" 85 "grace@navy.example");
-  push people (person "Alan" 41 "alan@example.com");
-  push people (person "Edsger W. Dijkstra" 72 "ewd@cs.utexas.edu");
-  let before = people[1].name;
-  people[1].name = "Grace Brewster Murray Hopper";
-  people[2] = person "Katherine Johnson" 101 "kj@nasa.example";
-  let kept = people;
-  people[0].email = "ada.lovelace@analytical-engine.example";
-  people[3].name = "E. W. Dijkstra";
-  print "names: " people.len " people, 2 replaced, then copied: " kept.len "\n";
-  show "the original, changed after the copy" people[0..people.len];
-  show "the copy" kept[0..kept.len];
-  print "names: borrowed before the change: " before "\n";
-  assert before.len == 12 && kept[1].name.len == 28 && kept[3].name.len == 18;
-  print "names: ok\n";
-  exit 0;
-};
+  var people = buffer Person
+  push people Person { name = "Ada", age = 36, email = "ada@example.com" }
+  push people (person "Grace Hopper" 85 "grace@navy.example")
+  push people (person "Alan" 41 "alan@example.com")
+  push people (person "Edsger W. Dijkstra" 72 "ewd@cs.utexas.edu")
+  let before = people[1].name
+  people[1].name = "Grace Brewster Murray Hopper"
+  people[2] = person "Katherine Johnson" 101 "kj@nasa.example"
+  let kept = people
+  people[0].email = "ada.lovelace@analytical-engine.example"
+  people[3].name = "E. W. Dijkstra"
+  print "names: " people.len " people, 2 replaced, then copied: " kept.len "\n"
+  show "the original, changed after the copy" people[0..people.len]
+  show "the copy" kept[0..kept.len]
+  print "names: borrowed before the change: " before "\n"
+  assert before.len == 12 && kept[1].name.len == 28 && kept[3].name.len == 18
+  print "names: ok\n"
+  exit 0
+}

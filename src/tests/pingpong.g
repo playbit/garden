@@ -10,24 +10,27 @@
 -- run: pingpong: ok
 
 fn main = {
-  let atx, arx = channel int;
-  let btx, brx = channel int;
-  let p = go pong arx btx;
-  let freq = hz ();
-  if freq == 0 then panic "pingpong: CNTFRQ_EL0 is zero\n";
-  let n = 1000000;
-  var sum = 0;
-  let t0 = ticks ();
-  for i in 0..n { try send atx i; sum = sum + try recv brx; };
-  let t1 = ticks ();
-  let t = ns (t1 - t0) freq;
-  print "pingpong: " n " round trips: " (t1 - t0) " ticks, " t " ns, " (t / n) "." (t % n * 100 / n / 10) (t % n * 100 / n % 10) " ns each\n";
-  drop atx;
-  try await p;
-  assert sum == n * (n + 1) / 2;
-  print "pingpong: ok\n";
-  exit 0;
-};
+  let atx, arx = channel int
+  let btx, brx = channel int
+  let p = go pong arx btx
+  let freq = hz ()
+  if freq == 0 then panic "pingpong: CNTFRQ_EL0 is zero\n"
+  let n = 1000000
+  var sum = 0
+  let t0 = ticks ()
+  for i in 0..n {
+    try send atx i
+    sum = sum + try recv brx
+  }
+  let t1 = ticks ()
+  let t = ns (t1 - t0) freq
+  print "pingpong: " n " round trips: " (t1 - t0) " ticks, " t " ns, " (t / n) "." (t % n * 100 / n / 10) (t % n * 100 / n % 10) " ns each\n"
+  drop atx
+  try await p
+  assert sum == n * (n + 1) / 2
+  print "pingpong: ok\n"
+  exit 0
+}
 
-fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
-fn pong a rchan int, b wchan int = { for v in a { try send b (v + 1); }; };
+fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq
+fn pong a rchan int, b wchan int = { for v in a { try send b (v + 1) } }

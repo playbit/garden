@@ -23,33 +23,37 @@
 -- run: spawn worker: the cell ended in its start (faulted); sv's lines above say how
 -- run: (a fault record)
 
-global probe int = { let m = try memcreate 125829120; drop m; 1; };
+global probe int = {
+  let m = try memcreate 125829120
+  drop m
+  1
+}
 
 fn main = {
-  let tx, rx = channel arr byte 16;
-  let page = encode (arr 1000 byte);
-  for i in 0..16 { try send tx page; };
-  let done, count = channel int 1;
-  let r = try spawn reader rx done;
-  drop tx;
-  print "startfail: the reader read " (try recv count) " bytes after 20 spawns behind them\n";
-  drop r;
-  let hold = try memcreate 125829120;
-  print "startfail: main holds 120 MiB and spawns a worker\n";
-  let w = try spawn worker;
-  panic "startfail: the spawn of a cell that ended in its start returned\n";
-};
+  let tx, rx = channel arr byte 16
+  let page = encode (arr 1000 byte)
+  for i in 0..16 { try send tx page }
+  let done, count = channel int 1
+  let r = try spawn reader rx done
+  drop tx
+  print "startfail: the reader read " (try recv count) " bytes after 20 spawns behind them\n"
+  drop r
+  let hold = try memcreate 125829120
+  print "startfail: main holds 120 MiB and spawns a worker\n"
+  let w = try spawn worker
+  panic "startfail: the spawn of a cell that ended in its start returned\n"
+}
 
 fn reader rx rchan arr byte, done wchan int = {
-  for i in 0..20 { let c = try spawn idle; };
-  var n = 0;
-  for v in rx { n = n + v.len; };
-  try send done n;
-};
+  for i in 0..20 { let c = try spawn idle }
+  var n = 0
+  for v in rx { n = n + v.len }
+  try send done n
+}
 
-fn idle = { };
+fn idle = { }
 
 fn worker = {
-  print "startfail: the worker's body ran, probe " probe "\n";
-  panic "startfail: a spawned cell ran past a start that had no room\n";
-};
+  print "startfail: the worker's body ran, probe " probe "\n"
+  panic "startfail: a spawned cell ran past a start that had no room\n"
+}

@@ -36,6 +36,9 @@ the first open item in section 7.
 
 Two rows were measured with `vec`, the word `buffer` replaced in A11
 (rsms/garden#208, 2026-11-16), and not measured again with `buffer`.
+Every rendering in this file was measured with the `;` that ended each
+definition and statement then, and is written as it was measured; a
+line's end stands for the `;` now (lang.md 2, "Semicolons"; below).
 
 What the pieces show (`o200k` splits `mul(bob: i32` as `mul` `(b` `ob` `:`
 `i` `32`):
@@ -62,10 +65,11 @@ What the pieces show (`o200k` splits `mul(bob: i32` as `mul` `(b` `ob` `:`
    (`Node`, `Rect`, `Event`) are one token.
 
 The canonical rendering (lang.md 2) measured on the five code examples
-of lang.md, in the hand-written form the document holds, as `lang fmt`
-renders them (one definition per line up to 100 columns, else one
-statement per line), and with every block broken one statement per line,
-the alternative lang.md section 8 leaves open:
+of lang.md as they were when every statement ended in `;`: in the
+hand-written form the document held, as `lang fmt` rendered them then
+(one definition per line up to 100 columns, else one statement per
+line), and with every block broken one statement per line, the
+alternative lang.md section 8 left open then:
 
 | Form | Lines | `cl100k` | `o200k` |
 |---|---:|---:|---:|
@@ -77,9 +81,43 @@ The canonical form is 3% cheaper than the hand-written one: the blank
 lines, the spaces that align trailing comments and a pair of parentheses
 precedence makes redundant are what it drops, and nothing it adds costs
 more. Breaking every block costs 3% back, one token per line as point 3
-says, and the hand-written examples already sit between the two. The
-renderer keeps the 100-column rule; the one-statement-per-line form is a
-renderer flag if a reviewer wants it, and it costs what this row says.
+says, and the hand-written examples already sat between the two.
+
+**The line's end in the `;`'s place** (lang.md 2, "Semicolons"; Go's
+rule) is what the canonical form has now: no `;`, and so a statement a
+line in every block of two statements or more, with the 100-column rule
+for the rest. It is Go's rule so that no model learns it here. Measured
+on the source tree, `src/` as main had it at 5d5d7484 (2026-11-17), 63
+files, in four forms of it that are one tree, each rendering as the
+others under the formatter of its syntax:
+
+| Form | Lines | Bytes | `;` | `cl100k` | `o200k` |
+|---|---:|---:|---:|---:|---:|
+| with `;`, a line up to 100 columns: the canonical form before | 7,263 | 297,195 | 4,069 | 88,701 | 88,825 |
+| with `;`, a statement a line | 7,612 | 298,579 | 4,069 | 89,021 | 89,144 |
+| no `;`, a line up to 100 columns | 7,263 | 293,317 | 191 | 88,539 | 88,660 |
+| no `;`, a statement a line: the canonical form | 7,610 | 294,564 | 60 | 88,947 | 89,067 |
+
+The `;` column counts them outside comment lines; 60 are inside
+strings, and the 131 more of the third row part two statements on one
+line.
+
+- **A `;` at a line's end cost no token.** Both codecs have `;` and the
+  line break after it as one token, as the line break alone is, and
+  `};` with its line break as one, as `}` with its is. Of the 4,069,
+  3,661 ended a line: the first row's tree without those alone is
+  88,702 tokens and 88,824, what it was. The 217 before a `}` on its
+  line were mostly a token each, and those are what the third row
+  saves: 162 tokens, 0.18%.
+- **A line costs a token**, its indentation (point 3): the 347 lines the
+  canonical form adds, the blocks of two statements or more that stood
+  on one line, cost 408 tokens.
+- **So the canonical form is 0.28% dearer than the one before**, 246
+  tokens of 88,701, and 0.46% dearer than the cheapest of the four. The
+  rule was proposed to save tokens, and by these codecs it does not:
+  what it buys is a text with no `;` to write or to forget, 0.9%
+  fewer bytes, and a statement a line, the diff a reviewer wants, which
+  with the `;` would have cost 0.36%.
 
 The saving against Rust-shaped syntax is about a third on signatures, 40%
 on calls and 15% on bodies. That is worth having, but it is the third
@@ -193,7 +231,8 @@ standard library, and the same convention for apps.
 ## 7) Open measurements
 
 - Anthropic's codec, to settle `int` versus `i32` and `->` versus `=`
-  with the real counts.
+  with the real counts, and whether a `;` at a line's end is free there
+  as it is in the two measured (section 1).
 
 ## 8) Low-level code: what was weighed
 

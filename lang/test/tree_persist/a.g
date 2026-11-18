@@ -3,6 +3,9 @@
 -- name"): a.n is n, a.sub.k is sub.k, lib.k is lib.k, and a.lib.k is
 -- lib.k too, which is refused.
 
-persist n int;
+persist n int
 
-fn main = { n = n + sub.k + lib.k + @lib.k; commit n sub.k lib.k @lib.k; };
+fn main = {
+  n = n + sub.k + lib.k + @lib.k
+  commit n sub.k lib.k @lib.k
+}

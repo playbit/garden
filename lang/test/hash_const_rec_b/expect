@@ -3,4 +3,4 @@ $ check
 3 definitions, 1 programs
 $ hash app.APP
 = 0
-e6babc6d884239566309ea8264b212bbbedff174e27d199502f00dec4cb38943 1f841b7b41a7ebbacf9e45d3f79b97fa58e7bca3dc5a53b42e0439847179b4d2 app.APP
+894abe7beb82f375aaf1ae60a5f3c4d2b3ee40a20afdc263e1eedf79f11b3495 1f841b7b41a7ebbacf9e45d3f79b97fa58e7bca3dc5a53b42e0439847179b4d2 app.APP

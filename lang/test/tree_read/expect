@@ -62,11 +62,14 @@ $ show app.main
 -- The program. The helper of this comment is no reference, and the local
 -- named helper in it is none.
 fn main = {
-  total = lib.scale (helper ()) + lib.deep.twice 1;
-  let n = { let helper = 3; helper + 1; };
-  let w = lib.widen lib.Circle { 2 };
-  exit (total + n + w.a + area w.d + base ());
-};
+  total = lib.scale (helper ()) + lib.deep.twice 1
+  let n = {
+    let helper = 3
+    helper + 1
+  }
+  let w = lib.widen lib.Circle { 2 }
+  exit (total + n + w.a + area w.d + base ())
+}
 
 global app.total int
 
@@ -90,7 +93,7 @@ fn app.area s lib.Shape -> int
 fn base -> int
 $ show lib.widen
 = 0
-fn widen s Shape -> Wide = Wide { a = 1, b = 2, c = scale 3, d = s };
+fn widen s Shape -> Wide = Wide { a = 1, b = 2, c = scale 3, d = s }
 
 -- A shape! Its second sentence.
 type lib.Shape = enum Circle r int | Dot
@@ -104,7 +107,7 @@ type lib.Wide = rec a int, b int, c int, d Shape
 fn lib.scale x int -> int
 $ show lib.deep.twice
 = 0
-fn twice x int -> int = scale (scale x);
+fn twice x int -> int = scale (scale x)
 
 -- Scales x by the factor, a sentence that
 -- takes two lines. And one more.

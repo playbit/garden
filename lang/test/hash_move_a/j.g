@@ -1,3 +1,3 @@
-const J int = 4096;
+const J int = 4096
 
-fn size -> int = J + 1;
+fn size -> int = J + 1

@@ -1,5 +1,5 @@
-type Item = rec n int, m int;
+type Item = rec n int, m int
 
-fn get i Item -> int = i.n + i.m;
+fn get i Item -> int = i.n + i.m
 
-global total int = 2;
+global total int = 2

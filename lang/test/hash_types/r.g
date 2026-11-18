@@ -2,5 +2,9 @@
 -- only the instance's check resolves, so the hash takes the type the
 -- checker left on the node.
 
-fn peek a int, x T -> T = { let r = at a T; copy r; };
-fn use -> int = peek 4096 1;
+fn peek a int, x T -> T = {
+  let r = at a T
+  copy r
+}
+
+fn use -> int = peek 4096 1

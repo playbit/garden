@@ -11,45 +11,54 @@
 -- run: spawnbench: unnamed: the first <us> us, the next <us> us, then 18 of <us> us on average, the longest <us> us
 -- run: spawnbench: named: the first <us> us, then 19 of <us> us on average, the longest <us> us
 
-persist count int;
+persist count int
 
 fn main = {
-  let freq = hz ();
-  var first = 0;
-  var second = 0;
-  var rest = 0;
-  var worst = 0;
+  let freq = hz ()
+  var first = 0
+  var second = 0
+  var rest = 0
+  var worst = 0
   for i in 0..20 {
-    let tx, rx = channel int;
-    let t0 = ticks ();
-    let c = try spawn idle tx;
-    let t = ns (ticks () - t0) freq;
+    let tx, rx = channel int
+    let t0 = ticks ()
+    let c = try spawn idle tx
+    let t = ns (ticks () - t0) freq
     if i == 0 then first = t else if i == 1 then second = t else {
-      rest = rest + t;
-      if t > worst then worst = t;
-    };
-    assert try recv rx == 0;
-    for v in rx { };
-  };
-  print "spawnbench: unnamed: the first " (first / 1000) " us, the next " (second / 1000) " us, then 18 of " (rest / 18000) " us on average, the longest " (worst / 1000) " us\n";
-  rest = 0;
-  worst = 0;
+      rest = rest + t
+      if t > worst then worst = t
+    }
+    assert try recv rx == 0
+    for v in rx { }
+  }
+  print "spawnbench: unnamed: the first " (first / 1000) " us, the next " (second / 1000) " us, then 18 of " (rest / 18000) " us on average, the longest " (worst / 1000) " us\n"
+  rest = 0
+  worst = 0
   for i in 0..20 {
-    let tx, rx = channel int;
-    let t0 = ticks ();
-    let c = try spawn reader "fred" tx;
-    let t = ns (ticks () - t0) freq;
-    if i == 0 then first = t else { rest = rest + t; if t > worst then worst = t; };
-    assert try recv rx == 1;
-    for v in rx { };
-  };
-  print "spawnbench: named: the first " (first / 1000) " us, then 19 of " (rest / 19000) " us on average, the longest " (worst / 1000) " us\n";
-  exit 0;
-};
+    let tx, rx = channel int
+    let t0 = ticks ()
+    let c = try spawn reader "fred" tx
+    let t = ns (ticks () - t0) freq
+    if i == 0 then first = t else {
+      rest = rest + t
+      if t > worst then worst = t
+    }
+    assert try recv rx == 1
+    for v in rx { }
+  }
+  print "spawnbench: named: the first " (first / 1000) " us, then 19 of " (rest / 19000) " us on average, the longest " (worst / 1000) " us\n"
+  exit 0
+}
 
-fn idle out wchan int = { try send out 0; };
+fn idle out wchan int = { try send out 0 }
 
 -- The cell's count, its table's entry, made at its first start.
-fn reader out wchan int = { if count == 0 then { count = 1; commit count; }; try send out count; };
+fn reader out wchan int = {
+  if count == 0 then {
+    count = 1
+    commit count
+  }
+  try send out count
+}
 
-fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
+fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq

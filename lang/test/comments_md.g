@@ -11,4 +11,4 @@
 --   n + 1
 -- };
 -- ```
-fn pick n int -> int = n + 1;
+fn pick n int -> int = n + 1

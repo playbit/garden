@@ -3,11 +3,11 @@ $ cc lib.main
 $ full lib.empty
 = 0
 fn empty n int -> int = {
-  var b = buffer int;
-  push b (@lib.buffer.size n);
-  var a = arr 2 int;
-  a[1] = @lib.arr.first n;
-  b.len + a[1];
-};
+  var b = buffer int
+  push b (@lib.buffer.size n)
+  var a = arr 2 int
+  a[1] = @lib.arr.first n
+  b.len + a[1]
+}
 $ fmt
 = 0

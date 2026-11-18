@@ -454,7 +454,7 @@ if app_graph open main w && app_graph import w src && app_graph commit w "src"; 
   fi
   # one statement more in main
   "$LANG" fmt src tests.clicker.main |
-    awk '/^  exit 0;$/ { print "  print \"edited\\n\";" } { print }' > "$APPS/main.g"
+    awk '/^  exit 0$/ { print "  print \"edited\\n\"" } { print }' > "$APPS/main.g"
   if app_graph put w tests.clicker < "$APPS/main.g" && app_graph commit w "main edited" &&
     app_graph hash main tests.clicker.main; then
     hash_edited="$(cut -d ' ' -f 2 "$APPS/out")"
@@ -497,10 +497,10 @@ same "apps: APP_SCHEMA, the code hash of src's App" \
 LIMITS="$OUT/apps-limits"
 rm -rf "$LIMITS"
 mkdir -p "$LIMITS/count" "$LIMITS/base"
-printf 'type App = rec n int;\n' > "$LIMITS/count/prelude.g"
-awk 'BEGIN { for (i = 1; i <= 2048; i++) printf "const A%d App = App { n = %d };\n", i, i }' \
+printf 'type App = rec n int\n' > "$LIMITS/count/prelude.g"
+awk 'BEGIN { for (i = 1; i <= 2048; i++) printf "const A%d App = App { n = %d }\n", i, i }' \
   > "$LIMITS/count/a.g"
-awk 'BEGIN { for (i = 1; i <= 2049; i++) printf "const B%d App = App { n = %d };\n", i, i }' \
+awk 'BEGIN { for (i = 1; i <= 2049; i++) printf "const B%d App = App { n = %d }\n", i, i }' \
   > "$LIMITS/count/b.g"
 status=0
 "$LANG" check "$LIMITS/count" > "$LIMITS/out" 2>&1 || status=$?
@@ -520,9 +520,9 @@ limit_graph() { # <status> <operation> [arguments]: lang graph on the store ends
     return 1
   }
 }
-printf 'type App = rec about buffer 1000000 byte;\n' > "$LIMITS/base/prelude.g"
-printf 'const A%d App = App { about = "a" };\n' 1 2 > "$LIMITS/a.g"
-printf 'const B%d App = App { about = "b" };\n' 1 2 3 > "$LIMITS/b.g"
+printf 'type App = rec about buffer 1000000 byte\n' > "$LIMITS/base/prelude.g"
+printf 'const A%d App = App { about = "a" }\n' 1 2 > "$LIMITS/a.g"
+printf 'const B%d App = App { about = "b" }\n' 1 2 3 > "$LIMITS/b.g"
 if limit_graph 0 open main w && limit_graph 0 import w "$LIMITS/base" &&
   limit_graph 0 commit w base && limit_graph 0 merge other main &&
   limit_graph 0 put w a < "$LIMITS/a.g" && limit_graph 0 commit w "two apps" &&

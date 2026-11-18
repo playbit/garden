@@ -6,6 +6,14 @@
  * from precedence, never from the source, so the rendering is a fixed
  * point: render(parse(render(x))) is render(x).
  *
+ * A line's end ends a definition and a statement (lang.md 2,
+ * "Semicolons"), and the rendering writes no ";": what follows a statement
+ * in its list stands on the next line, so a block of two statements or
+ * more, and a match or a select of two arms or more, is wrapped however
+ * short it is. The two exceptions: a record of no fields, whose last word
+ * ends no line, is "rec;", and a head (below), which is one line whatever
+ * it holds, parts the items of a list with "; ".
+ *
  * A reference to a definition is written in one of three forms (lang.md 2,
  * "Namespaces and files"). As written, for a text alone. Short, for a file
  * of the tree: the fewest words of the definition's namespace that still
@@ -28,9 +36,10 @@
  * namespace. A text alone keeps its order too, with no empty lines.
  *
  * Wrapping: a definition is rendered flat first; when the line passes 100
- * columns it is rendered again with F_WRAP, which breaks every block, match
- * and select directly inside it one item per line, and each item tries flat
- * in turn at its own indentation. */
+ * columns or holds a list of two items or more it is rendered again with
+ * F_WRAP, which breaks every block, match and select directly inside it
+ * one item per line, and each item tries flat in turn at its own
+ * indentation. */
 #include <string.h>
 #include "lang/ast.h"
 
@@ -73,7 +82,8 @@ struct fmt {
     struct unit*  u;
     uint32_t      line_start; /* u->out offset where the current line began */
     enum fmt_form form;
-    int           own; /* the definition being rendered is a move's: its own name is renamed */
+    int           own;   /* the definition being rendered is a move's: its own name is renamed */
+    int           multi; /* the flat rendering under way holds a list of two items or more */
 };
 
 /* ---- output ----------------------------------------------------------- */
@@ -300,10 +310,39 @@ static int prec(const struct fmt* f, uint32_t n) {
 
 static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent);
 
-/* A statement, an arm or a case with its ";". Flat without F_WRAP; with
- * it, on a line of its own whose indentation the caller emitted: flat if
- * it fits, else with its blocks broken. */
+/* A statement, an arm or a case. Flat without F_WRAP; with it, on a line
+ * of its own whose indentation the caller emitted: flat if it fits and
+ * holds no list of two items or more, else with its blocks broken. */
 static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent);
+
+/* The statements of a block, the arms of a match or the cases of a select,
+ * after the "{" and a block's parameters, to the "}". With F_WRAP a line
+ * each, which ends it; without, on the one line with "; " between two,
+ * which is noted (f->multi), since a file's form has no ";" and whoever
+ * began the flat rendering wraps it instead. */
+static void fmt_items(struct fmt* f, uint32_t items, uint32_t flags, uint32_t indent) {
+    if (items == 0) {
+        put_s(f, " }");
+        return;
+    }
+    for (uint32_t i = items; i != 0; i = at(f, i)->next) {
+        if (flags & F_WRAP) {
+            newline(f, indent + 1);
+        } else if (i == items) {
+            put_s(f, " ");
+        } else {
+            put_s(f, "; ");
+            f->multi = 1;
+        }
+        fmt_item(f, i, flags, indent + 1);
+    }
+    if (flags & F_WRAP) {
+        newline(f, indent);
+    } else {
+        put_s(f, " ");
+    }
+    put_s(f, "}");
+}
 
 static void fmt_block(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
     const struct node* b = at(f, n);
@@ -315,46 +354,7 @@ static void fmt_block(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent
             put_s(f, " =>");
         }
     }
-    if (b->b == 0) {
-        put_s(f, " }");
-        return;
-    }
-    for (uint32_t s = b->b; s != 0; s = at(f, s)->next) {
-        if (flags & F_WRAP) {
-            newline(f, indent + 1);
-        } else {
-            put_s(f, " ");
-        }
-        fmt_item(f, s, flags, indent + 1);
-    }
-    if (flags & F_WRAP) {
-        newline(f, indent);
-    } else {
-        put_s(f, " ");
-    }
-    put_s(f, "}");
-}
-
-/* The arms of a match or the cases of a select, after the "{". */
-static void fmt_items(struct fmt* f, uint32_t items, uint32_t flags, uint32_t indent) {
-    if (items == 0) {
-        put_s(f, " }");
-        return;
-    }
-    for (uint32_t i = items; i != 0; i = at(f, i)->next) {
-        if (flags & F_WRAP) {
-            newline(f, indent + 1);
-        } else {
-            put_s(f, " ");
-        }
-        fmt_item(f, i, flags, indent + 1);
-    }
-    if (flags & F_WRAP) {
-        newline(f, indent);
-    } else {
-        put_s(f, " ");
-    }
-    put_s(f, "}");
+    fmt_items(f, b->b, flags, indent);
 }
 
 static void fmt_names(struct fmt* f, uint32_t n, const char* sep) {
@@ -585,7 +585,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
 
 /* The head of an arm or a case: "Pat a b => ", "recv ch x => ", "send ch v
  * => ", "default => "; a statement has none. */
-static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t indent) {
+static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
     switch (e->kind) {
         case N_ARM:
@@ -600,9 +600,9 @@ static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t indent) {
             put_tok(f, e->tok);
             if (e->a != 0) {
                 put_s(f, " ");
-                fmt_expr(f, e->a, P_ATOM, 0, indent);
+                fmt_expr(f, e->a, P_ATOM, flags, indent);
                 put_s(f, " ");
-                fmt_expr(f, e->b, P_ATOM, 0, indent);
+                fmt_expr(f, e->b, P_ATOM, flags, indent);
             }
             put_s(f, " => ");
             break;
@@ -614,16 +614,17 @@ static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
     const struct node* e = at(f, n);
     uint32_t           body = e->kind == N_ARM ? e->b : e->kind == N_CASE ? e->c : n;
     uint32_t           mark = f->u->out_len;
-    fmt_item_head(f, n, indent);
+    if (flags & F_WRAP) {
+        f->multi = 0; /* this item's own flat rendering begins */
+    }
+    fmt_item_head(f, n, 0, indent);
     fmt_expr(f, body, P_STMT, 0, indent);
-    put_s(f, ";");
-    if (!(flags & F_WRAP) || col(f) <= COLUMNS) {
+    if (!(flags & F_WRAP) || (col(f) <= COLUMNS && !f->multi)) {
         return;
     }
     f->u->out_len = mark;
-    fmt_item_head(f, n, indent);
+    fmt_item_head(f, n, F_WRAP, indent);
     fmt_expr(f, body, P_STMT, F_WRAP, indent);
-    put_s(f, ";");
 }
 
 /* ---- definitions ------------------------------------------------------ */
@@ -694,8 +695,8 @@ static void fmt_fields(struct fmt* f, uint32_t fields, int broken) {
     }
 }
 
-/* A type without its ";". flat: a record's fields on the one line however
- * many they are, which is how a listing writes it. */
+/* A type. flat: a record's fields on the one line however many they are,
+ * which is how a listing writes it. */
 static void fmt_type_def(struct fmt* f, const struct node* d, const char* name, int flat) {
     const struct node* body = at(f, d->a);
     put_s(f, "type ");
@@ -768,7 +769,6 @@ static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
         put_s(f, " = ");
         fmt_expr(f, body, P_STMT, flags, 0);
     }
-    put_s(f, ";");
 }
 
 static void fmt_def(struct fmt* f, uint32_t n) {
@@ -780,16 +780,18 @@ static void fmt_def(struct fmt* f, uint32_t n) {
     switch (d->kind) {
         case N_TYPE:
             fmt_type_def(f, d, NULL, 0);
-            put_s(f, ";");
+            if (at(f, d->a)->kind == N_REC && at(f, d->a)->a == 0) {
+                /* a line that ends after rec goes on with the fields
+                 * (lang/lex.c ends_line), so a record of none says its end */
+                put_s(f, ";");
+            }
             break;
-        case N_PERSIST:
-            fmt_persist(f, d, NULL);
-            put_s(f, ";");
-            break;
-        default: {
+        case N_PERSIST: fmt_persist(f, d, NULL); break;
+        default:        {
             uint32_t mark = f->u->out_len;
+            f->multi = 0;
             fmt_def_body(f, d, 0);
-            if (col(f) > COLUMNS) {
+            if (col(f) > COLUMNS || f->multi) {
                 f->u->out_len = mark;
                 fmt_def_body(f, d, F_WRAP);
             }
@@ -804,6 +806,7 @@ static void fmt_begin(struct fmt* f, struct unit* u, enum fmt_form form) {
     f->line_start = 0;
     f->form = form;
     f->own = 0;
+    f->multi = 0;
     u->out_len = 0;
     u->out_overflow = 0;
 }
@@ -907,8 +910,8 @@ void fmt_one(struct unit* u, uint32_t def, enum fmt_form form) {
 /* ---- listings (lang/main.c, lang/read.c) --------------------------------- */
 
 /* The head of a definition on one line: all of it but a function's body and
- * a global's value, and no ";". A type and a constant are whole: a record's
- * fields and a constant's value are what a reader of the name needs. */
+ * a global's value. A type and a constant are whole: a record's fields and
+ * a constant's value are what a reader of the name needs. */
 static void head(struct fmt* f, uint32_t n, const char* name) {
     const struct node* d = at(f, n);
     switch (d->kind) {
@@ -991,6 +994,7 @@ static void fmt_more(struct fmt* f, struct unit* u) {
     f->line_start = u->out_len;
     f->form = FMT_SHORT;
     f->own = 0;
+    f->multi = 0;
 }
 
 void fmt_free(struct unit* u, uint32_t e) {

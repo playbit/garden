@@ -1,1 +1,1 @@
-persist k int;
+persist k int

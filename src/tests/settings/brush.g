@@ -2,4 +2,4 @@
 -- tests.settings.main kept as brush.<name>.
 
 -- The brush's width in points.
-persist size float;
+persist size float

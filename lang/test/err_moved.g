@@ -48,64 +48,64 @@
 -- bindings takes the one that ran, and both are moved after (matched);
 -- one on Some of a binding or of such a choice takes what it wraps (somed,
 -- somechoice).
-type Holder = rec h wchan int;
-type Maybe = rec o opt wchan int;
-fn take t wchan int;
-fn sink r rchan int = { let v = recv r; };
-global g opt wchan int = None;
-fn bind = { let tx, rx = channel int; let t = tx; try send tx 1; };
-fn pass = { let tx, rx = channel int; take tx; try send tx 1; };
-fn sent = { let tx, rx = channel int; let otx, orx = channel wchan int; try send otx tx; try send tx 1; };
-fn store = { let tx, rx = channel int; let r = Holder { tx }; try send tx 1; };
-fn started = { let tx, rx = channel int; let t = go sink rx; let v = recv rx; };
-fn dropped = { let tx, rx = channel int; drop tx; try send tx 1; };
-fn part h Holder = { let t = h.h; };
-fn narrowed h Maybe = if h.o then { let t = h.o; };
-fn glob = { let t = g; };
-fn copied r ref Holder = { let c = copy r; };
-fn each hs buffer Holder = { for h in hs { try send h.h 1; }; };
-fn looped = { let tx, rx = channel int; for i in 0..2 { let t = tx; }; };
-fn branched c bool = { let tx, rx = channel int; if c then { let t = tx; } else { try send tx 1; }; try send tx 2; };
-fn indexed = { var a = buffer Holder; var z = buffer Holder; try send a[{ z = a; 0; }].h 1; };
-fn ranged = { var a = buffer Holder; var z = buffer Holder; try send a[{ z = a; 0; }..1][0].h 1; };
-fn nested = { var a = buffer Holder; var b = buffer Holder; var z = buffer Holder; try send b[a.len - 1..1][{ z = a; 0; }].h 1; };
-fn times n int, f (fn int -> bool) = { for i in 0..n { let k = f i; }; };
-fn apply f (fn -> wchan int) -> wchan int = f ();
-fn lend f (fn wchan int) = { let tx, rx = channel int; f tx; };
-fn blocked = { let tx, rx = channel int; times 3 { i => let t = tx; true; }; };
-fn blockdrop = { let tx, rx = channel int; times 3 { i => drop tx; true; }; };
-fn blockres = { let tx, rx = channel int; let t = apply { tx; }; };
-fn blockown = { let tx, rx = channel int; times 3 { i => let otx, orx = channel int; let t = otx; true; }; lend { h => let u = h; }; let t = tx; };
-type HC = rec name str, c opt cap Memory;
-type FC = rec n int, c opt cap Memory;
-type QC = rec name str, tx opt wchan int;
-fn keepall h HC -> HC = h;
-fn rebuild = { var h = HC { "gamma", memcreate 4096 }; h = HC { "delta", h.c }; };
-fn rebuildall = { var h = HC { "gamma", memcreate 4096 }; h = keepall h; };
-fn rebuildel = { var qs = buffer QC; let w, r = channel int 1; push qs QC { "q", Some w }; qs[0] = QC { "x", qs[0].tx }; };
-fn rebuildif c bool = { var h = HC { "gamma", memcreate 4096 }; h = if c then HC { "delta", h.c } else HC { "e", None }; };
-fn rebuildok = { var h = HC { "gamma", memcreate 4096 }; let c = h.c; h = HC { "delta", c }; };
-fn rebuildfix = { var f = FC { 1, memcreate 4096 }; f = FC { 2, f.c }; };
-type HA = rec c opt cap Memory, name arr byte;
-fn tailx s str -> arr byte = copy s[1..s.len];
-fn takex x opt HA -> opt cap Memory = { if let v = x then { var g = v; let c = g.c; c; } else None; };
-fn rebuildopt = { var x = Some HA { memcreate 4096, tailx "xa" }; x = HA { takex x, tailx "xb" }; };
+type Holder = rec h wchan int
+type Maybe = rec o opt wchan int
+fn take t wchan int
+fn sink r rchan int = { let v = recv r; }
+global g opt wchan int = None
+fn bind = { let tx, rx = channel int; let t = tx; try send tx 1; }
+fn pass = { let tx, rx = channel int; take tx; try send tx 1; }
+fn sent = { let tx, rx = channel int; let otx, orx = channel wchan int; try send otx tx; try send tx 1; }
+fn store = { let tx, rx = channel int; let r = Holder { tx }; try send tx 1; }
+fn started = { let tx, rx = channel int; let t = go sink rx; let v = recv rx; }
+fn dropped = { let tx, rx = channel int; drop tx; try send tx 1; }
+fn part h Holder = { let t = h.h; }
+fn narrowed h Maybe = if h.o then { let t = h.o; }
+fn glob = { let t = g; }
+fn copied r ref Holder = { let c = copy r; }
+fn each hs buffer Holder = { for h in hs { try send h.h 1; }; }
+fn looped = { let tx, rx = channel int; for i in 0..2 { let t = tx; }; }
+fn branched c bool = { let tx, rx = channel int; if c then { let t = tx; } else { try send tx 1; }; try send tx 2; }
+fn indexed = { var a = buffer Holder; var z = buffer Holder; try send a[{ z = a; 0; }].h 1; }
+fn ranged = { var a = buffer Holder; var z = buffer Holder; try send a[{ z = a; 0; }..1][0].h 1; }
+fn nested = { var a = buffer Holder; var b = buffer Holder; var z = buffer Holder; try send b[a.len - 1..1][{ z = a; 0; }].h 1; }
+fn times n int, f (fn int -> bool) = { for i in 0..n { let k = f i; }; }
+fn apply f (fn -> wchan int) -> wchan int = f ()
+fn lend f (fn wchan int) = { let tx, rx = channel int; f tx; }
+fn blocked = { let tx, rx = channel int; times 3 { i => let t = tx; true; }; }
+fn blockdrop = { let tx, rx = channel int; times 3 { i => drop tx; true; }; }
+fn blockres = { let tx, rx = channel int; let t = apply { tx; }; }
+fn blockown = { let tx, rx = channel int; times 3 { i => let otx, orx = channel int; let t = otx; true; }; lend { h => let u = h; }; let t = tx; }
+type HC = rec name str, c opt cap Memory
+type FC = rec n int, c opt cap Memory
+type QC = rec name str, tx opt wchan int
+fn keepall h HC -> HC = h
+fn rebuild = { var h = HC { "gamma", memcreate 4096 }; h = HC { "delta", h.c }; }
+fn rebuildall = { var h = HC { "gamma", memcreate 4096 }; h = keepall h; }
+fn rebuildel = { var qs = buffer QC; let w, r = channel int 1; push qs QC { "q", Some w }; qs[0] = QC { "x", qs[0].tx }; }
+fn rebuildif c bool = { var h = HC { "gamma", memcreate 4096 }; h = if c then HC { "delta", h.c } else HC { "e", None }; }
+fn rebuildok = { var h = HC { "gamma", memcreate 4096 }; let c = h.c; h = HC { "delta", c }; }
+fn rebuildfix = { var f = FC { 1, memcreate 4096 }; f = FC { 2, f.c }; }
+type HA = rec c opt cap Memory, name arr byte
+fn tailx s str -> arr byte = copy s[1..s.len]
+fn takex x opt HA -> opt cap Memory = { if let v = x then { var g = v; let c = g.c; c; } else None; }
+fn rebuildopt = { var x = Some HA { memcreate 4096, tailx "xa" }; x = HA { takex x, tailx "xb" }; }
 fn matched c bool = {
-  let tx, rx = channel int;
-  let ty, ry = channel int;
-  let o = Some tx;
-  let q = Some ty;
-  match (if c then o else q) { Some t => try send t 1; None => {}; };
-  match o { Some t => try send t 2; None => {}; };
-};
+  let tx, rx = channel int
+  let ty, ry = channel int
+  let o = Some tx
+  let q = Some ty
+  match (if c then o else q) { Some t => try send t 1; None => {}; }
+  match o { Some t => try send t 2; None => {}; }
+}
 fn somed = {
-  let tx, rx = channel int;
-  match Some tx { Some t => try send t 1; None => {}; };
-  try send tx 2;
-};
+  let tx, rx = channel int
+  match Some tx { Some t => try send t 1; None => {}; }
+  try send tx 2
+}
 fn somechoice c bool = {
-  let tx, rx = channel int;
-  let ty, ry = channel int;
-  match Some (if c then tx else ty) { Some t => try send t 1; None => {}; };
-  try send tx 2;
-};
+  let tx, rx = channel int
+  let ty, ry = channel int
+  match Some (if c then tx else ty) { Some t => try send t 1; None => {}; }
+  try send tx 2
+}

@@ -13,16 +13,16 @@
 -- handle written by their record's construction alone, so that neither
 -- an assignment, a ref nor a ref argument writes them. f is fine: an
 -- element written through the view is the object's, not the record's.
-type NotView = rec mem cap Memory, n int in mem;
-type NoField = rec bytes view byte in mem;
-type Later = rec bytes view byte in mem, mem cap Memory;
-type OptMem = rec mem opt cap Memory, bytes view byte in mem;
-type Chan = rec ch cap Channel, bytes view byte in ch;
-type Shape = enum Box mem cap Memory, bytes view byte in mem | Dot;
-type Mapped = rec mem cap Memory, bytes view byte in mem;
-fn setm p ref cap Memory, m cap Memory = { p = m; };
-fn a r ref Mapped, v view byte = { r.bytes = v; };
-fn b r ref Mapped = { r.mem = try memcreate 4096; };
-fn c r ref Mapped = { let x = ref r.bytes; };
-fn d r ref Mapped = { setm r.mem (try memcreate 4096); };
-fn f r ref Mapped = { r.bytes[0] = 1; store r.bytes 1 (u32 2); };
+type NotView = rec mem cap Memory, n int in mem
+type NoField = rec bytes view byte in mem
+type Later = rec bytes view byte in mem, mem cap Memory
+type OptMem = rec mem opt cap Memory, bytes view byte in mem
+type Chan = rec ch cap Channel, bytes view byte in ch
+type Shape = enum Box mem cap Memory, bytes view byte in mem | Dot
+type Mapped = rec mem cap Memory, bytes view byte in mem
+fn setm p ref cap Memory, m cap Memory = { p = m; }
+fn a r ref Mapped, v view byte = { r.bytes = v; }
+fn b r ref Mapped = { r.mem = try memcreate 4096; }
+fn c r ref Mapped = { let x = ref r.bytes; }
+fn d r ref Mapped = { setm r.mem (try memcreate 4096); }
+fn f r ref Mapped = { r.bytes[0] = 1; store r.bytes 1 (u32 2); }

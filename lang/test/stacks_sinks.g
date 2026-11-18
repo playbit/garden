@@ -19,30 +19,30 @@
 -- a call's result that holds slices, whose top is set before the
 -- arguments run. An if let's value, and a let's of two results, is a
 -- temporary until the statement ends, which the names are copies of.
-type Item = rec id int, w float;
-type Bag = rec extra int, items buffer Item;
-type User = rec name str, age int;
+type Item = rec id int, w float
+type Bag = rec extra int, items buffer Item
+type User = rec name str, age int
 fn items n int -> buffer Item = {
-  var b = buffer Item;
-  for i in 0..n { push b Item { i, 0 }; };
-  b;
-};
+  var b = buffer Item
+  for i in 0..n { push b Item { i, 0 } }
+  b
+}
 fn show o opt Bag = {
   match o {
-    Some g => print "some " g.extra " " g.items.len " " g.items[0].id " " g.items[1].id "\n";
-    None => print "none\n";
-  };
-};
-fn user n int -> User = User { name = copy "a name longer than fifteen bytes", age = n };
-fn named u User = { print "holder " u.name " " u.age "\n"; };
+    Some g => print "some " g.extra " " g.items.len " " g.items[0].id " " g.items[1].id "\n"
+    None => print "none\n"
+  }
+}
+fn user n int -> User = User { name = copy "a name longer than fifteen bytes", age = n }
+fn named u User = { print "holder " u.name " " u.age "\n" }
 fn main = {
-  let c = true;
-  show (Some ({ var t = items 2; Bag { extra = 100, items = t }; }));
-  let a, b = { var t = items 1; var u = items 2; u, t; };
-  print "two " a.len " " b.len "\n";
-  named (user (if c then { var t = items 3; t.len * 10; } else 0));
-  if let x = { var t = items 2; Some t; } then { print "if let " x.len " " x[1].id "\n"; };
-  let w = copy "abcdef";
-  let p, q = { copy w[0..3], 1; };
-  print "parts " p " " q "\n";
-};
+  let c = true
+  show (Some ({ var t = items 2; Bag { extra = 100, items = t } }))
+  let a, b = { var t = items 1; var u = items 2; u, t }
+  print "two " a.len " " b.len "\n"
+  named (user (if c then { var t = items 3; t.len * 10 } else 0))
+  if let x = { var t = items 2; Some t } then { print "if let " x.len " " x[1].id "\n" }
+  let w = copy "abcdef"
+  let p, q = { copy w[0..3], 1 }
+  print "parts " p " " q "\n"
+}

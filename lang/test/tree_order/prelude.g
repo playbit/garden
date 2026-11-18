@@ -1,1 +1,1 @@
-fn main = { exit (lib.pick lib.LIMIT); };
+fn main = { exit (lib.pick lib.LIMIT) }

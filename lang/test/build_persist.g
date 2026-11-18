@@ -8,17 +8,17 @@
 -- whose cell keeps no root is refused. A spawn that names its cell with a
 -- name given is built, through what its function calls, and so is a root
 -- whose type is not fixed-size, doc.
-type Doc = rec items buffer int;
-persist doc Doc;
-persist count int;
-fn first -> int = count;
-fn bump = { count = count + 1; commit count; };
-fn worker = { bump (); };
-fn idle = { print "idle\n"; };
+type Doc = rec items buffer int
+persist doc Doc
+persist count int
+fn first -> int = count
+fn bump = { count = count + 1; commit count }
+fn worker = { bump () }
+fn idle = { print "idle\n" }
 fn main = {
-  let a = try spawn worker;
-  let b = try spawn idle "x";
-  let c = try spawn worker "fred-and_anne2";
-  push doc.items (first () + 1);
-  exit 0;
-};
+  let a = try spawn worker
+  let b = try spawn idle "x"
+  let c = try spawn worker "fred-and_anne2"
+  push doc.items (first () + 1)
+  exit 0
+}

@@ -9,25 +9,25 @@
 -- converts a number to its width, checked; sha256 names bytes. It cannot
 -- run without a peer: the test is the C it builds to. The glang-peer shape
 -- is lang/test/build_peer.g, since a program's boot channel has one type.
-type Hello = rec kind u32, n i32, ok bool;
-type Reply = enum Ack n int | Nack;
-type Hdr = rec head u64, tail u64;
+type Hello = rec kind u32, n i32, ok bool
+type Reply = enum Ack n int | Nack
+type Hdr = rec head u64, tail u64
 fn main = {
-  let out, inbox = endpoint arr byte;
-  let m = try memcreate 4096;
-  let bytes = try map m;
-  store bytes 0 (Hdr { 1, 2 });
-  let head = int (load u64 bytes 0);
-  store bytes 0 (Hdr { u64 (head + 1), 2 });
-  try sendraw out (encode (Hello { 1, i32 head, true })) (Some m);
-  try send out (encode (Hello { 2, -1, false }));
+  let out, inbox = endpoint arr byte
+  let m = try memcreate 4096
+  let bytes = try map m
+  store bytes 0 (Hdr { 1, 2 })
+  let head = int (load u64 bytes 0)
+  store bytes 0 (Hdr { u64 (head + 1), 2 })
+  try sendraw out (encode (Hello { 1, i32 head, true })) (Some m)
+  try send out (encode (Hello { 2, -1, false }))
   for msg in inbox {
-    let kind = load u32 msg 0;
-    if kind == 1 then { let h = try decode Hello msg; print h.n " " h.ok "\n"; } else if kind == 2 then {
-      if let r = decode Reply msg then match r { Ack n => print n "\n"; Nack => print "nack\n"; } else print "malformed\n";
-    } else break;
-  };
-  let digest = sha256 bytes[0..16];
-  print (u64 digest[0]) " " (byte 200) " " (float head) " " (i16 (-3)) "\n";
-  exit 0;
-};
+    let kind = load u32 msg 0
+    if kind == 1 then { let h = try decode Hello msg; print h.n " " h.ok "\n" } else if kind == 2 then {
+      if let r = decode Reply msg then match r { Ack n => print n "\n"; Nack => print "nack\n" } else print "malformed\n"
+    } else break
+  }
+  let digest = sha256 bytes[0..16]
+  print (u64 digest[0]) " " (byte 200) " " (float head) " " (i16 (-3)) "\n"
+  exit 0
+}

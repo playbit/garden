@@ -11,31 +11,35 @@
 -- run: chain: read back 100000 entries of 1 boots, 100000 walked back by their links, on the next boot
 -- run: chain: boot 2 committed, 200000 entries
 
-type Entry = rec boot int, n int, prev opt link Entry;
-type Chain = rec boots int, entries buffer Entry;
+type Entry = rec boot int, n int, prev opt link Entry
+type Chain = rec boots int, entries buffer Entry
 
-persist chain Chain;
+persist chain Chain
 
 -- How many entries the links reach from the last one back, each one less
 -- than the entry it is reached from.
 fn walk -> int = {
-  if chain.entries.len == 0 then return 0;
-  var count = 1;
-  var cur = ref chain.entries[chain.entries.len - 1];
+  if chain.entries.len == 0 then return 0
+  var count = 1
+  var cur = ref chain.entries[chain.entries.len - 1]
   loop {
-    if let p = cur.prev then { assert p.n == cur.n - 1; cur = p; count = count + 1; } else break;
-  };
-  count;
-};
+    if let p = cur.prev then {
+      assert p.n == cur.n - 1
+      cur = p
+      count = count + 1
+    } else break
+  }
+  count
+}
 
 fn main = {
-  print "chain: read back " chain.entries.len " entries of " chain.boots " boots, " (walk ()) " walked back by their links\n";
-  chain.boots = chain.boots + 1;
+  print "chain: read back " chain.entries.len " entries of " chain.boots " boots, " (walk ()) " walked back by their links\n"
+  chain.boots = chain.boots + 1
   for i in 0..100000 {
-    let n = chain.entries.len;
-    let e = push chain.entries Entry { chain.boots, n, None };
-    if n > 0 then e.prev = ref chain.entries[n - 1];
-  };
-  commit chain;
-  print "chain: boot " chain.boots " committed, " chain.entries.len " entries\n";
-};
+    let n = chain.entries.len
+    let e = push chain.entries Entry { chain.boots, n, None }
+    if n > 0 then e.prev = ref chain.entries[n - 1]
+  }
+  commit chain
+  print "chain: boot " chain.boots " committed, " chain.entries.len " entries\n"
+}

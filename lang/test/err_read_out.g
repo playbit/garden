@@ -36,40 +36,40 @@
 -- expect: E021 mp:2 RootEscapes a temporary -> v
 -- expect: E022 nb:3 Shrunk the value.b is read out of a temporary
 -- expect: E022 nm:4 Shrunk the value.b is read out of a temporary
-type Item = rec id int, w float;
-type Both = rec m cap Memory, n int;
-type RB = rec b ref Both;
-type R = rec r ref Item;
-type RR = rec inner ref R;
-type V = rec v ref buffer Item;
-type VR = rec v ref buffer R;
-type O = rec o opt ref Both;
-type E = enum One b ref Both | Zero;
-type RB2 = rec b ref Both, own Both;
-type RS = rec rs buffer opt ref buffer Item;
-fn reset p ref Both = { p = Both { try memcreate 4096, 2 }; };
-fn tr p ref buffer Item = { trim p; };
-fn get p ref RB -> ref Both = p.b;
-fn a = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; let h = RB { ref x }; var r = h.b; r = Both { try memcreate 4096, 2 }; store v 0 (u32 1); };
-fn b = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; let h = RB { ref x }; reset h.b; store v 0 (u32 1); };
-fn c p ref RB = { reset p.b; };
-fn d q RB = { reset q.b; };
-fn e = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; var h = RB { ref x }; reset (get h); store v 0 (u32 1); };
-fn f = { var x = Both { try memcreate 4096, 1 }; let h = O { Some (ref x) }; if let q = h.o then reset q; };
-fn g = { var x = Both { try memcreate 4096, 1 }; let e = One { ref x }; match e { One q => reset q; Zero => {}; }; };
-fn h = { var x = Both { try memcreate 4096, 1 }; let w = RB { ref x }; reset (ref w.b); };
-fn k = { var xs = buffer Item; push xs Item { 1, 0 }; let w = V { ref xs }; tr w.v; };
-fn l = { var xs = buffer Item; var w = RS {}; push w.rs None; w.rs[0] = Some (ref xs); for r in w.rs { if let q = r then trim q; }; };
-fn m p ref R, x ref Item = { let w = RR { p }; w.inner.r = x; };
-fn n p RR, x ref Item = { var c = p; c.inner.r = x; };
-fn o p RR, x ref Item = { { var c = p; c.inner.r = x; }; };
-fn pu x ref Item = { var rs = buffer R; let w = VR { ref rs }; push w.v R { x }; };
-fn q = { var rs = buffer R; var zs = buffer Item; push zs Item { 0, 0 }; push rs R { ref zs[0] }; let w = VR { ref rs }; var ys = buffer Item; push ys Item { 1, 0 }; let s = w.v[0..1]; s[0].r = ref ys[0]; };
-fn s = { var x = Both { try memcreate 4096, 1 }; var w = RB2 { ref x, Both { try memcreate 4096, 3 } }; var r = ref w.own; r = w.b; };
-fn mp = { var x = Both { try memcreate 4096, 1 }; let v = try map (RB { ref x }).b.m; reset (ref x); store v 0 (u32 1); };
-fn t = { var x = Both { try memcreate 4096, 1 }; var w = RB2 { ref x, Both { try memcreate 4096, 3 } }; w.b.n = 5; let k = w.b.n; reset w.own; };
-fn u = { var zs = buffer Item; push zs Item { 0, 0 }; var w = R { ref zs[0] }; var ys = buffer Item; push ys Item { 1, 0 }; w.r = ref ys[0]; w.r.w = 2; };
-fn mq = { var x = Both { try memcreate 4096, 1 }; let e = One { ref x }; let v = try map (match e { One q => q; Zero => panic "z"; }).m; store v 0 (u32 1); };
-fn nb = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; reset (RB { ref x }).b; store v 0 (u32 1); };
-fn nm k E = { var x = Both { try memcreate 4096, 1 }; let h = RB { ref x }; let v = try map x.m; reset (match k { One q => h; Zero => h; }).b; store v 0 (u32 1); };
-fn main = {};
+type Item = rec id int, w float
+type Both = rec m cap Memory, n int
+type RB = rec b ref Both
+type R = rec r ref Item
+type RR = rec inner ref R
+type V = rec v ref buffer Item
+type VR = rec v ref buffer R
+type O = rec o opt ref Both
+type E = enum One b ref Both | Zero
+type RB2 = rec b ref Both, own Both
+type RS = rec rs buffer opt ref buffer Item
+fn reset p ref Both = { p = Both { try memcreate 4096, 2 }; }
+fn tr p ref buffer Item = { trim p; }
+fn get p ref RB -> ref Both = p.b
+fn a = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; let h = RB { ref x }; var r = h.b; r = Both { try memcreate 4096, 2 }; store v 0 (u32 1); }
+fn b = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; let h = RB { ref x }; reset h.b; store v 0 (u32 1); }
+fn c p ref RB = { reset p.b; }
+fn d q RB = { reset q.b; }
+fn e = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; var h = RB { ref x }; reset (get h); store v 0 (u32 1); }
+fn f = { var x = Both { try memcreate 4096, 1 }; let h = O { Some (ref x) }; if let q = h.o then reset q; }
+fn g = { var x = Both { try memcreate 4096, 1 }; let e = One { ref x }; match e { One q => reset q; Zero => {}; }; }
+fn h = { var x = Both { try memcreate 4096, 1 }; let w = RB { ref x }; reset (ref w.b); }
+fn k = { var xs = buffer Item; push xs Item { 1, 0 }; let w = V { ref xs }; tr w.v; }
+fn l = { var xs = buffer Item; var w = RS {}; push w.rs None; w.rs[0] = Some (ref xs); for r in w.rs { if let q = r then trim q; }; }
+fn m p ref R, x ref Item = { let w = RR { p }; w.inner.r = x; }
+fn n p RR, x ref Item = { var c = p; c.inner.r = x; }
+fn o p RR, x ref Item = { { var c = p; c.inner.r = x; }; }
+fn pu x ref Item = { var rs = buffer R; let w = VR { ref rs }; push w.v R { x }; }
+fn q = { var rs = buffer R; var zs = buffer Item; push zs Item { 0, 0 }; push rs R { ref zs[0] }; let w = VR { ref rs }; var ys = buffer Item; push ys Item { 1, 0 }; let s = w.v[0..1]; s[0].r = ref ys[0]; }
+fn s = { var x = Both { try memcreate 4096, 1 }; var w = RB2 { ref x, Both { try memcreate 4096, 3 } }; var r = ref w.own; r = w.b; }
+fn mp = { var x = Both { try memcreate 4096, 1 }; let v = try map (RB { ref x }).b.m; reset (ref x); store v 0 (u32 1); }
+fn t = { var x = Both { try memcreate 4096, 1 }; var w = RB2 { ref x, Both { try memcreate 4096, 3 } }; w.b.n = 5; let k = w.b.n; reset w.own; }
+fn u = { var zs = buffer Item; push zs Item { 0, 0 }; var w = R { ref zs[0] }; var ys = buffer Item; push ys Item { 1, 0 }; w.r = ref ys[0]; w.r.w = 2; }
+fn mq = { var x = Both { try memcreate 4096, 1 }; let e = One { ref x }; let v = try map (match e { One q => q; Zero => panic "z"; }).m; store v 0 (u32 1); }
+fn nb = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; reset (RB { ref x }).b; store v 0 (u32 1); }
+fn nm k E = { var x = Both { try memcreate 4096, 1 }; let h = RB { ref x }; let v = try map x.m; reset (match k { One q => h; Zero => h; }).b; store v 0 (u32 1); }
+fn main = {}

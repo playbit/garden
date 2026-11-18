@@ -6,8 +6,8 @@
 -- What the Display's builtins refuse (lang.md 2, "The ABI, generated"):
 -- a number for the Display, a displayinfo without its type, and a Memory
 -- capability or the Input where the Display goes.
-type Mode = rec w u32, h u32;
-fn notcap -> opt Mode = displayinfo Mode 3;
-fn notype d cap Display -> opt Mode = displayinfo d;
-fn memory m cap Memory -> opt view byte = displaymap m 0;
-fn input i cap Input -> opt view byte = displaymap i 0;
+type Mode = rec w u32, h u32
+fn notcap -> opt Mode = displayinfo Mode 3
+fn notype d cap Display -> opt Mode = displayinfo d
+fn memory m cap Memory -> opt view byte = displaymap m 0
+fn input i cap Input -> opt view byte = displaymap i 0

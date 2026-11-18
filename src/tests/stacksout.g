@@ -9,15 +9,18 @@
 -- run: stacks: go hold needs 1, none left
 
 fn hold src rchan int -> int = {
-  var xs = buffer int;
-  push xs 1;
-  let v = try recv src;
-  v + xs.len;
-};
+  var xs = buffer int
+  push xs 1
+  let v = try recv src
+  v + xs.len
+}
 
 fn main = {
-  let tx, rx = channel int;
-  var tasks = buffer task int;
-  print "stacksout: 64 stacks, 1 static\n";
-  loop { let t = go hold (clone rx); push tasks t; };
-};
+  let tx, rx = channel int
+  var tasks = buffer task int
+  print "stacksout: 64 stacks, 1 static\n"
+  loop {
+    let t = go hold (clone rx)
+    push tasks t
+  }
+}

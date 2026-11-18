@@ -52,44 +52,44 @@
 -- value beside a place is a temporary, which a slice of the choice may
 -- not outlive (iv); a branch that returns is no storage of the choice
 -- (ir).
-type Item = rec id int, w float;
-fn f = { var xs = buffer Item; push xs Item { 1, 0 }; let r = ref xs[0]; trim xs; r.w = 2; };
-fn g = { var xs = buffer Item; let r = push xs Item { 1, 0 }; trim xs; };
-fn h = { let m = try memcreate 4096; let bytes = try map m; drop m; };
-fn k = { var xs = buffer Item; { let r = push xs Item { 1, 0 }; r.w = 1; }; trim xs; };
-fn m = { var xs = buffer Item; let r = push xs Item { 1, 0 }; xs = buffer Item; r.w = 2; };
-fn p tx wchan cap Memory = { let m = try memcreate 4096; let bytes = try map m; try send tx m; };
-fn q ch cap Channel = { let m = try memcreate 4096; let bytes = try map m; try sendraw ch bytes (Some m); };
-fn r tx wchan int, text view byte -> wchan int = { let v = text; let other = tx; other; };
-fn s -> cap Memory = { let m = try memcreate 4096; let bytes = try map m; store bytes 0 1; m; };
-type Both = rec m cap Memory, n int;
-fn t -> Both = { let m = try memcreate 4096; let bytes = try map m; store bytes 0 1; Both { m, 1 }; };
-fn u = { var m = try memcreate 4096; let bytes = try map m; m = try memcreate 8192; };
-fn w = { var o = memcreate 4096; let bytes = try map (try o); o = memcreate 8192; };
-fn x = { var b = Both { try memcreate 4096, 1 }; let bytes = try map b.m; b.m = try memcreate 8192; };
-fn y = { var m = try memcreate 4096; let r = ref m; let bytes = try map m; r = try memcreate 8192; store bytes 0 (u32 1); };
-fn z p ref Both = { let bytes = try map p.m; p = Both { try memcreate 8192, 2 }; store bytes 0 (u32 1); };
-fn fr = { var b = Both { try memcreate 4096, 1 }; let r = ref b; let bytes = try map b.m; r.m = try memcreate 8192; store bytes 0 (u32 1); };
-fn fs = { var b = Both { try memcreate 4096, 1 }; let r = ref b; r.m = try memcreate 8192; };
-type One = enum Has r ref Item | Nil;
-fn has p ref Item -> One = Has { p };
-fn ma = { var xs = buffer Item; push xs Item { 1, 0 }; match (Has { ref xs[0] }) { Has r => { trim xs; r.w = 1; }; Nil => {}; }; };
-fn mb = { var xs = buffer Item; push xs Item { 1, 0 }; match has xs[0] { Has r => { trim xs; r.w = 1; }; Nil => {}; }; };
-type Two = enum Carry r ref Item, m cap Memory | Zero;
-fn mc = { var xs = buffer Item; push xs Item { 1, 0 }; let h = Carry { ref xs[0], try memcreate 4096 }; match h { Carry r m => { drop m; trim xs; r.w = 1; }; Zero => {}; }; };
-type RH = rec r ref Item, c wchan int;
-type K = rec x opt RH;
-fn mv -> float = { var keep = K {}; var b = buffer Item; push b Item { 1, 0 }; let tx, rx = channel int; let w = RH { ref b[0], tx }; keep.x = Some w; trim b; if let k = keep.x then k.r.w else 0; };
-fn use2 a ref Item, t RH, k int = {};
-fn shr p ref buffer Item -> int = { trim p; 1; };
-fn mw = { var b = buffer Item; push b Item { 1, 0 }; let tx, rx = channel int; let h = RH { ref b[0], tx }; use2 h.r h (shr b); };
-fn take h RH = {};
-fn mx -> float = { var b = buffer Item; push b Item { 1, 0 }; let tx, rx = channel int; let h = RH { ref b[0], tx }; let r = h.r; take h; b = buffer Item; r.w; };
-fn pr x ref Item -> ref Item, int = x, 1;
-fn tu = { var xs = buffer Item; push xs Item { 1, 0 }; let r, k = pr (ref xs[0]); trim xs; r.w = 2; };
-fn ij c bool = { var xs = buffer Item; var ys = buffer Item; push ys Item { 1, 0 }; let s = (if c then xs else ys)[0..1]; trim ys; s[0].w = 2; };
-fn im c bool = { var m1 = try memcreate 4096; var m2 = try memcreate 4096; let v = try map (if c then m1 else m2); m2 = try memcreate 4096; store v 0 (u32 1); };
-fn mkv -> buffer Item = { var v = buffer Item; push v Item { 1, 0 }; v; };
-fn ib c bool = { var xs = buffer Item; var ys = buffer Item; push ys Item { 1, 0 }; let s = (if c then xs else { ys; })[0..1]; trim ys; s[0].w = 2; };
-fn iv c bool = { var xs = buffer Item; push xs Item { 1, 0 }; let s = (if c then xs else mkv ())[0..1]; s[0].w = 2; };
-fn ir c bool, ys buffer Item -> int = { let s = (if c then ys else return 0)[0..1]; s.len; };
+type Item = rec id int, w float
+fn f = { var xs = buffer Item; push xs Item { 1, 0 }; let r = ref xs[0]; trim xs; r.w = 2; }
+fn g = { var xs = buffer Item; let r = push xs Item { 1, 0 }; trim xs; }
+fn h = { let m = try memcreate 4096; let bytes = try map m; drop m; }
+fn k = { var xs = buffer Item; { let r = push xs Item { 1, 0 }; r.w = 1; }; trim xs; }
+fn m = { var xs = buffer Item; let r = push xs Item { 1, 0 }; xs = buffer Item; r.w = 2; }
+fn p tx wchan cap Memory = { let m = try memcreate 4096; let bytes = try map m; try send tx m; }
+fn q ch cap Channel = { let m = try memcreate 4096; let bytes = try map m; try sendraw ch bytes (Some m); }
+fn r tx wchan int, text view byte -> wchan int = { let v = text; let other = tx; other; }
+fn s -> cap Memory = { let m = try memcreate 4096; let bytes = try map m; store bytes 0 1; m; }
+type Both = rec m cap Memory, n int
+fn t -> Both = { let m = try memcreate 4096; let bytes = try map m; store bytes 0 1; Both { m, 1 }; }
+fn u = { var m = try memcreate 4096; let bytes = try map m; m = try memcreate 8192; }
+fn w = { var o = memcreate 4096; let bytes = try map (try o); o = memcreate 8192; }
+fn x = { var b = Both { try memcreate 4096, 1 }; let bytes = try map b.m; b.m = try memcreate 8192; }
+fn y = { var m = try memcreate 4096; let r = ref m; let bytes = try map m; r = try memcreate 8192; store bytes 0 (u32 1); }
+fn z p ref Both = { let bytes = try map p.m; p = Both { try memcreate 8192, 2 }; store bytes 0 (u32 1); }
+fn fr = { var b = Both { try memcreate 4096, 1 }; let r = ref b; let bytes = try map b.m; r.m = try memcreate 8192; store bytes 0 (u32 1); }
+fn fs = { var b = Both { try memcreate 4096, 1 }; let r = ref b; r.m = try memcreate 8192; }
+type One = enum Has r ref Item | Nil
+fn has p ref Item -> One = Has { p }
+fn ma = { var xs = buffer Item; push xs Item { 1, 0 }; match (Has { ref xs[0] }) { Has r => { trim xs; r.w = 1; }; Nil => {}; }; }
+fn mb = { var xs = buffer Item; push xs Item { 1, 0 }; match has xs[0] { Has r => { trim xs; r.w = 1; }; Nil => {}; }; }
+type Two = enum Carry r ref Item, m cap Memory | Zero
+fn mc = { var xs = buffer Item; push xs Item { 1, 0 }; let h = Carry { ref xs[0], try memcreate 4096 }; match h { Carry r m => { drop m; trim xs; r.w = 1; }; Zero => {}; }; }
+type RH = rec r ref Item, c wchan int
+type K = rec x opt RH
+fn mv -> float = { var keep = K {}; var b = buffer Item; push b Item { 1, 0 }; let tx, rx = channel int; let w = RH { ref b[0], tx }; keep.x = Some w; trim b; if let k = keep.x then k.r.w else 0; }
+fn use2 a ref Item, t RH, k int = {}
+fn shr p ref buffer Item -> int = { trim p; 1; }
+fn mw = { var b = buffer Item; push b Item { 1, 0 }; let tx, rx = channel int; let h = RH { ref b[0], tx }; use2 h.r h (shr b); }
+fn take h RH = {}
+fn mx -> float = { var b = buffer Item; push b Item { 1, 0 }; let tx, rx = channel int; let h = RH { ref b[0], tx }; let r = h.r; take h; b = buffer Item; r.w; }
+fn pr x ref Item -> ref Item, int = x, 1
+fn tu = { var xs = buffer Item; push xs Item { 1, 0 }; let r, k = pr (ref xs[0]); trim xs; r.w = 2; }
+fn ij c bool = { var xs = buffer Item; var ys = buffer Item; push ys Item { 1, 0 }; let s = (if c then xs else ys)[0..1]; trim ys; s[0].w = 2; }
+fn im c bool = { var m1 = try memcreate 4096; var m2 = try memcreate 4096; let v = try map (if c then m1 else m2); m2 = try memcreate 4096; store v 0 (u32 1); }
+fn mkv -> buffer Item = { var v = buffer Item; push v Item { 1, 0 }; v; }
+fn ib c bool = { var xs = buffer Item; var ys = buffer Item; push ys Item { 1, 0 }; let s = (if c then xs else { ys; })[0..1]; trim ys; s[0].w = 2; }
+fn iv c bool = { var xs = buffer Item; push xs Item { 1, 0 }; let s = (if c then xs else mkv ())[0..1]; s[0].w = 2; }
+fn ir c bool, ys buffer Item -> int = { let s = (if c then ys else return 0)[0..1]; s.len; }

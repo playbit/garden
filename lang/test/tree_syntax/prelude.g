@@ -1,1 +1,1 @@
-fn main = { exit (lib.one ()); };
+fn main = { exit (lib.one ()) }

@@ -6,16 +6,16 @@
 -- of nops, a nop whose result is read is synchronous, memcreate and drop,
 -- clock, and ticks and hz from the counter.
 fn main = {
-  write "a";
-  write "b\n";
-  for i in 0..3 { nop (); };
-  let r = nop ();
-  assert r == 0;
-  let c = clock ();
-  let t = ticks ();
-  let f = hz ();
-  let m = try memcreate 4096;
-  drop m;
-  print (c >= 0) " " (t >= 0) " " (f > 0) " " r "\n";
-  exit 0;
-};
+  write "a"
+  write "b\n"
+  for i in 0..3 { nop () }
+  let r = nop ()
+  assert r == 0
+  let c = clock ()
+  let t = ticks ()
+  let f = hz ()
+  let m = try memcreate 4096
+  drop m
+  print (c >= 0) " " (t >= 0) " " (f > 0) " " r "\n"
+  exit 0
+}

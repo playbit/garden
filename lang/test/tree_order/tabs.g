@@ -2,4 +2,4 @@
 --  	After the one that parts them, spaces and tabs are the text's.  
 --no space at all
 --   
-fn tabbed -> int = 1;
+fn tabbed -> int = 1

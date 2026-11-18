@@ -59,124 +59,124 @@
 -- global, since its value is built aside and copied (lang.md 2, "The
 -- order of evaluation"): the link is assigned after (g:3); one into
 -- another pool is refused as anywhere (g:8).
-type Node = rec key int, left opt link Node, right opt link Node;
+type Node = rec key int, left opt link Node, right opt link Node
 fn f = {
-  var pool = buffer Node;
-  var other = buffer Node;
-  let a = push pool Node { 1, None, None };
-  let b = push other Node { 2, None, None };
-  a.left = b;
-  let c = push pool Node { 3, None, None };
-  a.right = c;
-  for node in pool { let l = node.left; };
-  let n = copy a;
-  let l = n.left;
-  push other n;
-  let m = Node { 4, c, None };
-};
-type Pair = rec a Node, k int;
-fn first pool view Node -> Node = pool[0];
-fn two pool view Node -> Node, int = { pool[0], 1; };
-fn mk -> Pair = Pair { Node { 1, None, None }, 2 };
-fn mkb -> buffer Node = buffer Node;
+  var pool = buffer Node
+  var other = buffer Node
+  let a = push pool Node { 1, None, None }
+  let b = push other Node { 2, None, None }
+  a.left = b
+  let c = push pool Node { 3, None, None }
+  a.right = c
+  for node in pool { let l = node.left; }
+  let n = copy a
+  let l = n.left
+  push other n
+  let m = Node { 4, c, None }
+}
+type Pair = rec a Node, k int
+fn first pool view Node -> Node = pool[0]
+fn two pool view Node -> Node, int = { pool[0], 1; }
+fn mk -> Pair = Pair { Node { 1, None, None }, 2 }
+fn mkb -> buffer Node = buffer Node
 fn parts pool view Node, other ref buffer Node = {
-  push other pool[0];
-  other[0] = pool[1];
-  var n = Node { 1, None, None };
-  n = pool[0];
-  let p = Pair { pool[0], 1 };
-  push other (mk ()).a;
-  let t = (mk ()).a;
-  let tl = t.left;
-  for e in mkb () { let el = e.left; };
-  let o = Some pool[0];
-  if let x = o then { let xl = x.left; };
-  push other n;
-};
-fn worker n Node = print n.key "\n";
+  push other pool[0]
+  other[0] = pool[1]
+  var n = Node { 1, None, None }
+  n = pool[0]
+  let p = Pair { pool[0], 1 }
+  push other (mk ()).a
+  let t = (mk ()).a
+  let tl = t.left
+  for e in mkb () { let el = e.left; }
+  let o = Some pool[0]
+  if let x = o then { let xl = x.left; }
+  push other n
+}
+fn worker n Node = print n.key "\n"
 fn sends pool view Node = {
-  let w, r = channel Node 1;
-  try send w pool[0];
-  let c = try spawn worker pool[0];
-};
+  let w, r = channel Node 1
+  try send w pool[0]
+  let c = try spawn worker pool[0]
+}
 fn choices pool view Node, c bool, k opt int = {
-  if (if c then pool[0] else pool[1]).left then print "x";
-  let q = if c then pool[0] else pool[1];
-  let ql = q.left;
-  let m = match k { Some y => pool[0]; None => pool[1]; };
-  let ml = m.right;
-  let b = { pool[1]; };
-  let br = b.right;
-};
-fn keyof p ref Node -> int = p.key;
+  if (if c then pool[0] else pool[1]).left then print "x"
+  let q = if c then pool[0] else pool[1]
+  let ql = q.left
+  let m = match k { Some y => pool[0]; None => pool[1]; }
+  let ml = m.right
+  let b = { pool[1]; }
+  let br = b.right
+}
+fn keyof p ref Node -> int = p.key
 fn refs pool view Node, a arr 2 Node = {
-  var n = pool[0];
-  let r = ref n;
-  let rl = r.left;
-  let kn = keyof n;
-  let v = a[0..1];
-  let vl = v[0].left;
-  let w = first a;
-};
-fn each pool view Node, f (fn Node) = f pool[0];
-fn blocks pool view Node = each pool { let il = it.left; };
+  var n = pool[0]
+  let r = ref n
+  let rl = r.left
+  let kn = keyof n
+  let v = a[0..1]
+  let vl = v[0].left
+  let w = first a
+}
+fn each pool view Node, f (fn Node) = f pool[0]
+fn blocks pool view Node = each pool { let il = it.left; }
 fn keys a arr 2 Node, c bool -> int = {
-  let n = a[0];
-  n.key + a[1].key + (if c then a[0] else a[1]).key;
-};
-type Tree = rec head Node, nodes buffer Node;
-type Fo = rec extra Node, t Tree;
-type Big = rec p Node, nodes buffer Node;
-fn rd t Tree -> int = if let l = t.nodes[0].left then l.key else 0;
-fn total v buffer Node -> int = v.len;
+  let n = a[0]
+  n.key + a[1].key + (if c then a[0] else a[1]).key
+}
+type Tree = rec head Node, nodes buffer Node
+type Fo = rec extra Node, t Tree
+type Big = rec p Node, nodes buffer Node
+fn rd t Tree -> int = if let l = t.nodes[0].left then l.key else 0
+fn total v buffer Node -> int = v.len
 fn under f ref Fo, g ref Fo, c bool = {
-  var x = f.t;
-  let xl = if let l = x.nodes[0].left then l.key else 0;
-  let b = Big { Node { 1, None, None }, f.t.nodes };
-  g.t.nodes = f.t.nodes;
-  let n = total f.t.nodes;
-};
-type Two = rec a buffer 4 Node, b Node;
+  var x = f.t
+  let xl = if let l = x.nodes[0].left then l.key else 0
+  let b = Big { Node { 1, None, None }, f.t.nodes }
+  g.t.nodes = f.t.nodes
+  let n = total f.t.nodes
+}
+type Two = rec a buffer 4 Node, b Node
 fn retarget w ref Two = {
-  var c = w.a;
-  var r = push c Node { 2, None, None };
-  let rl = r.left;
-  r = ref c[0];
-};
+  var c = w.a
+  var r = push c Node { 2, None, None }
+  let rl = r.left
+  r = ref c[0]
+}
 fn armref w ref Pair = {
-  var c = w.a;
-  let o = Some (ref c);
-  match o { Some x => { let xl = x.left; }; None => print "none"; };
-};
+  var c = w.a
+  let o = Some (ref c)
+  match o { Some x => { let xl = x.left; }; None => print "none"; }
+}
 fn tworefs pool ref buffer Node = {
-  let r, n = { ref pool[1], pool[0]; };
-  let rl = r.left;
-  let k = n.key;
-};
-fn copies v ref buffer Node -> int = { let y = copy v; if let l = y[0].left then l.key else 0; };
+  let r, n = { ref pool[1], pool[0]; }
+  let rl = r.left
+  let k = n.key
+}
+fn copies v ref buffer Node -> int = { let y = copy v; if let l = y[0].left then l.key else 0; }
 fn copywhole -> int = {
-  var pool = buffer Node;
-  let a = push pool Node { 1, None, None };
-  a.left = push pool Node { 2, None, None };
-  let y = copy ref pool;
-  if let l = y[0].left then l.key else 0;
-};
-type Holder = rec head int, nodes buffer Node;
-type Outer = rec n Node, t Holder;
+  var pool = buffer Node
+  let a = push pool Node { 1, None, None }
+  a.left = push pool Node { 2, None, None }
+  let y = copy ref pool
+  if let l = y[0].left then l.key else 0
+}
+type Holder = rec head int, nodes buffer Node
+type Outer = rec n Node, t Holder
 fn copyjoin c bool, w ref Outer -> int = {
-  var t = Holder { 1, buffer Node };
-  let y = copy (if c then ref t else ref w.t);
-  if let l = y.nodes[0].left then l.key else 0;
-};
-type Hn = rec key int, nx opt link Hn, name str, m opt cap Memory;
-global gns buffer Hn;
+  var t = Holder { 1, buffer Node }
+  let y = copy (if c then ref t else ref w.t)
+  if let l = y.nodes[0].left then l.key else 0
+}
+type Hn = rec key int, nx opt link Hn, name str, m opt cap Memory
+global gns buffer Hn
 fn g = {
-  push gns Hn { 1, None, "one", None };
-  push gns Hn { 2, None, "two", None };
-  gns[0] = Hn { 3, Some (ref gns[1]), "three", try memcreate 4096 };
-  gns[0] = Hn { 3, None, "three", try memcreate 4096 };
-  gns[0].nx = Some (ref gns[1]);
-  var other = buffer Hn;
-  push other Hn { 4, None, "four", None };
-  gns[1] = Hn { 5, Some (ref other[0]), "five", None };
-};
+  push gns Hn { 1, None, "one", None }
+  push gns Hn { 2, None, "two", None }
+  gns[0] = Hn { 3, Some (ref gns[1]), "three", try memcreate 4096 }
+  gns[0] = Hn { 3, None, "three", try memcreate 4096 }
+  gns[0].nx = Some (ref gns[1])
+  var other = buffer Hn
+  push other Hn { 4, None, "four", None }
+  gns[1] = Hn { 5, Some (ref other[0]), "five", None }
+}

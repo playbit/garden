@@ -1,3 +1,3 @@
 -- A program.
 
-fn main = exit (twice 2);
+fn main = exit (twice 2)

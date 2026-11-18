@@ -4,7 +4,9 @@
  * the format of lang.md section 5; the caller returns 0 in turn. After an
  * error the parser skips to the next definition (a ";" followed by fn,
  * type, global, persist, const or raw) and goes on, so a file reports one
- * error per wrong definition.
+ * error per wrong definition. A ";" is the character or the end of a line
+ * the lexer read as one (lang.md 2, "Semicolons"); the parser tells them
+ * apart only to name what it got.
  *
  * Decisions where lang.md leaves the grammar open are marked "Decision:".
  */
@@ -150,8 +152,17 @@ static void report_token(
 static void unexpected(struct parser* p, const char* expected) {
     const struct tok* t = tok_at(p, p->pos);
     switch (t->kind) {
-        case T_EOF:   report(p, 1, "Unexpected", "expected %s, got end of file", expected); break;
-        case T_STR:   report(p, 1, "Unexpected", "expected %s, got a string", expected); break;
+        case T_EOF: report(p, 1, "Unexpected", "expected %s, got end of file", expected); break;
+        case T_STR: report(p, 1, "Unexpected", "expected %s, got a string", expected); break;
+        case T_SEMI:
+            /* a ";" of no text is a line's end (lang/lex.c) */
+            report(
+                p,
+                1,
+                "Unexpected",
+                t->len == 0 ? "expected %s, got the end of the line" : "expected %s, got \";\"",
+                expected);
+            break;
         case T_ERROR: {
             const char* s = p->u->src + t->off;
             if (s[0] == '"') {
@@ -691,7 +702,7 @@ static uint32_t parse_type_def(struct parser* p, uint32_t d) {
         } while (accept(p, T_BAR));
         p->u->nodes[body].a = head;
     } else {
-        body = parse_type(p); /* a named type: "type Msg = arr byte;" */
+        body = parse_type(p); /* a named type: "type Msg = arr byte" */
         if (body == 0) {
             return 0;
         }
@@ -748,7 +759,7 @@ static uint32_t parse_global(struct parser* p, uint32_t d) {
     return d;
 }
 
-/* const NAME T = e; (lang.md 2, "Definitions"): a named constant. The name
+/* const NAME T = e (lang.md 2, "Definitions"): a named constant. The name
  * is an upper word, since it shares the top-level namespace with types and
  * variants; the type and the value are the checker's to judge. */
 static uint32_t parse_const(struct parser* p, uint32_t d) {
@@ -773,7 +784,7 @@ static uint32_t parse_const(struct parser* p, uint32_t d) {
     return d;
 }
 
-/* persist name T; (lang.md 3, "Persistent roots"): a root of any type, which
+/* persist name T (lang.md 3, "Persistent roots"): a root of any type, which
  * the checker and the stacks pass judge. */
 static uint32_t parse_persist(struct parser* p, uint32_t d) {
     advance(p); /* persist */
@@ -1048,7 +1059,17 @@ static uint32_t parse_header(struct parser* p) {
     return e;
 }
 
-/* Pat a b => stmt; one arm. Decision: a pattern is a constructor and the
+/* What stands where a ";" is wanted, for a message. */
+#define END_OF_LINE "the end of the line or \";\""
+
+/* The ";" after a statement, an arm or a case. It may be left out before
+ * the "}" that closes the list, so that a list fits on a line (lang.md 2,
+ * "Semicolons"). */
+static int end_item(struct parser* p) {
+    return kind(p) == T_RBRACE || expect(p, T_SEMI, END_OF_LINE) != 0;
+}
+
+/* Pat a b => stmt, one arm. Decision: a pattern is a constructor and the
  * names it binds, flat; nothing else is matched on. */
 static uint32_t parse_arm(struct parser* p) {
     uint32_t q = 0;
@@ -1070,7 +1091,7 @@ static uint32_t parse_arm(struct parser* p) {
         return 0;
     }
     uint32_t body = parse_stmt(p);
-    if (body == 0 || expect(p, T_SEMI, "\";\"") == 0) {
+    if (body == 0 || !end_item(p)) {
         return 0;
     }
     p->u->nodes[arm].a = names;
@@ -1106,7 +1127,7 @@ static uint32_t parse_match(struct parser* p) {
     return n;
 }
 
-/* recv ch x => stmt; send ch v => stmt; default => stmt; one case. */
+/* recv ch x => stmt, send ch v => stmt or default => stmt: one case. */
 static uint32_t parse_case(struct parser* p) {
     uint32_t c = node(p, N_CASE, p->pos);
     uint32_t chan = 0;
@@ -1141,7 +1162,7 @@ static uint32_t parse_case(struct parser* p) {
         return 0;
     }
     uint32_t body = parse_stmt(p);
-    if (body == 0 || expect(p, T_SEMI, "\";\"") == 0) {
+    if (body == 0 || !end_item(p)) {
         return 0;
     }
     struct node* m = &p->u->nodes[c];
@@ -1407,7 +1428,7 @@ static uint32_t parse_values(struct parser* p) {
 
 /* ---- statements and blocks -------------------------------------------- */
 
-/* A statement without its ";": let, var, return, break, continue, assert,
+/* A statement without its end: let, var, return, break, continue, assert,
  * panic, an assignment or an expression. Also what follows then, else
  * and =>. */
 static uint32_t parse_stmt(struct parser* p) {
@@ -1474,7 +1495,7 @@ static uint32_t parse_stmt(struct parser* p) {
                 return e;
             }
             if (p->u->nodes[e].kind == N_MULTI) {
-                unexpected(p, "\";\"");
+                unexpected(p, END_OF_LINE);
                 return 0;
             }
             uint32_t n = leaf(p, N_ASSIGN);
@@ -1489,7 +1510,7 @@ static uint32_t parse_stmt(struct parser* p) {
     }
 }
 
-/* { stmt; stmt; } or { a b => stmt; }: the parameters are the lower words
+/* { stmt; stmt } or { a b => stmt }: the parameters are the lower words
  * before a "=>" right after the "{". */
 static uint32_t parse_block(struct parser* p) {
     if (!enter(p)) {
@@ -1521,7 +1542,7 @@ static uint32_t parse_block(struct parser* p) {
             p->stmt = i;
         }
         uint32_t s = parse_stmt(p);
-        if (s == 0 || expect(p, T_SEMI, "\";\"") == 0) {
+        if (s == 0 || !end_item(p)) {
             return 0;
         }
         append(p, &stmts, &tail, s);
@@ -1612,10 +1633,11 @@ static uint32_t parse_def(struct parser* p) {
         return 0;
     }
     if (kind(p) != T_SEMI) {
-        unexpected(p, "\";\"");
+        unexpected(p, END_OF_LINE);
         return 0;
     }
-    /* Decision: a comment on the line of the ";" is the definition's; the
+    /* Decision: a comment on the line of the ";", which is the line the
+     * definition ends on when its end is the ";", is the definition's; the
      * comments on the lines after it are the caller's to place. */
     uint32_t line = tok_at(p, p->pos)->line;
     p->pos++;

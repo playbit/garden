@@ -19,29 +19,29 @@
 -- types, and so are a buffer of each. A named type has no fields, and a
 -- named number is not added to another number, nor is a literal it cannot
 -- hold.
-type Msg = arr byte;
-type Note = arr byte;
-type Point = rec x int, y int;
-type Shape = enum Dot | Box w int;
-type Ptr = Point;
-type Kind = Shape;
-type Again = Msg;
-type Loop = buffer Loop;
-type Odd = opt Even;
-type Even = arr 2 Odd;
-type Next = opt link Node;
-type Node = rec next Next, v int;
-type Count = int;
-type Small = byte;
-fn bytes out wchan arr byte -> bool = send out (encode Point { 1, 2 });
-fn put v T, ch wchan T -> bool = send ch v;
+type Msg = arr byte
+type Note = arr byte
+type Point = rec x int, y int
+type Shape = enum Dot | Box w int
+type Ptr = Point
+type Kind = Shape
+type Again = Msg
+type Loop = buffer Loop
+type Odd = opt Even
+type Even = arr 2 Odd
+type Next = opt link Node
+type Node = rec next Next, v int
+type Count = int
+type Small = byte
+fn bytes out wchan arr byte -> bool = send out (encode Point { 1, 2 })
+fn put v T, ch wchan T -> bool = send ch v
 fn main = {
-  let out, inbox = endpoint Msg;
-  try bytes (clone out);
-  try put (encode Point { 3, 4 }) out;
-};
-fn note m Msg -> Note = m;
-fn all xs buffer Msg -> buffer arr byte = xs;
-fn make -> Msg = Msg { };
-fn more c Count, n int -> Count = c + n;
-fn big -> Small = 300;
+  let out, inbox = endpoint Msg
+  try bytes (clone out)
+  try put (encode Point { 3, 4 }) out
+}
+fn note m Msg -> Note = m
+fn all xs buffer Msg -> buffer arr byte = xs
+fn make -> Msg = Msg { }
+fn more c Count, n int -> Count = c + n
+fn big -> Small = 300

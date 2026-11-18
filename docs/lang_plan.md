@@ -459,7 +459,7 @@ plus the parser's message for a keyword in the way. Nothing under
   read into temporaries and before they are stored, so the
   write-before-read guarantee of A5 holds and a named field built in
   place is never cleared under its own read (`lang/cexpr.c`,
-  `cons_zero`). `const NAME T = e;`: `T` a scalar or `arr byte`, `e`
+  `cons_zero`). `const NAME T = e`: `T` a scalar or `arr byte`, `e`
   literals, constants and operators, folded in `lang/const.c` with
   checked arithmetic in `T` (an overflow, a division by zero and a value
   that is not constant are `E010`, a cycle through constants and globals
@@ -500,7 +500,7 @@ Done. `print` writes its text with one `WRITE`, where a `WRITE` per
 argument, and per sign and digits in a printer, would cost a doorbell
 each. Nothing under `cell/` or `sv/` changed.
 
-- **Builds:** `print a b c;` evaluates its arguments in order, each into
+- **Builds:** `print a b c` evaluates its arguments in order, each into
   a temporary as a call's are, so a suspension or a call inside a later
   one happens before anything is formatted and changes nothing an earlier
   one named; then the prelude's printers format each into `printbuf`, a
@@ -769,7 +769,7 @@ A8g's first change, built, A8e, A8g's second: a namespace is bound at a
 
 Done.
 
-- **Builds:** `persist name T;` with no capacity, for any `T` that may
+- **Builds:** `persist name T` with no capacity, for any `T` that may
   persist: no `ref`, `view` or handle at any depth (`E024`), a zero
   value (`E033`) and, for a fixed-size `T`, a value an entry holds
   (`E033`); a `link` too, since the read checks each lands on a value of
@@ -784,7 +784,7 @@ Done.
   program's own cell, a root with no entry its zero value, an entry of
   another type, size or version, or whose bytes are not a value of the
   type, the end of the cell with a line that names the root; the root
-  static data, read and written as a global is. `commit a b;`, a builtin
+  static data, read and written as a global is. `commit a b`, a builtin
   statement of one or more roots by name: one transaction of the table,
   then `COMMIT` of the store's space with `SYNC`. Refused at build,
   naming the step: a root whose type is not fixed-size (A8b, since
@@ -803,7 +803,7 @@ Done.
   spawn and an initializer that reach a root (until A8g), and the
   capacity form,
   which no longer parses; a growable root's build was one until A8b.
-- **Deletes:** the capacity form, `persist doc Doc 4;`. Keeps the C
+- **Deletes:** the capacity form, `persist doc Doc 4`. Keeps the C
   `tests/counter` and `tests/uncommitted`, which test `sv`'s heap, which
   no root uses.
 - **Measured:** nothing on the cell-to-`sv` path: a program with no root
@@ -937,7 +937,7 @@ start.
   start, which is a word of the start and a bit in what a cell is told
   at its start; where an object's schema lies; and whether an entry of
   version 1 is still read, nothing being released.
-- **Observable:** `type User = rec name str, age int;` committed, then
+- **Observable:** `type User = rec name str, age int` committed, then
   `rec name str, age int deprecated, born int, email str` reads it with
   `born` 0 and `email` `""`; the first program, started again on what
   the second committed, reads `name` and `age` and commits, and the
@@ -959,7 +959,7 @@ After A8g's first change, since the binding is made at a `spawn`. A
 namespace has one writer, and a reader sees it as it was committed at
 its start (lang.md 3).
 
-- **Builds:** `persist name T in namespace;`; the binary's list of the
+- **Builds:** `persist name T in namespace`; the binary's list of the
   namespaces it needs, each as read or as written, by whether the
   program commits a root in it; the binding at a `spawn`, a clone of
   the spawner's own table, which reads; the read of such a root at the
@@ -1183,7 +1183,7 @@ The design is docs/lang.md 3, "Slices". Three steps.
   run of slots, the buffer's elements and the slices', and the count of
   dead elements in the object's header (docs/store.md, "A persistent
   root's object").
-- **Observable:** `persist user User;` with `name str, age int, email
+- **Observable:** `persist user User` with `name str, age int, email
   str` keeps a name longer than 15 bytes from boot to boot, takes a
   longer one, and reaches another instance through `garden link` with a
   replicator; a `str` field added at the record's end reads `""` once

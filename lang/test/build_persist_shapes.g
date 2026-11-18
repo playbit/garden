@@ -20,16 +20,16 @@ type Scalars = rec
   h u16,
   i u32,
   j u64,
-  k f32;
-type Shape = enum Dot | Small b byte | Wide w int, flag bool | Pair x i16, y f32;
-type Node = rec v int, next opt link Node, back opt link Node;
-type Inner = rec x byte, y i32;
-type Outer = rec tag byte, inner Inner, after byte, maybe opt Inner, none Empty;
+  k f32
+type Shape = enum Dot | Small b byte | Wide w int, flag bool | Pair x i16, y f32
+type Node = rec v int, next opt link Node, back opt link Node
+type Inner = rec x byte, y i32
+type Outer = rec tag byte, inner Inner, after byte, maybe opt Inner, none Empty
 type User = rec
   name buffer 16 byte,
   age int deprecated,
   born int,
-  email buffer 8 byte;
+  email buffer 8 byte
 type All = rec
   s Scalars,
   shape Shape,
@@ -37,19 +37,19 @@ type All = rec
   head opt link Node,
   outer arr 3 Outer,
   user User,
-  hash prog arr byte;
-type Doc = rec id int, users buffer User;
-persist all All;
-persist doc Doc;
-persist bytes arr byte;
-persist shape packed Shape;
+  hash prog arr byte
+type Doc = rec id int, users buffer User
+persist all All
+persist doc Doc
+persist bytes arr byte
+persist shape packed Shape
 fn main = {
-  let a = all.user.age;
-  let u = all.user;
-  var v = User { name = all.user.name, born = all.user.born + a };
-  v = u;
-  all.user = v;
-  match all.shape { Dot => print "dot\n"; Small b => print b "\n"; Wide w flag => print w "\n"; Pair x y => print x "\n"; };
-  push doc.users User { born = 1 };
-  commit all doc bytes shape;
-};
+  let a = all.user.age
+  let u = all.user
+  var v = User { name = all.user.name, born = all.user.born + a }
+  v = u
+  all.user = v
+  match all.shape { Dot => print "dot\n"; Small b => print b "\n"; Wide w flag => print w "\n"; Pair x y => print x "\n" }
+  push doc.users User { born = 1 }
+  commit all doc bytes shape
+}

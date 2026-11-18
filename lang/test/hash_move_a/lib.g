@@ -1,6 +1,6 @@
 -- hash_move_a and hash_move_b are one tree but for the namespace of Pair
 -- and sum, lib here and util there: app.main's code hash is one.
 
-type Pair = rec a int, b int;
+type Pair = rec a int, b int
 
-fn sum p Pair -> int = p.a + p.b;
+fn sum p Pair -> int = p.a + p.b

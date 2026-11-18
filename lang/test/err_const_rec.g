@@ -22,29 +22,29 @@
 -- prog field given what is no prog, a function by its bare name, or a
 -- prog that is no prog f; a value that is no construction, or one of
 -- another rec.
-type Card = rec name buffer 8 byte, n i8, main prog arr byte;
-type Pad = rec b byte;
-type Fixed = rec n int, xs arr 2 int;
-type Nest = rec inner Card;
-type Wide = rec words buffer 4 int;
-fn worker = exit 0;
-global count i8 = 3;
-global given prog arr byte;
-fn mk -> str = "x";
-const TOOLONG str = "far too long";
-const GOOD Card = Card { name = "good", n = 1, main = prog worker };
-const LONG Card = Card { name = "far too long" };
-const LONGER Card = Card { name = TOOLONG };
-const ESCAPE Card = Card { name = "a\qb" };
-const CALLED Card = Card { name = mk () };
-const FIX Fixed = Fixed { n = 1 };
-const NEST Nest = Nest { };
-const WIDE Wide = Wide { };
-const CALL Card = Card { n = i8 (clock ()) };
-const GLOB Card = Card { n = count };
-const OVER Card = Card { n = 100 + 100 };
-const NOPROG Card = Card { main = 3 };
-const BARE Card = Card { main = worker };
-const HELD Card = Card { main = given };
-const COPY Card = GOOD;
-const OTHER Card = Pad { b = 1 };
+type Card = rec name buffer 8 byte, n i8, main prog arr byte
+type Pad = rec b byte
+type Fixed = rec n int, xs arr 2 int
+type Nest = rec inner Card
+type Wide = rec words buffer 4 int
+fn worker = exit 0
+global count i8 = 3
+global given prog arr byte
+fn mk -> str = "x"
+const TOOLONG str = "far too long"
+const GOOD Card = Card { name = "good", n = 1, main = prog worker }
+const LONG Card = Card { name = "far too long" }
+const LONGER Card = Card { name = TOOLONG }
+const ESCAPE Card = Card { name = "a\qb" }
+const CALLED Card = Card { name = mk () }
+const FIX Fixed = Fixed { n = 1 }
+const NEST Nest = Nest { }
+const WIDE Wide = Wide { }
+const CALL Card = Card { n = i8 (clock ()) }
+const GLOB Card = Card { n = count }
+const OVER Card = Card { n = 100 + 100 }
+const NOPROG Card = Card { main = 3 }
+const BARE Card = Card { main = worker }
+const HELD Card = Card { main = given }
+const COPY Card = GOOD
+const OTHER Card = Pad { b = 1 }

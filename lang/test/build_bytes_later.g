@@ -15,18 +15,18 @@
 -- when its values do. A program's boot channel has one message type. m
 -- and p spawn, so they suspend and are inlined into main, whose refusals
 -- come before those of the functions it calls.
-type Doc = rec items buffer int;
-type Gift = rec m cap Memory;
-type Held = rec t task int;
-fn one -> int = 1;
-fn held t task int = { };
-fn far docs rchan Doc = { };
-fn f = { let a, b = endpoint Doc; };
-fn g = { let a, b = endpoint Held; };
-fn h b str = { let d = decode Doc b; };
-fn k b str = { let g = decode Gift b; };
-fn m = { let t = go one; let c = try spawn held t; };
-fn p = { let tx, rx = channel Doc; let c = try spawn far rx; };
-fn q = { let a, b = endpoint int; };
-fn r = { let a, b = endpoint bool; };
-fn main = { f (); g (); h "x"; k "x"; m (); p (); q (); r (); exit 0; };
+type Doc = rec items buffer int
+type Gift = rec m cap Memory
+type Held = rec t task int
+fn one -> int = 1
+fn held t task int = { }
+fn far docs rchan Doc = { }
+fn f = { let a, b = endpoint Doc }
+fn g = { let a, b = endpoint Held }
+fn h b str = { let d = decode Doc b }
+fn k b str = { let g = decode Gift b }
+fn m = { let t = go one; let c = try spawn held t }
+fn p = { let tx, rx = channel Doc; let c = try spawn far rx }
+fn q = { let a, b = endpoint int }
+fn r = { let a, b = endpoint bool }
+fn main = { f (); g (); h "x"; k "x"; m (); p (); q (); r (); exit 0 }

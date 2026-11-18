@@ -19,25 +19,25 @@ stacks 0
 fn c.side none
 $ hash a.total
 = 0
-d927e6e2873c48d95b22a798021b864c79865fc284974a0a4353c3653e8d1af9 7efe1f2b9faf4b7ce2ecd16506299702a18cb85040b41af7c68782080d6082c3 a.total
+4ad76bfd13b1688a084ac6d7cbffe5cdb9ab7d92ac2d5d84b574f750df285cd9 7efe1f2b9faf4b7ce2ecd16506299702a18cb85040b41af7c68782080d6082c3 a.total
 $ hash b.total
 = 0
-82da03983842353adf4b8e2618e7bb5982df2a9aa63fa48096b17ced60f6f8c0 7efe1f2b9faf4b7ce2ecd16506299702a18cb85040b41af7c68782080d6082c3 b.total
+18fe89dbc888c936e36a9533b555ba627e3f8457165a6ec65488303bfd963271 7efe1f2b9faf4b7ce2ecd16506299702a18cb85040b41af7c68782080d6082c3 b.total
 $ hash c.total
 = 0
-16846a87370948cd17a65ae0af9f8fd465b83577cd5c681e4c83406de95c701e 7efe1f2b9faf4b7ce2ecd16506299702a18cb85040b41af7c68782080d6082c3 c.total
+66e8fe53ca564168c43ef2cbec53fc3f580979a69bb77340bf60c2058c07007e 7efe1f2b9faf4b7ce2ecd16506299702a18cb85040b41af7c68782080d6082c3 c.total
 $ hash a.other
 = 0
-0b174e6cb38a431bb7aa5d2c3503b4fec54394580d9eeabeb07245793c509937 c68816371b53bdffdff383d774ce4b2d626b3fff8829bd6fd0a76d8e55be2a8e a.other
+006502fc9a22f2bda7c14ef2ec6cc1c480ea711963cb6cf7fb4a05effbf7da61 c68816371b53bdffdff383d774ce4b2d626b3fff8829bd6fd0a76d8e55be2a8e a.other
 $ hash fold
 = 0
-12118cbbd705bdab3f0e185857317c57d1b16d952bda2285c9953c40cbf7f0dc - fold
+412984363659751e986d596c4addc57c0af5fa376c940558e484336afe4d6f7e - fold
 $ full c.total
 = 0
 fn total n int -> int = {
-  var count = 0;
-  for i in 0..n { count = count + i; };
-  count + @fold n 0 { acc k => acc + k; };
-};
+  var count = 0
+  for i in 0..n { count = count + i }
+  count + @fold n 0 { acc k => acc + k }
+}
 $ fmt
 = 0

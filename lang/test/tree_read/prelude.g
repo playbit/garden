@@ -2,4 +2,4 @@
 -- second sentence, which a listing leaves out.
 
 -- One for all.
-fn base -> int = 1;
+fn base -> int = 1

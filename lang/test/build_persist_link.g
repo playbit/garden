@@ -11,18 +11,18 @@
 -- the shelf is committed with its head on the third item, then emptied
 -- with the head left there, and the second commit ends the cell before
 -- anything of it is written. The next start reads the first.
-type Item = rec key int, next opt link Item;
-type Shelf = rec list buffer 3 Item, head opt link Item;
-persist shelf Shelf;
+type Item = rec key int, next opt link Item
+type Shelf = rec list buffer 3 Item, head opt link Item
+persist shelf Shelf
 fn main = {
-  if let h = shelf.head then print "head " h.key "\n";
-  shelf.list = buffer 3 Item;
-  push shelf.list Item { 1, None };
-  push shelf.list Item { 2, None };
-  shelf.head = push shelf.list Item { 3, None };
-  commit shelf;
-  print "committed\n";
-  shelf.list = buffer 3 Item;
-  commit shelf;
-  exit 0;
-};
+  if let h = shelf.head then print "head " h.key "\n"
+  shelf.list = buffer 3 Item
+  push shelf.list Item { 1, None }
+  push shelf.list Item { 2, None }
+  shelf.head = push shelf.list Item { 3, None }
+  commit shelf
+  print "committed\n"
+  shelf.list = buffer 3 Item
+  commit shelf
+  exit 0
+}

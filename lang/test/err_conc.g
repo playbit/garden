@@ -4,6 +4,6 @@
 -- The concurrency forms the checker refuses (lang.md 4 and 5): a select
 -- with no cases, sleep until sv has a timer op, a channel whose count is
 -- not a literal or a constant.
-fn f = { select { }; };
-fn g = { sleep 10; };
-fn h n int = { let tx, rx = channel int n; };
+fn f = { select { }; }
+fn g = { sleep 10; }
+fn h n int = { let tx, rx = channel int n; }

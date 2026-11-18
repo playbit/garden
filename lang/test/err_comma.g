@@ -15,21 +15,21 @@
 -- token, the rule. A function's two results are "a, b" too, and check
 -- (two, three); values that are taken hold a value each, which a call of
 -- none does not (taken, in both branches), nor a block that panics (panics).
-persist a int;
-persist b int;
-fn two x int -> int, int = { let y = x + 1; x, y; };
-fn three x int -> int, int = if x > 0 then { x, 1; } else { 0, x; };
-fn note x int = { print x; };
-fn taken = { let u, v = if a > 0 then { note a, b; } else { note b, a; }; print v; };
-fn panics x int -> int, int = if x > 0 then { { panic "no"; }, 1; } else { 0, x; };
+persist a int
+persist b int
+fn two x int -> int, int = { let y = x + 1; x, y; }
+fn three x int -> int, int = if x > 0 then { x, 1; } else { 0, x; }
+fn note x int = { print x; }
+fn taken = { let u, v = if a > 0 then { note a, b; } else { note b, a; }; print v; }
+fn panics x int -> int, int = if x > 0 then { { panic "no"; }, 1; } else { 0, x; }
 fn main = {
-  let p, q = two 1;
-  let r, s = three p;
-  commit a, b;
-  print "a = " a, b;
-  print "a = ", a + 1;
-  let tx, rx = channel int;
-  drop tx, rx;
-  if q == r then { commit a, b; };
-  commit a, b;
-};
+  let p, q = two 1
+  let r, s = three p
+  commit a, b
+  print "a = " a, b
+  print "a = ", a + 1
+  let tx, rx = channel int
+  drop tx, rx
+  if q == r then { commit a, b; }
+  commit a, b
+}

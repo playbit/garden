@@ -205,7 +205,7 @@ static int def_text(const struct mdef* d, int short_form, char* out, size_t max)
                    out + n,
                    max - (size_t)n,
                    "type %s = rec name buffer 64 byte, about buffer 256 byte, main prog arr "
-                   "byte;\n",
+                   "byte\n",
                    d->name);
     }
     if (d->kind == K_APP) {
@@ -220,7 +220,7 @@ static int def_text(const struct mdef* d, int short_form, char* out, size_t max)
             n += snprintf(out + n, max - (size_t)n, ", main = prog ");
             n += ref_text(d, 0, short_form, out + n, max - (size_t)n);
         }
-        return n + snprintf(out + n, max - (size_t)n, " };\n");
+        return n + snprintf(out + n, max - (size_t)n, " }\n");
     }
     if (d->kind == K_PROG) {
         n += snprintf(
@@ -233,7 +233,7 @@ static int def_text(const struct mdef* d, int short_form, char* out, size_t max)
         n += ref_text(d, i, short_form, out + n, max - (size_t)n);
         n += snprintf(out + n, max - (size_t)n, " ()");
     }
-    n += snprintf(out + n, max - (size_t)n, "%s;\n", d->kind == K_PROG && d->refs ? ")" : "");
+    n += snprintf(out + n, max - (size_t)n, "%s\n", d->kind == K_PROG && d->refs ? ")" : "");
     return n;
 }
 
@@ -865,20 +865,20 @@ static void refusals(void) {
     uint8_t after[32];
     root_now(before);
     expect(graph_put(&ga, "work", "a", "fn = ;\n", 7, NULL), 1, "a text that does not parse");
-    const char* twice = "fn z1 -> int = 1;\nfn z1 -> int = 2;\n";
+    const char* twice = "fn z1 -> int = 1\nfn z1 -> int = 2\n";
     expect(
         graph_put(&ga, "work", "a", twice, (uint32_t)strlen(twice), NULL),
         1,
         "a name twice in a text");
     if (m.ns[2].present) {
-        const char* clash = "fn b -> int = 1;\n";
+        const char* clash = "fn b -> int = 1\n";
         expect(
             graph_put(&ga, "work", "a", clash, (uint32_t)strlen(clash), NULL),
             1,
             "a definition named as a namespace");
     }
     expect(
-        graph_put(&ga, "work", "a", "fn y -> int = 1;\n", 17, "nothing"), 2, "a put after nothing");
+        graph_put(&ga, "work", "a", "fn y -> int = 1\n", 16, "nothing"), 2, "a put after nothing");
     expect(graph_delete(&ga, "work", "nothing.here"), 2, "a delete of nothing");
     expect(graph_commit(&ga, "nobody", "x", ""), 2, "a commit of no session");
     expect(graph_open(&ga, "main", "work"), 2, "a session's name twice");
@@ -1717,16 +1717,15 @@ static void order_is(const char* where, const char* want_order, const char* what
 }
 
 static void directed(void) {
-    const char* abcd =
-        "fn a -> int = 1;\n\nfn b -> int = 2;\n\nfn c -> int = 3;\n\nfn d -> int = 4;\n";
-    char hx[65];
-    char hy[65];
-    char first[65];
+    const char* abcd = "fn a -> int = 1\n\nfn b -> int = 2\n\nfn c -> int = 3\n\nfn d -> int = 4\n";
+    char        hx[65];
+    char        hy[65];
+    char        first[65];
     /* each side adds three at the end: each side's three together, the
      * lower head's first, one commit both ways */
-    branch("fn a -> int = 1;\n\nfn b -> int = 2;\n");
-    put_x("sx", "fn p -> int = 5;\n\nfn q -> int = 6;\n\nfn r -> int = 7;\n");
-    put_x("sy", "fn u -> int = 8;\n\nfn v -> int = 9;\n\nfn w -> int = 10;\n");
+    branch("fn a -> int = 1\n\nfn b -> int = 2\n");
+    put_x("sx", "fn p -> int = 5\n\nfn q -> int = 6\n\nfn r -> int = 7\n");
+    put_x("sy", "fn u -> int = 8\n\nfn v -> int = 9\n\nfn w -> int = 10\n");
     commit_both();
     hex_of(dir_kx, hx);
     hex_of(dir_ky, hy);
@@ -1744,16 +1743,16 @@ static void directed(void) {
     /* one side moves a definition the other edits: the edit in the new place */
     branch(abcd);
     expect(graph_place(&ga, "sx", "x.a", "c"), 0, "a place");
-    put_x("sy", "fn a -> int = 11;\n");
+    put_x("sy", "fn a -> int = 11\n");
     commit_both();
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, NULL), 0, "a move and an edit");
     index_is_scan("x");
     order_is("x", "b2 c3 a11 d4", "a move and an edit");
     /* the price: an entry put after one the other side moved stays */
-    branch("fn a -> int = 1;\n\nfn b -> int = 2;\n\nfn c -> int = 3;\n");
+    branch("fn a -> int = 1\n\nfn b -> int = 2\n\nfn c -> int = 3\n");
     expect(graph_place(&ga, "sx", "x.a", "c"), 0, "a move to the end");
-    expect(graph_put(&ga, "sy", "x", "fn z -> int = 9;\n", 17, "a"), 0, "a put after a");
+    expect(graph_put(&ga, "sy", "x", "fn z -> int = 9\n", 16, "a"), 0, "a put after a");
     commit_both();
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, NULL), 0, "a move and a put after it");
@@ -1762,8 +1761,8 @@ static void directed(void) {
     /* one definition edited differently: a conflict by name; a session
      * aborted takes its conflicts with it */
     branch(abcd);
-    put_x("sx", "fn b -> int = 20;\n");
-    put_x("sy", "fn b -> int = 21;\n");
+    put_x("sx", "fn b -> int = 20\n");
+    put_x("sy", "fn b -> int = 21\n");
     commit_both();
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, NULL), 1, "two edits of one definition");
@@ -1779,10 +1778,10 @@ static void directed(void) {
     expect(graph_merge(&ga, "mg", "main", NULL), 2, "a merge into a session's name");
     /* a comment changed on one side of a namespace the other deleted: the
      * namespace gone from the merge, its conflict kept so by a delete */
-    branch("-- about x\n\nfn a -> int = 1;\n");
+    branch("-- about x\n\nfn a -> int = 1\n");
     expect(graph_delete(&ga, "sx", "x.a"), 0, "a delete");
     expect(graph_delete(&ga, "sx", "x"), 0, "the namespace's delete");
-    const char* changed = "-- about x, changed\n\nfn a -> int = 1;\n";
+    const char* changed = "-- about x, changed\n\nfn a -> int = 1\n";
     expect(
         graph_replace(&ga, "sy", "x", changed, (uint32_t)strlen(changed)),
         0,
@@ -1802,19 +1801,19 @@ static void directed(void) {
     /* a clean merge that does not check commits nothing */
     branch(abcd);
     expect(graph_delete(&ga, "sx", "x.a"), 0, "a delete");
-    put_x("sy", "fn e -> int = @x.a ();\n");
+    put_x("sy", "fn e -> int = @x.a ()\n");
     commit_both();
     hex_of(dir_ky, hy);
     order_of("x", first, sizeof first);
     expect(graph_merge(&ga, "x", hy, NULL), 1, "a merge that does not check");
     order_is("x", first, "a merge that does not check leaves the ref");
     /* a bare name the merge reads otherwise: rebound */
-    branch("fn a -> int = 1;\n");
+    branch("fn a -> int = 1\n");
     expect(
-        graph_put(&ga, "sx", "", "fn push xs ref buffer int, x int = { };\n", 40, NULL),
+        graph_put(&ga, "sx", "", "fn push xs ref buffer int, x int = { }\n", 39, NULL),
         0,
         "a push");
-    put_x("sy", "fn grow = { var v = buffer int; push v 1; };\n");
+    put_x("sy", "fn grow = { var v = buffer int; push v 1 }\n");
     commit_both();
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, "mg"), 3, "a rebound name");
@@ -1911,7 +1910,7 @@ static void meet_case(void) {
     /* a's main, which b has not: b's is made by a fast-forward */
     expect(graph_open(&ga, "main", "w"), 0, "a's session");
     {
-        const char* t = "fn a -> int = 1;\n\nfn b -> int = 2;\n";
+        const char* t = "fn a -> int = 1\n\nfn b -> int = 2\n";
         expect(graph_replace(&ga, "w", "x", t, (uint32_t)strlen(t)), 0, "a's text");
     }
     expect(graph_commit(&ga, "w", "base", "graphtest"), 0, "a's first commit");
@@ -1921,8 +1920,8 @@ static void meet_case(void) {
     /* a commit on each, of different definitions: one head on both, the
      * automatic commit, which both make alike (acceptance 4) */
     expect(graph_open(&gb, "main", "w"), 0, "b's session");
-    put_on(&ga, "w", "fn a -> int = 10;\n");
-    put_on(&gb, "w", "fn b -> int = 20;\n");
+    put_on(&ga, "w", "fn a -> int = 10\n");
+    put_on(&gb, "w", "fn b -> int = 20\n");
     expect(graph_commit(&ga, "w", "a's", "graphtest"), 0, "a's commit");
     expect(graph_commit(&gb, "w", "b's", "graphtest"), 0, "b's commit");
     link_meet(0, 0, "a clean meet");
@@ -1935,8 +1934,8 @@ static void meet_case(void) {
     expect(graph_abort(&gb, "w"), 0, "b's session dropped");
     expect(graph_open(&ga, "main", "w"), 0, "a's session again");
     expect(graph_open(&gb, "main", "w"), 0, "b's session again");
-    put_on(&ga, "w", "fn a -> int = 100;\n");
-    put_on(&gb, "w", "fn a -> int = 200;\n");
+    put_on(&ga, "w", "fn a -> int = 100\n");
+    put_on(&gb, "w", "fn a -> int = 200\n");
     expect(graph_commit(&ga, "w", "a's", "graphtest"), 0, "a's conflicting commit");
     expect(graph_commit(&gb, "w", "b's", "graphtest"), 0, "b's conflicting commit");
     link_meet(3, 3, "a meet that conflicts");
@@ -1949,15 +1948,15 @@ static void meet_case(void) {
     main_of(&ga, hb);
     need(memcmp(ha, hb, 32) == 0, "a waiting merge session keeps its ref as it was");
     /* each side resolves alike: one head again */
-    put_on(&ga, "merge-main", "fn a -> int = 300;\n");
-    put_on(&gb, "merge-main", "fn a -> int = 300;\n");
+    put_on(&ga, "merge-main", "fn a -> int = 300\n");
+    put_on(&gb, "merge-main", "fn a -> int = 300\n");
     expect(graph_commit(&ga, "merge-main", "resolved", "graphtest"), 0, "a's resolution");
     expect(graph_commit(&gb, "merge-main", "resolved", "graphtest"), 0, "b's resolution");
     link_meet(0, 0, "a meet of two resolutions");
     need(heads_one(), "one head after both resolve");
     order_is("main", "a300 b20", "the resolution");
     /* a meet after that drops the merge session the commit left */
-    put_on(&ga, "w", "fn b -> int = 21;\n");
+    put_on(&ga, "w", "fn b -> int = 21\n");
     expect(graph_commit(&ga, "w", "a's again", "graphtest"), 0, "a's commit after the resolution");
     link_meet(0, 0, "a meet after the resolution");
     need(heads_one(), "one head after a merge-main's commit");

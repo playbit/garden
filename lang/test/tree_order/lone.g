@@ -1,3 +1,3 @@
 --
 
-fn two -> int = 2;
+fn two -> int = 2

@@ -11,31 +11,31 @@
 -- run: counter frequency: 24000000 Hz
 
 fn main = {
-  write "hello from cell\n";
-  let freq = hz ();
-  if freq == 0 then panic "hello: CNTFRQ_EL0 is zero\n";
-  let n = 1000000;
-  let c0 = clock ();
-  let t0 = ticks ();
-  for i in 0..n { assert nop () == 0; };
-  let t1 = ticks ();
-  let c1 = clock ();
-  report "sync" n (t1 - t0) freq (c1 - c0) "per round trip";
-  let batches = 1000;
-  let size = 1000;
-  let c2 = clock ();
-  let t2 = ticks ();
-  for b in 0..batches { for i in 0..size { nop (); }; };
-  let t3 = ticks ();
-  let c3 = clock ();
-  report "batched" (batches * size) (t3 - t2) freq (c3 - c2) "per op";
-  print "counter frequency: " freq " Hz\n";
-  exit 0;
-};
+  write "hello from cell\n"
+  let freq = hz ()
+  if freq == 0 then panic "hello: CNTFRQ_EL0 is zero\n"
+  let n = 1000000
+  let c0 = clock ()
+  let t0 = ticks ()
+  for i in 0..n { assert nop () == 0 }
+  let t1 = ticks ()
+  let c1 = clock ()
+  report "sync" n (t1 - t0) freq (c1 - c0) "per round trip"
+  let batches = 1000
+  let size = 1000
+  let c2 = clock ()
+  let t2 = ticks ()
+  for b in 0..batches { for i in 0..size { nop () } }
+  let t3 = ticks ()
+  let c3 = clock ()
+  report "batched" (batches * size) (t3 - t2) freq (c3 - c2) "per op"
+  print "counter frequency: " freq " Hz\n"
+  exit 0
+}
 
-fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
+fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq
 
 fn report name str, ops int, ticks int, freq int, clock int, unit str = {
-  let t = ns ticks freq;
-  print name ": " ops " ops in " (t / 1000000) " ms (CLOCK says " (clock / 1000000) " ms): " (t / ops) " ns " unit "\n";
-};
+  let t = ns ticks freq
+  print name ": " ops " ops in " (t / 1000000) " ms (CLOCK says " (clock / 1000000) " ms): " (t / ops) " ns " unit "\n"
+}

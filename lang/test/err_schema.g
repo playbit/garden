@@ -16,13 +16,13 @@
 -- variable-size field is the last, so that every field and element is at
 -- a constant offset (A5). Early's capabilities come first, so its
 -- descriptor is fine, and a channel carries it whatever its size (A6b).
-type Loop = rec next Loop;
-type Bad = rec xs buffer 4 arr byte;
-type Two = rec a buffer int, b buffer int;
-type Nested = rec xs buffer buffer int;
-type Strs = rec xs buffer arr byte;
-type Early = rec ch cap Channel, m opt cap Memory, name arr byte;
-type Late = rec name arr byte, ch cap Channel;
-type Inside = enum Give c cap Any | Keep;
-fn f = { let a, b = channel Early; let c, d = channel Late; };
-fn g = { let c, d = channel Inside; };
+type Loop = rec next Loop
+type Bad = rec xs buffer 4 arr byte
+type Two = rec a buffer int, b buffer int
+type Nested = rec xs buffer buffer int
+type Strs = rec xs buffer arr byte
+type Early = rec ch cap Channel, m opt cap Memory, name arr byte
+type Late = rec name arr byte, ch cap Channel
+type Inside = enum Give c cap Any | Keep
+fn f = { let a, b = channel Early; let c, d = channel Late; }
+fn g = { let c, d = channel Inside; }

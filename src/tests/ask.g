@@ -12,16 +12,16 @@
 -- run: ask: 3 squared is 9
 -- run: ask: ok
 
-type Req = rec n int, reply wchan int;
+type Req = rec n int, reply wchan int
 
 fn main = {
-  let out, inbox = endpoint Req;
+  let out, inbox = endpoint Req
   for i in 1..4 {
-    let reply, answer = channel int 1;
-    try send out Req { i, reply };
-    let a = try recv answer;
-    assert a == i * i;
-    print "ask: " i " squared is " a "\n";
-  };
-  print "ask: ok\n";
-};
+    let reply, answer = channel int 1
+    try send out Req { i, reply }
+    let a = try recv answer
+    assert a == i * i
+    print "ask: " i " squared is " a "\n"
+  }
+  print "ask: ok\n"
+}

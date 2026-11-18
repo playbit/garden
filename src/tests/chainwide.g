@@ -17,39 +17,43 @@ type Entry = rec
   boot int,
   n int,
   prev opt link Entry,
-  weight int;
+  weight int
 
-type Chain = rec boots int, wide int, entries buffer Entry;
+type Chain = rec boots int, wide int, entries buffer Entry
 
-persist chain Chain;
+persist chain Chain
 
 -- How many entries the links reach from the last one back, each one less
 -- than the entry it is reached from.
 fn walk -> int = {
-  if chain.entries.len == 0 then return 0;
-  var count = 1;
-  var cur = ref chain.entries[chain.entries.len - 1];
+  if chain.entries.len == 0 then return 0
+  var count = 1
+  var cur = ref chain.entries[chain.entries.len - 1]
   loop {
-    if let p = cur.prev then { assert p.n == cur.n - 1; cur = p; count = count + 1; } else break;
-  };
-  count;
-};
+    if let p = cur.prev then {
+      assert p.n == cur.n - 1
+      cur = p
+      count = count + 1
+    } else break
+  }
+  count
+}
 
 fn weighed -> int = {
-  var count = 0;
-  for e in chain.entries { if e.weight != 0 then count = count + 1; };
-  count;
-};
+  var count = 0
+  for e in chain.entries { if e.weight != 0 then count = count + 1 }
+  count
+}
 
 fn main = {
-  chain.wide = chain.wide + 1;
-  print "chainwide: read back " chain.entries.len " entries of " chain.boots " boots, " (walk ()) " walked back by their links, " (weighed ()) " weighed, " chain.wide " start of this form\n";
-  chain.boots = chain.boots + 1;
+  chain.wide = chain.wide + 1
+  print "chainwide: read back " chain.entries.len " entries of " chain.boots " boots, " (walk ()) " walked back by their links, " (weighed ()) " weighed, " chain.wide " start of this form\n"
+  chain.boots = chain.boots + 1
   for i in 0..1000 {
-    let n = chain.entries.len;
-    let e = push chain.entries Entry { chain.boots, n, None, 1 };
-    if n > 0 then e.prev = ref chain.entries[n - 1];
-  };
-  commit chain;
-  print "chainwide: boot " chain.boots " committed, " chain.entries.len " entries\n";
-};
+    let n = chain.entries.len
+    let e = push chain.entries Entry { chain.boots, n, None, 1 }
+    if n > 0 then e.prev = ref chain.entries[n - 1]
+  }
+  commit chain
+  print "chainwide: boot " chain.boots " committed, " chain.entries.len " entries\n"
+}

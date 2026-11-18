@@ -1,3 +1,3 @@
 -- lib.arr: another.
 
-fn first n int -> int = n + 1;
+fn first n int -> int = n + 1

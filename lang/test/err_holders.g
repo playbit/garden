@@ -13,27 +13,27 @@
 -- ref of a slice is none, since a slice is passed as itself; a channel
 -- of a holder waits for A12c. A buffer's trim, and a whole new buffer,
 -- shrink it under a slice borrowed from it.
-type User = rec name str, age int;
-type Tag = enum Name n str | None2;
-type Mixed = rec name str, data arr byte;
-fn o x opt str = { };
-fn e x Tag = { };
-fn a x arr str = { };
-fn b x buffer 4 str = { };
-fn m x Mixed = { };
-fn r x ref str = { };
-fn s = { let tx, rx = channel User; };
+type User = rec name str, age int
+type Tag = enum Name n str | None2
+type Mixed = rec name str, data arr byte
+fn o x opt str = { }
+fn e x Tag = { }
+fn a x arr str = { }
+fn b x buffer 4 str = { }
+fn m x Mixed = { }
+fn r x ref str = { }
+fn s = { let tx, rx = channel User; }
 fn t = {
-  var users = buffer User;
-  push users User { name = "a name past fifteen bytes", age = 1 };
-  let n = users[0].name;
-  trim users;
-  print n "\n";
-};
+  var users = buffer User
+  push users User { name = "a name past fifteen bytes", age = 1 }
+  let n = users[0].name
+  trim users
+  print n "\n"
+}
 fn w = {
-  var users = buffer User;
-  push users User { name = "a name past fifteen bytes", age = 1 };
-  let n = users[0].name;
-  users = buffer User;
-  print n "\n";
-};
+  var users = buffer User
+  push users User { name = "a name past fifteen bytes", age = 1 }
+  let n = users[0].name
+  users = buffer User
+  print n "\n"
+}

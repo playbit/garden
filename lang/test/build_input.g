@@ -13,16 +13,16 @@ type Record = rec
   x i32,
   y i32,
   reserved u32,
-  time u64;
-type Boot = rec kind u32, input opt cap Input;
+  time u64
+type Boot = rec kind u32, input opt cap Input
 fn main = {
-  let out, boot = endpoint Boot;
-  let records = inputs Record;
-  let m = try recv boot;
-  assert m.input;
+  let out, boot = endpoint Boot
+  let records = inputs Record
+  let m = try recv boot
+  assert m.input
   for i in 0..2 {
-    let r = try recv records;
-    print r.kind " " r.code " " r.value " " r.x " " r.y "\n";
-  };
-  exit 0;
-};
+    let r = try recv records
+    print r.kind " " r.code " " r.value " " r.x " " r.y "\n"
+  }
+  exit 0
+}

@@ -1,3 +1,3 @@
 -- app.deep.inner: the counts' namespace.
 
-const K int = 4;
+const K int = 4

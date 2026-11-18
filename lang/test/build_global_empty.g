@@ -5,15 +5,15 @@
 -- emit_globals): after an earlier global's initializer wrote into it, and
 -- a global of an opt of it is Some.
 fn setup k int -> int = {
-  a[0] = 7;
-  push b 5;
-  k;
-};
-global n int = setup 1;
-global a arr 4 int = arr 4 int;
-global b buffer 4 int = buffer 4 int;
-global o opt arr 4 int = arr 4 int;
+  a[0] = 7
+  push b 5
+  k
+}
+global n int = setup 1
+global a arr 4 int = arr 4 int
+global b buffer 4 int = buffer 4 int
+global o opt arr 4 int = arr 4 int
 fn main = {
-  print n " " a[0] " " b.len " " (if o then 1 else 0) "\n";
-  exit 0;
-};
+  print n " " a[0] " " b.len " " (if o then 1 else 0) "\n"
+  exit 0
+}

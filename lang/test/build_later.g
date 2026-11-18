@@ -7,7 +7,7 @@
 -- a placed global, a raw fn and at (A9), and a call of a function declared
 -- without a body. The growable, coroutine, actor and persistent refusals
 -- are on the check tests that use them.
-global placed int align 8;
-fn declared -> int;
-raw fn flush = asm "dsb ishst";
-fn main = { let x = declared (); flush (); let r = at 0x7FFF0000 int; exit x; };
+global placed int align 8
+fn declared -> int
+raw fn flush = asm "dsb ishst"
+fn main = { let x = declared (); flush (); let r = at 0x7FFF0000 int; exit x }

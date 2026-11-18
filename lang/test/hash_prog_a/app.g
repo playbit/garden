@@ -3,6 +3,12 @@
 -- function a prog names is a program, counted once however many name it,
 -- main among them.
 
-fn worker = exit 1;
-fn starter = { let p = prog worker; let q = prog worker; let r = prog main; };
-fn main = exit 0;
+fn worker = exit 1
+
+fn starter = {
+  let p = prog worker
+  let q = prog worker
+  let r = prog main
+}
+
+fn main = exit 0

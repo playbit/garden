@@ -1,2 +1,2 @@
-fn main = { exit (scene ()); };
-fn scene -> int = 1;
+fn main = { exit (scene ()) }
+fn scene -> int = 1

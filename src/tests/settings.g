@@ -7,11 +7,11 @@
 -- run: settings: start 1, brush.size 0.5
 -- run: settings: start 2, brush.size 1.0, on the next boot
 
-persist starts int;
+persist starts int
 
 fn main = {
-  starts = starts + 1;
-  brush.size = brush.size + 0.5;
-  commit starts brush.size;
-  print "settings: start " starts ", brush.size " brush.size "\n";
-};
+  starts = starts + 1
+  brush.size = brush.size + 0.5
+  commit starts brush.size
+  print "settings: start " starts ", brush.size " brush.size "\n"
+}

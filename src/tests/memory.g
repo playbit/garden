@@ -25,51 +25,55 @@
 -- run: memory: ok
 
 fn main = {
-  let m = try memcreate 1048576;
-  let bytes = try map m;
-  print "memory: " bytes.len " bytes mapped\n";
-  var v = bytes[0];
-  for i in 0..bytes.len { bytes[i] = v; v = v + 7; if v >= 240 then v = v - 240; };
-  v = bytes[0];
+  let m = try memcreate 1048576
+  let bytes = try map m
+  print "memory: " bytes.len " bytes mapped\n"
+  var v = bytes[0]
   for i in 0..bytes.len {
-    if bytes[i] != v then panic "memory: read back the wrong value\n";
-    v = v + 7;
-    if v >= 240 then v = v - 240;
-  };
-  print "memory: wrote and read back every byte\n";
-  let again = try map m;
-  if again.len != bytes.len then panic "memory: the second mapping has another size\n";
+    bytes[i] = v
+    v = v + 7
+    if v >= 240 then v = v - 240
+  }
+  v = bytes[0]
+  for i in 0..bytes.len {
+    if bytes[i] != v then panic "memory: read back the wrong value\n"
+    v = v + 7
+    if v >= 240 then v = v - 240
+  }
+  print "memory: wrote and read back every byte\n"
+  let again = try map m
+  if again.len != bytes.len then panic "memory: the second mapping has another size\n"
   for i in 0..again.len {
-    if again[i] != bytes[i] then panic "memory: the second mapping reads other bytes\n";
-  };
-  print "memory: the second mapping of the handle reads the same bytes\n";
-  if let x = memcreate 1048577 then panic "memory: memcreate took a size that is not whole pages\n";
-  if let x = memcreate 274877906944 then panic "memory: memcreate took more than its share holds\n";
-  print "memory: memcreate refused a size that is not whole pages, and one past its share\n";
-  let big = try memcreate 2162688;
-  let w = try map big;
-  w[0] = 11;
-  w[2097151] = 22;
-  w[2097152] = 33;
-  w[w.len - 1] = 44;
-  let other = clone big;
-  let r = try map other;
-  if r.len != 2162688 then panic "memory: the clone's mapping has another size\n";
-  if r[0] != 11 then panic "memory: the block's first byte reads wrong\n";
-  if r[2097151] != 22 then panic "memory: the block's last byte reads wrong\n";
-  if r[2097152] != 33 then panic "memory: the first page's first byte reads wrong\n";
-  if r[r.len - 1] != 44 then panic "memory: the last byte reads wrong\n";
-  print "memory: " r.len " bytes, a block and 16 pages, stored across the boundary and read back\n";
-  let wide = try memcreate 134217728;
-  var maps = 0;
-  var refused = false;
+    if again[i] != bytes[i] then panic "memory: the second mapping reads other bytes\n"
+  }
+  print "memory: the second mapping of the handle reads the same bytes\n"
+  if let x = memcreate 1048577 then panic "memory: memcreate took a size that is not whole pages\n"
+  if let x = memcreate 274877906944 then panic "memory: memcreate took more than its share holds\n"
+  print "memory: memcreate refused a size that is not whole pages, and one past its share\n"
+  let big = try memcreate 2162688
+  let w = try map big
+  w[0] = 11
+  w[2097151] = 22
+  w[2097152] = 33
+  w[w.len - 1] = 44
+  let other = clone big
+  let r = try map other
+  if r.len != 2162688 then panic "memory: the clone's mapping has another size\n"
+  if r[0] != 11 then panic "memory: the block's first byte reads wrong\n"
+  if r[2097151] != 22 then panic "memory: the block's last byte reads wrong\n"
+  if r[2097152] != 33 then panic "memory: the first page's first byte reads wrong\n"
+  if r[r.len - 1] != 44 then panic "memory: the last byte reads wrong\n"
+  print "memory: " r.len " bytes, a block and 16 pages, stored across the boundary and read back\n"
+  let wide = try memcreate 134217728
+  var maps = 0
+  var refused = false
   while !refused {
-    if maps > 4096 then panic "memory: map was never refused\n";
-    let c = clone wide;
-    if let window = map c then maps = maps + 1 else refused = true;
-    drop c;
-  };
-  print "memory: map refused after " maps " mappings of 128 MiB\n";
-  print "memory: ok\n";
-  exit 0;
-};
+    if maps > 4096 then panic "memory: map was never refused\n"
+    let c = clone wide
+    if let window = map c then maps = maps + 1 else refused = true
+    drop c
+  }
+  print "memory: map refused after " maps " mappings of 128 MiB\n"
+  print "memory: ok\n"
+  exit 0
+}

@@ -12,13 +12,13 @@
 -- else: not where a name is defined or bound, not before a primitive type,
 -- a field, a keyword or a number, not apart from its name, and not before
 -- a field's name in a construction.
-fn @f = 1;
-fn g x @int = 1;
-fn h = { let @x = 1; x; };
-fn i -> int = @ g;
-fn j -> int = @1;
-fn k -> int = g.@h;
+fn @f = 1
+fn g x @int = 1
+fn h = { let @x = 1; x; }
+fn i -> int = @ g
+fn j -> int = @1
+fn k -> int = g.@h
 fn l -> int = @fn;
-fn m x arr @4 byte = 1;
-type Pair = rec a int, b int;
-fn n -> int = Pair { @a = 1, b = 2 }.a;
+fn m x arr @4 byte = 1
+type Pair = rec a int, b int
+fn n -> int = Pair { @a = 1, b = 2 }.a

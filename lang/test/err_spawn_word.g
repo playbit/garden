@@ -5,9 +5,9 @@
 -- A spawn's name is a word (lang.md 4, "Actors"): 1 to 63 ASCII letters,
 -- digits, - and _, so that it holds no "." and names nothing outside its
 -- spawner's namespace.
-persist count int;
-fn counter = { count = count + 1; commit count; };
-fn a = { let c = try spawn counter ""; };
-fn b = { let c = try spawn counter "a.b"; };
-fn d = { let c = try spawn counter "a b"; };
-fn e = { let c = try spawn counter "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"; };
+persist count int
+fn counter = { count = count + 1; commit count; }
+fn a = { let c = try spawn counter ""; }
+fn b = { let c = try spawn counter "a.b"; }
+fn d = { let c = try spawn counter "a b"; }
+fn e = { let c = try spawn counter "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"; }

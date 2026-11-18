@@ -27,21 +27,21 @@
 -- ends there too (r). A constant
 -- after such a name is no type but a depth, so the name is the element
 -- type, a type's name mistyped, and refused as no type (s).
-const N int = 3;
-const DEPTH int = 2;
-const ZERO int = 0;
-type Item = rec id int;
-type A = rec xs arr N;
-type B = rec xs arr Item Item;
-type C = rec xs buffer N deprecated;
-fn f = { let x = arr Item; };
-fn g = { let tx, rx = channel arr N DEPTH; drop tx; drop rx; };
-fn h = { let x = buffer N; };
-fn k = { let tx, rx = channel arr Item N Item; drop tx; drop rx; };
-fn m = { let buffer = 7; var b = buffer int; };
-type D = rec xs arr n byte;
-fn p = { let n = 3; let tx, rx = channel arr n Item; drop tx; drop rx; };
-fn q = { let n = 3; var a = arr n Item; };
-fn r = { let tx, rx = channel arr ZERO Item; drop tx; drop rx; };
-fn s = { let item = 3; let tx, rx = channel arr item DEPTH; drop tx; drop rx; };
-fn t = { let n = 3; var a = arr n str; };
+const N int = 3
+const DEPTH int = 2
+const ZERO int = 0
+type Item = rec id int
+type A = rec xs arr N
+type B = rec xs arr Item Item
+type C = rec xs buffer N deprecated
+fn f = { let x = arr Item; }
+fn g = { let tx, rx = channel arr N DEPTH; drop tx; drop rx; }
+fn h = { let x = buffer N; }
+fn k = { let tx, rx = channel arr Item N Item; drop tx; drop rx; }
+fn m = { let buffer = 7; var b = buffer int; }
+type D = rec xs arr n byte
+fn p = { let n = 3; let tx, rx = channel arr n Item; drop tx; drop rx; }
+fn q = { let n = 3; var a = arr n Item; }
+fn r = { let tx, rx = channel arr ZERO Item; drop tx; drop rx; }
+fn s = { let item = 3; let tx, rx = channel arr item DEPTH; drop tx; drop rx; }
+fn t = { let n = 3; var a = arr n str; }

@@ -8,6 +8,10 @@
 -- run: counter: 1
 -- run: counter: 2, on the next boot
 
-persist count int;
+persist count int
 
-fn main = { count = count + 1; commit count; print "counter: " count "\n"; };
+fn main = {
+  count = count + 1
+  commit count
+  print "counter: " count "\n"
+}

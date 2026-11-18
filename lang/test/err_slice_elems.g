@@ -7,9 +7,9 @@
 -- size that a holder can keep as bytes, so no slice, which waits for a
 -- program that needs one, no reference, handle or link, and nothing of a
 -- size set at construction.
-type Node = rec next opt link Node;
-fn tags t slice str = { };
-fn refs r slice ref int = { };
-fn caps c slice cap Memory = { };
-fn links n slice Node = { };
-fn texts t slice arr byte = { };
+type Node = rec next opt link Node
+fn tags t slice str = { }
+fn refs r slice ref int = { }
+fn caps c slice cap Memory = { }
+fn links n slice Node = { }
+fn texts t slice arr byte = { }

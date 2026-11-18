@@ -2,6 +2,6 @@
 -- in a.f is the type word decode reads; c.f and d.f the same with arr
 -- for buffer.
 
-type Item = rec id int;
+type Item = rec id int
 
-const N int = 3;
+const N int = 3

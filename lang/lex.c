@@ -1,6 +1,8 @@
 /* lang/lex.c: the lexer of the Garden app language, docs/lang.md section 2,
  * "Lexical". One pass over the bytes, one token per step, no lookahead
- * beyond the next byte. The parser is the only reader. */
+ * beyond the next byte. A line's end after a token that can end a
+ * statement is a ";" (lang.md 2, "Semicolons"), a token of no text. The
+ * parser is the only reader. */
 #include "lang/lex.h"
 
 static const char* const keywords[T_KW_END - T_KW_FIRST] = {
@@ -187,12 +189,41 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
     }
 }
 
+/* Whether a line that ends after a token of kind k ends what the token is
+ * the last of (lang.md 2, "Semicolons"): Go's rule, a name, a literal, one
+ * of the keywords that stand alone or a closing bracket. Every statement
+ * and every definition ends in one of these, but a record of no fields,
+ * whose last token is rec. And what is no token: it is reported wherever it
+ * stands, and its line's end lets the parser find the definition after it. */
+static int ends_line(uint8_t k) {
+    switch (k) {
+        case T_ERROR:
+        case T_LOWER:
+        case T_UPPER:
+        case T_INT:
+        case T_DEC:
+        case T_STR:
+        case T_TRUE:
+        case T_FALSE:
+        case T_BREAK:
+        case T_CONTINUE:
+        case T_RETURN:
+        case T_RPAREN:
+        case T_RBRACKET:
+        case T_RBRACE:   return 1;
+        default:         return 0;
+    }
+}
+
 uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uint32_t max) {
     uint32_t n = 0;
     uint32_t i = 0;
     uint32_t line = 1;
-    /* Bound: every step consumes at least one byte or returns. */
+    int      ends = 0; /* the token before this one is on this line and ends_line */
+    /* Bound: every step consumes at least one byte, clears ends or returns. */
     while (n < max) {
+        uint32_t end = i; /* where the token before this one ended */
+        uint32_t end_line = line;
         while (i < len && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n')) {
             if (src[i] == '\n') {
                 line++;
@@ -206,13 +237,25 @@ uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uin
         t->kind = T_EOF;
         t->qual = 0;
         t->full = 0;
+        char c = i < len ? src[i] : 0;
+        char next = i + 1 < len ? src[i + 1] : 0;
+        int  comment = c == '-' && next == '-';
+        if (ends && (line != end_line || i == len || comment)) {
+            /* The line ends after that token, at its end, at the file's or
+             * at a comment, which runs to the line's end: a ";" of no text
+             * directly after the token, before the comment. */
+            t->kind = T_SEMI;
+            t->off = end + base;
+            t->line = end_line;
+            ends = 0;
+            n++;
+            continue;
+        }
         if (i == len) {
             t->off += base;
             return n + 1;
         }
-        char c = src[i];
-        char next = i + 1 < len ? src[i + 1] : 0;
-        if (c == '-' && next == '-') {
+        if (comment) {
             t->kind = T_COMMENT;
             while (i + t->len < len && src[i + t->len] != '\n') {
                 t->len++;
@@ -253,6 +296,7 @@ uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uin
         }
         i += t->len;
         t->off += base;
+        ends = ends_line(t->kind);
         n++;
     }
     return 0;

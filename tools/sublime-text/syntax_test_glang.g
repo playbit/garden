@@ -89,6 +89,48 @@ raw fn barrier = asm "dsb sy; msr x, {v}\n" v;
 --                   ^^^^ string.quoted.double.glang
 --                                   ^^^ constant.other.placeholder.glang
 --                                      ^^ constant.character.escape.glang
+-- Without ";" (docs/lang.md 2, "Semicolons"): a line that ends after a
+-- name, a literal or a closing bracket ends the definition, and one that
+-- ends after rec or a "," goes on.
+type Point = rec x int, y int
+-- <- keyword.declaration.type.glang
+--                        ^^^ meta.struct.glang storage.type.primitive.glang
+type Wide = rec
+-- <- keyword.declaration.type.glang
+--   ^^^^ entity.name.type.glang
+--          ^^^ keyword.declaration.struct.glang
+  first int,
+--^^^^^ meta.struct.glang variable.other.member.glang
+--      ^^^ storage.type.primitive.glang
+  last buffer 8 byte  -- the last field
+--^^^^ meta.struct.glang variable.other.member.glang
+--     ^^^^^^ storage.type.glang
+--                    ^^ comment.line.double-dash.glang - meta.type
+type Kind = enum One | Two n int
+-- <- keyword.declaration.type.glang - meta.struct
+--                     ^^^ entity.name.constant.variant.glang
+type Text = arr byte
+-- <- keyword.declaration.type.glang - meta.enum
+--          ^^^ storage.type.glang
+fn decl a int, b int -> int
+-- <- keyword.declaration.function.glang - meta.type
+-- ^^^^ entity.name.function.glang
+--                      ^^^ storage.type.primitive.glang
+fn bare
+-- <- keyword.declaration.function.glang
+-- ^^^^ entity.name.function.glang
+persist boots int
+-- <- keyword.declaration.variable.glang - meta.function
+--      ^^^^^ entity.name.variable.glang
+global ring arr 4 byte align 8
+-- <- keyword.declaration.variable.glang
+--                     ^^^^^ storage.modifier.glang
+const HALF int = 2
+-- <- keyword.declaration.constant.glang
+--    ^^^^ entity.name.constant.glang
+fn twice x int -> int = x * 2
+-- <- keyword.declaration.function.glang
+-- ^^^^^ entity.name.function.glang
 fn main = {
 -- ^^^^ entity.name.function.glang
 --        ^ punctuation.section.block.begin.glang

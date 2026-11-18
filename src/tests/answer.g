@@ -10,11 +10,11 @@
 -- ./run.sh _build/tests/ask.g.bin _build/tests/answer.g.bin
 -- run: answer: 3 requests answered; the asking cell is gone
 
-type Req = rec n int, reply wchan int;
+type Req = rec n int, reply wchan int
 
 fn main = {
-  let out, inbox = endpoint Req;
-  var count = 0;
-  for r in inbox { if send r.reply (r.n * r.n) then count = count + 1; };
-  print "answer: " count " requests answered; the asking cell is gone\n";
-};
+  let out, inbox = endpoint Req
+  var count = 0
+  for r in inbox { if send r.reply (r.n * r.n) then count = count + 1 }
+  print "answer: " count " requests answered; the asking cell is gone\n"
+}

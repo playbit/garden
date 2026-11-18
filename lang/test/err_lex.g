@@ -6,11 +6,11 @@
 -- expect: E002 tilde:1 Lexical bad character "~"
 -- expect: E002 str:1 Lexical unterminated string
 -- Lexical errors (lang.md 2, "Lexical"): one per definition.
-fn bad = a @ b;
-fn num = 12ab;
-fn hex = 0x;
-fn word = camelCase;
-fn under = snake_case;
-fn tilde = ~a;
+fn bad = a @ b
+fn num = 12ab
+fn hex = 0x
+fn word = camelCase
+fn under = snake_case
+fn tilde = ~a
 fn str = "unterminated;
-fn after = 1;
+fn after = 1

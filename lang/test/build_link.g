@@ -6,50 +6,51 @@
 -- read back as references through a var reference and through a view,
 -- None as the offset 0, and a walk in key order by successor search, since
 -- there is no recursion.
-type Node = rec key int, left opt link Node, right opt link Node;
+type Node = rec key int, left opt link Node, right opt link Node
 fn insert pool ref buffer Node, key int = {
-  if pool.len == 0 then { push pool Node { key, None, None }; return; };
-  var cur = ref pool[0];
+  if pool.len == 0 then { push pool Node { key, None, None }; return }
+  var cur = ref pool[0]
   loop {
-    if key == cur.key then return;
-    let next = if key < cur.key then cur.left else cur.right;
-    if next then { cur = next; continue; };
-    let leaf = push pool Node { key, None, None };
-    if key < cur.key then cur.left = leaf else cur.right = leaf;
-    return;
-  };
-};
-fn least pool view Node -> int = { var cur = ref pool[0]; loop { if let l = cur.left then cur = l else return cur.key; }; };
+    if key == cur.key then return
+    let next = if key < cur.key then cur.left else cur.right
+    if next then { cur = next; continue }
+    let leaf = push pool Node { key, None, None }
+    if key < cur.key then cur.left = leaf else cur.right = leaf
+    return
+  }
+}
+fn least pool view Node -> int = { var cur = ref pool[0]; loop { if let l = cur.left then cur = l else return cur.key } }
 fn after pool view Node, key int -> opt int = {
-  var cur = ref pool[0];
-  var found = false;
-  var best = 0;
+  var cur = ref pool[0]
+  var found = false
+  var best = 0
   loop {
-    if key < cur.key then { best = cur.key; found = true; if let l = cur.left then cur = l else break; }
-    else { if let r = cur.right then cur = r else break; };
-  };
-  if found then Some best else None;
-};
+    if key < cur.key then { best = cur.key; found = true; if let l = cur.left then cur = l else break } else {
+      if let r = cur.right then cur = r else break
+    }
+  }
+  if found then Some best else None
+}
 fn main = {
-  var pool = buffer Node;
-  insert pool 5;
-  insert pool 3;
-  insert pool 8;
-  insert pool 1;
-  insert pool 4;
-  insert pool 7;
-  insert pool 9;
-  insert pool 2;
-  insert pool 6;
-  insert pool 5;
-  var k = least pool;
-  var n = 1;
-  print k;
-  loop { if let m = after pool k then { assert m > k; k = m; n = n + 1; print " " k; } else break; };
-  print "\n";
-  let root = ref pool[0];
-  let l = try root.left;
-  let r = try root.right;
-  print n " " root.key " " l.key " " r.key "\n";
-  exit 0;
-};
+  var pool = buffer Node
+  insert pool 5
+  insert pool 3
+  insert pool 8
+  insert pool 1
+  insert pool 4
+  insert pool 7
+  insert pool 9
+  insert pool 2
+  insert pool 6
+  insert pool 5
+  var k = least pool
+  var n = 1
+  print k
+  loop { if let m = after pool k then { assert m > k; k = m; n = n + 1; print " " k } else break }
+  print "\n"
+  let root = ref pool[0]
+  let l = try root.left
+  let r = try root.right
+  print n " " root.key " " l.key " " r.key "\n"
+  exit 0
+}

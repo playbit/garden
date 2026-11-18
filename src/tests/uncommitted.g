@@ -6,12 +6,12 @@
 -- run: uncommitted: committed 1, then 2 without COMMIT
 -- run: uncommitted: committed 2, then 3 without COMMIT, on the next boot
 
-persist count int;
+persist count int
 
 fn main = {
-  count = count + 1;
-  commit count;
-  print "uncommitted: committed " count;
-  count = count + 1;
-  print ", then " count " without COMMIT\n";
-};
+  count = count + 1
+  commit count
+  print "uncommitted: committed " count
+  count = count + 1
+  print ", then " count " without COMMIT\n"
+}

@@ -1,1 +1,1 @@
-global n int = 9;
+global n int = 9

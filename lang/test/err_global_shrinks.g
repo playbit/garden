@@ -53,72 +53,72 @@
 -- is either of two locals' (w) are clean, and so are a value copied out
 -- of the global and printed (k1) or returned (k2) beside a later one
 -- that shrinks it.
-type Item = rec id int, w float;
-global gxs buffer Item;
-global gys buffer Item;
-global gm cap Memory = try memcreate 4096;
-global gbytes buffer byte;
-global gfix arr 4 Item;
-persist pxs buffer Item;
-fn tg = { trim gxs; };
-fn rg = { gxs = buffer Item; };
-fn mg = { gm = try memcreate 4096; };
-fn tp = { trim pxs; };
-fn ty = { trim gys; };
-fn pg = { push gxs Item { 2, 0 }; };
-fn tr xs ref buffer Item = { trim xs; };
-fn tw r ref Item = { trim gxs; r.w = 2; };
-fn tv v view byte = { gm = try memcreate 4096; store v 0 (u32 1); };
-fn tt r ref Item = { tg (); r.w = 2; };
-fn each n int, f (fn int -> bool) = { let r = ref gxs[0]; for i in 0..n { let k = f i; }; r.w = 2; };
-fn a = { push gxs Item { 1, 0 }; let r = ref gxs[0]; tg (); r.w = 2; };
-fn b = { push gxs Item { 1, 0 }; let r = ref gxs[0]; rg (); r.w = 2; };
-fn c = { let v = try map gm; mg (); store v 0 (u32 1); };
-fn d = { push gxs Item { 1, 0 }; tw gxs[0]; };
-fn e = { tv (try map gm); };
-fn f = { push gxs Item { 1, 0 }; tt gxs[0]; };
-fn g = { push pxs Item { 1, 0 }; let r = ref pxs[0]; tp (); r.w = 2; };
-fn h = { push gxs Item { 1, 0 }; let r = ref gxs[0]; tr gxs; r.w = 2; };
-fn k = { push gxs Item { 1, 0 }; each 3 { i => trim gxs; true; }; };
-fn m = { push gxs Item { 1, 0 }; tg (); push gxs Item { 1, 0 }; let r = ref gxs[0]; r.w = 2; };
-fn n = { push gxs Item { 1, 0 }; let r = ref gxs[0]; ty (); r.w = 2; };
-fn p = { push gxs Item { 1, 0 }; let r = ref gxs[0]; pg (); r.w = 2; };
-fn useg r ref Item, x int = { r.w = 2; };
-fn tgn -> int = { trim gxs; 1; };
-fn tbn -> int = { trim gbytes; 1; };
-fn mgn -> int = { gm = try memcreate 4096; 0; };
-fn tw2 r ref Item, xs ref buffer Item = { trim xs; r.w = 2; };
-fn q = { push gxs Item { 1, 0 }; useg gxs[0] (tgn ()); };
-fn s = { push gxs Item { 1, 0 }; tw2 gxs[0] gxs; };
-fn t = { push gbytes 1; print gbytes[0..1] (tbn ()); };
-fn u -> ref Item, int = { push gxs Item { 1, 0 }; ref gxs[0], tgn (); };
-fn v -> u32 = load u32 (try map gm) (mgn ());
-fn w c bool = { var xs = buffer Item; var ys = buffer Item; push xs Item { 1, 0 }; push ys Item { 1, 0 }; let r = if c then ref xs[0] else ref ys[0]; trim gxs; r.w = 2; };
-type Msg = arr byte;
-fn tbc -> opt cap Memory = { trim gbytes; None; };
-fn pk c bool -> ref Item = { if c then return ref gxs[0]; ref gfix[0]; };
-fn pv = { push gbytes 1; print gbytes " " (tbn ()) "\n"; };
-fn sr = { push gbytes 1; let out, inbox = endpoint Msg; let ok = sendraw out gbytes[0..1] (tbc ()); };
-fn x c bool = { push gxs Item { 1, 0 }; let r = pk c; tg (); r.w = 2; };
-fn k1 = { push gxs Item { 1, 0 }; print gxs[0].id " " (tgn ()) "\n"; };
-fn k2 -> Item, int = { push gxs Item { 1, 0 }; gxs[0], tgn (); };
-fn gr2 -> ref Item, int = { push gxs Item { 1, 0 }; ref gxs[0], 1; };
-fn tq = { let r, k = gr2 (); tg (); r.w = 2; };
-type Node = rec id int, next opt link Node;
-global gns buffer Node;
-fn shn -> int = { trim gns; push gns Node { 9, None }; 0; };
-fn la = { push gns Node { 1, None }; gns[shn ()].next = Some (ref gns[0]); };
-type Pn = rec name str, age int;
-global gpn buffer Pn;
-fn mkpn n int -> Pn = Pn { "x", n };
-fn trpn -> int = { trim gpn; 6; };
-fn lg = { push gpn Pn { "a", 1 }; push gpn (mkpn (trpn ())); };
-type Qs = rec tx wchan int, n int;
-global gqs buffer Qs;
-fn trgq -> int = { trim gqs; 1; };
-fn sq = { let w, r = channel int 1; push gqs Qs { w, 0 }; let ok = send gqs[0].tx (trgq ()); };
-fn cs = { push gpn Pn { "a name past fifteen bytes", 1 }; let p = Pn { gpn[0].name, trpn () }; };
-type Node2 = rec next opt link Node2, n int;
-global gn2 buffer Node2;
-fn shn2 -> int = { trim gn2; push gn2 Node2 { None, 9 }; 0; };
-fn cl = { push gn2 Node2 { None, 1 }; push gn2 Node2 { Some (ref gn2[0]), shn2 () }; };
+type Item = rec id int, w float
+global gxs buffer Item
+global gys buffer Item
+global gm cap Memory = try memcreate 4096
+global gbytes buffer byte
+global gfix arr 4 Item
+persist pxs buffer Item
+fn tg = { trim gxs; }
+fn rg = { gxs = buffer Item; }
+fn mg = { gm = try memcreate 4096; }
+fn tp = { trim pxs; }
+fn ty = { trim gys; }
+fn pg = { push gxs Item { 2, 0 }; }
+fn tr xs ref buffer Item = { trim xs; }
+fn tw r ref Item = { trim gxs; r.w = 2; }
+fn tv v view byte = { gm = try memcreate 4096; store v 0 (u32 1); }
+fn tt r ref Item = { tg (); r.w = 2; }
+fn each n int, f (fn int -> bool) = { let r = ref gxs[0]; for i in 0..n { let k = f i; }; r.w = 2; }
+fn a = { push gxs Item { 1, 0 }; let r = ref gxs[0]; tg (); r.w = 2; }
+fn b = { push gxs Item { 1, 0 }; let r = ref gxs[0]; rg (); r.w = 2; }
+fn c = { let v = try map gm; mg (); store v 0 (u32 1); }
+fn d = { push gxs Item { 1, 0 }; tw gxs[0]; }
+fn e = { tv (try map gm); }
+fn f = { push gxs Item { 1, 0 }; tt gxs[0]; }
+fn g = { push pxs Item { 1, 0 }; let r = ref pxs[0]; tp (); r.w = 2; }
+fn h = { push gxs Item { 1, 0 }; let r = ref gxs[0]; tr gxs; r.w = 2; }
+fn k = { push gxs Item { 1, 0 }; each 3 { i => trim gxs; true; }; }
+fn m = { push gxs Item { 1, 0 }; tg (); push gxs Item { 1, 0 }; let r = ref gxs[0]; r.w = 2; }
+fn n = { push gxs Item { 1, 0 }; let r = ref gxs[0]; ty (); r.w = 2; }
+fn p = { push gxs Item { 1, 0 }; let r = ref gxs[0]; pg (); r.w = 2; }
+fn useg r ref Item, x int = { r.w = 2; }
+fn tgn -> int = { trim gxs; 1; }
+fn tbn -> int = { trim gbytes; 1; }
+fn mgn -> int = { gm = try memcreate 4096; 0; }
+fn tw2 r ref Item, xs ref buffer Item = { trim xs; r.w = 2; }
+fn q = { push gxs Item { 1, 0 }; useg gxs[0] (tgn ()); }
+fn s = { push gxs Item { 1, 0 }; tw2 gxs[0] gxs; }
+fn t = { push gbytes 1; print gbytes[0..1] (tbn ()); }
+fn u -> ref Item, int = { push gxs Item { 1, 0 }; ref gxs[0], tgn (); }
+fn v -> u32 = load u32 (try map gm) (mgn ())
+fn w c bool = { var xs = buffer Item; var ys = buffer Item; push xs Item { 1, 0 }; push ys Item { 1, 0 }; let r = if c then ref xs[0] else ref ys[0]; trim gxs; r.w = 2; }
+type Msg = arr byte
+fn tbc -> opt cap Memory = { trim gbytes; None; }
+fn pk c bool -> ref Item = { if c then return ref gxs[0]; ref gfix[0]; }
+fn pv = { push gbytes 1; print gbytes " " (tbn ()) "\n"; }
+fn sr = { push gbytes 1; let out, inbox = endpoint Msg; let ok = sendraw out gbytes[0..1] (tbc ()); }
+fn x c bool = { push gxs Item { 1, 0 }; let r = pk c; tg (); r.w = 2; }
+fn k1 = { push gxs Item { 1, 0 }; print gxs[0].id " " (tgn ()) "\n"; }
+fn k2 -> Item, int = { push gxs Item { 1, 0 }; gxs[0], tgn (); }
+fn gr2 -> ref Item, int = { push gxs Item { 1, 0 }; ref gxs[0], 1; }
+fn tq = { let r, k = gr2 (); tg (); r.w = 2; }
+type Node = rec id int, next opt link Node
+global gns buffer Node
+fn shn -> int = { trim gns; push gns Node { 9, None }; 0; }
+fn la = { push gns Node { 1, None }; gns[shn ()].next = Some (ref gns[0]); }
+type Pn = rec name str, age int
+global gpn buffer Pn
+fn mkpn n int -> Pn = Pn { "x", n }
+fn trpn -> int = { trim gpn; 6; }
+fn lg = { push gpn Pn { "a", 1 }; push gpn (mkpn (trpn ())); }
+type Qs = rec tx wchan int, n int
+global gqs buffer Qs
+fn trgq -> int = { trim gqs; 1; }
+fn sq = { let w, r = channel int 1; push gqs Qs { w, 0 }; let ok = send gqs[0].tx (trgq ()); }
+fn cs = { push gpn Pn { "a name past fifteen bytes", 1 }; let p = Pn { gpn[0].name, trpn () }; }
+type Node2 = rec next opt link Node2, n int
+global gn2 buffer Node2
+fn shn2 -> int = { trim gn2; push gn2 Node2 { None, 9 }; 0; }
+fn cl = { push gn2 Node2 { None, 1 }; push gn2 Node2 { Some (ref gn2[0]), shn2 () }; }

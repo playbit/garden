@@ -5,14 +5,14 @@
 -- What frames T and inputs T refuse when a program is built (lang.md 2):
 -- a second type for the cell's events of a kind, and a type that holds a
 -- handle. The two kinds have a type each.
-type Shown = rec frame u64, when u64, period u64;
-type Other = rec a u64, b u64, c u64;
-type Held = rec m cap Memory, b u64, c u64;
+type Shown = rec frame u64, when u64, period u64
+type Other = rec a u64, b u64, c u64
+type Held = rec m cap Memory, b u64, c u64
 fn main = {
-  let a = frames Shown;
-  let b = frames Other;
-  let c = frames Held;
-  let d = inputs Other;
-  let e = inputs Shown;
-  exit 0;
-};
+  let a = frames Shown
+  let b = frames Other
+  let c = frames Held
+  let d = inputs Other
+  let e = inputs Shown
+  exit 0
+}

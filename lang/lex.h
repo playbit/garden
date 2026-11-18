@@ -25,7 +25,8 @@ enum tok_kind {
     T_LBRACKET,
     T_RBRACKET,
     T_COMMA,
-    T_SEMI,
+    T_SEMI, /* ";", or with no text the end of a line after a token that can
+               end a statement (lang.md 2, "Semicolons") */
     T_DOT,
     T_DOTDOT,
     T_EQ,
@@ -96,7 +97,7 @@ enum tok_kind {
 
 struct tok {
     uint32_t off;  /* byte offset of the first character in the source */
-    uint32_t len;  /* bytes; 0 for T_EOF */
+    uint32_t len;  /* bytes; 0 for T_EOF and for a line's end read as a T_SEMI */
     uint32_t line; /* 1-based in its file, for messages */
     uint8_t  kind; /* enum tok_kind */
     uint8_t  qual; /* the last word of a qualified name, "scene.put": never a local
@@ -106,7 +107,8 @@ struct tok {
 };
 
 /* A unit is at most this many tokens: 1 MiB of one-character tokens and
- * spaces is 512 Ki tokens; nothing a definition store holds comes close. */
+ * spaces is 512 Ki tokens, and of one-character lines twice that, which is
+ * refused; nothing a definition store holds comes close. */
 #define LEX_TOKENS_MAX (1u << 19)
 
 /* Tokenizes src[0..len) into toks, T_EOF last, each token's offset counted
