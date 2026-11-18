@@ -944,10 +944,10 @@ reference, a view or a variable-size value is taken as its place, which
 a later part may change; what it may not is section "Binding and
 references".
 
-Four forms are the exception. Each takes a place, an element whose index
-is checked or the end of a buffer, and evaluates it last, after the
-parts that may change it, so that the check and the use are one step
-that nothing runs between:
+Five forms are the exception. Each takes a place, an element whose index
+is checked, the end of a buffer or a view of bytes, and evaluates it
+last, after the parts that may change it, so that the check and the use
+are one step that nothing runs between:
 
 - **An index** evaluates its index before what it indexes:
   `xs[0..2][f ()]` calls `f` and then takes the slice of `xs` as `f`
@@ -987,12 +987,23 @@ that nothing runs between:
   nor, when `xs` may be one of several buffers, any binding as
   long-lived, and one that pushes onto `xs` ends the cell where the
   element is stored (`buffer grown while its element was built`).
-- **`for x in xs`** over a buffer or an `arr` runs once for each element
-  `xs` has when the loop begins, reads each element when it reaches it,
-  and ends at the first one `xs` no longer has: a `trim xs` in the body,
-  or a smaller whole new value, by a call too, ends the loop, and an
-  element pushed in the body is not visited. A view's length is its
-  own, and the loop runs once for each of its elements.
+- **`for x in xs`** over a buffer, an `arr` or a slice runs once for
+  each element `xs` has when the loop begins, reads each element when
+  it reaches it, and ends at the first one `xs` no longer has: a `trim
+  xs` in the body, or a smaller whole new value, by a call too, ends
+  the loop, and an element pushed in the body is not visited. A view's
+  length is its own, and so is an `arr n T`'s: the loop runs once for
+  each of its elements. A view, a slice, an `arr n T` and a `buffer n T`
+  in a buffer's element or behind a reference are read where they lie,
+  so what they lie in may not shrink in the body (`E022`, `xs under a
+  reference into it held elsewhere`), nor, when that is a global, may
+  the body reach a suspension point.
+- **`load`, `store` and `sendraw`** evaluate their bytes last, after
+  the offset, the value and the gift: `load u32 bs[0..4] (f bs)` calls
+  `f` and then takes the view of `bs` as `f` left it, so a view past
+  the length `bs` has then ends the cell (`slice out of bounds`). The
+  gift has moved by then, so `sendraw c (try map m) (Some m)` is refused
+  (`E027`); `let v = try map m` before it maps the object first.
 
 ### Binding and references
 
@@ -1095,12 +1106,9 @@ that nothing runs between:
   caller (`E022`, `gxs under r, by reset`), and under an argument for a
   `ref` parameter that reaches into it, which the function holds while
   it shrinks it (`gxs under argument 1, by f`). A value evaluated before
-  the shrink in the same form holds the global too: an earlier argument
-  of the call a later argument shrinks it in, a reference printed or
-  returned beside a later one, a growable value printed, which is read
-  in place, and the bytes a `load` or `sendraw` reads before its last
-  argument (`gxs under a reference into it held elsewhere`); a
-  value copied out of the global holds nothing. A block may not shrink a
+  the shrink in the same form holds the global as it holds a local's
+  root (below, `gxs under a reference into it held elsewhere`). A block
+  may not shrink a
   global, since the function it is given to may hold a reference into
   it across the block's call, and neither sees the other (`gxs in a
   block, which the function it is given to does not see`).
@@ -1138,21 +1146,35 @@ that nothing runs between:
   `xs[f xs].next = ref xs[9]`, where `f` trims the buffer it is given,
   is refused, and so is the one by `gxs[g ()].next = ref gxs[9]`, where
   `g` trims the global `gxs`; the place a `send`'s channel is read from,
-  a `sendraw`'s and every channel of a `select`'s cases too, a handle a
-  shrink would drop, while what comes after it in the form is
-  evaluated, whose move of the channel's binding is refused as well
-  (`E027`, `w, which its form uses as a channel after this`), and so
-  is an assignment over a handle in that binding, directly or through
-  a reference bound to it, which drops it (`E027`, `x assigned over,
-  which drops the handle its form uses as a channel after this`); a
-  global's handle, and one reached through a reference stored in
-  another binding's value, are not held so yet; of a place that may be
-  one of several,
-  `(if c then a else b).w`, of which the walk keeps one, every binding
-  as long-lived, an unrelated one too, is held: its shrink, its move
-  and an assignment over a handle in it are refused, and the message
-  says why (`E027`, `t while its form uses a channel from a place that
-  may be one of several, which holds every binding as long-lived`); an
+  a `sendraw`'s and every channel of a `select`'s cases too, and a
+  `displaymap`'s or a `displaypresent`'s Display, a handle a shrink
+  would drop, while what comes after it in the form is evaluated, whose
+  move of the handle's binding is refused as well (`E027`, `w, which
+  its form uses as a handle after this`), and so is an assignment over
+  a handle in that binding, directly or through a reference bound to
+  it, which drops it (`E027`, `x assigned over, which drops the handle
+  its form uses after this`), and a call of a function
+  that writes a handle there through a `ref` parameter (`E022`); a
+  global's handle is held against a new one written over it, there or
+  by a call (`E022`), and one reached through a reference stored in
+  another binding's value is not held so yet; of a choice of places,
+  `(if c then a else b).w`, each branch's binding is held, and where a
+  branch names none, a call's reference or a block's own binding, every
+  binding as long-lived, an unrelated one too: its shrink, its move and
+  an assignment over a handle in it are refused, and the message says
+  why (`E027`, `t while its form uses a handle from a place that may
+  be one of several, which holds every binding as long-lived`); a value
+  evaluated before a later part of its form, until the form is
+  evaluated: an argument of `print` or `commit`, which uses it in place
+  once every argument is evaluated, a growable value printed too and an
+  `arr n byte`, which `print` reads as a `str` where it lies, and a
+  function's result beside a later one, a value that holds a reference
+  or a place given as a reference result too, so that `print bs[0..2] (f bs)`
+  and `xs[0..1], f xs`, where `f` trims the buffer it is given, are
+  refused, while a value copied out of the root, `print bs[0] (f bs)`,
+  holds nothing; the view, slice or `arr n T` a `for` walks, while the
+  loop runs, which reads it where it lies (section "The order of
+  evaluation"), so that `for x in xs[0..1] { trim xs }` is refused; an
   argument, until its call returns, so
   that
   a later argument of the call that shrinks the root is refused, and the

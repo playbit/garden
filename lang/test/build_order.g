@@ -4,19 +4,25 @@
 -- run: assign: 2 5 2 5
 -- run: push: 1 7 1 8 1 2 1 9
 -- run: for: 1 1 1
--- run: main:56 index out of bounds
+-- run: bytes: 1027 1027 6 5 2 4
+-- run: gift sendraw: 4 true
+-- run: main:79 index out of bounds
 -- run: (a fault record)
 -- The order of evaluation (lang.md 2): an operand's value is read before
 -- the operand after it runs, an index runs before what it indexes, an
 -- assignment's right side before its place, a push's value before its
--- slot, and a for over a buffer checks each element against the length
--- the body left. Each case is written so that the order of main before
--- it prints another line: an element read after a call that trims its
--- buffer and pushes another, a slice or an element taken before a call
--- that grows the buffer to hold it, a slot taken before the value trims
--- the buffer or pushes onto it, a loop that reads past a trim. A global
--- and a local each, the local through a ref parameter, a block or a
--- nested index; then a write into an element the right side trimmed away.
+-- slot, a for over a buffer checks each element against the length
+-- the body left, and a load's, a store's and a sendraw's bytes run after
+-- their offset, value or gift. Each case is written so that the order of
+-- main before it prints another line: an element read after a call that
+-- trims its buffer and pushes another, a slice or an element taken
+-- before a call that grows the buffer to hold it, a slot taken before
+-- the value trims the buffer or pushes onto it, a loop that reads past a
+-- trim, bytes taken before the offset, the value or the gift grows them
+-- to fit. A global and a local each, the local through a ref parameter,
+-- a block or a nested index; then a write into an element the right side
+-- trimmed away. The sendraw goes out on the boot channel: run it beside
+-- _build/tests/wait.bin, the channel's other end.
 type Item = rec id int, w int
 type Pair = rec a arr 2 int
 global gxs buffer Item
@@ -33,6 +39,10 @@ fn trimmedg -> Item = { trim gxs; Item { 9, 0 } }
 fn trimall = { trim gxs }
 fn trimref xs ref buffer Item = { trim xs }
 fn trimw -> int = { trim gxs; 3 }
+fn growtwo -> int = { push gbytes 3; push gbytes 4; 2 }
+fn growtworef xs ref buffer byte -> int = { push xs 3; push xs 4; 2 }
+type Msg = arr byte
+fn giftgrows xs ref buffer byte -> opt cap Memory = { push xs 3; push xs 4; print "gift "; None }
 fn main = {
   push gxs Item { 1, 5 }
   let a = gxs[0].w + refill ()
@@ -88,6 +98,29 @@ fn main = {
   var k = 0
   for x in xs { trimref xs; k = k + 1 }
   print "for: " n " " m " " k "\n"
+  trim gbytes
+  push gbytes 1
+  push gbytes 2
+  let l1 = load u16 gbytes[0..4] (growtwo ())
+  var lb = buffer byte
+  push lb 1
+  push lb 2
+  let l2 = load u16 lb[0..4] (growtworef lb)
+  trim gbytes
+  push gbytes 1
+  push gbytes 2
+  store gbytes[0..4] (growtwo ()) (u16 1286)
+  trim lb
+  push lb 1
+  push lb 2
+  store lb[0..4] 0 (u16 (growtworef lb))
+  print "bytes: " l1 " " l2 " " gbytes[2] " " gbytes[3] " " lb[0] " " lb[3] "\n"
+  trim lb
+  push lb 1
+  push lb 2
+  let out, inbox = endpoint Msg
+  let sent = sendraw out lb[0..4] (giftgrows lb)
+  print "sendraw: " lb.len " " sent "\n"
   push gxs Item { 1, 0 }
   gxs[0].w = trimw ()
   exit 0

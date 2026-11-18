@@ -1307,7 +1307,9 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
 /* sendraw ch bytes gift -> bool: the bytes and a READ clone of the gift, a
  * Memory capability (lang/call.c check_gift), on the channel; the binding
  * the gift came from is dead after (lang.md 4), its handle and mapping the
- * giver's still. */
+ * giver's still. The bytes are evaluated last, after the gift, so that
+ * their view is checked against what the gift's evaluation left (lang.md
+ * 2, "The order of evaluation"). */
 void xsendraw(struct emitter* em, uint32_t n, char* out) {
     uint32_t ch = at(em, n)->b;
     uint32_t msg = ch != 0 ? at(em, ch)->next : 0;
@@ -1323,9 +1325,10 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
         return; /* reported by the checker */
     }
     xoperand(em, ch, may_run_list(em, msg), c);
-    view_arg(em, msg, v);
-    xemit(em, gift, g);
+    xoperand(em, gift, may_run(em, msg), g);
     coerce(em, g, ntype(em, gift), any, g);
+    consume(em, gift); /* moved before the bytes run, which may write its binding anew */
+    view_arg(em, msg, v);
     snprintf(
         init,
         sizeof init,
@@ -1336,7 +1339,6 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
         g,
         g);
     temp_c(em, "int", init, r);
-    consume(em, gift);
     snprintf(init, sizeof init, "(uint8_t)%s", r);
     temp_init(em, TY_BOOL, init, out);
 }
@@ -1351,7 +1353,9 @@ static void bytes_check(
 }
 
 /* store bytes off v: v's bytes at off, after a dmb ish (Decision: a store
- * is a release, see the head). */
+ * is a release, see the head). The bytes are evaluated last, after the
+ * offset and the value, so that their view is checked against what those
+ * left (lang.md 2, "The order of evaluation"). */
 void xstore(struct emitter* em, uint32_t n) {
     uint32_t b = at(em, n)->b;
     uint32_t off = b != 0 ? at(em, b)->next : 0;
@@ -1368,10 +1372,10 @@ void xstore(struct emitter* em, uint32_t n) {
     if (t == TY_ERR || type_refused(em, t) || varsize(em, t)) {
         return; /* a variable-size value was refused by lang/roots.c */
     }
-    view_arg(em, b, v);
-    xoperand(em, off, may_run(em, val), o);
+    xoperand(em, off, may_run(em, val) || may_run(em, b), o);
     xemit(em, val, x);
     temp_init(em, t, x, tmp);
+    view_arg(em, b, v);
     snprintf(size, sizeof size, "sizeof %s", tmp);
     bytes_check(em, v, o, size, "store out of bounds");
     snprintf(size, sizeof size, "&%s", tmp);
@@ -1380,7 +1384,9 @@ void xstore(struct emitter* em, uint32_t n) {
     eline(em, "memcpy(%s.data + %s, &%s, sizeof %s);", v, o, tmp, tmp);
 }
 
-/* load T bytes off -> T: the number at off. */
+/* load T bytes off -> T: the number at off. The bytes are evaluated after
+ * the offset, so that their view is checked against what it left (lang.md
+ * 2, "The order of evaluation"). */
 void xload(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
     uint32_t a = at(em, n)->b;
@@ -1399,8 +1405,8 @@ void xload(struct emitter* em, uint32_t n, char* out) {
     if (b == 0) {
         return;
     }
+    xoperand(em, a, may_run(em, b), o);
     view_arg(em, b, v);
-    xemit(em, a, o);
     temp_new(em, t, out);
     snprintf(size, sizeof size, "sizeof %s", out);
     bytes_check(em, v, o, size, "load out of bounds");

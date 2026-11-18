@@ -34,19 +34,43 @@
 -- expect: E022 ls:4 Shrunk qs under a reference into it held elsewhere
 -- expect: E022 lsel:4 Shrunk qs under a reference into it held elsewhere
 -- expect: E022 lraw:6 Shrunk rqs under a reference into it held elsewhere
--- expect: E027 lmv:2 Moved w, which its form uses as a channel after this
--- expect: E022 lmw:4 Shrunk b while its form uses a value or a place that may be one of several, which holds every binding as long-lived
--- expect: E027 lmw:4 Moved b while its form uses a channel from a place that may be one of several, which holds every binding as long-lived
--- expect: E022 lselw:4 Shrunk b while its form uses a value or a place that may be one of several, which holds every binding as long-lived
--- expect: E027 lselw:4 Moved b while its form uses a channel from a place that may be one of several, which holds every binding as long-lived
+-- expect: E027 lmv:2 Moved w, which its form uses as a handle after this
+-- expect: E022 lrawb:6 Shrunk qs under a reference into it held elsewhere
+-- expect: E022 ldm:3 Shrunk ds under a reference into it held elsewhere
+-- expect: E022 ldp:3 Shrunk ds under a reference into it held elsewhere
+-- expect: E022 ldmv:1 Shrunk d under a reference into it held elsewhere
+-- expect: E027 ldmv:1 Moved d, which its form uses as a handle after this
+-- expect: E027 ldax:2 Moved d assigned over, which drops the handle its form uses after this
+-- expect: E022 ldax:2 Shrunk d under a reference into it held elsewhere
+-- expect: E022 ldc:1 Shrunk d2 under a reference into it held elsewhere
+-- expect: E027 ldc:1 Moved d2, which its form uses as a handle after this
+-- expect: E022 ldcs:5 Shrunk ds2 under a reference into it held elsewhere
+-- expect: E022 lchc:1 Shrunk r2 under a reference into it held elsewhere
+-- expect: E027 lchc:1 Moved r2, which its form uses as a handle after this
+-- expect: E022 ldct:1 Shrunk o2 under a reference into it held elsewhere
+-- expect: E027 ldct:1 Moved o2, which its form uses as a handle after this
+-- expect: E022 lcht:1 Shrunk o2 under a reference into it held elsewhere
+-- expect: E027 lcht:1 Moved o2, which its form uses as a handle after this
+-- expect: E022 lchr:3 Shrunk b while its form uses a value or a place that may be one of several, which holds every binding as long-lived
+-- expect: E027 lchr:3 Moved b while its form uses a handle from a place that may be one of several, which holds every binding as long-lived
+-- expect: E022 lchb:3 Shrunk b while its form uses a value or a place that may be one of several, which holds every binding as long-lived
+-- expect: E027 lchb:3 Moved b while its form uses a handle from a place that may be one of several, which holds every binding as long-lived
+-- expect: E027 lchu:5 Moved q, which its form uses as a handle after this
+-- expect: E027 lcho:5 Moved r.ow out of r, whose handle its form uses after this
+-- expect: E022 lsc:2 Shrunk w under a reference into it held elsewhere
+-- expect: E022 lsq:2 Shrunk q under a reference into it held elsewhere
+-- expect: E022 lmw:4 Shrunk b under a reference into it held elsewhere
+-- expect: E027 lmw:4 Moved b, which its form uses as a handle after this
+-- expect: E022 lselw:4 Shrunk b under a reference into it held elsewhere
+-- expect: E027 lselw:4 Moved b, which its form uses as a handle after this
 -- expect: E022 lpw:4 Shrunk qs while its form uses a value or a place that may be one of several, which holds every binding as long-lived
 -- expect: E022 lhw:5 Shrunk qs while its form uses a value or a place that may be one of several, which holds every binding as long-lived
--- expect: E027 lax:3 Moved x assigned over, which drops the handle its form uses as a channel after this
--- expect: E027 laxw:4 Moved b.tx assigned over while its form uses a channel from a place that may be one of several, which holds every binding as long-lived
--- expect: E027 laxp:4 Moved p assigned over, which drops the handle its form uses as a channel after this
--- expect: E027 laxs:3 Moved a.u assigned over, in a, whose channel its form uses after this
--- expect: E027 laxv:5 Moved the value.tx assigned over, a place that may be one of several, while its form uses a channel that may be in x after this
--- expect: E027 laxq:4 Moved p assigned over, in a, whose channel its form uses after this
+-- expect: E027 lax:3 Moved x assigned over, which drops the handle its form uses after this
+-- expect: E027 laxw:4 Moved b.tx assigned over, in b, whose handle its form uses after this
+-- expect: E027 laxp:4 Moved p assigned over, which drops the handle its form uses after this
+-- expect: E027 laxs:3 Moved a.u assigned over, in a, whose handle its form uses after this
+-- expect: E027 laxv:5 Moved the value.tx assigned over, a place that may be one of several, while its form uses a handle that may be in x after this
+-- expect: E027 laxq:4 Moved p assigned over, in a, whose handle its form uses after this
 -- A reference that went where no binding shows it holds its root
 -- (lang.md 2, "Binding and references"): a store into the storage of a
 -- binding made before the root (a), into its own root's, a field of it
@@ -79,19 +103,31 @@
 -- (lv), the one the walk does not keep too (lvb), and nothing after,
 -- since it was copied (lw). A send's channel,
 -- read before its value, holds what it was read from (ls), a select's
--- send case's (lsel) and sendraw's (lraw) too, and its binding may not
--- be moved in the value (lmv); read from a place that may be either of
--- two, every binding as long-lived, since the walk keeps one of the two
--- (lmw, lselw). A buffer that may be either of two holds every binding
--- as long-lived while an element holding slices is built in it, pushed
--- (lpw) or assigned (lhw); and nothing after its form (lmk). An
--- assignment over the channel's handle in the value drops it, and is
--- refused as a move is (lax), into any binding a wide place may be
--- (laxw), through a reference into it (laxp), over another part of its
--- binding (laxs), through a reference to one (laxq) or through a place
--- that may be one of several (laxv); one over a part without a handle,
--- or after the send, is not (lak), nor a reference field retargeted
--- (laxr).
+-- send case's (lsel) and sendraw's (lraw) too, while its gift and its
+-- bytes are evaluated (lrawb), and its binding may not be moved in the
+-- value (lmv), nor written anew by a call, through a ref parameter
+-- (lsc, lsq); so does a Display op's Display while the buffer's number
+-- is evaluated (ldm, ldp, ldmv), which an assignment over it drops too
+-- (ldax), each of a choice of two that the op uses in place (ldc,
+-- ldcs), and a send's channel read out of such a
+-- choice (lchc, lmw), a select's send case's too (lselw), through a try
+-- of the choice too (ldct, lcht), and out of a choice of references one
+-- of which a call gives, or a block's own binding, which holds every
+-- binding the choice may reach (lchr, lchb), and one whose branch is a
+-- reference binding, which holds what it points into (lchu, lcho); a
+-- shrink after the op (ldk) and a move of a binding no branch of the
+-- choice names (kdo, kcho, beside a branch that panics, kchn, beside
+-- reference bindings, kchu) are clean, and so is a send's value writing
+-- another handle, with the channel's written after (ksw). A buffer that
+-- may be either of two holds every binding as long-lived while an
+-- element holding slices is built in it, pushed (lpw) or assigned (lhw);
+-- and nothing after its form (lmk). An assignment over the channel's
+-- handle in the value drops it, and is refused as a move is (lax), into
+-- any binding a wide place may be (laxw), through a reference into it
+-- (laxp), over another part of its binding (laxs), through a reference
+-- to one (laxq) or through a place that may be one of several (laxv);
+-- one over a part without a handle, or after the send, is not (lak), nor
+-- a reference field retargeted (laxr).
 type Item = rec id int, w float
 type H = rec v view byte
 type M = rec v opt view byte, m cap Memory
@@ -167,6 +203,44 @@ fn consumew w wchan int -> int = { drop w; 7; }
 fn lsel = { var qs = buffer Qs; let w, r = channel int 1; push qs Qs { w, 0 }; select { send qs[0].tx (trq qs) => { }; default => { }; }; }
 fn lraw = { var rqs = buffer RQs; let out, inbox = endpoint Msgb; push rqs RQs { out, 0 }; var bs = buffer byte; push bs 1; let ok = sendraw rqs[0].o bs[0..1] (trrq rqs); }
 fn lmv = { let w, r = channel int 1; let ok = send w (consumew w); }
+fn lrawb = { var qs = buffer Qs; let w, r = channel int 1; push qs Qs { w, 0 }; var bs = buffer byte; push bs 1; let ok = sendraw qs[0].tx bs[0..trq qs] None; }
+type Ds = rec d cap Display, n int
+fn trd xs ref buffer Ds -> int = { trim xs; 0; }
+fn consumed d cap Display -> int = { drop d; 0; }
+fn ldm d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let v = displaymap ds[0].d (trd ds); }
+fn ldp d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let v = displaypresent ds[0].d (trd ds); }
+fn ldmv d cap Display = { let v = displaymap d (consumed d); }
+fn ldax d1 cap Display, d2 cap Display = { var d = d1; let v = displaymap d (if true then { d = d2; 0; } else 1); }
+fn ldc c bool, d1 cap Display, d2 cap Display = { let v = displaymap (if c then d1 else d2) (consumed d2); }
+fn ldcs c bool, x cap Display, y cap Display = { var ds1 = buffer Ds; var ds2 = buffer Ds; push ds1 Ds { x, 0 }; push ds2 Ds { y, 0 }; let v = displaymap (if c then ds1[0].d else ds2[0].d) (trd ds2); }
+type RC = rec m cap Memory, w wchan int
+type RX = rec m cap Memory, w wchan cap Memory
+fn takerc r RC -> int = 0
+fn lchc c bool, r1 RC, r2 RC = { let ok = send (if c then r1 else r2).w (takerc r2); }
+fn kdo c bool, d1 cap Display, d2 cap Display, o cap Display = { let v = displaymap (if c then d1 else d2) (consumed o); }
+fn kcho c bool, r1 RX, r2 RX, x cap Memory = { let ok = send (if c then r1 else r2).w x; }
+fn consumeo o opt cap Display -> int = 0
+fn takeo o opt RC -> int = 0
+fn ldct c bool, o1 opt cap Display, o2 opt cap Display -> opt int = { let v = displaymap (try (if c then o1 else o2)) (consumeo o2); Some 0; }
+fn lcht c bool, o1 opt RC, o2 opt RC -> opt int = { let ok = send (try (if c then o1 else o2)).w (takeo o2); Some 0; }
+fn idrc r ref RC -> ref RC = r
+fn lchr c bool, r1 RC, r2 RC = { var a = r1; var b = r2; let ok = send (if c then ref a else idrc b).w (takerc b); }
+fn lchb c bool, r1 RC, r2 RC = { var a = r1; var b = r2; let ok = send (if c then ref a else { let t = ref b; t; }).w (takerc b); }
+type K3 = enum KA | KB | KC
+fn kchn k K3, r1 RC, r2 RC, r3 RC = { let ok = send (match k { KA => r1; KB => r2; KC => panic "no"; }).w (takerc r3); }
+type RO = rec n int, ow opt wchan int
+fn takeq q Qs -> int = 0
+fn swapo o opt wchan int -> int = { if let x = o then drop x; 5; }
+fn lchu c bool, q1 Qs, q2 Qs = { var q = q1; var p = q2; let t = ref q; let u = ref p; let ok = send (if c then u else t).tx (takeq q); }
+fn lcho c bool, w wchan int, w2 wchan int -> opt int = { var r = RO { 0, Some w }; var s = RO { 0, Some w2 }; let t = ref r; let u = ref s; let ok = send (try (if c then u else t).ow) (swapo r.ow); Some 0; }
+fn kchu c bool, q1 Qs, q2 Qs, q3 Qs = { var q = q1; var p = q2; let t = ref q; let u = ref p; let ok = send (if c then u else t).tx (takeq q3); }
+type RW = rec n int, ow wchan int
+fn setwc p ref wchan int, n wchan int -> int = { p = n; 5; }
+fn setqc p ref RW, n wchan int -> int = { p.ow = n; 5; }
+fn lsc l wchan int, l2 wchan int = { var w = l; let ok = send w (setwc (ref w) l2); }
+fn lsq l wchan int, l2 wchan int = { var q = RW { 0, l }; let ok = send q.ow (setqc (ref q) l2); }
+fn ksw l wchan int, l2 wchan int, l3 wchan int = { var w = l; var x = l3; let ok = send w (if true then { x = l2; 5; } else 6); w = x; }
+fn ldk d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let v = displaypresent ds[0].d 0; trim ds; }
 type Wm = rec tx wchan int, m cap Memory
 fn sinkm x Wm -> int = 1
 fn lmw c bool = { let w, r = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let ok = send (if c then a else b).tx (sinkm b); }
