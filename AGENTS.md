@@ -1,9 +1,12 @@
-Garden is a clean-slate operating system for aarch64 in which every app is a
-hardware virtual machine, the kernel is capability-based like the
-Playbit runtime, the whole desktop is a queryable graph, and the software is
-written by AI tools for people who are both its users and its developers.
-Read [docs/project.md](docs/project.md) first. It is the design and the plan; this file is how
-to work on it. [docs/concurrency.md](docs/concurrency.md) holds the invariants
+Garden is a substrate for software: a clean-slate operating system for
+aarch64 on which people make everything from an "OS" of their own to
+full-screen games and little apps. Every app is a hardware virtual machine,
+the kernel is capability-based like the Playbit runtime, the source of what
+runs is a graph of immutable parts named by their content hash, global and
+no one computer's, the whole desktop is a queryable graph, and the software
+is written by AI tools for people who are both its users and its developers.
+Read [docs/project.md](docs/project.md) first. It is the vision, the design
+and the plan; this file is how to work on it. [docs/concurrency.md](docs/concurrency.md) holds the invariants
 that keep cells movable between machines; M1 and later must respect them.
 
 This codebase is yours: what it's for and how it's built are your call,
@@ -40,6 +43,16 @@ cell's RAM base, `_build/apps/<name>.bin`, named by the SHA-256 of its bytes;
 have binaries too. A **cell** is an app's binary running. A binary is never
 called an image: the Garden image is the kernel and its initramfs, the store
 image is the disk, and an image in the scene graph is a picture.
+
+Two more words are the vision's (docs/project.md, "The vision"). An
+**instance** is one running Garden, virtualized or on hardware: one `sv`,
+its store and the tree of cells it runs. An **account** is what a person's
+source and data are associated with, in place of a computer; nothing built
+knows an account yet, and what is built toward it is two instances kept in
+step. Garden's compositor and its home are programs on the substrate, not
+the substrate: a change that serves only them belongs in them, and `sv`,
+the cell runtime and the language are built for a person's own "OS", game
+or app as much.
 
 Everything at the foundation is ours: freestanding C and assembly, no libc, no
 third-party code. Interfaces are not code: Linux UAPI headers, the Arm

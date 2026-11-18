@@ -1,16 +1,98 @@
 # Garden — idea and plan
 
-Garden is a clean-slate operating system for aarch64 (Raspberry Pi 5, and virtualized on
-Apple silicon) in which every app is a hardware virtual machine, the kernel is
-capability-based in the same way as the Playbit runtime, the whole desktop is a
-queryable graph rather than pixels, and the software is written by AI tools for
-people who are both the users and the developers.
+Garden is a substrate for software: a clean-slate operating system for
+aarch64 (Raspberry Pi 5, and virtualized on Apple silicon) on which people
+make everything from an "OS" of their own to full-screen games and little
+apps. Every app is a hardware virtual machine, the kernel is
+capability-based in the same way as the Playbit runtime, the source of what
+runs is a graph of immutable parts named by their content hash that belongs
+to no one computer, the whole desktop is a queryable graph rather than
+pixels, and the software is written by AI tools for people who are both the
+users and the developers.
+
+## The vision
+
+This section is what Garden is for. The rest of the document is the
+design that serves it and the plan, and says of each part whether it is
+built.
+
+- **A substrate, not a desktop with apps on it.** People are expected to
+  make everything on Garden: an "OS" of their own, full-screen games,
+  little apps. [rsms/garden#89](https://github.com/rsms/garden/pull/89)
+  did the first as an experiment: a desktop in the look of Mac OS 9
+  that takes the compositor's place, its applications cells of their
+  own. What Garden brings is what such software stands on, cells,
+  capabilities, persistent memory, the GPU and the source graph, and
+  the first programs on it. Its compositor and its home are two of
+  those programs, in the source tree like any other (`apps.compositor`,
+  `apps.home`), and a person's own can take their place.
+- **An instance is one running Garden**, virtualized or on hardware. An
+  instance has a tree of running cells.
+- **The source graph and the data are an account's, not a computer's.**
+  Neither is specific to one computer: both are associated with a user
+  account. So the source of a cell can be changed on one instance and
+  its running cell reloaded on another machine.
+- **The source graph is global**, and accessible to all users. The data
+  of a leaf of the graph is an immutable blob, identified by its content
+  hash.
+- **All source is public but not indexed: its hash reveals it.** Nothing
+  lists what the graph holds. What a person has of it is their index,
+  which is their account's.
+- **Software is passed on by a hash.** I make something as a cell and
+  send the hash of that cell's program to a friend. My friend chooses
+  "Add by hash...", enters the hash, and their index now includes the
+  cell I made, with everything it depends on, which the graph gives
+  under that hash.
+
+```mermaid
+flowchart TB
+  G["the source graph: global<br/>immutable blobs named by content hash<br/>public, not indexed"]
+  subgraph mine["my account"]
+    X1["index"]
+    D1["data"]
+    I1["instance: a Mac<br/>a tree of cells"]
+    I2["instance: a Pi<br/>a tree of cells"]
+    X1 --- I1
+    X1 --- I2
+    D1 --- I1
+    D1 --- I2
+  end
+  subgraph theirs["a friend's account"]
+    X2["index"]
+    I3["instance<br/>a tree of cells"]
+    X2 --- I3
+  end
+  X1 -- "names parts by hash" --> G
+  X2 -- "names parts by hash" --> G
+  I1 -. "a program's hash, sent by any means#59;<br/>Add by hash" .-> X2
+```
+
+What of it stands today, and what does not. Sections 6 and 7 hold the
+plan and the open questions.
+
+| the vision | built | not built |
+|---|---|---|
+| a substrate for an "OS" of one's own, games and apps | cells, capabilities, persistent memory, WebGPU and the app language; the compositor and the home as programs a root names by hash, and a root tried, activated and fallen back from ([source.md](source.md) 9) | a root that is a function of the language (source_plan.md G4); a cell replaced in place |
+| an instance, a tree of cells | `sv`, init and `SPAWN`, on a Mac under Virtualization.framework | an instance on hardware: the Pi's milestone |
+| source and data are an account's | the replicator keeps every tree store of an instance, its source graph among them, in step with a second instance's ([kvr.md](kvr.md)), the two joined by `garden link` on one Mac | an account: nothing built knows one, or which instances are one's; a path between two machines |
+| source changed on one instance, its cell reloaded on another | a commit on either instance reaches the other's graph, and two commits made apart meet on one head ([source.md](source.md) 5) | building in an instance (G2); a running cell replaced by its new build (G3), here or on the other instance |
+| a global graph of immutable blobs named by content hash | the graph's objects are immutable and named by the SHA-256 of their bytes ([source.md](source.md) 4), in each instance's own store | a graph beyond the instances that are linked; an object fetched by its hash |
+| "Add by hash...", and an account's index | a cell started from the binary cache by a hash (`garden start`); the list of a tree's apps, derived in each instance ([source.md](source.md) 11) | both |
+
+Where the documents on sync say "a Garden", "two Gardens" or "the other
+Garden", they mean an instance.
 
 ## 1) Goals and constraints
 
 - Clean slate. No existing software runs on it, nothing needs to be compatible.
+- A substrate. Garden's own desktop is one thing built on it, and a
+  person's own "OS", a game that takes the whole screen and a little app
+  are others, each a tree of cells.
 - Developers and users are the same people. Everyone is expected to make or
   modify software for it, mostly by asking an AI.
+- Not one computer's. The source graph and a person's data are
+  associated with their account, not with a machine; the source graph is
+  global, public and not indexed, and software is passed on by its hash.
 - Built for AI tools: the entire desktop environment is inspectable as a graph
   or tree of typed information, not just pixels.
 - Apps are plain aarch64 (AAPCS) code. Isolation is hardware virtualization
@@ -55,11 +137,28 @@ flowchart TB
 
 ### Vocabulary
 
-- **Cell**: one app instance = one hardware VM with one vCPU
+- **Instance**: one running Garden, virtualized or on hardware: one `sv`,
+  the store it opened and the tree of cells it runs. The diagram above is
+  one instance.
+- **Account**: what a person's index of the source graph and their data
+  are associated with, in place of a computer (the vision). Nothing
+  built knows an account yet.
+- **Cell**: one program running = one hardware VM with one vCPU
   (docs/concurrency.md 1). Runs at EL1 "flat" (no EL0 inside the cell to
   start with). Contains the *cell
   runtime* (exception vectors, stage-1 page tables, allocators, the hypercall
-  shim, ~1-2k lines) plus the app's code.
+  shim, ~1-2k lines) plus the app's code. A cell starts cells, and one
+  it started ends when its Cell capability is dropped, as the end of the
+  cell that holds it does, so an instance's cells are a tree
+  (docs/mailbox.md 6).
+- **Program**: what a cell runs. In the app language a function and what
+  it reaches, named by its code hash, which covers every definition it
+  reaches ([docs/source.md](source.md) 3). Compiled, it is a binary, a
+  cache entry.
+- **Source graph**: the source of what runs, as definitions, namespaces
+  and commits, each an immutable object named by the hash of its
+  content ([docs/source.md](source.md) 4). In the vision it is one
+  graph for all users; today each instance holds its own in a store.
 - **Supervisor (`sv`)**: the host program that owns all cells. It is the kernel
   from the app's point of view: it holds every capability table, every memory
   object, every channel. On Linux it is a single static no-libc process that
@@ -504,7 +603,8 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
 
 M1 to M6, K1 to K6 and B2 are built. M7 and the source graph are being
 built. Persistent memory that need not be resident, process mode and
-what follows them are not started.
+what follows them are not started, and neither is what the vision asks
+beyond the source graph of one instance (item 13).
 
 1. **M1** Garden boots on its own and cells talk. Mac only: a kernel we build
    (stable Linux, from `tinyconfig`, built on the Mac by `linux/build.sh`)
@@ -651,12 +751,67 @@ what follows them are not started.
     the hash of what they were compiled from, and the compiler's front
     end in a cell with the host's C compiler behind a port. The
     specification is in [docs/source.md](source.md), the steps in
-    [docs/source_plan.md](source_plan.md).
-13. **Later, maybe:** a code generator of our own in the toolchain cell,
+    [docs/source_plan.md](source_plan.md). It builds the graph of one
+    instance, its meeting with a second instance's, and the loop in
+    which a person changes a program and tries it where they are.
+13. **Accounts, the global source graph and "Add by hash...".** What
+    the vision asks beyond item 12, with no design yet and nothing
+    started; section 7 has the questions a design answers first. The
+    parts that exist to build on:
+    - **Sync.** The replicator keeps every tree store of an instance in
+      step with a second instance's, a store whose owner is not running
+      among them ([docs/kvr.md](kvr.md)). It pairs two instances by a
+      socket on one Mac, and knows no account and no third instance.
+    - **Content names.** A source object is named by the SHA-256 of its
+      bytes and hashed when it is read, so it can come from anywhere and
+      be checked ([docs/source.md](source.md) 4). A program is named by
+      its code hash, which covers all it reaches
+      ([docs/source.md](source.md) 3); a start takes the hash of a
+      binary's bytes today and a program's hash from source_plan.md G2.
+      Nothing fetches an object by its hash yet
+      ([docs/blobs.md](blobs.md)).
+    - **A list of what can be started.** Each instance derives the apps
+      of its tree into an index ([docs/source.md](source.md) 11), which
+      a launcher is to read. An account's index, and what adding a hash
+      puts in it, is not that index yet.
+    - **Reload.** A cell's state is kept under the name it was started
+      with and outlives every change of its code (decision 7), so a
+      cell replaced by a new build of its program finds its state: the
+      step that does it on one instance is source_plan.md G3.
+14. **Later, maybe:** a code generator of our own in the toolchain cell,
     so that nothing is compiled outside Garden.
 
 ## 7) Open questions
 
+- **What the vision leaves to design** (section 6, item 13). None of
+  these is decided:
+  - **What an account is.** How a person has one, how an instance comes
+    to be an account's, and what tells an account's data from a
+    device's own: a space is to say whether it is local or synced
+    (section 5), and today a store is synced when its root 0 is a tree
+    and never otherwise (docs/kvr.md 3). A store's id derives from the
+    name its cell was started with, the same on every instance, and two
+    instances are paired by whoever joins their sockets.
+  - **Where the global graph is, and how a hash finds its bytes.** An
+    instance holds its whole graph in its own store, and sync carries a
+    tree's entries between two instances; nothing asks anyone for the
+    object of a hash.
+  - **Which hash is sent.** A program's hash is a code hash: it names
+    what the program does, with its names erased, and names no object of
+    the graph. An object of the graph is named by its content, and a
+    definition's text refers to others by their full names, which mean
+    something only under a root namespace. So what "Add by hash..."
+    takes, and how the graph gives the source and all it depends on
+    under it, is to be designed.
+  - **What an index holds.** Today an instance has refs, each the head
+    of one tree of namespaces, and the list of that tree's apps. What
+    an account's index is beside those, and how a cell that was added
+    by its hash sits beside the account's own definitions of the same
+    names, is open.
+  - **What is source.** Public is for good: an immutable blob that
+    someone holds cannot be taken back. Work not yet committed stays in
+    its instance today (docs/source.md 4, sessions), and data is the
+    account's; where each line is drawn is open.
 - **App language.** The OS fixes only the contract: a flat aarch64 binary,
   the cell runtime's C API, and `cell/sys.h`. Any language that can emit
   freestanding aarch64 code against a C ABI qualifies, and apps are
@@ -685,6 +840,10 @@ what follows them are not started.
   happen. Commit via write protection is the answer (docs/m2.md 3).
 - The scene graph can become a second DOM that AI cannot fit in context. Keep
   node types few and boring.
+- Source that its hash reveals is public to whoever has the hash, for
+  good. A key or a person's data written into a definition goes where
+  the definition goes. They belong in an account's data, and the tools
+  that write source have to keep them out of it.
 - Agent-written C silently corrupting persistent data. Debug-build commit
   checks, sanitizers in process mode, fuzzing of everything `sv` parses.
 - Pi 5 support in mainline Linux is incomplete (RP1, PCIe, display), so the
@@ -724,6 +883,11 @@ what follows them are not started.
 - Twizzler (UC Santa Cruz): objects with 128-bit IDs, invariant pointers,
   persistent memory as the primary abstraction.
 - Opal, Mungi, Nemesis: single-address-space operating systems.
+- Unison: code as definitions named by a hash of what they are, with
+  names a layer over the hashes; the closest precedent for the source
+  graph's code hash and for passing software on by a hash.
+- Git: immutable objects named by their content, and history as commits
+  over trees of them, which is the shape of the source graph's store.
 - Playbit runtime: `docs/runtime-capabilities.md` and
   `docs/internal/native-syscall-abi.md` in `~/playbit/archipelago` for the
   capability table and the scalar syscall contract this design reuses.

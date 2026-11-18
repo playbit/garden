@@ -142,6 +142,12 @@ to the difference, last-writer-wins with a pluggable resolver, and a
   execution is replicated.
 - Works offline, reconciles when reconnected, and no two devices need to agree
   on timing, scheduling or input order.
+- The devices that run cells are the instances of one account
+  (docs/project.md, "The vision"): what converges is the account's data
+  and its part of the
+  source graph, which is a structured object like any other
+  ([source.md](source.md) 4), so that the code a cell runs is in step
+  across them as its data is.
 
 The consequence for the persistent-memory design (docs/project.md section 5): raw
 pages have no merge semantics. A page edited on two devices cannot be

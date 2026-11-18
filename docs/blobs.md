@@ -30,6 +30,12 @@ an object, on one machine.
 - A space's revisions: each block is named by a hash of its 512 page
   hashes (docs/revisions.md), so a block can be fetched and checked
   alone.
+- The source graph's objects (docs/source.md 4): each immutable, named
+  by the SHA-256 of its bytes and hashed when it is read, at most a
+  megabyte, one value of a tree. The vision has a leaf of a global
+  source graph be such a blob that anyone with its hash can read
+  (docs/project.md, "The vision"), which asks questions 1, 3 and 7 of
+  source as much as of a photo.
 - The sync (docs/kvts.md) carries a tree's entries between Gardens.
   Nothing carries bytes by hash.
 

@@ -53,6 +53,20 @@ From inside a Garden everything can be changed except `sv`, and under it
 the kernel and `vzrun`. A root function names the `sv` it needs, and `sv`
 replaces itself with that one when it is not it.
 
+This is the first part of what the vision asks of the source
+([docs/project.md](project.md), "The vision"): there the graph is one
+for all users, its leaves immutable blobs that their content hash
+reveals, an account has an index of it, whichever machine it is used
+from, and a program is passed on by its hash, "Add by hash...". What is
+specified here is the graph one instance holds, its meeting with a
+second instance's, and the loop from a changed definition to a running
+cell on the instance where it was changed. "A Garden" in this document
+is an instance. The design keeps what the rest needs, objects that are
+immutable and named by their content, a program named by a hash that
+covers all it reaches, and refs as the only entries that change, each
+written by one instance, and decides none of it: project.md section 7
+lists what is open.
+
 ## Scope
 
 - **In the language:** namespaces, one file per namespace, the
@@ -76,9 +90,10 @@ replaces itself with that one when it is not it.
   runtime and `sv` in the language (lang_plan.md A9, project.md decision
   9); syncing binaries between Gardens; a binary larger than a key-value
   entry holds; debug information; reclaiming unreferenced source objects;
-  more than one logical Garden and any authority over who may write
-  source; restarting only the cells a new root changes; line-level merge
-  inside a definition; the Pi.
+  accounts, a graph beyond the instances that are linked and "Add by
+  hash..." (project.md section 6, item 13), and with them any authority
+  over who may advance a ref; restarting only the cells a new root
+  changes; line-level merge inside a definition; the Pi.
 
 ## 1) The model
 
@@ -1170,7 +1185,11 @@ flowchart LR
 - **A launcher in Garden** is not in this plan. It will be a
   compositor's client that reads the index through `apps` and asks
   init to start what was picked, with two fields beside the list, one
-  for a hash and one for a full name.
+  for a hash and one for a full name. The field for a hash starts what
+  this instance's cache or graph holds. The vision's "Add by hash..."
+  (docs/project.md, "The vision") asks more of it: a hash the instance
+  never held, whose source arrives from the global graph and stays in
+  the account's index (section 12).
 
 ## 12) Acceptance and open questions
 
@@ -1270,11 +1289,30 @@ Open:
   bytes with no exception. The binary cache is right either way, since
   either binary is the program; the step that keys the cache by the
   code hash (docs/source_plan.md G2) is where it would matter first.
-- What a logical Garden is, and with it who may advance a ref. Today
-  the cells of one binary share its default store and heap, and the
+- What an account is to the graph, and with it who may advance a ref.
+  The vision has an index of the graph be an account's, on whichever
+  instances are that account's (docs/project.md, "The vision"); here
+  the instances whose refs meet are whichever two are linked. Today the
+  cells of one binary share its default store and heap, and the
   replicator opens any space by id (docs/store_plan.md 13), so nothing
   but that enforces that only init writes the cache or only the source
   cell the graph.
+- What "Add by hash..." takes. The hash the vision sends is a
+  program's, a code hash (section 3), which names no object: the graph
+  holds objects by their content hash (section 4) and the binary cache
+  binaries by a code hash and a toolchain id (section 9). The app index
+  holds the program hash of each app at a ref's head (section 11),
+  which finds a program of this instance's own tree and no other, so
+  nothing leads from a code hash to source the instance does not hold.
+  A definition's object does not hold what it depends on either: its
+  text names other definitions by their full names, and only a root
+  namespace says which definitions those are. A commit or a root
+  namespace does hold everything, the whole tree with it.
+- What an account's index is. A ref is one tree of namespaces, and the
+  app index lists that tree's apps (section 11). A cell added by its
+  hash brings definitions under full names the account's tree may
+  already give to others, a `scene` of another version, and a merge
+  over names (section 5) would make conflicts of them.
 - Restarting only the cells a new root changes needs a cell replaced in
   place with its capabilities kept, which is also what a reload of the
   compositor waits for (docs/m6.md 5).
