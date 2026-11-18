@@ -90,8 +90,13 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
 
 /* Unmaps every window the capability in slot cap_index of c mapped (for
  * CAP_DROP), or every window of c (when it is done). Writes through them
- * stay with their blocks until a commit, or until space_discard. */
+ * stay with their blocks until a commit, or until space_discard or
+ * space_cap_gone. */
 void space_release_cap(struct cell* c, uint32_t cap_index);
+/* A capability to the Space object was destroyed and the object is still
+ * held: when every capability left is the replicator's, the space's
+ * writes not yet committed are discarded, as with its last capability. */
+void space_cap_gone(uint32_t object);
 void space_release_cell(struct cell* c);
 /* How many of c's windows its VM has a memslot for: the windows with a
  * unit, and those released or detached while the VM was busy and not

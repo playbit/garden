@@ -682,7 +682,13 @@ anywhere: no packages, no init system, no shell inside the image.
   of one binary on one store image ends `sv` with a message, and
   `incognito=1` forks on a clone the run throws away),
   `tests/uncommitted` (one increment committed, a
-  second not: the next boot is one ahead, not two), `tests/header` (29
+  second not: the next boot is one ahead, not two, and so is the next
+  cell of it in one boot, also beside a replicator, whose watch of the
+  store keeps nothing of what a cell left uncommitted: `garden load
+  _build/tests/uncommitted.bin` twice into an instance booted with
+  `offscreen=1 incognito=1 gateway=0 replicator=1
+  _build/apps/gateway.bin _build/apps/replicator.bin` says `committed
+  1, then 2` and `committed 2, then 3`), `tests/header` (29
   heap headers, each written into its own heap and a child spawned onto
   it: the nine that are a heap's, whole or part-written, are completed
   and the child runs; the twenty that are not end the child with a

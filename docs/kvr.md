@@ -115,7 +115,8 @@ flowchart LR
   (docs/snapshots.md 2); the drive is read once for a block no one has
   loaded. The cost is a memslot per block, a copy of 2 MiB when the
   owner is writing, and a unit of the pool only for an old revision the
-  holder still reads after a commit.
+  holder still reads after a commit, or after the discard of what a
+  cell that ended left uncommitted (docs/snapshots.md 2).
 - **Pinned.** Later commits of the space do not change what the holder
   sees: the revision guarantee of docs/hypercell.md 2. When a transaction
   of the space ends, every cell with a snapshot window onto it gets

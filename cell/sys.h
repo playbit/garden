@@ -446,7 +446,8 @@
  * names it, since a store has no result to return (docs/project.md 10).
  * A dirty unit is charged to the slot of the cell whose store found it
  * clean, as a Memory object is charged, until a commit writes it or its
- * space's last capability goes, which discards the writes, so that what
+ * space's last capability goes, or its last but the replicator's (sv/space.c,
+ * space_cap_gone), which discards the writes, so that what
  * a cell leaves uncommitted at its end is charged on only while another
  * holder can still commit it. Half of the least pool, whatever the
  * machine, where the others are an eighth: the largest transaction a

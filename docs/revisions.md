@@ -101,7 +101,8 @@ delta extents are in this file's history.
   one of two kinds. A block is loaded at the first access through a
   window that maps it, not at the map, and stays while a window maps it
   or it holds writes not yet committed, until a commit writes them or
-  they go with the space's last capability, half of each kind at most
+  they go with the space's last capability, or its last but the
+  replicator's, half of each kind at most
   for the cells charged to one slot (docs/m6.md decision 5,
   `SYS_DIRTY_SHARE`) and 1,024 for one space, every slot's, what one
   `COMMIT` writes (sv/space.c, `SPACE_DIRTY_MAX`); a load that finds no unit of its

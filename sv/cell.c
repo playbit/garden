@@ -753,7 +753,8 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
         c->vm_made = 0;
     }
     space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
-                           /* until a space's last capability goes, below (cap_release) */
+                           /* until a space's last capability goes, or its last but   */
+                           /* the replicator's, below (cap_release)                   */
     if (c->snapshot) {
         space_snapshot(c);
     }
@@ -1393,7 +1394,8 @@ static struct share* share_of(uint32_t owner) {
  * longer: here, or for an endpoint in the discard_run that every caller
  * runs after its releases; a space's writes not yet committed go with it
  * (space_discard), and once its object is freed the store's walk may let
- * a new space go (space_unheld). */
+ * a new space go (space_unheld). A space still held whose capabilities
+ * left are all the replicator's loses those writes too (space_cap_gone). */
 static void cap_release(uint32_t object, uint32_t rights) {
     struct object* o = object_at(object);
     if (o->kind == SYS_OBJ_CELL && sv_cell(o->cell)->incarnation == o->incarnation) {
@@ -1411,6 +1413,9 @@ static void cap_release(uint32_t object, uint32_t rights) {
                                 any end sv keeps (sv_holds in sv/main.c) */
     }
     if (!object_unheld(object)) {
+        if (o->kind == SYS_OBJ_SPACE) {
+            space_cap_gone(object); /* the last cell's, with the replicator's watch left */
+        }
         return;
     }
     if (o->kind == SYS_OBJ_CHANNEL) {

@@ -588,7 +588,8 @@ what follows them are not started.
     is built, the cells charged to one slot may hold half of each kind's
     units dirty (`SYS_DIRTY_SHARE`), the store that would pass it ends
     the storing cell, and a space's writes not yet committed go with its
-    last capability, so that a program that never commits is ended
+    last capability, or its last but the replicator's, so that a program
+    that never commits is ended
     itself and leaves the other half to the rest. A share of the pool
     for each cell is the wrong bound past that step: what limits a
     cell's persistent memory is the machine's storage, and RAM is a
