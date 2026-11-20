@@ -57,8 +57,9 @@ diagnosis](vzrun.md#8-the-time-port).
 ## Choose a run
 
 Run `./run.sh` to open Garden Home in a window. It boots init, the compositor,
-gateway, source, Home, and GPU cells, with the agent port available to
-`_build/garden`.
+gateway, source, Home, and GPU cells through `_build/garden boot`. The
+[agent service](m6.md#7-garden-on-the-mac) uses Claude Code on the Mac to
+answer Home's threads. Use `_build/garden halt` to stop the instance.
 
 Put options before binaries. Each binary starts one cell. Role indices count
 binaries from zero. When a role is named, `run.sh` adds init last and init

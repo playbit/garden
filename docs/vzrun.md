@@ -157,7 +157,8 @@ or for USB.
   (`orderFront`, behind the one that has the keyboard, in the Dock to
   bring forward), which `run.sh` passes and `garden boot background=1`
   pairs with `open -g`. Not asking for activation is not enough when
-  `vzrun` is started by fork and exec, as `run.sh` starts it: macOS
+  `vzrun` is started by fork and exec, as `run.sh` with explicit binaries
+  starts it: macOS
   activates a program that the application in front started, in most
   runs and not in all, and an accessory as well as a regular one. So
   with `background=1` the application launches with the policy
@@ -173,8 +174,8 @@ or for USB.
 - `Garden.app` holds the Mac's programs: `vzrun`, whose file is
   named `GardenVM` so that a list of the Mac's processes says what it
   is: `top` shows that name however it was started, and `ps` shows the
-  link's, `vzrun`, for one started through the link, as `run.sh`
-  starts it; beside it in
+  link's, `vzrun`, for one started through the link, as `run.sh` with
+  explicit binaries starts it; beside it in
   `Contents/MacOS`, `garden` (docs/m6.md 7), which launches the bundle
   it is in, with `_build/garden` a link to it; and `lang`, the app
   language's compiler built from `_build/lang`'s sources without the

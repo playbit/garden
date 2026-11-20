@@ -313,8 +313,8 @@ sequenceDiagram
   an author are each one line: Home refuses one with a control
   character in it.
 - Garden.app's agent service, `garden agent` (docs/m6.md 7), answers:
-  `vzrun` starts it beside every instance `garden boot` or the app by
-  itself starts, so nothing is set up by the person. It finds Claude
+  `vzrun` starts it when `./run.sh` with no arguments, `garden boot`, or
+  the app by itself starts an instance. It finds Claude
   Code by the person's login shell's PATH; it names the agent to Home
   at every pass, `Claude`, or no one when it found no harness, which a
   conversation says as no agent connected, and with no harness a waiting
@@ -617,7 +617,7 @@ shows what the system answers and leaves the rest out:
 | when a thread was last written to | "Just now" within a run, nothing after a restart: the language has no wall clock for a program |
 | whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |
 | the cells that run a thread | none: a cell follows no ref |
-| a thread's change built and run before it lands | Run on a program's page and its `main`'s, or the agent's `garden_run`: the program built on the Mac at the thread's session, ref or `main`, as Home reads it, and started under `<program>@<where>`, which Home shows as the program and what it follows, its page selected and, for Home's Run, the keys given to it; "Building..." meanwhile, one run at a time, so that no other program's page offers Run until it started or failed, the compiler's lines on the page when it failed, and the page's Running lists its cells, each with Stop. Running needs the agent service, Garden.app's, which an instance `./run.sh` started has not, and the page says so (docs/m6.md 3, "Home's Run") |
+| a thread's change built and run before it lands | Run on a program's page and its `main`'s, or the agent's `garden_run`: the program built on the Mac at the thread's session, ref or `main`, as Home reads it, and started under `<program>@<where>`, which Home shows as the program and what it follows, its page selected and, for Home's Run, the keys given to it; "Building..." meanwhile, one run at a time, so that no other program's page offers Run until it started or failed, the compiler's lines on the page when it failed, and the page's Running lists its cells, each with Stop. Running needs the agent service (docs/m6.md 3, "Home's Run") |
 | an agent's question as a card with the action and Not now | the message alone: an agent asks in words |
 | what was selected, kept with a message as its context | the message's first words: "About `<full name>`: ", or "About cell `<n>`, `<label>`: ", which is what an agent reads |
 | a definition 8 namespaces deep, or a full name past 128 bytes | not selectable, or cut: the language allows both (`lang/ast.h`), Home's tables hold less |
@@ -637,8 +637,8 @@ source cell, whose graph `garden src import src` fills. `garden shot`
 gives the picture and `garden input -f tests/home-live.input` walks the
 screens; with no gateway on the line Home shows the sample, which
 `tests/home.input` walks. `tests.uidemo` shows the kit alone.
-An instance `garden boot` started has the agent service beside it,
-which answers the threads and runs what Run asks for.
+`./run.sh` with no arguments opens Home with the agent service, which
+answers the threads and runs what Run asks for.
 
 ## 9) Decisions
 
