@@ -46,7 +46,10 @@ static uint32_t pool_end;   /* RAM's end */
 #define POOL_BOOT_END   ((uint32_t)((SYS_BOOT_END - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE))
 
 /* One past the highest mapped page of each stack bounds the trim scan. */
-static uint32_t stack_high[SYS_DATA_STACKS_MAX];
+static uint32_t                      stack_high[SYS_DATA_STACKS_MAX];
+static uint64_t                      retired; /* offered, including offers sv has evicted */
+static struct sys_stack_cache* const cache =
+    &((struct sys_ring*)(uintptr_t)SYS_RING_IPA)->stack_cache;
 
 static uint64_t page_ipa(uint32_t page) {
     return SYS_CELL_RAM_IPA + (uint64_t)page * SYS_PAGE_SIZE;
@@ -189,9 +192,34 @@ static uint32_t take_neighbors(uint32_t* first_page, uint32_t limit) {
 
 enum map_result { MAPPED, POOL_EMPTY, REFUSED };
 
+/* Use idle backing before asking sv to commit another RAM unit. A stack
+ * evicted while the cell slept already has its aliases revoked. */
+static void make_pool_room(uint32_t need) {
+    uint32_t next = pool_next == POOL_BOOT_FIRST ? POOL_BOOT_END : pool_next;
+    uint32_t end = page_of(ram_end);
+    if (pool_backs >= need || (next < end && end - next >= need - pool_backs)) {
+        return;
+    }
+    /* A stop can move an offer into evicted. Read the offers first, then
+     * prefer already-revoked backing each time another stack is needed. */
+    uint64_t offered = __atomic_load_n(&cache->inactive, __ATOMIC_ACQUIRE);
+    while (pool_backs < need) { /* at most SYS_DATA_STACKS_MAX stacks */
+        uint64_t evicted = __atomic_load_n(&cache->evicted, __ATOMIC_ACQUIRE);
+        uint64_t candidates = evicted ? evicted : offered;
+        if (candidates == 0) {
+            break;
+        }
+        uint32_t k = (uint32_t)__builtin_ctzll(candidates);
+        cell_stack_trim(k, 0);
+        offered &= ~(SYS_U64(1) << k);
+    }
+}
+
 static enum map_result map_page(uint32_t k, uint32_t p) {
     uint64_t** group = &groups[k][p / PAGES_PER_GROUP];
-    if (pool_left() < (*group == NULL ? 2u : 1u)) {
+    uint32_t   need = *group == NULL ? 2 : 1;
+    make_pool_room(need);
+    if (pool_left() < need) {
         return POOL_EMPTY;
     }
     if (*group == NULL) {
@@ -302,18 +330,10 @@ static int table_empty(const uint64_t* table) {
     return 1;
 }
 
-/* Keep the page containing byte top - 1. Revoke the range before the pool
- * reuses any page, skipping holes in the cell's own directory. */
-void cell_stack_trim(uint32_t k, uint64_t top) {
-    cell_assert(k < cell_stack_count && top <= SYS_DATA_STACK_SIZE);
-    uint32_t first = (uint32_t)((top + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
+/* Recycle backing only after sv has revoked the aliases. Skip holes in
+ * the cell's own directory. Data pages keep their same-cell contents. */
+static void recycle(uint32_t k, uint32_t first) {
     uint32_t high = stack_high[k];
-    if (first >= high) {
-        return;
-    }
-    uint64_t base = (uintptr_t)cell_stack_base(k) + (uint64_t)first * SYS_PAGE_SIZE;
-    cell_assert(
-        hcall(SYS_OP_STACK_UNMAP, base, (uint64_t)(high - first) * SYS_PAGE_SIZE, 0, 0, 0, 0) == 0);
     for (uint32_t p = first; p < high; p++) {
         uint64_t** group = &groups[k][p / PAGES_PER_GROUP];
         if (*group == NULL) {
@@ -332,4 +352,58 @@ void cell_stack_trim(uint32_t k, uint64_t top) {
         }
     }
     stack_high[k] = first;
+}
+
+void cell_stack_idle(uint32_t k) {
+    cell_assert(k < cell_stack_count);
+    uint64_t bit = SYS_U64(1) << k;
+    if (stack_high[k] != 0 && !(retired & bit)) {
+        retired |= bit;
+        __atomic_fetch_or(&cache->inactive, bit, __ATOMIC_RELEASE);
+    }
+}
+
+/* Keep the page containing byte top - 1. Revoke before recycling. */
+static void trim(uint32_t k, uint64_t top, int first_use) {
+    cell_assert(k < cell_stack_count && top <= SYS_DATA_STACK_SIZE);
+    uint64_t bit = SYS_U64(1) << k;
+    uint32_t first = (uint32_t)((top + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
+    uint32_t high = stack_high[k];
+    if (first_use && (groups[k][0] == NULL || groups[k][0][0] == 0)) {
+        first = 0; /* a sparse predecessor may have no header page */
+    }
+    int offered = (retired & bit) != 0;
+    if (first < high && !(offered && (__atomic_load_n(&cache->evicted, __ATOMIC_ACQUIRE) & bit))) {
+        uint64_t base = (uintptr_t)cell_stack_base(k) + (uint64_t)first * SYS_PAGE_SIZE;
+        uint64_t size = (uint64_t)(high - first) * SYS_PAGE_SIZE;
+        int64_t  r = first_use ? hcall_fault(SYS_OP_STACK_UNMAP, base, size, 0, 0, 0, 0)
+                               : hcall(SYS_OP_STACK_UNMAP, base, size, 0, 0, 0, 0);
+        cell_assert(r == 0);
+    }
+    /* Until we claim it, sv may still evict the entire retired stack,
+     * including while the task is stopped for the range revoke above. */
+    if (offered) {
+        __atomic_fetch_and(&cache->inactive, ~bit, __ATOMIC_ACQ_REL);
+        if (__atomic_fetch_and(&cache->evicted, ~bit, __ATOMIC_ACQ_REL) & bit) {
+            first = 0;
+        }
+        retired &= ~bit;
+    }
+    if (first < high) {
+        recycle(k, first);
+    }
+}
+
+/* The compiler knows whether the value's header is needed now or its
+ * destination could be saved while the coroutine runs other code or parks. */
+void* cell_stack_activate(uint32_t k, int header) {
+    cell_assert(k < cell_stack_count);
+    if (retired & (SYS_U64(1) << k)) {
+        trim(k, header ? SYS_PAGE_SIZE : 0, 1);
+    }
+    return cell_stack_base(k);
+}
+
+void cell_stack_trim(uint32_t k, uint64_t top) {
+    trim(k, top, 0);
 }

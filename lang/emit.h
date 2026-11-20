@@ -376,7 +376,13 @@ void xnew(struct emitter* em, uint32_t n, char* out);
  * caller's to set (held_init), since a root's parameter lies there
  * already. */
 void declare_stack_local(
-    struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out);
+    struct emitter* em,
+    uint32_t        tok,
+    const char*     word,
+    uint32_t        type,
+    uint32_t        node,
+    int             header,
+    char*           out);
 /* "g_size_T(p)": the bytes of the value at p. */
 void size_expr(struct emitter* em, uint32_t t, const char* p, char* out);
 /* "g_copy(dst, src, size)": one value onto another's place; a holder's
@@ -384,7 +390,7 @@ void size_expr(struct emitter* em, uint32_t t, const char* p, char* out);
 void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src);
 /* The pointer to the value on stack k, the C expression of its number:
  * at its base, or 8 bytes past it for a holder, whose top is there. */
-void stack_ptr(struct emitter* em, uint32_t t, const char* k, char* out);
+void stack_ptr(struct emitter* em, uint32_t t, const char* k, int header, char* out);
 /* The top of a new holder's elements at p, which it lies at the base of:
  * past it, or a buffer's at its stack's second half (lang/emit.c
  * slice_decl). Nothing for any other type. */

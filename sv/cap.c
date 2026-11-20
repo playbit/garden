@@ -625,12 +625,8 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share,
     /* The slot's share of memory, which its cells' RAM and their tables
      * are charged to as well (sv/cap.h, share_held). No overflow: a
      * limit is at most SYS_CELL_RAM_SIZE in blocks. */
-    if (share != NULL) {
-        uint64_t held = share_held(share);
-        uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
-        if (held > most || taken > most - held) {
-            return SYS_E_FULL;
-        }
+    if (share != NULL && !cell_share_fits(share, (uint64_t)limit * SYS_BLOCK_SIZE, taken)) {
+        return SYS_E_FULL;
     }
     uint8_t* host;
     uint8_t* mapping = NULL;

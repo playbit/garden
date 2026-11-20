@@ -300,7 +300,12 @@ void cell_space_tree_key(const uint64_t id[2], uint8_t hash_key[SHA256_SIZE], ui
 extern const uint32_t cell_stack_count;
 void*                 cell_stack_base(uint32_t k);
 void                  cell_stack_trim(uint32_t k, uint64_t top);
-uint64_t              cell_pool_free(void);
+/* Offer a finished coroutine's whole stack for reclaim. Activate it when
+ * the next value needs its base. Keep the first page for an immediate
+ * header write; a destination saved for a later write keeps no pages. */
+void     cell_stack_idle(uint32_t k);
+void*    cell_stack_activate(uint32_t k, int header);
+uint64_t cell_pool_free(void);
 
 /* Every app defines this. Runs once after the runtime is up; if it returns
  * the cell exits with code 0. */

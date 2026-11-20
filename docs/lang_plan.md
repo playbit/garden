@@ -339,10 +339,11 @@ nothing under `cell/` or `sv/` moves.
   when a side's count reaches zero and is freed when both do, so a
   channel has a drop in a cell; `close` goes. Stacks per coroutine root:
   the numbering relative to the root's base kept in the frame, the free
-  list of stacks, `go` taking a root's need and a coroutine's end
-  trimming and returning them, the message when none are left; `E033`
-  goes, so variable-size values live across suspension points and are
-  the parameters and results of roots, copied at `go` and at `await`.
+  list of stacks, `go` taking a root's need and a finished coroutine
+  returning them for reuse after its result is consumed, the message
+  when none are left. With `E033` gone, variable-size values live across
+  suspension points and are the parameters and results of roots, copied
+  at `go` and at `await`.
   Any flat value over a channel: the rendezvous copy into the receiver's
   binding on its own stacks; a buffered channel of a variable-size `T`
   with a byte queue and lengths, the FIFO case of a `vec` of

@@ -90,6 +90,7 @@ struct cell {
      * which windows_unsettled says there are. */
     bool vm_busy;
     bool windows_unsettled;
+    bool in_task; /* under sv's lock: vm_run may resume this task outside the lock */
     /* CELL_PAUSE (cell/sys.h, "Pausing a cell"), under the lock: paused,
      * the cell runs no instruction until a resume, and an event does not
      * make it runnable from WAIT (sv/cell.c, wake_if_waiting); parked, it
@@ -364,6 +365,9 @@ extern uint32_t cell_ram_share;
  * promised whole: 0 and *bytes, or SYS_E_FULL, counted. */
 int64_t cell_ram_start_room(
     uint32_t blocks, const struct share* share, uint32_t limit, uint64_t* bytes);
+/* Under the lock, does the share have room for bytes within limit? On pressure,
+ * reclaim mapped stacks that their stopped owners have marked inactive. */
+bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes);
 /* A slot's share of RAM in blocks: what the CELL_START that began in the
  * slot named, or the default, cell_ram_share. */
 uint32_t cell_ram_limit(const struct share* share);

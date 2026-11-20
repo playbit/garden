@@ -689,7 +689,7 @@ static void type_decl(struct emitter* em, uint32_t t) {
  * bytes of a local, which die with it.
  *
  * A holder, a value that keeps slices (lang/stacks.c is_holder), lies on a
- * data stack 8 bytes past its base, G_HELD(k), and those 8 bytes hold
+ * data stack 8 bytes past its base, and those 8 bytes hold
  * the top of its elements: past the value for a rec or an arr n T, from
  * the stack's second half, G_HELD_SPLIT, for a buffer, whose own elements
  * fill the first. Every holder is the outermost value on its stack or
@@ -748,7 +748,7 @@ static void slice_decl(struct emitter* em) {
         "    r.hi |= (uint64_t)(hi - lo) << 56;\n"
         "    return r;\n"
         "}\n"
-        "#define G_HELD(k)    ((void*)((uint8_t*)G_STACK(k) + 8))\n"
+        "#define G_HELD(k, header) ((void*)((uint8_t*)g_stack(k, header) + 8))\n"
         "#define G_HELD_SPLIT (SYS_DATA_STACK_SIZE / 2)\n"
         "static inline __attribute__((unused)) void g_held_init(void* p, uint64_t top) {\n"
         "    ((uint64_t*)p)[-1] = (top + 7) & ~(uint64_t)7;\n"
@@ -1391,10 +1391,10 @@ static void emit_globals(struct emitter* em) {
                 ctype(em, def->type, cb),
                 dst);
             if (is_holder(em->st, def->type)) {
-                eline(em, "%s = (%s*)G_HELD(%u);", dst, cb, em->st->global_stack[d]);
+                eline(em, "%s = (%s*)G_HELD(%u, 1);", dst, cb, em->st->global_stack[d]);
                 held_init(em, def->type, dst);
             } else {
-                eline(em, "%s = (%s*)G_STACK(%u);", dst, cb, em->st->global_stack[d]);
+                eline(em, "%s = (%s*)g_stack(%u, 1);", dst, cb, em->st->global_stack[d]);
             }
             if (g->b != 0) {
                 ck->stmt = 1;
@@ -1527,6 +1527,10 @@ static void emit_prologue(struct emitter* em) {
         "\n");
     ebuf_printf(
         &em->types,
+        "#define G_STATIC_STACKS %u /* main's and the globals' stacks */\n",
+        em->st->count);
+    ebuf_put(
+        &em->types,
         "/* The data stacks (docs/lang.md 3, docs/stacks.md): stack k's base, where\n"
         " * the one value on it lives; a value copied onto a place, which is the\n"
         " * same place or a disjoint one; a link read and stored as the offset from\n"
@@ -1534,8 +1538,10 @@ static void emit_prologue(struct emitter* em) {
         " * None; and trim, which gives a value's stack back above end, and of a\n"
         " * persistent root's object nothing, since sv has no op that shrinks a\n"
         " * space. */\n"
-        "#define G_STACK(k) \\\n"
-        "    ((void*)(uintptr_t)(SYS_DATA_STACK_VA + (uint64_t)(k) * SYS_DATA_STACK_STRIDE))\n"
+        "static inline __attribute__((unused)) void* g_stack(uint32_t k, int header) {\n"
+        "    if (k >= G_STATIC_STACKS) return cell_stack_activate(k, header);\n"
+        "    return (void*)(uintptr_t)(SYS_DATA_STACK_VA + (uint64_t)k * SYS_DATA_STACK_STRIDE);\n"
+        "}\n"
         "\n"
         "static inline __attribute__((unused)) void g_copy(void* dst, const void* src, int64_t n) "
         "{\n"
@@ -1572,17 +1578,17 @@ static void emit_prologue(struct emitter* em) {
         "    }\n"
         "    uint32_t k = (uint32_t)(off / SYS_DATA_STACK_STRIDE);\n"
         "    if (a < SYS_DATA_STACK_VA || k >= cell_stack_count\n"
-        "        || off %% SYS_DATA_STACK_STRIDE > SYS_DATA_STACK_SIZE) {\n"
+        "        || off % SYS_DATA_STACK_STRIDE > SYS_DATA_STACK_SIZE) {\n"
         "        G_FAIL(\"trim: not on a data stack\\n\");\n"
         "    }\n"
-        "    cell_stack_trim(k, off %% SYS_DATA_STACK_STRIDE);\n"
+        "    cell_stack_trim(k, off % SYS_DATA_STACK_STRIDE);\n"
         "}\n"
         "\n");
     /* The start goes on in cell_main, which rings STARTED before the entry
      * runs (cell/cell.h): the roots and the initializers are the start. */
     ebuf_put(&em->decls, "const uint32_t cell_starts_itself = 1;\n");
     /* The count lang/stacks.c computed, which the runtime reads at init
-     * (cell/stack.c), every stack k below it at G_STACK(k). A program with
+     * (cell/stack.c), every stack k below it at its fixed address. A program with
      * coroutines declares every stack: the ones above the static count are
      * the free list go takes from (lang/crt.c), and the handler refuses a
      * touch of an undeclared one (docs/stacks.md 4). Decision: declared,

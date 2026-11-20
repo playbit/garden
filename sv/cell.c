@@ -184,6 +184,8 @@ static void write_boot_state(struct cell* c) {
     c->ring->tail = 0;
     c->ring->cq_head = 0;
     c->ring->cq_tail = 0;
+    c->ring->stack_cache.inactive = 0;
+    c->ring->stack_cache.evicted = 0;
     c->ring_tail = 0;
     c->cq_head = 0;
 }
@@ -886,9 +888,7 @@ int64_t cell_cap_grow(struct cell* c, uint32_t n) {
         cap_tables.index++;
         return SYS_E_FULL;
     }
-    if (share_held(share) > share_limit(share)
-        || share_limit(share) - share_held(share) < CAP_STEP_BYTES)
-    {
+    if (!cell_share_fits(share, share_limit(share), CAP_STEP_BYTES)) {
         cap_tables.share++;
         return SYS_E_FULL;
     }
@@ -3230,9 +3230,8 @@ int64_t cell_ram_start_room(
     uint32_t blocks, const struct share* share, uint32_t limit, uint64_t* bytes) {
     uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;
     uint64_t want = (uint64_t)past * SYS_BLOCK_SIZE;
-    uint64_t held = share == NULL ? 0 : share_held(share);
     uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
-    if (want > most || held > most - want) {
+    if (want > most || (share != NULL && !cell_share_fits(share, most, want))) {
         ram_refusals.starts++;
         return SYS_E_FULL;
     }
@@ -3305,6 +3304,63 @@ static void stack_release(struct cell* c, uint32_t pages) {
     room_ram_release(pages * STACK_TABLE_ROOM);
     c->stack_pages -= pages;
     share->stack_pages -= pages;
+}
+
+/* linux/task-map.h, GARDEN_TASK_UNMAP: the kernel reports only the aliases
+ * removed, including when this usable range contains holes. */
+static int64_t stack_revoke(struct cell* c, uint64_t va, uint64_t size) {
+    int64_t pages = task_unmap(c->vm.pidfd, va, size);
+    if (pages < 0) {
+        cell_dead(c, "could not revoke a stack grant");
+        return SYS_E_FULL;
+    }
+    if ((uint64_t)pages > size / SYS_PAGE_SIZE) {
+        sv_die("bug: stack trim removed more pages than the range holds");
+    }
+    stack_release(c, (uint32_t)pages);
+    return 0;
+}
+
+bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
+    if (bytes > limit) {
+        return false;
+    }
+    uint64_t keep = limit - bytes;
+    uint64_t held = share_held(share);
+    if (held <= keep) {
+        return true;
+    }
+    if (held - share->stack_pages * STACK_ALIAS_CHARGE > keep) {
+        return false; /* freeing every alias still leaves too little */
+    }
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        struct cell* c = sv_cell(i);
+        /* vm_run and reaping access vm outside the lock. A stopped owner
+         * can neither change this mask nor start reusing a stack until we
+         * publish the eviction and release the lock. */
+        if (!c->stack_pages || cell_share(c) != share || c->in_task || c->vm_busy || c->stopping
+            || !c->vm_made || !c->vm.stopped)
+        {
+            continue;
+        }
+        volatile struct sys_stack_cache* cache = &c->ring->stack_cache;
+        uint64_t inactive = __atomic_load_n(&cache->inactive, __ATOMIC_ACQUIRE);
+        while (inactive) { /* at most SYS_DATA_STACKS_MAX bits */
+            uint32_t k = (uint32_t)__builtin_ctzll(inactive);
+            uint64_t bit = UINT64_C(1) << k;
+            uint64_t va = SYS_DATA_STACK_VA + (uint64_t)k * SYS_DATA_STACK_STRIDE;
+            if (stack_revoke(c, va, SYS_DATA_STACK_SIZE) < 0) {
+                break;
+            }
+            __atomic_fetch_or(&cache->evicted, bit, __ATOMIC_RELEASE);
+            __atomic_fetch_and(&cache->inactive, ~bit, __ATOMIC_RELEASE);
+            if (share_held(share) <= keep) {
+                return true;
+            }
+            inactive &= ~bit;
+        }
+    }
+    return false;
 }
 
 /* At c's end, before its pages go: its blocks off its slot's share, and
@@ -3456,15 +3512,16 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
     /* Charge every granted page, including the untouched tail. Keep the
      * single faulting page available when the machine cannot fit a batch. */
     struct share* share = cell_share(c);
-    uint64_t      held = share_held(share), limit = share_limit(share);
-    uint64_t      available = held < limit ? (limit - held) / STACK_ALIAS_CHARGE : 0;
+    uint64_t      limit = share_limit(share);
+    if (!cell_share_fits(share, limit, STACK_ALIAS_CHARGE)) {
+        return SYS_E_FULL;
+    }
+    uint64_t available = (limit - share_held(share)) / STACK_ALIAS_CHARGE;
     if (pages > available) {
         pages = available;
     }
-    if (pages != 0) {
-        pages = room_up_to(STACK_ALIAS_CHARGE, pages * STACK_ALIAS_CHARGE, ROOM_STACK)
-              / STACK_ALIAS_CHARGE;
-    }
+    pages = room_up_to(STACK_ALIAS_CHARGE, pages * STACK_ALIAS_CHARGE, ROOM_STACK)
+          / STACK_ALIAS_CHARGE;
     if (!pages) {
         return SYS_E_FULL;
     }
@@ -3499,16 +3556,7 @@ static int64_t stack_mapping(struct cell* c, const struct sys_slot* s) {
     if (map) {
         return stack_grant(c, s->a, s->b, s->c);
     }
-    int64_t pages = task_unmap(c->vm.pidfd, s->a, size);
-    if (pages < 0) {
-        cell_dead(c, "could not revoke a stack grant");
-        return SYS_E_FULL;
-    }
-    if ((uint64_t)pages > size / SYS_PAGE_SIZE) {
-        sv_die("bug: stack trim removed more pages than the range holds");
-    }
-    stack_release(c, (uint32_t)pages);
-    return 0;
+    return stack_revoke(c, s->a, size);
 }
 
 /* A cell may request the next uncommitted unit of RAM. A repeated request
@@ -3538,9 +3586,7 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
     uint64_t      size = sys_ram_unit_size(u);
     uint32_t      blocks = (uint32_t)(size / SYS_BLOCK_SIZE);
     struct share* share = cell_share(c);
-    uint64_t      held = share_held(share);
-    uint64_t      most = share_limit(share);
-    if (size > most || held > most - size) {
+    if (!cell_share_fits(share, share_limit(share), size)) {
         ram_refusals.share++;
         ram_refuse(c, e, ram_past_share);
         return;
@@ -3607,13 +3653,13 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     vm_deny_fault(&c->vm);
 }
 
-/* A fault can interrupt a batch at any instruction. Service only the fault
- * handler's synchronous request in its own slot, with the ordinary checks. */
+/* A fault or reuse of a stack can occur with a batch pending. Service only
+ * the runtime's request in the fault slot, with the ordinary checks. */
 static void cell_fault_call(struct cell* c) {
     struct sys_slot* slot = (void*)cell_ram_at(c, SYS_FAULT_SLOT_IPA);
     struct sys_slot  s = *slot; /* the task is stopped and the address is fixed */
     if (s.op != SYS_OP_SPACE_MAP && s.op != SYS_OP_SPACE_GROW && s.op != SYS_OP_WRITE
-        && s.op != SYS_OP_PANIC && s.op != SYS_OP_STACK_MAP)
+        && s.op != SYS_OP_PANIC && s.op != SYS_OP_STACK_MAP && s.op != SYS_OP_STACK_UNMAP)
     {
         slot->result = SYS_E_INVALID;
         return;
@@ -3628,10 +3674,12 @@ static void cell_fault_call(struct cell* c) {
  * the lock. vm_run stops or reaps the task before dispatch under the lock.
  * Ownership of its next turn may pass between threads only at that point. */
 static void cell_run(struct cell* c) {
+    c->in_task = true;
     sv_unlock();
     struct vm_exit e;
     vm_run(&c->vm, &e);
     sv_lock();
+    c->in_task = false;
     c->exit_count++;
     if (c->stopping) {
         return; /* A stop raced this event. The cell's thread owns its teardown. */

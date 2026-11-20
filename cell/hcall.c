@@ -66,16 +66,21 @@ static uint32_t ring_enqueue(
     return head;
 }
 
+int64_t hcall_fault(
+    uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+    volatile struct sys_slot* slot = (volatile struct sys_slot*)SYS_FAULT_SLOT_IPA;
+    *slot = (struct sys_slot){ .op = op, .a = a, .b = b, .c = c, .d = d, .e = e, .f = f };
+    __asm__ volatile("dmb ish" ::: "memory");
+    task_fault_call();
+    __asm__ volatile("dmb ishld" ::: "memory");
+    return slot->result;
+}
+
 volatile _Bool cell_handling_fault;
 
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     if (cell_handling_fault) {
-        volatile struct sys_slot* slot = (volatile struct sys_slot*)SYS_FAULT_SLOT_IPA;
-        *slot = (struct sys_slot){ .op = op, .a = a, .b = b, .c = c, .d = d, .e = e, .f = f };
-        __asm__ volatile("dmb ish" ::: "memory");
-        task_fault_call();
-        __asm__ volatile("dmb ishld" ::: "memory");
-        return slot->result;
+        return hcall_fault(op, a, b, c, d, e, f);
     }
     return hcall_flags(op, 0, a, b, c, d, e, f);
 }

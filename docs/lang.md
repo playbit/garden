@@ -774,6 +774,14 @@ fixed-size values and base of its data stacks. Variable-size arguments are
 copied onto those stacks and can live across suspension. `await` copies a
 variable-size result before releasing the task’s storage.
 
+Once the runtime releases a coroutine’s stacks, their mappings can serve
+the next coroutine. Reserving a stack leaves it reclaimable. On first
+use, the runtime releases the old tail and can keep one mapped header
+page for an immediate write. A deferred destination releases the whole
+old range. While the cell is stopped, the supervisor can reclaim idle
+mappings for another allocation in the same RAM share. [Data-stack
+mappings](stacks.md#6-the-supervisor-boundary)
+
 `go` cannot take a block or an argument borrowing a local, parameter,
 temporary or shrinkable global (`E021`), including an implicit `ref`
 argument. Give the coroutine a value copy or move a handle to it.

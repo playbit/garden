@@ -12,8 +12,8 @@
  *    the coroutine ends; a generation in the task handle tells a stale
  *    handle from a reused slot. The header keeps the root's data stacks:
  *    go takes its need of consecutive stacks from the free list above the
- *    static count, and the release trims them and gives them back (lang.md
- *    3, "Stacks are a coroutine's").
+ *    static count. At release they become available for reuse or quota
+ *    reclamation (lang.md 3, "Stacks are a coroutine's").
  *  - The channels. One table of G_CHANNELS_MAX records and one arena of
  *    G_CHANNEL_BYTES_MAX for their buffers. A channel counts its senders
  *    and its receivers (lang.md 4, "Handles are single-owner"): clone adds
@@ -85,14 +85,12 @@ static void rt_tables(struct emitter* em) {
         "#define G_CHANNEL_BYTES_MAX %u\n"
         "#define G_CHANNEL_VBYTES %u\n"
         "#define G_WAIT_MAX %u\n"
-        "#define G_STATIC_STACKS %u /* the stacks below are main's and the globals' */\n"
         "\n",
         CO_FRAMES_MAX,
         CO_CHANNELS_MAX,
         CO_CHANNEL_BYTES_MAX,
         CO_CHANNEL_VBYTES,
-        em->co->select_max,
-        em->st->count);
+        em->co->select_max);
     dput(
         em,
         "/* The operations the program's code calls: some programs use only a few. */\n"
@@ -216,10 +214,17 @@ static void rt_tables(struct emitter* em) {
         "/* The data stacks in use, one bit each: the static ones from the start. */\n"
         "static uint64_t g_stack_used =\n"
         "    G_STATIC_STACKS >= 64 ? ~(uint64_t)0 : ((uint64_t)1 << G_STATIC_STACKS) - 1;\n"
-        "static const char* const g_co_names[] = {\n    \"?\",\n");
+        "static const struct { const char* name; size_t frame_size; } g_roots[] = {\n"
+        "    { \"?\", 0 },\n");
     for (uint32_t k = 1; k <= em->co_count; k++) {
-        uint32_t d = em->ck->gnodes[em->co_roots[k]].def;
-        dfmt(em, "    \"%s\",\n", tok_cstr(em, em->ck->defs[d].tok, name));
+        uint32_t g = em->co_roots[k];
+        uint32_t d = em->ck->gnodes[g].def;
+        root_name(em, g, rn);
+        dfmt(
+            em,
+            "    { \"%s\", sizeof(struct g_fr_%s) },\n",
+            tok_cstr(em, em->ck->defs[d].tok, name),
+            rn);
     }
     dput(
         em,
@@ -286,11 +291,10 @@ static void rt_frames(struct emitter* em) {
         "    __builtin_unreachable();\n"
         "}\n"
         "\n"
-        "/* A finished coroutine's stacks: trimmed, so their pages go back to the\n"
-        " * pool, and free for the next go. */\n"
+        "/* A finished coroutine's stacks can serve the next go or be reclaimed. */\n"
         "static void g_stacks_give(uint32_t base, uint32_t need) {\n"
         "    for (uint32_t k = base; k < base + need; k++) {\n"
-        "        cell_stack_trim(k, 0);\n"
+        "        cell_stack_idle(k);\n"
         "        g_stack_used &= ~((uint64_t)1 << k);\n"
         "    }\n"
         "}\n"
@@ -328,13 +332,14 @@ static void rt_frames(struct emitter* em) {
         "    }\n"
         "    struct g_co* co = &g_cos[i];\n"
         "    uint32_t     gen = co->gen;\n"
-        "    memset(co, 0, sizeof *co);\n"
+        "    /* Clear scheduler state and the frame this root uses. */\n"
+        "    memset(co, 0, offsetof(struct g_co, u) + g_roots[fn].frame_size);\n"
         "    co->gen = gen;\n"
         "    co->fn = fn;\n"
         "    co->fired = -1;\n"
         "    co->canceled = g_cos[g_current].canceled;\n"
         "    co->sneed = need;\n"
-        "    co->sbase = g_stacks_take(need, g_co_names[fn]);\n"
+        "    co->sbase = g_stacks_take(need, g_roots[fn].name);\n"
         "    co->status = G_READY;\n"
         "    g_runq_push(i);\n"
         "    return i;\n"
@@ -1040,11 +1045,11 @@ static void rt_sched(struct emitter* em) {
         "            continue;\n"
         "        }\n"
         "        g_put_s(\"  \");\n"
-        "        g_put_s(g_co_names[co->fn]);\n"
+        "        g_put_s(g_roots[co->fn].name);\n"
         "        if (co->status == G_WAIT_TASK) {\n"
         "            int32_t t = g_task_slot(co->task);\n"
         "            g_put_s(\": await of \");\n"
-        "            g_put_s(t != 0 ? g_co_names[g_cos[t].fn] : \"a task\");\n"
+        "            g_put_s(t != 0 ? g_roots[g_cos[t].fn].name : \"a task\");\n"
         "        } else if (co->status == G_WAIT_SELECT) {\n"
         "            g_put_s(\": select on channel\");\n"
         "            for (uint32_t k = 0; k < co->nwait; k++) {\n"

@@ -76,10 +76,11 @@ void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src)
     eline(em, "g_copy(%s, %s, %s);", dst, src, sz);
 }
 
-void stack_ptr(struct emitter* em, uint32_t t, const char* k, char* out) {
+void stack_ptr(struct emitter* em, uint32_t t, const char* k, int header, char* out) {
     char cb[CX_MAX];
     ctype(em, t, cb);
-    snprintf(out, CX_MAX, "(%s*)%s(%s)", cb, is_holder(em->st, t) ? "G_HELD" : "G_STACK", k);
+    snprintf(
+        out, CX_MAX, "(%s*)%s(%s, %d)", cb, is_holder(em->st, t) ? "G_HELD" : "g_stack", k, header);
 }
 
 void held_init(struct emitter* em, uint32_t t, const char* p) {
@@ -94,7 +95,13 @@ void held_init(struct emitter* em, uint32_t t, const char* p) {
 }
 
 void declare_stack_local(
-    struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out) {
+    struct emitter* em,
+    uint32_t        tok,
+    const char*     word,
+    uint32_t        type,
+    uint32_t        node,
+    int             header,
+    char*           out) {
     char cb[CX_MAX];
     char name[CX_MAX];
     char k[CX_MAX];
@@ -105,7 +112,7 @@ void declare_stack_local(
         strcpy(k, "0");
     }
     ctype(em, type, cb);
-    stack_ptr(em, type, k, init);
+    stack_ptr(em, type, k, header, init);
     strcat(cb, "*");
     cvar(em, cb, name, init, out);
     eline(em, "(void)%s;", out);
@@ -121,7 +128,7 @@ void param_copy(
     uint32_t        node,
     const char*     src) {
     char v[CX_MAX];
-    declare_stack_local(em, tok, word, type, node, v);
+    declare_stack_local(em, tok, word, type, node, 1, v);
     held_init(em, type, v);
     copy_line(em, type, v, src);
 }
@@ -198,7 +205,7 @@ void xnew(struct emitter* em, uint32_t n, char* out) {
     }
     char init[CX_MAX * 2];
     ctype(em, t, cb);
-    stack_ptr(em, t, k, init);
+    stack_ptr(em, t, k, is_holder(em->st, t) || !may_run(em, n), init);
     strcat(cb, "*");
     temp_c(em, cb, init, out);
     held_init(em, t, out);

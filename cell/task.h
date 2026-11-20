@@ -24,6 +24,10 @@ struct task_event {
 _Static_assert(sizeof(struct task_event) == TASK_EVENT_SIZE, "cell event");
 void task_doorbell(void);
 void task_fault_call(void);
-int  task_page_fault(uint64_t address, uint32_t write);
+/* Use the fault slot for runtime memory operations that must leave a
+ * pending application batch alone, including first use of a stack. */
+int64_t hcall_fault(
+    uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f);
+int task_page_fault(uint64_t address, uint32_t write);
 #endif
 #endif

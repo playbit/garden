@@ -102,6 +102,9 @@ int may_run(struct emitter* em, uint32_t n) {
                     return 1;
                 }
                 uint32_t s = sys_lookup(tok_text(em->ck, tok), (uint32_t)tok_len(em->ck, tok));
+                if (s != 0 && sys_at(s)->special == SB_EMPTY) {
+                    return 0; /* an empty buffer or array: its operand is a type */
+                }
                 if (s == 0 || sys_at(s)->special != SB_CONV) {
                     return 1;
                 }
@@ -1310,7 +1313,7 @@ void declare_local(
     type_refused(em, type);
     if (varsize(em, type)) {
         /* the item of the binding's name node, or of the form that binds it */
-        declare_stack_local(em, tok, word, type, 0, name);
+        declare_stack_local(em, tok, word, type, 0, 1, name);
         held_init(em, type, name);
         copy_line(em, type, name, init);
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
@@ -1337,7 +1340,8 @@ static void emit_let(struct emitter* em, uint32_t n) {
     char               part[CX_MAX];
     if (varsize(em, vt)) {
         em->bind_node = e->a;
-        declare_stack_local(em, at(em, e->a)->tok, NULL, vt, e->a, v);
+        int header = is_holder(em->st, vt) || !may_run(em, e->b);
+        declare_stack_local(em, at(em, e->a)->tok, NULL, vt, e->a, header, v);
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
         held_init(em, vt, v);
         vemit(em, e->b, v, vt); /* consumes a binding it copies from */
@@ -1455,7 +1459,7 @@ static int assign_aside(struct emitter* em, uint32_t n) {
     }
     ctype(em, want, cb);
     strcat(cb, "*");
-    stack_ptr(em, want, k, init);
+    stack_ptr(em, want, k, is_holder(em->st, want) || !may_run(em, e->b), init);
     temp_c(em, cb, init, tmp);
     held_init(em, want, tmp);
     vemit(em, e->b, tmp, want);

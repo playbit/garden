@@ -114,7 +114,7 @@ static void root_params_init(struct emitter* em, uint32_t g, uint32_t mark) {
     for (uint32_t p = fn->a; p != 0 && l != 0; p = at(em, p)->next, l = ty(em, l)->b) {
         uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
         if (varsize(em, t)) {
-            declare_stack_local(em, at(em, p)->tok, NULL, t, p, v);
+            declare_stack_local(em, at(em, p)->tok, NULL, t, p, 1, v);
         }
     }
     for (uint32_t b = mark; b < em->bind_count; b++) {
@@ -309,14 +309,14 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
                 char kx[CX_MAX];
                 char p[CX_MAX];
                 snprintf(kx, sizeof kx, "g_cos[%s].sbase + %u", slot, s);
-                stack_ptr(em, pts[k], kx, dst);
+                stack_ptr(em, pts[k], kx, 1, dst);
                 temp_c(em, "void*", dst, p);
                 ctype(em, pts[k], sz);
                 snprintf(dst, sizeof dst, "((%s*)%s)", sz, p);
                 held_init(em, pts[k], dst);
                 copy_line(em, pts[k], dst, vals[k]);
             } else {
-                snprintf(dst, sizeof dst, "G_STACK(g_cos[%s].sbase + %u)", slot, s);
+                snprintf(dst, sizeof dst, "g_stack(g_cos[%s].sbase + %u, 1)", slot, s);
                 size_expr(em, pts[k], vals[k], sz);
                 eline(em, "g_copy(%s, %s, %s);", dst, vals[k], sz);
             }
@@ -565,11 +565,11 @@ static void await_var(struct emitter* em, uint32_t a, uint32_t rt, uint32_t stac
         strcpy(out, "0");
         return;
     }
+    await_var_park(em, a, r, p, h);
     ctype(em, rt, cb);
-    snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k); /* an opt, which holds no slice */
+    snprintf(init, sizeof init, "(%s*)g_stack(%s, 1)", cb, k); /* an opt, which holds no slice */
     strcat(cb, "*");
     temp_c(em, cb, init, out);
-    await_var_park(em, a, r, p, h);
     eline(em, "memset(%s, 0, sizeof *%s);", out, out);
     eline(em, "%s->tag = (uint8_t)%s;", out, r);
     eline(em, "if (%s) {", r);
@@ -961,7 +961,7 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     em->indent++;
     uint32_t body_mark = scope_mark(em);
     if (varsize(em, elem)) {
-        declare_stack_local(em, e->tok, NULL, elem, n, slot);
+        declare_stack_local(em, e->tok, NULL, elem, n, 0, slot);
         snprintf(init, sizeof init, "g_recv(%s, %s)", c, slot);
     } else {
         temp_new(em, elem, slot);
@@ -1041,7 +1041,7 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
                 return;
             }
             ctype(em, elem, cb);
-            snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k);
+            snprintf(init, sizeof init, "(%s*)g_stack(%s, 0)", cb, k);
             strcat(cb, "*");
             temp_c(em, cb, init, vals[count]);
         } else if (recv) {
