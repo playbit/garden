@@ -118,8 +118,8 @@ result). Returning nothing is fine.
    readable, or the contract is updated in the same change and the PR says
    so. High-blast-radius changes (AGENTS.md 3.9) are flagged in the
    description with links to the lines; a missing flag is a finding.
-7. **Tests and measurement.** The test is running it: which of the apps in
-   AGENTS.md 4 does this change concern, and does the PR say they ran? A
+7. **Tests and measurement.** Which [test runs](../docs/running.md#tests-by-subsystem)
+   does this change concern, and does the PR say they ran? A
    change on the cell-to-`sv` path (ring, doorbell, exit handling, MMU
    setup) has before-and-after numbers in an entry of its own under
    docs/measurements/ with the machine, kernel, page size and nesting, or

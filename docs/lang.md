@@ -1,5 +1,7 @@
 # The Garden app language
 
+For writing a program, start with the [G primer](lang-primer.md).
+
 Status: built through lang_plan.md A7, and A8a of A8; the rest of A8, A9
 and A10 are not. The language's working name is glang; the tool is
 `lang/`, built to `_build/lang`, a source file ends in `.g`, and the
@@ -1528,7 +1530,7 @@ flowchart TB
   undeclared one (docs/stacks.md 4); the static count is the report's.
   Raising 64 is a page-table constant, to 128 with the level-1 table
   the stacks have: their base is above the IPA space (docs/stacks.md 1).
-- **Persistent roots (lang_plan.md A8).** `persist name T` declares
+- <a id="persistent-roots"></a>**Persistent roots (lang_plan.md A8).** `persist name T` declares
   state that outlives the cell. A root of a fixed-size type is built
   (A8a), and so is one whose type is not fixed-size, a `buffer T`, an
   `arr T` or a `packed` in it (A8b). A root declares no capacity, since it
@@ -2445,7 +2447,7 @@ fn worker work rchan int, done wchan int = {
   The table has 128 slots and a program's channels 64 headers and 64 KiB
   of buffers, named constants since the program cannot say how many it
   makes at once; running out ends the cell with a message.
-- **Handles are single-owner.** `wchan T`, `rchan T`, `task T`, `cell` and a
+- <a id="handles"></a>**Handles are single-owner.** `wchan T`, `rchan T`, `task T`, `cell` and a
   writable `cap Memory` are handles: what a holder has is a right, as in
   `sv`'s capabilities, and the count of holders is what the runtime acts
   on. Binding a handle to a second name, passing it as an argument,

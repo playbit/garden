@@ -706,8 +706,8 @@ to the port.
   short of its history, which git kept. So the graph is canonical from
   G1, which brought the source cell, and `src/` in git is its
   export: the backstop, what a pull request shows, and what today's
-  file tools edit. AGENTS.md 4 says how a change reaches one from the
-  other.
+  file tools edit. The [import and export commands](running.md#source-graph-and-boot-roots)
+  move a change between the two.
 - **`make` keeps building from `src/`** with the host `lang`, for
   the test recipes and for the first binaries of an empty Garden. The same
   definitions give the same code hashes on both sides, which is tested.

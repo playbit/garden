@@ -1,0 +1,144 @@
+# Building and running Garden
+
+Run commands from the repository root. The Mac builds the aarch64 binaries,
+then boots Garden under Virtualization.framework. The Pi 5 has a later
+milestone. [Development environment](project.md#9-dev-environment)
+
+## Build dependencies
+
+| What you're building | Tools on the Mac |
+|---|---|
+| Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make gnu-sed` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. |
+| Linux kernel | GNU make and sed, flex, bison, curl, shasum, hdiutil. The [kernel build script](../linux/build.sh) checks them, makes a case-sensitive volume and applies Garden's configuration and mapping interface. |
+| Host compiler and model tests | Apple's `xcrun clang` with ASan and UBSan. Homebrew LLVM cross-compiles the guest. |
+| Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
+| Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
+| A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
+
+## Build and boot
+
+```sh
+gmake
+./run.sh _build/tests/hello.bin
+```
+
+`gmake -j` is supported. The default build formats sources, builds the
+supervisor, launcher, apps, tests and Mac tools, runs host tests, and creates
+the kernel, initramfs and a sparse 16 GiB store. Later builds reuse them.
+`gmake build` skips formatting. With a changed compiler or runtime,
+`gmake _build/app.env` rebuilds the prerequisites and tests needed for
+one-app builds even if another app prevents a full build.
+
+```sh
+tools/build-app.sh tests/hello.c       # _build/tests/hello.bin
+tools/build-app.sh tests.hello.main    # _build/tests/hello.g.bin
+./run.sh _build/tests/hello.g.bin
+```
+
+`tools/build-app.sh` reads the toolchain and flags from `_build/app.env`.
+Only the full build builds `apps/source.c`. A run reads binaries from the
+repository over virtio-fs, so an app edit needs no new initramfs. The
+source tree and `lang` commands are in the [G primer](lang-primer.md).
+
+The runner can also boot hello from the initramfs, with the share detached.
+
+```sh
+_build/vzrun _build/linux/Image _build/initramfs.cpio \
+  "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci -- /tests/hello.bin" \
+  2048 4 disk=_build/store.img
+```
+
+Read the console for the cell's exit and expected output. For hello, look
+for `hello from cell`, both timing lines and `exit 0`. A guest power-off
+alone gives the runner status zero. If the runner exits 3 before `sv` asks
+for the time, check the Mac log using the command in the [early boot
+diagnosis](vzrun.md#8-the-time-port).
+
+## Choose a run
+
+Put options before binaries. Each binary starts one cell. Role indices count
+binaries from zero. When a role is named, `run.sh` adds init last and init
+wires the named cells. With no role, two test binaries can talk directly over
+their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
+
+| To exercise | Options or procedure |
+|---|---|
+| A single disposable boot | `incognito=1` runs on a copy-on-write clone of `_build/store.img` and discards it at power-off. Leave this off to verify a commit across boots on a test store. |
+| Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share. [Large-cell recipe](../tests/grown.c) |
+| A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
+| Persistence and recovery | `fork=<cell>` forks the selected heap and store and consumes a fork on the disk. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
+| Run the packaged app | After `gmake`, `host/macos/package.sh` builds `_build/release/Garden.app`. Set `GARDEN_PROFILE` to a test directory to try its bundled disk. [Standalone app, version changes and signing](vzrun.md#9-gardenapp-by-itself) |
+
+This offscreen run replays clicks and captures the resulting frames.
+
+```sh
+./run.sh compositor=0 gpu=2 frames=250 input=tests/clicker.input \
+  _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin
+```
+
+For a running desktop that accepts new clients, use the CLI. The inspector's
+`tree` lists nodes. `shot` captures the display. `console` reads the cells'
+output. The [CLI and MCP reference](m6.md#7-garden-on-the-mac) covers input,
+cell control, named instances and the scope of each command.
+
+```sh
+_build/garden boot offscreen=1 incognito=1 compositor=0 gateway=1 gpu=2 \
+  _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/gpu.bin
+_build/garden load _build/tests/uidemo.g.bin client
+_build/garden input -f tests/uidemo.input
+_build/garden tree
+_build/garden shot
+_build/garden halt
+```
+
+For Home, use its [sample and live runs](home.md#8-trying-it) and the
+[test input](../tests/home-live.input). When testing the agent service,
+set `GARDEN_AGENT_HARNESS` to a stand-in before `garden boot`. The real
+harness charges the person's account.
+
+## Source graph and boot roots
+
+The instance's graph is canonical. Git and the Mac build see its export in
+`src/`. A gateway and a source cell let the CLI import and inspect that tree.
+
+```sh
+_build/garden boot offscreen=1 gateway=0 source=1 \
+  _build/apps/gateway.bin _build/apps/source.bin
+_build/garden src import src
+_build/garden src list main
+```
+
+Import after a file edit. After graph edits, `_build/garden src export src`
+writes the tree back for git. The ignored `src/.base` records the base
+commit so that an import can merge intervening changes. [Mirror and merge](source.md#7-the-mirror)
+
+A boot with binaries is a test run. On a store with a staged root,
+`_build/garden boot` boots current and `system=<root>` selects a slot by
+hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
+fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary-cache-boot-and-the-way-back).
+
+## Tests by subsystem
+
+A C test `tests/<name>.c` runs as `_build/tests/<name>.bin`. A G test
+`src/tests/<name>.g` runs as `_build/tests/<name>.g.bin`. Read the header of
+the test you choose for its setup, companion cells and expected output. To
+find a recipe by flag, for example, run `rg -n 'refuse=|cells=250' tests`.
+The milestone's acceptance criteria decide which tests a change needs.
+
+| Concern | Tests and setups |
+|---|---|
+| ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) |
+| Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
+| RAM, stacks and sharing | `ramtouch`, `stack`, `guard`, `membench`, `boundary`. Use `hog` with `neighbour`. [Promise accounting](../tests/promise.c) · [Stack growth after a refusal](../tests/swell.c) · [Large objects](../tests/large.c) |
+| Store ownership and crash recovery | `space`, `owner`, `header`, `share`, `counter`, `uncommitted`, `notes`, `board`, `bench`. Boot `race` twice on the same test store to verify committed revisions. For deliberate damage, use [corrupt.sh](../tools/corrupt.sh) between boots on a disposable disk. |
+| Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` with `hello`, or `hoard` with `tidy`. [Four writers at the commit limit](../tests/spacedirt.c) |
+| Key-value trees and sync | `kv`, `kvbench`, `kvt`, `kvtbench`. Run two copies of `kvsync` or `kvsyncbench` with `incognito=1 fork=1`. For two instances use `peer=` and `garden link`. Use `replicator=` with `journal` or `kvrbench` for [replication](kvr.md). |
+| Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
+| Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpuring.c) · [Three GPU clients](../tests/gpuclient.c) · [WebGPU compute and readback](../src/tests/wgputest.g) |
+| G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `pingpong`, `cogrow`. Run `ask` with `answer`. `panic`, `closed`, `stacksout` and `startfail` have expected faults in their headers. |
+| G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
+| G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`, `gpugradient`. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
+
+`gmake` also runs the host-side compiler, graph, numeric, schema and store
+tests. [Compiler test inputs](../lang/test.sh) · [Store model tests](../lib/test/) ·
+[Current measurements and their methods](measurements/README.md)

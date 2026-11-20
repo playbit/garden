@@ -61,7 +61,7 @@ for each part of the idea what is built.
 On an Apple silicon Mac running macOS 27 or later:
 
 ```sh
-brew install llvm lld make
+brew install llvm lld make gnu-sed
 gmake
 ./run.sh _build/tests/hello.bin
 ```
@@ -70,8 +70,7 @@ gmake
 - Run work-in-progress GUI compositor with `./run.sh compositor=0 gpu=2 display=800x600 _build/apps/compositor.g.bin _build/tests/rects.bin _build/apps/gpu.bin` (`compositor=0` means "give cell #0 the capability to control displays", `gpu=2` "cell #2 is the GPU's cell, which the compositor draws with")
 - Run display framebuffer test with `./run.sh compositor=0 frames=3 _build/tests/framebuffer.bin`, which writes its first frames to `_build/frames/`
 
-[AGENTS.md section 4](AGENTS.md#4-building-and-running) has the details
-and the build dependencies.
+See the [build dependencies and run recipes](docs/running.md) for other setups.
 
 ## Where to read
 
@@ -79,7 +78,7 @@ and the build dependencies.
 |---|---|
 | [docs/project.md](docs/project.md) | the vision, the architecture, the decisions and the milestones |
 | [docs/source.md](docs/source.md) | the source graph, boot by hash and apps |
-| [docs/lang.md](docs/lang.md) | the app language |
+| [G primer](docs/lang-primer.md) · [language spec](docs/lang.md) | writing a G program and looking up the full rules |
 | [docs/store.md](docs/store.md) | what is on the disk, byte for byte |
 | [docs/concurrency.md](docs/concurrency.md) | many cores, and what keeps cells and data movable between machines |
 | [docs/m1.md](docs/m1.md) to [docs/m7.md](docs/m7.md) | each milestone's specification |

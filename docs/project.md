@@ -713,8 +713,8 @@ beyond the source graph of one instance (item 13).
 - **Raspberry Pi 5, later:** our kernel + initramfs on the SD card, named
   in `config.txt` (`kernel=` and `initramfs ... followkernel`), built from
   the Raspberry Pi kernel tree with our own config. Not before M1 is done.
-- **Toolchain:** clang, lld, llvm-objcopy. The build's other dependencies
-  are in AGENTS.md section 5.
+- **Toolchain:** clang, lld, llvm-objcopy. See the [build dependencies](running.md#build-dependencies)
+  for the other tools used on the Mac.
 
 ## 10) Precedents and references
 
