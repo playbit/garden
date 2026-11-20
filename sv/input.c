@@ -18,6 +18,10 @@
 
 #define NAME_MAX   64
 #define EVENTS_MAX 64 /* events read at a time: a report is a few */
+/* The pixels a notch of an event device's wheel moves (cell/sys.h,
+ * SYS_INPUT_WHEEL): a line of the runtime's font and its gap, as a
+ * browser's line is. vzrun's port says pixels itself. */
+#define WHEEL_NOTCH 40
 
 struct device {
     int64_t              fd;
@@ -345,7 +349,17 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
             if (e->code == REL_WHEEL || e->code == REL_HWHEEL) {
                 r.kind = SYS_INPUT_WHEEL;
                 r.code = e->code == REL_WHEEL ? 0 : 1;
-                r.value = e->value;
+                if (d->port) {
+                    r.value = e->value;
+                } else {
+                    /* A device's value is not trusted: the product is taken
+                     * wide and held to what the record's field holds. */
+                    int64_t v = (int64_t)e->value * WHEEL_NOTCH;
+                    r.value = v > 2147483647 ? 2147483647
+                            : v < -2147483647 - 1
+                                ? -2147483647 - 1
+                                : (int32_t)v;
+                }
                 input_record(&r);
             }
             return;

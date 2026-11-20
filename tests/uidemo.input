@@ -1,0 +1,51 @@
+300 move 120 116
+500 down left
+600 up left
+900 move 120 350
+1100 down left
+1200 up left
+1500 move 600 108
+1700 down left
+1750 up left
+1900 key 42 down
+1950 key 35 down
+2000 key 35 up
+2050 key 42 up
+2100 key 18 down
+2150 key 18 up
+2200 key 38 down
+2250 key 38 up
+2300 key 38 down
+2350 key 38 up
+2400 key 24 down
+2450 key 24 up
+2500 key 57 down
+2550 key 57 up
+2600 key 42 down
+2650 key 34 down
+2700 key 34 up
+2750 key 42 up
+2800 key 30 down
+2850 key 30 up
+2900 key 19 down
+2950 key 19 up
+3000 key 32 down
+3050 key 32 up
+3100 key 18 down
+3150 key 18 up
+3200 key 49 down
+3250 key 49 up
+3300 key 105 down
+3350 key 105 up
+3400 key 105 down
+3450 key 105 up
+3500 key 14 down
+3550 key 14 up
+3600 key 107 down
+3650 key 107 up
+3700 key 28 down
+3750 key 28 up
+4000 move 700 500
+4200 wheel 0 -200
+4400 wheel 0 -200
+4600 wheel 0 -200

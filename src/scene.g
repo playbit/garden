@@ -30,14 +30,21 @@ const KIND_FRAME u32 = 5
 const KIND_REFUSED u32 = 6
 const KIND_POINTER u32 = 7
 const KIND_KEY u32 = 8
+const KIND_SCROLLED u32 = 9
+
+-- The home's alone (cell/scene.h, SCENE_CLIENT_HOME): the keys to the
+-- client of a cell, or back to the home with KEYS_HOME.
+const KIND_KEYS u32 = 10
+
+const KEYS_HOME u32 = 0xFFFFFFFF
 
 -- A message to the compositor, struct scene_msg_client: every kind in one
--- layout, the resource's fields for a RESOURCE, and the slot of the object
--- a RING or a RESOURCE brings, whose tag is 1 then. The object itself goes
--- beside the bytes, by sendraw.
+-- layout, the cell of a KEYS, the resource's fields for a RESOURCE, and the
+-- slot of the object a RING or a RESOURCE brings, whose tag is 1 then. The
+-- object itself goes beside the bytes, by sendraw.
 type Up = rec
   kind u32,
-  reserved u32,
+  cell u32,
   resource Resource,
   tag byte,
   pad arr 7 byte,
@@ -47,7 +54,7 @@ type Info = rec
   kind u32,
   w u32,
   h u32,
-  reserved u32,
+  cell u32,
   period u64
 
 type Frame = rec
@@ -80,6 +87,15 @@ type Pointer = rec
 
 const KEY_UP u32 = 0
 const KEY_DOWN u32 = 1
+const KEY_REPEAT u32 = 2
+
+-- The modifiers held, a bit each, as the compositor counts them from the
+-- keys.
+const MOD_SHIFT u32 = 1
+
+const MOD_CTRL u32 = 2
+const MOD_ALT u32 = 4
+const MOD_META u32 = 8
 
 type Key = rec
   kind u32,
@@ -90,12 +106,38 @@ type Key = rec
   reserved u32,
   time u64
 
+-- The wheel moved a scroll group of the client's: where the compositor
+-- put it, clamped to the content, struct scene_msg_scrolled.
+type Scrolled = rec
+  kind u32,
+  node u32,
+  scrollx i32,
+  scrolly i32
+
+const REFUSED_RECORD u32 = 1
+const REFUSED_RESOURCE u32 = 2
+const REFUSED_RING u32 = 3
+const REFUSED_KEYS u32 = 4
+
+-- A record or a resource the compositor did not take, struct
+-- scene_msg_refused: what, the record's seq, and the SCENE_REASON_ why.
+type Refused = rec
+  kind u32,
+  what u32,
+  seq u64,
+  reason u32,
+  reserved u32
+
 -- The ring of node records, a Memory object the compositor reads: its
 -- header, a record's, the node a record carries, and the one writer.
 
 const RING_MAGIC u32 = 0x474E4952
 const RING_SIZE int = 1048576
 const RING_HEADER int = 64
+
+-- How deep the scene is at most, a node under the root being 1 deep
+-- (cell/scene.h, SCENE_DEPTH_MAX): the compositor refuses a node deeper.
+const DEPTH_MAX int = 32
 
 type Ring = rec
   magic u32,
@@ -104,13 +146,32 @@ type Ring = rec
   pad arr 48 byte
 
 const RECORD_NODE_PUT u32 = 1
+const RECORD_NODE_DELETE u32 = 2
 const RECORD_PAD u32 = 3
 
 type Record = rec size u32, kind u32, seq u64
 
+const NODE_GROUP u32 = 1
 const NODE_RECT u32 = 2
+const NODE_IMAGE u32 = 3
 const NODE_TEXT u32 = 4
+
+-- The client of the cell a node names, drawn at its size, which is that
+-- client's tile: the home's alone, one node a cell (cell/scene.h).
+const NODE_CELL u32 = 5
+
+-- A node's flags: ANIMATE moves x, y and the scroll to the record's over
+-- duration by easing; INPUT has the node and its subtree take the pointer
+-- and the keys; SCROLL has the wheel scroll a group along an axis its
+-- content is longer than its clip on, srcw and srch the content's size;
+-- DIM has a CELL node show its client in grey at half its brightness.
+const NODE_ANIMATE u32 = 1
+
 const NODE_INPUT u32 = 2
+const NODE_SCROLL u32 = 4
+const NODE_DIM u32 = 8
+const EASE_LINEAR u32 = 0
+const EASE_OUT u32 = 1
 
 type Node = rec
   id u32,
@@ -132,7 +193,7 @@ type Node = rec
   srcw u32,
   srch u32,
   textsize u32,
-  reserved u32,
+  cell u32,
   resource arr 32 byte
 
 global seq u64
@@ -142,34 +203,70 @@ global tail int
 -- padding record when it would cross the end (cell/scene.h): the head is
 -- the free-running count of bytes written, the tail the compositor's of
 -- bytes read, told in its last Frame, and the store of the head is what
--- publishes the record.
-fn put ring view byte, n Node, text str = {
+-- publishes the record. put ends the cell when the ring has no room, for a
+-- program that never writes more than a present's worth; tryput says so
+-- instead, false, and writes nothing, so that the program presents, waits
+-- for the Frame that tells the new tail, and puts again.
+fn put ring view byte, n Node, text str = if !tryput ring n text then panic "scene: FAILED: NODE_PUT into the ring\n"
+
+fn tryput ring view byte, n Node, text str -> bool = {
   let body = 112 + text.len
-  let size = (16 + body + 15) / 16 * 16
-  let cap = RING_SIZE - RING_HEADER
-  let head = int (load u64 ring 8)
-  var pos = head % cap
-  var pad = 0
-  if cap - pos < size then pad = cap - pos
-  if cap - (head - tail) < pad + size then panic "scene: FAILED: NODE_PUT into the ring\n"
-  if pad != 0 then {
-    seq = seq + 1
-    store ring (RING_HEADER + pos) Record { u32 pad, RECORD_PAD, seq }
-    pos = 0
-  }
+  let pos = reserve ring body
+  if pos < 0 then return false
   seq = seq + 1
+  let size = (16 + body + 15) / 16 * 16
   store ring (RING_HEADER + pos) Record { u32 size, RECORD_NODE_PUT, seq }
   store ring (RING_HEADER + pos + 16) n
   for k in 0..text.len { ring[RING_HEADER + pos + 128 + k] = text[k] }
+  publish ring pos body
+  true
+}
+
+-- A record that deletes node id and its subtree; false, and nothing
+-- written, when the ring has no room, as tryput.
+fn trydelete ring view byte, id u32 -> bool = {
+  let pos = reserve ring 4
+  if pos < 0 then return false
+  seq = seq + 1
+  store ring (RING_HEADER + pos) Record { 32, RECORD_NODE_DELETE, seq }
+  store ring (RING_HEADER + pos + 16) id
+  publish ring pos 4
+  true
+}
+
+-- Where in the ring's records a record of body bytes goes, after the
+-- padding record it needs before it, which is written; -1 when the room
+-- the tail leaves holds neither.
+fn reserve ring view byte, body int -> int = {
+  let size = (16 + body + 15) / 16 * 16
+  let cap = RING_SIZE - RING_HEADER
+  let head = int (load u64 ring 8)
+  let pos = head % cap
+  var pad = 0
+  if cap - pos < size then pad = cap - pos
+  if cap - (head - tail) < pad + size then return -1
+  if pad == 0 then return pos
+  seq = seq + 1
+  store ring (RING_HEADER + pos) Record { u32 pad, RECORD_PAD, seq }
+  store ring 8 (u64 (head + pad))
+  0
+}
+
+-- The record of body bytes at pos made whole, its padding zero, and
+-- published by the store of the head past it.
+fn publish ring view byte, pos int, body int = {
+  let size = (16 + body + 15) / 16 * 16
   let lo = RING_HEADER + pos + 16 + body
   let hi = RING_HEADER + pos + size
   for k in lo..hi { ring[k] = 0 }
-  store ring 8 (u64 (head + pad + size))
+  store ring 8 (load u64 ring 8 + u64 size)
 }
 
--- The font: the runtime's glyphs drawn into an atlas and sent as a
--- resource, whose hash text nodes name.
+-- The resources: an image, w * h * 4 bytes of RGBA8 premultiplied, rows
+-- top down, or a font, an atlas of cells in a row; and the runtime's glyphs
+-- drawn into such an atlas and sent, whose hash text nodes name.
 
+const RESOURCE_IMAGE u32 = 1
 const RESOURCE_FONT u32 = 2
 
 -- struct scene_resource.

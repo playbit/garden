@@ -592,7 +592,7 @@ to the port.
 |---|---|
 | `open ref session` | a session of that name on the ref's head, or on nothing when the ref has no commit; refused when the name is a session's or a ref's, or 16 are open |
 | `sessions` | the sessions: each one's name, ref and base |
-| `show name` | the definition in short form, in a session or at a commit |
+| `show name [columns]` | the definition in short form, in a session or at a commit, and the comment and head of each definition it refers to; with a width, 20 to 400 columns, the request's `columns`, laid out to fit it, which is not the stored form but reads back as it (docs/lang.md 2, "Reading") |
 | `list namespace` | its entries in their order: names, kinds, text hashes, and each free comment's text where it stands |
 | `find` | definitions by name, and those that refer to a name |
 | `put namespace text [after name]` | one or more definitions into the session, and the free comments of the text, the one at its top among them, as headings, in the text's order: a definition that exists is replaced where it stands, and what is new goes after the entry named, or at the end, together; a text that does not parse changes nothing |

@@ -15,7 +15,7 @@ let sourceForms: [(op: String, words: String)] = [
     ("put", "<session> <namespace> [after <name>]"), ("replace", "<session> <namespace>"),
     ("delete", "<session> <name>"), ("move", "<session> <name> <name>"), ("place", "<session> <name> [after <name>]"),
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
-    ("show", "<where> <name>"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
+    ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
     ("hash", "<where> <name>"), ("log", "<where>"), ("diff", "<where> <where>"),
     ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
 ]
@@ -59,7 +59,8 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
         return .request(SourceRequest(kind: SOURCE_MERGE, flags: w.count == 3 ? SOURCE_SESSION : 0, session: w.count == 3 ? w[2] : "",
                                       at: w[0], other: w[1]))
     case "conflicts" where w.count == 1: return .request(SourceRequest(kind: SOURCE_CONFLICTS, session: w[0]))
-    case "show" where w.count == 2: return .request(SourceRequest(kind: SOURCE_SHOW, at: w[0], name: w[1]))
+    case "show" where w.count == 2 || w.count == 3:
+        return .request(SourceRequest(kind: SOURCE_SHOW, at: w[0], name: w[1], columns: w.count == 3 ? try sourceColumns(w[2]) : 0))
     case "list" where w.count == 1 || w.count == 2: return .request(SourceRequest(kind: SOURCE_LIST, at: w[0], name: w.count == 2 ? w[1] : ""))
     case "find" where w.count == 2: return .request(SourceRequest(kind: SOURCE_FIND, at: w[0], name: w[1]))
     case "check" where w.count == 1: return .request(SourceRequest(kind: SOURCE_CHECK, at: w[0]))
@@ -74,6 +75,17 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     case "apps" where w.count == 1: return .request(SourceRequest(kind: SOURCE_APPS, at: w[0]))
     default: return nil
     }
+}
+
+// show's width (cell/source.h, SOURCE_COLUMNS_MIN and _MAX): the columns
+// its text is laid out at, digits alone, refused here as lang refuses it.
+let SOURCE_COLUMNS_MIN: UInt32 = 20, SOURCE_COLUMNS_MAX: UInt32 = 400
+
+func sourceColumns(_ word: String) throws -> UInt32 {
+    guard word.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), let n = UInt32(word), n >= SOURCE_COLUMNS_MIN, n <= SOURCE_COLUMNS_MAX else {
+        throw Failure("a width is \(SOURCE_COLUMNS_MIN) to \(SOURCE_COLUMNS_MAX) columns, not \(word)")
+    }
+    return n
 }
 
 // The plan carried out: the operation, or the mirror's loop: the status of

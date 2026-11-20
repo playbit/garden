@@ -152,7 +152,7 @@ static void say_pointer(const struct scene_msg_pointer* p) {
         put_u64(p->button);
     }
     if (p->what == SCENE_POINTER_WHEEL) {
-        SAY(" steps ");
+        SAY(" units ");
         put_i64(p->value);
     }
     SAY(", t ");

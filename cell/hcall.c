@@ -221,6 +221,10 @@ int64_t cell_spawn(
         0);
 }
 
+int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how) {
+    return hcall(SYS_OP_CELL_PAUSE, (uint64_t)handle, index, how, 0, 0, 0);
+}
+
 /* sv may append an event while the cell runs (cell/sys.h, "Protocol";
  * docs/m3.md 2): it writes the entry, then publishes cq_head, and the load
  * barrier here keeps every read of the entry after the read of the

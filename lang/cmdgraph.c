@@ -58,7 +58,8 @@ static int usage(void) {
         "       lang graph store place session name [after name] | import session dir\n"
         "       lang graph store commit session message [author]\n"
         "       lang graph store merge ref where [session] | conflicts session\n"
-        "       lang graph store show where name | list where [namespace] | find where name\n"
+        "       lang graph store show where name [columns] | list where [namespace] | find where "
+        "name\n"
         "       lang graph store check where | hash where name | log where | diff where where\n"
         "       lang graph store export where dir | apps ref\n",
         stderr);
@@ -114,8 +115,18 @@ static int operation(struct graph* g, int argc, char** argv) {
         return graph_merge(g, argv[1], argv[2], argc == 4 ? argv[3] : NULL);
     } else if (strcmp(op, "conflicts") == 0 && argc == 2) {
         return graph_conflicts(g, argv[1]);
-    } else if (strcmp(op, "show") == 0 && argc == 3) {
-        return graph_show(g, argv[1], argv[2]);
+    } else if (strcmp(op, "show") == 0 && (argc == 3 || argc == 4)) {
+        uint32_t columns = argc == 4 ? fmt_columns(argv[3]) : 0;
+        if (argc == 4 && columns == 0) {
+            fprintf(
+                stderr,
+                "lang: a width is %u to %u columns, not %s\n",
+                FMT_COLUMNS_MIN,
+                FMT_COLUMNS_MAX,
+                argv[3]);
+            return 2;
+        }
+        return graph_show(g, argv[1], argv[2], columns);
     } else if (strcmp(op, "list") == 0 && (argc == 2 || argc == 3)) {
         return graph_list(g, argv[1], argc == 3 ? argv[2] : NULL);
     } else if (strcmp(op, "find") == 0 && argc == 3) {

@@ -61,7 +61,11 @@ mirror. The toolchain (clang, lld, llvm-objcopy) is a build dependency, not
 part of the system. One thing beside the foundation is not ours: Dawn, the
 WebGPU implementation, which `vzrun` links on the Mac as a prebuilt package
 (docs/project.md decisions 6 and 10; docs/m7.md 2). No line of it is in `sv`,
-in the cell runtime or in a cell, and none may be.
+in the cell runtime or in a cell, and none may be. And one thing that is
+not code: the kit's font, `src/ui/font.g`, is the glyphs of Departure
+Mono, a typeface under the SIL Open Font License, drawn at one size by
+`tools/ui-assets/`, where its licence is; it stands in until Garden
+draws text of its own (docs/home.md 5 and decision 8).
 
 Repository layout:
 
@@ -71,8 +75,13 @@ sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall lay
 host/macos/           the Mac's side, built into Garden.app: vzrun, the
                       Virtualization.framework runner, which is the app's
                       executable, GardenVM (docs/vzrun.md), and under cli/ garden,
-                      which boots instances, speaks the agent port and
-                      serves MCP (docs/m6.md 7); package.sh makes the
+                      which boots instances, speaks the agent port,
+                      serves MCP and is the agent service that answers
+                      Home's threads beside every instance it boots
+                      (docs/m6.md 7); skill/ is the skill for agents
+                      outside, which the bundle holds and the app by
+                      itself links ~/.agents/skills/garden to;
+                      package.sh makes the
                       app that runs by itself, with a kernel, a loader
                       and a first disk in it (docs/vzrun.md 9), and
                       notarize.sh signs and notarizes that app for
@@ -94,10 +103,13 @@ src/apps/<name>.g     apps in the app language: the program apps.<name>.main,
                       compiled to C by lang build; the binary is
                       _build/apps/<name>.g.bin: apps.compositor, the
                       compositor, which draws with the GPU (docs/m7.md 7),
-                      and apps.home, the first Garden Home, a placeholder:
-                      what is on screen when nothing else is; src/scene.g
-                      is a compositor client's side of the protocol, the
-                      messages, the ring of node records and the font
+                      and apps.home with src/apps/home/, Garden Home
+                      (docs/home.md): what is on screen when nothing else
+                      is; src/scene.g is a compositor client's side of the
+                      protocol, the messages, the ring of node records and
+                      the runtime's font; src/ui.g with src/ui/ is the kit a
+                      window is described with, its font and its icons;
+                      src/gateway.g is the home's side of the gateway
 src/tests/<name>.g    the tests and examples in the app language, the same:
                       the program tests.<name>.main, the binary
                       _build/tests/<name>.g.bin
@@ -123,6 +135,8 @@ Makefile              builds everything; nothing else builds Garden itself
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
                       change is reviewed, tools/build-app.sh builds one app
+tools/ui-assets/      the tool, run by hand, that writes src/ui/font.g and
+                      src/ui/icons.g from a font file and the icons' sheet
 deps/dawn/            the Dawn package vzrun links: build.sh makes one, from
                       Dawn at a pin and the patches beside it, package names
                       the one make fetches (docs/m7.md 2)
@@ -585,7 +599,28 @@ anywhere: no packages, no init system, no shell inside the image.
   discarded message held, then the Cell handle's `STARTED` and `ENDED`
   with an entry 3's code, on a handle the parent sent to itself and on
   one it took from a message after the cell ended, and one more ended by
-  the parent's exit with its handle held), `tests/refuse` (a start the host refuses is a result,
+  the parent's exit with its handle held), `tests/pause` (CELL_PAUSE,
+  cell/sys.h "Pausing a cell", with `incognito=1`: a cell that counts in
+  a loop with no exit stays at its count for 100 ms paused and counts on
+  resumed, a second pause and resume 1; the cell that a cell paused in
+  `WAIT` spawned counts on; the refusals a Cell handle's holder meets,
+  the cell itself and an ended cell among them;
+  three requests to a cell paused in `WAIT` answered in order once it is
+  resumed; a cell paused on a borrowed thread, `sv`'s line `paused while
+  running on cell <n>'s thread`, and a paused lender, `paused in WAIT,
+  lent to cell <n>`, whose answer waits for its resume; a paused cell,
+  running and in `WAIT`, ended by the drop of its handle; then `pause:
+  ok`, and a request to a paused cell waited for, which `sv` reports as a
+  deadlock with that cell `paused`), `tests/incarnation` (the System's
+  holder names a cell by its slot and its incarnation, cell/sys.h
+  `CELL_STOP`, with `incognito=1 first=0`, init's stand-in: a counter
+  spawned, found in the inspector's records and stopped by its
+  incarnation, a second spawned into the slot it left, a STOP, a PAUSE
+  and a RESUME naming the first one's incarnation refused while the
+  second counts on, a pause and a resume by the second's and by 0,
+  which names whichever cell runs there, an incarnation with a Cell
+  handle refused, and a STOP by 0 that ends it; each `EXITED` names
+  the incarnation that ended; then `incarnation: ok`), `tests/refuse` (a start the host refuses is a result,
   docs/m6.md 5: two spawns, one into a slot never used and one into the
   slot it left, then 63 cells that wait, which fill the first chunk of
   `sv`'s table of cells, and a spawn into slot 64, the first of a chunk
@@ -953,7 +988,7 @@ anywhere: no packages, no init system, no shell inside the image.
   (docs/m5.md 2 and 3).
   `input=<file>` before the binaries replays a text file on the share,
   one event per line with its time in milliseconds from `sv`'s start
-  (`300 move 100 80`, `900 down left`, `1200 wheel 0 -3`, `1500 key 30
+  (`300 move 100 80`, `900 down left`, `1200 wheel 0 -120`, `1500 key 30
   down`), through the same path as the devices: `./run.sh compositor=0
   input=tests/framebuffer.input _build/tests/framebuffer.bin` prints the
   ten records of tests/framebuffer.input. The compositor routes input
@@ -962,7 +997,18 @@ anywhere: no packages, no init system, no shell inside the image.
   `tests/typer` with `input=tests/typer.input` types "Hello Garden" into
   its field; with `display=1` instead the hand does it, four seconds
   each. Two clickers beside the compositor show that only the tile
-  under the pointer hears. `tests/list` with `input=tests/list.input`
+  under the pointer hears. With a home only it has a tile, and another
+  client is on screen and hears the pointer only where a CELL node of
+  the home's shows it (docs/m4.md 1, docs/m5.md 4): `./run.sh
+  compositor=0 gpu=5 home=1 input=tests/embed.input frames=400
+  _build/apps/compositor.g.bin _build/tests/embed.g.bin
+  _build/tests/clicker.bin _build/tests/clicker.g.bin
+  _build/tests/nothome.g.bin _build/apps/gpu.bin` has `tests.embed`, the
+  home, show each clicker in turn in a box of its window, the second
+  dimmed, give each the keys without a click and take them back, while
+  the clickers hear a key and a press through the box and the home
+  hears a key, and `tests.nothome`, a client that is no home, has its
+  CELL node and its keys' message refused. `tests/list` with `input=tests/list.input`
   scrolls a hundred lines by the wheel in the compositor, clamped at
   both ends, the cell only printing where it stopped (docs/m5.md 8
   step 4); `tests/slide`'s list scrolls by the wheel too. `tests/inputbench`
@@ -971,7 +1017,7 @@ anywhere: no packages, no init system, no shell inside the image.
   click's to its frame over 12 and 1,000 rects, and the compositor's
   last line its hit tests and its input-to-screen times (docs/m5.md 7,
   acceptance 6). The role words `compositor=<cell>`, `gateway=<cell>`,
-  `peer=<cell>`, `replicator=<cell>`, `gpu=<cell>` and `source=<cell>` are init's (docs/source.md 8):
+  `peer=<cell>`, `replicator=<cell>`, `gpu=<cell>`, `source=<cell>` and `home=<cell>` are init's (docs/source.md 8):
   `run.sh` and `garden boot` add `_build/apps/init.bin` as the last binary
   and `first=<its index>` to a line that has one, `sv` gives init every
   root capability and the other binaries, and init starts each binary in
@@ -1007,7 +1053,9 @@ anywhere: no packages, no init system, no shell inside the image.
   tables together, where the default is an eighth of the machine, past
   which a Memory object is refused as a stack is, cell/sys.h
   `struct sys_cell_start`;
-  `stop <cell>` ends it, a fault ends only its cell), `binaries` (the
+  `stop <cell>` ends it, a fault ends only its cell, `pause <cell>` has
+  it run no instruction, keeping all it holds, and `resume <cell>` goes
+  on, init refusing a role of the root and itself), `binaries` (the
   cache and its pins), `pin <name> <hash>`, `unpin <name>`, `collect`
   (every binary no pin, no running cell and no root of the boot space
   keeps, deleted), `load
@@ -1046,38 +1094,57 @@ anywhere: no packages, no init system, no shell inside the image.
   binary cache is the one a test run filled, and starts the roles from
   the cache under the labels `compositor`, `gateway`, `replicator`,
   `source` and `gpu`, in slots 0 to 4, and the root's home, when its
-  line names one, under `home` in slot 5, as the compositor's client:
-  with `gpu=`, `sv` makes the GPU
+  line names one, under `home` in slot 5, as the compositor's client,
+  whose boot endpoint is init's and brings it its Channel to the
+  compositor and one to the gateway, which serves it what it serves the
+  agent port but for what moves bytes to the Mac, input and the boot
+  space (docs/m6.md 3; `src/gateway.g`; `tests.reach` as the home prints
+  the cells and a namespace of the graph, and as a client says that it
+  has no such Channel); with `gpu=`, `sv` makes the GPU
   ring for the root and opens the GPU port, and the compositor,
   `_build/apps/compositor.g.bin`, draws with the GPU (docs/m7.md 4).
   `garden mcp` serves the same to an
   agent as the Model Context Protocol over stdio (docs/m6.md 7):
   `claude mcp add garden -- <repo>/_build/garden mcp`, then the tools
   `garden_boot` (the binaries, none for the boot space, `system`, `sv`'s
-  options, `gpu`, the GPU's cell, among them, and `offscreen`,
+  options, `gpu`, the GPU's cell, and `home` among them, and `offscreen`,
   `background` and `incognito` as parameters of their own; the desktop
   is the binaries `_build/apps/compositor.g.bin`,
   `_build/apps/gateway.bin` and `_build/apps/gpu.bin` with `compositor`
   0, `gateway` 1 and `gpu` 2), `garden_stage`, `garden_roots`,
   `garden_try`,
   `garden_activate`, `garden_good`, `garden_src` (`garden src`, the
-  operation, its words and a put's or a replace's text as parameters), `garden_apps`
+  operation, its words and a put's or a replace's text as parameters),
+  `garden_threads`, `garden_thread_read`, `garden_thread_say`,
+  `garden_thread_set`, `garden_thread_agent` and
+  `garden_thread_activity` (`garden thread`, below), `garden_apps`
   (every app's source, its header's first sentence and its binary),
   `garden_build` (`tools/build-app.sh` above, `app` the C source or the
   program, `apps.<name>.main` or `tests.<name>.main`, the binary's name and size as the result,
   and the script's or the compiler's lines with `isError` when it failed,
   so that an agent builds the app it wrote and loads it without the
-  whole build),
+  whole build; with `where`, a ref or a session of the instance's
+  source graph, the program at its tree there, through the SDK's form
+  of the script, under `_build/at/<where>`), `garden_run` (a program
+  built at `where`, `main` by default, pushed and started under
+  `<program>@<where>`, its cell's index the result; `garden build <app>
+  [<where>]` and `garden run <program> [<where>] [client]` the same from
+  a shell; `garden mcp graph` refuses a build without `where` and every
+  tool and argument that names a file or a directory of the Mac,
+  `garden_src`'s import and export, `garden_input`'s file,
+  `garden_screenshot`'s save, push, load, stage and boot, and serves
+  the one instance its `-n` names, refusing a call that names another),
   `garden_load`, `garden_push`, `garden_start`, `garden_binaries`,
   `garden_pin`, `garden_unpin`, `garden_collect`, `garden_input`,
   `garden_tree` (what is on screen as records, the first to read),
   `garden_screenshot` (the picture, for how it looks), `garden_pixels`
   (a small rectangle as text, for exact pixels that neither gives) and the
-  rest, each but `garden_build` with an
-  `instance`; the server holds an
-  instance's socket while it runs, so a subcommand run beside it fails
-  within two seconds, saying so, and when the agent ends, the server and
-  the instances it booted end with it, while one booted by hand stays.
+  rest, each but `garden_instances` with an
+  `instance`; `vzrun` takes any number of connections to an instance's
+  socket at once and puts their requests to the gateway in turns, so
+  servers, subcommands and the agent service run side by side
+  (docs/m6.md 2), and when the agent ends, the server and the instances
+  it booted end with it, while one booted by hand stays.
   `gpu=<cell>` has init give that cell the GPU (docs/m7.md 3; cell/gpu.h):
   the GPU ring, a Memory object of three 2 MiB pieces that `vzrun` maps
   from the Mac, and the Channel to the GPU port, on which a message of one
@@ -1191,7 +1258,73 @@ anywhere: no packages, no init system, no shell inside the image.
   import src`, and one made in the graph reaches `src/` by `garden src
   export src`, then git. `src/.base`, which git ignores, names the
   commit the directory is, so an import after the graph moved on is a
-  merge. `compositor=<cell>` has init give that cell the
+  merge. `home=<cell>` has init start that cell as the home, as a root's
+  `home=` does (below): the compositor's client, whose boot endpoint is
+  init's and brings it its Channel to the compositor and, with
+  `gateway=`, one to the gateway (`src/gateway.g`, `gateway.open`;
+  `ui.windowon` makes the kit's window on the first); `home=` without
+  `compositor=` is refused, and without `gateway=` the home is told
+  there is none. `_build/garden boot offscreen=1 incognito=1
+  compositor=0 gateway=1 home=2 gpu=3 _build/apps/compositor.g.bin
+  _build/apps/gateway.bin _build/apps/home.g.bin _build/apps/gpu.bin`
+  puts `apps.home` on screen as a root does. Garden Home (docs/home.md)
+  shows the instance's cells and, with a source cell on the line
+  (`source=2 home=3 gpu=4`, `_build/apps/source.bin` third) whose graph
+  `garden src import src` filled, its source graph; `garden input -f
+  tests/home-live.input` walks those screens: the browser down to
+  `apps.home.main`, a link in its code and back, two cells' pages, the
+  gateway's Pause refused and Home's own Show Source, the thread menu,
+  and the panel and the
+  sidebar collapsed. With no gateway on the
+  line it shows its built-in sample and keeps nothing, which is where
+  its design is worked on: `./run.sh compositor=0 gpu=2 home=1 frames=200
+  input=tests/home.input _build/apps/compositor.g.bin
+  _build/apps/home.g.bin _build/apps/gpu.bin` writes that walk's frames:
+  the thread menu, a thread's page, a cell's page and back, a
+  definition's page with the sidebar collapsed, a message, a thread
+  started from `main`, and the panel collapsed and brought back with the
+  menu by the thread slot. Both press by position on the offscreen
+  display's 1280 by 800, which `src/apps/home.g`'s header gives.
+  The home keeps the threads, Garden Home's conversations with an agent
+  (docs/home.md 3), in persistent roots of its own, there again at the
+  next start on the same store, and the gateway relays to it what an
+  agent outside asks of them (docs/m6.md 3): `garden thread list`, `read
+  <thread> [<from>]`, `say [-a <author>] <thread> <text>`, `note <thread>
+  <text>`, `name <thread> <text>`, `summary <thread> <text>`, `agent
+  [<name>]` (the agent that answers, which Home's conversations name
+  until told otherwise, or none) and `activity <thread> [<text>]` (what it does
+  there now, at the conversation's foot, or that it stopped), a text
+  at most 3,944 bytes, a thread or a message a line whatever its text
+  holds; with no home on the line the gateway refuses them, `reason 4,
+  no home answers threads`. `garden`'s flags are taken wherever they
+  stand, and `--` ends them, for a text that may look like one: `garden
+  thread -n <name> -- say 2 "$text"`. The agent service, `garden agent`
+  (docs/m6.md 7), answers the threads: `vzrun` starts it beside every
+  instance `garden boot` starts, unless its line has `service=0`, and
+  beside the app by itself, with its lines in `_build/<name>.agent.log`
+  or the profile's `garden.agent.log`, and ends it with the instance; it
+  finds Claude Code by the login shell's PATH (or names no agent, and a
+  waiting thread gets a note that Claude Code is not installed), names
+  it to Home as the agent, asks
+  for the threads every two seconds and gives the oldest with a waiting
+  message to `claude -p` with `garden mcp graph` attached, a Claude Code
+  session a thread, each tool the agent uses the thread's activity as it
+  goes; it also builds and starts what Home's Run asks for
+  (docs/home.md 7). `GARDEN_AGENT_HARNESS=<program>` before `garden boot`
+  runs a stand-in in place of `claude`, for tests; never test with the
+  real one, which costs the person's account. A message typed into Home's composer
+  is so answered in its thread, the work put into the thread's session,
+  `thread-<n>-work`, where Home shows it as it is written, and committed
+  on the thread's ref, `thread-<n>`, which Home's Merge lands on `main`.
+  `tests.threadhome`, in place of `apps.home` on the line without a
+  source cell, keeps three threads in memory and serves them, a line a
+  request, asking the gateway for the cells beside each, whose answer
+  the gateway holds until it has relayed the home's, and takes the
+  agent's name and a thread's activity, which the agent service says,
+  so that the service with a stand-in harness answers its waiting
+  thread; a home that refuses those two is one that shows neither, and
+  the service says so once on its log and serves the threads all the
+  same. `compositor=<cell>` has init give that cell the
   Display, which it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `tests/framebuffer` with `compositor=0` presents
@@ -1200,7 +1333,8 @@ anywhere: no packages, no init system, no shell inside the image.
   `_build/apps/compositor.g.bin`) with `compositor=0` and `tests/rects`
   beside it: the compositor (docs/m4.md 4) holds the Display,
   composites every
-  client's tree into a tile and answers each present with a frame
+  client's tree into a tile, or with a home the home's alone over the
+  whole display, and answers each present with a frame
   message. It draws with the GPU and with nothing else (docs/m7.md 7;
   `src/apps/compositor/gpu.g`), so a line with a compositor names a
   `gpu` cell, last so that the clients keep their indices:
@@ -1209,8 +1343,9 @@ anywhere: no packages, no init system, no shell inside the image.
   compositor that cell's client, and the compositor draw each frame
   into a texture whose bytes arrive in the Display's frame buffer,
   which it presents: the frames of `frames=<n>` hash as those of the
-  software renderer it replaced did, frame 1 of `tests/rects`
-  `a595d1d4f6dd2afa`. With two clients the `gpu` cell is `gpu=3`, and
+  software renderer it replaced did but where a pixel's square lies
+  across texels (docs/m7.md 7), frame 1 of `tests/rects`
+  `ffb2597b4ca69912`. With two clients the `gpu` cell is `gpu=3`, and
   an input script goes among the words, `input=tests/clicker.input`.
   On a line without a `gpu` cell the compositor prints `compositor:
   FAILED: no GPU's cell on the line, and the compositor draws with it:
@@ -1230,9 +1365,12 @@ anywhere: no packages, no init system, no shell inside the image.
   (docs/m7.md 7; cell/scene.h, "The picture"). The window's size
   is then the desktop's: resize it, and the compositor says the
   surface's size and the display it lays its tiles out on, in units of
-  as many pixels as the screen has to a point, and tells its clients
-  their tiles'; minimize or cover it, and it says that the display
-  sleeps and draws nothing until it says that it is awake.
+  the display's scale in pixels, which starts as the screen's pixels to
+  a point, and tells its clients their tiles'; Command with `=` or `-`
+  raises or lowers the scale a half, 0.5 to 4, on the memory display
+  too, from 1, the shot staying a pixel a unit (docs/m7.md 7); minimize
+  or cover it, and it says that the display sleeps and draws nothing
+  until it says that it is awake.
   `tests/rects` draws a background, three rects, a clipped group, a disc
   image at its size and three times it and a megabyte of gradient at
   half its side, then earns every refusal a record or a resource can
@@ -1385,7 +1523,8 @@ anywhere: no packages, no init system, no shell inside the image.
   of its comment, with its headings and the namespaces under it, `lang
   list src` the root's; `lang show src tests.clicker.rect` prints a
   definition and, after it, the comment and the signature of everything
-  it refers to; `lang find src put` prints the definitions of that
+  it refers to, and with a width after the name, 20 to 400 columns,
+  lays them out to fit it; `lang find src put` prints the definitions of that
   name, by a full name or its last words, and under each the places
   that refer to it, as `tests.clicker.main:11`, resolved, so that a
   comment's or a local's use of the name is none. `lang hash src <name>` prints a definition's two hashes
@@ -1488,7 +1627,15 @@ anywhere: no packages, no init system, no shell inside the image.
   record, the frame buffers mapped and painted, `frames` and `inputs`
   in one `select`; `./run.sh compositor=0 input=tests/framebuffer.input
   frames=3 _build/tests/framebuffer.g.bin` prints the C twin's lines and
-  its frames hash the same), and three that keep persistent roots,
+  its frames hash the same), `tests.uiassets` (the kit's font and icons,
+  src/ui/font.g and src/ui/icons.g, sent as resources and every glyph
+  and icon put: beside the compositor as its client, `garden shot` shows
+  them) and `tests.uidemo` (the kit, `ui`, alone: a sidebar of rows, a
+  column that scrolls, a wrapped paragraph and a field, which `garden
+  input -f tests/uidemo.input` selects, scrolls and types into; first it
+  describes 2,000 elements 21 times and prints what that took, the
+  numbers of docs/measurements/home-kit.md; it stays until the instance
+  halts), and three that keep persistent roots,
   entries of the instance's table (docs/lang.md 3, "Persistent roots";
   docs/store.md, "A persistent root's entry"), whose runs leave the
   store changed: `tests.counter` (the twin of `tests/counter.c`: a root

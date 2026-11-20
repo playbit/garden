@@ -438,12 +438,14 @@ void resolve_all(struct checker* ck);
  * read_show: the definition with the full name, as fmt renders it; then,
  * after an empty line, every definition it refers to, in the order first
  * referred to: its comment and its head with its full name (lang/ast.h,
- * fmt_head), an empty line around one that has a comment.
+ * fmt_head), an empty line around one that has a comment. With columns,
+ * not 0, the definition and the heads are laid out to fit them
+ * (lang/ast.h, fmt_shown); 0 is the canonical form.
  * read_find: every definition and variant constructor whose full name is
  * name or ends in "." and name, a line each, a definition as its head with
  * its full name; under each, indented, the places that refer to it,
  * "name:statement" as a diagnostic writes one. */
-int read_show(struct checker* ck, const char* name);
+int read_show(struct checker* ck, const char* name, uint32_t columns);
 int read_find(struct checker* ck, const char* name);
 
 /* ---- lang/types.c ----------------------------------------------------- */

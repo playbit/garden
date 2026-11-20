@@ -6,10 +6,13 @@
 -- refused with a message and the tree left as it was; a ring whose header
 -- or records are not what a client makes drops the client. A frame is
 -- every client's root composited into its tile of the display, side by
--- side in the order the clients appeared, painted back to front with
--- alpha, groups clipping their children; it is presented when something
--- changed and the previous frame is on screen, and when it is on screen
--- every client whose present it holds gets a frame message.
+-- side in the order of their slots, a tile for each live client (tiles),
+-- or, while there is a home, the client init names so (cell/scene.h,
+-- SCENE_CLIENT_HOME), the home's alone, the whole display,
+-- painted back to front with alpha, groups clipping their children; it
+-- is presented when something changed and the previous frame is on
+-- screen, and when it is on screen every client whose present it holds
+-- gets a frame message.
 --
 -- The frames are drawn by the GPU, through wgpu (apps.compositor.gpu):
 -- init makes the compositor a client of the GPU's cell (cell/sys.h,
@@ -64,18 +67,20 @@ fn main = {
 -- is drawn or the surface configured (cell/gpu.h, struct gpu_vsync):
 -- ready. A frame is drawn and presented as soon as there is one to draw
 -- and its drawable is there, at the tick or whenever something changes
--- after it, so one frame a tick at most: a client that presents when it
--- hears of its frame is drawn in the refresh it heard in, and input on a
--- desktop at rest is drawn when it comes, not at the next tick. Such a
+-- after it, but not before the clients the tick told have presented
+-- (waits), or the next tick, so one frame a tick at most: a client that
+-- presents when it hears of its frame is drawn in the refresh it heard
+-- in, whatever else moves, and input on a desktop at rest is drawn when
+-- it comes, not at the next tick. Such a
 -- frame may be drawn while a tick is asked for, the one a picture that
 -- is owed counts the rest by, and that tick may be said before vzrun
 -- has the frame: its drawable is the frame's own, and it says nothing
 -- of the screen with the frame on it. wgpu.ticked gives no tick then,
--- the frame stays in flight, and the tick asked for next is of it. Of two
--- such clients the one whose present comes first is drawn alone, and
--- the other at the next tick: each is then drawn every other refresh,
--- as both were when frames were drawn only at a tick, and as two are
--- on the Display's path (docs/m7.md 7). The Display is held and nothing
+-- the frame stays in flight, and the tick asked for next is of it. The
+-- Display's path does not wait, having no clock but a present's frame
+-- event: there a client that presents when it hears of its frame is
+-- drawn every other refresh while the pointer moves or beside another
+-- such client (docs/m7.md 7). The Display is held and nothing
 -- is presented on it. The first frame says how long after the cell's
 -- start it was presented: a cell's counter starts when sv makes its
 -- vCPU (KVM sets the virtual counter's offset then: Linux,
@@ -111,6 +116,8 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
   mode = try displayinfo Mode c.display
   displayw = int mode.w
   displayh = int mode.h
+  pixelw = displayw
+  pixelh = displayh
   let b0 = try displaymap c.display 0
   let b1 = try displaymap c.display 1
   print "compositor: the display is " mode.w "x" mode.h "\n"
@@ -125,19 +132,18 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
   var ready = false
   loop {
     if gpu.fit g && window then {
-      let was = mode
       onwindow g
       dirty = true
       ready = false
-      print "compositor: the surface is " g.window.width "x" g.window.height " pixels, " g.window.scale " to a unit, a tick every " g.window.periodns " ns: the display is " mode.w "x" mode.h "\n"
-      if mode.w != was.w || mode.h != was.h || mode.period != was.period then retile c
+      print "compositor: the surface is " g.window.width "x" g.window.height " pixels, " g.window.scale " to a point, a tick every " g.window.periodns " ns: at a scale of " (halves / 2) "." (halves % 2 * 5) " the display is " mode.w "x" mode.h "\n"
+      retile c
       if treeheld && !fits () then {
         print "compositor: a display of " mode.w "x" mode.h " is more than a picture holds: no picture of it\n"
         nopicture c
       }
     }
     let owed = window && treeheld && fits () && captured != composited
-    if window && (inflight || dirty && !ready || owed) then wgpu.asktick g
+    if window && (inflight || dirty && (!ready || waits ()) || owed) then wgpu.asktick g
     let slept = g.window.asleep
     waitgpu c g
     turn c
@@ -156,19 +162,20 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
     if window then {
       if let t = wgpu.ticked g then {
         quiet = if dirty || inflight then 0 else quiet + 1
+        for k in 0..CLIENTS { clients[k].heard = false }
         if inflight then onframe c Shown { u64 composited, u64 (clock ()), mode.period }
         ready = t.drawable
         if u64 quiet * mode.period >= REST then rest = true
       }
-      draw = dirty && ready && !inflight && !g.window.asleep
+      draw = dirty && ready && !inflight && !g.window.asleep && !waits ()
     }
     let capturing = owed && rest && !dirty
     if draw || capturing then {
       let k = composited % BUFFERS
       let t0 = ticks ()
-      if capturing then gpu.maketarget g mode.w mode.h
-      gpu.frame g c (if capturing then composited else composited + 1) (window && !capturing)
-      if capturing then takepicture c g else if !window then gpu.capture g (if k == 0 then b0 else b1)
+      if capturing then gpu.maketarget g gpu.PICTURE mode.w mode.h
+      gpu.frame g c (if capturing then composited else composited + 1) (if capturing then gpu.PICTURE else if window then gpu.SURFACE else gpu.DISPLAY)
+      if capturing then takepicture c g else if !window then gpu.capture g gpu.DISPLAY (if k == 0 then b0 else b1)
       let t1 = ticks ()
       if capturing then pictured t0 t1 else {
         if !window then { let presented = try displaypresent c.display k }
@@ -176,6 +183,13 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
         ready = false
         composite c t0 t1
         if window && composited == 1 then print "compositor: frame 1 presented " (us t1) " us after the cell's start\n"
+        if !window && halves != 2 && treeheld && fits () then {
+          let t2 = ticks ()
+          gpu.maketarget g gpu.PICTURE mode.w mode.h
+          gpu.frame g c composited gpu.PICTURE
+          takepicture c g
+          pictured t2 (ticks ())
+        }
       }
     }
     gpu.said g
@@ -186,27 +200,217 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
   }
 }
 
+-- On the surface, whether the frame to draw waits for a present: a
+-- client that heard at this tick that its last one is shown has not
+-- presented since. Only a present makes a client one that heard: a
+-- client told of a frame that holds a motion of its nodes alone, which
+-- the compositor draws by itself (ANIMATE), presents nothing for it, and
+-- a wait for it would draw the motion every other refresh. A client that
+-- presents when it hears of its frame is
+-- so drawn in the refresh it heard in, with whatever else changed, the
+-- cursor, a motion or another client's present: a frame drawn off the
+-- tick without it would hold the refresh's drawable, and its present
+-- the next one, so that it heard of a frame every other refresh while
+-- the pointer moved, or beside another such client. The wait ends at
+-- the last of those presents or at the next tick, which draws whatever
+-- there is, so a client that heard of its last frame delays the rest a
+-- refresh once.
+fn waits -> bool = {
+  for k in 0..CLIENTS {
+    if clients[k].heard && !clients[k].gone && !clients[k].dropped && !clients[k].leaving && !hidden k then return true
+  }
+  false
+}
+
+-- Whether client k is one the home does not show: with a home, any other
+-- client that no CELL node of the home's names (embeds). Its present is
+-- taken, so that its tree is what it last put when it is shown, and is
+-- told with the next frame drawn for another reason, but it draws
+-- nothing: a client nobody sees does not make the display be drawn at
+-- its rate, nor hold a frame, nor keep the desktop from coming to rest.
+-- So it runs at the rate the display is drawn for others, and one that
+-- steps at every FRAME stands still while nothing else changes. Its
+-- first present alone has a frame drawn (listed): the frame writes the
+-- inspector's tree, which then has the client's nodes, each said not
+-- shown (garden tree, and garden load's first frame). The tree is
+-- written by a frame and by nothing else, one writing a frame number,
+-- which is what lets its reader know it read one whole (apps/gateway.c,
+-- tree_reply): so what such a client puts later is in the tree at the
+-- next frame drawn.
+fn hidden k int -> bool = home >= 0 && k != home && shownby[k] == 0
+
 -- The display the compositor lays its tiles out on is the window's
 -- surface as vzrun last said it: its size in units and the screen's
 -- period. From the start, before the surface is fitted, so that a
 -- client that asks for its tile's size while a window that opened
 -- covered still sleeps is told the size it will have.
 fn onwindow g ref wgpu.Gpu = {
-  mode.w = g.window.width / g.window.scale
-  mode.h = g.window.height / g.window.scale
+  if g.window.scale != screenscale then {
+    screenscale = g.window.scale
+    halves = int g.window.scale * 2
+  }
+  pixelw = int g.window.width
+  pixelh = int g.window.height
+  layout ()
   mode.period = u64 g.window.periodns
 }
 
--- The display's size or period changed: every client that has asked for
--- its tile's size, and so has one that is no longer true, is told the
--- new one in an INFO it did not ask for (cell/scene.h). One that has
--- not asked yet gets it as its reply, and one whose cell is gone none.
+-- The display in units: its pixels over the scale, rounded up, so that
+-- where the scale does not divide them the last unit is cut by the
+-- screen's edge, and no pixel of the screen is left that nothing draws.
+fn layout = {
+  mode.w = u32 ((pixelw * 2 + halves - 1) / halves)
+  mode.h = u32 ((pixelh * 2 + halves - 1) / halves)
+}
+
+-- The tiles may have changed, a client having come or gone, or the
+-- display's size, scale or period: every client that has asked for its
+-- tile's size and was told one that is no longer true is told the new
+-- one in an INFO it did not ask for (cell/scene.h). One that has not
+-- asked yet gets it as its reply, and one whose cell is gone none.
 fn retile c ref Caps = {
-  let tiles = if seen == 0 then 1 else seen
   for k in 0..CLIENTS {
-    if clients[k].used && clients[k].informed && !clients[k].gone && !clients[k].dropped && !clients[k].leaving then tell c k (encode Info { kind = MSG_INFO, w = mode.w / u32 tiles, h = mode.h, period = mode.period }) "its tile's new size"
+    if clients[k].used && clients[k].informed && !clients[k].gone && !clients[k].dropped && !clients[k].leaving then {
+      let i = info k
+      if i.w != clients[k].told.w || i.h != clients[k].told.h || i.period != clients[k].told.period then {
+        tell c k (encode i) "its tile's new size"
+        clients[k].told = i
+      }
+    }
   }
 }
+
+-- Client k's tile's size and the period, as an INFO says them, with the
+-- client's own cell. With a home, the home's tile is the whole display, a
+-- client a CELL node of the home's shows has the node's size, and a
+-- client the home does not show keeps the size it was told last, or is
+-- told the display's.
+fn info k int -> Info = {
+  let cell = clients[k].cell
+  if home >= 0 && k != home && shownby[k] != 0 then {
+    let n = nodes[node home (u32 shownby[k])].n
+    return Info { kind = MSG_INFO, w = n.w, h = n.h, cell = cell, period = mode.period }
+  }
+  if home >= 0 && k != home && clients[k].informed then return Info { kind = MSG_INFO, w = clients[k].told.w, h = clients[k].told.h, cell = cell, period = mode.period }
+  if home >= 0 then return Info { kind = MSG_INFO, w = mode.w, h = mode.h, cell = cell, period = mode.period }
+  Info { kind = MSG_INFO, w = mode.w / u32 (tiles ()), h = mode.h, cell = cell, period = mode.period }
+}
+
+-- The tiles: one for each live client, side by side in the order of
+-- their slots, each the display's width over their number; one, the
+-- whole display, when there is none, and when there is a home, which is
+-- then the one client with a tile.
+fn tiles -> int = {
+  let n = live ()
+  if n == 0 || home >= 0 then 1 else n
+}
+
+-- Whether client k has a tile its tree is drawn into: every live client,
+-- or, with a home, the home alone.
+fn tiled k int -> bool = clients[k].used && !clients[k].gone && !clients[k].dropped && (home < 0 || k == home)
+
+-- Client k's tile, by its place among the live clients, rank.
+fn tileof k int -> Clip = {
+  let r = rank k
+  let w = int mode.w / tiles ()
+  Clip { r * w, 0, (r + 1) * w, int mode.h }
+}
+
+fn rank k int -> int = {
+  if home >= 0 then return 0
+  var r = 0
+  for i in 0..k { if clients[i].used && !clients[i].gone then r = r + 1 }
+  r
+}
+
+-- The live client whose tile has column x, -1 for none: with a home, the
+-- home.
+fn clientat x int -> int = {
+  if home >= 0 && x >= 0 && x < int mode.w then return home
+  if home >= 0 then return -1
+  let w = int mode.w / tiles ()
+  if x < 0 || w == 0 || x >= w * tiles () then return -1
+  let r = x / w
+  var n = 0
+  for k in 0..CLIENTS {
+    if clients[k].used && !clients[k].gone then {
+      if n == r then return k
+      n = n + 1
+    }
+  }
+  -1
+}
+
+-- ---- The home's CELL nodes ----
+
+-- Which of the home's CELL nodes shows each client, by slot: its id, 0
+-- for none (embeds).
+global shownby arr 7 u16 = arr 7 u16
+
+-- The live client of cell, not the home, -1 for none.
+fn clientof cell u32 -> int = {
+  for k in 0..CLIENTS {
+    if k != home && clients[k].used && !clients[k].gone && !clients[k].dropped && clients[k].cell == cell then return k
+  }
+  -1
+}
+
+-- The client node id of client k shows, -1 for none: a CELL node of the
+-- home's that names a client.
+fn embedded k int, id u32 -> int = {
+  if k != home then return -1
+  let s = clientof nodes[node k id].n.cell
+  if s >= 0 && u32 shownby[s] == id then s else -1
+}
+
+-- Which client each CELL node of the home's shows, found anew whenever
+-- the home's tree changed or a client came or went: a node that names a
+-- cell that is no client shows nothing, and a client no node names is
+-- not drawn and takes no input, losing the pointer and the keys when it
+-- is shown no more (forget). Each client whose tile's size so changed is
+-- told (retile), and the pointer finds what is under it again.
+fn embeds c ref Caps = {
+  var found = arr 7 u16
+  if home >= 0 && !clients[home].dropped then {
+    for j in 0..NODES {
+      let i = home * NODES + j
+      if nodes[i].used && nodes[i].n.kind == NODE_CELL then {
+        let s = clientof nodes[i].n.cell
+        if s >= 0 then found[s] = u16 (j + 1)
+      }
+    }
+  }
+  var changed = false
+  for k in 0..CLIENTS {
+    if found[k] != shownby[k] then {
+      changed = true
+      if found[k] == 0 then forget k
+      shownby[k] = found[k]
+    }
+  }
+  retile c
+  if changed then moved c lastinput
+}
+
+-- A KEYS of the home's (cell/scene.h): the keys to the client of cell
+-- from now on, as a press on its root would give them, or back to the
+-- home; to a client that is not there yet when it comes (keysto), unless a
+-- press gave them elsewhere first.
+fn givekeys cell u32 = {
+  keyswanted = false
+  if cell == KEYS_HOME || cell == clients[home].cell then {
+    focus = Hit { slot = home }
+    return
+  }
+  let s = clientof cell
+  if s >= 0 then focus = Hit { slot = s } else {
+    keysto = cell
+    keyswanted = true
+  }
+}
+
+global keysto u32 = 0
+global keyswanted bool = false
 
 -- The next event, waited for, the gpu cell's notes among them and first,
 -- so that a tick is not kept waiting by whatever else comes.
@@ -307,6 +511,7 @@ const BOOT_TREE u32 = 8
 const BOOT_GPU_CELL u32 = 17
 const BOOT_DISPLAY_STAY u32 = 1
 const BOOT_DISPLAY_GPU u32 = 2
+const BOOT_CLIENT_HOME u32 = 1
 
 -- What DISPLAY_INFO says, struct sys_display_info.
 type Mode = rec
@@ -353,10 +558,11 @@ const NODE_GROUP u32 = 1
 const NODE_RECT u32 = 2
 const NODE_IMAGE u32 = 3
 const NODE_TEXT u32 = 4
+const NODE_CELL u32 = 5
 const NODE_ANIMATE u32 = 1
 const NODE_INPUT u32 = 2
 const NODE_SCROLL u32 = 4
-const WHEEL_PIXELS int = 40
+const NODE_DIM u32 = 8
 const EASE_OUT u32 = 1
 const RECORD_NODE_PUT u32 = 1
 const RECORD_NODE_DELETE u32 = 2
@@ -373,6 +579,8 @@ const MSG_REFUSED u32 = 6
 const MSG_POINTER u32 = 7
 const MSG_KEY u32 = 8
 const MSG_SCROLLED u32 = 9
+const MSG_KEYS u32 = 10
+const KEYS_HOME u32 = 0xFFFFFFFF
 const POINTER_ENTER u32 = 1
 const POINTER_LEAVE u32 = 2
 const POINTER_MOVE u32 = 3
@@ -386,6 +594,7 @@ const MOD_META u32 = 8
 const REFUSED_RECORD u32 = 1
 const REFUSED_RESOURCE u32 = 2
 const REFUSED_RING u32 = 3
+const REFUSED_KEYS u32 = 4
 const REASON_ID u32 = 1
 const REASON_PARENT u32 = 2
 const REASON_KIND u32 = 3
@@ -394,6 +603,7 @@ const REASON_TEXT u32 = 5
 const REASON_HASH u32 = 6
 const REASON_FULL u32 = 7
 const REASON_SOURCE u32 = 8
+const REASON_CELL u32 = 9
 const TREE_NODES_MAX int = 8192
 
 -- A node record, struct scene_node: 112 bytes, then text_size bytes of
@@ -418,7 +628,7 @@ type SNode = rec
   srcw u32,
   srch u32,
   textsize u32,
-  reserved u32,
+  cell u32,
   resource arr 32 byte
 
 -- A ring's record header, struct scene_record.
@@ -439,10 +649,10 @@ type Resource = rec
   hash arr 32 byte
 
 -- What a client sends, struct scene_msg_client: every kind in one layout,
--- the object of a RING or a RESOURCE in the slot.
+-- the object of a RING or a RESOURCE in the slot, the cell of a KEYS.
 type Up = rec
   kind u32,
-  reserved u32,
+  cell u32,
   resource Resource,
   object opt cap Memory
 
@@ -461,7 +671,7 @@ type Info = rec
   kind u32,
   w u32,
   h u32,
-  reserved u32,
+  cell u32,
   period u64
 
 type Frame = rec
@@ -600,19 +810,28 @@ type Node = rec
   frames u32,
   text arr 256 byte
 
--- A client: its slot is its tile, for the rest of the run; held is the
--- bytes of the resources it sent, and informed that it has asked for
--- its tile's size.
+-- A client: its slot, which orders its tile among the others'; inframe
+-- that the frame in flight holds its present or a motion of its nodes,
+-- so that it is told of the frame, and presentin that it holds a
+-- present; heard that the last tick showed its present and it has not
+-- presented since (waits); listed that a present of its has had a frame
+-- drawn, and so its nodes written to the inspector's tree (hidden); held
+-- is the bytes of the resources it sent, informed that it has asked for
+-- its tile's size, and told the size and period it was told last.
 type Client = rec
   used bool,
   gone bool,
   dropped bool,
   presented bool,
   inframe bool,
+  presentin bool,
+  heard bool,
+  listed bool,
   moved bool,
   hasring bool,
   leaving bool,
   informed bool,
+  told Info,
   goneno int,
   cell u32,
   gen int,
@@ -652,6 +871,11 @@ global displayw int = 1
 
 global displayh int = 1
 global stay bool = false
+
+-- The home's slot, -1 for none: the client init named the home
+-- (cell/scene.h, SCENE_CLIENT_HOME), which has the whole display.
+global home int = -1
+
 global clients arr 7 Client = arr 7 Client
 global seen int = 0
 global gones int = 0
@@ -673,7 +897,37 @@ global inputlost int = 0
 global cursorshown bool = false
 global pointerx int = 0
 global pointery int = 0
+
+-- The pointer as sv last said it, in the Display's pixels: pointerx and
+-- pointery are it in units, anew when the scale changes.
+global rawx int = 0
+
+global rawy int = 0
+
+-- The keys of the scale's that are down: a bit for = and one for -, so
+-- that their release goes to no client either.
+global scaledown u32 = 0
+
 global buttonsheld u32 = 0
+
+-- The display's scale: halves of a pixel to a unit, HALVES_MIN to
+-- HALVES_MAX, which Command with = or - steps (scalekey). It starts at
+-- 2 on the Display, and at as many as the screen has to a point on a
+-- window's surface, screenscale, and starts there again when the window
+-- is on a screen of another (onwindow). pixelw and pixelh are the
+-- Display's size or the surface's, in pixels; mode the display's, in
+-- units (layout). Of each axis of the wheel, what was less than a unit,
+-- in halves of a pixel (wheelunits).
+global halves int = 2
+
+global screenscale u32 = 0
+global pixelw int = 1
+global pixelh int = 1
+
+const HALVES_MIN int = 1
+const HALVES_MAX int = 8
+
+global wheelrest arr 2 int = arr 2 int
 global modifiers u32 = 0
 global target Hit = Hit { slot = -1 }
 global grab Hit = Hit { slot = -1 }
@@ -756,8 +1010,10 @@ fn tellinput c ref Caps, k int, bytes arr byte = {
 
 -- A message init sent on the boot endpoint: the Input, the tree object, a
 -- client, a client gone. A client's slot is a gone client's first, so its
--- tile too (docs/m6.md 5), else the next; its forwarder takes its end with
--- RECV, and the slot's generation tells its messages from a successor's.
+-- place among the tiles too (docs/m6.md 5), else the next; every other
+-- client's tile narrows, and each is told (retile); its forwarder takes
+-- its end with RECV, and the slot's generation tells its messages from a
+-- successor's.
 -- A GONE makes each of the cell's clients leaving and stops its
 -- forwarder, which hands on what sv still holds of the client and then
 -- its end; at the end the client is gone, after its last message.
@@ -792,13 +1048,22 @@ fn bootmsg c ref Caps, m ref Boot = {
       seen = seen + 1
     }
     if let t = m.send then c.txs[k] = Some t else fail "a client without its Channel's end, as a SEND and a RECV handle"
+    if m.flags & (0xFFFFFFFF ^ BOOT_CLIENT_HOME) != 0 then fail "a CLIENT message of a flag that is not one"
+    if m.flags & BOOT_CLIENT_HOME != 0 && home >= 0 then fail "a second home: init names one"
     clients[k] = Client { used = true, cell = m.cell, gen = clients[k].gen + 1 }
+    if m.flags & BOOT_CLIENT_HOME != 0 then home = k
+    if keyswanted && k != home && m.cell == keysto then {
+      focus = Hit { slot = k }
+      keyswanted = false
+    }
     let stx, srx = channel bool 1
     c.stops[k] = Some stx
     if let r = m.recv then c.fw[k] = Some (go forward k clients[k].gen r srx (clone c.fwdtx)) else fail "a client without its Channel's end, as a SEND and a RECV handle"
     var n = 0
     while n < 232 && m.path[n] != 0 { n = n + 1 }
     print "compositor: client cell " m.cell ", " m.path[0..n] "\n"
+    embeds c
+    moved c lastinput
     return
   }
   if m.kind == BOOT_GONE then {
@@ -883,14 +1148,17 @@ fn forget k int = {
 
 fn clearnodes k int = { for i in 0..NODES { nodes[k * NODES + i] = Node { } } }
 
--- sv said the client's cell is gone: its tile stays, empty, and what it
--- gave is given back. Its tree goes first, so that no node names a
+-- sv said the client's cell is gone: its tile goes, the others widening
+-- over it (retile), and what it gave is given back. Its tree goes first, so that no node names a
 -- resource; then its handles: its Channel's end, the task that forwards
 -- its messages, its ring and its own object of every resource it sent.
+-- A home that goes leaves the display to the other clients' tiles.
 fn gone c ref Caps, k int = {
   clients[k].gone = true
+  if home == k then home = -1
   clients[k].presented = false
   clients[k].inframe = false
+  clients[k].presentin = false
   forget k
   clients[k].rootfirst = 0
   clearnodes k
@@ -931,6 +1199,8 @@ fn clientmsg c ref Caps, w ref Fwd = {
         dirty = true
         print "compositor: client cell " clients[k].cell " is gone\n"
       }
+      embeds c
+      moved c lastinput
     }
     return
   }
@@ -962,20 +1232,27 @@ fn clientmsg c ref Caps, w ref Fwd = {
       return
     }
     drain c k
+    if k == home then embeds c
     if !clients[k].dropped then {
       clients[k].presented = true
-      dirty = true
+      clients[k].heard = false
+      if !hidden k || !clients[k].listed then dirty = true
+      clients[k].listed = true
     }
     return
   }
   if kind == MSG_INFO then {
-    let tiles = if seen == 0 then 1 else seen
+    clients[k].told = info k
     clients[k].informed = true
-    tell c k (encode Info { kind = MSG_INFO, w = mode.w / u32 tiles, h = mode.h, period = mode.period }) "the info reply"
+    tell c k (encode clients[k].told) "the info reply"
     return
   }
   if kind == MSG_RESOURCE then {
     resource c k w
+    return
+  }
+  if kind == MSG_KEYS then {
+    if k != home then refuse c k REFUSED_KEYS 0 0 else givekeys w.m.cell
     return
   }
   print "compositor: cell " clients[k].cell ": a message of an unknown kind, dropped\n"
@@ -1026,6 +1303,7 @@ fn dropclient c ref Caps, k int = {
   forget k
   clearnodes k
   dirty = true
+  embeds c
 }
 
 -- One record, its body of size bytes at off, applied or refused.
@@ -1175,7 +1453,12 @@ fn same a arr 32 byte, b arr 32 byte -> bool = {
 -- refused for, the tree untouched.
 fn put c ref Caps, k int, r SNode, v view byte, textat int -> u32 = {
   if r.id == 0 || int r.id > NODES then return REASON_ID
-  if r.kind != NODE_GROUP && r.kind != NODE_RECT && r.kind != NODE_IMAGE && r.kind != NODE_TEXT then return REASON_KIND
+  if r.kind != NODE_GROUP && r.kind != NODE_RECT && r.kind != NODE_IMAGE && r.kind != NODE_TEXT && r.kind != NODE_CELL then return REASON_KIND
+  if r.kind != NODE_CELL && r.cell != 0 then return REASON_KIND
+  if r.kind == NODE_CELL then {
+    let reason = cellcheck k r
+    if reason != 0 then return reason
+  }
   var resource = 0
   if r.kind == NODE_IMAGE then {
     let ri = resourceof r.resource
@@ -1190,10 +1473,12 @@ fn put c ref Caps, k int, r SNode, v view byte, textat int -> u32 = {
     if ri < 0 || !resources[ri].sent[k] || resources[ri].r.kind != RESOURCE_FONT then return REASON_RESOURCE
     resource = ri + 1
   }
-  if r.flags & (0xFFFFFFFF ^ (NODE_ANIMATE | NODE_INPUT | NODE_SCROLL)) != 0 || r.easing > EASE_OUT then return REASON_KIND
+  if r.flags & (0xFFFFFFFF ^ (NODE_ANIMATE | NODE_INPUT | NODE_SCROLL | NODE_DIM)) != 0 || r.easing > EASE_OUT then return REASON_KIND
+  if r.flags & NODE_DIM != 0 && r.kind != NODE_CELL then return REASON_KIND
   if int r.textsize > TEXT_MAX || r.kind != NODE_TEXT && r.textsize != 0 then return REASON_TEXT
   if r.flags & NODE_SCROLL != 0 && (r.kind != NODE_GROUP || r.w == 0 || r.h == 0) then return REASON_KIND
   if r.parent == r.id || r.parent != 0 && nodeof k r.parent < 0 then return REASON_PARENT
+  if r.parent != 0 && nodes[node k r.parent].n.kind == NODE_CELL then return REASON_PARENT
   var steps = 0
   var a = r.parent
   while a != 0 {
@@ -1226,6 +1511,20 @@ fn put c ref Caps, k int, r SNode, v view byte, textat int -> u32 = {
   for t in 0..int r.textsize { nodes[i].text[t] = v[textat + t] }
   nodes[i].used = true
   link k r.id
+  0
+}
+
+-- A CELL node put by client k: 0, or the REASON_ it is refused for. Only
+-- the home's, and of a cell that is not the home's own nor another of
+-- its CELL nodes'; and never over children, since it has none of its
+-- own (cell/scene.h).
+fn cellcheck k int, r SNode -> u32 = {
+  if k != home || r.cell == clients[k].cell then return REASON_CELL
+  for j in 0..NODES {
+    let o = k * NODES + j
+    if j + 1 != int r.id && nodes[o].used && nodes[o].n.kind == NODE_CELL && nodes[o].n.cell == r.cell then return REASON_CELL
+  }
+  if nodes[node k r.id].used && nodes[node k r.id].firstchild != 0 then return REASON_PARENT
   0
 }
 
@@ -1342,14 +1641,18 @@ type Clip = rec
   y1 int
 
 -- A node to visit and what its parent gives it: its origin, scroll
--- included, the clip, whether an ancestor asked for input, its depth.
+-- included, the clip, whether an ancestor asked for input, its depth,
+-- and the client whose node it is: the home's or, under a CELL node of
+-- the home's, the client it shows, dimmed when the node asks.
 type Walk = rec
   id u16,
   ox int,
   oy int,
   k Clip,
   input bool,
-  depth int
+  depth int,
+  slot int,
+  dim bool
 
 -- The walks' stack: a node's next sibling and its first child per level.
 global walks arr 68 Walk = arr 68 Walk
@@ -1428,108 +1731,205 @@ fn hith i int -> int = if nodes[i].n.kind == NODE_TEXT then int resources[int no
 -- The topmost node under (x, y) that takes input, and its origin: the
 -- last such hit in drawing order, through the clips; none when there is
 -- none. A node takes input when it or an ancestor has the flag; a group
--- is hit by its box when it has one, text by its glyphs' cells.
+-- is hit by its box when it has one, text by its glyphs' cells. Over
+-- what is visible of a CELL node of the home's the pointer is the shown
+-- client's, as over its tile: the hit is a node of its tree, or none.
 fn hittest x int, y int -> Hit = {
   var h = Hit { slot = -1 }
-  let tiles = if seen == 0 then 1 else seen
-  let tilew = int mode.w / tiles
-  if x < 0 || y < 0 || x >= tilew * tiles || y >= int mode.h then return h
-  let k = x / tilew
-  if !clients[k].used || clients[k].gone || clients[k].dropped then return h
-  let tile = Clip { k * tilew, 0, (k + 1) * tilew, int mode.h }
+  if y < 0 || y >= int mode.h then return h
+  let k = clientat x
+  if k < 0 || clients[k].dropped then return h
+  let tile = tileof k
   var sp = 1
-  walks[0] = Walk { id = clients[k].rootfirst, ox = tile.x0, oy = tile.y0, k = tile }
+  walks[0] = Walk { id = clients[k].rootfirst, ox = tile.x0, oy = tile.y0, k = tile, slot = k }
   while sp != 0 {
     sp = sp - 1
     let e = walks[sp]
     if e.id == 0 then continue
-    let i = node k (u32 e.id)
+    let i = node e.slot (u32 e.id)
     let nx = e.ox + int nodes[i].curx
     let ny = e.oy + int nodes[i].cury
     let input = e.input || nodes[i].n.flags & NODE_INPUT != 0
     let w = hitw i
     let hh = hith i
-    if input && x >= nx && y >= ny && x < nx + w && y < ny + hh && x >= e.k.x0 && x < e.k.x1 && y >= e.k.y0 && y < e.k.y1 then h = Hit { k, u32 e.id, nx, ny }
-    walks[sp] = Walk { id = nodes[i].nextsibling, ox = e.ox, oy = e.oy, k = e.k, input = e.input }
+    if input && x >= nx && y >= ny && x < nx + w && y < ny + hh && x >= e.k.x0 && x < e.k.x1 && y >= e.k.y0 && y < e.k.y1 then h = Hit { e.slot, u32 e.id, nx, ny }
+    var next = e
+    next.id = nodes[i].nextsibling
+    walks[sp] = next
     sp = sp + 1
     if nodes[i].n.kind == NODE_GROUP then {
       var cl = e.k
       if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl nx ny (int nodes[i].n.w) (int nodes[i].n.h)
-      walks[sp] = Walk { id = nodes[i].firstchild, ox = nx + int nodes[i].cursx, oy = ny + int nodes[i].cursy, k = cl, input = input }
+      walks[sp] = Walk { id = nodes[i].firstchild, ox = nx + int nodes[i].cursx, oy = ny + int nodes[i].cursy, k = cl, input = input, slot = e.slot }
       sp = sp + 1
+    }
+    if nodes[i].n.kind == NODE_CELL then {
+      let s = embedded e.slot (u32 e.id)
+      let b = clipto e.k nx ny w hh
+      if s >= 0 && x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1 then {
+        h = Hit { slot = -1 }
+        walks[sp] = Walk { id = clients[s].rootfirst, ox = nx, oy = ny, k = b, slot = s }
+        sp = sp + 1
+      }
     }
   }
   h
 }
 
--- The innermost scroll group under (x, y), the deepest in its tile that
--- has the pointer in its box, the topmost of those: its slot and node,
--- slot -1 for none.
-fn scrolltest x int, y int -> int, u32 = {
-  let tiles = if seen == 0 then 1 else seen
-  let tilew = int mode.w / tiles
-  if x < 0 || y < 0 || x >= tilew * tiles || y >= int mode.h then return -1, 0
-  let k = x / tilew
-  if !clients[k].used || clients[k].gone || clients[k].dropped then return -1, 0
-  let tile = Clip { k * tilew, 0, (k + 1) * tilew, int mode.h }
+-- The innermost scroll group under (x, y) that scrolls along axis, 0
+-- vertical and 1 horizontal, its content longer than its clip that way:
+-- the deepest in its tile that has the pointer in its box, the topmost of
+-- those; its slot and node, slot -1 for none. Over what is visible of a
+-- CELL node of the home's, a group of the shown client's, as over its
+-- tile, and none of the home's around it.
+fn scrolltest x int, y int, axis u32 -> int, u32 = {
+  if y < 0 || y >= int mode.h then return -1, 0
+  let k = clientat x
+  if k < 0 || clients[k].dropped then return -1, 0
+  let tile = tileof k
   var best = -1
   var bestnode = u32 0
   var bestdepth = 0
   var sp = 1
-  walks[0] = Walk { id = clients[k].rootfirst, ox = tile.x0, oy = tile.y0, k = tile, depth = 1 }
+  walks[0] = Walk { id = clients[k].rootfirst, ox = tile.x0, oy = tile.y0, k = tile, depth = 1, slot = k }
   while sp != 0 {
     sp = sp - 1
     let e = walks[sp]
     if e.id == 0 then continue
-    let i = node k (u32 e.id)
+    let i = node e.slot (u32 e.id)
     let nx = e.ox + int nodes[i].curx
     let ny = e.oy + int nodes[i].cury
-    walks[sp] = Walk { id = nodes[i].nextsibling, ox = e.ox, oy = e.oy, k = e.k, depth = e.depth }
+    var next = e
+    next.id = nodes[i].nextsibling
+    walks[sp] = next
     sp = sp + 1
+    if nodes[i].n.kind == NODE_CELL then {
+      let s = embedded e.slot (u32 e.id)
+      let b = clipto e.k nx ny (int nodes[i].n.w) (int nodes[i].n.h)
+      if s >= 0 && x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1 then {
+        best = -1
+        bestnode = 0
+        bestdepth = e.depth + 1
+        walks[sp] = Walk { id = clients[s].rootfirst, ox = nx, oy = ny, k = b, depth = e.depth + 1, slot = s }
+        sp = sp + 1
+      }
+    }
     if nodes[i].n.kind != NODE_GROUP then continue
     var cl = e.k
     if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl nx ny (int nodes[i].n.w) (int nodes[i].n.h)
-    if nodes[i].n.flags & NODE_SCROLL != 0 && x >= cl.x0 && x < cl.x1 && y >= cl.y0 && y < cl.y1 && e.depth >= bestdepth then {
-      best = k
+    let along = if axis == 0 then nodes[i].n.srch > nodes[i].n.h else nodes[i].n.srcw > nodes[i].n.w
+    if nodes[i].n.flags & NODE_SCROLL != 0 && along && x >= cl.x0 && x < cl.x1 && y >= cl.y0 && y < cl.y1 && e.depth >= bestdepth then {
+      best = e.slot
       bestnode = u32 e.id
       bestdepth = e.depth
     }
-    walks[sp] = Walk { id = nodes[i].firstchild, ox = nx + int nodes[i].cursx, oy = ny + int nodes[i].cursy, k = cl, depth = e.depth + 1 }
+    walks[sp] = Walk { id = nodes[i].firstchild, ox = nx + int nodes[i].cursx, oy = ny + int nodes[i].cursy, k = cl, depth = e.depth + 1, slot = e.slot }
     sp = sp + 1
   }
   best, bestnode
 }
 
--- A wheel step over a scroll group: the innermost takes what it can, the
--- groups above it the rest, each clamped so that the content's far edge
--- never passes the clip's; every group that moved tells its client.
-fn wheel c ref Caps, k int, inner u32, axis u32, steps i32 = {
-  var delta = int steps * WHEEL_PIXELS
-  var id = inner
-  var up = 0
-  while id != 0 && delta != 0 && up <= DEPTH_MAX {
-    up = up + 1
-    let i = node k id
-    let g = id
-    id = nodes[i].n.parent
-    if nodes[i].n.kind != NODE_GROUP || nodes[i].n.flags & NODE_SCROLL == 0 then continue
-    let cur = if axis == 0 then int nodes[i].cursy else int nodes[i].cursx
-    let clip = if axis == 0 then int nodes[i].n.h else int nodes[i].n.w
-    let content = if axis == 0 then int nodes[i].n.srch else int nodes[i].n.srcw
-    let low = if content > clip then clip - content else 0
-    let got = min (max (cur + delta) low) 0
-    let applied = got - cur
-    if applied != 0 then {
-      if axis == 0 then nodes[i].cursy = wrap got else nodes[i].cursx = wrap got
-      nodes[i].moving = false
-      dirty = true
-      tellinput c k (encode Scrolled { kind = MSG_SCROLLED, node = g, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy })
-    }
-    delta = delta - applied
-  }
+-- The wheel over a scroll group that scrolls along its axis: moved by
+-- delta units, clamped so that the content's far edge never passes the
+-- clip's, and its client told when it moved. What it cannot take goes
+-- nowhere: a group at its end moves no other.
+fn wheel c ref Caps, k int, id u32, axis u32, delta int = {
+  let i = node k id
+  let cur = if axis == 0 then int nodes[i].cursy else int nodes[i].cursx
+  let clip = if axis == 0 then int nodes[i].n.h else int nodes[i].n.w
+  let content = if axis == 0 then int nodes[i].n.srch else int nodes[i].n.srcw
+  let got = min (max (cur + delta) (clip - content)) 0
+  if got == cur then return
+  if axis == 0 then nodes[i].cursy = wrap got else nodes[i].cursx = wrap got
+  nodes[i].moving = false
+  dirty = true
+  tellinput c k (encode Scrolled { kind = MSG_SCROLLED, node = id, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy })
+}
+
+-- A wheel record's pixels of the screen as units of the display, at
+-- halves halves of a pixel to a unit; what is less than a unit waits for
+-- the next record along the axis, in wheelrest, in halves of a pixel.
+fn wheelunits axis u32, pixels i32 -> int = {
+  let a = int axis
+  let n = wheelrest[a] + int pixels * 2
+  let units = n / halves
+  wheelrest[a] = n - units * halves
+  units
 }
 
 fn samehit a Hit, b Hit -> bool = a.slot == b.slot && a.node == b.node
+
+-- The pointer is somewhere else in units: the grab hears it, or the
+-- node under it does, after a leave and an enter when it is another.
+fn moved c ref Caps, time u64 = {
+  if grab.slot >= 0 then {
+    pointer c grab POINTER_MOVE 0 0 time
+    return
+  }
+  let t0 = ticks ()
+  let h = hittest pointerx pointery
+  add hitus (us (ticks () - t0))
+  if !samehit h target then {
+    pointer c target POINTER_LEAVE 0 0 time
+    target = h
+    pointer c target POINTER_ENTER 0 0 time
+  } else target = h
+  pointer c target POINTER_MOVE 0 0 time
+}
+
+-- Command with = (and so +, its shift) raises the display's scale a
+-- half, and with - lowers it a half, within HALVES_MIN and HALVES_MAX;
+-- a held key's repeats step on while Command is held. Whose a key is is
+-- decided at its press: one pressed with Command is the compositor's,
+-- its repeats and its release too, whatever Command does meanwhile, and
+-- go to no client; one pressed without is the client's, its repeats and
+-- its release too, and steps nothing when Command comes down after it.
+-- True when r was the compositor's.
+fn scalekey c ref Caps, r Record -> bool = {
+  let bit = if r.code == KEY_EQUAL then u32 1 else if r.code == KEY_MINUS then u32 2 else 0
+  if bit == 0 then return false
+  if r.value == 0 then {
+    if scaledown & bit == 0 then return false
+    scaledown = scaledown & (0xFFFFFFFF ^ bit)
+    return true
+  }
+  if r.value == 1 then {
+    if modifiers & MOD_META == 0 then return false
+    scaledown = scaledown | bit
+  } else if scaledown & bit == 0 then return false
+  if modifiers & MOD_META == 0 then return true
+  let to = if bit == 1 then min (halves + 1) HALVES_MAX else max (halves - 1) HALVES_MIN
+  if to != halves then rescale c to r.time
+  true
+}
+
+const KEY_MINUS u32 = 12
+const KEY_EQUAL u32 = 13
+
+-- When the last record of the Input came: the time of a pointer message
+-- the compositor sends for a reason of its own, the tiles having moved
+-- under a pointer that did not.
+global lastinput u64 = 0
+
+-- The display at another scale: its size in units anew, every client
+-- whose tile changed told (retile), the pointer where it is on the
+-- screen, in units, and the frame drawn again; the picture of the tree
+-- object, a pixel a unit, is kept on the Display's path too while the
+-- scale is not 1, and the Display is the shot again when it is.
+fn rescale c ref Caps, to int, time u64 = {
+  halves = to
+  layout ()
+  wheelrest[0] = 0
+  wheelrest[1] = 0
+  print "compositor: the scale is " (halves / 2) "." (halves % 2 * 5) ": the display is " mode.w "x" mode.h "\n"
+  dirty = true
+  retile c
+  pointerx = rawx * int mode.w / displayw
+  pointery = rawy * int mode.h / displayh
+  moved c time
+  if treeheld && !fits () then print "compositor: a display of " mode.w "x" mode.h " is more than a picture holds: no picture of it\n"
+  if treeheld && (!fits () || !gpu.scene.onsurface && halves == 2) then nopicture c
+}
 
 fn pointer c ref Caps, h Hit, what u32, button u32, value i32, time u64 = {
   if h.slot < 0 then return
@@ -1547,26 +1947,17 @@ fn modifier code u32, down bool = {
 -- target follow; a button makes the target the grab and the focus; a key
 -- goes to the focus; the wheel to the target.
 fn oninput c ref Caps, r Record = {
+  lastinput = r.time
   inputrecords = inputrecords + 1
   cursorshown = true
-  pointerx = int r.x * int mode.w / displayw
-  pointery = int r.y * int mode.h / displayh
+  rawx = int r.x
+  rawy = int r.y
+  pointerx = rawx * int mode.w / displayw
+  pointery = rawy * int mode.h / displayh
   if r.kind == INPUT_MOVE then {
     dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
-    if grab.slot >= 0 then {
-      pointer c grab POINTER_MOVE 0 0 r.time
-      return
-    }
-    let t0 = ticks ()
-    let h = hittest pointerx pointery
-    add hitus (us (ticks () - t0))
-    if !samehit h target then {
-      pointer c target POINTER_LEAVE 0 0 r.time
-      target = h
-      pointer c target POINTER_ENTER 0 0 r.time
-    } else target = h
-    pointer c target POINTER_MOVE 0 0 r.time
+    moved c r.time
     return
   }
   if r.kind == INPUT_BUTTON then {
@@ -1577,7 +1968,10 @@ fn oninput c ref Caps, r Record = {
         grab = hittest pointerx pointery
         target = grab
       }
-      if grab.slot >= 0 then focus = grab
+      if grab.slot >= 0 then {
+        focus = grab
+        keyswanted = false
+      }
       pointer c grab POINTER_DOWN r.code 0 r.time
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
@@ -1587,19 +1981,23 @@ fn oninput c ref Caps, r Record = {
     return
   }
   if r.kind == INPUT_WHEEL then {
-    let sk, sn = scrolltest pointerx pointery
+    if r.code > 1 then fail "a wheel of no axis"
+    let units = wheelunits r.code r.value
+    if units == 0 then return
+    let sk, sn = scrolltest pointerx pointery r.code
     if sk >= 0 then {
-      wheel c sk sn r.code r.value
+      wheel c sk sn r.code units
       if dirty && inputdirtyns == 0 then inputdirtyns = r.time
       return
     }
     let h = if grab.slot >= 0 then grab else target
-    pointer c h POINTER_WHEEL r.code r.value r.time
+    pointer c h POINTER_WHEEL r.code (wrap units) r.time
     return
   }
   if r.kind == INPUT_KEY then {
     modifier r.code (r.value != 0)
-    if focus.slot < 0 then return
+    if scalekey c r then return
+    if focus.slot < 0 || home >= 0 && focus.slot != home && shownby[focus.slot] == 0 then return
     tellinput c focus.slot (encode Key { kind = MSG_KEY, node = focus.node, code = r.code, value = u32 r.value, modifiers = modifiers, time = r.time })
     return
   }
@@ -1624,6 +2022,8 @@ fn onframe c ref Caps, f Shown = {
   for k in 0..CLIENTS {
     if clients[k].inframe then {
       clients[k].inframe = false
+      clients[k].heard = clients[k].presentin
+      clients[k].presentin = false
       tell c k (encode Frame { kind = MSG_FRAME, frame = f.frame, shown = f.when, period = f.period, composite = u64 framecompositens, tail = clients[k].tail }) "a frame message"
     }
   }
@@ -1647,6 +2047,7 @@ fn composite c ref Caps, t0 int, t1 int = {
   dirty = stillmoving != 0
   for k in 0..CLIENTS {
     if clients[k].presented || clients[k].moved then {
+      if clients[k].presented then clients[k].presentin = true
       clients[k].presented = false
       clients[k].moved = false
       clients[k].inframe = true
@@ -1666,8 +2067,8 @@ fn composite c ref Caps, t0 int, t1 int = {
 fn takepicture c ref Caps, g ref wgpu.Gpu = {
   if let t = c.tree then {
     store t.bytes PICTURE (u64 0)
-    gpu.capture g t.bytes[PICTURE_ROWS..PICTURE_ROWS + int gpu.scene.pitch * int mode.h]
-    store t.bytes PICTURE Picture { w = mode.w, h = mode.h, pitch = gpu.scene.pitch }
+    gpu.capture g gpu.PICTURE t.bytes[PICTURE_ROWS..PICTURE_ROWS + int gpu.targets[gpu.PICTURE].pitch * int mode.h]
+    store t.bytes PICTURE Picture { w = mode.w, h = mode.h, pitch = gpu.targets[gpu.PICTURE].pitch }
     store t.bytes PICTURE (u64 composited)
     c.tree = Some t
   }
@@ -1699,60 +2100,84 @@ fn nopicture c ref Caps = {
 -- zeroed while the records are written, every node of every live client
 -- in the renderer's order with its origin and its visible part on the
 -- display, the frame as the trailer, then the frame in the header; store
--- puts a barrier before each, since the reader is another cell.
+-- puts a barrier before each, since the reader is another cell. With a
+-- home, the clients it does not show come after its tree, each node not
+-- visible and of no tile (TREE_NO_TILE).
 fn treewrite v view byte, frame u64 = {
   let t0 = ticks ()
   store v 0 (u64 0)
-  var count = 0
-  var truncated = u32 0
-  let tiles = if seen == 0 then 1 else seen
-  let tilew = int mode.w / tiles
+  treecount = 0
+  treetruncated = 0
+  for k in 0..CLIENTS { if tiled k then treeclient v k (tileof k) (u32 (rank k)) }
   for k in 0..CLIENTS {
-    if clients[k].used && !clients[k].gone && !clients[k].dropped then {
-      let tile = Clip { k * tilew, 0, (k + 1) * tilew, int mode.h }
-      var sp = 1
-      walks[0] = Walk { id = clients[k].rootfirst, ox = tile.x0, oy = tile.y0, k = tile }
-      while sp != 0 {
-        sp = sp - 1
-        let e = walks[sp]
-        if e.id == 0 then continue
-        let i = node k (u32 e.id)
-        let x = e.ox + int nodes[i].curx
-        let y = e.oy + int nodes[i].cury
-        let w = if nodes[i].n.kind == NODE_TEXT && nodes[i].resource != 0 then hitw i else int nodes[i].n.w
-        let h = if nodes[i].n.kind == NODE_TEXT && nodes[i].resource != 0 then hith i else int nodes[i].n.h
-        if count < TREE_NODES_MAX then {
-          var tr = TreeNode { cell = clients[k].cell, tile = u32 k, x = wrap x, y = wrap y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
-          let vx0 = max x e.k.x0
-          let vy0 = max y e.k.y0
-          let vx1 = min (x + w) e.k.x1
-          let vy1 = min (y + h) e.k.y1
-          if vx1 > vx0 && vy1 > vy0 then {
-            tr.visx = i32 vx0
-            tr.visy = i32 vy0
-            tr.visw = u32 (vx1 - vx0)
-            tr.vish = u32 (vy1 - vy0)
-          }
-          for t in 0..int nodes[i].n.textsize { tr.text[t] = nodes[i].text[t] }
-          store v (128 + count * 416) tr
-          count = count + 1
-        } else truncated = 1
-        walks[sp] = Walk { id = nodes[i].nextsibling, ox = e.ox, oy = e.oy, k = e.k, depth = e.depth }
+    if home >= 0 && k != home && clients[k].used && !clients[k].gone && !clients[k].dropped && shownby[k] == 0 then treeclient v k Clip { } TREE_NO_TILE
+  }
+  let count = treecount
+  store v (128 + count * 416) frame
+  let took = us (ticks () - t0)
+  store v 0 TreeHeader { count = u32 count, truncated = treetruncated, w = mode.w, h = mode.h, tiles = u32 (tiles ()), clients = u32 (live ()), pointerx = i32 pointerx, pointery = i32 pointery, cursorshown = (if cursorshown then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = cellof target, undernode = target.node, focuscell = cellof focus, focusnode = focus.node, grabcell = cellof grab, grabnode = grab.node, writeus = u32 took }
+  store v 0 frame
+  add treeus took
+}
+
+-- The records treewrite has written, and whether the scene had more.
+global treecount int = 0
+
+global treetruncated u32 = 0
+
+-- A tree record's tile for a client the home does not show.
+const TREE_NO_TILE u32 = 0xFFFFFFFF
+
+-- Client k's tree into the tree object's records after those written,
+-- from the origin of the clip tile, which is what is visible of it; under
+-- a CELL node of the home's, the tree of the client it shows, a level
+-- deeper, as the frame draws it.
+fn treeclient v view byte, k int, tile Clip, tileno u32 = {
+  var sp = 1
+  walks[0] = Walk { id = clients[k].rootfirst, ox = tile.x0, oy = tile.y0, k = tile, slot = k }
+  while sp != 0 {
+    sp = sp - 1
+    let e = walks[sp]
+    if e.id == 0 then continue
+    let i = node e.slot (u32 e.id)
+    let x = e.ox + int nodes[i].curx
+    let y = e.oy + int nodes[i].cury
+    let w = if nodes[i].n.kind == NODE_TEXT && nodes[i].resource != 0 then hitw i else int nodes[i].n.w
+    let h = if nodes[i].n.kind == NODE_TEXT && nodes[i].resource != 0 then hith i else int nodes[i].n.h
+    if treecount < TREE_NODES_MAX then {
+      var tr = TreeNode { cell = clients[e.slot].cell, tile = tileno, x = wrap x, y = wrap y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
+      let vx0 = max x e.k.x0
+      let vy0 = max y e.k.y0
+      let vx1 = min (x + w) e.k.x1
+      let vy1 = min (y + h) e.k.y1
+      if vx1 > vx0 && vy1 > vy0 then {
+        tr.visx = i32 vx0
+        tr.visy = i32 vy0
+        tr.visw = u32 (vx1 - vx0)
+        tr.vish = u32 (vy1 - vy0)
+      }
+      for t in 0..int nodes[i].n.textsize { tr.text[t] = nodes[i].text[t] }
+      store v (128 + treecount * 416) tr
+      treecount = treecount + 1
+    } else treetruncated = 1
+    var next = e
+    next.id = nodes[i].nextsibling
+    walks[sp] = next
+    sp = sp + 1
+    if nodes[i].n.kind == NODE_GROUP then {
+      var cl = e.k
+      if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h)
+      walks[sp] = Walk { id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl, depth = e.depth + 1, slot = e.slot }
+      sp = sp + 1
+    }
+    if nodes[i].n.kind == NODE_CELL then {
+      let s = embedded e.slot (u32 e.id)
+      if s >= 0 then {
+        walks[sp] = Walk { id = clients[s].rootfirst, ox = x, oy = y, k = clipto e.k x y w h, depth = e.depth + 1, slot = s }
         sp = sp + 1
-        if nodes[i].n.kind == NODE_GROUP then {
-          var cl = e.k
-          if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h)
-          walks[sp] = Walk { id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl, depth = e.depth + 1 }
-          sp = sp + 1
-        }
       }
     }
   }
-  store v (128 + count * 416) frame
-  let took = us (ticks () - t0)
-  store v 0 TreeHeader { count = u32 count, truncated = truncated, w = mode.w, h = mode.h, tiles = u32 tiles, clients = u32 (live ()), pointerx = i32 pointerx, pointery = i32 pointery, cursorshown = (if cursorshown then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = cellof target, undernode = target.node, focuscell = cellof focus, focusnode = focus.node, grabcell = cellof grab, grabnode = grab.node, writeus = u32 took }
-  store v 0 frame
-  add treeus took
 }
 
 fn cellof h Hit -> u32 = if h.slot >= 0 then clients[h.slot].cell else 0

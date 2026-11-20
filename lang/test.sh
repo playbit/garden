@@ -38,7 +38,8 @@
 #     $ <command> [name] `lang <command> lang/test/<name> [name]` for fmt,
 #                        full, check, build, hash, list, show, find and
 #                        apps, the name a definition's or, for fmt and
-#                        full, a file's path and, for list, a namespace's; or
+#                        full, a file's path and, for list, a namespace's,
+#                        and for show a width in columns after it; or
 #                        "cc <program>": its C compiles with the cell flags
 #                        and -Werror; the Makefile then links it with the
 #                        runtime (below)
@@ -233,7 +234,7 @@ tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
   t="$1.$3"
   set -- "$1" "$2" "$3" "$4" "$5" "$6" ${4}
   t_cmd="$7"
-  t_arg="${8:-}"
+  t_arg="${8:-} ${9:-}" # the name, and show's width
   t_status=0
   case "$t_cmd" in
   cc)
@@ -412,9 +413,10 @@ differ "constant of a rec: its program's body" "$(code_of hash_const_rec_a app.A
 same "constant of a rec: text with its program's body" "$(text_of hash_const_rec_a app.APP)" "$(text_of hash_const_rec_b app.APP)"
 
 # The app index (docs/source.md 11; docs/source_plan.md L5), of src/ in a
-# graph of its own: after the import, the line of tests.clicker.APP alone,
-# whose hash is the code hash of tests.clicker.main, its prog's value, and
-# no line of tests.hello or of anything else; lang apps src the same. The
+# graph of its own: after the import, the line of tests.clicker.APP, whose
+# hash is the code hash of tests.clicker.main, its prog's value, beside the
+# lines of the tree's other apps, which lang apps src prints and no edit
+# below changes, and no line of tests.hello; lang apps src the same. The
 # program edited and committed: the line's hash changes and nothing else
 # in it; the about edited: the line changes and the hash does not. A ref
 # branched by a fast-forward lists the same lines, and a ref with no commit
@@ -430,11 +432,11 @@ app_graph() { # <operation> [arguments]: lang graph on the store, its stdout in 
     return 1
   }
 }
-app_lines() { # <what> <ref> <expected line>: apps of the ref prints the line alone
-  printf '%s\n' "$3" > "$APPS/want"
+app_lines() { # <what> <ref> <expected line>: apps of the ref prints the line and the others'
+  { printf '%s\n' "$3" && cat "$APPS/others"; } | sort > "$APPS/want"
   if ! app_graph apps "$2"; then
     fail apps "$1: lang graph apps $2 failed"
-  elif ! cmp -s "$APPS/want" "$APPS/out"; then
+  elif ! sort "$APPS/out" | cmp -s "$APPS/want" -; then
     diff "$APPS/want" "$APPS/out" >&2 || true
     fail apps "$1: the lines of apps $2 differ"
   else
@@ -444,13 +446,17 @@ app_lines() { # <what> <ref> <expected line>: apps of the ref prints the line al
 about="Twelve rects that turn on and off at a click"
 hash_src="$("$LANG" hash src tests.clicker.main 2> /dev/null | cut -d ' ' -f 2)"
 line="tests.clicker.APP $hash_src Clicker -- $about"
+"$LANG" apps src > "$APPS/scan" 2>&1 || true
+grep -v '^tests\.clicker\.APP ' "$APPS/scan" > "$APPS/others" || true
+if grep -q '^tests\.hello\.' "$APPS/scan"; then
+  fail apps "lang apps src printed a line of tests.hello, which is no app"
+fi
 if app_graph open main w && app_graph import w src && app_graph commit w "src"; then
   app_lines "the import" main "$line"
-  "$LANG" apps src > "$APPS/scan" 2>&1 || true
-  if [ "$(cat "$APPS/scan")" = "$line" ]; then
+  if grep -qxF "$line" "$APPS/scan"; then
     passed=$((passed + 1))
   else
-    fail apps "lang apps src printed '$(cat "$APPS/scan")', expected '$line'"
+    fail apps "lang apps src printed '$(cat "$APPS/scan")', expected '$line' among its lines"
   fi
   # one statement more in main
   "$LANG" fmt src tests.clicker.main |

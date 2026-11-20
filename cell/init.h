@@ -25,7 +25,15 @@
  * source=, gpu=, each at most once, the gateway required, and home=, the
  * binary that is on screen when nothing else is, a client of the
  * compositor, below SYS_BOOT_LINE_MAX bytes (docs/store.md, "The boot
- * space"). */
+ * space").
+ *
+ * A root's home is the one cell beside the gateway that reaches what the
+ * gateway serves: init makes a Channel between the two, the gateway's end
+ * in a CLIENT naming the home after INIT and SOURCE, the home's in the
+ * second of two CLIENTs on the home's boot endpoint, a boot Channel of
+ * init's, the first being its end of its Channel to the compositor
+ * (apps/init.c, start_home; src/gateway.g). The home asks the gateway and
+ * never init. */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H
 
@@ -46,9 +54,11 @@
                         /* SYS_E_BUSY when sv refuses it so: its program keeps persistent */
                         /* roots and a cell under the name holds its store, or the */
                         /* replicator writes its heap or store (cell/sys.h, CELL_START) */
-#define INIT_STOP 2     /* CELL_STOP of cell, unless it holds a role: the compositor, the */
-                        /* gateway, the replicator, the GPU's cell or the source cell, or */
-                        /* is a root's home: SYS_E_INVALID */
+#define INIT_STOP 2     /* CELL_STOP of cell and incarnation, unless it holds a role: the  */
+                        /* compositor, the gateway, the replicator, the GPU's cell or the */
+                        /* source cell, or is a root's home: INIT_E_ROLE, which tells it  */
+                        /* from sv's SYS_E_INVALID for a cell not running or not of that  */
+                        /* incarnation                                                    */
 #define INIT_HALT 3     /* HALT: the run ends */
 #define INIT_PUSH 4     /* the size bytes in the gateway's object into the cache, the hash */
                         /* in the reply: 0 stored, 1 held already, byte for byte; SYS_E_FULL */
@@ -82,6 +92,14 @@
                       /* SYS_E_INVALID when this run was not booted from current */
 #define INIT_ROOTS 12 /* the three slots' headers into the listing: SYS_BOOT_SLOTS */
 
+/* CELL_PAUSE of cell and incarnation (cell/sys.h, "Pausing a cell"), any
+ * cell a STOP may end: 0, or 1 when it was paused already, or for RESUME
+ * not paused; INIT_E_ROLE for a cell that holds a role STOP refuses, or
+ * init's own; SYS_E_INVALID for a slot not running or a cell not of that
+ * incarnation. */
+#define INIT_PAUSE  13
+#define INIT_RESUME 14
+
 /* ROOTS: the run was booted from no slot, a line of binaries. */
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
@@ -90,6 +108,10 @@
                               /* pin; ACTIVATE: no slot holds the root */
 #define INIT_E_TOOBIG (-33)   /* PUSH: more than INIT_BINARY_MAX bytes; STAGE: a binary larger */
                               /* than its region of the slot */
+#define INIT_E_ROLE (-34)     /* STOP, PAUSE, RESUME: the cell is a role of the root, the */
+                              /* compositor, the gateway, the replicator, the GPU's cell, the */
+                              /* source cell or the home, or for a pause init itself: what */
+                              /* runs the system is neither stopped nor paused through it */
 
 /* The largest binary: an entry's value is its 16-byte header and the bytes
  * (docs/store.md, "The binary cache"). */
@@ -104,7 +126,10 @@
 struct init_request {
     uint32_t kind;                   /* INIT_* */
     uint32_t flags;                  /* START: SYS_CELL_CLIENT, SYS_CELL_DISCARD or 0 */
-    uint64_t cell;                   /* STOP: the cell's index */
+    uint64_t cell;                   /* STOP, PAUSE, RESUME: the cell's index */
+    uint64_t incarnation;            /* STOP, PAUSE, RESUME: the one the cell must be, as */
+                                     /* the inspector said it, or 0 for any (cell/sys.h, */
+                                     /* CELL_STOP) */
     uint64_t size;                   /* PUSH: the binary's bytes; START: its slot's share */
                                      /* of RAM in bytes, 0 for the default (cell/sys.h, */
                                      /* struct sys_cell_start) */
@@ -149,7 +174,7 @@ struct init_pin {
     char    name[INIT_PIN_NAME_MAX + 8]; /* NUL-terminated */
 };
 
-_Static_assert(sizeof(struct init_request) == 1112, "a request to init is 1,112 bytes");
+_Static_assert(sizeof(struct init_request) == 1120, "a request to init is 1,120 bytes");
 _Static_assert(sizeof(struct init_request) <= SYS_MSG_MAX, "a request to init is one message");
 _Static_assert(INIT_PIN_NAME_MAX < SYS_BOOT_LINE_MAX, "a pin's name fits a request's name");
 _Static_assert(sizeof(struct init_roots) <= INIT_TRANSFER_SIZE, "the roots fit the listing");

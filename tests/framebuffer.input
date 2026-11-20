@@ -2,7 +2,7 @@
 600 move 640 400
 900 down left
 950 up left
-1200 wheel 0 -3
+1200 wheel 0 -120
 1500 key 30 down
 1550 key 30 up
 2000 move 1279 799

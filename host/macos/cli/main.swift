@@ -15,6 +15,9 @@
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
 //   garden stop [-n <name>] [-w <seconds>] <cell>
+//   garden pause|resume [-n <name>] <cell>
+//   garden build [-n <name>] <app> [<where>]
+//   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
 //   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>] [home=<x>]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
@@ -28,7 +31,13 @@
 //   garden console [-n <name>] [-l <lines>]
 //   garden test [-n <name>]
 //   garden link [-w <seconds>] <a> <b>
-//   garden mcp
+//   garden mcp | garden mcp graph [-n <name>]
+//   garden agent [-n <name>] [incognito=1]
+//
+// The flags are taken wherever they stand on the line, and "--" ends them:
+// what follows is words, a text that looks like a flag among them, which is
+// how a program passes a text it did not write (garden thread -n x -- say 2
+// "$text").
 //
 // An instance is a vzrun process: its console in _build/<name>.console,
 // its socket at _build/<name>.sock, its pid in _build/<name>.pid, its
@@ -51,7 +60,7 @@
 // directory (docs/source.md 6 and 7; source.swift).
 import Foundation
 
-let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|stop|stage|roots|try|activate|good|src|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|stop|pause|resume|build|run|stage|roots|try|activate|good|src|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -75,21 +84,25 @@ var args = Array(CommandLine.arguments.dropFirst())
 if args.isEmpty { fail(usage) }
 let command = args.removeFirst()
 var name = "garden"
+var named = false // -n was given
 var count = 1
 var lines = 20
 var file: String? = nil
 var watchSeconds = 0.0
+var author: String? = nil // garden thread say's and note's
 var rest: [String] = []
 var i = 0
 while i < args.count {
     let a = args[i]
-    if (a == "-n" || a == "-c" || a == "-l" || a == "-f" || a == "-w") && i + 1 >= args.count { fail("\(a) needs a value") }
+    if (a == "-n" || a == "-c" || a == "-l" || a == "-f" || a == "-w" || a == "-a") && i + 1 >= args.count { fail("\(a) needs a value") }
     switch a {
-    case "-n": name = args[i + 1]; i += 2
+    case "-n": name = args[i + 1]; named = true; i += 2
     case "-f": file = args[i + 1]; i += 2
+    case "-a": author = args[i + 1]; i += 2
     case "-w": guard let v = Double(args[i + 1]), v >= 0 else { fail("-w: not a number of seconds") }; watchSeconds = v; i += 2
     case "-c": guard let v = Int(args[i + 1]), v > 0 else { fail("-c: not a count") }; count = v; i += 2
     case "-l": guard let v = Int(args[i + 1]), v > 0 else { fail("-l: not a count") }; lines = v; i += 2
+    case "--": rest.append(contentsOf: args[(i + 1)...]); i = args.count // what follows is words, a text that looks like a flag too
     default: rest.append(a); i += 1
     }
 }
@@ -101,7 +114,9 @@ func showConsole(_ instance: Instance, _ n: Int) {
 // garden boot: a window in the foreground, unless offscreen=1 (no window,
 // the compositor's frames on sv's Display, as the tests run) or background=1 (the window
 // without the keyboard); display=<W>x<H> sizes it; incognito=1 runs on a
-// clone of the store image that the run throws away; every other name=value
+// clone of the store image that the run throws away; service=0 leaves out
+// the agent service that vzrun otherwise starts beside the instance
+// (agent.swift); every other name=value
 // word is sv's, but wgpu=null and pause=<seconds>, which are vzrun's, and
 // the rest are the binaries; with none, the instance boots a root of its
 // boot space, current's or system=<root>'s.
@@ -113,8 +128,10 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
         case "background=1": spec.background = true
         case "incognito=1": spec.incognito = true
         case "display=1": break // the default
+        case "service=0": spec.service = false
         default:
             for word in ["offscreen=", "background=", "incognito="] where a.hasPrefix(word) { throw Failure("\(a): \(word)1 or nothing") }
+            if a.hasPrefix("service=") { throw Failure("\(a): service=0, which leaves the agent service out, or nothing") }
             // vzrun's word and run.sh's, which sv would take and ignore.
             if a.hasPrefix("fullscreen=") { throw Failure("\(a): garden boot has no fullscreen=; the window's green button makes it so") }
             if a.hasPrefix("display=") {
@@ -232,6 +249,16 @@ func stopCommand(_ instance: Instance) throws {
     if let x = try watchExited(c, seconds: max(watchSeconds, 2), cell: cell) { say("garden: " + x.line) }
 }
 
+// garden pause <cell>, garden resume <cell>: the cell paused, running no
+// instruction and keeping all it holds, or resumed (cell/sys.h, "Pausing a
+// cell"); what became of it, or init's reason for a role of the root.
+func pauseCommand(_ instance: Instance, resume: Bool) throws {
+    guard rest.count == 1, let cell = UInt32(rest[0]) else { throw Failure("garden \(resume ? "resume" : "pause") <cell>") }
+    let c = try connect(instance)
+    defer { close(c.fd) }
+    say("garden: " + (try pause(c, cell: cell, resume: resume)).line)
+}
+
 func capsCommand(_ instance: Instance) throws {
     guard let first = rest.first, let cell = UInt32(first) else { throw Failure("garden caps <cell>") }
     let c = try connect(instance)
@@ -288,6 +315,7 @@ func tryCommand(_ instance: Instance) throws {
     spec.options.append("system=" + (try hashHex(parseHash(r)[0..<32])))
     spec.incognito = true
     spec.store = instance.storePath
+    spec.service = false // its Home's threads are a clone of the instance's, which the instance's service answers
     let b = try boot(trial, spec)
     close(b.connection.fd)
     say("garden: \(trial.name) is up from the root \(r) as pid \(b.pid) after \(b.ms) ms; pong in \(b.us) us")
@@ -397,8 +425,9 @@ func linkCommand() throws {
             exited[i] = true
         }
     }
-    if timed, DispatchTime.now().uptimeNanoseconds < deadline {
-        usleep(UInt32((deadline - DispatchTime.now().uptimeNanoseconds) / 1000))
+    // one sample of the clock for both, as watchExited's
+    if timed, case let now = DispatchTime.now().uptimeNanoseconds, now < deadline {
+        usleep(UInt32((deadline - now) / 1000))
     }
     let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     lock.lock()
@@ -439,9 +468,42 @@ do {
             let r = try collect(c)
             say("garden: \(r.deleted) binaries deleted in \(r.us) us")
         }
+    case "build":
+        // garden build <app> [<where>]: the one-app build (mcp.swift), at a
+        // ref or a session of the instance's graph when where is given.
+        guard rest.count == 1 || rest.count == 2 else { throw Failure("garden build <app> [<where>]") }
+        let r: BuildResult
+        if rest.count == 2 {
+            let c = try connect(instance)
+            defer { close(c.fd) }
+            r = try buildAt(c, app: rest[0], at: rest[1])
+        } else if standalone {
+            let c = try connect(instance)
+            defer { close(c.fd) }
+            r = try buildByItself(c, app: rest[0])
+        } else {
+            r = try build(app: rest[0])
+        }
+        for line in r.lines { say(line) }
+        say("garden: " + r.line)
+    case "run":
+        // garden run <program> [<where>] [client]: built at where, main by
+        // default, pushed and started under <program>@<where> (mcp.swift, runAt).
+        let words = rest.filter { $0 != "client" }
+        guard words.count == 1 || words.count == 2, rest.count - words.count <= 1 else { throw Failure("garden run <program> [<where>] [client]") }
+        let client = rest.count != words.count
+        let c = try connect(instance)
+        defer { close(c.fd) }
+        let r = try runAt(c, program: words[0], at: words.count == 2 ? words[1] : "main", client: client)
+        say("garden: " + r.build.line)
+        say("garden: " + r.start.line)
+        try followStart(c, cell: r.start.cell, client: client)
     case "stop": try stopCommand(instance)
+    case "pause": try pauseCommand(instance, resume: false)
+    case "resume": try pauseCommand(instance, resume: true)
     case "stage": try stageCommand(instance)
     case "src": srcCommand(instance)
+    case "thread": try threadCommand(instance, author: author)
     case "roots":
         try withConnection(instance) { c in
             let list = try roots(c)
@@ -495,7 +557,13 @@ do {
         showConsole(instance, lines)
     case "console": showConsole(instance, lines)
     case "link": try linkCommand()
-    case "mcp": serveMCP()
+    case "agent":
+        guard rest.isEmpty || rest == ["incognito=1"] else { throw Failure("garden agent [-n <name>] [incognito=1]") }
+        agentCommand(instance, throwaway: !rest.isEmpty)
+    case "mcp":
+        guard rest.isEmpty || rest == ["graph"] else { throw Failure("garden mcp | garden mcp graph [-n <name>]") }
+        if named && rest.isEmpty { throw Failure("garden mcp serves every instance, each call naming its own: -n is garden mcp graph's") }
+        serveMCP(graph: !rest.isEmpty, instance: rest.isEmpty ? nil : instance)
     default: fail(usage)
     }
 } catch let e as Failure {

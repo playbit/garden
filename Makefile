@@ -632,8 +632,21 @@ $(GARDEN_APP)/Contents/Resources/Assets.car: host/macos/Garden.icon/icon.json $(
 	  || { echo "Makefile: actool could not compile host/macos/Garden.icon, an Icon Composer document, which Xcode 26 and later read" >&2; exit 1; }
 	@[ -f $@ ] || { echo "Makefile: actool wrote no $@ from host/macos/Garden.icon: Xcode 26 or later" >&2; exit 1; }
 
-# The bundle is signed whenever a program, its property list or the icon
-# changed, since its signature seals them all: garden and lang first, as
+# The skill for agents outside the app (docs/vzrun.md 9): host/macos/skill,
+# a directory of plain files, copied into the bundle's resources, and beside
+# them a link to the bundle's garden, which SKILL.md names. The app by
+# itself's agent service links ~/.agents/skills/garden to the directory
+# (host/macos/cli/skill.swift), so the text is the same wherever the app is.
+GARDEN_SKILL := $(GARDEN_APP)/Contents/Resources/skill
+$(GARDEN_SKILL)/SKILL.md: $(wildcard host/macos/skill/*) Makefile
+	@echo "copy $(GARDEN_SKILL)"
+	@rm -rf $(GARDEN_SKILL)
+	@mkdir -p $(GARDEN_SKILL)
+	@cp host/macos/skill/* $(GARDEN_SKILL)/
+	@ln -s ../../MacOS/garden $(GARDEN_SKILL)/garden
+
+# The bundle is signed whenever a program, its property list, the icon or
+# the skill changed, since its signature seals them all: garden and lang first, as
 # code nested in the bundle, then the bundle, which signs vzrun with the
 # virtualization entitlement, without which the framework refuses. Ad hoc,
 # which is enough on the Mac that built it; host/macos/notarize.sh signs a
@@ -649,7 +662,7 @@ $(GARDEN_APP)/Contents/Resources/Assets.car: host/macos/Garden.icon/icon.json $(
 # same date, is drawn with that build's icon, or with the placeholder
 # when that build had none (docs/vzrun.md 9). The date is no part of
 # what the signature seals.
-_build/Garden.app.ok: $(GARDEN_BIN)/GardenVM $(GARDEN_BIN)/garden $(GARDEN_BIN)/lang host/macos/Info.plist host/macos/Garden.entitlements $(GARDEN_ICON)
+_build/Garden.app.ok: $(GARDEN_BIN)/GardenVM $(GARDEN_BIN)/garden $(GARDEN_BIN)/lang host/macos/Info.plist host/macos/Garden.entitlements $(GARDEN_ICON) $(GARDEN_SKILL)/SKILL.md
 	@echo "sign $(GARDEN_APP)$(if $(GARDEN_ICON),, (no actool, which is Xcode's: without its icon))"
 	@cp host/macos/Info.plist $(GARDEN_APP)/Contents/Info.plist
 	@codesign --force --sign - $(GARDEN_BIN)/garden

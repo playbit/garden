@@ -51,7 +51,9 @@ unit, on one line up to 100 columns, otherwise wrapped at statement
 boundaries with two-space indentation, and writes no `;` but a record of
 no fields' ("Semicolons"): a block of two statements or more, and a
 `match` or a `select` of two arms or more, is wrapped however short it
-is, a statement a line.
+is, a statement a line. That is the canonical form, which files and the
+text hash are written in; `lang show` lays a definition out for a reader
+at another width as well ("Reading", below).
 
 ### Semicolons
 
@@ -617,7 +619,25 @@ namespace it is in; where it is stored says so.
     has it, with its comment, and after it every definition it refers
     to, in the order first referred to: its comment and its head, its
     full name standing where its name does. That is what a change to
-    the definition has to know.
+    the definition has to know. A width after the name, `lang show src
+    tests.clicker.rect 60`, 20 to 400 columns, lays all of it out for a
+    page that wide, where the file's form is laid out for 100: what
+    passes the width breaks where a line may go on ("Semicolons"), a
+    record's fields, an enum's variants and a construction's fields a
+    line each, a function's parameters, and a variant's fields when its
+    own line still passes, a line each after the first, two deeper than
+    the function or the enum, and an expression after an operator, `=`,
+    `then`, `else` or `=>`, the loosest first, one deeper; the `else
+    if`s of a chain that breaks stand in a column, one deeper than its
+    first `if`. A call's arguments stand side by side, and a line that
+    ended after one would end the statement, so a call breaks only
+    inside an argument, a construction's fields or an operator in
+    parentheses, counting the arguments after it on the line; a call of
+    names and numbers alone, a comment, a long string and a long name
+    do not break, and what follows an `else` on a branch's line may
+    pass the width by its first words. What it prints
+    is not the file's form, but reads back as the same definition, the
+    same text hash.
   - `lang find src put` prints every definition whose full name is the
     name given or ends with it at a word, `scene.put` and any
     other namespace's `put`, each as its head with its full name, a
@@ -847,7 +867,7 @@ to records on its Channel.
   | `diff <where> <where>` | the names that differ, `- name`, `+ name` and `~ name` for a definition gone, new and changed, and `~ namespace name` for a namespace whose comment, headings or order changed with no definition |
   | `apps <ref>` | the apps at the ref's head (docs/source.md 11), a line each in the order of their full names: the constant's full name, its program's hash, the record's `name`, `--` and its `about`, `tests.clicker.APP <64 digits> Clicker -- Twelve rects that turn on and off at a click`, and for an entry of another `App` than the one `lang` decodes, its full name, `-`, `schema` and the schema. Read from the ref's app index, which every advance of the ref, a commit, a fast-forward and an automatic merge commit, writes from the apps the tree's check folded, right after the transaction that moved the ref, a failed write failing the operation; an index whose header is missing, names another commit than the head or counts other than its range is written again from a scan of the head first |
 
-  and the reading of a tree: `show <where> <name>`, `list <where>
+  and the reading of a tree: `show <where> <name> [columns]`, `list <where>
   [namespace]`, `find <where> <name>`, `check <where>` and `hash <where>
   <name>`, which print what `lang show`, `list`, `find`, `check` and
   `hash` print of a directory, but that `list` begins each definition's
@@ -1336,7 +1356,7 @@ function per op, with the ring behind it:
 | `DISPLAY_MAP` | `fn displaymap d cap Display, k int -> opt view byte` frame buffer `k`, 0 or 1, mapped and rooted at the handle as `map`'s view is; the same view again for a buffer mapped before. `None` for another `k` and when `sv` refuses: a Display without WRITE, or none |
 | `DISPLAY_PRESENT` | `fn displaypresent d cap Display, k int -> opt int` buffer `k` becomes the next frame, whose number is the result. `None` while the frame before it is not on screen yet (`SYS_E_FULL`), which a frame event says when it is, and for the refusals `displaymap` has |
 | `FRAME`, an event | `frames T -> rchan T`: the cell's frame events, one per frame of its presents that reached the screen, each `SYS_EVENT_FRAME`'s three `u64`, the frame, when it was shown and the period, read as a `T` as a message is, which the C compiler holds to 24 bytes (`type Shown = rec frame u64, when u64, period u64`). One `T` a program (`E008` for a second); the record is made before `main` runs, so no frame is lost before the first `frames`, and it is the cell's for its life, as the boot channel's: another `frames T` gives another handle of it and drops reach nothing. A frame waits in the record until a coroutine receives it, `SYS_CQ_ENTRIES` of them at most; one more drops the oldest, as `sv` drops the oldest input record, so that events nobody reads never stop the messages behind them on the completion queue |
-| `INPUT`, an event | `inputs T -> rchan T`: what a person does, `SYS_EVENT_INPUT`'s `struct sys_input`, a pointer's move, a button, a wheel step or a key (docs/m5.md 3), read as a `T` as a message is, which the C compiler holds to the struct's 32 bytes (`type Record = rec kind u32, code u32, value i32, x i32, y i32, reserved u32, time u64`). The events come to the cell while it holds a `cap Input` with READ, which arrives in a message and has no op of its own: a program keeps it for as long as it is to hear them. The rest is `frames`': one `T` a program, a record made before `main` and the cell's for its life, whose oldest record goes when it is full. It holds `SYS_INPUT_QUEUE` records, what `sv` holds for a slow holder: the scheduler reads the completion queue out before a coroutine runs, so a burst of records waits in the record where a C cell would leave it in `sv`'s queue. Moves count among them, where `sv` keeps a slow holder's latest move beside its `SYS_INPUT_QUEUE` others: a program that leaves a long run of moves unread loses an older button or key that `sv` would have kept |
+| `INPUT`, an event | `inputs T -> rchan T`: what a person does, `SYS_EVENT_INPUT`'s `struct sys_input`, a pointer's move, a button, a wheel's distance or a key (docs/m5.md 3), read as a `T` as a message is, which the C compiler holds to the struct's 32 bytes (`type Record = rec kind u32, code u32, value i32, x i32, y i32, reserved u32, time u64`). The events come to the cell while it holds a `cap Input` with READ, which arrives in a message and has no op of its own: a program keeps it for as long as it is to hear them. The rest is `frames`': one `T` a program, a record made before `main` and the cell's for its life, whose oldest record goes when it is full. It holds `SYS_INPUT_QUEUE` records, what `sv` holds for a slow holder: the scheduler reads the completion queue out before a coroutine runs, so a burst of records waits in the record where a C cell would leave it in `sv`'s queue. Moves count among them, where `sv` keeps a slow holder's latest move beside its `SYS_INPUT_QUEUE` others: a program that leaves a long run of moves unread loses an older button or key that `sv` would have kept |
 | `CAP_DROP` | `fn drop c cap Any`, what the last handle of a side of a channel that crosses does at its drop, and the drop of a `cell`, which ends the cell it names; the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
 | bytes, no op | `fn decode T b str -> opt T` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte` a flat value's bytes, the inverse; `fn store b view byte, off int, v T` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b str, off int -> T` a number at `off`, bounds-checked; `fn sha256 b str -> arr 32 byte` the content address (lib/sha256.c) |
 

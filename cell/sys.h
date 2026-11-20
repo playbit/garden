@@ -924,10 +924,14 @@
                                   /* is not whole blocks or is more than RAM, or*/
                                   /* REPLICATOR while a replicator lives.       */
 #define SYS_OP_CELL_STOP 22       /* a = System handle (WRITE), b = a cell's     */
-                                  /* index. The cell ends as if it had exited   */
-                                  /* with SYS_EXIT_STOPPED; SYS_E_INVALID for a */
-                                  /* slot not running or init's (first=).       */
-                                  /* result = 0.                                */
+                                  /* index, c = the incarnation the cell there  */
+                                  /* must be, as the inspector said it, or 0    */
+                                  /* for whichever runs there. The cell ends as */
+                                  /* if it had exited with SYS_EXIT_STOPPED;    */
+                                  /* SYS_E_INVALID for a slot not running or    */
+                                  /* init's (first=), or one whose cell is not  */
+                                  /* of incarnation c: it ended, and another    */
+                                  /* may have started there since. result = 0.  */
 #define SYS_CELL_CLIENT     1     /* CELL_START: a client of the compositor, for the inspector */
 #define SYS_CELL_REPLICATOR 2     /* CELL_START: the replicator, whom the exclusion rule of   */
                                   /* docs/kvr.md 2 exempts                                   */
@@ -1042,6 +1046,75 @@
                                   /* carry SYS_BOOT_EXITED_START. result = 0;     */
                                   /* SYS_E_INVALID for a nonzero argument or      */
                                   /* flag, or the second time.                    */
+#define SYS_OP_CELL_PAUSE 29      /* a = a Cell handle, or the System handle, b = */
+                                  /* with the System the cell's index, else 0;    */
+                                  /* c = SYS_PAUSE or SYS_RESUME; d = with the    */
+                                  /* System the incarnation the cell must be, or  */
+                                  /* 0 for whichever runs there, as CELL_STOP's   */
+                                  /* c, else 0: a Cell capability names its own.  */
+                                  /* The cell is paused or resumed ("Pausing a    */
+                                  /* cell" below: a result of 0 is the pause      */
+                                  /* asked, and a cell running on another CPU is  */
+                                  /* off it a moment later). result = 0; 1 when   */
+                                  /* it was so already: a pause of a paused cell, */
+                                  /* a resume of one not paused. SYS_E_RIGHTS for */
+                                  /* a handle without WRITE; SYS_E_INVALID for    */
+                                  /* any other argument, a slot not running, a    */
+                                  /* cell of another incarnation than d, a cell   */
+                                  /* being stopped or ended (a Cell handle to it  */
+                                  /* is inert), init's cell (first=) and the      */
+                                  /* caller's own.                                */
+#define SYS_PAUSE  1              /* CELL_PAUSE's c */
+#define SYS_RESUME 2
+
+/* Pausing a cell (SYS_OP_CELL_PAUSE). Who may: whoever may end the cell,
+ * by the same handles and rights: the holder of its Cell capability, a
+ * spawned cell's, and the System's holder of WRITE, by index, as with
+ * CELL_STOP; init's cell is refused as its stop is. A cell does not pause
+ * itself: nothing it holds would resume it, and a pause it asked for in
+ * a doorbell would leave the rest of that doorbell served for a cell that
+ * runs no instruction.
+ *
+ * A paused cell runs no instruction once it is off its CPU. sv takes a
+ * running one off as it does one it stops: the vCPU's immediate exit and
+ * a signal to the thread in KVM_RUN, so a cell that loops without an exit
+ * is off within the time a signal takes to reach its CPU, and its thread
+ * sleeps until a resume or a stop (of the two ways asked, "suspend the
+ * Linux task" and "suspend at its next exit", the second, with the exit
+ * forced: the thread that runs a cell may be running another's vCPU by
+ * the hand-off, and a SIGSTOP stops every thread of sv). The op does not
+ * wait for that exit: its result says that the pause is asked and the
+ * exit forced, and a cell running on another CPU may run on for that
+ * moment after the caller has the result. So a result of 0 is not yet a
+ * cell at rest. A caller that would read what the cell writes, a Memory
+ * object the two share or, for a debugger to come, its registers, must
+ * not take it for one, and nothing tells it when the cell is at rest:
+ * no caller reads a paused cell's state today, the home and the agent
+ * port pause a cell to stop its work, and an acknowledgement, an event
+ * on the Cell capability or a state the inspector tells apart, is to
+ * come with the first caller that does. A doorbell the cell rang before
+ * the pause is served. A cell in WAIT stays in it: an event for it lands
+ * on its completion queue and does not make it runnable until it is
+ * resumed.
+ *
+ * It keeps everything: its RAM, its capabilities, its slot, its tree on
+ * the compositor's screen. What is sent to it waits as for any cell slow
+ * to take it: on its completion queue while there is room, then in the
+ * endpoint's queue, SYS_CHANNEL_DEPTH slots, then a sender's SYS_E_FULL;
+ * input records for the Input's holder in its queue, SYS_INPUT_QUEUE.
+ * Resumed, it goes on where it was and takes what waited. Ending a paused
+ * cell works as ending any cell: CELL_STOP, the drop of its Cell
+ * capability, the end of its spawner. The cells it spawned run on:
+ * pausing a tree is its holder's to do, a cell at a time.
+ *
+ * The hand-off (docs/m3.md 2): a paused cell that lent its thread lends
+ * on, the cell it lent to running there until it waits, since the lender
+ * waits either way; a paused cell that runs on a borrowed thread is given
+ * back to its own, where it sleeps. A paused cell does not run: a run in
+ * which every other live cell waits for ever is a deadlock, which sv
+ * reports as such, the paused cells named "paused". The inspector's state
+ * of a paused cell is SYS_CELL_STATE_PAUSED, whether it was running or in
+ * WAIT. */
 
 /* ---- The display (docs/m4.md 2) ---------------------------------------- */
 
@@ -1219,17 +1292,19 @@
  *
  * The Input's holder gets what a person does as SYS_EVENT_INPUT events,
  * each a struct sys_input. Moves are coalesced: sv keeps the latest and
- * delivers it when the queue has room; buttons, wheel steps and keys are
+ * delivers it when the queue has room; buttons, wheels and keys are
  * queued in order, SYS_INPUT_QUEUE of them, then the oldest is dropped
  * and counted. The pointer is in the display's pixels, with every record;
- * a key's code is the kernel's KEY_* number. */
+ * a wheel's value is the distance the content is to move, in pixels of
+ * the screen the hand is on (docs/m5.md 3); a key's code is the kernel's
+ * KEY_* number. */
 #define SYS_INPUT_QUEUE      256   /* records sv holds for a slow holder, besides the latest move */
 #define SYS_INPUT_WRITE_MAX  64    /* records one INPUT_WRITE may carry (docs/m6.md 4) */
 #define SYS_INPUT_SCRIPT_MAX 65536 /* bytes of input=<file> */
 
 #define SYS_INPUT_MOVE   1 /* x, y: the pointer */
 #define SYS_INPUT_BUTTON 2 /* code: SYS_BUTTON_*; value: 1 down, 0 up */
-#define SYS_INPUT_WHEEL  3 /* code: 0 vertical, 1 horizontal; value: the steps, positive away */
+#define SYS_INPUT_WHEEL  3 /* code: 0 vertical, 1 horizontal; value: pixels, positive away */
 #define SYS_INPUT_KEY    4 /* code: the kernel's KEY_*; value: 1 down, 0 up, 2 repeat */
 
 #define SYS_BUTTON_LEFT   1
@@ -1539,6 +1614,7 @@ struct sys_input { /* 32 bytes */
     #define SYS_CELL_STATE_RUNNABLE   1
     #define SYS_CELL_STATE_WAITING    2
     #define SYS_CELL_STATE_DONE       3  /* exited; its EXITED waits for room in init's queue */
+    #define SYS_CELL_STATE_PAUSED     4  /* paused, running or in WAIT (SYS_OP_CELL_PAUSE) */
     #define SYS_INSPECT_HOLDS_DISPLAY 1  /* flags of a cell: the Display, with WRITE */
     #define SYS_INSPECT_HOLDS_INPUT   2  /* the Input, as its holder: with READ */
     #define SYS_INSPECT_HOLDS_SYSTEM  4  /* the System, with WRITE: init */
@@ -1546,13 +1622,20 @@ struct sys_input { /* 32 bytes */
     #define SYS_INSPECT_REPLICATOR    16 /* the replicator, SYS_CELL_REPLICATOR (docs/kvr.md 3) */
     #define SYS_INSPECT_NO_OBJECT 0xffffffffu /* a space's object: none, no capability names it */
 
+/* A cell's record. Its incarnation is the whole of sv's count of the
+ * starts in the slot (docs/mailbox.md 6), from 1, which CELL_STOP and
+ * CELL_PAUSE by the System take back, so that what is asked of a cell
+ * from a record reaches no other that started in the slot since. Its name
+ * is cut at 215 bytes, the field's but its NUL, which a longer name has
+ * no room for. */
 struct sys_inspect_cell { /* 256 bytes */
     uint32_t index;
-    uint32_t state;     /* SYS_CELL_STATE_* */
-    int64_t  code;      /* DONE, FREE: the last cell's exit code */
-    uint64_t exits;     /* vCPU exits so far */
-    uint64_t flags;     /* SYS_INSPECT_* */
-    char     name[224]; /* its binary or its name, NUL-terminated; empty when free */
+    uint32_t state;       /* SYS_CELL_STATE_* */
+    int64_t  code;        /* DONE, FREE: the last cell's exit code */
+    uint64_t exits;       /* vCPU exits so far */
+    uint64_t flags;       /* SYS_INSPECT_* */
+    uint64_t incarnation; /* the cell's; DONE, FREE: the last one's */
+    char     name[216];   /* its binary or its name, NUL-terminated; empty when free */
 };
 
 struct sys_inspect_cap { /* 48 bytes */
@@ -1677,6 +1760,10 @@ _Static_assert(
     "a slot's regions fill its block");
 _Static_assert(sizeof(struct sys_cell_start) == 296, "a CELL_START's arguments are 296 bytes");
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
+_Static_assert(
+    offsetof(struct sys_inspect_cell, incarnation) == 32
+        && offsetof(struct sys_inspect_cell, name) == 40,
+    "a cell's incarnation at 32 and its name at 40, where garden and the language read them");
 _Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection is 48 bytes");
 _Static_assert(sizeof(struct sys_inspect_space) == 64, "a space's inspection is 64 bytes");
 _Static_assert(sizeof(struct sys_inspect_display) == 32, "a display's inspection is 32 bytes");

@@ -1,0 +1,189 @@
+300 move 1100 20
+450 down left
+550 up left
+1950 move 1100 20
+2100 down left
+2200 up left
+3600 move 16 52
+3750 down left
+3850 up left
+5250 move 140 124
+5400 down left
+5500 up left
+6900 move 150 436
+7050 down left
+7150 up left
+8550 move 168 20
+8700 down left
+8800 up left
+10200 move 300 132
+10350 down left
+10450 up left
+11850 move 16 20
+12000 down left
+12100 up left
+13500 move 400 108
+13650 down left
+13750 up left
+15150 move 650 156
+15300 down left
+15400 up left
+16800 move 850 108
+16950 down left
+17050 up left
+18450 move 850 132
+18600 down left
+18700 up left
+20100 move 16 20
+20250 down left
+20350 up left
+21750 move 100 52
+21900 down left
+22000 up left
+23400 move 1140 778
+23550 down left
+23650 up left
+23700 key 38 down
+23730 key 38 up
+23760 key 18 down
+23790 key 18 up
+23820 key 20 down
+23850 key 20 up
+23880 key 57 down
+23910 key 57 up
+23940 key 23 down
+23970 key 23 up
+24000 key 20 down
+24030 key 20 up
+24060 key 57 down
+24090 key 57 up
+24120 key 34 down
+24150 key 34 up
+24180 key 24 down
+24210 key 24 up
+24240 key 57 down
+24270 key 57 up
+24300 key 22 down
+24330 key 22 up
+24360 key 25 down
+24390 key 25 up
+24420 key 57 down
+24450 key 57 up
+24480 key 20 down
+24510 key 20 up
+24540 key 24 down
+24570 key 24 up
+24600 key 57 down
+24630 key 57 up
+24660 key 2 down
+24690 key 2 up
+24720 key 3 down
+24750 key 3 up
+24780 key 9 down
+24810 key 9 up
+24940 key 28 down
+24990 key 28 up
+26490 move 300 60
+26640 down left
+26740 up left
+28140 move 1140 778
+28290 down left
+28390 up left
+28440 key 42 down
+28460 key 17 down
+28490 key 17 up
+28520 key 42 up
+28540 key 35 down
+28570 key 35 up
+28600 key 21 down
+28630 key 21 up
+28660 key 57 down
+28690 key 57 up
+28720 key 32 down
+28750 key 32 up
+28780 key 24 down
+28810 key 24 up
+28840 key 18 down
+28870 key 18 up
+28900 key 31 down
+28930 key 31 up
+28960 key 57 down
+28990 key 57 up
+29020 key 42 down
+29040 key 20 down
+29070 key 20 up
+29100 key 42 up
+29120 key 18 down
+29150 key 18 up
+29180 key 45 down
+29210 key 45 up
+29240 key 20 down
+29270 key 20 up
+29300 key 57 down
+29330 key 57 up
+29360 key 42 down
+29380 key 18 down
+29410 key 18 up
+29440 key 42 up
+29460 key 32 down
+29490 key 32 up
+29520 key 23 down
+29550 key 23 up
+29580 key 20 down
+29610 key 20 up
+29640 key 40 down
+29670 key 40 up
+29700 key 31 down
+29730 key 31 up
+29760 key 57 down
+29790 key 57 up
+29820 key 50 down
+29850 key 50 up
+29880 key 18 down
+29910 key 18 up
+29940 key 50 down
+29970 key 50 up
+30000 key 24 down
+30030 key 24 up
+30060 key 19 down
+30090 key 19 up
+30120 key 21 down
+30150 key 21 up
+30180 key 57 down
+30210 key 57 up
+30240 key 37 down
+30270 key 37 up
+30300 key 18 down
+30330 key 18 up
+30360 key 18 down
+30390 key 18 up
+30420 key 25 down
+30450 key 25 up
+30480 key 57 down
+30510 key 57 up
+30540 key 34 down
+30570 key 34 up
+30600 key 19 down
+30630 key 19 up
+30660 key 24 down
+30690 key 24 up
+30720 key 17 down
+30750 key 17 up
+30780 key 23 down
+30810 key 23 up
+30840 key 49 down
+30870 key 49 up
+30900 key 34 down
+30930 key 34 up
+30960 key 42 down
+30980 key 53 down
+31010 key 53 up
+31040 key 42 up
+31160 key 28 down
+31210 key 28 up
+32710 move 1264 20
+32860 down left
+32960 up left
+34360 move 1150 20
+34510 down left
+34610 up left

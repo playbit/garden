@@ -566,7 +566,10 @@ sequenceDiagram
   before a cell's first instruction).
 - **The Cell object**, `SYS_OBJ_CELL` 7, records the slot and its
   **incarnation**, a counter `sv` bumps every time a cell starts in the
-  slot, so that a drop after the slot was reused is a no-op. Its
+  slot, so that a drop after the slot was reused is a no-op. The
+  System's holder names a cell by it too: the inspector's record says
+  it, and `CELL_STOP` and `CELL_PAUSE` by index take it and refuse a cell
+  of another (cell/sys.h). Its
   capability has WRITE alone: it cannot be cloned (a clone never has
   WRITE and must have something) and moves when sent, so a cell has one
   owner, as the language's `cell` handle does.

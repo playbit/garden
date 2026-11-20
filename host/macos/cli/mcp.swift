@@ -9,12 +9,18 @@
 // One thread. The loop polls stdin and the connection held to every
 // instance it has spoken to: a line on stdin is a request, served whole
 // before the next, and a record on a connection between requests is an
-// EXITED, or the connection's end. vzrun takes one connection at a time,
-// so a subcommand run beside a serving garden mcp waits until it exits.
-// The server ends when its client closes stdin or the host sends SIGTERM,
+// EXITED, or the connection's end. vzrun takes many connections at once and
+// puts their requests in turns, so a subcommand, the agent service and other
+// servers run beside it. The server ends when its client closes stdin or the host sends SIGTERM,
 // SIGHUP or SIGINT, and the instances it booted end with it, halted as
 // garden_halt would: an agent's instances go with the agent. An instance
 // the person booted with garden boot and the agent only drove stays up.
+//
+// garden mcp graph is the server the agent service gives a thread's
+// harness (agent.swift): it builds only at a ref or a session of the
+// instance's source graph and refuses every tool and argument that names a
+// file or a directory of the Mac (graphRefusal), so that an agent in a
+// thread reads and writes no file of the Mac's through it.
 import Foundation
 
 let MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -30,6 +36,17 @@ struct RPCError: Error {
 
 var held: [String: Connection] = [:] // by the instance's name
 var booted: Set<String> = [] // the instances this server booted: halted when it ends
+// garden mcp graph, the server the agent service gives the harness of a
+// thread (agent.swift), for an agent kept from the Mac's files: a build is
+// of the instance's source graph at a ref or a session (garden_build's
+// where required), and what names a file or a directory of the Mac is
+// refused, whatever the harness allows: garden_src's import and export,
+// garden_input's file, garden_screenshot's save, and the tools that read
+// binaries from the Mac, garden_push, garden_load, garden_stage and
+// garden_boot (graphRefusal). It serves one instance, the one -n names
+// ("garden" without), and refuses a call that names another.
+var graphOnly = false
+var servedInstance: String? = nil
 var ending: sig_atomic_t = 0 // set by the host's signal; the loop ends the server
 let logLevels = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
 var minimumLevel = "debug"
@@ -154,12 +171,13 @@ let tools: [Tool] = [
              + "then the instance runs on a copy-on-write clone of the image that is thrown away with it, nothing it commits "
              + "reaches the image, and instances can run side by side; pair it with offscreen for a test. With no binaries "
              + "the instance boots the root that its boot space holds as current (garden_stage, garden_activate), or the one "
-             + "system names; without gateway, compositor and gpu, which then come from the root.",
+             + "system names; without gateway, compositor, gpu and home, which then come from the root.",
          properties: ["binaries": strings("the binaries, in cell order; none boots the boot space"),
                       "system": prop("string", "with no binaries: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
                       "gpu": prop("integer", "the GPU's cell, _build/apps/gpu.bin, which a line with a compositor needs"),
+                      "home": prop("integer", "the home: the compositor's client that is on screen when nothing else is, with a Channel to the gateway"),
                       "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
                       "input": prop("string", "an input script, replayed from sv's start at its times"),
                       "offscreen": prop("boolean", "no window: the compositor's frames go to sv's Display, in memory; false by default"),
@@ -170,7 +188,12 @@ let tools: [Tool] = [
          description: "End an instance: HALT to its gateway, the VM powers off, vzrun exits. The result has the console's tail.",
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_apps",
-         description: standalone
+         description: graphOnly
+             ? "The apps at the head of main in the instance's source graph, one line each, from its app index: a constant of "
+             + "App names each, the record (docs/source.md 11). The program, apps.<name>.main or tests.<name>.main, its name and "
+             + "what it is, the record and its program's hash. Every app listed is a client of the compositor: garden_run it "
+             + "with client true. Read this before writing an app: the one asked for may exist."
+             : standalone
              ? "The apps at the head of main in the instance's source graph, one line each, from its app index: a constant of "
              + "App names each, the record (docs/source.md 11). The program, apps.<name>.main or tests.<name>.main, its name and "
              + "what it is, the record and its program's hash, and the binary garden_build writes for it under the profile, "
@@ -185,19 +208,23 @@ let tools: [Tool] = [
              + "an app: the one asked for may exist.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_instances",
-         description: "Every instance with a pid file: whether its vzrun runs and whether its gateway answers a ping.",
+         description: servedInstance != nil
+             ? "The instance this server serves: whether its vzrun runs and whether its gateway answers a ping."
+             : "Every instance with a pid file: whether its vzrun runs and whether its gateway answers a ping.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_input",
          description: "Live input to the instance, in the words of an input= script: \"move X Y\" puts the pointer at X,Y in display "
              + "pixels (the display is 1280x800), \"down left|middle|right\" and \"up ...\" press and release a button, "
-             + "\"wheel DX DY\" with one of them nonzero is a wheel step, \"key CODE down|up|repeat\" a key by its Linux code "
+             + "\"wheel DX DY\" with one of them nonzero scrolls what is under the pointer that many pixels, a negative DY toward what is below, "
+             + "\"key CODE down|up|repeat\" a key by its Linux code "
              + "(30 is A). events go in one batch, in order, 64 at most; a click is [\"move 420 220\",\"down left\",\"up left\"]. "
-             + "file instead replays a script, \"<ms> <event>\" per line, at its times. sv refuses a batch with a pointer "
-             + "outside the display or a bad event, and takes none of it.",
-         properties: ["events": strings("the events, in order"), "file": prop("string", "a script to replay, " + pathsAre)],
+             + (graphOnly ? "" : "file instead replays a script, \"<ms> <event>\" per line, at its times. ")
+             + "sv refuses a batch with a pointer outside the display or a bad event, and takes none of it.",
+         properties: graphOnly ? ["events": strings("the events, in order")]
+             : ["events": strings("the events, in order"), "file": prop("string", "a script to replay, " + pathsAre)],
          required: [], readOnly: false),
     Tool(name: "garden_build",
-         description: standalone
+         description: (standalone
              ? "Build one program of the instance's source graph and nothing else: the tree at the head of main written into "
              + "the profile's src, then the program apps.<name>.main, the function main of the namespace apps.<name> and what it "
              + "reaches, built from it into the profile's _build/apps/<name>.g.bin, a test's tests.<name>.main into _build/tests, "
@@ -214,11 +241,30 @@ let tools: [Tool] = [
              + "with the compiler's and the linker's lines. Then garden_load the binary, which is read from _build on "
              + "the Mac: no reboot. It builds nothing but the binary: not the compiler, not the cell runtime. When the "
              + "Makefile or a source under cell/, lib/ or lang/ changed since the whole build, make, it refuses and says "
-             + "to run make, which is for work on Garden itself and builds every binary.",
+             + "to run make, which is for work on Garden itself and builds every binary.")
+             + " With where, a ref or a session of the instance's source graph (a thread's, thread-2 or thread-2-work), the "
+             + "program is built from the tree there, its work not committed included, written to a directory of garden's own, "
+             + "and the binary goes beside it, under \(home)/at/<where>, where the next build at that where, of any instance, "
+             + "writes it again; garden_run builds so and starts the cell in one call, from the bytes its own build wrote.",
          properties: ["app": prop("string", standalone ? "apps.<name>.main or tests.<name>.main, a program of the source graph"
                                   : "apps/<name>.c or tests/<name>.c, a C source relative to the repository, or "
-                                  + "apps.<name>.main or tests.<name>.main, a program of src/")],
-         required: ["app"], readOnly: false),
+                                  + "apps.<name>.main or tests.<name>.main, a program of src/"),
+                      "where": prop("string", "a ref or a session of the instance's source graph to build the program at"
+                                    + (graphOnly ? "; required here" : standalone ? "; main by default" : "; src/ without it"))],
+         required: graphOnly ? ["app", "where"] : ["app"], readOnly: false),
+    Tool(name: "garden_run",
+         description: "Run a program of the instance's source graph as it is at a ref or a session: built there as garden_build "
+             + "with where builds it, pushed into the binary cache and started under the label <program>@<where>, which names "
+             + "the program and the ref and so the cell's heap and store; the result is the cell's index, and for a client of the "
+             + "compositor the first frame that drew it. Then play it with garden_input at the places garden_tree gives (input "
+             + "goes to the whole display, and the desktop tiles its clients), look with garden_tree and garden_screenshot, read "
+             + "its lines with garden_console, and end it with garden_stop. A program with persistent roots run again at the same "
+             + "where while the last run's cell lives is refused with -7: garden_stop that cell first.",
+         properties: ["program": prop("string", "apps.<name>.main or tests.<name>.main"),
+                      "where": prop("string", "a ref or a session of the instance's source graph: a thread's ref, thread-2, or its session, thread-2-work; main by default"),
+                      "client": prop("boolean", "a client of the compositor, with a tile to draw in; false by default"),
+                      "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
+         required: ["program"], readOnly: false),
     Tool(name: "garden_load",
          description: "Start a cell from a binary without a reboot: a garden_push of the binary into the instance's binary cache and a "
              + "garden_start of its hash under the label /garden/<path>, so that a reloaded program finds the heap its earlier runs "
@@ -274,8 +320,21 @@ let tools: [Tool] = [
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_stop",
          description: "Stop a cell by its index: it ends as if it had exited, and the compositor forgets its tile. The compositor and "
-             + "the gateway cannot be stopped. The result says how it ended.",
-         properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: false),
+             + "the gateway cannot be stopped. The result says how it ended. Give the incarnation that garden_cells or the cell's "
+             + "start said: an index is used again by the next cell started once its cell ends, and with the incarnation a stop "
+             + "meant for a cell that is gone is refused where without it it ends whichever cell is there now.",
+         properties: ["cell": prop("integer", "the cell's index"), "incarnation": incarnationProp], required: ["cell"], readOnly: false),
+    Tool(name: "garden_pause",
+         description: "Pause a cell by its index: it runs no instruction, a loop that never yields included, and keeps everything "
+             + "it holds, its memory, its capabilities and its tile on screen; what is sent to it, input among it, waits for its "
+             + "resume. The cells it started run on. The roles of the root (the compositor, the gateway, the replicator, the GPU "
+             + "cell, the source cell, the home) and init are refused. garden_cells says paused; garden_resume goes on, "
+             + "garden_stop ends it. The result says what became of it.",
+         properties: ["cell": prop("integer", "the cell's index"), "incarnation": incarnationProp], required: ["cell"], readOnly: false),
+    Tool(name: "garden_resume",
+         description: "Resume a cell garden_pause paused: it goes on where it was and takes what waited for it. The result says "
+             + "what became of it.",
+         properties: ["cell": prop("integer", "the cell's index"), "incarnation": incarnationProp], required: ["cell"], readOnly: false),
     Tool(name: "garden_stage",
          description: "Stage a root in the instance's boot space, its trial slot: the sv it requires, the init that wires it, and "
              + "the compositor, the gateway (required), the replicator, the source cell, the GPU cell and the home it starts, each a hash in "
@@ -296,17 +355,67 @@ let tools: [Tool] = [
              + "with the instance's graph in place of a store file. args are the words after the operation, as garden src "
              + "takes them: " + sourceForms.map { ($0.op + " " + $0.words).trimmingCharacters(in: .whitespaces) }.joined(separator: "; ")
              + ". A where is a session, a ref or a commit's 64 digits. text is the definitions a put or a replace brings. "
-             + "import and export are the mirror (docs/source.md 7): import commits a directory's .g files to main through the "
-             + "session mirror and exports main back into it; export writes the tree at where, main by default, into a "
-             + "directory, with its commit in .base; apps lists the apps at a ref's head from its app index, a line an App "
+             + (graphOnly ? "import and export, which read and write a directory of the Mac, are refused here; "
+                 : "import and export are the mirror (docs/source.md 7): import commits a directory's .g files to main through the "
+                 + "session mirror and exports main back into it; export writes the tree at where, main by default, into a "
+                 + "directory, with its commit in .base; ")
+             + "apps lists the apps at a ref's head from its app index, a line an App "
              + "constant: its full name, its program's hash, its name and what it is (docs/source.md 11). "
              + "The result is the output, then the diagnostics, then the status: 0, 1 "
              + "when the language reports what is wrong, 2 for a refusal, which is an error result, and 3 for a merge "
              + "session made, whose conflicts wait to be resolved.",
-         properties: ["operation": ["type": "string", "enum": sourceForms.map { $0.op }, "description": "the operation"],
+         properties: ["operation": ["type": "string", "enum": sourceForms.map { $0.op }.filter { !graphOnly || ($0 != "import" && $0 != "export") },
+                                    "description": "the operation"],
                       "args": strings("the operation's words after it; a directory " + pathsAre),
                       "text": prop("string", "a put's or a replace's definitions, as a file of the namespace holds them")],
          required: ["operation"], readOnly: false),
+    Tool(name: "garden_threads",
+         description: "The threads of Garden Home, the home's: each a conversation a person has in Home with an agent, which "
+             + "you answer, kept by Home (docs/home.md 3). A line a thread: its number, its state (branch for 0, main, and 1, "
+             + "stable, which are no conversations; open; landed; discarded), how many messages it has, how many of them "
+             + "wait (the person's, after the last of an agent's: no agent has answered them yet), the ref of the source "
+             + "graph it names, where its changes land, the session its work goes into before a commit, which Home "
+             + "shows as it is written, the branch it was started from, its ref's base, its name and its summary. Read a waiting thread with "
+             + "garden_thread_read, answer with garden_thread_say. Refused when the instance has no home (home=<cell>).",
+         properties: [:], required: [], readOnly: true),
+    Tool(name: "garden_thread_read",
+         description: "A thread's messages, in order, from a sequence number: a line each, its sequence number, who wrote it "
+             + "(person, agent, note: a note of Home's or one an agent added, card: an action an agent asks the person to "
+             + "allow), the author's name and the text; then the sequence number after the last, where the next read starts. "
+             + "The person's messages after the last of an agent's wait for your answer.",
+         properties: ["thread": prop("integer", "the thread's number, from garden_threads"),
+                      "from": prop("integer", "the first message's sequence number; 0, the first, by default"),
+                      "max": prop("integer", "how many at most; all by default")],
+         required: ["thread"], readOnly: true),
+    Tool(name: "garden_thread_say",
+         description: "Add a message to a thread, as an agent: your answer to the person, which Home shows in the thread and "
+             + "which ends their messages' wait; or, with note, a note, which says what was done and answers nothing. "
+             + "The text is at most \(THREAD_TEXT_MAX) bytes. The result is the message's sequence number.",
+         properties: ["thread": prop("integer", "the thread's number"), "text": prop("string", "the message"),
+                      "author": prop("string", "the author's name, 1 to \(THREAD_AUTHOR_MAX) bytes: Claude; agent by default"),
+                      "note": prop("boolean", "a note in place of an agent's message; false by default")],
+         required: ["thread", "text"], readOnly: false),
+    Tool(name: "garden_thread_set",
+         description: "Name a thread, or give it a summary: a few words that say what the conversation is about, which Home "
+             + "lists it by, below 64 bytes, or a sentence or two of where it stands, below 256.",
+         properties: ["thread": prop("integer", "the thread's number"),
+                      "which": ["type": "string", "enum": ["name", "summary"], "description": "what to set"],
+                      "text": prop("string", "the name or the summary")],
+         required: ["thread", "which", "text"], readOnly: false),
+    Tool(name: "garden_thread_agent",
+         description: "Say which agent answers the threads of the instance's Home, which its conversations name from then "
+             + "until it is told otherwise; with no name, that none does. Home keeps it nowhere: say it again after Home started anew. "
+             + "It means that the messages written there are answered, not that a request is being served now.",
+         properties: ["name": prop("string", "the agent's name, 1 to \(THREAD_AGENT_MAX) bytes, one line: Claude; none for no agent")],
+         required: [], readOnly: false),
+    Tool(name: "garden_thread_activity",
+         description: "Say what you are doing in an open thread now, a short line the person sees at the foot of the "
+             + "conversation as you work (\"putting apps.pong.ball\", \"building apps.pong.main at thread-2\"), and the "
+             + "thread is marked where Home lists threads; with no text, that you stopped. Say it as you go, a step at a "
+             + "time, and stop it when you are done. Kept nowhere.",
+         properties: ["thread": prop("integer", "the thread's number"),
+                      "text": prop("string", "what you are doing, 1 to \(THREAD_ACTIVITY_MAX) bytes, one line; none when you stopped")],
+         required: ["thread"], readOnly: false),
     Tool(name: "garden_roots",
          description: "The instance's boot space: the roots in current, good and trial, each with its sv, init, line and attempts, and "
              + "which one the instance was booted from (none: a test run, booted from binaries).",
@@ -328,8 +437,9 @@ let tools: [Tool] = [
          description: "Declare the root the instance was booted from, current, good: the root a failed root falls back to.",
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_cells",
-         description: "The cells: index, name, state (runnable, waiting, done, free), vCPU exits, what each holds (the Display and "
-             + "the Input, the gateway, a client of the compositor) and the exit code of one that ended.",
+         description: "The cells: index, incarnation (which of the cells that ran at that index this one is: give it to garden_stop, "
+             + "garden_pause and garden_resume), name, state (runnable, waiting, paused, done, free), vCPU exits, what each holds "
+             + "(the Display and the Input, the gateway, a client of the compositor) and the exit code of one that ended.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_caps",
          description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, System, Cell), rights, "
@@ -361,15 +471,16 @@ let tools: [Tool] = [
              + "Use it when how something looks is the question, which garden_tree cannot say: layout by eye, a drawing, an "
              + "image's content, whether text is cut off. It is not for what garden_tree answers (what is there, where, a "
              + "text's string, a rect's colour and size), and a picture cannot be read to the pixel: for the exact colours and "
-             + "sizes of a small part, find the part here and then take garden_pixels of it. With save, the picture is also "
-             + "written to \(shots)/<save>.png at scale 1, for a tool that compares two pictures: a PNG of the display's "
-             + "own values, 8 bits a channel, with no colour profile, so such a tool reads its bytes as they are.",
+             + "sizes of a small part, find the part here and then take garden_pixels of it."
+             + (graphOnly ? "" : " With save, the picture is also "
+                 + "written to \(shots)/<save>.png at scale 1, for a tool that compares two pictures: a PNG of the display's "
+                 + "own values, 8 bits a channel, with no colour profile, so such a tool reads its bytes as they are."),
          properties: ["x": prop("integer", "the rectangle's left, in the display's pixels; with y, w and h, or none of the four for the whole display"),
                       "y": prop("integer", "its top"), "w": prop("integer", "its width"), "h": prop("integer", "its height"),
                       "scale": prop("integer", "each pixel as scale by scale pixels of the picture, 1 to 8, 1 by default, for a small "
-                                    + "rectangle, which is easier to look at larger; the picture is then at most 2000 a side"),
-                      "save": prop("string", "a name of letters, digits, \".\", \"_\" and \"-\": the picture is also written to "
-                                   + "\(shots)/<save>.png, replacing a file of that name")],
+                                    + "rectangle, which is easier to look at larger; the picture is then at most 2000 a side")]
+             .merging(graphOnly ? [:] : ["save": prop("string", "a name of letters, digits, \".\", \"_\" and \"-\": the picture is also written to "
+                                   + "\(shots)/<save>.png, replacing a file of that name")]) { a, _ in a },
          required: [], readOnly: false),
     Tool(name: "garden_pixels",
          description: "A small rectangle of the display as text, one character a pixel, with a legend of each character's colour "
@@ -391,12 +502,36 @@ let tools: [Tool] = [
 
 func toolJSON(_ t: Tool) -> [String: Any] {
     var properties = t.properties
-    if t.name != "garden_instances" && t.name != "garden_build" { properties["instance"] = instanceProperty }
+    if t.name != "garden_instances" {
+        properties["instance"] = servedInstance.map { prop("string", "this server serves the instance \($0) alone: leave it out") } ?? instanceProperty
+    }
     var schema: [String: Any] = ["type": "object", "properties": properties]
     if !t.required.isEmpty { schema["required"] = t.required }
     var out: [String: Any] = ["name": t.name, "description": t.description, "inputSchema": schema]
     if t.readOnly { out["annotations"] = ["readOnlyHint": true] }
     return out
+}
+
+// Why garden mcp graph does not serve a call that names a file or a
+// directory of the Mac, or nil for one it serves.
+func graphRefusal(_ name: String, _ a: Arguments) throws -> String? {
+    if !graphOnly { return nil }
+    let why = "this server is a thread's agent's, garden mcp graph, which is kept from the Mac's files"
+    switch name {
+    case "garden_src":
+        if let op = try a.string("operation"), op == "import" || op == "export" {
+            return "garden_src \(op) reads or writes a directory of the Mac, and \(why): read and change the source with the "
+                + "other operations, and build it at a where"
+        }
+    case "garden_input":
+        if try a.string("file") != nil { return "garden_input's file is a file of the Mac, and \(why): give the events" }
+    case "garden_screenshot":
+        if try a.string("save") != nil { return "garden_screenshot's save writes a file of the Mac, and \(why): take the picture without it" }
+    case "garden_push", "garden_load", "garden_stage", "garden_boot":
+        return "\(name) reads binaries or a script from the Mac's files, and \(why): build and start a program with garden_run"
+    default: break
+    }
+    return nil
 }
 
 // A tool's arguments, each checked for its type.
@@ -428,7 +563,17 @@ struct Arguments {
         guard let a = v as? [String] else { throw RPCError(-32602, "\(key) is an array of strings") }
         return a
     }
-    var instance: String { get throws { try string("instance") ?? "garden" } }
+    // The instance a call is for: the one it names, "garden" by default; on
+    // a server that serves one alone, that one, and a call naming another
+    // is refused.
+    var instance: String {
+        get throws {
+            let given = try string("instance")
+            guard let only = servedInstance else { return given ?? "garden" }
+            if let g = given, g != only { throw RPCError(-32602, "instance: this server serves \(only) alone, not \(g)") }
+            return only
+        }
+    }
 }
 
 // A load's or a start's ram: the share of memory in MiB, 0 for the default.
@@ -438,6 +583,11 @@ func ramMiB(_ a: Arguments) throws -> UInt32 {
     return UInt32(n)
 }
 
+// A tool's result: the lines, a text, and structured, the same as JSON.
+// A client shows a model one of the two, and Claude Code shows it the
+// structured one when there is one: so structured holds everything of the
+// lines that an agent acts on, an operation's output and not its status
+// alone, or the tool gives none.
 struct ToolResult {
     var lines: [String]
     var structured: [String: Any]? = nil
@@ -466,8 +616,9 @@ struct ToolResult {
 // <profile>/_build/apps or _build/tests, where a repository has it, so that
 // it is loaded under a repository's name (port.swift, repoPath). A program
 // only, since there is no C source. The export and the build that reads it
-// do not overlap another's: the instance takes one connection at a time,
-// which this server holds, and it runs one tool call at a time.
+// do not overlap another's into the same directory: garden processes run
+// side by side, a server, the agent service, a person's command, and each
+// takes the directory's lock for both (exportAndBuild).
 let buildApp = "tools/build-app.sh"
 let sdkBuildApp = bundle + "/Contents/Resources/sdk/build-app.sh"
 
@@ -476,6 +627,7 @@ struct BuildResult {
     let binary: String
     let bytes: Int
     let ms: UInt64
+    var contents: [UInt8]? = nil // a build at a ref's binary, read under the lock (exportAndBuild)
     var line: String { "built \(binary), \(bytes) bytes, in \(ms) ms" }
 }
 
@@ -487,9 +639,88 @@ func buildByItself(_ c: Connection, app: String) throws -> BuildResult {
     guard let top = ["apps", "tests"].first(where: { app.hasPrefix($0 + ".") }) else {
         throw Failure("\(app): by itself an app is a program of the instance's source graph, apps.<name>.main or tests.<name>.main")
     }
+    return try exportAndBuild(c, app: app, at: "main", src: home + "/src", out: home + "/_build/" + top, script: sdkBuildApp)
+}
+
+// A program built at where, a ref or a session of the instance's source
+// graph, in a repository and by itself alike: the tree there written to
+// <home>/at/<where>/src, a directory of garden's own, and the program
+// built from it with the SDK's form of build-app.sh into
+// <home>/at/<where>/apps or tests (docs/vzrun.md 9). In a repository the
+// SDK is _build/sdk, which garden makes (repoSDK). The binary's path is
+// whole, so that a push reads it wherever garden runs.
+func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
+    guard let top = ["apps", "tests"].first(where: { app.hasPrefix($0 + ".") }) else {
+        throw Failure("\(app): a build at a ref or a session is of a program of the instance's source graph, apps.<name>.main or tests.<name>.main")
+    }
+    // a session's or a ref's name, or a commit's digits: a-z, 0-9 and "-" (docs/source.md 6), so a directory's name
+    if at.isEmpty || at.utf8.count > 64 || at.hasPrefix("-") || !at.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }) {
+        throw Failure("\(at): not a ref's, a session's or a commit's name: 1 to 64 of a-z, 0-9 and -")
+    }
+    let base = home + "/at/" + at
+    try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
+    return try exportAndBuild(c, app: app, at: at, src: base + "/src", out: base + "/" + top,
+                              script: standalone ? sdkBuildApp : try repoSDK())
+}
+
+// The SDK of a repository, for the SDK's form of build-app.sh: _build/sdk,
+// whose build-app.sh is a link to tools/build-app.sh and whose cell, lib
+// and _build are links to the repository's, so that what the bundle's SDK
+// holds at a repository's paths (host/macos/package.sh) is there at the
+// same paths; and app.env, the record make writes for the bundle's SDK,
+// _build/sdk.env, but for its lang, which is the repository's, not the
+// bundle's. Written again at every build, so that it follows make. The
+// SDK's form checks nothing of what changed since make: a build at a ref
+// after a change under cell/, lib/ or lang/ wants make first.
+func repoSDK() throws -> String {
+    let fm = FileManager.default
+    let dir = repo + "/_build/sdk"
+    guard let record = try? String(contentsOfFile: repo + "/_build/sdk.env", encoding: .utf8) else {
+        throw Failure("no _build/sdk.env, which make writes: run make")
+    }
+    if repo.contains("'") { throw Failure("\(repo): a repository whose path has a quote cannot go into a record") }
+    try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    for (name, target) in [("build-app.sh", repo + "/tools/build-app.sh"), ("_build", repo + "/_build"), ("cell", repo + "/cell"), ("lib", repo + "/lib")] {
+        let path = dir + "/" + name
+        if (try? fm.destinationOfSymbolicLink(atPath: path)) == target { continue }
+        try? fm.removeItem(atPath: path)
+        do { try fm.createSymbolicLink(atPath: path, withDestinationPath: target) } catch {
+            throw Failure("cannot make \(path): \(error.localizedDescription)")
+        }
+    }
+    let lines = record.split(separator: "\n", omittingEmptySubsequences: false)
+        .map { $0.hasPrefix("APP_LANG=") ? "APP_LANG='\(repo)/_build/lang'" : String($0) }
+    do { try lines.joined(separator: "\n").write(toFile: dir + "/app.env", atomically: true, encoding: .utf8) } catch {
+        throw Failure("cannot write \(dir)/app.env: \(error.localizedDescription)")
+    }
+    return dir + "/build-app.sh"
+}
+
+// A program of the graph run: built at where (buildAt), pushed and started
+// under the label <program>@<where>, which names the program and the ref,
+// and the cell's heap and store with them, so that a run at another ref is
+// another cell's data. What is pushed is the bytes the build wrote, read
+// under its lock: the binary's path is every instance's of the repository
+// that builds the program at a ref of that name, and another's build may
+// write it again before this push would read it.
+func runAt(_ c: Connection, program: String, at: String, client: Bool) throws -> (build: BuildResult, push: PushResult, start: StartResult) {
+    let b = try buildAt(c, app: program, at: at)
+    guard let bytes = b.contents else { throw Failure("the build of \(program) at \(at) kept no bytes of \(b.binary)") }
+    let p = try push(c, bytes: bytes, binary: b.binary)
+    let s = try start(c, hash: p.hash, label: program + "@" + at, client: client, discard: false)
+    return (b, p, s)
+}
+
+// The tree at where exported into src and the program built from it into
+// out with script, the SDK's form of build-app.sh.
+func exportAndBuild(_ c: Connection, app: String, at point: String, src: String, out: String, script: String) throws -> BuildResult {
     let start = DispatchTime.now().uptimeNanoseconds
-    let src = home + "/src"
-    let part = home + "/src.part"
+    // The directory's lock, flock's, which the kernel drops with the
+    // descriptor however this process ends.
+    let lockFd = open(src + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+    if lockFd < 0 || flock(lockFd, LOCK_EX) != 0 { throw Failure("cannot lock \(src).lock: \(String(cString: strerror(errno)))") }
+    defer { close(lockFd) }
+    let part = src + ".part"
     var said: [UInt8] = []
     var wrong: [UInt8] = []
     // The export goes to a new directory, which then takes the last one's
@@ -498,20 +729,23 @@ func buildByItself(_ c: Connection, app: String) throws -> BuildResult {
     // there, whose target is theirs. removeItem takes a link for itself,
     // its target left alone; a src.part a build cut short left goes first.
     try? FileManager.default.removeItem(atPath: part)
-    let status = try mirrorExport(c, at: "main", dir: part, out: { said += $0 }, err: { wrong += $0 })
+    let status = try mirrorExport(c, at: point, dir: part, out: { said += $0 }, err: { wrong += $0 })
     if status != 0 {
-        throw Failure("the export of main's head into \(part) ended with status \(status):\n" + String(decoding: wrong, as: UTF8.self))
+        throw Failure("the export of \(point) into \(part) ended with status \(status):\n" + String(decoding: wrong, as: UTF8.self))
     }
     try? FileManager.default.removeItem(atPath: src)
     do { try FileManager.default.moveItem(atPath: part, toPath: src) } catch {
-        throw Failure("cannot put the export of main's head at \(src): \(error.localizedDescription)")
+        throw Failure("cannot put the export of \(point) at \(src): \(error.localizedDescription)")
     }
-    let r = try runBuild(sdkBuildApp, [app, src, home + "/_build/" + top], app: app, in: home, said: "the SDK's build-app.sh")
+    let r = try runBuild(script, [app, src, out], app: app, in: home, said: "the SDK's build-app.sh")
+    // the binary's bytes, read while the lock keeps another build from writing it again (runAt)
+    let path = r.binary.hasPrefix("/") ? r.binary : home + "/" + r.binary
+    guard let contents = FileManager.default.contents(atPath: path) else { throw Failure("\(path): cannot read the binary just built") }
     // the export's line names the directory it wrote, which is src now
     let exported = String(decoding: said, as: UTF8.self).split(separator: "\n")
         .map { $0.replacingOccurrences(of: "garden: " + part + " is", with: "garden: " + src + " is") }
-    return BuildResult(lines: exported + r.lines, binary: r.binary, bytes: r.bytes,
-                       ms: (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+    return BuildResult(lines: exported + r.lines, binary: r.binary, bytes: contents.count,
+                       ms: (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000, contents: [UInt8](contents))
 }
 
 // The script with its words, as a child in the directory; said is its name in a failure.
@@ -545,8 +779,27 @@ func runBuild(_ script: String, _ arguments: [String], app: String, in directory
     return BuildResult(lines: Array(lines.dropLast()), binary: binary, bytes: bytes, ms: ms)
 }
 
+// The incarnation a stop, a pause or a resume names (cell/agent.h, struct
+// agent_target): the tools' property, the argument read, and a start's
+// result with the incarnation of the cell it started, when that cell is
+// still the one in its slot.
+let incarnationProp = prop("integer", "the cell's incarnation, as garden_cells or the cell's start said it; left out, whichever cell is at the index")
+
+func incarnationArg(_ a: Arguments) throws -> UInt64 {
+    guard let n = try a.int("incarnation") else { return 0 }
+    if n < 1 { throw RPCError(-32602, "incarnation: 1 or more, as garden_cells says it") }
+    return UInt64(n)
+}
+
+func started(_ c: Connection, _ cell: UInt32, _ name: String, _ structured: [String: Any]) -> [String: Any] {
+    var out = structured
+    if let n = incarnation(c, cell: cell, name: name) { out["incarnation"] = Int(truncatingIfNeeded: n) }
+    return out
+}
+
 func cellJSON(_ c: CellInfo) -> [String: Any] {
-    return ["index": Int(c.index), "name": c.name, "state": c.stateName, "exits": Int(c.exits), "holds": c.holds, "code": Int(c.code)]
+    return ["index": Int(c.index), "incarnation": Int(truncatingIfNeeded: c.incarnation), "name": c.name, "state": c.stateName,
+            "exits": Int(c.exits), "holds": c.holds, "code": Int(c.code)]
 }
 
 func capJSON(_ c: CapInfo) -> [String: Any] {
@@ -749,6 +1002,7 @@ func followStart(_ c: Connection, cell: UInt32, client: Bool, wait: Double, line
             lines.append(f.line)
             structured["first_frame"] = Int(f.frame)
             structured["first_frame_us"] = Int(f.us)
+            structured["shown"] = f.shown
         } else {
             lines.append("no frame with cell \(cell) in it within 2 s")
         }
@@ -776,7 +1030,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let gateway = try a.int("gateway")
         if !binaries.isEmpty && gateway == nil { throw RPCError(-32602, "gateway: the cell that serves this port") }
         if let root = try a.string("system") { spec.options.append("system=" + root) }
-        for key in ["gateway", "compositor", "gpu", "frames"] {
+        for key in ["gateway", "compositor", "gpu", "home", "frames"] {
             guard let n = try a.int(key) else { continue }
             if n < 0 { throw RPCError(-32602, "\(key) is not negative") }
             spec.options.append("\(key)=\(n)")
@@ -801,8 +1055,12 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         try halt(c)
         return ToolResult(lines: ["\(name) halted", "console:"] + consoleTail(c.instance, 20).map { "  " + $0 })
     case "garden_apps":
-        let list = standalone ? try graphApps(try connection("garden")) : apps()
-        if list.isEmpty && standalone { return ToolResult(lines: ["no apps at main's head: no constant of App in its tree"], structured: ["apps": []]) }
+        // The apps of the instance's source graph, for the app by itself and
+        // for a thread's agent, whose server serves one instance and none of
+        // the Mac's files; else the repository's.
+        let graph = standalone || graphOnly
+        let list = graph ? try graphApps(try connection(try a.instance)) : apps()
+        if list.isEmpty && graph { return ToolResult(lines: ["no apps at main's head: no constant of App in its tree"], structured: ["apps": []]) }
         return ToolResult(lines: list.map { "\($0.source): \($0.description)" + ($0.binary.isEmpty ? "" : " Binary \($0.binary), " + ($0.bytes.map { "\($0) bytes." } ?? "not built.")) },
                           structured: ["apps": list.map { a -> [String: Any] in
                               var o: [String: Any] = ["source": a.source, "binary": a.binary, "built": a.bytes != nil, "bytes": a.bytes ?? 0, "description": a.description]
@@ -811,7 +1069,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
                               return o
                           }])
     case "garden_instances":
-        let list = try instances(held: held)
+        let list = try instances(held: held).filter { servedInstance == nil || $0.name == servedInstance }
         return ToolResult(lines: list.isEmpty ? ["no instances: no pid file under \(home)"] : list.map { $0.line },
                           structured: ["instances": list.map(instanceJSON)])
     case "garden_input":
@@ -824,15 +1082,27 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: ["\(events.count) records taken in \(us) us"], structured: ["records": events.count, "us": Int(us)])
     case "garden_build":
         guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c, tests/<name>.c, apps.<name>.main or tests.<name>.main") }
-        let r = standalone ? try buildByItself(try connection("garden"), app: app) : try build(app: app)
-        return ToolResult(lines: r.lines + [r.line], structured: ["binary": r.binary, "bytes": r.bytes, "ms": Int(r.ms)])
+        let at = try a.string("where")
+        if at == nil && graphOnly { throw RPCError(-32602, "where: a ref or a session of the instance's source graph; this server builds nothing of the Mac's files") }
+        let r = try at.map { try buildAt(try connection(try a.instance), app: app, at: $0) }
+            ?? (standalone ? try buildByItself(try connection(try a.instance), app: app) : try build(app: app))
+        return ToolResult(lines: r.lines + [r.line], structured: ["binary": r.binary, "bytes": r.bytes, "ms": Int(r.ms), "lines": r.lines])
+    case "garden_run":
+        guard let program = try a.string("program") else { throw RPCError(-32602, "program: apps.<name>.main or tests.<name>.main") }
+        let c = try connection(try a.instance)
+        let client = try a.bool("client") ?? false
+        let at = try a.string("where") ?? "main"
+        let r = try runAt(c, program: program, at: at, client: client)
+        return try followStart(c, cell: r.start.cell, client: client, wait: try a.double("wait") ?? 0,
+                               lines: r.build.lines + [r.build.line, r.push.line, r.start.line],
+                               structured: started(c, r.start.cell, r.start.label, ["cell": Int(r.start.cell), "label": r.start.label, "binary": r.build.binary, "hash": r.push.hash]))
     case "garden_load":
         let c = try connection(try a.instance)
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let client = try a.bool("client") ?? false
         let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
-                               structured: ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
+                               structured: started(c, r.cell, r.name, ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)]))
     case "garden_push":
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let r = try push(try connection(try a.instance), binary: binary)
@@ -844,7 +1114,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let client = try a.bool("client") ?? false
         let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
-                               structured: ["cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
+                               structured: started(c, r.cell, r.label, ["cell": Int(r.cell), "label": r.label, "us": Int(r.us)]))
     case "garden_binaries":
         let l = try binaries(try connection(try a.instance))
         return ToolResult(lines: l.lines + ["\(l.binaries.count) binaries, \(l.pins.count) pins"],
@@ -864,11 +1134,16 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     case "garden_stop":
         let c = try connection(try a.instance)
         guard let cell = try a.int("cell"), cell >= 0 else { throw RPCError(-32602, "cell: the index") }
-        try stop(c, cell: UInt32(cell))
+        try stop(c, cell: UInt32(cell), incarnation: try incarnationArg(a))
         if let x = try watchExited(c, seconds: 2, cell: UInt32(cell)) {
             return ToolResult(lines: [x.line], structured: ["cell": cell, "how": x.how, "code": Int(x.code), "start": x.start])
         }
         return ToolResult(lines: ["cell \(cell) was told to stop; its end did not come within 2 s"])
+    case "garden_pause", "garden_resume":
+        let c = try connection(try a.instance)
+        guard let cell = try a.int("cell"), cell >= 0, cell <= Int(UInt32.max) else { throw RPCError(-32602, "cell: the index") }
+        let r = try pause(c, cell: UInt32(cell), incarnation: try incarnationArg(a), resume: name == "garden_resume")
+        return ToolResult(lines: [r.line], structured: ["cell": cell, "paused": r.paused, "changed": r.changed])
     case "garden_stage":
         let gateway = try a.string("gateway")
         guard let sv = try a.string("sv"), let initBinary = try a.string("init"), gateway != nil else {
@@ -894,13 +1169,47 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         var err: [UInt8] = []
         let status = try sourceRun(c, plan, out: { out += $0 }, err: { err += $0 })
         var lines: [String] = []
-        for b in [out, err] where !b.isEmpty {
+        var structured: [String: Any] = ["status": Int(status)]
+        for (b, key) in [(out, "output"), (err, "diagnostics")] where !b.isEmpty {
             var s = String(decoding: b, as: UTF8.self)
             while s.hasSuffix("\n") { s.removeLast() }
             lines.append(s)
+            structured[key] = s
         }
         lines.append(status < 0 ? "status \(status): " + sourceRefusal(c, status) : "status \(status)")
-        return ToolResult(lines: lines, structured: ["status": Int(status)], isError: status == 2 || status < 0)
+        return ToolResult(lines: lines, structured: structured, isError: status == 2 || status < 0)
+    case "garden_threads":
+        let list = try threads(try connection(try a.instance))
+        return ToolResult(lines: list.map { $0.line } + ["\(list.count) threads"], structured: ["threads": list.map { $0.json }])
+    case "garden_thread_read":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        let from = try a.int("from") ?? 0
+        let max = try a.int("max") ?? Int(UInt32.max)
+        if from < 0 || from > Int(UInt32.max) || max < 0 || max > Int(UInt32.max) { throw RPCError(-32602, "from and max: counts") }
+        let r = try threadRead(try connection(try a.instance), thread: UInt32(thread), first: UInt32(from), max: UInt32(max))
+        return ToolResult(lines: r.messages.map { $0.line } + ["thread \(thread): \(r.messages.count) messages from \(from); the next is \(r.next)"],
+                          structured: ["thread": thread, "messages": r.messages.map { $0.json }, "next": Int(r.next)])
+    case "garden_thread_say":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        guard let text = try a.string("text") else { throw RPCError(-32602, "text: the message") }
+        let n = try threadSay(try connection(try a.instance), thread: UInt32(thread), text: text, author: try a.string("author") ?? "agent",
+                              note: try a.bool("note") ?? false)
+        return ToolResult(lines: ["thread \(thread): message \(n)"], structured: ["thread": thread, "sequence": Int(n)])
+    case "garden_thread_set":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        guard let which = try a.string("which"), which == "name" || which == "summary" else { throw RPCError(-32602, "which: name or summary") }
+        guard let text = try a.string("text") else { throw RPCError(-32602, "text: the name or the summary") }
+        try threadSet(try connection(try a.instance), thread: UInt32(thread), which: which == "name" ? THREAD_NAME : THREAD_SUMMARY, text: text)
+        return ToolResult(lines: ["thread \(thread): \(which) set"])
+    case "garden_thread_agent":
+        let agent = try a.string("name")
+        try threadAgent(try connection(try a.instance), name: agent)
+        return ToolResult(lines: [agent.map { "\($0) answers the threads" } ?? "no agent answers the threads"])
+    case "garden_thread_activity":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        let text = try a.string("text")
+        try threadActivity(try connection(try a.instance), thread: UInt32(thread), text: text)
+        return ToolResult(lines: ["thread \(thread): " + (text.map { "doing: " + $0 } ?? "no activity")])
     case "garden_roots":
         let list = try roots(try connection(try a.instance))
         return ToolResult(lines: list.flatMap { $0.lines } + (list.contains { $0.booted } ? [] : ["booted from binaries: a test run"]),
@@ -913,6 +1222,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         spec.options = ["system=" + hashHex(try parseHash(root)[0..<32])]
         spec.incognito = true
         spec.store = instance.storePath
+        spec.service = false // as garden try: the instance's service answers its threads
         spec.offscreen = try a.bool("offscreen") ?? false
         spec.background = try a.bool("background") ?? false
         let r = try boot(trial, spec)
@@ -956,7 +1266,9 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: list.map { $0.line } + ["\(list.count) spaces"], structured: ["spaces": list.map(spaceJSON)])
     case "garden_tree":
         let t = try tree(try connection(try a.instance))
-        return ToolResult(lines: t.lines, structured: treeHeaderJSON(t.header))
+        var structured = treeHeaderJSON(t.header)
+        structured["records"] = t.lines
+        return ToolResult(lines: t.lines, structured: structured)
     case "garden_screenshot":
         let scale = try a.int("scale") ?? 1
         if scale < 1 || scale > 8 { throw RPCError(-32602, "scale: 1 to 8") }
@@ -986,7 +1298,10 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         }
         if let no = textShotRefusal(w, h, picture: "garden_screenshot") { throw Failure(no) }
         let s = try shot(try connection(try a.instance), (x: x, y: y, w: w, h: h))
-        return ToolResult(lines: try textShot(s, picture: "garden_screenshot"), structured: s.json)
+        let rows = try textShot(s, picture: "garden_screenshot")
+        var structured = s.json
+        structured["rows"] = rows
+        return ToolResult(lines: rows, structured: structured)
     case "garden_console":
         let instance = try Instance(try a.instance)
         let n = try a.int("lines") ?? 50
@@ -1003,6 +1318,7 @@ func callTool(_ params: [String: Any]) throws -> [String: Any] {
     if !tools.contains(where: { $0.name == name }) { throw RPCError(-32602, "no tool named \(name)") }
     let arguments = Arguments(values: params["arguments"] as? [String: Any] ?? [:])
     do {
+        if let no = try graphRefusal(name, arguments) { throw Failure(no) }
         let r = try runTool(name, arguments)
         var content: [[String: Any]] = [["type": "text", "text": r.lines.joined(separator: "\n")]]
         if let p = r.png { content.append(["type": "image", "data": Data(p).base64EncodedString(), "mimeType": "image/png"]) }
@@ -1026,7 +1342,7 @@ let resourceTemplates: [[String: Any]] = [
 
 func resourceList() -> [[String: Any]] {
     var out: [[String: Any]] = []
-    for name in instanceNames() {
+    for name in instanceNames() where servedInstance == nil || servedInstance == name {
         guard let instance = try? Instance(name), let pid = readPid(instance), alive(pid) else { continue }
         out.append(["uri": "garden://\(name)/console", "name": "\(name) console", "mimeType": "text/plain",
                     "description": "the last 200 lines of \(name)'s console"])
@@ -1041,6 +1357,7 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
     let parts = uri.hasPrefix("garden://") ? uri.dropFirst("garden://".count).split(separator: "/", omittingEmptySubsequences: false) : []
     guard parts.count == 2 else { throw RPCError(-32002, "no resource at \(uri): garden://<instance>/console or /tree") }
     let name = String(parts[0])
+    if let only = servedInstance, name != only { throw RPCError(-32002, "no resource at \(uri): this server serves \(only) alone") }
     var text: String
     do {
         switch parts[1] {
@@ -1079,7 +1396,9 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
     + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
     + "exact pixels that neither the tree nor a picture gives; what runs with garden_cells, its printed lines with "
-    + "garden_console, and end the instance with garden_halt. garden_boot with no binaries boots the root its boot space "
+    + "garden_console, and end the instance with garden_halt. A program of the instance's source graph, as it is at a ref or a "
+    + "session with what was not committed yet, is built with garden_build and where, or built and started in one call with "
+    + "garden_run, which names no file of the Mac. garden_boot with no binaries boots the root its boot space "
     + "holds as current. A root is an sv, an init and the compositor, gateway, replicator, source and GPU cell it starts: garden_stage puts "
     + "one in the trial slot, garden_try boots it beside the instance, garden_activate restarts the instance into it and "
     + "declares it good once it is up, and a root that fails twice falls back to good's; garden_roots lists the slots. "
@@ -1090,7 +1409,7 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "cell's end arrives as a log notification. Paths are relative to the repository. Instances share the store image: one at "
     + "a time, unless booted incognito, on a clone of it that the instance throws away, as a test should be. "
     + "Which test apps stay: tests/inputbench stays until a key, with 12 rects of 40x40 at (37i, 53i) that toggle to ff40c080 on a "
-    + "click (1,000 rects after Enter, key 28), and tests/list stays through 25 wheel steps; tests/clicker and tests/typer exit four "
+    + "click (1,000 rects after Enter, key 28), and tests/list stays through its wheel's 25 moves; tests/clicker and tests/typer exit four "
     + "seconds after their first frame, tests/rects, tests/slide, tests/board and tests/framebuffer after their own scripts, and "
     + "tests/hello is a benchmark that runs thirty seconds without drawing. To drive a short-lived app, load it, send the input "
     + "and read the tree in one turn, as parallel tool calls; the server runs them in order."
@@ -1119,7 +1438,8 @@ let standaloneInstructions = "Garden is an operating system in which every app i
     + "fails with the compiler's lines. garden_load the binary garden_build names, with client true for a client of the "
     + "compositor, and garden_tree shows its nodes; after a change, commit, build, garden_stop the cell that runs it, "
     + "since a program with persistent roots is their one writer and a second load of it beside the first is refused, and "
-    + "load it again, which finds the persistent roots of the run before. \(home)/src is the build's copy of the graph, replaced whole at every build, with "
+    + "load it again, which finds the persistent roots of the run before. garden_run builds a program at a ref or a session, "
+    + "work not committed included, and starts it in one call. \(home)/src is the build's copy of the graph, replaced whole at every build, with "
     + "whatever else was put in it: change the source through garden_src, not there. garden_binaries lists the binary cache, which outlives a boot and names a binary "
     + "by the SHA-256 of its bytes, garden_start starts one of its binaries under a label, and garden_push adds a binary file of "
     + "this Mac to it. A cell's end arrives as a log notification."
@@ -1174,7 +1494,7 @@ func handle(_ line: [UInt8]) {
 func endServer() -> Never {
     for name in booted.sorted() {
         do {
-            let c = try connection(name) // the held one: vzrun takes one at a time
+            let c = try connection(name) // the held one
             held.removeValue(forKey: name)
             try halt(c)
             FileHandle.standardError.write("garden mcp: halted \(name) at exit\n".data(using: .utf8)!)
@@ -1185,7 +1505,9 @@ func endServer() -> Never {
     exit(0)
 }
 
-func serveMCP() -> Never {
+func serveMCP(graph: Bool, instance: Instance?) -> Never {
+    graphOnly = graph
+    servedInstance = instance?.name
     exitedHandler = noteExited
     // The host's signal sets the flag and interrupts the poll (no SA_RESTART),
     // and the loop ends the server between requests, never inside one.

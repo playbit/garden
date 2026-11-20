@@ -628,7 +628,7 @@ beyond the source graph of one instance (item 13).
    [docs/m5.md](m5.md).
 6. **M6** Garden from the outside: an agent port carrying typed records,
    a gateway cell with the agent's capabilities, live input, cells
-   loaded and stopped at run time, the inspector over `sv`'s tables
+   loaded, paused and stopped at run time, the inspector over `sv`'s tables
    (cells, capabilities, spaces) and the compositor's scene tree, and
    `garden`, the Mac program that boots instances and speaks MCP for it,
    so that Claude Code drives a running Garden without a screenshot.

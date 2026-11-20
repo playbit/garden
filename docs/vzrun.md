@@ -63,7 +63,7 @@ or for USB.
   `type`, `code`, `value` as `<linux/input.h>` numbers it: `EV_ABS`
   `ABS_X` and `ABS_Y` in 0 to 32767, `EV_KEY` for `BTN_LEFT`, `_RIGHT`,
   `_MIDDLE` and the `KEY_*` codes, `EV_REL` `REL_WHEEL` and `REL_HWHEEL`
-  in steps, each report ended by `EV_SYN`. `sv/input.c` reads the port
+  in pixels of the screen, each report ended by `EV_SYN`. `sv/input.c` reads the port
   as it reads an event device, through the same conversion to
   `struct sys_input`, with the pointer's axes scaled from that range as
   a USB pointer's are; the port is found by its node at boot, so the
@@ -78,13 +78,21 @@ or for USB.
   run's end says how many reports of the pointer
   there were, how many in their busiest second, the same of those
   with a button held, and how often the Mac's pointer was hidden;
-  `scrollWheel` gives steps, a line per step, in the kernel's
-  sense; `keyDown`, `keyUp` and `flagsChanged` give the Mac's virtual
-  key codes, mapped by a table of the US layout's keys to `KEY_*`, the
-  modifiers from `flagsChanged`, and from a press's own flags where
-  they differ, then as the left key. A key the table lacks is dropped and
-  counted. The Mac's repeats are ignored, and nothing in the guest
-  repeats a key that comes through the port.
+  `scrollWheel` gives the distance the content is to move, in pixels
+  of the screen, in the kernel's sense, positive away from the hand: a
+  trackpad's or a Magic Mouse's precise deltas, momentum included, are
+  points, and a notched wheel's lines are the event's point delta, what
+  macOS makes of them, each times the screen's pixels to a point, what
+  is less than a pixel kept for the next event; `keyDown`, `keyUp` and
+  `flagsChanged` give the Mac's virtual key codes, mapped by a table of
+  the US layout's keys to `KEY_*`, the modifiers from `flagsChanged`,
+  and from a press's own flags where they differ, then as the left key.
+  A key the table lacks is dropped and counted. The Mac's repeat of a
+  held key, at the rate the person set, is sent as the record's repeat,
+  value 2, for a key the guest has down; nothing in the guest repeats
+  one. A key pressed with Command reaches the view as any other, with
+  Command's own press before it, and its release too, which the
+  application sends the window itself (the class `Application`).
   The view keeps what the guest has down, the keys and for each
   modifier the key that was said for it, the left one or the right. A
   press is always sent, and a release only for one of those. When the
@@ -581,6 +589,7 @@ none, whatever the Finder shows for it.
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 16 GiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |
+| `licenses/` | the licence of what the app holds that is not ours: Departure Mono's, the OFL, whose glyphs are the kit's font in the home's binary and in the disk's source graph (src/ui/font.g) |
 
 - **The disk** is a store whose boot space holds a root, current and
   good (docs/store.md, "The boot space"): this build's `sv` and init,
@@ -638,7 +647,39 @@ none, whatever the Finder shows for it.
   disk (below), and then runs as if given
   `<Image> <initramfs.cpio> "<the kernel's words>" 2048 4
   disk=<profile>/disk.img display=1 gpu=1 agent=<profile>/garden.sock
-  pid=<profile>/garden.pid`: no share and no binary.
+  service=1 pid=<profile>/garden.pid`: no share and no binary.
+- **The agent service** runs beside the instance, as with every
+  `garden boot` (docs/m6.md 7, `garden agent`): `service=1` has `vzrun`
+  start the `garden` beside it in the bundle, `garden agent`, with its
+  lines in `<profile>/garden.agent.log`, and end it at its exit. It
+  answers Garden Home's threads with Claude Code, found by the person's
+  login shell's PATH, and runs what Home's Run asks for, building with
+  the SDK; with no Claude Code, Home says that no agent is connected,
+  and a thread that waits gets a note that says why. Nothing is set up
+  by the person.
+- **A skill for agents outside**: the bundle holds one, a directory of
+  plain files, `Contents/Resources/skill`, which is `host/macos/skill`
+  with a link beside its `SKILL.md`, `garden`, to the bundle's own
+  program of that name (the Makefile puts both there). At every start
+  the agent service links `~/.agents/skills/garden` to that directory
+  (`linkSkill`, host/macos/cli/skill.swift): when nothing is there, and
+  when a link is there to another Garden.app's skill, which is this app
+  before it was moved or another copy of it; a link to this app's is
+  left as it is, and anything else there, a directory, a file or a
+  link to another place, is a person's and is left alone, which the
+  service's log says; nor is a link made while macOS runs the app from
+  a temporary place, as it does one opened where it was unpacked (App
+  Translocation), since that place is gone when the app quits. The text
+  says what Garden is, that
+  `~/.agents/skills/garden/garden mcp` is an MCP server over stdio and
+  how to add it to Claude Code or to another harness, and the handful
+  of things an agent does with it: list the apps, read source by name,
+  write a program on a thread's session, build and run it, look and
+  give input, and say in the thread what was done; the instructions
+  `garden mcp` gives at `initialize` are the fuller text. It names no
+  path of the app's, so it is the same wherever the app is, and the
+  command an agent was given stays right when the app is moved, once
+  it was opened again.
 - **One `vzrun` to a profile**, from its first look at the disk to its
   end: a record lock on `garden.lock`, which the kernel drops when the
   process ends, however it ends. A second start is refused with an
@@ -696,19 +737,12 @@ none, whatever the Finder shows for it.
   own end of the application at a logout, for each of which `vzrun`
   sends the record `garden halt` sends, a HALT on the agent port, and
   exits when the guest has stopped; the window is there until then. The
-  bridge writes a record to the guest under a lock, so `vzrun`'s goes
-  between two of a connected `garden`'s, never into one; and since the
-  run is ending, `vzrun` ends the connection first and drops what the
-  guest sends from then on, the DONE that answers a record no client
-  sent among it. A client that stalled inside a record cannot keep the
-  run from ending: the gateway reads on to the end of a record it was
-  promised, so what the client left unfinished is filled with zeros
-  before the HALT, up to 16 MiB of it, which the port takes in under
-  half a second; with more left, of a record whose size a client may
-  put at 4 GiB, the guest cannot be asked in time, and `vzrun` ends the
-  run at once as a cut of the power ends it, with the reason in the
-  console and status 3, whether the client stalled before the Quit or
-  left its record unfinished and went. A guest that
+  bridge writes a record to the guest whole, under a lock, and a
+  client's records reach the guest only whole (docs/m6.md 2), so
+  `vzrun`'s HALT goes between two records, never into one, and at once,
+  whatever turn is in the guest; since the run is ending, `vzrun` ends
+  every connection first and drops what the guest sends from then on,
+  the DONE that answers a record no client sent among it. A guest that
   has not stopped ten seconds after it was asked is not going to: the
   run is ended then as a cut of the power ends it, which the store is
   made for, the console says so, and the status is 3. A run that was
@@ -776,9 +810,10 @@ none, whatever the Finder shows for it.
   so that no link a person put in the last one is written through, and
   runs the SDK's `build-app.sh` on it, which writes the binary into
   `<profile>/_build/apps`, or `_build/tests`: about a third of a
-  second on an M5 Max, the export of every file some 35 ms of it. The instance holds
-  one connection at a time and the server makes one call at a time, so
-  two builds never share the directory. `<profile>/src` is the build's,
+  second on an M5 Max, the export of every file some 35 ms of it. Two builds never
+  share the directory: each takes its lock (`src.lock`) for the export
+  and the build, since garden processes run side by side on one
+  instance. `<profile>/src` is the build's,
   written again at every build: the source is changed through
   `garden_src`, which the agent is told. A program that does not check
   never reaches `main`: the graph refuses the commit with the

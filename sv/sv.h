@@ -197,13 +197,18 @@ uint64_t sv_thread(void);
  * due begins now; its event may be what a waiter waits for, and the flush
  * thread looks again), or every live cell waits for a message nobody can
  * send, a deadlock, and sv says so (docs/m3.md 2). Called at every WAIT
- * that parks: whether a cell can run is a count sv_cell_state_set keeps,
- * not a walk of the table. */
+ * that parks and by a paused cell's thread before it sleeps: whether a
+ * cell can run is a count sv_cell_state_set keeps, less the cells asleep
+ * for a pause (sv_cell_park), not a walk of the table. */
 void sv_cell_stopped(void);
 /* c's state becomes state: the one place a cell's state is written, so
  * that the cells in CELL_RUNNABLE and in CELL_WAITING are counted
  * (sv_cell_stopped). Under the lock. */
 void sv_cell_state_set(struct cell* c, enum cell_state state);
+/* c, runnable and paused, has its thread asleep for the pause (parked),
+ * or no longer, resumed or stopped: counted as a cell that cannot run
+ * (cell/sys.h, "Pausing a cell"). Under the lock. */
+void sv_cell_park(struct cell* c, bool parked);
 
 #define SV_EXIT_CELL_DEAD 1
 #define SV_EXIT_SV_ERROR  2

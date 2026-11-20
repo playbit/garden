@@ -8,7 +8,8 @@
  * the rest are its
  * clients, with a GPU's cell and no compositor they are that cell's, with both the compositor is
  * the GPU's cell's one client (docs/m7.md 7), and under a replicator
- * every cell is an owner. Then it hears every cell's end from sv and tells the compositor, the
+ * every cell is an owner; the home, home=, gets a Channel to the gateway, the one cell beside it
+ * that does (start_home). Then it hears every cell's end from sv and tells the compositor, the
  * gateway, the replicator and the GPU's cell, and serves the gateway's requests
  * (cell/init.h): stops, halts, and the binary cache of docs/source.md 9,
  * kept in init's default store (docs/store.md, "The binary cache"), with
@@ -23,7 +24,8 @@
  * every cell it started has ended and there is no gateway, with the first
  * nonzero code it heard; a role cell that ends badly ends the run. A
  * message goes on a Channel only after the end that receives it has moved
- * to its cell, and init is counted with no credit on every end it makes
+ * to its cell, but for the home's two, queued before its start
+ * (start_home), and init is counted with no credit on every end it makes
  * for others: it never takes their messages. An EXITED names the cell by
  * slot and incarnation, so that one that comes after the slot was reused
  * is not taken for the new cell's; a START that gets a slot whose last
@@ -88,10 +90,12 @@ static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs
 static int64_t       compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
 static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) */
-static int64_t       home_cell = NONE;   /* a root's home (root_images): the compositor's client */
-                                         /* that is on screen when nothing else is */
+static int64_t       home_cell = NONE;   /* the home, home=: the compositor's client that is on */
+                                         /* screen when nothing else is (start_home) */
 static int64_t source_end;               /* the gateway's end of the source cell's Channel */
-#define ROLES 6                          /* compositor, gateway, peer, replicator, gpu, source */
+static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
+                             /* sent (start_gateway, start_home) */
+#define ROLES 6              /* compositor, gateway, peer, replicator, gpu, source */
 static int64_t to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                   /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
@@ -364,7 +368,11 @@ static int64_t finish(
     drop(e0);
     drop(o1); /* not sent, or no replicator left to send it to */
     if (r < 0) {
-        (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)k, 0, 0, 0, 0);
+        /* The cell just started, by its incarnation: one that ended already
+         * left its slot to whoever sv started there next, a spawned cell
+         * among them, which is not init's to stop. The low 32 bits init
+         * keeps are the whole of it for a slot's first 2^32 cells. */
+        (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)k, (uint64_t)inc, 0, 0, 0);
         return r;
     }
     if (is_client) {
@@ -505,6 +513,7 @@ static void roles(void) {
     replicator = role("replicator=");
     gpu_cell = role("gpu=");
     source_cell = role("source=");
+    home_cell = role("home="); /* a root's too, as root_binaries wrote the words */
     if (source_cell != NONE) { /* its label, before system_labels takes the names (start_source) */
         memset(binaries[source_cell].path, 0, sizeof binaries[source_cell].path);
         memcpy(binaries[source_cell].path, "source", 6);
@@ -516,12 +525,18 @@ static void roles(void) {
                 fail("one cell named for two roles");
             }
         }
+        if (r[i] != NONE && r[i] == home_cell) {
+            fail("one cell named for two roles");
+        }
     }
     if (peer_cell != NONE && replicator != NONE) {
         fail("peer= and replicator=: one peer port");
     }
     if (source_cell != NONE && gateway == NONE) {
         fail("source= without gateway=: nothing would ask the source cell anything");
+    }
+    if (home_cell != NONE && compositor == NONE) {
+        fail("home= without compositor=: a home is the compositor's client");
     }
     if ((gateway != NONE && agent == 0) || ((peer_cell != NONE || replicator != NONE) && peer == 0)
         || (gpu_cell != NONE && (gpu == 0 || gpu_ring == 0)))
@@ -646,7 +661,9 @@ static int plain(int64_t k) {
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
- * messages before the clients start, so that it knows them all at once.
+ * messages before the clients start, so that it knows them all at once,
+ * the home's with SCENE_CLIENT_HOME (cell/scene.h), the one client that
+ * has the whole display.
  * On a line with a GPU's cell its DISPLAY says so and its end of the
  * Channel to that cell follows the Input and the tree, before the first
  * client, so before anything it could draw for: it is that cell's
@@ -678,7 +695,8 @@ static void start_compositor(void) {
         if (plain(k)) {
             int64_t e0;
             pair_or_fail(&e0, &client_boot[k]);
-            tell_or_fail(to_compositor, SYS_BOOT_CLIENT, k, 0, binaries[k].path, e0);
+            uint32_t flags = k == home_cell ? SCENE_CLIENT_HOME : 0;
+            tell_or_fail(to_compositor, SYS_BOOT_CLIENT, k, flags, binaries[k].path, e0);
         }
     }
 }
@@ -724,6 +742,22 @@ static void start_gateway(void) {
     if (source_end != 0) {
         tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
         source_end = 0;
+    }
+    /* A root's home: a Channel between it and the gateway, the gateway's
+     * end as a CLIENT naming the home, which the gateway serves as it
+     * serves the agent port (apps/gateway.c); the home's end waits for
+     * the home's start (start_home). Depth half the queue: the home may
+     * ask that many times before a send of its waits, and past that many
+     * messages to the home not taken yet, each is a pending send of the
+     * gateway's whose TAKEN says that the home took one, so that a full
+     * queue always has a TAKEN coming. No other cell gets such a
+     * Channel. */
+    if (home_cell != NONE) {
+        int64_t mine;
+        if (pair_of(SYS_CHANNEL_DEPTH / 2, &mine, &home_gateway) < 0) {
+            fail("CHANNEL_CREATE");
+        }
+        tell_or_fail(to_gateway, SYS_BOOT_CLIENT, home_cell, 0, binaries[home_cell].path, mine);
     }
     tell_or_fail(to_gateway, SYS_BOOT_AGENT, gateway, 0, NULL, agent);
     agent = input_write = tree_read = 0;
@@ -780,6 +814,49 @@ static void start_gpu(void) {
     gpu_compositor = 0;
 }
 
+/* The home, home= of a root's line or a test run's (src/gateway.g): a client of the compositor
+ * whose boot capability is a boot Channel of init's, as a role's is, since a program in the
+ * language takes capabilities only in a message typed to hold them and its boot endpoint has one
+ * type (docs/lang.md 4). Two CLIENT messages come on it, each a Channel's end as a clone with SEND
+ * and one with RECV: the first names the compositor, the home's end of its Channel to it, which a
+ * client of a test run holds as its boot capability; the second names the gateway, the home's end
+ * of its Channel to it (start_gateway), or no cell and no capability when there is no gateway. Init
+ * then drops its end, which never takes: what the home sends on its boot endpoint is refused.
+ * Both are sent before the start, into the queue of the cell's end, on which init is counted with
+ * no credit so that it never takes them, as sv gives init a port's end (sv/main.c, give_port):
+ * the home finds them there at its first instruction, and a cell that finds none is no home
+ * (gateway.open). A start sv refuses drops the end with them, and the capabilities they hold. */
+static void start_home(void) {
+    if (to_compositor == 0) {
+        fail("a home without a compositor, whose client it is");
+    }
+    int64_t child;
+    int64_t mine = boot_channel(&child);
+    if (uncounted(child) < 0) {
+        fail("MSG_RECV with no credit on a home's boot endpoint");
+    }
+    int64_t compositor_end = client_boot[home_cell];
+    client_boot[home_cell] = 0;
+    tell_or_fail(mine, SYS_BOOT_CLIENT, compositor, 0, binaries[compositor].path, compositor_end);
+    tell_or_fail(
+        mine,
+        SYS_BOOT_CLIENT,
+        home_gateway != 0 ? gateway : NONE,
+        0,
+        home_gateway != 0 ? binaries[gateway].path : NULL,
+        home_gateway);
+    home_gateway = 0;
+    drop(mine);
+    start_binary(home_cell, SYS_CELL_CLIENT, child);
+    if (cell_of(home_cell) == NULL) { /* sv refused it, busy, as start_binary said */
+        return;
+    }
+    say_cell(
+        home_cell,
+        gateway != NONE ? "is the home: the compositor's client, with a Channel to the gateway"
+                        : "is the home: the compositor's client, with no gateway");
+}
+
 static void wire(void) {
     if (compositor != NONE && gateway != NONE) {
         tree = cell_mem_create(SYS_TREE_SIZE);
@@ -821,7 +898,9 @@ static void wire(void) {
         SAY("init: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
     }
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
-        if (plain(k)) {
+        if (plain(k) && k == home_cell) {
+            start_home();
+        } else if (plain(k)) {
             start_binary(k, to_compositor != 0 ? SYS_CELL_CLIENT : 0, client_boot[k]);
             client_boot[k] = 0;
         }
@@ -1611,10 +1690,10 @@ static int64_t pin_request(const struct init_request* q) {
 /* ---- The boot space (docs/store.md, "The boot space") ----------------- */
 
 /* A root's line names these roles; in a boot from the boot space each runs
- * under its label in the slot of its index. The last is no role of a test
- * run's line: home= names the binary that is on screen when nothing else
- * is (src/apps/home.g), a binary without a role, which is the compositor's
- * client as such a binary of a test run is (plain). */
+ * under its label in the slot of its index. The last, home=, names the
+ * binary that is on screen when nothing else is (src/apps/home.g), the
+ * compositor's client as a plain binary is, with a Channel to the gateway
+ * (start_home); a test run's line names it with the same word. */
 #define ROOT_ROLES 6
 static const char* const root_keys[ROOT_ROLES] = {
     "compositor=", "gateway=", "replicator=", "source=", "gpu=", "home="
@@ -1738,10 +1817,6 @@ static void root_binaries(void) {
         memcpy(binaries[k].path, root_labels[k], length(root_labels[k], 16) + 1);
         binaries[k].object = (uint8_t)(o + 1);
         binary_count++;
-        if (k == ROLE_HOME) {
-            home_cell = k; /* no word: a binary without a role, wired as one (plain) */
-            continue;
-        }
         memcpy(words + n, root_keys[k], length(root_keys[k], 16));
         n += length(root_keys[k], 16);
         words[n++] = (char)('0' + k);
@@ -2248,10 +2323,10 @@ static int64_t park(
             return 0;
         }
     }
-    (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)c->index, 0, 0, 0, 0);
+    (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)c->index, (uint64_t)inc, 0, 0, 0);
     drop(e0);
     drop(o1);
-    return SYS_E_FULL;
+    return SYS_E_FULL; /* the cell just started stopped, by its incarnation (finish_start) */
 }
 
 /* START's checks before anything is made, then its binary object: its
@@ -2333,6 +2408,16 @@ static int64_t start_request(const struct init_request* q, int* later) {
     return finish_start(c, q->flags, inc, e0, o1, q->name, (uint32_t)o);
 }
 
+/* Whether cell holds a role of the root's that the gateway may neither
+ * stop nor pause: the compositor, the gateway, the replicator, the GPU's
+ * cell, the source cell or the home. */
+static int holds_role(uint64_t cell) {
+    int64_t c = (int64_t)cell;
+    return c >= 0
+        && (c == compositor || c == gateway || c == replicator || c == gpu_cell || c == source_cell
+            || c == home_cell);
+}
+
 /* Whether the fields the request's kind does not use are zero, and a used
  * name's bytes after its NUL (cell/init.h). */
 static int request_fields(const struct init_request* q) {
@@ -2341,7 +2426,9 @@ static int request_fields(const struct init_request* q) {
     int      uses_name = k == INIT_START || k == INIT_PIN || k == INIT_UNPIN || k == INIT_STAGE;
     int      uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_ACTIVATE;
     uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
-    return (k == INIT_START || q->flags == 0) && (k == INIT_STOP || q->cell == 0)
+    return (k == INIT_START || q->flags == 0)
+        && (k == INIT_STOP || k == INIT_PAUSE || k == INIT_RESUME
+            || (q->cell | q->incarnation) == 0)
         && (k == INIT_PUSH || k == INIT_START || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
         && (k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
@@ -2374,13 +2461,21 @@ static void request(const struct sys_event* e) {
     switch (request_fields(&q) ? q.kind : 0) {
         case INIT_START: result = start_request(&q, &later); break;
         case INIT_STOP:
-            if ((int64_t)q.cell != compositor && (int64_t)q.cell != gateway
-                && (int64_t)q.cell != replicator && (int64_t)q.cell != gpu_cell
-                && (int64_t)q.cell != source_cell && (int64_t)q.cell != home_cell)
-            {
-                result = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, q.cell, 0, 0, 0, 0);
+            result = INIT_E_ROLE; /* what runs the system ends with the run */
+            if (!holds_role(q.cell)) {
+                result = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, q.cell, q.incarnation, 0, 0, 0);
             }
             break;
+        case INIT_PAUSE:
+        case INIT_RESUME: {
+            uint64_t how = q.kind == INIT_PAUSE ? SYS_PAUSE : SYS_RESUME;
+            result = INIT_E_ROLE; /* what runs the system, init among it */
+            if (!holds_role(q.cell) && q.cell != self_index) {
+                result = hcall(
+                    SYS_OP_CELL_PAUSE, (uint64_t)system_, q.cell, how, q.incarnation, 0, 0);
+            }
+            break;
+        }
         case INIT_HALT:
             commit_if_dirty();
             hcall(SYS_OP_HALT, (uint64_t)system_, 0, 0, 0, 0, 0);

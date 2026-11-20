@@ -31,7 +31,7 @@ fi
 # eighth of it a slot's share, so a test that grows a cell past a GiB
 # asks for a larger machine (tests/grown.c). Everything else
 # is a binary to run as a cell. A line with a role word (compositor=,
-# gateway=, peer=, replicator=, gpu=, source=) gets init last, _build/apps/init.bin, and
+# gateway=, peer=, replicator=, gpu=, source=, home=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles
 # (docs/source.md 8), and every index typed is the cell's.
 options=""
@@ -45,7 +45,7 @@ for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
-  compositor=* | gateway=* | source=*)
+  compositor=* | gateway=* | source=* | home=*)
     roles=1
     options="$options $arg" ;;
   peer=* | replicator=*)

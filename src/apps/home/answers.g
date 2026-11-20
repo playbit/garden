@@ -1,0 +1,171 @@
+-- apps.home.answers: Home's answers to the thread requests an agent outside
+-- asks of the agent port and the gateway sends on (src/gateway.g, "Home's
+-- threads"; docs/home.md 3), from the store of threads in apps.home.data.
+-- Each is served at once, from the tables, with nothing asked of the
+-- gateway meanwhile: the gateway holds Home's own requests until the
+-- answer's DONE, so a wait for one would never end. A request Home cannot
+-- serve, a thread that is none, a Say on main or stable, a name or a
+-- summary too long, is answered with DONE -1 (SYS_E_INVALID).
+--
+--   THREADS       a THREAD a thread, its number, state, messages, how many
+--                 of the person's wait for an agent, name, summary, ref
+--                 (data.refname), session (data.sessionname) and the branch
+--                 it was started from (Thread.origin); DONE with the count
+--   THREAD_READ   the thread's messages from the first asked, as many as
+--                 asked at most; DONE with the number after the last sent
+--   THREAD_SAY    an agent's message or a note appended and the store
+--                 committed, the thread's changes asked again after an
+--                 agent's; DONE with the message's number in the thread, or
+--                 -1 when the store has no room, which the panel says
+--   THREAD_SET    the thread's name, 1 to 63 bytes, or its summary, at most
+--                 255, kept; or, kept nowhere, the agent that answers the
+--                 threads, at most 31 bytes, which a thread's first note
+--                 names once the agent answered there, or what the agent
+--                 does in an open thread now, at most 127, which the foot
+--                 of its conversation says; either empty for none; DONE 0
+--
+-- The agent and the activities are what the agents' side says, from the
+-- moment it says it until it says otherwise, and not kept: Home started
+-- again knows of no agent until one is named again.
+
+fn serve g ref gateway.Gateway, a gateway.Asked = {
+  match a {
+    gateway.Threads => threads g
+    gateway.Read q => read g q
+    gateway.Say q text => say g q text
+    gateway.Set q text => set g q text
+  }
+}
+
+-- Every thread as a THREAD, then DONE with the count.
+fn threads g ref gateway.Gateway = {
+  for t in 0..data.threads.len {
+    let th = data.threads[t]
+    let r = data.refname t
+    let s = data.sessionname t
+    if !gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 (data.waiting t)) th.name th.summary r s th.origin then print "home: thread " t " was not sent to the gateway\n"
+  }
+  done g gateway.THREADS data.threads.len
+}
+
+-- A thread's state as the gateway says it (THREAD_*).
+fn state s int -> u32 = if s == data.BRANCH then gateway.THREAD_BRANCH else if s == data.OPEN then gateway.THREAD_OPEN else if s == data.LANDED then gateway.THREAD_LANDED else gateway.THREAD_DISCARDED
+
+-- A message's author as the gateway says it (WHO_*).
+fn who w int -> u32 = if w == data.AGENT then gateway.WHO_AGENT else if w == data.NOTE then gateway.WHO_NOTE else if w == data.CARD then gateway.WHO_CARD else gateway.WHO_PERSON
+
+-- The thread's messages from q.first, q.max at most, each its number in
+-- the thread, then DONE with the number after the last sent.
+-- The number after the last message sent, or, when none was, the
+-- number a next read starts at: the first asked for, but never past the
+-- thread's end, so that a reader who asked too far finds what comes.
+fn read g ref gateway.Gateway, q gateway.ThreadRead = {
+  let t = int q.thread
+  if t >= data.threads.len then {
+    done g gateway.THREAD_READ (-1)
+    return
+  }
+  var sequence = 0
+  var sent = 0
+  for m in 0..data.messages.len {
+    if data.messages[m].thread == t then {
+      if sequence >= int q.first && sent < int q.max then {
+        let g2 = data.messages[m]
+        if !gateway.threadmessage g q.thread (u32 sequence) (who g2.who) g2.author (data.text m) then print "home: message " sequence " of thread " t " was not sent to the gateway\n"
+        sent = sent + 1
+      }
+      sequence = sequence + 1
+    }
+  }
+  done g gateway.THREAD_READ (if sent > 0 then int q.first + sent else look.min (int q.first) sequence)
+}
+
+-- An agent's message or a note appended to an open or archived thread,
+-- under the author's name, "Agent" for an agent that gave none.
+-- An author's name is at most 31 bytes, what a THREAD_MESSAGE's field
+-- holds before its zero (gateway.threadmessage).
+fn say g ref gateway.Gateway, q gateway.ThreadSay, text str = {
+  let t = int q.thread
+  if t >= data.threads.len || data.threads[t].state == data.BRANCH || q.who != gateway.WHO_AGENT && q.who != gateway.WHO_NOTE then {
+    done g gateway.THREAD_SAY (-1)
+    return
+  }
+  let n = data.count t
+  let w = if q.who == gateway.WHO_AGENT then data.AGENT else data.NOTE
+  var author = buffer 32 byte
+  for c in gateway.authorname q { push author c }
+  if !oneline author[0..author.len] || author.len > 31 then {
+    done g gateway.THREAD_SAY (-1)
+    return
+  }
+  if author.len == 0 then for c in if w == data.AGENT then "Agent" else "Home" { push author c }
+  if !data.post t w 0 author text then {
+    print "home: a message of thread " t " was refused: the store is full\n"
+    done g gateway.THREAD_SAY (-1)
+    ui.again ()
+    return
+  }
+  data.save ()
+  if w == data.AGENT then data.rediff t
+  ui.again ()
+  done g gateway.THREAD_SAY n
+}
+
+-- Whether s is one line: no control character in it. A thread's name,
+-- its summary and a message's author are each shown in a line, here and
+-- by garden thread list, so none may hold a newline.
+fn oneline s str -> bool = {
+  for c in s { if c < 32 || c == 127 then return false }
+  true
+}
+
+-- A thread's name or summary set, or the agent or a thread's activity.
+fn set g ref gateway.Gateway, q gateway.ThreadSet, text str = {
+  let t = int q.thread
+  if q.which == gateway.THREAD_AGENT || q.which == gateway.THREAD_ACTIVITY then {
+    told g q text
+    return
+  }
+  let name = q.which == gateway.THREAD_NAME
+  let ok = t < data.threads.len && data.threads[t].state != data.BRANCH && text.len > 0 && oneline text && (name && text.len < 64 || q.which == gateway.THREAD_SUMMARY && text.len < 256)
+  if !ok then {
+    done g gateway.THREAD_SET (-1)
+    return
+  }
+  if name then {
+    data.threads[t].name = buffer 64 byte
+    data.add (ref data.threads[t].name) text
+  } else {
+    data.threads[t].summary = buffer 256 byte
+    data.addsummary (ref data.threads[t].summary) text
+  }
+  data.save ()
+  ui.again ()
+  done g gateway.THREAD_SET 0
+}
+
+-- The agent named, on thread 0, or an open thread's activity, each one
+-- line and empty for none; the window described anew when it changed. An
+-- activity is cleared for any thread, so that one whose thread was merged
+-- or discarded under the agent can still be taken away.
+fn told g ref gateway.Gateway, q gateway.ThreadSet, text str = {
+  let t = int q.thread
+  let agent = q.which == gateway.THREAD_AGENT
+  let ok = oneline text && (agent && t == 0 && text.len < 32 || !agent && t < data.threads.len && (text.len == 0 || data.threads[t].state == data.OPEN) && text.len < 128)
+  if !ok then {
+    done g gateway.THREAD_SET (-1)
+    return
+  }
+  if agent && !data.same data.agent text then {
+    data.agent = buffer 64 byte
+    data.add (ref data.agent) text
+    ui.again ()
+  } else if !agent && !data.same data.activity[t] text then {
+    data.activity[t] = buffer 128 byte
+    data.add128 (ref data.activity[t]) text
+    ui.again ()
+  }
+  done g gateway.THREAD_SET 0
+}
+
+fn done g ref gateway.Gateway, request u32, result int = if !gateway.finish g request result then print "home: the answer to a thread request was not sent: the gateway is gone\n"

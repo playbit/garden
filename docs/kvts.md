@@ -86,9 +86,8 @@ flowchart LR
   back-pressure. `sv` copies bytes and knows no frame. This is
   docs/m6.md 2 with a second port; sv/port.c is the code for both.
 - **The link.** `vzrun peer=<socket>` listens on a Unix socket for the
-  port, one connection at a time, a thread each way, as `agent=` does,
-  but holds the guest's bytes until a connection comes where the agent's
-  drops them: what a cell sends its peer must reach it. `garden link <a>
+  port, one connection at a time, a thread each way, and holds the
+  guest's bytes until a connection comes: what a cell sends its peer must reach it. `garden link <a>
   <b>` connects to both instances' peer sockets and copies bytes between
   them until a cell of each has exited, which their gateways report on
   the agent sockets the link holds meanwhile, or its time is up (`-w`,

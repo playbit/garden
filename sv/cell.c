@@ -360,7 +360,10 @@ static void fresh_state(struct cell* c, uint32_t index) {
     if (c->index != index || c->stack == NULL || c->windows == NULL) {
         sv_die("bug: a cell in a slot that was not made, or made with another index");
     }
-    c->incarnation++;   /* a Cell capability to the last cell here is inert now */
+    c->incarnation++; /* a Cell capability to the last cell here is inert now */
+    if (c->incarnation == 0) {
+        sv_die("bug: a slot's incarnation went round to 0, which names any cell (CELL_STOP)");
+    }
     c->charged = index; /* its own slot's share; sv_cell_spawn names the spawner's */
     if (c->deliver_queued || c->deliver_next != NULL) {
         sv_die("bug: a cell made in a slot that a delivery has queued");
@@ -371,8 +374,9 @@ static void fresh_state(struct cell* c, uint32_t index) {
     if (c->space_window_top != 0) {
         sv_die("bug: a cell made in a slot whose last cell's space windows are counted still");
     }
-    sv_cell_state_set(c, CELL_RUNNABLE);
+    sv_cell_state_set(c, CELL_RUNNABLE); /* which refuses a slot whose thread is parked */
     c->stopping = 0;
+    c->paused = false; /* the last cell's, ended paused */
     c->pending = 0;
     c->pull_refused = 0;
     c->send_refused = 0;
@@ -1019,6 +1023,7 @@ static struct {
     uint64_t holder_refused;   /* hand-offs not taken because one was */
     uint64_t large_ended;      /* lends ended by the borrowed cell's map of a large object */
     uint64_t large_refused;    /* hand-offs not taken because the cell to run maps one */
+    uint64_t paused_ended;     /* lends ended by a pause of the cell lent to */
 } handoffs;
 
 /* May c's thread run k's vCPU? The two Decisions above. */
@@ -1927,9 +1932,10 @@ static void deliver_one(struct cell* c) {
  * one makes the doorbell a fan-out: both wake, and so does every later one.
  * Never put off: a cell that lends its thread, which is not asleep and is
  * kicked (cell_wake), and a cell on a borrowed thread, which that thread
- * finds runnable again at its next turn (lend_turn). */
+ * finds runnable again at its next turn (lend_turn). A paused cell stays
+ * in WAIT, its events on its queue, until it is resumed (cell_pause). */
 static void wake_if_waiting(struct cell* k) {
-    if (k->state != CELL_WAITING || k->cq_head == k->ring->cq_tail) {
+    if (k->state != CELL_WAITING || k->paused || k->cq_head == k->ring->cq_tail) {
         return;
     }
     sv_cell_state_set(k, CELL_RUNNABLE);
@@ -2753,9 +2759,23 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     return r;
 }
 
-/* CELL_STOP (docs/m6.md 5): by the System's holder of WRITE. */
+/* Whether the cell in slot index is of incarnation, 0 being any: what the
+ * System's holder names a cell by, from the inspector's record, so that a
+ * stop or a pause asked from a record never reaches a cell that started in
+ * the slot after it (cell/sys.h, CELL_STOP). The slot's count is whole and
+ * from 1 once a cell ran there; a slot no cell ran in is no running cell,
+ * whatever is asked. */
+static bool cell_is(uint64_t index, uint64_t incarnation) {
+    if (index >= sv_cell_count) {
+        return false;
+    }
+    return incarnation == 0 || sv_cell(index)->incarnation == incarnation;
+}
+
+/* CELL_STOP (docs/m6.md 5): by the System's holder of WRITE, of the cell
+ * in slot b if it is of incarnation c, or of any with c = 0. */
 static int64_t op_cell_stop(struct cell* c, const struct sys_slot* s) {
-    if ((s->c | s->d | s->e | s->f) != 0) {
+    if ((s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
     struct cap* sys = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
@@ -2765,7 +2785,107 @@ static int64_t op_cell_stop(struct cell* c, const struct sys_slot* s) {
     if ((sys->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
+    if (!cell_is(s->b, s->c)) {
+        return SYS_E_INVALID; /* no such slot, or the cell named ended: the slot's is another */
+    }
     return sv_cell_stop(s->b);
+}
+
+/* k paused or resumed (cell/sys.h, "Pausing a cell"), by another cell
+ * that may end it. Paused, a runnable cell is kicked as a stop kicks it
+ * (sv_cell_stop): out of KVM_RUN on whichever thread runs its vCPU, its
+ * own or a borrower's, which gives it back (lend_turn), and its own
+ * thread parks it (cell_thread); a waiting one stays in WAIT
+ * (wake_if_waiting). Resumed, the kick is taken back, a stop's never
+ * being among them, and the cell runs; a waiting one with events is
+ * woken as an event would have woken it, which may hand it the
+ * resumer's thread (serve). */
+static int64_t cell_pause(struct cell* k, bool pause) {
+    if ((k->state != CELL_RUNNABLE && k->state != CELL_WAITING) || k->stopping) {
+        return SYS_E_INVALID; /* not running, or about to end */
+    }
+    if (k->paused == pause) {
+        return 1;
+    }
+    k->paused = pause;
+    if (!pause) {
+        say(k, "resumed\n");
+    } else if (k->borrower != NULL || k->lent != NULL) { /* the hand-off: which side */
+        say(k,
+            k->borrower != NULL
+                ? "paused while running on cell "
+                : "paused in WAIT, lent to cell ");
+        print_u64(SV_STDERR, k->borrower != NULL ? k->borrower->index : k->lent->index);
+        print_str(SV_STDERR, k->borrower != NULL ? "'s thread\n" : "\n");
+    } else {
+        say(k, k->state == CELL_RUNNABLE ? "paused while running\n" : "paused in WAIT\n");
+    }
+    if (pause) {
+        if (k->state == CELL_RUNNABLE) {
+            cell_kick(k);
+        }
+        if (k->pause_parked) {
+            sv_die("bug: a cell parked for a pause it was not under");
+        }
+        return 0;
+    }
+    if (k->pause_parked) {
+        sv_cell_park(k, false); /* runnable from here, for the deadlock rule */
+    }
+    if (k->borrower == NULL) {
+        /* The pause's kick, which stays on a cell that parked in WAIT
+         * after it too; on a borrowed thread the lend's turn takes it
+         * back (lend_turn), and the kicks it may hold besides are for
+         * that thread. */
+        vm_unkick(&k->vm);
+    }
+    if (k->state == CELL_RUNNABLE) {
+        cell_wake(k);
+    } else {
+        wake_if_waiting(k);
+    }
+    if (k->paused || k->pause_parked) {
+        sv_die("bug: a resumed cell still paused");
+    }
+    return 0;
+}
+
+/* CELL_PAUSE: by the holder of the cell's Cell capability, or the System's
+ * holder of WRITE by index and incarnation d, 0 for any, init's own cell
+ * refused as CELL_STOP refuses it; never by the cell itself. */
+static int64_t op_cell_pause(struct cell* c, const struct sys_slot* s) {
+    if ((s->e | s->f) != 0 || (s->c != SYS_PAUSE && s->c != SYS_RESUME)) {
+        return SYS_E_INVALID;
+    }
+    struct cap* h = cap_lookup(&c->caps, s->a, 0);
+    if (h == NULL) {
+        return SYS_E_INVALID;
+    }
+    const struct object* o = object_at(h->object);
+    struct cell*         k;
+    if (o->kind == SYS_OBJ_SYSTEM) {
+        if ((h->rights & SYS_RIGHT_WRITE) == 0) {
+            return SYS_E_RIGHTS;
+        }
+        if (!cell_is(s->b, s->d) || sv_cell(s->b) == sv_init_cell) {
+            return SYS_E_INVALID; /* the cell named ended: the slot's is another (CELL_STOP) */
+        }
+        k = sv_cell(s->b);
+    } else if (o->kind == SYS_OBJ_CELL) {
+        if ((h->rights & SYS_RIGHT_WRITE) == 0) {
+            return SYS_E_RIGHTS;
+        }
+        if ((s->b | s->d) != 0 || sv_cell(o->cell)->incarnation != o->incarnation) {
+            return SYS_E_INVALID; /* the capability of a cell that ended is inert */
+        }
+        k = sv_cell(o->cell);
+    } else {
+        return SYS_E_INVALID;
+    }
+    if (k == c) {
+        return SYS_E_INVALID;
+    }
+    return cell_pause(k, s->c == SYS_PAUSE);
 }
 
 /* INSPECT (docs/m6.md 6): the records of what d names, into the cell's
@@ -3025,6 +3145,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_INPUT_WRITE:     return op_input_write(c, s);
         case SYS_OP_CELL_START:      return op_cell_start(c, s);
         case SYS_OP_CELL_STOP:       return op_cell_stop(c, s);
+        case SYS_OP_CELL_PAUSE:      return op_cell_pause(c, s);
         case SYS_OP_INSPECT:         return op_inspect(c, s);
         default:                     return SYS_E_UNSUPPORTED;
     }
@@ -3144,8 +3265,8 @@ static void serve(struct cell* c) {
     if (k->state != CELL_RUNNABLE || k->lent != NULL || k->borrower != NULL) {
         sv_die("bug: a cell whose wake was put off is not asleep and runnable");
     }
-    if (c->state != CELL_WAITING || c->stopping || k->stopping) {
-        cell_wake(k);
+    if (c->state != CELL_WAITING || c->stopping || k->stopping || k->paused) {
+        cell_wake(k); /* paused by a slot after the one that woke it: its thread parks it */
         return;
     }
     if (!lend_allowed(c, k)) {
@@ -3834,7 +3955,8 @@ static void lend_finish(struct cell* c) {
 
 /* One turn of c's thread while it is lent to k: it runs k as k's own
  * thread would, for as long as c waits, k can run, neither is to stop
- * (c's own stop is seen before this, at the top of its thread's loop) and
+ * (c's own stop is seen before this, at the top of its thread's loop), k
+ * is not paused (c may be: it waits either way, cell/sys.h) and
  * the two may share a thread. Each is looked at again here every turn,
  * under the lock, and whoever changes one from another thread kicks this
  * one out of KVM_RUN (cell_wake, cell_kick, holder_changed), so the lend
@@ -3844,6 +3966,11 @@ static void lend_turn(struct cell* c) {
     struct cell* k = c->lent;
     if (k->stopping) {
         handoffs.borrowed_stopped++;
+        lend_end(c);
+        return;
+    }
+    if (k->paused) {
+        handoffs.paused_ended++; /* k's own thread parks it (cell_thread) */
         lend_end(c);
         return;
     }
@@ -3903,6 +4030,18 @@ static _Noreturn void cell_thread(struct cell* c) {
             if (c->state != CELL_RUNNABLE) {
                 cell_sleep(c);
             }
+            continue;
+        }
+        if (c->paused) {
+            /* CELL_PAUSE: out of KVM_RUN by its kick, or never in it. The
+             * thread sleeps, counted as one whose cell cannot run, until a
+             * resume or a stop clears the count and wakes it (cell_pause,
+             * sv_cell_stop); woken for another reason, it sleeps again. */
+            if (!c->pause_parked) {
+                sv_cell_park(c, true);
+            }
+            sv_cell_stopped(); /* a deadlock ends the run */
+            cell_sleep(c);
             continue;
         }
         cell_turn(c);
@@ -4057,6 +4196,11 @@ void cell_report(void) {
         print_str(SV_STDERR, " refused and ");
         print_u64(SV_STDERR, handoffs.large_ended);
         print_str(SV_STDERR, " ended for a cell that maps a large Memory object");
+    }
+    if (handoffs.paused_ended != 0) {
+        print_str(SV_STDERR, "; ");
+        print_u64(SV_STDERR, handoffs.paused_ended);
+        print_str(SV_STDERR, " ended by a pause of the borrowed cell");
     }
     print_str(SV_STDERR, "\n");
 }

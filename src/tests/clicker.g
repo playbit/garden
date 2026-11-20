@@ -75,7 +75,7 @@ fn pointer ring view byte, p scene.Pointer = {
   pointers = pointers + 1
   print CLICKER "pointer " (what p.what) " node " p.node " at " p.x "," p.y
   if p.what == scene.POINTER_DOWN || p.what == scene.POINTER_UP then print " button " p.button
-  if p.what == scene.POINTER_WHEEL then print " steps " p.value
+  if p.what == scene.POINTER_WHEEL then print " units " p.value
   print ", t " (p.time / 1000000) " ms\n"
   if p.what == scene.POINTER_DOWN && p.button == scene.BUTTON_LEFT && p.node >= FIRST_RECT && p.node < FIRST_RECT + u32 RECTS then {
     let i = int (p.node - FIRST_RECT)

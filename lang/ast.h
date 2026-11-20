@@ -237,6 +237,22 @@ enum fmt_form { FMT_WRITTEN, FMT_SHORT, FMT_FULL };
 void fmt_file(struct unit* u, uint32_t file, enum fmt_form form);
 /* The same for one definition, def its node. */
 void fmt_one(struct unit* u, uint32_t def, enum fmt_form form);
+/* One definition in the short form, laid out for a reader at columns,
+ * FMT_COLUMNS_MIN to FMT_COLUMNS_MAX (docs/lang.md 2, "Syntax"): what passes
+ * the width breaks, a record's fields, an enum's variants and then a
+ * variant's fields, a fn's parameters, a construction's fields, and an
+ * expression after an operator, "=", "then", "else" or "=>". A call's
+ * arguments stand on one line, each broken inside against those after
+ * it, so a line passes the width where a call's arguments have nothing
+ * inside to break at, at a comment, a string or a name longer than it,
+ * and by the head of what follows an "else" on a branch's line. 0 is the
+ * canonical form, fmt_one's. */
+void fmt_shown(struct unit* u, uint32_t def, uint32_t columns);
+#define FMT_COLUMNS_MIN 20u
+#define FMT_COLUMNS_MAX 400u
+/* The columns a command's word names, decimal digits alone: the number, or
+ * 0 when it is no number of FMT_COLUMNS_MIN to FMT_COLUMNS_MAX. */
+uint32_t fmt_columns(const char* word);
 
 /* The lines of the free comment at node e, each "--", its text and a line
  * feed, added where u->out ends. */
@@ -263,11 +279,12 @@ void fmt_list(struct unit* u, uint32_t ns, const uint8_t* hashes);
  * fmt_start empties it. fmt_text adds s. fmt_head adds the head of the
  * definition at node def, on one line with no line end: all of it but a
  * function's body and a global's value, and no ";"; name, when one is
- * given, stands where its own name does. fmt_comments adds its comment, a
- * line each. */
+ * given, stands where its own name does; with columns, not 0, it breaks to
+ * fit them as fmt_shown does, on as many lines as it needs. fmt_comments
+ * adds its comment, a line each. */
 void fmt_start(struct unit* u);
 void fmt_text(struct unit* u, const char* s);
-void fmt_head(struct unit* u, uint32_t def, const char* name);
+void fmt_head(struct unit* u, uint32_t def, const char* name, uint32_t columns);
 void fmt_comments(struct unit* u, uint32_t def);
 
 /* ---- lang/tree.c: the files and namespaces of a unit, from memory ------- */

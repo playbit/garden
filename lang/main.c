@@ -30,9 +30,11 @@
  *                                    fmt_list): a line a definition, the
  *                                    headings, the namespaces under it; the
  *                                    root's without a name
- *   lang show src scene.put           the definition, then the comment and
+ *   lang show src scene.put [80]      the definition, then the comment and
  *                                    the head of each definition it refers
- *                                    to (lang/read.c)
+ *                                    to (lang/read.c); with a width, 20 to
+ *                                    400 columns, laid out to fit it
+ *                                    (lang/fmt.c, fmt_shown)
  *   lang find src put                the definitions named so, by a full
  *                                    name or its last words, and under each
  *                                    the places that refer to it
@@ -92,7 +94,7 @@ static int usage(void) {
     fputs(
         "usage: lang build dir program | lang check dir [program] | lang fmt dir [file | name] | "
         "lang full dir file | lang full dir name | lang hash dir name\n"
-        "       lang list dir [namespace] | lang show dir name | lang find dir name | "
+        "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name | "
         "lang apps dir\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
@@ -195,7 +197,8 @@ static uint32_t ns_full(const struct unit* u, const char* s) {
 }
 
 /* list, show and find: the listing rendered and written. */
-static int read_out(struct checker* ck, struct unit* u, enum command cmd, const char* name) {
+static int read_out(
+    struct checker* ck, struct unit* u, enum command cmd, const char* name, uint32_t columns) {
     int status = 0;
     if (cmd == C_LIST) {
         uint32_t ns = ns_full(u, name);
@@ -205,7 +208,7 @@ static int read_out(struct checker* ck, struct unit* u, enum command cmd, const 
         }
         fmt_list(u, ns, NULL);
     } else {
-        status = cmd == C_SHOW ? read_show(ck, name) : read_find(ck, name);
+        status = cmd == C_SHOW ? read_show(ck, name, columns) : read_find(ck, name);
     }
     return status != 0 ? status : write_out(u, name != NULL ? name : "the root namespace");
 }
@@ -218,8 +221,21 @@ int main(int argc, char** argv) {
     if (argc >= 2 && strcmp(argv[1], "graph") == 0) {
         return written(graph_main(argc, argv, &answer, &wrong));
     }
-    if (argc < 3 || argc > 4) {
+    if (argc < 3 || argc > 5 || (argc == 5 && strcmp(argv[1], "show") != 0)) {
         return usage();
+    }
+    uint32_t columns = 0; /* show's width, 0 for the canonical form */
+    if (argc == 5) {
+        columns = fmt_columns(argv[4]);
+        if (columns == 0) {
+            fprintf(
+                stderr,
+                "lang: a width is %u to %u columns, not %s\n",
+                FMT_COLUMNS_MIN,
+                FMT_COLUMNS_MAX,
+                argv[4]);
+            return 2;
+        }
     }
     if (strcmp(argv[1], "fmt") == 0) {
         cmd = C_FMT;
@@ -247,7 +263,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     int         tree = S_ISDIR(sb.st_mode);
-    const char* name = argc == 4 ? argv[3] : NULL;
+    const char* name = argc >= 4 ? argv[3] : NULL;
     int         reading = cmd == C_LIST || cmd == C_SHOW || cmd == C_FIND;
     /* What each form takes: a program for build of a tree, a program or
      * nothing for check, a definition for full and hash; a text is rendered
@@ -310,7 +326,7 @@ int main(int argc, char** argv) {
             status = 1; /* a name defined twice: what a reference means is not known */
         } else {
             resolve_all(ck);
-            status = reading      ? read_out(ck, &u, cmd, name)
+            status = reading      ? read_out(ck, &u, cmd, name, columns)
                    : name != NULL ? render(ck, &u, cmd, name)
                                   : list_unformatted(&u);
         }

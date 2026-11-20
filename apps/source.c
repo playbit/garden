@@ -25,6 +25,10 @@
 #include "lang/graph.h"
 #include "lang/out.h"
 
+_Static_assert(
+    SOURCE_COLUMNS_MIN == FMT_COLUMNS_MIN && SOURCE_COLUMNS_MAX == FMT_COLUMNS_MAX,
+    "SHOW's width is the one lang lays a definition out at");
+
 #define SAY(s) cell_write(s, sizeof s - 1)
 
 /* The compaction rule's floor, as lang/cmdgraph.c's: a compaction for
@@ -331,8 +335,14 @@ static int zero(const void* p, uint32_t n) {
 
 /* Every field of q as its kind says (cell/source.h): 1, or 0. */
 static int request_fields(const struct source_request* q) {
-    if (q->kind == 0 || q->kind > SOURCE_KINDS || q->reserved != 0) {
+    if (q->kind == 0 || q->kind > SOURCE_KINDS) {
         return 0;
+    }
+    if (q->columns != 0
+        && (q->kind != SOURCE_SHOW || q->columns < SOURCE_COLUMNS_MIN
+            || q->columns > SOURCE_COLUMNS_MAX))
+    {
+        return 0; /* a width is SHOW's alone, and one lang lays text out at */
     }
     uint16_t u = uses[q->kind];
     uint32_t flags =
@@ -505,7 +515,7 @@ static int64_t run(const struct source_request* q) {
             return graph_merge(
                 g, q->where, q->other, (q->flags & SOURCE_SESSION) != 0 ? q->session : NULL);
         case SOURCE_CONFLICTS: return graph_conflicts(g, q->session);
-        case SOURCE_SHOW:      return graph_show(g, q->where, q->name);
+        case SOURCE_SHOW:      return graph_show(g, q->where, q->name, q->columns);
         case SOURCE_LIST:      return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
         case SOURCE_FIND:      return graph_find(g, q->where, q->name);
         case SOURCE_CHECK:     return graph_check(g, q->where);

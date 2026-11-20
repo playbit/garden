@@ -60,6 +60,15 @@ state. A cell has none of that. Its state is:
 | Mapped persistent objects | the object store | ids plus IPA windows |
 | Counter offset | KVM `CNTVOFF` | one integer |
 
+A paused cell (cell/sys.h, "Pausing a cell") is out of `KVM_RUN`, a moment
+after the pause is asked, since the op does not wait for the exit, and does
+nothing itself until it is resumed. Its state still changes under it, by what
+`sv` delivers: an event sent to it lands on its completion queue, in its RAM,
+and the capabilities a message carries move into its table, as for any cell
+that is slow to take them. So a move takes a paused cell as it takes a waiting
+one, with `sv`'s deliveries to it held for the move. Whether it is paused is
+`sv`'s, as which thread runs it is, and no part of the cell.
+
 **Invariant: a cell never holds host state that is not a named object behind a
 capability.** No host file descriptor, socket, thread, GPU handle or timer is
 ever owned by a cell directly. Anything with host identity is an object with

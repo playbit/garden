@@ -6,7 +6,7 @@
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
 //         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
 //         [fullscreen=1]
-//         [agent=<socket>] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
+//         [agent=<socket> [service=1]] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
 //   vzrun
 //
 // With no arguments, in a Garden.app that holds a disk: Garden by itself,
@@ -38,8 +38,11 @@
 // always attached: sv's ids are random. Nothing else: no network, no
 // balloon. With agent=<path>, a second port of the console device carries
 // the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
-// which the Mac's garden connects to; the run then has no timeout but the
-// start's (startSeconds), since the agent ends it with HALT. With
+// which any number of the Mac's garden processes connect to at once, their
+// requests taking turns (agentport.swift); the run then has no timeout but
+// the start's (startSeconds), since the agent ends it with HALT. With
+// service=1 as well, Garden.app's agent service, garden agent, runs beside
+// it for as long as vzrun does (docs/vzrun.md 9). With
 // pid=<file>, the process id is written
 // there first thing, for a garden that launched vzrun through LaunchServices
 // and is not its parent (docs/vzrun.md 2).
@@ -106,9 +109,10 @@ var clonePath: String? = nil
 // profile until the process ends.
 var guestRuns = false
 
-// The agent port's bridge, once there is one (below). Here, before the
-// first thing that can fail: giving a profile up ends its connection.
-var agent: PortBridge? = nil
+// The agent port's bridge, once there is one (agentport.swift). Here,
+// before the first thing that can fail: giving a profile up ends its
+// connections.
+var agent: AgentPort? = nil
 
 func fail(_ message: String, status: Int32 = 1) -> Never {
     FileHandle.standardError.write(("vzrun: " + message + "\n").data(using: .utf8)!)
@@ -121,12 +125,12 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket>] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
 // With no arguments in a Garden.app that holds a disk, the arguments are
 // standalone.swift's: Garden by itself (docs/vzrun.md 9).
 let standalone = CommandLine.arguments.count == 1 ? standaloneArguments() : nil
 let args = standalone ?? CommandLine.arguments
-if args.count < 6 || args.count > 18 {
+if args.count < 6 || args.count > 19 {
     fail(usage)
 }
 let kernelURL = URL(fileURLWithPath: args[1])
@@ -143,6 +147,7 @@ var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/
 var eventView: EventView? = nil // the window's events, for the run's numbers
 var surfaceView: SurfaceView? = nil // the window's WebGPU surface, with display= and gpu=1 (docs/m7.md 6)
 var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
+var agentService = false // service=1: Garden.app's agent service beside the port (agentport.swift)
 var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
@@ -156,6 +161,8 @@ for arg in args.dropFirst(6) {
         diskPath = String(arg.dropFirst("disk=".count))
     } else if arg.hasPrefix("agent=") {
         agentPath = String(arg.dropFirst("agent=".count))
+    } else if arg == "service=1" {
+        agentService = true
     } else if arg.hasPrefix("peer=") {
         peerPath = String(arg.dropFirst("peer=".count))
     } else if arg == "gpu=1" {
@@ -206,6 +213,7 @@ if wgpuNull && displaySize != nil { fail("wgpu=null runs without a window: not w
 if fullscreen && displaySize == nil { fail("fullscreen=1 needs display=") }
 if fullscreen && background { fail("fullscreen=1 takes the screen and the keyboard, which background=1 leaves alone") }
 if incognito && diskPath == nil { fail("incognito=1 needs disk=") }
+if agentService && agentPath == nil { fail("service=1 needs agent=: the agent service speaks to the agent port") }
 
 for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPath: url.path) {
     fail("cannot read \(url.path)")
@@ -329,8 +337,9 @@ do {
         consoleDevice.ports[0] = port
     }
     if let path = agentPath {
-        let bridge = PortBridge(label: "agent", path: path, holds: false, records: true)
+        let bridge = AgentPort(path: path)
         agent = bridge
+        if agentService { AgentPort.startService(socket: path, incognito: incognito) }
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-agent"
         port.attachment = VZFileHandleSerialPortAttachment(
@@ -339,7 +348,7 @@ do {
         consoleDevice.ports[1] = port
     }
     if let path = peerPath {
-        let bridge = PortBridge(label: "peer", path: path, holds: true, records: false)
+        let bridge = PortBridge(label: "peer", path: path)
         peer = bridge
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-peer"
@@ -381,41 +390,29 @@ let keyCodes: [UInt16: UInt16] = [
     125: 108, 126: 103,
 ]
 
-// A port's bridge (docs/m6.md 2, docs/kvts.md 5): a Unix socket the Mac's
-// garden connects to, one connection at a time, and a pipe each way to the
-// port. A thread accepts and copies the connection's bytes to the guest;
-// another copies the guest's bytes to the connection. With no connection
-// the agent port's bytes from the guest are dropped and counted, so that
-// the guest never blocks on a missing agent; the peer port's (holds) wait
-// in the thread's hands, then in the pipe and behind it in the guest's
-// own buffer, until a link comes, since what a cell sends its peer must
-// reach it; only bytes written to a connection as it closes are lost.
+// The peer port's bridge (docs/kvts.md 5): a Unix socket that garden link
+// connects to, one connection at a time, and a pipe each way to the port.
+// A thread accepts and copies the connection's bytes to the guest as they
+// come; another copies the guest's bytes to the connection. The guest's
+// bytes wait in the thread's hands, then in the pipe and behind it in the
+// guest's own buffer, until a link comes, since what a cell sends its peer
+// must reach it; only bytes written to a connection as it closes are lost.
+// The agent port's bridge, which takes many connections, is AgentPort
+// (agentport.swift).
 final class PortBridge {
     let toGuest = Pipe()
     let fromGuest = Pipe()
     let condition = NSCondition() // guards connection, and says when one came
     var connection: Int32 = -1
     var dropped = 0
-
     let label: String
-    let records: Bool // the agent's records go to the guest whole (forward); the peer's bytes as they come
-    let writing = NSLock() // a record to the guest is one holder's, a connection's or vzrun's own (send)
-    var closing = false // the connection is being ended (halt, end): the guest's bytes go to nobody now
-    var halting = false // vzrun's own HALT waits to be written (halt)
-    var over = false // the run ended and nobody asked the guest for it (end): nothing reads the pipe
-    var haltPassed = false // a connection's HALT went to the guest: the run's end is asked for
-    var haltWasAsked: Bool {
-        condition.lock()
-        defer { condition.unlock() }
-        return haltPassed
-    }
 
-    init(label: String, path: String, holds: Bool, records: Bool) {
+    init(label: String, path: String) {
         self.label = label
-        self.records = records
         signal(SIGPIPE, SIG_IGN) // a connection gone is a write error, not the end of vzrun
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
         if listener < 0 { fail("\(label)=: cannot make a socket") }
+        _ = fcntl(listener, F_SETFD, FD_CLOEXEC) // not the agent service's, which vzrun spawns
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -437,11 +434,12 @@ final class PortBridge {
             while true { // Bound: the run; each turn is one connection
                 let c = accept(listener, nil, nil)
                 if c < 0 { continue }
+                _ = fcntl(c, F_SETFD, FD_CLOEXEC)
                 condition.lock()
                 connection = c
                 condition.broadcast()
                 condition.unlock()
-                if records { forward(c, to: toGuestFd) } else { copy(c, to: toGuestFd) }
+                copy(c, to: toGuestFd)
                 condition.lock()
                 connection = -1
                 condition.unlock()
@@ -450,18 +448,14 @@ final class PortBridge {
         }.start()
         Thread { [self] in
             var buf = [UInt8](repeating: 0, count: 65536)
-            while true { // the guest's bytes to the connection, or dropped
+            while true { // the guest's bytes to the connection, once there is one
                 let n = read(fromGuestFd, &buf, buf.count)
                 if n <= 0 { fail("the \(label) port's pipe is closed") }
                 condition.lock()
-                while holds && connection < 0 { condition.wait() } // the peer's bytes wait for a link
-                if closing { // the answer to vzrun's own HALT, which nobody outside asked for
-                    condition.unlock()
-                    continue
-                }
+                while connection < 0 { condition.wait() } // the peer's bytes wait for a link
                 let c = connection
                 condition.unlock()
-                if c < 0 || !PortBridge.writeAll(c, buf, n) {
+                if !PortBridge.writeAll(c, buf, n) {
                     condition.lock()
                     dropped += n
                     condition.unlock()
@@ -481,135 +475,6 @@ final class PortBridge {
         }
     }
 
-    // The agent port's bytes to the guest, a whole record at a time (a
-    // header of type and size, then size bytes, cell/agent.h), so that a
-    // connection that ends inside a record leaves nothing of it in the
-    // stream and the gateway never waits for a tail that will not come. A
-    // record past the gateway's limit is not held: it passes through as it
-    // comes, padded with zeros to its size if the connection ends inside it,
-    // since the gateway skips its payload either way.
-    // A record of vzrun's own goes between two of a connection's (send):
-    // the lock is held for a whole record's write, and for an oversize
-    // one's from its header to its last byte.
-    func forward(_ c: Int32, to guest: Int32) {
-        let recordMax = 0x100000 // AGENT_RECORD_MAX
-        var buf = [UInt8](repeating: 0, count: 65536)
-        var record: [UInt8] = [] // the record being gathered, header first
-        var need = 8 // bytes until it is whole
-        var passing = 0 // bytes of an oversize payload still to pass through
-        while true { // Bound: the connection's bytes
-            let n = read(c, &buf, buf.count)
-            if n <= 0 { break }
-            var at = 0
-            while at < n { // Bound: every turn takes a byte
-                if passing > 0 {
-                    let take = min(passing, n - at)
-                    if !PortBridge.writeAll(guest, Array(buf[at..<at + take]), take) { fail("the \(label) port's pipe is closed") }
-                    passing -= take
-                    at += take
-                    if passing == 0 { writing.unlock() }
-                    continue
-                }
-                let take = min(need, n - at)
-                record.append(contentsOf: buf[at..<at + take])
-                need -= take
-                at += take
-                if need != 0 { continue }
-                if record.count == 8 {
-                    let size = Int(record[4]) | Int(record[5]) << 8 | Int(record[6]) << 16 | Int(record[7]) << 24
-                    if size > recordMax {
-                        passing = size
-                    } else if size > 0 {
-                        need = size
-                        continue
-                    }
-                }
-                if record == [8, 0, 0, 0, 0, 0, 0, 0] {
-                    condition.lock()
-                    haltPassed = true // AGENT_HALT with no payload (cell/agent.h): one with a size the gateway refuses
-                    condition.unlock()
-                }
-                writing.lock()
-                if !PortBridge.writeAll(guest, record, record.count) { fail("the \(label) port's pipe is closed") }
-                if passing == 0 { writing.unlock() } // an oversize record's header: held until its payload's end
-                record = []
-                need = 8
-            }
-        }
-        if passing > 0 {
-            // The rest of an oversize record, as zeros, a piece at a time:
-            // its size is a u32 of the client's, up to 4 GiB, and the port
-            // takes some 40 MiB a second. While vzrun's own HALT waits
-            // behind it (halt) that is time the ten seconds do not have
-            // past a few MiB: the guest cannot be asked, and the run is
-            // ended at once as a cut of the power ends it, with its reason.
-            // Looked at before every piece: a Quit may come while a pad
-            // that began before it is under way.
-            let zeros = [UInt8](repeating: 0, count: 65536)
-            while passing > 0 { // Bound: the record's size
-                condition.lock()
-                let ending = halting
-                let done = over
-                condition.unlock()
-                if done { break } // the guest is gone: the zeros would be for nobody
-                if ending && passing > PortBridge.padMax {
-                    FileHandle.standardError.write(
-                        "vzrun: \(label): a client left a record \(passing) bytes short as the run was ending: the guest cannot be asked to halt, and the run is ended as it is\n"
-                            .data(using: .utf8)!)
-                    standaloneExit(3)
-                }
-                let take = min(passing, zeros.count)
-                if !PortBridge.writeAll(guest, zeros, take) { fail("the \(label) port's pipe is closed") }
-                passing -= take
-            }
-            writing.unlock()
-        }
-        // a record the connection did not finish is dropped with it
-    }
-    static let padMax = 16 << 20 // what vzrun's HALT waits for behind an unfinished record: under half a second
-
-    // A record of vzrun's own to the guest, whole, between a connection's.
-    // It may wait for a connection's record that the guest is slow to take:
-    // not for the main thread.
-    func send(_ record: [UInt8]) {
-        writing.lock()
-        defer { writing.unlock() }
-        if !PortBridge.writeAll(toGuest.fileHandleForWriting.fileDescriptor, record, record.count) {
-            fail("the \(label) port's pipe is closed")
-        }
-    }
-
-    // vzrun's own HALT (shutDown; cell/agent.h: a header of type 8 and size
-    // 0). The run is ending, so the connection is ended first: a record it
-    // left unfinished, an oversize one that holds the lock for its payload,
-    // ends with it (forward pads up to padMax of it, and ends the run
-    // itself past that), and a client that stalled cannot keep the run
-    // from ending. From then on the guest's bytes go to nobody:
-    // its DONE answers a record no client sent, and a client that took it
-    // for its own request's would report work that was never done.
-    // The shutdown is under the lock the accept thread clears connection
-    // under before it closes the descriptor: the number is this
-    // connection's while it is read here.
-    func halt() {
-        condition.lock()
-        closing = true
-        halting = true
-        if connection >= 0 { shutdown(connection, SHUT_RDWR) }
-        condition.unlock()
-        send([8, 0, 0, 0, 0, 0, 0, 0])
-    }
-
-    // The run is over and nobody asked the guest for it (standaloneRelease):
-    // a client that is connected hears the end now, and the guest's bytes,
-    // if any are left, go to nobody.
-    func end() {
-        condition.lock()
-        closing = true
-        over = true
-        if connection >= 0 { shutdown(connection, SHUT_RDWR) }
-        condition.unlock()
-    }
-
     static func writeAll(_ fd: Int32, _ buf: [UInt8], _ count: Int) -> Bool {
         var done = 0
         while done < count {
@@ -620,7 +485,6 @@ final class PortBridge {
         return true
     }
 }
-
 // The surface: a Metal layer that Dawn owns (dawn.cc), under the event
 // view, hidden until a stream of the GPU ring takes the surface and again
 // when that stream ends, when the window is its own black. vzrun draws
@@ -940,7 +804,7 @@ final class EventView: NSView {
     // the right. Caps Lock is in neither: it is a state, not a held key.
     var held = Set<UInt16>()
     var modifierKey = [UInt: UInt16]()
-    var wheelRest = 0.0 // of a line, from a trackpad's fractions
+    var wheelRest = 0.0 // of a pixel, from a trackpad's fractions
     var hwheelRest = 0.0
     var unmapped = 0
 
@@ -1073,23 +937,45 @@ final class EventView: NSView {
     override func rightMouseUp(with event: NSEvent) { pointer(event); button(BTN_RIGHT, false) }
     override func otherMouseDown(with event: NSEvent) { pointer(event); button(BTN_MIDDLE, true) }
     override func otherMouseUp(with event: NSEvent) { pointer(event); button(BTN_MIDDLE, false) }
-    // A line per step, in the kernel's sense: positive away from the hand, scrolling up.
+    // The distance the content is to move, in pixels of the screen,
+    // positive away from the hand, scrolling up, as a window of the Mac's
+    // would move it (cell/sys.h, SYS_INPUT_WHEEL): a device with precise
+    // deltas, a trackpad or a Magic Mouse, says points, its momentum
+    // included, since that comes as events; a notched wheel says lines,
+    // and the event's point delta is what macOS makes of them. Points
+    // are the screen's pixels to a point times as many pixels; what is
+    // less than a pixel waits for the next event.
     override func scrollWheel(with event: NSEvent) {
-        wheelRest += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 10 : event.scrollingDeltaY
-        hwheelRest += event.hasPreciseScrollingDeltas ? event.scrollingDeltaX / 10 : event.scrollingDeltaX
-        let steps = wheelRest.rounded(.towardZero)
-        let hsteps = hwheelRest.rounded(.towardZero)
-        wheelRest -= steps
-        hwheelRest -= hsteps
-        if steps == 0 && hsteps == 0 { return }
-        if steps != 0 { record(EV_REL, REL_WHEEL, Int32(steps)) }
-        if hsteps != 0 { record(EV_REL, REL_HWHEEL, Int32(hsteps)) }
+        let factor = window?.backingScaleFactor ?? 1
+        var dy = event.scrollingDeltaY
+        var dx = event.scrollingDeltaX
+        if !event.hasPreciseScrollingDeltas, let cg = event.cgEvent {
+            dy = Double(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis1))
+            dx = Double(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis2))
+        }
+        wheelRest += dy * factor
+        hwheelRest += dx * factor
+        let pixels = wheelRest.rounded(.towardZero)
+        let hpixels = hwheelRest.rounded(.towardZero)
+        wheelRest -= pixels
+        hwheelRest -= hpixels
+        if pixels == 0 && hpixels == 0 { return }
+        if pixels != 0 { record(EV_REL, REL_WHEEL, Int32(pixels)) }
+        if hpixels != 0 { record(EV_REL, REL_HWHEEL, Int32(hpixels)) }
         syn()
     }
     func key(_ event: NSEvent, _ down: Bool) {
-        if down && event.isARepeat { return } // the Mac's repeats are not said
         guard let code = keyCodes[event.keyCode] else {
             unmapped += 1
+            return
+        }
+        // The Mac's repeat of a held key, at the person's rate, is the
+        // record's repeat, 2, of a key the guest has down.
+        if down && event.isARepeat {
+            if held.contains(code) {
+                record(EV_KEY, code, 2)
+                syn()
+            }
             return
         }
         // A press is always said. A release is said only of what the

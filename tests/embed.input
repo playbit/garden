@@ -1,0 +1,21 @@
+500 key 30 down
+550 key 30 up
+700 move 360 130
+800 down left
+850 up left
+1100 move 100 28
+1200 down left
+1250 up left
+2000 key 30 down
+2050 key 30 up
+2200 move 520 130
+2300 down left
+2350 up left
+3600 key 30 down
+3650 key 30 up
+3800 move 100 28
+3900 down left
+3950 up left
+4400 move 500 300
+4500 down left
+4550 up left

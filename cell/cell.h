@@ -125,6 +125,11 @@ int64_t cell_cap_drop(int64_t handle);
  * as cell_msg_send takes them; its Cell handle, WRITE, or an error. */
 int64_t cell_spawn(
     uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count);
+/* CELL_PAUSE (cell/sys.h, "Pausing a cell"): the cell a Cell handle names,
+ * index 0, or with the System handle the cell of that index, paused (how
+ * SYS_PAUSE) or resumed (SYS_RESUME): 0, 1 when it was so already, or an
+ * error. */
+int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how);
 
 /* Events (cell/sys.h, "Protocol"): messages for the cell arrive on its
  * completion queue, in send order, one page each, read in place.

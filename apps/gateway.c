@@ -7,6 +7,10 @@
  * boot space's (STAGE, ACTIVATE, GOOD, ROOTS) and a STOP are asked of
  * init, a HALT asks init to end the run (cell/init.h), a SOURCE is an
  * operation on the source graph, asked of the source cell (cell/source.h),
+ * a thread request (THREADS, THREAD_READ, THREAD_SAY, THREAD_SET) is
+ * asked of the root's home and its answer relayed ("The threads"), the
+ * home's RUN goes to the port unasked as RUN_ASKED and the port's RAN back
+ * to the home as RUN_OUTCOME (run_pass, owe_ran; cell/agent.h, AGENT_RUN),
  * anything else is an ERROR; a cell's end comes back unasked as EXITED. A
  * PUSH's binary goes to init in the gateway's transfer object, and so does a
  * SOURCE's text to the source cell; a BINARIES or ROOTS listing comes back
@@ -19,7 +23,10 @@
  * when the gateway called CELL_START itself. The port is a
  * byte stream, so records are reassembled from the messages they arrive
  * in, and a record too long to hold is skipped after its ERROR. Nothing
- * on the port is trusted: every size is checked.
+ * on the port is trusted: every size is checked. A root's home is a
+ * second requester, on a Channel init gives both ends of, served the same
+ * records but those it may not send, a record a message ("The home",
+ * below).
  *   ./run.sh agent=1 gateway=0 _build/apps/gateway.bin, then
  *   _build/garden ping */
 #include "cell/agent.h"
@@ -78,6 +85,48 @@ static uint64_t errors;
  * for the halt line (docs/m6.md 8, acceptance 6). */
 static uint64_t inspect_calls, inspect_min, inspect_max, inspect_sum;
 
+/* The home: a root's home's Channel, from a CLIENT naming it, the clone
+ * with SEND and the one with RECV; 0 for none, or once it closed. */
+static int64_t  home_send, home_recv;
+static int64_t  home_send_was, home_recv_was; /* the two handles of a Channel that closed */
+static uint32_t home_index;                   /* the home's cell, whose EXITED closes the Channel */
+static int      home_credit;                  /* a pull of one message is out */
+static int      home_settled; /* what stood on the queue before the Channel was counted is taken */
+static int      to_home;      /* the request being served is the home's: send() goes there */
+static uint32_t relay_owed;   /* thread requests ended whose answers the home still owes */
+/* The home's messages not served yet: those that stood on the completion
+ * queue behind the CLIENT before the gateway counted itself there, and
+ * the one a pull brought; at most the queue's entries. */
+static uint8_t  home_stash[SYS_CQ_ENTRIES][SYS_MSG_MAX];
+static uint32_t home_stash_size[SYS_CQ_ENTRIES];
+static uint32_t home_stash_first, home_stashed;
+static uint8_t  home_msg[SYS_MSG_MAX]; /* the one being served */
+/* The answers to the home, a record a message, from home_out_head to
+ * home_out_tail, sent as the home takes them; a record that does not fit
+ * is dropped and the request's DONE says SYS_E_FULL. Two of the source
+ * cell's reply objects, so that one answer of the longest fits. */
+#define HOME_OUT_SIZE (2 * SOURCE_REPLY_SIZE)
+static uint8_t  home_out[HOME_OUT_SIZE];
+static uint32_t home_out_head, home_out_tail;
+static int      home_overflow; /* a record of the answer being made was dropped */
+/* The events the home is owed (cell/agent.h, AGENT_CELLS_CHANGED): each
+ * put into home_out by home_tell once what was sent before is all taken,
+ * two of a kind owed being one; and how many were told and folded. */
+static int                         home_owes_cells, home_owes_source;
+static struct agent_source_changed home_owed_source;
+static uint64_t                    home_told, home_folded;
+/* Home's Run (cell/agent.h, AGENT_RUN): the last id given, the id of the
+ * run passed to the port whose RAN has not come, 0 for none, and the RAN
+ * owed to the home as a RUN_OUTCOME, the latest one, its struct and text. */
+static uint32_t run_id;
+static uint32_t run_out;
+static int      home_owes_ran;
+static uint8_t  home_owed_ran[sizeof(struct agent_ran) + AGENT_RAN_TEXT_MAX];
+static uint32_t home_owed_ran_size;
+_Static_assert(sizeof home_owed_source.where == SOURCE_WORD_SIZE, "a request's word is an event's");
+/* A record to the home is one message: its payload at most this. */
+#define HOME_RECORD_MAX (SYS_MSG_MAX - (uint32_t)sizeof(struct agent_header))
+
 static void put_u64(uint64_t v) {
     char     out[20];
     uint64_t i = sizeof out;
@@ -106,7 +155,14 @@ static void fail(const char* what) {
 static uint8_t  stage[65536];
 static uint32_t staged;
 
+static void home_drain(void);
+static void home_put(uint32_t type, const void* payload, uint32_t size);
+
 static void flush(void) {
+    if (to_home) {
+        home_drain();
+        return;
+    }
     uint32_t at = 0;
     while (at < staged) { /* Bound: the stage */
         uint32_t n = staged - at < SYS_MSG_MAX ? staged - at : SYS_MSG_MAX;
@@ -134,8 +190,13 @@ static void put(const void* bytes, uint32_t size) {
     }
 }
 
-/* A record: its header, then its payload. */
+/* A record: its header, then its payload; to the home when its request is
+ * being served. */
 static void send(uint32_t type, const void* payload, uint32_t size) {
+    if (to_home) {
+        home_put(type, payload, size);
+        return;
+    }
     struct agent_header h = { .type = type, .size = size };
     put(&h, sizeof h);
     put(payload, size);
@@ -148,6 +209,45 @@ static void error(const struct agent_header* request, uint32_t reason) {
     e.reason = reason;
     errors++;
     send(AGENT_ERROR, &e, sizeof e);
+}
+
+/* An event the home is owed ("The home"): the cells changed, or the source
+ * graph's ref or session where, a request's field, which the source cell
+ * took only NUL-terminated with zeros after it. Two of a kind owed are
+ * one; two sources that name two are the source with no name. */
+static void owe_cells(void) {
+    if (home_send != 0) {
+        home_folded += (uint64_t)home_owes_cells;
+        home_owes_cells = 1;
+    }
+}
+
+static void owe_source(const char* where) {
+    if (home_send == 0) {
+        return;
+    }
+    if (!home_owes_source) {
+        memcpy(home_owed_source.where, where, sizeof home_owed_source.where);
+    } else {
+        home_folded++;
+        if (memcmp(home_owed_source.where, where, sizeof home_owed_source.where) != 0) {
+            memset(&home_owed_source, 0, sizeof home_owed_source);
+        }
+    }
+    home_owes_source = 1;
+}
+
+/* A RAN from the port, its size checked: owed to the home as a RUN_OUTCOME,
+ * in place of one owed before. Nothing in it is the gateway's to trust or
+ * to check further: the home reads it as an answer of the port's. */
+static void owe_ran(const uint8_t* payload, uint32_t size) {
+    if (home_send == 0) {
+        return;
+    }
+    home_folded += (uint64_t)home_owes_ran;
+    memcpy(home_owed_ran, payload, size);
+    home_owed_ran_size = size;
+    home_owes_ran = 1;
 }
 
 /* INSPECT of what into the buffer, timed: the records' count, or sv's
@@ -264,6 +364,38 @@ static void tree_reply(void) {
 }
 
 static void boot_message(const struct sys_event* e);
+static int  home_event(const struct sys_event* e);
+static void thread_relay(const struct agent_header* h, const uint8_t* payload);
+
+/* The port's message that came while a request was served: on the credit
+ * the main loop gave, while the request was the home's, or on the credit a
+ * thread request's relay gave (thread_relay). Held, and fed by the main
+ * loop. */
+static uint8_t  port_held[SYS_MSG_MAX];
+static uint32_t port_held_size;
+static int      port_holds;
+
+/* An event that comes while a request waits for init or the source cell
+ * and is not that request's: the home's (home_event), or the port's one
+ * message, held: a credit is out for it while the request is the home's,
+ * and after a thread request's relay, which gives one and may end with it
+ * out. 1 when e is one. */
+static int aside(const struct sys_event* e) {
+    if (home_event(e)) {
+        return 1;
+    }
+    if (port == 0 || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port) {
+        return 0;
+    }
+    if (port_holds) {
+        fail("bug: a second message from the port on one credit");
+    }
+    memcpy(port_held, e->payload, e->size);
+    port_held_size = e->size;
+    port_holds = 1;
+    credit = 0; /* the pull is spent */
+    return 1;
+}
 
 /* init's listing object, the first BINARIES reply's capability: kept when it
  * maps whole, else dropped. */
@@ -293,6 +425,10 @@ static int64_t ask_init(const struct init_request* q, int64_t cap, struct init_r
     }
     for (;;) { /* Bound: init answers every request but HALT, which ends the run */
         const struct sys_event* e = cell_event_wait();
+        if (aside(e)) {
+            cell_event_done();
+            continue;
+        }
         if (e->kind != SYS_EVENT_MESSAGE) {
             fail("an event that is not a message");
         }
@@ -321,12 +457,13 @@ static int64_t ask_init(const struct init_request* q, int64_t cap, struct init_r
     }
 }
 
-static int64_t ask(uint32_t kind, uint64_t cell) {
+static int64_t ask(uint32_t kind, uint64_t cell, uint64_t incarnation) {
     struct init_request q;
     struct init_reply   r;
     memset(&q, 0, sizeof q);
     q.kind = kind;
     q.cell = cell;
+    q.incarnation = incarnation;
     return ask_init(&q, 0, &r);
 }
 
@@ -542,8 +679,7 @@ static int relay(uint32_t bytes) {
         if (!ok) {
             return 0;
         }
-        put(&h, sizeof h);
-        put(source_answers + at + sizeof h, h.size);
+        send(h.type, source_answers + at + sizeof h, h.size);
         at += (uint32_t)sizeof h + h.size;
     }
     return 1;
@@ -577,6 +713,30 @@ static void source_gone(int64_t r) {
     }
     source = 0;
     done(AGENT_SOURCE, r);
+}
+
+/* A source operation that ended well and wrote the graph, the home owed an
+ * event naming what it wrote: a MERGE's ref, the session of the writes, an
+ * OPEN's and an ABORT's. A COMMIT writes the ref its session was opened
+ * on, which the request does not name, and ends the session: the event
+ * names nothing, which is the whole graph (owe_source), so that a home
+ * showing that ref reads it again and not only one showing the session.
+ * The reads write nothing. */
+static void source_wrote(const struct source_request* q) {
+    static const char anywhere[SOURCE_WORD_SIZE];
+    switch (q->kind) {
+        case SOURCE_MERGE:   owe_source(q->where); return;
+        case SOURCE_OPEN:
+        case SOURCE_ABORT:
+        case SOURCE_PUT:
+        case SOURCE_REPLACE:
+        case SOURCE_DELETE:
+        case SOURCE_MOVE:
+        case SOURCE_PLACE:
+        case SOURCE_IMPORT:  owe_source(q->session); return;
+        case SOURCE_COMMIT:  owe_source(anywhere); return;
+        default:             return;
+    }
 }
 
 /* SOURCE: the request to the source cell, its text in the transfer object
@@ -621,6 +781,10 @@ static void source_ask(const struct source_request* q, const uint8_t* text) {
     int good = 1;
     for (;;) { /* Bound: the source cell answers every request with a DONE */
         const struct sys_event* e = cell_event_wait();
+        if (aside(e)) {
+            cell_event_done();
+            continue;
+        }
         if (e->kind != SYS_EVENT_MESSAGE) {
             fail("an event that is not a message");
         }
@@ -661,6 +825,9 @@ static void source_ask(const struct source_request* q, const uint8_t* text) {
         }
         flush();
         if (a.kind == SOURCE_DONE) {
+            if (!to_home && good && (a.status == 0 || a.status == 3)) {
+                source_wrote(q); /* the port's write: the home is told */
+            }
             done(AGENT_SOURCE, good ? a.status : SYS_E_INVALID);
             return;
         }
@@ -794,6 +961,12 @@ static void cache_ask(const struct agent_header* h, const uint8_t* payload) {
         q.flags = a.flags;
         memcpy(q.hash, a.hash, sizeof q.hash);
         memcpy(q.name, a.label, n < sizeof a.label ? n : 0);
+        int64_t cell = ask_init(&q, 0, &r);
+        if (cell >= 0) {
+            owe_cells(); /* a cell started: the home is told */
+        }
+        done(h->type, cell);
+        return;
     } else if (h->type == AGENT_PIN) {
         struct agent_pin a;
         memcpy(&a, payload, sizeof a);
@@ -843,7 +1016,7 @@ static int cache_record(const struct agent_header* h, const uint8_t* payload) {
     } else if (h->type == AGENT_BINARIES) {
         binaries();
     } else if (h->type == AGENT_COLLECT) {
-        done(AGENT_COLLECT, ask(INIT_COLLECT, 0));
+        done(AGENT_COLLECT, ask(INIT_COLLECT, 0, 0));
     } else if (h->type >= AGENT_STAGE && h->type <= AGENT_ROOTS) {
         boot_ask(h, payload);
     } else {
@@ -853,6 +1026,45 @@ static int cache_record(const struct agent_header* h, const uint8_t* payload) {
 }
 
 /* One whole record. */
+/* The home's RUN, its size checked: to the port, unasked, as RUN_ASKED with
+ * the next id, and the home answered with the id; with no port, SYS_E_INVALID,
+ * and while the run passed before has had no RAN, SYS_E_FULL: one run is
+ * out at a time, so that a home that asks without end fills no queue on
+ * the Mac. The program and where are the home's, so each is held to a NUL
+ * inside its field, which the Mac reads it to. */
+static int terminated(const char* field, uint32_t size) {
+    for (uint32_t i = 0; i < size; i++) {
+        if (field[i] == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void run_pass(const uint8_t* payload) {
+    struct agent_run r;
+    memcpy(&r, payload, sizeof r);
+    if (port == 0 || !terminated(r.program, sizeof r.program)
+        || !terminated(r.where, sizeof r.where))
+    {
+        done(AGENT_RUN, SYS_E_INVALID);
+        return;
+    }
+    if (run_out != 0) {
+        done(AGENT_RUN, SYS_E_FULL);
+        return;
+    }
+    r.id = ++run_id;
+    r.reserved = 0;
+    run_out = r.id;
+    int served = to_home; /* RUN_ASKED is the port's, unasked, as EXITED is */
+    to_home = 0;
+    send(AGENT_RUN_ASKED, &r, sizeof r);
+    flush();
+    to_home = served;
+    done(AGENT_RUN, r.id);
+}
+
 static void record(const struct agent_header* h, const uint8_t* payload) {
     switch (h->type) {
         case AGENT_PING:
@@ -876,15 +1088,26 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             send(AGENT_DONE, &d, sizeof d);
             return;
         }
-        case AGENT_STOP: {
-            if (h->size != sizeof(uint32_t)) {
+        case AGENT_STOP:
+        case AGENT_PAUSE:
+        case AGENT_RESUME: {
+            struct agent_target t; /* a uint32_t alone: the slot, any incarnation */
+            memset(&t, 0, sizeof t);
+            if (h->size != sizeof t.cell && h->size != sizeof t) {
                 error(h, AGENT_E_SIZE);
                 return;
             }
             records_taken++;
-            uint32_t cell;
-            memcpy(&cell, payload, sizeof cell);
-            done(AGENT_STOP, ask(INIT_STOP, cell));
+            memcpy(&t, payload, h->size);
+            uint32_t kind = INIT_STOP;
+            if (h->type != AGENT_STOP) {
+                kind = h->type == AGENT_PAUSE ? INIT_PAUSE : INIT_RESUME;
+            }
+            int64_t r = t.reserved != 0 ? SYS_E_INVALID : ask(kind, t.cell, t.incarnation);
+            if (kind != INIT_STOP && r == 0) {
+                owe_cells(); /* the home is told; of a stop, by its EXITED */
+            }
+            done(h->type, r);
             return;
         }
         case AGENT_CELLS:
@@ -965,11 +1188,18 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
                 SAY(" us over ");
                 put_u64(inspect_calls);
             }
+            if (home_told + home_folded != 0) {
+                SAY("; ");
+                put_u64(home_told);
+                SAY(" events told the home, ");
+                put_u64(home_folded);
+                SAY(" folded into one owed");
+            }
             SAY("\n");
             struct agent_done d = { .type = AGENT_HALT, .reserved = 0, .result = 0 };
             send(AGENT_DONE, &d, sizeof d);
             flush(); /* the DONE reaches the agent before the run ends */
-            (void)ask(INIT_HALT, 0);
+            (void)ask(INIT_HALT, 0, 0);
             fail("init answered a HALT");
         }
         case AGENT_SOURCE: {
@@ -985,6 +1215,59 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             }
             records_taken++;
             source_ask(&q, payload + sizeof q);
+            return;
+        }
+        case AGENT_RUN:
+            if (!to_home) {
+                error(h, AGENT_E_TYPE); /* the home's to ask; the port is who runs it */
+                return;
+            }
+            if (h->size != sizeof(struct agent_run)) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            run_pass(payload);
+            return;
+        case AGENT_RAN:
+            if (h->size < sizeof(struct agent_ran)
+                || h->size - sizeof(struct agent_ran) > AGENT_RAN_TEXT_MAX)
+            {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            struct agent_ran ran;
+            memcpy(&ran, payload, sizeof ran);
+            if (ran.id == run_out) {
+                run_out = 0; /* the run is answered: the home may ask for the next */
+            }
+            owe_ran(payload, h->size);
+            done(AGENT_RAN, 0);
+            return;
+        case AGENT_THREADS:
+        case AGENT_THREAD_READ:
+        case AGENT_THREAD_SAY:
+        case AGENT_THREAD_SET:  {
+            uint32_t fixed =
+                h->type == AGENT_THREADS       ? 0
+                : h->type == AGENT_THREAD_READ ? (uint32_t)sizeof(struct agent_thread_read)
+                : h->type == AGENT_THREAD_SAY
+                    ? (uint32_t)sizeof(struct agent_thread_say)
+                    : (uint32_t)sizeof(struct agent_thread_set);
+            uint32_t text = h->size < fixed ? 0 : h->size - fixed;
+            /* A SAY has a text, a SET may have none (the agent or an
+             * activity cleared, cell/agent.h), the others have none. */
+            int bad = h->type == AGENT_THREAD_SAY ? text == 0 || text > AGENT_THREAD_TEXT_MAX
+                    : h->type == AGENT_THREAD_SET
+                        ? text > AGENT_THREAD_TEXT_MAX
+                        : text != 0;
+            if (h->size < fixed || bad) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            thread_relay(h, payload);
             return;
         }
         default:
@@ -1029,6 +1312,570 @@ static void feed(const uint8_t* p, uint64_t n) {
     }
 }
 
+/* ---- The home ----------------------------------------------------------
+ *
+ * A root's home holds the other end of a Channel init made (apps/init.c,
+ * start_gateway), its second requester beside the agent port. Every
+ * message from it is one record, a header and its payload, at most
+ * SYS_MSG_MAX bytes, and every record back is one message, a SOURCE's
+ * output or diagnostics longer than that coming as several records of
+ * its type, in order. It is served as the port is, by the same code, but
+ * for the records it may not send, which are refused with an ERROR of
+ * AGENT_E_HOME: those that move bytes between Garden and the Mac (PUSH,
+ * SHOT, ROWS, a SOURCE's EXPORT), the person's input (INPUT), and those
+ * that change the boot space, the pins or the run (STAGE, ACTIVATE, GOOD,
+ * ROOTS, PIN, UNPIN, COLLECT, HALT), the thread requests, which are the
+ * port's to ask of the home ("The threads", below), and a RAN, which is
+ * the port's answer to the home's RUN. A RUN the home may send: it starts
+ * nothing here, and on the Mac starts a cell from source the person sees
+ * in the graph, as the person could with garden run. Nothing the home
+ * sends is trusted: a message's size is checked against its header's as a
+ * record's is, and an answer to a thread request that comes when none
+ * waits for one is dropped with a line.
+ *
+ * The two requesters take turns a record at a time: the gateway serves one
+ * request whole before it takes another, from either, and while it does,
+ * the other's waits in its own queue, the port's bytes with no credit
+ * out, the home's messages in the Channel with none either. The home has
+ * one request in service at most: its next is taken only once every
+ * message of the answer before it was sent, into the Channel's buffer or
+ * pending behind it, and its requests wait in the Channel's buffer
+ * meanwhile, eight of them, so that it may ask again before it reads. Past the buffer each message
+ * to the home is a pending send that a TAKEN ends, and what the queue does not hold waits in
+ * home_out. A home that stops taking stops only its own answers. When the Channel
+ * closes, at the home's end, the gateway drops its end and forgets what
+ * was waiting for it.
+ *
+ * The home is also told, unasked, that the cells changed (a START that
+ * started one, an EXITED from init) and that the port's source operation
+ * wrote the graph (source_wrote), so that it asks again for what it shows:
+ * a CELLS_CHANGED or a SOURCE_CHANGED (cell/agent.h), and what became of
+ * a run it asked for, a RUN_OUTCOME, owed until home_out is empty and then
+ * put there and sent (home_tell), never inside an answer; two of a kind
+ * owed are one, a run's the later. */
+
+/* The home's Channel and what waits for it, dropped. */
+static void home_close(void) {
+    if (home_send != 0 && cell_cap_drop(home_send) != 0) {
+        fail("CAP_DROP");
+    }
+    if (home_recv != 0 && cell_cap_drop(home_recv) != 0) {
+        fail("CAP_DROP");
+    }
+    home_send_was = home_send;
+    home_recv_was = home_recv;
+    home_send = home_recv = 0;
+    home_credit = 0;
+    home_stashed = home_stash_first = 0;
+    home_out_head = home_out_tail = 0;
+    relay_owed = 0;
+    home_owes_cells = home_owes_source = 0;
+    SAY("gateway: the home's Channel closed\n");
+}
+
+/* What waits in home_out, sent until the Channel's queue is full, which
+ * with depth below the queue's slots means that a send of the gateway's is
+ * pending there, whose TAKEN sends the rest (home_event). */
+static void home_drain(void) {
+    while (home_send != 0 && home_out_head < home_out_tail) {
+        struct agent_header h; /* Bound: home_out_tail; each turn moves the head past a record */
+        memcpy(&h, home_out + home_out_head, sizeof h);
+        uint32_t n = (uint32_t)sizeof h + h.size;
+        int64_t  r = cell_msg_send(home_send, home_out + home_out_head, n, NULL, 0, 0);
+        if (r == SYS_E_CLOSED) {
+            home_close();
+            return;
+        }
+        if (r == SYS_E_FULL) {
+            return; /* a TAKEN sends the rest */
+        }
+        if (r < 0) {
+            fail("a send to the home");
+        }
+        home_out_head += n; /* in the buffer, taken, or pending until its TAKEN */
+    }
+    if (home_out_head == home_out_tail) {
+        home_out_head = home_out_tail = 0;
+    }
+}
+
+/* A record of the answer being made into home_out: a SOURCE's output or
+ * diagnostics in pieces of HOME_RECORD_MAX, any other record whole. Room
+ * is kept for the DONE, which says SYS_E_FULL when a record was dropped. */
+static void home_put(uint32_t type, const void* payload, uint32_t size) {
+    if (home_send == 0) {
+        return; /* the home is gone: nobody to answer */
+    }
+    struct agent_done d;
+    if (type == AGENT_DONE && size == sizeof d && home_overflow) {
+        memcpy(&d, payload, sizeof d);
+        d.result = SYS_E_FULL;
+        payload = &d;
+    }
+    int            pieces = type == AGENT_SOURCE_OUT || type == AGENT_SOURCE_ERR;
+    const uint8_t* p = payload;
+    if (size > HOME_RECORD_MAX && !pieces) {
+        home_overflow = 1;
+        return;
+    }
+    uint32_t keep = type == AGENT_DONE ? 0 : (uint32_t)(sizeof(struct agent_header) + sizeof d);
+    do { /* Bound: size shrinks by a piece each turn */
+        uint32_t            n = size < HOME_RECORD_MAX ? size : HOME_RECORD_MAX;
+        struct agent_header h = { .type = type, .size = n };
+        if ((uint64_t)sizeof h + n + keep > HOME_OUT_SIZE - home_out_tail) {
+            home_overflow = 1;
+            return;
+        }
+        memcpy(home_out + home_out_tail, &h, sizeof h);
+        memcpy(home_out + home_out_tail + sizeof h, p, n);
+        home_out_tail += (uint32_t)sizeof h + n;
+        p += n;
+        size -= n;
+    } while (size != 0);
+}
+
+/* Set while a thread request waits for the home's answer ("The threads"):
+ * a message of the home's that is an answer's record, its type one of
+ * home_answer's, is put in relay_msg and not stashed. */
+static int      relaying;
+static int      relay_has; /* relay_msg holds a message not yet relayed */
+static uint8_t  relay_msg[SYS_MSG_MAX];
+static uint32_t relay_size;
+
+/* Whether a record of the home's is of an answer's type, not a request's. */
+static int home_answer(uint32_t type) {
+    return type == AGENT_THREAD || type == AGENT_THREAD_MESSAGE || type == AGENT_DONE
+        || type == AGENT_ERROR;
+}
+
+/* Whether the home's message n bytes at m, a header at least, ends an
+ * answer: a DONE or an ERROR, whole and of its struct's size. One rule for
+ * the three places that ask: the relay's end (relay_answer), what passes
+ * the answer's bound (thread_relay) and what ends an answer the home owes
+ * (home_event). A DONE or an ERROR of another size ends nothing. */
+static int answer_ends(const uint8_t* m, uint32_t n) {
+    struct agent_header a;
+    memcpy(&a, m, sizeof a);
+    return a.size == n - sizeof a
+        && ((a.type == AGENT_DONE && a.size == sizeof(struct agent_done))
+            || (a.type == AGENT_ERROR && a.size == sizeof(struct agent_error)));
+}
+
+/* An event of the home's Channel: 1 when e is one, handled. A message is
+ * stashed until the main loop serves it, or, while a thread request is
+ * relayed, held in relay_msg when it is an answer's; a TAKEN sends more, a
+ * CLOSED closes. A TAKEN or CLOSED naming no handle is one of the home's sends
+ * after its Channel was dropped, since no other send of the gateway's
+ * waits: init's, the source cell's and the port's take every message at
+ * once.
+ *
+ * Once the Channel closed, events of it may still come, and they are
+ * passed over: sv names no handle in those it delivers after the drop
+ * (above), but those that were on the completion queue already name the
+ * handles the gateway dropped (sv/cell.c, sends_forget, changes its own
+ * notes and not the queue). A home that ends with several of the
+ * gateway's sends pending leaves a CLOSED for each, and a message it sent
+ * last may stand behind the first of them. */
+static int home_event(const struct sys_event* e) {
+    if (home_send == 0 && home_recv == 0 && e->endpoint != 0
+        && (e->endpoint == (uint64_t)home_send_was || e->endpoint == (uint64_t)home_recv_was))
+    {
+        if (e->kind == SYS_EVENT_MESSAGE) {
+            for (uint32_t i = 0; i < e->ncaps && i < SYS_MSG_CAPS; i++) { /* Bound: SYS_MSG_CAPS */
+                if (cell_cap_drop((int64_t)e->caps[i]) != 0) {
+                    fail("CAP_DROP");
+                }
+            }
+        }
+        return 1;
+    }
+    int stale = e->endpoint == 0 && home_send == 0;
+    if ((e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED)
+        && (stale || (home_send != 0 && e->endpoint == (uint64_t)home_send)))
+    {
+        if (stale) {
+            return 1;
+        }
+        if (e->kind == SYS_EVENT_TAKEN) {
+            home_drain();
+        } else {
+            home_close();
+        }
+        return 1;
+    }
+    if (home_recv == 0 || e->endpoint != (uint64_t)home_recv) {
+        return 0;
+    }
+    if (e->kind == SYS_EVENT_CLOSED) {
+        home_close();
+        return 1;
+    }
+    if (e->kind != SYS_EVENT_MESSAGE) {
+        fail("an event of the home's Channel that is none of a Channel's");
+    }
+    for (uint32_t i = 0; i < e->ncaps && i < SYS_MSG_CAPS; i++) { /* Bound: SYS_MSG_CAPS */
+        if (cell_cap_drop((int64_t)e->caps[i]) != 0) {            /* a request carries none */
+            fail("CAP_DROP");
+        }
+    }
+    uint32_t type = 0;
+    if (e->size >= sizeof(struct agent_header)) {
+        memcpy(&type, e->payload, sizeof type);
+    }
+    if (relay_owed != 0 && home_answer(type)) {
+        /* Of the answer to a thread request that was given up ("The
+         * threads"): dropped, and the record that ends it is the last of
+         * it. type is not 0, so the message is a header at least. */
+        if (answer_ends(e->payload, e->size)) {
+            relay_owed--;
+        }
+        home_credit = 0;
+        return 1;
+    }
+    if (relaying && home_answer(type)) {
+        if (relay_has) {
+            fail("bug: a second answer of the home's before the first was relayed");
+        }
+        memcpy(relay_msg, e->payload, e->size);
+        relay_size = e->size;
+        relay_has = 1;
+        home_credit = 0;
+        return 1;
+    }
+    if (home_stashed == SYS_CQ_ENTRIES) {
+        fail("bug: more of the home's messages than the completion queue holds");
+    }
+    uint32_t k = (home_stash_first + home_stashed) % SYS_CQ_ENTRIES;
+    memcpy(home_stash[k], e->payload, e->size);
+    home_stash_size[k] = e->size;
+    home_stashed++;
+    home_credit = 0; /* a pull's message, or one that stood: either way none is out */
+    return 1;
+}
+
+/* Whether the home may send h: the records the port has and a home not. */
+static int home_may(const struct agent_header* h, const uint8_t* payload) {
+    switch (h->type) {
+        case AGENT_PING:
+        case AGENT_STOP:
+        case AGENT_PAUSE:
+        case AGENT_RESUME:
+        case AGENT_CELLS:
+        case AGENT_CAPS:
+        case AGENT_TREE:
+        case AGENT_SPACES:
+        case AGENT_START:
+        case AGENT_BINARIES:
+        case AGENT_RUN:      return 1; /* passed to the Mac, which builds what a person sees */
+        case AGENT_SOURCE:   {
+            uint32_t kind = 0; /* the request's first word; a short one is refused by its size */
+            if (h->size >= sizeof kind) {
+                memcpy(&kind, payload, sizeof kind);
+            }
+            return kind != SOURCE_EXPORT;
+        }
+        case AGENT_THREADS:     /* the home would be asking itself */
+        case AGENT_THREAD_READ:
+        case AGENT_THREAD_SAY:
+        case AGENT_THREAD_SET:
+        default:                return 0;
+    }
+}
+
+/* The home's message n bytes at msg, one record, served, its answer put
+ * into home_out and the first of it sent. */
+static void home_serve(const uint8_t* msg, uint32_t n) {
+    to_home = 1;
+    home_overflow = 0;
+    struct agent_header h = { .type = 0, .size = 0 };
+    if (n >= sizeof h) {
+        memcpy(&h, msg, sizeof h);
+    }
+    if (n < sizeof h || h.size != n - sizeof h) {
+        error(&h, AGENT_E_SIZE);
+    } else if (home_answer(h.type)) {
+        SAY("gateway: the home sent an answer when no thread request waited for one, dropped\n");
+    } else if (!home_may(&h, msg + sizeof h)) {
+        error(&h, h.type == 0 || h.type > AGENT_RAN ? AGENT_E_TYPE : AGENT_E_HOME);
+    } else {
+        record(&h, msg + sizeof h);
+    }
+    flush();
+    to_home = 0;
+}
+
+/* The events owed, put into home_out and sent when nothing waits there:
+ * so never inside an answer, and never past what the Channel's queue
+ * holds, since what it does not take stays in home_out and the next event
+ * is owed. A home that takes nothing is owed one of each at most, and
+ * the gateway neither waits for it nor holds more for it. */
+static void home_tell(void) {
+    if (home_send == 0 || home_out_head != home_out_tail) {
+        return;
+    }
+    if (home_owes_cells) { /* home_out is empty: room for both */
+        struct agent_header h = { .type = AGENT_CELLS_CHANGED, .size = 0 };
+        memcpy(home_out + home_out_tail, &h, sizeof h);
+        home_out_tail += (uint32_t)sizeof h;
+        home_owes_cells = 0;
+        home_told++;
+    }
+    if (home_owes_source) {
+        struct agent_header h = { .type = AGENT_SOURCE_CHANGED, .size = sizeof home_owed_source };
+        memcpy(home_out + home_out_tail, &h, sizeof h);
+        memcpy(home_out + home_out_tail + sizeof h, &home_owed_source, sizeof home_owed_source);
+        home_out_tail += (uint32_t)(sizeof h + sizeof home_owed_source);
+        home_owes_source = 0;
+        home_told++;
+    }
+    if (home_owes_ran) { /* a message's bytes at most, beside the two above */
+        struct agent_header h = { .type = AGENT_RUN_OUTCOME, .size = home_owed_ran_size };
+        memcpy(home_out + home_out_tail, &h, sizeof h);
+        memcpy(home_out + home_out_tail + sizeof h, home_owed_ran, home_owed_ran_size);
+        home_out_tail += (uint32_t)sizeof h + home_owed_ran_size;
+        home_owes_ran = 0;
+        home_told++;
+    }
+    home_drain();
+}
+
+/* The main loop's turn for the home: the events owed told, a stashed
+ * request served when what the one before it answered has all been
+ * taken, and then, with nothing stashed, a pull of the next, pushed with
+ * the wait. */
+static void home_turn(void) {
+    home_tell();
+    /* Bound: the stash, which nothing fills meanwhile: the home has no
+     * credit out while anything is stashed, and stood only once */
+    while (home_recv != 0 && home_out_head == home_out_tail && home_stashed != 0) {
+        uint32_t k = home_stash_first;
+        uint32_t n = home_stash_size[k];
+        memcpy(home_msg, home_stash[k], n);
+        home_stash_first = (k + 1) % SYS_CQ_ENTRIES;
+        home_stashed--;
+        home_serve(home_msg, n);
+    }
+    if (home_recv != 0 && home_settled && home_out_head == home_out_tail && home_stashed == 0
+        && !home_credit)
+    {
+        cell_msg_recv(home_recv, 1);
+        home_credit = 1;
+    }
+}
+
+/* The next event for a loop that pulls from the home, or NULL when the
+ * loop is to go round again. home_credit says whether a pull is out, and a
+ * message of the home's ends it (home_event), which is only true of a
+ * message a pull brought: one that stood on the queue before the Channel
+ * was counted (boot_message, CLIENT) spends none, and taken while a pull
+ * was out it would leave two out, then more messages than the stash
+ * holds. So no pull is given until the queue has been seen empty once,
+ * which is when nothing stands there any more, since sv adds no message
+ * of a counted endpoint without a credit. */
+static const struct sys_event* home_next(void) {
+    if (home_recv == 0 || home_settled) {
+        return cell_event_wait();
+    }
+    const struct sys_event* e = cell_event_next();
+    if (e == NULL) {
+        home_settled = 1;
+    }
+    return e;
+}
+
+/* ---- The threads ------------------------------------------------------
+ *
+ * Home keeps the threads (docs/home.md 3) and the gateway does not: a
+ * thread request from the port (THREADS, THREAD_READ, THREAD_SAY,
+ * THREAD_SET) is sent to the home on their Channel as it came, after what
+ * waits there for the home, and the home's answer is relayed to the port
+ * a record at a time until its DONE: a THREAD per thread to a THREADS, a
+ * THREAD_MESSAGE per message to a THREAD_READ, then the DONE, whose type
+ * the gateway sets to the request's. An ERROR from the home ends the
+ * request too, its header set to the request's. The home's messages
+ * carry both its answers and its own requests, which it may send at any
+ * time, the cells asked while it reads its threads, say: the two are told
+ * apart by the record's type, an answer's (home_answer) or a request's,
+ * and a request that comes during the relay is stashed and served after
+ * the DONE, as one that comes while the port is served is. A record of an
+ * answer's type that is not of this request's answer, or whose size is
+ * not its type's, is dropped with a line and the relay goes on; it counts
+ * against the answer's bound all the same, and a DONE or an ERROR of
+ * another size than its struct's is such a record, which ends nothing
+ * (answer_ends).
+ *
+ * The port gets an ERROR of AGENT_E_NOHOME when there is no home, when
+ * the home ends or its Channel closes before its DONE, which does not
+ * take back the records relayed before, and when the home sends more
+ * requests during the relay than the stash holds before it answers.
+ *
+ * A home must not be able to hold the port: the port is how the Mac ends
+ * a cell and halts the run. The gateway has no timer, so the port's
+ * client is the clock. While a thread request waits for the home the port
+ * has a credit, as it has none while a request waits for init or the
+ * source cell, and bytes from the port then mean that its client gave the
+ * request up and asks for something else: the relay ends with no answer,
+ * since nobody waits for one, and the bytes are served next. So a thread
+ * request is answered before the port sends another (cell/agent.h).
+ *
+ * A home that answers and does not stop holds the port's client as one
+ * that is silent would, since the client waits for each record anew: the
+ * relay takes at most AGENT_THREAD_ANSWER_MAX records of an answer, a
+ * THREAD_READ's at most the max it asked for, and ends the request with
+ * an ERROR of AGENT_E_NOHOME at the next.
+ *
+ * A request given up, cut off, or refused for the stash, is still the home's to
+ * answer, and its answer's records would otherwise be taken for the next
+ * thread request's. relay_owed counts those requests: while it is not 0
+ * a record of an answer's type from the home is dropped, and the record
+ * that ends an answer, a whole DONE or ERROR, takes one off. A home that never answers a thread
+ * request owes for ever, and no thread request after it is answered: that is a home that does not
+ * serve threads, and the port goes on with everything else. */
+
+/* The home's message n bytes at m, of an answer's type, for the request q:
+ * relayed to the port, or dropped with a line. 1 when it ends the answer. */
+static int relay_answer(const struct agent_header* q, const uint8_t* m, uint32_t n) {
+    struct agent_header a;
+    memcpy(&a, m, sizeof a); /* home_event took it as an answer's: a header at least */
+    const uint8_t* p = m + sizeof a;
+    int            whole = a.size == n - sizeof a;
+    int            ends = answer_ends(m, n);
+    if (ends && a.type == AGENT_DONE) {
+        struct agent_done d;
+        memcpy(&d, p, sizeof d);
+        d.type = q->type;
+        d.reserved = 0;
+        send(AGENT_DONE, &d, sizeof d);
+        return 1;
+    }
+    if (ends) { /* an ERROR */
+        struct agent_error e;
+        memcpy(&e, p, sizeof e);
+        e.request = *q;
+        e.reserved = 0;
+        errors++;
+        send(AGENT_ERROR, &e, sizeof e);
+        return 1;
+    }
+    uint32_t fixed = (uint32_t)sizeof(struct agent_thread_message);
+    int ok = whole
+          && ((a.type == AGENT_THREAD && q->type == AGENT_THREADS
+               && a.size == sizeof(struct agent_thread))
+              || (a.type == AGENT_THREAD_MESSAGE && q->type == AGENT_THREAD_READ && a.size > fixed
+                  && a.size - fixed <= AGENT_THREAD_TEXT_MAX));
+    if (!ok) {
+        SAY("gateway: the home answered a thread request with a record not of its answer, "
+            "dropped\n");
+        return 0;
+    }
+    send(a.type, p, a.size);
+    return 0;
+}
+
+/* A thread request from the port, its size checked: to the home, and the
+ * home's answer to the port. Every event meanwhile is handled as ask_init
+ * handles it, the home's own requests stashed by home_event. */
+static void thread_relay(const struct agent_header* h, const uint8_t* payload) {
+    uint32_t n = (uint32_t)sizeof *h + h->size;
+    if (home_recv == 0) {
+        error(h, AGENT_E_NOHOME);
+        return;
+    }
+    if (port_holds) {
+        /* Later bytes of the port's wait already, behind a thread request
+         * given up: this one came with that one, against the rule, and
+         * could not be given up in its turn. */
+        error(h, AGENT_E_NOHOME);
+        return;
+    }
+    if (n > HOME_OUT_SIZE - home_out_tail) {
+        done(h->type, SYS_E_FULL); /* the home has not taken what it was sent before */
+        return;
+    }
+    memcpy(home_out + home_out_tail, h, sizeof *h);
+    memcpy(home_out + home_out_tail + sizeof *h, payload, h->size);
+    home_out_tail += n;
+    home_drain();
+    relaying = 1;
+    relay_has = 0;
+    uint32_t most = AGENT_THREAD_ANSWER_MAX;
+    if (h->type == AGENT_THREAD_READ) {
+        struct agent_thread_read q;
+        memcpy(&q, payload, sizeof q); /* record() checked the size */
+        if (q.max < most) {
+            most = q.max;
+        }
+    }
+    uint32_t taken = 0; /* the answer's records so far, those dropped too */
+    /* Bound: the home's DONE, its end, the port's next bytes, or most records (above) */
+    for (;;) {
+        if (relay_has) {
+            relay_has = 0;
+            /* Anything but the record that ends the answer counts against
+             * the bound, a record that will be dropped too. home_event took
+             * the message as an answer's: a header at least. */
+            if (!answer_ends(relay_msg, relay_size) && taken >= most) {
+                /* One record more than the answer holds: not relayed. */
+                SAY("gateway: the home answered a thread request with more records than its "
+                    "answer holds, which is cut off\n");
+                error(h, AGENT_E_NOHOME);
+                relay_owed++;
+                break;
+            }
+            if (relay_answer(h, relay_msg, relay_size)) {
+                break;
+            }
+            taken++;
+            continue;
+        }
+        if (home_recv == 0) {
+            SAY("gateway: the home ended before it answered a thread request\n");
+            error(h, AGENT_E_NOHOME);
+            break;
+        }
+        if (!home_credit && home_stashed == SYS_CQ_ENTRIES) {
+            SAY("gateway: the home asked more than the gateway holds before it answered a thread "
+                "request\n");
+            error(h, AGENT_E_NOHOME);
+            relay_owed++;
+            break;
+        }
+        if (!home_credit && home_settled) {
+            cell_msg_recv(home_recv, 1);
+            home_credit = 1;
+        }
+        if (port != 0 && !credit) {
+            cell_msg_recv(port, 1); /* to hear the port's client give the request up */
+            credit = 1;
+        }
+        const struct sys_event* e = home_next();
+        if (e == NULL) {
+            continue; /* nothing stands on the queue any more: a pull, then a wait */
+        }
+        if (aside(e)) { /* the home's, or the port's bytes, held for the main loop */
+            cell_event_done();
+            if (port_holds) {
+                SAY("gateway: the port asked again before the home answered a thread request, "
+                    "which is given up\n");
+                relay_owed++;
+                break;
+            }
+            continue;
+        }
+        if (e->kind != SYS_EVENT_MESSAGE) {
+            fail("an event that is not a message");
+        }
+        if (e->endpoint == (uint64_t)boot_cap) {
+            boot_message(e);
+        } else {
+            fail("a message on an endpoint the gateway does not hold");
+        }
+        cell_event_done();
+    }
+    relaying = 0;
+    relay_has = 0;
+}
+
 static void boot_message(const struct sys_event* e) {
     struct sys_boot_message m;
     if (e->size != sizeof m) {
@@ -1060,6 +1907,25 @@ static void boot_message(const struct sys_event* e) {
             }
             return;
         }
+        case SYS_BOOT_CLIENT: /* a root's home (above, "The home") */
+            if (e->ncaps != 2 || home_recv != 0) {
+                fail("a CLIENT that is not one home's Channel");
+            }
+            home_send = (int64_t)e->caps[0];
+            home_recv = (int64_t)e->caps[1];
+            home_send_was = home_recv_was = 0;
+            home_index = m.cell;
+            home_settled = 0;
+            /* Counted from now, with no credit: what the home sends next
+             * waits for a pull; what stood before is on the completion
+             * queue behind this message and is stashed as it is taken, and
+             * no pull is given until all of it is (home_next). */
+            if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)home_recv, 0, 0, 0, 0, 0)
+                != 0)
+            {
+                fail("MSG_RECV of the home's Channel with SYS_RECV_CANCEL");
+            }
+            return;
         case SYS_BOOT_EXITED: {
             struct agent_exited x;
             memset(&x, 0, sizeof x);
@@ -1068,8 +1934,15 @@ static void boot_message(const struct sys_event* e) {
                     | ((m.flags & SYS_BOOT_EXITED_START) != 0 ? AGENT_EXITED_START : 0);
             x.code = m.code;
             memcpy(x.name, m.path, sizeof x.name);
+            int served = to_home; /* EXITED is the port's, unasked, whoever is being served */
+            to_home = 0;
             send(AGENT_EXITED, &x, sizeof x);
             flush();
+            to_home = served;
+            owe_cells(); /* a cell ended: the home is told, unless it was the home */
+            if (home_recv != 0 && m.cell == home_index) {
+                home_close();
+            }
             /* The source cell's end: a standing receiver hears no CLOSED
              * (docs/mailbox.md 2), so this is how a request waiting for
              * its answers learns that none will come. */
@@ -1094,6 +1967,11 @@ static void boot_message(const struct sys_event* e) {
 static void take_standing(void) {
     const struct sys_event* e = cell_event_next();
     while (e != NULL) { /* Bound: the completion queue's entries, which sv adds no more of */
+        if (home_event(e)) {
+            cell_event_done();
+            e = cell_event_next();
+            continue;
+        }
         if (e->kind != SYS_EVENT_MESSAGE) {
             fail("an event that is not a message");
         }
@@ -1121,11 +1999,25 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("no boot endpoint: run with gateway=<this cell>");
     }
     for (;;) { /* Bound: HALT ends the run */
+        home_turn();
+        if (port_holds) { /* it came while home_turn served the home */
+            port_holds = 0;
+            memcpy(message, port_held, port_held_size);
+            feed(message, port_held_size);
+            continue;
+        }
         if (port != 0 && !credit) {
             cell_msg_recv(port, 1); /* ready for the port's next message, pushed with the wait */
             credit = 1;
         }
-        const struct sys_event* e = cell_event_wait();
+        const struct sys_event* e = home_next();
+        if (e == NULL) {
+            continue; /* nothing stands on the queue any more: home_turn's pull, then a wait */
+        }
+        if (home_event(e)) {
+            cell_event_done();
+            continue;
+        }
         if (e->kind != SYS_EVENT_MESSAGE) {
             fail("an event that is not a message");
         }

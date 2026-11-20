@@ -56,8 +56,23 @@ struct Shot {
 
 // The rectangle, or with nil the whole display. A rectangle is checked by
 // sv against the display; here only that it can be said in the record.
+// The gateway keeps one picture, the last SHOT's, whichever connection
+// sent it, and vzrun answers the ROWS of a connection whose picture
+// another's SHOT replaced with SYS_E_BUSY (host/macos/agentport.swift):
+// the shot is then taken again, three times at most.
 func shot(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?) throws -> Shot {
     let start = DispatchTime.now().uptimeNanoseconds
+    for _ in 0..<3 { // Bound: three shots, each replaced before its rows were read
+        // each with its own half second for a picture being written or
+        // behind, since a shot taken again comes long after the first was
+        // asked; the time the shot says is the whole, from the first
+        if let s = try shotOnce(c, rect, start, DispatchTime.now().uptimeNanoseconds) { return s }
+    }
+    throw Failure("another connection's shot replaced this one's before its rows were read, three times: take it again")
+}
+
+// A shot, or nil when another connection's SHOT replaced its picture.
+func shotOnce(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?, _ start: UInt64, _ asked: UInt64) throws -> Shot? {
     var payload: [UInt8] = []
     let r = rect ?? (0, 0, 0, 0)
     for v in [r.x, r.y, r.w, r.h] {
@@ -70,7 +85,7 @@ func shot(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?) throws -> 
     // is behind the desktop, or that was being written (SYS_E_BUSY), is
     // asked for again, for half a second at most: a picture still behind
     // then is of the last rest of a desktop in motion, and says so.
-    let deadline = start + 500_000_000
+    let deadline = asked + 500_000_000
     var (records, result) = try request(c, AGENT_SHOT, payload)
     while DispatchTime.now().uptimeNanoseconds < deadline { // Bound: half a second
         let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload
@@ -103,6 +118,7 @@ func shot(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?) throws -> 
     while first < h { // Bound: the shot's rows
         let rows = min(step, h - first)
         let (got, n) = try request(c, AGENT_ROWS, le32(UInt32(first)) + le32(UInt32(rows)))
+        if n == SYS_E_BUSY { return nil }
         guard n == Int64(rows), let p = got.first(where: { $0.type == AGENT_PIXELS })?.payload, p.count == rows * w * 4 else {
             throw Failure("rows \(first) to \(first + rows) of the shot did not come: \(n)", lost: true)
         }

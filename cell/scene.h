@@ -51,22 +51,42 @@
 #define SCENE_RESOURCE_SIZE_MAX SYS_U64(0x4000000)
 #define SCENE_RING_MAGIC        0x474E4952 /* "RING" */
 
+/* ---- The home ---------------------------------------------------------------
+ * The flag of init's CLIENT message to the compositor (cell/sys.h,
+ * SYS_BOOT_CLIENT) that names the home, home= (apps/init.c, start_home):
+ * nothing a client sends makes it the home. While the home is there it
+ * has the whole display and no other client has a tile. */
+#define SCENE_CLIENT_HOME 1
+
 /* ---- Nodes ---------------------------------------------------------------- */
 
 #define SCENE_NODE_GROUP 1 /* moves, scrolls and optionally clips its children */
 #define SCENE_NODE_RECT  2 /* a filled rectangle of w x h */
 #define SCENE_NODE_IMAGE 3 /* src of an image resource, drawn at w x h */
 #define SCENE_NODE_TEXT  4 /* the text after the record, with a font resource */
+/* CELL: the tree of the client of cell, its origin at the node's, clipped
+ * to w x h and to the home's groups around it; w x h is the client's tile: its
+ * INFO says w x h, again whenever they change. The home's alone
+ * (SCENE_CLIENT_HOME), and no child of its own: one node a cell, not the
+ * home's own; a client no node names is not drawn and takes no input, its
+ * tree kept: its PRESENT is taken and draws nothing, and its FRAME comes
+ * with the next frame drawn for another reason. A cell that is no client,
+ * or one that ended, draws nothing. */
+#define SCENE_NODE_CELL 5
 
 #define SCENE_NODE_ANIMATE 0x1 /* x, y and scroll move to these values over duration_ms */
 #define SCENE_NODE_INPUT \
     0x2 /* the node and its subtree take pointer and key events (docs/m5.md 4) */
-#define SCENE_NODE_SCROLL                                                                         \
-    0x4                       /* group: the wheel scrolls it; src_w, src_h are the content's size \
-                               */
-#define SCENE_WHEEL_PIXELS 40 /* one wheel step */
-#define SCENE_EASE_LINEAR  0
-#define SCENE_EASE_OUT     1
+/* group: the wheel scrolls it along an axis its content is longer than */
+/* its clip on; src_w, src_h are the content's size (docs/m5.md 4)       */
+#define SCENE_NODE_SCROLL 0x4
+/* CELL: the client's picture in grey at half its brightness, its alpha
+ * kept: over black, which a home's ground is, the picture at half its
+ * opacity. Each pixel is so darkened where it is drawn, so what a
+ * client draws over its own nodes covers them as it did. */
+#define SCENE_NODE_DIM    0x8
+#define SCENE_EASE_LINEAR 0
+#define SCENE_EASE_OUT    1
 
 struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for TEXT */
     uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
@@ -76,14 +96,14 @@ struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for
     int32_t  x, y;               /* from the parent's origin and scroll */
     uint32_t w, h;               /* group: the clip when nonzero; rect, image: the size; text: 0 */
     uint32_t color;              /* rect: the fill; text: the glyphs; 0xAARRGGBB premultiplied */
-    uint32_t flags;              /* SCENE_NODE_ANIMATE or 0 */
+    uint32_t flags;              /* SCENE_NODE_*, or 0 */
     uint32_t duration_ms;        /* with ANIMATE: how long the motion takes */
     uint32_t easing;             /* with ANIMATE: SCENE_EASE_* */
     int32_t  scroll_x, scroll_y; /* group: added to every child's position */
     uint32_t src_x, src_y;       /* image: the part of the resource drawn */
     uint32_t src_w, src_h;
     uint32_t text_size;    /* text: the bytes after the record, 0..SCENE_TEXT_MAX */
-    uint32_t reserved;     /* zero */
+    uint32_t cell;         /* CELL: the cell whose client it shows; else zero */
     uint8_t  resource[32]; /* image: the image; text: the font; else zero */
 };
 
@@ -96,6 +116,9 @@ struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for
  * Positions are on the display, as the frame drew them: a node's origin
  * after its tile, its ancestors and their scrolls, and its motion. */
 #define SCENE_TREE_NODES_MAX 8192 /* records that fit SCENE_PICTURE with the header and trailer */
+/* A record's tile for a client the home does not show: it comes after the
+ * clients shown, each node not visible, its origin from 0, 0. */
+#define SCENE_TREE_NO_TILE 0xFFFFFFFF
 
 struct scene_tree_header { /* 128 bytes */
     uint64_t frame;        /* the frame these records drew; 0 while they are being written */
@@ -117,7 +140,7 @@ struct scene_tree_header { /* 128 bytes */
 
 struct scene_tree_node {   /* 416 bytes */
     uint32_t cell;         /* the client's cell */
-    uint32_t tile;         /* its tile */
+    uint32_t tile;         /* its tile, or SCENE_TREE_NO_TILE */
     int32_t  x, y;         /* the node's origin on the display */
     int32_t  vis_x, vis_y; /* what the clip leaves visible of it; 0 by 0 for nothing */
     uint32_t vis_w, vis_h;
@@ -139,9 +162,11 @@ struct scene_tree_node {   /* 416 bytes */
  * frame is the frame it is a picture of, the tree's numbering, and is 0
  * while the rows are written; w is 0 until the first is. A reader takes
  * the header, the rows it wants and the frame once more: the same frame
- * both times is a whole picture. Without a window nothing writes it, and
- * the shot is the Display's (docs/m6.md 6); nor while the display is
- * more than SCENE_PICTURE_MAX holds, when w is 0 again. */
+ * both times is a whole picture. Without a window the compositor writes
+ * it after every frame while the display's scale is not 1, and else
+ * nothing writes it and the shot is the Display's (docs/m6.md 6); nor
+ * while the display is more than SCENE_PICTURE_MAX holds, when w is 0
+ * again. */
 #define SCENE_PICTURE      SYS_U64(0x400000) /* the header: after the tree's 4 MiB */
 #define SCENE_PICTURE_ROWS (SCENE_PICTURE + SYS_PAGE_SIZE)
 #define SCENE_PICTURE_MAX  (SYS_TREE_SIZE - SCENE_PICTURE_ROWS) /* the rows' bytes at most */
@@ -204,36 +229,44 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_REFUSED 6  /* compositor to client: a record or a resource was not taken */
 #define SCENE_MSG_POINTER \
     7 /* compositor to client: the pointer over a node of its (docs/m5.md 4) */
-#define SCENE_MSG_KEY      8 /* compositor to client: a key, to the focus */
-#define SCENE_MSG_SCROLLED 9 /* compositor to client: the wheel moved a scroll group of its */
+#define SCENE_MSG_KEY      8  /* compositor to client: a key, to the focus */
+#define SCENE_MSG_SCROLLED 9  /* compositor to client: the wheel moved a scroll group of its */
+#define SCENE_MSG_KEYS     10 /* home to compositor: the keys to a client by its cell, or back */
 
 /* What a client sends the compositor, each kind in one layout, so that a
  * compositor in the language receives them as one record (docs/lang.md 3,
  * "Messages are flat"): RING with the ring's object, READ, in the slot;
  * RESOURCE with the resource, and the object that holds its bytes, READ,
- * in the slot; PRESENT and the INFO request with the kind alone. The rest
- * is zero. */
+ * in the slot; PRESENT and the INFO request with the kind alone; KEYS,
+ * the home's alone (SCENE_CLIENT_HOME), with the cell whose client the
+ * keys go to from then on, as a press there would give them, or
+ * SCENE_KEYS_HOME for the home: one whose client is not there yet has
+ * them when it comes, unless a press gave them elsewhere first, and one
+ * the home does not show hears none until it is shown. The rest is
+ * zero. */
+#define SCENE_KEYS_HOME 0xFFFFFFFF
 struct scene_msg_client {
     uint32_t              kind;
-    uint32_t              reserved;
+    uint32_t              cell;     /* KEYS */
     struct scene_resource resource; /* RESOURCE */
     struct sys_cap_slot   object;   /* RING, RESOURCE: the object, tagged */
 };
 
 /* The INFO reply, the compositor's first message to a client; and, sent
  * unasked to a client that has had its reply, the client's tile as it
- * is from then on when the display's size in units or its period
- * changed: a window that was resized (docs/m7.md 7). A client that lays
- * itself out by its tile's size does so anew, as tests/inputbench does
- * its background. It comes among the client's other messages, before a
- * frame it waits for as well as after, so a client that does nothing
- * with it goes on to the next; the library below does that for a client
- * that has not said it follows its tile's size (cell_scene_follow_size).
- * A tile that changes because a client came or went is not said. */
+ * is from then on whenever its size or the period changed: a client
+ * came or went, the display's scale changed, a window was resized
+ * (docs/m7.md 7). A client that lays itself out by its tile's size does
+ * so anew, as tests/inputbench does its background. It comes among the
+ * client's other messages, before a frame it waits for as well as
+ * after, so a client that does nothing with it goes on to the next; the
+ * library below does that for a client that has not said it follows its
+ * tile's size (cell_scene_follow_size). */
 struct scene_msg_info {
     uint32_t kind;
-    uint32_t w, h; /* the client's root: its tile */
-    uint32_t reserved;
+    uint32_t w, h;      /* the client's root: its tile */
+    uint32_t cell;      /* the client's own cell, as a CELL node and KEYS name one: */
+                        /* what a home's CELL node must not name                    */
     uint64_t period_ns; /* the frame period */
 };
 
@@ -255,7 +288,7 @@ struct scene_msg_frame {
 #define SCENE_POINTER_MOVE  3
 #define SCENE_POINTER_DOWN  4
 #define SCENE_POINTER_UP    5
-#define SCENE_POINTER_WHEEL 6 /* over a node that asked for input; the steps in value */
+#define SCENE_POINTER_WHEEL 6 /* over a node that asked for input; units in value */
 
 struct scene_msg_pointer { /* 40 bytes */
     uint32_t kind;         /* SCENE_MSG_POINTER */
@@ -263,7 +296,7 @@ struct scene_msg_pointer { /* 40 bytes */
     uint32_t node;         /* the target */
     uint32_t button;       /* DOWN, UP: SYS_BUTTON_*; WHEEL: 0 vertical, 1 horizontal */
     int32_t  x, y;         /* the pointer, from the node's origin */
-    int32_t  value;        /* WHEEL: the steps */
+    int32_t  value;        /* WHEEL: how far, in units, positive away (docs/m5.md 4) */
     uint32_t buttons;      /* the buttons held, a bit per SYS_BUTTON_* */
     uint64_t time_ns;      /* sv's time of the record */
 };
@@ -294,6 +327,7 @@ struct scene_msg_scrolled {      /* 16 bytes */
 #define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made; a RING */
                                  /* without its object, with one that is no ring of        */
                                  /* SCENE_RING_SIZE, or a second; a PRESENT before the ring */
+#define SCENE_REFUSED_KEYS 4     /* a KEYS from a client that is no home */
 
 struct scene_msg_refused {
     uint32_t kind;
@@ -303,14 +337,17 @@ struct scene_msg_refused {
     uint32_t reserved;
 };
 
-#define SCENE_REASON_ID       1 /* id 0, or past SCENE_NODE_MAX */
-#define SCENE_REASON_PARENT   2 /* not a node of the client, a cycle, or too deep */
-#define SCENE_REASON_KIND     3 /* an unknown kind, flag or easing */
+#define SCENE_REASON_ID     1   /* id 0, or past SCENE_NODE_MAX */
+#define SCENE_REASON_PARENT 2   /* not a node of the client, a cycle, too deep, a CELL node, */
+                                /* or a CELL node over children                          */
+#define SCENE_REASON_KIND     3 /* an unknown kind, flag or easing; a cell on no CELL node */
 #define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
 #define SCENE_REASON_TEXT   5 /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
 #define SCENE_REASON_HASH   6 /* the resource's bytes do not hash to its name */
 #define SCENE_REASON_FULL   7 /* no room for one more resource, or for its bytes (SIZE_MAX) */
 #define SCENE_REASON_SOURCE 8 /* an image node's source rectangle is empty or outside the image */
+#define SCENE_REASON_CELL   9 /* a CELL node from a client that is no home, of the home's own */
+                              /* cell, or of a cell another node of the home's shows   */
 
 /* ---- The client library (cell/scene.c) ------------------------------------- */
 

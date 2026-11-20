@@ -16,6 +16,9 @@
 #include "sv/sv.h"
 
 static uint32_t state_of(const struct cell* c) {
+    if (c->paused && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
+        return SYS_CELL_STATE_PAUSED; /* running or in WAIT (cell/sys.h, CELL_PAUSE) */
+    }
     switch (c->state) {
         case CELL_RUNNABLE: return SYS_CELL_STATE_RUNNABLE;
         case CELL_WAITING:  return SYS_CELL_STATE_WAITING;
@@ -55,6 +58,7 @@ int64_t inspect_cells(uint64_t start, uint8_t* dst, uint64_t size) {
         r.state = state_of(c);
         r.code = c->exit_code;
         r.exits = c->exit_count;
+        r.incarnation = c->incarnation; /* whole, as CELL_STOP and CELL_PAUSE compare it */
         if (c == sv_display_holder) {
             r.flags |= SYS_INSPECT_HOLDS_DISPLAY;
         }

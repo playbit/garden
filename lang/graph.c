@@ -2380,11 +2380,11 @@ static int write_out(struct graph* g) {
     return 0;
 }
 
-int graph_show(struct graph* g, const char* where, const char* name) {
+int graph_show(struct graph* g, const char* where, const char* name, uint32_t columns) {
     struct where w;
     int          status = graph_begin(g) ? where_tree(g, where, 1, &w) : 2;
     if (status == 0) {
-        status = read_show(g->ck, name);
+        status = read_show(g->ck, name, columns);
     }
     return graph_end(g, status != 0 ? status : write_out(g));
 }

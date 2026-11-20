@@ -21,12 +21,32 @@ let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
 let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 let AGENT_SPACE: UInt32 = 109, AGENT_BINARY: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
+let AGENT_RUN: UInt32 = 27, AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_RUN_ASKED: UInt32 = 123
+let AGENT_PAUSE: UInt32 = 30, AGENT_RESUME: UInt32 = 31
+let AGENT_E_LATE: UInt32 = 5
 let AGENT_RECORD_MAX = 0x100000
+
+// vzrun's bridge (host/macos/agentport.swift): the connections it holds at
+// once, and a margin every wait for an answer here has beside its own: for
+// what vzrun tells nobody, a resync after a turn given up, five seconds,
+// and the part of a wait for a turn before its first WAITING.
+let clientsMax = 32
+let othersMs = 12_000
+
+// WAITING, vzrun's and never the gateway's (agentport.swift): a u32, the
+// milliseconds this connection's request waited for its turn behind other
+// clients' since the last. A wait for an answer is counted on the port's
+// clock, portNow, which stands still while the request waits its turn, so
+// that a request that only waits is not taken for one with no answer.
+let AGENT_WAITING: UInt32 = 200 // cell/agent.h keeps the number from the gateway
+var portWaitedNs: UInt64 = 0
+func portNow() -> UInt64 { DispatchTime.now().uptimeNanoseconds - portWaitedNs }
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
 let BINARY_MAX = 1_048_576 - 16 // INIT_BINARY_MAX (cell/init.h): a store's value less the entry's header
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
-let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
+let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
+let SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
 let SYS_E_INVALID: Int64 = -1, SYS_E_BUSY: Int64 = -7
 let CELL_CLIENT: UInt32 = 1
 let CELL_DISCARD: UInt32 = 4 // SYS_CELL_DISCARD: a development start (docs/lang.md 3)
@@ -120,9 +140,11 @@ struct Instance {
     var storePath: String { name == "garden" ? "_build/store.img" : "_build/\(name).store.img" }
 }
 
-// A connection to an instance's socket. vzrun takes one at a time: a
-// subcommand connects for one request and closes, garden mcp holds one per
-// instance while it serves, so that EXITED records reach it (docs/m6.md 7).
+// A connection to an instance's socket. vzrun takes any number at once and
+// puts their requests to the gateway in turns (host/macos/agentport.swift):
+// a subcommand connects for its requests and closes, garden mcp holds one
+// per instance while it serves, so that EXITED records reach it, and so does
+// garden agent (docs/m6.md 7).
 struct Connection {
     let instance: Instance
     let fd: Int32
@@ -173,9 +195,8 @@ func connectPath(_ path: String) throws -> Int32? {
     return fd
 }
 
-// A connection that answers: vzrun takes one at a time and queues the next
-// without reading it, so a new one is pinged before anything else is sent
-// over it, and a held socket is a failure in two seconds, not a wait.
+// A connection that answers: a new one is pinged before anything else is
+// sent over it, which also puts it in step.
 func connect(_ instance: Instance) throws -> Connection {
     guard let fd = try connectSocket(instance) else {
         if let pid = readPid(instance), alive(pid) {
@@ -184,15 +205,15 @@ func connect(_ instance: Instance) throws -> Connection {
             if standalone && !FileManager.default.fileExists(atPath: instance.socketPath) {
                 throw Failure("\(instance.name) (pid \(pid)) has not opened its agent port: it is starting, or waiting for the person at a dialog, which its console says")
             }
-            throw Failure("\(instance.name)'s socket refuses a connection: vzrun (pid \(pid)) takes one at a time, and its queue is full of connections it has not taken, so another garden holds it (a garden mcp of another session?)")
+            throw Failure("\(instance.name)'s socket refuses a connection: vzrun (pid \(pid)) holds \(clientsMax) at once, and that many are open")
         }
         throw Failure("\(instance.name) is not running: no socket at \(instance.socketPath)")
     }
     let c = Connection(instance: instance, fd: fd)
     do {
-        if try ping(c, timeoutMs: 2000) == nil {
+        if try ping(c, timeoutMs: 2000 + othersMs) == nil {
             close(fd)
-            throw Failure("\(instance.name) does not answer: vzrun takes one connection at a time, and another garden holds it (a garden mcp of another session?), or it is still booting")
+            throw Failure("\(instance.name) does not answer: it is still booting, or its gateway is gone")
         }
     } catch let e as Failure {
         close(fd)
@@ -219,15 +240,16 @@ func writeAll(_ fd: Int32, _ bytes: [UInt8], _ count: Int) -> Bool {
     return true
 }
 
-// The record, whole; a write that has no room for five seconds is a
-// connection nobody reads, which vzrun queues behind the one it serves.
+// The record, whole; a write that has no room for five seconds and the
+// turns of the others is a connection vzrun does not read, whose queue of
+// requests is full.
 func sendRecord(_ c: Connection, _ type: UInt32, _ payload: [UInt8]) throws {
     let bytes = le32(type) + le32(UInt32(payload.count)) + payload
     var done = 0
     while done < bytes.count {
         var p = pollfd(fd: c.fd, events: Int16(POLLOUT), revents: 0)
-        if poll(&p, 1, 5000) <= 0 {
-            throw Failure("\(c.instance.name) takes no bytes: vzrun takes one connection at a time, and another garden holds it", lost: true)
+        if poll(&p, 1, Int32(5000 + othersMs)) <= 0 {
+            throw Failure("\(c.instance.name) takes no bytes: vzrun does not read this connection", lost: true)
         }
         let n = bytes.withUnsafeBytes { write(c.fd, $0.baseAddress! + done, bytes.count - done) }
         if n < 0 && errno == EAGAIN { continue }
@@ -256,14 +278,33 @@ func readExactly(_ fd: Int32, _ n: Int, timeoutMs: Int) -> [UInt8]? {
     return out
 }
 
+// A record from the gateway, nil when none comes in time. A RUN_ASKED, which
+// vzrun sends only to the connection that said RUNNER (garden agent), is
+// kept in runsAsked for its loop, whatever the caller waits for; a WAITING
+// moves the port's clock back and the wait goes on.
 func recvRecord(_ c: Connection, timeoutMs: Int) throws -> (type: UInt32, payload: [UInt8])? {
-    guard let h = readExactly(c.fd, 8, timeoutMs: timeoutMs) else { return nil }
-    let type = u32(h[0..<4]), size = Int(u32(h[4..<8]))
-    if size > AGENT_RECORD_MAX { throw Failure("a record of \(size) bytes from the gateway of \(c.instance.name)") }
-    if size == 0 { return (type, []) }
-    guard let p = readExactly(c.fd, size, timeoutMs: timeoutMs) else { return nil }
-    return (type, p)
+    while true { // Bound: the gateway's records, each read in the time
+        guard let h = readExactly(c.fd, 8, timeoutMs: timeoutMs) else { return nil }
+        let type = u32(h[0..<4]), size = Int(u32(h[4..<8]))
+        if size > AGENT_RECORD_MAX { throw Failure("a record of \(size) bytes from the gateway of \(c.instance.name)") }
+        var p: [UInt8] = []
+        if size > 0 {
+            guard let got = readExactly(c.fd, size, timeoutMs: timeoutMs) else { return nil }
+            p = got
+        }
+        if type == AGENT_RUN_ASKED {
+            runsAsked.append(p)
+            continue
+        }
+        if type == AGENT_WAITING { // the request waits for its turn: the wait starts again
+            if p.count == 4 { portWaitedNs += UInt64(u32(p[0..<4])) * 1_000_000 }
+            continue
+        }
+        return (type, p)
+    }
 }
+
+var runsAsked: [[UInt8]] = []
 
 // A cell's end, as the gateway reports it unasked (docs/m6.md 5), and
 // whether it came in the cell's start, before its program's entry ran
@@ -295,15 +336,24 @@ func parseExited(_ p: [UInt8]) throws -> Exited {
 var exitedHandler: (Instance, Exited) -> Void = { _, x in say("garden: " + x.line) }
 
 func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
-    Failure("the gateway of \(c.instance.name) refused the request: reason \(payload.count == 16 ? u32(payload[8..<12]) : 0)")
+    let reason = payload.count == 16 ? u32(payload[8..<12]) : 0
+    if reason == AGENT_E_LATE {
+        return Failure("vzrun gave the request up: its answer did not come in its time, which for a thread request is the home's "
+            + "ten seconds (host/macos/agentport.swift), so the home of \(c.instance.name) is busy or stuck")
+    }
+    if reason == AGENT_E_NOHOME {
+        return Failure("the gateway of \(c.instance.name) refused the request: reason \(reason), no home answers threads: "
+            + "a line names one with home=<cell> beside gateway=, a root with garden stage home=; or the home ended")
+    }
+    return Failure("the gateway of \(c.instance.name) refused the request: reason \(reason)")
 }
 
 // The reply to a request: its DONE, with any EXITED on the way handled; nil
 // when none comes in time.
 func recvDone(_ c: Connection, timeoutMs: Int) throws -> Int64? {
-    let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+    let deadline = portNow() + UInt64(timeoutMs + othersMs) * 1_000_000
     while true {
-        let now = DispatchTime.now().uptimeNanoseconds
+        let now = portNow()
         if now >= deadline { return nil }
         guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
         switch r.type {
@@ -317,12 +367,22 @@ func recvDone(_ c: Connection, timeoutMs: Int) throws -> Int64? {
     }
 }
 
-// A request whose reply is records then DONE: the records, and DONE's result.
-func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8]) throws -> (records: [(type: UInt32, payload: [UInt8])], result: Int64) {
+// A request whose reply is records then DONE: the records, and DONE's
+// result. Each record is waited for 10 s; with wholeMs the DONE is waited
+// for that long from the request, however many records come before it, for
+// an answer that another cell than the gateway writes.
+func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? = nil) throws -> (records: [(type: UInt32, payload: [UInt8])], result: Int64) {
     try sendRecord(c, type, payload)
+    let deadline = wholeMs.map { portNow() + UInt64($0 + othersMs) * 1_000_000 }
     var records: [(type: UInt32, payload: [UInt8])] = []
     while true {
-        guard let r = try recvRecord(c, timeoutMs: 10000) else { throw Failure("no DONE from \(c.instance.name) within 10 s", lost: true) }
+        var wait = 10000 + othersMs
+        if let d = deadline {
+            let now = portNow()
+            if now >= d { throw Failure("no DONE from \(c.instance.name) within \(wholeMs! / 1000) s of the request", lost: true) }
+            wait = min(wait, Int((d - now) / 1_000_000) + 1)
+        }
+        guard let r = try recvRecord(c, timeoutMs: wait) else { throw Failure("no DONE from \(c.instance.name) within \((10000 + othersMs) / 1000) s", lost: true) }
         switch r.type {
         case AGENT_EXITED: exitedHandler(c.instance, try parseExited(r.payload))
         case AGENT_DONE:
@@ -339,8 +399,11 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8]) throws -> (rec
 // With no cell, every EXITED goes to the handler until the deadline (-w).
 func watchExited(_ c: Connection, seconds: Double, cell: UInt32?) throws -> Exited? {
     let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1_000_000_000)
-    while DispatchTime.now().uptimeNanoseconds < deadline {
-        let left = Int((deadline - DispatchTime.now().uptimeNanoseconds) / 1_000_000) + 1
+    // One sample of the clock for the comparison and the subtraction: with
+    // two, the deadline can pass between them and the unsigned difference
+    // traps.
+    while case let now = DispatchTime.now().uptimeNanoseconds, now < deadline {
+        let left = Int((deadline - now) / 1_000_000) + 1
         guard let r = try recvRecord(c, timeoutMs: left) else { return nil }
         if r.type != AGENT_EXITED { throw Failure("a record of type \(r.type) while watching for a cell's end", lost: true) }
         let x = try parseExited(r.payload)
@@ -357,9 +420,9 @@ func watchExited(_ c: Connection, seconds: Double, cell: UInt32?) throws -> Exit
 func ping(_ c: Connection, timeoutMs: Int) throws -> UInt64? {
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_PING, le64(start))
-    let deadline = start + UInt64(timeoutMs) * 1_000_000
+    let deadline = portNow() + UInt64(timeoutMs) * 1_000_000
     while true {
-        let now = DispatchTime.now().uptimeNanoseconds
+        let now = portNow()
         if now >= deadline { return nil }
         guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
         if r.type == AGENT_EXITED {
@@ -411,7 +474,7 @@ struct InstanceInfo {
     var line: String {
         if !running { return "\(name): pid \(pid) is gone; a stale pid file" }
         if let us = pongUs { return "\(name): pid \(pid), running; pong in \(us) us" }
-        return "\(name): pid \(pid), running; the gateway does not answer (booting, or another garden holds its socket)"
+        return "\(name): pid \(pid), running; the gateway does not answer (booting, or its gateway is gone)"
     }
 }
 
@@ -460,7 +523,13 @@ struct BootSpec {
     var background = false
     var incognito = false // the store on a clone of the image that the run throws away
     var store: String? = nil // another store image than the instance's own: garden try's, with incognito
+    var service = true // Garden.app's agent service beside the instance (garden agent); service=0 leaves it out
 }
+
+// The variable the agent service reads in place of looking for Claude Code
+// (agent.swift), for tests: a boot passes it on to vzrun, whose
+// environment open does not otherwise carry, and vzrun to the service.
+let harnessVariable = "GARDEN_AGENT_HARNESS"
 
 // run.sh's job without the build: sv's options before the --, the binaries
 // after it as paths on the share, display=, background=, incognito=,
@@ -488,12 +557,12 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
             throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary and no option")
         }
         try? FileManager.default.removeItem(atPath: instance.pidPath)
-        let env = profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []
+        let env = (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv()
         return try launch(instance, ["/usr/bin/open", "-n"] + env + ["-a", bundle], created: nil)
     }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
     // No binary boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
-    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source="]
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home="]
     if spec.binaries.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         throw Failure("a role names a cell of the line, and there is no binary: give the binaries, or none and no role")
     }
@@ -556,6 +625,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     // The kernel's words are run.sh's, which says what each is for.
     let cmdline = "console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1" + options + (binaries.isEmpty ? "" : " --" + binaries)
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
+    argv += harnessEnv()
     if spec.background { argv.append("-g") }
     argv += ["-a", bundle, "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
              "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
@@ -563,6 +633,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if !spec.offscreen { argv.append("display=" + (spec.size ?? "1")) }
     if spec.background { argv.append("background=1") }
     argv += ["agent=" + instance.socketPath, "pid=" + instance.pidPath]
+    if spec.service { argv.append("service=1") }
     // The peer port and the GPU port always (docs/kvts.md 5, kvr.md 3; docs/m7.md 3, 4): a
     // root's line, which may name a replicator or a GPU cell, is not known here, a test run
     // may restart into such a root, and vzrun's devices are the same across a restart. Init
@@ -574,6 +645,12 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
     return try launch(instance, argv, created: created)
+}
+
+// The service's variables for tests, the harness's and its limits'
+// (agent.swift), as open passes them to vzrun.
+func harnessEnv() -> [String] {
+    [harnessVariable, limitsVariable].flatMap { v in ProcessInfo.processInfo.environment[v].map { ["--env", v + "=" + $0] } ?? [] }
 }
 
 // open run, which launches the bundle, then the wait: for the pid file,
@@ -615,7 +692,7 @@ func launch(_ instance: Instance, _ argv: [String], created: String?) throws -> 
 func halt(_ c: Connection) throws {
     defer { close(c.fd) }
     try sendRecord(c, AGENT_HALT, [])
-    guard let r = try recvRecord(c, timeoutMs: 5000), r.type == AGENT_DONE else {
+    guard let r = try recvRecord(c, timeoutMs: 5000 + othersMs), r.type == AGENT_DONE else {
         throw Failure("no DONE from \(c.instance.name) for HALT within 5 s")
     }
     if let pid = readPid(c.instance) {
@@ -629,8 +706,9 @@ func halt(_ c: Connection) throws {
 // ---- Input (docs/m6.md 4) ---------------------------------------------------
 
 // One event in the words of an input= script (sv/input_script.c): "move X
-// Y", "down|up left|middle|right", "wheel DX DY" with one of them nonzero,
-// "key CODE down|up|repeat"; a struct sys_input of 32 bytes with time 0.
+// Y", "down|up left|middle|right", "wheel DX DY" in pixels with one of
+// them nonzero, "key CODE down|up|repeat"; a struct sys_input of 32 bytes
+// with time 0.
 func inputRecord(_ event: String) throws -> [UInt8] {
     let w = event.split(separator: " ").map(String.init)
     func number(_ s: String) throws -> Int32 {
@@ -658,7 +736,7 @@ func inputRecord(_ event: String) throws -> [UInt8] {
         if w.count != 3 { throw Failure("\(event): wheel DX DY") }
         kind = INPUT_WHEEL
         let dx = try number(w[1]), dy = try number(w[2])
-        if (dx != 0) == (dy != 0) { throw Failure("\(event): a wheel step is one of DX and DY") }
+        if (dx != 0) == (dy != 0) { throw Failure("\(event): a wheel moves along one of DX and DY") }
         code = dx != 0 ? 1 : 0
         value = dx != 0 ? dx : dy
     case "key":
@@ -739,7 +817,7 @@ func rightsName(_ r: UInt32) -> String {
     return parts.isEmpty ? "no rights" : parts.joined(separator: "|")
 }
 
-let cellStates = ["free", "runnable", "waiting", "done"]
+let cellStates = ["free", "runnable", "waiting", "done", "paused"]
 
 struct CellInfo { // struct sys_inspect_cell
     let index: UInt32
@@ -747,6 +825,7 @@ struct CellInfo { // struct sys_inspect_cell
     let code: Int64
     let exits: UInt64
     let flags: UInt64
+    let incarnation: UInt64 // which of the cells that ran in the slot this is: what a stop, a pause or a resume may name
     let name: String
     var stateName: String { Int(state) < cellStates.count ? cellStates[Int(state)] : "state \(state)" }
     var holds: [String] {
@@ -772,7 +851,7 @@ func cells(_ c: Connection) throws -> [CellInfo] {
     for r in records where r.type == AGENT_CELL && r.payload.count == 256 {
         let p = r.payload
         out.append(CellInfo(index: u32(p[0..<4]), state: u32(p[4..<8]), code: Int64(bitPattern: u64(p[8..<16])),
-                            exits: u64(p[16..<24]), flags: u64(p[24..<32]), name: cstring(p[32...])))
+                            exits: u64(p[16..<24]), flags: u64(p[24..<32]), incarnation: u64(p[32..<40]), name: cstring(p[40...])))
     }
     return out
 }
@@ -869,10 +948,12 @@ struct TreeHeader { // struct scene_tree_header (cell/scene.h); all zero before 
     }
 }
 
-let nodeKinds = ["?", "group", "rect", "image", "text"]
+let nodeKinds = ["?", "group", "rect", "image", "text", "cell"]
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
+    let tile: UInt32 // SCENE_TREE_NO_TILE for a node of a client that a home does not show
+    var shown: Bool { tile != 0xFFFF_FFFF }
     let id: UInt32
     let kind: UInt32
     let depth: UInt32
@@ -882,6 +963,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let scrollX: Int32, scrollY: Int32
     let color: UInt32
     let flags: UInt32
+    let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
     let text: String
     var kindName: String { Int(kind) < nodeKinds.count ? nodeKinds[Int(kind)] : "kind \(kind)" }
     var flagNames: [String] {
@@ -889,15 +971,17 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if flags & 1 != 0 { f.append("animate") }
         if flags & 2 != 0 { f.append("input") }
         if flags & 4 != 0 { f.append("scroll") }
+        if flags & 8 != 0 { f.append("dim") }
         return f
     }
     var line: String {
         var line = String(repeating: "  ", count: Int(depth)) + "cell/\(cell)/node/\(id) \(kindName) at \(x),\(y)"
         if w != 0 || h != 0 { line += " \(w)x\(h)" }
-        line += visW != 0 && visH != 0 ? " visible \(visX),\(visY) \(visW)x\(visH)" : " not visible"
+        line += visW != 0 && visH != 0 ? " visible \(visX),\(visY) \(visW)x\(visH)" : shown ? " not visible" : " not shown"
         if kind == 2 || kind == 4 { line += " color \(String(format: "%08x", color))" }
         if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(scrollX),\(scrollY)" }
         if kind == 4 { line += " \"" + text + "\"" }
+        if kind == 5 { line += " shows cell \(shows)" }
         if !flagNames.isEmpty { line += " [" + flagNames.joined(separator: " ") + "]" }
         return line
     }
@@ -928,12 +1012,13 @@ func tree(_ c: Connection) throws -> Tree {
     for r in records where r.type == AGENT_NODE && r.payload.count == 416 {
         let p = r.payload
         // struct scene_node at 48: id 0, parent 4, kind 8, order 12, x 16, y 20, w 24, h 28, color 32,
-        // flags 36, duration 40, easing 44, scroll 48 and 52, src 56 to 72, text_size 72; the text at 160
+        // flags 36, duration 40, easing 44, scroll 48 and 52, src 56 to 72, text_size 72, cell 76; the text at 160
         let textSize = Int(u32(p[120..<124]))
-        nodes.append(TreeNode(cell: u32(p[0..<4]), id: u32(p[48..<52]), kind: u32(p[56..<60]), depth: u32(p[32..<36]),
+        nodes.append(TreeNode(cell: u32(p[0..<4]), tile: u32(p[4..<8]), id: u32(p[48..<52]), kind: u32(p[56..<60]), depth: u32(p[32..<36]),
                               x: i32(p[8..<12]), y: i32(p[12..<16]), w: u32(p[72..<76]), h: u32(p[76..<80]),
                               visX: i32(p[16..<20]), visY: i32(p[20..<24]), visW: u32(p[24..<28]), visH: u32(p[28..<32]),
                               scrollX: i32(p[36..<40]), scrollY: i32(p[40..<44]), color: u32(p[80..<84]), flags: u32(p[84..<88]),
+                              shows: u32(p[124..<128]),
                               text: String(decoding: p[160..<(160 + min(textSize, 256))], as: UTF8.self)))
     }
     return Tree(header: header, nodes: nodes, count: result, us: (DispatchTime.now().uptimeNanoseconds - start) / 1000)
@@ -1026,10 +1111,10 @@ func roots(_ c: Connection) throws -> [RootInfo] {
 // since it may reach an init that is halting.
 func rootsWithin(_ c: Connection, timeoutMs: Int) throws -> [RootInfo]? {
     try sendRecord(c, AGENT_ROOTS, [])
-    let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+    let deadline = portNow() + UInt64(timeoutMs) * 1_000_000
     var list: [RootInfo] = []
     while true {
-        let now = DispatchTime.now().uptimeNanoseconds
+        let now = portNow()
         if now >= deadline { return nil }
         guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
         switch r.type {
@@ -1183,6 +1268,13 @@ struct PushResult {
 // repository's.
 func push(_ c: Connection, binary: String) throws -> PushResult {
     guard let bytes = FileManager.default.contents(atPath: binary), !bytes.isEmpty else { throw Failure("\(binary): cannot read the binary") }
+    return try push(c, bytes: [UInt8](bytes), binary: binary)
+}
+
+// The bytes of a binary, read already, as a build at a ref reads them under
+// its lock (mcp.swift, exportAndBuild); binary names them in a refusal.
+func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult {
+    if bytes.isEmpty { throw Failure("\(binary): the binary is empty") }
     if bytes.count > BINARY_MAX { throw tooBig(binary, bytes.count) }
     let start = DispatchTime.now().uptimeNanoseconds
     let (records, result) = try request(c, AGENT_PUSH, [UInt8](bytes))
@@ -1336,34 +1428,99 @@ func load(_ c: Connection, binary: String, client: Bool, discard: Bool, ramMiB: 
     return LoadResult(cell: s.cell, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
 }
 
-// A client's first frame: the tree is read until a node of the cell is in
-// it or the seconds pass; the frame that drew it, and the time from the
-// load's DONE, which is acceptance 6's "load to its first frame".
+// A client's first frame: the tree is read until a node of the cell is
+// shown in it or the seconds pass; the frame that drew it, and the time
+// from the load's DONE, which is acceptance 6's "load to its first frame":
+// the first in which a node of its is on the
+// display. With a home (cell/scene.h, SCENE_NODE_CELL) a client is on the
+// display only where the home's tree shows it: one whose nodes are there
+// and not shown when the seconds are over is said so, shown false.
 struct FirstFrame {
     let frame: UInt64
     let us: UInt64
-    var line: String { "its first frame is \(frame), \(us) us after the load" }
+    let shown: Bool
+    var line: String {
+        shown ? "its first frame is \(frame), \(us) us after the load"
+              : "it put its nodes by frame \(frame), and the home does not show it: it is on screen once the home's tree has its picture"
+    }
 }
 
 func firstFrame(_ c: Connection, seconds: Double, cell: UInt32) throws -> FirstFrame? {
     let start = DispatchTime.now().uptimeNanoseconds
     let deadline = start + UInt64(seconds * 1_000_000_000)
+    var hidden: FirstFrame? = nil
     while DispatchTime.now().uptimeNanoseconds < deadline {
         let t = try tree(c)
-        if t.nodes.contains(where: { $0.cell == cell }) {
-            return FirstFrame(frame: t.header.frame, us: (DispatchTime.now().uptimeNanoseconds - start) / 1000)
-        }
+        let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+        if t.nodes.contains(where: { $0.cell == cell && $0.shown }) { return FirstFrame(frame: t.header.frame, us: us, shown: true) }
+        if hidden == nil && t.nodes.contains(where: { $0.cell == cell }) { hidden = FirstFrame(frame: t.header.frame, us: us, shown: false) }
         usleep(2000)
     }
-    return nil
+    return hidden
+}
+
+// A STOP's, a PAUSE's or a RESUME's payload (cell/agent.h): the slot alone,
+// whichever cell runs there, which is what a person at a shell names; or
+// with an incarnation, struct agent_target, the cell a record showed, which
+// sv refuses when another has started in the slot since. An agent's tools
+// send the second: its turn is seconds to minutes after what it read.
+func target(_ cell: UInt32, _ incarnation: UInt64) -> [UInt8] {
+    incarnation == 0 ? le32(cell) : le32(cell) + le32(0) + le64(incarnation)
+}
+
+// The incarnation of the cell in a slot, when the cell there has the name
+// a start just gave it: what the start's result hands an agent to name the
+// cell by afterwards. nil when the cell is gone or another's already. It
+// is read back, since a START's answer says the index alone: a cell that
+// ended at once, whose slot a second start under the same name took
+// before this read, is taken for the first. Closing that wants the
+// incarnation in the START's answer, from init, which has it.
+func incarnation(_ c: Connection, cell: UInt32, name: String) -> UInt64? {
+    guard let list = try? cells(c) else { return nil }
+    return list.first(where: { $0.index == cell && $0.state != 0 && $0.name == name })?.incarnation
 }
 
 // The cell ends as if it had exited; its EXITED follows, which the caller
 // may wait for with watchExited.
-func stop(_ c: Connection, cell: UInt32) throws {
-    try sendRecord(c, AGENT_STOP, le32(cell))
+func stop(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0) throws {
+    try sendRecord(c, AGENT_STOP, target(cell, incarnation))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the stop within 5 s", lost: true) }
-    if result < 0 { throw Failure("the stop was refused: \(result) (not a running cell, or init, a cell that holds a role: the compositor, the gateway, the replicator, the GPU's cell or the source cell, or a root's home)") }
+    if result == INIT_E_ROLE {
+        throw Failure("init refuses to stop cell \(cell): it holds a role of the root, the compositor, the gateway, the replicator, "
+            + "the GPU's cell, the source cell or the home, and what runs the system ends with the instance")
+    }
+    if result < 0 {
+        throw Failure("the stop was refused: \(result) (not a running cell, or init"
+            + (incarnation == 0 ? ")" : ", or the cell of incarnation \(incarnation) is not the one in slot \(cell) now)"))
+    }
+}
+
+// A cell paused or resumed (cell/sys.h, "Pausing a cell"): what became of
+// it as a line, or init's reason thrown. A paused cell runs no instruction
+// and keeps everything it holds; what is sent to it waits for its resume.
+struct PauseResult {
+    let cell: UInt32
+    let paused: Bool  // what the cell is now
+    let changed: Bool // false: it was so already
+    var line: String {
+        let what = paused ? "paused" : "running"
+        return changed ? "cell \(cell) is \(what)" : "cell \(cell) was \(what) already"
+    }
+}
+
+func pause(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0, resume: Bool) throws -> PauseResult {
+    let verb = resume ? "resume" : "pause"
+    try sendRecord(c, resume ? AGENT_RESUME : AGENT_PAUSE, target(cell, incarnation))
+    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the \(verb) within 5 s", lost: true) }
+    switch result {
+    case 0, 1: return PauseResult(cell: cell, paused: !resume, changed: result == 0)
+    case INIT_E_ROLE:
+        throw Failure("init refuses to \(verb) cell \(cell): it holds a role of the root, the compositor, the gateway, the replicator, "
+            + "the GPU's cell, the source cell or the home, or it is init, and what runs the system is not paused")
+    default:
+        throw Failure("the \(verb) was refused: \(result) (not a running cell, or one being stopped"
+            + (incarnation == 0 ? ")" : ", or the cell of incarnation \(incarnation) is not the one in slot \(cell) now)"))
+    }
 }
 
 // ---- The source graph (docs/source.md 6, cell/source.h) -----------------------
@@ -1396,6 +1553,7 @@ struct SourceRequest {
     var name = ""
     var other = ""
     var text: [UInt8] = [] // a put's or a replace's definitions, a commit's message, an import's files
+    var columns: UInt32 = 0 // SHOW: the width its text is laid out at, or 0 for the canonical form
 }
 
 // What each name of a request is to its kind, for a refusal that says which.
@@ -1428,7 +1586,7 @@ func sourcePayload(_ q: SourceRequest) throws -> [UInt8] {
         throw Failure("the text is \(q.text.count) bytes, more than \(SOURCE_TEXT_MAX), what a record holds after the request")
     }
     if !q.base.isEmpty && q.base.count != 32 { throw Failure("a base of \(q.base.count) bytes, not a commit's 32") }
-    var p = le32(q.kind) + le32(q.flags) + le32(UInt32(q.text.count)) + le32(0)
+    var p = le32(q.kind) + le32(q.flags) + le32(UInt32(q.text.count)) + le32(q.columns)
     p += q.base.isEmpty ? [UInt8](repeating: 0, count: 32) : q.base
     p += try field(q.session, "the session", SOURCE_WORD_SIZE, SOURCE_WORD_SIZE - 8)
     p += try field(q.at, names.at, SOURCE_WORD_SIZE, SOURCE_WORD_SIZE - 8)

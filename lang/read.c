@@ -21,14 +21,18 @@ static void refs_list(const struct unit* u, uint32_t n, ref_fn* fn, void* arg);
 
 /* Calls fn with the definition each reference of the subtree at n refers
  * to, in the order written. Every a, b and c of a node is a node or a list
- * of nodes or 0 (lang/ast.h); a definition's comments, d, name nothing. */
+ * of nodes or 0 (lang/ast.h) but a field's b, the token of the name its
+ * view is "in", which names nothing; a definition's comments, d, name
+ * nothing. */
 static void refs_node(const struct unit* u, uint32_t n, ref_fn* fn, void* arg) {
     const struct node* e = &u->nodes[n];
     if (u->ref_ns[n] != 0) {
         fn(arg, u->tok_def[e->tok]);
     }
     refs_list(u, e->a, fn, arg);
-    refs_list(u, e->b, fn, arg);
+    if (e->kind != N_PARAM) {
+        refs_list(u, e->b, fn, arg);
+    }
     refs_list(u, e->c, fn, arg);
 }
 
@@ -62,7 +66,7 @@ static void reach_add(void* arg, uint32_t d) {
     reach_order[r->count++] = d; /* bounded by DEFS_MAX: each definition once */
 }
 
-int read_show(struct checker* ck, const char* name) {
+int read_show(struct checker* ck, const char* name, uint32_t columns) {
     struct unit* u = ck->u;
     struct reach r = { ck, names_full(ck, name), 0 };
     char         full[DEF_STR_MAX];
@@ -71,7 +75,7 @@ int read_show(struct checker* ck, const char* name) {
         return 2;
     }
     memset(reach_seen, 0, sizeof reach_seen);
-    fmt_one(u, ck->defs[r.self].node, FMT_SHORT);
+    fmt_shown(u, ck->defs[r.self].node, columns);
     refs_node(u, ck->defs[r.self].node, reach_add, &r);
     /* An empty line after the definition, and around a head that has a
      * comment: a run of heads without one, a table of constants, stays
@@ -84,7 +88,7 @@ int read_show(struct checker* ck, const char* name) {
             fmt_text(u, "\n");
         }
         fmt_comments(u, node);
-        fmt_head(u, node, def_str(ck, reach_order[i], full));
+        fmt_head(u, node, def_str(ck, reach_order[i], full), columns);
         fmt_text(u, "\n");
         apart = comment;
     }
@@ -196,7 +200,7 @@ int read_find(struct checker* ck, const char* name) {
             fmt_text(u, " of ");
             fmt_text(u, def_str(ck, ck->defs[d].owner, owner));
         } else {
-            fmt_head(u, ck->defs[d].node, full);
+            fmt_head(u, ck->defs[d].node, full, 0);
         }
         fmt_text(u, "\n");
         find_refs(ck, d);

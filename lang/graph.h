@@ -161,7 +161,7 @@ int graph_meet(struct graph* g);
  * their names: the kind, "comment" for a namespace's, the full name, and
  * base, ours and theirs as 64 digits or "none". */
 int graph_conflicts(struct graph* g, const char* session);
-int graph_show(struct graph* g, const char* where, const char* name);
+int graph_show(struct graph* g, const char* where, const char* name, uint32_t columns);
 int graph_list(struct graph* g, const char* where, const char* ns);
 int graph_find(struct graph* g, const char* where, const char* name);
 int graph_check(struct graph* g, const char* where);

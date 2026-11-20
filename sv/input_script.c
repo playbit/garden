@@ -4,15 +4,16 @@
  *   100 move 640 400
  *   150 down left
  *   200 up left
- *   300 wheel 0 -3
+ *   300 wheel 0 -120
  *   400 key 30 down
  *
  * Parsed whole at boot into records, which a timerfd in the main loop
  * delivers at their times to the Input's holder through the devices'
  * path, so that a scripted run is the real one from the Input on. The
  * pointer is the one the devices move: a move sets it, the other records
- * carry it. A line that does not parse ends the run with its number: a
- * bad script is a bug, not an input. */
+ * carry it; a wheel's dx or dy is pixels (cell/sys.h, SYS_INPUT_WHEEL).
+ * A line that does not parse ends the run with its number: a bad script
+ * is a bug, not an input. */
 #include "sv/input.h"
 #include "sv/linux.h"
 #include "sv/mem.h"
@@ -139,7 +140,7 @@ static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
         an = word(s, end, &i, &a);
         int64_t dy = number(a, an, line);
         if ((dx != 0) == (dy != 0)) {
-            bad(line, "a wheel step is one of dx and dy");
+            bad(line, "a wheel moves along one of dx and dy");
         }
         e->r.code = dx != 0 ? 1 : 0;
         e->r.value = (int32_t)(dx != 0 ? dx : dy);

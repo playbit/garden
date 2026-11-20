@@ -1,0 +1,62 @@
+300 move 100 52
+450 down left
+550 up left
+2300 move 600 60
+2450 down left
+2550 up left
+4300 move 850 84
+4450 down left
+4550 up left
+6300 key 106 down
+6350 key 106 up
+6600 key 108 down
+6650 key 108 up
+6900 key 108 down
+6950 key 108 up
+7200 key 108 down
+7250 key 108 up
+7500 key 108 down
+7550 key 108 up
+7800 key 108 down
+7850 key 108 up
+8100 key 108 down
+8150 key 108 up
+8400 key 108 down
+8450 key 108 up
+8700 key 108 down
+8750 key 108 up
+9000 key 108 down
+9050 key 108 up
+10300 move 345 392
+10450 down left
+10550 up left
+12300 move 168 20
+12450 down left
+12550 up left
+14300 move 90 100
+14450 down left
+14550 up left
+16300 move 150 172
+16450 down left
+16550 up left
+18300 move 980 60
+18450 down left
+18550 up left
+20300 move 150 220
+20450 down left
+20550 up left
+22300 move 980 60
+22450 down left
+22550 up left
+24300 move 1100 20
+24450 down left
+24550 up left
+26300 move 1264 20
+26450 down left
+26550 up left
+28300 move 16 20
+28450 down left
+28550 up left
+30300 move 48 20
+30450 down left
+30550 up left

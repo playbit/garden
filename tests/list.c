@@ -14,7 +14,7 @@
 #define LIST_H  600
 #define PUT_AT  22 /* SCROLLED messages before the cell puts the group itself */
 #define EXIT_AT 25
-/* More than a frame's wait holds: an INPUT_WRITE of 64 wheel steps makes
+/* More than a frame's wait holds: an INPUT_WRITE of 64 wheel records makes
  * 64 SCROLLED. */
 #define HELD_MAX 256
 
@@ -24,7 +24,7 @@ static uint32_t       scrolled;
 
 /* The messages read while the cell waits for a frame, handled after it in
  * the order they came, so that a SCROLLED is not lost to a wait. Wheel
- * steps can come before the first present's frame message, which comes
+ * records can come before the first present's frame message, which comes
  * at the vblank that shows the frame, after garden load ended at its
  * composite; and after the 22nd, while the cell waits for its own put to
  * be shown. While the display sleeps no frame comes and the wheel still
@@ -161,7 +161,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     present_and_wait();
     SAY("list: shown; the wheel scrolls it now\n");
-    for (;;) { /* Bound: the script's wheel steps */
+    for (;;) { /* Bound: the script's wheel records */
         union scene_reply r;
         uint32_t          kind = next_event(&r);
         if (kind == SCENE_MSG_SCROLLED) {

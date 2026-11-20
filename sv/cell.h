@@ -106,8 +106,16 @@ struct cell {
      * another cell's op changes meanwhile is left for the cell's thread
      * to settle before the cell runs (sv/space.c, space_vm_busy),
      * which windows_unsettled says there are. */
-    bool     vm_busy;
-    bool     windows_unsettled;
+    bool vm_busy;
+    bool windows_unsettled;
+    /* CELL_PAUSE (cell/sys.h, "Pausing a cell"), under the lock: paused,
+     * the cell runs no instruction until a resume, and an event does not
+     * make it runnable from WAIT (sv/cell.c, wake_if_waiting); parked, it
+     * is runnable and its thread sleeps for the pause, counted as a cell
+     * that cannot run (sv/main.c, sv_cell_park), which only a paused
+     * cell's thread sets and a resume or a stop clears. */
+    bool     paused;
+    bool     pause_parked;
     uint32_t large_maps;     /* its Memory capabilities that are mapped, of objects of a */
                              /* block or more: counted as MEM_MAP maps one and as the  */
                              /* capability leaves, so that whether it has one asks no  */

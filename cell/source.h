@@ -46,7 +46,7 @@
 #define SOURCE_COMMIT    10 /* session; other: the author, at most 255 bytes; text: the message */
 #define SOURCE_MERGE     11 /* where: the ref; other: where merged in; session (SESSION) */
 #define SOURCE_CONFLICTS 12 /* session */
-#define SOURCE_SHOW      13 /* where; name */
+#define SOURCE_SHOW      13 /* where; name; columns, or 0 */
 #define SOURCE_LIST      14 /* where; name: the namespace, empty for the root */
 #define SOURCE_FIND      15 /* where; name */
 #define SOURCE_CHECK     16 /* where */
@@ -70,6 +70,11 @@
 #define SOURCE_BASE    0x2 /* IMPORT: base holds the commit the files were exported from */
 #define SOURCE_SESSION 0x4 /* MERGE: session names the merge session to make if it is not clean */
 
+/* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),
+ * from a page too narrow to read code on to one wider than a screen. */
+#define SOURCE_COLUMNS_MIN 20
+#define SOURCE_COLUMNS_MAX 400
+
 /* A session's name, 1 to 64 bytes of a to z, 0 to 9 and '-' (lang/graph.h,
  * GRAPH_NAME_MAX), a ref's, the same in 1 to 58 (GRAPH_REF_MAX), or a
  * commit's 64 hexadecimal digits, and its NUL, rounded to 8. */
@@ -86,15 +91,16 @@
 #define SOURCE_REPLY_SIZE AGENT_RECORD_MAX
 
 struct source_request {
-    uint32_t kind;  /* SOURCE_* */
-    uint32_t flags; /* SOURCE_AFTER, SOURCE_BASE, SOURCE_SESSION, as the kind takes */
-    uint32_t text;  /* bytes of the text in the gateway's transfer object, 0 for none */
-    uint32_t reserved;
-    uint8_t  base[32];                  /* IMPORT with BASE: a commit's hash */
-    char     session[SOURCE_WORD_SIZE]; /* a session's name */
-    char     where[SOURCE_WORD_SIZE];   /* a session, a ref or a commit; MERGE: the ref */
-    char     name[SOURCE_NAME_SIZE];    /* a full name, or a namespace's */
-    char     other[SOURCE_NAME_SIZE];   /* the operation's second name, as the kind says */
+    uint32_t kind;    /* SOURCE_* */
+    uint32_t flags;   /* SOURCE_AFTER, SOURCE_BASE, SOURCE_SESSION, as the kind takes */
+    uint32_t text;    /* bytes of the text in the gateway's transfer object, 0 for none */
+    uint32_t columns; /* SHOW: the width its text is laid out at, SOURCE_COLUMNS_MIN to */
+                      /* _MAX, or 0 for the canonical form (docs/lang.md 2, "Reading") */
+    uint8_t base[32]; /* IMPORT with BASE: a commit's hash */
+    char    session[SOURCE_WORD_SIZE]; /* a session's name */
+    char    where[SOURCE_WORD_SIZE];   /* a session, a ref or a commit; MERGE: the ref */
+    char    name[SOURCE_NAME_SIZE];    /* a full name, or a namespace's */
+    char    other[SOURCE_NAME_SIZE];   /* the operation's second name, as the kind says */
 };
 
 /* The longest text: what an AGENT_SOURCE record holds after the request,

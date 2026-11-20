@@ -39,7 +39,20 @@
  * columns or holds a list of two items or more it is rendered again with
  * F_WRAP, which breaks every block, match and select directly inside it
  * one item per line, and each item tries flat in turn at its own
- * indentation. */
+ * indentation.
+ *
+ * A definition shown at a width (fmt_shown, fmt_head with columns; lang
+ * show) is laid out for a reader, never stored: the same wrapping at that
+ * width, and in the broken rendering, F_WRAP's, whatever still passes it
+ * breaks where a line may go on (lang.md 2, "Semicolons"): a record's
+ * fields, an enum's variants and a construction's fields a line each, a
+ * fn's parameters a line each after the first, two deeper, and an
+ * expression after an operator, "=", "then", "else" or "=>", one deeper.
+ * A call's arguments stand side by side and a line that ends after one
+ * ends the statement, so a call breaks only inside an argument. Every
+ * break is decided on a flat rendering of what follows it, so the
+ * loosest comes first. With no width, f->fit is 0 and none of this runs:
+ * the canonical form, which the text hash is over, is unchanged. */
 #include <string.h>
 #include "lang/ast.h"
 
@@ -57,6 +70,9 @@
     8u /* after an upper-case name: Name { begins a construction  \
           (upper_name), so a block gets parentheses, at the start \
           of what follows too */
+#define F_CHAIN                                                \
+    16u /* fitting: an else if on a line of its own, where the \
+           else ifs after it stand too */
 
 /* Precedence, loosest first; a child whose level is below what its place
  * needs is parenthesized. An if is open to the right and gets level 0. */
@@ -84,6 +100,17 @@ struct fmt {
     enum fmt_form form;
     int           own;   /* the definition being rendered is a move's: its own name is renamed */
     int           multi; /* the flat rendering under way holds a list of two items or more */
+    uint32_t      width; /* the columns a line is to fit, COLUMNS for the canonical form */
+    int           fit;   /* a width was asked for: lists and expressions break to fit it */
+    uint32_t      tail;  /* fitting: the columns that follow the expression rendered on its */
+                         /* line, " then" after a condition, " &&" after a left operand */
+};
+
+/* A place in the rendering to come back to: where u->out ended and where
+ * its line began. */
+struct place {
+    uint32_t len;
+    uint32_t line_start;
 };
 
 /* ---- output ----------------------------------------------------------- */
@@ -185,6 +212,44 @@ static uint32_t col(const struct fmt* f) {
     return f->u->out_len - f->line_start;
 }
 
+static struct place here(const struct fmt* f) {
+    struct place p = { f->u->out_len, f->line_start };
+    return p;
+}
+
+static void back(struct fmt* f, struct place p) {
+    f->u->out_len = p.len;
+    f->line_start = p.line_start;
+}
+
+/* Whether the line p stands on, from its start to its end or the
+ * rendering's, passes the width. */
+static int passes(const struct fmt* f, struct place p) {
+    const struct unit* u = f->u;
+    uint32_t           end = p.len;
+    while (end < u->out_len && u->out[end] != '\n') { /* Bound: the bytes rendered */
+        end++;
+    }
+    /* what follows on the line, when the rendering ends there */
+    uint32_t after = end == u->out_len ? f->tail : 0;
+    return end - p.line_start + after > f->width;
+}
+
+/* Sets what follows the expression about to be rendered on its line,
+ * f->tail, and returns what it was, for the caller to set back. */
+static uint32_t tail_set(struct fmt* f, uint32_t tail) {
+    uint32_t was = f->tail;
+    f->tail = tail;
+    return was;
+}
+
+/* Whether the rendering under way breaks what does not fit the width: one
+ * was asked for, and this is the rendering kept, the broken one (F_WRAP),
+ * not a flat one tried to see whether it fits. */
+static int fitting(const struct fmt* f, uint32_t flags) {
+    return f->fit && (flags & F_WRAP) != 0;
+}
+
 static const struct node* at(const struct fmt* f, uint32_t n) {
     return &f->u->nodes[n];
 }
@@ -239,10 +304,17 @@ static void fmt_type(struct fmt* f, uint32_t n) {
     }
 }
 
-/* name type, name type: fn parameters and fields, with the leading space. */
-static void fmt_params(struct fmt* f, uint32_t n) {
-    for (; n != 0; n = at(f, n)->next) {
-        put_s(f, " ");
+/* name type, name type: fn parameters and fields, with the leading space.
+ * broken, when it is not 0, is the indentation of a line each for the
+ * parameters after the first, which stays on the line: a name ends a line
+ * (lang.md 2, "Semicolons"), so the break comes after a ",". */
+static void fmt_params(struct fmt* f, uint32_t n, uint32_t broken) {
+    for (uint32_t first = n; n != 0; n = at(f, n)->next) {
+        if (broken != 0 && n != first) {
+            newline(f, broken);
+        } else {
+            put_s(f, " ");
+        }
         put_tok(f, at(f, n)->tok);
         if (at(f, n)->a != 0) {
             put_s(f, " ");
@@ -310,6 +382,46 @@ static int prec(const struct fmt* f, uint32_t n) {
 
 static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent);
 
+/* Whether e, rendered where u->out ends as the canonical form renders it,
+ * fitting nothing, would pass the width on the line it starts on: its
+ * blocks broken, so that the line is e's up to its first "{", and what
+ * follows e counted when e ends on that line. The rendering is taken
+ * back. */
+static int trial_passes(struct fmt* f, uint32_t e, int need, uint32_t flags, uint32_t indent) {
+    struct place p = here(f);
+    int          fit = f->fit;
+    int          multi = f->multi;
+    f->fit = 0;
+    fmt_expr(f, e, need, flags, indent);
+    f->fit = fit;
+    f->multi = multi;
+    int wide = passes(f, p);
+    back(f, p);
+    return wide;
+}
+
+/* " " and e after what goes on to the next line, an operator, "=",
+ * "then", "else" or "=>" (lang.md 2, "Semicolons"): on the line, or,
+ * fitting a width, on the next one, one deeper, when the line with e on
+ * it, unbroken (trial_passes), passes the width; what e breaks inside it
+ * is decided after, on the line it stands on. So the loosest break comes
+ * first, and "a < b || c < d" breaks at the "||". A block, a construction, and a match, a select
+ * or a loop, which end their line with a "{", stay on the line, since
+ * their own lines are their breaks: "x = Item {". */
+static void fmt_after(struct fmt* f, uint32_t e, int need, uint32_t flags, uint32_t indent) {
+    struct place p = here(f);
+    put_s(f, " ");
+    uint8_t k = at(f, e)->kind;
+    int     stays = k == N_BLOCK || k == N_CONS || k == N_MATCH || k == N_SELECT || k == N_LOOP
+                 || k == N_WHILE || k == N_FOR;
+    if (fitting(f, flags) && !stays && trial_passes(f, e, need, flags, indent)) {
+        back(f, p);
+        newline(f, indent + 1);
+        indent++;
+    }
+    fmt_expr(f, e, need, flags, indent);
+}
+
 /* A statement, an arm or a case. Flat without F_WRAP; with it, on a line
  * of its own whose indentation the caller emitted: flat if it fits and
  * holds no list of two items or more, else with its blocks broken. */
@@ -368,19 +480,52 @@ static void fmt_names(struct fmt* f, uint32_t n, const char* sep) {
 
 static void fmt_if(struct fmt* f, const struct node* e, uint32_t flags, uint32_t indent) {
     uint32_t keep = flags & (F_WRAP | F_NB);
+    int      chained = (flags & F_CHAIN) != 0;
+    flags &= ~F_CHAIN;
     put_s(f, "if ");
     if (e->kind == N_IFLET) {
         put_s(f, "let ");
         put_tok(f, e->tok);
         put_s(f, " = ");
     }
+    uint32_t tail = tail_set(f, at(f, e->b)->kind == N_BLOCK ? 7 : 5); /* " then", " then {" */
     fmt_expr(f, e->a, P_STMT, keep, indent);
-    put_s(f, " then ");
-    fmt_expr(f, e->b, P_STMT, keep | (e->c != 0 ? F_DANGLE : 0), indent);
-    if (e->c != 0) {
-        put_s(f, " else ");
-        fmt_expr(f, e->c, P_STMT, flags, indent);
+    f->tail = e->c != 0 ? 5 : tail; /* " else" */
+    put_s(f, " then");
+    fmt_after(f, e->b, P_STMT, keep | (e->c != 0 ? F_DANGLE : 0), indent);
+    f->tail = tail;
+    if (e->c == 0) {
+        return;
     }
+    put_s(f, " else");
+    const struct node* c = at(f, e->c);
+    if (c->kind != N_IF && c->kind != N_IFLET) {
+        fmt_after(f, e->c, P_STMT, flags, indent);
+        return;
+    }
+    /* An else if: fitting a width, it may go on a line of its own when it
+     * has no block to end its line: one deeper than the chain's first if,
+     * where the else ifs after it stand too, a column of them, each with
+     * its own breaks one deeper than itself. */
+    struct place p = here(f);
+    put_s(f, " ");
+    if (fitting(f, flags) && at(f, c->b)->kind != N_BLOCK
+        && trial_passes(f, e->c, P_STMT, flags, indent))
+    {
+        back(f, p);
+        indent = chained ? indent : indent + 1;
+        chained = 1;
+        newline(f, indent);
+    }
+    fmt_expr(f, e->c, P_STMT, flags | (chained ? F_CHAIN : 0), indent);
+}
+
+/* The expression of a match's, a while's or a for's header, before its
+ * " {". */
+static void fmt_header(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
+    uint32_t tail = tail_set(f, 2);
+    fmt_expr(f, n, P_STMT, flags | F_NB, indent);
+    f->tail = tail;
 }
 
 /* Whether n is an upper-case name, a variant's, a constant's or a type's,
@@ -389,6 +534,97 @@ static void fmt_if(struct fmt* f, const struct node* e, uint32_t flags, uint32_t
  * argument or the next one, does not begin with a block. */
 static int upper_name(const struct fmt* f, uint32_t n) {
     return at(f, n)->kind == N_NAME && f->u->toks[at(f, n)->tok].kind == T_UPPER;
+}
+
+/* The fields of the construction at n, after its "{", to its "}": on the
+ * line, or with broken a line each, one deeper, each with its ",", the
+ * last's too, and the "}" on a line of its own, since a field's value ends
+ * a line and a "," lets it go on to the "}". A field that is open to the
+ * right (an if, whose branch is a statement) is parenthesized, since a
+ * comma would be its own. */
+static void fmt_cons_fields(
+    struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent, int broken) {
+    uint32_t inner = broken ? indent + 1 : indent;
+    for (uint32_t a = at(f, n)->a; a != 0; a = at(f, a)->next) {
+        if (broken) {
+            newline(f, inner);
+        } else {
+            put_s(f, " ");
+        }
+        if (at(f, a)->kind == N_NAMED) {
+            put_tok(f, at(f, a)->tok);
+            put_s(f, " = ");
+            fmt_expr(f, at(f, a)->a, P_OR, flags, inner);
+        } else {
+            fmt_expr(f, a, P_OR, flags, inner);
+        }
+        if (at(f, a)->next != 0 || broken) {
+            put_s(f, ",");
+        }
+    }
+    if (broken) {
+        newline(f, indent);
+        put_s(f, "}");
+    } else {
+        put_s(f, " }");
+    }
+}
+
+/* The columns the arguments after a in its call take on a's line, as the
+ * canonical form renders them, fitting nothing: up to the line's end, a
+ * block's "{", or the last one's, and then with after, the columns that
+ * follow the call. What follows a on its line, for a to break against. The
+ * rendering is taken back. It stops at the argument that ends the line or
+ * takes the columns past the width, since a line is only ever asked whether
+ * it passes the width: a call of n arguments is then rendered in a time
+ * that grows with n and the width, where rendering every argument after
+ * each one grew with n squared, seconds for a call of tens of thousands. */
+static uint32_t rest_columns(
+    struct fmt* f, uint32_t a, uint32_t keep, uint32_t indent, uint32_t after) {
+    const struct unit* u = f->u;
+    struct place       p = here(f);
+    int                fit = f->fit;
+    int                multi = f->multi;
+    uint32_t           end = p.len;
+    int                known = 0;
+    f->fit = 0;
+    /* Bound: the call's arguments. */
+    for (uint32_t before = a, r = at(f, a)->next; r != 0 && !known; before = r, r = at(f, r)->next)
+    {
+        put_s(f, " ");
+        fmt_expr(f, r, P_ATOM, keep | (upper_name(f, before) ? F_UPPER : 0), indent);
+        while (end < u->out_len && u->out[end] != '\n') { /* Bound: the bytes rendered */
+            end++;
+        }
+        known = end < u->out_len || end - p.len > f->width;
+    }
+    f->fit = fit;
+    f->multi = multi;
+    uint32_t columns = end - p.len + (end == u->out_len ? after : 0);
+    back(f, p);
+    return columns;
+}
+
+/* Item { id = 1, w = 0 }. Fitting a width, the fields break a line each
+ * when the line with all of the construction on it, unbroken, passes it. */
+static void fmt_cons(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
+    const struct node* e = at(f, n);
+    int                broken = 0;
+    put_ref(f, n, e->tok, e->b);
+    put_s(f, " {");
+    if (fitting(f, flags) && e->a != 0) {
+        struct place p = here(f);
+        int          multi = f->multi;
+        f->fit = 0;
+        fmt_cons_fields(f, n, flags, indent, 0);
+        f->fit = 1;
+        f->multi = multi;
+        broken = passes(f, p);
+        back(f, p);
+    }
+    uint32_t tail = tail_set(f, broken ? 1 : f->tail); /* a broken field's "," */
+    fmt_cons_fields(f, n, flags, indent, broken);
+    f->tail = tail;
 }
 
 static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent) {
@@ -403,9 +639,11 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
     if ((flags & F_UPPER) && e->kind == N_BLOCK) {
         paren = 1;
     }
+    uint32_t tail = f->tail;
     if (paren) {
         put_s(f, "(");
         flags &= ~(F_NB | F_DANGLE | F_UPPER);
+        f->tail = tail + 1; /* the ")" */
     }
     /* what a closed sub-expression inherits */
     uint32_t keep = flags & (F_WRAP | F_NB | F_UPPER);
@@ -443,48 +681,38 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             put_s(f, "..");
             fmt_expr(f, e->b, P_RANGE + 1, flags, indent);
             break;
-        case N_CALL:
+        case N_CALL: {
+            uint32_t after = f->tail; /* what follows the call */
             fmt_expr(f, e->a, P_ATOM, keep, indent);
             if (e->b == 0) {
                 put_s(f, " ()");
             }
             for (uint32_t a = e->b, before = e->a; a != 0; before = a, a = at(f, a)->next) {
                 put_s(f, " ");
+                /* what follows an argument on its line is the arguments after it */
+                if (fitting(f, flags) && at(f, a)->next != 0) {
+                    f->tail = rest_columns(f, a, keep, indent, after);
+                }
                 fmt_expr(f, a, P_ATOM, keep | (upper_name(f, before) ? F_UPPER : 0), indent);
+                f->tail = after;
             }
             break;
-        case N_CONS:
-            /* a field that is open to the right (an if, whose branch is a
-             * statement) is parenthesized, since a comma would be its own */
-            put_ref(f, n, e->tok, e->b);
-            put_s(f, " {");
-            for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
-                put_s(f, " ");
-                if (at(f, a)->kind == N_NAMED) {
-                    put_tok(f, at(f, a)->tok);
-                    put_s(f, " = ");
-                    fmt_expr(f, at(f, a)->a, P_OR, wrap, indent);
-                } else {
-                    fmt_expr(f, a, P_OR, wrap, indent);
-                }
-                if (at(f, a)->next != 0) {
-                    put_s(f, ",");
-                }
-            }
-            put_s(f, " }");
-            break;
+        }
+        case N_CONS:  fmt_cons(f, n, wrap, indent); break;
         case N_BLOCK: fmt_block(f, n, wrap, indent); break;
         case N_UNARY:
             put_tok(f, e->tok);
             fmt_expr(f, e->a, P_UNARY, flags, indent);
             break;
-        case N_BINARY:
+        case N_BINARY: {
+            uint32_t tail = tail_set(f, f->u->toks[e->tok].len + 1); /* " op" */
             fmt_expr(f, e->a, prec(f, n), keep, indent);
+            f->tail = tail;
             put_s(f, " ");
             put_tok(f, e->tok);
-            put_s(f, " ");
-            fmt_expr(f, e->b, prec(f, n) + 1, flags, indent);
+            fmt_after(f, e->b, prec(f, n) + 1, flags, indent);
             break;
+        }
         case N_PREFIX:
             put_tok(f, e->tok);
             put_s(f, " ");
@@ -517,7 +745,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
         case N_IFLET: fmt_if(f, e, flags, indent); break;
         case N_MATCH:
             put_s(f, "match ");
-            fmt_expr(f, e->a, P_STMT, wrap | F_NB, indent);
+            fmt_header(f, e->a, wrap, indent);
             put_s(f, " {");
             fmt_items(f, e->b, wrap, indent);
             break;
@@ -531,7 +759,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             break;
         case N_WHILE:
             put_s(f, "while ");
-            fmt_expr(f, e->a, P_STMT, wrap | F_NB, indent);
+            fmt_header(f, e->a, wrap, indent);
             put_s(f, " ");
             fmt_block(f, e->b, wrap, indent);
             break;
@@ -539,7 +767,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             put_s(f, "for ");
             put_tok(f, e->tok);
             put_s(f, " in ");
-            fmt_expr(f, e->a, P_STMT, wrap | F_NB, indent);
+            fmt_header(f, e->a, wrap, indent);
             put_s(f, " ");
             fmt_block(f, e->b, wrap, indent);
             break;
@@ -547,13 +775,13 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             put_tok(f, e->tok);
             put_s(f, " ");
             fmt_names(f, e->a, ", ");
-            put_s(f, " = ");
-            fmt_expr(f, e->b, P_STMT, flags, indent);
+            put_s(f, " =");
+            fmt_after(f, e->b, P_STMT, flags, indent);
             break;
         case N_ASSIGN:
             fmt_expr(f, e->a, P_STMT, keep, indent);
-            put_s(f, " = ");
-            fmt_expr(f, e->b, P_STMT, flags, indent);
+            put_s(f, " =");
+            fmt_after(f, e->b, P_STMT, flags, indent);
             break;
         case N_RETURN:
             put_s(f, "return");
@@ -581,10 +809,11 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
     if (paren) {
         put_s(f, ")");
     }
+    f->tail = tail;
 }
 
-/* The head of an arm or a case: "Pat a b => ", "recv ch x => ", "send ch v
- * => ", "default => "; a statement has none. */
+/* The head of an arm or a case: "Pat a b =>", "recv ch x =>", "send ch v
+ * =>", "default =>"; a statement has none. */
 static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
     switch (e->kind) {
@@ -594,7 +823,7 @@ static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t flags, uint32_t in
                 put_s(f, " ");
                 put_tok(f, at(f, a)->tok);
             }
-            put_s(f, " => ");
+            put_s(f, " =>");
             break;
         case N_CASE:
             put_tok(f, e->tok);
@@ -604,27 +833,36 @@ static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t flags, uint32_t in
                 put_s(f, " ");
                 fmt_expr(f, e->b, P_ATOM, flags, indent);
             }
-            put_s(f, " => ");
+            put_s(f, " =>");
             break;
         default: break;
     }
 }
 
-static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
+/* An item's head and its body: a statement's body is itself, an arm's and
+ * a case's come after the "=>". */
+static void fmt_item_parts(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
-    uint32_t           body = e->kind == N_ARM ? e->b : e->kind == N_CASE ? e->c : n;
-    uint32_t           mark = f->u->out_len;
+    fmt_item_head(f, n, flags, indent);
+    if (e->kind == N_ARM || e->kind == N_CASE) {
+        fmt_after(f, e->kind == N_ARM ? e->b : e->c, P_STMT, flags, indent);
+    } else {
+        fmt_expr(f, n, P_STMT, flags, indent);
+    }
+}
+
+static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
+    uint32_t mark = f->u->out_len;
+    uint32_t tail = tail_set(f, 0); /* an item ends its line */
     if (flags & F_WRAP) {
         f->multi = 0; /* this item's own flat rendering begins */
     }
-    fmt_item_head(f, n, 0, indent);
-    fmt_expr(f, body, P_STMT, 0, indent);
-    if (!(flags & F_WRAP) || (col(f) <= COLUMNS && !f->multi)) {
-        return;
+    fmt_item_parts(f, n, 0, indent);
+    if ((flags & F_WRAP) && (col(f) > f->width || f->multi)) {
+        f->u->out_len = mark;
+        fmt_item_parts(f, n, F_WRAP, indent);
     }
-    f->u->out_len = mark;
-    fmt_item_head(f, n, F_WRAP, indent);
-    fmt_expr(f, body, P_STMT, F_WRAP, indent);
+    f->tail = tail;
 }
 
 /* ---- definitions ------------------------------------------------------ */
@@ -674,7 +912,7 @@ static void put_name(struct fmt* f, uint32_t tok, const char* name) {
 
 static void fmt_fields(struct fmt* f, uint32_t fields, int broken) {
     if (!broken) {
-        fmt_params(f, fields);
+        fmt_params(f, fields, 0);
         return;
     }
     for (uint32_t p = fields; p != 0; p = at(f, p)->next) {
@@ -695,30 +933,59 @@ static void fmt_fields(struct fmt* f, uint32_t fields, int broken) {
     }
 }
 
+/* An enum's variants, on the line or with broken a line each, one deeper,
+ * a "|" after each but the last: a variant ends a line, a "|" goes on. A
+ * broken variant whose line still passes the width has its fields after
+ * the first a line each, one deeper again, as a function's parameters. */
+static void fmt_variants(struct fmt* f, uint32_t variants, int broken) {
+    put_s(f, "enum");
+    for (uint32_t v = variants; v != 0; v = at(f, v)->next) {
+        if (broken) {
+            newline(f, 1);
+        } else {
+            put_s(f, " ");
+        }
+        put_tok(f, at(f, v)->tok);
+        struct place p = here(f);
+        fmt_params(f, at(f, v)->a, 0);
+        if (broken && f->fit && col(f) + (at(f, v)->next != 0 ? 2 : 0) > f->width) {
+            back(f, p);
+            fmt_params(f, at(f, v)->a, 2);
+        }
+        if (at(f, v)->next != 0) {
+            put_s(f, " |");
+        }
+    }
+}
+
 /* A type. flat: a record's fields on the one line however many they are,
- * which is how a listing writes it. */
+ * which is how a listing writes it. Fitting a width, a record's fields and
+ * an enum's variants break a line each, too, when the line passes it. */
 static void fmt_type_def(struct fmt* f, const struct node* d, const char* name, int flat) {
     const struct node* body = at(f, d->a);
     put_s(f, "type ");
     put_name(f, d->tok, name);
     put_s(f, " = ");
+    struct place p = here(f);
     if (body->kind == N_REC) {
         uint32_t count = 0;
-        for (uint32_t p = body->a; p != 0; p = at(f, p)->next) {
+        for (uint32_t q = body->a; q != 0; q = at(f, q)->next) {
             count++;
         }
         put_s(f, "rec");
         fmt_fields(f, body->a, count > 3 && !flat);
+        if ((count <= 3 || flat) && count != 0 && f->fit && passes(f, p)) {
+            back(f, p);
+            put_s(f, "rec");
+            fmt_fields(f, body->a, 1);
+        }
     } else if (body->kind != N_ENUM) {
         fmt_type(f, d->a); /* a named type's structure */
     } else {
-        put_s(f, "enum ");
-        for (uint32_t v = body->a; v != 0; v = at(f, v)->next) {
-            put_tok(f, at(f, v)->tok);
-            fmt_params(f, at(f, v)->a);
-            if (at(f, v)->next != 0) {
-                put_s(f, " | ");
-            }
+        fmt_variants(f, body->a, 0);
+        if (f->fit && passes(f, p)) {
+            back(f, p);
+            fmt_variants(f, body->a, 1);
         }
     }
 }
@@ -730,9 +997,15 @@ static void fmt_persist(struct fmt* f, const struct node* d, const char* name) {
     fmt_type(f, d->a);
 }
 
+/* Whether d is a fn of two parameters or more, whose parameters can break. */
+static int params_break(const struct fmt* f, const struct node* d) {
+    return d->kind == N_FN && d->a != 0 && at(f, d->a)->next != 0;
+}
+
 /* The header of a fn, global or const: what stands before its body or its
- * value. */
-static void fmt_def_head(struct fmt* f, const struct node* d, const char* name) {
+ * value. broken: a fn's parameters after the first a line each, two deeper
+ * than the fn, which tells them from its body's statements. */
+static void fmt_def_head(struct fmt* f, const struct node* d, const char* name, int broken) {
     if (d->kind == N_CONST) {
         put_s(f, "const ");
         put_name(f, d->tok, name);
@@ -744,7 +1017,7 @@ static void fmt_def_head(struct fmt* f, const struct node* d, const char* name) 
         }
         put_s(f, "fn ");
         put_name(f, d->tok, name);
-        fmt_params(f, d->a);
+        fmt_params(f, d->a, broken ? 2 : 0);
         if (d->b != 0) {
             put_s(f, " -> ");
             fmt_type_list(f, d->b);
@@ -761,13 +1034,26 @@ static void fmt_def_head(struct fmt* f, const struct node* d, const char* name) 
     }
 }
 
-/* A fn, global or const: its header and its body, flat or wrapped. */
-static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
-    fmt_def_head(f, d, NULL);
+/* A fn, global or const's header and its body, broken as fmt_def_head
+ * says. */
+static void fmt_def_parts(struct fmt* f, const struct node* d, uint32_t flags, int broken) {
     uint32_t body = d->kind == N_FN ? d->c : d->b; /* a global's or a const's value is b */
+    fmt_def_head(f, d, NULL, broken);
     if (body != 0) {
-        put_s(f, " = ");
-        fmt_expr(f, body, P_STMT, flags, 0);
+        put_s(f, " =");
+        fmt_after(f, body, P_STMT, flags, 0);
+    }
+}
+
+/* A fn, global or const: its header and its body, flat or wrapped; fitting
+ * a width, a fn's parameters break when the head's line passes it with
+ * what its body leaves there, " = {" or " = match x {". */
+static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
+    struct place p = here(f);
+    fmt_def_parts(f, d, flags, 0);
+    if (fitting(f, flags) && params_break(f, d) && passes(f, p)) {
+        back(f, p);
+        fmt_def_parts(f, d, flags, 1);
     }
 }
 
@@ -791,7 +1077,7 @@ static void fmt_def(struct fmt* f, uint32_t n) {
             uint32_t mark = f->u->out_len;
             f->multi = 0;
             fmt_def_body(f, d, 0);
-            if (col(f) > COLUMNS || f->multi) {
+            if (col(f) > f->width || f->multi) {
                 f->u->out_len = mark;
                 fmt_def_body(f, d, F_WRAP);
             }
@@ -807,6 +1093,9 @@ static void fmt_begin(struct fmt* f, struct unit* u, enum fmt_form form) {
     f->form = form;
     f->own = 0;
     f->multi = 0;
+    f->width = COLUMNS;
+    f->fit = 0;
+    f->tail = 0;
     u->out_len = 0;
     u->out_overflow = 0;
 }
@@ -907,22 +1196,54 @@ void fmt_one(struct unit* u, uint32_t def, enum fmt_form form) {
     fmt_def(&f, def);
 }
 
+uint32_t fmt_columns(const char* word) {
+    uint32_t n = 0;
+    uint32_t i = 0;
+    /* Bound: a digit a turn, four at most, which hold more than the most. */
+    for (; word[i] >= '0' && word[i] <= '9' && i < 4; i++) {
+        n = n * 10 + (uint32_t)(word[i] - '0');
+    }
+    if (i == 0 || word[i] != 0 || n < FMT_COLUMNS_MIN || n > FMT_COLUMNS_MAX) {
+        return 0;
+    }
+    return n;
+}
+
+void fmt_shown(struct unit* u, uint32_t def, uint32_t columns) {
+    struct fmt f;
+    fmt_begin(&f, u, FMT_SHORT);
+    if (columns != 0) {
+        f.width = columns;
+        f.fit = 1;
+    }
+    fmt_def(&f, def);
+}
+
 /* ---- listings (lang/main.c, lang/read.c) --------------------------------- */
 
 /* The head of a definition on one line: all of it but a function's body and
  * a global's value. A type and a constant are whole: a record's fields and
- * a constant's value are what a reader of the name needs. */
+ * a constant's value are what a reader of the name needs. Fitting a width,
+ * its lists and its value break to fit it, as a definition's do. */
 static void head(struct fmt* f, uint32_t n, const char* name) {
     const struct node* d = at(f, n);
     switch (d->kind) {
         case N_TYPE:    fmt_type_def(f, d, name, 1); break;
         case N_PERSIST: fmt_persist(f, d, name); break;
         case N_CONST:
-            fmt_def_head(f, d, name);
-            put_s(f, " = ");
-            fmt_expr(f, d->b, P_STMT, 0, 0);
+            fmt_def_head(f, d, name, 0);
+            put_s(f, " =");
+            fmt_after(f, d->b, P_STMT, f->fit ? F_WRAP : 0, 0);
             break;
-        default: fmt_def_head(f, d, name); break;
+        default: {
+            struct place p = here(f);
+            fmt_def_head(f, d, name, 0);
+            if (f->fit && params_break(f, d) && passes(f, p)) {
+                back(f, p);
+                fmt_def_head(f, d, name, 1);
+            }
+            break;
+        }
     }
 }
 
@@ -995,6 +1316,9 @@ static void fmt_more(struct fmt* f, struct unit* u) {
     f->form = FMT_SHORT;
     f->own = 0;
     f->multi = 0;
+    f->width = COLUMNS;
+    f->fit = 0;
+    f->tail = 0;
 }
 
 void fmt_free(struct unit* u, uint32_t e) {
@@ -1016,9 +1340,13 @@ void fmt_text(struct unit* u, const char* s) {
     put_s(&f, s);
 }
 
-void fmt_head(struct unit* u, uint32_t def, const char* name) {
+void fmt_head(struct unit* u, uint32_t def, const char* name, uint32_t columns) {
     struct fmt f;
     fmt_more(&f, u);
+    if (columns != 0) {
+        f.width = columns;
+        f.fit = 1;
+    }
     head(&f, def, name);
 }
 

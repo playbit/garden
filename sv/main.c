@@ -565,7 +565,7 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source="
+    "compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 
@@ -584,7 +584,7 @@ static uint32_t boot_space_object(void) {
 }
 
 /* WORDS: the role words of the line, each a key, a number and a space;
- * binaries, the BINARY messages after it. Bound: five words of at most 11 +
+ * binaries, the BINARY messages after it. Bound: seven words of at most 11 +
  * 6 + 1 bytes fit SYS_BOOT_PATH_MAX. */
 static void give_words(const char** envp, uint32_t binaries) {
     struct sys_boot_message m;
@@ -721,6 +721,7 @@ static void give_init(
  * and is counted as neither. */
 static uint32_t cells_runnable;
 static uint32_t cells_waiting;
+static uint32_t cells_parked;    /* of the runnable, those asleep for a pause (sv_cell_park) */
 static uint32_t cells_live_most; /* the most that ran or waited at once, for cells_report */
 
 /* The count state is kept in, or NULL for a state that is not counted. */
@@ -743,6 +744,9 @@ static struct share* charged_share(const struct cell* c) {
 void sv_cell_state_set(struct cell* c, enum cell_state state) {
     if (!sv_locked()) {
         sv_die("bug: a cell's state written without the lock");
+    }
+    if (c->pause_parked) {
+        sv_die("bug: the state of a cell asleep for its pause written"); /* sv_cell_park first */
     }
     uint32_t* from = state_count(c->state);
     uint32_t* to = state_count(state);
@@ -769,6 +773,27 @@ void sv_cell_state_set(struct cell* c, enum cell_state state) {
     }
 }
 
+void sv_cell_park(struct cell* c, bool parked) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell parked for its pause without the lock");
+    }
+    if (c->pause_parked == parked || c->state != CELL_RUNNABLE || (parked && !c->paused)) {
+        sv_die("bug: a park for a pause that is not one's to change");
+    }
+    if (parked) {
+        cells_parked++;
+    } else {
+        if (cells_parked == 0) {
+            sv_die("bug: a cell unparked that no count holds");
+        }
+        cells_parked--;
+    }
+    c->pause_parked = parked;
+    if (cells_parked > cells_runnable) {
+        sv_die("bug: more cells parked for a pause than are runnable");
+    }
+}
+
 static void exits_owed_check(uint32_t marked);
 
 /* The two counts against the table's: a state written around
@@ -785,6 +810,7 @@ static void exits_owed_check(uint32_t marked);
 static void cells_count_check(void) {
     uint32_t runnable = 0;
     uint32_t waiting = 0;
+    uint32_t parked = 0;
     uint32_t owed = 0;
     uint64_t shared = 0;                           /* the shares' live cells */
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
@@ -795,10 +821,11 @@ static void cells_count_check(void) {
             case CELL_DONE:
             case CELL_FREE:     break;
         }
+        parked += sv_cell(i)->pause_parked ? 1u : 0u;
         owed += sv_cell(i)->exit_owed != 0 ? 1u : 0u;
     }
-    if (runnable != cells_runnable || waiting != cells_waiting) {
-        sv_die("bug: the cells counted runnable and waiting are not the table's");
+    if (runnable != cells_runnable || waiting != cells_waiting || parked != cells_parked) {
+        sv_die("bug: the cells counted runnable, waiting and parked are not the table's");
     }
     if (shared != (uint64_t)runnable + waiting) {
         sv_die("bug: the live cells the shares count are not the table's");
@@ -1715,6 +1742,9 @@ int64_t sv_cell_stop(uint64_t index) {
         return SYS_E_INVALID; /* init's end is the run's; init refuses its roles' stops */
     }
     c->stopping = 1;
+    if (c->pause_parked) {
+        sv_cell_park(c, false); /* it can act again: it is about to end */
+    }
     if (c->state == CELL_WAITING) {
         /* Runnable from here, so that the deadlock rule (sv_cell_stopped)
          * counts a cell that is about to end as one that can still act
@@ -1728,8 +1758,13 @@ int64_t sv_cell_stop(uint64_t index) {
     } else {
         /* In KVM_RUN or about to enter it: out with EINTR, on its own
          * thread or on the one it borrowed, which gives the cell back to
-         * its own to be ended there (sv/cell.c, lend_turn). */
+         * its own to be ended there (sv/cell.c, lend_turn). A paused
+         * cell's thread may be asleep for the pause, where a signal does
+         * not end its futex wait: woken too. */
         cell_kick(c);
+        if (c->paused) {
+            cell_wake(c);
+        }
     }
     return 0;
 }
@@ -2330,10 +2365,10 @@ void sv_cell_stopped(void) {
     if (!sv_locked()) {
         sv_die("bug: a cell stopped without the lock");
     }
-    if (cells_runnable != 0) {
-        return;
+    if (cells_runnable != cells_parked) {
+        return; /* a cell can run: one runnable that is not asleep for a pause */
     }
-    if (cells_waiting == 0) {
+    if (cells_runnable == 0 && cells_waiting == 0) {
         cells_count_check();
         int64_t code = first_exit_code();
         reports();
@@ -2364,17 +2399,21 @@ void sv_cell_stopped(void) {
                    still be taken (docs/m6.md 2, docs/kvts.md 5) */
     }
     cells_count_check();
-    print_str(SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
-    for (uint32_t i = 0; i < sv_cell_count; i++) {
+    print_str(
+        SV_STDERR,
+        cells_parked == 0
+            ? "sv: deadlock: every live cell is waiting and no message is pending\n"
+            : "sv: deadlock: every live cell is waiting or paused and no message is pending\n");
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
         const struct cell* c = sv_cell(i);
-        if (c->state != CELL_WAITING) {
+        if (c->state != CELL_WAITING && !c->pause_parked) {
             continue;
         }
         print_str(SV_STDERR, "  cell ");
         print_u64(SV_STDERR, i);
         print_str(SV_STDERR, " (");
         print_str(SV_STDERR, c->path);
-        print_str(SV_STDERR, "): exits=");
+        print_str(SV_STDERR, c->paused ? "): paused, exits=" : "): exits=");
         print_u64(SV_STDERR, c->exit_count);
         print_str(SV_STDERR, "\n");
     }

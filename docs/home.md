@@ -1,0 +1,667 @@
+# Garden Home
+
+Status: built, as far as section 7 says. [docs/home_plan.md](home_plan.md)
+has the steps and what each shipped, and goes when its pull request
+lands. This file says what Home is and how it is made; sections 1 and 2
+are the design, which is ahead of what a system answers today.
+
+The design was drawn by Rasmus in Figma (file `fFUjUyn65ieLMV8763Wo3E`,
+section "Main"; the window's layout is the second sketch, node 53:41414)
+and argued out in the session this change's pull request names. Section 9 lists what was decided and by whom.
+
+## 1) What Home is
+
+Garden Home is what is on screen when nothing else is: the place where a
+person sees what their Garden holds and runs, and asks for changes to it.
+It is a cell like any other, a client of the compositor written in the
+app language (`apps.home`), and one display holder among peers: a desktop
+of someone's own or a full-screen game holds the display the same way.
+Ctrl-Alt-Space is reserved to flip the display between Home and the cell
+that last had it (not built here: it belongs under every display holder).
+
+Home shows three things, each a root of its sidebar:
+
+- **Source**: the source graph, at one thread (section 3).
+- **Data**: what programs keep. It is the same whatever the source's
+  version, which is why it is a root of its own. Not built in this plan.
+- **Instances**: each machine of this Garden and the tree of cells that
+  runs on it. The tree is ownership: a cell is under the cell that
+  started it, and ending one ends those under it.
+
+```mermaid
+flowchart TB
+  subgraph window["Home's window"]
+    T["top bar<br/>toggles · back, forward · where the main area is · the current thread, its menu"]
+    subgraph row[" "]
+      direction LR
+      S["sidebar<br/>Source: main, stable, threads<br/>Data<br/>Instances: machines, cells"]
+      M["main area<br/>the browser and a page, or a cell's page"]
+      P["thread panel<br/>conversation<br/>composer"]
+    end
+  end
+  S -- "selects" --> M
+  T -- "current thread" --> M
+  T -- "current thread" --> P
+```
+
+## 2) The window
+
+White on a black ground, which parts the window's regions with no rule
+between them: a top bar across the window, 40 high, and under it the
+sidebar, the main area and the thread panel. The sidebar and the panel
+are each a sixth of the window, the sidebar 240 to 320 wide and the
+panel 280 to 320, and each collapses to nothing by its toggle in the top
+bar, its width going to the main area. A side the window has no room for
+beside 272 of main area, a column of the browser, is not shown: the
+sidebar goes first, and the panel only once the sidebar is gone, and a
+toggle does nothing while the window has no room for its side. While
+the panel is not shown the keys are the browser's; a character typed
+brings back a panel its toggle collapsed, and is dropped where the
+window has no room for one. Corners are square and all text
+is the kit's one font (section 5): the compositor draws no round corner
+and no other face.
+
+- **The top bar**, left to right: the sidebar's toggle, an upright
+  rectangle outlined in white and filled while the sidebar is
+  collapsed; the Garden's name; back and forward, at the right end of
+  the sidebar's width or after the toggle while it is collapsed; the
+  breadcrumb, from the main area's left edge, of where the main area
+  is: the current thread's name and the namespaces and the node, or a
+  cell's machine and label and its id dim, or Data, Instances or a
+  machine; the thread slot, from the panel's left edge, the current
+  thread's icon and name, which opens and closes the menu of threads
+  and is drawn as its head while it is open; and the panel's toggle. While
+  the panel is collapsed the slot sits before the toggle and brings
+  the panel back with the menu open.
+- **History.** Home remembers the places the main area showed, 64 of
+  them: the thread and, in Source, the node by its full name, a cell,
+  Data, Instances, a machine. A press, a link or the thread menu adds
+  one, the arrow keys moving in a row replace the one they added, and a
+  new place after going back drops what was forward. Back and forward
+  walk the list; a place whose node or cell is gone becomes the
+  thread's page or Instances. An arrow with nowhere to go is left out.
+- **The sidebar**, rows 24 high, a level indented 24, the selected row
+  grey. Source has a dot when an open thread has changes that have not
+  landed; its chevron opens the list of `main`, `stable`, the open
+  threads (each with the dot when it has changes) and Concluded Threads
+  with their count. A thread pressed is made current and its page
+  shown. While the main area shows Source or a node, the selected row
+  is the current thread's in that list, or Source's while the list is
+  closed. Data is
+  a row. Instances opens into the machines, each into its cells; a cell
+  that holds the display has the filled display icon, a paused one the
+  filled circle, and a cell carries at its right the name of what it
+  follows when that is not `main`.
+- **The main area** shows what is selected:
+  - Source or a node: one white card. Its top 240 is the **browser**,
+    columns 272 wide that browse as Finder's column view does, by the
+    pointer and by the arrow keys (section 5), in a row that scrolls
+    across them and keeps its end in view as a column is added, each
+    column scrolling down its own rows. The first column is the
+    threads: `main`, `stable`, the open threads, Concluded Threads, and
+    New thread, which makes `main` current and gives the composer the
+    keys. With Concluded Threads selected the second column lists the
+    landed and the discarded threads. After the threads come the
+    namespaces from the root, at where the current thread is read, a
+    column for every level of the path to what is selected and for the
+    namespace selected. A namespace with a function `main` is a
+    program, something that runs, and has the cell's icon, a circle, in
+    place of the folder, wherever a namespace is listed. A row on the
+    path is grey and the deepest selected black; with no node selected
+    that is the thread's row. A changed node carries a dot.
+  - Under the browser, with no node selected, the **thread's page**:
+    its summary, where it came from, whether it checks, its changes as
+    links, Merge and Discard, and the cells that run it; for `main` the
+    log of the threads that landed, and Promote to stable.
+  - A node selected: the **node's page**. A band with its comment as
+    prose, then a definition's text, the names in it links (a name as
+    written, with its namespaces, is a link when it is the end of
+    exactly one of the definitions it refers to), laid out by
+    lang's formatter for the columns the page has, and asked for again
+    when that number changes (`show` at a width, docs/lang.md 2,
+    "Reading"); a line still longer than the page, a long string the
+    formatter cannot break, goes on in rows under it, indented four
+    columns past its own indent and broken at a space; a namespace
+    lists its definitions in their order. An **inspector** 320 wide at
+    its right, or under it where the main area is narrower than 640,
+    gives the node's identity (source hash, and program hash for a
+    function) and its edges, Refers to and Referred to by, and for a
+    program and its `main` the cells that run it, each with Stop, and
+    Run (section 7).
+  - A cell selected: the **cell's page**. At its left the cell's
+    picture, as wide as the card leaves, 8 apart from it: a client of
+    the compositor's, which the compositor draws there and gives the
+    pointer over it, in grey at half its brightness while the cell is
+    paused; for a cell that is no client a white card that says "No
+    display output", and for Home itself, whose picture is the window,
+    one that says so. At the right edge the **cell's card**, 362 wide,
+    the whole main area where that is narrower and the picture then
+    left out. Its toolbar, 40 high, says the cell's state at its left,
+    Running, or Paused on yellow, or Pausing..., Resuming... or
+    Terminating... while that is asked, and has icon buttons at its
+    right, the name of the one under the pointer dim beside them: Show
+    Source, which selects the node of the cell's program at the thread
+    it was built at, and Pause, for a running cell; Terminate, Show
+    Source and Resume for a paused one. A role of the root, which init
+    neither pauses nor stops, has Show Source alone: the compositor,
+    init and the replicator, which the cells' record names, Home
+    itself, and the gateway, the source cell and the GPU's cell where
+    their names say so: the labels a root starts them under, and the
+    source cell's in every run. In a test run, whose gateway and GPU
+    cell are named by their binaries as any cell is, those two show
+    the buttons until init refuses one, and the card then says "gateway
+    is part of Garden itself and stops only with the instance." A
+    terminated cell's page goes back to the place
+    before it. Under the toolbar the cell's id and label, and its
+    capabilities.
+  - An app that starts is shown: a client of the compositor that the
+    cells did not have, whoever started it, Run, a thread's agent or a
+    `garden load`, has its page selected, since with a home no client is
+    on screen but where Home shows it; one that Home's Run started is
+    also given the keys, when its picture is shown (section 5).
+- **The thread panel**, on the dark chrome at the window's right. The
+  thread slot of the top bar opens the menu, a list at the panel's
+  top: the open threads, the current one checked and one with changes
+  dotted, then Review changes, which shows the current thread's page;
+  `main`, `stable`, New thread and the archived threads are the
+  browser's. Under it is the thread's conversation, a person's messages
+  at the right and an agent's at the left, notes between them in grey,
+  and at the foot the composer. What is selected on the left rides on
+  the next message as context, shown as a chip in the composer. The
+  panel stays whatever is selected.
+
+Every hash and id a person sees is base58 (alphabet
+`123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`), shown as
+six characters and an ellipsis, copied whole.
+
+## 3) Threads
+
+A **thread** is a line of work on the Garden: a conversation with an
+agent and, once the agent has changed source, a branch of the source
+graph. It has one name, a person's words. There is one current thread
+for the whole window. It decides which source the Source row shows and
+where an agent's edits land.
+
+- A thread starts when a person writes in the panel while `main` (or
+  `stable`) is the current thread. It is named from the message until an
+  agent names it better. Its source is `main`'s until its first edit.
+- A thread ends by Merge, which lands its changes on `main`, or by
+  Discard. Either way it is archived: its conversation stays, reachable
+  from `main`'s log, and takes no more of a person's messages, since no
+  agent answers a concluded thread: the panel shows a line that says so
+  in the composer's place, and the draft waits for the next thread.
+- `main` and `stable` are not conversations. `main` is where threads
+  land; its page is the log. `stable` moves by Promote.
+- Changes to source wait in the thread until merged. An action on a
+  running cell or on data takes effect at once, so an agent asks first:
+  a card in the conversation with the action and Not now.
+
+**What Home keeps.** The threads are four persistent roots of
+`apps.home.data` (docs/lang.md 3), each a growable buffer and so an
+object of its own, committed together after every change: the threads
+(a name of at most 63 bytes, a summary of at most 255, a state, where
+it came from), the messages (their thread, who wrote each, the author's
+name, and where its text is), the texts, and the threads that landed, in
+their order. A thread's number is its place in the first, `main` 0 and
+`stable` 1, and the ref it names is that number's, `thread-<n>`: a ref's
+name is `a` to `z`, `0` to `9` and `-`, and a thread's own name is a
+person's words. Home holds 64 threads, 4,096 messages and 4 MiB of
+text, and removes nothing: a message past them is refused with a line
+over the composer, the draft kept. A thread's ref exists once an agent
+committed to it, and until then its source is `main`'s. An agent works
+in the thread's session, `thread-<n>-work`, opened on its ref, and
+commits to the ref when the work stands; the session stays open after a
+commit. The two names are of one alphabet and never equal (docs/source.md
+6), and the `THREAD` record says both, and where the thread came from,
+`main` or `stable`, which the agent service branches the ref from. While the session is open Home
+reads the thread's source there, so that a definition shows the moment
+it is put, then at its ref, then at `main`. With no gateway
+on its line Home keeps nothing (section 7).
+
+**A thread's changes** are what the source graph's `diff main
+<session>` names while its session is open, else `diff main <ref>`:
+`list`, `show`, `find`, `hash` and `diff` read a session by its name as
+they read a ref, and refuse a name that is neither with status 2, "no
+session, ref or commit is named ...", which Home takes for none. They
+are asked when the thread's page is shown, when the thread is made
+current, after an agent's message and when the gateway says that the
+session, the ref or `main` was written. Merge is the graph's `merge main
+<ref>`, of what was committed: done, Home asks the graph again, `main`
+having moved, and the thread is landed and in `main`'s list once the
+answers say that its session holds nothing the merge did not have; a
+session that gained edits meanwhile leaves the thread open, what was
+committed on `main`. A merge that
+is not clean leaves the thread open with a note that it needs a person.
+While the session is open, the changes shown are the session's and not
+what Merge lands, so the page asks `diff <ref> <session>` too and offers
+Merge only when that names nothing; when it names something, or the ref
+does not exist, the page says in Merge's place that the session holds
+uncommitted edits. A thread with a ref or a session and no changes
+holds nothing `main` does not, because it did nothing or because its
+work reached `main` by a merge Home did not see land (one made at a
+shell, or Home ended in between): once no message of the person's
+waits in it and no agent is at work there, its page says "Nothing in
+this thread differs from main." and offers Mark as landed, the same
+merge, of nothing, which lands it. A thread just started is in that
+state too until its agent's first edit, which is why the button waits
+for the answer.
+Promote is `merge stable main`. Discard marks the thread and leaves the
+graph as it is: nothing deletes a ref yet.
+
+An **agent** is whatever answers a thread. The conversation is data in
+Garden, in Home's store, in a form no agent's maker owns: who wrote a
+message, its text, and what was done as Garden operations. Garden
+builds no model loop of its own: an agent runs outside it and reaches
+the threads as it reaches everything else, through the agent port.
+
+```mermaid
+sequenceDiagram
+  participant R as agent service (garden agent)
+  participant A as agent (Claude Code)
+  participant M as garden mcp
+  participant G as gateway
+  participant H as Home
+  R->>G: the agent, Claude, then the threads, every 2 s
+  G->>H: THREAD_SET (the agent), THREADS
+  H-->>G: DONE, a THREAD a thread, DONE
+  G-->>R: thread 2: open, 1 waiting
+  R->>G: the ref thread-2 branched from its origin, main, the session thread-2-work opened
+  R->>A: claude -p, the thread's Claude Code session, stream-json
+  A->>M: garden_thread_read 2
+  M->>G: THREAD_READ
+  G->>H: THREAD_READ
+  H-->>A: the messages, by the same way back
+  A-->>R: an event: tool_use garden_src put ...
+  R->>H: THREAD_SET 2, the activity "putting ...", by the gateway
+  A->>M: garden_src put thread-2-work ..., a few at a time
+  G->>H: SOURCE_CHANGED thread-2-work#59; Home reads it again
+  A->>M: garden_run, garden_tree, garden_input, garden_stop
+  A->>M: garden_thread_say 2
+  M->>G: THREAD_SAY
+  G->>H: THREAD_SAY
+  H-->>A: DONE#59; the message is in the panel
+```
+
+- The gateway relays four requests from the port to the home and the
+  home's answers back (docs/m6.md 3): the threads, a thread's messages
+  from a cursor, a message appended (an agent's, or a note), and a
+  thread's name or summary set, or the agent or a thread's activity. `garden thread` and the `garden_thread`
+  tools of `garden mcp` are the Mac's side; `gateway` (src/gateway.g)
+  the home's.
+- A person's message waits until an agent's message follows it in its
+  thread. Which agent answers is what the agents' side says, not what
+  Home guesses: a `THREAD_SET` of the agent's name, from the moment it
+  is told until it is told otherwise, an empty one for none. It means
+  that the messages here are answered, not that something is asking
+  now. What the agent does in a thread is said the same way, a line a
+  `THREAD_SET` of the thread's activity, until an empty one says that it
+  stopped. Neither is kept: Home started anew knows of no agent until
+  one is named again.
+- The conversation says how the thread stands. The note Home writes
+  when a thread starts, kept as "Started thread from `<ref>`", reads
+  "Waiting for agent..." while no agent has answered in the thread or
+  works in it, or "No agent connected" when no agent is named; after
+  that "Starting from `<ref>`", with the agent's name in brackets after
+  it when one is named. At the conversation's foot is what the agent
+  does there, "`<agent>`: `<activity>`", or, when a person's message
+  waits after the agent's last, the first note's words for waiting,
+  unless the first note says them already. A concluded thread waits for
+  nothing: its first note reads as it is kept, "Started thread from
+  `<ref>`", and its foot says no wait.
+- A home that does not answer cannot hold the agent port, and one that
+  answers without end is cut off (docs/m6.md 3). A name, a summary and
+  an author are each one line: Home refuses one with a control
+  character in it.
+- Garden.app's agent service, `garden agent` (docs/m6.md 7), answers:
+  `vzrun` starts it beside every instance `garden boot` or the app by
+  itself starts, so nothing is set up by the person. It finds Claude
+  Code by the person's login shell's PATH; it names the agent to Home
+  at every pass, `Claude`, or no one when it found no harness, which a
+  conversation says as no agent connected, and with no harness a waiting
+  message gets a note that says that Claude Code is not installed and
+  where to get it. It asks Home for its
+  threads every two seconds and gives the thread whose waiting message
+  it saw first to Claude Code with `garden mcp graph` attached, in a
+  Claude Code session of the thread's own that later messages resume,
+  one thread at a time. It reads the harness's events as they come, and
+  each tool the agent uses becomes the thread's activity in a few plain
+  words, "reading tests.clicker.main", "building tests.clicker.main at
+  thread-2-work", "looking at the screen", cleared when the harness
+  ends. The agent reads the thread by the cursor, puts definitions into
+  the thread's session a few at a time in an order that reads well,
+  checking as it goes, so that the person sees the work grow, commits
+  to the thread's ref when the work stands, builds, runs and looks at
+  what it made with `garden_run`, `garden_tree`, `garden_input` and
+  `garden_screenshot`, stops what it started, and says its answer in
+  the thread. The agent is given the threads' tools, the source
+  graph's, those that read, start and stop cells, the input and what
+  looks at the display, and the build and the run of a program at a ref
+  or a session, and not what ends or replaces the instance, what reads
+  a file of the Mac's (push, load), or its own name and activity, which
+  are the service's to say, and `garden mcp graph` refuses whatever
+  names a file or a directory of the Mac, `garden_src`'s import and
+  export, `garden_input`'s file and `garden_screenshot`'s save among
+  them; an attempt that could not answer in the
+  thread is not made again until the person writes again, and one from
+  which nothing came for ten minutes, or that ran for an hour, is ended
+  with a note that says so. Run so, a message typed in Home ("make
+  tests.counter count by two, not one") was answered with the change
+  committed on `thread-2`, the thread named and summarised by the
+  agent, its page listing `tests.counter.main` as changed, and Merge
+  landing it on `main`.
+
+## 4) How Home is made
+
+```mermaid
+flowchart TB
+  subgraph home["apps.home (a cell)"]
+    V["views: sidebar, pages, panel<br/>src/apps/home/*.g"]
+    ST["state: selection, current thread,<br/>what is open, the threads' store"]
+    D["data: requests and their answers<br/>src/apps/home/data.g"]
+    V --> ST
+    V --> D
+  end
+  subgraph kit["ui (src/ui.g, src/ui/)"]
+    B["build: a flat tree of elements, by calls"]
+    L["layout: rows and columns"]
+    R["reconcile: scene nodes that changed"]
+    I["input: hover, press, click, scroll, keys, text"]
+    B --> L --> R
+  end
+  V -- "describes the window, every time something changed" --> B
+  I -- "what was clicked, typed, scrolled" --> V
+  R -- "node records, PRESENT" --> C["compositor"]
+  C -- "POINTER, KEY, SCROLLED, FRAME, INFO" --> I
+  D -- "requests" --> G["gateway"]
+  G --> IN["init: cells, start, stop"]
+  G --> SC["source cell: the graph"]
+```
+
+Home describes its window anew whenever something changed, by calling
+the kit: there is no tree of widgets that Home keeps and patches. The
+kit lays the description out, compares it with what the compositor
+holds, and sends the node records that differ. This is what makes a
+change to the design a change to a few calls.
+
+### The language's shape decides the kit's
+
+The app language has no recursion (`E017`), no closures or function
+values, no map type, and strings are slices of bytes. So:
+
+- The tree is flat arrays in the order the calls were made, each
+  element with its parent's index. Layout is two loops, last to first
+  for sizes and first to last for places. Nothing walks by recursion.
+- There are no callbacks. A control's call returns what happened to it
+  since the last description: `let p = ui.press k box`, then `if
+  p.clicked then ...`.
+- An element's identity is a 64-bit key: its parent's key mixed with
+  the key the caller gave or with its place among its siblings. A table
+  with open addressing maps a key to its scene node and what was last
+  sent for it.
+
+## 5) The kit (`ui`)
+
+A program has one window: the kit's state is globals of `ui`, as the
+ring is of `scene`.
+
+**Elements.** Four kinds:
+
+- `box`: a row or a column of children. It has padding, a gap between
+  children, how the children are placed along and across it, a fill
+  colour, and optionally clips or scrolls its content. A box that
+  scrolls is the compositor's scroll group: the wheel moves it with no
+  round trip to Home.
+- `text`: a run of text in the kit's font and a colour. It may wrap to
+  the width it is given, one scene node a line.
+- `icon`: one image of the icon atlas.
+- `show`: a box with no children that shows another client's picture,
+  the client of a cell, which the compositor draws there at the box's
+  size, that client's tile, dimmed (grey, at half its brightness) when
+  asked, as for a paused cell. Only a home may show one, and one box a
+  cell: Home has the whole display, and another client is on screen
+  only where Home shows it (docs/m4.md 1, "The forest").
+
+**Sizes.** Each axis of an element is `fixed n`, `hug` (its content's
+size) or `fill` (a share of what the parent has left).
+
+**A frame.** The program's loop is two lines: while `ui.due ()` says
+something changed and the last frame is on screen, `ui.frame` runs the
+block that describes the window; otherwise `ui.handle` takes the next
+message from the compositor.
+
+1. Inside the block the program calls `ui.open` and `ui.close`,
+   `ui.text`, `ui.para`, `ui.icon`, `ui.rule` and the controls made of
+   them (`ui.press`, `ui.field`).
+2. A click read during a description that changes what was already
+   described calls `ui.again`, and the block runs once more before
+   anything is sent.
+3. `ui.frame` then lays the tree out, sends what changed and presents.
+
+The comment at the top of `src/ui.g` is the call surface, exactly. It
+also has a line cut to its width with "..." (`ui.cut`), a scroll box
+that keeps its end in view (`tail`, for a conversation), a field with a
+hint, and a window taken from a Channel the program was handed
+(`ui.windowon`, for the home), and, for a home, a cell's picture
+(`ui.show`) and the keys given to the client of a cell or taken back
+(`ui.givekeys`, `ui.takekeys`), as when it starts an app, so that a game
+has the keys without a click.
+
+**Scene nodes.** A box with a colour is a RECT; a box that clips or
+scrolls is a GROUP holding its content; text is a TEXT node a line; an
+icon is an IMAGE node; a cell's picture is a CELL node, known by the
+cell and not by its place, so that a picture that moves is one node.
+Nodes are flat under the nearest group, at
+places relative to it, their order the order of the calls, so the scene
+is never deeper than the scroll groups nest (`SCENE_DEPTH_MAX` is 32).
+Only a pressable's RECT asks for input, so a press on its label lands on
+it. A node whose record did not change is not sent again, and a node
+keeps the order it was last sent with while that still puts it after
+its predecessor, so that one new node does not move every node after
+it. The kit waits for the compositor's FRAME before it writes past what
+the ring has room for. A description of 2,000 elements is built, laid
+out and reconciled in 2.6 to 2.7 ms when all of it is new and in half a
+millisecond when nothing changed (docs/measurements/home-kit.md).
+
+**Input.** The kit turns POINTER messages into which key is under the
+pointer, which is held and which was clicked, SCROLLED into a scroll
+box's offset, and KEY messages into characters by a table of the US
+layout (the compositor sends key codes; a held key repeats, and the kit
+takes a repeat as a press). One element has the keys: the field that was last pressed,
+or the one the program gave them (`ui.grab`); a press on anything else
+leaves them where they are. `ui.letgo` takes them from the field, and
+Escape typed in it does too. While no field has them the keys are the
+program's: its description reads the ones that came since the last
+(`ui.keys`, the codes and modifiers in `ui.keycodes` and `ui.keymods`)
+and takes out what it read (`ui.used`), so that a field that takes the
+keys in the same description edits only the rest, and a description
+run again does not read them twice. The compositor sends a client its
+keys once a button was pressed on a node of its that asks for input,
+and the window's own background is one, under everything else: so keys
+arrive after the first press anywhere in the window, and not before. A field is one line, and text longer than
+it is wide moves left to keep the caret in view.
+A scroll box's offset is the compositor's, moved by the wheel, and the
+kit keeps what it last heard; `ui.reveal`, called inside a box, moves
+every scroll box around it once, as little as shows the box whole (its
+start when it is longer than the scroll box), when that description is
+sent.
+
+**The keys in Home.** The browser has them once the window was
+pressed, the composer does not: no field has them until one is
+pressed. A press on a
+row of the columns gives them back to the browser, and a press on the
+composer gives them to it. While the browser has them, up and down move
+the selection within its column, among the threads too, right selects
+the first row of what is selected (the root's first entry from a
+thread, the first concluded thread from Concluded Threads; nothing on a
+definition, and once its entries are in, for a namespace not listed
+yet), and left selects the row the selection is under, the thread's
+from the root's column; what a key selects is what a press on its row
+selects, the page follows, and its row is brought into view in its
+column and in the row of columns. A
+character typed while the browser has the keys goes into the composer,
+which takes them from it, so that a person just types; Escape in the
+composer gives them back. Other keys, and keys while the main area
+shows no source, do nothing.
+The compositor says when the display changed size, and the next
+description is laid out to it. As the home it has the whole display
+whatever other clients there are. Over a picture it shows the pointer
+is the shown client's: Home hears nothing there, and a press there
+gives that client the keys, as a press in Home's own parts gives them
+back. Home asks for them where no press says it: an app its Run started
+is given them as its page is shown, so that a game hears the keyboard
+without a click, unless the main area has no room for its picture
+beside the card, where the compositor would give it no key, and no
+field of Home's has them then, so the composer shows no caret (after a
+press in the picture it still does: Home is not told of that press);
+and they are taken back when the picture shown is
+shown no more, the main area gone elsewhere or the cell paused or
+ended, and when the cell given them is gone, since the compositor then
+gives them to no one, or to the next client in that cell's slot.
+
+**Text.** One font, Departure Mono at its design size, 11 units, drawn
+once into an atlas of one-bit cells and sent as a FONT resource. Every
+character is one cell wide, so a text's width is its length times the
+cell's. The font has the characters 32 to 126, and a text is taken a
+byte a character: another character of UTF-8 as the one of the font
+that stands for it, a curly quote as a straight one, a dash as "-", the
+rest as "?". The compositor magnifies by whole pixels, which suits a pixel
+font. This stands in for proportional text: no repository of ours has a
+font rasterizer of its own, and one is a piece of work for later. Text
+goes through `ui.font`, the one place that knows the cell's size.
+
+**Icons.** The 16-unit icons of the design in one atlas image, drawn 4
+pixels to a unit (`tools/ui-assets/`), each an IMAGE node of 16 units
+whose source is its 64-pixel cell: the compositor scales it to the
+display's pixels, so an icon is as sharp as the display at any scale up
+to 4.
+
+**Limits.** The compositor's: 4096 nodes a client, 256 bytes a text
+node, a ring of 1 MiB, a scene 32 deep. The kit's: 4096 elements and
+262,144 bytes of text a description. Past the elements or the nodes
+what was described last is not shown, and the log says so; a
+description never ends the program for its length. What is described
+last in Home is the thread panel, so Home's lists of any length, the
+columns' rows and a page's lines, stop while the panel has room, by the
+count of elements so far (`apps.home.source`, ROWSTOP and PAGESTOP),
+and say what they left out. The largest namespace of `src/` today, 366
+entries, is shown whole.
+
+**What the compositor does not draw**, and so Home does without: round
+corners, strokes (a rule is a thin RECT), opacity of a group, more than
+one weight of text.
+
+## 6) Home's reach
+
+Home needs what the `garden` command has: the cells and their state,
+the source graph, starting and stopping cells. Only the gateway held
+that. Init now gives the home a Channel to the gateway, and the gateway
+serves on it the records it serves the agent port (docs/m6.md 3): the
+cells, a cell's capabilities, the spaces, the compositor's tree, the
+binary cache, a start, a stop, a pause and a resume, the source graph's operations but
+export, and a run of a program, which the gateway passes to the Mac's
+agent service to build and start (section 7). What moves bytes between Garden and the Mac (a push, a
+screenshot) and what changes the boot space it refuses with an answer.
+Home is then nearly as capable as an agent outside, and no more: this
+is a change to what a cell may touch, decided by Rasmus (section 9),
+and it is in one place, init's start of the home.
+
+A program in the language takes a capability only in a message typed to
+hold it, and has one endpoint type. So the home's boot endpoint is
+init's boot Channel, as a role's is, and not its Channel to the
+compositor: init queues two messages on it before the home starts, the
+home's end of its Channel to the compositor and its end of the one to
+the gateway (apps/init.c, `start_home`). `gateway.open` reads them
+(src/gateway.g) and the kit takes its window from the first
+(`ui.windowon`). A program that finds no such messages is no home.
+
+The home is the binary a root's line names with `home=`, and a test
+run's line names it with the same word, `home=<cell>` beside
+`compositor=`; with no `gateway=` on the line the home has no Channel
+to one and can tell.
+
+`apps.home.data` asks through `gateway` and holds the answers. Every
+request is asynchronous: Home asks, goes on drawing, and describes the
+window again when the answer comes. The gateway answers one request at
+a time, in the order asked, and the port and the home take turns. The
+language has no timer, so Home cannot poll: the gateway tells it,
+unasked and between answers, that the cells changed (a start through
+the gateway, an end init saw) and that the agent port's source
+operation wrote the graph, naming the ref or the session it wrote
+(docs/m6.md 3). Home then asks again for the cells, or for the changes
+of the threads that name it and, when the source it shows was read
+there, for that source.
+
+## 7) What the system does not answer yet
+
+With no gateway on its line Home shows `apps.home.sample`, the design's
+screens as far as Home draws them, which is where the design is worked
+on. With a gateway it
+shows what the system answers and leaves the rest out:
+
+| the design shows | Home on a system shows |
+|---|---|
+| the cells as a tree of ownership | one level: the inspector's record of a cell names no parent |
+| at a cell's right, what it follows | nothing: a cell does not know a ref |
+| the cell's picture beside its card | the picture of a client of the compositor; without a gateway a stand-in, since the sample's cells are none of the system's |
+| a play button over a paused cell's picture | the picture dimmed alone: the compositor draws a client's picture under no node of the home's |
+| a button's name in a chip under it, over the card | the name in the toolbar's row: the kit lays boxes out in flow and draws none over another |
+| when a cell started, its CPU and memory | neither, without a gateway too |
+| a cell's persistent roots and its log | neither, without a gateway too: the gateway serves the home no cell's roots and no log |
+| Reload and Fork | neither: nothing answers them |
+| Terminate in Pause's place while ALT is held | Terminate on a paused cell alone: the kit gives a program no key's release, so it cannot tell that ALT is held |
+| a node's Reaches | nothing, without a gateway too: no operation of the source cell gives it |
+| the cells that run a definition | for a program and its `main` only: the cells a run started under its name |
+| a namespace's hash and edges | its comment and its definitions: `show` and `find` take a definition |
+| the cells as they are now | the cells init started and the gateway's starts, asked again whenever the gateway tells the home that one started or ended; a cell another cell spawned shows when the next of those is told, or when Instances is pressed |
+| the machines of the Garden, and its name | "This instance", and "Garden" in the top bar: a Garden has no account and no name yet |
+| when a thread was last written to | "Just now" within a run, nothing after a restart: the language has no wall clock for a program |
+| whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |
+| the cells that run a thread | none: a cell follows no ref |
+| a thread's change built and run before it lands | Run on a program's page and its `main`'s, or the agent's `garden_run`: the program built on the Mac at the thread's session, ref or `main`, as Home reads it, and started under `<program>@<where>`, which Home shows as the program and what it follows, its page selected and, for Home's Run, the keys given to it; "Building..." meanwhile, one run at a time, so that no other program's page offers Run until it started or failed, the compiler's lines on the page when it failed, and the page's Running lists its cells, each with Stop. Running needs the agent service, Garden.app's, which an instance `./run.sh` started has not, and the page says so (docs/m6.md 3, "Home's Run") |
+| an agent's question as a card with the action and Not now | the message alone: an agent asks in words |
+| what was selected, kept with a message as its context | the message's first words: "About `<full name>`: ", or "About cell `<n>`, `<label>`: ", which is what an agent reads |
+| a definition 8 namespaces deep, or a full name past 128 bytes | not selectable, or cut: the language allows both (`lang/ast.h`), Home's tables hold less |
+| a merge that conflicts, resolved | a note in the thread that it needs a person: Home opens no merge session |
+
+Not in this plan at all: Data's pages. Add by hash. Sharing.
+Proportional text and a rasterizer. An agent inside Garden. A thread and
+a ref as one object in the graph: here a thread names its ref, a name
+Home derives. The narrow window, where the panel is put away by
+itself: a person collapses it. Ctrl-Alt-Space.
+
+## 8) Trying it
+
+`tools/build-app.sh apps.home.main` builds Home. Its line is at the top
+of `src/apps/home.g`: the desktop with `home=<cell>`, a gateway and a
+source cell, whose graph `garden src import src` fills. `garden shot`
+gives the picture and `garden input -f tests/home-live.input` walks the
+screens; with no gateway on the line Home shows the sample, which
+`tests/home.input` walks. `tests.uidemo` shows the kit alone.
+An instance `garden boot` started has the agent service beside it,
+which answers the threads and runs what Run asks for.
+
+## 9) Decisions
+
+By Rasmus unless said.
+
+1. The sidebar's roots are Source, Data and Instances; the Instances
+   tree is ownership.
+2. A thread is a conversation and a branch as one thing with one name.
+   A branch has at most one conversation. The word is "thread":
+   "session" means a shared session in Playbit's other products.
+3. One current thread for the window, chosen in the thread menu, under
+   Source or in the browser's first column, and named in the top bar;
+   selecting Source shows its page ("D", of four arrangements drawn;
+   the top bar and the threads' column are the second sketch's).
+4. The panel is in one place and stays whatever is selected. No
+   composer where the conversation is not shown.
+5. A cell's label is what it follows, never its state. A dot means
+   changes that have not landed.
+6. Every hash and id shown is base58, six characters and an ellipsis.
+7. Home reaches the system through the gateway, by a Channel from init.
+8. Departure Mono from an atlas now; text rendering later.
+9. The conversation is Garden's data and an existing harness answers
+   it; Garden builds no model loop (Claude's proposal, agreed).
+10. Home describes its window by calls each time it changes, and the
+    kit reconciles (Claude's, on the request that the UI be declarative
+    and easy to change).

@@ -1,0 +1,27 @@
+---
+name: garden
+description: Make, run and change programs in Garden, the operating system in Garden.app on this Mac, through its MCP server. Use when the person asks for something in Garden or to build an app or a game "in Garden".
+---
+
+# Garden
+
+Garden is an operating system that runs in Garden.app on this Mac, in a window of its own. Every program in it is a cell, a hardware virtual machine; its desktop is a tree of records you can read; and its programs are written in Garden's own app language and kept as source in the instance's source graph, where they are built and run. Garden Home is what is on screen when nothing else is: the person sees the source, the running cells and their threads there.
+
+## Connect
+
+This skill's directory is a part of Garden.app, linked from `~/.agents/skills/garden`. The `garden` in it is a link to the app's own program of that name, which with the argument `mcp` is an MCP server over stdio. In Claude Code, from a shell:
+
+    claude mcp add garden -- ~/.agents/skills/garden/garden mcp
+
+In another harness that takes MCP servers, add a stdio server whose command is that path, the `~` written out as the home directory, and whose one argument is `mcp`. The path stays right when Garden.app is moved or replaced: the app links the directory again when it is next opened.
+
+The server's instructions, given at `initialize`, are the fuller text: read them.
+
+## What you do with it
+
+- `garden_boot` opens Garden when it is not running; `garden_apps` lists the apps there are, what each is, and whether it is built. Read it before you write one: what was asked for may exist.
+- Read source by name, not by file: `garden_src` with `list main <namespace>`, `show main <definition>`, `find main <name>`.
+- Write in a session, never on main: on a thread's ref, branch it (`merge thread-<n> main`), `open thread-<n> thread-<n>-work`, `put` a definition or a few at a time, `check`, then `commit`. Without a thread, `open main <session>`.
+- Build and run in one call: `garden_run` with the program, `apps.<name>.main`, `where` the session or ref, and `client` true for a program that draws. It gives the cell.
+- Look and give input: `garden_tree` says what is on screen and where, first; `garden_screenshot` when how it looks is the question; `garden_input` to click and type; `garden_console` for its lines; `garden_stop` when done.
+- Say in Home's thread what was done: `garden_threads`, `garden_thread_read`, `garden_thread_say`.
