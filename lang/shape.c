@@ -113,10 +113,14 @@ static void node(struct shape* s, uint32_t t) {
                 byte(s, tagged ? SCHEMA_ENUM_U32 : SCHEMA_ENUM);
                 u16(s, count(nodes, body->a));
                 for (uint32_t v = body->a; v != 0 && !s->bad; v = nodes[v].next) {
+                    if (tagged && nodes[v].a != 0) {
+                        byte(s, 0); /* payload follows the variant name and tag */
+                    }
                     name(s, nodes[v].tok);
                     if (tagged) {
                         u32(s, nodes[v].d);
-                    } else {
+                    }
+                    if (!tagged || nodes[v].a != 0) {
                         fields(s, nodes[v].a);
                     }
                 }

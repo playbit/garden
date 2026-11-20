@@ -38,6 +38,13 @@ type Kind = enum u32 First#100 | Last#0x200;
 --                             ^ punctuation.separator.variants.glang
 --                               ^^^^ entity.name.constant.variant.glang
 --                                    ^^^^^ constant.numeric.integer.hexadecimal.glang
+type Geometry = enum u32 Circle#100 r float | Rect#0x200 w float, h float | Dot#101;
+--                                  ^ variable.other.member.glang
+--                                    ^^^^^ storage.type.primitive.glang
+--                                            ^^^^ entity.name.constant.variant.glang
+--                                                 ^^^^^ constant.numeric.integer.hexadecimal.glang
+--                                                                ^ variable.other.member.glang
+--                                                                          ^^^ entity.name.constant.variant.glang
 fn mul a int, b int -> int = a * b;
 -- <- keyword.declaration.function.glang
 -- ^^^ entity.name.function.glang

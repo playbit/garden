@@ -744,15 +744,25 @@ docs/lang.md 2, "Types":
 | 24 | `packed T` | `T`'s node, an enum |
 | 25 | `slice T` | `T`'s node; reserved for docs/lang_plan.md A12b: no program writes one yet, and a start that finds one ends the cell |
 | 26 | a back reference | `k`, 2 bytes: the `k`-th rec or enum around this node, 0 the nearest; only under a `link`, which is how a type that reaches itself is written |
-| 27 | `enum u32` | a nonzero variant count, 2 bytes, then each variant's name and its unique tag, 4 bytes |
+| 27 | `enum u32` | a nonzero variant count, 2 bytes, then the variants described below |
 
-Kind 27 versions the explicit-tag enum separately from kind 17. Readers
-continue to read kind 17 as an ordinal enum. Earlier readers reject a
-schema containing the new kind. Appending a variant keeps the existing
-names and tag numbers. Changing a tag makes the schemas incompatible.
-When a stored record or variant gains a field, its new bytes start at
-zero. If those bytes select a live `enum u32`, schema comparison requires
-a declared zero tag. An enclosing `opt` instead starts at `None`.
+For kind 27 a fieldless variant stores its name and its unique four-byte
+tag. A variant with fields starts with a zero byte (an empty name length),
+then stores its name, tag, nonzero two-byte field count and fields as in a
+record. Existing fieldless schemas keep their encoding. A reader that
+understands only the fieldless form rejects the zero name length.
+
+Appending a variant or appending fields follows the ordinary enum
+compatibility rules. Existing variants retain their names and tags.
+A fixed-size root keeps its value in the table entry. A variable-size root
+keeps it in an object. For example, a fieldless `packed E` is fixed-size.
+Giving it its first payload changes it to a variable-size type, and
+opening the old entry then fails the root-kind check. The original
+program can still open the entry. An unpacked `E` can gain fixed-size
+fields while keeping its value in the entry.
+If a new field starts at zero and selects a live `enum u32`, it needs a
+declared zero tag whose fields also admit zero. An enclosing `opt` starts
+at `None`.
 
 A type's own name is in no node, so renaming or moving a type changes no
 byte, and neither does `deprecated`. A rec or enum met again where the
@@ -762,9 +772,9 @@ with one structure write one schema. A schema is at most 4,096 bytes and
 on aarch64 with natural alignment (docs/lang.md 3, "What the compiler
 settles"): a scalar its C type, a `bool` a byte, a `prog` 32 bytes of
 alignment 1, a rec a struct of its fields, a rec of no fields one byte;
-an `enum u32` one four-byte tag at alignment four, an ordinary enum a byte tag, then at the alignment of its widest variant a union
-of the variants that have fields, each a struct of them, an enum whose
-variants have none one byte; an `opt` of a `link` the link, 0 its
+an enum a four-byte tag for `enum u32` or a one-byte ordinal tag, followed
+at the widest variant alignment by a union of the variants with fields,
+each a struct of them. A fieldless enum occupies only its tag; an `opt` of a `link` the link, 0 its
 `None`, an `opt` of any other a byte tag, 1 for a value, then the value
 at its alignment; a `link` 4 bytes; `arr n T` `n` of `T`; `buffer n T` its
 length, 8 bytes, then `n` of `T`; `arr T` and `buffer T` their length, 8

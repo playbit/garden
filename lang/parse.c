@@ -706,15 +706,11 @@ static uint32_t parse_variant(struct parser* p, int tagged, uint32_t index) {
             report_token(p, 10, "Literal", "", lit, " does not fit u32");
             return 0;
         }
-        if (kind(p) == T_LOWER) {
-            report(p, 1, "Unexpected", "enum u32 variants have no fields");
-            return 0;
-        }
         p->u->nodes[v].b = node(p, N_INT, lit);
         p->u->nodes[v].d = (uint32_t)tag;
-        return v;
+    } else {
+        p->u->nodes[v].d = index;
     }
-    p->u->nodes[v].d = index;
     uint32_t fields = 0;
     if (parse_params(p, &fields, 1) == 0) {
         return 0;

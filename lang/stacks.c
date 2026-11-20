@@ -42,7 +42,7 @@ static const struct type* ty(const struct stacks* st, uint32_t t) {
 
 /* ---- the shape of a type ------------------------------------------------- */
 
-static uint32_t roundup(uint32_t x, uint32_t a) {
+static uint64_t roundup(uint64_t x, uint32_t a) {
     return a == 0 ? x : (x + a - 1) / a * a;
 }
 
@@ -55,6 +55,15 @@ static void tinfo_error(
     check_error(st->ck, code, kind, "%s %s", type_str(st->ck, t, buf), why);
 }
 
+/* Layout offsets are 32 bits. Check the computed size before narrowing. */
+static uint32_t layout_size(struct stacks* st, uint32_t t, uint64_t size) {
+    if (size > UINT32_MAX) {
+        tinfo_error(st, 4, "Limit", t, "has a layout larger than 4294967295 bytes");
+        return 0;
+    }
+    return (uint32_t)size;
+}
+
 /* The fields of a rec, or of one variant of t, laid out as C lays out a
  * struct: each at the next multiple of its alignment, the whole padded to
  * the largest. Merges the flags into info and returns the growable parts.
@@ -65,6 +74,7 @@ static void tinfo_error(
 static uint32_t tinfo_fields(
     struct stacks* st, struct tinfo* info, uint32_t t, uint32_t fields, uint32_t depth) {
     uint32_t grows = 0;
+    uint64_t size = 0;
     int      late = 0;
     for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
         uint32_t            ft = field_type(st->ck, p);
@@ -93,9 +103,9 @@ static uint32_t tinfo_fields(
         if (fi->align > info->align) {
             info->align = fi->align;
         }
-        info->size = roundup(info->size, fi->align) + fi->size;
+        size = roundup(size, fi->align) + fi->size;
     }
-    info->size = roundup(info->size, info->align);
+    info->size = layout_size(st, t, roundup(size, info->align));
     return grows;
 }
 
@@ -111,18 +121,20 @@ static void tinfo_scalar(struct tinfo* info, uint32_t size) {
 static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_t depth) {
     const struct node* body = at(st, at(st, st->ck->defs[ty(st, t)->a].node)->a);
     uint32_t           size = 0;
-    if (type_is_enum_u32(st->ck, t)) {
-        tinfo_scalar(info, 4);
-        return;
-    }
     info->shape = SH_FIXED;
     info->align = 1;
     if (body->kind == N_REC) {
+        if (body->a == 0) {
+            info->size = 1; /* the padding byte in the emitted C struct */
+            return;
+        }
         if (tinfo_fields(st, info, t, body->a, depth) > 1) {
             tinfo_error(st, E_STACKS, "Stacks", t, "has two growable parts");
         }
         return;
     }
+    uint32_t tag_size = body->b ? 4 : 1;
+    uint32_t payload_align = 1;
     for (uint32_t v = body->a; v != 0; v = at(st, v)->next) {
         struct tinfo vi;
         memset(&vi, 0, sizeof vi);
@@ -142,18 +154,19 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         if (vi.shape > info->shape) {
             info->shape = vi.shape;
         }
-        if (vi.align > info->align) {
-            info->align = vi.align;
+        if (vi.align > payload_align) {
+            payload_align = vi.align;
         }
         if (vi.size > size) {
             size = vi.size;
         }
     }
-    info->size = roundup(roundup(1, info->align) + size, info->align);
+    info->align = tag_size > payload_align ? tag_size : payload_align;
+    info->size = layout_size(st, t, roundup(roundup(tag_size, payload_align) + size, info->align));
 }
 
 /* The shape, flags and fixed layout of t, computed once. Decision: the
- * layout is C's with natural alignment, an enum is a byte tag followed by
+ * layout is C's with natural alignment, an enum is a byte or u32 tag followed by
  * the largest variant at the variants' alignment, an opt of a value is a
  * byte tag and the value, an opt of a reference is the reference with 0
  * for None; a handle (cap, wchan, rchan, cell, task) is 8 bytes as cell/sys.h
@@ -265,13 +278,14 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
                 && ty(st, ty_->a)->kind != TY_VIEW)
             {
                 info->align = in->align > 1 ? in->align : 1;
-                info->size = roundup(info->align + in->size, info->align);
+                info->size = layout_size(
+                    st, t, roundup((uint64_t)in->size + info->align, info->align));
             }
             break;
         case TY_FIX:
             in = tinfo_get(st, ty_->a, depth + 1);
             *info = *in;
-            info->size = in->size * ty_->b;
+            info->size = layout_size(st, t, (uint64_t)in->size * ty_->b);
             if (in->shape >= SH_SIZED) {
                 tinfo_error(
                     st,
@@ -291,7 +305,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
                 tinfo_error(st, E_SCHEMA, "Schema", t, "has no inline size");
             }
             info->align = in->align > 8 ? in->align : 8;
-            info->size = roundup(8 + in->size * ty_->b, info->align);
+            info->size = layout_size(st, t, roundup(8 + (uint64_t)in->size * ty_->b, info->align));
             info->shape = SH_FIXED;
             break;
         case TY_ARR:

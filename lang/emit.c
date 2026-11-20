@@ -337,13 +337,13 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
         return;
     }
     ebuf_printf(&em->types, "    switch (p->tag) {\n");
-    uint32_t i = 0;
-    for (uint32_t v = body->a; v != 0; v = at(em, v)->next, i++) {
+    for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
+        uint32_t tag = at(em, v)->d;
         uint32_t last = last_field(em, at(em, v)->a);
         tok_cstr(em, at(em, v)->tok, vn);
         if (last == 0) {
             if (packed) {
-                ebuf_printf(&em->types, "    case %u: return 1;\n", i);
+                ebuf_printf(&em->types, "    case %u: return sizeof p->tag;\n", tag);
             }
             continue;
         }
@@ -354,7 +354,7 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
                 &em->types,
                 "    case %u: return (int64_t)__builtin_offsetof(struct T_%s, u.%s.f_%s) + "
                 "g_size_%s(&p->u.%s.f_%s);\n",
-                i,
+                tag,
                 name,
                 vn,
                 fn,
@@ -366,7 +366,7 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
                 &em->types,
                 "    case %u: return (int64_t)__builtin_offsetof(struct T_%s, u) + "
                 "(int64_t)sizeof(p->u.%s);\n",
-                i,
+                tag,
                 name,
                 vn);
         }
@@ -1808,16 +1808,16 @@ static void drop_fn_def_body(struct emitter* em, struct ebuf* b, uint32_t e) {
         return;
     }
     ebuf_printf(b, "    switch (p->tag) {\n");
-    uint32_t i = 0;
-    for (uint32_t v = body->a; v != 0; v = at(em, v)->next, i++) {
-        int any = 0;
+    for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
+        uint32_t tag = at(em, v)->d;
+        int      any = 0;
         for (uint32_t p = at(em, v)->a; p != 0; p = at(em, p)->next) {
             any |= has_handle(em->st, field_type(em->ck, p));
         }
         if (!any) {
             continue;
         }
-        ebuf_printf(b, "    case %u:\n", i);
+        ebuf_printf(b, "    case %u:\n", tag);
         snprintf(prefix, sizeof prefix, "p->u.%s.", tok_cstr(em, at(em, v)->tok, vn));
         drop_fields(em, b, "        ", at(em, v)->a, prefix);
         ebuf_printf(b, "        break;\n");

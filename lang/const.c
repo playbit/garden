@@ -752,15 +752,14 @@ static int has_zero(struct checker* ck, uint32_t t, uint32_t depth, int global) 
         case TY_REC:
         case TY_ENUM:   {
             const struct node* body = at(ck, at(ck, ck->defs[ty->a].node)->a);
-            if (type_is_enum_u32(ck, t)) {
-                for (uint32_t v = body->a; v != 0; v = at(ck, v)->next) {
-                    if (at(ck, v)->d == 0) {
-                        return 1;
-                    }
+            uint32_t           fields = body->a;
+            if (body->kind == N_ENUM) {
+                uint32_t zero = enum_zero_variant(ck->u, body);
+                if (zero == 0) {
+                    return 0;
                 }
-                return 0;
+                fields = at(ck, zero)->a;
             }
-            uint32_t fields = body->kind == N_REC ? body->a : at(ck, body->a)->a;
             for (uint32_t p = fields; p != 0; p = at(ck, p)->next) {
                 if (!has_zero(ck, field_type(ck, p), depth + 1, global)) {
                     return 0;

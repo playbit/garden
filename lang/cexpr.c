@@ -957,7 +957,7 @@ static void xbinary(struct emitter* em, uint32_t n, char* out) {
         : op == T_LE ? "<="
         : op == T_GT ? ">"
                      : ">=";
-    const char* field = type_is_enum_u32(em->ck, ntype(em, e->a)) ? ".tag" : "";
+    const char* field = type_is_tag_only(em->ck, ntype(em, e->a)) ? ".tag" : "";
     snprintf(init, sizeof init, "(uint8_t)(%s%s %s %s%s)", a, field, sym, b, field);
     temp_init(em, TY_BOOL, init, out);
 }

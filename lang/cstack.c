@@ -134,7 +134,7 @@ void param_copy(
 }
 
 /* The empty value: an arr or buffer of length 0; a rec, opt or enum with its
- * fixed prefix cleared (the first variant, None) and its variable-size
+ * fixed prefix cleared (tag zero, None) and its variable-size
  * part empty, so that no byte read by a copy is indeterminate. */
 void vzero(struct emitter* em, uint32_t t, const char* dst) {
     const struct type* x = ty(em, t);
@@ -173,7 +173,8 @@ void vzero(struct emitter* em, uint32_t t, const char* dst) {
             uint32_t           last = 0;
             char               vn[40];
             eline(em, "memset(%s, 0, sizeof *%s);", dst, dst);
-            for (uint32_t p = body->a != 0 ? at(em, body->a)->a : 0; p != 0; p = at(em, p)->next) {
+            uint32_t zero = enum_zero_variant(em->ck->u, body);
+            for (uint32_t p = zero != 0 ? at(em, zero)->a : 0; p != 0; p = at(em, p)->next) {
                 last = p;
             }
             if (last != 0 && varsize(em, field_type(em->ck, last))) {
@@ -182,7 +183,7 @@ void vzero(struct emitter* em, uint32_t t, const char* dst) {
                     sizeof part,
                     "(&%s->u.%s.f_%s)",
                     dst,
-                    tok_cstr(em, at(em, body->a)->tok, vn),
+                    tok_cstr(em, at(em, zero)->tok, vn),
                     tok_cstr(em, at(em, last)->tok, name));
                 vzero(em, field_type(em->ck, last), part);
             }

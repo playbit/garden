@@ -387,8 +387,8 @@ int const_miscount(struct checker* ck, uint32_t n);
 /* Whether every value of t has a zero: all-zero bytes that are a value of
  * t (lang.md 3): a number, a bool, an opt, a buffer or an arr without a
  * count, a slice, a prog, a counted arr or packed of one, a rec whose
- * fields all have one, an enum whose
- * first variant's fields all have one. Not a ref, view, link or handle. */
+ * fields all have one, or an enum with a zero-tag variant whose fields all
+ * have one. Not a ref, view, link or handle. */
 int type_has_zero(struct checker* ck, uint32_t t);
 int global_has_zero(struct checker* ck, uint32_t t);
 
@@ -460,6 +460,8 @@ uint32_t resolve_type_name(struct checker* ck, uint32_t tok);
 uint32_t resolve_cap_name(struct checker* ck, uint32_t tok);
 uint32_t type_through(const struct checker* ck, uint32_t t);
 uint32_t type_results(struct checker* ck, uint32_t list);
+int      type_is_tag_only(const struct checker* ck, uint32_t t);
+uint32_t enum_zero_variant(const struct unit* u, const struct node* body);
 int      type_is_enum_u32(const struct checker* ck, uint32_t t);
 int      type_is_integer(uint32_t t);
 int      type_is_unsigned(uint32_t t);

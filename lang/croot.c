@@ -1455,14 +1455,14 @@ static void fits_enum(struct emitter* em, uint32_t t, const char* buf) {
         b,
         "static int %s(const void* v, int64_t n) {\n"
         "    const struct T_%s* p = v;\n"
-        "    if (n < 1) {\n"
+        "    if (n < (int64_t)sizeof p->tag) {\n"
         "        return 0;\n"
         "    }\n"
         "    switch (p->tag) {\n",
         buf,
         name);
-    uint32_t i = 0;
-    for (uint32_t v = body->a; v != 0; v = at(em, v)->next, i++) {
+    for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
+        uint32_t tag = at(em, v)->d;
         uint32_t last = last_field(em, at(em, v)->a);
         tok_cstr(em, at(em, v)->tok, vn);
         if (last != 0 && varsize(em, field_type(em->ck, last))) {
@@ -1473,7 +1473,7 @@ static void fits_enum(struct emitter* em, uint32_t t, const char* buf) {
                 "        int64_t o = (int64_t)__builtin_offsetof(struct T_%s, u.%s.f_%s);\n"
                 "        return n >= o && %s(&p->u.%s.f_%s, n - o);\n"
                 "    }\n",
-                i,
+                tag,
                 name,
                 vn,
                 fn,
@@ -1481,17 +1481,17 @@ static void fits_enum(struct emitter* em, uint32_t t, const char* buf) {
                 vn,
                 fn);
         } else if (packed && last == 0) {
-            ebuf_printf(b, "    case %u: return 1;\n", i);
+            ebuf_printf(b, "    case %u: return 1;\n", tag);
         } else if (packed) {
             ebuf_printf(
                 b,
                 "    case %u: return n >= (int64_t)(__builtin_offsetof(struct T_%s, u) + "
                 "sizeof(p->u.%s));\n",
-                i,
+                tag,
                 name,
                 vn);
         } else {
-            ebuf_printf(b, "    case %u: return n >= (int64_t)sizeof(struct T_%s);\n", i, name);
+            ebuf_printf(b, "    case %u: return n >= (int64_t)sizeof(struct T_%s);\n", tag, name);
         }
     }
     ebuf_put(b, "    default: return 0;\n    }\n}\n");

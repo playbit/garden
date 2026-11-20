@@ -1097,8 +1097,136 @@ static void tagged(void) {
     CHECK(schema_parse(&sa, old.b, old.n) == SCHEMA_E_FORM);
 }
 
+/* A fieldless variant gains a bool. A wider variant moves that bool to
+ * offset eight, and changing only the tag's high byte clears its old bytes. */
+static void tagged_fields(void) {
+    struct w old = { 0 }, later = { 0 };
+    for (uint32_t version = 0; version < 2; version++) {
+        struct w* w = version ? &later : &old;
+        k(w, SCHEMA_ENUM_U32);
+        u16(w, version ? 3 : 2);
+        if (version) {
+            k(w, 0);
+        }
+        nm(w, "On");
+        u32(w, 256);
+        if (version) {
+            u16(w, 1);
+            nm(w, "on");
+            k(w, SCHEMA_BOOL);
+        }
+        nm(w, "Off");
+        u32(w, 0);
+        if (version) {
+            k(w, 0);
+            nm(w, "Wide");
+            u32(w, UINT32_MAX);
+            u16(w, 1);
+            nm(w, "r");
+            k(w, SCHEMA_FLOAT);
+        }
+    }
+    parse_ok(&sa, &old);
+    parse_ok(&sb, &later);
+    char     why[SCHEMA_WHY_MAX];
+    uint32_t more;
+    uint8_t  merged[SCHEMA_BYTES_MAX];
+    CHECK(sb.nodes[1].align == 8 && sb.nodes[1].size == 16);
+    CHECK(schema_compare(&sa, &sb, "s", "entry", why, &more) == 0 && more == SCHEMA_MORE_TO);
+    CHECK(schema_union(&sa, &sb, merged, sizeof merged) == later.n);
+    CHECK(memcmp(merged, later.b, later.n) == 0);
+    CHECK(schema_union(&sb, &sa, merged, sizeof merged) == later.n);
+    CHECK(memcmp(merged, later.b, later.n) == 0);
+    uint8_t on[4] = { 0, 1 }, value[16] = { 0 };
+    value[8] = 7;
+    CHECK(schema_check(&sb, value, sizeof value) == 0); /* Off has no fields */
+    CHECK(conv(&sa, on, &sb, value, "s", why) == 0 && value[1] == 1 && value[8] == 0);
+    value[8] = 1;
+    CHECK(conv(&sa, on, &sb, value, "s", why) == 0 && value[8] == 1); /* same tag keeps fields */
+    value[8] = 2;
+    CHECK(schema_check(&sb, value, sizeof value) == SCHEMA_E_VALUE);
+    struct w packed = { 0 };
+    k(&packed, SCHEMA_PACKED);
+    memcpy(packed.b + packed.n, later.b, later.n);
+    packed.n += later.n;
+    parse_ok(&sb, &packed);
+    struct schema_conv r;
+    uint8_t            out[16] = { 0 };
+    value[8] = 1;
+    CHECK(schema_convert(&sb, value, 9, &sb, out, 9, 0, "s", why, &r) == 0 && r.end == 9);
+    CHECK(out[1] == 1 && out[8] == 1);
+    CHECK(schema_convert(&sb, value, 8, &sb, out, 9, 0, "s", why, &r) == SCHEMA_E_VALUE);
+    memset(value, 0, sizeof value);
+    CHECK(schema_convert(&sb, value, 4, &sb, out, 4, 0, "s", why, &r) == 0 && r.end == 4);
+    CHECK(schema_convert(&sb, value, 3, &sb, out, 4, 0, "s", why, &r) == SCHEMA_E_VALUE);
+    CHECK(schema_convert(&sb, value, 4, &sb, out, 3, 0, "s", why, &r) == SCHEMA_E_LIMIT);
+    later.b[later.n - 5] = 0; /* a payload marker needs a nonzero count */
+    CHECK(schema_parse(&sb, later.b, later.n) == SCHEMA_E_FORM);
+}
+
+/* The zero tag exists, but its payload also needs a zero when a live
+ * element of a stored buffer gains this field. An optional link has one. */
+static void tagged_zero_payload(void) {
+    struct w before = { 0 };
+    bufn(&before, 1);
+    rec(&before, 1);
+    nm(&before, "number");
+    k(&before, SCHEMA_INT);
+    parse_ok(&sa, &before);
+    for (uint32_t optional = 0; optional <= 1; optional++) {
+        struct w after = { 0 };
+        bufn(&after, 1);
+        rec(&after, 2);
+        nm(&after, "number");
+        k(&after, SCHEMA_INT);
+        nm(&after, "added");
+        k(&after, SCHEMA_ENUM_U32);
+        u16(&after, 1);
+        k(&after, 0);
+        nm(&after, "Pick");
+        u32(&after, 0);
+        u16(&after, 1);
+        nm(&after, "target");
+        if (optional) {
+            k(&after, SCHEMA_OPT);
+        }
+        k(&after, SCHEMA_LINK);
+        k(&after, SCHEMA_INT);
+        parse_ok(&sb, &after);
+        uint32_t more;
+        char     why[SCHEMA_WHY_MAX];
+        int64_t  result = schema_compare(&sa, &sb, "items", "entry", why, &more);
+        if (optional) {
+            CHECK(result == 0 && more == SCHEMA_MORE_TO);
+        } else {
+            CHECK(
+                result == SCHEMA_E_SHAPE && strstr(why, "added is a new field with no zero value"));
+        }
+        /* An older program can project an existing item, then commit a
+         * changed number while preserving the unknown link back to it. */
+        struct {
+            int64_t  len, number;
+            uint32_t tag;
+            int32_t  target;
+        } kept = { 1, 42, 0, -12 };
+        int64_t known[2] = { 0 };
+        CHECK(
+            schema_compare(&sb, &sa, "items", "entry", why, &more) == 0
+            && more == SCHEMA_MORE_FROM);
+        CHECK(schema_check(&sb, (uint8_t*)&kept, sizeof kept) == 0);
+        CHECK(conv(&sb, (uint8_t*)&kept, &sa, (uint8_t*)known, "items", why) == 0);
+        CHECK(known[0] == 1 && known[1] == 42);
+        known[1] = 7;
+        CHECK(conv(&sa, (uint8_t*)known, &sb, (uint8_t*)&kept, "items", why) == 0);
+        CHECK(kept.number == 7 && kept.target == -12);
+        CHECK(schema_check(&sb, (uint8_t*)&kept, sizeof kept) == 0);
+    }
+}
+
 int main(void) {
     tagged();
+    tagged_fields();
+    tagged_zero_payload();
     layouts();
     users();
     moved();

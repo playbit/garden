@@ -68,7 +68,16 @@ enum { PRE_TEXT = 0x01, PRE_NODE = 0x10, PRE_UNIT = 0x11, PRE_MEMBER = 0x12, PRE
 enum { REF_HASH = 0, REF_CLASS = 1, REF_ROUND = 2 };
 
 /* The first byte of a node's body. */
-enum { K_REC = 1, K_ENUM = 2, K_CONST = 3, K_GLOBAL = 4, K_PERSIST = 5, K_FN = 6, K_ENUM_U32 = 7 };
+enum {
+    K_REC = 1,
+    K_ENUM = 2,
+    K_CONST = 3,
+    K_GLOBAL = 4,
+    K_PERSIST = 5,
+    K_FN = 6,
+    K_ENUM_U32 = 7,
+    K_ENUM_U32_FIELDS = 8
+};
 
 /* A type's byte, by the checker's kind. 0: no type is hashed as that kind. */
 enum { HT_NAMED = 15 }; /* a rec or an enum: a reference to its definition */
@@ -806,12 +815,15 @@ static void body_type(struct hasher* h, uint32_t d) {
         }
         return;
     }
-    put_u8(h, body->b ? K_ENUM_U32 : K_ENUM);
+    int tag_only = type_is_tag_only(ck, type_of_def(ck, d));
+    put_u8(h, tag_only ? K_ENUM_U32 : body->b ? K_ENUM_U32_FIELDS : K_ENUM);
     put_u32(h, list_count(h, body->a));
     for (uint32_t v = body->a; v != 0; v = at(h, v)->next) {
         if (body->b) {
             put_u32(h, at(h, v)->d);
-            continue;
+            if (tag_only) {
+                continue;
+            }
         }
         put_u32(h, list_count(h, at(h, v)->a));
         for (uint32_t p = at(h, v)->a; p != 0; p = at(h, p)->next) {

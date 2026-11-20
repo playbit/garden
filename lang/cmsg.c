@@ -613,34 +613,15 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t, uint32_t roo
         }
         case TY_ENUM: {
             const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
+            def_cstr(em, x->a, name);
             if (body->b) {
                 ebuf_put(
                     b, "    uint32_t tag;\n    memcpy(&tag, p, sizeof tag);\n    switch (tag) {\n");
-                for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
-                    ebuf_printf(b, "    case %uu:\n", at(em, v)->d);
-                }
-                ebuf_put(b, "        return 1;\n    default: return 0;\n    }\n");
-                return;
+            } else {
+                ebuf_put(b, "    switch (p[0]) {\n");
             }
-            uint32_t count = 0;
-            uint32_t i = 0;
-            def_cstr(em, x->a, name);
             for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
-                count++;
-            }
-            ebuf_printf(
-                b,
-                "    if (p[0] >= %uu) {\n        return 0;\n    }\n    switch (p[0]) {\n",
-                count);
-            for (uint32_t v = body->a; v != 0; v = at(em, v)->next, i++) {
-                int any = 0;
-                for (uint32_t p = at(em, v)->a; p != 0; p = at(em, p)->next) {
-                    any |= needs_ok(em, field_type(em->ck, p), 0);
-                }
-                if (!any) {
-                    continue;
-                }
-                ebuf_printf(b, "    case %u:\n", i);
+                ebuf_printf(b, "    case %uu:\n", at(em, v)->d);
                 tok_cstr(em, at(em, v)->tok, vn);
                 for (uint32_t p = at(em, v)->a; p != 0; p = at(em, p)->next) {
                     snprintf(
@@ -652,9 +633,9 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t, uint32_t roo
                         tok_cstr(em, at(em, p)->tok, fn));
                     ok_part(em, b, "        ", field_type(em->ck, p), at_, root);
                 }
-                ebuf_printf(b, "        break;\n");
+                ebuf_put(b, "        return 1;\n");
             }
-            ebuf_printf(b, "    default: break;\n    }\n    return 1;\n");
+            ebuf_put(b, "    default: return 0;\n    }\n");
             return;
         }
         default: ebuf_printf(b, "    return 1;\n"); return;

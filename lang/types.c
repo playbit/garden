@@ -91,8 +91,8 @@ uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
     if (kind_has_elem(kind) && (a == TY_ERR || (kind_has_b(kind) && b == TY_ERR))) {
         return TY_ERR; /* what failed stays failed */
     }
-    /* Every variant of enum u32 occupies the same four bytes even when packed. */
-    if (kind == TY_PACKED && type_is_enum_u32(ck, a)) {
+    /* A fieldless enum u32 occupies four bytes even when packed. */
+    if (kind == TY_PACKED && type_is_tag_only(ck, a)) {
         return a;
     }
     return intern(ck, kind, a, b, 0);
@@ -157,7 +157,34 @@ uint32_t type_through(const struct checker* ck, uint32_t t) {
 
 int type_is_enum_u32(const struct checker* ck, uint32_t t) {
     const struct type* x = &ck->types[t];
+    if (x->kind == TY_PACKED) {
+        x = &ck->types[x->a];
+    }
     return x->kind == TY_ENUM && ck->u->nodes[ck->u->nodes[ck->defs[x->a].node].a].b != 0;
+}
+
+/* Fieldless explicit enums support tag equality and have no payload to pack. */
+int type_is_tag_only(const struct checker* ck, uint32_t t) {
+    if (ck->types[t].kind != TY_ENUM || !type_is_enum_u32(ck, t)) {
+        return 0;
+    }
+    const struct node* nodes = ck->u->nodes;
+    const struct node* body = &nodes[nodes[ck->defs[ck->types[t].a].node].a];
+    for (uint32_t v = body->a; v != 0; v = nodes[v].next) {
+        if (nodes[v].a != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+uint32_t enum_zero_variant(const struct unit* u, const struct node* body) {
+    for (uint32_t v = body->a; v != 0; v = u->nodes[v].next) {
+        if (u->nodes[v].d == 0) {
+            return v;
+        }
+    }
+    return 0;
 }
 
 int type_is_integer(uint32_t t) {

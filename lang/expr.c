@@ -1102,7 +1102,7 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
         return TY_ERR;
     }
     int ok = type_is_numeric(ls)
-          || ((ls == TY_BOOL || type_is_enum_u32(ck, l)) && (op == T_EQEQ || op == T_NE));
+          || ((ls == TY_BOOL || type_is_tag_only(ck, l)) && (op == T_EQEQ || op == T_NE));
     if (!ok) {
         check_error(
             ck,

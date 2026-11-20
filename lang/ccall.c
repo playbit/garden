@@ -647,7 +647,7 @@ static void xconv(struct emitter* em, uint32_t n, char* out) {
     xemit(em, a, v);
     ctype(em, to, cb);
     if (type_is_enum_u32(em->ck, from) && to == TY_U32) {
-        snprintf(out, CX_MAX, "%s.tag", v);
+        snprintf(out, CX_MAX, "%s%stag", v, varsize(em, from) ? "->" : ".");
         return;
     }
     if (from == to) {

@@ -163,7 +163,9 @@ constructor. `copy` of a view or slice constructs an `arr T` of that length.
 Elements of arrays and buffers must be fixed-size. A record or variant
 can have at most one variable-size field, last. By-value cycles have no
 layout (`E025`). Recursive structures can use relative links. Layout follows
-the aarch64 C ABI with natural alignment and padding. A record is a struct,
+the aarch64 C ABI with natural alignment and padding. The checker represents
+fixed-layout sizes and offsets in 32 bits (`E004` if the size exceeds
+0xFFFFFFFF bytes). A record is a struct,
 an ordinary enum has a byte tag followed by storage for its largest variant, and a
 handle occupies eight bytes. A variable-size field contains its prefix inline.
 
@@ -208,13 +210,29 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   mutable arguments, `push`, `trim`, positional construction and explicitly
   naming that field in a construction are `E037`. Whole-value copies carry
   the field.
-- **Explicit enum tags.** `type Shape = enum u32 Circle#100 | Rect#0x200 | Dot#101`
-  declares a fieldless enum. Each tag is a unique unsigned decimal or hex
-  integer literal in the range 0 to 0xFFFFFFFF. A value occupies four bytes
-  at alignment four. `Rect` encodes as `00 02 00 00`. Match by constructor,
-  compare two values of the same enum with `==` or `!=`, or read the tag with
-  `u32 Rect`. `decode Shape bytes` returns `None` for an unknown tag or a
-  length other than four.
+- **Explicit enum tags.** Each variant of an `enum u32` declares a unique
+  unsigned decimal or hexadecimal integer literal from 0 to 0xFFFFFFFF.
+  It may declare fields after the tag.
+
+  ```g
+  type Shape = enum u32 Circle#100 r float | Rect#0x200 w float, h float | Dot#101
+  ```
+
+  On aarch64, the four-byte little-endian tag comes first. A union holds
+  the variants’ fields at their natural alignment. Every `Shape` occupies
+  24 bytes with alignment 8. Bytes 4–7 are padding.
+
+  | Variant | Bytes 0–3 (tag) | Bytes 8–15 | Bytes 16–23 |
+  |---|---|---|---|
+  | `Circle` | `64 00 00 00` | `r` | unused |
+  | `Rect` | `00 02 00 00` | `w` | `h` |
+  | `Dot` | `65 00 00 00` | unused | unused |
+
+  `packed Shape` occupies 16 bytes for `Circle`, 24 for
+  `Rect`, and 4 for `Dot`. An enum with only fieldless variants occupies
+  four bytes at alignment four. Use `match` to read fields or `u32 shape`
+  to read the tag. `decode Shape bytes` needs exactly 24 bytes, a known
+  tag and a valid active payload.
 - **Named type.** `type Name = T` creates a distinct type. `T` cannot itself
   name a record, enum or named type. A named value and its underlying type
   fit each other at the outermost level of a type comparison.
@@ -264,7 +282,7 @@ declaration order. An omitted field without a zero is `E009`.
 | `arr T`, either `buffer`, `slice T`, `str` | Empty |
 | `arr n T` | `n` zero elements if `T` has a zero |
 | Record | The zeros of all fields, if all exist |
-| `enum u32`, including `packed` | Variant tagged zero, when present |
+| `enum u32`, including `packed` | Variant tagged zero, if present and all its fields have zeros |
 | Ordinary enum, including `packed` | First variant with its fields’ zeros, if all exist |
 | `prog T` | 32 zero bytes |
 | Bare `ref`, `view`, `link`, capability, channel end, `task`, `cell` | No zero |
@@ -728,7 +746,10 @@ and variants retain their names, order, types and any explicit tags. An unused f
 marked `deprecated`. Type names, namespaces of types and `deprecated` do
 not enter the schema. Field and variant names and counted collection sizes
 do. Compatibility is checked at startup. The in-memory root always has the
-running program’s layout.
+running program’s layout. A root must retain its storage kind. For example,
+adding the first payload to a fieldless `packed E` changes a root of that
+type from a fixed-size entry to a variable-size object. Startup refuses
+that change and preserves the entry.
 
 | Stored form | Action at start |
 |---|---|
@@ -1116,7 +1137,7 @@ The code hash describes checked structure and dependencies.
 | Source component | Code-hash input |
 |---|---|
 | Local, parameter, block parameter, `it` | Position of the binding in scope |
-| Field, variant, type variable | Position in its type, enum or signature. An explicit enum’s type hash includes its tag numbers. |
+| Field, variant, type variable | Position in its type, enum or signature. An explicit enum’s type hash includes its tag numbers and ordered field types. |
 | Definition reference | Referenced code hash. Calls, `go` and `spawn` refer to the specialized function instance. `print` refers to the printers it uses. |
 | Named type | Underlying structure. Distinct names with identical structure can share a code hash. |
 | `prog T`, `prog f` | Type kind alone for `prog T`. The expression `prog f` includes the referenced program instance. |
