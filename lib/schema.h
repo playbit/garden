@@ -48,6 +48,7 @@ enum {
     SCHEMA_PACKED = 24,
     SCHEMA_SLICE = 25,
     SCHEMA_BACK = 26,
+    SCHEMA_ENUM_U32 = 27,
     SCHEMA_VARIANT = 64,
 };
 
@@ -67,18 +68,19 @@ enum {
  * its union's. */
 struct schema_node {
     uint8_t  kind;
-    uint8_t  name_len; /* the field's or the variant's name; 0 for none */
-    uint8_t  var;      /* its value is variable-size */
-    uint8_t  check;    /* it holds a bool, a tag, a length or a link */
-    uint8_t  link;     /* it holds a link */
-    uint8_t  depth;    /* the root's is 0 */
-    uint16_t count;    /* a rec's fields, an enum's variants, a variant's fields */
-    uint32_t name;     /* where the name's bytes begin in the schema */
-    uint32_t n;        /* the count of ARRN and BUFN */
-    uint32_t child;    /* the first field or variant, the element, the value;
-                          a back reference's: the rec or enum it names */
-    uint32_t next;     /* the next field or variant of the parent */
-    uint32_t start;    /* the node's bytes in the schema, its name not among them */
+    uint8_t  name_len;      /* the field's or the variant's name; 0 for none */
+    uint8_t  var;           /* its value is variable-size */
+    uint8_t  check;         /* it holds a bool, a tag, a length or a link */
+    uint8_t  link : 1;      /* it holds a link */
+    uint8_t  needs_tag : 1; /* all-zero bytes would select an undeclared enum u32 tag */
+    uint8_t  depth;         /* the root's is 0 */
+    uint16_t count;         /* a rec's fields, an enum's variants, a variant's fields */
+    uint32_t name;          /* where the name's bytes begin in the schema */
+    uint32_t n;             /* the count of ARRN and BUFN, or an explicit variant tag */
+    uint32_t child;         /* the first field or variant, the element, the value;
+                               a back reference's: the rec or enum it names */
+    uint32_t next;          /* the next field or variant of the parent */
+    uint32_t start;         /* the node's bytes in the schema, its name not among them */
     uint32_t end;
     uint32_t size;
     uint32_t align;

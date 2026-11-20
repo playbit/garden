@@ -1042,7 +1042,63 @@ static void hostile(void) {
     CHECK(schema_parse(&sa, back.b, back.n) == SCHEMA_E_FORM);
 }
 
+/* Explicit tags have four bytes and compare by name and number across stored versions. */
+static void tagged(void) {
+    struct w old = { 0 };
+    k(&old, SCHEMA_ENUM_U32);
+    u16(&old, 2);
+    nm(&old, "Circle");
+    u32(&old, 100);
+    nm(&old, "Rect");
+    u32(&old, 512);
+    struct w later = old;
+    later.b[1] = 3;
+    nm(&later, "Dot");
+    u32(&later, UINT32_MAX);
+    parse_ok(&sa, &old);
+    parse_ok(&sb, &later);
+    CHECK(sa.nodes[1].size == 4 && sa.nodes[1].align == 4);
+    char     why[SCHEMA_WHY_MAX];
+    uint32_t more;
+    CHECK(schema_compare(&sa, &sb, "shape", "entry", why, &more) == 0 && more == SCHEMA_MORE_TO);
+    uint8_t both[SCHEMA_BYTES_MAX];
+    CHECK(schema_union(&sa, &sb, both, sizeof both) == later.n);
+    CHECK(memcmp(both, later.b, later.n) == 0);
+    uint8_t rect[] = { 0, 2, 0, 0 }, out[4] = { 0 };
+    CHECK(schema_check(&sa, rect, 4) == 0);
+    CHECK(conv(&sa, rect, &sb, out, "shape", why) == 0 && memcmp(out, rect, 4) == 0);
+    uint8_t dot[] = { 255, 255, 255, 255 };
+    CHECK(schema_check(&sb, dot, 4) == 0 && schema_check(&sa, dot, 4) == SCHEMA_E_VALUE);
+    CHECK(conv(&sb, dot, &sa, out, "shape", why) == SCHEMA_E_UNKNOWN && strstr(why, "Dot"));
+    rect[2] = 1;
+    CHECK(schema_check(&sa, rect, 4) == SCHEMA_E_VALUE);
+    CHECK(conv(&sa, rect, &sb, out, "shape", why) == SCHEMA_E_VALUE);
+    CHECK(schema_parse(&sb, later.b, later.n - 1) == SCHEMA_E_FORM);
+    old.b[old.n - 4] = 1; /* Rect#513 */
+    parse_ok(&sa, &old);
+    parse_ok(&sb, &later);
+    CHECK(schema_compare(&sa, &sb, "shape", "entry", why, &more) == SCHEMA_E_SHAPE);
+    struct w before = { 0 }, after = { 0 };
+    bufn(&before, 8);
+    rec(&before, 0);
+    bufn(&after, 8);
+    rec(&after, 1);
+    nm(&after, "shape");
+    memcpy(after.b + after.n, old.b, old.n);
+    after.n += old.n;
+    parse_ok(&sa, &before);
+    parse_ok(&sb, &after);
+    CHECK(schema_compare(&sa, &sb, "rows", "entry", why, &more) == SCHEMA_E_SHAPE);
+    memset(after.b + after.n - 4, 0, 4); /* The later field can now start at zero. */
+    parse_ok(&sb, &after);
+    CHECK(schema_compare(&sa, &sb, "rows", "entry", why, &more) == 0 && more == SCHEMA_MORE_TO);
+    old.b[old.n - 4] = 100;
+    old.b[old.n - 3] = 0; /* Rect and Circle now both have tag 100 */
+    CHECK(schema_parse(&sa, old.b, old.n) == SCHEMA_E_FORM);
+}
+
 int main(void) {
+    tagged();
     layouts();
     users();
     moved();

@@ -744,6 +744,15 @@ docs/lang.md 2, "Types":
 | 24 | `packed T` | `T`'s node, an enum |
 | 25 | `slice T` | `T`'s node; reserved for docs/lang_plan.md A12b: no program writes one yet, and a start that finds one ends the cell |
 | 26 | a back reference | `k`, 2 bytes: the `k`-th rec or enum around this node, 0 the nearest; only under a `link`, which is how a type that reaches itself is written |
+| 27 | `enum u32` | a nonzero variant count, 2 bytes, then each variant's name and its unique tag, 4 bytes |
+
+Kind 27 versions the explicit-tag enum separately from kind 17. Readers
+continue to read kind 17 as an ordinal enum. Earlier readers reject a
+schema containing the new kind. Appending a variant keeps the existing
+names and tag numbers. Changing a tag makes the schemas incompatible.
+When a stored record or variant gains a field, its new bytes start at
+zero. If those bytes select a live `enum u32`, schema comparison requires
+a declared zero tag. An enclosing `opt` instead starts at `None`.
 
 A type's own name is in no node, so renaming or moving a type changes no
 byte, and neither does `deprecated`. A rec or enum met again where the
@@ -753,7 +762,7 @@ with one structure write one schema. A schema is at most 4,096 bytes and
 on aarch64 with natural alignment (docs/lang.md 3, "What the compiler
 settles"): a scalar its C type, a `bool` a byte, a `prog` 32 bytes of
 alignment 1, a rec a struct of its fields, a rec of no fields one byte;
-an enum a byte tag, then at the alignment of its widest variant a union
+an `enum u32` one four-byte tag at alignment four, an ordinary enum a byte tag, then at the alignment of its widest variant a union
 of the variants that have fields, each a struct of them, an enum whose
 variants have none one byte; an `opt` of a `link` the link, 0 its
 `None`, an `opt` of any other a byte tag, 1 for a value, then the value

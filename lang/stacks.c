@@ -111,6 +111,10 @@ static void tinfo_scalar(struct tinfo* info, uint32_t size) {
 static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_t depth) {
     const struct node* body = at(st, at(st, st->ck->defs[ty(st, t)->a].node)->a);
     uint32_t           size = 0;
+    if (type_is_enum_u32(st->ck, t)) {
+        tinfo_scalar(info, 4);
+        return;
+    }
     info->shape = SH_FIXED;
     info->align = 1;
     if (body->kind == N_REC) {

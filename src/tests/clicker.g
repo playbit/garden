@@ -28,7 +28,7 @@ fn main = {
   let info = try decode scene.Info reply
   if info.kind != scene.KIND_INFO then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n"
   font = scene.sendfont (clone out)
-  scene.put bytes scene.Node { id = BACKGROUND_ID, kind = scene.NODE_RECT, w = info.w, h = info.h, color = BACKGROUND } ""
+  scene.put bytes scene.Node { id = BACKGROUND_ID, kind = scene.Rect, w = info.w, h = info.h, color = BACKGROUND } ""
   for i in 0..RECTS { rect bytes i }
   line bytes 0 0
   if info.period == 0 then panic "clicker: FAILED: a period of zero\n"
@@ -91,7 +91,7 @@ fn key k scene.Key = {
 }
 
 -- Rect i of the grid, on or off: a node whose unnamed fields are zero.
-fn rect ring view byte, i int = scene.put ring scene.Node { id = FIRST_RECT + u32 i, kind = scene.NODE_RECT, x = i32 (40 + i % 4 * 160), y = i32 (60 + i / 4 * 120), w = 120, h = 80, color = (if on[i] then ON else OFF), flags = scene.NODE_INPUT } ""
+fn rect ring view byte, i int = scene.put ring scene.Node { id = FIRST_RECT + u32 i, kind = scene.Rect, x = i32 (40 + i % 4 * 160), y = i32 (60 + i / 4 * 120), w = 120, h = 80, color = (if on[i] then ON else OFF), flags = scene.NODE_INPUT } ""
 
 -- The line under the grid: which rect was clicked last and when, from the
 -- first pointer message, to 10 ms, so that a scripted boot's frames hash
@@ -107,7 +107,7 @@ fn line ring view byte, id u32, when u64 = {
     digits t (int when)
     for c in " ms" { push t c }
   }
-  scene.put ring scene.Node { id = LINE_ID, kind = scene.NODE_TEXT, x = 40, y = 440, color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
+  scene.put ring scene.Node { id = LINE_ID, kind = scene.Text, x = 40, y = 440, color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
 }
 
 fn digits t ref buffer 64 byte, v int = {

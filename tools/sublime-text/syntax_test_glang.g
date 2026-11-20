@@ -30,6 +30,14 @@ type Shape = enum Circle r float | Rect w float, h float | Dot;
 --                                               ^ variable.other.member.glang
 --                                                         ^^^ entity.name.constant.variant.glang
 --                                                            ^ punctuation.terminator.glang
+type Kind = enum u32 First#100 | Last#0x200;
+--               ^^^ storage.type.primitive.glang
+--                   ^^^^^ entity.name.constant.variant.glang
+--                        ^ punctuation.separator.tag.glang
+--                         ^^^ constant.numeric.integer.decimal.glang
+--                             ^ punctuation.separator.variants.glang
+--                               ^^^^ entity.name.constant.variant.glang
+--                                    ^^^^^ constant.numeric.integer.hexadecimal.glang
 fn mul a int, b int -> int = a * b;
 -- <- keyword.declaration.function.glang
 -- ^^^ entity.name.function.glang

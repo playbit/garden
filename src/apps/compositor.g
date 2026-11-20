@@ -374,7 +374,7 @@ fn embeds c ref Caps = {
   if home >= 0 && !clients[home].dropped then {
     for j in 0..NODES {
       let i = home * NODES + j
-      if nodes[i].used && nodes[i].n.kind == scene.NODE_CELL then {
+      if nodes[i].used && nodes[i].n.kind == u32 scene.Cell then {
         let s = clientof nodes[i].n.cell
         if s >= 0 then found[s] = u16 (j + 1)
       }
@@ -1408,14 +1408,14 @@ fn same a arr 32 byte, b arr 32 byte -> bool = {
 -- refused for, the tree untouched.
 fn put c ref Caps, k int, r SNode, v view byte, textat int -> u32 = {
   if r.id == 0 || int r.id > NODES then return REASON_ID
-  if r.kind != scene.NODE_GROUP && r.kind != scene.NODE_RECT && r.kind != scene.NODE_IMAGE && r.kind != scene.NODE_TEXT && r.kind != scene.NODE_CELL then return REASON_KIND
-  if r.kind != scene.NODE_CELL && r.cell != 0 then return REASON_KIND
-  if r.kind == scene.NODE_CELL then {
+  if r.kind != u32 scene.Group && r.kind != u32 scene.Rect && r.kind != u32 scene.Image && r.kind != u32 scene.Text && r.kind != u32 scene.Cell then return REASON_KIND
+  if r.kind != u32 scene.Cell && r.cell != 0 then return REASON_KIND
+  if r.kind == u32 scene.Cell then {
     let reason = cellcheck k r
     if reason != 0 then return reason
   }
   var resource = 0
-  if r.kind == scene.NODE_IMAGE then {
+  if r.kind == u32 scene.Image then {
     let ri = resourceof r.resource
     if ri < 0 || !resources[ri].sent[k] || resources[ri].r.kind != scene.RESOURCE_IMAGE then return REASON_RESOURCE
     let rw = resources[ri].r.w
@@ -1423,17 +1423,17 @@ fn put c ref Caps, k int, r SNode, v view byte, textat int -> u32 = {
     if r.srcw == 0 || r.srch == 0 || r.srcw > rw || r.srch > rh || r.srcx > rw - r.srcw || r.srcy > rh - r.srch then return REASON_SOURCE
     resource = ri + 1
   }
-  if r.kind == scene.NODE_TEXT then {
+  if r.kind == u32 scene.Text then {
     let ri = resourceof r.resource
     if ri < 0 || !resources[ri].sent[k] || resources[ri].r.kind != scene.RESOURCE_FONT then return REASON_RESOURCE
     resource = ri + 1
   }
   if r.flags & (0xFFFFFFFF ^ (scene.NODE_ANIMATE | scene.NODE_INPUT | scene.NODE_SCROLL | scene.NODE_DIM)) != 0 || r.easing > scene.EASE_OUT then return REASON_KIND
-  if r.flags & scene.NODE_DIM != 0 && r.kind != scene.NODE_CELL then return REASON_KIND
-  if int r.textsize > TEXT_MAX || r.kind != scene.NODE_TEXT && r.textsize != 0 then return REASON_TEXT
-  if r.flags & scene.NODE_SCROLL != 0 && (r.kind != scene.NODE_GROUP || r.w == 0 || r.h == 0) then return REASON_KIND
+  if r.flags & scene.NODE_DIM != 0 && r.kind != u32 scene.Cell then return REASON_KIND
+  if int r.textsize > TEXT_MAX || r.kind != u32 scene.Text && r.textsize != 0 then return REASON_TEXT
+  if r.flags & scene.NODE_SCROLL != 0 && (r.kind != u32 scene.Group || r.w == 0 || r.h == 0) then return REASON_KIND
   if r.parent == r.id || r.parent != 0 && nodeof k r.parent < 0 then return REASON_PARENT
-  if r.parent != 0 && nodes[node k r.parent].n.kind == scene.NODE_CELL then return REASON_PARENT
+  if r.parent != 0 && nodes[node k r.parent].n.kind == u32 scene.Cell then return REASON_PARENT
   var steps = 0
   var a = r.parent
   while a != 0 {
@@ -1477,7 +1477,7 @@ fn cellcheck k int, r SNode -> u32 = {
   if k != home || r.cell == clients[k].cell then return REASON_CELL
   for j in 0..NODES {
     let o = k * NODES + j
-    if j + 1 != int r.id && nodes[o].used && nodes[o].n.kind == scene.NODE_CELL && nodes[o].n.cell == r.cell then return REASON_CELL
+    if j + 1 != int r.id && nodes[o].used && nodes[o].n.kind == u32 scene.Cell && nodes[o].n.cell == r.cell then return REASON_CELL
   }
   if nodes[node k r.id].used && nodes[node k r.id].firstchild != 0 then return REASON_PARENT
   0
@@ -1679,9 +1679,9 @@ fn advance k int, f int = {
 -- ---- Input (docs/m5.md 4) ----
 
 -- The width of a node for the hit test: text by its glyphs' cells.
-fn hitw i int -> int = if nodes[i].n.kind == scene.NODE_TEXT then int nodes[i].n.textsize * int resources[int nodes[i].resource - 1].r.cellw else int nodes[i].n.w
+fn hitw i int -> int = if nodes[i].n.kind == u32 scene.Text then int nodes[i].n.textsize * int resources[int nodes[i].resource - 1].r.cellw else int nodes[i].n.w
 
-fn hith i int -> int = if nodes[i].n.kind == scene.NODE_TEXT then int resources[int nodes[i].resource - 1].r.cellh else int nodes[i].n.h
+fn hith i int -> int = if nodes[i].n.kind == u32 scene.Text then int resources[int nodes[i].resource - 1].r.cellh else int nodes[i].n.h
 
 -- The topmost node under (x, y) that takes input, and its origin: the
 -- last such hit in drawing order, through the clips; none when there is
@@ -1712,13 +1712,13 @@ fn hittest x int, y int -> Hit = {
     next.id = nodes[i].nextsibling
     walks[sp] = next
     sp = sp + 1
-    if nodes[i].n.kind == scene.NODE_GROUP then {
+    if nodes[i].n.kind == u32 scene.Group then {
       var cl = e.k
       if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl nx ny (int nodes[i].n.w) (int nodes[i].n.h)
       walks[sp] = Walk { id = nodes[i].firstchild, ox = nx + int nodes[i].cursx, oy = ny + int nodes[i].cursy, k = cl, input = input, slot = e.slot }
       sp = sp + 1
     }
-    if nodes[i].n.kind == scene.NODE_CELL then {
+    if nodes[i].n.kind == u32 scene.Cell then {
       let s = embedded e.slot (u32 e.id)
       let b = clipto e.k nx ny w hh
       if s >= 0 && x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1 then {
@@ -1758,7 +1758,7 @@ fn scrolltest x int, y int, axis u32 -> int, u32 = {
     next.id = nodes[i].nextsibling
     walks[sp] = next
     sp = sp + 1
-    if nodes[i].n.kind == scene.NODE_CELL then {
+    if nodes[i].n.kind == u32 scene.Cell then {
       let s = embedded e.slot (u32 e.id)
       let b = clipto e.k nx ny (int nodes[i].n.w) (int nodes[i].n.h)
       if s >= 0 && x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1 then {
@@ -1769,7 +1769,7 @@ fn scrolltest x int, y int, axis u32 -> int, u32 = {
         sp = sp + 1
       }
     }
-    if nodes[i].n.kind != scene.NODE_GROUP then continue
+    if nodes[i].n.kind != u32 scene.Group then continue
     var cl = e.k
     if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl nx ny (int nodes[i].n.w) (int nodes[i].n.h)
     let along = if axis == 0 then nodes[i].n.srch > nodes[i].n.h else nodes[i].n.srcw > nodes[i].n.w
@@ -2097,8 +2097,8 @@ fn treeclient v view byte, k int, tile Clip, tileno u32 = {
     let i = node e.slot (u32 e.id)
     let x = e.ox + int nodes[i].curx
     let y = e.oy + int nodes[i].cury
-    let w = if nodes[i].n.kind == scene.NODE_TEXT && nodes[i].resource != 0 then hitw i else int nodes[i].n.w
-    let h = if nodes[i].n.kind == scene.NODE_TEXT && nodes[i].resource != 0 then hith i else int nodes[i].n.h
+    let w = if nodes[i].n.kind == u32 scene.Text && nodes[i].resource != 0 then hitw i else int nodes[i].n.w
+    let h = if nodes[i].n.kind == u32 scene.Text && nodes[i].resource != 0 then hith i else int nodes[i].n.h
     if treecount < TREE_NODES_MAX then {
       var tr = TreeNode { cell = clients[e.slot].cell, tile = tileno, x = wrap x, y = wrap y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
       let vx0 = max x e.k.x0
@@ -2119,13 +2119,13 @@ fn treeclient v view byte, k int, tile Clip, tileno u32 = {
     next.id = nodes[i].nextsibling
     walks[sp] = next
     sp = sp + 1
-    if nodes[i].n.kind == scene.NODE_GROUP then {
+    if nodes[i].n.kind == u32 scene.Group then {
       var cl = e.k
       if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h)
       walks[sp] = Walk { id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl, depth = e.depth + 1, slot = e.slot }
       sp = sp + 1
     }
-    if nodes[i].n.kind == scene.NODE_CELL then {
+    if nodes[i].n.kind == u32 scene.Cell then {
       let s = embedded e.slot (u32 e.id)
       if s >= 0 then {
         walks[sp] = Walk { id = clients[s].rootfirst, ox = x, oy = y, k = clipto e.k x y w h, depth = e.depth + 1, slot = s }

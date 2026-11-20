@@ -173,12 +173,12 @@ static void xliteral(struct emitter* em, uint32_t n, char* out) {
             return;
         }
         uint64_t v = 0;
-        tok_u64(em->ck, at(em, inner)->tok, &v);
+        tok_u64(em->ck->u, at(em, inner)->tok, &v);
         snprintf(out, CX_MAX, "(%s)%s%llu.0", cb, sign, (unsigned long long)v);
         return;
     }
     uint64_t mag = 0;
-    tok_u64(em->ck, at(em, inner)->tok, &mag);
+    tok_u64(em->ck->u, at(em, inner)->tok, &mag);
     if (t == TY_INT && negative && mag == (1ull << 63)) {
         strcpy(out, "(-9223372036854775807LL - 1)");
         return;
@@ -376,13 +376,7 @@ static void xname(struct emitter* em, uint32_t n, char* out) {
             xzero(em, ntype(em, n), 0, out);
             return;
         }
-        uint32_t tag = 0;
-        if (d != 0) {
-            uint32_t body = at(em, at(em, em->ck->defs[em->ck->defs[d].owner].node)->a)->a;
-            for (uint32_t v = body; v != 0 && v != em->ck->defs[d].node; v = at(em, v)->next) {
-                tag++;
-            }
-        }
+        uint32_t tag = d != 0 ? at(em, em->ck->defs[d].node)->d : 0;
         xzero(em, ntype(em, n), tag, out);
         return;
     }
@@ -403,7 +397,17 @@ static void xname(struct emitter* em, uint32_t n, char* out) {
         snprintf(out, CX_MAX, "%s", eb->cname);
         return;
     }
-    snprintf(out, CX_MAX, "gv_%s", def_cstr(em, names_lookup(em->ck, tok), name));
+    uint32_t d = names_lookup(em->ck, tok);
+    def_cstr(em, d, name);
+    if (em->ck->defs[d].needs_init) {
+        char why[96];
+        snprintf(why, sizeof why, "global %s used before initialization", name);
+        eline(em, "if (!g_ready_%s) {", name);
+        em->indent++;
+        fail_line(em, why);
+        eclose(em);
+    }
+    snprintf(out, CX_MAX, "gv_%s", name);
 }
 
 /* The base of a field or index, read through a reference: "(*p)" for a
@@ -950,7 +954,8 @@ static void xbinary(struct emitter* em, uint32_t n, char* out) {
         : op == T_LE ? "<="
         : op == T_GT ? ">"
                      : ">=";
-    snprintf(init, sizeof init, "(uint8_t)(%s %s %s)", a, sym, b);
+    const char* field = type_is_enum_u32(em->ck, ntype(em, e->a)) ? ".tag" : "";
+    snprintf(init, sizeof init, "(uint8_t)(%s%s %s %s%s)", a, field, sym, b, field);
     temp_init(em, TY_BOOL, init, out);
 }
 
@@ -1046,10 +1051,7 @@ static uint32_t cons_def(struct emitter* em, uint32_t n, uint32_t* fields, uint3
         return 0;
     }
     if (em->ck->defs[d].kind == D_VARIANT) {
-        uint32_t body = at(em, at(em, em->ck->defs[em->ck->defs[d].owner].node)->a)->a;
-        for (uint32_t v = body; v != 0 && v != em->ck->defs[d].node; v = at(em, v)->next) {
-            (*tag)++;
-        }
+        *tag = at(em, em->ck->defs[d].node)->d;
         *fields = at(em, em->ck->defs[d].node)->a;
     } else {
         *fields = at(em, at(em, em->ck->defs[d].node)->a)->a;
@@ -1776,13 +1778,8 @@ static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_
                 snprintf(test, sizeof test, "%s%s.tag", some ? "" : "!", s);
             }
         } else {
-            uint32_t i = 0;
-            for (uint32_t v = variants; v != 0 && !tok_eq(em->ck, at(em, v)->tok, a->tok);
-                 v = at(em, v)->next)
-            {
-                i++;
-            }
-            snprintf(test, sizeof test, "%s.tag == %u", s, i);
+            uint32_t d = names_lookup(em->ck, a->tok);
+            snprintf(test, sizeof test, "%s.tag == %uu", s, at(em, em->ck->defs[d].node)->d);
         }
         eline(em, "%sif (%s) {", arm == e->b ? "" : "} else ", test);
         em->indent++;

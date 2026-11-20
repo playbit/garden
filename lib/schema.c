@@ -150,6 +150,21 @@ static uint32_t nth(const struct schema* s, uint32_t x, uint32_t i) {
     return c;
 }
 
+/* The variant of an enum u32 with this tag, or 0 for a hole. */
+static uint32_t tagged_variant(const struct schema* s, const struct schema_node* x, uint32_t tag) {
+    for (uint32_t v = x->child; v != 0; v = s->nodes[v].next) { /* Bound: the enum's count */
+        if (s->nodes[v].n == tag) {
+            return v;
+        }
+    }
+    return 0;
+}
+
+static int named_children(uint8_t kind) {
+    return kind == SCHEMA_REC || kind == SCHEMA_ENUM || kind == SCHEMA_ENUM_U32
+        || kind == SCHEMA_VARIANT;
+}
+
 /* Whether x is a rec or a variant whose last field grows: one that gains
  * fields before that field, at the end of its fixed ones (docs/lang.md 3,
  * "A type that changed"). */
@@ -256,8 +271,13 @@ static void put_kind(struct line* l, const struct schema* s, uint32_t x) {
         "", "int", "byte", "float", "bool", "i8", "i16", "i32", "u16", "u32", "u64", "f32", "prog"
     };
     switch (a->kind) {
-        case SCHEMA_REC:  puts0(l, "a rec"); return;
-        case SCHEMA_ENUM: puts0(l, "an enum"); return;
+        case SCHEMA_REC:      puts0(l, "a rec"); return;
+        case SCHEMA_ENUM:     puts0(l, "an enum"); return;
+        case SCHEMA_ENUM_U32: puts0(l, "an enum u32"); return;
+        case SCHEMA_VARIANT:
+            puts0(l, "tag ");
+            putu(l, a->n);
+            return;
         case SCHEMA_ARRN:
             puts0(l, "arr ");
             putu(l, a->n);
@@ -375,6 +395,7 @@ static int64_t close_fields(struct schema* s, struct schema_node* x) {
         x->var = f->var;
         x->check |= f->check;
         x->link |= f->link;
+        x->needs_tag |= f->needs_tag;
     }
     x->align = align;
     if (x->count == 0) {
@@ -406,6 +427,7 @@ static int64_t close_enum(struct schema* s, struct schema_node* x) {
         x->link |= vn->link;
     }
     x->check = 1;
+    x->needs_tag = s->nodes[x->child].needs_tag; /* tag zero selects the first variant */
     x->align = ualign;
     if (!any) {
         x->size = 1;
@@ -437,6 +459,11 @@ static int64_t close_node(struct parse* p, uint32_t i) {
         case SCHEMA_REC:
         case SCHEMA_VARIANT: return close_fields(s, x);
         case SCHEMA_ENUM:    return close_enum(s, x);
+        case SCHEMA_ENUM_U32:
+            x->needs_tag = tagged_variant(s, x, 0) == 0;
+            x->size = x->align = 4;
+            x->check = 1;
+            return 0;
         case SCHEMA_ARRN:
         case SCHEMA_BUFN:
             if (c->var || c->size == 0 || c->align > 8) {
@@ -451,6 +478,7 @@ static int64_t close_node(struct parse* p, uint32_t i) {
             }
             x->size = (uint32_t)size;
             x->align = x->kind == SCHEMA_BUFN ? 8 : c->align;
+            x->needs_tag = x->kind == SCHEMA_ARRN && c->needs_tag;
             x->check = (uint8_t)(x->kind == SCHEMA_BUFN || c->check);
             x->link = c->link;
             return 0;
@@ -494,6 +522,7 @@ static int64_t close_node(struct parse* p, uint32_t i) {
             }
             x->size = c->size;
             x->align = c->align;
+            x->needs_tag = c->needs_tag;
             x->var = 1;
             x->check = 1;
             x->link = c->link;
@@ -563,12 +592,13 @@ static int64_t read_node(struct parse* p, uint32_t name, uint8_t name_len) {
             return 0;
         case SCHEMA_REC:
         case SCHEMA_ENUM:
+        case SCHEMA_ENUM_U32:
             if (left < 2) {
                 return SCHEMA_E_FORM;
             }
             x->count = (uint16_t)rd16(s->bytes + p->pos);
             p->pos += 2;
-            if (kind == SCHEMA_ENUM && x->count == 0) {
+            if (kind != SCHEMA_REC && x->count == 0) {
                 return SCHEMA_E_FORM;
             }
             return open_frame(p, (uint32_t)i, x->count, kind == SCHEMA_REC ? PF_FIELD : PF_VARIANT);
@@ -608,6 +638,34 @@ static int64_t read_node(struct parse* p, uint32_t name, uint8_t name_len) {
     }
 }
 
+static int64_t read_variant(struct parse* p, uint32_t name, uint8_t name_len) {
+    struct schema*            s = p->s;
+    const struct schema_node* parent = &s->nodes[p->st[p->top - 1].node];
+    int                       tagged = parent->kind == SCHEMA_ENUM_U32;
+    if (s->len - p->pos < (tagged ? 4u : 2u)) {
+        return SCHEMA_E_FORM;
+    }
+    uint32_t tag = tagged ? rd32(s->bytes + p->pos) : 0;
+    if (tagged && tagged_variant(s, parent, tag) != 0) {
+        return SCHEMA_E_FORM;
+    }
+    int64_t v = new_node(p, SCHEMA_VARIANT, name, name_len);
+    if (v < 0) {
+        return v;
+    }
+    struct schema_node* x = &s->nodes[v];
+    if (tagged) {
+        x->n = tag;
+        p->pos += 4;
+        x->end = p->pos;
+        x->align = 1;
+        return 0;
+    }
+    x->count = (uint16_t)rd16(s->bytes + p->pos);
+    p->pos += 2;
+    return open_frame(p, (uint32_t)v, x->count, PF_FIELD);
+}
+
 int64_t schema_parse(struct schema* s, const uint8_t* bytes, uint32_t len) {
     struct parse p = { .s = s };
     s->bytes = bytes;
@@ -636,16 +694,7 @@ int64_t schema_parse(struct schema* s, const uint8_t* bytes, uint32_t len) {
             r = read_name(&p, &name, &name_len);
         }
         if (r == 0 && p.top > 0 && p.st[p.top - 1].mode == PF_VARIANT) {
-            int64_t v = new_node(&p, SCHEMA_VARIANT, name, name_len);
-            if (v < 0) {
-                return v;
-            }
-            if (s->len - p.pos < 2) {
-                return SCHEMA_E_FORM;
-            }
-            s->nodes[v].count = (uint16_t)rd16(s->bytes + p.pos);
-            p.pos += 2;
-            r = open_frame(&p, (uint32_t)v, s->nodes[v].count, PF_FIELD);
+            r = read_variant(&p, name, name_len);
         } else if (r == 0) {
             r = read_node(&p, name, name_len);
         }
@@ -737,7 +786,8 @@ int64_t schema_compare(
         if (f->phase == 0) {
             f->phase = 1;
             int differ = a->kind != b->kind;
-            differ |= (a->kind == SCHEMA_ARRN || a->kind == SCHEMA_BUFN || a->kind == SCHEMA_BACK)
+            differ |= (a->kind == SCHEMA_ARRN || a->kind == SCHEMA_BUFN || a->kind == SCHEMA_BACK
+                       || a->kind == SCHEMA_VARIANT)
                    && a->n != b->n;
             if (differ) {
                 put_path(&l, key, from, &w);
@@ -768,6 +818,18 @@ int64_t schema_compare(
             continue;
         }
         if (next != STEP_PAIR) {
+            const struct schema* side = next == STEP_A ? from : to;
+            uint32_t             child = next == STEP_A ? f->ca : f->cb;
+            /* New fields start at zero, including fields of an object's live elements. */
+            if ((a->kind == SCHEMA_REC || a->kind == SCHEMA_VARIANT)
+                && side->nodes[child].needs_tag)
+            {
+                put_path(&l, key, from, &w);
+                puts0(&l, ".");
+                put_name(&l, side, child);
+                puts0(&l, " is a new field whose enum has no zero tag");
+                return SCHEMA_E_SHAPE;
+            }
             *more |= next == STEP_A ? SCHEMA_MORE_FROM : SCHEMA_MORE_TO;
             if (next == STEP_A) {
                 f->ca = from->nodes[f->ca].next;
@@ -780,7 +842,7 @@ int64_t schema_compare(
         uint32_t cb = f->cb;
         f->ca = from->nodes[ca].next;
         f->cb = to->nodes[cb].next;
-        int named = a->kind == SCHEMA_REC || a->kind == SCHEMA_ENUM || a->kind == SCHEMA_VARIANT;
+        int named = named_children(a->kind);
         if (named
             && (from->nodes[ca].name_len != to->nodes[cb].name_len
                 || memcmp(
@@ -874,14 +936,14 @@ int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* ou
                 };
                 emit(&o, n, 4);
             }
-            if (x->kind == SCHEMA_REC || x->kind == SCHEMA_ENUM || x->kind == SCHEMA_VARIANT) {
+            if (named_children(x->kind)) {
                 emit_u16(&o, x->count > y->count ? x->count : y->count);
             }
             f->ca = x->child;
             f->cb = y->child;
             continue;
         }
-        int named = x->kind == SCHEMA_REC || x->kind == SCHEMA_ENUM || x->kind == SCHEMA_VARIANT;
+        int named = named_children(x->kind);
         int next = step(a, f->a, f->ca, b, f->b, f->cb);
         if (next == STEP_PAIR) {
             uint32_t ca = f->ca;
@@ -1058,6 +1120,12 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n) {
                     f->n = v[at];
                     f->ca = x->child;
                     f->sb = roundup(1, s->nodes[x->child].align);
+                    continue;
+                case SCHEMA_ENUM_U32:
+                    if (tagged_variant(s, x, rd32(v + at)) == 0) {
+                        return SCHEMA_E_VALUE;
+                    }
+                    w.top--;
                     continue;
                 case SCHEMA_ENUM: {
                     if (v[at] >= x->count) {
@@ -1340,6 +1408,24 @@ static int64_t convert_enter(struct conv* c, struct frame* f) {
             f->cb = y->child;
             f->n = tag;
             return tag == 0;
+        }
+        case SCHEMA_ENUM_U32: {
+            uint32_t tag = rd32(v + f->sa);
+            uint32_t variant = tagged_variant(c->from, x, tag);
+            if (variant == 0) {
+                return SCHEMA_E_VALUE;
+            }
+            if (tagged_variant(c->to, y, tag) == 0) {
+                put_path(&c->l, c->key, c->from, &c->w);
+                puts0(&c->l, " holds ");
+                put_name(&c->l, c->from, variant);
+                puts0(&c->l, ", a variant this program does not know");
+                return SCHEMA_E_UNKNOWN;
+            }
+            if (out != 0) {
+                memcpy(out + f->sb, v + f->sa, 4);
+            }
+            return 1;
         }
         case SCHEMA_ENUM: {
             uint8_t tag = v[f->sa];

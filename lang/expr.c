@@ -165,7 +165,7 @@ static uint32_t check_literal(struct checker* ck, uint32_t n, uint32_t expected,
     if (t == 0) {
         t = TY_INT;
     }
-    if (!tok_u64(ck, e->tok, &mag) || !int_fits(type_scalar(ck, t), negative, mag)) {
+    if (!tok_u64(ck->u, e->tok, &mag) || !int_fits(type_scalar(ck, t), negative, mag)) {
         char buf[TYPE_STR_MAX];
         check_error(
             ck,
@@ -1101,7 +1101,8 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
             type_str(ck, l, buf));
         return TY_ERR;
     }
-    int ok = type_is_numeric(ls) || (!arith && ls == TY_BOOL && (op == T_EQEQ || op == T_NE));
+    int ok = type_is_numeric(ls)
+          || ((ls == TY_BOOL || type_is_enum_u32(ck, l)) && (op == T_EQEQ || op == T_NE));
     if (!ok) {
         check_error(
             ck,

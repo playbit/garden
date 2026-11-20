@@ -550,7 +550,7 @@ static void type_decl_def(struct emitter* em, uint32_t t) {
         holder_fns(em, t);
         return;
     }
-    ebuf_printf(&em->types, "    uint8_t tag;\n");
+    ebuf_printf(&em->types, "    %s tag;\n", body->b ? "uint32_t" : "uint8_t");
     int any = 0;
     for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
         any |= at(em, v)->a != 0;
@@ -1378,9 +1378,13 @@ static void emit_globals(struct emitter* em) {
         if (type_refused(em, def->type)) {
             continue;
         }
+        def_cstr(em, d, name);
+        if (def->needs_init) {
+            ebuf_printf(&em->decls, "static uint8_t g_ready_%s;\n", name);
+        }
         if (varsize(em, def->type)) {
             char dst[CX_MAX];
-            snprintf(dst, sizeof dst, "gv_%s", def_cstr(em, d, name));
+            snprintf(dst, sizeof dst, "gv_%s", name);
             ebuf_printf(
                 &em->decls,
                 "static %s* %s __attribute__((unused));\n",
@@ -1398,6 +1402,9 @@ static void emit_globals(struct emitter* em) {
             } else {
                 vzero(em, def->type, dst);
             }
+            if (def->needs_init) {
+                eline(em, "g_ready_%s = 1;", name);
+            }
             continue;
         }
         /* Decision: every global is declared unused for C, since a program
@@ -1408,7 +1415,7 @@ static void emit_globals(struct emitter* em) {
             &em->decls,
             "static %s gv_%s __attribute__((unused));\n",
             ctype(em, def->type, cb),
-            def_cstr(em, d, name));
+            name);
         /* Decision: a global whose initializer is the empty value of its
          * own type, "arr N T" or "buffer N T", is cleared in place where the
          * initializer runs, not built in a temporary and copied: the
@@ -1428,6 +1435,9 @@ static void emit_globals(struct emitter* em) {
             xemit(em, g->b, v);
             coerce(em, v, ck->ntype[g->b], def->type, v);
             eline(em, "gv_%s = %s;", name, v);
+        }
+        if (def->needs_init) {
+            eline(em, "g_ready_%s = 1;", name);
         }
     }
     ck->def = 0;

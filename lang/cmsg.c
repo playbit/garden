@@ -613,8 +613,17 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t, uint32_t roo
         }
         case TY_ENUM: {
             const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
-            uint32_t           count = 0;
-            uint32_t           i = 0;
+            if (body->b) {
+                ebuf_put(
+                    b, "    uint32_t tag;\n    memcpy(&tag, p, sizeof tag);\n    switch (tag) {\n");
+                for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
+                    ebuf_printf(b, "    case %uu:\n", at(em, v)->d);
+                }
+                ebuf_put(b, "        return 1;\n    default: return 0;\n    }\n");
+                return;
+            }
+            uint32_t count = 0;
+            uint32_t i = 0;
             def_cstr(em, x->a, name);
             for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
                 count++;

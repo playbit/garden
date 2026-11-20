@@ -115,6 +115,7 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
         case '}': return T_RBRACE;
         case '[': return T_LBRACKET;
         case ']': return T_RBRACKET;
+        case '#': return T_HASH;
         case ',': return T_COMMA;
         case ';': return T_SEMI;
         case '+': return T_PLUS;

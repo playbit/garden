@@ -91,6 +91,10 @@ uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
     if (kind_has_elem(kind) && (a == TY_ERR || (kind_has_b(kind) && b == TY_ERR))) {
         return TY_ERR; /* what failed stays failed */
     }
+    /* Every variant of enum u32 occupies the same four bytes even when packed. */
+    if (kind == TY_PACKED && type_is_enum_u32(ck, a)) {
+        return a;
+    }
     return intern(ck, kind, a, b, 0);
 }
 
@@ -149,6 +153,11 @@ uint32_t type_through(const struct checker* ck, uint32_t t) {
         return ck->types[t].a;
     }
     return t;
+}
+
+int type_is_enum_u32(const struct checker* ck, uint32_t t) {
+    const struct type* x = &ck->types[t];
+    return x->kind == TY_ENUM && ck->u->nodes[ck->u->nodes[ck->defs[x->a].node].a].b != 0;
 }
 
 int type_is_integer(uint32_t t) {

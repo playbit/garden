@@ -110,24 +110,25 @@ struct def {
     uint8_t state;
     uint8_t
         nvars; /* D_FN: type variables: the letters of the signature and the untyped parameters */
-    uint8_t  rooted;   /* D_FN: an instance with no bindings was made as a root */
-    uint8_t  in_prog;  /* in checker.prog; a variant's is its enum's */
-    uint8_t  resolved; /* lang/resolve.c walked it */
-    uint8_t  named;    /* D_FN: a prog names it, so it is a program (lang/resolve.c) */
-    uint32_t ns;       /* the namespace it is a name of; a variant's is its enum's */
-    uint32_t file;     /* the file it is written in */
-    uint32_t same;     /* how many definitions earlier in the program have its bare name: the
-                          emitted C tells them apart by it (lang/emit.c def_cstr) */
-    uint32_t node;     /* the definition node; a variant's N_VARIANT */
-    uint32_t owner;    /* D_VARIANT: the enum's definition */
-    uint32_t tok;      /* the name */
-    uint32_t type;     /* D_TYPE: a named type's structure, 0 for a rec or an enum, whose type is
-                          made where it is named (type_of_def); D_GLOBAL, D_PERSIST, D_CONST: the
-                          type; D_FN: the TY_FN signature, with TY_VARs; TY_ERR when it failed */
-    uint64_t value;    /* D_CONST: the folded value's bits (lang/const.c): a signed integer or a
-                          bool as its int64_t, an unsigned one as its uint64_t, a float as its
-                          double; for an arr byte the N_STR node; for a rec the index in
-                          checker.cfields of its first field's, its construction the node's b */
+    uint8_t  rooted;     /* D_FN: an instance with no bindings was made as a root */
+    uint8_t  in_prog;    /* in checker.prog; a variant's is its enum's */
+    uint8_t  resolved;   /* lang/resolve.c walked it */
+    uint8_t  named;      /* D_FN: a prog names it, so it is a program (lang/resolve.c) */
+    uint8_t  needs_init; /* D_GLOBAL: zero-filled storage has an undeclared enum tag */
+    uint32_t ns;         /* the namespace it is a name of; a variant's is its enum's */
+    uint32_t file;       /* the file it is written in */
+    uint32_t same;       /* how many definitions earlier in the program have its bare name: the
+                            emitted C tells them apart by it (lang/emit.c def_cstr) */
+    uint32_t node;       /* the definition node; a variant's N_VARIANT */
+    uint32_t owner;      /* D_VARIANT: the enum's definition */
+    uint32_t tok;        /* the name */
+    uint32_t type;       /* D_TYPE: a named type's structure, 0 for a rec or an enum, whose type is
+                            made where it is named (type_of_def); D_GLOBAL, D_PERSIST, D_CONST: the
+                            type; D_FN: the TY_FN signature, with TY_VARs; TY_ERR when it failed */
+    uint64_t value;      /* D_CONST: the folded value's bits (lang/const.c): a signed integer or a
+                            bool as its int64_t, an unsigned one as its uint64_t, a float as its
+                            double; for an arr byte the N_STR node; for a rec the index in
+                            checker.cfields of its first field's, its construction the node's b */
     uint32_t
         vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped parameter */
     uint32_t root;         /* D_GLOBAL: the first persistent root its initializer names, or 0 */
@@ -279,7 +280,6 @@ int         tok_len(const struct checker* ck, uint32_t tok);
 const char* tok_text(const struct checker* ck, uint32_t tok);
 int         tok_is(const struct checker* ck, uint32_t tok, const char* word);
 int         tok_eq(const struct checker* ck, uint32_t a, uint32_t b);
-int         tok_u64(const struct checker* ck, uint32_t tok, uint64_t* v);
 
 /* The definition's checks: fields of a type, a global's initializer, a
  * function's signature and, for one without variables, its instance. */
@@ -390,6 +390,7 @@ int const_miscount(struct checker* ck, uint32_t n);
  * fields all have one, an enum whose
  * first variant's fields all have one. Not a ref, view, link or handle. */
 int type_has_zero(struct checker* ck, uint32_t t);
+int global_has_zero(struct checker* ck, uint32_t t);
 
 /* ---- lang/names.c ----------------------------------------------------- */
 
@@ -459,6 +460,7 @@ uint32_t resolve_type_name(struct checker* ck, uint32_t tok);
 uint32_t resolve_cap_name(struct checker* ck, uint32_t tok);
 uint32_t type_through(const struct checker* ck, uint32_t t);
 uint32_t type_results(struct checker* ck, uint32_t list);
+int      type_is_enum_u32(const struct checker* ck, uint32_t t);
 int      type_is_integer(uint32_t t);
 int      type_is_unsigned(uint32_t t);
 int      type_is_float(uint32_t t);

@@ -155,8 +155,27 @@ contexts:
       set: rec-field-name
     - include: types
 
+  # A tagged enum can continue with a bar on either side of a line break.
+  tagged-variants:
+    - meta_scope: meta.type.glang meta.enum.glang
+    - match: '{{upper}}'
+      scope: entity.name.constant.variant.glang
+    - match: '#'
+      scope: punctuation.separator.tag.glang
+    - include: numbers
+    - match: '\|'
+      scope: punctuation.separator.variants.glang
+    - match: ';'
+      scope: punctuation.terminator.glang
+      pop: 1
+    - match: '(?=\S)'
+      pop: 1
+
   enum-variant:
     - meta_scope: meta.type.glang meta.enum.glang
+    - match: '\bu32{{wordend}}'
+      scope: storage.type.primitive.glang
+      set: tagged-variants
     - match: ';'
       scope: punctuation.terminator.glang
       pop: 1

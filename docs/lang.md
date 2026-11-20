@@ -164,7 +164,7 @@ Elements of arrays and buffers must be fixed-size. A record or variant
 can have at most one variable-size field, last. By-value cycles have no
 layout (`E025`). Recursive structures can use relative links. Layout follows
 the aarch64 C ABI with natural alignment and padding. A record is a struct,
-an enum has a byte tag followed by storage for its largest variant, and a
+an ordinary enum has a byte tag followed by storage for its largest variant, and a
 handle occupies eight bytes. A variable-size field contains its prefix inline.
 
 Implicit conversions depend on the destination. A writable place can supply
@@ -208,6 +208,13 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   mutable arguments, `push`, `trim`, positional construction and explicitly
   naming that field in a construction are `E037`. Whole-value copies carry
   the field.
+- **Explicit enum tags.** `type Shape = enum u32 Circle#100 | Rect#0x200 | Dot#101`
+  declares a fieldless enum. Each tag is a unique unsigned decimal or hex
+  integer literal in the range 0 to 0xFFFFFFFF. A value occupies four bytes
+  at alignment four. `Rect` encodes as `00 02 00 00`. Match by constructor,
+  compare two values of the same enum with `==` or `!=`, or read the tag with
+  `u32 Rect`. `decode Shape bytes` returns `None` for an unknown tag or a
+  length other than four.
 - **Named type.** `type Name = T` creates a distinct type. `T` cannot itself
   name a record, enum or named type. A named value and its underlying type
   fit each other at the outermost level of a type comparison.
@@ -218,6 +225,8 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
 - **Global.** `global name T` optionally takes `= expr`. Each cell has its own
   storage. Initializers of reachable globals run after persistent roots open
   and before entry. An initializer may start a coroutine but cannot suspend.
+  If a global’s zero-filled storage would contain an undeclared tag, the
+  global needs an initializer. Access before that initializer finishes ends the cell.
 - **Constant.** `const NAME T = expr` has no address. For scalar `T` (including
   a named scalar), fold literals, constants and operators with checked
   arithmetic. Overflow, zero division and invalid shifts are `E010`. A `str`
@@ -255,7 +264,8 @@ declaration order. An omitted field without a zero is `E009`.
 | `arr T`, either `buffer`, `slice T`, `str` | Empty |
 | `arr n T` | `n` zero elements if `T` has a zero |
 | Record | The zeros of all fields, if all exist |
-| Enum, `packed E` | First variant with its fields’ zeros, if all exist |
+| `enum u32`, including `packed` | Variant tagged zero, when present |
+| Ordinary enum, including `packed` | First variant with its fields’ zeros, if all exist |
 | `prog T` | 32 zero bytes |
 | Bare `ref`, `view`, `link`, capability, channel end, `task`, `cell` | No zero |
 
@@ -301,7 +311,8 @@ than binary operators. The binary groups below run from tightest to loosest.
 
 `..` is non-associative. The other binary groups associate left.
 Logical operators take booleans. `&&` and `||` short-circuit. Comparisons
-take numbers of the same type. Booleans also support `==` and `!=`.
+take numbers of the same type. Booleans and two values of the same fieldless
+`enum u32` also support `==` and `!=`.
 Integer arithmetic checks overflow and
 division by zero. Numeric type names convert explicitly (`u32 n`,
 `float x`). Out-of-range conversions end the cell. `trunc x` converts a
@@ -713,7 +724,7 @@ per-program dirty share is 256 blocks (512 MiB). One space has a limit of
 
 A persistent type retains its meaning. At every nesting level a record or
 variant may append fields, and an enum may append variants. Existing fields
-and variants retain their names, order and types. An unused field may be
+and variants retain their names, order, types and any explicit tags. An unused field may be
 marked `deprecated`. Type names, namespaces of types and `deprecated` do
 not enter the schema. Field and variant names and counted collection sizes
 do. Compatibility is checked at startup. The in-memory root always has the
@@ -1097,7 +1108,7 @@ The code hash describes checked structure and dependencies.
 | Source component | Code-hash input |
 |---|---|
 | Local, parameter, block parameter, `it` | Position of the binding in scope |
-| Field, variant, type variable | Position in its type, enum or signature |
+| Field, variant, type variable | Position in its type, enum or signature. An explicit enum’s type hash includes its tag numbers. |
 | Definition reference | Referenced code hash. Calls, `go` and `spawn` refer to the specialized function instance. `print` refers to the printers it uses. |
 | Named type | Underlying structure. Distinct names with identical structure can share a code hash. |
 | `prog T`, `prog f` | Type kind alone for `prog T`. The expression `prog f` includes the referenced program instance. |

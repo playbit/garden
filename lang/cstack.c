@@ -207,16 +207,6 @@ void xnew(struct emitter* em, uint32_t n, char* out) {
 
 /* ---- building a value where it goes ------------------------------------------ */
 
-/* The tag of a variant constructor, by its position in its enum. */
-static uint32_t variant_tag(struct emitter* em, uint32_t d) {
-    uint32_t body = at(em, at(em, em->ck->defs[em->ck->defs[d].owner].node)->a)->a;
-    uint32_t tag = 0;
-    for (uint32_t v = body; v != 0 && v != em->ck->defs[d].node; v = at(em, v)->next) {
-        tag++;
-    }
-    return tag;
-}
-
 /* copy v, a view or a slice, as an arr at dst: the length, then each
  * element. */
 static void copy_view(struct emitter* em, uint32_t v, const char* dst, uint32_t want) {
@@ -310,7 +300,7 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
                 }
                 vzero(em, want, dst); /* None, or a fieldless variant */
                 if (d != 0 && !tok_is(em->ck, e->tok, "None")) {
-                    eline(em, "%s->tag = %u;", dst, variant_tag(em, d));
+                    eline(em, "%s->tag = %u;", dst, at(em, em->ck->defs[d].node)->d);
                 }
                 return;
             }

@@ -15,7 +15,7 @@ fn main = {
   try send out (encode scene.Up { kind = scene.KIND_INFO })
   let info = try decode scene.Info (try recv inbox)
   if info.kind != scene.KIND_INFO then panic "nothome: FAILED: opening the scene: run beside the compositor, as its client\n"
-  scene.put bytes scene.Node { id = 1, kind = scene.NODE_CELL, w = 100, h = 100, cell = 2 } ""
+  scene.put bytes scene.Node { id = 1, kind = scene.Cell, w = 100, h = 100, cell = 2 } ""
   try send out (encode scene.Up { kind = scene.KIND_PRESENT })
   var m = try recv inbox
   while load u32 m 0 != scene.KIND_REFUSED { m = try recv inbox }

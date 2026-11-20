@@ -75,13 +75,13 @@ global icons arr 32 byte
 -- The background, node 1, and the two light panels, nodes 2 and 3, under
 -- the text and under the black icons.
 fn background ring view byte, w u32, h u32 = {
-  scene.put ring scene.Node { id = 1, kind = scene.NODE_RECT, w = w, h = h, color = BACKGROUND } ""
+  scene.put ring scene.Node { id = 1, kind = scene.Rect, w = w, h = h, color = BACKGROUND } ""
   panel ring 2 (LIGHT_PANEL - 8) (SENTENCE.len * ui.font.CELLW + 16) (3 * ROW + 12)
   panel ring 3 (ICONS - 8) (COLUMNS * PITCH + 8) ((ui.icons.COUNT + COLUMNS - 1) / COLUMNS * PITCH + 8)
 }
 
 fn panel ring view byte, id u32, y int, w int, h int = {
-  scene.put ring scene.Node { id = id, kind = scene.NODE_RECT, x = i32 (LEFT - 8), y = i32 y, w = u32 w, h = u32 h, color = PANEL } ""
+  scene.put ring scene.Node { id = id, kind = scene.Rect, x = i32 (LEFT - 8), y = i32 y, w = u32 w, h = u32 h, color = PANEL } ""
 }
 
 -- Three lines at y in a colour, nodes from 10 + y: the code points 32 to
@@ -89,13 +89,13 @@ fn panel ring view byte, id u32, y int, w int, h int = {
 fn text ring view byte, y int, color u32 = {
   line ring y 0 color 32 80
   line ring y 1 color 80 127
-  scene.put ring scene.Node { id = u32 (10 + y + 2), kind = scene.NODE_TEXT, x = i32 LEFT, y = i32 (y + 2 * ROW), color = color, textsize = u32 SENTENCE.len, resource = font } SENTENCE
+  scene.put ring scene.Node { id = u32 (10 + y + 2), kind = scene.Text, x = i32 LEFT, y = i32 (y + 2 * ROW), color = color, textsize = u32 SENTENCE.len, resource = font } SENTENCE
 }
 
 fn line ring view byte, y int, row int, color u32, lo int, hi int = {
   var t = buffer 64 byte
   for c in lo..hi { push t (byte c) }
-  scene.put ring scene.Node { id = u32 (10 + y + row), kind = scene.NODE_TEXT, x = i32 LEFT, y = i32 (y + row * ROW), color = color, textsize = u32 t.len, resource = font } t[0..t.len]
+  scene.put ring scene.Node { id = u32 (10 + y + row), kind = scene.Text, x = i32 LEFT, y = i32 (y + row * ROW), color = color, textsize = u32 t.len, resource = font } t[0..t.len]
 }
 
 -- Every icon in rows of COLUMNS from x, in black or in white, at its size
@@ -104,6 +104,6 @@ fn grid ring view byte, white bool, x int = {
   for i in 0..ui.icons.COUNT {
     let n = ui.icons.SIZE
     let px = ui.icons.PX
-    scene.put ring scene.Node { id = u32 (200 + x + i), kind = scene.NODE_IMAGE, x = i32 (x + i % COLUMNS * PITCH), y = i32 (ICONS + i / COLUMNS * PITCH), w = u32 n, h = u32 n, srcx = u32 (ui.icons.srcx i), srcy = u32 (ui.icons.srcy i white), srcw = u32 px, srch = u32 px, resource = icons } ""
+    scene.put ring scene.Node { id = u32 (200 + x + i), kind = scene.Image, x = i32 (x + i % COLUMNS * PITCH), y = i32 (ICONS + i / COLUMNS * PITCH), w = u32 n, h = u32 n, srcx = u32 (ui.icons.srcx i), srcy = u32 (ui.icons.srcy i white), srcw = u32 px, srch = u32 px, resource = icons } ""
   }
 }

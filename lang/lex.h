@@ -51,6 +51,7 @@ enum tok_kind {
     T_CARET, /* ^ */
     T_SHL,   /* << */
     T_SHR,   /* >> */
+    T_HASH,  /* the explicit numeric tag of an enum u32 variant */
     T_FULL,  /* "@" directly before a letter: the name after it is a full name */
     /* Keywords, in the order of lex.c's table. */
     T_KW_FIRST,

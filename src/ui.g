@@ -813,7 +813,7 @@ type Sent = rec
   owner u64,
   n scene.Node
 
-global sent arr 4097 Sent = arr 4097 Sent
+global sent buffer 4097 Sent = buffer 4097 Sent
 global senttext arr 1048576 byte = arr 1048576 byte
 global slots arr 8192 u16 = arr 8192 u16
 global free arr 4096 u16 = arr 4096 u16
@@ -872,7 +872,8 @@ fn claim k u64, owner u64 -> u32 = {
     }
     freecount = freecount - 1
     id = u32 free[freecount]
-    sent[int id] = Sent { live = true, key = key }
+    let slot = Sent { live = true, key = key, n = scene.Node { kind = scene.Group } }
+    if int id == sent.len then push sent slot else sent[int id] = slot
     insert key id
   }
   sent[int id].stamp = stamp
@@ -912,13 +913,14 @@ type Out = rec
   off int,
   len int
 
-global outs arr 4096 Out = arr 4096 Out
+global outs buffer 4096 Out = buffer 4096 Out
 global nout int = 0
 
 -- A node of this description; none when it has no id.
 fn queue id u32, n scene.Node, off int, len int = {
   if id == 0 || nout == NODES then return
-  outs[nout] = Out { id = id, n = n, off = off, len = len }
+  let entry = Out { id = id, n = n, off = off, len = len }
+  if nout == outs.len then push outs entry else outs[nout] = entry
   nout = nout + 1
 }
 
@@ -1001,7 +1003,7 @@ fn emit i int = {
   if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip and scroll boxes nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
   let kind = els[i].kind
   if kind == ICON then {
-    let n = scene.Node { kind = scene.NODE_IMAGE, parent = parent, x = x, y = y, w = u32 icons.SIZE, h = u32 icons.SIZE, srcx = u32 (icons.srcx els[i].icon), srcy = u32 (icons.srcy els[i].icon els[i].white), srcw = u32 icons.PX, srch = u32 icons.PX, resource = iconname }
+    let n = scene.Node { kind = scene.Image, parent = parent, x = x, y = y, w = u32 icons.SIZE, h = u32 icons.SIZE, srcx = u32 (icons.srcx els[i].icon), srcy = u32 (icons.srcy els[i].icon els[i].white), srcw = u32 icons.PX, srch = u32 icons.PX, resource = iconname }
     queue (claim (mix me 1) me) n 0 0
     return
   }
@@ -1017,11 +1019,11 @@ fn emit i int = {
   let hh = u32 (max 0 els[i].h)
   if els[i].b.color != 0 || els[i].press then {
     let flags = if els[i].press then scene.NODE_INPUT else 0
-    let n = scene.Node { kind = scene.NODE_RECT, parent = parent, x = x, y = y, w = ww, h = hh, color = els[i].b.color, flags = flags }
+    let n = scene.Node { kind = scene.Rect, parent = parent, x = x, y = y, w = ww, h = hh, color = els[i].b.color, flags = flags }
     queue (claim (mix me 1) me) n 0 0
   }
   if els[i].shows then {
-    let n = scene.Node { kind = scene.NODE_CELL, parent = parent, x = x, y = y, w = ww, h = hh, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
+    let n = scene.Node { kind = scene.Cell, parent = parent, x = x, y = y, w = ww, h = hh, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
     queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
   }
   if !els[i].b.clip && !els[i].b.scroll then return
@@ -1035,7 +1037,7 @@ fn emit i int = {
     return
   }
   els[i].depth = els[i].depth + 1
-  var n = scene.Node { kind = scene.NODE_GROUP, parent = parent, x = x, y = y, w = ww, h = hh }
+  var n = scene.Node { kind = scene.Group, parent = parent, x = x, y = y, w = ww, h = hh }
   if els[i].b.scroll then {
     n.flags = scene.NODE_SCROLL
     let content = extent i
@@ -1127,7 +1129,7 @@ fn emitcut i int, parent u32, x i32, y i32 = {
   let fits = len <= room
   let n = min 256 (if fits then len else max 0 (room - 3))
   let shift = if fits then (els[i].w - len * font.CELLW) * els[i].b.along / 2 else 0
-  let node = scene.Node { kind = scene.NODE_TEXT, parent = parent, x = x + i32 shift, y = y, color = els[i].color, resource = fontname }
+  let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 shift, y = y, color = els[i].color, resource = fontname }
   if n > 0 then queue (claim (mix me 16) me) node els[i].off n
   if fits || room < 3 || els[i].off + len + 3 > pooltop then return
   var dots = node
@@ -1158,7 +1160,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     var piece = 0
     while c < end {
       let n = min 256 (end - c)
-      let node = scene.Node { kind = scene.NODE_TEXT, parent = parent, x = x + i32 ((c - s) * font.CELLW), y = y + i32 (line * font.CELLH), color = els[i].color, resource = fontname }
+      let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 ((c - s) * font.CELLW), y = y + i32 (line * font.CELLH), color = els[i].color, resource = fontname }
       queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n
       c = c + n
       piece = piece + 1
@@ -1167,7 +1169,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     s = next
   }
   if els[i].caret > 0 then {
-    let n = scene.Node { kind = scene.NODE_RECT, parent = parent, x = x + i32 ((els[i].caret - 1) * font.CELLW), y = y, w = 1, h = u32 font.CELLH, color = els[i].color }
+    let n = scene.Node { kind = scene.Rect, parent = parent, x = x + i32 ((els[i].caret - 1) * font.CELLW), y = y, w = 1, h = u32 font.CELLH, color = els[i].color }
     queue (claim (mix me 3) me) n 0 0
   }
 }
@@ -1176,21 +1178,21 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
 -- but for those under a group that goes too, which go with it; their ids
 -- free again, and the table of keys made anew from the nodes left.
 fn sweep w ref Window = {
-  for id in 1..NODES + 1 {
+  for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp && sent[id].shown && !covered id then {
       while !scene.trydelete w.bytes (u32 id) { flush w }
       deletes = deletes + 1
     }
   }
-  for id in 1..NODES + 1 {
+  for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp then {
-      sent[id] = Sent { }
+      sent[id] = Sent { n = scene.Node { kind = scene.Group } }
       free[freecount] = u16 id
       freecount = freecount + 1
     }
   }
   for s in 0..SLOTS { slots[s] = 0 }
-  for id in 1..NODES + 1 { if sent[id].live then insert sent[id].key (u32 id) }
+  for id in 1..sent.len { if sent[id].live then insert sent[id].key (u32 id) }
 }
 
 -- Whether an ancestor of node id goes in this sweep too.
@@ -1264,7 +1266,7 @@ fn frame w ref Window, body (fn) = {
   if revealkey != 0 then { for i in 0..count { if els[i].key == revealkey then revealing = i } }
   for i in 0..count { emit i }
   if dropped > 0 then {
-    for id in 1..NODES + 1 {
+    for id in 1..sent.len {
       if sent[id].live && sent[id].stamp == stamp && sent[id].shown && covered id then sent[id].shown = false
     }
     sweep w
@@ -1331,6 +1333,7 @@ fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
   mycell = int info.cell
   fontname = font.send (clone out)
   iconname = icons.send (clone out)
+  if sent.len == 0 then push sent Sent { n = scene.Node { kind = scene.Group } }
   freecount = 0
   var id = NODES
   while id >= 1 {
@@ -1386,7 +1389,7 @@ fn handle m scene.Msg = {
     }
   } else if kind == scene.KIND_SCROLLED then {
     let s = try decode scene.Scrolled m
-    if s.node >= 1 && int s.node <= NODES && sent[int s.node].live then {
+    if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
       sent[int s.node].n.scrollx = s.scrollx
       sent[int s.node].n.scrolly = s.scrolly
     }
@@ -1402,7 +1405,7 @@ fn handle m scene.Msg = {
 -- Of a node that went since: the button is up all the same.
 fn pointer p scene.Pointer = {
   let id = int p.node
-  if id < 1 || id > NODES || !sent[id].live then {
+  if id < 1 || id >= sent.len || !sent[id].live then {
     if p.what == scene.POINTER_UP && p.button == scene.BUTTON_LEFT && held != 0 then {
       held = 0
       changed = true

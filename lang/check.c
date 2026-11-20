@@ -47,36 +47,6 @@ int tok_eq(const struct checker* ck, uint32_t a, uint32_t b) {
     return x->len == y->len && memcmp(ck->u->src + x->off, ck->u->src + y->off, x->len) == 0;
 }
 
-/* The value of an integer literal, decimal or 0x. 0 when it overflows. */
-int tok_u64(const struct checker* ck, uint32_t tok, uint64_t* v) {
-    const struct tok* t = &ck->u->toks[tok];
-    const char*       s = ck->u->src + t->off;
-    uint64_t          x = 0;
-    if (t->len > 2 && s[0] == '0' && s[1] == 'x') {
-        for (uint32_t i = 2; i < t->len; i++) {
-            char     c = s[i];
-            uint64_t d =
-                c <= '9'   ? (uint64_t)(c - '0')
-                : c <= 'F' ? (uint64_t)(c - 'A' + 10)
-                           : (uint64_t)(c - 'a' + 10);
-            if (x >> 60) {
-                return 0;
-            }
-            x = x * 16 + d;
-        }
-    } else {
-        for (uint32_t i = 0; i < t->len; i++) {
-            uint64_t d = (uint64_t)(s[i] - '0');
-            if (x > (UINT64_MAX - d) / 10) {
-                return 0;
-            }
-            x = x * 10 + d;
-        }
-    }
-    *v = x;
-    return 1;
-}
-
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...) {
     struct out* err = ck->u->err;
     char        name[DEF_STR_MAX];
@@ -234,6 +204,15 @@ static void check_type_def(struct checker* ck, uint32_t d) {
             check_error(ck, 4, "Limit", "more than %u variants", VARIANTS_MAX);
             return;
         }
+        if (body->b) {
+            uint32_t tag = ck->u->nodes[v].d;
+            for (uint32_t p = body->a; p != v; p = ck->u->nodes[p].next) {
+                if (ck->u->nodes[p].d == tag) {
+                    check_error(ck, 8, "Type", "duplicate enum tag %u", tag);
+                    return;
+                }
+            }
+        }
         check_fields(ck, ck->u->nodes[v].a, 0);
     }
 }
@@ -336,6 +315,11 @@ static void check_global(struct checker* ck, uint32_t d) {
     const struct node* g = &ck->u->nodes[ck->defs[d].node];
     uint32_t           t = resolve_type(ck, g->a);
     ck->defs[d].type = t;
+    ck->defs[d].needs_init = t != TY_ERR && !global_has_zero(ck, t);
+    if (g->b == 0 && ck->defs[d].needs_init) {
+        char x[TYPE_STR_MAX];
+        check_error(ck, 9, "Missing", "%s has no zero value", type_str(ck, t, x));
+    }
     if (g->b == 0 || t == TY_ERR) {
         return;
     }

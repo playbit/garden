@@ -89,7 +89,7 @@ static int fold_literal(struct checker* ck, uint32_t n, uint32_t t, struct cval*
         return 1;
     }
     uint64_t mag = 0;
-    tok_u64(ck, at(ck, inner)->tok, &mag); /* the checker saw that it fits */
+    tok_u64(ck->u, at(ck, inner)->tok, &mag); /* the checker saw that it fits */
     if (type_is_float(t)) {
         out->f = negative ? -(double)mag : (double)mag;
     } else if (is_signed(t)) {
@@ -670,7 +670,7 @@ uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
     uint64_t v = 0;
     int      ok = 0;
     if (n != 0 && at(ck, n)->kind == N_INT) {
-        ok = tok_u64(ck, at(ck, n)->tok, &v);
+        ok = tok_u64(ck->u, at(ck, n)->tok, &v);
     } else if (n != 0 && at(ck, n)->kind == N_NAME && ck->u->toks[at(ck, n)->tok].kind == T_UPPER) {
         uint32_t d = names_lookup(ck, at(ck, n)->tok);
         if (d != 0 && ck->defs[d].kind == D_CONST) {
@@ -719,11 +719,12 @@ uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
 
 /* Bounded by the depth types nest through definitions; a type that holds
  * itself is reported by the stacks pass. Decision: the zero value of a type
- * is its all-zero bytes when those are a value of it, so an enum zeroes to
+ * is its all-zero bytes when those are a value of it. An ordinary enum zeroes to
  * its first variant with that variant's fields zero, whether or not the
  * variant has fields; a bare link has none, since 0 is no offset to a value
- * and the type has no None. */
-static int has_zero(struct checker* ck, uint32_t t, uint32_t depth) {
+ * and the type has no None. Globals without an initializer historically allow
+ * empty handles and links, but every live enum u32 still needs a zero tag. */
+static int has_zero(struct checker* ck, uint32_t t, uint32_t depth, int global) {
     const struct type* ty = &ck->types[t];
     if (depth > PARSE_DEPTH_MAX) {
         return 0;
@@ -747,22 +748,34 @@ static int has_zero(struct checker* ck, uint32_t t, uint32_t depth) {
         case TY_SLICE:  /* sixteen zero bytes, the empty slice (lang.md 3, "Slices") */
         case TY_PROG:   return 1;
         case TY_FIX:
-        case TY_PACKED: return has_zero(ck, ty->a, depth + 1);
+        case TY_PACKED: return has_zero(ck, ty->a, depth + 1, global);
         case TY_REC:
         case TY_ENUM:   {
             const struct node* body = at(ck, at(ck, ck->defs[ty->a].node)->a);
-            uint32_t           fields = body->kind == N_REC ? body->a : at(ck, body->a)->a;
+            if (type_is_enum_u32(ck, t)) {
+                for (uint32_t v = body->a; v != 0; v = at(ck, v)->next) {
+                    if (at(ck, v)->d == 0) {
+                        return 1;
+                    }
+                }
+                return 0;
+            }
+            uint32_t fields = body->kind == N_REC ? body->a : at(ck, body->a)->a;
             for (uint32_t p = fields; p != 0; p = at(ck, p)->next) {
-                if (!has_zero(ck, field_type(ck, p), depth + 1)) {
+                if (!has_zero(ck, field_type(ck, p), depth + 1, global)) {
                     return 0;
                 }
             }
             return 1;
         }
-        default: return 0;
+        default: return global;
     }
 }
 
 int type_has_zero(struct checker* ck, uint32_t t) {
-    return t != TY_ERR && has_zero(ck, t, 0);
+    return t != TY_ERR && has_zero(ck, t, 0, 0);
+}
+
+int global_has_zero(struct checker* ck, uint32_t t) {
+    return has_zero(ck, t, 0, 1);
 }

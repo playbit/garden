@@ -151,14 +151,9 @@ const RECORD_PAD u32 = 3
 
 type Record = rec size u32, kind u32, seq u64
 
-const NODE_GROUP u32 = 1
-const NODE_RECT u32 = 2
-const NODE_IMAGE u32 = 3
-const NODE_TEXT u32 = 4
-
--- The client of the cell a node names, drawn at its size, which is that
--- client's tile: the home's alone, one node a cell (cell/scene.h).
-const NODE_CELL u32 = 5
+-- The node kinds of cell/scene.h. Cell embeds the named client's tree
+-- at the node's size and is available only to the home.
+type NodeKind = enum u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5
 
 -- A node's flags: ANIMATE moves x, y and the scroll to the record's over
 -- duration by easing; INPUT has the node and its subtree take the pointer
@@ -176,7 +171,7 @@ const EASE_OUT u32 = 1
 type Node = rec
   id u32,
   parent u32,
-  kind u32,
+  kind NodeKind,
   order u32,
   x i32,
   y i32,

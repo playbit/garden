@@ -195,6 +195,36 @@ static void unexpected(struct parser* p, const char* expected) {
     }
 }
 
+/* The value of an integer literal, decimal or 0x. 0 when it overflows. */
+int tok_u64(const struct unit* u, uint32_t tok, uint64_t* v) {
+    const struct tok* t = &u->toks[tok];
+    const char*       s = u->src + t->off;
+    uint64_t          x = 0;
+    if (t->len > 2 && s[0] == '0' && s[1] == 'x') {
+        for (uint32_t i = 2; i < t->len; i++) {
+            char     c = s[i];
+            uint64_t d =
+                c <= '9'   ? (uint64_t)(c - '0')
+                : c <= 'F' ? (uint64_t)(c - 'A' + 10)
+                           : (uint64_t)(c - 'a' + 10);
+            if (x >> 60) {
+                return 0;
+            }
+            x = x * 16 + d;
+        }
+    } else {
+        for (uint32_t i = 0; i < t->len; i++) {
+            uint64_t d = (uint64_t)(s[i] - '0');
+            if (x > (UINT64_MAX - d) / 10) {
+                return 0;
+            }
+            x = x * 10 + d;
+        }
+    }
+    *v = x;
+    return 1;
+}
+
 /* ---- the cursor ------------------------------------------------------- */
 
 /* Gives the comments at the cursor to the current definition, or to the
@@ -658,11 +688,33 @@ static uint32_t parse_fn(struct parser* p, uint32_t d) {
     return d;
 }
 
-static uint32_t parse_variant(struct parser* p) {
+static uint32_t parse_variant(struct parser* p, int tagged, uint32_t index) {
     uint32_t v = node(p, N_VARIANT, p->pos);
     if (expect(p, T_UPPER, "a variant") == 0) {
         return 0;
     }
+    if (tagged) {
+        if (expect(p, T_HASH, "\"#\"") == 0) {
+            return 0;
+        }
+        uint32_t lit = expect(p, T_INT, "an unsigned integer tag");
+        uint64_t tag;
+        if (lit == 0) {
+            return 0;
+        }
+        if (!tok_u64(p->u, lit, &tag) || tag > UINT32_MAX) {
+            report_token(p, 10, "Literal", "", lit, " does not fit u32");
+            return 0;
+        }
+        if (kind(p) == T_LOWER) {
+            report(p, 1, "Unexpected", "enum u32 variants have no fields");
+            return 0;
+        }
+        p->u->nodes[v].b = node(p, N_INT, lit);
+        p->u->nodes[v].d = (uint32_t)tag;
+        return v;
+    }
+    p->u->nodes[v].d = index;
     uint32_t fields = 0;
     if (parse_params(p, &fields, 1) == 0) {
         return 0;
@@ -693,12 +745,25 @@ static uint32_t parse_type_def(struct parser* p, uint32_t d) {
         body = leaf(p, N_ENUM);
         uint32_t head = 0;
         uint32_t tail = 0;
+        int      tagged = tok_is_word(p, p->pos, "u32");
+        if (tagged) {
+            p->u->nodes[body].b = leaf(p, N_TPRIM);
+            if (kind(p) == T_SEMI && tok_at(p, p->pos)->len == 0) {
+                advance(p);
+            }
+        }
+        uint32_t index = 0;
         do {
-            uint32_t v = parse_variant(p);
+            uint32_t v = parse_variant(p, tagged, index++);
             if (v == 0) {
                 return 0;
             }
             append(p, &head, &tail, v);
+            if (kind(p) == T_SEMI && tok_at(p, p->pos)->len == 0
+                && kind_at(p, code_after(p, p->pos)) == T_BAR)
+            {
+                advance(p);
+            }
         } while (accept(p, T_BAR));
         p->u->nodes[body].a = head;
     } else {

@@ -418,22 +418,22 @@ fn walk -> bool = {
     let k = e.slot
     let i = node k (u32 e.id)
     let kind = nodes[i].n.kind
-    let most = if kind == @scene.NODE_TEXT then int nodes[i].n.textsize else 1
+    let most = if kind == u32 @scene.Text then int nodes[i].n.textsize else 1
     if count + most >= INSTANCES then return false
     let x = e.ox + int nodes[i].curx
     let y = e.oy + int nodes[i].cury
     dimmed = if e.dim then FLAG_DIM else 0
-    if kind == @scene.NODE_RECT then rect e.k x y i else if kind == @scene.NODE_IMAGE then image k e.k x y i else if kind == @scene.NODE_TEXT then text k e.k x y i
+    if kind == u32 @scene.Rect then rect e.k x y i else if kind == u32 @scene.Image then image k e.k x y i else if kind == u32 @scene.Text then text k e.k x y i
     var next = e
     next.id = nodes[i].nextsibling
     walks[sp - 1] = next
-    if kind == @scene.NODE_GROUP then {
+    if kind == u32 @scene.Group then {
       var cl = e.k
       if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h)
       walks[sp] = Walk { id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl, slot = k, dim = e.dim }
       sp = sp + 1
     }
-    if kind == @scene.NODE_CELL then {
+    if kind == u32 @scene.Cell then {
       let s = embedded k (u32 e.id)
       if s >= 0 then {
         walks[sp] = Walk { id = clients[s].rootfirst, ox = x, oy = y, k = clipto e.k x y (int nodes[i].n.w) (int nodes[i].n.h), slot = s, dim = e.dim || nodes[i].n.flags & @scene.NODE_DIM != 0 }

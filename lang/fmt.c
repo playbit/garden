@@ -937,15 +937,19 @@ static void fmt_fields(struct fmt* f, uint32_t fields, int broken) {
  * a "|" after each but the last: a variant ends a line, a "|" goes on. A
  * broken variant whose line still passes the width has its fields after
  * the first a line each, one deeper again, as a function's parameters. */
-static void fmt_variants(struct fmt* f, uint32_t variants, int broken) {
-    put_s(f, "enum");
-    for (uint32_t v = variants; v != 0; v = at(f, v)->next) {
+static void fmt_variants(struct fmt* f, const struct node* body, int broken) {
+    put_s(f, body->b ? "enum u32" : "enum");
+    for (uint32_t v = body->a; v != 0; v = at(f, v)->next) {
         if (broken) {
             newline(f, 1);
         } else {
             put_s(f, " ");
         }
         put_tok(f, at(f, v)->tok);
+        if (body->b) {
+            put_s(f, "#");
+            put_tok(f, at(f, at(f, v)->b)->tok);
+        }
         struct place p = here(f);
         fmt_params(f, at(f, v)->a, 0);
         if (broken && f->fit && col(f) + (at(f, v)->next != 0 ? 2 : 0) > f->width) {
@@ -982,10 +986,10 @@ static void fmt_type_def(struct fmt* f, const struct node* d, const char* name, 
     } else if (body->kind != N_ENUM) {
         fmt_type(f, d->a); /* a named type's structure */
     } else {
-        fmt_variants(f, body->a, 0);
+        fmt_variants(f, body, 0);
         if (f->fit && passes(f, p)) {
             back(f, p);
-            fmt_variants(f, body->a, 1);
+            fmt_variants(f, body, 1);
         }
     }
 }

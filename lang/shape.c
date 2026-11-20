@@ -109,11 +109,16 @@ static void node(struct shape* s, uint32_t t) {
                 byte(s, SCHEMA_REC);
                 fields(s, body->a);
             } else {
-                byte(s, SCHEMA_ENUM);
+                int tagged = type_is_enum_u32(s->ck, t);
+                byte(s, tagged ? SCHEMA_ENUM_U32 : SCHEMA_ENUM);
                 u16(s, count(nodes, body->a));
                 for (uint32_t v = body->a; v != 0 && !s->bad; v = nodes[v].next) {
                     name(s, nodes[v].tok);
-                    fields(s, nodes[v].a);
+                    if (tagged) {
+                        u32(s, nodes[v].d);
+                    } else {
+                        fields(s, nodes[v].a);
+                    }
                 }
             }
             s->open_count--;

@@ -41,8 +41,8 @@ enum node_kind {
      * "Namespaces and files"). */
     N_FREE,    /* tok = its first line, a = its lines (N_COMMENT) */
     N_REC,     /* a = fields (N_PARAM, each with a type) */
-    N_ENUM,    /* a = variants */
-    N_VARIANT, /* tok = constructor, a = fields (N_PARAM, each with a type) */
+    N_ENUM,    /* a = variants, b = u32 type node for an explicitly tagged enum */
+    N_VARIANT, /* tok = constructor, a = fields, b = N_INT of explicit tag or 0, d = numeric tag */
     N_PARAM,   /* tok = name, a = type, or 0 for a generic fn parameter;
                   b = a field's "in" name, a token, or 0 */
     N_ALIGN,   /* a = N_INT */
@@ -214,6 +214,7 @@ struct unit {
  * u->err in the format of lang.md section 5 and returns the error count;
  * after an error inside a definition it resumes at the next one. */
 uint32_t parse(struct unit* u);
+int      tok_u64(const struct unit* u, uint32_t tok, uint64_t* v);
 
 /* A chain of lower names, "a" or "a.b.c" as an N_NAME under N_FIELDs, turned
  * in place into a qualifier: a list of N_NAME. 0 when chain is not one, or
