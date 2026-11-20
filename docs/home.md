@@ -122,8 +122,9 @@ and no other face.
     "Reading"); a line still longer than the page, a long string the
     formatter cannot break, goes on in rows under it, indented four
     columns past its own indent and broken at a space; a namespace
-    lists its definitions in their order. An **inspector** 320 wide at
-    its right, or under it where the main area is narrower than 640,
+    lists its definitions in their order. Comments and code use a 16dp
+    line height. An **inspector** 320 wide at its right, or under it
+    where the main area is narrower than 640,
     gives the node's identity (source hash, and program hash for a
     function) and its edges, Refers to and Referred to by, and for a
     program and its `main` the cells that run it, each with Stop, and

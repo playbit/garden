@@ -648,13 +648,15 @@ fn prose s str = {
   while a < s.len {
     var b = a
     while b < s.len && s[b] != 10 { b = b + 1 }
-    if b > a then ui.para s[a..b] PROSE
+    if b > a then ui.paraheight s[a..b] PROSE LINEHEIGHT
     a = b + 1
   }
 }
 
 -- Black at 80%, premultiplied: a comment's prose.
 const PROSE u32 = 0xCC000000
+
+const LINEHEIGHT int = 16
 
 -- At the page's right, or under it, node e's identity and edges: its
 -- source hash and a function's program hash, what it refers to and what
@@ -776,7 +778,7 @@ fn codeline s str, base int, cols int = {
   loop {
     let room = if a == 0 then cols else cols - hang
     let b = if s.len - a <= room then s.len else breakat s a room (if a == 0 then lead else 0)
-    ui.open ui.Box { row = true, h = look.ROW, across = ui.CENTER }
+    ui.open ui.Box { row = true, h = LINEHEIGHT, across = ui.CENTER }
     if a > 0 then ui.box ui.Box { w = hang * ui.font.CELLW }
     codepiece s a b base
     ui.close ()

@@ -29,6 +29,7 @@
 --     ui.rule color u32              a line one unit thick across the open box
 --     ui.text s str, color u32       a line of text, as wide as it is long
 --     ui.para s str, color u32       text wrapped to the width it is given (FILL)
+--     ui.paraheight s str, color u32, lineheight int   the same with a given line height
 --     ui.cut s str, color u32, along int   a line of text as wide as its parent leaves
 --                                    (FILL), cut with "..." when longer, placed
 --                                    along it at START, CENTER or END
@@ -217,6 +218,7 @@ type El = rec
   off int,
   len int,
   wrap bool,
+  lineheight int,
   cut bool,
   caret int,
   color u32,
@@ -300,7 +302,7 @@ fn add kind int -> int = {
   els[p].kids = els[p].kids + 1
   let k = if haskey then mix els[p].key (nextkey ^ 0x8000000000000000) else mix els[p].key (u64 els[p].kids)
   haskey = false
-  els[count] = El { kind = kind, parent = p, key = k }
+  els[count] = El { kind = kind, parent = p, key = k, lineheight = font.CELLH }
   count = count + 1
   count - 1
 }
@@ -361,12 +363,16 @@ fn text s str, color u32 = {
 
 -- A paragraph: text as wide as its parent lets it be, wrapped at spaces
 -- to that width, a word longer than a line broken where the line ends.
-fn para s str, color u32 = {
+fn para s str, color u32 = paraheight s color font.CELLH
+
+-- A paragraph with each line at least as tall as the font cell.
+fn paraheight s str, color u32, lineheight int = {
   let i = add TEXT
   if i < 0 then return
   intern i s
   els[i].color = color
   els[i].wrap = true
+  els[i].lineheight = max font.CELLH lineheight
   els[i].b.w = FILL
 }
 
@@ -686,7 +692,7 @@ fn widthof i int = {
 
 fn hugh i int = {
   let kind = els[i].kind
-  if kind == TEXT then els[i].hh = textlines i * font.CELLH else if kind == ICON then els[i].hh = icons.SIZE else {
+  if kind == TEXT then els[i].hh = textlines i * els[i].lineheight else if kind == ICON then els[i].hh = icons.SIZE else {
     let inner = if els[i].b.row then els[i].ch else els[i].ch + gaps i
     els[i].hh = base els[i].b.h (inner + 2 * padh i)
   }
@@ -1151,6 +1157,8 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     if past > 0 then x = x0 - i32 ((past + font.CELLW - 1) / font.CELLW * font.CELLW)
   }
   let cols = columns i
+  let lineheight = els[i].lineheight
+  let top = y + i32 ((lineheight - font.CELLH) / 2)
   var s = els[i].off
   let e = s + els[i].len
   var line = 0
@@ -1160,7 +1168,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     var piece = 0
     while c < end {
       let n = min 256 (end - c)
-      let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 ((c - s) * font.CELLW), y = y + i32 (line * font.CELLH), color = els[i].color, resource = fontname }
+      let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 ((c - s) * font.CELLW), y = top + i32 (line * lineheight), color = els[i].color, resource = fontname }
       queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n
       c = c + n
       piece = piece + 1
