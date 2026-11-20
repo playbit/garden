@@ -44,6 +44,7 @@
 #define LINUX_NR_execve                 221
 #define LINUX_NR_munmap                 215
 #define LINUX_NR_mmap                   222
+#define LINUX_NR_mincore                232
 #define LINUX_NR_madvise                233
 #define LINUX_NR_prlimit64              261
 #define LINUX_NR_getrandom              278
@@ -370,6 +371,11 @@ static inline int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count) 
 
 static inline int64_t linux_munmap(void* addr, uint64_t len) {
     return linux_call6(LINUX_NR_munmap, (int64_t)(uintptr_t)addr, (int64_t)len, 0, 0, 0, 0);
+}
+
+/* mincore(2): one byte per host page, bit zero set when resident. */
+static inline int64_t linux_mincore(const void* addr, uint64_t len, uint8_t* resident) {
+    return linux_call6(LINUX_NR_mincore, (intptr_t)addr, (int64_t)len, (intptr_t)resident, 0, 0, 0);
 }
 
 /* Advice on a range of pages: with LINUX_MADV_DONTNEED the kernel drops them,
