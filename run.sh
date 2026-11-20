@@ -3,9 +3,13 @@ set -eu
 cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
-if [ $# -eq 0 ]; then
-  echo "usage: $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..." >&2
-  exit 1
+if [ "${1-}" = --help ]; then
+  echo "usage: $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
+  exit 0
+elif [ $# -eq 0 ]; then
+  set -- display=1 agent=1 compositor=0 gateway=1 source=2 home=3 gpu=4 \
+    _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/source.bin \
+    _build/apps/home.g.bin _build/apps/gpu.bin
 fi
 
 # name=value words are sv's options (fork=<cell>, docs/m2.md 5) and go

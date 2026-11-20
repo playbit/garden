@@ -56,6 +56,10 @@ diagnosis](vzrun.md#8-the-time-port).
 
 ## Choose a run
 
+Run `./run.sh` to open Garden Home in a window. It boots init, the compositor,
+gateway, source, Home, and GPU cells, with the agent port available to
+`_build/garden`.
+
 Put options before binaries. Each binary starts one cell. Role indices count
 binaries from zero. When a role is named, `run.sh` adds init last and init
 wires the named cells. With no role, two test binaries can talk directly over
