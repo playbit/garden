@@ -55,20 +55,21 @@ static void cell_out_flush(struct cell* c) {
     }
 }
 
-/* The cell did something it may not do. Registers, then out: a cell's
- * fault ends the run (docs/m1.md 1.2). */
-static _Noreturn void cell_dead(struct cell* c, const char* why) {
+/* A bad CQ can be discovered by the thread delivering to a running cell.
+ * Its own thread stops the task before releasing any of its grants. */
+void cell_dead(struct cell* c, const char* why) {
     cell_out_flush(c);
     say(c, "terminated: ");
     print_str(SV_STDERR, why);
     print_str(SV_STDERR, "\n");
-    if (c->vm_made) { /* a cell that ended with a large mapping has none (cell_finish) */
-        vm_dump_regs(&c->vm);
-    }
     if (c == sv_init_cell) {
         sv_init_dead(); /* a root's init: the restart, or the power off saying which */
+        sv_exit(SV_EXIT_CELL_DEAD);
     }
-    sv_exit(SV_EXIT_CELL_DEAD);
+    if (!c->stopping && sv_cell_stop(c->index) < 0) {
+        sv_die("bug: a live cell with a protocol fault could not be stopped");
+    }
+    c->stopping = 2;
 }
 
 /* "sv: <path>: " and what follows, then the end: a binary sv cannot load
@@ -169,7 +170,6 @@ static void write_boot_state(struct cell* c) {
     boot->ram_size = SYS_CELL_RAM_SIZE;
     boot->ring_ipa = SYS_RING_IPA;
     boot->ring_size = SYS_RING_SIZE;
-    boot->doorbell_ipa = SYS_DOORBELL_IPA;
     boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
     boot->heap = 0;     /* cell_set_heap, before the cell runs */
     boot->store = 0;    /* cell_set_store, likewise */
@@ -194,9 +194,8 @@ static void write_boot_state(struct cell* c) {
 enum start_cause {
     START_TABLE,  /* the chunk of the cells' table that holds the slot */
     START_THREAD, /* the slot's thread */
-    START_RAM,    /* the slot's RAM: its memory, its place in the VM, its pages' return */
-    START_VM,
-    START_VCPU,
+    START_RAM,    /* the backing for the slot's RAM */
+    START_TASK,   /* the sealed process and its initial grants */
     START_CAUSES,
 };
 static struct {
@@ -221,44 +220,14 @@ int64_t cell_table_refused(const char* call, int64_t err) {
 static enum start_cause cause_of(enum vm_part part) {
     switch (part) {
         case VM_PART_RAM:  return START_RAM;
-        case VM_PART_VM:   return START_VM;
-        case VM_PART_VCPU: return START_VCPU;
+        case VM_PART_TASK: return START_TASK;
     }
-    sv_die("bug: a VM's part that is none");
+    sv_die("bug: unknown cell start refusal");
 }
 
-/* What backs a slot's RAM, the host's huge pages or its small ones
- * (sv/vm.h, vm_ram_alloc; docs/measurements/cell-ram-small-pages.md). A
- * huge page is one nested fault for 2 MiB where small pages are 512, at
- * 29 us each on the Mac; and it is 2 MiB of the host's memory for one byte
- * touched: a cell that waits is 6 MiB of them with the runtime zeroing
- * .bss, 4 without, for a few hundred KiB it touched.
- *
- * The first CELL_HUGE_SLOTS slots, the eight a line may boot, keep the
- * host's policy, huge pages throughout. They are where the system's own
- * cells run and the first programs after them, since a start takes the
- * lowest free slot: few, and the ones whose first touches a person waits
- * for. With small pages under them the first frame of a program loaded
- * into a desktop came 10 to 25 ms later, the compositor, the gateway and
- * init each taking a fault a page for what the load had them touch.
- *
- * Every slot after them has the two ends of its RAM on small pages, and
- * huge ones between: small where every cell touches a little and most
- * touch no more, huge where a cell that uses its RAM goes on to.
- *
- * The first two blocks, 4 MiB: the binary; .bss, 2 MiB of it the
- * runtime's, most of that tables it fills as the program maps things; and
- * the start of the page pool, which the runtime hands out lowest page
- * first (cell/stack.c), so that the first 2 MiB or so of a program's data
- * stacks are here.
- *
- * The last block: the native stack, the completion queue, the boot info
- * and the ring (cell/sys.h), of which a cell that waits has touched a
- * few pages.
- *
- * A cell that waits in such a slot costs the host 0.40 to 0.44 MiB
- * (docs/measurements/gc-sections.md), and one that fills its RAM pays the
- * small pages' faults for these 6 MiB at the most, 45 ms of them, once. */
+/* The first eight slots use the host's huge-page policy. Later slots keep
+ * the first 4 MiB (binary, .bss and initial stack pages) and the last
+ * 2 MiB (native stack and ring) on small pages in sv. */
 #define CELL_RAM_SMALL_HEAD (2 * SYS_BLOCK_SIZE)
 #define CELL_RAM_SMALL_TAIL SYS_BLOCK_SIZE
 _Static_assert(
@@ -268,43 +237,14 @@ _Static_assert(
     CELL_RAM_SMALL_HEAD + CELL_RAM_SMALL_TAIL < CELL_RAM_OWN,
     "a cell's RAM has blocks between its small-page ends");
 
-/* The slot's RAM, once, and a VM made afresh on it with its vCPU at the
- * entry point: every host call a cell's making needs but its thread's,
- * before anything of the cell is written, so that a refusal (-1, with
- * *why) leaves a free slot free with nothing to take back. The RAM, once
- * the slot has it, stays the slot's as its thread does, no page of it
- * touched; the VM is made whole or not at all (sv/vm.h, vm_make).
- *
- * A slot whose last cell left a VM: that VM goes and a new one takes the
- * slot's RAM, as a first boot does (sv/vm.h, vm_destroy). The RAM's pages
- * go first: the next cell's touches fault in zero pages, where a memset
- * would back every page of the first GiB, and of 64 MiB took 30 ms. They
- * went where the last cell ended (cell_ended), for the machine's memory;
- * this call is what a new cell's zero RAM rests on, whatever was written
- * there since, and finds nothing to drop when nothing was. A refusal of
- * the madvise leaves the last cell's VM and pages for the next start to
- * try again; one after it leaves the slot with clean RAM and no VM, which
- * vm_made says. The end of the old VM is not a thing the host gives: when
- * it fails, sv ends.
- *
- * A slot whose last cell's RAM went past its first GiB has no VM either:
- * that cell's VM ended with it, before its pages went (cell_ended). Its
- * first GiB's pages were dropped there and its extents unmapped, and no
- * call here drops them again, so that slot's zero RAM rests on the end's
- * madvise and on nothing writing a slot's RAM between a cell's end and
- * the next start: sv writes a cell's RAM for a cell that runs or waits
- * and at its preparing, and for no other.
- *
- * Either way the RAM a cell is written into is zero, every byte: new from
- * the host, dropped here, or dropped at the last cell's end. The cell
- * counts on it for all that its binary and its boot state do not cover,
- * its .bss first (cell/sys.h, SYS_CELL_RAM_SIZE), so no path may hand a
- * slot's RAM on as it was. */
+/* A fresh sealed task uses the slot's backing. The previous cell's end
+ * reaped its task and discarded the backing pages. A failed start leaves
+ * an empty slot and never exposes pages of the previous cell. */
 static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) {
+    if (c->vm_made) {
+        sv_die("a free slot still has a running task");
+    }
     if (c->ram == NULL) {
-        if (c->vm_made) {
-            sv_die("bug: a slot with a VM and no RAM");
-        }
         int      huge = c->index < CELL_HUGE_SLOTS; /* a line's slot: the host's policy */
         uint64_t head = huge ? 0 : CELL_RAM_SMALL_HEAD;
         uint64_t tail = huge ? 0 : CELL_RAM_SMALL_TAIL;
@@ -312,21 +252,7 @@ static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) 
             return -1;
         }
     }
-    if (c->vm_made) {
-        int64_t r =
-            vm_refuse() ? -LINUX_ENOMEM : linux_madvise(c->ram, CELL_RAM_OWN, LINUX_MADV_DONTNEED);
-        if (r < 0) {
-            why->part = VM_PART_RAM;
-            why->call = "madvise of a slot's RAM (CONFIG_ADVISE_SYSCALLS?)";
-            why->err = r;
-            return -1;
-        }
-        if (vm_destroy(&c->vm) < 0) {
-            sv_exit(SV_EXIT_SV_ERROR);
-        }
-        c->vm_made = 0;
-    }
-    if (blocks < CELL_RAM_START_LEAST || blocks > SYS_RAM_BLOCKS_MAX) {
+    if (blocks < SYS_RAM_START_LEAST || blocks > SYS_RAM_BLOCKS_MAX) {
         sv_die("bug: a start's blocks of RAM out of their range");
     }
     /* The start's blocks and the boot state, the two parts of RAM a cell
@@ -335,13 +261,11 @@ static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) 
      * main, and the native stack, the CQ, the boot info and the ring. */
     const struct vm_region regions[2] = {
         {
-            .slot = CELL_RAM_MEMSLOT,
             .ipa = SYS_CELL_RAM_IPA,
             .size = (uint64_t)blocks * SYS_BLOCK_SIZE,
             .host = c->ram,
         },
         {
-            .slot = 0,
             .ipa = SYS_STACK_BOTTOM,
             .size = SYS_BOOT_END - SYS_STACK_BOTTOM,
             .host = c->ram + (SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA),
@@ -355,7 +279,7 @@ static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) 
 }
 
 /* A cell's state as it is before it runs; what belongs to the slot (the
- * VM, the RAM, the thread, its wake word) is left alone. */
+ * backing, the supervisor thread, its wake word) is left alone. */
 static void fresh_state(struct cell* c, uint32_t index) {
     if (c->index != index || c->stack == NULL || c->windows == NULL) {
         sv_die("bug: a cell in a slot that was not made, or made with another index");
@@ -402,19 +326,22 @@ static void fresh_state(struct cell* c, uint32_t index) {
             "holders' slots");
     }
     cap_table_init(&c->caps);
-    if (c->ram_blocks != 0) {
-        sv_die("bug: a cell made in a slot whose last cell's RAM is charged still");
+    if (c->ram_blocks != 0 || c->stack_pages != 0) {
+        sv_die(
+            "bug: a cell made in a slot whose last cell's RAM or stack aliases are charged still");
     }
     if (c->ram_owed != 0) {
         sv_die("bug: a cell made in a slot whose last cell's RAM is owed still");
     }
     if (c->vm_busy || c->windows_unsettled) {
-        sv_die("bug: a cell made in a slot whose VM is busy, or whose windows are unsettled");
+        sv_die(
+            "bug: a cell made in a slot whose task mapping is busy, or whose windows are "
+            "unsettled");
     }
     if (c->large_maps != 0) {
         sv_die("bug: a cell made in a slot whose last cell's large mappings are counted still");
     }
-    c->ram_start = 0; /* the start's, after its VM: cell_create and cell_prepare */
+    c->ram_start = 0; /* the start's, after mapping RAM: cell_create and cell_prepare */
     c->ram_next = 0;
     memset(c->ram_whole, 0, sizeof c->ram_whole);
     for (uint32_t e = 0; e < CELL_RAM_EXTENTS; e++) {
@@ -423,7 +350,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
         }
     }
     c->ram_refused = false;
-    memset(c->memslot_used, 0, sizeof c->memslot_used);
+    c->memory_maps = 0;
     c->window_next = SYS_WINDOW_IPA;
     c->snapshot = 0;
     c->tx_unflushed = 0;
@@ -438,7 +365,6 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->input_tail = 0;
     c->input_dropped = 0;
     memset(c->display_ipa, 0, sizeof c->display_ipa);
-    memset(c->display_memslot, 0, sizeof c->display_memslot);
 }
 
 /* What a start's caller read of the binary (cell_binary_blocks) and passes
@@ -446,9 +372,8 @@ static void fresh_state(struct cell* c, uint32_t index) {
  * blocks that hold it too. */
 static void start_check(uint32_t binary_object, uint64_t binary_size, uint32_t blocks) {
     const struct object* binary = object_at(binary_object);
-    if (binary->kind != SYS_OBJ_MEMORY || binary_size > binary->size
-        || blocks < CELL_RAM_START_LEAST || blocks > SYS_RAM_BLOCKS_MAX
-        || binary_size > (uint64_t)blocks * SYS_BLOCK_SIZE)
+    if (binary->kind != SYS_OBJ_MEMORY || binary_size > binary->size || blocks < SYS_RAM_START_LEAST
+        || blocks > SYS_RAM_BLOCKS_MAX || binary_size > (uint64_t)blocks * SYS_BLOCK_SIZE)
     {
         sv_die("bug: a start of a binary that is no Memory object, or not within its blocks");
     }
@@ -499,7 +424,7 @@ uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32
     if (flags != NULL) {
         *flags = given;
     }
-    return word < CELL_RAM_START_LEAST ? CELL_RAM_START_LEAST : (uint32_t)word;
+    return word < SYS_RAM_START_LEAST ? SYS_RAM_START_LEAST : (uint32_t)word;
 }
 
 int64_t cell_prepare(
@@ -559,6 +484,7 @@ void cell_set_discard(struct cell* c) {
 
 void cell_set_heap(struct cell* c, int64_t handle) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
+    c->heap_handle = (uint64_t)handle;
     boot->heap = (uint64_t)handle;
 }
 
@@ -581,13 +507,13 @@ void cell_set_boot_cap(struct cell* c, int64_t handle) {
 }
 
 static const char* esr_class_name(uint64_t esr) {
-    switch ((esr >> 26) & 0x3f) { /* ESR_EL1.EC */
+    switch ((esr >> 26) & 0x3f) { /* Arm ARM, ESR_EL1.EC: exceptions from EL0. */
         case 0x00: return "unknown reason";
         case 0x0e: return "illegal execution state";
         case 0x18: return "trapped system register access";
-        case 0x21: return "instruction abort, current EL";
+        case 0x20: return "instruction abort, lower EL";
         case 0x22: return "PC alignment fault";
-        case 0x25: return "data abort, current EL";
+        case 0x24: return "data abort, lower EL";
         case 0x26: return "SP alignment fault";
         case 0x2f: return "SError";
         case 0x3c: return "BRK instruction";
@@ -629,7 +555,6 @@ static void           cap_release(uint32_t object, uint32_t rights);
 static void           discard_run(void);
 static void           untakeable_discard(void);
 static void           untakeable_check(void);
-static void           memslot_give(struct cell* c, uint32_t id);
 static void           lend_finish(struct cell* c);
 static struct object* cell_object_of(const struct cell* c);
 static void           cell_tell(struct object* o);
@@ -655,52 +580,37 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
-/* The Display's frame buffers leave c's window region, the memslots given
- * back: when the cell ends, and when its last capability to the Display
- * with WRITE leaves its table, as a Memory object's mapping goes with its
- * capability (cell/sys.h, CAP_DROP). A later DISPLAY_MAP maps them anew. */
+/* The Display's frame buffers leave c's window region, when their grants end: when the cell ends,
+ * and when its last capability to the Display with WRITE leaves its table, as a Memory object's
+ * mapping goes with its capability (cell/sys.h, CAP_DROP). A later DISPLAY_MAP maps them anew. */
 static void display_unmap(struct cell* c) {
     for (uint32_t i = 0; i < 2; i++) {
         if (c->display_ipa[i] != 0) {
-            /* A cell that ended with large mappings lost its VM first, and
-             * its memslots with it (cell_finish). */
-            if (c->vm_made && vm_unmap(&c->vm, c->display_memslot[i]) < 0) {
-                sv_die("cannot unmap a cell's frame buffer");
+            /* Task exit also releases both frame buffers (cell_finish). */
+            if (c->vm_made && task_unmap(c->vm.pidfd, c->display_ipa[i], display_buffer_size()) < 0)
+            {
+                cell_dead(c, "could not revoke a frame buffer");
             }
-            memslot_give(c, c->display_memslot[i]);
+            c->memory_maps--;
             c->display_ipa[i] = 0;
-            c->display_memslot[i] = 0;
         }
     }
 }
 
-/* Whether k is a Memory capability whose mapping the cell's VM has a
- * memslot for, of an object of a block or more, one that is a mapping of
- * sv's own (sv/cap.h, struct object): a memslot whose end costs by what
- * the cell touched of it, 40 to 110 ms a GiB
- * (docs/measurements/memory-large.md). */
+/* A mapped Memory object with a separate backing extent. Large unmaps can
+ * take time proportional to the resident pages and run outside sv's lock. */
 static int mapping_large(const struct cap* k) {
     if (k->generation == 0 || k->mapped_ipa == 0) {
         return 0;
     }
-    /* mapped_ipa and memslot are a Memory capability's: in a slot of
+    /* mapped_ipa and unmapped are a Memory capability's: in a slot of
      * another kind the same bytes are that kind's own (struct cap), so
      * the kind is asked before they are believed. */
     const struct object* o = object_at(k->object);
-    return o->kind == SYS_OBJ_MEMORY && (k->memslot & CAP_MEMSLOT_GONE) == 0 && o->mapping != NULL;
+    return o->kind == SYS_OBJ_MEMORY && !k->unmapped && o->mapping != NULL;
 }
 
-/* The space windows with a memslot that a cell may end with before its
- * VM goes first (cell_finish): four, whose deletions are about 0.3 ms at
- * some 70 us each, where a VM's end is 0.2 to 0.4 ms, and 14 to 15 the
- * first in a boot (docs/measurements/ram-end.md, block-cache.md). Most
- * cells have two, the blocks 0 of their heap and their default store, and
- * end as they did. A cell that read a space of 2,048 blocks the block
- * pool kept, which the pool sized by the machine lets it, would hold the
- * lock about 150 ms at its end by the windows alone, by that rate. */
-#define CELL_WINDOWS_VM_FIRST 4
-
-/* Whether c holds such a mapping, its memslot there or deleted ahead of
+/* Whether c holds such a mapping, its grant live or revoked ahead of
  * an op: counted (sv/cell.h, large_maps), so that a cell's end, every op
  * that takes a capability out of a table and every turn of a lend ask
  * without a walk of the table. */
@@ -722,6 +632,17 @@ static int maps_large(const struct cell* c) {
  * after it in the turn delivers to init, so a slot whose exit is owed is
  * not made free under the turn that ended its cell (cell_turn checks). */
 static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
+    /* Keep the cell live and its backing charged until Linux has retired
+     * its page tables. A neighbor can ring while a large task is reaped.
+     * Other threads defer this task's grants until its windows are gone. */
+    if (!c->vm_made || c->vm_busy) {
+        sv_die("bug: ending a cell without an idle task");
+    }
+    cell_handoff_off();
+    space_vm_busy(c, true);
+    sv_unlock();
+    vm_reap(&c->vm);
+    sv_lock();
     sv_cell_state_set(c, CELL_DONE);
     c->exit_code = code;
     lend_finish(c);
@@ -731,34 +652,13 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
         o->code = code;
         cell_tell(o);
     }
-    /* A cell that maps a Memory object of a block or more, or whose space
-     * windows have more memslots than CELL_WINDOWS_VM_FIRST: its VM goes
-     * before its windows and its capabilities, and their memslots with
-     * it. Deleting a memslot the cell touched is 40 to 110 ms a GiB of
-     * it, in this hold of the lock (docs/measurements/memory-large.md),
-     * a window's about 70 us, where a VM's end frees the tables
-     * without a visit to their entries, 0.2 to 0.4 ms whatever it mapped.
-     * It costs nothing more: the slot's next start ends the last cell's
-     * VM and makes its own (slot_vm), so the end is this one's sooner;
-     * the boot's first VM end, 14 to 15 ms, is then this cell's, where it
-     * was the slot's next start's (docs/measurements/ram-end.md).
-     * Its vCPU is out of KVM_RUN: the cell is done, and the thread that
-     * ends it is the one that served it. Nothing of the VM is used from
-     * here: window_memslot_set, cap_leave and display_unmap look at
-     * vm_made, and cell_ended, which ends the VM of a cell whose RAM went
-     * past its first GiB, finds it gone. Decision: these cells and those,
-     * and not every cell, whose VM could end with it the same way: a cell
-     * with none of them ends as it did, its VM at the slot's next
-     * start. */
-    if (c->vm_made && (maps_large(c) || space_memslots(c) > CELL_WINDOWS_VM_FIRST)) {
-        if (vm_destroy(&c->vm) < 0) {
-            sv_exit(SV_EXIT_SV_ERROR);
-        }
-        c->vm_made = 0;
-    }
+    /* Nothing from this task may access a grant once it is released. */
+    vm_destroy(&c->vm);
+    c->vm_made = 0;
     space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
                            /* until a space's last capability goes, or its last but   */
                            /* the replicator's, below (cap_release)                   */
+    space_vm_busy(c, false);
     if (c->snapshot) {
         space_snapshot(c);
     }
@@ -805,6 +705,7 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
 static int64_t op_panic(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(c, s->a, SYS_FAULT_SIZE)) {
         cell_dead(c, "PANIC record out of bounds");
+        return SYS_E_BOUNDS;
     }
     struct sys_fault f;
     memcpy(&f, cell_ram_at(c, s->a), sizeof f); /* a copy: the cell's memory is untrusted */
@@ -841,52 +742,23 @@ static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     return h;
 }
 
-/* A free memslot id of the cell's VM for a mapping, taken; 0 for none,
- * which the caller refuses with SYS_E_FULL. Decision 18 of docs/mailbox.md
- * 13: an id is given back at the unmap, so a clone, map, drop loop never
- * runs sv out of ids. */
-static uint32_t memslot_take(struct cell* c) {
-    for (uint32_t i = 1; i < CELL_MEMSLOTS_MAX; i++) { /* Bound: the ids */
-        uint64_t bit = (uint64_t)1 << (i % 64);
-        if ((c->memslot_used[i / 64] & bit) == 0) {
-            c->memslot_used[i / 64] |= bit;
-            return i;
-        }
-    }
-    return 0;
+static uint64_t memory_map_size(const struct object* o) {
+    return (o->size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
 }
 
-/* The id back, after its unmap. */
-static void memslot_give(struct cell* c, uint32_t id) {
-    uint64_t bit = (uint64_t)1 << (id % 64);
-    if (id == 0 || id >= CELL_MEMSLOTS_MAX || (c->memslot_used[id / 64] & bit) == 0) {
-        sv_die("bug: a memslot given back that was not taken");
-    }
-    c->memslot_used[id / 64] &= ~bit;
-}
-
-/* Where a mapping of span bytes of host memory at host goes in c's window
- * region: the next free IPA, and for a mapping of a block or more the next
- * one that agrees with host modulo the block, 2 MiB. KVM maps a 2 MiB
- * page of the host's as one stage-2 block only where the memslot's
- * guest_phys_addr and userspace_addr agree in their lower 21 bits and the
- * block lies inside the memslot (Documentation/virt/kvm/api.rst 4.35,
- * KVM_SET_USER_MEMORY_REGION; arch/arm64/kvm/mmu.c,
- * fault_supports_stage2_huge_mapping); a cell's first touch of the mapping
- * is then one fault per block where it is 512
- * (docs/measurements/memory-object-blocks.md). A smaller mapping holds no block
- * and takes the next IPA as it is. The IPAs skipped, less than a block,
- * are not handed out. 0 when the window region has no room for it. */
+/* Preserve the backing offset within a 2 MiB block for large grants, so
+ * Linux can use aligned huge-page mappings. The window grows monotonically
+ * and returns 0 when the requested mapping would pass its end. */
 static uint64_t window_place(const struct cell* c, const uint8_t* host, uint64_t span) {
     const uint64_t end = SYS_WINDOW_IPA + SYS_WINDOW_SIZE;
     uint64_t       ipa = c->window_next;
-    if (ipa < SYS_WINDOW_IPA || ipa > end || ipa % SYS_MEMSLOT_ALIGN != 0) {
+    if (ipa < SYS_WINDOW_IPA || ipa > end || ipa % SYS_MAP_ALIGN != 0) {
         sv_die("bug: a cell's next window IPA is outside its window region");
     }
     if (span >= SYS_BLOCK_SIZE) {
         /* Unsigned and modulo 2^64, a multiple of the block: the distance
          * up from ipa to the next address with host's offset in a block.
-         * Both are multiples of SYS_MEMSLOT_ALIGN, so the IPA stays one. */
+         * Both are multiples of SYS_MAP_ALIGN, so the IPA stays one. */
         ipa += ((uint64_t)(uintptr_t)host - ipa) & (SYS_BLOCK_SIZE - 1);
     }
     /* ipa <= end + SYS_BLOCK_SIZE: no overflow. */
@@ -897,7 +769,7 @@ static uint64_t window_place(const struct cell* c, const uint8_t* host, uint64_t
 }
 
 /* MEM_MAP: the object behind a becomes visible at an IPA in the window, as a
- * memslot with the capability's rights; size and rights are written at b for
+ * shared mapping with the capability's rights; size and rights are written at b for
  * the cell runtime. A handle already mapped gets its IPA again. */
 static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
     if ((s->c | s->d | s->e | s->f) != 0) {
@@ -912,21 +784,20 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
     }
     struct object* o = object_at(cap->object);
     if (cap->mapped_ipa == 0) {
-        uint64_t span = (o->size + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
+        uint64_t span = (o->size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
         uint64_t ipa = window_place(c, o->host, span);
         if (ipa == 0) {
             return SYS_E_FULL;
         }
-        uint32_t slot = memslot_take(c);
-        if (slot == 0) {
+        if (c->memory_maps == CELL_MEMORY_MAPS_MAX) {
             return SYS_E_FULL;
         }
         int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
-        if (vm_map(&c->vm, slot, ipa, span, o->host, writable) < 0) {
-            sv_die("cannot map a Memory object into a cell");
+        if (task_map(c->vm.pidfd, ipa, span, o->host, writable ? 3 : 1) < 0) {
+            return SYS_E_FULL;
         }
         cap->mapped_ipa = ipa;
-        cap->memslot = slot;
+        c->memory_maps++;
         c->large_maps += o->mapping != NULL; /* at most the table's slots */
         c->window_next = ipa + span;
     }
@@ -936,78 +807,16 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
 }
 
 /* ---- The hand-off (docs/m3.md 2) ---------------------------------------
- * A cell that sends and waits in one doorbell, to a cell that waits for
- * the message, makes a call in all but name, and what its round trip
- * costs beyond two exits is two wakes of a thread asleep on another CPU
- * (docs/measurements/hand-off.md). So when a doorbell ends with its
- * cell parked in WAIT, having made exactly one other cell runnable, the
- * thread that served it neither wakes that cell's thread nor sleeps: it
- * runs that cell's vCPU itself (lend_turn), until that cell is not
- * runnable, its own cell has an event, or either is stopped. KVM lets any
- * thread of the process run a vCPU (cell_run). No cell can tell: which
- * host thread runs a vCPU is in no capability, no event and no snapshot
- * (docs/concurrency.md 2), and MSG_SEND and WAIT mean what they meant.
+ * When a final WAIT parks its cell and that doorbell made exactly one peer
+ * runnable, its supervisor thread can serve the peer's next turn directly.
+ * Execution stays in the peer's own Linux task. A third party can wake the
+ * lender using the borrowed task's eventfd. A hand-off never chains.
  *
- * While a doorbell is served, handoff_from is its cell, when that cell
- * may lend its thread and the doorbell's last slot is a WAIT, and
- * handoff_to the one cell the doorbell has made runnable so far, its wake
- * put off to the doorbell's end (serve). Under the lock, as everything
- * here; a doorbell is served in one hold of it, but for a COMMIT with
- * SYNC, which lets go of it while the drive syncs (sv_flush_wait) and
- * gives the doorbell's hand-off up first (cell_handoff_off).
- *
- * Decision: always on, no option. An option nobody sets is a path nobody
- * runs, and one that is set leaves the other unrun (AGENTS.md 2.2); a cell
- * cannot observe the difference, so a program has nothing to choose. And
- * nothing changes for a doorbell that does not end in a WAIT slot: every
- * wake is made where it was made before, and what the doorbell costs more
- * is a look at its last slot (tests/hello and tests/ping with tests/pong,
- * unchanged: docs/measurements/hand-off.md).
- *
- * Decision: exactly one. A doorbell that made two cells runnable is a
- * fan-out, not a call: both wake on their own threads and run in
- * parallel, and the sender's thread sleeps, as before.
- *
- * Decision: no chain. A cell on a borrowed thread does not lend it, and a
- * cell that lends its thread is never borrowed: the thread under a
- * borrowed vCPU is another cell's, which takes it back with one kick, and
- * a chain would make that kick a walk.
- *
- * Decision: the Display's holder neither lends nor borrows (lend_allowed).
- * A thread's policy belongs to its cell: the holder's is SCHED_FIFO
- * (sv_thread_policy, docs/m4.md 2), every other the default, whatever
- * vCPU it runs, but from a memslot's call to the end of that hold of the
- * lock (sv/vm_kvm.c, memslot_set), in which no vCPU runs. The holder's
- * thread in a client's vCPU would run the client's code above every other
- * cell for as long as the client computes; the holder's vCPU on a
- * client's thread would composite at the default policy, late whenever a
- * third cell is busy. So a thread runs another cell's vCPU only when both
- * threads have the same policy, which today means neither is the
- * holder's. The holder follows a capability, so each turn of a lend looks
- * again, and a change of holder kicks the lend it touches
- * (holder_changed).
- *
- * Decision: a cell that maps a Memory object of a block or more is not
- * lent a thread (lend_large). The end of such a mapping is a call to the
- * host with the lock given up, for as long as the cell touched of it,
- * seconds for gigabytes (mappings_ahead): on a borrowed thread that call
- * is the lender's thread's, and the lender would not be run for all of
- * it, whatever arrived for it, a kick doing nothing to a thread inside
- * that call. So the hand-off to such a cell is not taken, and a lend ends
- * at the turn after the borrowed cell mapped one, before the cell can
- * have touched it: an untouched mapping ends at once. Asked by a count
- * (sv/cell.h, large_maps). The lender may map what it likes: it waits
- * while its thread is lent, and a doorbell of its own that ends a mapping
- * gives its hand-off up (cell_handoff_off).
- *
- * Decision: CPU time is the lender's thread's. To the kernel the borrowed
- * cell's work is the lender's thread running: one thread that stays busy
- * where two took turns, the same load for its scheduler, at the lender's
- * nice value and affinity, which are every cell's today. Nothing in sv
- * accounts per thread: a cell's line has its exits, counted per cell
- * whoever runs it, and the wall clock. Whatever accounts a cell's CPU
- * time later measures around vm_run in cell_run, per cell;
- * CLOCK_THREAD_CPUTIME_ID of a cell's thread would be wrong both ways. */
+ * Only supervisor threads with the same scheduler policy lend. A cell with
+ * large mapped objects keeps its own thread because revoke can block in the
+ * kernel after dropping sv's lock. A doorbell that releases the lock also
+ * releases its deferred wake (cell_handoff_off).
+ */
 static struct cell* handoff_from;
 static struct cell* handoff_to;
 
@@ -1026,7 +835,7 @@ static struct {
     uint64_t paused_ended;     /* lends ended by a pause of the cell lent to */
 } handoffs;
 
-/* May c's thread run k's vCPU? The two Decisions above. */
+/* May c's thread run k's task? The two Decisions above. */
 static int lend_allowed(const struct cell* c, const struct cell* k) {
     return c != sv_display_holder && k != sv_display_holder;
 }
@@ -1036,7 +845,7 @@ static int lend_large(const struct cell* k) {
 }
 
 /* c became the Display's holder or stopped being it: its thread's policy
- * follows, and the thread of a lend c is part of comes out of the vCPU and
+ * follows, and the thread of a lend c is part of comes out of the task and
  * looks (lend_turn), unless it is this thread, which looks at its next
  * turn. */
 static void holder_changed(struct cell* c) {
@@ -1314,15 +1123,13 @@ static void cap_leave(struct cell* c, struct cap* k) {
     } else if (kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_SEND) != 0) {
         sends_forget(c, (uint64_t)cap_handle(&c->caps, k), k->object);
     } else if (kind == SYS_OBJ_MEMORY && k->mapped_ipa != 0) {
-        /* The memslot is deleted here, unless it was deleted ahead of the
-         * op with the lock given up (mappings_ahead), or went with the
-         * cell's VM, which a cell that ends with large mappings loses
-         * before its capabilities (cell_finish). */
-        uint32_t id = k->memslot & ~CAP_MEMSLOT_GONE;
-        if ((k->memslot & CAP_MEMSLOT_GONE) == 0 && c->vm_made && vm_unmap(&c->vm, id) < 0) {
-            sv_die("cannot unmap a Memory object");
+        /* A large grant can already be revoked, and task exit revokes all. */
+        if (!k->unmapped && c->vm_made
+            && task_unmap(c->vm.pidfd, k->mapped_ipa, memory_map_size(object_at(k->object))) < 0)
+        {
+            cell_dead(c, "could not revoke a Memory object");
         }
-        memslot_give(c, id);
+        c->memory_maps--;
         if (object_at(k->object)->mapping != NULL) {
             if (c->large_maps == 0) {
                 sv_die("bug: a large mapping left a cell that counted none");
@@ -1831,6 +1638,7 @@ static void receiver_full(struct cell* c) {
     say(c, "no room in its capability table for a message's capabilities: ended\n");
     if (c == sv_init_cell) {
         cell_dead(c, "no room in init's capability table");
+        return;
     }
     if (sv_cell_stop(c->index) < 0) {
         sv_die("bug: a live cell could not be stopped");
@@ -1909,6 +1717,7 @@ static void deliver_one(struct cell* c) {
     __asm__ volatile("dmb ishld" ::: "memory"); /* the cell's reads of what it released are done */
     if (c->cq_head - tail > SYS_CQ_ENTRIES) {
         cell_dead(c, "cell moved cq_tail past cq_head");
+        return;
     }
     /* Bound: room is at most SYS_CQ_ENTRIES. */
     for (uint32_t room = SYS_CQ_ENTRIES - (c->cq_head - tail); room > 0; room--) {
@@ -2563,7 +2372,7 @@ static int64_t op_display_info(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
-/* DISPLAY_MAP: frame buffer b in the window region as a writable memslot,
+/* DISPLAY_MAP: frame buffer b in the window region as a writable grant,
  * the way MEM_MAP maps a Memory object; its size and rights at c. */
 static int64_t op_display_map(struct cell* c, const struct sys_slot* s) {
     if ((s->d | s->e | s->f) != 0 || s->b > 1) {
@@ -2586,15 +2395,14 @@ static int64_t op_display_map(struct cell* c, const struct sys_slot* s) {
         if (ipa == 0) {
             return SYS_E_FULL;
         }
-        uint32_t slot = memslot_take(c);
-        if (slot == 0) {
+        if (c->memory_maps == CELL_MEMORY_MAPS_MAX) {
             return SYS_E_FULL;
         }
-        if (vm_map(&c->vm, slot, ipa, span, display_buffer(b), 1) < 0) {
-            sv_die("cannot map a frame buffer into a cell");
+        if (task_map(c->vm.pidfd, ipa, span, display_buffer(b), 3) < 0) {
+            return SYS_E_FULL;
         }
         c->display_ipa[b] = ipa;
-        c->display_memslot[b] = slot;
+        c->memory_maps++;
         c->window_next = ipa + span;
     }
     struct sys_mem_info info = { .size = span, .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE };
@@ -2793,7 +2601,7 @@ static int64_t op_cell_stop(struct cell* c, const struct sys_slot* s) {
 
 /* k paused or resumed (cell/sys.h, "Pausing a cell"), by another cell
  * that may end it. Paused, a runnable cell is kicked as a stop kicks it
- * (sv_cell_stop): out of KVM_RUN on whichever thread runs its vCPU, its
+ * (sv_cell_stop): out of vm_run on whichever thread serves it, its
  * own or a borrower's, which gives it back (lend_turn), and its own
  * thread parks it (cell_thread); a waiting one stays in WAIT
  * (wake_if_waiting). Resumed, the kick is taken back, a stop's never
@@ -2934,45 +2742,13 @@ static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
 }
 
 /* ---- A large mapping's end, ahead of its op ------------------------------
- * A capability that leaves a cell's table takes its mapping with it
- * (cell/sys.h, CAP_DROP), and the memslot's end is the host's work by the
- * entry: 40 to 110 ms for each GiB the cell touched of it
- * (docs/measurements/memory-large.md), 0.6 to 1.8 s for 16 GiB. In sv's lock
- * that is every cell's wait. So the three ops that can take a capability
- * out of a table, CAP_DROP, MSG_SEND and SPAWN, are served in three
- * parts (op_leaving):
- *
- * 1. mappings_ahead: for each capability the op names that has a mapping
- *    of a block or more, the memslot is deleted with the lock given up.
- *    The cell is in its doorbell on this thread and waits; nobody else
- *    does, the thread being the cell's own: a cell with such a mapping
- *    is not lent another's ("The hand-off", lend_large). The capability
- *    is not touched but for CAP_MEMSLOT_GONE: it is
- *    held, mapped by the table's account, and its id is taken still.
- * 2. The op, whole, in one hold of the lock, as it always was. A
- *    capability that leaves finds its memslot gone (cap_leave).
- * 3. mappings_back: a capability the op left in the table, a send or a
- *    spawn refused, gets its memslot again, at the address it had: the
- *    cell's own map of it never changed, and the host maps the object's
- *    pages again as the cell touches them. A refused op moves nothing.
- *
- * While the lock is given up the cell's VM is busy (sv/cell.h, vm_busy):
- * this thread is inside a call on it, and a second call would wait in the
- * host for the first. The other calls on a cell's VM are all its own
- * thread's, but those on the windows of spaces, which another cell's
- * commit, eviction or split changes: sv/space.c leaves such a window for
- * this thread to settle, which it does first thing with the lock again.
- * A stop of the cell meanwhile sets its flag and kicks, which the thread
- * finds when the doorbell is served; nothing else ends a cell but its own
- * thread. As a COMMIT with SYNC does where it lets go of the lock
- * (sv/main.c, sv_flush_wait), the doorbell's hand-off is given up first.
- *
- * Decision: every mapping of a block or more, not only the large ones.
- * One rule with the object's own mapping (sv/cap.c), and a path that runs
- * for every image a compositor's client drops is a path that is run.
- * Not a cell's end: it ends its VM first where that is cheaper
- * (cell_finish). Not CELL_START's boot capability (cell_cap_move), which
- * init moves unmapped. */
+ * A large revoke walks the task's page tables. CAP_DROP, MSG_SEND and
+ * SPAWN revoke the named grants outside the lock before moving capabilities.
+ * An op that refuses the move restores any grant whose capability stayed.
+ * While vm_busy is set, other cells' changes to this task's space windows
+ * wait for reconciliation on this thread before the task can run again.
+ * The cell is stopped for all three steps.
+ */
 struct ahead {
     struct cap* cap[SYS_MSG_CAPS + 1];
     uint64_t    generation[SYS_MSG_CAPS + 1];
@@ -3015,44 +2791,45 @@ static void mappings_ahead(struct cell* c, const struct sys_slot* s, struct ahea
         return;
     }
     if (c->vm_busy || !c->vm_made) {
-        sv_die("bug: a mapping's end ahead of its op in a cell with no VM, or a busy one");
+        sv_die("bug: a mapping's end ahead of its op in a cell with no task, or a busy one");
     }
     cell_handoff_off(); /* the doorbell is not served in one hold of the lock */
     space_vm_busy(c, true);
     for (uint32_t i = 0; i < a->count; i++) { /* Bound: SYS_MSG_CAPS */
         struct cap* k = a->cap[i];
-        uint32_t    id = k->memslot;
+        uint64_t    addr = k->mapped_ipa;
+        uint64_t    size = memory_map_size(object_at(k->object));
         sv_unlock();
-        int64_t r = vm_unmap_unlocked(&c->vm, id);
+        int64_t r = task_unmap(c->vm.pidfd, addr, size);
         sv_lock();
         if (r < 0) {
-            sv_die("cannot unmap a Memory object");
+            cell_dead(c, "could not revoke a Memory object");
         }
         /* A slot in use changes only by the cell's own ops and its end,
          * and the cell is in this doorbell. Another cell's send may put
          * capabilities into free slots meanwhile and grow the table by a
          * step, which moves no slot (sv/cap.h, struct cap_table). */
-        if (k->generation != a->generation[i] || k->memslot != id || k->mapped_ipa == 0) {
+        if (k->generation != a->generation[i] || k->mapped_ipa != addr || k->unmapped) {
             sv_die("bug: a capability changed while its mapping ended");
         }
-        k->memslot |= CAP_MEMSLOT_GONE;
+        k->unmapped = 1;
     }
     space_vm_busy(c, false); /* and its windows settled */
 }
 
-/* Part 3: the memslot again, of each capability the op left in the table. */
+/* Part 3: restore the grant, of each capability the op left in the table. */
 static void mappings_back(struct cell* c, const struct ahead* a) {
     for (uint32_t i = 0; i < a->count; i++) { /* Bound: SYS_MSG_CAPS */
         struct cap* k = a->cap[i];
-        if (k->generation != a->generation[i] || (k->memslot & CAP_MEMSLOT_GONE) == 0) {
+        if (k->generation != a->generation[i] || !k->unmapped) {
             continue; /* it left with the op, which gave its id back (cap_leave) */
         }
-        k->memslot &= ~CAP_MEMSLOT_GONE;
+        k->unmapped = 0;
         const struct object* o = object_at(k->object);
-        uint64_t             span = (o->size + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
+        uint64_t             span = (o->size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
         int                  writable = (k->rights & SYS_RIGHT_WRITE) != 0;
-        if (vm_map(&c->vm, k->memslot, k->mapped_ipa, span, o->host, writable) < 0) {
-            sv_die("cannot map a Memory object into a cell again");
+        if (task_map(c->vm.pidfd, k->mapped_ipa, span, o->host, writable ? 3 : 1) < 0) {
+            cell_dead(c, "could not restore a Memory object grant");
         }
     }
 }
@@ -3063,6 +2840,9 @@ static void mappings_back(struct cell* c, const struct ahead* a) {
 static int64_t op_leaving(struct cell* c, const struct sys_slot* s) {
     struct ahead a;
     mappings_ahead(c, s, &a);
+    if (c->stopping) {
+        return SYS_E_FULL;
+    }
     int64_t r;
     switch (s->op) {
         case SYS_OP_MSG_SEND: r = op_msg_send(c, s); break;
@@ -3077,6 +2857,19 @@ static int64_t op_leaving(struct cell* c, const struct sys_slot* s) {
 }
 
 /* Every op defines a subset of a..f; the rest must be zero (cell/sys.h). */
+/* Stack aliases can only name this cell's committed RAM and the usable
+ * half of a single data stack. Its guard, launcher and grants are disjoint. */
+static int64_t stack_mapping(struct cell* c, const struct sys_slot* s);
+static int64_t space_unmap_handle(struct cell* c, const struct sys_slot* s) {
+    if (s->b | s->c | s->d | s->e | s->f)
+        return SYS_E_INVALID;
+    struct cap* cap = cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE);
+    if (cap == NULL)
+        return SYS_E_INVALID;
+    space_release_cap(c, (uint32_t)(cap - c->caps.slots));
+    return 0;
+}
+
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
     if (s->flags != 0 && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
         && s->op != SYS_OP_MSG_RECV) { /* those check their own */
@@ -3122,6 +2915,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_PANIC:
             if ((s->b | s->c | s->d | s->e | s->f) != 0) {
                 cell_dead(c, "PANIC with nonzero unused arguments");
+                return SYS_E_INVALID;
             }
             return op_panic(c, s);
         case SYS_OP_MEM_CREATE:      return op_mem_create(c, s);
@@ -3135,6 +2929,9 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_CAP_DROP:        return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
         case SYS_OP_SPACE_CREATE:    return space_op_create(c, s);
         case SYS_OP_SPACE_OPEN:      return space_op_open(c, s);
+        case SYS_OP_STACK_MAP:
+        case SYS_OP_STACK_UNMAP:     return stack_mapping(c, s);
+        case SYS_OP_SPACE_UNMAP:     return space_unmap_handle(c, s);
         case SYS_OP_SPACE_MAP:       return space_op_map(c, s);
         case SYS_OP_SPACE_GROW:      return space_op_grow(c, s);
         case SYS_OP_COMMIT:          return space_op_commit(c, s);
@@ -3155,12 +2952,12 @@ static uint32_t ring_next(uint32_t pos) {
     return (pos + 1 == SYS_RING_SLOT_COUNT) ? 0 : pos + 1;
 }
 
-/* Serves the pending slots in order and publishes the tail. The vCPU is
+/* Serves the pending slots in order and publishes the tail. The task is
  * stopped while this runs, so the ring cannot change under us; each slot is
  * still copied out before validation. Serving stops at a WAIT with an empty
  * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
  * done). Two callers, and the slots of one drain are what "the same
- * doorbell" means to pull_refused and send_refused: the doorbell's store
+ * doorbell" means to pull_refused and send_refused: the doorbell message
  * (cell_drain), and the thread that runs a cell runnable again after its
  * WAIT parked, which finishes the doorbell's drain (cell_turn). */
 static void serve_slots(struct cell* c) {
@@ -3168,19 +2965,22 @@ static void serve_slots(struct cell* c) {
     uint32_t                  head = ring->head;
     if (head >= SYS_RING_SLOT_COUNT) {
         cell_dead(c, "ring head out of range");
+        return;
     }
     if (ring->tail != c->ring_tail) {
         cell_dead(c, "cell wrote ring tail");
+        return;
     }
     if (ring->cq_head != c->cq_head) {
         cell_dead(c, "cell wrote cq_head");
+        return;
     }
     deliver(c); /* the cell may have released CQ entries since its last doorbell */
     c->pull_refused = 0;
     c->send_refused = 0;
     uint32_t pos = c->ring_tail;
     uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
-    for (uint32_t i = 0; i < n; i++) {
+    for (uint32_t i = 0; i < n && !c->stopping; i++) {
         volatile struct sys_slot* slot = &ring->slots[pos];
         struct sys_slot           s;
         s.op = slot->op;
@@ -3218,7 +3018,7 @@ static void serve_slots(struct cell* c) {
     }
     c->ring_tail = pos;
     ring->tail = pos;
-    __asm__ volatile("dmb ish" ::: "memory"); /* results and tail before the vCPU resumes */
+    __asm__ volatile("dmb ish" ::: "memory"); /* results and tail before the task resumes */
 }
 
 /* Is the last slot c has pending a WAIT, the only way a doorbell can end
@@ -3238,7 +3038,7 @@ static int ends_in_wait(const struct cell* c) {
 /* A doorbell, or the rest of one that stopped at a WAIT: the slots served,
  * and then the hand-off ("The hand-off" above). The one cell the slots
  * made runnable, if they left c parked in WAIT, runs on this thread from
- * here: c lends, and the thread's loop turns on that cell's vCPU
+ * here: c lends, and the thread's loop turns on that cell's task
  * (cell_thread, lend_turn). In every other case that cell's own thread is
  * woken, later than where it became runnable by the slots between that
  * one and the WAIT; it could not have run before now, since finishing its
@@ -3291,6 +3091,7 @@ static void serve(struct cell* c) {
 static void cell_drain(struct cell* c) {
     if (c->ring->head == c->ring_tail) {
         cell_dead(c, "doorbell with nothing pending");
+        return;
     }
     serve(c);
 }
@@ -3298,7 +3099,7 @@ static void cell_drain(struct cell* c) {
 /* ---- A cell's RAM, committed a unit at a time (cell/sys.h, SYS_CELL_RAM_SIZE) */
 
 /* What a cell's RAM costs the machine, past the start's count of its first
- * CELL_RAM_START_LEAST blocks (sv/main.c, start_memory): every block it
+ * SYS_RAM_START_LEAST blocks (sv/main.c, start_memory): every block it
  * holds after them, its start's and those of the units committed at a
  * first touch, is charged to its slot's share, cell_ram_limit blocks,
  * with the steps of its cells' capability tables (cell_cap_grow), and
@@ -3312,7 +3113,7 @@ static struct {
     uint64_t starts; /* starts whose blocks would pass their slot's share */
     uint64_t share;  /* first touches past their slot's share */
     uint64_t room;   /* first touches the machine had no room for */
-    uint64_t host;   /* first touches whose mapping or memslot the host refused */
+    uint64_t host;   /* first touches whose mapping the host refused */
     uint64_t guard;  /* touches of the guard below a native stack */
     uint64_t stray;  /* first touches of a unit that is not the next */
 } ram_refusals;
@@ -3389,12 +3190,10 @@ static uint8_t* ram_unit_host(const struct cell* c, uint32_t u) {
 }
 
 /* Once, at sv's start: the unit table as sv uses it (cell/sys.h,
- * SYS_RAM_UNITS), which a unit's number indexes ram_whole and a memslot's
- * id by. Every unit begins where the one before it ended, at a multiple
- * of its size, and is found again from its first byte and its last; the
- * last ends RAM; and each lies in one extent of sv's memory, the extents
- * being RAM, end to end. The constants' own assertions are static; these
- * are of the three functions. Bound: SYS_RAM_UNITS. */
+ * SYS_RAM_UNITS), whose unit number indexes ram_whole. Every unit begins where the one before it
+ * ended, at a multiple of its size, and is found again from its first byte and its last; the last
+ * ends RAM; and each lies in one extent of sv's memory, the extents being RAM, end to end. The
+ * constants' own assertions are static; these are of the three functions. Bound: SYS_RAM_UNITS. */
 void cell_ram_check(void) {
     uint64_t end = 0;
     for (uint32_t u = 0; u < SYS_RAM_UNITS; u++) {
@@ -3429,7 +3228,7 @@ uint32_t cell_ram_limit(const struct share* share) {
 
 int64_t cell_ram_start_room(
     uint32_t blocks, const struct share* share, uint32_t limit, uint64_t* bytes) {
-    uint32_t past = blocks > CELL_RAM_START_LEAST ? blocks - CELL_RAM_START_LEAST : 0;
+    uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;
     uint64_t want = (uint64_t)past * SYS_BLOCK_SIZE;
     uint64_t held = share == NULL ? 0 : share_held(share);
     uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
@@ -3446,22 +3245,26 @@ int64_t cell_ram_start_room(
  * start_memory asked the room for. And where the units committed at a
  * first touch begin: after the start's. */
 static void ram_charge_start(struct cell* c) {
-    if (c->ram_start < CELL_RAM_START_LEAST || c->ram_start > SYS_RAM_BLOCKS_MAX) {
+    if (c->ram_start < SYS_RAM_START_LEAST || c->ram_start > SYS_RAM_BLOCKS_MAX) {
         sv_die("bug: a start's blocks of RAM out of their range");
     }
     c->ram_next = ram_unit_after(c->ram_start - 1);
-    c->ram_blocks = c->ram_start - CELL_RAM_START_LEAST;
+    c->ram_blocks = c->ram_start - SYS_RAM_START_LEAST;
     cell_share(c)->ram += c->ram_blocks;
     ram_promise(c, (uint64_t)c->ram_blocks * SYS_BLOCK_SIZE);
 }
 
 void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
     uint64_t cap_bytes = cap_table_bytes(&c->caps);
-    if (from->ram < c->ram_blocks || from->cap_bytes < cap_bytes) {
-        sv_die("bug: a cell's RAM or table moved off a share that does not hold it");
+    if (from->ram < c->ram_blocks || from->stack_pages < c->stack_pages
+        || from->cap_bytes < cap_bytes)
+    {
+        sv_die("bug: a cell's RAM, stack aliases or table moved off a share that does not hold it");
     }
     from->ram -= c->ram_blocks;
     to->ram += c->ram_blocks;
+    from->stack_pages -= c->stack_pages;
+    to->stack_pages += c->stack_pages;
     from->cap_bytes -= cap_bytes;
     to->cap_bytes += cap_bytes;
 }
@@ -3480,17 +3283,28 @@ void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
  * cell's end reads nothing (ram_release). */
 static uint64_t ram_absent(struct cell* c) {
     uint64_t absent = 0;
-    for (uint32_t u = CELL_RAM_START_LEAST; u < c->ram_next; u = ram_unit_after(u)) {
+    for (uint32_t u = SYS_RAM_START_LEAST; u < c->ram_next; u = ram_unit_after(u)) {
         if (ram_is_whole(c, u)) {
             continue;
         }
-        uint64_t lacks = room_absent(ram_unit_host(c, u), sys_ram_unit_size(u));
+        uint64_t lacks = room_shared_absent(ram_unit_host(c, u), sys_ram_unit_size(u));
         if (lacks == 0) {
             c->ram_whole[u / 64] |= UINT64_C(1) << (u % 64);
         }
         absent += lacks;
     }
     return absent;
+}
+
+/* The kernel counted the aliases in a trim, or the cell's exit removed all of them. */
+static void stack_release(struct cell* c, uint32_t pages) {
+    struct share* share = cell_share(c);
+    if (pages > c->stack_pages || c->stack_pages > share->stack_pages) {
+        sv_die("bug: released stack aliases exceed the cell's or its share's charge");
+    }
+    room_ram_release(pages * STACK_TABLE_ROOM);
+    c->stack_pages -= pages;
+    share->stack_pages -= pages;
 }
 
 /* At c's end, before its pages go: its blocks off its slot's share, and
@@ -3508,6 +3322,7 @@ static uint64_t ram_absent(struct cell* c) {
  * ends (sv/main.c, sv_unmap_later): the slot keeps the first GiB's
  * alone. */
 static void ram_release(struct cell* c) {
+    stack_release(c, c->stack_pages);
     if (c->ram_blocks != 0) {
         room_ram_release(c->ram_owed);
         c->ram_owed = 0;
@@ -3533,6 +3348,7 @@ uint64_t cell_ram_recount(void) {
     uint64_t owed = 0;
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
         struct cell* c = sv_cell_slot(i);
+        owed += c->stack_pages * STACK_TABLE_ROOM;
         if (c->ram_blocks != 0) {
             c->ram_owed = ram_absent(c); /* its part of the sum the caller sets */
             owed += c->ram_owed;
@@ -3565,7 +3381,7 @@ int cell_in_ram(const struct cell* c, uint64_t ipa, uint64_t len) {
 }
 
 /* The end of c at an access to its RAM, with the reason and the
- * registers, as at a fault; the run goes on. */
+ * reported address. The other cells continue. */
 static void ram_end(struct cell* c, const struct vm_exit* e, const char* why) {
     cell_out_flush(c);
     say(c, e->is_write ? "ended at a store to " : "ended at a load from ");
@@ -3573,17 +3389,13 @@ static void ram_end(struct cell* c, const struct vm_exit* e, const char* why) {
     print_str(SV_STDERR, ": ");
     print_str(SV_STDERR, why);
     print_str(SV_STDERR, "\n");
-    vm_dump_regs(&c->vm);
     cell_finish(c, SYS_EXIT_FAULTED, 1);
 }
 
 static const char ram_past_share[] = "past its slot's share of ";
 
-/* An access refused: said, and handed back to the cell as an external
- * abort, which its vectors take to its fault record (cell/vectors.S), so
- * that the cell says where it was. The cell is marked, and its next touch
- * of RAM not committed ends it here: a cell whose vectors do not end it
- * cannot loop on sv. */
+/* Tell the runtime a reported fault cannot be resolved, so it can print
+ * its saved context. A second uncommitted RAM fault ends the task here. */
 static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why) {
     cell_out_flush(c);
     say(c, e->is_write ? "refused a store to " : "refused a load from ");
@@ -3602,9 +3414,7 @@ static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why)
     }
     print_str(SV_STDERR, "\n");
     c->ram_refused = true;
-    if (vm_inject_abort(&c->vm) < 0) {
-        ram_end(c, e, "the host refused the abort");
-    }
+    vm_deny_fault(&c->vm);
 }
 
 /* The host memory of unit u, which is not committed yet: the slot's own
@@ -3624,15 +3434,88 @@ static uint8_t* ram_unit_memory(struct cell* c, uint32_t u) {
     return ram_unit_host(c, u);
 }
 
-/* A load or store in RAM's range that left the cell: the first touch of
- * the unit after the last one committed, which is committed here, its
- * memslot set and the access run again; or the guard below the native
- * stack, which never is; or a stray access, to a unit that is not the
- * next. The start's blocks and the boot state have memslots and never
- * leave. */
+/* The request begins on an aligned page in a single committed RAM unit.
+ * Clamp at the end of that unit: adjacent extents need not be contiguous
+ * in sv, and the runtime may ask just before the reserved boot block. */
+static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64_t pages) {
+    if (backing < SYS_CELL_RAM_IPA || backing >= SYS_CELL_RAM_END
+        || (backing >= SYS_BOOT_BLOCK_IPA && backing < SYS_BOOT_END))
+    {
+        return SYS_E_BOUNDS;
+    }
+    uint64_t ram = backing - SYS_CELL_RAM_IPA;
+    uint32_t u = sys_ram_unit_of(ram);
+    if (u >= c->ram_next) {
+        return SYS_E_BOUNDS;
+    }
+    uint64_t offset = ram - sys_ram_unit_offset(u);
+    uint64_t left = (sys_ram_unit_size(u) - offset) / SYS_PAGE_SIZE;
+    if (pages > left) {
+        pages = left;
+    }
+    /* Charge every granted page, including the untouched tail. Keep the
+     * single faulting page available when the machine cannot fit a batch. */
+    struct share* share = cell_share(c);
+    uint64_t      held = share_held(share), limit = share_limit(share);
+    uint64_t      available = held < limit ? (limit - held) / STACK_ALIAS_CHARGE : 0;
+    if (pages > available) {
+        pages = available;
+    }
+    if (pages != 0) {
+        pages = room_up_to(STACK_ALIAS_CHARGE, pages * STACK_ALIAS_CHARGE, ROOM_STACK)
+              / STACK_ALIAS_CHARGE;
+    }
+    if (!pages) {
+        return SYS_E_FULL;
+    }
+    /* Linux mmap(2), MAP_POPULATE, and mm/shmem.c:shmem_fault. The
+     * shared mapping has no populate flag; Linux services accesses to
+     * the admitted span without another Garden fault event. */
+    int64_t r = task_map(c->vm.pidfd, va, pages * SYS_PAGE_SIZE, ram_unit_host(c, u) + offset, 3);
+    if (r != 0) {
+        return r == -LINUX_ENOMEM ? SYS_E_FULL : SYS_E_INVALID;
+    }
+    c->stack_pages += (uint32_t)pages;
+    share->stack_pages += pages;
+    room_ram_promise(pages * STACK_TABLE_ROOM);
+    return (int64_t)pages;
+}
+
+static int64_t stack_mapping(struct cell* c, const struct sys_slot* s) {
+    bool map = s->op == SYS_OP_STACK_MAP;
+    if ((s->d | s->e | s->f) || s->a < SYS_DATA_STACK_VA || (s->a | s->b) % SYS_PAGE_SIZE
+        || (map ? s->c == 0 || s->c > SYS_STACK_GRANT_PAGES : s->c != 0))
+    {
+        return SYS_E_INVALID;
+    }
+    uint64_t delta = s->a - SYS_DATA_STACK_VA;
+    uint64_t offset = delta % SYS_DATA_STACK_STRIDE;
+    uint64_t size = map ? s->c * SYS_PAGE_SIZE : s->b;
+    if (delta / SYS_DATA_STACK_STRIDE >= SYS_DATA_STACKS_MAX || offset >= SYS_DATA_STACK_SIZE
+        || !size || size > SYS_DATA_STACK_SIZE - offset)
+    {
+        return SYS_E_BOUNDS;
+    }
+    if (map) {
+        return stack_grant(c, s->a, s->b, s->c);
+    }
+    int64_t pages = task_unmap(c->vm.pidfd, s->a, size);
+    if (pages < 0) {
+        cell_dead(c, "could not revoke a stack grant");
+        return SYS_E_FULL;
+    }
+    if ((uint64_t)pages > size / SYS_PAGE_SIZE) {
+        sv_die("bug: stack trim removed more pages than the range holds");
+    }
+    stack_release(c, (uint32_t)pages);
+    return 0;
+}
+
+/* A cell may request the next uncommitted unit of RAM. A repeated request
+ * for an existing grant is harmless. The native stack guard stays unmapped. */
 static void ram_access(struct cell* c, const struct vm_exit* e) {
     if (e->addr >= SYS_STACK_BOTTOM && e->addr < SYS_BOOT_END) {
-        sv_die("bug: an access to a cell's boot state left the cell");
+        return; /* a reported fault is an untrusted request */
     }
     if (c->ram_refused) {
         ram_end(c, e, "a touch of RAM after one refused");
@@ -3645,7 +3528,7 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
     }
     uint32_t u = sys_ram_unit_of(e->addr - SYS_CELL_RAM_IPA);
     if (u < c->ram_next) {
-        sv_die("bug: an access to a committed unit of a cell's RAM left the cell");
+        return;
     }
     if (u != c->ram_next) {
         ram_refusals.stray++;
@@ -3674,9 +3557,9 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
         return;
     }
     uint64_t ipa = SYS_CELL_RAM_IPA + sys_ram_unit_offset(u);
-    if (vm_map(&c->vm, CELL_RAM_MEMSLOT + u, ipa, size, host, 1) < 0) {
+    if (task_map(c->vm.pidfd, ipa, size, host, 3) < 0) {
         ram_refusals.host++;
-        ram_refuse(c, e, "the host refused the unit a memslot");
+        ram_refuse(c, e, "the host refused the cell RAM mapping");
         return;
     }
     c->ram_next = ram_unit_after(u);
@@ -3688,33 +3571,18 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
          * blocks' and the boot state's, which this unit is past. */
         uint32_t units = c->ram_next - c->ram_start - 1;
         uint64_t bytes =
-            (uint64_t)(c->ram_blocks - (c->ram_start - CELL_RAM_START_LEAST)) * SYS_BLOCK_SIZE;
+            (uint64_t)(c->ram_blocks - (c->ram_start - SYS_RAM_START_LEAST)) * SYS_BLOCK_SIZE;
         if (bytes > ram_most.bytes) {
             ram_most.units = units;
             ram_most.bytes = bytes;
             ram_most.extents = ram_extent_of(ipa - SYS_CELL_RAM_IPA);
         }
     }
-    if (e->kind == VM_EXIT_MMIO && vm_access_again(&c->vm) < 0) {
-        cell_dead(c, "the vCPU could not be run");
-    }
 }
 
-/* An access, outside the doorbell, to an IPA with no memory the cell may
- * access that way: in RAM's range, a unit's first touch, the guard or a
- * stray access (ram_access); the first to a space window, whose block is loaded
- * (docs/project.md 10); a store to a space window closed by sv
- * (docs/m2.md 3), which opens; a load from a window of its own that
- * another cell's commit was remapping at that moment (docs/m3.md 4),
- * which is mapped again now that the lock is ours; or the cell's death.
- * In the first three the instruction runs again in the cell, whether the
- * host decoded it or not: sv completes no access. A first access that
- * finds no unit of the pool to load the block into, or no revision of it
- * that verifies, and a store that would take the cell's share past what
- * it may hold uncommitted (cell/sys.h, SYS_DIRTY_SHARE) or its space's
- * dirt past what one COMMIT writes (sv/space.c, SPACE_DIRTY_MAX), have no
- * result to return: the cell ends there, as at a fault, and the run goes
- * on. */
+/* A reported fault requests a RAM unit or space window. If sv grants it,
+ * Linux restores the original signal context and the instruction retries
+ * in the cell. Failure to load, verify or charge a block ends that cell. */
 static void cell_access(struct cell* c, const struct vm_exit* e) {
     if (e->addr >= SYS_CELL_RAM_IPA && e->addr < SYS_CELL_RAM_END) {
         ram_access(c, e);
@@ -3722,11 +3590,7 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     }
     enum space_access r = e->is_write ? space_store(c, e->addr) : space_load(c, e->addr);
     switch (r) {
-        case SPACE_ACCESS_AGAIN:
-            if (e->kind == VM_EXIT_MMIO && vm_access_again(&c->vm) < 0) {
-                cell_dead(c, "the vCPU could not be run");
-            }
-            return;
+        case SPACE_ACCESS_AGAIN:      return;
         case SPACE_ACCESS_NO_UNIT:
         case SPACE_ACCESS_UNREADABLE:
         case SPACE_ACCESS_LIMIT:
@@ -3739,68 +3603,48 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
             return;
         case SPACE_ACCESS_DEAD: break;
     }
-    say(c, e->kind == VM_EXIT_MMIO ? "MMIO " : "data abort, not decoded, ");
-    print_str(SV_STDERR, e->is_write ? "store" : "load");
-    print_str(SV_STDERR, " at ");
-    print_hex(SV_STDERR, e->addr);
-    if (e->kind == VM_EXIT_MMIO) {
-        print_str(SV_STDERR, " len ");
-        print_u64(SV_STDERR, e->len);
-    }
-    print_str(SV_STDERR, "\n");
-    if (e->is_write && e->addr >= SYS_WINDOW_IPA && e->addr < c->window_next) {
-        cell_dead(c, "write to a read-only mapping");
-    }
-    if (e->is_write && e->addr >= SYS_SPACE_WINDOW_IPA
-        && e->addr - SYS_SPACE_WINDOW_IPA < (uint64_t)SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE)
-    {
-        cell_dead(c, "write to a space window the cell may not write");
-    }
-    cell_dead(c, "access outside RAM, the doorbell and the mappings");
+    /* The runtime may supply a language fault handler or a fault record. */
+    vm_deny_fault(&c->vm);
 }
 
-/* One turn of c's vCPU on the calling thread, c's own or one that
- * borrowed it: KVM_RUN outside the lock, the exit served under it. The KVM
- * API document, section 1, "General description": "vcpu ioctls should be
- * issued from the same thread that was used to create the vcpu [...].
- * Otherwise, the first ioctl after switching threads could see a
- * performance impact": so another thread of the process may run it, and
- * on the pinned kernel the change is a write lock and a pid reference
- * (virt/kvm/kvm_main.c, KVM_RUN, "The thread running this VCPU changed"),
- * which a round trip does not show (docs/measurements/hand-off.md). A
- * kernel that waits for an RCU grace period there, as
- * older ones are said to, would pay it at every change of runner: to be
- * read and measured before the hand-off runs on a kernel that is not the
- * Garden image's. One thread at a time: a vCPU's runner changes under the
- * lock, with the old one out of KVM_RUN (cell_thread, lend_end). */
+/* A fault can interrupt a batch at any instruction. Service only the fault
+ * handler's synchronous request in its own slot, with the ordinary checks. */
+static void cell_fault_call(struct cell* c) {
+    struct sys_slot* slot = (void*)cell_ram_at(c, SYS_FAULT_SLOT_IPA);
+    struct sys_slot  s = *slot; /* the task is stopped and the address is fixed */
+    if (s.op != SYS_OP_SPACE_MAP && s.op != SYS_OP_SPACE_GROW && s.op != SYS_OP_WRITE
+        && s.op != SYS_OP_PANIC && s.op != SYS_OP_STACK_MAP)
+    {
+        slot->result = SYS_E_INVALID;
+        return;
+    }
+    int64_t result = dispatch(c, &s);
+    if (c->state != CELL_DONE) {
+        slot->result = result;
+    }
+}
+
+/* One supervisor thread resumes the task and awaits its next event outside
+ * the lock. vm_run stops or reaps the task before dispatch under the lock.
+ * Ownership of its next turn may pass between threads only at that point. */
 static void cell_run(struct cell* c) {
     sv_unlock();
     struct vm_exit e;
     vm_run(&c->vm, &e);
     sv_lock();
     c->exit_count++;
+    if (c->stopping) {
+        return; /* A stop raced this event. The cell's thread owns its teardown. */
+    }
     switch (e.kind) {
-        case VM_EXIT_MMIO:
-            if (e.addr >= SYS_DOORBELL_IPA && e.addr < SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE) {
-                if (e.is_write) {
-                    cell_drain(c);
-                }
-                break; /* a load from the doorbell page reads as zero */
-            }
-            cell_access(c, &e);
-            break;
-        case VM_EXIT_FAULT: cell_access(c, &e); break;
+        case VM_EXIT_DOORBELL:   cell_drain(c); break;
+        case VM_EXIT_FAULT:      cell_access(c, &e); break;
+        case VM_EXIT_FAULT_CALL: cell_fault_call(c); break;
         case VM_EXIT_INTR:
-            /* A kick, whose reason the caller's loop sees; else run again.
-             * It serves no slot, as no exit but the doorbell's store does:
-             * a kick takes the vCPU out between any two instructions, the
-             * runtime's advance of head and its doorbell among them
-             * (cell/hcall.c), and before the hand-off only a stop kicked,
-             * after which the cell is served no more; a kick out of a
-             * borrowed vCPU is of a cell that runs on. */
+            /* A kick can precede the doorbell even after the cell has
+             * advanced head. Only a doorbell authorizes a new drain. */
             break;
-        case VM_EXIT_SYSTEM_EVENT: cell_dead(c, "system event");
-        case VM_EXIT_FAILED:       cell_dead(c, "the vCPU could not be run");
+        case VM_EXIT_FAILED: cell_finish(c, SYS_EXIT_FAULTED, 1); break;
     }
 }
 
@@ -3815,44 +3659,9 @@ static void cell_ended(struct cell* c) {
         sv_die("bug: the end of a turn that did not end its cell");
     }
     sv_cell_stopped();
-    /* The cell's RAM goes back to the host, here and not at the slot's
-     * next start: what an ended cell touched would else stay taken for as
-     * long as its slot is free, and the machine's memory is asked at
-     * every start and every Memory object (sv/room.h). After the turn:
-     * nothing of the cell runs or is read from here, its vCPU is out of
-     * KVM_RUN, and the snapshot of a cell's RAM was cell_finish's. The
-     * VM's stage-2 entries for it go with the pages
-     * (LINUX_MADV_DONTNEED, sv/linux.h). Its blocks' charge goes first,
-     * and what sv owed for them (ram_release).
-     *
-     * A cell whose RAM went past its first GiB: its VM goes before its
-     * pages. With the VM there the host takes its stage-2 entries away a
-     * block at a time as the pages under them go, 45 to 50 ms a GiB, all
-     * in this hold of sv's lock, in which no other cell's doorbell is
-     * answered: 250 ms for a cell of 5 GiB. Without the VM the cell's
-     * end is the unmapping of its extents, 0.67 ms for each GiB the host
-     * backed and next to nothing for its range, and the VM's own end,
-     * 0.2 to 0.4 ms and 14 the first of a boot: 4 ms of the hold for a
-     * cell that filled 5 GiB, 12 for one that filled 16, and 5 to 7 for
-     * one that touched a byte a unit to 64, 7 GiB backed
-     * (docs/measurements/ram-511g.md, ram-end.md). Debt, named in the
-     * second: the unmapping is in the hold, so a cell that filled 64 GiB
-     * would end in 40 ms of it by that rate. Nothing reads the VM of a
-     * cell that has ended: a lend of it ended in cell_finish, a kick is
-     * for a cell that runs or waits, and its mappings went with its
-     * capabilities. The slot's next start makes a VM as a first start
-     * does, and drops no page: the RAM it finds zero is the RAM dropped
-     * below (slot_vm). A cell that stayed in its first GiB keeps its VM
-     * until then, as before, unless it ended with large mappings, whose
-     * VM cell_finish ended before its capabilities left. */
-    if (c->vm_made && c->ram_next > CELL_RAM_OWN / SYS_BLOCK_SIZE) {
-        if (vm_destroy(&c->vm) < 0) {
-            sv_exit(SV_EXIT_SV_ERROR);
-        }
-        c->vm_made = 0;
-    }
+    /* The task has ended and all of its mappings are gone. */
     ram_release(c);
-    if (linux_madvise(c->ram, CELL_RAM_OWN, LINUX_MADV_DONTNEED) < 0) {
+    if (task_discard(c->ram, CELL_RAM_OWN) < 0) {
         sv_die("madvise of an ended cell's RAM failed (CONFIG_ADVISE_SYSCALLS?)");
     }
     if (!c->exit_owed) {
@@ -3863,7 +3672,7 @@ static void cell_ended(struct cell* c) {
 /* One turn of a runnable cell on the calling thread, its own or one that
  * borrowed it. A cell woken by an event first finishes the drain that
  * stopped at its WAIT: the event is there now, or it waits again. That
- * and the doorbell's store are the only drains (cell/sys.h, "Protocol"):
+ * and the doorbell message are the only drains (cell/sys.h, "Protocol"):
  * a cell that left for another reason, a store to a closed space window,
  * a load from the doorbell page or a kick, runs again with its pending
  * slots as it pushed them, so that the slots of a doorbell are served
@@ -3883,6 +3692,7 @@ static void cell_turn(struct cell* c) {
          * hand the cell a result nobody wrote. */
         if (c->ring->head == c->ring_tail) {
             cell_dead(c, "ring head moved under a WAIT");
+            return;
         }
         serve(c);
     } else {
@@ -3908,20 +3718,20 @@ static void cell_sleep(struct cell* c) {
     sv_lock();
 }
 
-/* c's thread stops running the vCPU of the cell it lent itself to, whose
+/* c's thread stops running the task of the cell it lent itself to, whose
  * own thread runs it from here: woken when the cell is runnable, or is to
  * stop. When it waits, that thread is asleep as it should be and the
  * cell's next event wakes it; when it ended, this thread frees its slot (cell_turn) and that
- * thread sleeps on. A kick that took the vCPU out of this thread's hands
+ * thread sleeps on. A kick that took the task out of this thread's hands
  * is taken back, unless the cell is to stop: its own thread ends it, and
- * the kick stays for what is left of the VM's life, as any stop's. */
+ * the kick stays for what is left of the task's life, as any stop's. */
 static void lend_end(struct cell* c) {
     struct cell* k = c->lent;
     if (k == NULL || k->borrower != c || k->lent != NULL || c->borrower != NULL) {
         sv_die("bug: a lend's two cells do not name each other");
     }
     if (sv_thread() != 1 + c->index) {
-        sv_die("bug: a lend ended by a thread that is not the lender's"); /* it may be in KVM_RUN */
+        sv_die("bug: a lend ended by a thread that is not the lender's"); /* it may be in vm_run */
     }
     c->lent = NULL;
     k->borrower = NULL;
@@ -3959,7 +3769,7 @@ static void lend_finish(struct cell* c) {
  * is not paused (c may be: it waits either way, cell/sys.h) and
  * the two may share a thread. Each is looked at again here every turn,
  * under the lock, and whoever changes one from another thread kicks this
- * one out of KVM_RUN (cell_wake, cell_kick, holder_changed), so the lend
+ * one out of vm_run (cell_wake, cell_kick, holder_changed), so the lend
  * ends within one exit of its reason. A kick left with no reason, by a
  * holder that came and went, is taken back before k runs. */
 static void lend_turn(struct cell* c) {
@@ -3993,14 +3803,14 @@ static void lend_turn(struct cell* c) {
 }
 
 /* The cell's thread (docs/m3.md 1, 2): the lock is held except around
- * KVM_RUN and the sleep of a WAIT. The thread runs its own cell, sleeps
+ * vm_run and the sleep of a WAIT. The thread runs its own cell, sleeps
  * while that cell waits or the slot is free, and in between may run the
  * cell its own cell's last doorbell woke (the hand-off, lend_turn), while
  * the thread of a cell so run sleeps: the first thing it looks at, since
  * every other state of its cell is the borrower's to act on. */
 static _Noreturn void cell_thread(struct cell* c) {
     sv_lock();
-    /* Bound: each turn is one KVM_RUN, one drain or one sleep; the thread
+    /* Bound: each turn is one vm_run, one drain or one sleep; the thread
      * is the slot's, and sleeps while the slot is free (docs/m6.md 5). */
     for (;;) {
         if (c->borrower != NULL) {
@@ -4009,11 +3819,14 @@ static _Noreturn void cell_thread(struct cell* c) {
             continue;
         }
         if (c->stopping && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
-            c->stopping = 0; /* CELL_STOP: as an exit, by the System's holder's word */
-            cell_out_flush(c);
-            say(c, "stopped\n");
-            cell_finish(c, SYS_EXIT_STOPPED, 0); /* a lend of its thread ended with it */
-            cell_ended(c);                       /* an EXIT's and a fault's are cell_turn's */
+            uint32_t fault = c->stopping == 2;
+            c->stopping = 0;
+            if (!fault) {
+                cell_out_flush(c);
+                say(c, "stopped\n");
+            }
+            cell_finish(c, fault ? SYS_EXIT_FAULTED : SYS_EXIT_STOPPED, fault);
+            cell_ended(c);
             continue;
         }
         if (c->lent != NULL) {
@@ -4033,7 +3846,7 @@ static _Noreturn void cell_thread(struct cell* c) {
             continue;
         }
         if (c->paused) {
-            /* CELL_PAUSE: out of KVM_RUN by its kick, or never in it. The
+            /* CELL_PAUSE: out of vm_run by its kick, or never in it. The
              * thread sleeps, counted as one whose cell cannot run, until a
              * resume or a stop clears the count and wakes it (cell_pause,
              * sv_cell_stop); woken for another reason, it sleeps again. */
@@ -4079,7 +3892,7 @@ void cell_wake(struct cell* c) {
         sv_die("bug: a wake without the lock");
     }
     if (c->lent != NULL) {
-        /* Not asleep: in the vCPU of the cell it lent itself to, about to
+        /* Not asleep: in the task of the cell it lent itself to, about to
          * enter it, or back from it and after the lock. Out of it, unless
          * this is that thread, which sees its cell's state at its next
          * turn (lend_turn). */
@@ -4102,14 +3915,12 @@ void cell_kick(struct cell* c) {
         sv_die("bug: a kick without the lock");
     }
     vm_kick(&c->vm);
-    sv_thread_kick(c->borrower != NULL ? c->borrower->tid : c->tid);
 }
 
-/* "sv: starts the host refused: 2 for a VM (KVM_CREATE_VM, errno 24), ...",
- * the call and the errno those of the cause's last. */
+/* Report the count and last failing call for every part of a start. */
 static void refusals_report(void) {
     static const char* const names[START_CAUSES] = {
-        "the table", "a thread", "RAM", "a VM", "a vCPU"
+        "the table", "a thread", "RAM", "a cell task"
     };
     const char* sep = "sv: starts the host refused: ";
     for (uint32_t i = 0; i < START_CAUSES; i++) { /* Bound: the causes */
@@ -4159,7 +3970,7 @@ void cell_report(void) {
         print_u64(SV_STDERR, ram_refusals.room);
         print_str(SV_STDERR, " units the machine had no room for, ");
         print_u64(SV_STDERR, ram_refusals.host);
-        print_str(SV_STDERR, " the host refused a mapping or a memslot, ");
+        print_str(SV_STDERR, " the host refused a mapping, ");
         print_u64(SV_STDERR, ram_refusals.guard);
         print_str(SV_STDERR, " touches of a guard below a native stack, ");
         print_u64(SV_STDERR, ram_refusals.stray);

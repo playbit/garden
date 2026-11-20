@@ -37,14 +37,3 @@ linux_clone_thread:
   svc #0
   brk #0
   .size linux_clone_thread, . - linux_clone_thread
-
-/* linux_sigreturn: where a signal handler returns to (SA_RESTORER, sv/linux.h):
- * the rt_sigreturn call restores the interrupted context from the frame the
- * kernel left on the stack. */
-  .globl linux_sigreturn
-  .type linux_sigreturn, %function
-linux_sigreturn:
-  mov x8, #139                       // LINUX_NR_rt_sigreturn
-  svc #0
-  brk #0
-  .size linux_sigreturn, . - linux_sigreturn

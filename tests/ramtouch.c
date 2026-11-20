@@ -8,20 +8,15 @@
  * its own base, and a seventh by a word stored across its boundary from
  * the block before, and reads those back. It asks sv to WRITE from a block
  * it never touched and from a range that runs into one, each SYS_E_BOUNDS,
- * then from a block it touched, which is written. Then it spawns five
+ * then from a block it touched, which is written. Then it spawns six
  * children, each of which does one thing no cell may: entry 1 stores into
- * the guard below its native stack, which sv refuses and hands back as an
- * external abort, and entry 2 jumps into a block of RAM it never touched,
- * a fetch the host turns into an external abort itself; entries 3 and 4
- * grow data stack 0 a page at a time until sv refuses a block of the pool
- * past the slot's share, entry 3 so that a fresh block's first page is a
- * level-3 table the page-in zeroes, which sv refuses while the page-in
- * runs, and entry 4 so that it is a page of the stack the program's store
- * touches; and entry 5 stores 64 MiB past the last block its RAM has, a
- * stray store, which sv refuses as it does the guard. Each child's vectors
- * take the abort to its fault record, entries 3 and 4 after the line that
- * names the stack and the byte, and the child ends, which entry 0 hears as
- * the close of the Channel whose SEND end the child was given; the run
+ * the guard below its native stack, and entry 2 jumps into a block of RAM
+ * it never touched. Entries 3 and 4 grow data stack 0 until sv refuses
+ * backing for its page directory or data, or another stack alias. Entry 5
+ * stores 64 MiB past the last block its RAM has. Entry 6 passes an alignment
+ * fault record at an address that already has backing. Each child reports its
+ * fault and ends. Entry 0 hears the close of the Channel whose SEND end
+ * the child was given; the run
  * goes on, and entry 0 says ok and exits 0.
  *   ./run.sh incognito=1 _build/tests/ramtouch.bin */
 #include "cell/cell.h"
@@ -62,11 +57,36 @@ static uint64_t block_ipa(uint64_t block) {
     return SYS_CELL_RAM_IPA + block * SYS_BLOCK_SIZE;
 }
 
+/* Request the last two usable stack pages from the last page of one RAM
+ * unit. Only one fits in that unit; the other can be granted separately. */
+static void grant_edge(uint64_t first) {
+    uint64_t va = SYS_DATA_STACK_VA + SYS_DATA_STACK_SIZE - 2 * SYS_PAGE_SIZE;
+    uint64_t backing = block_ipa(first + 1) - SYS_PAGE_SIZE;
+    if (hcall(SYS_OP_STACK_MAP, va + SYS_PAGE_SIZE, backing, 2, 0, 0, 0) != SYS_E_BOUNDS) {
+        fail("a stack grant crossing the guard was not refused");
+    }
+    if (hcall(SYS_OP_STACK_MAP, va, backing, 2, 0, 0, 0) != 1
+        || hcall(SYS_OP_STACK_MAP, va + SYS_PAGE_SIZE, backing + SYS_PAGE_SIZE, 1, 0, 0, 0) != 1)
+    {
+        fail("a short grant at the RAM unit boundary");
+    }
+    volatile uint8_t* stack = (volatile uint8_t*)(uintptr_t)va;
+    volatile uint8_t* ram = (volatile uint8_t*)(uintptr_t)backing;
+    stack[0] = 8;
+    stack[SYS_PAGE_SIZE] = 9;
+    if (hcall(SYS_OP_STACK_UNMAP, va + SYS_PAGE_SIZE, SYS_PAGE_SIZE, 0, 0, 0, 0) != 0
+        || stack[0] != 8 || ram[0] != 8 || ram[SYS_PAGE_SIZE] != 9
+        || hcall(SYS_OP_STACK_UNMAP, va, SYS_PAGE_SIZE, 0, 0, 0, 0) != 0)
+    {
+        fail("the stack grants did not preserve the backing or retained page");
+    }
+}
+
 /* Entries 3 and 4: stack 0 grown a page at a time, until sv refuses. A
- * page of a 2 MiB region of the stack whose level-3 table exists takes one
- * page of the pool; the region's first takes two, its table first. Entry
+ * page of a 2 MiB region of the stack whose directory exists takes one
+ * page of the pool; the region's first takes two, its directory first. Entry
  * 3 opens a region exactly where the pool's next page begins a block, so
- * that every fresh block's first page is a table; entry 4 never there, so
+ * that every fresh block's first page is a directory; entry 4 never there, so
  * that it is a page of the stack. */
 static void grow(uint64_t entry) {
     volatile uint8_t* base = cell_stack_base(0);
@@ -84,7 +104,7 @@ static void grow(uint64_t entry) {
     }
 }
 
-/* Entries 1 to 4: the one thing, then a byte to the parent if the cell
+/* The selected fault, then a byte to the parent if the cell
  * is still running, which it must not be. */
 static void child(uint64_t entry) {
     const struct sys_event* e = cell_event_wait();
@@ -101,14 +121,23 @@ static void child(uint64_t entry) {
         void (*f)(void) = (void (*)(void))(uintptr_t)(SYS_CELL_RAM_IPA + 512 * RAM_MIB);
         f();
     } else if (entry == 3) {
-        SAY("ramtouch: entry 3 grows a stack, each fresh block first a table's\n");
+        SAY("ramtouch: entry 3 grows a stack, each fresh block first a directory's\n");
+        /* Terminal diagnostics and PANIC must leave this send unserved. */
+        hcall_push(SYS_OP_MSG_SEND, (uint64_t)out, (uint64_t)(uintptr_t)"x", 1, 0, 0, 0);
         grow(entry);
     } else if (entry == 4) {
         SAY("ramtouch: entry 4 grows a stack, each fresh block first the stack's\n");
         grow(entry);
-    } else {
+    } else if (entry == 5) {
         SAY("ramtouch: entry 5 stores 64 MiB past the last block its RAM has\n");
         *(volatile uint8_t*)(uintptr_t)(block_ipa(next_block()) + 64 * RAM_MIB) = 1;
+    } else {
+        SAY("ramtouch: entry 6 reports an alignment fault inside committed RAM\n");
+        const struct sys_fault alignment = {
+            .esr = UINT64_C(0x92000021), /* EL0 data abort, DFSC alignment fault */
+            .far = SYS_CELL_RAM_IPA + 1,
+        };
+        cell_handle_fault(&alignment);
     }
     (void)cell_msg_send(out, "", 1, NULL, 0, 0);
     fail("a child went on");
@@ -242,6 +271,10 @@ void cell_main(const struct sys_boot_info* boot) {
     if (spawn(5)) {
         fail("entry 5 went on past its stray store");
     }
+    if (spawn(6)) {
+        fail("an alignment fault was retried");
+    }
+    grant_edge(first);
     SAY("ramtouch: ok\n");
     cell_exit(0);
 }

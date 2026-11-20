@@ -1,7 +1,7 @@
 Garden is a substrate for software: a clean-slate operating system for
 aarch64 on which people make everything from an "OS" of their own to
-full-screen games and little apps. Every app is a hardware virtual machine,
-the kernel is capability-based like the Playbit runtime, the source of what
+full-screen games and little apps. Every app runs in its own isolated cell,
+the supervisor is capability-based like the Playbit runtime, the source of what
 runs is a graph of immutable parts named by their content hash, global and
 no one computer's, the whole desktop is a queryable graph, and the software
 is written by AI tools for people who are both its users and its developers.
@@ -29,11 +29,12 @@ to change that, change it there, in a change of its own.
 
 ## 1) Project overview
 
-The system is a host **supervisor** (`sv`) that owns **cells**: one hardware VM
-per app, running at EL1 with its own stage-1 page tables, talking to `sv` only
-through shared-memory rings and a doorbell. Capabilities, memory objects,
-channels, the scene graph and persistence all live in `sv`. The host is Linux
-with KVM today; the design keeps that behind a thin layer so it can be replaced.
+The host **supervisor** (`sv`) owns **cells**. Each cell is a
+single-threaded EL0 process, sealed before its Garden binary starts.
+It calls `sv` through a shared ring and a pipe doorbell. A small Linux
+interface lets `sv` map and revoke pages in any of its cells, including a
+running one. Capabilities, memory objects, channels, the scene graph and
+persistence live in the userspace supervisor.
 
 Three words are kept apart. A **program** is what runs: in the app language a
 function and what it reaches, named by its code hash, and in C a source file.
@@ -56,7 +57,7 @@ or app as much.
 
 Everything at the foundation is ours: freestanding C and assembly, no libc, no
 third-party code. Interfaces are not code: Linux UAPI headers, the Arm
-Architecture Reference Manual and the KVM API document are fine to read and
+Architecture Reference Manual are fine to read and
 mirror. The toolchain (clang, lld, llvm-objcopy) is a build dependency, not
 part of the system. One thing beside the foundation is not ours: Dawn, the
 WebGPU implementation, which `vzrun` links on the Mac as a prebuilt package
@@ -71,7 +72,7 @@ Repository layout:
 
 ```
 cell/sys.h             the ABI between sv and cells, single source of truth
-sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall layer
+sv/                   host supervisor on Linux; sv/linux.h is its syscall layer
 host/macos/           the Mac's side, built into Garden.app: vzrun, the
                       Virtualization.framework runner, which is the app's
                       executable, GardenVM (docs/vzrun.md), and under cli/ garden,
@@ -157,8 +158,7 @@ These are implementation constraints, not suggestions.
 
 - Do not add ops, flags, config, command-line arguments or features without a
   concrete caller in the same change.
-- No speculative abstractions. The layer that hides KVM exists because docs/project.md
-  names a second host; nothing else gets a layer until it has two users.
+- No speculative abstractions. Add a layer only when two callers need the same abstraction.
 - Unsupported paths are explicit: return a negative error or terminate with a
   message. Never a silent no-op.
 
@@ -179,8 +179,7 @@ These are implementation constraints, not suggestions.
 
 ### 2.5 Measurement is part of the work
 
-- Any change on the cell-to-`sv` path (ring, doorbell, exit handling, MMU
-  setup) is measured with `tests/hello` before and after, and the numbers go in
+- Any change on the cell-to-`sv` path (ring, doorbell, scheduling, fault handling, or mapping) is measured with `tests/hello` before and after, and the numbers go in
   an entry of their own, a new file under `docs/measurements/`, with machine,
   kernel, host page size and whether the host was nested.
   [docs/measurements/README.md](docs/measurements/README.md) says how an
@@ -217,8 +216,8 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 ## 3) Agent workflow (required)
 
 1. **Read before write.** Read `docs/project.md`, `cell/sys.h` and the code you are
-   changing before editing. Read the relevant Arm ARM or KVM API section
-   before touching MMU, exception or KVM code; cite the section in a comment.
+   changing before editing. Read the relevant Arm ARM or Linux UAPI section before changing
+   exception handling or memory mapping. Cite it in a comment.
 2. **Scope.** One concern per change. Name the milestone (M0, M1, ...) and the
    acceptance criterion the change serves. No mixed feature + refactor + infra
    patches.
@@ -252,8 +251,8 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
    the transcript of a behaviour, the suite run again). A change that
    measured nothing adds no entry. Check the staged diff for artifacts
    before committing.
-9. **High blast radius.** `cell/sys.h`, the guest memory map, the exception
-   vectors, the MMU setup and anything that decides what a cell may touch are
+9. **High blast radius.** `cell/sys.h`, the cell memory map, the signal handler,
+   the launcher and kernel mapping interface and anything that decides what a cell may touch are
    high blast radius. Flag changes to them clearly in the PR description with
    links to the exact lines, and ask for human review.
 10. **Screenshots.** Once there is a compositor, include before/after
@@ -326,16 +325,15 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 
 Everything builds on macOS with Homebrew LLVM: the cell binaries for
 `aarch64-unknown-none-elf`, `sv` as a static `aarch64-linux-gnu` binary
-that includes no host headers (`sv/kvm_abi.h` and `sv/linux.h` mirror what it
-needs from the Linux UAPI), and the Garden image they run on: a Linux kernel
-built from pristine stable sources with our own configuration, and an
-initramfs with `sv` as `/init`. Only running needs `/dev/kvm`: the Garden
-image under Virtualization.framework on the Mac, with nested virtualization,
-or a Raspberry Pi 5 natively later. Apps are written and compiled on the
+that includes no host headers, the trusted cell launcher, and the Garden
+image they run on. The build adds Garden's task mapping interface to a
+stable Linux kernel and packages the launcher as `/cell` and `sv` as
+`/init` in its initramfs. The Mac runs the Garden image under Virtualization.framework.
+Apps are written and compiled on the
 Mac; nothing compiles on the OS itself for now. There is no distribution
 anywhere: no packages, no init system, no shell inside the image.
 
-- **Mac (M3 or later, macOS 27 or later).** The dev loop is two commands:
+- **Mac with Apple silicon and macOS 27 or later.** The dev loop is two commands:
   `make` builds everything, and `./run.sh _build/tests/hello.bin` boots
   the image with this repository shared over virtio-fs as `garden` and has
   `sv` run the binaries from the share (`tools/run.sh` does both). A run ends
@@ -343,10 +341,11 @@ anywhere: no packages, no init system, no shell inside the image.
   `_build/vzrun` exits 0 whenever the guest powered off and does not parse
   the console.
   - `linux/build.sh` builds the kernel (`_build/linux/Image`) from the
-    stable tarball with `linux/garden.config` on top of `tinyconfig`, on a
+    stable tarball with the shmem mapping interface under `linux/` and
+    `linux/garden.config` on top of `tinyconfig`, on a
     case-sensitive volume it creates under `_build/`. `make` runs it
     when the kernel is missing or the configuration changed, writes
-    `_build/initramfs.cpio` (`sv` as `/init`, the binaries under `/apps` and `/tests`, the
+    `_build/initramfs.cpio` (`sv` as `/init`, the launcher as `/cell`, the binaries under `/apps` and `/tests`, the
     `/garden` and `/proc` mount points, a static `/dev/console`; `sv` mounts
     devtmpfs on `/dev` for every other node, and proc on `/proc`, where
     it reads what memory the machine has left), creates the sparse store image
@@ -369,27 +368,9 @@ anywhere: no packages, no init system, no shell inside the image.
     what a cell draws on the window's WebGPU surface, and needs `gpu=1`,
     the GPU port and the ring (docs/vzrun.md 2).
     The shipped form, with no share:
-    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1 -- /tests/hello.bin" 2048 4 disk=_build/store.img`.
-    `thp_anon=2M:always` gives `sv`'s pools huge pages, so that a cell's
-    first touch of a block is one nested fault instead of 512
-    (linux/garden.config, the last section).
-    `driver_async_probe=virtio-pci` has the kernel probe the virtio
-    devices side by side, which starts `sv` at about 25 ms where one
-    after another took 65 (docs/measurements/virtio-probe.md); a line without it boots the same, later.
-    `srcutree.convert_to_big=1` has the kernel call back a thread that
-    waits for an SRCU grace period from the CPU it asked on, where it
-    otherwise calls back from CPU 0, after whatever thread runs there
-    sleeps: KVM waits for one whenever a memslot is set, which a cell's
-    start and every mapping do under `sv`'s lock. It is one half of
-    what takes most of that wait away; the other is `sv`'s, the call
-    made at real-time priority and the thread back on the default
-    policy once it gives the lock up (sv/vm_kvm.c, `memslot_set`):
-    with both a start waited 0.5 ms or more for its RAM's memslot one
-    time in sixty while three trees of cells grew, where it was one in
-    six, and a memslot is set in 17 us for 43; since the step back
-    waits after the lock, a memslot call holds it 0.5 ms or more in
-    two of 4,438; a line without the word runs the same with the wait
-    for CPU 0 (docs/measurements/memslot-wait.md and hold-realtime.md).
+    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci -- /tests/hello.bin" 2048 4 disk=_build/store.img`.
+    `driver_async_probe=virtio-pci` lets the kernel probe virtio devices
+    concurrently (docs/measurements/virtio-probe.md).
     Binary paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
     `sv` opens the store at `/dev/vda` and refuses to run without it.
@@ -422,9 +403,6 @@ anywhere: no packages, no init system, no shell inside the image.
     a word means nothing on its line: `first=`, a role word, `fork=`,
     `snapshot=`, `refuse=` or `discard=` with no binary, `system=` or
     `slot=` with binaries.
-  - Nested virtualization must be available to Virtualization.framework;
-    `vzrun` refuses with a message when it is not. That is a machine
-    problem, not a code problem.
   - The console shows the kernel's last two lines before init, `Freeing
     unused kernel memory` and `Run /init as init process`, and rarely a
     few before them: the kernel's console comes up while it waits for
@@ -474,14 +452,8 @@ anywhere: no packages, no init system, no shell inside the image.
   lld`), and `garden_apps` lists the graph's apps;
   `host/macos/notarize.sh <identity> <profile>` signs the app for other
   Macs and has Apple notarize it.
-- **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
-  pages and has KVM. `sv` ran there as a normal process in M0; since M2
-  step 4 it refuses to run cells without a store, because every cell gets
-  a heap. The Pi gets a device path with its own milestone. Its display
-  will want the kernel's DRM, which `sv` drove until rsms/garden#190
-  removed that code with the last device it had: docs/m4.md 2 names the
-  commit that holds it and what it holds, to read before writing it
-  anew.
+- **Raspberry Pi 5.** The native device is a later milestone. The EL0
+  backend requires Garden's kernel mapping interface and 4 KiB pages.
 - **Build:** `make`, anywhere clang, lld and GNU make 4 are installed
   (`gmake` from Homebrew on a Mac whose `make` is the system's 3.81,
   which the `Makefile` refuses, section 5). It produces
@@ -625,8 +597,9 @@ anywhere: no packages, no init system, no shell inside the image.
   slot it left, then 63 cells that wait, which fill the first chunk of
   `sv`'s table of cells, and a spawn into slot 64, the first of a chunk
   never made; with `refuse=<n>` before the binary `sv` refuses the n-th
-  host call those starts make in place of making it, 1 to 23 for the
-  first two, 109 for a madvise of a later slot's RAM and 891 for the
+  host call those starts make in place of making it: 1 to 16 for the
+  first two, 80 and 81 for the two small-page madvise calls on a later
+  slot’s RAM, and 694 for the
   chunk's mapping: the spawn
   it falls in returns `SYS_E_FULL` with its handle left, is made again
   and succeeds, and `sv`'s "starts the host refused" line names the
@@ -696,8 +669,6 @@ anywhere: no packages, no init system, no shell inside the image.
   borrowed cell's; with `compositor=0` before it, as the Display's holder,
   which neither lends nor borrows: 200 refused, and 1 taken between two
   of its cells that ends when the borrowed one is given the Display),
-  `tests/idregs` (the ID registers a
-  cell sees, checked against the ISA baseline in `cell/sys.h`),
   `tests/space` (a record across three heap blocks, kept from boot to
   boot; the space ops through the raw ring and their refusals; a space
   mapped in the high half, written, committed, closed and read back by
@@ -777,14 +748,17 @@ anywhere: no packages, no init system, no shell inside the image.
   one written; then a child that stores into the guard below its native
   stack, which `sv` refuses and hands back as an external abort, and one
   that jumps into RAM it never touched, which the host does the same
-  for; two that grow a data stack until `sv` refuses a block of the
-  pool past the slot's share, one in the page-in's zeroing of a table
-  and one at the program's store, each `cell: stack 0: sv has no RAM
-  for byte <n>` before its record; and one that stores 64 MiB past the
-  last block its RAM has, `a stray access`: five fault records, the run
-  goes on, `ramtouch: ok`; with `incognito=1`), `tests/grown` (a cell's
-  RAM past its first GiB, with `incognito=1 mem=49152`, a machine whose
-  eighth holds it: a cell spawned twice into one slot, each filling
+  for; two that grow a data stack until the slot's share cannot cover
+  another alias, each printing `cell: stack 0: sv has no RAM for byte
+  <n>` before its record; one that stores 64 MiB past the last block
+  its RAM has, `a stray access`; and one that reports an alignment
+  fault inside committed RAM. Six fault records, then `ramtouch: ok`;
+  with `incognito=1`), `tests/grown` (a cell's RAM past its first GiB.
+  Boot a gateway with `./run.sh incognito=1 agent=1 gateway=0 mem=32768
+  _build/apps/gateway.bin`. In another terminal run `_build/garden load
+  -w 180 _build/tests/grown.bin ram=28672`. The 28 GiB share covers
+  5 GiB of stack backing, its directories and 20 GiB of alias charges.
+  A cell is spawned twice into one slot, each filling
   three data stacks to 5 GiB, stack 0 to its whole 2 GiB, the pool
   walking over the boot state's block and past 2 and 4 GiB, where the
   unit `sv` commits becomes 4 and 8 MiB, every page read back, then 2 GiB
@@ -800,18 +774,10 @@ anywhere: no packages, no init system, no shell inside the image.
   refused, finds it mapped where it was and exits with it mapped; the
   first cell times its own turns beside each, a NOP and what it takes
   from its queue, counts the round trips it made while each mapping
-  ended, about a hundred, runs a cell once more at fewer than 16 and
-  fails at fewer than 16 twice, a doorbell that waited for the end, or
-  at a turn of 500 ms; its longest turn beside each cell, 4 to 6 ms, is
-  the Mac's stop at a mapping's end, which it shows and does not check;
-  it commits the heap they share at the moment a mapping ends, so that
-  `sv`'s "pool" line says 2 or 3 windows were settled after a cell's VM
-  was busy; for objects of 16 GiB, `./run.sh incognito=1
-  agent=1 gateway=0 mem=40000 _build/apps/gateway.bin` and `garden load
-  -w 200 _build/tests/large.bin ram=20000`: a drop is the dropping
-  cell's 1.5 to 1.8 s and nobody else's, but for what the Mac's nested
-  virtualization takes of every cell, about 25 ms a GiB,
-  docs/measurements/memory-large.md), `tests/kv` (the key-value
+  ended, and checks that a neighboring cell can continue. For the larger
+  version, run `./run.sh incognito=1 agent=1 gateway=0 mem=40000
+  _build/apps/gateway.bin` and `garden load -w 200 _build/tests/large.bin
+  ram=20000`), `tests/kv` (the key-value
   store of docs/kv.md in a cell: its first boot fills 1,000 entries,
   pins a reader across a write, aborts, rolls back to a savepoint, forks
   and lands, opens the same space READ-only, earns every refusal,
@@ -1062,10 +1028,9 @@ anywhere: no packages, no init system, no shell inside the image.
   <binary> [client] [discard] [ram=<MiB>]` (a push and a start under `/garden/<path>`, the name
   a boot gives the binary; `tests/runaway`, a program whose data stack
   grows for ever, loaded so into an instance booted with `offscreen=1
-  incognito=1 gateway=0 _build/apps/gateway.bin`, ends 223 MiB
-  into its stack, `past its slot's share of 220 MiB`, and with `ram=512`
-  514 MiB in, `of 512 MiB`, each with the stack's line and its
-  fault record, which `garden console` shows; such an instance has
+  incognito=1 gateway=0 _build/apps/gateway.bin`, ends when its backing RAM
+  and stack alias charges reach its share. With `ram=512` it gets farther.
+  `garden console` shows the first refused byte and the fault record; such an instance has
   2,048 MiB, so a share past the machine's room ends at `the machine
   has no room for a unit more`, and a larger cell wants `./run.sh
   incognito=1 agent=1 gateway=0 mem=<MiB> _build/apps/gateway.bin`
@@ -1749,8 +1714,7 @@ can read in one sitting to a dependency.
     macOS lacks, which `linux/host/` provides: `byteswap.h`, `endian.h`,
     and an `elf.h` that is the kernel's own UAPI `<linux/elf.h>` plus the
     few names it lacks (the tree's `include/uapi` is on `HOSTCFLAGS` for
-    it), plus four host-only defines explained in the script. No patch to
-    the kernel.
+    it), plus four host-only defines explained in the script.
   - For the app language's compiler and the store's tests (`Makefile`):
     the `clang` that `xcrun` finds, Xcode's or the Xcode Command Line
     Tools', with its ASan and UBSan runtimes. Homebrew LLVM's clang
@@ -1785,8 +1749,6 @@ can read in one sitting to a dependency.
     sources, 1.3 GB. It prints how to publish what it built.
   - Nothing else.
 - The cell runtime is compiled with `-mgeneral-regs-only`; apps may use SIMD.
-- Code that runs before the MMU is on is written in assembly or compiled with
-  `-mstrict-align` in its own file.
 - All constants of the guest memory map and the ring live in `cell/sys.h` with
   a comment saying why the value is what it is.
 - Pointers crossing the cell boundary are IPAs, carried as `uint64_t`, never

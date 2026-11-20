@@ -12,11 +12,6 @@
  * pool take, which sv commits at the start, and which cell_stack_init
  * checks against the same sum made from cell/sys.h.
  *
- * The link drops every section nothing reached from _start refers to
- * (--gc-sections, Makefile: APP_LD). The vectors, the translation tables
- * and the fault stack are reached through the relocations of cell/start.S,
- * cell/mmu.S and cell/vectors.S; a section found by no relocation, by
- * address or by a symbol the linker makes, would need a KEEP here.
  */
 ENTRY(_start)
 SECTIONS {
@@ -24,11 +19,9 @@ SECTIONS {
   __binary_start = .;
   .text : {
     KEEP(*(.text._start))   /* first byte of the binary */
-    *(.text.vectors)        /* 2 KiB aligned by its own .balign */
     *(.text .text.*)
   }
   .rodata : {
-    *(.rodata.pgtable)      /* 4 KiB aligned translation tables */
     *(.rodata .rodata.*)
   }
   .got : { *(.got .got.plt) }

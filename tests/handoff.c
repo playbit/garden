@@ -264,8 +264,7 @@ static void borrowed(void) {
          * nothing pending, and sv would end the run. */
         hcall_push(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
         spin_ms(SPIN_MS);
-        volatile uint32_t* doorbell = (volatile uint32_t*)SYS_DOORBELL_IPA;
-        __asm__ volatile("dmb ish\n\tstr wzr, [%0]" : : "r"(doorbell) : "memory");
+        cell_ring_doorbell();
     }
     int64_t r = cell_msg_send(lk, "a", 1, NULL, 0, 0);
     if (r != 0 && r != SYS_E_CLOSED) {

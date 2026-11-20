@@ -519,15 +519,9 @@ void xtrim(struct emitter* em, uint32_t n) {
     eline(em, "%s.len = 0;", lvalue(em, p, xt, b));
 }
 
-/* map m -> opt view byte: the object mapped by the runtime
- * (cell/mmu_window.c) at the address and size sv reported, or None when sv
- * refused: no room left in the cell's window region for an object of its
- * size, which is its sender's choice, or no mapping left of those a cell
- * may hold at once. Each map asks sv and installs the object's pages
- * again, 31 to 35 us for a page and for 4 MiB alike, a block being one
- * entry (docs/measurements/memory-large.md), so a program that uses an object
- * again keeps the view it got, beside its handle (lang.md 2, "Binding and
- * references"). */
+/* map m -> opt view byte: the address and size sv granted, or None on a
+ * refusal. Code that needs an object again can keep the view beside its
+ * handle (docs/lang.md 2, "Binding and references"). */
 void xmap(struct emitter* em, uint32_t n, char* out) {
     char v[CX_MAX];
     char info[CX_MAX];
@@ -543,7 +537,7 @@ void xmap(struct emitter* em, uint32_t n, char* out) {
 }
 
 /* displaymap d k -> opt view byte: the Display's frame buffer k mapped as
- * a Memory object is (cell/mmu_window.c), at the address and size sv
+ * a Memory object is (cell/window.c), at the address and size sv
  * reported, the same address again for a buffer mapped before; None when
  * sv refused: a buffer that is not 0 or 1, or a Display that is the
  * sender's word and none, or holds no WRITE. */

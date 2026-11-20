@@ -2,16 +2,13 @@
  * Protocol in cell/sys.h; docs/project.md section 4 "Protocol".
  */
 #include "cell/cell.h"
+#include "cell/task.h"
 
 /* The ring and the doorbell are ABI constants, so nothing here needs
  * initialization: the fault path works from the first instruction of
  * _start. cell_init checks that the boot info sv wrote agrees. */
 static volatile struct sys_ring* const  ring = (volatile struct sys_ring*)SYS_RING_IPA;
-static volatile uint32_t* const         doorbell = (volatile uint32_t*)SYS_DOORBELL_IPA;
 static volatile struct sys_event* const cq = (volatile struct sys_event*)SYS_CQ_IPA;
-
-uint32_t cell_fault_depth;                       /* read by cell/vectors.S */
-_Alignas(16) struct sys_fault cell_fault_record; /* written by cell/vectors.S */
 
 extern uint8_t __binary_start[]; /* cell/cell.ld */
 
@@ -32,14 +29,10 @@ static uint32_t ring_next(uint32_t pos) {
 static uint32_t pull_slots[SYS_CQ_ENTRIES];
 static uint32_t pull_count;
 
-static void ring_doorbell(void) {
-    /* Every slot and head write reaches memory before the doorbell store. */
+void cell_ring_doorbell(void) {
     __asm__ volatile("dmb ish" ::: "memory");
-    /* A single-register store, the only form KVM can decode (cell/sys.h). It
-     * traps synchronously; when execution resumes sv has drained the ring.
-     * The exception discards younger speculative loads, so only a compiler
-     * barrier is needed between this store and the loads of the results. */
-    __asm__ volatile("str wzr, [%0]" : : "r"(doorbell) : "memory");
+    task_doorbell();
+    __asm__ volatile("dmb ish" ::: "memory");
     for (uint32_t i = 0; i < pull_count; i++) { /* Bound: SYS_CQ_ENTRIES */
         int64_t r = ring->slots[pull_slots[i]].result;
         cell_assert(r >= 0 || r == SYS_E_CLOSED);
@@ -56,7 +49,7 @@ static uint32_t ring_enqueue(
     cell_assert(head < SYS_RING_SLOT_COUNT);
     cell_assert(tail < SYS_RING_SLOT_COUNT);
     if (ring_next(head) == tail) { /* full: 1022 pending */
-        ring_doorbell();
+        cell_ring_doorbell();
         cell_assert(ring->tail == head);
     }
     volatile struct sys_slot* s = &ring->slots[head];
@@ -73,7 +66,17 @@ static uint32_t ring_enqueue(
     return head;
 }
 
+volatile _Bool cell_handling_fault;
+
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+    if (cell_handling_fault) {
+        volatile struct sys_slot* slot = (volatile struct sys_slot*)SYS_FAULT_SLOT_IPA;
+        *slot = (struct sys_slot){ .op = op, .a = a, .b = b, .c = c, .d = d, .e = e, .f = f };
+        __asm__ volatile("dmb ish" ::: "memory");
+        task_fault_call();
+        __asm__ volatile("dmb ishld" ::: "memory");
+        return slot->result;
+    }
     return hcall_flags(op, 0, a, b, c, d, e, f);
 }
 
@@ -88,7 +91,7 @@ int64_t hcall_flags(
     uint64_t f) {
     uint32_t pos = ring_enqueue(op, a, b, c, d, e, f);
     ring->slots[pos].flags = flags; /* before the doorbell: sv reads the slot then */
-    ring_doorbell();
+    cell_ring_doorbell();
     cell_assert(ring->tail == ring->head); /* sv drained everything */
     return ring->slots[pos].result;
 }
@@ -102,18 +105,20 @@ void hcall_flush(void) {
     if (ring->head == ring->tail) {
         return;
     }
-    ring_doorbell();
+    cell_ring_doorbell();
     cell_assert(ring->tail == ring->head);
 }
 
 void cell_write(const void* p, uint64_t n) {
-    if ((int64_t)(uintptr_t)p >= 0) { /* in RAM: the pointer is the IPA */
+    if ((uintptr_t)p >= SYS_CELL_RAM_IPA && (uintptr_t)p < SYS_CELL_RAM_END
+        && n <= SYS_CELL_RAM_END - (uintptr_t)p)
+    {
         int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)p, n, 0, 0, 0, 0);
         cell_assert(r == (int64_t)n);
         return;
     }
-    /* In the high half, the heap or a space: sv takes IPAs in RAM only, so
-     * the bytes go through a buffer here. Bound: n / sizeof bounce rounds. */
+    /* The heap, a data stack or the launcher's signal stack passes through
+     * cell RAM, the only range sv accepts for WRITE. */
     static uint8_t bounce[SYS_PAGE_SIZE];
     const uint8_t* src = p;
     while (n > 0) {
@@ -128,9 +133,7 @@ void cell_write(const void* p, uint64_t n) {
 
 _Noreturn void cell_exit(int64_t code) {
     (void)hcall(SYS_OP_EXIT, (uint64_t)code, 0, 0, 0, 0, 0);
-    for (;;) {
-        __asm__ volatile("wfi");
-    }
+    __builtin_trap();
 }
 
 int64_t cell_channel_create(
@@ -187,7 +190,7 @@ int64_t cell_msg_send_wait(
         0);
     ring->slots[send].flags = flags; /* before the doorbell: sv reads the slot then */
     uint32_t wait = ring_enqueue(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0);
-    ring_doorbell();
+    cell_ring_doorbell();
     cell_assert(ring->tail == ring->head); /* sv drained everything */
     int64_t sent = ring->slots[send].result;
     int64_t unread = ring->slots[wait].result;
@@ -335,7 +338,7 @@ uint64_t cell_ticks_per_second(void) {
     return v;
 }
 
-/* Called from cell/start.S once the MMU is on. .bss is zero because the
+/* Called from cell/start.S after the launcher entered the app. .bss is zero because the
  * RAM was when sv gave it (cell/sys.h, SYS_CELL_RAM_SIZE); the checks pair
  * with what sv wrote before boot (sv/main.c). */
 void cell_init(const struct sys_boot_info* boot) {
@@ -345,7 +348,6 @@ void cell_init(const struct sys_boot_info* boot) {
     cell_assert(boot->ram_size == SYS_CELL_RAM_SIZE);
     cell_assert(boot->ring_ipa == SYS_RING_IPA);
     cell_assert(boot->ring_size == SYS_RING_SIZE);
-    cell_assert(boot->doorbell_ipa == SYS_DOORBELL_IPA);
     cell_assert((boot->flags & ~(uint64_t)SYS_CELL_DISCARD) == 0); /* sv's write_boot_state */
     cell_assert(ring->magic == SYS_RING_MAGIC);
     cell_assert(ring->slot_count == SYS_RING_SLOT_COUNT);
@@ -378,13 +380,43 @@ void cell_started(void) {
     cell_assert(r == 0);
 }
 
-/* Called from cell/vectors.S with the record filled in. */
-_Noreturn void cell_fault(const struct sys_fault* fault) {
-    cell_fault_depth = 1;
-    cell_stack_refused(fault); /* a unit of RAM sv refused a stack: which, and where */
-    (void)hcall(
-        SYS_OP_PANIC, (uint64_t)(uintptr_t)fault, 0, 0, 0, 0, 0); /* sv terminates the cell */
-    for (;;) {
-        __asm__ volatile("wfi");
+/* Arm ARM, ESR_EL1, "ISS encoding for an exception from a Data Abort".
+ * Only translation and permission faults at levels 0..3 in Garden's
+ * 48-bit address space can be resolved by granting a mapping. An
+ * alignment fault in already committed RAM must take the record path. */
+static int resolve_fault(const struct sys_fault* fault) {
+    uint64_t at = fault->far;
+    uint32_t ec = (uint32_t)(fault->esr >> 26) & 0x3f;
+    uint32_t fsc_type = (uint32_t)fault->esr & 0x3c; /* DFSC without the two level bits */
+    if (ec == 0x24 && (fsc_type == 0x04 || fsc_type == 0x0c)) {
+        uint32_t write = (uint32_t)((fault->esr >> 6) & 1);
+        uint64_t off = at - SYS_DATA_STACK_VA;
+        if (off / SYS_DATA_STACK_STRIDE < cell_stack_count
+            && off % SYS_DATA_STACK_STRIDE < SYS_DATA_STACK_SIZE)
+        {
+            return cell_stack_fault(at) == 0;
+        } else if (at - SYS_SPACE_VA < SYS_SPACE_SLOTS * SYS_BLOCK_SIZE) {
+            return cell_space_fault(at, write) == 0;
+        } else if (
+            (at - SYS_CELL_RAM_IPA < SYS_CELL_RAM_SIZE
+             || at - SYS_HEAP_VA < SYS_HEAP_BLOCKS_MAX * SYS_BLOCK_SIZE)
+            && task_page_fault(at, write))
+        {
+            return 1;
+        }
     }
+    return 0;
+}
+
+void cell_handle_fault(const struct sys_fault* fault) {
+    _Bool interrupted_fault = cell_handling_fault;
+    cell_handling_fault = 1;
+    if (resolve_fault(fault)) {
+        cell_handling_fault = interrupted_fault;
+        return;
+    }
+    static struct sys_fault saved;
+    saved = *fault;
+    (void)hcall(SYS_OP_PANIC, (uint64_t)(uintptr_t)&saved, 0, 0, 0, 0, 0);
+    __builtin_trap();
 }

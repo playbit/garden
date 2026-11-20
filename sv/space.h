@@ -12,15 +12,16 @@
 struct cell;
 
 /* One of a cell's SYS_SPACE_WINDOWS space windows: a block of a space at
- * its IPA in the cell, and while the block is loaded for it a memslot of
- * the cell's VM onto the block's unit. They are the slot's, reached
+ * its virtual address in the cell, with a grant onto the block's unit
+ * while the block is loaded. They are the slot's, reached
  * through struct cell's windows (sv/cell.h) and read and written by
  * sv/space.c alone; whoever makes a slot has their storage and so their
- * size, 16 bytes a window. */
+ * size, 24 bytes a window. */
 struct window {
+    uint64_t va;    /* granted VA; retained across a deferred revoke */
     uint32_t space; /* the store's index of the space; UINT32_MAX when the window is free */
     uint32_t index; /* the block of it the window maps */
-    uint32_t unit;  /* the pool's unit it maps, through its memslot; UINT32_MAX while it
+    uint32_t unit;  /* the pool's unit it maps, through its grant; UINT32_MAX while it
                        has none: mapped and not touched since, or its unit evicted, and
                        the cell's next access exits and loads it (docs/project.md 10) */
     uint16_t cap;   /* the slot index of the capability that mapped it */
@@ -28,20 +29,23 @@ struct window {
 };
 /* A window's flags. */
 #define WINDOW_WRITABLE 1u /* the capability has WRITE: a store opens the window */
-#define WINDOW_OPEN     2u /* the memslot is writable: a store came, no commit since */
+#define WINDOW_OPEN     2u /* the grant is writable: a store came, no commit since */
 #define WINDOW_SNAPSHOT 4u /* a snapshot window, read-only whatever the rights, onto the */
                            /* block's committed content (docs/snapshots.md 2) */
 /* What the cell's VM has for the window, which is what the window's record
  * says but while the VM is busy (sv/cell.h, vm_busy): these two outlive
  * the window's release, being the VM's state and not the mapping's. */
-#define WINDOW_SLOT      8u  /* the VM has a memslot with the window's id */
-#define WINDOW_UNSETTLED 16u /* the record changed while the VM was busy: the memslot */
+#define WINDOW_SLOT      8u  /* the task has a grant at this window's VA */
+#define WINDOW_UNSETTLED 16u /* the record changed while the VM was busy: the grant */
                              /* is not what the record says until the cell's thread */
                              /* settles it (space_vm_busy) */
 #define WINDOW_VM (WINDOW_SLOT | WINDOW_UNSETTLED)
 
 /* Maps the block pool. Terminates sv if the host refuses. */
 void space_init(void);
+/* Held sparse units' missing backing, cached or counted again from Linux. */
+uint64_t space_owed(void);
+uint64_t space_recount(void);
 /* The SYS_SPACE_WINDOWS windows of a slot that is being made, every one
  * free: before a cell of the slot maps a space or another's op walks the
  * slots. */
@@ -98,14 +102,9 @@ void space_release_cap(struct cell* c, uint32_t cap_index);
  * writes not yet committed are discarded, as with its last capability. */
 void space_cap_gone(uint32_t object);
 void space_release_cell(struct cell* c);
-/* How many of c's windows its VM has a memslot for: the windows with a
- * unit, and those released or detached while the VM was busy and not
- * settled since. A cell whose VM has ended has its windows released with
- * no call to the host (sv/cell.c, cell_finish). */
-uint32_t space_memslots(const struct cell* c);
 /* c's VM is busy from here, in a call to the host that sv's lock is given
  * up for (sv/cell.h, vm_busy), or busy no longer: then every window whose
- * record changed meanwhile gets the memslot its record says, before the
+ * record changed meanwhile gets the grant its record says, before the
  * cell runs again. A small unit that such a window left is cleared in
  * place where it is freed, and given to no block, until every VM has
  * been idle once more (sv/space.c, unit_release). Under the lock, on the
@@ -154,11 +153,8 @@ void space_default_store_read(struct cell* c, const char* path);
  * cell's share, which is its spawner's, when the handle is its first. */
 void space_table_id(const char* start, const uint64_t parent[2], const char* word, uint64_t id[2]);
 void space_table(struct cell* c, const struct cell* parent, const uint64_t table[2]);
-/* The bytes of the machine's memory that the heap of the binary at path
- * takes before the cell's main: the pages of its block 0 that are not
- * zero, when no unit holds the block, since the runtime reads the heap's
- * header there at start. Its later blocks are loaded at their first
- * access, which evicts a clean block's unit when the machine is short. */
+/* A fresh heap needs one full small-unit grant for block zero. A shared
+ * heap whose block already has a unit is covered by that unit's promise. */
 uint64_t space_boot_fresh(const char* path);
 /* Whether the replicator maps the heap of the binary or label at path,
  * or its default store, or with table not NULL the table, a named

@@ -25,7 +25,7 @@
 #include "cell/cell.h"
 
 #define HEAP_MAGIC   SYS_U64(0x504145484E445247) /* "GRDNHEAP" read little-endian */
-#define HEAP_VERSION 1
+#define HEAP_VERSION 2
 
 struct heap_header {
     uint64_t magic;
@@ -41,26 +41,30 @@ static struct heap_header* const heap = (struct heap_header*)SYS_HEAP_VA;
 int64_t         cell_heap;   /* the handle, READ and WRITE */
 static uint64_t heap_blocks; /* mapped at SYS_HEAP_VA: the space's size when last asked */
 
-/* sv writes SPACE_MAP's report here: it has to be in the cell's RAM. */
-static struct sys_space_info map_info;
-
-/* Blocks [first, first + count) of the heap, at their addresses: 1, or 0
+/* Map blocks [first, first + count). Return the reported size in blocks, or 0
  * when the range is outside the space (SYS_E_INVALID), which map_grown
  * asks of a block the space may not have. */
-static int map_try(uint64_t first, uint64_t count) {
-    int64_t r = hcall(
-        SYS_OP_SPACE_MAP, (uint64_t)cell_heap, first, count, (uint64_t)(uintptr_t)&map_info, 0, 0);
+static uint64_t map_try(uint64_t first, uint64_t count) {
+    struct sys_space_info map_info;
+    int64_t               r = hcall(
+        SYS_OP_SPACE_MAP,
+        (uint64_t)cell_heap,
+        first,
+        count,
+        (uint64_t)(uintptr_t)&map_info,
+        0,
+        SYS_HEAP_VA + first * SYS_BLOCK_SIZE);
     if (r == SYS_E_INVALID) {
         return 0;
     }
-    cell_assert(r > 0); /* the heap is sv's to give; another refusal is a bug on one side */
+    cell_assert(r == (int64_t)(SYS_HEAP_VA + first * SYS_BLOCK_SIZE));
     cell_assert(map_info.rights == (SYS_RIGHT_READ | SYS_RIGHT_WRITE));
-    cell_space_install(SYS_HEAP_VA + first * SYS_BLOCK_SIZE, (uint64_t)r, count, map_info.rights);
-    return 1;
+    cell_assert(map_info.blocks >= first + count);
+    return map_info.blocks;
 }
 
 static void map_blocks(uint64_t first, uint64_t count) {
-    cell_assert(map_try(first, count)); /* blocks the space has: a refusal is a bug */
+    cell_assert(map_try(first, count) != 0); /* blocks the space has: a refusal is a bug */
 }
 
 /* The blocks of the heap past those mapped here, when used, read after the
@@ -76,10 +80,11 @@ static void map_grown(uint64_t used) {
     if (used <= heap_blocks * SYS_BLOCK_SIZE || heap_blocks == SYS_HEAP_BLOCKS_MAX) {
         return;
     }
-    if (!map_try(heap_blocks, 1)) {
+    uint64_t n = map_try(heap_blocks, 1);
+    if (!n) {
         return;
     }
-    uint64_t n = map_info.blocks < SYS_HEAP_BLOCKS_MAX ? map_info.blocks : SYS_HEAP_BLOCKS_MAX;
+    n = n < SYS_HEAP_BLOCKS_MAX ? n : SYS_HEAP_BLOCKS_MAX;
     cell_assert(n > heap_blocks);
     if (n > heap_blocks + 1) {
         map_blocks(heap_blocks + 1, n - heap_blocks - 1);
@@ -167,9 +172,9 @@ static void header_write(const struct heap_header* h) {
 void cell_heap_init(int64_t handle) {
     cell_assert(handle > 0 && cell_heap == 0);
     cell_heap = handle;
-    map_blocks(0, 1);
-    cell_assert(map_info.blocks >= 1);
-    heap_blocks = map_info.blocks < SYS_HEAP_BLOCKS_MAX ? map_info.blocks : SYS_HEAP_BLOCKS_MAX;
+    uint64_t blocks = map_try(0, 1);
+    cell_assert(blocks >= 1);
+    heap_blocks = blocks < SYS_HEAP_BLOCKS_MAX ? blocks : SYS_HEAP_BLOCKS_MAX;
     if (heap_blocks > 1) {
         map_blocks(1, heap_blocks - 1);
     }

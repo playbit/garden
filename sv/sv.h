@@ -72,10 +72,6 @@ void sv_watch_set(int64_t fd, uint32_t events);
  * the Display's holder, the default for every other; nothing before the
  * thread exists. Under the lock. */
 void sv_thread_policy(struct cell* c);
-/* The kick's signal to thread tid of sv's (docs/m6.md 5): a KVM_RUN it is
- * in returns with EINTR, and nothing else of sv's notices. With vm_kick,
- * for a thread that may be about to enter KVM_RUN (sv/cell.c, cell_kick). */
-void sv_thread_kick(int64_t tid);
 /* Cells at run time (docs/m6.md 5), under the lock. sv_cell_start: a cell
  * from the binary in a Memory object, as CELL_START's a says, in the slot
  * it names or the lowest free one, its heap by the name; boot and sync,
@@ -102,7 +98,7 @@ void sv_thread_kick(int64_t tid);
  * parent spawned without a name.
  * sv_cell_stop: the cell ends as if it had exited, by its own thread, a
  * waiting one made runnable first, a thread lent or borrowed (docs/m3.md 2)
- * taken out of the vCPU it runs; 0, or SYS_E_INVALID for a slot not
+ * interrupted while serving its task; 0, or SYS_E_INVALID for a slot not
  * running or init's. sv_cell_exited: a cell ended, its state CELL_DONE and
  * its code in the slot; init hears EXITED, now or, when its boot queue has
  * no room, once it has, the cell marked exit_owed and its slot kept until
@@ -170,19 +166,12 @@ void sv_lock(void);
 void sv_unlock(void);
 /* A mapping of sv's from vm_extent_alloc that nothing reaches any more,
  * with its size: unmapped by the calling thread after it gives the lock
- * up, so that the unmapping is in no hold of it, and in steps, so that a
- * memslot set by another thread meanwhile waits for one step of it at
- * the most (sv/main.c; sv/vm_kvm.c, vm_extent_free). */
+ * up. Releasing the backing may take time proportional to its size. */
 void sv_unmap_later(uint8_t* mapping, uint64_t size);
 /* The mappings this hold of the lock let go of so far, unmapped now, in
  * the hold: for the machine's room, where it would refuse (sv/room.c). */
 void sv_unmap_now(void);
 int  sv_locked(void);
-/* The calling thread, which holds the lock, on SCHED_FIFO's lowest
- * priority for the rest of its hold when it is on the default policy:
- * for a memslot's call (sv/vm_kvm.c, memslot_set). sv_unlock puts it back
- * on the default policy once the lock is free. */
-void sv_hold_realtime(void);
 /* The calling thread's number: 0 for the main thread, 1 + the cell's index
  * for a cell's thread, SV_THREAD_FLUSH for the flush thread (TPIDR_EL0,
  * set at clone). The flush thread's is no cell's however many cells there

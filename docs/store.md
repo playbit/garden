@@ -439,7 +439,7 @@ by the cell runtime, not by `sv`:
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNHEAP`, which is the integer `0x504145484E445247` |
-| 8 | 8 | version | 1 |
+| 8 | 8 | version | 2 |
 | 16 | 8 | used | the next free offset from the heap's base: at least 64, a multiple of 16, at most the space's size |
 | 24 | 8 | root | the root record's offset from the base, at least 64 and below used; 0 for none |
 | 32 | 32 | | zero |
@@ -454,6 +454,9 @@ them and zeros after: the next cell to start on the heap writes
 whichever of magic, version and `used` are zero. A header that is
 anything else, or whose words are not as the table says, is not a heap
 of this version, and no cell writes a word of it.
+
+Version 2 fixes the heap base at `0x0000_8000_0000_0000`. Native records
+can contain absolute pointers. Use a fresh heap with this layout.
 
 ## The key-value store
 

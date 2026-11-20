@@ -33,11 +33,9 @@
 #define LINUX_NR_clock_settime          112
 #define LINUX_NR_clock_gettime          113
 #define LINUX_NR_sched_setscheduler     119
-#define LINUX_NR_sched_getscheduler     120
 #define LINUX_NR_sched_get_priority_max 125
 #define LINUX_NR_tgkill                 131
 #define LINUX_NR_rt_sigaction           134
-#define LINUX_NR_rt_sigreturn           139 /* sv/start.S, linux_sigreturn */
 #define LINUX_NR_reboot                 142
 #define LINUX_NR_getpid                 172
 #define LINUX_NR_clone                  220 /* sv/start.S, linux_clone_thread */
@@ -89,11 +87,9 @@
 #define LINUX_ENOENT          2       /* <asm-generic/errno-base.h> */
 #define LINUX_ENXIO           6 /* <asm-generic/errno-base.h>: a console port that is the console */
 #define LINUX_EAGAIN          11 /* <asm-generic/errno-base.h> */
-#define LINUX_SIGUSR1         10 /* <asm-generic/signal.h> */
 #define LINUX_MADV_DONTNEED   4  /* <asm-generic/mman-common.h>: the pages go, zero next time */
 #define LINUX_MADV_NOHUGEPAGE 15 /* <asm-generic/mman-common.h>: no huge page backs the range */
 #define LINUX_SA_RESTORER     0x04000000 /* <asm-generic/signal.h>: sa_restorer is set */
-#define LINUX_SA_RESTART      0x10000000 /* <asm-generic/signal.h>: syscalls resume */
 #define LINUX_EINTR           4          /* <asm-generic/errno-base.h> */
 #define LINUX_ENOEXEC         8          /* <asm-generic/errno-base.h> */
 #define LINUX_EBADF           9          /* <asm-generic/errno-base.h> */
@@ -320,11 +316,6 @@ static inline int64_t linux_sched_setscheduler(
         LINUX_NR_sched_setscheduler, tid, policy, (int64_t)(uintptr_t)param, 0, 0, 0);
 }
 
-/* The policy of thread tid (0: the caller), a LINUX_SCHED_ value. */
-static inline int64_t linux_sched_getscheduler(int64_t tid) {
-    return linux_call6(LINUX_NR_sched_getscheduler, tid, 0, 0, 0, 0, 0);
-}
-
 static inline int64_t linux_sched_get_priority_max(int64_t policy) {
     return linux_call6(LINUX_NR_sched_get_priority_max, policy, 0, 0, 0, 0, 0);
 }
@@ -378,17 +369,8 @@ static inline int64_t linux_mincore(const void* addr, uint64_t len, uint8_t* res
     return linux_call6(LINUX_NR_mincore, (intptr_t)addr, (int64_t)len, (intptr_t)resident, 0, 0, 0);
 }
 
-/* Advice on a range of pages: with LINUX_MADV_DONTNEED the kernel drops them,
- * and a touch gets a zero page, with the host's stage-2 entries for them
- * gone too (docs/m6.md 5: a slot's RAM for its next cell). With
- * LINUX_MADV_NOHUGEPAGE the range is backed a host page at a time whatever
- * the policy for transparent huge pages says, thp_anon= among it: the
- * advice sets VM_NOHUGEPAGE on the mapping, which the fault path and
- * khugepaged both ask first (Documentation/admin-guide/mm/transhuge.rst;
- * mm/khugepaged.c, hugepage_madvise; include/linux/huge_mm.h,
- * vma_thp_disabled). -EINVAL from a kernel without
- * CONFIG_TRANSPARENT_HUGEPAGE, which does not know the advice
- * (mm/madvise.c, madvise_behavior_valid). */
+/* Linux madvise(2). NOHUGEPAGE keeps sparse ranges on small pages.
+ * COLLAPSE requests a contiguous transparent huge page for the GPU ring. */
 static inline int64_t linux_madvise(void* addr, uint64_t len, int64_t advice) {
     return linux_call6(LINUX_NR_madvise, (int64_t)(uintptr_t)addr, (int64_t)len, advice, 0, 0, 0);
 }
@@ -415,7 +397,6 @@ static inline int64_t linux_tgkill(int64_t tgid, int64_t tid, int64_t sig) {
 }
 
 /* sv/start.S: the rt_sigreturn call, the restorer of every handler. */
-void linux_sigreturn(void);
 
 /* Ends the calling thread only; linux_exit_group below ends them all. */
 static inline _Noreturn void linux_exit_thread(int64_t code) {

@@ -252,44 +252,16 @@ Done.
 
 ### B1 Data stacks in the cell runtime
 
-Tier A, C and assembly, high blast radius: the MMU setup and the exception
-vectors. Its design note settles the table layout, with the Arm ARM
-sections cited in the code.
+The runtime supplies stable addresses, guards and demand growth for a
+program's data stacks. `tests/stack` declares two stacks and checks write,
+trim, readback and regrowth. `tests/guard` writes a stack's last byte
+and then faults in its guard.
 
-- **Builds:** the level-1 table moves from the binary's constants to
-  `.bss.pgtable` beside the window's tables and `cell_init` fills it: the
-  three entries of today plus, for each of the stacks the program declares
-  through one symbol, a level-2 table page from the pool at entry
-  4 + 2k, entry 5 + 2k left invalid as the guard. The data-abort path in
-  `cell/vectors.S`: a Data Abort from the current EL with a translation
-  fault at level 2 or 3 and `FAR_EL1` inside a stack's usable GiB maps one
-  page from the pool, `dsb`, `eret`; anything else takes today's path to
-  the fault record. `cell/stack.c`: the pool, a fixed array of page
-  numbers from the end of `.bss` to 1 MiB below `SYS_STACK_TOP`, which
-  makes the native stack a constant 1 MiB; `cell_stack_trim`, valid to
-  invalid with `tlbi` by VA. The constants and their reasons in
-  `cell/sys.h`; `cell/cell.ld`'s stack assertion becomes the pool's.
-- **Observable:** `tests/stack` in C declares two stacks, writes 1 MiB on
-  one and a page on the other, trims, and reads back. `tests/guard`
-  touches the guard and ends with a fault record; the run ends.
-- **Measured:** one page-in fault inside the cell, in ticks; a first touch
-  of a RAM page never touched before, which also faults at stage 2, with
-  and without `sv` pre-populating the memslot; growing by 1 MiB. The
-  numbers set the pages-per-fault constant. hello before and after, since
-  the vectors and the MMU setup changed.
-- **Done**, with [docs/stacks.md](stacks.md) as the note and these
-  changes to the shape above. The level-1 table stays a constant in the
-  binary: it is on the walk of every address from the moment the MMU is
-  on, before `.bss` exists, so it cannot live there; instead its entries
-  4 + 2k point at 64 level-2 tables in `.bss.pgtable`, 256 KiB, one per
-  possible stack, and the handler refuses an undeclared stack by the
-  count. The declaration symbol is `const uint32_t cell_stack_count`,
-  weak and 0 in `cell/stack.c`, so that a C app declares none. Since
-  rsms/garden#203 a stack is 2 GiB with a guard of 2 GiB, at 1 TiB + 4k
-  GiB: the stacks have a level-1 table of their own, whose entries 4k
-  and 4k + 1 point at two level-2 tables a stack, 128 in all, 512 KiB,
-  and `tests/guard` writes the stack's last byte before the guard
-  (docs/stacks.md 1).
+B1 originally implemented the page-in in the cell's EL1 page tables.
+The current EL0 runtime requests the mapping from `sv`. Each stack is
+2 GiB with a 2 GiB guard at 1 TiB + 4 GiB × its index. The directory,
+fault handler, measurements and supervisor checks are in
+[docs/stacks.md](stacks.md).
 
 ### A5 Growable values
 
@@ -626,10 +598,8 @@ Done, as the note says.
   capability to the endpoint it lands at; a receiver with no room for a
   message's capabilities ends as a cell, not as the run; the exclusion
   rule of docs/kvr.md 2 counts a Space capability in transit as held; a
-  mapping's memslot id is given back at its unmap, two thousand and
-  forty-seven of them a cell, so that a clone, map, drop loop never runs
-  `sv` out of ids, while the window's IPA space, whose spans are not
-  given back, refuses such a loop with `SYS_E_FULL` after 256 GiB of
+  mapping's address is never reused within a cell, so the window region
+  refuses a clone, map and drop loop with `SYS_E_FULL` after 256 GiB of
   spans and of the IPAs skipped in front of mappings of 2 MiB or more
   (docs/mailbox.md 5); a port's bytes go to the endpoint's takers,
   wherever the endpoint went, a paused port resumes whichever cell took,
@@ -836,8 +806,8 @@ Done.
   without a commit, since no op deletes one. Growth with no capacity
   check: a block of the run is mapped at its first touch, after a grow
   of the space when it is past the end, by the runtime's fault handler
-  for a translation fault in the space slots (`cell/vectors.S`,
-  `cell/mmu_space.c`, `cell_space_run`); past the run, the space, the
+  for an access fault in the space slots (`cell/space.c`,
+  `cell_space_run`); past the run, the space, the
   windows or the block pool the cell ends with a line naming the root.
   `commit` of roots of both kinds in one transaction, each object's
   space in the same `COMMIT` as the store's, with `SYNC`. `trim` of a
@@ -1040,16 +1010,11 @@ The second, not built:
 
 - **Builds:** `raw fn`, `asm` with named operands as the C compiler's
   inline assembly, `at`, `align`, `section`; the refusal of `raw` outside
-  the runtime package; C symbol names for the functions `start.S` and
-  `vectors.S` call and for `memcpy` and `memset`, which the C compiler
-  emits calls to. Then, one file per change, each measured:
-  `cell/mmu_window.c` first, since it uses four of the seven raw things
-  in 64 lines; `cell/hcall.c`, the ring and the doorbell; B1's
-  `cell/stack.c`; `cell/mem.c`; `cell_init`. `start.S`, `vectors.S` and
-  `mmu.S` stay as they are. A test app that needs `raw`, as `tests/idregs`
-  does, belongs to the runtime package.
-- **Observable:** `cell/` is three `.S` files, `sys.h`, `pgtable.h` and
-  the language's runtime. Every app still runs.
+  the runtime package; C symbol names for entry points and for `memcpy`
+  and `memset`, which the compiler emits calls to. Port the runtime one
+  file per measured change, beginning with `cell/window.c`. Keep the
+  assembly entry and the syscall stubs in `cell/start.S` and `cell/task.S`.
+- **Observable:** every Garden app still runs with the new runtime.
 - **Measured:** hello after each file, within noise of before, since the
   ring code is the path.
 - **Deletes:** each C file as it is replaced; `cell/cell.h` with the last
@@ -1214,12 +1179,12 @@ hash, which waits for a blob (docs/blobs.md); `slice n T`; and a
 
 | step | change | where | review |
 |---|---|---|---|
-| B1 | stack entries and guards in the constant level-1 table, 64 level-2 tables in `.bss`, the data-abort path, the page pool, a constant native stack | `cell/mmu.S`, `cell/vectors.S`, `cell/stack.c`, `cell/cell.ld`, `cell/sys.h` | MMU and vectors: flagged, human review |
+| B1 | stack addresses and guards, page pool and trim, fixed native stack | `cell/stack.c`, `cell/hcall.c`, `cell/cell.ld`, `cell/sys.h` | mapping and fault handling require human review |
 | B2 | mailbox Channels, pull receive, the taken event, holder counts, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
 | A8a | nothing in `sv` or `cell/`; generated code over the default store's tree | `cell/kv.c`, `lib/kvt.c` used, not changed | none |
-| A8b | runs of the space slots that grow: a block mapped at its first touch, after a grow when past the space's end, by the fault handler's second classification, a translation fault in the space slots; no change to `sv`, `cell/sys.h` or the tables | `cell/vectors.S`, `cell/mmu_space.c`, `cell/cell.h` | exception vectors: flagged, human review |
+| A8b | growable runs of space slots, mapped on first touch with a guard at each run’s end | `cell/space.c`, `cell/cell.h` | fault handling requires human review |
 | A8c, A8e to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g's first change gives a spawned cell a name and a table of its own: a word in `SPAWN`'s `f`, a table whose id is chained from the spawner's and the word, the refusal of a table a live named cell holds | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
-| A11, A12 to A12c | nothing in `sv` or `cell/sys.h`; A12b gives an object's run a second part that grows and its header a count | `cell/mmu_space.c`, `cell/cell.h` for A12b, if the run's split is the runtime's | A12b: what a cell may map, flagged if `cell/` changes |
+| A11, A12 to A12c | nothing in `sv` or `cell/sys.h`; A12b gives an object's run a second part that grows and its header a count | `cell/space.c`, `cell/cell.h` for A12b, if the run's split is the runtime's | A12b: what a cell may map, flagged if `cell/` changes |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 
 Track A's other steps change nothing below `apps/`.

@@ -416,11 +416,11 @@ flowchart LR
   cursor, dropping root 0), `KV_E_NOTFOUND`, `KV_E_FULL` (the store at its
   capacity, or the readers, roots or savepoints all in use), `KV_E_BUSY`,
   `KV_E_READONLY`, `KV_E_FORMAT`, `KV_E_CORRUPT`.
-- **`cell/mmu_space.c`** has `cell_space_reserve(handle, count)`, a run
+- **`cell/space.c`** has `cell_space_reserve(handle, count)`, a run
   of `count` slots marked as the handle's with no block in them yet, its
   address, and `cell_space_map_at(handle, first, count, va, info)`, which
-  maps blocks into a reserved run: the `SPACE_MAP` hcall and the install
-  at that address, with sv's report in `info` when asked for.
+  asks `sv` to grant the blocks at that address. The caller can receive
+  the space's size, generation and rights in `info`.
   `cell_space_map` is the two in a row, and `cell_space_unmap`
   releases every slot of a handle whether or not a block sits in it, the
   handle kept, so that an open that fails leaves the handle to its caller;

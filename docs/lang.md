@@ -1399,41 +1399,24 @@ object go straight, and only a literal is pushed.
 
 ### Raw code
 
-The cell runtime does seven things a safe language cannot say: system
-registers (`msr`, `mrs`); barriers (`dmb`, `dsb`, `isb`); TLB maintenance
-(`tlbi`); stores to Device memory at a constant address (the doorbell);
-memory that `sv` reads and writes behind the program's back (the ring,
-the completion queue); data at an alignment and in a section (page tables
-at 4 KiB, the vector table at 2 KiB); and code that runs before there is
-a stack or an MMU. The language has a `raw` subset for the first six,
-and the seventh stays in assembly.
+The cell runtime uses operations outside the safe language: reading the
+architectural counter, ordering shared ring records with barriers, calling
+the launcher through pipes, and entering a flat binary at a fixed address.
+The planned `raw` subset supplies the operations the runtime needs:
 
-- `raw fn` marks a function that may use the forms below. A `raw fn` is
-  the trusted base: every certificate that depends on one names it. The
-  compiler refuses `raw` outside the runtime package, so an app cannot
-  write one.
-- `asm "..."` with operands bound by name: `asm "msr sctlr_el1, {v}" v`.
-  Emitted as the C compiler's inline assembly, which is what `cell/` uses
-  today. The mnemonics are the architecture's, not a dialect of ours.
-- `at addr T` treats an integer address as a place of type `T`. Every
-  access through it is volatile and unchecked; it is how the ring, the
-  doorbell and the completion queue are reached.
-- `align 4096` and `section "..."` on a `global`, for page tables and
-  anything the linker script places.
-- A `raw fn` uses only fixed-size values: it may run before any data
-  stack exists.
-- `_start` and the exception vector table stay in `.S`: the first
-  instructions run with the MMU off, no stack and an exact register
-  state, and a vector entry must save registers before it touches any.
-  The language's guarantees begin after them. That is about 150 lines
-  today, and it does not grow.
+- A `raw fn` can use inline assembly with named operands and can treat
+  an integer address as a volatile, typed place with `at addr T`. Ring
+  and completion queue access need both explicit ordering and volatility.
+- Only the runtime package may define a `raw fn`. A certificate that
+  depends on one names it. Its values have fixed sizes, so it can run
+  before any data stack exists.
+- `align` and `section` place globals for the linker. The flat binary's
+  entry sequence and its doorbell calls remain assembly. Linux saves
+  registers on fault delivery and restores them on return.
 
-Nothing changes in the toolchain: the language emits C, clang's
-integrated assembler assembles the `.S` files as it does now, and lld
-links. An assembler of our own, as Go has, buys nothing until a compiler
-runs inside a toolchain cell. `sv` in the language is the same subset plus
-`svc`, and is where the root checker would pay most, on untrusted input;
-docs/project.md decision 9 holds until the compiler exists.
+The language emits C. Clang assembles the entry and lld links it with the
+runtime. The supervisor's Linux system calls use `svc`.
+Docs/project.md decision 9 holds until the compiler exists.
 
 ### Two programs
 
@@ -1485,20 +1468,18 @@ explicit call that gives a stack's pages back. References carry a static
 root and may not outlive it. That is the whole of memory safety: no
 annotations, no `unsafe`.
 
-A cell owns its stage-1 page tables, so address space is free and RAM is
-the budget:
+The supervisor grants mappings in each cell’s 48-bit process address space.
 
 ```mermaid
 flowchart TB
-  subgraph low["TTBR0, volatile: rebuilt on every boot and every hot reload"]
-    DEV["0x0900_0000 doorbell, Device memory"]
-    RAM["0x4000_0000 cell RAM, 511 GiB of address range, identity-mapped#59; binary, native stack, ring, boot info, free page pool"]
-    WIN["0x80_0000_0000 window, 512 GiB#59; Memory objects mapped by capability"]
-    S0["stack 0 at 1 TiB#59; 2 GiB of VA, one page mapped per first touch#59; the 2 GiB above it are never mapped and are the guard"]
+  subgraph low["Lower half of TTBR0, volatile: rebuilt on every boot and every hot reload"]
+    RAM["0x4000_0000 cell RAM, 511 GiB of address range, mapped in RAM units#59; binary, native stack, ring, boot info, free page pool"]
+    WIN["0x80_0000_0000 window, 256 GiB#59; Memory objects mapped by capability"]
+    S0["stack 0 at 1 TiB#59; 2 GiB of VA, up to 1 MiB per grant#59; the 2 GiB above it are never mapped and are the guard"]
     S1["stack 1 at 1 TiB + 4 GiB ..."]
     SN["stack k at 1 TiB + 4k GiB, k < 64"]
   end
-  subgraph high["TTBR1, persistent: 2 MiB blocks mapped where the runtime chooses (docs/m2.md)"]
+  subgraph high["Upper half of TTBR0, persistent: 2 MiB blocks mapped where the runtime chooses (docs/m2.md)"]
     P0["persist doc, a root whose type is not fixed-size (A8b)#59; a run of the space slots whose blocks are a space of its own"]
     P1["the default store#59; root 0 a tree: every fixed-size root an entry (A8a)"]
   end
@@ -1507,78 +1488,23 @@ flowchart TB
   RAM -- "page pool backs" --> SN
 ```
 
-- **Reservation is a page-table entry, not a syscall.** Stack k lives at
-  VA 1 TiB + 4k GiB, past every guest-physical address: entries 4k and
-  4k + 1 of a level-1 table of the stacks' own, with entries 4k + 2 and
-  4k + 3 left invalid as a 2 GiB guard, as wide as the stack, so that a
-  store to any byte of an element that begins in the stack cannot land
-  in the next one. The RAM identity map keeps
-  its 2 MiB blocks; a stack's pages are RAM pages mapped a second time
-  with RAM's attributes and execute never, through two level-2 tables per
-  stack, constants of the level-1 table pointing at zero tables in
-  `.bss`, and level-3 tables taken from the pool as needed, the pattern
-  `cell/mmu_window.c` already uses to install 4 KiB pages at run time. The
-  reasons are in [docs/stacks.md](stacks.md); the constants are
-  `SYS_DATA_STACK_*` in `cell/sys.h`.
-- **Growth is a stage-1 fault handled inside the cell.** Generated code
-  writes past a value's length and adds one, which moves the stack's top,
-  with no check. The first touch of an unmapped page takes the
-  synchronous exception from the current EL to `cell/vectors.S`. When
-  `ESR_EL1` says Data Abort from the current EL with a translation fault
-  at level 2 or 3 and `FAR_EL1` is in a declared stack's usable 2 GiB, it
-  takes a page from the pool (and a level-3 table
-  page if the level-2 entry is invalid), writes the descriptor, `dsb`,
-  and `eret` so the instruction retries; the entry goes from invalid to
-  valid, so no break-before-make. Anything else, a touch in a guard
-  or in an undeclared stack included, takes the existing path: fault
-  record, `PANIC`, `sv` prints it. The classification is assembly with
-  two registers stashed in `TPIDR_EL1` and `TPIDR_EL0`; the page-in is C
-  (`cell/stack.c`), so the handler saves the caller-saved registers on
-  the native stack it was entered on, and `cell_fault_depth` still
-  catches a fault inside the handler. No VM exit is involved: a stage-1
-  fault is resolved at EL1. The first touch of each RAM page in a cell's
-  life is also the host's first touch of it: on the Mac, one fault per
-  2 MiB block that KVM resolves with a huge page, and one the outer
-  hypervisor resolves for about every second 4 KiB page. Measured
-  (docs/stacks.md 7), that costs twenty times the page-in and would only
-  move to startup if `sv` pre-populated the memslot, so it does not.
-- **The pool.** Free RAM is the pages from the end of `.bss` up to RAM's
-  end at 512 GiB, but the last block of RAM's first GiB, which holds the
-  native stack's guard and then the native
-  stack, 1 MiB below `SYS_STACK_TOP`, which makes the native stack's
-  size a fixed constant; the ring and boot info sit
-  above that, and the pool steps over the block. `sv` commits the pool's
-  units past the binary's word at the cell's first touch of each, in
-  order (docs/stacks.md 6), so what a program's stacks may hold is the
-  machine's memory and its slot's share to say, and no constant's. The pages never handed out go upward from `.bss`, and the
-  pages `trim` gives back are a stack kept in those pages, taken from
-  first, the last given back the next out (docs/stacks.md 3). One page per
-  fault, `SYS_DATA_STACK_PAGES_PER_FAULT`, set by the measurement.
-- **Fixed limits.** At most 64 stacks per cell: the static need is checked
-  at compile time and a coroutine's need is taken at `go` (below); 2 GiB
-  per stack, which is the most one value on a stack can grow to; two level-2 tables per stack, 128 of them in `.bss`; at most 1,024 level-3 table pages a stack, one for each 2 MiB
-  that holds a page, which trim keeps by giving an emptied table back. Running
-  out of pool ends the cell with the stack's index and depth in the
-  message, and so does a block of the pool that `sv` refuses at its first
-  touch, past the slot's share of RAM or the machine's room (cell/sys.h,
-  `SYS_CELL_RAM_SIZE`): a program sees it as its cell's end. `trim xs` is the one explicit way to give pages back: it
-  empties `xs` and calls `cell_stack_trim(k, top)`, which unmaps every
-  page above the value's header and returns it (valid to invalid, so with
-  TLB invalidation by VA), with `k` and `top` computed from the value's
-  address. Nothing trims at a scope's exit: the pages a value touched stay
-  mapped for the stack's next value, which starts at the base again, and
-  a trim costs 124 ns a page (docs/stacks.md 7). Nothing allocates after
-  startup except these page maps, and they come from a fixed pool. A
-  program declares its count as the symbol `cell_stack_count`, which the
-  emitter defines from the stack report's count.
-- **Measured before it is believed** (AGENTS.md 2.5): one page-in fault
-  inside the cell, 106 ns on the Mac; a first touch that also faults
-  below the cell, about 2 µs per page and 750 µs per 2 MiB block, which
-  pre-population would only move; growing by 1 MiB, 23 µs on RAM the cell
-  has touched. In docs/measurements/lang-b1-data-stacks.md and
-  docs/stacks.md 7. The exception path is this
-  design's hot path, and the numbers set the pages-per-fault constant
-  to 1.
+- **Addresses.** Stack `k` has 2 GiB starting at 1 TiB + 4 GiB × `k`.
+  The 2 GiB guard above it is as large as the largest element, so a store
+  to an element starting in the stack cannot skip its guard.
+- **Growth.** The generated store can fault. Linux delivers the fault on
+  an alternate stack, where the runtime asks `sv` to map cell RAM at the
+  stack address. Sequential growth can get up to 1 MiB in one grant.
+  Linux faults in the pages as the program uses them. An invalid
+  access or a refusal ends the cell. The page directory, RAM pool,
+  guards and measured paths are in [docs/stacks.md](stacks.md).
+- **Limits and trim.** The compiler checks the static requirement against
+  the 64 available stacks and emits `cell_stack_count`. Each stack can
+  use up to 2 GiB within the slot’s share of RAM. `trim xs` empties
+  `xs` and calls `cell_stack_trim(k, top)` to release pages above its
+  header. The supervisor revokes the aliases before the pool reuses
+  their pages. At an ordinary scope exit, the pages stay mapped for the
+  next value.
+
 - **Stacks are a coroutine's (lang_plan.md A6b).** The stack numbers the
   compiler assigns are relative to a coroutine root's base: `main` and
   everything it calls directly count from 0, and a root that
@@ -1676,7 +1602,7 @@ flowchart TB
     time. Which of the two a root is, the compiler knows from its type;
     a `slice` is to count as its 16 bytes there, so that a record with
     strings stays an entry ("Slices", below).
-    The sign bit still tells the two halves apart. Every root is opened
+    Bit 47 distinguishes the two halves. Every root is opened
     before `main` runs: a cell whose roots are not on this machine yet
     waits in its start, where whoever started it sees that, and the
     program has no failure path for its roots. Built (A8b): the root's
@@ -1800,23 +1726,14 @@ flowchart TB
     fail. It is a builtin, as `push` and `trim` are, and no keyword; it
     is built when a program needs it. Built: growth writes past the
     value's length as on a data stack, with no check. A touch of a
-    block of the root's run that has no mapping is a translation fault
-    at level 2 in the high half, which the runtime resolves inside the
-    cell as it does a stack's page (cell/vectors.S, cell/mmu_space.c):
-    it maps the block, one hcall, and when `sv` refuses the map because
-    the block is past the space's end, grows the space to it and maps
-    it, three or four, and the instruction retries. A block is
-    mapped at its first touch, a read's too, so that a start maps what
-    the program touches; the doorbell those hcalls ring also serves any
-    slots the interrupted code had pushed and not rung. Measured
-    (docs/measurements/lang-a8b-growable-roots.md): a megabyte of `push`
-    into a block the space did not have, its first touch `sv`'s first
-    load too, 3.3 to 3.6 ms where a volatile `buffer`'s on fresh RAM is
-    1.4; over blocks mapped and clean since a commit, where the host
-    tracks the first write to each page, 1.6 ms; over blocks written
-    since, 1.1 to 1.2 ms, a volatile `buffer`'s on mapped pages; and a
-    commit of it with `SYNC` 13.5 to 18 ms, the wait for the drive most
-    of it. The limits, each a line that
+    block of the root's run that has no grant delivers an EL0 fault. The
+    runtime requests a map at that block's VA. If the block lies past
+    the space's end, it grows the space and asks again. Once `sv` has
+    registered the window, an access loads the block and installs its
+    mapping before the instruction retries. The map and grow doorbells
+    also serve any slots the interrupted code had queued. The original
+    timings are in [the A8b measurement](measurements/lang-a8b-growable-roots.md).
+    The limits, each a line that
     names the root, then the fault record: the root's run, `persist r0:
     grew past its run of 55 blocks of 2 MiB`, after which a guard of
     slots, one more than the root's elements fill, is never mapped, so
@@ -2834,8 +2751,10 @@ fn worker work rchan int, done wchan int = {
   held. A spawned cell has no share of memory and of `sv`'s
   table of its own: what it makes is charged to its parent's (docs/m6.md
   decision 5), so a `memcreate` in a worker is `None` once the program
-  as a whole holds its share, 220 MiB of RAM past each cell's first
-  4 MiB and of Memory objects together on a machine of 2,048 MiB, and
+  as a whole holds its share. The share includes RAM past each cell's
+  first 4 MiB, Memory objects, stack aliases and capability tables past
+  their first step (docs/m6.md 5). The default was 220 MiB on the
+  measured machine of 2,048 MiB, and
   what a worker held is the program's to have
   again once the worker has ended, which is a moment after the drop of
   its `cell` handle, and a moment more for a cell the worker spawned:

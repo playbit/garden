@@ -12,9 +12,9 @@
  * Every boot adds two spaces to the store. */
 #include "cell/cell.h"
 
-#define SAY(s)    cell_write(s, sizeof s - 1)
-#define IPA(p)    ((uint64_t)(uintptr_t)(p))
-#define WINDOW(i) ((int64_t)(SYS_SPACE_WINDOW_IPA + (i) * SYS_BLOCK_SIZE))
+#define SAY(s)  cell_write(s, sizeof s - 1)
+#define IPA(p)  ((uint64_t)(uintptr_t)(p))
+#define SLOT(i) ((int64_t)(SYS_SPACE_VA + (i) * SYS_BLOCK_SIZE))
 #define EXPECT(cond, what) \
     do {                   \
         if (!(cond)) {     \
@@ -53,8 +53,9 @@ static void put_us(uint64_t ticks) {
     SAY(" us");
 }
 
-static int64_t map(int64_t h, uint64_t first, uint64_t count, struct sys_space_info* info) {
-    return hcall(SYS_OP_SPACE_MAP, (uint64_t)h, first, count, IPA(info), 0, 0);
+static int64_t map(
+    int64_t h, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info) {
+    return hcall(SYS_OP_SPACE_MAP, (uint64_t)h, first, count, IPA(info), 0, va);
 }
 
 static int64_t commit(uint32_t flags, const int64_t* handles, uint64_t count) {
@@ -194,10 +195,12 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(heap > 0, "the boot info has no heap");
     int first_boot = heap_record();
     EXPECT(
-        map(heap, 0, 1, &info) == SYS_E_INVALID,
+        map(heap, 0, 1, SYS_HEAP_VA, &info) == SYS_E_INVALID,
         "the heap's block, mapped by the runtime at init, mapped twice through one handle");
-    EXPECT(map(heap, 3, 1, &info) == SYS_E_INVALID, "a block past the end");
-    EXPECT(map(heap, 0, 0, &info) == SYS_E_INVALID, "no blocks");
+    EXPECT(
+        map(heap, 3, 1, SYS_HEAP_VA + 3 * SYS_BLOCK_SIZE, &info) == SYS_E_INVALID,
+        "a block past the end");
+    EXPECT(map(heap, 0, 0, SYS_HEAP_VA, &info) == SYS_E_INVALID, "no blocks");
 
     /* The heap holds windows 0 to 2. A space is made under an owner, the
      * default store, and opened through it (docs/store_plan.md 13). */
@@ -237,16 +240,24 @@ void cell_main(const struct sys_boot_info* boot) {
         "an id alone, the replicator's");
     int64_t h3 = hcall(SYS_OP_SPACE_OPEN, (uint64_t)store_ro, id[0], id[1], 0, 0, 0);
     EXPECT(
-        h3 > 0 && map(h3, 0, 1, &info) == WINDOW(3) && info.rights == SYS_RIGHT_READ,
+        h3 > 0 && map(h3, 0, 1, SLOT(3), &info) == SLOT(3) && info.rights == SYS_RIGHT_READ,
         "through a READ-only owner, READ alone");
     EXPECT(cell_cap_drop(h3) == 0 && cell_cap_drop(store_ro) == 0, "the READ-only handles drop");
-    EXPECT(map(h, 0, 4, &info) == WINDOW(3), "four blocks right after the heap's windows");
+    EXPECT(map(h, 0, 1, 0, &info) == SYS_E_INVALID, "missing persistent VA");
+    EXPECT(map(h, 0, 1, SYS_WINDOW_IPA, &info) == SYS_E_INVALID, "volatile VA");
+    EXPECT(map(h, 0, 1, SYS_HEAP_VA, &info) == SYS_E_INVALID, "another handle in the heap");
+    EXPECT(map(h, 0, 1, SLOT(3) + 1, &info) == SYS_E_INVALID, "misaligned VA");
+    EXPECT(map(h, 0, 2, SLOT(SYS_SPACE_SLOTS - 1), &info) == SYS_E_INVALID, "range past slots");
+    EXPECT(map(h, 0, 1, UINT64_MAX & ~(SYS_BLOCK_SIZE - 1), &info) == SYS_E_INVALID, "wrapped end");
+    EXPECT(map(h, 0, 4, SLOT(3), &info) == SLOT(3), "four blocks at the requested VA");
     EXPECT(
         info.blocks == 4 && info.generation == 0 && info.id[0] == id[0] && info.id[1] == id[1],
         "the new space's info");
-    EXPECT(map(h2, 1, 2, &info) == WINDOW(7), "the same blocks through another handle");
+    EXPECT(map(h2, 1, 2, SLOT(2), &info) == SYS_E_INVALID, "overlap with a live grant");
+    EXPECT(*(volatile uint64_t*)(uintptr_t)SLOT(3) == 0, "first read through a raw upper VA");
+    EXPECT(map(h2, 1, 2, SLOT(7), &info) == SLOT(7), "the same blocks through another handle");
     EXPECT(hcall(SYS_OP_SPACE_GROW, (uint64_t)h, 2, 0, 0, 0, 0) == 6, "SPACE_GROW");
-    EXPECT(map(h, 4, 2, &info) == WINDOW(9) && info.blocks == 6, "the grown blocks");
+    EXPECT(map(h, 4, 2, SLOT(9), &info) == SLOT(9) && info.blocks == 6, "the grown blocks");
     EXPECT(
         hcall(SYS_OP_SPACE_GROW, (uint64_t)h, 0, 0, 0, 0, 0) == SYS_E_INVALID,
         "growing by nothing");
@@ -261,7 +272,8 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t list[2] = { ro, heap };
     EXPECT(commit(SYS_COMMIT_SYNC, list, 2) == SYS_E_RIGHTS, "COMMIT through READ");
     EXPECT(
-        map(ro, 0, 1, &info) == WINDOW(11) && info.rights == SYS_RIGHT_READ, "a READ-only mapping");
+        map(ro, 0, 1, SLOT(11), &info) == SLOT(11) && info.rights == SYS_RIGHT_READ,
+        "a READ-only mapping");
     SAY("space: rights are enforced\n");
 
     /* The heap's three blocks, written on its first boot, are the only
@@ -298,9 +310,23 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("space: COMMIT with nothing dirty keeps the generation\n");
 
     EXPECT(cell_cap_drop(h) == 0, "CAP_DROP");
-    EXPECT(map(h, 0, 1, &info) == SYS_E_INVALID, "a dropped handle");
-    EXPECT(map(h2, 0, 1, &info) == WINDOW(3), "the dropped handle's windows are free again");
+    EXPECT(map(h, 0, 1, SLOT(3), &info) == SYS_E_INVALID, "a dropped handle");
+    EXPECT(map(h2, 0, 1, SLOT(3), &info) == SLOT(3), "the dropped handle's windows are free again");
 
     runtime_space(gen);
+
+    /* The first write in block 1 has to grow and map a Space while an
+     * application request waits. Only the application's flush serves it. */
+    int64_t run = cell_space_create((int64_t)store, 1, 0, id);
+    EXPECT(run > 0, "a Space for a growable run");
+    uint64_t base;
+    EXPECT(cell_space_run(run, 2, 1, "run", 3, &base, &info) == 0, "a growable run");
+    const volatile struct sys_ring* ring = (const volatile struct sys_ring*)SYS_RING_IPA;
+    uint32_t                        pos = ring->head;
+    hcall_push(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+    *(volatile uint8_t*)(uintptr_t)(base + SYS_BLOCK_SIZE) = 1;
+    EXPECT(ring->tail == pos && ring->slots[pos].result == 0, "Space growth served a pending call");
+    hcall_flush();
+    EXPECT(ring->head == ring->tail && ring->slots[pos].result > 0, "the queued CLOCK result");
     SAY("space: ok\n");
 }

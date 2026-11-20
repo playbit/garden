@@ -15,7 +15,7 @@ static uint32_t      object_live; /* the entries in use */
 static uint64_t      message_seq; /* the last sequence number handed out */
 
 /* The pool of the Memory objects smaller than a block, POOL_SIZE bytes of
- * sv's address space mapped at startup, in units of SYS_MEMSLOT_ALIGN, a
+ * sv's address space mapped at startup, in units of SYS_MAP_ALIGN, a
  * bit per unit, set while an object has it. A unit that is free holds
  * zero bytes: fresh from the host, or zeroed when its object was freed, so
  * that a new object never shows what another held. An object of a block
@@ -37,8 +37,8 @@ static uint64_t      message_seq; /* the last sequence number handed out */
  * take at once. So the blocks that hold no object go back to the host
  * where the machine's room would refuse for want of them (pool_trim). */
 #define POOL_SIZE   (2 * (uint64_t)SYS_OBJECTS_MAX * SYS_BLOCK_SIZE)
-#define POOL_UNITS  (POOL_SIZE / SYS_MEMSLOT_ALIGN)
-#define BLOCK_UNITS (SYS_BLOCK_SIZE / SYS_MEMSLOT_ALIGN)
+#define POOL_UNITS  (POOL_SIZE / SYS_MAP_ALIGN)
+#define BLOCK_UNITS (SYS_BLOCK_SIZE / SYS_MAP_ALIGN)
 _Static_assert(POOL_UNITS % 64 == 0, "the pool's units fill whole words of the map");
 _Static_assert(
     POOL_SIZE % SYS_BLOCK_SIZE == 0, "the pool is whole blocks, each its units' word of the map");
@@ -46,8 +46,8 @@ static uint8_t* pool;
 static uint64_t pool_taken[POOL_UNITS / 64];
 
 static uint64_t memory_span(const struct object* o) {
-    /* Whole memslot units, so the object can be mapped on any host page size. */
-    return (o->size + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
+    /* Whole mapping units, so the object can be mapped on any host page size. */
+    return (o->size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
 }
 
 /* What a Memory object of span bytes takes of the machine and of its
@@ -83,7 +83,7 @@ static int receiver_used(const struct receiver* r) {
 /* A cell slot's span of the region: room for its slots, then for its
  * records, the slots' 2 MiB being whole host pages on every host, so that
  * the records start on one, and the span whole units of
- * SYS_MEMSLOT_ALIGN, so that the next span does. 5.1 MiB, and the spans
+ * SYS_MAP_ALIGN, so that the next span does. 5.1 MiB, and the spans
  * of every index there is 648 GiB of address space, which the host would
  * refuse as one mapping larger than the machine's memory
  * (mm/util.c, __vm_enough_memory, OVERCOMMIT_GUESS) were it counted: it
@@ -92,8 +92,8 @@ static int receiver_used(const struct receiver* r) {
 #define SLOTS_BYTES   ((uint64_t)SYS_CAP_SLOTS * sizeof(struct cap))
 #define RECORDS_BYTES ((uint64_t)CAP_RECORDS_MAX * sizeof(struct receiver))
 #define SPAN_BYTES \
-    ((SLOTS_BYTES + RECORDS_BYTES + SYS_MEMSLOT_ALIGN - 1) & ~(uint64_t)(SYS_MEMSLOT_ALIGN - 1))
-_Static_assert(SLOTS_BYTES % SYS_MEMSLOT_ALIGN == 0, "a span's records start on a host page");
+    ((SLOTS_BYTES + RECORDS_BYTES + SYS_MAP_ALIGN - 1) & ~(uint64_t)(SYS_MAP_ALIGN - 1))
+_Static_assert(SLOTS_BYTES % SYS_MAP_ALIGN == 0, "a span's records start on a host page");
 static uint8_t* tables;
 
 static void host_refused(const char* what, int64_t err) {
@@ -243,7 +243,7 @@ int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
     c->object = object;
     c->rights = rights;
     c->mapped_ipa = 0;
-    c->memslot = 0;
+    c->unmapped = 0;
     c->receiver = 0; /* endpoint_enter's */
     int64_t handle = (int64_t)SYS_HANDLE(c->generation, (uint64_t)i);
     if (handle <= 0) {
@@ -295,7 +295,7 @@ void cap_drop(struct cap_table* t, struct cap* c) {
 }
 
 int64_t objects_init(void) {
-    if (vm_alloc_host_wide(POOL_SIZE, &pool) < 0) {
+    if (vm_alloc_host(POOL_SIZE, &pool) < 0) {
         return -1;
     }
     if ((uint64_t)(uintptr_t)pool % SYS_BLOCK_SIZE != 0) {
@@ -371,7 +371,7 @@ static uint64_t pool_fresh(uint64_t first, uint64_t units) {
     uint64_t fresh = 0;
     for (uint64_t b = first / BLOCK_UNITS; b <= (first + units - 1) / BLOCK_UNITS; b++) {
         if (!block_held(b)) {
-            fresh += room_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
+            fresh += room_shared_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
         }
     }
     return fresh;
@@ -427,7 +427,7 @@ static void pool_trim(void) {
             b++;
         }
         uint64_t size = (b - first) * SYS_BLOCK_SIZE;
-        if (linux_madvise(pool + first * SYS_BLOCK_SIZE, size, LINUX_MADV_DONTNEED) < 0) {
+        if (task_discard(pool + first * SYS_BLOCK_SIZE, size) < 0) {
             bug("madvise of the Memory pool's blocks that hold no object failed");
         }
     }
@@ -444,7 +444,7 @@ uint64_t memory_recount(void) {
         if (!block_held(b) || block_whole(b)) {
             continue;
         }
-        uint64_t absent = room_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
+        uint64_t absent = room_shared_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
         if (absent == 0) {
             pool_whole[b / 64] |= (uint64_t)1 << (b % 64);
         }
@@ -461,7 +461,7 @@ uint64_t memory_recount(void) {
         if (o->kind != SYS_OBJ_MEMORY || o->mapping == NULL || o->whole) {
             continue;
         }
-        o->owed = room_absent(o->host, memory_taken(memory_span(o)));
+        o->owed = room_shared_absent(o->host, memory_taken(memory_span(o)));
         o->whole = o->owed == 0;
         large += o->owed;
     }
@@ -491,7 +491,7 @@ static void pool_give(uint64_t first, uint64_t units) {
             continue; /* Bound: the run's blocks, one or two */
         }
         uint64_t absent =
-            block_whole(b) ? 0 : room_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
+            block_whole(b) ? 0 : room_shared_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
         if (absent > pool_owed) {
             bug("the Memory pool's owed sum below a block it held");
         }
@@ -499,7 +499,7 @@ static void pool_give(uint64_t first, uint64_t units) {
         pool_whole[b / 64] &= ~((uint64_t)1 << (b % 64));
         pool_kept = true; /* the clearing below leaves it its page */
     }
-    memset(pool + first * SYS_MEMSLOT_ALIGN, 0, units * SYS_MEMSLOT_ALIGN);
+    memset(pool + first * SYS_MAP_ALIGN, 0, units * SYS_MAP_ALIGN);
 }
 
 /* ---- Objects ---------------------------------------------------------- */
@@ -617,7 +617,7 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share,
     if (size == 0 || size % SYS_PAGE_SIZE != 0 || size > SYS_MEMORY_SIZE_MAX) {
         bug("object_create_memory size not checked by the caller");
     }
-    uint64_t span = (size + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
+    uint64_t span = (size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
     uint64_t taken = memory_taken(span);
     if (objects_room(share) == 0) {
         return SYS_E_FULL;
@@ -636,10 +636,7 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share,
     uint8_t* mapping = NULL;
     if (span >= SYS_BLOCK_SIZE) {
         /* A mapping of its own, new from the host: every block of it one
-         * of the host's 2 MiB pages, which KVM maps as one stage-2 block
-         * where the object's IPA agrees (sv/cell.c, window_place), and
-         * none of it backed, so all of it is asked for and owed, with
-         * nothing read from the host. */
+         * of the host's 2 MiB pages, where available. */
         if (!room_has(taken, ROOM_MEMORY)) {
             return SYS_E_FULL;
         }
@@ -648,11 +645,11 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share,
         }
         large_owed += taken;
     } else {
-        int64_t first = pool_object(span / SYS_MEMSLOT_ALIGN);
+        int64_t first = pool_object(span / SYS_MAP_ALIGN);
         if (first < 0) {
             return SYS_E_FULL;
         }
-        host = pool + (uint64_t)first * SYS_MEMSLOT_ALIGN;
+        host = pool + (uint64_t)first * SYS_MAP_ALIGN;
     }
     struct object* o = object_new(SYS_OBJ_MEMORY, owner, share);
     o->size = size;
@@ -772,7 +769,7 @@ void objects_report(void) {
     print_str(SV_STDERR, " of ");
     print_u64(SV_STDERR, SYS_OBJECTS_MAX);
     print_str(SV_STDERR, " in use, ");
-    print_u64(SV_STDERR, units * (SYS_MEMSLOT_ALIGN / 1024));
+    print_u64(SV_STDERR, units * (SYS_MAP_ALIGN / 1024));
     print_str(SV_STDERR, " KiB of the Memory pool and ");
     print_u64(SV_STDERR, large / 1024);
     print_str(SV_STDERR, " KiB in Memory objects of a block or more\n");
@@ -813,7 +810,7 @@ void object_free(uint32_t object, struct share* share) {
             large_owed -= o->owed;
             sv_unmap_later(o->mapping, taken);
         } else {
-            pool_give((uint64_t)(o->host - pool) / SYS_MEMSLOT_ALIGN, span / SYS_MEMSLOT_ALIGN);
+            pool_give((uint64_t)(o->host - pool) / SYS_MAP_ALIGN, span / SYS_MAP_ALIGN);
         }
         if (share != NULL) {
             if (share->bytes < taken) {

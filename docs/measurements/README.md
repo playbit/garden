@@ -40,34 +40,30 @@ the directory.
 
 Apple M5 Max (Mac17,7), macOS 27.2. The Garden image, Linux 7.3.3 with
 `linux/garden.config`, 4 KiB host pages, booted by `_build/vzrun` under
-Virtualization.framework with nested virtualization, 4 CPUs and
-2,048 MiB (1 GiB in the first entries, which say so). A cell is a nested
-VM there, so the synchronous round trip is the nested exit. Only M0
-([m0.md](m0.md)) ran elsewhere, on an Ubuntu VM.
+Virtualization.framework, four CPUs and 2,048 MiB unless an entry gives
+another size. Entries before the EL0 change used nested KVM. EL0 runs
+inside the Linux guest with nesting disabled. The Raspberry Pi 5 remains
+unmeasured.
 
-`tests/hello` prints the two numbers most entries carry (docs/project.md
-section 4). Synchronous is one slot, one doorbell, one `KVM_RUN` return
-and re-entry per op. Batched is 1,000 pushed `NOP`s per doorbell. Both
-are timed with `CNTVCT_EL0` inside the cell and cross-checked against
-two host `CLOCK` calls.
-
-Not measured: a Raspberry Pi 5. None was reachable when M0 was measured;
-docs/project.md expects single-digit microseconds per synchronous round
-trip on the Cortex-A76.
+`tests/hello` measures one slot per doorbell and 1,000 NOPs per doorbell,
+using the cell counter and two supervisor CLOCK calls.
 
 ## Current numbers
 
 The latest measurement of each quantity, on the usual machine. A range
-is over boots. The entry has the method and the spread.
+is over boots. The entry has the method and the spread. Earlier dated rows
+remain measurements of the backend named in their entry.
 
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 29.1 to 30.5 µs, three boots | 2026-11-13 | [gc-sections](gc-sections.md) |
-| a batched op | 31 to 33 ns | 2026-11-13 | [gc-sections](gc-sections.md) |
+| a synchronous round trip, `tests/hello` | 24.00 µs median (23.97–24.75), three boots | 2026-11-20 | [Stack range grants](stack-range-grants.md) |
+| a batched op | 29 ns median (28–29), three boots | 2026-11-20 | [Stack range grants](stack-range-grants.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
-| the same in one doorbell a side, handed off | 61.4 µs (60.8 to 68.5) | 2026-11-10 | [hand-off](hand-off.md) |
-| a first store to a closed space window, per block, `tests/bench`'s 32 after a commit | 325 to 341 µs | 2026-11-12 | [memslot-wait](memslot-wait.md) |
+| a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |
+| a first store to a closed space window, per block, 32 after a commit | 82.71 µs median (77.76–86.46) | 2026-11-20 | [EL0 cells](el0-cells.md) |
+| 1 GiB mapped Memory object revoked, backing retained | 5.61 ms median (5.59–5.64) | 2026-11-20 | [EL0 cells](el0-cells.md) |
+| neighboring cell’s largest counter gap during that revoke | 1.00 µs median (0.62–4.08) | 2026-11-20 | [EL0 cells](el0-cells.md) |
 | a cell's round trips beside another cell's commits with `SYNC`, mean | 41 to 73 µs | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | a Memory object of 1 MiB made and dropped, two doorbells | 65.0 to 65.5 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
@@ -82,12 +78,15 @@ is over boots. The entry has the method and the spread.
 | cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | 1,783, the block pool's nodes no longer promised | 2026-11-17 | [block-cache](block-cache.md) |
 | the most a line's eight trees of `tests/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
-| what a slot's cells may hold of RAM past their first two blocks and of Memory objects before `sv` refuses, with 2,048 MiB; a data stack that runs away, refused at | 220 MiB, an eighth of the room at startup; byte 233,791,488, and no panic | 2026-11-16 | [memory-large](memory-large.md) |
+| Slot memory share on a 2,048 MiB guest and first refused byte of a growing data stack | 224 MiB and byte 47,579,136 | 2026-11-20 | [Stack range grants](stack-range-grants.md) |
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
 | the same beside two other trees of `tests/cells` growing, at a tree's 10th cell and its 100th, the median of 30 boots | 2.86 and 3.48 ms | 2026-11-12 | [sched-mc](sched-mc.md) |
 | a memslot call under `sv`'s lock while three trees of `tests/cells` grow, about three to a start: the step up to real time and the ioctl | 18.6 µs at the median, 106 at the 99th of a hundred; 0.5 ms or more in 2 of 4,438 calls; the step back to the default policy, after the lock, 3 µs at the median, 0.3 ms or more in one hold of 34, at most 5.5 ms | 2026-11-12 | [hold-realtime](hold-realtime.md) |
 | a block of RAM's first store past the blocks the binary's word names: the exit that commits it and the host's huge page, median of 64 | 670 to 710 µs, about 45 more than without the exit | 2026-11-14 | [cell-ram-first-touch](cell-ram-first-touch.md) |
 | a `SPAWN` into a slot whose last cell committed 100 blocks at first touches, 102 memslots, against one whose last held 2: the median | 313 to 347 µs, 55 to 61 more | 2026-11-15 | [cell-ram-first-touch](cell-ram-first-touch.md) |
+| A recycled 4 KiB stack page touched, and growth by 1 MiB on fresh and recycled RAM | 0.585 µs per page, 0.273 ms per fresh MiB and 0.205 ms per recycled MiB, six boots | 2026-11-20 | [Stack range grants](stack-range-grants.md) |
+| Warm 1 MiB stack growth on EL0, time in the five supervisor calls and first writes to pregranted pages | 157.6 µs in the calls and 49.8 µs for the writes, twelve boots | 2026-11-20 | [Stack growth costs](stack-growth-costs.md) |
+| 5,000 512-byte records appended to a Garden buffer on EL0 | 721 µs fresh, 489 µs after trim, 42 µs with mappings retained, six boots | 2026-11-20 | [Stack growth costs](stack-growth-costs.md) |
 | a GiB of data stack touched for the first time, a word a page, in a cell's RAM to 2 GiB, from 2 to 4 and from 4 to 5, where `sv` commits units of 2, 4 and 8 MiB; and the cell's memslots for 5 GiB | 599 to 612, 581 to 596 and 561 to 592 ms; 1,663 units, where blocks would be 2,565 | 2026-11-15 | [ram-511g](ram-511g.md) |
 | a megabyte of data stack touched for the first time: on huge pages, and in the small-page start of a later slot's RAM | 1.3 to 1.4 ms, and 8.0 to 8.2 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |

@@ -12,6 +12,28 @@ which Dawn serves, and the time port. The guest has no display device:
 goes from a cell to Dawn over the ring and never through the guest's
 kernel.
 
+On Apple silicon, Virtualization.framework boots one arm64 Linux guest.
+Its cells are confined EL0 processes inside that guest. Nested virtualization
+can stay disabled. The runner targets macOS 27 and later for its custom
+GPU device.
+
+`gmake` builds Linux 7.3.3 from the verified stable tarball with
+`linux/garden.config` and installs Garden’s shmem ioctl from
+`linux/task-map.inc`. The kernel provides strict seccomp and shared memory.
+Only the supervisor retains the backing memfd and grants or revokes ranges
+in a sealed child. Both the development initramfs and the loader bundled in
+Garden.app include the trusted task launcher at `/cell`. To run on the Mac:
+
+```sh
+gmake
+./run.sh incognito=1 _build/tests/hello.bin
+tools/check-child-pages.sh
+```
+
+The last command boots a disposable guest to check that pages written only
+by a child reach the store's page accounting, and that recycling its block
+returns those pages to the kernel.
+
 ## Goal
 
 A cell's frames reach the Mac's screen at the screen's rate, 120 on a
@@ -585,7 +607,7 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`: `sv` as `/init` and nothing to run |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing `sv` as `/init` and the trusted `/cell` launcher |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 16 GiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |

@@ -53,26 +53,21 @@ void display_open(uint64_t frames) {
     }
     vblank_epoch = sv_now_ns();
     print_str(SV_STDERR, "sv: display: memory, 1280x800 at 60 Hz\n");
-    /* The holder's buffers: sv's own memory, a memslot like a Memory
-     * object's pages, in whole blocks so that the host backs every 2 MiB
-     * of it with one
-     * stage-2 entry (docs/measurements/m2-step-8-huge-pages.md): a memslot
-     * that ends inside a block gets that block in pages, a nested fault
-     * each. */
+    /* The holder maps these shared buffers in whole Garden blocks. */
     buffer_size = round_up((uint64_t)mode.pitch * mode.h, SYS_BLOCK_SIZE);
     for (uint32_t i = 0; i < BUFFERS; i++) {
         if (vm_alloc_host(buffer_size, &buffers[i]) < 0) {
             sv_die("display: cannot allocate the frame buffers");
         }
-        room_own(buffers[i], buffer_size); /* the host's when the holder draws (sv/room.h) */
+        room_own(buffers[i], buffer_size, true); /* the host's when the holder draws (sv/room.h) */
     }
     frames_left = frames;
     if (frames != 0) {
         scanlines_size = (uint64_t)mode.h * (1 + (uint64_t)mode.w * 3);
-        if (vm_alloc_host(round_up(scanlines_size, SYS_MEMSLOT_ALIGN), &scanlines) < 0) {
+        if (vm_alloc_host(round_up(scanlines_size, SYS_MAP_ALIGN), &scanlines) < 0) {
             sv_die("display: cannot allocate the dump's image");
         }
-        room_own(scanlines, round_up(scanlines_size, SYS_MEMSLOT_ALIGN));
+        room_own(scanlines, round_up(scanlines_size, SYS_MAP_ALIGN), true);
     }
 }
 

@@ -4,9 +4,8 @@
  * sv's mappings are larger than the machine: a cell's RAM, the Memory
  * objects' pool and the mappings of the large ones, and the block pool
  * are address space the host backs with a page when one is touched, and
- * Linux grants a mapping it cannot back. A touch that
- * finds no page is not an error sv could return: with sv the one process
- * it is the kernel's panic ("Out of memory and no killable processes").
+ * Linux grants a mapping it cannot back. A later page fault can trigger
+ * the kernel's out-of-memory handling before sv can refuse the request.
  * So what would take memory later is refused here, while there is some.
  * room_has asks the kernel what is available now, takes off what sv has
  * promised already and the host has not backed yet, and what it keeps
@@ -19,39 +18,21 @@
  * for a unit of RAM its refusal (sv/cell.c, ram_refuse), or for a unit
  * the eviction of a clean block's (sv/space.c, unit_take).
  *
- * What is promised and not backed is three sums, each no less than what
- * is owed, since pages only come while a thing is held: sv's own
- * mappings (room_own), the Memory objects, by the pool's blocks that hold
- * one and by each large object (sv/cap.h, memory_owed), and the blocks of
- * cells' RAM past their first
- * two (room_ram_promise). A sum rises by what a new thing lacks and falls
- * by what a thing that goes lacked; and where the sums would say no, sv
- * asks the host which pages it has given (/proc/self/pagemap,
- * room_absent) and counts each again, skipping what an earlier count
- * found whole, since the pages come when a cell touches them, which sv is
- * not told of.
+ * Four sums count missing pages for sv's own mappings, Memory objects,
+ * cell RAM past the first two blocks, and sparse space units including
+ * shadows. A sparse unit retains its charge until it is released. Its
+ * zero pages stay holes until accessed. Linux may allocate shmem on a
+ * read, including a read through a read-only window. Recount shared
+ * memory with mincore, private memory through /proc/self/pagemap.
  *
- * What is promised by the block is promised whole: a cell's RAM past its
- * first two blocks, at its start for .bss and at its first touch for the
- * rest (cell/sys.h, SYS_CELL_RAM_SIZE), and charged to its slot's share
- * besides (sv/cell.h, cell_ram_share), so that a cell whose stacks run
- * away is refused at its share and the run goes on (tests/swell). Two
- * things a cell touches are asked for once and not by the page. A start
- * is counted as what a cell that does little takes (sv/main.c,
- * SV_CELL_RAM), and its first two blocks and its boot state are not
- * promised: in a slot from the eighth on they are on small pages, and a
- * cell may touch up to about 4.2 MiB there past its count; in the first
- * eight their three huge pages are within it. And a small unit of the
- * block pool, block 0 of a space, is asked for the pages of its block
- * that are not zero, and a page a cell writes into it later the host
- * backs at the fault (sv/space.c, unit_room); only a space's own unit for
- * its block 0 is written to, its shadows and old revisions being copies
- * whose pages were asked for, so that is up to 2 MiB a space beside what
- * was asked, 1 GiB over the pool's 512 small units, whichever cells write
- * them. What sv keeps free is what there is for those two. */
+ * A start is counted as what a cell that does little takes (sv/main.c,
+ * SV_CELL_RAM). Its first two blocks and boot state can take up to about
+ * 4.2 MiB beyond that estimate in later slots. ROOM_KEPT reserves room
+ * for this and starts in flight. */
 #ifndef SV_ROOM_H
 #define SV_ROOM_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* What the room was asked for: the counts of the report. */
@@ -60,6 +41,7 @@ enum room_use {
     ROOM_MEMORY, /* a Memory object */
     ROOM_UNIT,   /* a unit of the block pool, for a block or a shadow */
     ROOM_RAM,    /* a unit of a cell's RAM at its first touch (sv/cell.c, ram_access) */
+    ROOM_STACK,  /* mapping metadata for a stack alias (sv/cell.c, stack_mapping) */
     ROOM_TABLE,  /* a step of a cell's capability table (sv/cell.c, cell_cap_grow) */
     ROOM_USES,
 };
@@ -73,36 +55,32 @@ void room_init(uint64_t host_page);
  * touched and that sv never gives a page of back: promised whole from
  * here on, what the host has not backed of it counted as owed. sv's
  * static data is one, registered by room_init. */
-void room_own(const uint8_t* at, uint64_t size);
+void room_own(const uint8_t* at, uint64_t size, bool shared);
 
-/* The bytes of [at, at + size) that the host has given no page of sv's
- * own for: what a write to every page of it would take from the machine.
- * at and size are whole host pages. */
+/* Missing backing in whole host pages: file residency for shmem shared
+ * across tasks, exclusive page-table entries for sv's private memory. */
+uint64_t room_shared_absent(const uint8_t* at, uint64_t size);
 uint64_t room_absent(const uint8_t* at, uint64_t size);
 
 /* The host's page size, from room_init. */
 uint64_t room_page(void);
 
-/* A bit in present (bit i % 64 of word i / 64) for each host page i of
- * [at, at + size) that the host has a page or a swap entry for: the pages
- * that may hold something other than zeros, since a private anonymous
- * page the host has neither for reads as zero. at and size are whole host
- * pages, size at most SYS_BLOCK_SIZE; present has room for a block's host
- * pages. */
+/* Bits for the resident shmem pages in one block, including pages a cell
+ * alone has touched. A hole in the backing file reads as zeros. */
 void room_present(const uint8_t* at, uint64_t size, uint64_t* present);
 
-/* Does the machine hold bytes more, beside what sv has promised and what
- * it keeps free? 1, or 0, counted under use for the report. Nothing is
- * asked of the host for bytes 0, which is always held. Under sv's lock. */
-int room_has(uint64_t bytes, enum room_use use);
+/* Under sv's lock, admit up to bytes beyond the promised and kept room.
+ * Return zero and record a refusal only if even least does not fit.
+ * A fixed-size request uses room_has. A zero-byte request always fits. */
+uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use);
+int      room_has(uint64_t bytes, enum room_use use);
 
 /* What the machine holds now beside the promised and the kept, in bytes:
  * what room_has compares with, for the line at startup. */
 uint64_t room_now(void);
 
-/* Blocks of a cell's RAM past its first two, promised whole when committed
- * (sv/cell.c, "A cell's RAM"); and at its end what they lacked then, read
- * before its pages go. Under sv's lock. */
+/* Unbacked blocks of cell RAM and the page tables promised for stack aliases.
+ * Returned at cell exit, or at trim for the removed aliases. Under sv's lock. */
 void room_ram_promise(uint64_t bytes);
 void room_ram_release(uint64_t bytes);
 

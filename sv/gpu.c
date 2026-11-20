@@ -3,7 +3,7 @@
  * The ring is an ordinary Memory object: object_create_memory gives an
  * object of a block or more a mapping of its own that begins on a block,
  * and a block of it is a 2 MiB page of the host's when sv's memory is on
- * huge pages (thp_anon=2M:always, linux/garden.config). vzrun maps each piece by its
+ * shmem huge pages (MADV_COLLAPSE). vzrun maps each piece by its
  * guest-physical address, so two things have to hold that sv cannot take
  * on trust: that a piece is one huge page, contiguous, and that it stays
  * where it is. The first sv reads in /proc/self/pagemap and
@@ -159,7 +159,7 @@ static uint64_t piece_address(
         }
     }
     if (!huge) {
-        sv_die("gpu: the ring is not on huge pages: the kernel's line needs thp_anon=2M:always");
+        sv_die("gpu: the ring is not backed by contiguous huge pages");
     }
     return first * host_page;
 }
@@ -187,6 +187,11 @@ uint32_t gpu_ring_create(uint64_t host_page) {
         sv_die("bug: an object of blocks that does not start on one");
     }
     memset(ring, 0, GPU_RING_SIZE); /* the touch that makes the pages present */
+    /* Linux madvise(2), MADV_COLLAPSE. The GPU wire needs contiguous
+     * guest frames. Ask for huge pages only on these three shmem blocks. */
+    if (linux_madvise(ring, GPU_RING_SIZE, 25 /* MADV_COLLAPSE */) < 0) {
+        sv_die("gpu: could not obtain huge pages for the ring");
+    }
     /* /proc is mounted since sv started (sv/main.c, mount_proc). */
     int64_t pagemap = linux_openat(
         LINUX_AT_FDCWD, "/proc/self/pagemap", LINUX_O_RDONLY | LINUX_O_CLOEXEC);

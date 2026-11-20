@@ -1,9 +1,8 @@
 /* tests/large: a large Memory object, and what the cells beside it wait
  * (cell/sys.h, SYS_MEMORY_SIZE_MAX; sv/cell.c, "A large mapping's end,
  * ahead of its op"). An object of a block or more is a mapping of sv's
- * own, as large as its slot's share and the machine's room hold, and the
- * end of a cell's mapping of it is the host's work by what the cell
- * touched, 40 to 110 ms a GiB, which sv does with its lock given up.
+ * own, as large as its slot's share and the machine's room hold, and sv
+ * releases its lock while Linux removes the cell's page-table entries.
  *
  * Entry 0 finds the largest object its share holds, a power of two from
  * 16 GiB down, and runs three cells, one after another, each in the slot
@@ -17,33 +16,20 @@
  *      where it was with every word in it, and exits with it mapped.
  * Each cell also stores into a record of the heap it shares with entry 0
  * and says so right before its mapping's end, and entry 0 commits the
- * heap at that moment: the commit closes the cell's window while the
- * cell's VM is busy, sv settles it afterwards, and the cell's next store
- * to the record must open it again. sv's "pool" line at the end counts
- * the windows settled so, 2 or 3 a run: whether a commit falls inside an
- * end is a matter of microseconds, which the test does not check.
+ * heap when it receives the note. If the commit closes a window while
+ * its cell is stopped in a revoke, sv updates the grant before letting
+ * the cell run again. The final "pool" line counts such updates.
  *
- * What it checks of the lock: each cell says when its mapping's end is
- * over, before anything else, and entry 0 counts the round trips it made
- * between the two notes. An end in the hold of the lock lets it make
- * none, since its doorbell waits for the lock; with the lock given up it
- * makes one every 30 to 100 us for as long as the end takes, 5 to 22 ms
- * for 128 MiB. Fewer than 16 has the cell run once more, since a busy
- * Mac that takes entry 0's thread for those milliseconds gives the same
- * count; fewer than 16 twice is the test's failure, an end in the hold
- * being so every time. And a turn of 500 ms or more: an end in the hold
- * is 0.6 to 1.8 s for 16 GiB.
- *
- * What it shows and does not check: the longest turn. Under the Mac's
- * nested virtualization every cell stops once at each end of a mapping
- * this size, about 4 ms for 128 MiB and 34 ms a GiB
- * (docs/measurements/memory-large.md), and the turn is timed whole so
- * that the stop is in it wherever it finds entry 0, in its commit as in
- * a NOP.
+ * Entry 0 counts NOP round trips from receipt of the first note through
+ * receipt of the second. This interval includes its own foreground
+ * commit, message delivery and scheduling. The child times its drop or
+ * send separately. Fewer than 16 trips triggers one retry. Two short
+ * counts for the same operation, or any turn of 500 ms or more, fail
+ * the test. The longest turn includes work between NOPs.
  *
  *   ./run.sh incognito=1 _build/tests/large.bin
- * makes an object of 128 MiB on the usual 2,048 MiB, whose shares are
- * 220 MiB. For one of 16 GiB, a machine and a share that hold it:
+ * makes an object of 128 MiB on the usual 2,048 MiB machine. For one of
+ * 16 GiB, a machine and a share that hold it:
  *   ./run.sh incognito=1 agent=1 gateway=0 mem=40000 _build/apps/gateway.bin
  *   _build/garden load -w 200 _build/tests/large.bin ram=20000
  *   _build/garden halt */
@@ -259,9 +245,8 @@ static uint64_t beside(uint64_t entry, uint64_t size, int64_t heap) {
             ended = 1;
         } else if (e->kind == SYS_EVENT_MESSAGE && e->size == 1 && e->payload[0] == 'd') {
             ending = 1;
-            /* The cell stored into the heap and its mapping ends now.
-             * Without SYNC: the commit is over in a fraction of the end,
-             * and its COMMITTED comes as an event, let go below. */
+            /* Close the heap windows here. COMMITTED arrives after the
+             * asynchronous flush and is consumed below. */
             if (cell_commit(&heap, 1, 0) <= 0) {
                 fail("entry 0's commit of the heap");
             }

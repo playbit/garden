@@ -1,9 +1,8 @@
 /* cell/sys.h: the ABI between sv and cells. The single source of truth: sv and
  * the cell runtime both include it and neither redefines anything in it.
  *
- * Usable from C11 and from assembly. Assembly sees the constants and the
- * offsets; the structs and the static assertions that pair the offsets with
- * the structs are C only.
+ * Usable from C11 and from assembly. Assembly sees the constants; structs and layout assertions are
+ * C only.
  *
  * Pointers that cross the cell boundary are IPAs carried as uint64_t, never
  * as C pointers. sv bounds-checks every one against the cell's committed
@@ -20,102 +19,38 @@
     #define SYS_U64(x) x##ULL
 #endif
 
-/* ---- Guest memory map (IPA) ------------------------------------------- */
+/* ---- Cell addresses -------------------------------------------------- */
 
-/* RAM memslot. One GiB up so the first GiB stays free for device windows
- * (the doorbell); the same split as the common arm64 "virt" layout. */
+/* The cell's flat binary starts at 1 GiB. IPAs passed through the ring
+ * name bytes of its RAM; those addresses have the same values in the cell. */
 #define SYS_CELL_RAM_IPA SYS_U64(0x40000000)
 
-/* 511 GiB, to 512 GiB: the rest of level-0 entry 0 of the cell's map, its
- * first GiB in blocks of 2 MiB and each GiB after it a level-1 block
- * entry (cell/mmu.S), and the first half of the 40 bits of
- * guest-physical addresses, the window regions having the second.
- * More than any machine this runs on holds, so that what a cell may hold
- * of memory is the machine's to say and its slot's share's (below) and no
- * constant's: a program's tables can be .bss as large as a compiler's,
- * 118 MiB of them for the source cell (apps/source.c, WORK_BYTES), and
- * the data stacks' page pool goes on past them for as long as sv gives
- * it memory. RAM is address space before it is memory: the host backs a
- * page at its first touch, and sv asks the machine for what a cell
- * commits (below). Of the host's address space a slot keeps 1 GiB and a
- * block, for RAM's first GiB, 128 TiB for every index there is
- * (SYS_CELL_INDEX_LIMIT), half of what a process has on a host of 48-bit
- * addresses; a cell that commits past it has an extent more at a time
- * for as long as it lives (sv/cell.c, ram_extent). A multiple of 64 KiB
- * so the memslots work unchanged on 4 KiB, 16 KiB and 64 KiB host kernels
- * (Raspberry Pi OS uses 16 KiB pages).
- *
- * What sv guarantees of it when a cell starts: the binary at its base, the
- * boot state at the end of its first GiB (SYS_BOOT_END: the completion
- * queue's pages, the boot info and the ring, below), and every other byte
- * zero. The cell's runtime relies on it: it does not zero .bss
- * (cell/start.S), so that RAM a program never touches is RAM the host
- * never backs.
- *
- * What sv commits of it, a memslot over each part: at the start the
- * blocks from its base that the binary's word names (SYS_BINARY_RAM), and
- * the boot state from SYS_STACK_BOTTOM to SYS_BOOT_END; every other unit
- * (SYS_RAM_UNITS, below) at the cell's first load or store in it, which
- * leaves the cell for sv (sv/cell.c, ram_access). Only in order: the
- * unit after the highest one committed. RAM past the start's blocks is
- * the page pool's, which hands its pages out from the lowest up
- * (cell/stack.c), so its first touches arrive one unit after another,
- * and a first touch anywhere else is a stray store, refused like the
- * guard: it would otherwise commit, and promise, up to 512 MiB that
- * nobody asked for. The 832 KiB below the native stack is never
- * committed: a touch there, an overflow of the native stack, is handed
- * back to the cell as an external abort, which its vectors take to the
- * fault record.
- *
- * What the machine is asked for (sv/room.h): every block past the first
- * two, the start's and those of a unit committed at a first touch, is
- * promised whole and charged to the slot's share of memory, to which its
- * cells' Memory objects are charged too (SYS_MEMORY_SIZE_MAX, below): an
- * eighth of what the machine held at
- * sv's startup, or what the CELL_START that began in the slot named
- * (struct sys_cell_start, ram_share), so that a cell that needs more than
- * an eighth can be given it by whoever starts it, and one that runs away
- * still ends at an eighth. A share is a limit and no reservation: the
- * machine's room is asked all the same.
- * A start the share or the machine cannot hold is SYS_E_FULL to SPAWN and
- * CELL_START; a unit at a first touch is refused like the guard, the
- * external abort in the store's place, and the cell's vectors write the
- * stack's line before its fault record (cell/stack.c, cell_stack_refused).
- * There is no op: a program sees a refusal as its cell's end. */
+/* 511 GiB of address space. At start sv maps the initial blocks named
+ * by the binary, then the boot state. Everything outside the binary and
+ * boot records reads as zero. On a first read or write sv grants only the
+ * next RAM unit in order, skipping the boot block. All blocks beyond the
+ * first two count against the cell's slot and the machine's room. A
+ * refused start returns SYS_E_FULL; a refused first touch ends the cell.
+ * The native stack's guard is never granted. */
 #define SYS_CELL_RAM_SIZE SYS_U64(0x7FC0000000)
 #define SYS_CELL_RAM_END  (SYS_CELL_RAM_IPA + SYS_CELL_RAM_SIZE) /* 0x8000000000 */
 
-/* The end of RAM's first GiB, where RAM ended while it was 1 GiB. The boot
- * state ends here and keeps its addresses: it is the last block of the
- * first GiB, which the page pool steps over (cell/stack.c). Decision: not
- * moved to RAM's end or to its base. At the end, 510 GiB from the binary,
- * it would be in a GiB of its own, a stage-2 table more of the host's for
- * every cell; at the base it would move every binary's address. Where it
- * is, a cell that stays under 1 GiB has the memslots and the host's
- * mappings it had. The price: a binary's static data ends below this
- * block (SYS_RAM_BLOCKS_MAX). */
+/* Ring, boot info, CQ, native stack and guard occupy the last block of
+ * RAM's first GiB, which the page pool skips. */
 #define SYS_BOOT_END SYS_U64(0x80000000)
 
 /* The binary is loaded at RAM base and _start is its first byte. */
 #define SYS_CELL_ENTRY_IPA SYS_CELL_RAM_IPA
-
-/* Doorbell: one 4 KiB page inside the device GiB with no memslot behind it,
- * so every access leaves the cell as KVM_EXIT_MMIO. The cell maps exactly
- * this page as Device-nGnRnE at stage 1 and nothing else below RAM, so a wild
- * access anywhere else faults inside the cell instead. 0x09000000 is the
- * first MMIO window of the arm64 "virt" layout, recognisable in dumps. */
-#define SYS_DOORBELL_IPA  SYS_U64(0x09000000)
-#define SYS_DOORBELL_SIZE SYS_U64(0x1000)
 
 /* Ring: the last 64 KiB of RAM's first GiB. 64 KiB is one host page on 64 KiB kernels and
  * a whole number of pages on 4 KiB and 16 KiB kernels. */
 #define SYS_RING_IPA  (SYS_BOOT_END - SYS_U64(0x10000)) /* 0x7FFF0000 */
 #define SYS_RING_SIZE SYS_U64(0x10000)
 
-/* Boot info: the 64 KiB below the ring, written by sv before boot. Only the
- * first 112 bytes carry data; a whole 64 KiB keeps it on host pages distinct
- * from the ring on any host page size. */
-#define SYS_BOOT_INFO_IPA (SYS_BOOT_END - SYS_U64(0x20000)) /* 0x7FFE0000 */
+/* The 64 KiB below the ring: boot info at the start, a single slot for
+ * calls from the fault handler at the end. Both are committed at boot. */
+#define SYS_BOOT_INFO_IPA  (SYS_BOOT_END - SYS_U64(0x20000)) /* 0x7FFE0000 */
+#define SYS_FAULT_SLOT_IPA (SYS_RING_IPA - SYS_SLOT_SIZE)
 
 /* The completion queue (CQ): the 64 KiB below the boot info, SYS_CQ_ENTRIES
  * events of one page each (struct sys_event), written by sv as messages
@@ -126,7 +61,7 @@
 #define SYS_CQ_ENTRIES 16
 
 /* The native stack: 1 MiB, growing down from the CQ; set by the cell's
- * _start. 16-byte aligned, as AAPCS64 and SCTLR_EL1.SA require. Exactly
+ * _start. 16-byte aligned, as AAPCS64 requires. Exactly
  * 1 MiB, not at least, so that the page pool is every page from the end of
  * .bss to its bottom (docs/stacks.md 3); cell/cell.ld asserts that the
  * binary and .bss leave at least SYS_POOL_MIN of pool below it. */
@@ -135,8 +70,8 @@
 #define SYS_STACK_BOTTOM (SYS_STACK_TOP - SYS_STACK_SIZE) /* 0x7FED0000 */
 
 /* The last block of RAM's first GiB: the native stack's guard, 832 KiB
- * that no memslot ever covers, then the boot state from SYS_STACK_BOTTOM,
- * committed at the start as a memslot of its own. The blocks below it are
+ * that sv never maps, then the boot state from SYS_STACK_BOTTOM,
+ * committed at the start as a mapping of its own. The blocks below it are
  * the ones a start may commit, SYS_RAM_BLOCKS_MAX of them, and the page
  * pool steps over this one. */
 #define SYS_BOOT_BLOCK_IPA (SYS_BOOT_END - SYS_BLOCK_SIZE) /* 0x7FE00000 */
@@ -148,10 +83,7 @@
  * does, 512 units to a doubling: 4 MiB from 2 GiB, 8 MiB from 4 GiB, and
  * so on to 512 MiB from 256 GiB. So a unit past 2 GiB is at most 1/512 of
  * the RAM below it, which is what promising it whole overshoots by, and a
- * cell has SYS_RAM_UNITS memslots for its RAM at the most, 3,583 when it
- * holds 64 GiB, where the host allows a VM 32,767 (sv/cell.h,
- * CELL_RAM_MEMSLOT): blocks alone would end at 56 GiB, and a memslot does
- * not grow. Unit 511 is the boot state's block, never committed as one.
+ * cell needs at most SYS_RAM_UNITS of them. Unit 511 holds the boot state.
  *
  * The numbers, which the assertions at this file's end tie to RAM's size
  * and to each other, since sys_ram_unit_of takes a logarithm that is right
@@ -173,12 +105,11 @@
  * binary, .bss and SYS_POOL_MIN of the page pool, rounded up to a block
  * (cell/cell.ld computes it). sv reads it from the binary at every start,
  * refuses a binary whose word is below its own blocks or past
- * SYS_RAM_BLOCKS_MAX, and commits those blocks, at least two, before the
- * cell runs, so that no access the host cannot hand to sv happens there:
- * a fetch of an instruction and a walk of a translation table outside
- * every memslot the host turns into an external abort in the cell, with
- * no exit (Linux 7.3.3, arch/arm64/kvm/mmu.c, kvm_handle_guest_abort). */
+ * SYS_RAM_BLOCKS_MAX, and commits at least two blocks before the cell runs. */
 #define SYS_BINARY_RAM 8
+/* Executable branch to the EL0 signal handler, called with the saved sys_fault. */
+#define SYS_BINARY_FAULT    16
+#define SYS_RAM_START_LEAST 2
 
 /* The binary's flags, 32 bits at this byte, before its word, which
  * cell/start.S branches over too: what the program says of itself that
@@ -199,9 +130,8 @@
  * C it writes holds to this value. */
 #define SYS_BINARY_ONE_WRITER 1
 
-/* sv aligns the host address of every memslot to this, so one binary works on
- * 4 KiB, 16 KiB and 64 KiB host kernels. */
-#define SYS_MEMSLOT_ALIGN SYS_U64(0x10000)
+/* Allocation granularity of sv's backing ranges and Memory windows. */
+#define SYS_MAP_ALIGN SYS_U64(0x10000)
 
 /* ---- Cells and scheduling (docs/m1.md 2.4) ---------------------------- */
 
@@ -345,8 +275,8 @@
  * keeps one of a block or more in a mapping of its own, whose blocks are
  * the host's huge pages, and gives that back to the host when the
  * object's last capability is destroyed; the smaller ones it cuts from a
- * pool of its own in units of SYS_MEMSLOT_ALIGN, so that each can be a
- * memslot on any host page size, and clears when they are freed. The
+ * pool of its own in units of SYS_MAP_ALIGN, so that each can be a
+ * separately mapped range, and clears when they are freed. The
  * pool is address space of sv's, twice what the objects of its table
  * hold at the most, so that it is not what refuses a small object before
  * the table, the share or the room does (sv/cap.c, POOL_SIZE).
@@ -357,8 +287,8 @@
  * host backs a block at the touch of a byte. And it is charged whole to
  * its slot's share of memory, the one RAM is charged to
  * (SYS_CELL_RAM_SIZE): what a slot's cells hold of RAM past their first
- * blocks, what the Memory objects they made hold, and their capability
- * tables past the first step of each (SYS_CAP_SLOTS), stay within the
+ * blocks, what the Memory objects they made hold, their data stack aliases,
+ * and their capability tables past the first step of each (SYS_CAP_SLOTS) stay within the
  * share together, an eighth of the machine or what the start named. A
  * MEM_CREATE that would pass it is SYS_E_FULL, as a start is, and a unit
  * of RAM past it is refused. One number for a slot: a program holds a
@@ -373,28 +303,14 @@
  * is charged to, as SYS_OBJECTS_SHARE says. A quota and no reservation. */
 #define SYS_MEMORY_SIZE_MAX SYS_WINDOW_SIZE
 
-/* Where mapped objects appear inside a cell: 256 GiB from 512 GiB, the
- * third quarter of the 40 bits of guest-physical addresses, whose first
- * half is RAM's to grow into and whose last quarter is the space windows'
- * (SYS_SPACE_WINDOW_IPA), under level-0 entry 1 of the cell's stage-1
- * map, where an address is its own. sv picks each object's IPA inside it,
- * SYS_MEMSLOT_ALIGN aligned, and for a mapping of SYS_BLOCK_SIZE or more
- * at the same place in a block as its host memory, for the stage-2
- * blocks: up to a block less one unit of IPAs is skipped in front of each
- * such mapping. An IPA is handed out once in a cell's life. The cell
- * runtime maps each whole block of a mapping with one level-2 block entry
- * and the rest of it a page at a time, in tables it takes from the page
- * pool when a mapping first needs one (cell/mmu_window.c). 256 GiB: the
- * largest object a cell can map, and what a cell maps in its life, where
- * its slot's share of memory holds the tables, which are not given back
- * either: 4 KiB of the cell's RAM for each 2 MiB mapped by pages. */
+/* Memory object and display mappings. sv chooses each address here and
+ * returns it ready to use. It never reuses a window address in a cell. */
 #define SYS_WINDOW_IPA  SYS_U64(0x8000000000)
 #define SYS_WINDOW_SIZE SYS_U64(0x4000000000)
 
 /* ---- Persistent spaces (docs/m2.md) ----------------------------------- */
 
-/* The block: 2 MiB, so that one block is one level-2 block entry in a cell's
- * tables, one memslot, one revision on disk and one hash (docs/m2.md 9). */
+/* A space is mapped, dirtied and committed in blocks of 2 MiB. */
 #define SYS_BLOCK_SIZE SYS_U64(0x200000)
 
 /* A space is an array of blocks with an id sv assigns (docs/m2.md 1). The
@@ -413,15 +329,8 @@
 #define SYS_SPACE_MAP_SNAPSHOT 0x1
 /* The largest space a cell may map at once: every window it has. */
 #define SYS_SPACE_BLOCKS_MAX 2048
-/* Where mapped blocks appear in a cell: 2048 windows of one block from
- * 768 GiB, the start of the last quarter of the 40 bits of
- * guest-physical addresses, one memslot each, allocated in runs for a
- * SPACE_MAP so that a run is one array. The quarter below it, from
- * 512 GiB, is the Memory objects' windows' (SYS_WINDOW_IPA): the half of
- * the addresses that RAM does not have is split even between the two
- * kinds of window, so that either can grow to 256 GiB mapped at once. */
-#define SYS_SPACE_WINDOW_IPA SYS_U64(0xC000000000)
-#define SYS_SPACE_WINDOWS    2048
+/* Per-cell block grants, shared by the fixed heap and the space slots. */
+#define SYS_SPACE_WINDOWS 2048
 /* Host memory for blocks, the least of it: 1 GiB in units of one block on
  * the host's huge pages, a cache of what cells touch (docs/project.md 10).
  * sv sizes it at startup, half of what the machine holds then and never
@@ -465,20 +374,19 @@
  * Both go when a block's writes can leave RAM for the drive before their
  * commit (docs/project.md 10). */
 #define SYS_DIRTY_SHARE (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE / 2)
-/* Where a cell sees its heap: the first address of the high half, which
- * TTBR1_EL1 translates with T1SZ 16 (48-bit VA), block i at the base plus
+/* Where a cell sees its heap: the midpoint of the 48-bit TTBR0 range, block i at the base plus
  * i blocks, in every cell and every run, so that a pointer into the heap
  * is just a pointer (docs/m2.md 1). The runtime maps it before cell_main. */
-#define SYS_HEAP_VA SYS_U64(0xFFFF000000000000)
-/* The largest heap in M2: one level-2 table of 512 blocks, 1 GiB, the
+#define SYS_HEAP_VA SYS_U64(0x0000800000000000)
+/* The largest heap in M2: 512 blocks, 1 GiB, the
  * least block pool. The terabyte above the base is reserved for a bigger
  * one. */
 #define SYS_HEAP_BLOCKS_MAX 512
 /* Where the runtime maps other spaces: SYS_SPACE_SLOTS slots of one block
  * from one TiB above the heap's base, chosen per mapping and per run, so
  * that nothing persistent may hold such an address. 4 GiB: every window
- * a cell has, four level-2 tables. */
-#define SYS_SPACE_VA    SYS_U64(0xFFFF010000000000)
+ * a cell has. */
+#define SYS_SPACE_VA    SYS_U64(0x0000810000000000)
 #define SYS_SPACE_SLOTS 2048
 /* Spaces in one COMMIT: a 512-byte list of handles in the cell's RAM. */
 #define SYS_TX_SPACES_MAX 64
@@ -487,114 +395,24 @@
  * follows (docs/m2.md 3). */
 #define SYS_COMMIT_SYNC 0x1
 
-/* ---- Data stacks and the page pool (docs/lang.md 3, docs/stacks.md) --- */
+/* ---- Data stacks and the page pool ----------------------------------- */
 
-/* Stack k is SYS_DATA_STACK_SIZE of virtual address space at
- * SYS_DATA_STACK_VA + k * SYS_DATA_STACK_STRIDE in the low half, TTBR0,
- * whose pages are RAM pages from the pool, mapped a second time on first
- * touch by the cell's own fault handler (cell/vectors.S, cell/stack.c).
- * These are VAs, not IPAs: the identity convention of the low half holds
- * for RAM, the doorbell and the window region only. 1 TiB is past every
- * guest-physical address a cell has, 40 bits of them (cell/mmu.S, IPS),
- * so that no identity mapping is ever in the stacks' way, and it is
- * level-0 entry 2, whose level-1 table (1 GiB an entry) is the stacks'
- * own: stack k is its entries 4k and 4k + 1, 2 GiB, so that one value
- * can grow that large, and entries 4k + 2 and 4k + 3 are never mapped:
- * the guard that turns a stack overrun into a fault record. The guard is
- * as wide as the stack because generated code stores past a value's
- * length with no check, and an element can be as large as a stack holds:
- * a store to any byte of an element that begins inside the stack lands
- * in the stack or in its guard, never in the next stack. */
-#define SYS_DATA_STACK_VA     SYS_U64(0x10000000000) /* 1 TiB */
-#define SYS_DATA_STACK_SIZE   SYS_U64(0x80000000)    /* 2 GiB: two level-1 entries */
-#define SYS_DATA_STACK_STRIDE SYS_U64(0x100000000)   /* 4 GiB: the stack, then its guard */
-/* 64: the compiler's limit (lang/stacks.h STACKS_MAX), 256 of the 512
- * entries of the stacks' level-1 table, and 128 level-2 tables of 4 KiB
- * in .bss, 512 KiB. */
-#define SYS_DATA_STACKS_MAX 64
-/* Pages the handler maps per fault: the faulting page and the ones after
- * it that are unmapped and inside the stack. 1: a page-in is about 100 ns
- * on the Mac (docs/stacks.md 7) against about 2 us for the host's own
- * first touch of the RAM page behind it, so fewer faults would save
- * nothing measurable and would map memory a program never touches. */
-#define SYS_DATA_STACK_PAGES_PER_FAULT 1
+/* Each stack gets 2 GiB followed by a 2 GiB guard. sv maps ranges
+ * backed by cell RAM. Linux faults in the pages as they are accessed.
+ * An element as large as the whole stack cannot skip its guard. */
+#define SYS_DATA_STACK_VA     SYS_U64(0x10000000000)
+#define SYS_DATA_STACK_SIZE   SYS_U64(0x80000000)
+#define SYS_DATA_STACK_STRIDE SYS_U64(0x100000000)
+#define SYS_DATA_STACKS_MAX   64 /* lang/stacks.h STACKS_MAX */
 
 /* The pool: every page of RAM from the end of .bss (rounded up) to RAM's
- * end, but the boot state's block (SYS_BOOT_BLOCK_IPA), handed out one at
- * a time by the handler, from the lowest up, and taken back by trim
+ * end, except the boot state's block (SYS_BOOT_BLOCK_IPA), handed out
+ * by the stack fault handler and taken back by trim
  * (cell/stack.c); sv commits a unit of it at the cell's first touch
  * (SYS_CELL_RAM_SIZE). The least the binary and .bss must leave for it
  * below that block (cell/cell.ld): 256 pages, twice what 64 stacks need
- * for a level-3 table and a page each. */
+ * for a directory page and a data page each. */
 #define SYS_POOL_MIN SYS_U64(0x100000)
-
-/* ---- The ISA baseline (docs/m1.md 2.6, docs/concurrency.md 7) --------- */
-
-/* What a cell sees in its ID registers: the Cortex-A76 feature set, ARMv8.2-A
- * with FP16, dot product, RCpc, CRC32, LSE and the AES, SHA1 and SHA2
- * extensions, so that the same binaries run unchanged on the Pi 5. sv writes
- * each register before the vCPU first runs as (host & ~MASK) | VALUE: the
- * fields in MASK are set to the baseline, every other field stays what the
- * host reports (KVM does not let a VM write them, or they describe the MMU
- * the cell runtime does not depend on). A field can only be lowered; a host
- * that lacks a baseline feature cannot run cells and sv says so. Field
- * positions: Arm ARM, "ID_AA64*_EL1". Four bits per field; a comment per
- * field names what the baseline value means.
- */
-
-/* ID_AA64PFR0_EL1: DIT[51:48] = 0 (no data-independent timing). EL0..EL3,
- * FP and AdvSIMD (1: FP16), GIC, RAS, SVE (0), CSV2, CSV3 stay the host's. */
-#define SYS_ID_AA64PFR0_MASK  SYS_U64(0x000F000000000000)
-#define SYS_ID_AA64PFR0_VALUE SYS_U64(0)
-
-/* ID_AA64PFR1_EL1: BT[3:0] = 0 (no BTI), SSBS[7:4] = 0. MTE and the rest
- * stay the host's (0 here). */
-#define SYS_ID_AA64PFR1_MASK  SYS_U64(0x00000000000000FF)
-#define SYS_ID_AA64PFR1_VALUE SYS_U64(0)
-
-/* ID_AA64ISAR0_EL1, every field: AES[7:4] = 2 (AES and PMULL), SHA1[11:8]
- * = 1, SHA2[15:12] = 1 (SHA256, no SHA512), CRC32[19:16] = 1, Atomic[23:20]
- * = 2 (LSE), TME[27:24] = 0, RDM[31:28] = 1 (ARMv8.1 RDMA), SHA3[35:32] = 0,
- * SM3[39:36] = 0, SM4[43:40] = 0, DP[47:44] = 1 (dot product), FHM[51:48] =
- * 0, TS[55:52] = 0 (no flag manipulation), TLB[59:56] = 0 (no TLB range),
- * RNDR[63:60] = 0. */
-#define SYS_ID_AA64ISAR0_MASK  SYS_U64(0xFFFFFFFFFFFFFFF0)
-#define SYS_ID_AA64ISAR0_VALUE SYS_U64(0x0000100010211120)
-
-/* ID_AA64ISAR1_EL1: DPB[3:0] = 1 (DC CVAP), JSCVT[15:12] = 0, FCMA[19:16]
- * = 0, LRCPC[23:20] = 1 (RCpc loads), FRINTTS[35:32] = 0, SB[39:36] = 0,
- * SPECRES[43:40] = 0, BF16[47:44] = 0, DGH[51:48] = 0, I8MM[55:52] = 0,
- * XS[59:56] = 0, LS64[63:60] = 0. The pointer authentication fields APA,
- * API, GPA, GPI are KVM's: 0 unless the vCPU asks for PAC, which it does
- * not. */
-#define SYS_ID_AA64ISAR1_MASK  SYS_U64(0xFFFFFFFF00FFF00F)
-#define SYS_ID_AA64ISAR1_VALUE SYS_U64(0x0000000000100001)
-
-/* ID_AA64ISAR2_EL1: every ARMv8.7 and later feature here is 0: WFxT[3:0],
- * RPRES[7:4], MOPS[19:16], BC[23:20], PAC_frac, CLRBHB and the rest. GPA3
- * and APA3 (PAC) are KVM's, 0. */
-#define SYS_ID_AA64ISAR2_MASK  SYS_U64(0xFFFFFFFFFFFF00FF)
-#define SYS_ID_AA64ISAR2_VALUE SYS_U64(0)
-
-/* ID_AA64MMFR0_EL1: FGT[59:56] = 0, ECV[63:60] = 0 (ARMv8.6). The page
- * sizes, PARange (KVM: the VM's IPA size) and the rest stay the host's. */
-#define SYS_ID_AA64MMFR0_MASK  SYS_U64(0xFF00000000000000)
-#define SYS_ID_AA64MMFR0_VALUE SYS_U64(0)
-
-/* ID_AA64MMFR1_EL1: PAN[23:20] = 2 (PAN with ATS1E1), TWED[35:32] = 0,
- * ETS[39:36] = 0, HCX[43:40] = 0, AFP[47:44] = 0, nTLBPA[51:48] = 0,
- * TIDCP1[55:52] = 0, CMOW[59:56] = 0, ECBHB[63:60] = 0. HAFDBS, VMIDBits,
- * VH, HPDS, LO and XNX stay the host's, and so does SpecSEI[27:24]: KVM
- * treats it as a field that may only rise. */
-#define SYS_ID_AA64MMFR1_MASK  SYS_U64(0xFFFFFFFF00F00000)
-#define SYS_ID_AA64MMFR1_VALUE SYS_U64(0x0000000000200000)
-
-/* ID_AA64MMFR2_EL1: LSM[11:8] = 0, VARange[19:16] = 0 (48-bit VA),
- * ST[31:28] = 0, AT[35:32] = 0 (no LSE2 unaligned atomics), TTL[51:48] =
- * 0, BBM[55:52] = 0, E0PD[63:60] = 0. CnP, UAO, IESB, CCIDX, NV, IDS, FWB
- * and EVT stay the host's. */
-#define SYS_ID_AA64MMFR2_MASK  SYS_U64(0xF0FF000FF00F0F00)
-#define SYS_ID_AA64MMFR2_VALUE SYS_U64(0)
 
 /* ---- Ring layout ------------------------------------------------------ */
 
@@ -603,25 +421,10 @@
 #define SYS_SLOT_SIZE        64
 #define SYS_RING_SLOT_COUNT  1023
 
-/* Offsets used by assembly. The C side pairs each with a static assertion. */
-#define SYS_RING_HEAD_OFFSET    8
-#define SYS_RING_TAIL_OFFSET    12
-#define SYS_RING_CQ_HEAD_OFFSET 16
-#define SYS_RING_CQ_TAIL_OFFSET 20
-#define SYS_FAULT_ESR_OFFSET    0
-#define SYS_FAULT_ELR_OFFSET    8
-#define SYS_FAULT_FAR_OFFSET    16
-#define SYS_FAULT_SPSR_OFFSET   24
-#define SYS_FAULT_X_OFFSET      32
-#define SYS_FAULT_SP_OFFSET     280
-#define SYS_FAULT_SIZE          288
+#define SYS_FAULT_SIZE 288
 
-/* "CELLBOT2" and "RING" read as little-endian integers. The boot magic
- * changes when a cell built against an older cell/sys.h would be misread
- * rather than refused: "CELLBOOT" is from before SYS_OP_STARTED, and a cell
- * that never rings it would have every end read as an end in its start, so
- * cell_init refuses it instead (cell/hcall.c). */
-#define SYS_BOOT_MAGIC SYS_U64(0x32544F424C4C4543)
+/* "CELLBOT3" and "RING" in little endian. The boot layout is the EL0 ABI. */
+#define SYS_BOOT_MAGIC SYS_U64(0x33544F424C4C4543)
 #define SYS_RING_MAGIC 0x474E4952
 
 /* Protocol.
@@ -682,22 +485,13 @@
  * before it advances cq_tail, so that an entry is complete when the
  * counter says so and released when the counter says so.
  *
- * The cell writes its slots, advances head, executes "dmb ish", then stores
- * to the doorbell. sv drains every pending slot before it resumes the vCPU,
- * so after every doorbell tail == head and the cell reads its results from
- * the slots it wrote. Nothing is asynchronous in M0. sv serves a slot at
- * the store to the doorbell and at no other exit of the cell, a fault it
- * resolves or a load from the doorbell page: what a cell pushed stays
- * pending, tail where it was, until the cell rings.
- *
- * The doorbell store must be a single general-purpose-register store such as
- * "str w1, [x0]": only those carry a syndrome (ESR_EL2.ISV = 1) that lets KVM
- * report the access as KVM_EXIT_MMIO. A pair, exclusive or writeback form has
- * no syndrome and makes KVM_RUN fail with ENOSYS instead.
- *
- * A doorbell with nothing pending is a protocol error and terminates the
- * cell. The cell runtime uses that as its last resort when its own fault
- * handler faults.
+ * The cell writes its slots, advances head, executes "dmb ish", rings
+ * through its pipe and waits for sv's reply. sv drains every pending
+ * slot before replying. The cell then reads the results from the slots
+ * it wrote. A fault leaves those slots pending. The fault handler can
+ * map a stack range, MAP or GROW a Space, WRITE or PANIC through SYS_FAULT_SLOT_IPA with
+ * its own pipe event. A doorbell with nothing pending is a protocol
+ * error and terminates the cell.
  *
  * Every field of a submitted slot that the op does not define must be zero;
  * sv returns SYS_E_INVALID otherwise. Slots outside [tail, head) are never
@@ -808,9 +602,10 @@
                                   /* else.                                     */
 #define SYS_OP_SPACE_MAP 13       /* a = handle, b = first block, c = count,   */
                                   /* d = IPA of a struct sys_space_info that   */
-                                  /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0. */
-                                  /* result = IPA of the first of count        */
-                                  /* windows, back to back, with the handle's  */
+                                  /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0; */
+                                  /* f = requested aligned VA in the heap or   */
+                                  /* the space slots. On success, result = f:   */
+                                  /* count consecutive blocks with the handle's */
                                   /* rights, or read-only at the committed     */
                                   /* revision with SNAPSHOT (docs/kvr.md 2);   */
                                   /* SYS_E_INVALID when the handle already     */
@@ -1064,7 +859,20 @@
                                   /* being stopped or ended (a Cell handle to it  */
                                   /* is inert), init's cell (first=) and the      */
                                   /* caller's own.                                */
-#define SYS_PAUSE  1              /* CELL_PAUSE's c */
+/* STACK_UNMAP revokes a page-aligned range wholly within one usable
+ * stack, a = VA and b = bytes. Stack growth uses a fault event and leaves
+ * the ring pending. SPACE_UNMAP releases the windows of space handle a,
+ * preserving the handle. Both return 0 on success. */
+#define SYS_OP_STACK_UNMAP 30
+#define SYS_OP_SPACE_UNMAP 31
+/* a = page-aligned stack VA, b = backing RAM address, c = requested pages.
+ * Returns the number granted at the start of the range, or a negative error.
+ * The whole request must fit before the guard. The grant can end early at a
+ * backing unit boundary or when only part of it fits the available quota. */
+#define SYS_OP_STACK_MAP      32
+#define SYS_STACK_GRANT_PAGES 256 /* at most 1 MiB at a time */
+
+#define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
 
 /* Pausing a cell (SYS_OP_CELL_PAUSE). Who may: whoever may end the cell,
@@ -1075,20 +883,10 @@
  * a doorbell would leave the rest of that doorbell served for a cell that
  * runs no instruction.
  *
- * A paused cell runs no instruction once it is off its CPU. sv takes a
- * running one off as it does one it stops: the vCPU's immediate exit and
- * a signal to the thread in KVM_RUN, so a cell that loops without an exit
- * is off within the time a signal takes to reach its CPU, and its thread
- * sleeps until a resume or a stop (of the two ways asked, "suspend the
- * Linux task" and "suspend at its next exit", the second, with the exit
- * forced: the thread that runs a cell may be running another's vCPU by
- * the hand-off, and a SIGSTOP stops every thread of sv). The op does not
- * wait for that exit: its result says that the pause is asked and the
- * exit forced, and a cell running on another CPU may run on for that
- * moment after the caller has the result. So a result of 0 is not yet a
- * cell at rest. A caller that would read what the cell writes, a Memory
- * object the two share or, for a debugger to come, its registers, must
- * not take it for one, and nothing tells it when the cell is at rest:
+ * sv can stop a running cell with SIGSTOP even in a loop that makes
+ * no calls. A pause requests the stop; it does not promise the target
+ * is already at rest. A caller that would inspect shared Memory must
+ * wait for separate confirmation before assuming the cell is at rest;
  * no caller reads a paused cell's state today, the home and the agent
  * port pause a cell to stop its work, and an acknowledgement, an event
  * on the Cell capability or a state the inspector tells apart, is to
@@ -1380,7 +1178,6 @@ struct sys_boot_info {
     uint64_t magic; /* SYS_BOOT_MAGIC */
     uint64_t ram_ipa, ram_size;
     uint64_t ring_ipa, ring_size;
-    uint64_t doorbell_ipa;
     uint64_t boot_cap;    /* the Channel endpoint sv or the starter gave this cell, 0 if none */
     uint64_t heap;        /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
     uint64_t store;       /* the cell's default store space, READ and WRITE, named by */
@@ -1586,7 +1383,7 @@ struct sys_cell_start {   /* 296 bytes */
                           /* incarnation, which its EXITED carries (low 32 bits) */
     uint64_t ram_share;   /* the slot's share of memory in bytes, whole blocks, for the */
                           /* cell and every cell spawned under it, their RAM, their */
-                          /* Memory objects and their capability tables; 0 for the */
+                          /* Memory objects, stack aliases and capability tables; 0 for the */
                           /* default, an eighth of the machine (SYS_CELL_RAM_SIZE, */
                           /* SYS_MEMORY_SIZE_MAX) */
     char name[SYS_BOOT_PATH_MAX]; /* the label, NUL-terminated: names heap and store */
@@ -1739,7 +1536,11 @@ struct sys_ended {
 
 _Static_assert(
     SYS_CAP_SLOTS <= SYS_U64(1) << SYS_HANDLE_INDEX_BITS, "a slot's index fits a handle's");
-_Static_assert(sizeof(struct sys_boot_info) == 112, "boot info is 112 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 104, "boot info is 104 bytes");
+_Static_assert(
+    SYS_BOOT_INFO_IPA + sizeof(struct sys_boot_info) <= SYS_FAULT_SLOT_IPA
+        && SYS_FAULT_SLOT_IPA % SYS_SLOT_SIZE == 0,
+    "the fault slot is aligned and separate from boot info");
 _Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
 _Static_assert(sizeof(struct sys_ended) == 16, "ENDED's payload is 16 bytes");
 _Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
@@ -1771,20 +1572,10 @@ _Static_assert(SYS_TREE_SIZE % SYS_PAGE_SIZE == 0, "the tree object is whole pag
 _Static_assert(sizeof(struct sys_input) == 32, "an input record is 32 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
 _Static_assert(sizeof(struct sys_ring) == SYS_RING_HEADER_SIZE, "ring header is 64 bytes");
-_Static_assert(offsetof(struct sys_ring, head) == SYS_RING_HEAD_OFFSET, "head offset");
-_Static_assert(offsetof(struct sys_ring, tail) == SYS_RING_TAIL_OFFSET, "tail offset");
-_Static_assert(offsetof(struct sys_ring, cq_head) == SYS_RING_CQ_HEAD_OFFSET, "cq_head offset");
-_Static_assert(offsetof(struct sys_ring, cq_tail) == SYS_RING_CQ_TAIL_OFFSET, "cq_tail offset");
 _Static_assert(
     SYS_RING_HEADER_SIZE + SYS_RING_SLOT_COUNT * SYS_SLOT_SIZE == SYS_RING_SIZE,
     "header plus slots fill the ring exactly");
 _Static_assert(sizeof(struct sys_fault) == SYS_FAULT_SIZE, "fault record is 288 bytes");
-_Static_assert(offsetof(struct sys_fault, esr) == SYS_FAULT_ESR_OFFSET, "esr offset");
-_Static_assert(offsetof(struct sys_fault, elr) == SYS_FAULT_ELR_OFFSET, "elr offset");
-_Static_assert(offsetof(struct sys_fault, far) == SYS_FAULT_FAR_OFFSET, "far offset");
-_Static_assert(offsetof(struct sys_fault, spsr) == SYS_FAULT_SPSR_OFFSET, "spsr offset");
-_Static_assert(offsetof(struct sys_fault, x) == SYS_FAULT_X_OFFSET, "x offset");
-_Static_assert(offsetof(struct sys_fault, sp) == SYS_FAULT_SP_OFFSET, "sp offset");
 _Static_assert(
     SYS_RING_IPA + SYS_RING_SIZE == SYS_BOOT_END, "ring is the last 64 KiB of RAM's first GiB");
 _Static_assert(
@@ -1793,12 +1584,12 @@ _Static_assert(
     SYS_CQ_IPA + SYS_CQ_SIZE == SYS_BOOT_INFO_IPA, "the CQ is the 64 KiB below the boot info");
 _Static_assert(SYS_CQ_ENTRIES* SYS_PAGE_SIZE == SYS_CQ_SIZE, "the CQ is SYS_CQ_ENTRIES pages");
 _Static_assert(
-    SYS_CELL_RAM_IPA % SYS_MEMSLOT_ALIGN == 0 && SYS_CELL_RAM_SIZE % SYS_MEMSLOT_ALIGN == 0,
-    "RAM memslot is 64 KiB aligned");
+    SYS_CELL_RAM_IPA % SYS_MAP_ALIGN == 0 && SYS_CELL_RAM_SIZE % SYS_MAP_ALIGN == 0,
+    "RAM is 64 KiB aligned");
 _Static_assert(
     SYS_BOOT_BLOCK_IPA + SYS_BLOCK_SIZE == SYS_BOOT_END && SYS_STACK_BOTTOM >= SYS_BOOT_BLOCK_IPA
-        && SYS_STACK_BOTTOM % SYS_MEMSLOT_ALIGN == 0,
-    "the boot state is a memslot of 64 KiB units inside the last block of RAM's first GiB");
+        && SYS_STACK_BOTTOM % SYS_MAP_ALIGN == 0,
+    "the boot state lies on 64 KiB boundaries inside the last block of RAM's first GiB");
 _Static_assert(
     SYS_RAM_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_BOOT_BLOCK_IPA - SYS_CELL_RAM_IPA,
     "the blocks a start may commit are those of RAM's first GiB but the last");
@@ -1806,30 +1597,16 @@ _Static_assert(SYS_BINARY_RAM % 8 == 0, "the binary's word is aligned");
 _Static_assert(
     SYS_BINARY_FLAGS % 4 == 0 && SYS_BINARY_FLAGS + 4 == SYS_BINARY_RAM,
     "the binary's flags are aligned, between its branch and its word");
-_Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
 _Static_assert(sizeof(struct sys_zone) == 48, "a zone is 48 bytes");
 _Static_assert(sizeof(struct sys_space_info) == 48, "space info is 48 bytes");
-_Static_assert(
-    SYS_SPACE_WINDOW_IPA >= SYS_WINDOW_IPA + SYS_WINDOW_SIZE,
-    "space windows are above the Memory windows");
-_Static_assert(
-    SYS_SPACE_WINDOW_IPA + SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE <= SYS_U64(1) << 40,
-    "space windows are inside the 40-bit IPA space");
-_Static_assert(
-    SYS_SPACE_WINDOW_IPA == SYS_U64(3) << 38,
-    "space windows begin the last quarter of the 40-bit IPA space, 768 GiB");
 _Static_assert(SYS_SPACE_WINDOWS == SYS_SPACE_BLOCKS_MAX, "a cell can map a whole space");
 _Static_assert(SYS_BLOCK_POOL_LEAST % SYS_BLOCK_SIZE == 0, "the block pool is whole blocks");
-_Static_assert(SYS_HEAP_VA == ~SYS_U64(0) << 48, "the heap starts the 48-bit high half");
-_Static_assert(
-    SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_U64(0x40000000),
-    "the heap's blocks fill one level-2 table, 1 GiB");
+_Static_assert(SYS_HEAP_VA == (SYS_U64(1) << 47), "the heap starts the persistent half of TTBR0");
+_Static_assert(SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_U64(0x40000000), "the heap holds 1 GiB");
 _Static_assert(SYS_SPACE_VA == SYS_HEAP_VA + (SYS_U64(1) << 40), "space slots one TiB up");
 _Static_assert(SYS_SPACE_SLOTS == SYS_SPACE_WINDOWS, "a slot per window");
-_Static_assert(
-    SYS_SPACE_SLOTS* SYS_BLOCK_SIZE == 4 * SYS_U64(0x40000000),
-    "the slots fill four level-2 tables, 4 GiB");
+_Static_assert(SYS_SPACE_SLOTS* SYS_BLOCK_SIZE == 4 * SYS_U64(0x40000000), "the slots cover 4 GiB");
 _Static_assert(
     sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
 _Static_assert(
@@ -1862,39 +1639,18 @@ _Static_assert(
 _Static_assert(
     SYS_RAM_BLOCKS_MAX < SYS_RAM_UNIT_STEP,
     "the boot state's block is a unit of one block, of RAM's first GiB");
-_Static_assert(
-    SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE % SYS_U64(0x40000000) == 0
-        && SYS_WINDOW_SIZE <= SYS_U64(0x40000000) << 9,
-    "the window region is whole level-1 entries, 1 GiB each, of one level-1 table of the "
-    "cell's map");
 _Static_assert(SYS_WINDOW_IPA >= SYS_CELL_RAM_END, "window is above RAM");
-_Static_assert(
-    SYS_WINDOW_IPA + SYS_WINDOW_SIZE == SYS_SPACE_WINDOW_IPA,
-    "the Memory objects' windows end where the space windows begin");
-_Static_assert(
-    SYS_WINDOW_IPA + SYS_WINDOW_SIZE <= SYS_U64(1) << 40, "window is inside the 40-bit IPA space");
 _Static_assert(
     SYS_STACK_BOTTOM > SYS_CELL_RAM_IPA && SYS_STACK_BOTTOM % SYS_PAGE_SIZE == 0,
     "the native stack's bottom is a page boundary in RAM");
 _Static_assert(
-    SYS_DATA_STACK_VA == 2 * (SYS_U64(1) << 39) && SYS_DATA_STACK_SIZE == 2 * SYS_U64(0x40000000)
-        && SYS_DATA_STACK_STRIDE == 2 * SYS_DATA_STACK_SIZE,
-    "a data stack is entries 4k and 4k + 1 of level-0 entry 2's table, its guard the two after");
+    SYS_DATA_STACK_STRIDE == 2 * SYS_DATA_STACK_SIZE, "each guard is as large as its stack");
 _Static_assert(
-    SYS_DATA_STACK_VA >= SYS_U64(1) << 40,
-    "the data stacks are above every guest-physical address, 40 bits (cell/mmu.S, IPS)");
+    SYS_DATA_STACK_VA >= SYS_WINDOW_IPA + SYS_WINDOW_SIZE,
+    "stack aliases start above Memory windows");
 _Static_assert(
-    SYS_DATA_STACKS_MAX* SYS_DATA_STACK_STRIDE <= SYS_U64(1) << 39,
-    "the data stacks and their guards are inside level-0 entry 2, 512 GiB");
-_Static_assert(
-    SYS_DATA_STACK_PAGES_PER_FAULT >= 1
-        && SYS_DATA_STACK_PAGES_PER_FAULT <= SYS_DATA_STACK_SIZE / SYS_PAGE_SIZE,
-    "pages per fault is at least one and at most a stack");
-_Static_assert(
-    SYS_DATA_STACK_PAGES_PER_FAULT <= SYS_BLOCK_SIZE / SYS_PAGE_SIZE,
-    "a fault hands out no more pages than the smallest unit has: the pages mapped beside the "
-    "touched one are not touched, and more of them than a unit would leave a whole unit "
-    "untouched below the next touch, which sv refuses as stray (SYS_CELL_RAM_SIZE)");
+    SYS_DATA_STACK_VA + SYS_DATA_STACKS_MAX * SYS_DATA_STACK_STRIDE <= SYS_HEAP_VA,
+    "stacks and their guards stay in volatile memory");
 _Static_assert(
     SYS_POOL_MIN % SYS_PAGE_SIZE == 0 && SYS_POOL_MIN <= SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA,
     "the pool's minimum is whole pages below the native stack");

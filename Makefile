@@ -460,6 +460,11 @@ _build/sv: $(SV_OBJS) _build/ostoretest.ok
 build: _build/lang.ok _build/lang-link.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/numtest.ok _build/roundtrip.ok _build/sv \
     _build/ostoretest.ok
 
+# The trusted Linux launcher executes the flat Garden binary after confinement.
+_build/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sys.h sv/linux.h Makefile
+	@mkdir -p _build
+	@$(CC) $(SV_FLAGS) -static -fuse-ld=lld -Wl,--no-pie linux/cell/entry.S linux/cell/launcher.c -o $@
+
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
 ifeq ($(MACOS),)
 build:
@@ -475,7 +480,7 @@ build: _build/initramfs.cpio _build/loader.cpio _build/Garden.app.ok _build/vzru
 # ran and does not look again, so a recipe that only ran the script would
 # run it a second time.
 KERNEL := env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL linux/build.sh
-_build/linux/Image: linux/garden.config
+_build/linux/Image: linux/garden.config linux/build.sh linux/task-map.inc linux/task-map.h
 	@echo "Makefile: no kernel, or linux/garden.config changed: running linux/build.sh"
 	@$(KERNEL)
 _build/linux/gen_init_cpio: _build/linux/Image
@@ -488,7 +493,7 @@ _build/linux/gen_init_cpio: _build/linux/Image
 # (sv/main.c, console_open); every other node comes from the devtmpfs
 # sv mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
-_build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
+_build/initramfs.cpio: _build/sv _build/cell-launcher $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -497,6 +502,7 @@ _build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	  echo "dir /proc 0755 0 0"; \
 	  echo "dir /apps 0755 0 0"; \
 	  echo "dir /tests 0755 0 0"; \
+	  echo "file /cell _build/cell-launcher 0755 0 0"; \
 	  echo "file /init _build/sv 0755 0 0"; \
 	  for bin in $(sort $(APP_BINS)); do \
 	    echo "file /$${bin#_build/} $$bin 0644 0 0"; \
@@ -508,12 +514,13 @@ _build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
 # host/macos/package.sh puts in the bundle (docs/vzrun.md 9). sv as /init
 # and nothing to run: with no image on the line sv boots the root the
 # disk's boot space holds, whose sv it executes when that is not itself.
-_build/loader.cpio: _build/sv _build/linux/gen_init_cpio Makefile
+_build/loader.cpio: _build/sv _build/cell-launcher _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
 	  echo "nod /dev/console 0600 0 0 c 5 1"; \
 	  echo "dir /proc 0755 0 0"; \
+	  echo "file /cell _build/cell-launcher 0755 0 0"; \
 	  echo "file /init _build/sv 0755 0 0"; \
 	} > _build/loader.list
 	@_build/linux/gen_init_cpio _build/loader.list > $@

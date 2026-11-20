@@ -1,6 +1,6 @@
 /* sv/input_abi.h: what sv needs of the kernel's event interface, evdev,
  * mirrored from <linux/input.h> and <linux/input-event-codes.h> as
- * sv/kvm_abi.h mirrors KVM (docs/m5.md 2). A device is /dev/input/eventN;
+ * sv/linux.h mirrors KVM (docs/m5.md 2). A device is /dev/input/eventN;
  * reading it gives struct input_event records, and three ioctls say what
  * it is. Nothing else in sv names evdev. */
 #ifndef SV_INPUT_ABI_H

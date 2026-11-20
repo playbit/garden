@@ -7,36 +7,19 @@
  * this cell's table, and must then succeed. Alone the host refuses nothing
  * and every spawn succeeds at once; with refuse=<n> before the binary sv
  * refuses the n-th of those host calls in place of making it (sv/vm.h), so
- * that a run for each n from 1 to 23 has every call refused once, and what
- * sv had made before it given back: the first spawn's are 1 to 12, the
- * thread, the RAM and the ten of a VM, two memslots among them, and the
- * second's 13 to 23, the madvise that drops the slot's RAM and the ten.
+ * the injecting call fails once. Values 1..9 cover a new slot (thread,
+ * RAM, two pipes, clone, pidfd, eventfd and two grants). Values 10..16
+ * cover a reused slot, which keeps its supervisor thread and RAM backing.
  *
- * The one more is the mapping of a chunk of sv's table of cells (sv/sv.h),
- * which a start makes when its slot is the first of a chunk: 64 slots, and
- * the first chunk is made before any cell. So entry 0 goes on: 63 cells of
- * entry 2, which wait, into the slots 1 to 63, the first into the slot the
- * second spawn left, 11 host calls, and 62 into slots never used: the six
- * below slot 8, 12 each, and 56 from slot 8 on, 14 each, since a slot
- * there has the two ends of its RAM put on small pages, a madvise each
- * after the RAM's mapping (sv/cell.c, "What backs a slot's RAM"): the
- * calls 24 to 890, slot 8's from 107, its madvises 109 and 110. Then an
- * entry 1 into slot 64, whose calls are the chunk's, 891, and the fourteen
- * of a first start, 892 to 905. refuse=891 has the chunk refused, with
- * nothing made, and the spawn made again maps it; refuse=109 has a RAM
- * refused its advice, which goes back to the host whole, and the filling
- * spawn made again maps another. The 63 end with entry 0, by their Cell
- * handles. That is 65 cells at once, which a machine of 2 GiB holds
- * (sv/main.c, "The cells' limit"). Where sv has room for fewer, a limit of
- * cells=<n> below 65 or a machine with less memory, a filling spawn
- * refused twice running, or the spawn into slot 64, is no host call's
- * refusal, and entry 0 then says that the chunk's part is not run and
- * ends as after the first two. sv's line at the end says what it refused,
- * and "all cells exited" that its counts held.
+ * Then entry 0 fills slots 1..63 with waiting cells and spawns into slot
+ * 64. Calls 80 and 81 advise the two small-page ranges of slot 8; 694
+ * creates the next 64-slot chunk of the supervisor table. A refused
+ * spawn retries with the same capability and must succeed. On machines
+ * with room for fewer than 65 cells, the test reports the skipped part.
  *   ./run.sh _build/tests/refuse.bin
  *   ./run.sh refuse=4 _build/tests/refuse.bin
- *   ./run.sh refuse=109 _build/tests/refuse.bin
- *   ./run.sh refuse=891 _build/tests/refuse.bin
+ *   ./run.sh refuse=80 _build/tests/refuse.bin
+ *   ./run.sh refuse=694 _build/tests/refuse.bin
  *   ./run.sh cells=64 _build/tests/refuse.bin */
 #include "cell/cell.h"
 

@@ -14,13 +14,14 @@
  * a share holds the 5 GiB once: it runs because the first one's end gave
  * its units back, and its extents, which sv maps anew.
  *
- * It needs a machine whose eighth, a slot's share, holds 5 GiB:
- *   ./run.sh incognito=1 mem=49152 _build/tests/grown.bin
+ * Give the cell a share that holds 5 GiB of backing, its directories and
+ * 20 GiB of stack alias charges. In separate terminals, run:
+ *   ./run.sh incognito=1 agent=1 gateway=0 mem=32768 _build/apps/gateway.bin
+ *   _build/garden load -w 180 _build/tests/grown.bin ram=28672
  * sv's last lines then say how far a cell's RAM went: 1,663 units at
  * first touches, where blocks of 2 MiB would be 2,565, in 3 extents. On
- * the usual 2,048 MiB entry 1 is refused at its share, 220 MiB into stack
- * 0, with the stack's line and its fault record, and entry 0 says so and
- * exits 1. */
+ * the usual 2,048 MiB guest the default share runs out on stack 0,
+ * entry 1 prints its fault record and entry 0 exits 1. */
 #include "cell/cell.h"
 
 #define PAGE SYS_PAGE_SIZE
@@ -144,8 +145,8 @@ static void grow(void) {
     check(2, GIB);
     put_str("grown: 5 GiB on three stacks, every page read back\n");
 
-    /* Stack 1's pages and its level-3 tables, one for each 2 MiB, back to
-     * the pool; then 1 GiB of them, and half the tables, to stack 3. */
+    /* Return stack 1's pages and its directories, one per 2 MiB, to the
+     * pool. Stack 3 takes 1 GiB of those pages and half the directories. */
     const uint64_t stack_pages = SYS_DATA_STACK_SIZE / PAGE + SYS_DATA_STACK_SIZE / SYS_BLOCK_SIZE;
     uint64_t       free0 = cell_pool_free();
     uint64_t       t0 = ticks();
@@ -154,7 +155,7 @@ static void grow(void) {
     if (cell_pool_free() != free0 + stack_pages) {
         fail("the trim of a whole stack gave back the wrong number of pages");
     }
-    put_str("grown: stack 1 trimmed, 2 GiB of pages and 1,024 tables back in the pool, in ");
+    put_str("grown: stack 1 trimmed, 2 GiB of pages and 1,024 directories back in the pool, in ");
     put_u64(ms(t1 - t0));
     put_str(" ms\n");
     fill(3, GIB);
@@ -213,7 +214,7 @@ void cell_main(const struct sys_boot_info* boot) {
         grow();
     }
     if (!spawn_grow()) {
-        fail("entry 1 ended before it had grown: on 2,048 MiB a slot's share is 220 MiB");
+        fail("entry 1 ended before it had grown");
     }
     put_str("grown: once; again, in the slot and the share the first one left\n");
     if (!spawn_grow()) {

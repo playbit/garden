@@ -1,4 +1,4 @@
-/* sv/cell.h: one cell: its VM, RAM, ring, capabilities and state.
+/* sv/cell.h: one cell: its task, RAM, ring, capabilities and state.
  * docs/m1.md 1.2 (lifecycle), 2.3 (WAIT) and 2.4 (scheduling). */
 #ifndef SV_CELL_H
 #define SV_CELL_H
@@ -10,23 +10,8 @@
 #include "sv/cap.h"
 #include "sv/vm.h"
 
-#define CELL_MEMSLOTS_MAX 2048
+#define CELL_MEMORY_MAPS_MAX 2047
 
-/* The memslots of a cell's RAM (cell/sys.h, SYS_CELL_RAM_SIZE): 0 is the
- * boot state's, from SYS_STACK_BOTTOM to SYS_BOOT_END; CELL_RAM_MEMSLOT
- * the start's blocks from RAM's base; CELL_RAM_MEMSLOT + u unit u past
- * them (cell/sys.h, SYS_RAM_UNITS), committed at the cell's first touch
- * of it (sv/cell.c, ram_access). Above the Memory mappings' ids and the
- * space windows' (sv/space.c, MEMSLOT_BASE), and below the host's 32,767
- * a VM (Linux 7.3.3, include/linux/kvm_host.h:710, KVM_MEM_SLOTS_NUM),
- * which is why a unit grows with its address: a memslot is at most
- * 2^31 - 1 pages (the same file, KVM_MEM_MAX_NR_PAGES), far more than
- * the largest unit. */
-#define CELL_RAM_MEMSLOT 4096
-_Static_assert(
-    CELL_MEMSLOTS_MAX + SYS_SPACE_WINDOWS <= CELL_RAM_MEMSLOT
-        && CELL_RAM_MEMSLOT + SYS_RAM_UNITS < 32767,
-    "the RAM's memslots are their own ids");
 /* The first GiB of a cell's RAM, to the boot state's end: the part the
  * slot keeps mapped from cell to cell (sv/cell.c, slot_vm), and the part
  * an op's buffer may be in (cell_in_ram). */
@@ -38,7 +23,6 @@ _Static_assert(
  * the part a start is counted as (sv/main.c, start_memory) and the part
  * a slot after the eighth keeps on small pages (sv/cell.c,
  * CELL_RAM_SMALL_HEAD). */
-#define CELL_RAM_START_LEAST 2
 
 /* The stack of a slot's thread, 64 KiB: sv keeps its big buffers static,
  * and its deepest path, a commit through the store, uses a few KiB of
@@ -85,24 +69,22 @@ struct cell {
     uint32_t    binary_object; /* the Memory object holding the binary, a spawn's source */
     uint64_t    binary_size;   /* its bytes */
     enum cell_state state;
-    uint32_t        stopping; /* 1: CELL_STOP asked; the thread ends the cell */
-    uint32_t        client;   /* 1: started a client of the compositor (inspector) */
-    uint32_t        vm_made;  /* 1: the slot has a VM, its cell's or the last one's; 0 */
-                              /* after a cell whose RAM went past its first GiB too, */
-                              /* whose VM ends with it (sv/cell.c, cell_ended) */
-    uint32_t has_thread;      /* 1: the slot's thread exists */
-    bool     started;         /* it rang STARTED: its start is done (cell/sys.h) */
-    bool     unnamed;         /* SPAWN gave it no name: its store is its binary's, */
-                              /* and it names no child (docs/mailbox.md 6)        */
-    bool named;               /* SPAWN gave it a word: its store is its table,    */
-                              /* which no other live named cell holds             */
-    bool discard;             /* its start is a development start: SYS_CELL_DISCARD */
-    bool one_writer;          /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
-                              /* start, its spawner's for a spawned cell: a spawn  */
-                              /* without a word gets the store READ alone          */
-    /* The cell's VM is in a call to the host that the thread serving the
+    uint32_t        stopping;   /* 1: CELL_STOP; 2: protocol fault. Its thread ends the cell. */
+    uint32_t        client;     /* 1: started a client of the compositor (inspector) */
+    uint32_t        vm_made;    /* its sealed Linux task exists */
+    uint32_t        has_thread; /* 1: the slot's thread exists */
+    bool            started;    /* it rang STARTED: its start is done (cell/sys.h) */
+    bool            unnamed;    /* SPAWN gave it no name: its store is its binary's, */
+                                /* and it names no child (docs/mailbox.md 6)        */
+    bool named;                 /* SPAWN gave it a word: its store is its table,    */
+                                /* which no other live named cell holds             */
+    bool discard;               /* its start is a development start: SYS_CELL_DISCARD */
+    bool one_writer;            /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
+                                /* start, its spawner's for a spawned cell: a spawn  */
+                                /* without a word gets the store READ alone          */
+    /* The cell is in a mapping call to the host that the thread serving the
      * cell's doorbell gave sv's lock up for (sv/cell.c, mappings_ahead):
-     * no other thread calls into the VM, and a window of the cell's that
+     * no other thread changes its mappings, and a window of the cell's that
      * another cell's op changes meanwhile is left for the cell's thread
      * to settle before the cell runs (sv/space.c, space_vm_busy),
      * which windows_unsettled says there are. */
@@ -134,13 +116,13 @@ struct cell {
     struct vm vm;
     uint8_t*  ram; /* host view of the first GiB of the cell's RAM, CELL_RAM_OWN; NULL until */
                    /* the slot's first start */
-    /* What of the RAM is committed, a memslot a part (CELL_RAM_MEMSLOT):
+    /* What of the RAM is committed:
      * the blocks from its base that the start committed, the binary's word
-     * and at least CELL_RAM_START_LEAST; the units committed at a first
+     * and at least SYS_RAM_START_LEAST; the units committed at a first
      * touch since, in order, so that every unit below ram_next is
      * committed but the boot state's block (sv/cell.c, ram_unit_after);
      * and whether sv refused the cell a unit, after which its next touch
-     * of one ends it. The boot state's memslot is the cell's for its
+     * of one ends it. The boot state's grant is the cell's for its
      * life. */
     uint32_t ram_start;
     uint32_t ram_next;
@@ -152,7 +134,7 @@ struct cell {
      * used: the first GiB is ram. */
     uint8_t* ram_extent[CELL_RAM_EXTENTS];
     uint8_t* ram_extent_map[CELL_RAM_EXTENTS];
-    /* The blocks past the first CELL_RAM_START_LEAST it holds, charged to
+    /* The blocks past the first SYS_RAM_START_LEAST it holds, charged to
      * its slot's share and promised to the machine's room (sv/room.h), 0
      * once its end gave them back; and a bit a unit for those a recount
      * found whole, which lose no page while the cell lives: sv drops none
@@ -160,6 +142,7 @@ struct cell {
      * to free its zero pages at the default max_ptes_none (Linux 7.3.3,
      * mm/huge_memory.c, thp_underused). */
     uint32_t ram_blocks;
+    uint32_t stack_pages; /* live stack aliases charged to this cell's share */
     uint64_t ram_whole[(SYS_RAM_UNITS + 63) / 64];
     /* The cell's part of what sv owes for cells' RAM (sv/room.c,
      * ram_owed): the bytes promised of its blocks since the last recount,
@@ -170,36 +153,21 @@ struct cell {
     volatile struct sys_ring* ring;       /* inside ram, at SYS_RING_IPA */
     uint32_t                  ring_tail;  /* sv's own tail; the cell may not write it */
     uint32_t                  cq_head;    /* sv's own CQ head; the cell may not write it */
-    uint64_t                  exit_count; /* vCPU exits of every kind */
+    uint64_t                  exit_count; /* returns from vm_run */
     int64_t                   exit_code;  /* when CELL_DONE */
     struct cap_table          caps;       /* docs/m1.md 2.1 */
-    struct share share;   /* what the cells charged to the slot made that is not freed yet */
-                          /* (sv/cap.h): the slot's, so a cell made here later starts with what */
-                          /* is left of it */
-    uint32_t charged;     /* the slot whose share pays for what this cell makes: its own for a */
-                          /* booted or started cell, its spawner's for a spawned one, so that a */
-                          /* cell and all it spawns have one share (cell_share, sv/sv.h) */
-    uint64_t window_next; /* next free IPA in the window */
-    /* The memslots of the cell's VM for Memory objects and the Display's
-     * buffers: ids 1 to CELL_MEMSLOTS_MAX - 1, 0 being RAM, a bit each,
-     * taken at a map and given back at the unmap, so that a cell mapping
-     * and unmapping forever never runs out of ids; the space windows'
-     * memslots start at CELL_MEMSLOTS_MAX (sv/space.c). 2048: eight
-     * times a table's capability slots, so the ids bound the mappings a
-     * cell holds at once and are never what a cell runs out of first,
-     * and the region's IPA space, whose spans are not given back, bounds
-     * a cell that maps and drops for its life: SYS_E_FULL after
-     * SYS_WINDOW_SIZE, 256 GiB, of spans and of what window_place
-     * (sv/cell.c) skipped in front of them (docs/mailbox.md 5). Where
-     * the slot's share holds the runtime's tables for that, which are
-     * not given back either: 4 KiB of the cell's RAM for each 2 MiB of
-     * the region mapped by pages, 513 MiB for all of it. A cell whose
-     * share is less is ended at a table's page first (cell/mmu_window.c),
-     * after about 110 GiB of small objects at a share of 220 MiB. */
-    uint64_t memslot_used[32];
-    uint32_t snapshot;          /* 1: its RAM is committed as a space when it exits */
-    uint32_t tx_unflushed;      /* CELL_TX_* bits: its transactions without SYNC that no */
-                                /* flush has ended for yet (sv/main.c, flush_ended) */
+    struct share share;    /* what the cells charged to the slot made that is not freed yet */
+                           /* (sv/cap.h): the slot's, so a cell made here later starts with what */
+                           /* is left of it */
+    uint32_t charged;      /* the slot whose share pays for what this cell makes: its own for a */
+                           /* booted or started cell, its spawner's for a spawned one, so that a */
+                           /* cell and all it spawns have one share (cell_share, sv/sv.h) */
+    uint64_t heap_handle;  /* supervisor copy, independent of the writable boot record */
+    uint64_t window_next;  /* next free IPA in the window */
+    uint32_t memory_maps;  /* Memory and Display grants held at once */
+    uint32_t snapshot;     /* 1: its RAM is committed as a space when it exits */
+    uint32_t tx_unflushed; /* CELL_TX_* bits: its transactions without SYNC that no */
+                           /* flush has ended for yet (sv/main.c, flush_ended) */
     uint64_t committed_pending; /* the generation a COMMITTED event must carry; 0 for none */
     volatile uint32_t wake;     /* bumped under the lock when the cell becomes runnable; */
                                 /* its thread sleeps on it in WAIT (docs/m3.md 2) */
@@ -240,7 +208,7 @@ struct cell {
     uint64_t         input_dropped;
     int64_t          tid; /* its thread's id, for the scheduler */
     /* The hand-off (docs/m3.md 2, sv/cell.c "The hand-off"), under the
-     * lock: while this cell waits, its thread may run the vCPU of the one
+     * lock: while this cell waits, its thread may serve the next turn of the one
      * cell its last doorbell made runnable. lent is that cell, in the
      * lender; borrower is the lender, in that cell, whose own thread
      * sleeps meanwhile. A cell never has both: a hand-off does not chain. */
@@ -260,7 +228,6 @@ struct cell {
     uint32_t     exit_owed;
     struct cell* exit_next;
     uint64_t     display_ipa[2]; /* the Display's buffers in its window region; 0 until mapped */
-    uint32_t     display_memslot[2];
     /* The slot's own, set when the slot is made (sv/main.c, slot_make) and
      * the same for every cell that runs in it, as its RAM and its thread
      * are: the stack of its thread, CELL_THREAD_STACK_SIZE bytes aligned to
@@ -280,12 +247,13 @@ struct cell {
     uint32_t space_keep;
 };
 
-/* Creates the VM, copies the binary in, writes the boot state and readies
- * the vCPU at the entry point, in a slot that was made with that index and
+/* Creates a sealed task, grants its initial RAM and writes its binary and
+ * boot state. The slot was made with that index and
  * is free. The binary is the Memory object cell_binary_load made of the file
  * at path, loaded by the caller, which read its blocks (cell_binary_blocks)
  * and asked the machine's memory for a cell of that size first (sv/main.c,
  * boot_memory). Terminates sv with a message when it cannot. */
+void cell_dead(struct cell* c, const char* why);
 void cell_create(
     struct cell* c,
     uint32_t     index,
@@ -294,7 +262,7 @@ void cell_create(
     uint64_t     binary_size,
     uint32_t     blocks);
 /* The blocks of RAM from its base a start of the binary commits: its word
- * at SYS_BINARY_RAM, and at least CELL_RAM_START_LEAST; 0 for a binary that
+ * at SYS_BINARY_RAM, and at least SYS_RAM_START_LEAST; 0 for a binary that
  * does not fit a cell: not within the Memory object, a word that does not
  * hold the binary or is past SYS_RAM_BLOCKS_MAX, or a flag at
  * SYS_BINARY_FLAGS that sv does not know. The flags into *flags, unless it
@@ -305,18 +273,11 @@ void cell_create(
 uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32_t* flags);
 /* The slots whose RAM the host backs with huge pages throughout, the
  * first eight, those a line may boot; a later slot's has its two ends on
- * small pages (sv/cell.c, "What backs a slot's RAM"). What a start asks
+ * small pages (sv/cell.c, CELL_RAM_SMALL_HEAD). What a start asks
  * the machine's memory for differs with it (sv/main.c, start_memory). */
 #define CELL_HUGE_SLOTS (SYS_BOOT_BINARIES_MAX + 1)
-/* The same for a slot at run time (docs/m6.md 5, docs/mailbox.md 6), with
- * the binary in a Memory object: the slot's RAM made if it has none, its
- * pages dropped and its last VM ended if it has, a VM made on it, the
- * binary copied in, the cell's state fresh, blocks of its RAM committed
- * from the base, which the caller read (cell_binary_blocks). The name is
- * kept in the cell; by says who started it, for the console. 0; or
- * SYS_E_FULL when the host refuses the RAM, the VM or the vCPU, counted
- * for cell_report: the slot is then free as it was, and nothing of the
- * cell is written. */
+/* Prepare a cell at run time using the same loader. A start refused for
+ * RAM or for a task returns SYS_E_FULL and leaves the slot free. */
 int64_t cell_prepare(
     struct cell* c,
     uint32_t     index,
@@ -364,13 +325,9 @@ int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to);
  * it, its bytes at *size: the object's index. Terminates sv with a message
  * when the file cannot be read or does not fit below the boot info page. */
 uint32_t cell_binary_load(const char* path, uint64_t* size);
-/* Wakes the slot's thread: a cell in WAIT or a free slot sees its state
- * again. A thread that is not asleep but in the vCPU of the cell it lends
- * itself to (the hand-off) is kicked out of that one. Under the lock. */
+/* Wake a parked slot or interrupt the borrowed task it is serving. */
 void cell_wake(struct cell* c);
-/* Whichever thread runs c's vCPU, its own or its borrower's, leaves
- * KVM_RUN or does not enter it, and looks at the cell's state under the
- * lock (docs/m6.md 5). Under the lock. */
+/* Wake the task's current runner and stop the task before the next turn. */
 void cell_kick(struct cell* c);
 /* The doorbell being served is about to let go of the lock (sv_flush_wait):
  * it takes no hand-off, and the cell whose wake it had put off to its end
@@ -395,8 +352,8 @@ void cell_set_store(struct cell* c, int64_t handle);
 void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
 
 /* A slot's share of memory, in blocks: of its cells' RAM past each one's
- * first CELL_RAM_START_LEAST blocks, of the Memory objects they made and
- * of their capability tables past the first step of each, together
+ * first SYS_RAM_START_LEAST blocks, of the Memory objects they made and
+ * of their capability tables past the first step of each and of stack aliases, together
  * (sv/cap.h, share_held; cell/sys.h, SYS_MEMORY_SIZE_MAX). An
  * eighth of what the machine held at startup, set then (sv/main.c,
  * cells_limit_set), as the object table is shared. */
@@ -414,19 +371,19 @@ uint32_t cell_ram_limit(const struct share* share);
 void cell_ram_check(void);
 /* The RAM's term of what sv owes the machine (sv/room.h), counted from
  * the host: the bytes the host has no page for in every live cell's
- * blocks past its first two that a recount has not found whole. */
+ * blocks past its first two that a recount has not found whole, plus
+ * the tables a first touch of each stack alias can take. */
 uint64_t cell_ram_recount(void);
-/* At a spawn, c's charge of RAM and of its table's steps moved from its
+/* At a spawn, c's charges for RAM, stack aliases and its table's steps moved from its
  * own slot's share to the spawner's (sv/main.c, sv_cell_spawn). */
 void cell_ram_recharge(struct cell* c, struct share* from, struct share* to);
 
 /* Is [ipa, ipa + len) inside the first GiB of c's RAM as committed: the
  * start's blocks, the blocks committed at a first touch, the boot state?
- * sv reads and writes a cell's RAM through its own mapping, which no
- * memslot guards, so a range that reaches a block not committed is
- * refused here rather than backed by sv's touch without the cell's
- * asking. RAM past the first GiB is the page pool's and no op's buffer:
- * never in. Overflow-safe. */
+ * sv reads and writes a cell's RAM through its own mapping, independently of the task grants, so a
+ * range that reaches a block not committed is refused here rather than backed by sv's touch without
+ * the cell's asking. RAM past the first GiB is the page pool's and no op's buffer: never in.
+ * Overflow-safe. */
 int cell_in_ram(const struct cell* c, uint64_t ipa, uint64_t len);
 
 /* The host address of an IPA cell_in_ram accepted: in the first GiB. */
@@ -435,12 +392,11 @@ static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {
 }
 
 /* Starts the slot's host thread (docs/m3.md 1), which runs the slot's cell
- * until it exits and sleeps while the slot is free (docs/m6.md 5): KVM_RUN
+ * until it exits and sleeps while the slot is free (docs/m6.md 5): vm_run
  * outside the lock, every exit served under it, a WAIT a futex sleep, or
- * turns on the vCPU of the cell the WAIT's doorbell woke (the hand-off,
- * docs/m3.md 2). A fault or a protocol error prints the record and
- * terminates sv. Called under the lock, which the thread takes first. 0,
- * or SYS_E_FULL when the host refuses a thread, counted for cell_report,
+ * serves the task of the cell the WAIT's doorbell woke (the hand-off,
+ * docs/m3.md 2). A fault or protocol error ends the offending cell. Called under the lock, which
+ * the thread takes first. 0, or SYS_E_FULL when the host refuses a thread, counted for cell_report,
  * with nothing made. */
 int64_t cell_thread_start(struct cell* c);
 

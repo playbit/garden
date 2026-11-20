@@ -47,7 +47,7 @@ done
 mem=2048
 ncpu=4
 display=${display:-800x600}
-cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1 compositor=0 --$binaries"
+cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci compositor=0 --$binaries"
 
 set -x
 exec _build/metal-debug.app/Contents/MacOS/vzrun \

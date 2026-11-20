@@ -5,8 +5,7 @@
 -- mapping. Then the refusals, which the program meets as None (lang.md 2,
 -- "The ABI, generated"): a size that is not whole pages, and more than its
 -- slot's share of memory holds, 256 GiB. Then an object of a block and
--- sixteen pages, which the runtime maps as one block entry and sixteen
--- pages (cell/mmu_window.c): bytes stored either side of where the two
+-- sixteen pages: bytes stored on either side of where the two
 -- meet, and at both ends, read back through a second mapping of a clone.
 -- Last, the third refusal, a mapping the cell's window region has no
 -- room for: 256 GiB of addresses, handed out once, so an object of

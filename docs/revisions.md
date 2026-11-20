@@ -7,8 +7,8 @@ revisions work there. A block's revision is still named by the hash of
 its 512 page hashes, a commit still writes only the pages that changed,
 found against the block's shadow, and nothing in `cell/sys.h` changed:
 a commit means what it meant. docs/m2.md 2 and 3 are the design it
-refines, and decision 14 there, dirt per block by write protection at
-stage 2, stands. Section 8 lists the decisions as version 3 holds
+refines, and decision 14 there, dirt per block by write protection by
+the supervisor, stands. Section 8 lists the decisions as version 3 holds
 them.
 
 ## Goal
@@ -110,28 +110,24 @@ delta extents are in this file's history.
   block taken longest ago from every window onto it, which loads it
   again at its next access (docs/project.md 10; sv/space.c,
   `unit_take`). A unit with dirt, a shadow or a snapshot window is not
-  evicted (docs/snapshots.md 2). Block 0 of every space is in a small unit, on the
-  host's small pages, which holds the pages of the block that are not
-  zero and no more: a small object, a heap of one block, a small table,
-  takes kilobytes of the host where it took 2 MiB, and 4 MiB with a
-  shadow. Every later block is in a huge unit, 2 MiB on one huge page,
-  as a large object needs: written on small pages it is 10 to 40 times
-  slower, a stage-2 fault for each page where a huge page is one for
-  2 MiB (docs/measurements/pool-small-block-zero.md). 512 small units,
+  evicted (docs/snapshots.md 2). Block zero uses a sparse
+  2 MiB shmem unit. Only nonzero pages are copied in. A later access,
+  including a read of zeros, can make additional pages resident. Admission
+  reserves enough memory for every page in the unit. Every later block
+  uses a unit filled in full. The pool has 512 small units,
   and huge ones half of what the machine holds at startup, never fewer
   than 512 (cell/sys.h, `SYS_BLOCK_POOL_LEAST`); a block's unit is found
   by a table from its space and index, and a load's free unit, a
   disposable shadow and the block to evict by lists, so that what they
   cost does not grow with the pool (sv/space.c). A free small unit holds
-  none of the host's, its pages given back (`MADV_DONTNEED`), a free
-  huge unit keeps its pages for the next block.
+  no data. `sv` punches holes in its backing after revocation. A huge
+  unit keeps its pages for the next block.
 - **The shadow.** A writable window's first store in a transaction
   already leaves the cell (docs/m2.md 3). Before `sv` opens the window it
   copies the block's unit to a free unit of its kind, the shadow: a huge
   unit's 2 MiB in about 60 µs on a unit used before and several hundred
   on one the host has not faulted in; a small unit's pages that hold
-  something other than zeros, which the host's page map says it has a
-  page for, and nothing else. A unit that is dirty already, or with no
+  nonzero data, found among its resident shmem pages with `mincore`. A unit that is dirty already, or with no
   free unit of its kind, gets none. A shadow no window maps is
   disposable: a load that finds no free unit of its kind takes such
   a shadow's before it evicts a block, and that block is hashed at its
@@ -212,13 +208,12 @@ returns `SYS_E_IO` and a live window's cell ends at the access
 (docs/project.md 10). A block written whole is read in one read of
 2 MiB, its pages hashed to give its node and the node's hash checked.
 The node stays with the unit for the next commit. A huge unit is read
-into whole. A small unit is not written where its block is zero: the
-block is read into a buffer of `sv`'s, verified, the pages its node says
-are not zeros counted, the machine asked for that much (sv/room.h), and
-those pages copied into the unit, which is zero already. Before a cell
-starts, its heap's block 0 is counted without reading its pages, since
-a cell's runtime maps its heap and takes no refusal: by its node, one
-read; every page of a block written whole; none for a block of zeros.
+into whole. Before either kind is loaded, the supervisor admits all its
+missing backing. A small block is verified in a staging buffer and only
+its nonzero pages are copied. Missing pages remain covered by the unit's
+promise through eviction, release or a residency recount. A cell's start
+includes 2 MiB for heap block zero if no existing unit holds it.
+
 
 ## 5) In `sv`
 

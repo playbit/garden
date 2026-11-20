@@ -10,11 +10,9 @@
  * overlap, and every byte stored is one of the call's. Below 16 bytes a
  * call is a loop of bytes. Decision: the stores go up, the last pair after
  * the body, so that the first store past a mapping is at its end: a run
- * that grows (cell/mmu_space.c) ends with guard slots, and a copy that
+ * that grows (cell/space.c) ends with guard slots, and a copy that
  * runs past it must touch the guard before anything after it. A word is
- * loaded and stored at any address: a plain access to Normal memory with
- * SCTLR_EL1.A clear (cell/mmu.S), and every mapping of a cell is Normal
- * but the doorbell page, which neither function is given. The file is
+ * loaded and stored at any alignment in the cell's normal memory. The file is
  * compiled with -mgeneral-regs-only, since the exception path calls it,
  * and -fno-builtin, which keeps the compiler from turning a loop here into
  * a call to itself. The numbers are docs/measurements/memset-memcpy.md. */
@@ -72,7 +70,7 @@ void* memcpy(void* restrict dst, const void* restrict src, size_t n) {
     /* The restrict contract: the two ranges do not overlap. One object both
      * ways is let through, since a compiler's struct copy may call memcpy
      * so. Compared by last bytes, so that a range may end at the top of the
-     * address space, where the high half's last space slot does. */
+     * address space. */
     cell_assert(n == 0 || di == si || di + (n - 1) < si || si + (n - 1) < di);
     if (n < 16) {
         for (size_t i = 0; i < n; i++) {

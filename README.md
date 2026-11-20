@@ -7,8 +7,8 @@ they made to each other by a hash.
 
 ## The idea
 
-- **Every program runs as a cell**, a hardware virtual machine of its
-  own. A running Garden is an **instance**, virtualized or on hardware,
+- **Every program runs as a cell**, an isolated EL0 process whose
+  mappings the supervisor controls. A running Garden is an **instance**, virtualized or on hardware,
   and an instance is a tree of running cells under a small
   capability-based supervisor, `sv`.
 - **A substrate, not a desktop with apps on it.** Garden's compositor
@@ -58,7 +58,7 @@ for each part of the idea what is built.
 
 ## Build and run
 
-On a Mac (M3 or later, macOS 27 or later):
+On an Apple silicon Mac running macOS 27 or later:
 
 ```sh
 brew install llvm lld make

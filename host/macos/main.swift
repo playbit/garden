@@ -1,6 +1,5 @@
 // host/macos/main.swift: boots the Garden kernel and initramfs in a VM made
-// by Virtualization.framework, with nested virtualization on so that the
-// kernel's KVM can run cells. docs/m1.md section 1.3; the window, its
+// by Virtualization.framework. Linux runs Garden cells as EL0 tasks. docs/m1.md section 1.3; the window, its
 // input and the GPU's side are docs/vzrun.md.
 //
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
@@ -218,9 +217,6 @@ if agentService && agentPath == nil { fail("service=1 needs agent=: the agent se
 for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPath: url.path) {
     fail("cannot read \(url.path)")
 }
-if !VZGenericPlatformConfiguration.isNestedVirtualizationSupported {
-    fail("nested virtualization is not supported on this machine (needs an M3 or later)")
-}
 
 // Two words of sv's that are vzrun's to say, which the kernel passes to
 // sv's environment as it does every name=value word before "--". The
@@ -267,7 +263,6 @@ let app = Application.shared
 app.setActivationPolicy(displaySize == nil ? .accessory : background ? .prohibited : .regular)
 
 let platform = VZGenericPlatformConfiguration()
-platform.isNestedVirtualizationEnabled = true
 
 let console = VZVirtioConsoleDeviceSerialPortConfiguration()
 console.attachment = VZFileHandleSerialPortAttachment(

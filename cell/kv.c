@@ -358,7 +358,5 @@ _Noreturn void kv_host_fail(const char* what) {
     cell_write(what, n);
     cell_write("\n", 1);
     cell_assert(0); /* the fault record names this site */
-    for (;;) {
-        __asm__ volatile("wfi");
-    }
+    __builtin_trap();
 }

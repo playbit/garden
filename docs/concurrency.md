@@ -6,7 +6,7 @@ expensive to retrofit.
 
 ## Summary
 
-- Many cores: one vCPU per cell, many cells. Parallel work that needs shared
+- Many cores: one thread per cell, many cells. Parallel work that needs shared
   memory is several cells mapping one Memory object. Data-parallel work goes
   to GPU compute. No SMP inside a cell for now.
 - A cell's complete state is registers, its RAM, its capability table, its
@@ -25,7 +25,7 @@ expensive to retrofit.
 
 ## 1) Many cores
 
-A cell has one vCPU. The host scheduler spreads vCPU threads across cores, so
+A cell is a single-threaded EL0 process. Linux schedules its task on a core, so
 parallelism is many cells, the way it is many processes in Erlang or many
 renderers in Chrome. Concurrency inside a cell is asynchronous: it reads
 messages from its ring and never blocks on another cell.
@@ -39,40 +39,29 @@ domain, own ring). A worker that crashes takes nothing but itself.
 Bulk numeric work goes to the GPU through the WebGPU subset's compute
 pipelines, which is also where it belongs on a Raspberry Pi.
 
-Multi-vCPU cells are not ruled out. A cell could ask for N vCPUs at creation
-and get per-vCPU rings. The cell runtime would then need per-CPU stacks,
-locks, TLB maintenance and PSCI `CPU_ON` handling, and snapshots would need to
-quiesce every vCPU consistently. None of that is wanted until a measurement
-shows a single vCPU plus worker cells losing to it.
-
 ## 2) What a cell is, so that it can move
 
-Unix processes are hard to migrate because they are entangled with their
-host: file descriptors, sockets, pids, `/proc`, System V shared memory, signal
-state. A cell has none of that. Its state is:
+A cell has fixed Garden addresses and capabilities. Its launcher seals the
+process with two pipe descriptors for the supervisor protocol. Linux owns
+the task's registers, signal context and active mappings. The following
+state would be needed to resume the cell elsewhere. Live task migration
+is unimplemented.
 
-| Part | Lives in | Serialized as |
-|---|---|---|
-| vCPU registers, system registers | KVM | `KVM_GET_ONE_REG` dump |
-| RAM | a space | blocks, by write protection |
-| Capability table | `sv` | list of (slot, generation, object id, rights) |
-| Ring | inside RAM | nothing extra |
-| Mapped persistent objects | the object store | ids plus IPA windows |
-| Counter offset | KVM `CNTVOFF` | one integer |
+| Part | Required representation |
+|---|---|
+| Execution context | User registers, FP/SIMD state, and any interrupted signal frame, including the Linux alternate stack |
+| RAM and ring | Cell RAM blocks, ring and runtime bookkeeping, plus the launcher's writable process pages |
+| Capability table | Slot, generation, object id and rights |
+| Mappings | VA, backing object and offset, size and permissions, including stack aliases and open space windows |
+| Supervisor protocol | Pending request or reply and whether the cell was waiting or paused |
 
-A paused cell (cell/sys.h, "Pausing a cell") is out of `KVM_RUN`, a moment
-after the pause is asked, since the op does not wait for the exit, and does
-nothing itself until it is resumed. Its state still changes under it, by what
-`sv` delivers: an event sent to it lands on its completion queue, in its RAM,
-and the capabilities a message carries move into its table, as for any cell
-that is slow to take them. So a move takes a paused cell as it takes a waiting
-one, with `sv`'s deliveries to it held for the move. Whether it is paused is
-`sv`'s, as which thread runs it is, and no part of the cell.
+`CELL_PAUSE` requests that the target stop. Events and capabilities can
+still arrive afterward. A consistent snapshot would need both confirmation
+that the task is stopped and a point where supervisor deliveries are held.
 
-**Invariant: a cell never holds host state that is not a named object behind a
-capability.** No host file descriptor, socket, thread, GPU handle or timer is
-ever owned by a cell directly. Anything with host identity is an object with
-an id that `sv` can re-resolve on another host.
+**Invariant.** App resources are named Garden objects. The pipe descriptors
+and the Linux task identity belong to the execution backend. A destination
+would recreate them locally and restore the app's objects by id.
 
 GPU resources are the one exception, handled by the API: they are a cache.
 WebGPU already defines device loss, and a cell that migrates receives exactly
@@ -81,24 +70,25 @@ that. It re-creates its pipelines and textures on the new host.
 ## 3) One mechanism
 
 M2's `COMMIT(spaces)` writes a new revision for every dirty block of each
-space, known because every writable mapping is read-only at stage 2 until
+space, known because every writable mapping starts read-only in the task until
 the cell's first write (docs/m2.md 3), syncs, and flips the superblock. If a cell's RAM is a space like any other, the same call
 snapshots the cell.
 
 ```mermaid
 flowchart LR
-  D["dirty blocks<br/>(write protection at stage 2)"] --> S["snapshot:<br/>pages + registers + cap table"]
+  D["dirty blocks<br/>(supervisor write protection)"] --> S["snapshot:<br/>pages + registers + cap table"]
   S --> C["commit<br/>(persistent objects)"]
   S --> M["migrate:<br/>resume on another host"]
   S --> F["fork:<br/>resume on two hosts"]
   S --> R["recover:<br/>resume from last snapshot"]
 ```
 
-Migration is KVM live migration in miniature: pre-copy while the cell runs,
-then stop, copy the last dirty set and the registers, resume there. The
+The proposed migration pre-copies RAM while the cell runs,
+then stops the task, copies the last dirty set and registers, and resumes it on the destination. The
 protocol, the lease, and the guarantee that a moved cell sees its objects at
 the same revisions it was frozen with are in [hypercell.md](hypercell.md). The
-counter offset is set so the cell's clock continues monotonically. Persistent
+destination needs a monotonic clock for portable apps. A cell can read the
+native architectural counter today, so continuity for those reads is open. Persistent
 objects are not copied with the cell; the destination maps them by id from its
 own replica, and fetches missing pages on demand from any host that has them
 (post-copy, which works because objects are addressed by id, not by location).
@@ -115,10 +105,9 @@ Apps never own pixels. They submit scene-graph diffs over a ring, so the
 compositor does not have to be on the same machine: the ring goes over the
 network, input comes back the other way. Bandwidth is diffs, not frames.
 
-The phone is the important case. iOS cannot run virtual machines, so an iPhone
-never runs a cell. It runs a native Playbit shell that composites scene graphs
-from wherever cells live. Under this design that is not a special mode; it is
-the ordinary path with a longer ring.
+An iPhone viewer can run a native shell that composites scene graphs
+from a Garden instance on another machine. It needs the scene and input
+protocols, while the instance hosts the cells.
 
 Two things to build into the scene graph early so that network latency stays
 out of the parts people feel:
@@ -188,7 +177,7 @@ batches its runtime applies between the program's turns (K4,
 
 ### 5.2 Replicated execution (deterministic replay; secondary)
 
-A single-vCPU cell whose only inputs are ring messages is a deterministic
+A single-threaded cell whose only inputs are ring messages is a deterministic
 state machine. Record the input ring and the cell can be replayed anywhere:
 time-travel debugging, deterministic simulation testing in the Tiger Style
 sense, crash recovery by replaying from the last snapshot, and forking a cell
@@ -199,8 +188,9 @@ sync (5.1 is), but it is too useful to preclude.
 value `sv` writes (`CLOCK`, and the wall clock `TIME` of docs/time.md),
 randomness is an operation, input is messages. The one
 known leak is reading `CNTVCT_EL0` directly, which M0's benchmark does for
-good reason; the app-facing time API goes through `sv`. Nothing enforces
-determinism yet; the ABI just does not prevent it.
+good reason; the app-facing time API goes through `sv`. Direct user-mode observations of native CPU features and of shared
+memory can also vary between hosts or runs. Replay of arbitrary native
+code is not implemented.
 
 ```mermaid
 flowchart TB
@@ -257,12 +247,12 @@ device the account is signed in to.
   compiled for the Cortex-A76 feature set, ARMv8.2-A plus FP16, dot
   product, RCpc, CRC32, LSE and the AES/SHA1/SHA2 extensions, the most
   generous baseline that still includes the Pi 5 (docs/m1.md section 2.6),
-  and `sv` masks the CPU ID registers so a cell never observes more than
-  the baseline. KVM supports writing the ID registers per VM. **Invariant
-  from M1**, when `sv` first configures a vCPU for real.
+  as a compiler target. Linux exposes native CPU features to EL0. Code
+  using host-specific instructions cannot assume it will run on another
+  machine.
 - **Page size.** Dirt is per 2 MiB block on every host (docs/m2.md 3), so
-  the host page size, 4 KiB on the Mac VM and 16 KiB on the Pi, does not
-  reach the snapshot format.
+  the snapshot format is independent of Linux page size. The current
+  cell backend uses 4 KiB pages for data stack grants.
 - **Floating point** is deterministic across these hosts for the same ISA
   baseline; fused and unfused sequences must be fixed by the compiler flags,
   not left to the backend.
@@ -273,9 +263,9 @@ device the account is signed in to.
 | Milestone | Obligation |
 |---|---|
 | M0 | None. Reading `CNTVCT_EL0` in the benchmark is fine. |
-| M1 | ID-register masking to the baseline. Cell state is only named objects: Channels and Signals are objects with ids, not host handles. |
+| M1 | Compile for the common instruction baseline. Resource capabilities name Garden objects. |
 | M2 | A cell's RAM is a space. Snapshot and commit are one code path. Spaces are raw bytes; the structured flag comes with the schema. Open since a cell's RAM may pass 1 GiB (cell/sys.h, `SYS_CELL_RAM_SIZE`): the snapshot is of RAM's first GiB and does not take a cell that went past it, and a space holds 4 GiB at the most, so a larger cell is not a space until a space can be as large ([m2.md](m2.md) 5). |
-| M3 | One host thread per cell and one lock in `sv`; the completion queue is written under a running cell with release and acquire, and the ring protocol is otherwise unchanged. A waiting cell's thread may run the vCPU of the cell it woke (docs/m3.md 2, the hand-off): which thread runs a vCPU is no part of a cell's state. |
+| M3 | One execution thread per cell. The completion queue is written while a cell can be running, with release/acquire ordering. Supervisor scheduling state belongs to the backend. |
 | M4 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. The compositor is a cell. |
 | K3 | The sync engine for structured objects is app-level code in the owning cell, a pair of state machines over a Channel; `sv` copies bytes and parses no frame ([kvts.md](kvts.md) decision 3). |
 | K4 | A cell reads another's store only at a committed revision, pinned, with a `REVISION` event when there is a newer one: the revision guarantee of hypercell.md 2 as an op's flag. The owner stays its store's one writer; the replicator's entries reach it through its runtime ([kvr.md](kvr.md) decisions 1 and 4). |

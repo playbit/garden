@@ -11,10 +11,9 @@
  * next, whose .bss of 10 MiB is promised at their SPAWN and of which they
  * touch 6, until a SPAWN is refused. Then it grows data stack 0 by 48 MiB,
  * saying each megabyte, and exits when it has them all. With the binary
- * four times a root's share is spent on its objects and its cells, 17 of
- * them, and its stack has what is left: it says 10 MiB and is refused in
- * its eleventh, sv's line naming the 32 MiB of the share that are its
- * Memory objects'.
+ * four times a root's share is spent on its objects and its cells, and
+ * its stack has what is left. Each MiB mapped needs 4 MiB of the share
+ * for alias metadata plus any additional blocks its backing pool needs.
  * The root, its objects and its cells are one share, an eighth of what
  * the machine held at startup (sv's "cells" line). Four of this binary on a line are
  * four shares, half the machine's room, so each SPAWN refused and each

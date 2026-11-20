@@ -1,7 +1,7 @@
 /* tests/runaway: a program whose data stack runs away, and the share of
  * RAM that ends it (cell/sys.h, SYS_CELL_RAM_SIZE; struct sys_cell_start,
  * ram_share). One stack, a word stored in every page of it for ever. sv
- * refuses the unit that would take the slot's RAM past its share, the
+ * refuses backing RAM or a stack alias when its charge exceeds the share. The
  * cell says the stack and the byte, and ends with its fault record; the
  * run goes on. The share is an eighth of the machine, 220 MiB of 2,048,
  * unless the start named one:
@@ -10,11 +10,9 @@
  *   _build/garden load _build/tests/runaway.bin ram=512
  *   _build/garden console
  *   _build/garden halt
- * The first ends 223 MiB into its stack, `past its slot's share of
- * 220 MiB`, the second 514 MiB in, `of 512 MiB`: the first 4 MiB of a
- * cell's RAM, which hold the first megabytes of its pool, are outside a
- * share. Alone on a line, ./run.sh incognito=1 _build/tests/runaway.bin,
- * it ends where the first does, at the same byte. */
+ * Every MiB mapped costs 4 MiB of the share for aliases, plus the RAM
+ * it uses past the initial 4 MiB. The second start gets farther before
+ * its cell ends. */
 #include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)

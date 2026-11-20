@@ -226,37 +226,6 @@ int sv_locked(void) {
     return lock_owner == 1 + sv_thread();
 }
 
-/* A hold at real time (docs/measurements/memslot-wait.md and
- * hold-realtime.md). A memslot's call is made at SCHED_FIFO's lowest
- * priority (sv/vm_kvm.c, memslot_set says why), and the thread steps back
- * to the default policy when it gives the lock up, not after the call:
- * the kernel reschedules a thread that changes to the default class
- * (Linux 7.3.3, kernel/sched/fair.c, switched_to_fair) and may give its
- * CPU to the thread it took it from when it woke, which under the lock
- * kept every other cell waiting 0.3 to 1 ms in one call of 130. After the
- * lock it costs this thread a turn and nobody the lock. One step up a
- * hold, however many memslots it sets.
- *
- * hold_raised is its holder's: set by sv_hold_realtime, cleared by
- * sv_unlock, by the setup before it makes the threads (sv_main), and by a
- * policy the thread sets itself under the lock (sv_thread_policy), which
- * is its policy from then. policy_changes counts the policies set on
- * another thread's behalf, a thread that has held the lock (sv_thread_policy,
- * when a cell becomes or stops being the Display's holder in another
- * cell's op): one that lands while that thread steps back after the lock
- * may be undone by the step back, so the thread looks. A thread just
- * made (slot_thread) has never held the lock and is not counted. */
-static bool     hold_raised;
-static uint32_t policy_changes; /* atomic, changed under the lock */
-
-/* The calling thread's policy, set or the end. */
-static void policy_set(int64_t policy, int32_t priority) {
-    struct linux_sched_param param = { .priority = priority };
-    if (linux_sched_setscheduler(0, policy, &param) < 0) {
-        sv_die("sched_setscheduler of the calling thread failed");
-    }
-}
-
 /* c's thread on the policy c's place asks for (sv_thread_policy). */
 static void thread_policy_apply(const struct cell* c) {
     int                      holder = c == sv_display_holder;
@@ -267,71 +236,9 @@ static void thread_policy_apply(const struct cell* c) {
     }
 }
 
-void sv_hold_realtime(void) {
-    if (!sv_locked()) {
-        sv_die("bug: a hold at real time without the lock");
-    }
-    if (hold_raised) {
-        return;
-    }
-    int64_t policy = linux_sched_getscheduler(0);
-    if (policy < 0) {
-        sv_die("sched_getscheduler failed");
-    }
-    if (policy != LINUX_SCHED_OTHER) {
-        return; /* the Display's holder's or the main thread's, left as it is */
-    }
-    policy_set(LINUX_SCHED_FIFO, 1);
-    hold_raised = true;
-}
-
-/* The step back of a hold that was raised, the lock free. When a policy
- * was set on another thread's behalf meanwhile, it may have been this
- * thread's and landed before the step back, which undid it: the thread
- * sets its own again under the lock, where nothing else sets it. The
- * main thread is never raised once sv runs (main_thread_priority), and
- * nothing sets the flush thread's policy but itself. */
-static void hold_step_back(uint32_t seen) {
-    policy_set(LINUX_SCHED_OTHER, 0);
-    if (__atomic_load_n(&policy_changes, __ATOMIC_SEQ_CST) == seen) {
-        return;
-    }
-    uint64_t t = sv_thread();
-    if (t == 0 || t == SV_THREAD_FLUSH) {
-        return;
-    }
-    sv_lock();
-    sv_thread_policy(sv_cell_slot(t - 1));
-    lock_release();
-}
-
-/* Memory back to the host, after the lock. A mapping of sv's that nothing
- * reaches any more, a freed Memory object's own or an extent of an ended
- * cell's RAM, is unmapped by the thread that let go of it, once that
- * thread has given the lock up (sv_unlock). Unmapping what the host
- * backed is 0.67 ms a GiB (docs/measurements/ram-end.md), 43 ms for
- * 64 GiB, and in the hold every other cell's doorbell waited through it.
- * Nothing can reach such a mapping: its object is freed and no memslot
- * has it, or its cell's VM is gone; and the host gives its addresses to
- * nothing until they are unmapped.
- *
- * Out of the hold is not out of every cell's way: a memslot set by
- * another thread, which is under the lock, waits in the host while a
- * range's entries go, so the unmapping is made in steps and the set
- * waits for one step's at the most, 0.15 ms where one call for 4 GiB
- * had it wait 0.5 (sv/vm_kvm.c, vm_extent_free).
- *
- * What it held of the host's memory is the machine's again when the
- * unmapping is done, and not when the cell's end or the object's last
- * drop is seen: for that long, 0.67 ms a GiB, the room reads smaller than
- * it will be, and a start or a unit that needed that very memory in that
- * time is refused where a moment later it would not be. It errs to the
- * refusal: sv/room.c's sums fell in the hold by what was owed and not
- * backed, which is all they held of it. Not in the hold that let go of
- * it, though: an op of the same doorbell that the room would refuse has
- * the hold's mappings unmapped first, there and then (sv_unmap_now;
- * sv/room.c, room_has), so that a drop and a making in one doorbell are
- * not refused for memory the drop gave up.
+/* Release extents outside the lock. The backing is punched before its
+ * address becomes available for reuse. A subsequent allocation in the
+ * same hold can release this hold's extents first (sv_unmap_now).
  *
  * A hold lets go of UNMAP_LATER_MAX mappings this way; one more is
  * unmapped where it is let go of, in the hold, as every one was. 32: an
@@ -372,9 +279,6 @@ void sv_unlock(void) {
     if (!sv_locked()) {
         sv_die("bug: unlock by a thread that does not hold the lock");
     }
-    bool     raised = hold_raised;
-    uint32_t seen = __atomic_load_n(&policy_changes, __ATOMIC_SEQ_CST);
-    hold_raised = false;
     /* The mappings this hold let go of are this thread's to unmap: taken
      * off the list here, under the lock, which the next holder fills. */
     struct unmap_later gone[UNMAP_LATER_MAX];
@@ -384,9 +288,6 @@ void sv_unlock(void) {
         unmap_later_count = 0;
     }
     lock_release();
-    if (raised) {
-        hold_step_back(seen);
-    }
     for (uint32_t i = 0; i < count; i++) { /* Bound: UNMAP_LATER_MAX */
         vm_extent_free(gone[i].mapping, gone[i].size);
     }
@@ -408,9 +309,7 @@ static int               flush_running; /* it is between a flush's begin and its
 static volatile uint32_t flush_wake;    /* a futex: it sleeps here; a request moves it */
 static volatile uint32_t flush_count;   /* a futex: flushes ended; sv_flush_wait sleeps here */
 struct cell*             sv_replicator_cell;
-static int64_t           sv_pid; /* the thread group, for tgkill */
-
-void sv_watch(int64_t fd) {
+void                     sv_watch(int64_t fd) {
     struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)fd };
     if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_ADD, fd, &ev) < 0) {
         sv_die("epoll_ctl failed");
@@ -425,32 +324,6 @@ void sv_watch_set(int64_t fd, uint32_t events) {
     struct linux_epoll_event ev = { .events = events, .pad = 0, .data = (uint64_t)fd };
     if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_MOD, fd, &ev) < 0) {
         sv_die("epoll_ctl failed");
-    }
-}
-
-/* The kick's signal (docs/m6.md 5): a handler that does nothing, so that a
- * KVM_RUN returns with EINTR and the cell's thread looks at its state;
- * SA_RESTART, so that nothing else of sv's notices. */
-static void on_kick(int32_t sig) {
-    (void)sig;
-}
-
-static void kick_init(void) {
-    struct linux_sigaction act = {
-        .handler = on_kick,
-        .flags = LINUX_SA_RESTART | LINUX_SA_RESTORER,
-        .restorer = linux_sigreturn,
-        .mask = 0,
-    };
-    if (linux_rt_sigaction(LINUX_SIGUSR1, &act) < 0) {
-        sv_die("rt_sigaction failed");
-    }
-    sv_pid = linux_getpid();
-}
-
-void sv_thread_kick(int64_t tid) {
-    if (linux_tgkill(sv_pid, tid, LINUX_SIGUSR1) < 0) {
-        sv_die("tgkill failed");
     }
 }
 
@@ -871,9 +744,9 @@ static int64_t start_room(
  * host call of a start as the others are, so refuse=<n> has it refused
  * too (sv/vm.h, tests/refuse.c). A chunk made stays for the run, whatever
  * becomes of the start it was made for. The size is whole units of
- * SYS_MEMSLOT_ALIGN, pages on every host. */
+ * SYS_MAP_ALIGN, pages on every host. */
 #define SV_CHUNK_SIZE \
-    ((SV_CHUNK_SLOTS * sizeof(struct sv_slot) + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1))
+    ((SV_CHUNK_SLOTS * sizeof(struct sv_slot) + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1))
 static int64_t chunk_make(uint32_t index) {
     if (index >= SYS_CELL_INDEX_LIMIT) {
         sv_die("bug: a chunk for a slot past every index");
@@ -965,7 +838,7 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * (docs/measurements/gc-sections.md), and 1.2 for a small program in the
  * app language that ran, its binary linked whole then. Of a cell that
  * waits: its slot's part of a chunk, 142 KiB; and the rest the kernel's,
- * for the VM, the vCPU, the thread and the stage-2 tables, and the pages
+ * in that KVM measurement for the VM, vCPU and tables, and the pages
  * of its RAM that it touched, its binary among them. The megabyte stands
  * between the cell that waits and the small program, and SV_CELL_BINARY of
  * a binary, half of it, is in it.
@@ -1000,26 +873,23 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  *
  * Beside the memory, a limit of slots, decided once, at startup
  * (cells_limit_set): what the descriptors allow, and never more than
- * SYS_CELL_INDEX_LIMIT. A cell is two descriptors, its VM's and its
- * vCPU's. sv raises its limit of open descriptors to what every index
- * would need, which PID 1 may, and takes what it is given where it may
- * not (a process on a Pi: the hard limit). SV_FDS_OWN, 64, is more than
- * twice sv's own: the console's three, /dev/kvm, the store, the epoll and
- * its timers, the display, eight input devices, a script, three ports,
- * the time's, /proc/meminfo and /proc/self/pagemap, and the two or three
- * a file read holds for a moment. Never below SV_LINE_BINARIES_MAX, what a line may boot.
- * The kernel's table of those descriptors sv has grown once, at startup
- * (descriptors_table), so that no start waits for it.
- * cells=<n> on sv's line sets the limit instead, from the slots the line
- * boots (its binaries, or init's and the seven below it) to
- * SYS_CELL_INDEX_LIMIT: for a test that wants a tree to stop at a number.
- * It is a cap and nothing else: the memory is asked at every start
- * whatever the limit says. */
+ * SYS_CELL_INDEX_LIMIT. A cell holds four descriptors in sv: its pidfd, two pipe ends and
+ * the eventfd that interrupts its runner. sv raises its limit of open descriptors to what every
+ * index would need, which PID 1 may, and takes what it is given where it may not (a process on a
+ * Pi: the hard limit). SV_FDS_OWN, 64, is more than twice sv's own: the console's three, the shared
+ * memory file, the store, the epoll and its timers, the display, eight input devices, a script,
+ * three ports, the time's, /proc/meminfo and /proc/self/pagemap, and the two or three a file read
+ * holds for a moment. Never below SV_LINE_BINARIES_MAX, what a line may boot. The kernel's table of
+ * those descriptors sv has grown once, at startup (descriptors_table), so that no start waits for
+ * it. cells=<n> on sv's line sets the limit instead, from the slots the line boots (its binaries,
+ * or init's and the seven below it) to SYS_CELL_INDEX_LIMIT: for a test that wants a tree to stop
+ * at a number. It is a cap and nothing else: the memory is asked at every start whatever the limit
+ * says. */
 #define SV_CELL_RAM      (SYS_U64(1) << 20)
 #define SV_CELL_BINARY   (SYS_U64(512) << 10)
 #define SV_CELL_RAM_HUGE (SYS_U64(7) << 20)
 #define SV_FDS_OWN       64
-#define SV_FDS_CELL      2
+#define SV_FDS_CELL      4
 
 static uint32_t cells_limit;         /* the slots the table may have */
 static uint64_t cells_limit_refused; /* the starts that needed one more */
@@ -1059,7 +929,7 @@ static uint64_t descriptors_raise(void) {
  * alloc_fdtable, roundup_pow_of_two). For sv that was a start of 9 to
  * 36 ms where another takes 2 or 3, under sv's lock, at each cell whose
  * vCPU was descriptor 64, 128, 256, 512 or 1,024: the wait is in
- * KVM_CREATE_VCPU, which opens it (docs/measurements/descriptor-table.md).
+ * the old backend opened it (docs/measurements/descriptor-table.md).
  * One thread waits for nothing, and a table is never made smaller: a
  * descriptor duplicated onto the highest number and closed leaves the
  * table that holds it (dup3(2); fs/file.c, ksys_dup3, which calls
@@ -1208,7 +1078,7 @@ static int64_t start_memory(
     int      huge = index < CELL_HUGE_SLOTS;
     uint64_t cell = huge ? SV_CELL_RAM_HUGE : SV_CELL_RAM;
     uint64_t held = huge ? SYS_BLOCK_SIZE : SV_CELL_BINARY; /* of the binary, in cell */
-    uint64_t head = (uint64_t)CELL_RAM_START_LEAST * SYS_BLOCK_SIZE;
+    uint64_t head = (uint64_t)SYS_RAM_START_LEAST * SYS_BLOCK_SIZE;
     uint64_t in_head = binary_size < head ? binary_size : head; /* past it, promised below */
     uint64_t more = 0;
     if (in_head > held) {
@@ -1751,12 +1621,12 @@ int64_t sv_cell_stop(uint64_t index) {
          * (Decision 15 of docs/mailbox.md 13): its thread wakes, sees the
          * flag at the top of its loop and ends it. A thread that is not
          * asleep but lent to the cell this one woke (docs/m3.md 2) is
-         * kicked out of that cell's vCPU instead, which cell_wake does,
+         * interrupted while serving that cell instead, which cell_wake does,
          * and that cell runs on, on its own thread. */
         sv_cell_state_set(c, CELL_RUNNABLE);
         cell_wake(c);
     } else {
-        /* In KVM_RUN or about to enter it: out with EINTR, on its own
+        /* Interrupt the task runner, on its own
          * thread or on the one it borrowed, which gives the cell back to
          * its own to be ended there (sv/cell.c, lend_turn). A paused
          * cell's thread may be asleep for the pause, where a signal does
@@ -1807,6 +1677,12 @@ static _Noreturn void restart(const char* why) {
     }
     print_str(SV_STDERR, ": restarting\n");
     (void)store_flush();
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        struct cell* c = sv_cell(i);
+        if (c->vm_made) {
+            vm_terminate(&c->vm);
+        }
+    }
     boot_restart();
 }
 
@@ -2041,26 +1917,13 @@ void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
     exit_owe(c); /* behind every end owed before it, or the first with no room */
 }
 
-/* The Display's holder at SCHED_FIFO priority 2, above every cell and
- * below the main thread (docs/m4.md 2); every other cell's thread on the
- * default policy. Not the lowest priority, 1: a cell's thread has that
- * one from a memslot's call until it gives the lock up (sv/vm_kvm.c,
- * memslot_set; sv_hold_realtime), which is milliseconds of work when it
- * deletes a large one and more when its hold commits. The policy set
- * here is the thread's for the rest of a hold that is its own, and a
- * thread stepping back after its hold looks again when it is another's
- * (hold_step_back). */
+/* Display requests run above other cells' requests and below the main thread. */
 void sv_thread_policy(struct cell* c) {
     if (!sv_locked()) {
         sv_die("bug: a thread's policy set without the lock");
     }
     if (!c->has_thread) {
         return; /* slot_thread sets it when the thread is made */
-    }
-    if (sv_thread() == 1 + c->index) {
-        hold_raised = false;
-    } else {
-        (void)__atomic_add_fetch(&policy_changes, 1, __ATOMIC_SEQ_CST);
     }
     thread_policy_apply(c);
 }
@@ -2080,13 +1943,8 @@ static void timer_arm(void) {
  * (SCHED_FIFO: deterministic, unlike SCHED_RR), so that it answers a
  * descriptor the moment it is readable whatever the cells are doing; the
  * cell threads keep the default policy, but for the Display's holder's
- * (sv_thread_policy) and for a hold that sets a memslot (sv/vm_kvm.c,
- * memslot_set). After the threads are made, since a thread inherits the
- * policy it is made under. */
+ * (sv_thread_policy). Set it after creating the threads. */
 static void main_thread_priority(void) {
-    if (hold_raised) {
-        sv_die("bug: the main thread still raised for the setup's hold");
-    }
     int64_t max = linux_sched_get_priority_max(LINUX_SCHED_FIFO);
     if (max < 0) {
         sv_die("sched_get_priority_max failed");
@@ -2464,7 +2322,7 @@ static void boot_memory(uint32_t index, const char* path, uint64_t binary_size, 
     if (start_memory(index, path, binary_size, blocks, NULL, cell_ram_share) == 0) {
         return;
     }
-    uint32_t past = blocks > CELL_RAM_START_LEAST ? blocks - CELL_RAM_START_LEAST : 0;
+    uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;
     if (past > cell_ram_share) {
         print_str(SV_STDERR, "sv: ");
         print_str(SV_STDERR, path);
@@ -2735,6 +2593,7 @@ static void refuse_from_here(const char** envp) {
  * mounts, the store, and with no binary the root to boot (sv/boot.h). */
 static void init_start(uint64_t argc, const char** envp) {
     console_open();
+    vm_reap_previous();
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
     boot_words_check(argc > 1);
     if (argc == 1) {
@@ -2786,6 +2645,14 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         sv_die(
             "more binaries than a line has: SYS_BOOT_BINARIES_MAX and init, or one more without");
     }
+    /* Linux arm64 UAPI asm/hwcap.h. Garden binaries target armv8.2-a
+     * with FP16, dot product, RCpc and crypto (Makefile, CELL_TARGET). */
+    const uint64_t hwcap = auxv_get(envp, LINUX_AT_HWCAP);
+    const uint64_t required =
+        (1u << 0) | (1u << 1) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) | (1u << 7)
+        | (1u << 8) | (1u << 9) | (1u << 10) | (1u << 15) | (1u << 20);
+    if ((hwcap & required) != required)
+        sv_die("host lacks the Garden arm64 ISA baseline");
     if (vm_init() < 0 || objects_init() < 0 || cap_tables_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
@@ -2795,19 +2662,11 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     }
     space_init();
     resources_init();
-    kick_init();
     devices_open(envp);
     walk_open();
     boot(envp, argc, argv);
     sv_start_ns = sv_now_ns();
 
-    /* The setup's memslots raised this thread (sv_hold_realtime), and a
-     * thread inherits the policy it is made under: back on the default
-     * one before the cells' threads and the flush thread are made. */
-    if (hold_raised) {
-        policy_set(LINUX_SCHED_OTHER, 0);
-        hold_raised = false;
-    }
     /* No thread runs a cell before every thread exists. */
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         if (sv_cell(i)->state != CELL_FREE && cell_thread_start(sv_cell(i)) < 0) {

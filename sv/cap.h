@@ -68,6 +68,15 @@ struct receiver {
 _Static_assert(SYS_CAP_SLOTS - 1 <= UINT16_MAX, "a record counts every slot of its table");
 _Static_assert(sizeof(struct receiver) == 48, "a record is 48 bytes");
 
+/* A 4 KiB stack alias may be alone in its VMA and in three new page
+ * tables beneath the task's existing root (arm64, 48-bit VA, 4 KiB
+ * granule; Linux arch/arm64/include/asm/pgtable-hwdef.h). The backing
+ * RAM has its own charge. Budget a page for mapping records at grant and
+ * keep the three table pages promised until trim or exit: the task may
+ * first touch this address long after sv granted it. */
+#define STACK_TABLE_ROOM   (3 * SYS_PAGE_SIZE)
+#define STACK_ALIAS_CHARGE (SYS_PAGE_SIZE + STACK_TABLE_ROOM)
+
 /* What the cells charged to one slot made and is not freed yet: the
  * slot's own cells, but for the spawned ones, and the cells spawned under
  * them, in whatever slots those run (sv/sv.h, cell_share). A slot's, not
@@ -75,38 +84,40 @@ _Static_assert(sizeof(struct receiver) == 48, "a record is 48 bytes");
  * stays charged to the slot, so that a cell cannot shed its charge by
  * handing what it made to another and ending. */
 struct share {
-    uint64_t bytes;     /* of its cells' Memory objects not freed yet, as each was */
-                        /* promised (sv/cap.c, memory_taken); with ram, against one */
-                        /* limit (share_held) */
-    uint32_t objects;   /* entries of the object table */
-    uint32_t dirty[2];  /* units of the block pool with writes not yet committed, huge and */
-                        /* small, the slot's cells' stores having found them clean; kept by */
-                        /* sv/space.c (cell/sys.h, SYS_DIRTY_SHARE) */
-    uint32_t cells;     /* the live cells charged to the slot, runnable or waiting: the */
-                        /* slot's own and those spawned under it (sv/main.c, */
-                        /* sv_cell_state_set) */
-    uint32_t ram;       /* blocks of RAM its cells hold past their first */
-                        /* CELL_RAM_START_LEAST, their starts' and those committed at a */
-                        /* first touch, until each cell ends (sv/cell.c, "A cell's RAM") */
-    uint32_t ram_named; /* the most ram may be, in blocks, when the CELL_START that began */
-                        /* in the slot named one; 0 for the default (sv/cell.c, */
-                        /* cell_ram_limit) */
-    uint64_t cap_bytes; /* bytes of its cells' capability tables past their first step */
-                        /* (cap_table_bytes), counted with ram against the slot's limit */
-                        /* (sv/cell.c, cell_cap_grow), until each cell ends */
+    uint64_t bytes;       /* of its cells' Memory objects not freed yet, as each was */
+                          /* promised (sv/cap.c, memory_taken); with ram, against one */
+                          /* limit (share_held) */
+    uint32_t objects;     /* entries of the object table */
+    uint32_t dirty[2];    /* units of the block pool with writes not yet committed, huge and */
+                          /* small, the slot's cells' stores having found them clean; kept by */
+                          /* sv/space.c (cell/sys.h, SYS_DIRTY_SHARE) */
+    uint32_t cells;       /* the live cells charged to the slot, runnable or waiting: the */
+                          /* slot's own and those spawned under it (sv/main.c, */
+                          /* sv_cell_state_set) */
+    uint32_t ram;         /* blocks of RAM its cells hold past their first */
+                          /* CELL_RAM_START_LEAST, their starts' and those committed at a */
+                          /* first touch, until each cell ends (sv/cell.c, "A cell's RAM") */
+    uint32_t ram_named;   /* the most ram may be, in blocks, when the CELL_START that began */
+                          /* in the slot named one; 0 for the default (sv/cell.c, */
+                          /* cell_ram_limit) */
+    uint64_t cap_bytes;   /* bytes of its cells' capability tables past their first step */
+                          /* (cap_table_bytes), counted with ram against the slot's limit */
+                          /* (sv/cell.c, cell_cap_grow), until each cell ends */
+    uint64_t stack_pages; /* live data stack aliases across the share's cells */
 };
 
 /* What a share holds of the machine's memory, in bytes: its cells' RAM
  * past each one's first blocks, their Memory objects, and their
- * capability tables past the first step. One count against one limit,
+ * capability tables past the first step, and their stack aliases. One count against one limit,
  * the slot's share of memory, cell_ram_limit blocks, its named share or
  * the default, so that neither a cell's stacks nor its objects nor its
  * handles take the machine from the others (sv/cell.c, cell_ram_limit;
  * cell/sys.h, SYS_MEMORY_SIZE_MAX and SYS_CAP_SLOTS). No overflow: ram is
- * 32 bits of blocks, and the other two were each within a limit of that
+ * 32 bits of blocks, and the other charges were each within a limit of that
  * many. */
 static inline uint64_t share_held(const struct share* share) {
-    return (uint64_t)share->ram * SYS_BLOCK_SIZE + share->bytes + share->cap_bytes;
+    return (uint64_t)share->ram * SYS_BLOCK_SIZE + share->bytes + share->cap_bytes
+         + share->stack_pages * STACK_ALIAS_CHARGE;
 }
 
 /* The owner of an object sv made for itself: charged to no slot. */
@@ -122,7 +133,7 @@ struct object {
     uint32_t owner; /* the slot charged for it, or OBJECT_OWNER_SV */
     uint32_t peer;  /* Channel: the index of the other endpoint */
     uint64_t size;  /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
-    uint8_t* host;  /* Memory: the pages, SYS_MEMSLOT_ALIGN aligned */
+    uint8_t* host;  /* Memory: the pages, SYS_MAP_ALIGN aligned */
     /* Memory, an object of a block or more: the mapping of sv's that is
      * the object's alone, as vm_extent_free takes it (NULL for an object
      * of the pool); the object's part of what sv owes for such objects
@@ -221,21 +232,13 @@ struct cap {
         };
     };
     union {
-        uint32_t memslot;       /* Memory: the memslot of that mapping, and CAP_MEMSLOT_GONE */
+        uint32_t unmapped;      /* Memory: released outside the lock during its current op */
         uint32_t revision_next; /* Space: the slot whose REVISION waits after this one's; 0 */
     };
     uint32_t receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
                        /* of it in the table's records; 0 for every other slot */
 };
 _Static_assert(sizeof(struct cap) == 32, "a slot is 32 bytes");
-
-/* In a capability's memslot word, beside the id: the VM has no memslot
- * for the mapping just now. Set for the length of one op, the one that
- * may take the capability out of the table: sv deleted the memslot ahead
- * of it, with its lock given up, and makes it again after the op when the
- * capability stayed (sv/cell.c, mappings_ahead). An id is below
- * CELL_MEMSLOTS_MAX, so the bit is never one of an id. */
-#define CAP_MEMSLOT_GONE (UINT32_C(1) << 31)
 
 /* The endpoints a cell may be counted on at once before it holds them
  * (endpoint_count_ahead). 3: the ports' ends, which init is counted on at

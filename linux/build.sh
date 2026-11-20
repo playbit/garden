@@ -9,7 +9,7 @@
 #                                        tree has paths that differ only by
 #                                        case, which the default file system
 #                                        cannot hold
-#   _build/linux/src/linux-<version>/    the pristine tree, built in place
+#   _build/linux/src/linux-<version>/    Linux with the Garden shmem hook, built in place
 #   _build/linux/Image                   the kernel, uncompressed, as
 #                                        Virtualization.framework wants it
 #   _build/linux/gen_init_cpio           the kernel's initramfs writer, which
@@ -17,7 +17,7 @@
 #
 # The configuration is what `make tinyconfig` gives plus linux/garden.config,
 # applied with the kernel's KCONFIG_ALLCONFIG mechanism (see "configure"
-# below). No patches. Running it again with the tree present only rebuilds.
+# below). The two-line shmem hook exposes mapping grants to sv.
 # macOS only (hdiutil).
 #
 # Build dependencies beyond the toolchain, until we build them ourselves
@@ -75,21 +75,8 @@ need /usr/bin/hdiutil "part of macOS"
 PATH="$GNUMAKE:$GNUSED:$LLVM:$LLD:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
 
-# ---- tarball ---------------------------------------------------------------
-mkdir -p "$OUT"
-if [ ! -f "$TREE/Makefile" ] && [ ! -f "$TARBALL" ]; then
-  echo "linux/build.sh: downloading $URL"
-  curl -fSL --progress-bar -o "$TARBALL.part" "$URL"
-  sum="$(shasum -a 256 "$TARBALL.part" | cut -d' ' -f1)"
-  if [ "$sum" != "$SHA256" ]; then
-    rm -f "$TARBALL.part"
-    echo "linux/build.sh: SHA-256 of the download is $sum, expected $SHA256" >&2
-    exit 1
-  fi
-  mv "$TARBALL.part" "$TARBALL"
-fi
-
 # ---- the case-sensitive volume ---------------------------------------------
+mkdir -p "$OUT"
 if [ ! -f "$IMAGE" ]; then
   echo "linux/build.sh: creating $IMAGE"
   hdiutil create -quiet -type SPARSE -fs 'Case-sensitive APFS' -size 32g \
@@ -102,6 +89,19 @@ if [ "$(stat -f %d "$MNT")" = "$(stat -f %d "$OUT")" ]; then
   hdiutil attach -quiet -nobrowse -mountpoint "$MNT" "$IMAGE"
 fi
 
+# ---- tarball ---------------------------------------------------------------
+if [ ! -f "$TREE/Makefile" ] && [ ! -f "$TARBALL" ]; then
+  echo "linux/build.sh: downloading $URL"
+  curl -fSL --progress-bar -o "$TARBALL.part" "$URL"
+  sum="$(shasum -a 256 "$TARBALL.part" | cut -d' ' -f1)"
+  if [ "$sum" != "$SHA256" ]; then
+    rm -f "$TARBALL.part"
+    echo "linux/build.sh: SHA-256 of the download is $sum, expected $SHA256" >&2
+    exit 1
+  fi
+  mv "$TARBALL.part" "$TARBALL"
+fi
+
 # ---- extract ---------------------------------------------------------------
 if [ ! -f "$TREE/Makefile" ]; then
   echo "linux/build.sh: extracting $TARBALL"
@@ -112,8 +112,27 @@ if [ ! -f "$TREE/Makefile" ]; then
   rmdir "$MNT/extract"
 fi
 
-# ---- configure -------------------------------------------------------------
+# Reconstruct the two-line hook from the pinned declaration. Rebuilding
+# a previously patched tree emits exactly the same source.
 cd "$TREE"
+awk '
+  $0 == "#include \"task-map.inc\"" || $0 == "\t.unlocked_ioctl = garden_task_ioctl," { next }
+  $0 == "static const struct file_operations shmem_file_operations = {" {
+    print "#include \"task-map.inc\""
+    print
+    print "\t.unlocked_ioctl = garden_task_ioctl,"
+    found++
+    next
+  }
+  { print }
+  END { if (found != 1) exit 1 }
+' mm/shmem.c > "$OUT/shmem.c"
+cmp -s "$OUT/shmem.c" mm/shmem.c || cp "$OUT/shmem.c" mm/shmem.c
+for file in task-map.inc task-map.h; do
+  cmp -s "$REPO/linux/$file" "mm/$file" || cp "$REPO/linux/$file" "mm/$file"
+done
+
+# ---- configure -------------------------------------------------------------
 # LLVM=1: clang, ld.lld, llvm-objcopy and the rest from PATH, for the kernel
 # and for its host programs alike. HOSTCFLAGS, for the host programs only:
 # linux/host (see above) and the tree's include/uapi behind it, for the

@@ -433,19 +433,10 @@ flowchart LR
   the run's, as its fault is. The handles leave the sender's table after
   the offer, so that a refused send leaves them where they were: a cell
   that takes its own message needs room for them beside the ones it sends.
-  A mapping's memslot id goes back at the unmap, so a clone, map, drop
-  loop never runs `sv` out of ids; the window region's IPA space is not
-  given back, so the same loop is refused `SYS_E_FULL` once 256 GiB are
-  spent, a cell's lifetime bound on what it maps: the spans, and in front
-  of each mapping of 2 MiB or more the IPAs up to the next one that agrees
-  with its host memory modulo 2 MiB, less than 2 MiB each time
-  (`cell/sys.h`, the window region). The runtime's tables for the region
-  are not given back either, 4 KiB of the cell's RAM for each 2 MiB of it
-  mapped by pages and 513 MiB for all of it, and they are charged to the
-  slot's share of memory: where the share is less than that, the loop
-  does not reach the refusal, and the cell is ended at a table's page, as
-  at a data stack's, after about 110 GiB of objects under a block at a
-  share of 220 MiB.
+  Revocation releases the Linux grant. The cell allocates Memory object
+  addresses forward through a 256 GiB window. A clone, map, drop loop
+  eventually receives `SYS_E_FULL` when those addresses are spent,
+  including any alignment before a mapping (`cell/sys.h`).
 - **WRITE is exclusive by construction.** Only the creator's capability
   ever has WRITE (`MEM_CREATE`, `SPACE_CREATE`, `SPAWN`, and what `sv`
   gives at boot), a clone never has it, and a send moves it. Among what
@@ -964,8 +955,7 @@ Each is a `Decision:` comment at the place in the code.
     what it holds is not kept, nor its makers' slots charged, for the
     run; the
     exclusion rule of docs/kvr.md 2 counts a Space capability in transit
-    as held; a mapping's memslot id goes back at its unmap, so that a
-    clone, map, drop loop never runs `sv` out of ids; a port lives as
+    as held; a port lives as
     long as a capability with RECV on its endpoint does, in a table or in
     transit, and unbinds with the last one's release; `sv` holds SEND and
     never RECV on the ends it keeps, so that a send toward one, a boot

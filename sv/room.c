@@ -7,6 +7,7 @@
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/sv.h"
+#include "sv/space.h"
 
 /* What sv keeps free, 32 MiB: room_has says no to what would leave less
  * than this available beside the owed. It is for what no sum here holds,
@@ -54,6 +55,7 @@ extern char _end[];
 static struct {
     const uint8_t* at;
     uint64_t       size;
+    bool           shared;
 } own[ROOM_OWN_MAX];
 static uint32_t own_count;
 static uint64_t own_absent;
@@ -85,17 +87,19 @@ void room_init(uint64_t host_page) {
     }
     const uint8_t* from = (const uint8_t*)((uintptr_t)__bss_start & ~(uintptr_t)(page - 1));
     const uint8_t* to = (const uint8_t*)(((uintptr_t)_end + page - 1) & ~(uintptr_t)(page - 1));
-    room_own(from, (uint64_t)(to - from)); /* 107 MiB, most the endpoints' queues and the store */
+    room_own(
+        from, (uint64_t)(to - from), false); /* 107 MiB, most the endpoints' queues and the store */
 }
 
-void room_own(const uint8_t* at, uint64_t size) {
+void room_own(const uint8_t* at, uint64_t size, bool shared) {
     if (own_count == ROOM_OWN_MAX) {
         sv_die("bug: more mappings of sv's own than room_own has entries for");
     }
     own[own_count].at = at;
     own[own_count].size = size;
+    own[own_count].shared = shared;
     own_count++;
-    own_absent += room_absent(at, size);
+    own_absent += shared ? room_shared_absent(at, size) : room_absent(at, size);
 }
 
 /* The bytes of sv's own mappings that the host has no page for, counted
@@ -103,7 +107,8 @@ void room_own(const uint8_t* at, uint64_t size) {
 static uint64_t own_owed(void) {
     own_absent = 0;
     for (uint32_t i = 0; i < own_count; i++) {
-        own_absent += room_absent(own[i].at, own[i].size);
+        own_absent += own[i].shared ? room_shared_absent(own[i].at, own[i].size)
+                                    : room_absent(own[i].at, own[i].size);
     }
     return own_absent;
 }
@@ -153,6 +158,28 @@ uint64_t room_absent(const uint8_t* at, uint64_t size) {
     return absent;
 }
 
+/* A shared page can be populated by a cell without a PTE in sv. The
+ * Garden kernel has no swap, so file residency also counts committed data. */
+uint64_t room_shared_absent(const uint8_t* at, uint64_t size) {
+    uint8_t  resident[512];
+    uint64_t absent = 0;
+    if (!sv_locked() || !page || (uintptr_t)at % page || size % page)
+        sv_die("unaligned shared memory count or missing supervisor lock");
+    while (size) {
+        uint64_t count = size / page;
+        if (count > sizeof resident)
+            count = sizeof resident;
+        if (linux_mincore(at, count * page, resident) < 0)
+            sv_die("mincore of a shared range");
+        for (uint64_t i = 0; i < count; i++)
+            if (!(resident[i] & 1))
+                absent += page;
+        at += count * page;
+        size -= count * page;
+    }
+    return absent;
+}
+
 uint64_t room_page(void) {
     if (page == 0) {
         sv_die("bug: the host's page size asked before room_init");
@@ -161,26 +188,16 @@ uint64_t room_page(void) {
 }
 
 void room_present(const uint8_t* at, uint64_t size, uint64_t* present) {
-    static uint64_t entries[SYS_BLOCK_SIZE / SYS_PAGE_SIZE]; /* a block at the smallest page */
-    if (!sv_locked()) {
-        sv_die("bug: the host's pages looked at without the lock");
-    }
-    if (page == 0 || (uint64_t)(uintptr_t)at % page != 0 || size % page != 0
-        || size > SYS_BLOCK_SIZE)
-    {
-        sv_die("bug: room_present before room_init, or of a range that is not a block's pages");
-    }
+    uint8_t resident[SYS_BLOCK_SIZE / SYS_PAGE_SIZE];
+    if (!sv_locked() || !page || (uintptr_t)at % page || size % page || size > SYS_BLOCK_SIZE)
+        sv_die("invalid block-pool residency request");
     uint64_t n = size / page;
-    int64_t  r = linux_pread64(
-        pagemap_fd, entries, n * sizeof entries[0], (uint64_t)(uintptr_t)at / page * 8);
-    if (r != (int64_t)(n * sizeof entries[0])) {
-        sv_die("cannot read /proc/self/pagemap for a unit of the block pool");
-    }
-    memset(present, 0, (n + 63) / 64 * sizeof present[0]);
+    if (linux_mincore(at, size, resident) < 0)
+        sv_die("mincore of a shared block");
+    memset(present, 0, (n + 63) / 64 * sizeof *present);
     for (uint64_t i = 0; i < n; i++) {
-        if ((entries[i] & (PAGEMAP_PRESENT | PAGEMAP_SWAP)) != 0) {
+        if (resident[i] & 1)
             present[i / 64] |= UINT64_C(1) << (i % 64);
-        }
     }
 }
 
@@ -240,7 +257,8 @@ static int holds(uint64_t have, uint64_t owe, uint64_t bytes) {
  * committed, at a start or a first touch, as a sum that a commit raises
  * and a cell's end lowers by that cell's part of it (sv/cell.h,
  * ram_owed), and that cell_ram_recount sets, with every cell's part, when
- * the sum alone would say no. */
+ * the sum alone would say no. Also the page tables promised for each
+ * live stack alias, which a recount keeps in full (sv/cap.h). */
 static uint64_t ram_owed;
 
 void room_ram_promise(uint64_t bytes) {
@@ -260,20 +278,11 @@ void room_ram_release(uint64_t bytes) {
     ram_owed -= bytes;
 }
 
-/* What sv has promised and the host has not backed, in three parts. Its
- * own mappings: its static data and the display's buffers (room_own),
- * promised whole. The Memory objects: the blocks of their pool that hold
- * one, and each object of a block or more, a mapping of its own
- * (sv/cap.h, memory_owed). And the blocks of cells' RAM past their first
- * two (ram_owed). The block pool owes nothing: a unit's pages and its
- * node are written where it is taken (sv/space.c, unit_room), and its
- * records are sv's own. What a cell writes into a
- * small unit's pages that were zero, or into its first two blocks and its
- * boot state, is in none: sv/room.h says what that leaves. Each part is
- * counted from the host here. */
+/* Recount each pool against its own backing. Shared shmem measures pages
+ * present in any task, while private mappings count pages owned by sv. */
 static uint64_t owed_recount(void) {
     ram_owed = cell_ram_recount();
-    return own_owed() + memory_recount() + ram_owed;
+    return own_owed() + memory_recount() + ram_owed + space_recount();
 }
 
 uint64_t room_now(void) {
@@ -282,23 +291,23 @@ uint64_t room_now(void) {
     return holds(have, owe, 0) ? have - owe - ROOM_KEPT : 0;
 }
 
-int room_has(uint64_t bytes, enum room_use use) {
+uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
     if (!sv_locked()) {
         sv_die("bug: the machine's room asked without the lock");
     }
-    if (use >= ROOM_USES) {
-        sv_die("bug: room asked for no use");
+    if (use >= ROOM_USES || least > bytes) {
+        sv_die("bug: invalid memory admission request");
     }
     if (bytes == 0) {
-        return 1;
+        return 0;
     }
     /* The owed before the available: a page touched between the two is
-     * then counted in both, which errs to the safe side. The three sums
+     * then counted in both, which errs to the safe side. The cached sums
      * first, none below what is owed; and only where they say no, each
      * counted again from the host, less if anything was touched since. */
     uint64_t have = available();
-    if (holds(have, own_absent + memory_owed() + ram_owed, bytes)) {
-        return 1;
+    if (holds(have, own_absent + memory_owed() + ram_owed + space_owed(), bytes)) {
+        return bytes;
     }
     /* What this hold of the lock let go of is the host's still, to be
      * unmapped once the lock is given up (sv/sv.h, sv_unmap_later): a
@@ -309,14 +318,19 @@ int room_has(uint64_t bytes, enum room_use use) {
     sv_unmap_now();
     uint64_t owe = owed_recount();
     have = available();
-    if (holds(have, owe, bytes)) {
-        return 1;
+    if (holds(have, owe, least)) {
+        uint64_t fit = have - owe - ROOM_KEPT;
+        return bytes < fit ? bytes : fit;
     }
     refused[use].count++;
-    refused[use].bytes = bytes;
+    refused[use].bytes = least;
     refused[use].available = have;
     refused[use].owed = owe;
     return 0;
+}
+
+int room_has(uint64_t bytes, enum room_use use) {
+    return room_up_to(bytes, bytes, use) == bytes;
 }
 
 static void say_kib(uint64_t bytes) {
@@ -326,11 +340,9 @@ static void say_kib(uint64_t bytes) {
 
 void room_report(void) {
     static const char* const what[ROOM_USES] = {
-        [ROOM_CELL] = "a cell's start",
-        [ROOM_MEMORY] = "a Memory object",
-        [ROOM_UNIT] = "a unit of the block pool",
-        [ROOM_RAM] = "a unit of a cell's RAM",
-        [ROOM_TABLE] = "a step of a capability table",
+        [ROOM_CELL] = "a cell's start",           [ROOM_MEMORY] = "a Memory object",
+        [ROOM_UNIT] = "a unit of the block pool", [ROOM_RAM] = "a unit of a cell's RAM",
+        [ROOM_STACK] = "a data stack's mapping",  [ROOM_TABLE] = "a step of a capability table",
     };
     for (uint32_t use = 0; use < ROOM_USES; use++) {
         if (refused[use].count == 0) {

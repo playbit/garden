@@ -220,10 +220,9 @@ standard library, and the same convention for apps.
   which a Wasm port would need: a compare per push, and the thing the
   memory model exists to avoid. Rejected while the cell has a fault
   handler of its own.
-- **Demand paging by stage-1 fault** inside the cell: chosen. A cell owns
-  its page tables, address space is free, a stage-1 fault is resolved at
-  EL1 with no VM exit, and the RAM identity map can keep its 2 MiB blocks
-  because a stack's pages are the same RAM pages mapped a second time.
+- **Demand paging** was chosen. The original EL1 runtime mapped its own
+  stack aliases at first touch. The EL0 runtime asks the supervisor to
+  grant them. Its page-in and trim are described in [docs/stacks.md](stacks.md).
 - **Pages per fault**: one to start, so that pages used equals pages
   touched; four if the measured fault cost says so. **Trim** is explicit,
   not automatic on exhaustion, until an app shows it needs otherwise.
@@ -236,14 +235,14 @@ standard library, and the same convention for apps.
 
 ## 8) Low-level code: what was weighed
 
-What `cell/` needs that a safe language cannot say, counted in its
-sources: `msr`/`mrs` on seven system registers, `dmb`/`dsb`/`isb`
+The original EL1 runtime needed operations a safe language cannot express.
+The counts at the time of the research were: `msr`/`mrs` on seven system registers, `dmb`/`dsb`/`isb`
 and `tlbi` in four places, `eret` and `wfi`, three volatile pointers at
 constant addresses (ring, doorbell, completion queue), five casts between
 integers and pointers, seven alignment directives (4 KiB tables, the 2 KiB
 vector table, 0x80-byte entries) and four section placements. `start.S`,
-`vectors.S` and the table constants in `mmu.S` are the assembly; the rest
-is C.
+`vectors.S` and the table constants in `mmu.S` held its assembly. The EL0 runtime’s requirements are in
+[docs/lang.md](lang.md), “Raw code”.
 
 - **An assembler of our own, as Go has.** Go wrote one because it had its
   own ABI and toolchain and wanted the runtime portable across them. We

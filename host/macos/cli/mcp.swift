@@ -1374,7 +1374,7 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
 
 // ---- The server --------------------------------------------------------------
 
-let instructions = "Garden is an operating system in which every app is a hardware virtual machine, a cell. An instance is a Garden "
+let instructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. An instance is a Garden "
     + "VM on this Mac, booted through vzrun by garden_boot: the desktop is binaries [\"_build/apps/compositor.g.bin\","
     + "\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
     + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its binary is built; one "
@@ -1416,7 +1416,7 @@ let instructions = "Garden is an operating system in which every app is a hardwa
 
 // A Garden.app that runs by itself (docs/vzrun.md 9): what an agent is told
 // in place of the above, most of which is a repository's.
-let standaloneInstructions = "Garden is an operating system in which every app is a hardware virtual machine, a cell. This Garden.app "
+let standaloneInstructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. This Garden.app "
     + "runs by itself: its one instance, garden, is the app the person opens, which boots the disk of its profile, \(home), in a window. "
     + "garden_boot, with no binaries and no options, opens it when it does not run, and garden_halt ends it. What is on screen is "
     + "Garden Home, the cell labelled home, until a program runs. Read the screen with garden_tree, which says what is there and "

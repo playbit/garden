@@ -34,36 +34,36 @@ struct test {
 
 static const struct test tests[] = {
     /* headers a starting cell must complete */
-    { "all zeros", { 0 }, 1, { MAGIC, 1, 64, 0 }, 1 },
-    { "all zeros, the child allocates and records a root", { 0 }, 2, { MAGIC, 1, 80, 64 }, 1 },
-    { "magic only", { MAGIC }, 1, { MAGIC, 1, 64, 0 }, 1 },
-    { "magic, version", { MAGIC, 1 }, 1, { MAGIC, 1, 64, 0 }, 1 },
-    { "magic, version, used 64", { MAGIC, 1, 64 }, 1, { MAGIC, 1, 64, 0 }, 1 },
-    { "whole, root 64 used 96", { MAGIC, 1, 96, 64 }, 1, { MAGIC, 1, 96, 64 }, 1 },
-    { "whole, used at the block's end", { MAGIC, 1, BLOCK, 64 }, 1, { MAGIC, 1, BLOCK, 64 }, 1 },
-    { "whole, root the last below used", { MAGIC, 1, 96, 80 }, 1, { MAGIC, 1, 96, 80 }, 1 },
-    { "whole, root not at a multiple of 16", { MAGIC, 1, 96, 72 }, 1, { MAGIC, 1, 96, 72 }, 1 },
+    { "all zeros", { 0 }, 1, { MAGIC, 2, 64, 0 }, 1 },
+    { "all zeros, the child allocates and records a root", { 0 }, 2, { MAGIC, 2, 80, 64 }, 1 },
+    { "magic only", { MAGIC }, 1, { MAGIC, 2, 64, 0 }, 1 },
+    { "magic, version", { MAGIC, 2 }, 1, { MAGIC, 2, 64, 0 }, 1 },
+    { "magic, version, used 64", { MAGIC, 2, 64 }, 1, { MAGIC, 2, 64, 0 }, 1 },
+    { "whole, root 64 used 96", { MAGIC, 2, 96, 64 }, 1, { MAGIC, 2, 96, 64 }, 1 },
+    { "whole, used at the block's end", { MAGIC, 2, BLOCK, 64 }, 1, { MAGIC, 2, BLOCK, 64 }, 1 },
+    { "whole, root the last below used", { MAGIC, 2, 96, 80 }, 1, { MAGIC, 2, 96, 80 }, 1 },
+    { "whole, root not at a multiple of 16", { MAGIC, 2, 96, 72 }, 1, { MAGIC, 2, 96, 72 }, 1 },
     /* headers that are no heap of this version */
-    { "no magic, version set", { 0, 1 }, 1, { 0 }, 0 },
+    { "no magic, version set", { 0, 2 }, 1, { 0 }, 0 },
     { "no magic, used set", { 0, 0, 64 }, 1, { 0 }, 0 },
     { "no magic, root set", { 0, 0, 0, 64 }, 1, { 0 }, 0 },
     { "magic, no version, used set", { MAGIC, 0, 64 }, 1, { 0 }, 0 },
     { "magic, no version, root set", { MAGIC, 0, 0, 64 }, 1, { 0 }, 0 },
-    { "magic, version, no used, root set", { MAGIC, 1, 0, 64 }, 1, { 0 }, 0 },
-    { "magic, version 2, nothing else", { MAGIC, 2 }, 1, { 0 }, 0 },
-    { "magic, version 2, used 64", { MAGIC, 2, 64 }, 1, { 0 }, 0 },
+    { "magic, version, no used, root set", { MAGIC, 2, 0, 64 }, 1, { 0 }, 0 },
+    { "magic, unknown version, nothing else", { MAGIC, 3 }, 1, { 0 }, 0 },
+    { "magic, unknown version, used 64", { MAGIC, 3, 64 }, 1, { 0 }, 0 },
     { "another magic", { MAGIC + 1 }, 1, { 0 }, 0 },
-    { "another magic, whole", { MAGIC + 1, 1, 64 }, 1, { 0 }, 0 },
-    { "used 72", { MAGIC, 1, 72 }, 1, { 0 }, 0 },
-    { "used 48", { MAGIC, 1, 48 }, 1, { 0 }, 0 },
-    { "used past the block", { MAGIC, 1, BLOCK + 16 }, 1, { 0 }, 0 },
-    { "root at used", { MAGIC, 1, 96, 96 }, 1, { 0 }, 0 },
-    { "root below 64", { MAGIC, 1, 96, 32 }, 1, { 0 }, 0 },
-    { "root in the reserved words", { MAGIC, 1, 96, 56 }, 1, { 0 }, 0 },
+    { "another magic, whole", { MAGIC + 1, 2, 64 }, 1, { 0 }, 0 },
+    { "used 72", { MAGIC, 2, 72 }, 1, { 0 }, 0 },
+    { "used 48", { MAGIC, 2, 48 }, 1, { 0 }, 0 },
+    { "used past the block", { MAGIC, 2, BLOCK + 16 }, 1, { 0 }, 0 },
+    { "root at used", { MAGIC, 2, 96, 96 }, 1, { 0 }, 0 },
+    { "root below 64", { MAGIC, 2, 96, 32 }, 1, { 0 }, 0 },
+    { "root in the reserved words", { MAGIC, 2, 96, 56 }, 1, { 0 }, 0 },
     { "zeros and reserved[0]", { 0, 0, 0, 0, 1 }, 1, { 0 }, 0 },
     { "magic and reserved[1]", { MAGIC, 0, 0, 0, 0, 1 }, 1, { 0 }, 0 },
-    { "whole and reserved[2]", { MAGIC, 1, 96, 64, 0, 0, 1 }, 1, { 0 }, 0 },
-    { "whole and reserved[3]", { MAGIC, 1, 96, 64, 0, 0, 0, 1 }, 1, { 0 }, 0 },
+    { "whole and reserved[2]", { MAGIC, 2, 96, 64, 0, 0, 1 }, 1, { 0 }, 0 },
+    { "whole and reserved[3]", { MAGIC, 2, 96, 64, 0, 0, 0, 1 }, 1, { 0 }, 0 },
 };
 
 static void put_u64(uint64_t v) {
@@ -178,7 +178,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     /* Leave a heap behind, whatever the last case was. */
     hdr[0] = MAGIC;
-    hdr[1] = 1;
+    hdr[1] = 2;
     hdr[2] = 64;
     for (uint32_t i = 3; i < 8; i++) {
         hdr[i] = 0;

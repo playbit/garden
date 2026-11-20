@@ -3,8 +3,8 @@
  * read back; stack 0 trimmed to a page, the pool's count showing the pages
  * came back and the kept page its words, then touched above the trim so
  * that it grows again, and read back. Then the numbers of docs/stacks.md 7
- * on stack 1: page-ins on pages whose RAM the cell never touched, which
- * also fault at stage 2; a trim; the same pages again, the page-in alone;
+ * on stack 1: touches of pages whose RAM the cell never touched, including
+ * their first touch of backing RAM; a trim; the same pages again on recycled RAM;
  * growing by 1 MiB, and the same 1 MiB written when mapped. Exit 0. */
 #include "cell/cell.h"
 
@@ -109,7 +109,7 @@ static void report_pages(const char* what, uint64_t count, struct timing t) {
     put_str(what);
     put_str(": ");
     put_u64(count);
-    put_str(" page-ins in ");
+    put_str(" pages touched in ");
     put_u64(t.total);
     put_str(" ticks, ");
     put_u64(ns(t.total) / count);
@@ -137,12 +137,20 @@ static void check_pool(uint64_t before, uint64_t after, uint64_t expected, const
 static void test(volatile uint64_t* s0, volatile uint64_t* s1) {
     uint64_t words = MIB / 8;
     uint64_t free0 = cell_pool_free();
+    uint64_t start = cell_ticks();
+    for (uint64_t off = 0; off < MIB; off += PAGE) {
+        ((volatile uint8_t*)s0)[off] = 1;
+    }
+    uint64_t elapsed = cell_ticks() - start;
+    put_str("stack: growing a fresh stack by 1 MiB: ");
+    put_u64(ns(elapsed));
+    put_str(" ns\n");
     write_words(s0, 0, words, 1);
     write_words(s1, 0, PAGE / 8, 2);
     check_words(s0, 0, words, 1, "stack 0 read back the wrong words");
     check_words(s1, 0, PAGE / 8, 2, "stack 1 read back the wrong words");
     uint64_t free1 = cell_pool_free();
-    /* 256 pages and a level-3 table, a page and a table. */
+    /* 256 pages and a directory, a page and a table. */
     check_pool(free1, free0, 256 + 1 + 1 + 1, "the writes took the wrong number of pages");
     put_str("stack: wrote and read back 1 MiB on stack 0 and a page on stack 1; the pool has ");
     put_u64(free1);
@@ -195,14 +203,14 @@ static void measure(volatile uint8_t* s1) {
     put_u64(GROW_PAGES);
     put_str(" pages and ");
     put_u64(GROW_PAGES / 512);
-    put_str(" tables: ");
+    put_str(" directories: ");
     put_u64(t1 - t0);
     put_str(" ticks, ");
     put_u64(ns(t1 - t0));
     put_str(" ns\n");
 
     struct timing again = touch_pages(s1, 1, GROW_PAGES);
-    report_pages("the same pages again, the page-in alone", GROW_PAGES, again);
+    report_pages("the same pages again on recycled RAM", GROW_PAGES, again);
     cell_stack_trim(1, PAGE);
 
     uint64_t pages = MIB / PAGE;
@@ -217,7 +225,7 @@ static void measure(volatile uint8_t* s1) {
     t2 = cell_ticks();
     put_str("stack: growing by 1 MiB: ");
     put_u64(pages);
-    put_str(" page-ins in ");
+    put_str(" pages touched in ");
     put_u64(t1 - t0);
     put_str(" ticks, ");
     put_u64(ns(t1 - t0));
@@ -226,9 +234,6 @@ static void measure(volatile uint8_t* s1) {
     put_str(" ticks, ");
     put_u64(ns(t2 - t1));
     put_str(" ns\n");
-    put_str("stack: SYS_DATA_STACK_PAGES_PER_FAULT = ");
-    put_u64(SYS_DATA_STACK_PAGES_PER_FAULT);
-    put_str("\n");
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -250,6 +255,14 @@ void cell_main(const struct sys_boot_info* boot) {
     put_str(" pages\n");
     test(s0, s1);
     measure((volatile uint8_t*)s1);
+    /* Leave a hole above the retained MiB. Only the far page and its
+     * directory return to the pool; sv must release just one alias. */
+    uint64_t free0 = cell_pool_free();
+    s0[8 * MIB / sizeof *s0] = 1;
+    cell_stack_trim(0, MIB);
+    if (cell_pool_free() != free0 || s0[0] != pattern(0, 1)) {
+        fail("sparse trim lost a kept page or did not release the far page");
+    }
     put_str("stack: ok\n");
     cell_exit(0);
 }

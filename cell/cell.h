@@ -41,6 +41,8 @@ void hcall_push(
 
 /* One doorbell for everything queued. Nothing queued, nothing rung. */
 void hcall_flush(void);
+/* Notify sv after writing the submission ring directly. */
+void cell_ring_doorbell(void);
 
 /* SYS_OP_WRITE: n bytes to sv's stdout, from RAM or from the high half. */
 void           cell_write(const void* p, uint64_t n);
@@ -52,22 +54,13 @@ uint64_t       cell_time(void);         /* SYS_OP_TIME: the wall clock, ns since
 uint64_t cell_time_zone(struct sys_zone* zone);
 uint64_t cell_ticks_per_second(void); /* CNTFRQ_EL0 */
 
-/* Memory objects (docs/m1.md 2.2, 2.5; cell/mmu_window.c). cell_mem_create: a
- * Memory object of size bytes, a multiple of SYS_PAGE_SIZE; its handle, or
- * a negative SYS_E_* error. cell_mem_map: the object appears in the window
- * region with the capability's rights and its pages are installed; the
- * address, or NULL when sv refused the handle. A mapping's tables are
- * pages of the cell's page pool, one for each GiB of the window region it
- * reaches first and one for each 2 MiB it maps by pages: where the slot's
- * share or the machine has no room for the pool's next unit of RAM, the
- * cell ends at that page, as it does at a data stack's (cell/stack.c,
- * cell_pool_table), and NULL is for a pool with no page left at all. The
- * same handle maps to the same address every time. info, when not NULL, receives the
- * size and rights sv reported. */
+/* sv installs a Memory object's window with the capability's rights. Repeated
+ * maps of one handle return the same address. On success info receives the
+ * size and rights. An unavailable mapping returns NULL. */
 int64_t cell_mem_create(uint64_t size);
 void*   cell_mem_map(int64_t handle, struct sys_mem_info* info);
 
-/* The Display (docs/m4.md 2; cell/mmu_window.c), held by the cell that
+/* The Display (docs/m4.md 2; cell/window.c), held by the cell that
  * compositor= names, which finds it as the capability in the first message
  * init sends on its boot endpoint, a struct sys_boot_message of kind
  * SYS_BOOT_DISPLAY.
@@ -176,7 +169,7 @@ void* cell_root(void);
 void* cell_set_root(void* p);
 void* cell_palloc(uint64_t size);
 
-/* Spaces (docs/m2.md 4, 5; cell/mmu_space.c), each one hcall unless said;
+/* Spaces (docs/m2.md 4, 5; cell/space.c), each one hcall unless said;
  * results as cell/sys.h says. cell_space_create: a space of blocks blocks
  * with flags, owned by the space of the handle owner, which has WRITE,
  * its id written at id; its handle, READ and WRITE; new until a commit
@@ -223,8 +216,8 @@ int64_t cell_space_snapshot_at(
  * after them, guard slots for the handle's space, maps its block 0 at the
  * first (info receives sv's report) and keeps the run for the cell's life.
  * A later touch of a block of the run that has no mapping maps it, and
- * grows the space first when sv says the block is past its end: a
- * stage-1 fault the runtime resolves inside the cell (cell/vectors.S),
+ * grows the space first when sv says the block is past its end: an
+ * EL0 fault handled on the task's alternate stack,
  * with one hcall to map a block of the space and, past its end, a refused
  * map, a grow or two and the map. A touch in the guard slots, or a block
  * sv will not give, ends the cell with a line that begins with name and
@@ -295,8 +288,8 @@ void cell_space_tree_key(const uint64_t id[2], uint8_t hash_key[SHA256_SIZE], ui
  * declares how many it uses by defining cell_stack_count, 0 to
  * SYS_DATA_STACKS_MAX; the runtime's own definition is weak and 0. Stack k
  * is SYS_DATA_STACK_SIZE of address space at cell_stack_base(k), whose
- * pages the runtime maps from the page pool at the first touch, inside the
- * cell, so a program writes anywhere in it with no call; the 2 GiB above it
+ * pages come from the cell's pool. The runtime requests a range from sv
+ * on a miss and Linux services touches within it. The 2 GiB above it
  * are never mapped, and a touch there ends the cell with a fault record, as
  * does a touch in an undeclared stack. cell_stack_trim: unmaps every page
  * of stack k above top, a byte offset from the base (the page holding byte
@@ -322,38 +315,16 @@ void cell_main(const struct sys_boot_info* boot);
 extern const uint32_t cell_starts_itself;
 void                  cell_started(void);
 
-/* Internal, called from cell/start.S and cell/vectors.S. cell_fault_depth
- * is nonzero while the fault path or the page-in runs, so that a fault in
- * either takes the last resort of cell/vectors.S. */
-void            cell_init(const struct sys_boot_info* boot);
-_Noreturn void  cell_fault(const struct sys_fault* fault);
-extern uint32_t cell_fault_depth;
+/* Entry and signal handling. The trusted launcher has already supplied the
+ * native stack, initial mappings and the saved registers at fault entry. */
+void cell_init(const struct sys_boot_info* boot);
+void cell_handle_fault(const struct sys_fault* fault);
+/* Selects the fault handler's call slot and SPACE_MAP result buffer. */
+extern volatile _Bool cell_handling_fault;
+void                  cell_stack_init(void);
+int64_t               cell_stack_fault(uint64_t far);
+int64_t               cell_space_fault(uint64_t far, uint32_t write);
 
-/* Internal, between cell/hcall.c, cell/vectors.S and cell/stack.c: the
- * pool filled at init, and the page-in for a translation fault at far
- * inside a declared stack's usable 2 GiB, which returns 0 with the page
- * mapped or 1 when the pool is empty, the message written. */
-void    cell_stack_init(void);
-int64_t cell_stack_fault(uint64_t far);
-/* Internal, between cell/stack.c and cell/mmu_window.c: a zero page of the
- * page pool for a table of the window region, never given back; 0 when
- * the pool has none. */
-uint64_t cell_pool_table(void);
-/* Internal, between cell/stack.c, cell/vectors.S and cell/hcall.c: the
- * stack's address the page-in is paging in, 0 while it is not; and the
- * line a refused unit of RAM gives a stack before its fault record
- * (cell/stack.c). */
-extern uint64_t cell_paging_far;
-void            cell_stack_refused(const struct sys_fault* fault);
-/* Internal, between cell/vectors.S and cell/mmu_space.c: the map, after a
- * grow when it is past the space's end, of the block a translation fault
- * at far found unmapped in the slots; 0 with the block mapped, 1 when far
- * is no run's or the run cannot have the block, its line written. */
-int64_t cell_space_fault(uint64_t far);
-
-/* Internal, between cell/hcall.c, cell/heap.c and cell/mmu_space.c: the
- * heap's handle, its mapping at init, and count blocks installed at va in
- * the high half, at the windows from ipa, with rights. */
 extern int64_t cell_heap;
 void           cell_heap_init(int64_t handle);
 void           cell_store_init(int64_t handle, const uint64_t identity[2]);
@@ -365,11 +336,9 @@ void           cell_store_init(int64_t handle, const uint64_t identity[2]);
 void cell_sync_init(int64_t handle);
 int  cell_sync_event(const struct sys_event* e);
 void cell_sync_idle(void);
-void cell_space_install(uint64_t va, uint64_t ipa, uint64_t count, uint64_t rights);
 
-/* Internal. A failed runtime assertion is a fault: brk #0 enters
- * cell_vectors with ELR at this instruction, and the record reaches sv as
- * SYS_OP_PANIC. */
+/* Linux reports BRK as SIGTRAP. The launcher passes its record to this
+ * binary's fault entry, which sends it to sv. */
 static inline void cell_assert(int ok) {
     if (!ok) {
         __asm__ volatile("brk #0");
