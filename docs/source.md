@@ -7,20 +7,19 @@ with start by hash, the boot space, restart and the way back
 until the root is a function), namespaces and files (section 2, but
 for the `binary` kind; docs/lang.md 2, "Namespaces and files", states
 what is built), the two hashes (section 3, but for the programs a
-program starts; docs/lang.md 2, "The two hashes"), the full name with
+program starts; [The two hashes](lang.md#the-two-hashes)), the full name with
 its `@` as the language's (section 2; L3a), the graph on the Mac
 (sections 4 to 7 but `build`, the merge of section 5
-among it, on the Mac; docs/lang.md 2, "The source graph", states what
+among it, on the Mac; [The source graph](lang.md#the-source-graph) states what
 is built, and docs/store.md, "The source graph", holds its bytes), whose check, `list`, `show` and `find`
-also read a directory (docs/lang.md 2, "The tree's check" and
-"Reading"), and programs as values and the app index on the Mac
+also read a directory ([Reading and checking](lang.md#reading-and-checking)),
+and programs as values and the app index on the Mac
 (section 11 and the `apps` of section 6, but what an instance does with
 them, which is G3's; docs/lang.md 2 states `prog`, named types and
 constants of a record), and the source cell: section 6's operations but
 `build` in a cell of an instance, through the gateway and
 `garden src`, with the refs' meeting of section 5 and the mirror of
-section 7. Nothing else is. It replaces
-[docs/lang.md](lang.md) section 6 and step A10 of
+section 7. Nothing else is. It replaces step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
 the roles that `compositor=`, `gateway=`, `replicator=` and `peer=` gave
@@ -201,14 +200,13 @@ flowchart TB
   means does not depend on what else exists: the `@` tells a definition
   from a field of a local that has its namespace's name, and a root
   definition from a builtin of its name (docs/lang.md 2).
-- **`@` is the language's** (docs/lang.md 2, "A full name is the
-  language's", states what is built). A
-  reference written `@scene.put` names the definition of that
+- **`@` is the language's.** A reference written `@scene.put` names the definition of that
   full name from anywhere: no local hides it and no nearer definition
   takes its place. After the `@` the words are namespaces from the
   root until one is a definition of the namespace reached, and what
   follows that one is fields of its value, `@lib.count.n`; a namespace
   and a definition never share a name, so the walk has one reading.
+  [Namespaces and files](lang.md#namespaces-and-files)
   One that names nothing is `E007 Unresolved`, as a qualified name of
   nothing is. So a text may mix the two forms, which is how a stored
   definition and a text just put are read together (section 4). The
@@ -234,14 +232,13 @@ flowchart TB
   and everything that function reaches: `lang build src
   tests.hello.main`. The compiler stays whole-program (docs/lang.md 1);
   the whole is what the root reaches in the tree.
-- `raw` stays refused outside the runtime (docs/lang.md 2, "Raw code");
-  the runtime becomes a namespace when lang_plan.md A9 writes it.
+- The emitter rejects [raw code](lang.md#raw-code) in every package.
+  The runtime becomes a namespace when lang_plan.md A9 writes it.
 
 ## 3) Identity: two hashes
 
-Every definition has two hashes, both SHA-256, both computed by the
-compiler from the same tree: `lang hash` (docs/lang.md 2, "The two
-hashes", which states what is built; `lang/hash.c` holds the bytes).
+`lang hash` computes both SHA-256 hashes of a definition from the same
+tree. `lang/hash.c` defines the input bytes. [The two hashes](lang.md#the-two-hashes)
 
 | | text hash | code hash |
 |---|---|---|
@@ -592,7 +589,7 @@ to the port.
 |---|---|
 | `open ref session` | a session of that name on the ref's head, or on nothing when the ref has no commit; refused when the name is a session's or a ref's, or 16 are open |
 | `sessions` | the sessions: each one's name, ref and base |
-| `show name [columns]` | the definition in short form, in a session or at a commit, and the comment and head of each definition it refers to; with a width, 20 to 400 columns, the request's `columns`, laid out to fit it, which is not the stored form but reads back as it (docs/lang.md 2, "Reading") |
+| `show name [columns]` | the definition in short form, in a session or at a commit, and the comment and head of each definition it refers to; with a width, 20 to 400 columns, the request's `columns`, laid out to fit it, which is not the stored form but reads back as it ([Reading and checking](lang.md#reading-and-checking)) |
 | `list namespace` | its entries in their order: names, kinds, text hashes, and each free comment's text where it stands |
 | `find` | definitions by name, and those that refer to a name |
 | `put namespace text [after name]` | one or more definitions into the session, and the free comments of the text, the one at its top among them, as headings, in the text's order: a definition that exists is replaced where it stands, and what is new goes after the entry named, or at the end, together; a text that does not parse changes nothing |
@@ -633,7 +630,7 @@ to the port.
   command, so that several agents' commands take turns. A text comes
   on the standard input. Every operation but `build` is built, with
   `import` and `export`, and with `abort` and the writes taking the
-  session's name first (docs/lang.md 2, "The source graph"); `apps` is
+  session's name first ([The source graph](lang.md#the-source-graph)); `apps` is
   built with the index it reads, and `lang apps <directory>` is its scan
   of a directory, the same lines with nothing written.
   A merge that made a merge session ends with status 3, done and
@@ -1272,8 +1269,8 @@ Open:
   that tree is 73 per cent of it.
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
-  and the coroutine pass, as the ones reached do (docs/lang.md 2, "The
-  tree's check"). Two things are not asked of it. What only the
+  and the coroutine pass, as the ones reached do ([Reading and checking](lang.md#reading-and-checking)).
+  Two things are not asked of it. What only the
   emitter refuses, a message type it cannot carry across cells, a
   function declared and never defined, is said when a program reaches
   it: the emitter emits a program. And a function with type variables

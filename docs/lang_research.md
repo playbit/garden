@@ -241,8 +241,9 @@ and `tlbi` in four places, `eret` and `wfi`, three volatile pointers at
 constant addresses (ring, doorbell, completion queue), five casts between
 integers and pointers, seven alignment directives (4 KiB tables, the 2 KiB
 vector table, 0x80-byte entries) and four section placements. `start.S`,
-`vectors.S` and the table constants in `mmu.S` held its assembly. The EL0 runtime’s requirements are in
-[docs/lang.md](lang.md), “Raw code”.
+`vectors.S` and the table constants in `mmu.S` held its assembly. For the
+EL0 runtime’s low-level operations and G’s restrictions, see
+[Raw code](lang.md#raw-code).
 
 - **An assembler of our own, as Go has.** Go wrote one because it had its
   own ABI and toolchain and wanted the runtime portable across them. We
