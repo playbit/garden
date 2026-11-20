@@ -103,7 +103,7 @@ type Instance = rec
 const KIND_RECT u32 = 0
 const KIND_IMAGE u32 = 1
 const KIND_GLYPH u32 = 2
-const KIND_DIM u32 = 4
+const FLAG_DIM u32 = 4
 
 -- An instance's bytes, and how many the buffer holds: 393,216 bytes,
 -- one write command of the wire. Were every instance of a part to read
@@ -191,7 +191,7 @@ global staged arr 393216 byte
 global uses arr 6144 u16 = arr 6144 u16
 global count int = 0
 
--- KIND_DIM while the walk is in the tree of a client shown dimmed, else
+-- FLAG_DIM while the walk is in the tree of a client shown dimmed, else
 -- 0: what quad adds to an instance's kind.
 global dimmed u32 = 0
 
@@ -418,25 +418,25 @@ fn walk -> bool = {
     let k = e.slot
     let i = node k (u32 e.id)
     let kind = nodes[i].n.kind
-    let most = if kind == NODE_TEXT then int nodes[i].n.textsize else 1
+    let most = if kind == @scene.NODE_TEXT then int nodes[i].n.textsize else 1
     if count + most >= INSTANCES then return false
     let x = e.ox + int nodes[i].curx
     let y = e.oy + int nodes[i].cury
-    dimmed = if e.dim then KIND_DIM else 0
-    if kind == NODE_RECT then rect e.k x y i else if kind == NODE_IMAGE then image k e.k x y i else if kind == NODE_TEXT then text k e.k x y i
+    dimmed = if e.dim then FLAG_DIM else 0
+    if kind == @scene.NODE_RECT then rect e.k x y i else if kind == @scene.NODE_IMAGE then image k e.k x y i else if kind == @scene.NODE_TEXT then text k e.k x y i
     var next = e
     next.id = nodes[i].nextsibling
     walks[sp - 1] = next
-    if kind == NODE_GROUP then {
+    if kind == @scene.NODE_GROUP then {
       var cl = e.k
       if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h)
       walks[sp] = Walk { id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl, slot = k, dim = e.dim }
       sp = sp + 1
     }
-    if kind == NODE_CELL then {
+    if kind == @scene.NODE_CELL then {
       let s = embedded k (u32 e.id)
       if s >= 0 then {
-        walks[sp] = Walk { id = clients[s].rootfirst, ox = x, oy = y, k = clipto e.k x y (int nodes[i].n.w) (int nodes[i].n.h), slot = s, dim = e.dim || nodes[i].n.flags & NODE_DIM != 0 }
+        walks[sp] = Walk { id = clients[s].rootfirst, ox = x, oy = y, k = clipto e.k x y (int nodes[i].n.w) (int nodes[i].n.h), slot = s, dim = e.dim || nodes[i].n.flags & @scene.NODE_DIM != 0 }
         sp = sp + 1
       }
     }

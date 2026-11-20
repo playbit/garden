@@ -289,11 +289,11 @@ fn info k int -> Info = {
   let cell = clients[k].cell
   if home >= 0 && k != home && shownby[k] != 0 then {
     let n = nodes[node home (u32 shownby[k])].n
-    return Info { kind = MSG_INFO, w = n.w, h = n.h, cell = cell, period = mode.period }
+    return Info { kind = scene.KIND_INFO, w = n.w, h = n.h, cell = cell, period = mode.period }
   }
-  if home >= 0 && k != home && clients[k].informed then return Info { kind = MSG_INFO, w = clients[k].told.w, h = clients[k].told.h, cell = cell, period = mode.period }
-  if home >= 0 then return Info { kind = MSG_INFO, w = mode.w, h = mode.h, cell = cell, period = mode.period }
-  Info { kind = MSG_INFO, w = mode.w / u32 (tiles ()), h = mode.h, cell = cell, period = mode.period }
+  if home >= 0 && k != home && clients[k].informed then return Info { kind = scene.KIND_INFO, w = clients[k].told.w, h = clients[k].told.h, cell = cell, period = mode.period }
+  if home >= 0 then return Info { kind = scene.KIND_INFO, w = mode.w, h = mode.h, cell = cell, period = mode.period }
+  Info { kind = scene.KIND_INFO, w = mode.w / u32 (tiles ()), h = mode.h, cell = cell, period = mode.period }
 }
 
 -- The tiles: one for each live client, side by side in the order of
@@ -374,7 +374,7 @@ fn embeds c ref Caps = {
   if home >= 0 && !clients[home].dropped then {
     for j in 0..NODES {
       let i = home * NODES + j
-      if nodes[i].used && nodes[i].n.kind == NODE_CELL then {
+      if nodes[i].used && nodes[i].n.kind == scene.NODE_CELL then {
         let s = clientof nodes[i].n.cell
         if s >= 0 then found[s] = u16 (j + 1)
       }
@@ -398,7 +398,7 @@ fn embeds c ref Caps = {
 -- press gave them elsewhere first.
 fn givekeys cell u32 = {
   keyswanted = false
-  if cell == KEYS_HOME || cell == clients[home].cell then {
+  if cell == scene.KEYS_HOME || cell == clients[home].cell then {
     focus = Hit { slot = home }
     return
   }
@@ -540,7 +540,6 @@ const INPUT_MOVE u32 = 1
 const INPUT_BUTTON u32 = 2
 const INPUT_WHEEL u32 = 3
 const INPUT_KEY u32 = 4
-const BUTTON_LEFT u32 = 1
 const BUTTON_RIGHT u32 = 3
 
 -- The protocol of cell/scene.h, its numbers under the header's names.
@@ -548,53 +547,9 @@ const CLIENTS int = 7
 
 const NODES int = 4096
 const TEXT_MAX int = 256
-const DEPTH_MAX int = 32
-const RING_SIZE int = 1048576
-const RING_HEADER int = 64
 const RESOURCES int = 192
 const RESOURCE_SIZE_MAX u64 = 0x4000000
-const RING_MAGIC u32 = 0x474E4952
-const NODE_GROUP u32 = 1
-const NODE_RECT u32 = 2
-const NODE_IMAGE u32 = 3
-const NODE_TEXT u32 = 4
-const NODE_CELL u32 = 5
-const NODE_ANIMATE u32 = 1
-const NODE_INPUT u32 = 2
-const NODE_SCROLL u32 = 4
-const NODE_DIM u32 = 8
-const EASE_OUT u32 = 1
-const RECORD_NODE_PUT u32 = 1
-const RECORD_NODE_DELETE u32 = 2
-const RECORD_PAD u32 = 3
-const RESOURCE_IMAGE u32 = 1
-const RESOURCE_FONT u32 = 2
 const IMAGE_SIDE_MAX u32 = 8192
-const MSG_RING u32 = 1
-const MSG_RESOURCE u32 = 2
-const MSG_PRESENT u32 = 3
-const MSG_INFO u32 = 4
-const MSG_FRAME u32 = 5
-const MSG_REFUSED u32 = 6
-const MSG_POINTER u32 = 7
-const MSG_KEY u32 = 8
-const MSG_SCROLLED u32 = 9
-const MSG_KEYS u32 = 10
-const KEYS_HOME u32 = 0xFFFFFFFF
-const POINTER_ENTER u32 = 1
-const POINTER_LEAVE u32 = 2
-const POINTER_MOVE u32 = 3
-const POINTER_DOWN u32 = 4
-const POINTER_UP u32 = 5
-const POINTER_WHEEL u32 = 6
-const MOD_SHIFT u32 = 1
-const MOD_CTRL u32 = 2
-const MOD_ALT u32 = 4
-const MOD_META u32 = 8
-const REFUSED_RECORD u32 = 1
-const REFUSED_RESOURCE u32 = 2
-const REFUSED_RING u32 = 3
-const REFUSED_KEYS u32 = 4
 const REASON_ID u32 = 1
 const REASON_PARENT u32 = 2
 const REASON_KIND u32 = 3
@@ -995,7 +950,7 @@ fn tell c ref Caps, k int, bytes arr byte, what str = {
 
 fn refuse c ref Caps, k int, what u32, seq u64, reason u32 = {
   refusals = refusals + 1
-  tell c k (encode Refused { kind = MSG_REFUSED, what = what, seq = seq, reason = reason }) "a refusal"
+  tell c k (encode Refused { kind = scene.KIND_REFUSED, what = what, seq = seq, reason = reason }) "a refusal"
 }
 
 -- A pointer, key or scroll message to client k, never a wait: a full
@@ -1209,26 +1164,26 @@ fn clientmsg c ref Caps, w ref Fwd = {
     return
   }
   let kind = w.m.kind
-  if kind == MSG_RING then {
+  if kind == scene.KIND_RING then {
     if clients[k].hasring then {
-      refuse c k REFUSED_RING 0 0
+      refuse c k scene.REFUSED_RING 0 0
       return
     }
     if let h = w.m.object then {
       if let v = map h then {
-        if v.len >= RING_SIZE then {
+        if v.len >= scene.RING_SIZE then {
           c.rings[k] = Some Mapped { mem = h, bytes = v }
           clients[k].hasring = true
           return
         }
       }
     }
-    refuse c k REFUSED_RING 0 0
+    refuse c k scene.REFUSED_RING 0 0
     return
   }
-  if kind == MSG_PRESENT then {
+  if kind == scene.KIND_PRESENT then {
     if !clients[k].hasring then {
-      refuse c k REFUSED_RING 0 0
+      refuse c k scene.REFUSED_RING 0 0
       return
     }
     drain c k
@@ -1241,18 +1196,18 @@ fn clientmsg c ref Caps, w ref Fwd = {
     }
     return
   }
-  if kind == MSG_INFO then {
+  if kind == scene.KIND_INFO then {
     clients[k].told = info k
     clients[k].informed = true
     tell c k (encode clients[k].told) "the info reply"
     return
   }
-  if kind == MSG_RESOURCE then {
+  if kind == scene.KIND_RESOURCE then {
     resource c k w
     return
   }
-  if kind == MSG_KEYS then {
-    if k != home then refuse c k REFUSED_KEYS 0 0 else givekeys w.m.cell
+  if kind == scene.KIND_KEYS then {
+    if k != home then refuse c k scene.REFUSED_KEYS 0 0 else givekeys w.m.cell
     return
   }
   print "compositor: cell " clients[k].cell ": a message of an unknown kind, dropped\n"
@@ -1269,12 +1224,12 @@ fn drain c ref Caps, k int = {
 }
 
 fn drainring c ref Caps, k int, v view byte = {
-  if load u32 v 0 != RING_MAGIC || load u32 v 4 != u32 RING_SIZE then {
+  if load u32 v 0 != scene.RING_MAGIC || load u32 v 4 != u32 scene.RING_SIZE then {
     dropclient c k
     return
   }
   let head = load u64 v 8
-  let room = u64 (RING_SIZE - RING_HEADER)
+  let room = u64 (scene.RING_SIZE - scene.RING_HEADER)
   var tail = clients[k].tail
   if head < tail || head - tail > room || (head - tail) % 16 != 0 then {
     dropclient c k
@@ -1282,12 +1237,12 @@ fn drainring c ref Caps, k int, v view byte = {
   }
   while tail != head {
     let off = int (tail % room)
-    let r = try decode RecordHead v[RING_HEADER + off..RING_HEADER + off + 16]
+    let r = try decode RecordHead v[scene.RING_HEADER + off..scene.RING_HEADER + off + 16]
     if r.size < 16 || r.size % 16 != 0 || u64 r.size > head - tail || off + int r.size > int room then {
       dropclient c k
       return
     }
-    apply c k r v (RING_HEADER + off + 16) (int r.size - 16)
+    apply c k r v (scene.RING_HEADER + off + 16) (int r.size - 16)
     tail = tail + u64 r.size
   }
   clients[k].tail = tail
@@ -1297,7 +1252,7 @@ fn drainring c ref Caps, k int, v view byte = {
 -- tree, told so, and heard no more; the other clients notice nothing.
 fn dropclient c ref Caps, k int = {
   print "compositor: cell " clients[k].cell " dropped: its ring is corrupt\n"
-  refuse c k REFUSED_RING 0 0
+  refuse c k scene.REFUSED_RING 0 0
   clients[k].dropped = true
   clients[k].rootfirst = 0
   forget k
@@ -1308,30 +1263,30 @@ fn dropclient c ref Caps, k int = {
 
 -- One record, its body of size bytes at off, applied or refused.
 fn apply c ref Caps, k int, r RecordHead, v view byte, off int, size int = {
-  if r.kind == RECORD_NODE_PUT then {
+  if r.kind == scene.RECORD_NODE_PUT then {
     if size < 112 then {
-      refuse c k REFUSED_RECORD r.seq REASON_TEXT
+      refuse c k scene.REFUSED_RECORD r.seq REASON_TEXT
       return
     }
     let n = try decode SNode v[off..off + 112]
     if 112 + int n.textsize > size then {
-      refuse c k REFUSED_RECORD r.seq REASON_TEXT
+      refuse c k scene.REFUSED_RECORD r.seq REASON_TEXT
       return
     }
     let reason = put c k n v (off + 112)
-    if reason != 0 then refuse c k REFUSED_RECORD r.seq reason
+    if reason != 0 then refuse c k scene.REFUSED_RECORD r.seq reason
     return
   }
-  if r.kind == RECORD_NODE_DELETE then {
+  if r.kind == scene.RECORD_NODE_DELETE then {
     if size < 4 then {
-      refuse c k REFUSED_RECORD r.seq REASON_TEXT
+      refuse c k scene.REFUSED_RECORD r.seq REASON_TEXT
       return
     }
-    if delete k (load u32 v off) != 0 then refuse c k REFUSED_RECORD r.seq REASON_ID
+    if delete k (load u32 v off) != 0 then refuse c k scene.REFUSED_RECORD r.seq REASON_ID
     return
   }
-  if r.kind == RECORD_PAD then return
-  refuse c k REFUSED_RECORD r.seq REASON_KIND
+  if r.kind == scene.RECORD_PAD then return
+  refuse c k scene.REFUSED_RECORD r.seq REASON_KIND
 }
 
 -- ---- The tree ----
@@ -1385,7 +1340,7 @@ fn link k int, id u32 = {
 fn depthof k int, id u32 -> int = {
   var d = 0
   var a = id
-  while a != 0 && d <= DEPTH_MAX {
+  while a != 0 && d <= scene.DEPTH_MAX {
     d = d + 1
     a = nodes[node k a].n.parent
   }
@@ -1453,45 +1408,45 @@ fn same a arr 32 byte, b arr 32 byte -> bool = {
 -- refused for, the tree untouched.
 fn put c ref Caps, k int, r SNode, v view byte, textat int -> u32 = {
   if r.id == 0 || int r.id > NODES then return REASON_ID
-  if r.kind != NODE_GROUP && r.kind != NODE_RECT && r.kind != NODE_IMAGE && r.kind != NODE_TEXT && r.kind != NODE_CELL then return REASON_KIND
-  if r.kind != NODE_CELL && r.cell != 0 then return REASON_KIND
-  if r.kind == NODE_CELL then {
+  if r.kind != scene.NODE_GROUP && r.kind != scene.NODE_RECT && r.kind != scene.NODE_IMAGE && r.kind != scene.NODE_TEXT && r.kind != scene.NODE_CELL then return REASON_KIND
+  if r.kind != scene.NODE_CELL && r.cell != 0 then return REASON_KIND
+  if r.kind == scene.NODE_CELL then {
     let reason = cellcheck k r
     if reason != 0 then return reason
   }
   var resource = 0
-  if r.kind == NODE_IMAGE then {
+  if r.kind == scene.NODE_IMAGE then {
     let ri = resourceof r.resource
-    if ri < 0 || !resources[ri].sent[k] || resources[ri].r.kind != RESOURCE_IMAGE then return REASON_RESOURCE
+    if ri < 0 || !resources[ri].sent[k] || resources[ri].r.kind != scene.RESOURCE_IMAGE then return REASON_RESOURCE
     let rw = resources[ri].r.w
     let rh = resources[ri].r.h
     if r.srcw == 0 || r.srch == 0 || r.srcw > rw || r.srch > rh || r.srcx > rw - r.srcw || r.srcy > rh - r.srch then return REASON_SOURCE
     resource = ri + 1
   }
-  if r.kind == NODE_TEXT then {
+  if r.kind == scene.NODE_TEXT then {
     let ri = resourceof r.resource
-    if ri < 0 || !resources[ri].sent[k] || resources[ri].r.kind != RESOURCE_FONT then return REASON_RESOURCE
+    if ri < 0 || !resources[ri].sent[k] || resources[ri].r.kind != scene.RESOURCE_FONT then return REASON_RESOURCE
     resource = ri + 1
   }
-  if r.flags & (0xFFFFFFFF ^ (NODE_ANIMATE | NODE_INPUT | NODE_SCROLL | NODE_DIM)) != 0 || r.easing > EASE_OUT then return REASON_KIND
-  if r.flags & NODE_DIM != 0 && r.kind != NODE_CELL then return REASON_KIND
-  if int r.textsize > TEXT_MAX || r.kind != NODE_TEXT && r.textsize != 0 then return REASON_TEXT
-  if r.flags & NODE_SCROLL != 0 && (r.kind != NODE_GROUP || r.w == 0 || r.h == 0) then return REASON_KIND
+  if r.flags & (0xFFFFFFFF ^ (scene.NODE_ANIMATE | scene.NODE_INPUT | scene.NODE_SCROLL | scene.NODE_DIM)) != 0 || r.easing > scene.EASE_OUT then return REASON_KIND
+  if r.flags & scene.NODE_DIM != 0 && r.kind != scene.NODE_CELL then return REASON_KIND
+  if int r.textsize > TEXT_MAX || r.kind != scene.NODE_TEXT && r.textsize != 0 then return REASON_TEXT
+  if r.flags & scene.NODE_SCROLL != 0 && (r.kind != scene.NODE_GROUP || r.w == 0 || r.h == 0) then return REASON_KIND
   if r.parent == r.id || r.parent != 0 && nodeof k r.parent < 0 then return REASON_PARENT
-  if r.parent != 0 && nodes[node k r.parent].n.kind == NODE_CELL then return REASON_PARENT
+  if r.parent != 0 && nodes[node k r.parent].n.kind == scene.NODE_CELL then return REASON_PARENT
   var steps = 0
   var a = r.parent
   while a != 0 {
     steps = steps + 1
-    if a == r.id || steps > DEPTH_MAX then return REASON_PARENT
+    if a == r.id || steps > scene.DEPTH_MAX then return REASON_PARENT
     a = nodes[node k a].n.parent
   }
   let i = node k r.id
   let below = if nodes[i].used then heightof k r.id else 1
-  if depthof k r.parent + below > DEPTH_MAX then return REASON_PARENT
+  if depthof k r.parent + below > scene.DEPTH_MAX then return REASON_PARENT
   if nodes[i].used then unlink k r.id
   let frames = (u64 r.duration * 1000000 + mode.period - 1) / mode.period
-  if nodes[i].used && r.flags & NODE_ANIMATE != 0 && frames != 0 then {
+  if nodes[i].used && r.flags & scene.NODE_ANIMATE != 0 && frames != 0 then {
     nodes[i].fromx = nodes[i].curx
     nodes[i].fromy = nodes[i].cury
     nodes[i].fromsx = nodes[i].cursx
@@ -1522,7 +1477,7 @@ fn cellcheck k int, r SNode -> u32 = {
   if k != home || r.cell == clients[k].cell then return REASON_CELL
   for j in 0..NODES {
     let o = k * NODES + j
-    if j + 1 != int r.id && nodes[o].used && nodes[o].n.kind == NODE_CELL && nodes[o].n.cell == r.cell then return REASON_CELL
+    if j + 1 != int r.id && nodes[o].used && nodes[o].n.kind == scene.NODE_CELL && nodes[o].n.cell == r.cell then return REASON_CELL
   }
   if nodes[node k r.id].used && nodes[node k r.id].firstchild != 0 then return REASON_PARENT
   0
@@ -1541,11 +1496,11 @@ fn delete k int, id u32 -> u32 = {
 -- REASON_ it is refused for.
 fn resourcecheck r Resource -> u32 = {
   if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w == 0 || r.h == 0 || r.w > IMAGE_SIDE_MAX || r.h > IMAGE_SIDE_MAX || r.size != u64 r.w * u64 r.h * 4 || r.reserved != 0 then return REASON_KIND
-  if r.kind == RESOURCE_IMAGE then {
+  if r.kind == scene.RESOURCE_IMAGE then {
     if r.cellw != 0 || r.cellh != 0 || r.first != 0 || r.count != 0 then return REASON_KIND
     return 0
   }
-  if r.kind == RESOURCE_FONT then {
+  if r.kind == scene.RESOURCE_FONT then {
     if r.cellw == 0 || r.cellh == 0 || r.count == 0 || r.cellw > r.w || r.count > r.w || r.cellw * r.count != r.w || r.cellh != r.h then return REASON_KIND
     return 0
   }
@@ -1559,7 +1514,7 @@ fn resource c ref Caps, k int, w ref Fwd = {
   if let h = w.m.object then {
     let reason = resourcecheck r
     if reason != 0 then {
-      refuse c k REFUSED_RESOURCE 0 reason
+      refuse c k scene.REFUSED_RESOURCE 0 reason
       return
     }
     if let v = map h then {
@@ -1569,7 +1524,7 @@ fn resource c ref Caps, k int, w ref Fwd = {
       }
     }
   }
-  refuse c k REFUSED_RESOURCE 0 REASON_KIND
+  refuse c k scene.REFUSED_RESOURCE 0 REASON_KIND
 }
 
 -- A resource's object o, mapped: its bytes hashed and the hash checked
@@ -1584,7 +1539,7 @@ fn hold c ref Caps, k int, r Resource, o Mapped = {
   print "compositor: cell " clients[k].cell " resource " (hex16 r.hash)
   if !same hash r.hash then {
     print ": the bytes do not hash to the name, refused\n"
-    refuse c k REFUSED_RESOURCE 0 REASON_HASH
+    refuse c k scene.REFUSED_RESOURCE 0 REASON_HASH
     return
   }
   let held = resourceof hash
@@ -1594,7 +1549,7 @@ fn hold c ref Caps, k int, r Resource, o Mapped = {
   }
   if resourcecaps == RESOURCES || clients[k].held + r.size > RESOURCE_SIZE_MAX then {
     print ": no room, refused\n"
-    refuse c k REFUSED_RESOURCE 0 REASON_FULL
+    refuse c k scene.REFUSED_RESOURCE 0 REASON_FULL
     return
   }
   if held >= 0 then {
@@ -1615,7 +1570,7 @@ fn hold c ref Caps, k int, r Resource, o Mapped = {
     resourcecaps = resourcecaps + 1
     resourcesheld = resourcesheld + 1
     clients[k].held = clients[k].held + r.size
-    if r.kind == RESOURCE_IMAGE then print ": an image " else print ": a font "
+    if r.kind == scene.RESOURCE_IMAGE then print ": an image " else print ": a font "
     print r.w "x" r.h ", hashed in " took " us\n"
   }
 }
@@ -1694,7 +1649,7 @@ fn codepoint i int, b int -> u32, int = {
 const CURSOR str = "#          ##         #.#        #..#       #...#      #....#     #.....#    #......#   #.......#  #........# #.....######..#..#    #.# #..#   ##  #..#   #    #..#       #..#        ##                                "
 
 -- Where t of the motion is, in 16.16: linear, or ease-out, 1 - (1 - t)^2.
-fn eased easing u32, t int -> int = if easing == EASE_OUT then 65536 - (65536 - t) * (65536 - t) / 65536 else t
+fn eased easing u32, t int -> int = if easing == scene.EASE_OUT then 65536 - (65536 - t) * (65536 - t) / 65536 else t
 
 fn between a i32, b i32, e int -> i32 = i32 (int a + (int b - int a) * e / 65536)
 
@@ -1724,9 +1679,9 @@ fn advance k int, f int = {
 -- ---- Input (docs/m5.md 4) ----
 
 -- The width of a node for the hit test: text by its glyphs' cells.
-fn hitw i int -> int = if nodes[i].n.kind == NODE_TEXT then int nodes[i].n.textsize * int resources[int nodes[i].resource - 1].r.cellw else int nodes[i].n.w
+fn hitw i int -> int = if nodes[i].n.kind == scene.NODE_TEXT then int nodes[i].n.textsize * int resources[int nodes[i].resource - 1].r.cellw else int nodes[i].n.w
 
-fn hith i int -> int = if nodes[i].n.kind == NODE_TEXT then int resources[int nodes[i].resource - 1].r.cellh else int nodes[i].n.h
+fn hith i int -> int = if nodes[i].n.kind == scene.NODE_TEXT then int resources[int nodes[i].resource - 1].r.cellh else int nodes[i].n.h
 
 -- The topmost node under (x, y) that takes input, and its origin: the
 -- last such hit in drawing order, through the clips; none when there is
@@ -1749,7 +1704,7 @@ fn hittest x int, y int -> Hit = {
     let i = node e.slot (u32 e.id)
     let nx = e.ox + int nodes[i].curx
     let ny = e.oy + int nodes[i].cury
-    let input = e.input || nodes[i].n.flags & NODE_INPUT != 0
+    let input = e.input || nodes[i].n.flags & scene.NODE_INPUT != 0
     let w = hitw i
     let hh = hith i
     if input && x >= nx && y >= ny && x < nx + w && y < ny + hh && x >= e.k.x0 && x < e.k.x1 && y >= e.k.y0 && y < e.k.y1 then h = Hit { e.slot, u32 e.id, nx, ny }
@@ -1757,13 +1712,13 @@ fn hittest x int, y int -> Hit = {
     next.id = nodes[i].nextsibling
     walks[sp] = next
     sp = sp + 1
-    if nodes[i].n.kind == NODE_GROUP then {
+    if nodes[i].n.kind == scene.NODE_GROUP then {
       var cl = e.k
       if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl nx ny (int nodes[i].n.w) (int nodes[i].n.h)
       walks[sp] = Walk { id = nodes[i].firstchild, ox = nx + int nodes[i].cursx, oy = ny + int nodes[i].cursy, k = cl, input = input, slot = e.slot }
       sp = sp + 1
     }
-    if nodes[i].n.kind == NODE_CELL then {
+    if nodes[i].n.kind == scene.NODE_CELL then {
       let s = embedded e.slot (u32 e.id)
       let b = clipto e.k nx ny w hh
       if s >= 0 && x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1 then {
@@ -1803,7 +1758,7 @@ fn scrolltest x int, y int, axis u32 -> int, u32 = {
     next.id = nodes[i].nextsibling
     walks[sp] = next
     sp = sp + 1
-    if nodes[i].n.kind == NODE_CELL then {
+    if nodes[i].n.kind == scene.NODE_CELL then {
       let s = embedded e.slot (u32 e.id)
       let b = clipto e.k nx ny (int nodes[i].n.w) (int nodes[i].n.h)
       if s >= 0 && x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1 then {
@@ -1814,11 +1769,11 @@ fn scrolltest x int, y int, axis u32 -> int, u32 = {
         sp = sp + 1
       }
     }
-    if nodes[i].n.kind != NODE_GROUP then continue
+    if nodes[i].n.kind != scene.NODE_GROUP then continue
     var cl = e.k
     if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl nx ny (int nodes[i].n.w) (int nodes[i].n.h)
     let along = if axis == 0 then nodes[i].n.srch > nodes[i].n.h else nodes[i].n.srcw > nodes[i].n.w
-    if nodes[i].n.flags & NODE_SCROLL != 0 && along && x >= cl.x0 && x < cl.x1 && y >= cl.y0 && y < cl.y1 && e.depth >= bestdepth then {
+    if nodes[i].n.flags & scene.NODE_SCROLL != 0 && along && x >= cl.x0 && x < cl.x1 && y >= cl.y0 && y < cl.y1 && e.depth >= bestdepth then {
       best = e.slot
       bestnode = u32 e.id
       bestdepth = e.depth
@@ -1843,7 +1798,7 @@ fn wheel c ref Caps, k int, id u32, axis u32, delta int = {
   if axis == 0 then nodes[i].cursy = wrap got else nodes[i].cursx = wrap got
   nodes[i].moving = false
   dirty = true
-  tellinput c k (encode Scrolled { kind = MSG_SCROLLED, node = id, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy })
+  tellinput c k (encode Scrolled { kind = scene.KIND_SCROLLED, node = id, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy })
 }
 
 -- A wheel record's pixels of the screen as units of the display, at
@@ -1863,18 +1818,18 @@ fn samehit a Hit, b Hit -> bool = a.slot == b.slot && a.node == b.node
 -- node under it does, after a leave and an enter when it is another.
 fn moved c ref Caps, time u64 = {
   if grab.slot >= 0 then {
-    pointer c grab POINTER_MOVE 0 0 time
+    pointer c grab scene.POINTER_MOVE 0 0 time
     return
   }
   let t0 = ticks ()
   let h = hittest pointerx pointery
   add hitus (us (ticks () - t0))
   if !samehit h target then {
-    pointer c target POINTER_LEAVE 0 0 time
+    pointer c target scene.POINTER_LEAVE 0 0 time
     target = h
-    pointer c target POINTER_ENTER 0 0 time
+    pointer c target scene.POINTER_ENTER 0 0 time
   } else target = h
-  pointer c target POINTER_MOVE 0 0 time
+  pointer c target scene.POINTER_MOVE 0 0 time
 }
 
 -- Command with = (and so +, its shift) raises the display's scale a
@@ -1894,10 +1849,10 @@ fn scalekey c ref Caps, r Record -> bool = {
     return true
   }
   if r.value == 1 then {
-    if modifiers & MOD_META == 0 then return false
+    if modifiers & scene.MOD_META == 0 then return false
     scaledown = scaledown | bit
   } else if scaledown & bit == 0 then return false
-  if modifiers & MOD_META == 0 then return true
+  if modifiers & scene.MOD_META == 0 then return true
   let to = if bit == 1 then min (halves + 1) HALVES_MAX else max (halves - 1) HALVES_MIN
   if to != halves then rescale c to r.time
   true
@@ -1933,13 +1888,13 @@ fn rescale c ref Caps, to int, time u64 = {
 
 fn pointer c ref Caps, h Hit, what u32, button u32, value i32, time u64 = {
   if h.slot < 0 then return
-  tellinput c h.slot (encode Pointer { kind = MSG_POINTER, what = what, node = h.node, button = button, x = wrap (pointerx - h.ox), y = wrap (pointery - h.oy), value = value, buttons = buttonsheld, time = time })
+  tellinput c h.slot (encode Pointer { kind = scene.KIND_POINTER, what = what, node = h.node, button = button, x = wrap (pointerx - h.ox), y = wrap (pointery - h.oy), value = value, buttons = buttonsheld, time = time })
 }
 
 -- The modifiers from the keys held: the kernel's codes for the shifts,
 -- controls, alts and metas.
 fn modifier code u32, down bool = {
-  let bit = if code == 42 || code == 54 then MOD_SHIFT else if code == 29 || code == 97 then MOD_CTRL else if code == 56 || code == 100 then MOD_ALT else if code == 125 || code == 126 then MOD_META else 0
+  let bit = if code == 42 || code == 54 then scene.MOD_SHIFT else if code == 29 || code == 97 then scene.MOD_CTRL else if code == 56 || code == 100 then scene.MOD_ALT else if code == 125 || code == 126 then scene.MOD_META else 0
   if down then modifiers = modifiers | bit else modifiers = modifiers & (0xFFFFFFFF ^ bit)
 }
 
@@ -1961,7 +1916,7 @@ fn oninput c ref Caps, r Record = {
     return
   }
   if r.kind == INPUT_BUTTON then {
-    if r.code < BUTTON_LEFT || r.code > BUTTON_RIGHT then fail "a button that is not one"
+    if r.code < scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then fail "a button that is not one"
     if r.value != 0 then {
       buttonsheld = buttonsheld | u32 1 << r.code
       if grab.slot < 0 then {
@@ -1972,10 +1927,10 @@ fn oninput c ref Caps, r Record = {
         focus = grab
         keyswanted = false
       }
-      pointer c grab POINTER_DOWN r.code 0 r.time
+      pointer c grab scene.POINTER_DOWN r.code 0 r.time
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
-      pointer c grab POINTER_UP r.code 0 r.time
+      pointer c grab scene.POINTER_UP r.code 0 r.time
       if buttonsheld == 0 then grab = Hit { slot = -1 }
     }
     return
@@ -1991,14 +1946,14 @@ fn oninput c ref Caps, r Record = {
       return
     }
     let h = if grab.slot >= 0 then grab else target
-    pointer c h POINTER_WHEEL r.code (wrap units) r.time
+    pointer c h scene.POINTER_WHEEL r.code (wrap units) r.time
     return
   }
   if r.kind == INPUT_KEY then {
     modifier r.code (r.value != 0)
     if scalekey c r then return
     if focus.slot < 0 || home >= 0 && focus.slot != home && shownby[focus.slot] == 0 then return
-    tellinput c focus.slot (encode Key { kind = MSG_KEY, node = focus.node, code = r.code, value = u32 r.value, modifiers = modifiers, time = r.time })
+    tellinput c focus.slot (encode Key { kind = scene.KIND_KEY, node = focus.node, code = r.code, value = u32 r.value, modifiers = modifiers, time = r.time })
     return
   }
   fail "an input record of no kind"
@@ -2024,7 +1979,7 @@ fn onframe c ref Caps, f Shown = {
       clients[k].inframe = false
       clients[k].heard = clients[k].presentin
       clients[k].presentin = false
-      tell c k (encode Frame { kind = MSG_FRAME, frame = f.frame, shown = f.when, period = f.period, composite = u64 framecompositens, tail = clients[k].tail }) "a frame message"
+      tell c k (encode Frame { kind = scene.KIND_FRAME, frame = f.frame, shown = f.when, period = f.period, composite = u64 framecompositens, tail = clients[k].tail }) "a frame message"
     }
   }
 }
@@ -2142,8 +2097,8 @@ fn treeclient v view byte, k int, tile Clip, tileno u32 = {
     let i = node e.slot (u32 e.id)
     let x = e.ox + int nodes[i].curx
     let y = e.oy + int nodes[i].cury
-    let w = if nodes[i].n.kind == NODE_TEXT && nodes[i].resource != 0 then hitw i else int nodes[i].n.w
-    let h = if nodes[i].n.kind == NODE_TEXT && nodes[i].resource != 0 then hith i else int nodes[i].n.h
+    let w = if nodes[i].n.kind == scene.NODE_TEXT && nodes[i].resource != 0 then hitw i else int nodes[i].n.w
+    let h = if nodes[i].n.kind == scene.NODE_TEXT && nodes[i].resource != 0 then hith i else int nodes[i].n.h
     if treecount < TREE_NODES_MAX then {
       var tr = TreeNode { cell = clients[e.slot].cell, tile = tileno, x = wrap x, y = wrap y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
       let vx0 = max x e.k.x0
@@ -2164,13 +2119,13 @@ fn treeclient v view byte, k int, tile Clip, tileno u32 = {
     next.id = nodes[i].nextsibling
     walks[sp] = next
     sp = sp + 1
-    if nodes[i].n.kind == NODE_GROUP then {
+    if nodes[i].n.kind == scene.NODE_GROUP then {
       var cl = e.k
       if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h)
       walks[sp] = Walk { id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl, depth = e.depth + 1, slot = e.slot }
       sp = sp + 1
     }
-    if nodes[i].n.kind == NODE_CELL then {
+    if nodes[i].n.kind == scene.NODE_CELL then {
       let s = embedded e.slot (u32 e.id)
       if s >= 0 then {
         walks[sp] = Walk { id = clients[s].rootfirst, ox = x, oy = y, k = clipto e.k x y w h, depth = e.depth + 1, slot = s }
