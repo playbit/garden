@@ -1,21 +1,21 @@
 # The store, version 3: objects as hash trees
 
-Status: plan. Steps 1 and 2 of section 9 and the step after them are
-built: the core, `lib/ostore.c`, with its model test; `sv` on it,
-`sv/store.c` embedding the core; and the first limits lifted, the table
-of objects a tree. Version 2 is gone, and [docs/store.md](store.md) is
-version 3's contract. Section 10 lists the decisions and says which are
-Rasmus's and which are this plan's own, which a step that finds a
-reason changes here, in its pull request; section 11 says what step 2
-changed of the mechanism and why; section 12 is a debt the limits' step
-took on, and the way out of it; section 13 is step 3's note, its shapes
-and numbers settled before any code, with decisions 22 to 30. Of step
-3's three changes the first, 3a, is built: the core deletes, and `sv`
-does not ask it to yet.
+Garden runs version 3. Steps 0–2, the limits increase, and steps 3a and
+3b have shipped. The core can delete objects and reclaim their trees.
+Cells create and open objects through an owner. A commit gives a new
+object its persistent lifetime, and `sv` reclaims it if its last
+capability goes first or it is still new at the next boot. [Store format](store.md) · [Ownership and birth tests](../tests/owner.c)
 
-This file is a plan, in the tree while version 3 is being built: each
-step lifts what it ships into the permanent documents, and the last
-step removes the file.
+Two implementation steps remain. **3c** adds a delete list to a cell's
+commit so a root rewrite can retire the previous object atomically and
+`sv` can retire temporary forks. **4** returns disk pages freed by
+key-value compaction. Section 9 tracks both. Section 12 records the
+separate work needed to exceed 64 GiB or 16,382 objects, and section 13
+records the design and acceptance criteria for 3c. A move between owners
+waits for the ownership decision in language step A8f.
+
+Sections 1–7 describe the version 3 design against its version 2
+baseline. Sections 10–11 record the decisions and implementation changes.
 
 ## Goal
 
@@ -38,7 +38,7 @@ What the store has to do:
    changed.
 4. A hash that names an object's state and checks it by the page: the
    hypercell's revision vector (docs/hypercell.md 2) and a fetch by
-   hash need it, and a space has none today.
+   hash need it. Version 3 stores the top hash in the object record.
 5. A committed state pinned for a reader while the writer goes on, and
    an object cloned without copying it.
 6. One owner an object, so that deleting an owner deletes what it
@@ -456,10 +456,9 @@ sequenceDiagram
 
 ## 8) What the rest of the system sees
 
-- **`cell/sys.h`** does not change before step 3, which adds an owner
-  to the create and to the open, and a list of objects to delete to the
-  commit (section 13). A move of an object to another owner waits for
-  the program that first needs one.
+- **`cell/sys.h`.** Step 3b added the owner to create and open. A cell's
+  `COMMIT` still takes one list of spaces to commit. Step 3c adds the
+  delete list (section 13).
 - **`lib/kv.c`** does not change its pages. Its dead pages are live
   bytes to `sv`, and a compaction does not zero the blocks it frees
   (docs/kv.md 4), so a table holds on the drive every page it ever
@@ -474,7 +473,7 @@ sequenceDiagram
 
 ## 9) Order of work
 
-Nothing is released, so a step may change the format again.
+Changes to stored bytes follow the [compatibility contract](store.md).
 
 | step | what | state |
 |---|---|---|
@@ -485,8 +484,8 @@ Nothing is released, so a step may change the format again.
 | 3a | the core: an owner, a birth, a delete and its walk, with the model test; `sv` unchanged | done (section 13) |
 | 3b | `sv` and `cell/sys.h`: an object made under an owner, opened through it and born at a commit | done (section 13; docs/measurements/store-owner.md) |
 | 3c | `cell/sys.h`: a commit deletes; the rewrite of a root's object and `fork=` delete what they leave | not started |
-| | a move to another owner, with `obj T` (docs/lang_plan.md, A8f) | waits for its caller |
-| 4 | the key-value library gives pages back | not started |
+| | a move to another owner, if `obj T` needs it (docs/lang_plan.md, A8f) | waits for its caller |
+| 4 | return disk pages after KV compaction | open. `kv_compact` marks blocks free in the table's own bitmap. Their old contents still occupy the backing object. |
 
 - **Step 1** is the superblock, the free-space area, nodes, objects 0
   and 1, create, grow, clone, a block's read, a transaction and a
@@ -730,8 +729,10 @@ there.
 **What else it costs.** A drive of more than 64 GiB is used up to
 64 GiB, and its superblock says 64 GiB: raising the limit afterwards
 does not give it the rest, since growing a store is not built
-(section 2). A store cannot hold more than 16,382 objects, and nothing
-deletes one until step 3.
+(section 2). A store can hold 16,382 objects. The 3b walk returns
+records for abandoned new objects. Deleting a committed object from a
+cell needs 3c. The block cache now varies with machine RAM. The device
+bitmap and record tables in `lib/ostore.h` still have fixed limits.
 
 **The way out**, none of which changes the format: the bitmap is on the
 drive as pages hashed one by one under a tree, and the records as
@@ -761,20 +762,19 @@ at the section's end, are Rasmus's, taken on 2026-11-16, 22 to 30 as
 the note proposed them and 31 after 3b's review; the rest follows from
 them.
 
-What is wrong today, each with where it is said:
+Step 3b addressed two of the original problems. Opening a space now
+requires a capability to its owner. Only the registered replicator can
+open one by id alone. An interrupted start can leave a new root object
+only until its last handle drops or the store reopens. [Space ABI](../cell/sys.h)
 
-- Any cell that learns or derives an object's id opens it with WRITE
-  (`SYS_OP_SPACE_OPEN`; docs/lang.md 3, "What an object is trusted
-  with").
-- The object a start makes for a root exists before the commit that
-  names it. A start that ends between the two leaves an object nothing
-  names, and so does every development start that drops a root and
-  commits nothing (`lang/croot.c`, `g_obj_make`).
+The outstanding cases for 3c and its callers are below.
+
 - A rewrite of a root's object leaves the old one (docs/store.md, "A
   persistent root's object").
 - `fork=` leaves two forks a boot, and the sixteenth boot ends `sv`
   (sv/space.c, `boot_space`).
-- A record is never given back, and the core holds 16,382 (section 12).
+- Each superseded committed object continues to consume a record and
+  its pages (section 12).
 - `obj T` needs a field's object deleted with the commit that
   overwrites the field (docs/lang.md 3; docs/lang_plan.md, A8f).
 
@@ -819,16 +819,17 @@ flowchart TB
 
 ### `cell/sys.h`
 
-High blast radius: the ABI, and what a cell may open.
+3b shipped the create, open and inspector rows below. The second list
+in the commit row is the proposed 3c ABI.
 
-| | today | with step 3 |
+| | before step 3 | with step 3 |
 |---|---|---|
 | `SYS_OP_SPACE_CREATE` | a = blocks, b = flags, c = IPA of the id `sv` fills | d = a handle of the owner, a space, with WRITE. The object is new. `SYS_E_INVALID` for no handle or one that is no space's, `SYS_E_RIGHTS` without WRITE |
 | `SYS_OP_SPACE_OPEN` | a, b = the id; READ and WRITE, to any cell | a = a handle of the owner, b, c = the id. The new handle has the owner handle's rights. `SYS_E_INVALID` when no object has the id and when its owner is another, one answer for both, so that an id tells nothing. a = 0 is the replicator's alone, by today's rules (docs/kvr.md 2) |
 | `SYS_OP_COMMIT` | a = IPA of the handles, b = their count, 1 to 64 | b = 0 to 64; c = IPA of the handles to delete, d = their count, 0 to `SYS_TX_DELETES_MAX`, 16; b + d at least 1 |
 | `struct sys_inspect_space` | `reserved[2]` | `owner[2]`, the owner's id or zero; `flags` gains `SYS_SPACE_NEW` 0x2 and `SYS_SPACE_DELETING` 0x4, which a create refuses; `flags` 32 bits and `index`, the space's number, in the other 32; a listing passes a record given back and pages by the last record's index, as the cells' does |
 
-A commit's deletes:
+Step 3c's proposed commit semantics follow.
 
 - Each is a handle with WRITE (`SYS_E_RIGHTS`) of an object that has an
   owner (`SYS_E_INVALID`: what `sv` made, a heap, a default store, a
@@ -1039,10 +1040,10 @@ sequenceDiagram
 - **Held** is `sv` having an object for the space: a capability in a
   cell's table or in a message in transit (docs/mailbox.md 2).
 - **A watcher holds.** The replicator's watch of a store is a
-  capability. Its scan skips a space whose inspection says new or
-  being deleted. It closes its watch of one being deleted with 3c, the
-  first step that deletes a born space (decision 31). Nothing it watches
-  can be deleted until a table can (below).
+  capability. When only the watch remains, `sv` discards a dead cell's
+  uncommitted writes. The committed space survives. The scan skips a space
+  whose inspection says new or being deleted. Step 3c must close the
+  watch when a committed space is being deleted (decision 31).
 - **A person reads it**: `garden spaces` shows each object's owner and
   whether it is new or being deleted, and `sv`'s store line at a run's
   end counts the records on the dying list.
@@ -1114,14 +1115,9 @@ Where building 3b changed the note:
 ### In three changes
 
 **3a, the core.** Built. `lib/ostore.c`, `lib/ostore.h` and
-`lib/test/ostore_test.c`. `sv` gives no owner and no flag, runs no step
-and answers "held" to every question, so nothing on a drive changes,
-and docs/store.md is as it was until 3b. The core opens a store with an
-owner, a record that is new, being deleted or given back, which a later
-`sv` writes and this one would end at or keep for good, so `sv` refuses
-such a store at its open (sv/store.c, `store_runnable`), as the open
-before 3a refused it, and docs/store.md stays true of it. 3b runs such a
-store and took the refusal out.
+`lib/test/ostore_test.c`. At this step only the model test exercised
+owners, births, deletes and the walk. The supervisor still refused to
+open a store containing those records. Step 3b removed that restriction.
 
 - **Observable:** every `make` runs the model test, whose model gained
   owners, births, deletes and a set of held records: random operations
@@ -1214,7 +1210,7 @@ checks as it checks those that are not; the table's count in
   3b's review had one cell's loop of 6,000 a second refuse another's
   create 2.4 s in, the walk giving back about 1,150 records a second.
 
-**3c, the delete.** High blast radius: `cell/sys.h`.
+**3c, the delete.** Open. Changes the commit ABI in `cell/sys.h`.
 
 - **Builds:** the commit's second list and `sv`'s wait for room; the
   runtime's commit with deletes; the old object of a rewritten root,
@@ -1235,9 +1231,9 @@ checks as it checks those that are not; the table's count in
   back, of an object of one page, of 1 GiB written whole and of 1 GiB
   written as pages; a step's time under `sv`'s lock; `tests/stall`'s
   round trips beside a walk; an open with 1,000 records on the list.
-- **Deletes:** the sentences that say nothing deletes, in
-  docs/lang.md 3, docs/store.md and AGENTS.md 4, and `sv`'s message at
-  the sixteenth fork.
+- **Updates:** the root rewrite behavior in docs/lang.md and docs/store.md
+  and the `fork=` recipe in docs/running.md. The sixteenth boot on the
+  same store must succeed.
 
 ### What waits, each for its caller
 
@@ -1250,8 +1246,11 @@ checks as it checks those that are not; the table's count in
   through init, with the tool that first offers it.
 - **One capability with WRITE an object.** An open gives WRITE to
   whoever holds the owner with WRITE, each time it is asked, and `sv`
-  gives one heap to every cell of a binary. A namespace's one writer
-  is the language's rule (docs/lang.md 3), not this step's.
+  gives one heap to every cell of a binary. For G programs with
+  persistent roots, `SYS_BINARY_ONE_WRITER` already prevents a second
+  start while another non-replicator holds WRITE on the default store.
+  General exclusive WRITE on each object remains a separate question.
+  [Persistent roots](lang.md#persistent-roots)
 - **An object made smaller**, and the index's buckets merged.
 
 ### Decisions

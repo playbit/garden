@@ -1,33 +1,16 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification; steps S1 to S3, L1 to L5 and G1 of its plan are built: init
-(section 8, but for the root function in the language), the binary cache
-with start by hash, the boot space, restart and the way back
-(section 9, with a root that is an `sv`, an init and a line of hashes
-until the root is a function), namespaces and files (section 2, but
-for the `binary` kind; docs/lang.md 2, "Namespaces and files", states
-what is built), the two hashes (section 3, but for the programs a
-program starts; [The two hashes](lang.md#the-two-hashes)), the full name with
-its `@` as the language's (section 2; L3a), the graph on the Mac
-(sections 4 to 7 but `build`, the merge of section 5
-among it, on the Mac; [The source graph](lang.md#the-source-graph) states what
-is built, and docs/store.md, "The source graph", holds its bytes), whose check, `list`, `show` and `find`
-also read a directory ([Reading and checking](lang.md#reading-and-checking)),
-and programs as values and the app index on the Mac
-(section 11 and the `apps` of section 6, but what an instance does with
-them, which is G3's; docs/lang.md 2 states `prog`, named types and
-constants of a record), and the source cell: section 6's operations but
-`build` in a cell of an instance, through the gateway and
-`garden src`, with the refs' meeting of section 5 and the mirror of
-section 7. Nothing else is. It replaces step A10 of
-[docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
-cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
-the roles that `compositor=`, `gateway=`, `replicator=` and `peer=` gave
-(docs/m4.md, docs/m6.md, docs/kvr.md, docs/kvts.md). The order of work,
-and its state, is in [docs/source_plan.md](source_plan.md). This file is
-a specification whose steps are still landing: each step lifts what it
-ships into the permanent documents, and the file goes with the last.
-Section 13 lists the decisions.
+Init, the binary cache, boot slots and fallback are in use. The G compiler
+and the source cell implement namespaces, text and code hashes, the graph,
+merge and the app index. A linked pair of instances can exchange graph
+changes. Home and the Mac tools can already build a G program at a ref or
+session by exporting the tree to the Mac SDK and pushing the resulting
+binary. Init starts it by the hash of its binary bytes.
+
+Sections 8–11 also specify work ahead of that implementation. A build
+requested by the source cell, a cache keyed by program and toolchain,
+and booting a root function written in G remain open. The plan records
+which acceptance criteria are still outstanding. [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -1144,11 +1127,11 @@ flowchart LR
   order of the full names, `tests.clicker.APP <the program's hash>
   Clicker -- Twelve rects that turn on and off at a click`, and `lang
   apps <directory>` the same of a directory, by the scan. In an
-  instance `garden src apps` prints it, and `garden_apps` with an `instance`
-  gives an agent what that instance can start; without an instance the
-  tool lists the repository as it does today, which is where a program
-  not yet imported and every C program are found.
-- **Starting.** What the list gives is started by its hash as a
+  instance `garden src apps <ref>` prints the index for that ref.
+  Standalone and graph-only MCP sessions answer `garden_apps` from the
+  instance's index at `main`. The ordinary repository server lists local
+  apps. [MCP implementation](../host/macos/cli/mcp.swift)
+- **Starting (G3 design).** What the list gives is started by its hash as a
   compositor's client, `start hash label` of section 9, since the list
   holds clients alone. A program with no record is started by its hash,
   or by its full name: `hash name` (section 6) and then the same
@@ -1242,14 +1225,14 @@ step:
     and so does a C program. An `App` that names a program of another
     endpoint type is refused by the checker. Met on the Mac in L5, in
     `lang/test.sh`: `src/` imported into a graph lists
-    `tests.clicker.APP` alone, `tests.hello` in no list, with `lang
+    `tests.clicker.APP` alongside the other app records, with `lang
     hash`'s code hash of `tests.clicker.main`; that function edited and
     committed changes the hash in the line and nothing else, its about
     edited changes the line and not the hash; and a constant of a record
     of `App`'s fields that names a program of no endpoint, a `prog arr
-    byte`, for its `prog Msg` is `E008` (lang/test/err_const_app.g). The list
-    of an instance through `garden mcp`, and a start by the hash listed
-    or by a full name, are G3's.
+    byte`, for its `prog Msg` is `E008` (lang/test/err_const_app.g).
+    The instance list is available through standalone and graph-only MCP.
+    Starting by the listed code hash or by a full name remains G3 work.
 
 Open:
 

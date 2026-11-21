@@ -1,5 +1,5 @@
 -- tests.reach: what the home reaches through the gateway
--- (docs/home_plan.md H4; gateway): started as the home it prints the
+-- (docs/home.md 6): started as the home it prints the
 -- instance's cells, pauses each live cell and resumes it by the index and
 -- the incarnation its record gave (cell/sys.h, "Pausing a cell"), has a
 -- stop of each cell it resumed by another incarnation refused, prints the

@@ -1,6 +1,6 @@
 // gen.swift: writes the kit's font and icons as source in the app
-// language, src/ui/font.g and src/ui/icons.g (docs/home.md 5,
-// docs/home_plan.md H1). Run by hand on a Mac, from the repository's root:
+// language, src/ui/font.g and src/ui/icons.g (docs/home.md 5).
+// Run by hand on a Mac, from the repository's root:
 //
 //   swift tools/ui-assets/gen.swift [font=<otf>] [icons=<png>] [list=<txt>] [out=<dir>]
 //

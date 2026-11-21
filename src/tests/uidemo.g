@@ -1,4 +1,4 @@
--- tests.uidemo: the kit alone (docs/home.md 5, docs/home_plan.md H2). A
+-- tests.uidemo: the kit alone (docs/home.md 5). A
 -- compositor client written with ui: a sidebar of twenty rows with icons
 -- and indentation, where a click selects a row; a paragraph wrapped to the
 -- main area's width; a field to type into, whose Enter shows what was

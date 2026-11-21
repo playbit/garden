@@ -10,9 +10,8 @@ The kit, `ui` (src/ui.g, docs/home.md 5), takes a description of the
 window by calls, lays it out in four passes over a flat array of
 elements, makes the scene nodes, gives them their orders, compares each
 with what was last sent and writes a record for each that differs and
-each that went. docs/home_plan.md H2's fifth acceptance point asks that
-a description of 2,000 elements be laid out and reconciled within a
-frame's time, 16.7 ms at 60 Hz.
+each that went. The kit's acceptance target was to lay out and reconcile
+a description of 2,000 elements within one frame, 16.7 ms at 60 Hz.
 
 ## Method
 

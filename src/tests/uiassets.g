@@ -1,5 +1,5 @@
--- tests.uiassets: the kit's font and icons on screen (docs/home_plan.md
--- H1). A compositor client that sends ui.font and ui.icons as resources
+-- tests.uiassets: the kit's font and icons on screen (docs/home.md 5).
+-- A compositor client that sends ui.font and ui.icons as resources
 -- and draws every glyph, white on the dark background and dark on a light
 -- panel, and all of the icons in a grid, black on a light panel and white
 -- on the dark background, each at its size. It presents once and stays

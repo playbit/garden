@@ -1,25 +1,36 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a to A8c, A8g's first change, A11, A12, B1 and B2
-are built; A8e, A8f, A8g's second change, A9, A10, A12b and A12c are
-not.
-[docs/lang.md](lang.md) states the language; this file is the order in
-which it gets built and what each step proves. docs/project.md section 7
-makes it the app language: new apps are written in it, and the C apps
-stay beside their twins until it is stable.
+A1–A7, B1–B2, A8a–A8c, named spawn (the first half of A8g), A11 and
+volatile slices (A12) have shipped. The source graph superseded A10.
+Completed steps record the design and acceptance runs at the time, including
+spellings that later steps replaced. For current syntax and behavior, see the [G specification](lang.md).
+
+Recent changes also shipped newline statement termination, explicitly
+tagged `enum u32` variants with fields, and page reclamation for coroutine
+buffers. An eligible buffer can offer its unused tail while live and
+its whole mapping when it leaves scope. An awaited result keeps the
+storage it needs until copied or discarded. [Semicolons](lang.md#semicolons) · [Enum definitions](lang.md#definitions) · [Data stacks](stacks.md)
+
+| Open step | What remains to demonstrate |
+|---|---|
+| A8e · Namespace binding | A child can read a named snapshot of its parent's committed roots. A spawn diagnoses a missing binding or a write through a read-only binding. Today's named spawn gives the child its own table. |
+| A8f · Owned object fields | A program can create and open an `obj T` field and delete the old object in the commit that replaces it. This needs store step 3c. Whether objects must also move between owners depends on A8f's ownership design. [Store plan](store_plan.md) |
+| A8g · Spawn by program hash | After A8e, spawn a separately built `prog T` with its bindings. Today `prog f` works in an app record and a spawn takes a function in the same binary. |
+| A9 · Raw code | Emit the raw forms and run the first rewritten runtime file. The parser accepts the forms and the emitter reports `E031`. [Raw code](lang.md#raw-code) |
+| A12b · Persistent slices | Store slice elements with a root, validate them on read, reopen them after a boot and exercise schema upgrades and commit limits. |
+| A12c · Slices across cells | Send a record containing slices, reconstruct its borrows on receive and reject a malformed offset. The checker currently rejects slices in both roots and messages with `E024`. [Slices](lang.md#slices) |
 
 ## 1) Decisions the plan rests on
 
 Settled here unless marked as open.
 
-- **The compiler is a Mac tool.** `lang/` is C11 with the host's libc,
-  built by the `Makefile` to `_build/lang`, with `-Wall -Wextra -Werror`, no
+- **The compiler is shared.** The Mac tool uses the host's libc.
+  The Makefile builds `_build/lang` with `-Wall -Wextra -Werror`, no
   third-party code, one arena per compile released at exit, and ASan and
   UBSan on under the tests. It is Tier B (AGENTS.md 2.6): plain code with
-  bounded recursion rather than none. A compiler in the language, running
-  in a toolchain cell, is a later bet (lang.md 7). The directory is
-  `lang/`, the binary `_build/lang`, the source extension `.g`, and the
-  language's working name is glang.
+  bounded recursion. The source cell links the G compiler front end and
+  graph library with the freestanding shim in `lang/cell/`. The Mac
+  tool emits C for the builds people run today. [Source plan, G1 and G2](source_plan.md#where-they-meet)
 - **It emits one C11 file per program** against `cell/`, compiled with the
   cell flags and linked with `cell/*.o` and `cell/cell.ld` as a C app is
   today. The C compiler is trusted. The emitted C has no undefined
@@ -39,26 +50,18 @@ Settled here unless marked as open.
   after building the compiler, so a compiler that fails them builds no app; the run tests
   are binaries, booted together in one `run.sh` since several binaries run as
   several cells.
-- **Channels inside a cell come before the mailbox ABI.** lang.md 4 says
-  one channel kind everywhere, through `sv`, with an in-cell path as an
-  optimization to measure. The build order is the reverse: the scheduler
-  implements channels between coroutines first, with Go's semantics, so
-  the language does not wait on an ABI change; the mailbox then carries
-  the same semantics across cells, and the in-cell path stays as the
-  measured fast path. One semantics, two steps.
+- **Channels start inside a cell.** The scheduler handles local channels.
+  Passing an endpoint to another cell promotes the channel to a supervisor
+  mailbox. [Channels across cells](lang.md#channels-across-cells)
 - **`raw` comes last, with a caller.** The `raw` subset (lang.md 2) lands
   when the first file of `cell/` is rewritten in the language, not before
   (AGENTS.md 2.2).
-- **Persistent roots wait for M2** and follow its model: a root is a
-  space of declared capacity, named by id from the heap's root record,
-  mapped where the runtime chooses (lang.md 3).
-- **Superseded shapes go, once the language is stable.** A C app and its
-  twin in the language build side by side (`tests/hello.c` and
-  `tests.hello`, to `_build/tests/hello.bin` and `_build/tests/hello.g.bin`),
-  so that nothing in the OS waits on the language; the C apps go together
-  when the language is stable, not one by one as their twins land.
-  Each `cell/` C file goes when it is rewritten.
-  The C API in `cell/cell.h` lasts as long as the last C app.
+- **Persistent roots use M2's spaces.** Fixed-size roots live in entries
+  of the cell's default store. A variable-size root's entry names an
+  object owned by that store. [Persistent roots](lang.md#persistent-roots)
+- **C twins.** The C and G hello tests still build side by side.
+  M7 retired the C compositor when its G replacement shipped. The C
+  runtime and its public header still serve C apps and tests.
 
 ## 2) The compiler
 
@@ -140,8 +143,8 @@ flowchart LR
   A8a --> A8c["A8c the schema kept, a type that changed"]
   A8a --> A8g["A8g the spawn side#59; a name and a table per cell"] --> A8e["A8e persist in a namespace the starter gives"] --> A8gp["A8g, its second change#59; spawn of a prog"]
   A7 --> A8g
-  L5["L5 spawn of a prog, docs/source_plan.md"] -.-> A8gp
-  A2 --> A10["A10 the store's operations"]
+  L5["L5 program values and the app index"] -.-> A8gp
+  D3["Store 3c: delete in a commit"] --> A8f
   A5 --> A11["A11 the array words#59; buffer, and a count in arr and buffer"] --> A12["A12 slice T and str"]
   A12 --> A12b["A12b slices in persistent roots"]
   A8b --> A12b
@@ -168,10 +171,8 @@ Done.
   definition and the statement index. `lang/test/` has one file per
   syntax rule, with the error lines each wrong form must produce.
 - **Measured:** the token count of the canonical rendering of lang.md's
-  examples, counted as lang_research.md 1 counts, recorded there. The
-  renderer's choices, one definition per line up to 100 columns, are
-  judged by that number, and the one-statement-per-line question of
-  lang.md 8 is answered by it rather than by taste.
+  examples, recorded in lang_research.md 1. The formatter now uses G's
+  newline termination rule. [Semicolons](lang.md#semicolons)
 
 ### A2 Checker
 
@@ -192,7 +193,7 @@ Done.
   non-exhaustive match, a discarded `send`, a `let` reference assigned, a
   recursive function, a block that escapes, a `return from` with no such
   caller.
-- **Not yet:** roots and bounds (A3), suspension (A6).
+- A3 subsequently added root and bounds analysis, and A6 added suspension.
 
 ### A3 Stacks and roots
 
@@ -215,11 +216,8 @@ Done.
   at once (two stacks), a message with a `view` in it, a link across
   arrays, a volatile reference linked from a persistent root, a program
   over the stack limit.
-- **Why it is its own step:** this is where the memory model meets real
-  programs. If the one-resizable-on-top rule rejects programs the examples
-  need, the design changes here, before any code is emitted. Done: what
-  the rules left open is settled in lang.md 3, "What the compiler
-  settles".
+- The compiler assigns distinct stacks to simultaneously live values
+  and tracks which roots their borrows depend on. [Data stacks](lang.md#data-stacks) · [Binding and references](lang.md#binding-and-references)
 
 ### A4 C emission and hello
 
@@ -282,8 +280,7 @@ fault handler, measurements and supervisor checks are in
 - **Measured:** growing a `vec byte` to 1 MiB against B1's raw number.
   Generated code should add nothing measurable; the number is recorded
   either way.
-- **Deletes:** nothing: the C apps go together once the language is stable
-  (section 1), and `tests/memory.c` checks what its twin cannot say.
+- **Deletes:** none. `tests/memory.c` checks cases its G twin cannot express.
 - **Done**, but for `tests/readonly` in the language, which came with
   A7. `tests.memory` has no form for the hex handle and address, a stale
   handle or handle 0, which `tests/memory.c` checks: a capability is
@@ -465,8 +462,8 @@ plus the parser's message for a keyword in the way. Nothing under
   wraps, so `-X` of an unsigned constant is an overflow.
 - **Findings:** a string constant cannot join a literal, since there is
   no concatenation.
-- **Deletes:** the "a construction gives every field" decision in
-  `lang/call.c` and the construction-and-constant question of lang.md 8.
+- **Deletes:** the requirement to supply every field in a record construction.
+  [Zero values](lang.md#zero-values)
 
 ### A6e print builds one buffer and writes it once
 
@@ -626,9 +623,7 @@ Done, as the note says.
   `cap_rights` in `struct message`; `cell_holds_recv` and
   `oldest_queued` as the taker rule; the ring sent with WRITE and
   `tail` in `struct scene_ring`; the self-send that narrowed a handle in
-  `tests/kv`, `tests/board`, `tests/space`, `tests/readonly`; the mailbox
-  and exclusive-WRITE questions of lang.md 8; the "ABI change for M1's
-  successor" sentence of lang.md 4.
+  `tests/kv`, `tests/board`, `tests/space`, `tests/readonly`.
 
 ### A7 Actors across cells
 
@@ -710,8 +705,8 @@ checker and the emitter.
   references rooted in it along (`E022`), since one that crosses is
   unmapped under its view, a function's result excepted; the generated
   runtime is compiled without FP and SIMD registers.
-- **Findings:** an optional handle in a record cannot be used in place
-  (lang.md 8), so `tests.ping` is one binary that spawns pong, where a
+- **Findings:** at A7 an optional handle in a record could not be used
+  in place, so `tests.ping` used one binary to spawn pong, where a
   twin on the boot Channel would need a message that sometimes carries
   the Memory capability.
 - **Left for the program that needs it:** a variable-size message across
@@ -722,20 +717,15 @@ checker and the emitter.
   `cell` and a capability in a message; `sendraw`'s `wchan`, `rchan` and
   `cap Channel` gifts; the tag arguments of `g_send` and `g_recv`; the
   in-cell `tests.actors`, whose shape `lang/test/build_chan.g` and
-  `tests.pingpong` still run. The C `tests/ping`, `tests/pong`,
-  `tests/channel` and `tests/readonly` go with the rest once the language
-  is stable (section 1).
+  `tests.pingpong` still run. The C tests for the mailbox and rights
+  remain in `tests/`.
 
 ### A8 Persistent roots
 
-The design is docs/lang.md 3, "Persistent roots", with docs/project.md
-item 10 and docs/concurrency.md 5.1; M2's spaces and the key-value
-store's tree (docs/kvt.md) are the runtime below it. Six steps, each a
-change of its own but A8g, which is two, with no A8d, since a root's
-name does not change (lang.md 3); the refusals of a step not yet built
-name it (lang.md 5). Of the three that the spawn needs, the order is
-A8g's first change, built, A8e, A8g's second: a namespace is bound at a
-`spawn`, so the spawn names cells before it binds.
+G keeps roots in M2 spaces and a key-value tree. The root's name is
+its key, so renaming it creates a distinct root. Named spawn shipped
+first. The remaining spawn work is namespace binding (A8e), followed
+by spawn of a separate program (A8g). [Persistent roots](lang.md#persistent-roots)
 
 #### A8a Fixed-size roots, entries of the instance's table
 
@@ -800,15 +790,11 @@ Done.
   before `main`, its header and its value's extent checked and nothing
   more (docs/lang.md 3, "What an object is trusted with"); made, empty,
   at the start that finds none, with its entry in one `COMMIT` without
-  `SYNC`. Decision: the plan said the first commit. A root's address may
-  not move while the cell runs, so until that commit its growth would
-  have to live in RAM's pool or Memory objects, 64 MiB at most then, and be
-  copied and remapped at the commit; and a space made earlier and not
-  named by the table at once stays in the store when the boot ends
-  without a commit, since no op deletes one. Growth with no capacity
-  check: a block of the run is mapped at its first touch, after a grow
-  of the space when it is past the end, by the runtime's fault handler
-  for an access fault in the space slots (`cell/space.c`,
+  `SYNC`. Publishing both at startup gives the root a stable address.
+  Store step 3b now reclaims a newly created object if startup ends
+  before that transaction. A rewrite still leaves its previously
+  committed object for store step 3c. The runtime maps a block of the
+  run on first touch, growing the space if the block is past its end (`cell/space.c`,
   `cell_space_run`); past the run, the space, the
   windows or the block pool the cell ends with a line naming the root.
   `commit` of roots of both kinds in one transaction, each object's
@@ -855,7 +841,7 @@ and the development start.
   computes held to C's by the emitter's static assertions; the fields a
   program does not know kept in a Memory object while it runs and
   written back by `commit`; `deprecated` and `E037`. What the note
-  settled is docs/lang.md 3, "Built (A8c, entries)". `tests.userold`,
+  settled is in [A type that changed](lang.md#a-type-that-changed). `tests.userold`,
   `tests.user` and `tests.userbad`, run under one binary path, show both
   directions and the refusal; through `garden link` with a replicator
   each of two instances reads the other's form. Measured:
@@ -882,55 +868,17 @@ and the development start.
   `tests.userbad` and `tests.chain` show it; nothing on the cell-to-`sv`
   path changed.
 
-- **Builds:** the root's schema in every entry, the entry's next
-  version (docs/store.md, "A persistent root's entry"): the names and
-  the types of fields and variants at every depth and the counts, a
-  type's own name left out, with a kind for a `slice` and for the
-  counted `arr` and `buffer` from its first form, since A12b changes
-  what an entry holds too and whichever of the two is built second
-  reads the other's. The schema hash as the hash of those bytes, so
-  that an entry of the program's own shape is known by one comparison
-  and read as A8a reads it. The start's read of any other entry as one
-  walk over the entry's schema and the program's: a field the entry
-  lacks its zero value; a field the program lacks kept beside the root
-  and written back by `commit`; any other difference, and an enum's
-  value of a variant the program does not know, the end of the cell
-  with a line that names the root and what differs, the entry left as
-  it was. `deprecated` after a field's type: the source's alone, a read
-  allowed and a write refused at build. The development start: an
-  option of the start under which a root whose entry cannot be read is
-  its zero value, with the warning in the log. For a root that is an
-  object: its schema kept with it, an object of an earlier shape
-  rewritten at the start into a new one that the entry names in one
-  commit, with a line that says what was converted and how long it
-  took, and an object of a later shape the end of the cell.
-- **The step's note settles:** the schema's bytes; where the fields a
-  program does not know are kept while it runs; how a record with a
-  deprecated field is constructed whole; the form of the development
-  start, which is a word of the start and a bit in what a cell is told
-  at its start; where an object's schema lies; and whether an entry of
-  version 1 is still read, nothing being released.
-- **Observable:** `type User = rec name str, age int` committed, then
-  `rec name str, age int deprecated, born int, email str` reads it with
-  `born` 0 and `email` `""`; the first program, started again on what
-  the second committed, reads `name` and `age` and commits, and the
-  second then finds `born` and `email` as it left them; two instances
-  joined by `garden link` with a replicator, one on each form, each
-  read the other's entry; `rec name str, born int` on the first's entry
-  ends the cell with its line and leaves the entry, and a development
-  start of it prints the warning and reads an empty user; a `buffer` of
-  records whose element gained a field is rewritten at the start, says
-  so, and reads back every element. Until A12 the same with a counted
-  byte array for the string.
-- **Measured:** the start of a root whose entry is of the program's
-  shape against A8a's; a start that walks; the rewrite of
-  `tests.chain`'s object after its element gained a field.
+- **Shipped since A8c.** Home's stored thread states and message authors
+  exercise the checked conversion from `int` to a fieldless `enum u32`.
+  Persistent `str` fields in the original acceptance example still need
+  A12b. [Home's stored data](home.md#3-threads) · [Schema upgrade rules](lang.md#a-type-that-changed)
 
 #### A8e Roots in a namespace the starter gives
 
-After A8g's first change, since the binding is made at a `spawn`. A
-namespace has one writer, and a reader sees it as it was committed at
-its start (lang.md 3).
+A8g already gives a named child a table of its own. The supervisor
+enforces a single writer for a binary with persistent roots. A8e adds
+a binding to another namespace at spawn, so the child can read its
+contents as committed at startup. [Current root and writer rules](lang.md#persistent-roots)
 
 - **Builds:** `persist name T in namespace`; the binary's list of the
   namespaces it needs, each as read or as written, by whether the
@@ -1003,9 +951,9 @@ The first, done:
 
 The second, not built:
 
-- **Builds:** `spawn` of a `prog`, which step L5 of
-  docs/source_plan.md built the Mac's side of, with the namespaces its
-  binary lists bound as A8e binds a function's.
+- **Builds:** `spawn` of a `prog` with the namespaces its binary lists
+  bound as A8e binds a function's. L5 supplies the program value and
+  the app index. Today's `spawn` starts a function of the same binary.
 - **Observable:** a program that spawns another by its hash, and the
   refusal `E036` gone for it.
 
@@ -1025,21 +973,9 @@ The second, not built:
 
 ### A10 The store's operations
 
-Superseded by steps L1 to L4 of [docs/source_plan.md](source_plan.md),
-which build what [docs/source.md](source.md) specifies.
-
-- **Builds:** the hash of each definition, its canonical rendering with
-  every name replaced by the hash it resolves to; `show name`; `check
-  name` as A2 has it; `put`, which replaces one definition in the file
-  that holds it, since a file is a list of definitions one per unit, and
-  changes nothing when the result fails `check`; `find` by name, by type
-  and by what refers to what. On the Mac the graph is derived from the
-  text in git, which stays the source; on the OS it is a blob read by the
-  inspector (docs/project.md, M5), and `put` into that blob replaces `put` into a
-  file. No database anywhere.
-- **Observable:** `lang find "chan int"` lists every definition that uses
-  the type; `lang show insert` prints the canonical definition; a `put`
-  that fails `check` leaves the file as it was.
+Superseded. L1–L4 shipped namespaces, hashes, graph reads and writes,
+and merge. G1 serves the graph in an instance. Further source work is
+tracked in the [source plan](source_plan.md).
 
 ### A11 The array words
 
@@ -1145,17 +1081,18 @@ The design is docs/lang.md 3, "Slices". Three steps.
   entry; the entry's value as the record and its live elements, each
   slice's length and offset checked by the read at a start and by
   `commit` before it writes (docs/store.md, "A persistent root's entry",
-  gains the form); `commit` of a value past an entry's 1,048,495 bytes
-  ending the cell before it writes, with a line that names the root and
-  the size; in a root that is an object, the two parts that grow in one
-  run of slots, the buffer's elements and the slices', and the count of
+  gains the form); `commit` of a value that exceeds 1,048,495 bytes
+  together with its padded schema ending the cell before it writes,
+  with a line that names the root and the size; in an object root,
+  the buffer's elements and the slices' growing in one run of slots,
+  and the count of
   dead elements in the object's header (docs/store.md, "A persistent
   root's object").
 - **Observable:** `persist user User` with `name str, age int, email
   str` keeps a name longer than 15 bytes from boot to boot, takes a
   longer one, and reaches another instance through `garden link` with a
-  replicator; a `str` field added at the record's end reads `""` once
-  A8c reads a record that gained fields; a commit past the limit ends
+  replicator; a `str` field added at the record's end reads `""` under
+  A8c's schema rules; a commit past the limit ends
   the cell with its line and leaves the entry as it was; an object
   whose slices were replaced says how many bytes of it are dead.
 - **Measured:** the start and the commit of a root with slices against
@@ -1167,7 +1104,8 @@ The design is docs/lang.md 3, "Slices". Three steps.
 - **Builds:** a fixed-size record with slices as a message type: the
   payload the entry's form, within `SYS_MSG_MAX`; `decode`'s check of
   every length and offset; the received value's slices as borrows of
-  the message's bytes; `E029` no longer refusing the shape.
+  the message's bytes. This needs both the flatness check (`E024`) and
+  the cross-cell encoder and decoder to support the shape.
 - **Observable:** two cells that exchange such records, a string of
   each length in them; a message whose slice points past its end
   dropped as malformed.
@@ -1194,10 +1132,10 @@ Track A's other steps change nothing below `apps/`.
 
 ## 5) Not in this plan
 
-A compiler in the language and a toolchain cell; `sv` in the language
-(docs/project.md decision 9 holds); the Pi; process mode; a database;
-read-only references; `move` on a send (`transfer`); `sleep` and timers
-(`sleep` is refused as `E035` until `sv` has a timer op: the scheduler
-would count a sleeper as waiting on an event and `WAIT` for it); modules
-beyond one program. Each comes with the app or the measurement that needs
-it.
+A self-hosted compiler, a rewrite of `sv` in G and the Pi are separate
+project decisions. The existing source cell embeds the C front end, and
+Garden already runs cells as isolated EL0 processes. [Project milestones](project.md#6-milestones-after-m0)
+
+Other deferred language work includes read-only references, explicit
+`move` on send and timers. The compiler rejects `sleep` with `E035`.
+Requests from app authors are tracked in [Language proposals](lang_proposals.md).

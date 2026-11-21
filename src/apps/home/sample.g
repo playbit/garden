@@ -1,8 +1,7 @@
--- apps.home.sample: the answers apps.home.data's requests get in H3, the
--- design's own content (docs/home_plan.md H3): three machines and their
--- cells, a source tree of System, Apps and AnneOS, and the threads with
--- their conversations, changes and landed entries. H5 answers from the
--- gateway in its place.
+-- apps.home.sample: Home's sample data when it has no gateway (docs/home.md 7).
+-- The design supplies three machines and their cells, a source tree of
+-- System, Apps and AnneOS, and threads with conversations, changes and
+-- landed entries.
 
 const MAIN_HASH str = "7MSibQx2RvWcN4uLzA9kYbT3pEoJ8fHgDmV6sKa1Gq5"
 const SLIDER_HASH str = "Qx4nT2aBcR9vWkLm7ZpYs3EdFgH5jUtN8oPq6Ai1Ve"

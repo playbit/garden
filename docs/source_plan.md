@@ -1,9 +1,11 @@
 # Implementing the source graph and boot by hash
 
-Status: plan; S1, S2, S3, L1, L2, L3, L4, L5 and G1 are built, G2,
-G3 and G4 are not. The design is [docs/source.md](source.md); this file is
-the order it gets built in and where each step stands. A step is one pull request. A step
-that changes `cell/sys.h`, `sv` or a stored format settles its shapes
+S1–S3, L1–L5 and G1 have shipped. Home and the Mac tools can already
+run a thread's source in the instance. The remaining steps connect the
+source cell to the host compiler (G2), complete the edit-and-run loop
+(G3), and boot from a G function (G4). [Source graph design](source.md)
+
+A step that changes `cell/sys.h`, `sv` or a stored format settles its shapes
 and numbers in a note in its pull request before any code, as docs/m1.md
 did for M1. Like the specification, this file is here while its steps
 land and goes with the last step, G4.
@@ -21,9 +23,9 @@ land and goes with the last step, G4.
 | L4 | merge | L3 | done |
 | L5 | programs as values and the app index | L3 | done |
 | G1 | the source cell | L3, S1 | done |
-| G2 | building through the host | G1, S2 | not started |
-| G3 | the loop, end to end | G2, S3, L4, L5 | not started |
-| G4 | the root function in the language | G3 (lang_plan.md A7 is done) | not started |
+| G2 | building through the host | G1, S2 | Mac SDK build works. Source-cell build, cache key and build on miss remain open. |
+| G3 | the loop, end to end | G2, S3, L4, L5 | Partial. App discovery, edits and runs work. Start by code hash or full name, replace the running build and verify the root and cache after edits. |
+| G4 | the root function in the language | G3, language A7 | Open. The shipped root still uses C init and a line of role hashes. |
 
 ```mermaid
 flowchart LR
@@ -50,23 +52,18 @@ Two tracks run side by side. **S** is the system: `sv/`, `cell/sys.h`,
 is still a binary and a line; G4 makes the root a function, which is
 the goal's second statement, and is the last step.
 
-## Three things to try before the step that needs them
-
-Each is an afternoon, and each can overturn part of the design.
+## Trials for S3, G1 and G2
 
 - **Before S3:** `sv` executing itself as PID 1 with a display and the
   console ports open. On the memory display the devices reopen: the
   next life's first line comes 28 to 39 ms after the decision, its
   compositor's first frame 72 to 84 ms
-  (docs/measurements/s3-boot-space.md). `display=1` is not tried, and a
-  run that made a GPU ring has `vzrun` give it back first (docs/m7.md
-  4).
-- **Before G1:** `lang` built freestanding and run in a cell on
-  `tests.clicker`'s source held in memory. Whether its arenas fit a
-  cell's RAM and what the shim for its C library comes to. Tried on the
-  branch `spike/lang-in-cell`: the compiler ran in a cell about as fast
-  as on the Mac; G1 keeps the graph's work in a cell's RAM of 1 GiB, and
-  the shim is `lang/cell/libc.c`.
+  (docs/measurements/s3-boot-space.md). M7 subsequently exercised restart
+  and fallback in a window. The runner releases the GPU ring before
+  the next compositor takes the surface. [GPU restart runs](m7.md#4-the-gpu-cell)
+- **Before G1:** the freestanding compiler ran on `tests.clicker`'s
+  source in a cell about as fast as on the Mac. G1 shipped the shim
+  in `lang/cell/libc.c` and keeps the graph's work in the source cell.
 - **Before G2:** 200 KiB each way over a console port. Whether the port's
   rate makes a build through it slower than a person will wait.
 
@@ -98,7 +95,7 @@ capability. A note first.
   `fork=`, `snapshot=` and `discard=` stay `sv`'s and are refused beside
   `first=`.
 - **Observable:** acceptance 5 of docs/source.md: every recipe of
-  AGENTS.md 4 that names a role, each cell's lines and the `frames=`
+  the run guide (docs/running.md) that names a role, each cell's lines and the `frames=`
   hashes as today, and the list of `sv`'s lines that changed. The bare
   form runs `tests/hello` as before.
 - **Measured:** `tests/hello` alone and beside init, before and after; a
@@ -120,8 +117,9 @@ capability. A note first.
   a stop and a halt since S1. `garden push`, `start`, `binaries`,
   `collect` and their tools; `garden load` becomes push and start under
   a label. A binary past the entry's size is refused with its size.
-  The entry holds the binary alone: the toolchain id and the list of
-  programs it starts come with G2, the `sv` it requires with S3.
+  The current entry holds the binary bytes. S3 records the selected
+  `sv` in the boot slot. A toolchain id and the list of programs a
+  binary starts are still G2 work.
 - **Observable:** ten rounds of load, stop and load; 100 distinct binaries
   pushed, then a collection that leaves the pinned and the running;
   `tests/counter` loaded under one label counts on across two binaries;
@@ -172,14 +170,14 @@ parses a space a cell wrote. A note first, after the trial above.
   prelude to `src/prelude.g`. The whole build and the one-app build make the
   binary names they have today from there. `garden_build` and the server's
   instructions name programs.
-- **Observable:** every `.g` app of AGENTS.md 4 prints what it prints
+- **Observable:** every `.g` app in the run guide prints what it prints
   today; `tests/clicker`'s frames hash the same; `lang fmt` of the tree
   changes nothing; a definition moved to another namespace and referred
   to qualified builds the same binary.
 - **Measured:** the one-app build of a `.g` app against the 208 to
   255 ms of docs/measurements/m6-step-5-one-app-build.md.
 - **Deletes:** `apps/*.g`; `lang/lib/prelude.g`;
-  docs/lang.md 2 and AGENTS.md 4 say the new layout.
+  docs/lang.md 2 and docs/running.md give the current layout.
 - **Built** as docs/lang.md 2, "Namespaces and files", states it; the
   numbers are in docs/measurements/l1-one-app-build.md.
 
@@ -191,10 +189,10 @@ parses a space a cell wrote. A note first, after the trial above.
 - **Observable:** acceptance 2 of docs/source.md as tests in
   `lang/test.sh`: a type renamed across a tree, locals renamed, two
   types of one structure, a function changed under two programs of
-  which one reaches it. Programs with equal hashes give byte-equal
-  binaries.
+  which one reaches it. Duplicate definitions with the same code hash
+  can give distinct binaries, as described below.
 - **Measured:** the hashes of every program in `src/`, in milliseconds.
-- **Built** as docs/lang.md 2, "The two hashes", states it, the bytes
+- **Built** as docs/lang.md 6, "The two hashes", states it, the bytes
   in `lang/hash.c`; the numbers are in docs/measurements/l2-hashes.md.
   The full form marks every reference to a definition with `@`, which
   settles what L1 left open. For L3: a definition object's kind byte is
@@ -209,8 +207,8 @@ parses a space a cell wrote. A note first, after the trial above.
 
 Three pull requests, each a concern of its own, in this order:
 
-- **L3a, `@` in the language.** Built (docs/lang.md 2, "Two
-  renderings"). The lexer, the parser and the resolver read
+- **L3a, `@` in the language.** Built (docs/lang.md 2, "Namespaces and
+  files"). The lexer, the parser and the resolver read
   `@scene.put`; the short form writes one where nothing shorter
   reads back, and the formatter shortens every other. `lang/test.sh`
   writes `src/` and every test tree with each file in its full form and
@@ -227,7 +225,7 @@ Three pull requests, each a concern of its own, in this order:
   caller of both, and the source cell of G1 the third. Diagnostics
   through a sink, which a cell needs and `lang` does not, came with G1
   (`lang/out.h`).
-- **L3c, the graph.** Built (docs/lang.md 2, "The source graph"; the
+- **L3c, the graph.** Built (docs/lang.md 6, "The source graph"; the
   bytes are docs/store.md's, "The source graph"). `lang/graph.c` over
   `lib/kvt.c` holds the objects, namespaces, commits, refs and sessions
   and the operations of docs/source.md 6 but `apps`, `build` and a
@@ -251,10 +249,10 @@ Three pull requests, each a concern of its own, in this order:
 - **Not in L3:** the graph through `garden mcp`, which wants L4 first:
   without a merge the second of two sessions on one ref cannot commit.
 - **Built ahead of it:** the check `check` and `commit` run, on a
-  directory: `lang check src` (docs/lang.md 2, "The tree's check"),
+  directory: `lang check src` (docs/lang.md 6, "Reading and checking"),
   which `make` holds `src/` to in every build; and three of the
   operations that read, `list`, `show` and `find`, on a directory:
-  `lang list`, `lang show` and `lang find` (docs/lang.md 2, "Reading").
+  `lang list`, `lang show` and `lang find`.
 
 ### L4 Merge
 
@@ -288,15 +286,16 @@ clean merge of a tree of 2,000 definitions is its check and 2.6 ms at
 
 Built on the Mac (docs/source.md 11; docs/lang.md 2 states the
 language's part, and the index's bytes are docs/store.md's, "The source
-graph"); G3 brings it to an instance. Named types, `type Msg = arr
-byte;`, whose values fit across the name at the top only and which the
+graph"). G1 serves the index in the instance, and G3 describes the
+remaining work to start a listed hash. Named types, `type Msg = arr
+byte`, whose values fit across the name at the top only and which the
 code sees as their structure; `scene.Msg` in `src/scene.g`, which
 `tests.clicker` names, its binary the same bytes. `prog T` and `prog f`
 (`lang/call.c`): `T` read from the endpoint calls of what `f` reaches
 before any body is checked, `arr byte` for none, a function a `prog`
 names a program of the tree's check, and `prog f` in a program refused
 with `E036` until spawn of a `prog` and `start`. Constants of a record
-whose fields are scalars, `bound n byte` and `prog T`, laid out by the
+whose fields are scalars, `buffer n byte` and `prog T`, laid out by the
 front end (`lang/layout.c`) and held to the C compiler's layout by
 static assertions; `App` in `src/prelude.g` and `tests.clicker.APP`.
 The app index (`lang/apps.c`, `lang/index.c`): folded after step 1 of
@@ -304,10 +303,10 @@ the tree's check of every advance of a ref and written right after the
 ref moves, rebuilt by the scan where its header does not name the head;
 `apps` as an operation, `lang apps` of a directory. `_build/graphtest`
 puts apps into its random trees and compares the index with the scan
-after every commit, fast-forward and merge; `lang/test.sh`, on `src/`
-through a graph, lists `tests.clicker.APP` alone with `lang hash`'s
-hash of its `main`, the hash alone changed by an edit of that function
-and the line and not the hash by one of its about. The numbers
+after every commit, fast-forward and merge. On an import of `src/`,
+`lang/test.sh` checks the `tests.clicker.APP` entry alongside the other
+apps. Editing `tests.clicker.main` changes its listed hash. Editing
+Clicker's description preserves the hash. The numbers
 are in docs/measurements/l5-app-index.md: at `-O2` the index costs a
 commit of one definition 4.4 ms on a tree of 1,000 apps, 3 per cent,
 and nothing the rounds resolve on `src/`, and `apps` from the index
@@ -330,8 +329,8 @@ Built (docs/source.md 4 to 7; the records are `cell/source.h`).
 `apps/source.c` holds the graph in its default store, `lang/graph.c`
 and the compiler linked with `lang/cell/libc.c`, the few functions of a
 C library lang calls, and none of the Mac's command line. Init starts
-it under the label `source` in every run, from `source=<cell>` beside a
-gateway on a test line or `source=<hash>` on a root's, in slot 3. The
+it under the label `source` when requested, at the index given by
+`source=<cell>` on a test line or in slot 3 for `source=<hash>` in a root. The
 gateway forwards the agent port's `AGENT_SOURCE` to it on a Channel of
 their own and its answers back as records. `garden src <operation>` is
 `lang graph`'s operations and words on an instance's graph, `garden src
@@ -354,8 +353,8 @@ to 87 MiB after that work, most of it its RAM backed in blocks of 2
 MiB; and two linked Gardens that each commit are on one head within 32
 ms.
 
-From here the graph is canonical: AGENTS.md 4 says how a change to
-`src/` reaches it and back.
+The graph is canonical from G1. The checked-in `src/` is its mirror.
+[Import and export commands](running.md#source-graph-and-boot-roots)
 
 - **The note settled** (PR 148): one request struct of 1,376 bytes on
   the agent port and on the Channel, which the gateway forwards and the
@@ -372,8 +371,15 @@ From here the graph is canonical: AGENTS.md 4 says how a change to
 
 ### G2 Building through the host
 
-High blast radius of a new kind: a cell reaches a program on the Mac. A
-note first, after the trial above.
+`garden build tests.hello.main main` already exports the instance's tree
+and invokes the Mac SDK. `garden run tests.hello.main main` also pushes
+the result into init's cache and starts it by the SHA-256 of the binary
+bytes. Home's Run uses this same path through the agent service.
+[Mac build and run implementation](../host/macos/cli/mcp.swift)
+
+G2 gives the source cell a dedicated build port. Its note and 200 KiB
+port trial are still due. The new authority is the source cell's
+Channel to a compiler service on the Mac.
 
 - **Builds:** the build port in `vzrun` and its service, which runs the
   C compiler with what `make` wrote for it, `_build/app.env`, the record
@@ -395,13 +401,22 @@ note first, after the trial above.
 
 ### G3 The loop, end to end
 
-- **Builds:** what is missing to do it in one sitting, and the server's
-  instructions rewritten around put, commit, build, try, activate.
-  Of L5 in an instance: `garden_apps` with an `instance`, and a full
-  name where `garden start` and `garden_start` take a hash; `apps`
-  among the source cell's records and `garden src apps` are built.
-- **Observable:** acceptance 7 and 8, by an agent through `garden mcp`
-  with no file edited on the Mac but the C it rebuilds: a definition of
+- **Available today.** `garden src apps <ref>` reads the instance's app
+  index. In standalone and graph-only MCP sessions, `garden_apps` reads
+  the index at `main`. In ordinary repository sessions it lists the
+  checkout. A thread can edit, check and commit a definition, run a G
+  program at its session or ref under `<program>@<where>`, and merge.
+  [Home's threads](home.md#3-threads)
+- **Remaining.** Resolve an app-index code hash or full name in
+  `garden start` and `garden_start`, including C binary entries. Replace
+  the running build under its label and pin its hash as `app/<label>`.
+  In the repository MCP server, let `garden_apps` with an explicit
+  `instance` select that graph. Update the server instructions for the
+  completed workflow. S3 already supplies try, activate and fallback.
+  Exercise them with the graph-built compositor, then verify collection
+  after 100 edits and measure the full loop.
+- **Observable:** acceptance 7, 8 and 11, by an agent editing the graph
+  through `garden mcp`: a definition of
   an app found in `garden_apps`' list of the instance, started by the
   hash listed, changed, listed with its new hash and running under its
   label; a program with no record and a C program started by their
@@ -413,8 +428,10 @@ note first, after the trial above.
 
 ### G4 The root function in the language
 
-After actors across cells (lang_plan.md A7), which lets the language
-receive a capability.
+The packaged desktop still boots `apps/init.c` and its line of role
+hashes, including `home=`. G can receive capabilities (A7) and name
+a program in an app record (L5). Executable `prog f`, `start` and
+`supervisor` are still needed for a root written in G.
 
 - **Builds:** `start` and `supervisor` (docs/source.md 8), over the
   `prog` of L5, and `prog` of an entry of the kind `binary`, which a

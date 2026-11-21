@@ -455,10 +455,10 @@ reserves 1 TiB of address space. The store records changed 4 KiB pages.
 
 ## 6) Milestones after M0
 
-M1 to M6, K1 to K6 and B2 are built. M7 and the source graph are being
-built. Persistent memory that need not be resident, process mode and
-what follows them are not started, and neither is what the vision asks
-beyond the source graph of one instance (item 13).
+M1 to M6, K1 to K6, B2 and EL0 process cells are built. M7 and the
+source graph have open acceptance criteria. Item 10 tracks the remaining
+work on persistent memory bounded by storage. Item 13 covers the account
+and global graph beyond today's linked instances.
 
 1. **M1** Garden boots on its own and cells talk. Mac only: a kernel we build
    (stable Linux, from `tinyconfig`, built on the Mac by `linux/build.sh`)
@@ -588,14 +588,15 @@ beyond the source graph of one instance (item 13).
 
     The store's format for all of this is version 3
     ([docs/store.md](store.md)), planned in
-    [docs/store_plan.md](store_plan.md), whose steps 1 and 2 are built:
+    [docs/store_plan.md](store_plan.md), whose steps through 3b are built:
     `sv`'s store ends at objects, an object is a hash tree shaped like
     a page table whose top hash names its state, a small object takes
     its pages of the drive and no extent, the store's own records are
     written twice and there is no parent revision, and a clone copies
-    one pointer. Not built: an object's owner and its deletion, more
-    objects than the 16,382 the core holds in memory, and the key-value
-    store giving pages back.
+    one pointer. Cells create and open objects through an owner. A commit
+    gives a new object its persistent lifetime. The remaining store work
+    includes deleting committed objects, returning disk pages after
+    key-value compaction and scaling beyond 16,382 objects.
 11. **EL0 process cells.** The Linux task backend runs every app. The
     [initial benchmark](measurements/el0-process-cells.md),
     [remote revocation experiment](measurements/el0-remote-revoke.md) and

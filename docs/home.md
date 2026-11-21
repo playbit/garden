@@ -1,9 +1,8 @@
 # Garden Home
 
-Status: built, as far as section 7 says. [docs/home_plan.md](home_plan.md)
-has the steps and what each shipped, and goes when its pull request
-lands. This file says what Home is and how it is made; sections 1 and 2
-are the design, which is ahead of what a system answers today.
+Garden Home ships in Garden.app and opens with `./run.sh`. Sections 1
+and 2 describe the design. Section 7 identifies what the running Home
+can show and which parts still need support from the system.
 
 The design was drawn by Rasmus in Figma (file `fFUjUyn65ieLMV8763Wo3E`,
 section "Main"; the window's layout is the second sketch, node 53:41414)
@@ -627,11 +626,11 @@ shows what the system answers and leaves the rest out:
 | a definition 8 namespaces deep, or a full name past 128 bytes | not selectable, or cut: the language allows both (`lang/ast.h`), Home's tables hold less |
 | a merge that conflicts, resolved | a note in the thread that it needs a person: Home opens no merge session |
 
-Not in this plan at all: Data's pages. Add by hash. Sharing.
-Proportional text and a rasterizer. An agent inside Garden. A thread and
-a ref as one object in the graph: here a thread names its ref, a name
-Home derives. The narrow window, where the panel is put away by
-itself: a person collapses it. Ctrl-Alt-Space.
+Further design work includes Data's pages, Add by hash, sharing,
+proportional text and its rasterizer, an agent inside Garden, and
+Ctrl-Alt-Space to switch display holders. Representing a thread and
+its ref as one graph object also remains open. Home currently derives
+the ref name from the thread number (section 3).
 
 ## 8) Trying it
 
@@ -640,7 +639,13 @@ of `src/apps/home.g`: the desktop with `home=<cell>`, a gateway and a
 source cell, whose graph `garden src import src` fills. `garden shot`
 gives the picture and `garden input -f tests/home-live.input` walks the
 screens; with no gateway on the line Home shows the sample, which
-`tests/home.input` walks. `tests.uidemo` shows the kit alone.
+`tests/home.input` walks. The shipping checks also exercised the layout
+at 2560 by 1600 logical units at half scale and at scales 3 and 4 on
+the 1280-wide display, where the sides collapse. [Home implementation and acceptance runs](https://github.com/rsms/garden/pull/248)
+
+`tests.uiassets` draws the glyphs and icons. `tests.uidemo` exercises
+the kit, including the 2,000-element frame. [Kit measurements](measurements/home-kit.md)
+
 `./run.sh` with no arguments opens Home with the agent service, which
 answers the threads and runs what Run asks for.
 
