@@ -8,7 +8,8 @@
 -- the await. The request channel's two handles live in a global, so that
 -- open finds the server. The server's wchan of each reply drops with the
 -- request it came in, which frees the reply channel once the fetch has its
--- rchan dropped too. Exit 0.
+-- rchan dropped too. A relay also forwards an awaited tuple of two buffers
+-- and a scalar before a replacement producer takes its child's stacks.
 -- run: fetch: 100 200
 -- run: fetch: aaaa bbbb
 -- run: fetch: ok
@@ -27,7 +28,58 @@ fn fetch id int -> arr byte = {
   try recv src
 }
 
+fn buffers seed int, done wchan int -> buffer int, int, buffer int = {
+  var xs = buffer int
+  var ys = buffer int
+  for i in 0..1024 {
+    push xs (seed + i)
+    push ys (seed - i)
+  }
+  xs, seed, ys
+}
+
+fn relay done wchan int -> buffer int, int, buffer int = {
+  let child = go buffers 17 (clone done)
+  try await child
+}
+
+fn payload seed int, writer wchan int -> buffer int, wchan int = {
+  var ids = buffer int
+  push ids seed
+  ids, writer
+}
+
+-- The synchronous helper's stack is shared. Each completed result owns
+-- its buffer, including when an explicitly returned handle must be dropped.
+fn reply seed int, writer wchan int -> buffer int, wchan int = { return payload seed writer }
+
+-- The relay drops done on return. Its child has released its stacks
+-- and the next buffers invocation takes them while job is still held.
+fn forwarded = {
+  let done, finished = channel int
+  let job = go relay done
+  if let v = recv finished then panic "unexpected message"
+  let written, closed = channel int
+  let replacement = go buffers 91 written
+  if let v = recv closed then panic "unexpected message"
+  var saved = await job
+  var scratch = buffer int
+  for i in 0..1024 { push scratch i }
+  let left, original, right = try saved
+  assert original == 17 && left.len == 1024 && right.len == 1024
+  for i in 0..1024 { assert left[i] == 17 + i && right[i] == 17 - i }
+  let dst = ref saved
+  dst = await replacement
+  var later = buffer int
+  for i in 0..1024 { push later i }
+  let xs, seed, ys = try saved
+  assert seed == 91 && xs.len == 1024 && ys.len == 1024
+  for i in 0..1024 { assert xs[i] == 91 + i && ys[i] == 91 - i }
+}
+
+-- The saved result owns the last writer until it leaves scope.
 fn main = {
+  forwarded ()
   let s = go serve
   let a = go fetch 1
   let b = go fetch 2
@@ -36,6 +88,17 @@ fn main = {
   let dy = try y
   print "fetch: " dx.len " " dy.len "\n"
   print "fetch: " dx[0..4] " " dy[0..4] "\n"
+  let writer, reader = channel int
+  {
+    let first = go reply 17 (clone writer)
+    let second = go reply 91 (clone writer)
+    let third = go reply 42 writer
+    drop third
+    let ids, held = try await first
+    assert ids.len == 1 && ids[0] == 17
+    let saved = await second
+  }
+  if let v = recv reader then panic "unexpected message"
   print "fetch: ok\n"
   exit 0
 }

@@ -117,6 +117,7 @@ static int holds_links(struct stacks* st, uint32_t t) {
 struct xr {
     uint32_t    type;
     uint32_t    decl;     /* the declared type of a place: a link field reads as a ref */
+    uint64_t    stacks;   /* possible local stacks behind the value, all bits when unknown */
     uint8_t     is_place; /* a name, a field, an index, an at */
     uint8_t     top;      /* the place is its root's whole value: a field of it is one of its */
     uint8_t     rtop;     /* the reference is to its root's whole value, as top for a place */
@@ -654,6 +655,7 @@ static void wscope_pop(struct stacks* st, uint32_t mark) {
         if (st->binds[b].stack != NO_STACK) {
             st->used &= ~(1ull << st->binds[b].stack);
         }
+        st->used &= ~st->binds[b].parts;
         moved_set(st, b, 0);
         st->lent[b / 64] &= ~(1ull << (b % 64));
         held_set(st, b, 0);
@@ -666,23 +668,38 @@ static void wscope_pop(struct stacks* st, uint32_t mark) {
     st->depth--;
 }
 
-/* The branches of an if, a match or a select each start from the moves
- * before the form, and what any branch moved is moved after it. */
-static void moved_save(const struct stacks* st, uint64_t* snap) {
-    memcpy(snap, st->moved, sizeof st->moved);
+/* Each alternative starts from the same moves and temporary stack slots.
+ * After the choice, a later operand must respect every possible result. */
+struct branches {
+    uint64_t moved[SCOPE_MAX / 64];
+    uint64_t moved_after[SCOPE_MAX / 64];
+    uint64_t temps;
+    uint64_t temps_after;
+};
+
+static void branches_begin(const struct stacks* st, struct branches* b) {
+    memcpy(b->moved, st->moved, sizeof b->moved);
+    memcpy(b->moved_after, st->moved, sizeof b->moved_after);
+    b->temps = st->temps;
+    b->temps_after = 0;
 }
 
-static void moved_branch(struct stacks* st, const uint64_t* snap, uint64_t* acc) {
+static void branch_end(struct stacks* st, struct branches* b) {
     for (uint32_t i = 0; i < SCOPE_MAX / 64; i++) {
-        acc[i] |= st->moved[i];
-        st->moved[i] = snap[i];
+        b->moved_after[i] |= st->moved[i];
+        st->moved[i] = b->moved[i];
     }
+    b->temps_after |= st->temps;
+    st->used &= ~(st->temps & ~b->temps);
+    st->temps = b->temps;
 }
 
-static void moved_join(struct stacks* st, const uint64_t* acc) {
+static void branches_join(struct stacks* st, const struct branches* b) {
     for (uint32_t i = 0; i < SCOPE_MAX / 64; i++) {
-        st->moved[i] |= acc[i];
+        st->moved[i] |= b->moved_after[i];
     }
+    st->used |= b->temps_after;
+    st->temps |= b->temps_after;
 }
 
 static uint32_t find_bind(const struct stacks* st, uint32_t tok) {
@@ -699,7 +716,7 @@ static uint32_t find_bind(const struct stacks* st, uint32_t tok) {
 }
 
 /* One item of the current graph node: a local or a temporary on stack s. */
-static void item_add(struct stacks* st, uint32_t tok, uint32_t node, uint32_t s) {
+static void item_add(struct stacks* st, uint32_t tok, uint32_t node, uint32_t s, uint64_t parts) {
     struct ginfo* gi = &st->ginfo[st->gnode];
     if (gi->walked) {
         return; /* a generic instance's block, walked once per instance */
@@ -713,6 +730,7 @@ static void item_add(struct stacks* st, uint32_t tok, uint32_t node, uint32_t s)
     it->tok = tok;
     it->node = node;
     it->stack = s;
+    it->parts = parts;
     it->next = 0;
     if (gi->items == 0) {
         gi->items = i;
@@ -733,7 +751,9 @@ static uint32_t stack_take(struct stacks* st, int temp) {
         s++;
     }
     if (s == STACKS_MAX) {
-        return NO_STACK; /* the count check reports it, once */
+        check_error(
+            st->ck, E_STACKS, "Stacks", "more than %u data stacks live at once", STACKS_MAX);
+        return NO_STACK;
     }
     st->used |= 1ull << s;
     if (temp) {
@@ -743,6 +763,58 @@ static uint32_t stack_take(struct stacks* st, int temp) {
         st->need = s + 1;
     }
     return s;
+}
+
+/* Each variable-size field in a tuple needs an ordinary data stack when
+ * its header is saved. Lowest slot first gives copying a stable field order. */
+static uint64_t tuple_take(struct stacks* st, uint32_t type, int temp) {
+    uint64_t parts = 0;
+    uint32_t count = tinfo_get(st, type, 0)->tuple_parts;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t s = stack_take(st, temp);
+        if (s == NO_STACK) {
+            break; /* stack_take reported the limit */
+        }
+        parts |= 1ull << s;
+    }
+    return parts;
+}
+
+/* A later expression may change an earlier by-value tuple argument
+ * before go copies it into the child. Literal and name reads cannot. */
+int tuple_arg_snapshot(struct stacks* st, uint32_t type, uint32_t next) {
+    if (!tinfo_get(st, type, 0)->tuple_parts) {
+        return 0;
+    }
+    for (; next; next = at(st, next)->next) {
+        switch (at(st, next)->kind) {
+            case N_INT:
+            case N_DEC:
+            case N_STR:
+            case N_BOOL:
+            case N_NAME: break;
+            default:     return 1;
+        }
+    }
+    return 0;
+}
+
+/* A synchronous call reads its parameters from the caller's temporaries.
+ * Its body, or a later argument, may write through another reference. A
+ * go copies arguments to its own frame once all of them are evaluated. */
+static void tuple_operands(
+    struct stacks* st, uint32_t args, uint32_t list, const uint32_t* bindings, int call) {
+    for (uint32_t a = args, l = list; a && l; a = at(st, a)->next, l = ty(st, l)->b) {
+        uint32_t t = ty(st, l)->a;
+        if (bindings) {
+            t = type_subst(st->ck, t, bindings);
+        }
+        if (call ? tinfo_get(st, t, 0)->tuple_parts != 0
+                 : tuple_arg_snapshot(st, t, at(st, a)->next))
+        {
+            item_add(st, 0, a, NO_STACK, tuple_take(st, t, 1));
+        }
+    }
 }
 
 /* Binds a name in the current scope. A reference aliases: its root is the
@@ -775,6 +847,12 @@ static uint32_t bind_new(
     wb->type = type;
     wb->depth = (uint8_t)st->depth;
     wb->stack = NO_STACK;
+    if ((kind == WB_LOCAL || (kind == WB_PARAM_VAL && st->co->root[st->gnode]))
+        && tinfo_get(st, type, 0)->tuple_parts)
+    {
+        wb->parts = tuple_take(st, type, 0);
+        item_add(st, tok, node, NO_STACK, wb->parts);
+    }
     moved_set(st, b, 0);
     st->lent[b / 64] &= ~(1ull << (b % 64));
     held_set(st, b, 0);
@@ -801,7 +879,7 @@ static uint32_t bind_new(
     wb->root = has_root(st, type) ? root_of(R_BIND, b) : root_of(R_NONE, 0);
     if (is_varsize(st, type) && type != TY_ERR) {
         wb->stack = st->bind_stack != NO_STACK ? st->bind_stack : stack_take(st, 0);
-        item_add(st, tok, node, wb->stack);
+        item_add(st, tok, node, wb->stack, 0);
     }
     st->bind_stack = NO_STACK;
     return b;
@@ -1534,6 +1612,7 @@ static void xr_none(struct xr* out, uint32_t type) {
     memset(out, 0, sizeof *out);
     out->type = type;
     out->decl = type;
+    out->stacks = UINT64_MAX;
 }
 
 /* What a reference argument or a reference's own root is: a reference
@@ -1595,13 +1674,14 @@ static int of_scope(struct root r, uint32_t mark, uint32_t d) {
  * statement ends, as a temporary's is (walk_stmts). Returns 0 when it has
  * none: a fixed-size binding is a C local of the scope, gone with it. */
 static int scope_hold(struct stacks* st, uint32_t b) {
+    uint64_t parts = st->binds[b].parts;
     uint32_t s = st->binds[b].stack;
-    if (s == NO_STACK) {
-        return 0;
+    if (s != NO_STACK) {
+        parts |= 1ull << s;
     }
-    st->used |= 1ull << s;
-    st->temps |= 1ull << s;
-    return 1;
+    st->used |= parts;
+    st->temps |= parts;
+    return parts != 0;
 }
 
 /* The end of a scope whose value is out, the bindings from mark its own:
@@ -1630,7 +1710,15 @@ static void scope_end(
     struct stacks* st, uint32_t mark, uint32_t pos, struct xr* out, const char* what) {
     uint32_t end = st->bind_count;
     uint32_t d = st->depth;
+    uint64_t used = st->used;
     wscope_pop(st, mark);
+    if (!(pos & P_STMT) && tinfo_get(st, out->type, 0)->tuple_parts) {
+        /* Keep the departing slots a field can still point to until the
+         * consumer copies it. The other locals are dead at scope exit. */
+        uint64_t kept = (used & ~st->used) & out->stacks;
+        st->used |= kept;
+        st->temps |= kept;
+    }
     /* a borrow, of the value itself (as_borrow) or of a part of it, or of
      * two results; a value that holds references is rooted in the binding
      * it lies in (bind_new) or where its references point (walk_cons) */
@@ -1767,6 +1855,11 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
                 bind_name(st, b, name));
         }
         out->decl = wb->type;
+        if (wb->stack != NO_STACK) {
+            out->stacks = 1ull << wb->stack;
+        } else if (wb->parts) {
+            out->stacks = wb->parts;
+        }
         out->is_place = 1;
         out->pinned = wb->pinned;
         out->root = wb->root;
@@ -1970,6 +2063,7 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     st->temps = saved_temps;
     st->used = saved_used;
     st->gnode = saved_gnode;
+    out->stacks = UINT64_MAX; /* stack numbers belonged to the block's graph node */
     out->is_place = 0;
     out->pinned = 0;
 }
@@ -2358,8 +2452,11 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
     struct xr xa[FN_PARAMS_MAX];
     uint32_t  held[FN_PARAMS_MAX];
     uint32_t  list = sig != TY_ERR ? ty(st, sig)->a : 0;
-    uint32_t  na = walk_args(st, args, list, xa, 1, held);
-    int       body = g != 0 && at(st, st->ck->defs[d].node)->c != 0;
+    if (g) {
+        tuple_operands(st, args, list, st->ck->gnodes[g].bindings, 1);
+    }
+    uint32_t na = walk_args(st, args, list, xa, 1, held);
+    int      body = g != 0 && at(st, st->ck->defs[d].node)->c != 0;
     call_shrinks(st, args, list, xa, na, body ? g : 0, held);
     if (body && st->ginfo[g].globals != 0) {
         call_globals(st, d, g, list, xa, na);
@@ -2404,7 +2501,8 @@ static void walk_call_block(
     struct xr xa[FN_PARAMS_MAX];
     uint32_t  held[FN_PARAMS_MAX];
     uint32_t  list = ty(st, st->binds[b].type)->a;
-    uint32_t  na = walk_args(st, args, list, xa, 1, held);
+    tuple_operands(st, args, list, NULL, 1);
+    uint32_t na = walk_args(st, args, list, xa, 1, held);
     call_shrinks(st, args, list, xa, na, 0, held);
     /* the block this instance was given for b, the k-th fn-typed parameter */
     uint32_t k = 0;
@@ -2936,9 +3034,12 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             struct xr xa[FN_PARAMS_MAX];
             uint32_t  held[FN_PARAMS_MAX];
             uint32_t  list = sig != TY_ERR ? ty(st, sig)->a : 0;
-            uint32_t  na = walk_args(st, args, list, xa, 1, held);
             int       go = st->ck->u->toks[e->tok].kind == T_GO;
             uint32_t  g = st->ck->ninst[n];
+            if (go && g) {
+                tuple_operands(st, args, list, st->ck->gnodes[g].bindings, 0);
+            }
+            uint32_t na = walk_args(st, args, list, xa, 1, held);
             xr_none(out, ntype(st, n));
             /* an await's result is rooted nowhere, and the coroutine holds it
              * from its return until then: no reference into a global that
@@ -3011,6 +3112,7 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
  * the value the shortest-lived of all. */
 static void join_into(struct stacks* st, struct xr* out, const struct xr* branch) {
     struct xr w = *branch;
+    out->stacks |= w.stacks;
     as_borrow(st, out->type, &w); /* a branch borrowed as the form's reference */
     const struct xr* v = &w;
     if (v->wide
@@ -3108,8 +3210,7 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
     uint32_t           mark = wscope_push(st);
     struct xr          v;
     struct xr          b;
-    uint64_t           snap[SCOPE_MAX / 64];
-    uint64_t           acc[SCOPE_MAX / 64];
+    struct branches    paths;
     /* if let takes the opt's value: a handle in it moves into the name,
      * which is a copy of it (lang/cexpr.c emit_if), so a new one is a
      * temporary until the statement ends */
@@ -3123,15 +3224,14 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
             escape_check(st, root_of(R_BIND, x), &v, buf);
         }
     }
-    moved_save(st, snap);
-    moved_save(st, acc);
+    branches_begin(st, &paths);
     uint32_t then = e->c != 0 ? pos : pos | P_STMT; /* an if without else has no value */
     xwalk(st, e->b, then, out);
     as_borrow(st, ntype(st, n), out);
     scope_end(st, mark, then, out, "the branch's value"); /* an if let's binding, say */
     int place = by_address(st, ntype(st, n));
     out->is_place = 0;
-    moved_branch(st, snap, acc);
+    branch_end(st, &paths);
     if (e->c != 0) {
         /* borrowed while its bindings are live, as the then branch is */
         uint32_t m = wscope_push(st);
@@ -3142,9 +3242,9 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
         if (place) {
             join_place(st, out, &b, 0);
         }
-        moved_branch(st, snap, acc);
+        branch_end(st, &paths);
     }
-    moved_join(st, acc);
+    branches_join(st, &paths);
     out->type = ntype(st, n);
     choice_place(st, out);
 }
@@ -3206,8 +3306,7 @@ static int bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
 static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          s;
-    uint64_t           snap[SCOPE_MAX / 64];
-    uint64_t           acc[SCOPE_MAX / 64];
+    struct branches    paths;
     int                consumed = 0;
     int                first = 1;
     /* An arm takes every handle its variant holds, so a scrutinee that
@@ -3226,15 +3325,18 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         !later && has_handle(st, ntype(st, e->a)) ? P_VALUE | P_TAKEN | P_MOVE : P_VALUE | P_TAKEN;
     xwalk(st, e->a, spos, &s);
     xr_none(out, ntype(st, n));
-    moved_save(st, snap);
-    moved_save(st, acc);
+    out->stacks = 0;
+    branches_begin(st, &paths);
     for (uint32_t arm = e->b; arm != 0; arm = at(st, arm)->next) {
         uint32_t  mark = wscope_push(st);
         struct xr v;
         if (bind_arm(st, arm, &s) && !consumed) {
             consumed = 1;
             move_check(st, e->a, P_MOVE, &s);
-            moved_save(st, snap); /* the scrutinee is gone on every path */
+            memcpy(
+                paths.moved,
+                st->moved,
+                sizeof paths.moved); /* the scrutinee is gone on every path */
         }
         xwalk(st, at(st, arm)->b, pos, &v);
         as_borrow(st, ntype(st, n), &v); /* while the arm's bindings are live */
@@ -3244,9 +3346,9 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
             join_place(st, out, &v, first);
             first = 0;
         }
-        moved_branch(st, snap, acc);
+        branch_end(st, &paths);
     }
-    moved_join(st, acc);
+    branches_join(st, &paths);
     choice_place(st, out);
 }
 
@@ -3254,10 +3356,10 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
  * then one body; the sent values are taken by their send. */
 static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     int              first = 1;
-    uint64_t         snap[SCOPE_MAX / 64];
-    uint64_t         acc[SCOPE_MAX / 64];
+    struct branches  paths;
     struct hold_save hs;
     xr_none(out, ntype(st, n));
+    out->stacks = 0;
     /* every case's channel and value in order (lang/cco.c emit_select), a
      * channel held from its read until the last case's value is walked */
     hold_begin(st, &hs);
@@ -3282,8 +3384,7 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
     if (waits) {
         wait_check(st, 0, NULL, 0);
     }
-    moved_save(st, snap);
-    moved_save(st, acc);
+    branches_begin(st, &paths);
     for (uint32_t c = at(st, n)->a; c != 0; c = at(st, c)->next) {
         const struct node* cs = at(st, c);
         uint32_t           mark = wscope_push(st);
@@ -3301,9 +3402,9 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             join_place(st, out, &v, first);
             first = 0;
         }
-        moved_branch(st, snap, acc);
+        branch_end(st, &paths);
     }
-    moved_join(st, acc);
+    branches_join(st, &paths);
     choice_place(st, out);
 }
 
@@ -3511,7 +3612,7 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     } else {
         walk_rebuilt(st, e->b, rb, pt, vpos | P_MOVE, &v);
         if (aside) {
-            item_add(st, 0, n, s);
+            item_add(st, 0, n, s, 0);
         }
         if (at(st, e->a)->kind == N_NAME) {
             uint32_t b = find_bind(st, at(st, e->a)->tok);
@@ -3721,6 +3822,7 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     xr_none(out, ntype(st, n));
     switch (e->kind) {
         case N_MULTI: {
+            tuple_operands(st, e->a, ty(st, ntype(st, n))->a, NULL, 0);
             struct hold_save hs; /* each value held while the next is evaluated */
             hold_begin(st, &hs);
             /* the results a, b of a function or block: each borrowed as its
@@ -3728,12 +3830,17 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
             uint32_t l =
                 st->want != 0 && ty(st, st->want)->kind == TY_TUPLE ? ty(st, st->want)->a : 0;
             uint32_t k = 0;
+            uint64_t stacks = 0;
             for (uint32_t a = e->a; a != 0; a = at(st, a)->next, k++) {
                 uint32_t rt = l != 0 ? ty(st, l)->a : 0; /* the result's own type */
                 xwalk(st, a, pos, &v);
                 if (l != 0) {
                     as_borrow(st, rt, &v);
                     l = ty(st, l)->b;
+                }
+                uint32_t t = rt ? rt : v.type;
+                if (is_varsize(st, t) || tinfo_get(st, t, 0)->tuple_parts) {
+                    stacks |= v.stacks;
                 }
                 join_into(st, out, &v);
                 /* copied where the results go: each result's pin is its own
@@ -3752,6 +3859,7 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
                     hold_wide(st, v.root, v.wide, 0);
                 }
             }
+            out->stacks = stacks;
             out->part = 0; /* each value's part is judged above, not the results' */
             hold_end(st, &hs);
             return;
@@ -3781,8 +3889,13 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
             for (uint32_t a = e->a; a != 0; a = at(st, a)->next) {
                 xwalk(st, a, P_VALUE, &v);
                 uint32_t t = ty(st, v.type)->kind == TY_TASK ? ty(st, v.type)->a : TY_ERR;
-                if (at(st, e->a)->next != 0 && t != TY_ERR && t != TY_UNIT && is_varsize(st, t)) {
-                    item_add(st, 0, a, stack_take(st, 1));
+                uint64_t parts = tuple_take(st, t, 1);
+                if (parts) {
+                    item_add(st, 0, a, NO_STACK, parts);
+                } else if (
+                    at(st, e->a)->next != 0 && t != TY_ERR && t != TY_UNIT && is_varsize(st, t))
+                {
+                    item_add(st, 0, a, stack_take(st, 1), 0);
                 }
             }
             wait_check(st, 0, NULL, 0);
@@ -3893,7 +4006,7 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     }
     if (!(pos & P_SINK) && is_varsize(st, out->type)) {
         uint32_t s = st->pre_node == n ? st->pre_stack : stack_take(st, 1);
-        item_add(st, 0, n, s);
+        item_add(st, 0, n, s, 0);
         if (out->place.kind == R_TEMP && out->place.id == st->depth + 1) {
             out->place.field = 1; /* a data stack, held until the statement ends */
         }

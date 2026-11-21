@@ -53,6 +53,9 @@ static uint32_t args_emit(
             xemit(em, a, v);
             coerce(em, v, ntype(em, a), pt, v);
             temp_init(em, pt, v, args[count]);
+            if (tinfo_get(em->st, pt, 0)->tuple_parts) {
+                local_tuple_parts(em, frame_top(em), a, 0, pt, args[count]);
+            }
             eline(em, "(void)%s;", args[count]); /* a parameter the body never reads */
             if (pt != 0 && !type_is_reference(em->ck, pt)) {
                 consume(em, a);

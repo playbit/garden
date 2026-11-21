@@ -386,7 +386,12 @@ static void root_needs(struct co* co) {
             co->rel[g] = UINT32_MAX;
         }
         co->rel[r] = 0;
-        co->rneed[r] = 0;
+        const struct gnode* root = &ck->gnodes[r];
+        uint32_t            sig = ck->defs[root->def].type;
+        uint32_t result = type_subst(ck, type_results(ck, ty(co, sig)->b), root->bindings);
+        /* At completion the body's slots can hold the result. Only fields
+         * returned from elsewhere need copying into them. */
+        co->rneed[r] = tinfo_get(st, result, 0)->tuple_parts;
         for (uint32_t i = st->order_count; i > 0; i--) {
             uint32_t g = st->order[i - 1];
             if (co->rel[g] == UINT32_MAX) {

@@ -275,7 +275,24 @@ const char* local_name(struct emitter* em, uint32_t tok, const char* word, char*
  * a variable-size local, parameter or temporary), as the C expression of
  * its number into out: a constant, or "co->sbase + k" inside a coroutine
  * root whose stacks are its own (lang.md 3). 0 when there is none. */
-int stack_expr(struct emitter* em, uint32_t node, char* out);
+int  stack_expr(struct emitter* em, uint32_t node, char* out);
+void finish_tuple(struct emitter* em, uint32_t type, const char* value);
+void assign_value(struct emitter* em, uint32_t type, const char* dst, const char* src);
+void copy_tuple_parts(
+    struct emitter* em,
+    uint32_t        g,
+    uint32_t        node,
+    int             binding,
+    uint32_t        type,
+    const char*     value,
+    const char*     base);
+void local_tuple_parts(
+    struct emitter*      em,
+    const struct eframe* fr,
+    uint32_t             node,
+    int                  binding,
+    uint32_t             type,
+    const char*          value);
 /* The same for an item of the instance g, relative to g's own base: what go
  * copies a variable-size argument onto (lang/cco.c). NO_STACK for none. */
 uint32_t item_stack(struct emitter* em, uint32_t g, uint32_t node);

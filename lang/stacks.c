@@ -55,6 +55,16 @@ static void tinfo_error(
     check_error(st->ck, code, kind, "%s %s", type_str(st->ck, t, buf), why);
 }
 
+/* A collection copies elements inline. A tuple header alone cannot own
+ * variable-size fields, whose stacks are reserved for individual bindings. */
+static const struct tinfo* element_info(struct stacks* st, uint32_t t, uint32_t depth) {
+    const struct tinfo* in = tinfo_get(st, ty(st, t)->a, depth + 1);
+    if (in->tuple_parts) {
+        tinfo_error(st, E_STACKS, "Stacks", t, "has elements with variable-size tuple fields");
+    }
+    return in;
+}
+
 /* Layout offsets are 32 bits. Check the computed size before narrowing. */
 static uint32_t layout_size(struct stacks* st, uint32_t t, uint64_t size) {
     if (size > UINT32_MAX) {
@@ -237,7 +247,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
              * and a persistent root that hold one wait for A12c and A12b.
              * Decision: an element is a value that a holder can keep, so
              * it holds no slice, reference, handle or link. */
-            in = tinfo_get(st, ty_->a, depth + 1);
+            in = element_info(st, t, depth);
             tinfo_scalar(info, 8);
             info->size = 16;
             info->has_ref = 1;
@@ -271,6 +281,21 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             tinfo_scalar(info, 1);
             info->size = 32;
             break;
+        case TY_TUPLE: {
+            tinfo_scalar(info, 0); /* the result header holds its sized fields by pointer */
+            info->align = 1;
+            uint32_t parts = 0;
+            for (uint32_t l = ty_->a; l; l = ty(st, l)->b) {
+                in = tinfo_get(st, ty(st, l)->a, depth + 1);
+                parts += in->shape != SH_FIXED ? 1 : in->tuple_parts;
+                info->has_handle |= in->has_handle;
+                info->has_cap |= in->has_cap;
+                info->has_chan |= in->has_chan;
+                info->has_mem |= in->has_mem;
+            }
+            info->tuple_parts = parts > STACKS_MAX ? STACKS_MAX + 1 : (uint8_t)parts;
+            break;
+        }
         case TY_OPT:
             in = tinfo_get(st, ty_->a, depth + 1);
             *info = *in;
@@ -283,7 +308,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             }
             break;
         case TY_FIX:
-            in = tinfo_get(st, ty_->a, depth + 1);
+            in = element_info(st, t, depth);
             *info = *in;
             info->size = layout_size(st, t, (uint64_t)in->size * ty_->b);
             if (in->shape >= SH_SIZED) {
@@ -299,7 +324,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             }
             break;
         case TY_BOUND:
-            in = tinfo_get(st, ty_->a, depth + 1);
+            in = element_info(st, t, depth);
             *info = *in;
             if (in->shape != SH_FIXED) {
                 tinfo_error(st, E_SCHEMA, "Schema", t, "has no inline size");
@@ -310,7 +335,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             break;
         case TY_ARR:
         case TY_VEC:
-            in = tinfo_get(st, ty_->a, depth + 1);
+            in = element_info(st, t, depth);
             info->has_ref = in->has_ref;
             info->has_root = in->has_root;
             info->has_cap = in->has_cap;
@@ -342,6 +367,9 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             tinfo_scalar(info, 0);
             info->align = 1;
             break;
+    }
+    if (ty_->kind != TY_TUPLE && ty_->kind != TY_OPT) {
+        info->tuple_parts = 0;
     }
     holder_shape(st, info, t);
     if (info->shape >= SH_SIZED) {
@@ -996,18 +1024,18 @@ static void report(struct stacks* st, struct out* out) {
         out_printf(out, " %u..%u", gi->base, gi->base + gi->need - 1);
         for (uint32_t i = gi->items; i != 0; i = st->items[i].next) {
             const struct item* it = &st->items[i];
-            if (it->stack == NO_STACK) {
-                continue;
+            uint64_t           slots = it->parts;
+            if (it->stack != NO_STACK) {
+                slots |= 1ull << it->stack;
             }
-            if (it->tok != 0) {
-                out_printf(
-                    out,
-                    " %.*s=%u",
-                    tok_len(ck, it->tok),
-                    tok_text(ck, it->tok),
-                    gi->base + it->stack);
-            } else {
-                out_printf(out, " tmp=%u", gi->base + it->stack);
+            while (slots) {
+                uint32_t k = gi->base + (uint32_t)__builtin_ctzll(slots);
+                slots &= slots - 1;
+                if (it->tok) {
+                    out_printf(out, " %.*s=%u", tok_len(ck, it->tok), tok_text(ck, it->tok), k);
+                } else {
+                    out_printf(out, " tmp=%u", k);
+                }
             }
         }
         out_char(out, '\n');

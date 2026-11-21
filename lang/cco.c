@@ -162,6 +162,7 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     /* main, tag 1, runs on the static stacks; a root go starts on its own */
     fr->dyn = em->co_tag[g] != 1;
     fr->rel_base = 0;
+    fr->label = label_new(em);
     uint32_t s = ck->defs[d].type;
     fr->result = type_subst(ck, type_results(ck, ty(em, s)->b), gn->bindings);
     type_refused(em, fr->result);
@@ -181,13 +182,21 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     root_params_init(em, g, mark);
     emit_body(em, g, is_unit(fr->result) ? NULL : fr->dest);
     handle_drops(em, fr->mark);
-    if (!is_unit(fr->result) && has_handle(em->st, fr->result)) {
+    if (fr->label_used) {
+        eline(em, "L%u:;", fr->label);
+    }
+    int parts = tinfo_get(em->st, fr->result, 0)->tuple_parts;
+    if (parts || has_handle(em->st, fr->result)) {
         /* nothing will await a dropped task: the result's handles are its
          * own to drop (an awaited one's are the awaiter's) */
         eline(em, "if (co->dropped) {");
         em->indent++;
         handle_drop(em, fr->result, fr->dest, varsize(em, fr->result));
+        eline(em, "return;");
         eclose(em);
+    }
+    if (parts) {
+        finish_tuple(em, fr->result, fr->dest);
     }
     eline(em, "return;");
     eline(em, "default:;");
@@ -285,6 +294,9 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
         }
         coerce(em, v, ntype(em, a), pt, v);
         temp_init(em, pt, v, vals[k]);
+        if (tuple_arg_snapshot(em->st, pt, at(em, a)->next)) {
+            local_tuple_parts(em, frame_top(em), a, 0, pt, vals[k]);
+        }
     }
     snprintf(init, sizeof init, "g_co_new(%u, %u)", tag, em->co->rneed[g]);
     temp_c(em, "int32_t", init, slot);
@@ -294,7 +306,11 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
          p = at(em, p)->next, a = at(em, a)->next, k++)
     {
         if (!varsize(em, pts[k])) {
-            eline(em, "g_cos[%s].u.fr_%s.p%u = %s;", slot, rn, k, vals[k]);
+            char dst[CX_MAX], base[CX_MAX];
+            snprintf(dst, sizeof dst, "g_cos[%s].u.fr_%s.p%u", slot, rn, k);
+            snprintf(base, sizeof base, "g_cos[%s].sbase", slot);
+            eline(em, "%s = %s;", dst, vals[k]);
+            copy_tuple_parts(em, g, p, 1, pts[k], dst, base);
         } else {
             /* onto the root's own stack, as a call copies onto a parameter's */
             uint32_t s = item_stack(em, g, p);
@@ -507,11 +523,12 @@ static void await_fixed(struct emitter* em, uint32_t a, uint32_t rt, char* out) 
     char     r[CX_MAX];
     char     init[CX_MAX * 2 + 64];
     char     resume[CX_MAX * 2 + 64];
-    xemit(em, a, h);
+    int      keep = tinfo_get(em->st, elem, 0)->tuple_parts != 0;
+    xoperand(em, a, keep, h);
     if (elem == TY_UNIT) {
-        snprintf(init, sizeof init, "g_await(%s, (void*)0, 0)", h);
+        snprintf(init, sizeof init, "g_await(%s, (void*)0, 0, 0)", h);
         temp_c(em, "int", init, r);
-        snprintf(resume, sizeof resume, "g_await_resume(co, (void*)0, 0)");
+        snprintf(resume, sizeof resume, "g_await_resume(co, (void*)0, 0, 0)");
         park_glue(em, r, resume);
         snprintf(init, sizeof init, "(uint8_t)%s", r);
         temp_init(em, TY_BOOL, init, out);
@@ -519,11 +536,20 @@ static void await_fixed(struct emitter* em, uint32_t a, uint32_t rt, char* out) 
     }
     temp_new(em, rt, out);
     eline(em, "memset(&%s, 0, sizeof %s);", out, out);
-    snprintf(init, sizeof init, "g_await(%s, &%s.v, (int64_t)sizeof %s.v)", h, out, out);
+    snprintf(init, sizeof init, "g_await(%s, &%s.v, sizeof %s.v, %d)", h, out, out, keep);
     temp_c(em, "int", init, r);
-    snprintf(resume, sizeof resume, "g_await_resume(co, &%s.v, (int64_t)sizeof %s.v)", out, out);
+    snprintf(resume, sizeof resume, "g_await_resume(co, &%s.v, sizeof %s.v, %d)", out, out, keep);
     park_glue(em, r, resume);
     eline(em, "%s.tag = (uint8_t)%s;", out, r);
+    if (keep) {
+        eline(em, "if (%s) {", r);
+        em->indent++;
+        char value[CX_MAX];
+        snprintf(value, sizeof value, "%s.v", out);
+        local_tuple_parts(em, frame_top(em), a, 0, elem, value);
+        eline(em, "g_task_release(%s);", h);
+        eclose(em);
+    }
 }
 
 /* The park and resume of a variable-size await: r says Some or None, p
@@ -532,14 +558,14 @@ static void await_var_park(struct emitter* em, uint32_t a, char* r, char* p, cha
     uint32_t elem = ty(em, ntype(em, a))->a;
     char     cb[CX_MAX];
     char     init[CX_MAX * 2 + 64];
-    xemit(em, a, h);
+    xoperand(em, a, 1, h); /* release the same task even if the operand changes while parked */
     ctype(em, elem, cb);
     strcat(cb, "*");
     snprintf(init, sizeof init, "(%s)0", cb);
     temp_c(em, cb, init, p);
-    snprintf(init, sizeof init, "g_await_v(%s, (void**)&%s)", h, p);
+    snprintf(init, sizeof init, "g_await(%s, &%s, sizeof %s, 1)", h, p, p);
     temp_c(em, "int", init, r);
-    snprintf(init, sizeof init, "g_await_v_resume(co, (void**)&%s)", p);
+    snprintf(init, sizeof init, "g_await_resume(co, &%s, sizeof %s, 1)", p, p);
     park_glue(em, r, init);
 }
 

@@ -104,6 +104,214 @@ void held_init(struct emitter* em, uint32_t t, const char* p) {
     eline(em, "g_held_init(%s, (uint64_t)(uintptr_t)(%s + 1));", p, p);
 }
 
+static void tuple_field_copy(struct emitter* em, uint32_t t, const char* value, const char* k) {
+    char init[CX_MAX], cb[CX_MAX], dst[CX_MAX];
+    stack_ptr(em, t, k, STACK_HEADER, init);
+    ctype(em, t, cb);
+    strcat(cb, "*");
+    temp_c(em, cb, init, dst);
+    eline(em, "if (%s != %s) {", dst, value);
+    em->indent++;
+    held_init(em, t, dst);
+    copy_line(em, t, dst, value);
+    eline(em, "%s = %s;", value, dst);
+    eclose(em);
+}
+
+/* The pointers of an owned tuple header name its field stacks even under
+ * None. A write through a reference can thus find the same destination
+ * as a named assignment. Only a present field touches the backing. */
+static void tuple_leaf(
+    struct emitter* em,
+    const char*     base,
+    uint32_t        t,
+    const char*     value,
+    const char*     home,
+    uint64_t*       slots,
+    const char*     present) {
+    char k[CX_MAX], cb[CX_MAX];
+    if (home) {
+        snprintf(k, sizeof k, "((uintptr_t)%s - SYS_DATA_STACK_VA) / SYS_DATA_STACK_STRIDE", home);
+    } else {
+        if (!*slots) {
+            check_error(em->ck, E_STACKS, "Stacks", "tuple field has no stack");
+            return;
+        }
+        uint32_t n = (uint32_t)__builtin_ctzll(*slots);
+        *slots &= *slots - 1;
+        snprintf(k, sizeof k, "%s + %u", base, n);
+    }
+    if (present) {
+        eline(em, "if (%s) {", present);
+        em->indent++;
+    }
+    tuple_field_copy(em, t, value, k);
+    if (present) {
+        eclose(em);
+        eline(em, "else {");
+        em->indent++;
+        if (home) {
+            eline(em, "%s = %s;", value, home);
+        } else {
+            ctype(em, t, cb);
+            strcat(cb, "*");
+            eline(
+                em,
+                "%s = (%s)((uint8_t*)cell_stack_base(%s) + %u);",
+                value,
+                cb,
+                k,
+                is_holder(em->st, t) ? 8u : 0u);
+        }
+        eclose(em);
+    }
+}
+
+/* Shorten long nested field paths before adding the next component. */
+static const char* tuple_path(
+    struct emitter* em, uint32_t t, const char* value, char* short_value) {
+    if (!value || strlen(value) < CX_MAX - 80) {
+        return value;
+    }
+    char init[CX_MAX + 8], cb[CX_MAX], dst[CX_MAX];
+    snprintf(init, sizeof init, "&(%s)", value);
+    ctype(em, t, cb);
+    strcat(cb, "*");
+    temp_c(em, cb, init, dst);
+    snprintf(short_value, CX_MAX, "(*%s)", dst);
+    return short_value;
+}
+
+enum tuple_pass { TUPLE_COPY, TUPLE_MARK, TUPLE_FINISH };
+
+static void finish_field(
+    struct emitter* em, uint32_t t, const char* value, const char* present, enum tuple_pass pass) {
+    if (present) {
+        eline(em, "if (%s) {", present);
+        em->indent++;
+    }
+    if (pass == TUPLE_MARK) {
+        eline(em, "(void)g_result_slot(co, %s, &result_slots, 0);", value);
+    } else {
+        eopen(em);
+        eline(em, "int32_t k = g_result_slot(co, %s, &result_slots, 1);", value);
+        eline(em, "if (k >= 0) {");
+        em->indent++;
+        tuple_field_copy(em, t, value, "(uint32_t)k");
+        eclose(em);
+        eclose(em);
+    }
+    if (present) {
+        eclose(em);
+    }
+}
+
+/* A new owner uses slots from the layout walk. An existing owner keeps
+ * the pointers from its old header. Their order is the tuple's field order. */
+static void tuple_copy(
+    struct emitter* em,
+    const char*     base,
+    uint32_t        t,
+    const char*     value,
+    const char*     home,
+    uint64_t*       slots,
+    const char*     present,
+    enum tuple_pass pass) {
+    const struct type* x = ty(em, t);
+    if (varsize(em, t)) {
+        if (pass == TUPLE_COPY) {
+            tuple_leaf(em, base, t, value, home, slots, present);
+        } else {
+            finish_field(em, t, value, present, pass);
+        }
+        return;
+    }
+    if (!tinfo_get(em->st, t, 0)->tuple_parts) {
+        return;
+    }
+    char short_value[CX_MAX], short_home[CX_MAX], part[CX_MAX], old[CX_MAX];
+    value = tuple_path(em, t, value, short_value);
+    home = tuple_path(em, t, home, short_home);
+    if (x->kind == TY_OPT) {
+        char test[CX_MAX * 2 + 16], active[CX_MAX];
+        snprintf(
+            test, sizeof test, "%s%s%s.tag", present ? present : "", present ? " && " : "", value);
+        temp_c(em, "int", test, active);
+        snprintf(part, sizeof part, "%s.v", value);
+        if (home) {
+            snprintf(old, sizeof old, "%s.v", home);
+        }
+        tuple_copy(em, base, x->a, part, home ? old : NULL, slots, active, pass);
+        return;
+    }
+    uint32_t i = 0;
+    for (uint32_t l = x->a; l; l = ty(em, l)->b, i++) {
+        snprintf(part, sizeof part, "%s.r%u", value, i);
+        if (home) {
+            snprintf(old, sizeof old, "%s.r%u", home, i);
+        }
+        tuple_copy(em, base, ty(em, l)->a, part, home ? old : NULL, slots, present, pass);
+    }
+}
+
+void finish_tuple(struct emitter* em, uint32_t type, const char* value) {
+    eline(em, "uint64_t result_slots = ~(uint64_t)0;");
+    if (tinfo_get(em->st, type, 0)->tuple_parts > 1) {
+        tuple_copy(em, NULL, type, value, NULL, NULL, NULL, TUPLE_MARK);
+    }
+    tuple_copy(em, NULL, type, value, NULL, NULL, NULL, TUPLE_FINISH);
+}
+
+void assign_value(struct emitter* em, uint32_t type, const char* dst, const char* src) {
+    char home[CX_MAX];
+    int  parts = tinfo_get(em->st, type, 0)->tuple_parts;
+    if (parts) {
+        temp_init(em, type, dst, home);
+    }
+    eline(em, "%s = %s;", dst, src);
+    if (parts) {
+        tuple_copy(em, NULL, type, dst, home, NULL, NULL, TUPLE_COPY);
+    }
+}
+
+void copy_tuple_parts(
+    struct emitter* em,
+    uint32_t        g,
+    uint32_t        node,
+    int             binding,
+    uint32_t        type,
+    const char*     value,
+    const char*     base) {
+    if (!tinfo_get(em->st, type, 0)->tuple_parts) {
+        return;
+    }
+    for (uint32_t i = em->st->ginfo[g].items; i; i = em->st->items[i].next) {
+        const struct item* it = &em->st->items[i];
+        if (it->node == node && it->parts && (it->tok != 0) == binding) {
+            uint64_t slots = it->parts;
+            tuple_copy(em, base, type, value, NULL, &slots, NULL, TUPLE_COPY);
+            return;
+        }
+    }
+    check_error(em->ck, E_STACKS, "Stacks", "tuple has no backing stacks");
+}
+
+void local_tuple_parts(
+    struct emitter*      em,
+    const struct eframe* fr,
+    uint32_t             node,
+    int                  binding,
+    uint32_t             type,
+    const char*          value) {
+    char base[40];
+    if (fr->dyn) {
+        snprintf(base, sizeof base, "co->sbase + %u", fr->rel_base);
+    } else {
+        snprintf(base, sizeof base, "%u", em->st->ginfo[fr->gnode].base);
+    }
+    copy_tuple_parts(em, fr->gnode, node, binding, type, value, base);
+}
+
 void declare_stack_local(
     struct emitter* em,
     uint32_t        tok,

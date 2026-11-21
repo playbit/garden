@@ -1336,6 +1336,9 @@ void declare_local(
     eline(em, "(void)%s;", cname);
     struct ebind* b = bind_local(em, tok, word, type, cname);
     b->mutable = (uint8_t)mut;
+    if (tinfo_get(em->st, type, 0)->tuple_parts) {
+        local_tuple_parts(em, frame_top(em), em->bind_node, 1, type, cname);
+    }
     flag_declare(em, em->bind_count - 1);
 }
 
@@ -1365,9 +1368,10 @@ static void emit_let(struct emitter* em, uint32_t n) {
         return;
     }
     xemit(em, e->b, v);
+    consume(em, e->b); /* one move, including a stored tuple split among several names */
     if (ty(em, vt)->kind != TY_TUPLE) {
+        em->bind_node = e->a;
         declare_local(em, at(em, e->a)->tok, NULL, vt, v, mut);
-        consume(em, e->b);
         return;
     }
     uint32_t l = ty(em, vt)->a;
@@ -1536,7 +1540,7 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         coerce(em, v, vt, target, v);
         snprintf(p, sizeof p, "(*%s)", eb->cname);
         prepare_overwrite(em, 0, p, target, 0);
-        eline(em, "*%s = %s;", eb->cname, v);
+        assign_value(em, target, p, v);
         consume(em, e->b);
         return;
     }
@@ -1596,7 +1600,7 @@ static void emit_assign(struct emitter* em, uint32_t n) {
     }
     assign_place(em, e->a, p, &decl);
     prepare_overwrite(em, b, p, decl, 0); /* what it held is its no more */
-    eline(em, "%s = %s;", p, v);
+    assign_value(em, decl, p, v);
     consume(em, e->b);
 }
 
@@ -1613,18 +1617,11 @@ void emit_return(struct emitter* em, uint32_t n) {
     }
     struct eframe* fr = &em->frames[f];
     char           tmp[CX_MAX];
-    if (fr->kind == EF_FN) {
+    if (fr->kind == EF_FN && !em->co_root) {
         if (e->a == 0 || is_unit(fr->result)) {
             if (e->a != 0) {
                 semit(em, e->a, NULL, 0);
             }
-            handle_drops(em, fr->mark);
-            eline(em, "return;");
-            return;
-        }
-        if (fr->dest[0] != 0) {
-            /* a coroutine root: the result waits in its frame for the await */
-            semit(em, e->a, fr->dest, fr->result);
             handle_drops(em, fr->mark);
             eline(em, "return;");
             return;
@@ -1945,6 +1942,11 @@ static void emit_multi(struct emitter* em, uint32_t n, const char* dest, uint32_
         if (dest != NULL && l != 0) {
             coerce(em, v, ntype(em, a), ty(em, l)->a, v);
             eline(em, "%s.r%u = %s;", dest, i, v);
+            if (tuple_arg_snapshot(em->st, ty(em, l)->a, at(em, a)->next)) {
+                char field[CX_MAX];
+                snprintf(field, sizeof field, "%s.r%u", dest, i);
+                local_tuple_parts(em, frame_top(em), a, 0, ty(em, l)->a, field);
+            }
             consume(em, a);
         } else if (v[0] != 0 && !is_unit(ntype(em, a))) {
             eline(em, "(void)%s;", v);

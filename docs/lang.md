@@ -160,7 +160,10 @@ count. Use `arr n T`, `buffer n T` or `buffer T` as a value to construct its
 zero value. `arr T` has an empty default in storage, but no stand-alone empty
 constructor. `copy` of a view or slice constructs an `arr T` of that length.
 
-Elements of arrays and buffers must be fixed-size. A record or variant
+Elements of arrays and buffers must be fixed-size. A tuple with a
+variable-size field needs separate backing for that field. Using it as an
+array, buffer or slice element is `E026`, including under an option.
+A record or variant
 can have at most one variable-size field, last. By-value cycles have no
 layout (`E025`). Recursive structures can use relative links. Layout follows
 the aarch64 C ABI with natural alignment and padding. The checker represents
@@ -793,7 +796,10 @@ function’s signature does not declare suspension. Each coroutine runs on one
 vCPU until it waits or returns. Its frame contains the resume point,
 fixed-size values and base of its data stacks. Variable-size arguments are
 copied onto those stacks and can live across suspension. `await` copies a
-variable-size result before releasing the task’s storage.
+variable-size result, including each variable-size field of a result tuple,
+before releasing the producer’s stacks. A receiver can save the returned
+option or forward the tuple through another coroutine. Its buffers keep
+their contents when the producer’s stacks are reused.
 
 Once the runtime releases a coroutine’s stacks, their mappings can serve
 the next coroutine. A local initialized directly with `buffer T` can
@@ -1051,7 +1057,8 @@ For checkable examples, search by code in the [compiler fixtures](../lang/test).
 `lang check src name` prints the stack count, globals occupying data stacks,
 and a line per walked function instance and block in creation order. Each
 line gives `none` or an inclusive range and the assignments within it. Copied
-parameters and locals use their names. Temporaries use `tmp`. Block locations
+parameters and locals use their names, once per backing stack for a tuple.
+Temporaries use `tmp`. Block locations
 are `function:statement` with `.2`, `.3`, etc. for further blocks in the same
 statement. A function instance lists type bindings and block locations.
 Prelude definitions are omitted.

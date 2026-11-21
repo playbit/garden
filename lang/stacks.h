@@ -52,18 +52,19 @@ enum shape {
 };
 
 struct tinfo {
-    uint8_t  state;      /* 0 new, 1 being computed, 2 done */
-    uint8_t  shape;      /* enum shape */
-    uint8_t  has_ref;    /* a ref or view at any depth: not flat */
-    uint8_t  has_root;   /* has_ref, an in field's view aside: rooted outside the value */
-    uint8_t  has_link;   /* a link not under a buffer or arr: only valid in place */
-    uint8_t  any_link;   /* a link at any depth, under a buffer or arr too */
-    uint8_t  has_cap;    /* a cap, wchan or rchan at any depth: what sv moves in a message */
-    uint8_t  has_chan;   /* a wchan or rchan at any depth: the channel runtime is needed */
-    uint8_t  has_handle; /* a handle at any depth (lang.md 4): moves, drops at scope exit */
-    uint8_t  has_mem;    /* a cap that may be a Memory capability: what a view is mapped from */
-    uint8_t  has_slice;  /* a slice at any depth: a holder keeps its elements (lang.md 3) */
-    uint32_t size;       /* bytes, SH_FIXED only; the layout A4's C must reproduce */
+    uint8_t  state;       /* 0 new, 1 being computed, 2 done */
+    uint8_t  shape;       /* enum shape */
+    uint8_t  tuple_parts; /* stacks owned by sized fields in a tuple or optional tuple */
+    uint8_t  has_ref;     /* a ref or view at any depth: not flat */
+    uint8_t  has_root;    /* has_ref, an in field's view aside: rooted outside the value */
+    uint8_t  has_link;    /* a link not under a buffer or arr: only valid in place */
+    uint8_t  any_link;    /* a link at any depth, under a buffer or arr too */
+    uint8_t  has_cap;     /* a cap, wchan or rchan at any depth: what sv moves in a message */
+    uint8_t  has_chan;    /* a wchan or rchan at any depth: the channel runtime is needed */
+    uint8_t  has_handle;  /* a handle at any depth (lang.md 4): moves, drops at scope exit */
+    uint8_t  has_mem;     /* a cap that may be a Memory capability: what a view is mapped from */
+    uint8_t  has_slice;   /* a slice at any depth: a holder keeps its elements (lang.md 3) */
+    uint32_t size;        /* bytes, SH_FIXED only; the layout A4's C must reproduce */
     uint32_t align;
 };
 
@@ -116,6 +117,7 @@ struct wbind {
     const char* word;
     uint32_t    type;
     uint32_t    stack; /* the stack of a variable-size value, UINT32_MAX for none */
+    uint64_t    parts; /* stacks of the sized fields of a tuple binding */
     struct root root;  /* a reference's root; a value's own binding when it holds references */
     struct root lost;  /* a reference's: a C local its join dropped (lang/roots.c join_root) */
 };
@@ -129,6 +131,7 @@ struct item {
     uint32_t node;  /* the binding's name node, or the temporary's expression */
     uint32_t stack; /* relative to the instance's base */
     uint32_t next;  /* the instance's next item, 0 at the end */
+    uint64_t parts; /* receiver-owned tuple fields, in increasing stack order */
 };
 
 struct ginfo {
@@ -263,6 +266,7 @@ struct stacks {
 #define E_PERSIST   33         /* Persist: a root with no zero value, too large, or of one key */
 
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
+int           tuple_arg_snapshot(struct stacks* st, uint32_t type, uint32_t next);
 int           is_varsize(struct stacks* st, uint32_t t);
 /* Whether t holds slices that its value keeps (lang.md 3, "Slices"): a
  * holder, a rec or an arr n T (SH_HELD), or a buffer of them or of slices.
