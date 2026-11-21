@@ -80,6 +80,10 @@ widths, byte sizes unless named otherwise, and explicit narrowing. Build with
 The Makefile, docs and tools are Tier B. Apps, tests and examples are Tier C,
 written in plain idiomatic code. [Tiger Style](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md)
 
+### 2.7 A few simple composable parts
+
+Garden should have as few "moving parts" as possible, where each part combines with other parts to form more complex behavior (in contrast to many specialized parts.) Each part is as simple as possible. We think hard about each part and how they combine and interact as an elegant system.
+
 ## 3) Agent workflow (required)
 
 1. Read what you will change. For platform changes, read the project design
