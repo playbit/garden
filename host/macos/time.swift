@@ -73,7 +73,7 @@ final class TimePort {
         send(ask: [UInt8](repeating: 0, count: 8))
     }
 
-    func start() {
+    func startReader() {
         let asks = fromGuest.fileHandleForReading.fileDescriptor
         Thread { [self] in
             var ask = [UInt8](repeating: 0, count: 8)
@@ -88,6 +88,9 @@ final class TimePort {
                 send(ask: ask)
             }
         }.start()
+    }
+
+    func observeClockChanges() {
         // What moves the Mac's clock against the guest's. The three
         // notifications come on the main run loop; the timer does not need
         // them, so a missed one costs at most a period.

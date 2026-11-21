@@ -97,11 +97,20 @@ let startSeconds = 10.0
 
 // The clone of the disk image an incognito=1 run is on (below), named until
 // the VM holds it open: a failure before that takes it along.
+let runLock = NSLock() // clonePath and guestRuns are shared by VM callbacks and failure paths
 var clonePath: String? = nil
+func unlinkClone() {
+    runLock.withLock {
+        if let path = clonePath {
+            unlink(path)
+            clonePath = nil
+        }
+    }
+}
 
 // Whether the guest runs: from the call that starts the VM to its stop,
 // or to that call's failure. From the call, not from its completion, which
-// the main queue serves later: the guest may be up by then, and sv counts
+// the VM queue serves later: the guest may be up by then, and sv counts
 // its boot attempt on the disk within milliseconds. By itself, a failure
 // while the guest does not run has nothing that writes the disk, and gives
 // the profile up before its alert (fail); one while it does keeps the
@@ -115,9 +124,9 @@ var agent: AgentPort? = nil
 
 func fail(_ message: String, status: Int32 = 1) -> Never {
     FileHandle.standardError.write(("vzrun: " + message + "\n").data(using: .utf8)!)
-    if let clone = clonePath { unlink(clone) }
+    unlinkClone()
     if standalone != nil { // by itself: to the person, who has no terminal
-        if !guestRuns { standaloneRelease() }
+        if !runLock.withLock({ guestRuns }) { standaloneRelease() }
         standaloneAlert("Garden stopped", message)
     }
     standaloneExit(status)
@@ -249,19 +258,6 @@ final class Application: NSApplication {
     }
 }
 
-// The application first: the window's screen says the rate of its ticks,
-// and the run loop is the application's.
-// The first call of shared makes the one application, of this class.
-let app = Application.shared
-// In the Dock only with a window. With background=1 the application may
-// not be activated while it launches: macOS activates a program that the
-// application in front started, as run.sh from a terminal there does,
-// whatever the program asks for, and a window that was to stay behind
-// then has the keyboard. An accessory is activated all the same; one
-// that is prohibited is not, and it becomes a regular application once
-// the launch is over (below).
-app.setActivationPolicy(displaySize == nil ? .accessory : background ? .prohibited : .regular)
-
 let platform = VZGenericPlatformConfiguration()
 
 let console = VZVirtioConsoleDeviceSerialPortConfiguration()
@@ -293,7 +289,7 @@ if let image = diskPath {
         if clonefile(image, path, 0) != 0 {
             fail("incognito=1: cannot clone \(image): \(String(cString: strerror(errno)))")
         }
-        clonePath = path
+        runLock.withLock { clonePath = path }
     }
     // Synchronization .full: a flush from the guest (sv's fsync) reaches the
     // drive, not only the Mac's page cache, which is what a commit with SYNC
@@ -1157,11 +1153,15 @@ final class Terminator: NSObject, NSApplicationDelegate {
 }
 let terminator = Terminator()
 
-// The VM is created on, and must be driven from, the main queue; the delegate
-// and the timeout fire there too.
+// Virtualization delivers its delegate calls on the VM queue. Window state,
+// alerts and the end of a run belong to the main queue.
 final class Delegate: NSObject, VZVirtualMachineDelegate {
     func guestDidStop(_ vm: VZVirtualMachine) {
-        guestRuns = false
+        runLock.withLock { guestRuns = false }
+        DispatchQueue.main.async { self.stopped() }
+    }
+
+    private func stopped() {
         // What the GPU's side still has to say, before the exit below ends
         // every thread. The ring's thread may not have come to the cell's
         // last frames yet, a stream's close among them, and the surface's
@@ -1193,12 +1193,108 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
         standaloneExit(0) // exit, and by itself the pid file with it
     }
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) {
-        guestRuns = false
-        fail("the VM stopped with an error: \(error.localizedDescription)", status: 2)
+        runLock.withLock { guestRuns = false }
+        DispatchQueue.main.async {
+            fail("the VM stopped with an error: \(error.localizedDescription)", status: 2)
+        }
     }
 }
 let delegate = Delegate()
-let vm = VZVirtualMachine(configuration: config)
+let vmQueue = DispatchQueue(label: "garden.vzrun.vm")
+let vm = vmQueue.sync {
+    let machine = VZVirtualMachine(configuration: config, queue: vmQueue)
+    machine.delegate = delegate
+    return machine
+}
+// The VM's start: at once, or with fullscreen=1 when the window is
+// fullscreen (WindowDelegate), so that nothing of the run is shown in the
+// window or in the change from it.
+func startVM() {
+    runLock.withLock { guestRuns = true }
+    vmQueue.async {
+        vm.start(completionHandler: didStart)
+    }
+    if let seconds = pauseSeconds {
+        // The guest's counter stops while the VM is paused, as it does while
+        // the Mac sleeps, and its wall clock is behind by the pause from then
+        // on; the notice at the resume is the one a wake sends (time.swift).
+        vmQueue.asyncAfter(deadline: .now() + 3) {
+            vm.pause { result in
+                if case .failure(let error) = result {
+                    DispatchQueue.main.async { fail("pause=: \(error.localizedDescription)") }
+                }
+            }
+        }
+        vmQueue.asyncAfter(deadline: .now() + 3 + seconds) {
+            vm.resume { result in
+                if case .failure(let error) = result {
+                    DispatchQueue.main.async { fail("pause=: \(error.localizedDescription)") }
+                    return
+                }
+                timePort.notice()
+            }
+        }
+    }
+}
+
+func didStart(_ result: Result<Void, Error>) {
+    let start = DispatchTime.now()
+    unlinkClone() // the VM holds the file, or the start failed
+    if case .failure(let error) = result {
+        runLock.withLock { guestRuns = false }
+        DispatchQueue.global().async { fail("cannot start the VM: \(error.localizedDescription)") }
+        return
+    }
+    // sv may ask for its ring back before AppKit has a surface.
+    gpuPort?.start()
+    // The guest's time to bring sv up (startSeconds), which a pause=
+    // takes its seconds out of: those are added.
+    let limit = startSeconds + (pauseSeconds ?? 0)
+    DispatchQueue.global().asyncAfter(deadline: start + limit) {
+        if !timePort.hasAsked() && runLock.withLock({ guestRuns }) {
+            // By itself the reader is a person at an alert, who has
+            // no docs/vzrun.md: what to do is said in its place.
+            fail(
+                "sv has not asked for the time \(String(format: "%g", limit)) s after the VM started: the guest stalled before sv was up, and the run is ended"
+                    + (standalone != nil ? ". Open Garden again" : " (docs/vzrun.md 8)"),
+                status: 3)
+        }
+    }
+}
+
+// Ordinary runs are timed from the VM start request. Fullscreen runs share
+// one deadline for entering fullscreen and running, starting at window setup.
+func armRunTimeout() {
+    if !fullscreen && agentPath != nil { return }
+    let queue = fullscreen ? DispatchQueue.main : DispatchQueue.global()
+    queue.asyncAfter(deadline: .now() + timeoutSeconds) {
+        if fullscreen && !windowDelegate.started {
+            fail("fullscreen=1: the window is not fullscreen after \(Int(timeoutSeconds)) s, and the VM was not started")
+        }
+        if agentPath == nil && runLock.withLock({ guestRuns }) {
+            fail("the guest is still running after \(Int(timeoutSeconds)) s", status: 3)
+        }
+    }
+}
+
+// sv gives its first clock request one second, even if AppKit is still starting.
+timePort.startReader()
+if !fullscreen {
+    startVM()
+    armRunTimeout()
+}
+// The first call of shared makes the one application, of this class.
+let app = Application.shared
+// In the Dock only with a window. With background=1 the application may
+// not be activated while it launches: macOS activates a program that the
+// application in front started, as run.sh from a terminal there does,
+// whatever the program asks for, and a window that was to stay behind
+// then has the keyboard. An accessory is activated all the same; one
+// that is prohibited is not, and it becomes a regular application once
+// the launch is over (below).
+app.setActivationPolicy(displaySize == nil ? .accessory : background ? .prohibited : .regular)
+timePort.observeClockChanges()
+
 // The window's surface, when there is a window: the layer
 // and the view that shows it are made here, before the ring is served,
 // since Dawn speaks to the view from the ring's thread: when a stream
@@ -1222,65 +1318,8 @@ if let size = displaySize {
         { surfaceView?.wanted.signal() })
 }
 if wgpuNull { garden_gpu_null() }
-gpuPort?.start()
-timePort.start()
-vm.delegate = delegate
-// The VM's start: at once, or with fullscreen=1 when the window is
-// fullscreen (WindowDelegate), so that nothing of the run is shown in the
-// window or in the change from it.
-func startVM() {
-    guestRuns = true
-    vm.start { result in
-        if case .failure(let error) = result {
-            guestRuns = false
-            fail("cannot start the VM: \(error.localizedDescription)")
-        }
-        if let clone = clonePath { // the VM holds the file now
-            unlink(clone)
-            clonePath = nil
-        }
-        // The guest's time to bring sv up (startSeconds), which a pause=
-        // takes its seconds out of: those are added.
-        let limit = startSeconds + (pauseSeconds ?? 0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + limit) {
-            if !timePort.hasAsked() {
-                // By itself the reader is a person at an alert, who has
-                // no docs/vzrun.md: what to do is said in its place.
-                fail(
-                    "sv has not asked for the time \(String(format: "%g", limit)) s after the VM started: the guest stalled before sv was up, and the run is ended"
-                        + (standalone != nil ? ". Open Garden again" : " (docs/vzrun.md 8)"),
-                    status: 3)
-            }
-        }
-    }
-    if let seconds = pauseSeconds {
-        // The guest's counter stops while the VM is paused, as it does while
-        // the Mac sleeps, and its wall clock is behind by the pause from then
-        // on; the notice at the resume is the one a wake sends (time.swift).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            vm.pause { result in
-                if case .failure(let error) = result { fail("pause=: \(error.localizedDescription)") }
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3 + seconds) {
-            vm.resume { result in
-                if case .failure(let error) = result { fail("pause=: \(error.localizedDescription)") }
-                timePort.notice()
-            }
-        }
-    }
-}
-if !fullscreen {
-    startVM()
-}
-DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds) {
-    if !windowDelegate.started {
-        fail("fullscreen=1: the window is not fullscreen after \(Int(timeoutSeconds)) s, and the VM was not started")
-    }
-    if agentPath == nil { // with an agent the run ends by HALT, not by a clock
-        fail("the guest is still running after \(Int(timeoutSeconds)) s", status: 3)
-    }
-}
+gpuPort?.didConfigureBackend()
+if fullscreen { armRunTimeout() }
 if let size = displaySize {
     // A window with the surface's view and, over it, the event view,
     // each over all of the window whatever its size: the surface is the
@@ -1288,7 +1327,7 @@ if let size = displaySize {
     // changed and settled (SurfaceView.measured), and the pointer is where
     // that stream draws it. The application's run loop in place of the
     // plain queue: the main queue is served either way, so the delegate
-    // and the timeout above still fire.
+    // and the fullscreen timeout still fire.
     let frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
     let container = NSView(frame: frame)
     let surface = surfaceView!

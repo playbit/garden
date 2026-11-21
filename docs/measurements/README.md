@@ -180,6 +180,7 @@ remain measurements of the backend named in their entry.
 | the first spawn into a slot a cell left, which no later spawn into it is | 17 to 27 ms, not explained | 2026-11-15 | [lang-a8g-spawn-names](lang-a8g-spawn-names.md) |
 | the check of a value's links at `decode` and `send`, a link; the most a root's entry holds, 65,000, at `commit`, by that cost | 1.63 to 1.74 ns; about 0.11 ms, about 1% of a commit, which the commits do not resolve | 2026-11-13 | [lang-link-check](lang-link-check.md) |
 | **Boot and build** | | | |
+| Mac command launch to Home's first drawable presented by Dawn, repeat foreground boots on EL0 | 267 ms median via `./run.sh` (252–276) and 252 ms via the packaged `garden boot` (242–260) | 2026-11-21 | [Home's first frame](home-first-frame.md#the-runner-change) |
 | the kernel to `Run /init`, four virtio devices | 22.5 to 27.9 ms, mean 25.2 of 20 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | `sv`'s first instruction; every cell made | mean 23.0 ms; 35.1 ms | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | `garden boot` with a window, the desktop of the compositor, the gateway and the `gpu` cell, to the gateway's pong | 299 to 397 ms, mean 318 | 2026-11-14 | [m7-b4-deletion](m7-b4-deletion.md) |

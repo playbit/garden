@@ -21,6 +21,24 @@ final class GPUPort: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZCust
     let ringToGuest = Pipe() // the ring port: sv's records and vzrun's answer
     let ringFromGuest = Pipe()
     var mappings: [VZGuestMemoryMapping] = [] // kept: a mapping lives as long as it is held
+    private let backend = NSCondition()
+    private var backendReady = false
+
+    func didConfigureBackend() {
+        backend.lock()
+        backendReady = true
+        backend.signal()
+        backend.unlock()
+    }
+
+    // A trial root may need its ring back before AppKit has a surface.
+    // In that case the control reader cancels this ring before it serves Dawn.
+    private func waitForBackend() -> Bool {
+        backend.lock()
+        defer { backend.unlock() }
+        while !backendReady && !Thread.current.isCancelled { backend.wait() }
+        return !Thread.current.isCancelled
+    }
 
     // A device no driver in Linux claims: the guest's virtio core lists it
     // and nothing binds, which is all the mapping call needs (docs/m7.md 3,
@@ -95,27 +113,33 @@ final class GPUPort: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZCust
             let ringOut = ringToGuest.fileHandleForWriting.fileDescriptor
             let inFd = fromGuest.fileHandleForReading.fileDescriptor
             let outFd = toGuest.fileHandleForWriting.fileDescriptor
-            var served: DispatchSemaphore? = nil // the ring's thread, once it has returned
+            var serving: (ring: Thread, done: DispatchSemaphore)? = nil
             while true {
                 var address = [UInt64](repeating: 0, count: Int(GPURING_PIECES))
                 let kind = gpuring_read_control(ringIn, &address)
-                if kind == GPURING_SETUP && served == nil {
+                if kind == GPURING_SETUP && serving == nil {
                     let pieces = map(address)
                     let done = DispatchSemaphore(value: 0)
-                    served = done
-                    let ring = Thread {
-                        var p = pieces
-                        gpuring_serve(&p, inFd, outFd)
+                    let ring = Thread { [self] in
+                        if waitForBackend() {
+                            var p = pieces
+                            gpuring_serve(&p, inFd, outFd)
+                        }
                         done.signal()
                     }
+                    serving = (ring, done)
                     ring.qualityOfService = .userInteractive
                     ring.start()
-                } else if kind == GPURING_RELEASE, let done = served {
+                } else if kind == GPURING_RELEASE, let active = serving {
                     let t0 = DispatchTime.now().uptimeNanoseconds
+                    backend.lock()
+                    active.ring.cancel()
+                    backend.signal()
+                    backend.unlock()
                     gpuring_release()
-                    done.wait()
+                    active.done.wait()
                     queue.sync { mappings.removeAll() }
-                    served = nil
+                    serving = nil
                     let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
                     FileHandle.standardError.write(
                         String(format: "vzrun: gpu: the ring given back for sv's restart in %.1f ms\n", ms)

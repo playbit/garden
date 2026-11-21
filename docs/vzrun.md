@@ -171,6 +171,29 @@ or for USB.
   `pid=<file>` writes the process id first thing, since `vzrun` is then
   launchd's child and not `garden`'s. Without `display=` there is no
   window and `vzrun` is not in the Dock (`.accessory`).
+- A serial queue drives the VM and receives its start, pause, resume and
+  stop callbacks. An ordinary boot starts the VM while the main thread
+  initializes AppKit. The time-port reader starts before the VM so it can
+  answer the guest's first clock request during AppKit startup. A fullscreen
+  boot starts the VM from `windowDidEnterFullScreen`. Once the VM starts,
+  the GPU control port can map or return a ring, even when a trial root
+  fails during AppKit startup. The ring serves GPU streams once the host
+  has configured the rendering backend. The VM start callback unlinks the
+  incognito disk and arms the boot watchdog independently of AppKit.
+  An ordinary run without an agent has 120 seconds from its VM start
+  request. The main thread updates the window and shows alerts.
+
+  ```mermaid
+  flowchart LR
+    C[VM configured] --> V[VM starts on its queue]
+    C --> W[Main thread prepares AppKit and the rendering backend]
+    V --> R[GPU control port can map or return the ring]
+    R --> G[Serve GPU streams]
+    W --> G
+    G --> P[Home's frame presented]
+  ```
+
+  This diagram shows an ordinary windowed boot. [First-frame timings](measurements/home-first-frame.md)
 - `Garden.app` holds the Mac's programs: `vzrun`, whose file is
   named `GardenVM` so that a list of the Mac's processes says what it
   is: `top` shows that name however it was started, and `ps` shows the
