@@ -51,20 +51,26 @@ enum shape {
     SH_GROW,  /* grows after construction: buffer T, anything holding one */
 };
 
+/* How a copied tuple header reaches storage outside itself. A direct
+ * pointer is the sized value of a field; an indirect one sits in a view,
+ * another tuple, an option, or another aggregate. */
+enum tuple_storage { TUPLE_INLINE, TUPLE_DIRECT, TUPLE_INDIRECT };
+
 struct tinfo {
-    uint8_t  state;       /* 0 new, 1 being computed, 2 done */
-    uint8_t  shape;       /* enum shape */
-    uint8_t  tuple_parts; /* stacks owned by sized fields in a tuple or optional tuple */
-    uint8_t  has_ref;     /* a ref or view at any depth: not flat */
-    uint8_t  has_root;    /* has_ref, an in field's view aside: rooted outside the value */
-    uint8_t  has_link;    /* a link not under a buffer or arr: only valid in place */
-    uint8_t  any_link;    /* a link at any depth, under a buffer or arr too */
-    uint8_t  has_cap;     /* a cap, wchan or rchan at any depth: what sv moves in a message */
-    uint8_t  has_chan;    /* a wchan or rchan at any depth: the channel runtime is needed */
-    uint8_t  has_handle;  /* a handle at any depth (lang.md 4): moves, drops at scope exit */
-    uint8_t  has_mem;     /* a cap that may be a Memory capability: what a view is mapped from */
-    uint8_t  has_slice;   /* a slice at any depth: a holder keeps its elements (lang.md 3) */
-    uint32_t size;        /* bytes, SH_FIXED only; the layout A4's C must reproduce */
+    uint8_t  state;         /* 0 new, 1 being computed, 2 done */
+    uint8_t  shape;         /* enum shape */
+    uint8_t  has_ref;       /* a ref or view at any depth: not flat */
+    uint8_t  has_root;      /* has_ref, an in field's view aside: rooted outside the value */
+    uint8_t  has_link;      /* a link not under a buffer or arr: only valid in place */
+    uint8_t  any_link;      /* a link at any depth, under a buffer or arr too */
+    uint8_t  has_cap;       /* a cap, wchan or rchan at any depth: what sv moves in a message */
+    uint8_t  has_chan;      /* a wchan or rchan at any depth: the channel runtime is needed */
+    uint8_t  has_handle;    /* a handle at any depth (lang.md 4): moves, drops at scope exit */
+    uint8_t  has_mem;       /* a cap that may be a Memory capability: what a view is mapped from */
+    uint8_t  has_slice;     /* a slice at any depth: a holder keeps its elements (lang.md 3) */
+    uint8_t  tuple_parts;   /* stacks owned by sized fields in a tuple or optional tuple */
+    uint8_t  tuple_storage; /* enum tuple_storage: only pointers carried by a tuple */
+    uint32_t size;          /* bytes, SH_FIXED only; the layout A4's C must reproduce */
     uint32_t align;
 };
 
@@ -112,6 +118,7 @@ struct wbind {
     uint8_t     wide;     /* a reference that may reach another root than root */
     uint8_t     bparam;   /* a block's parameter: its target is the block's caller's */
     uint8_t     far;      /* a reference read out of a value: what it reaches is not its root's */
+    uint32_t    item;     /* the placement of a value with its own data stack */
     uint32_t    moved_at; /* the statement that moved or dropped it, for the message */
     uint32_t    tok;      /* the name, or 0 when word names it */
     const char* word;
@@ -127,11 +134,20 @@ struct wbind {
 /* One variable-size local or temporary and its stack, relative to the
  * instance's base. A4 reads these per instance. */
 struct item {
-    uint32_t tok;   /* the name, or 0 for a temporary */
-    uint32_t node;  /* the binding's name node, or the temporary's expression */
-    uint32_t stack; /* relative to the instance's base */
-    uint32_t next;  /* the instance's next item, 0 at the end */
-    uint64_t parts; /* receiver-owned tuple fields, in increasing stack order */
+    uint32_t tok;          /* the name, or 0 for a temporary */
+    uint32_t node;         /* the binding's name node, or the temporary's expression */
+    uint32_t stack;        /* relative to the instance's base */
+    uint32_t next;         /* the instance's next item, 0 at the end */
+    uint64_t parts;        /* receiver-owned tuple fields, in increasing stack order */
+    uint32_t holds;        /* the results that can escape on this stack */
+    uint8_t  tuple_source; /* a tuple's shallow copy can still point into this stack */
+};
+
+/* One result site that still needs the stack after the local goes out
+ * of scope. A binding can have different results at different exits. */
+struct stack_hold {
+    uint32_t site;
+    uint32_t next;
 };
 
 struct ginfo {
@@ -164,20 +180,22 @@ struct msg {
 };
 
 struct stacks {
-    struct checker* ck;
-    struct tinfo    tinfo[TYPES_MAX];
-    struct ginfo    ginfo[GNODES_MAX];
-    struct item     items[ITEMS_MAX];
-    uint32_t        item_count;
-    uint64_t        shrinks[SHRINK_SLOTS]; /* per parameter: bit 0 the whole, 1 + i field i */
-    uint32_t        shrink_count;
-    struct msg      msgs[MSGS_MAX];
-    uint32_t        msg_count;
-    uint8_t         msg_seen[TYPES_MAX]; /* each message type is checked once */
-    uint32_t        order[GNODES_MAX];   /* the graph nodes, callees before callers */
-    uint32_t        order_count;
-    uint32_t        gstack[GNODES_MAX];     /* the search's explicit stack */
-    uint32_t        global_stack[DEFS_MAX]; /* the stack of a global or root, or UINT32_MAX */
+    struct checker*   ck;
+    struct tinfo      tinfo[TYPES_MAX];
+    struct ginfo      ginfo[GNODES_MAX];
+    struct item       items[ITEMS_MAX];
+    uint32_t          item_count;
+    struct stack_hold holds[ITEMS_MAX];
+    uint32_t          hold_count;
+    uint64_t          shrinks[SHRINK_SLOTS]; /* per parameter: bit 0 the whole, 1 + i field i */
+    uint32_t          shrink_count;
+    struct msg        msgs[MSGS_MAX];
+    uint32_t          msg_count;
+    uint8_t           msg_seen[TYPES_MAX]; /* each message type is checked once */
+    uint32_t          order[GNODES_MAX];   /* the graph nodes, callees before callers */
+    uint32_t          order_count;
+    uint32_t          gstack[GNODES_MAX];     /* the search's explicit stack */
+    uint32_t          global_stack[DEFS_MAX]; /* the stack of a global or root, or UINT32_MAX */
     /* 1 + the bit in a summary (struct ginfo, globals) of a global or a
      * persistent root that can shrink: variable-size, which a trim or a
      * whole new value resets, or holding a Memory capability, which a
@@ -188,6 +206,8 @@ struct stacks {
      * coroutine, so that another may run at a suspension point. */
     const struct co* co;
     uint8_t          has_go;
+    uint8_t          tuple_part;   /* walking a tuple field which can carry stack storage */
+    uint8_t          stored_tuple; /* a binding may keep result pointers past a statement */
     uint32_t         root_slot[ROOT_SLOTS]; /* the roots by their keys' hash, 0 empty */
     uint32_t         root_taken[DEFS_MAX];  /* the slots taken, emptied after the check */
     /* the walk of one instance */
@@ -268,6 +288,7 @@ struct stacks {
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
 int           tuple_arg_snapshot(struct stacks* st, uint32_t type, uint32_t next);
 int           is_varsize(struct stacks* st, uint32_t t);
+int           stack_result_type(struct stacks* st, uint32_t t, int copy);
 /* Whether t holds slices that its value keeps (lang.md 3, "Slices"): a
  * holder, a rec or an arr n T (SH_HELD), or a buffer of them or of slices.
  * Its value lies on a data stack, with the top of its elements in the 8
@@ -275,18 +296,20 @@ int           is_varsize(struct stacks* st, uint32_t t);
 int is_holder(struct stacks* st, uint32_t t);
 /* Whether a whole new value written over a place of t resets it, which
  * shrinks it: sized and growable values; a holder appends instead. */
-int  is_resized(struct stacks* st, uint32_t t);
-int  has_ref(struct stacks* st, uint32_t t);
-int  has_root(struct stacks* st, uint32_t t);
-int  has_link(struct stacks* st, uint32_t t);
-int  has_any_link(struct stacks* st, uint32_t t); /* a link at any depth */
-int  has_handle(struct stacks* st, uint32_t t);
-int  is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */
-int  is_lent(const struct stacks* st, uint32_t n);  /* a branch's value a choice lends */
-void msg_check(struct stacks* st, uint32_t t);      /* a message type: flat, described */
-void handle_check(struct stacks* st, uint32_t t);   /* a wchan T or rchan T met anywhere */
-void walk_instance(struct stacks* st, uint32_t g);
-void walk_global(struct stacks* st, uint32_t d); /* a global's initializer, as a store */
+int      is_resized(struct stacks* st, uint32_t t);
+int      has_ref(struct stacks* st, uint32_t t);
+int      has_root(struct stacks* st, uint32_t t);
+int      has_link(struct stacks* st, uint32_t t);
+int      has_any_link(struct stacks* st, uint32_t t); /* a link at any depth */
+int      has_handle(struct stacks* st, uint32_t t);
+uint32_t stack_item(const struct stacks* st, uint32_t g, uint32_t node);
+int      stack_held(const struct stacks* st, uint32_t item, uint32_t site);
+int      is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */
+int      is_lent(const struct stacks* st, uint32_t n);  /* a branch's value a choice lends */
+void     msg_check(struct stacks* st, uint32_t t);      /* a message type: flat, described */
+void     handle_check(struct stacks* st, uint32_t t);   /* a wchan T or rchan T met anywhere */
+void     walk_instance(struct stacks* st, uint32_t g);
+void     walk_global(struct stacks* st, uint32_t d); /* a global's initializer, as a store */
 /* The report's name of a graph node: "fn f T=int {main:4}", "block main:4.2". */
 void report_name(struct stacks* st, struct out* out, uint32_t g);
 

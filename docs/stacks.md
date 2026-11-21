@@ -80,10 +80,19 @@ claims through the last byte of the new element. A write within an
 already claimed page needs no update. An ordinary whole-buffer overwrite
 first revokes the unused suffix. Other initializers and layouts use the
 eager path, keeping only an immediately written header page. A deferred
-destination releases the previous range, including a buffer from an
-earlier scope on the same stack number. Leaving a lexical scope alone
-keeps its last published prefix until another value takes the stack or
-the coroutine releases it. Explicit `trim` revokes at once.
+destination releases the previous range. When an eligible coroutine-local
+buffer leaves scope, the cell offers its whole mapping by publishing a
+zero-page prefix in the ring. Publication needs no doorbell. A borrow
+or value still used by the enclosing statement keeps its storage through
+that use. When the checker joins several possible roots at one result,
+it can conservatively keep other in-scope buffers through that use.
+A stored tuple owns its variable-size fields. A borrowed field can still
+point into a buffer, including through another tuple or option. In a
+program that binds tuples carrying stack pointers, the compiler
+conservatively keeps possible source buffers until stack reuse or
+coroutine retirement, even when a field has been copied.
+A buffer returned on its own stays live until the awaiter copies it or
+the task is discarded. Explicit `trim` revokes at once.
 
 ## 5) The API
 
@@ -142,9 +151,11 @@ pressure alone leaves the offers in place.
 ```mermaid
 stateDiagram-v2
     Active --> Offered: coroutine releases its stack
+    Active --> Offered: buffer leaves scope and its value is dead
     Offered --> Tail: next worker initializes an inline-element buffer
     Tail --> Tail: append claims through its last page
     Tail --> Active: entire old range claimed or unused tail trimmed
+    Tail --> Offered: buffer leaves scope and its value is dead
     Offered --> Evicted: stopped owner and share needs quota
     Tail --> Evicted: revoke only the unused suffix
     Evicted --> Active: owner recycles backing above the recorded cut
@@ -171,3 +182,5 @@ while a smaller invocation waits.
 [Reclaimable live tails](measurements/live-coroutine-tails.md) compares
 warm appends on all three policies and measures the quota released by
 evicting a live buffer’s unused suffix.
+[Scope-exit offers](measurements/coroutine-buffer-scope.md) measures the
+whole-buffer offer when a worker parks after its local buffer dies.

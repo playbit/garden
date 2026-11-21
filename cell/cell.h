@@ -300,7 +300,7 @@ void cell_space_tree_key(const uint64_t id[2], uint8_t hash_key[SHA256_SIZE], ui
 extern const uint32_t cell_stack_count;
 void*                 cell_stack_base(uint32_t k);
 void                  cell_stack_trim(uint32_t k, uint64_t top);
-/* Offer a finished coroutine's whole stack for reclaim. Activate it when
+/* Offer a coroutine stack whose value is dead for reclaim. Activate it when
  * the next value needs its base. Keep the first page for an immediate
  * header write; a destination saved for a later write keeps no pages. */
 void  cell_stack_idle(uint32_t k);

@@ -180,7 +180,11 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     eline(em, "switch (co->state) {");
     eline(em, "case 0:;");
     root_params_init(em, g, mark);
+    struct offers result = { .outer = em->statement };
+    em->statement = &result;
     emit_body(em, g, is_unit(fr->result) ? NULL : fr->dest);
+    buffer_drops(em, em->bind_count, result.outer, fr->dest, fr->result, 0);
+    em->statement = result.outer;
     handle_drops(em, fr->mark);
     if (fr->label_used) {
         eline(em, "L%u:;", fr->label);
@@ -972,6 +976,7 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     xemit(em, e->a, v);
     temp_init(em, ct, v, c);
     em->loop_marks[em->loops] = mark;
+    em->loop_statement[em->loops] = em->statement;
     eline(em, "for (;;) {");
     em->indent++;
     uint32_t body_mark = scope_mark(em);
@@ -1171,8 +1176,7 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
             count++;
         }
         semit(em, cs->c, dest, want);
-        handle_drops(em, mark);
-        scope_release(em, mark);
+        scope_end(em, mark, cs->c, dest, want);
         em->indent--;
     }
     eline(em, "%s{", i == 0 ? "" : "} else ");

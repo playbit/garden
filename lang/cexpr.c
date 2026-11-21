@@ -1604,6 +1604,114 @@ static void emit_assign(struct emitter* em, uint32_t n) {
     consume(em, e->b);
 }
 
+static int stack_result(struct emitter* em, const char* dest, uint32_t want) {
+    return dest && *dest && want && !is_unit(want) && stack_result_type(em->st, want, *dest == '*');
+}
+
+/* A sized part of a tuple is a pointer even when a call forwards the
+ * tuple unchanged. If this stack could supply such a part, keep it only
+ * when one of the actual pointers lies in it. Direct borrows have their
+ * separate hold from the roots pass. */
+static void offer_tuple_stack(struct emitter* em, uint32_t k, const char* dest, uint32_t want) {
+    uint32_t guards = 0, part = 0;
+    for (uint32_t l = ty(em, want)->a; l; l = ty(em, l)->b, part++) {
+        if (varsize(em, ty(em, l)->a)) {
+            eline(
+                em,
+                "if (((uintptr_t)%s.r%u - SYS_DATA_STACK_VA) / SYS_DATA_STACK_STRIDE != co->sbase "
+                "+ %u) {",
+                dest,
+                part,
+                k);
+            em->indent++;
+            guards++;
+        }
+    }
+    eline(em, "cell_stack_idle(co->sbase + %u);", k);
+    while (guards) {
+        eclose(em);
+        guards--;
+    }
+}
+
+/* A nonlocal exit also gives up every statement it leaves. A return that
+ * carries stack storage keeps those slots for its caller's statement. */
+void buffer_drops(
+    struct emitter* em,
+    uint32_t        from,
+    struct offers*  stop,
+    const char*     dest,
+    uint32_t        want,
+    uint32_t        site) {
+    uint64_t slots = 0, kept = 0, tuple = 0, pending = 0;
+    int      transfer = stack_result(em, dest, want);
+    uint8_t  tuple_storage = transfer ? tinfo_get(em->st, want, 0)->tuple_storage : TUPLE_INLINE;
+    for (uint32_t i = from; i < em->bind_count; i++) {
+        if (em->binds[i].buffer) {
+            uint32_t item = em->binds[i].buffer_item;
+            if (em->st->stored_tuple && em->st->items[item].tuple_source) {
+                /* A borrow in a stored tuple can outlive the statement.
+                 * Keep its possible sources until stack reuse or retirement. */
+                continue;
+            }
+            uint64_t bit = 1ull << (em->binds[i].buffer - 1);
+            slots |= bit;
+            if (transfer
+                && (stack_held(em->st, item, site)
+                    || (tuple_storage == TUPLE_INDIRECT && em->st->items[item].tuple_source)))
+            {
+                kept |= bit;
+            } else if (tuple_storage == TUPLE_DIRECT && stack_held(em->st, item, 0)) {
+                tuple |= bit;
+            }
+        }
+    }
+    for (struct offers* s = em->statement; s != stop; s = s->outer) {
+        pending |= s->slots;
+    }
+    slots |= pending;
+    /* At a coroutine's return all operands have been read, including
+     * any borrowed scalar places. A plain sized result has a single
+     * storage pointer: only that stack can still belong to it. */
+    if (stop || !transfer || tuple_storage || *dest == '*' || !varsize(em, want)
+        || has_root(em->st, want) || is_holder(em->st, want))
+    {
+        kept |= pending;
+        pending = 0;
+    }
+    if (transfer) {
+        if (stop) {
+            stop->slots |= kept | tuple;
+        }
+        slots &= ~kept; /* A coroutine root's result stays protected through await. */
+    }
+    for (uint32_t k = 0; slots; k++, slots >>= 1) {
+        if (slots & 1) {
+            if (tuple & (1ull << k)) {
+                offer_tuple_stack(em, k, dest, want);
+            } else if (pending & (1ull << k)) {
+                eline(
+                    em,
+                    "if (((uintptr_t)%s - SYS_DATA_STACK_VA) / SYS_DATA_STACK_STRIDE != co->sbase "
+                    "+ %u) {",
+                    dest,
+                    k);
+                em->indent++;
+                eline(em, "cell_stack_idle(co->sbase + %u);", k);
+                eclose(em);
+            } else {
+                eline(em, "cell_stack_idle(co->sbase + %u);", k);
+            }
+        }
+    }
+}
+
+void scope_end(struct emitter* em, uint32_t mark, uint32_t site, const char* dest, uint32_t want) {
+    handle_drops(em, mark);
+    buffer_drops(em, mark, em->statement, dest, want, site);
+    scope_release(em, mark);
+}
+
 /* return e, return e from f: in a C function a return; in an inlined
  * instance or block the frame's destination and a jump to its end. */
 void emit_return(struct emitter* em, uint32_t n) {
@@ -1623,12 +1731,14 @@ void emit_return(struct emitter* em, uint32_t n) {
                 semit(em, e->a, NULL, 0);
             }
             handle_drops(em, fr->mark);
+            buffer_drops(em, fr->mark, fr->caller, fr->dest, fr->result, n);
             eline(em, "return;");
             return;
         }
         temp_new(em, fr->result, tmp);
         semit(em, e->a, tmp, fr->result);
         handle_drops(em, fr->mark);
+        buffer_drops(em, fr->mark, fr->caller, tmp, fr->result, n);
         eline(em, "return %s;", tmp);
         return;
     }
@@ -1636,6 +1746,7 @@ void emit_return(struct emitter* em, uint32_t n) {
         semit(em, e->a, is_unit(fr->result) ? NULL : fr->dest, fr->result);
     }
     handle_drops(em, fr->mark);
+    buffer_drops(em, fr->mark, fr->caller, fr->dest, fr->result, n);
     fr->label_used = 1;
     eline(em, "goto L%u;", fr->label);
 }
@@ -1703,8 +1814,7 @@ static void emit_if(struct emitter* em, uint32_t n, const char* dest, uint32_t w
         }
     }
     semit(em, e->b, e->c == 0 ? NULL : dest, want);
-    handle_drops(em, mark);
-    scope_release(em, mark);
+    scope_end(em, mark, e->b, e->c == 0 ? NULL : dest, want);
     em->indent--;
     if (e->c == 0) {
         eline(em, "}");
@@ -1713,6 +1823,7 @@ static void emit_if(struct emitter* em, uint32_t n, const char* dest, uint32_t w
     eline(em, "} else {");
     em->indent++;
     semit(em, e->c, dest, want);
+    scope_end(em, mark, e->c, dest, want);
     eclose(em);
 }
 
@@ -1810,8 +1921,7 @@ static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_
         em->indent++;
         bind_arm(em, arm, e->a, s, opt_elem);
         semit(em, a->b, dest, want);
-        handle_drops(em, mark);
-        scope_release(em, mark);
+        scope_end(em, mark, a->b, dest, want);
         em->indent--;
     }
     eline(em, "%s{", e->b == 0 ? "" : "} else ");
@@ -1834,6 +1944,7 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
         return;
     }
     em->loop_marks[em->loops] = mark;
+    em->loop_statement[em->loops] = em->statement;
     if (e->kind == N_FOR && at(em, e->a)->kind == N_RANGE) {
         char lo[CX_MAX];
         char hi[CX_MAX];
@@ -1971,6 +2082,13 @@ void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
         case N_CONTINUE:
             if (em->loops != 0) {
                 handle_drops(em, em->loop_marks[em->loops - 1]);
+                buffer_drops(
+                    em,
+                    em->loop_marks[em->loops - 1],
+                    em->loop_statement[em->loops - 1],
+                    NULL,
+                    0,
+                    n);
             }
             eline(em, e->kind == N_BREAK ? "break;" : "continue;");
             return;
@@ -2029,15 +2147,23 @@ void emit_stmts(struct emitter* em, uint32_t block, const char* dest, uint32_t w
             continue;
         }
         int last = at(em, s)->next == 0;
-        if (!last || dest == NULL) {
-            uint32_t k = run_emit(em, s);
-            if (k != 0) {
-                skip = k - 1;
-                continue;
-            }
+        /* A final borrowed value belongs to the enclosing consumer. Other
+         * statements can release every buffer their operands finished with. */
+        int           transfer = last && stack_result(em, dest, want);
+        struct offers statement = { .outer = em->statement };
+        if (!transfer) {
+            em->statement = &statement;
         }
-        semit(em, s, last ? dest : NULL, last ? want : 0);
+        uint32_t run = !last || dest == NULL ? run_emit(em, s) : 0;
+        if (run) {
+            skip = run - 1;
+        } else {
+            semit(em, s, last ? dest : NULL, last ? want : 0);
+        }
+        if (!transfer) {
+            buffer_drops(em, em->bind_count, statement.outer, NULL, 0, s);
+            em->statement = statement.outer;
+        }
     }
-    handle_drops(em, mark);
-    scope_release(em, mark);
+    scope_end(em, mark, block, dest, want);
 }

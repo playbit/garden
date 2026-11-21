@@ -271,10 +271,11 @@ fault handler, measurements and supervisor checks are in
   and their removal where a linear fact proves them, the stack-count
   symbol B1 reads, `cell_stack_count`, defined from `st->count`, with
   stack k at `SYS_DATA_STACK_VA + k * SYS_DATA_STACK_STRIDE` and
-  `cell_stack_trim` for the explicit `trim`; a scope's exit stores
-  nothing, since each stack holds one value at its base and its length
-  is the top. Generated code writes past the length and adds one, with
-  no check: B1's handler makes that safe.
+  `cell_stack_trim` for the explicit `trim`. Each stack holds one value
+  at its base and its length is the top. Generated code appends past the
+  length, claiming a new page first on a reusable coroutine buffer.
+  When the buffer dies, its stack can be offered for reclamation
+  ([stacks.md](stacks.md)).
 - **Observable:** the binary tree of lang.md in `tests/tree`, with an
   in-order walk that checks the order; `tests/memory` and `tests/readonly`
   in the language, `map` returning a `view byte` rooted at the handle.

@@ -4,16 +4,14 @@
  * temporary a stack of its own while it is live, so the one value on a
  * stack is at the stack's base and is always on top: its C variable is a
  * pointer to the base, a growable value grows by writing past its length
- * and adding one, with no check, since the runtime maps the page at the
- * first touch (cell/stack.c), and a scope's exit is no work at all: the
- * next value on that stack starts at the base again.
+ * and adding one. The runtime maps a missing page on first touch. The next
+ * value on the stack starts at the base again.
  *
  * Decision: the tops are kept nowhere. With one value per stack, a stack's
  * top is the end of its value, computed from the value's length when push
  * or trim needs it (g_size_T), so there is neither a static per stack nor
- * an array to keep in step with the values, and nothing to store at a
- * scope's exit. The pages a value touched stay mapped for the stack's next
- * value; trim is the one explicit way to give them back.
+ * an array to keep in step with the values. A dead coroutine buffer offers
+ * its mapped pages for reclaim. Explicit trim revokes the tail.
  *
  * Here: a value built where it goes (vemit: a construction field by field,
  * a place by a copy, a branch form by building in each branch), a new value
@@ -334,7 +332,18 @@ void declare_stack_local(
     strcat(cb, "*");
     cvar(em, cb, name, init, out);
     eline(em, "(void)%s;", out);
-    bind_local(em, tok, word, type, out);
+    struct ebind*        b = bind_local(em, tok, word, type, out);
+    const struct eframe* fr = frame_top(em);
+    if (use == STACK_BUFFER && fr->dyn) {
+        uint32_t item = stack_item(em->st, fr->gnode, node);
+        uint32_t relative = fr->rel_base + em->st->items[item].stack;
+        /* A go root that needs more stacks can compile. Starting it fails
+         * before any of its locals run. Only real stack numbers fit an offer. */
+        if (item && relative < STACKS_MAX) {
+            b->buffer_item = item;
+            b->buffer = (uint8_t)(relative + 1);
+        }
+    }
     flag_declare(em, em->bind_count - 1);
 }
 

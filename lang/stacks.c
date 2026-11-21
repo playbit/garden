@@ -100,6 +100,9 @@ static uint32_t tinfo_fields(
         info->has_handle |= fi->has_handle;
         info->has_mem |= fi->has_mem;
         info->has_slice |= fi->has_slice;
+        if (fi->tuple_storage) {
+            info->tuple_storage = TUPLE_INDIRECT;
+        }
         if (fi->shape > info->shape) {
             info->shape = fi->shape;
         }
@@ -161,6 +164,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         info->has_handle |= vi.has_handle;
         info->has_mem |= vi.has_mem;
         info->has_slice |= vi.has_slice;
+        info->tuple_storage |= vi.tuple_storage;
         if (vi.shape > info->shape) {
             info->shape = vi.shape;
         }
@@ -287,6 +291,11 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             uint32_t parts = 0;
             for (uint32_t l = ty_->a; l; l = ty(st, l)->b) {
                 in = tinfo_get(st, ty(st, l)->a, depth + 1);
+                if (in->tuple_storage || in->has_ref) {
+                    info->tuple_storage = TUPLE_INDIRECT;
+                } else if (in->shape != SH_FIXED && info->tuple_storage == TUPLE_INLINE) {
+                    info->tuple_storage = TUPLE_DIRECT;
+                }
                 parts += in->shape != SH_FIXED ? 1 : in->tuple_parts;
                 info->has_handle |= in->has_handle;
                 info->has_cap |= in->has_cap;
@@ -343,6 +352,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_handle = in->has_handle;
             info->has_mem = in->has_mem;
             info->has_slice = in->has_slice;
+            info->tuple_storage = in->tuple_storage;
             info->any_link = in->any_link; /* links between its elements, or out of them */
             info->shape = ty_->kind == TY_VEC ? SH_GROW : SH_SIZED;
             if (in->shape >= SH_SIZED) {
@@ -370,6 +380,9 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
     }
     if (ty_->kind != TY_TUPLE && ty_->kind != TY_OPT) {
         info->tuple_parts = 0;
+    }
+    if (ty_->kind != TY_TUPLE && info->tuple_storage) {
+        info->tuple_storage = TUPLE_INDIRECT;
     }
     holder_shape(st, info, t);
     if (info->shape >= SH_SIZED) {
@@ -443,6 +456,14 @@ struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth) {
 
 int is_varsize(struct stacks* st, uint32_t t) {
     return tinfo_get(st, t, 0)->shape != SH_FIXED;
+}
+
+/* A copied sized result owns its bytes. A tuple, reference or value with
+ * outside roots can still point at a data stack after its header is copied. */
+int stack_result_type(struct stacks* st, uint32_t t, int copy) {
+    const struct tinfo* info = tinfo_get(st, t, 0);
+    return info->tuple_storage || type_is_reference(st->ck, t) || info->has_root
+        || (!copy && info->shape != SH_FIXED);
 }
 
 int is_holder(struct stacks* st, uint32_t t) {
@@ -1070,6 +1091,8 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
     st->ck = ck;
     st->co = co;
     st->has_go = 0;
+    st->stored_tuple = 0;
+    st->tuple_part = 0;
     for (uint32_t e = 1; e < ck->edge_count; e++) {
         st->has_go |= ck->edges[e].go;
     }
@@ -1079,6 +1102,7 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
     st->bind_stack = NO_STACK; /* lang/roots.c walk_let */
     st->pre_node = 0;
     st->item_count = 1; /* index 0 ends a list */
+    st->hold_count = 1;
     st->msg_count = 0;
     st->shrink_count = 0;
     st->globals = 0;

@@ -1102,6 +1102,7 @@ struct eframe* frame_push(struct emitter* em, uint8_t kind, uint32_t lexical) {
     fr->lexical = lexical;
     fr->def = em->ck->def;
     fr->mark = em->bind_count;
+    fr->caller = em->statement;
     return fr;
 }
 
@@ -1129,17 +1130,8 @@ const char* local_name(struct emitter* em, uint32_t tok, const char* word, char*
  * variable-size locals, parameters and temporaries, each keyed by a node;
  * the stack is relative to the node's base. Bound: the node's items. */
 uint32_t item_stack(struct emitter* em, uint32_t g, uint32_t node) {
-    if (g == 0) {
-        return NO_STACK;
-    }
-    const struct ginfo* gi = &em->st->ginfo[g];
-    for (uint32_t i = gi->items; i != 0; i = em->st->items[i].next) {
-        const struct item* it = &em->st->items[i];
-        if (it->node == node && it->stack != NO_STACK) {
-            return it->stack;
-        }
-    }
-    return NO_STACK;
+    uint32_t i = stack_item(em->st, g, node);
+    return i ? em->st->items[i].stack : NO_STACK;
 }
 
 /* A static frame's stacks are at the node's base from lang/stacks.c; a

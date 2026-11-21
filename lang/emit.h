@@ -61,17 +61,26 @@ enum ebind_kind {
     EB_NARROW, /* an opt narrowed by if or assert: node = the binding it narrows */
 };
 
+/* While emitting a statement, these buffers have left scope but its value
+ * may still read them. Stack numbers are relative to the coroutine root. */
+struct offers {
+    struct offers* outer;
+    uint64_t       slots;
+};
+
 struct ebind {
     uint8_t kind;
-    uint8_t mutable;     /* EB_LOCAL: a var */
-    uint8_t     owns;    /* EB_LOCAL: a value holding handles: its scope's exit drops them */
-    uint32_t    tok;     /* the name, or 0 when word names it */
-    const char* word;    /* "it", a block's implicit parameter */
-    uint32_t    type;    /* the declared type; EB_NARROW: the narrowed type */
-    uint32_t    frame;   /* the id of the frame it was made in */
-    uint32_t    node;    /* EB_BLOCK: the block; EB_NARROW: the binding narrowed */
-    uint32_t    lexical; /* EB_BLOCK: the index of the frame the block is written in */
-    uint32_t    bdef;    /* EB_BLOCK: the definition and statement it is written in */
+    uint8_t mutable;         /* EB_LOCAL: a var */
+    uint8_t     buffer;      /* 1 + relative stack of an eligible coroutine buffer */
+    uint32_t    buffer_item; /* the placement and result lifetimes of this buffer */
+    uint8_t     owns;        /* EB_LOCAL: a value holding handles: its scope's exit drops them */
+    uint32_t    tok;         /* the name, or 0 when word names it */
+    const char* word;        /* "it", a block's implicit parameter */
+    uint32_t    type;        /* the declared type; EB_NARROW: the narrowed type */
+    uint32_t    frame;       /* the id of the frame it was made in */
+    uint32_t    node;        /* EB_BLOCK: the block; EB_NARROW: the binding narrowed */
+    uint32_t    lexical;     /* EB_BLOCK: the index of the frame the block is written in */
+    uint32_t    bdef;        /* EB_BLOCK: the definition and statement it is written in */
     uint32_t    bstmt;
     char        cname[CX_MAX]; /* EB_LOCAL: the C name */
     char        mflag[CX_MAX]; /* owns: the C name of its moved flag, "" until declared: set
@@ -87,20 +96,21 @@ enum eframe_kind { EF_FN, EF_INLINE, EF_BLOCK };
 
 struct eframe {
     uint8_t kind;
-    uint8_t label_used; /* a return jumped to the end label */
-    uint8_t dyn;        /* inside a coroutine root go starts: its stacks are the root's, at
-                           co->sbase plus a relative number (lang.md 3) */
-    uint32_t rel_base;  /* dyn: the first stack of this frame's node, relative to the root */
-    uint32_t id;        /* unique in the program: the suffix of its C names */
-    uint32_t lexical;   /* EF_BLOCK: the frame the block is written in */
-    uint32_t gnode;     /* the instance, or the block's graph node: its stacks */
-    uint32_t result;    /* the result type */
-    uint32_t label;     /* EF_INLINE, EF_BLOCK: the end label's number */
-    uint32_t def;       /* the definition whose statements number the messages */
-    uint32_t saved_def; /* the checker's context when the frame was pushed */
-    uint32_t saved_stmt;
-    uint32_t mark;         /* the scope when it was pushed: what a return drops */
-    char     dest[CX_MAX]; /* EF_INLINE, EF_BLOCK, a coroutine root: where the result goes */
+    uint8_t label_used;       /* a return jumped to the end label */
+    uint8_t dyn;              /* inside a coroutine root go starts: its stacks are the root's, at
+                                 co->sbase plus a relative number (lang.md 3) */
+    uint32_t       rel_base;  /* dyn: the first stack of this frame's node, relative to the root */
+    uint32_t       id;        /* unique in the program: the suffix of its C names */
+    uint32_t       lexical;   /* EF_BLOCK: the frame the block is written in */
+    uint32_t       gnode;     /* the instance, or the block's graph node: its stacks */
+    uint32_t       result;    /* the result type */
+    uint32_t       label;     /* EF_INLINE, EF_BLOCK: the end label's number */
+    uint32_t       def;       /* the definition whose statements number the messages */
+    uint32_t       saved_def; /* the checker's context when the frame was pushed */
+    uint32_t       saved_stmt;
+    uint32_t       mark;         /* the scope when it was pushed: what a return drops */
+    struct offers* caller;       /* the statement consuming an inlined frame's result */
+    char           dest[CX_MAX]; /* EF_INLINE, EF_BLOCK, a coroutine root: where the result goes */
 };
 
 /* ---- the output ---------------------------------------------------------- */
@@ -140,12 +150,14 @@ struct emitter {
     uint32_t        strings;
     uint32_t        loops;                /* loops open in the current C function */
     uint32_t loop_marks[PARSE_DEPTH_MAX]; /* the scope at each open loop: what a break drops */
-    uint32_t bind_node;          /* the node lang/roots.c keyed the next binding's item by */
-    uint32_t seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
-    uint8_t  dropfn[TYPES_MAX];  /* the type's g_drop function was emitted */
-    uint8_t  okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */
-    uint32_t okin[TYPES_MAX];    /* a type holding a link: the root its g_ok was last emitted for */
-    uint32_t ats[ATFNS_MAX][2];  /* the g_at functions emitted: a type, a link's target in it */
+    struct offers* statement;
+    struct offers* loop_statement[PARSE_DEPTH_MAX];
+    uint32_t       bind_node;          /* the node lang/roots.c keyed the next binding's item by */
+    uint32_t       seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
+    uint8_t        dropfn[TYPES_MAX];  /* the type's g_drop function was emitted */
+    uint8_t        okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */
+    uint32_t okin[TYPES_MAX];   /* a type holding a link: the root its g_ok was last emitted for */
+    uint32_t ats[ATFNS_MAX][2]; /* the g_at functions emitted: a type, a link's target in it */
     uint32_t at_count;
     uint8_t  checkfn[TYPES_MAX]; /* its g_check function */
     uint8_t  fitsfn[TYPES_MAX];  /* its g_fits function (lang/croot.c) */
@@ -338,6 +350,15 @@ void xoperand(struct emitter* em, uint32_t n, int later_runs, char* out);
 /* Emits n as a statement whose value, when dest is not NULL, is assigned to
  * dest, a C lvalue of type want, with the conversion want needs. */
 void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want);
+/* Finish a lexical scope after its result has been emitted to dest. */
+void buffer_drops(
+    struct emitter* em,
+    uint32_t        from,
+    struct offers*  stop,
+    const char*     dest,
+    uint32_t        want,
+    uint32_t        site);
+void scope_end(struct emitter* em, uint32_t mark, uint32_t site, const char* dest, uint32_t want);
 /* The statements of a block, in a scope of their own; the last one into
  * dest. top numbers the statements for messages. */
 void emit_stmts(struct emitter* em, uint32_t block, const char* dest, uint32_t want, int top);

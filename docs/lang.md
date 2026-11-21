@@ -536,8 +536,9 @@ storage.
 A stack holds one value at its base. The value’s length determines its end.
 `push xs v` appends in place and returns `ref T` to the element, or a slice
 borrow for `buffer slice T`. `trim xs` empties either buffer. On a volatile
-data stack it releases pages beyond the header. An ordinary scope exit
-leaves pages mapped for reuse. Replacing the whole buffer can shrink it.
+data stack it releases pages beyond the header. An eligible coroutine-local
+buffer offers its pages for reuse or reclamation when its lifetime ends.
+Replacing the whole buffer can shrink it.
 A counted buffer fails with `buffer full` when an append exceeds capacity.
 
 The compiler assigns simultaneous values distinct stack numbers. A callee
@@ -814,8 +815,12 @@ reuse a mapped tail when its elements occupy one contiguous range.
 This includes records with reference fields. Buffers that own slice
 storage use the eager policy. Each append protects the pages it is
 about to write. While the cell is stopped, the supervisor can reclaim
-the unused suffix for another allocation in the same RAM share. Other
-layouts keep only an immediately needed header page. Explicit `trim`
+the unused suffix for another allocation in the same RAM share. Once the
+buffer goes out of scope, its entire mapping can be reclaimed, including
+the header. A value or borrow carried out of the scope stays protected
+while the enclosing statement uses it. A choice of several possible
+roots can keep multiple buffers through that use. Other layouts keep
+only an immediately needed header page. Explicit `trim`
 releases the tail immediately. [Data-stack mappings](stacks.md#6-the-supervisor-boundary)
 
 `go` cannot take a block or an argument borrowing a local, parameter,

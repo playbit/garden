@@ -1,9 +1,11 @@
 -- One sibling borrows quota from the unused tail of a live coroutine stack.
--- The same request cannot take its live prefix. Retirement offers the whole stack.
+-- The same request cannot take its live prefix. Scope exit and retirement
+-- each offer the whole stack.
 const BLOCK int = 2097152
 
 const LARGE int = 3 * 1024 * 1024
 const SMALL int = 2048
+const STORED int = LARGE / 4
 
 -- The borrower still holds its Memory while we read the live prefix.
 fn live n int, seed int, ready wchan int, resume rchan int, park bool -> int = {
@@ -24,18 +26,72 @@ fn live n int, seed int, ready wchan int, resume rchan int, park bool -> int = {
   xs.len
 }
 
+fn waitborrow ready wchan int, resume rchan int -> int = {
+  try send ready LARGE
+  try recv resume
+}
+
+fn checkborrow xs view int, reply int -> int = {
+  assert reply == 1
+  for i in 0..xs.len { assert xs[i] == i }
+  xs.len
+}
+
+-- The inner binding is gone, but its view is the first argument and
+-- must remain live while evaluation of the second argument parks.
+fn borrowed n int, ready wchan int, resume rchan int -> int = {
+  checkborrow (if n > 0 then {
+    var xs = buffer int
+    for i in 0..n { push xs i }
+    xs[0..xs.len]
+  } else panic "coshare: expected a nonempty buffer") (waitborrow ready resume)
+}
+
+-- Only scalar messages follow the scope. No new value takes the buffer's
+-- stack, and the borrower holds its allocation until this worker replies.
+-- A stored tuple keeps its buffer contents after the inner scope ends.
+fn scoped ready wchan int, resume rchan int, seed int -> int = {
+  var keep = arr 32 int
+  for i in 0..32 { keep[i] = seed + i }
+  {
+    var xs = buffer int
+    for i in 0..LARGE { push xs (seed + i) }
+    for i in 0..LARGE { assert xs[i] == seed + i }
+  }
+  try send ready LARGE
+  assert try recv resume == 1
+  for i in 0..32 { assert keep[i] == seed + i }
+  try send ready 32
+  assert try recv resume == 0
+  let held = Some ({
+    var tag = buffer int
+    push tag seed
+    var values = buffer int
+    for i in 0..STORED { push values (seed + i) }
+    { values, tag[0] }, 19
+  })
+  try send ready STORED
+  assert try recv resume == 1
+  let pair, count = try held
+  assert count == 19
+  let values, start = pair
+  assert values.len == STORED
+  for i in 0..values.len { assert values[i] == start + i }
+  keep[31]
+}
+
 fn owner ready wchan int, resume rchan int, done wchan int = {
   assert try recv resume == 0
   let warm = go live LARGE 11 (clone ready) (clone resume) false
   assert try await warm == LARGE
-  let job = go live LARGE 17 (clone ready) (clone resume) true
+  let job = go borrowed LARGE (clone ready) (clone resume)
   assert try await job == LARGE
   let small = go live SMALL 29 (clone ready) (clone resume) true
   assert try await small == LARGE
   try send ready 0
   assert try recv resume == 0
-  let again = go live LARGE 43 ready resume false
-  assert try await again == LARGE
+  let again = go scoped ready resume 43
+  assert try await again == 74
   try send done 1
 }
 
@@ -89,6 +145,18 @@ fn borrower ready rchan int, resume wchan int = {
   drop idle
   print "coshare: sibling obtained " n " bytes before waking owner\n"
   try send resume 0
+  assert try recv ready == LARGE
+  let scoped = acquire n
+  try send resume 1
+  assert try recv ready == 32
+  drop scoped
+  print "coshare: sibling obtained " n " bytes after scope exit\n"
+  try send resume 0
+  assert try recv ready == STORED
+  for i in 0..32 {
+    if let unexpected = memcreate n then panic "coshare: stored tuple lost its buffer\n"
+  }
+  try send resume 1
 }
 
 fn main = {
