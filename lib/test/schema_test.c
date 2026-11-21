@@ -1223,7 +1223,179 @@ static void tagged_zero_payload(void) {
     }
 }
 
+/* A stored signed word must name a tag before narrowing, in both the
+ * measuring walk and the write. An enum with any payload stays incompatible. */
+static void int_tags(void) {
+    struct w old = { 0 }, tags = { 0 };
+    k(&old, SCHEMA_INT);
+    k(&tags, SCHEMA_ENUM_U32);
+    u16(&tags, 2);
+    nm(&tags, "Person");
+    u32(&tags, 0);
+    nm(&tags, "Last");
+    u32(&tags, UINT32_MAX);
+    parse_ok(&sa, &old);
+    parse_ok(&sb, &tags);
+    char     why[SCHEMA_WHY_MAX];
+    uint32_t more;
+    CHECK(schema_compare(&sa, &sb, "who", "entry", why, &more) == 0 && more == SCHEMA_MORE_TO);
+    CHECK(schema_compare(&sb, &sa, "who", "entry", why, &more) == SCHEMA_E_SHAPE);
+    uint8_t merged[SCHEMA_BYTES_MAX];
+    CHECK(schema_union(&sa, &sb, merged, sizeof merged) == tags.n);
+    CHECK(memcmp(merged, tags.b, tags.n) == 0);
+    int64_t values[] = { 0, UINT32_MAX, 1, -1, INT64_MIN, (int64_t)UINT32_MAX + 1 };
+    for (size_t i = 0; i < sizeof values / sizeof values[0]; i++) {
+        uint32_t tag = 42;
+        for (int write = 0; write < 2; write++) {
+            struct schema_conv r;
+            int64_t            result = schema_convert(
+                &sa,
+                (uint8_t*)&values[i],
+                sizeof values[i],
+                &sb,
+                write ? (uint8_t*)&tag : NULL,
+                sizeof tag,
+                0,
+                "who",
+                why,
+                &r);
+            if (i < 2) {
+                CHECK(result == 0 && r.end == sizeof tag);
+                CHECK(!write || tag == (uint32_t)values[i]);
+            } else {
+                CHECK(result == SCHEMA_E_UNKNOWN && tag == 42);
+                char message[96];
+                snprintf(
+                    message,
+                    sizeof message,
+                    "who holds %lld, not a declared enum u32 tag",
+                    (long long)values[i]);
+                CHECK(strcmp(why, message) == 0);
+            }
+        }
+    }
+    tags.b[1]++;
+    k(&tags, 0);
+    nm(&tags, "WithField");
+    u32(&tags, 1);
+    u16(&tags, 1);
+    nm(&tags, "field");
+    k(&tags, SCHEMA_BYTE);
+    parse_ok(&sb, &tags);
+    CHECK(schema_compare(&sa, &sb, "who", "entry", why, &more) == SCHEMA_E_SHAPE);
+}
+
+/* Two int fields used to have the same type. A link must still land on a
+ * field of its target type after one of the two becomes an enum. */
+static void int_tag_links(void) {
+    struct w old = { 0 }, later = { 0 };
+    for (int version = 0; version < 2; version++) {
+        struct w* w = version ? &later : &old;
+        rec(w, 3);
+        nm(w, "number");
+        k(w, SCHEMA_INT);
+        nm(w, "tag");
+        if (version) {
+            k(w, SCHEMA_ENUM_U32);
+            u16(w, 1);
+            nm(w, "Only");
+            u32(w, 0);
+        } else
+            k(w, SCHEMA_INT);
+        nm(w, "pointer");
+        k(w, SCHEMA_LINK);
+        k(w, SCHEMA_INT);
+    }
+    parse_ok(&sa, &old);
+    parse_ok(&sb, &later);
+    char     why[SCHEMA_WHY_MAX];
+    uint32_t more;
+    CHECK(schema_compare(&sa, &sb, "r", "entry", why, &more) == 0);
+    struct {
+        int64_t number, tag;
+        int32_t pointer;
+    } value = { 2, 0, -16 };
+    struct {
+        int64_t  number;
+        uint32_t tag;
+        int32_t  pointer;
+    } out = { 0 };
+    CHECK(conv(&sa, (uint8_t*)&value, &sb, (uint8_t*)&out, "r", why) == 0);
+    CHECK(out.number == 2 && out.tag == 0 && out.pointer == -12);
+    value.pointer = -8;
+    CHECK(conv(&sa, (uint8_t*)&value, &sb, (uint8_t*)&out, "r", why) == SCHEMA_E_UNKNOWN);
+    CHECK(strstr(why, "r.pointer links to a value of a different type"));
+}
+
+/* Only live elements of a buffer need a tag. A refused object identifies
+ * the element and field before the writer opens. */
+static void int_tag_buffer(void) {
+    struct w old = { 0 }, later = { 0 };
+    for (int version = 0; version < 2; version++) {
+        struct w* w = version ? &later : &old;
+        k(w, SCHEMA_BUF);
+        rec(w, 1);
+        nm(w, "who");
+        if (version) {
+            k(w, SCHEMA_ENUM_U32);
+            u16(w, 1);
+            nm(w, "Agent");
+            u32(w, 2);
+        } else {
+            k(w, SCHEMA_INT);
+        }
+    }
+    parse_ok(&sa, &old);
+    parse_ok(&sb, &later);
+    int64_t            messages[] = { 1, 2, 1 }; /* length, then authors */
+    char               why[SCHEMA_WHY_MAX];
+    struct schema_conv r;
+    uint32_t           more;
+    CHECK(schema_compare(&sa, &sb, "data.messages", "object", why, &more) == 0);
+    CHECK(
+        schema_convert(
+            &sa,
+            (uint8_t*)messages,
+            sizeof messages,
+            &sb,
+            NULL,
+            sizeof messages,
+            0,
+            "data.messages",
+            why,
+            &r)
+            == 0
+        && r.elements == 1);
+    messages[0] = 2;
+    CHECK(
+        schema_convert(
+            &sa,
+            (uint8_t*)messages,
+            sizeof messages,
+            &sb,
+            NULL,
+            sizeof messages,
+            0,
+            "data.messages",
+            why,
+            &r)
+        == SCHEMA_E_UNKNOWN);
+    CHECK(strcmp(why, "data.messages[1].who holds 1, not a declared enum u32 tag") == 0);
+    char key[SCHEMA_WHY_MAX];
+    memset(key, 'k', sizeof key - 1);
+    key[sizeof key - 1] = 0;
+    CHECK(
+        schema_convert(
+            &sa, (uint8_t*)messages, sizeof messages, &sb, NULL, sizeof messages, 0, key, why, &r)
+        == SCHEMA_E_UNKNOWN);
+    CHECK(strncmp(why, "...", 3) == 0);
+    CHECK(strstr(why, "[1].who holds 1, not a declared enum u32 tag"));
+}
+
 int main(void) {
+    int_tags();
+    int_tag_links();
+    int_tag_buffer();
     tagged();
     tagged_fields();
     tagged_zero_payload();

@@ -203,7 +203,10 @@ object of its own, committed together after every change: the threads
 (a name of at most 63 bytes, a summary of at most 255, a state, where
 it came from), the messages (their thread, who wrote each, the author's
 name, and where its text is), the texts, and the threads that landed, in
-their order. A thread's number is its place in the first, `main` 0 and
+their order. Thread states use tags 0 (branch), 1 (open), 2 (landed) and
+3 (discarded). Message authors use 0 (person), 2 (agent), 3 (note) and
+4 (card). Home reads its earlier integer fields through the store's checked
+enum upgrade. A thread's number is its place in the first, `main` 0 and
 `stable` 1, and the ref it names is that number's, `thread-<n>`: a ref's
 name is `a` to `z`, `0` to `9` and `-`, and a thread's own name is a
 person's words. Home holds 64 threads, 4,096 messages and 4 MiB of

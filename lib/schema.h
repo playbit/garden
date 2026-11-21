@@ -103,12 +103,13 @@ int64_t schema_parse(struct schema* s, const uint8_t* bytes, uint32_t len);
 /* Whether a value of from reads as one of to by the rules of docs/lang.md
  * 3: the same kinds, counts and names at every node, either side's recs
  * and enums with more fields or variants at their end, a rec or variant
- * whose last field grows with more before that field. 0 with *more the
- * SCHEMA_MORE bits, or SCHEMA_E_SHAPE with why, a line naming the path
- * from key and what differs, where from is in "its <what>" and to in the
- * program. */
+ * whose last field grows with more before that field. A stored int can
+ * become a fieldless enum u32, with tag membership checked by conversion.
+ * Returns 0 with *more the SCHEMA_MORE bits, or SCHEMA_E_SHAPE with why,
+ * a line naming the path from key and what differs, where from is in
+ * "its <what>" and to in the program. */
 #define SCHEMA_MORE_FROM 1u /* from has fields or variants to lacks */
-#define SCHEMA_MORE_TO   2u /* to has fields or variants from lacks */
+#define SCHEMA_MORE_TO   2u /* to adds fields or variants, or upgrades an int */
 int64_t schema_compare(
     const struct schema* from,
     const struct schema* to,
@@ -117,8 +118,9 @@ int64_t schema_compare(
     char                 why[SCHEMA_WHY_MAX],
     uint32_t*            more);
 
-/* The schema both read as, at every rec and enum the longer list, into
- * out; a and b compare with 0. Its length, or SCHEMA_E_LIMIT. */
+/* The schema both read as: the longer list at every rec and enum, the
+ * enum for an int upgraded in b. a and b compare with 0. Returns the
+ * length written into out, or SCHEMA_E_LIMIT. */
 int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* out, uint32_t max);
 
 /* Whether the n bytes at v are a value of s: every bool 0 or 1, every tag
@@ -139,8 +141,9 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n);
  * schema_check; an object's is the program's own (lang.md 3, "What an
  * object is trusted with"), whose links may dangle after a trim: with
  * SCHEMA_LOOSE such an opt link is written None, 0, and counted. 0, or
- * SCHEMA_E_UNKNOWN with why, an enum value of a variant to lacks, a link
- * into a field to lacks, or under SCHEMA_LOOSE a bare link on no value;
+ * SCHEMA_E_UNKNOWN with why for a value with no destination variant, a link
+ * whose target is absent or has the wrong type after conversion, or under
+ * SCHEMA_LOOSE a bare link on no value;
  * SCHEMA_E_VALUE for a value that is not one of from in n bytes;
  * SCHEMA_E_LIMIT for one past cap. */
 #define SCHEMA_LOOSE 1u

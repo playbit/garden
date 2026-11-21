@@ -222,11 +222,12 @@ flowchart TB
    [docs/m7.md](m7.md).
 7. **Hot reload = state/code split.** A cell is a durable state Memory object
    plus a transient binary. Reload tears the VM down, boots a new one and
-   maps the same state back. There is no schema migration: a stored type
-   changes only by gaining fields and variants at an end, so a new binary
-   reads what an earlier one wrote and an earlier one what a new one wrote.
-   A change of what the data means is plain code in the program, and any
-   other change of a stored type ends the cell at its start
+   maps the same state back. A stored type can gain fields and variants
+   at an end. A fixed-size entry retains fields an earlier reader does
+   not know. A stored `int` can also upgrade to a fieldless `enum u32`
+   when every live value names a declared tag. That upgrade is one-way.
+   A change of what the data means is plain code in the program.
+   An incompatible stored type ends the cell at normal startup
    ([docs/lang.md](lang.md) 3, "A type that changed").
 8. **Two halves of the address space: volatile and persistent.** See section 5
    and docs/m2.md.

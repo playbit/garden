@@ -829,5 +829,5 @@ fn merged t int, result int = {
   var note = buffer 512 byte
   if t == data.STABLE then data.addtext (ref note) "Not promoted: " else data.addtext (ref note) "Not merged into main: "
   if has err "not clean" then data.addtext (ref note) "main and this thread changed the same definitions, or what they make together does not check. That needs a person." else if err.len > 0 then data.addtext (ref note) err[0..lineend err 0] else data.addtext (ref note) "the source graph refused it."
-  if t == data.STABLE then data.add128 (ref data.mergenote) note else if data.post t data.NOTE 0 "Home" note then data.save ()
+  if t == data.STABLE then data.add128 (ref data.mergenote) note else if data.post t data.Note 0 "Home" note then data.save ()
 }

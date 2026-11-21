@@ -138,50 +138,50 @@ fn edge dir data.Direction, kind data.EntryKind, name str = {
 
 fn threads = {
   data.add (ref data.agent) "Claude"
-  let main = thread "main" "What every cell runs unless it follows something else. Threads land here." data.BRANCH "14 min" MAIN_HASH
+  let main = thread "main" "What every cell runs unless it follows something else. Threads land here." data.Branch "14 min" MAIN_HASH
   data.shown[main].behind = 3
-  thread "stable" "What a cell that follows stable runs: main, when it was last promoted." data.BRANCH "Yesterday" "5JxYb2nKqAtR8vWm3ZcLs7EdFgH9jUoN4pPq6Ai1Ve"
-  let memory = thread "Text Edit's memory" "Why the cell's memory grows. A reload to main waits for you." data.OPEN "Just now" MAIN_HASH
-  say memory data.PERSON 0 "Why does Text Edit's memory keep growing?"
-  say memory data.NOTE 0 "Started thread from main"
-  say memory data.AGENT 0 "It keeps every brush stroke in toolbar and never drops one. main has a fix; this cell follows Brush size slider, which does not have it yet."
-  say memory data.PERSON 0 "Move it to main"
-  say memory data.CARD 1234 "Reload Text Edit on MacBook M5 at main? The cell restarts and keeps its data."
-  let slider = thread "Brush size slider" "Adds a slider for brush size to TextEdit's toolbar. Checks, and runs as Text Edit." data.OPEN "14 min" SLIDER_HASH
-  say slider data.PERSON 0 "Add a slider for brush size to the toolbar"
-  say slider data.NOTE 0 "Started thread from main"
-  say slider data.AGENT 0 "Changed toolbar and added slider. It checks, and runs as Text Edit on this computer."
-  say slider data.PERSON 0 "let it go up to 64"
-  say slider data.AGENT 0 "Done."
+  thread "stable" "What a cell that follows stable runs: main, when it was last promoted." data.Branch "Yesterday" "5JxYb2nKqAtR8vWm3ZcLs7EdFgH9jUoN4pPq6Ai1Ve"
+  let memory = thread "Text Edit's memory" "Why the cell's memory grows. A reload to main waits for you." data.Open "Just now" MAIN_HASH
+  say memory data.Person 0 "Why does Text Edit's memory keep growing?"
+  say memory data.Note 0 "Started thread from main"
+  say memory data.Agent 0 "It keeps every brush stroke in toolbar and never drops one. main has a fix; this cell follows Brush size slider, which does not have it yet."
+  say memory data.Person 0 "Move it to main"
+  say memory data.Card 1234 "Reload Text Edit on MacBook M5 at main? The cell restarts and keeps its data."
+  let slider = thread "Brush size slider" "Adds a slider for brush size to TextEdit's toolbar. Checks, and runs as Text Edit." data.Open "14 min" SLIDER_HASH
+  say slider data.Person 0 "Add a slider for brush size to the toolbar"
+  say slider data.Note 0 "Started thread from main"
+  say slider data.Agent 0 "Changed toolbar and added slider. It checks, and runs as Text Edit on this computer."
+  say slider data.Person 0 "let it go up to 64"
+  say slider data.Agent 0 "Done."
   change slider data.Function "AnneOS.TextEdit.toolbar.toolbar" 1 1 false
   change slider data.Function "AnneOS.TextEdit.slider" 0 0 true
-  let mole = thread "Mole Game start time" "Make Mole Game start faster." data.OPEN "2 hours" MAIN_HASH
-  say mole data.PERSON 0 "Mole Game takes a second to start. Make it start faster."
-  say mole data.NOTE 0 "Started thread from main"
-  say mole data.AGENT 0 "It loads every level before the first. I can load the first alone and the rest after it is on screen."
-  let disk = thread "What uses the disk" "The three largest stores under Data, and which cells hold them." data.OPEN "Yesterday" MAIN_HASH
-  say disk data.PERSON 0 "What uses the disk?"
-  say disk data.NOTE 0 "Started thread from main"
-  say disk data.AGENT 0 "The three largest stores under Data are Notes' (1.2 GiB), Mole Game's (310 MiB) and Text Edit's (88 MiB)."
-  let scores = thread "Mine Sweeper high scores" "Keeps the ten best times." data.LANDED "Yesterday" MAIN_HASH
-  say scores data.PERSON 0 "Keep the best times in Mine Sweeper"
-  say scores data.NOTE 0 "Started thread from main"
-  say scores data.AGENT 0 "Mine Sweeper keeps the ten best times now. Merged into main."
-  let search = thread "Notes search" "Finds a note by any word in it." data.LANDED "Mon Nov 16" MAIN_HASH
-  let fault = thread "Crash Reporter fault record" "Shows the fault record in place of a hex dump." data.LANDED "Nov 10, 2026" MAIN_HASH
-  let pi = thread "Mole Game on the Pi" "Draws at the Pi's 60 Hz." data.LANDED "Nov 9, 2026" MAIN_HASH
+  let mole = thread "Mole Game start time" "Make Mole Game start faster." data.Open "2 hours" MAIN_HASH
+  say mole data.Person 0 "Mole Game takes a second to start. Make it start faster."
+  say mole data.Note 0 "Started thread from main"
+  say mole data.Agent 0 "It loads every level before the first. I can load the first alone and the rest after it is on screen."
+  let disk = thread "What uses the disk" "The three largest stores under Data, and which cells hold them." data.Open "Yesterday" MAIN_HASH
+  say disk data.Person 0 "What uses the disk?"
+  say disk data.Note 0 "Started thread from main"
+  say disk data.Agent 0 "The three largest stores under Data are Notes' (1.2 GiB), Mole Game's (310 MiB) and Text Edit's (88 MiB)."
+  let scores = thread "Mine Sweeper high scores" "Keeps the ten best times." data.Landed "Yesterday" MAIN_HASH
+  say scores data.Person 0 "Keep the best times in Mine Sweeper"
+  say scores data.Note 0 "Started thread from main"
+  say scores data.Agent 0 "Mine Sweeper keeps the ten best times now. Merged into main."
+  let search = thread "Notes search" "Finds a note by any word in it." data.Landed "Mon Nov 16" MAIN_HASH
+  let fault = thread "Crash Reporter fault record" "Shows the fault record in place of a hex dump." data.Landed "Nov 10, 2026" MAIN_HASH
+  let pi = thread "Mole Game on the Pi" "Draws at the Pi's 60 Hz." data.Landed "Nov 9, 2026" MAIN_HASH
   push data.landed pi
   push data.landed fault
   push data.landed search
   push data.landed scores
 }
 
-fn thread name str, summary str, state int, time str, source str -> int = {
+fn thread name str, summary str, state data.ThreadState, time str, source str -> int = {
   let t = data.threads.len
   var th = data.Thread { state = state }
   data.add (ref th.name) name
   data.addsummary (ref th.summary) summary
-  if state != data.BRANCH then data.add (ref th.origin) "main"
+  if state != data.Branch then data.add (ref th.origin) "main"
   push data.threads th
   data.shown[t] = data.Shown { }
   data.add (ref data.shown[t].time) time
@@ -190,8 +190,8 @@ fn thread name str, summary str, state int, time str, source str -> int = {
   t
 }
 
-fn say t int, who int, cell int, text str = {
-  let author = if who == data.AGENT || who == data.CARD then "Claude" else if who == data.NOTE then "Home" else "Anne"
+fn say t int, who data.MessageAuthor, cell int, text str = {
+  let author = if who == data.Agent || who == data.Card then "Claude" else if who == data.Note then "Home" else "Anne"
   if !data.post t who cell author text then print "home: the sample is larger than the store\n"
 }
 

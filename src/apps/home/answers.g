@@ -49,10 +49,20 @@ fn threads g ref gateway.Gateway = {
 }
 
 -- A thread's state as the gateway says it (THREAD_*).
-fn state s int -> gateway.ThreadState = if s == data.BRANCH then gateway.ThreadBranch else if s == data.OPEN then gateway.ThreadOpen else if s == data.LANDED then gateway.ThreadLanded else gateway.ThreadDiscarded
+fn state s data.ThreadState -> gateway.ThreadState = match s {
+  data.Branch => gateway.ThreadBranch
+  data.Open => gateway.ThreadOpen
+  data.Landed => gateway.ThreadLanded
+  data.Discarded => gateway.ThreadDiscarded
+}
 
 -- A message's author as the gateway says it (WHO_*).
-fn who w int -> gateway.Author = if w == data.AGENT then gateway.AuthorAgent else if w == data.NOTE then gateway.AuthorNote else if w == data.CARD then gateway.AuthorCard else gateway.AuthorPerson
+fn who w data.MessageAuthor -> gateway.Author = match w {
+  data.Person => gateway.AuthorPerson
+  data.Agent => gateway.AuthorAgent
+  data.Note => gateway.AuthorNote
+  data.Card => gateway.AuthorCard
+}
 
 -- The thread's messages from q.first, q.max at most, each its number in
 -- the thread, then DONE with the number after the last sent.
@@ -86,19 +96,19 @@ fn read g ref gateway.Gateway, q gateway.ThreadRead = {
 -- holds before its zero (gateway.threadmessage).
 fn say g ref gateway.Gateway, q gateway.ThreadSay, text str = {
   let t = int q.thread
-  if t >= data.threads.len || data.threads[t].state == data.BRANCH || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote then {
+  if t >= data.threads.len || data.threads[t].state == data.Branch || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote then {
     done g gateway.MsgThreadSay (-1)
     return
   }
   let n = data.count t
-  let w = if q.who == u32 gateway.AuthorAgent then data.AGENT else data.NOTE
+  let w = if q.who == u32 gateway.AuthorAgent then data.Agent else data.Note
   var author = buffer 32 byte
   for c in gateway.authorname q { push author c }
   if !oneline author[0..author.len] || author.len > 31 then {
     done g gateway.MsgThreadSay (-1)
     return
   }
-  if author.len == 0 then for c in if w == data.AGENT then "Agent" else "Home" { push author c }
+  if author.len == 0 then for c in if w == data.Agent then "Agent" else "Home" { push author c }
   if !data.post t w 0 author text then {
     print "home: a message of thread " t " was refused: the store is full\n"
     done g gateway.MsgThreadSay (-1)
@@ -106,7 +116,7 @@ fn say g ref gateway.Gateway, q gateway.ThreadSay, text str = {
     return
   }
   data.save ()
-  if w == data.AGENT then data.rediff t
+  if w == data.Agent then data.rediff t
   ui.again ()
   done g gateway.MsgThreadSay n
 }
@@ -127,7 +137,7 @@ fn set g ref gateway.Gateway, q gateway.ThreadSet, text str = {
     return
   }
   let name = q.which == u32 gateway.ThreadName
-  let ok = t < data.threads.len && data.threads[t].state != data.BRANCH && text.len > 0 && oneline text && (name && text.len < 64 || q.which == u32 gateway.ThreadSummary && text.len < 256)
+  let ok = t < data.threads.len && data.threads[t].state != data.Branch && text.len > 0 && oneline text && (name && text.len < 64 || q.which == u32 gateway.ThreadSummary && text.len < 256)
   if !ok then {
     done g gateway.MsgThreadSet (-1)
     return
@@ -151,7 +161,7 @@ fn set g ref gateway.Gateway, q gateway.ThreadSet, text str = {
 fn told g ref gateway.Gateway, q gateway.ThreadSet, text str = {
   let t = int q.thread
   let agent = q.which == u32 gateway.ThreadAgent
-  let ok = oneline text && (agent && t == 0 && text.len < 32 || !agent && t < data.threads.len && (text.len == 0 || data.threads[t].state == data.OPEN) && text.len < 128)
+  let ok = oneline text && (agent && t == 0 && text.len < 32 || !agent && t < data.threads.len && (text.len == 0 || data.threads[t].state == data.Open) && text.len < 128)
   if !ok then {
     done g gateway.MsgThreadSet (-1)
     return

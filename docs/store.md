@@ -754,6 +754,21 @@ understands only the fieldless form rejects the zero name length.
 
 Appending a variant or appending fields follows the ordinary enum
 compatibility rules. Existing variants retain their names and tags.
+A stored `int` can upgrade to a fieldless `enum u32`. The reader checks
+each live signed 64-bit value against the declared tags before writing its
+four-byte tag in the new layout. On a normal start, a value outside that
+set ends startup with its path and value and preserves the stored roots.
+A long diagnostic gives the root key and abbreviates the path from the left.
+The upgrade is one-way. An older program expecting `int` refuses the new schema.
+
+```mermaid
+flowchart LR
+  old[Stored int] --> check{Value names a declared u32 tag?}
+  check -->|Yes| stage[Stage the four-byte tag]
+  stage --> commit[Publish at the root's commit]
+  check -->|No| refuse[Report the path and value and leave the store intact]
+```
+
 A fixed-size root keeps its value in the table entry. A variable-size root
 keeps it in an object. For example, a fieldless `packed E` is fixed-size.
 Giving it its first payload changes it to a variable-size type, and

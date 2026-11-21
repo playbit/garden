@@ -12,6 +12,7 @@
 #include <stddef.h>
 
 void* memcpy(void* restrict dst, const void* restrict src, size_t n);
+void* memmove(void* dst, const void* src, size_t n);
 void* memset(void* dst, int c, size_t n);
 int   memcmp(const void* a, const void* b, size_t n);
 
@@ -159,6 +160,11 @@ static uint32_t tag_size(const struct schema* s, const struct schema_node* x) {
     return x->kind == SCHEMA_ENUM_U32 ? 4u : 1u;
 }
 
+/* close_enum lays out a fieldless enum as the tag alone. */
+static int int_to_enum(const struct schema_node* from, const struct schema_node* to) {
+    return from->kind == SCHEMA_INT && to->kind == SCHEMA_ENUM_U32 && to->size == sizeof(uint32_t);
+}
+
 static int named_children(uint8_t kind) {
     return kind == SCHEMA_REC || kind == SCHEMA_ENUM || kind == SCHEMA_ENUM_U32
         || kind == SCHEMA_VARIANT;
@@ -232,18 +238,33 @@ struct line {
 };
 
 static void put(struct line* l, const char* s, uint32_t len) {
-    for (uint32_t i = 0; i < len && l->n + 1 < SCHEMA_WHY_MAX; i++) {
-        l->p[l->n++] = s[i];
+    /* The caller prints the root key separately. On a long path keep the
+     * leaf, the value and the reason at the end of the diagnostic. */
+    const uint32_t max = SCHEMA_WHY_MAX - 1;
+    if (len > max - l->n) {
+        uint32_t added = len < max - 3 ? len : max - 3;
+        uint32_t kept = max - 3 - added;
+        memmove(l->p + 3, l->p + l->n - kept, kept);
+        memcpy(l->p, "...", 3);
+        l->n = 3 + kept;
+        s += len - added;
+        len = added;
     }
+    memcpy(l->p + l->n, s, len);
+    l->n += len;
     l->p[l->n] = 0;
 }
 
 static void puts0(struct line* l, const char* s) {
     uint32_t len = 0;
-    while (s[len] != 0 && len < SCHEMA_WHY_MAX) { /* Bound: a line */
+    while (len < SCHEMA_WHY_MAX && s[len] != 0) { /* Bound: a line */
         len++;
     }
-    put(l, s, len);
+    if (len == SCHEMA_WHY_MAX) {
+        put(l, "...", 3); /* a root key too long to repeat in the line */
+    } else {
+        put(l, s, len);
+    }
 }
 
 static void putu(struct line* l, uint64_t v) {
@@ -760,8 +781,7 @@ static struct frame* push(struct walk* w, uint32_t a, uint32_t b, uint64_t sa, u
     return f;
 }
 
-/* The path from key to the walk's top: a field's name, a variant's, []
- * for an element, from the from-schema s. */
+/* Schema paths use []; a value walk has advanced the parent's index. */
 static void put_path(
     struct line* l, const char* key, const struct schema* s, const struct walk* w) {
     puts0(l, key);
@@ -771,7 +791,11 @@ static void put_path(
             put_name(l, s, w->st[j].label);
         }
         if (w->st[j].elem) {
-            put(l, "[]", 2);
+            put(l, "[", 1);
+            if (w->st[j - 1].i != 0) {
+                putu(l, w->st[j - 1].i - 1);
+            }
+            put(l, "]", 1);
         }
     }
 }
@@ -797,6 +821,11 @@ int64_t schema_compare(
         const struct schema_node* b = &to->nodes[f->b];
         if (f->phase == 0) {
             f->phase = 1;
+            if (int_to_enum(a, b)) {
+                *more |= SCHEMA_MORE_TO;
+                w.top--;
+                continue;
+            }
             int differ = a->kind != b->kind;
             differ |= (a->kind == SCHEMA_ARRN || a->kind == SCHEMA_BUFN || a->kind == SCHEMA_BACK
                        || a->kind == SCHEMA_VARIANT)
@@ -935,6 +964,11 @@ int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* ou
                 && memcmp(a->bytes + x->start, b->bytes + y->start, x->end - x->start) == 0)
             {
                 emit_node(&o, a, f->a);
+                w.top--;
+                continue;
+            }
+            if (int_to_enum(x, y)) {
+                emit_node(&o, b, f->b);
                 w.top--;
                 continue;
             }
@@ -1221,10 +1255,12 @@ static void reach(struct conv* c, uint64_t end) {
 /* A link of from at sa, written at sb in to's layout: its target found by
  * its path in from's layout, the same path taken in to's. One that lands
  * on no value is the value's fault, or under SCHEMA_LOOSE written 0. */
-static int64_t convert_link(struct conv* c, uint64_t sa, uint64_t sb, uint32_t t, int opt) {
-    int32_t off = rdlink(c->v + sa);
-    int32_t w = 0;
-    int64_t a = (int64_t)sa + off;
+static int64_t convert_link(
+    struct conv* c, uint64_t sa, uint64_t sb, uint32_t old_link, uint32_t new_link, int opt) {
+    uint32_t t = resolve(c->from, c->from->nodes[old_link].child);
+    int32_t  off = rdlink(c->v + sa);
+    int32_t  w = 0;
+    int64_t  a = (int64_t)sa + off;
     if (off != 0 && (a < 0 || (uint64_t)a >= c->n)) {
         goto loose;
     }
@@ -1237,6 +1273,11 @@ static int64_t convert_link(struct conv* c, uint64_t sa, uint64_t sb, uint32_t t
         uint64_t k;
         uint64_t o;
         if (rel == 0 && same(c->from, x, t)) {
+            if (!same(c->to, y, resolve(c->to, c->to->nodes[new_link].child))) {
+                put_path(&c->l, c->key, c->from, &c->w);
+                puts0(&c->l, " links to a value of a different type after conversion");
+                return SCHEMA_E_UNKNOWN;
+            }
             int64_t to = (int64_t)by - (int64_t)sb;
             w = (int32_t)to;
             if (to != w) {
@@ -1408,14 +1449,29 @@ static int64_t convert_enter(struct conv* c, struct frame* f) {
         return 1;
     }
     switch (x->kind) {
+        case SCHEMA_INT: {
+            SCHEMA_ASSERT(int_to_enum(x, y)); /* identical scalars took the copy above */
+            int64_t value = rd64(v + f->sa);
+            if (value < 0 || value > UINT32_MAX || variant_for(c->to, y, (uint32_t)value) == 0) {
+                put_path(&c->l, c->key, c->from, &c->w);
+                puts0(&c->l, " holds ");
+                if (value < 0) {
+                    put(&c->l, "-", 1);
+                }
+                putu(&c->l, value < 0 ? 0 - (uint64_t)value : (uint64_t)value);
+                puts0(&c->l, ", not a declared enum u32 tag");
+                return SCHEMA_E_UNKNOWN;
+            }
+            put_tag(c, f->sb, y->size, (uint32_t)value, 4);
+            return 1;
+        }
         case SCHEMA_LINK: {
-            int64_t r = convert_link(c, f->sa, f->sb, resolve(c->from, x->child), 0);
+            int64_t r = convert_link(c, f->sa, f->sb, f->a, f->b, 0);
             return r < 0 ? r : 1;
         }
         case SCHEMA_OPT: {
             if (c->from->nodes[x->child].kind == SCHEMA_LINK) {
-                uint32_t t = resolve(c->from, c->from->nodes[x->child].child);
-                int64_t  r = convert_link(c, f->sa, f->sb, t, 1);
+                int64_t r = convert_link(c, f->sa, f->sb, x->child, y->child, 1);
                 return r < 0 ? r : 1;
             }
             uint8_t tag = v[f->sa];

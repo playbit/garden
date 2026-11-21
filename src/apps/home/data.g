@@ -347,11 +347,7 @@ global oweshash bool = false
 
 -- A thread's state: a branch that is no conversation (main, stable), open,
 -- landed on main, or discarded.
-const BRANCH int = 0
-
-const OPEN int = 1
-const LANDED int = 2
-const DISCARDED int = 3
+type ThreadState = enum u32 Branch#0 | Open#1 | Landed#2 | Discarded#3
 
 -- A thread as Home keeps it: its name, its summary, its state and the
 -- branch it started from. Its number is its index, and the ref an agent
@@ -359,7 +355,7 @@ const DISCARDED int = 3
 type Thread = rec
   name buffer 64 byte,
   summary buffer 256 byte,
-  state int,
+  state ThreadState,
   origin buffer 64 byte
 
 -- What the panel and the pages show of a thread beside what is kept,
@@ -377,17 +373,13 @@ type Shown = rec
 -- person's message waits until an agent's follows it in its thread, which
 -- the conversation says under it (apps.home.panel). The numbers are kept
 -- in the store of threads; 1 is none of them.
-const PERSON int = 0
-
-const AGENT int = 2
-const NOTE int = 3
-const CARD int = 4
+type MessageAuthor = enum u32 Person#0 | Agent#2 | Note#3 | Card#4
 
 -- A message: its thread, who wrote it, the cell of a card, the author's
 -- name and its text, texts[offset..offset + len].
 type Message = rec
   thread int,
-  who int,
+  who MessageAuthor,
   cell int,
   author buffer 32 byte,
   offset int,
@@ -487,7 +479,7 @@ fn begin = {
 }
 
 fn branch name str, summary str = {
-  var th = Thread { state = BRANCH }
+  var th = Thread { state = Branch }
   add (ref th.name) name
   addsummary (ref th.summary) summary
   push threads th
@@ -515,7 +507,7 @@ fn waiting t int -> int = {
   var n = 0
   for m in 0..messages.len {
     if messages[m].thread == t then {
-      if messages[m].who == PERSON then n = n + 1 else if messages[m].who == AGENT || messages[m].who == CARD then n = 0
+      if messages[m].who == Person then n = n + 1 else if messages[m].who == Agent || messages[m].who == Card then n = 0
     }
   }
   n
@@ -676,7 +668,7 @@ fn within full str, e int -> bool = {
 -- be read. The agent service answers open threads alone (docs/home.md
 -- 3), so a concluded one takes no person's message: the panel shows no
 -- composer there, and say refuses one.
-fn concluded t int -> bool = threads[t].state == LANDED || threads[t].state == DISCARDED
+fn concluded t int -> bool = threads[t].state == Landed || threads[t].state == Discarded
 
 -- A message from a person on thread t, which waits for an agent: about,
 -- what the composer's chip named when there was one, then the words,
@@ -693,20 +685,20 @@ fn say t int, text str, about str -> int = {
   addtext (ref whole) about
   addtext (ref whole) text
   var q = t
-  if threads[t].state == BRANCH then {
+  if threads[t].state == Branch then {
     if threads.len >= THREADS_MAX then {
       add128 (ref refusal) "Not kept: Home keeps 64 threads, and has them."
       return -1
     }
     if !room 2 (whole.len + 64) then return -1
     q = start text threads[t].name
-    if !post q PERSON 0 "Person" whole then return -1
+    if !post q Person 0 "Person" whole then return -1
     var note = buffer 64 byte
     add (ref note) "Started thread from "
     add (ref note) threads[t].name
-    if !post q NOTE 0 "Home" note then return -1
+    if !post q Note 0 "Home" note then return -1
   } else {
-    if !post q PERSON 0 "Person" whole then return -1
+    if !post q Person 0 "Person" whole then return -1
   }
   shown[q].time = look.words "Just now"
   save ()
@@ -732,7 +724,7 @@ fn start text str, origin str -> int = {
     if n == 0 then n = 32
   }
   let t = threads.len
-  var th = Thread { state = OPEN }
+  var th = Thread { state = Open }
   add (ref th.name) text[0..n]
   add (ref th.origin) origin
   push threads th
@@ -750,7 +742,7 @@ fn start text str, origin str -> int = {
 
 -- A message appended to thread t's conversation, by author: false, and
 -- refusal saying why, when the store has no room for it.
-fn post t int, who int, cell int, author str, text str -> bool = {
+fn post t int, who MessageAuthor, cell int, author str, text str -> bool = {
   if !room 1 text.len then return false
   var g = Message { thread = t, who = who, cell = cell, offset = texts.len, len = text.len }
   for c in author { if g.author.len < 32 then push g.author c }
@@ -799,7 +791,7 @@ global landwait arr THREADS_MAX bool = arr THREADS_MAX bool
 fn landings = if live then {
   for t in 0..threads.len {
     if landwait[t] then {
-      if threads[t].state != OPEN then landwait[t] = false else {
+      if threads[t].state != Open then landwait[t] = false else {
         wantchanges t
         wantcompared t
         if diffs[t] == Refused || compared[t] == Refused then landwait[t] = false else if diffs[t] == Filled && (!hassession[t] || compared[t] == Filled) then {
@@ -817,7 +809,7 @@ fn landings = if live then {
 fn landing t int = {
   push landed t
   activity[t] = buffer 128 byte
-  threads[t].state = LANDED
+  threads[t].state = Landed
   shown[t].time = look.words "Just now"
   shown[MAIN].behind = shown[MAIN].behind + 1
   follow threads[t].name "main"
@@ -828,7 +820,7 @@ fn landing t int = {
 -- Its ref stays in the graph: nothing deletes a ref yet.
 fn discard t int = {
   activity[t] = buffer 128 byte
-  threads[t].state = DISCARDED
+  threads[t].state = Discarded
   follow threads[t].name "main"
   save ()
 }
@@ -985,7 +977,7 @@ fn remove id int = {
 -- way the card becomes a note of what was done.
 fn answer m int, yes bool = {
   let i = cellindex messages[m].cell
-  messages[m].who = NOTE
+  messages[m].who = Note
   var t = buffer 512 byte
   if yes && i >= 0 then {
     reload messages[m].cell true

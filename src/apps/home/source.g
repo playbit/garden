@@ -34,7 +34,7 @@ fn nconcluded -> int = {
   n
 }
 
-fn isconcluded t int -> bool = data.threads[t].state == data.LANDED || data.threads[t].state == data.DISCARDED
+fn isconcluded t int -> bool = data.threads[t].state == data.Landed || data.threads[t].state == data.Discarded
 
 -- ---- The columns ----
 
@@ -94,10 +94,10 @@ fn closecolumn = {
 -- current and gives the composer the keys.
 fn threadcolumn = {
   for t in 0..data.threads.len {
-    if data.threads[t].state == data.BRANCH then threadrow t (!concluded)
+    if data.threads[t].state == data.Branch then threadrow t (!concluded)
   }
   for t in 0..data.threads.len {
-    if data.threads[t].state == data.OPEN then threadrow t (!concluded)
+    if data.threads[t].state == data.Open then threadrow t (!concluded)
   }
   let n = nconcluded ()
   if n > 0 then {
@@ -148,9 +148,9 @@ fn threadrow t int, here bool = {
     ui.reveal ()
     bringrow = false
   }
-  ui.icon (if th.state == data.BRANCH then ui.icons.Branch else ui.icons.Things) focused
+  ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.Things) focused
   ui.cut th.name (look.ink focused) ui.Start
-  if th.state == data.OPEN && data.changecount t > 0 then look.dot focused
+  if th.state == data.Open && data.changecount t > 0 then look.dot focused
   ui.icon ui.icons.ChevronRight focused
   ui.close ()
 }
@@ -280,14 +280,14 @@ fn stepthread down bool = {
     }
   } else {
     for t in 0..data.threads.len {
-      if data.threads[t].state == data.BRANCH && n < 64 then {
+      if data.threads[t].state == data.Branch && n < 64 then {
         if t == current && !onconcluded then sel = n
         order[n] = t
         n = n + 1
       }
     }
     for t in 0..data.threads.len {
-      if data.threads[t].state == data.OPEN && n < 64 then {
+      if data.threads[t].state == data.Open && n < 64 then {
         if t == current && !onconcluded then sel = n
         order[n] = t
         n = n + 1
@@ -398,7 +398,7 @@ fn entryrow level int, e int = {
   ui.icon (look.kindicon data.entries[e].kind) focused
   ui.text data.entries[e].name (look.ink focused)
   ui.cut data.entries[e].sig (if focused then look.WHITE else look.GREY) ui.Start
-  if data.threads[current].state == data.OPEN && data.changed current e then look.dot focused
+  if data.threads[current].state == data.Open && data.changed current e then look.dot focused
   if isns e then ui.icon ui.icons.ChevronRight focused
   ui.close ()
 }
@@ -418,16 +418,16 @@ fn threadpage t int = {
   let n = data.changecount t
   look.pane 8
   ui.text th.name look.BLACK
-  ui.para (if th.state == data.OPEN && n == 0 then if data.live && data.diffs[t] == data.Refused then "This thread's changes could not be read." else "No changes yet." else th.summary) look.BLACK
+  ui.para (if th.state == data.Open && n == 0 then if data.live && data.diffs[t] == data.Refused then "This thread's changes could not be read." else "No changes yet." else th.summary) look.BLACK
   ui.open ui.Box { w = ui.FILL }
   if sh.source.len > 0 then look.kv "Source" (look.short sh.source) 63 look.GREY
-  if t == data.MAIN then look.kv "Stable" (stable ()) 63 look.GREY else if th.state != data.BRANCH then look.kv "From" th.origin 63 look.GREY
+  if t == data.MAIN then look.kv "Stable" (stable ()) 63 look.GREY else if th.state != data.Branch then look.kv "From" th.origin 63 look.GREY
   if sh.checks.len > 0 then look.kv "Checks" sh.checks 63 look.GREY
   ui.close ()
   ui.close ()
   ui.box ui.Box { w = ui.FILL, h = 1, color = look.RULE }
   look.pane 0
-  if t == data.MAIN then landed () else if th.state != data.BRANCH then changelist t n
+  if t == data.MAIN then landed () else if th.state != data.Branch then changelist t n
   ui.box ui.Box { h = 16 }
   var k = 0
   for c in 0..data.ncells { if data.runs c t then k = k + 1 }
@@ -500,7 +500,7 @@ fn changelist t int, n int = {
   }
   ui.box ui.Box { h = 12 }
   let state = data.threads[t].state
-  if state == data.OPEN then {
+  if state == data.Open then {
     let lands = data.landable t
     let even = n == 0 && lands && (data.hasref[t] || data.hassession[t]) && data.waiting t == 0 && data.activity[t].len == 0
     ui.open ui.Box { row = true, gap = look.GAP }
@@ -522,7 +522,7 @@ fn changelist t int, n int = {
       ui.box ui.Box { h = 8 }
       ui.para "Nothing in this thread differs from main." look.GREY
     }
-  } else ui.text (if state == data.LANDED then "Landed on main." else "Discarded.") look.GREY
+  } else ui.text (if state == data.Landed then "Landed on main." else "Discarded.") look.GREY
 }
 
 -- Under Discard, why thread t's page offers no Merge: its session holds

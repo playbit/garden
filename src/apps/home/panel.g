@@ -37,7 +37,7 @@ fn view w int = {
 -- nothing, since no agent answers it: the note is shown as it is kept.
 fn conversation room int = {
   let t = current
-  if data.threads[t].state == data.BRANCH then {
+  if data.threads[t].state == data.Branch then {
     ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, along = ui.Center, gap = 4 }
     var line = buffer 64 byte
     data.add (ref line) data.threads[t].name
@@ -52,7 +52,7 @@ fn conversation room int = {
   var answered = -1
   for m in 0..data.messages.len {
     let who = data.messages[m].who
-    if data.messages[m].thread == t && (who == data.AGENT || who == data.CARD) then answered = m
+    if data.messages[m].thread == t && (who == data.Agent || who == data.Card) then answered = m
   }
   let working = data.activity[t].len > 0
   let over = data.concluded t
@@ -66,11 +66,11 @@ fn conversation room int = {
   for m in first..data.messages.len {
     if data.messages[m].thread == t then {
       let who = data.messages[m].who
-      if who == data.PERSON && m > answered then waits = true
+      if who == data.Person && m > answered then waits = true
       ui.key m
       if m == opening then {
         if over then note (data.text m) room else if started then note (whence m) room else note (unanswered ()) room
-      } else if who == data.NOTE then note (data.text m) room else if who == data.CARD then card m wide else look.bubble (data.text m) (who == data.PERSON) wide
+      } else if who == data.Note then note (data.text m) room else if who == data.Card then card m wide else look.bubble (data.text m) (who == data.Person) wide
     }
   }
   if working then doing t room else if waits && !over && (started || opening < first) then note (unanswered ()) room
@@ -85,7 +85,7 @@ const STARTED str = "Started thread from "
 -- started: its index of data.messages, else -1.
 fn startnote t int -> int = {
   for m in 0..data.messages.len {
-    if data.messages[m].thread == t && data.messages[m].who == data.NOTE then {
+    if data.messages[m].thread == t && data.messages[m].who == data.Note then {
       let s = data.text m
       if s.len >= STARTED.len && data.same s[0..STARTED.len] STARTED then return m
       return -1
@@ -195,7 +195,7 @@ fn refused = if data.refusal.len > 0 then {
 fn threads w int = {
   var n = 0
   for t in 0..data.threads.len {
-    if data.threads[t].state == data.OPEN then {
+    if data.threads[t].state == data.Open then {
       data.wantchanges t
       n = n + 1
     }
@@ -205,7 +205,7 @@ fn threads w int = {
   ui.open ui.Box { w = look.max 0 (w - 37), pady = 4, color = look.SELCHROME }
   if n > 0 then {
     ui.open ui.Box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true }
-    for t in 0..data.threads.len { if data.threads[t].state == data.OPEN then threadrow t }
+    for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
     ui.close ()
     ui.rule look.CHROME
   }
@@ -258,7 +258,7 @@ fn composer = {
   if data.concluded current then {
     if ui.focus != 0 then ui.letgo ()
     ui.open ui.Box { w = ui.FILL, padx = 16, pady = 8 }
-    ui.para (if data.threads[current].state == data.LANDED then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
+    ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
     ui.close ()
     ui.box ui.Box { h = 12 }
     return

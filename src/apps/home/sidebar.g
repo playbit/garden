@@ -4,7 +4,7 @@
 
 fn view w int = {
   data.wantcells ()
-  for t in 0..data.threads.len { if data.threads[t].state == data.OPEN then data.wantchanges t }
+  for t in 0..data.threads.len { if data.threads[t].state == data.Open then data.wantchanges t }
   ui.open ui.Box { w = w, h = ui.FILL, padx = 4 }
   ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true }
   sourcerow ()
@@ -45,7 +45,7 @@ fn sourcerow = {
   ui.box ui.Box { w = ui.FILL }
   var changes = false
   for t in 0..data.threads.len {
-    if data.threads[t].state == data.OPEN && data.changecount t > 0 then changes = true
+    if data.threads[t].state == data.Open && data.changecount t > 0 then changes = true
   }
   if changes then look.dot true
   ui.close ()
@@ -62,8 +62,8 @@ fn insource -> bool = selected == PageSource || selected == PageNode
 -- and Concluded Threads' when the current thread is a concluded one or
 -- that row is itself selected in the browser.
 fn threads = {
-  for t in 0..data.threads.len { if data.threads[t].state == data.BRANCH then threadrow t }
-  for t in 0..data.threads.len { if data.threads[t].state == data.OPEN then threadrow t }
+  for t in 0..data.threads.len { if data.threads[t].state == data.Branch then threadrow t }
+  for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
   let n = source.nconcluded ()
   if n == 0 then return
   let p = row 4 1 (insource () && concluded)
@@ -83,9 +83,9 @@ fn threadrow t int = {
     choose PageSource
   }
   look.blank ()
-  ui.icon (if th.state == data.BRANCH then ui.icons.Branch else ui.icons.Things) true
+  ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.Things) true
   ui.cut th.name look.ONCHROME ui.Start
-  if th.state == data.OPEN && data.changecount t > 0 then look.dot true
+  if th.state == data.Open && data.changecount t > 0 then look.dot true
   ui.close ()
 }
 

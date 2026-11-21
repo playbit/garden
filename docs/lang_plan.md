@@ -839,11 +839,12 @@ Done.
 
 #### A8c The schema kept and a type that changed
 
-The rules are docs/lang.md 3, "A type that changed": a stored type gains
-fields and variants at an end and changes in no other way, and a program
-reads what an earlier form wrote and what a later one wrote. There is no
-`migrate`. Done, in three changes: entries, objects, the development
-start.
+The rules in docs/lang.md 3, "A type that changed", allow appending fields
+and variants. Fixed-size entries retain unknown data for an earlier reader.
+Objects can upgrade from an earlier compatible form. A stored `int` can
+also become a fieldless `enum u32` when every live value names a tag.
+This upgrade is one-way. The original A8c changes covered entries, objects
+and the development start.
 
 - **Built (entries):** the schema's bytes (docs/store.md, "A persistent
   root's schema"), written by `lang/shape.c`, its hash SHA-256 of them

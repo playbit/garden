@@ -481,7 +481,7 @@ fn slot w int = {
   }
   let open = menu && panelshown
   if open then ui.paint look.SELCHROME
-  ui.icon (if th.state == data.BRANCH then ui.icons.Branch else ui.icons.ThingsFilled) true
+  ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) true
   ui.open ui.Box { w = ui.FILL }
   ui.cut th.name look.ONCHROME ui.Start
   ui.close ()
@@ -683,7 +683,7 @@ fn pickthread t int = {
   current = t
   menu = false
   let state = data.threads[t].state
-  concluded = state == data.LANDED || state == data.DISCARDED
+  concluded = state == data.Landed || state == data.Discarded
   onconcluded = false
   data.rediff t
   ui.again ()
@@ -713,5 +713,5 @@ fn offconcluded = {
   if !onconcluded then return
   onconcluded = false
   let state = data.threads[current].state
-  concluded = state == data.LANDED || state == data.DISCARDED
+  concluded = state == data.Landed || state == data.Discarded
 }

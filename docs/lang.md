@@ -745,7 +745,14 @@ per-program dirty share is 256 blocks (512 MiB). One space has a limit of
 
 A persistent type retains its meaning. At every nesting level a record or
 variant may append fields, and an enum may append variants. Existing fields
-and variants retain their names, order, types and any explicit tags. An unused field may be
+and variants retain their names, order, types and any explicit tags, with
+one checked type upgrade. A stored `int` can become a fieldless `enum u32`
+if every live value is between 0 and 0xFFFFFFFF inclusive and equals a
+declared tag. The reader checks the signed value before narrowing. During
+an object rewrite, a link's destination must have the same schema as its
+declared target. Two G types with identical stored structure have the same
+schema. Fixed-size entries also pass the running program's typed value
+check. An unused field may be
 marked `deprecated`. Type names, namespaces of types and `deprecated` do
 not enter the schema. Field and variant names and counted collection sizes
 do. Compatibility is checked at startup. The in-memory root always has the
