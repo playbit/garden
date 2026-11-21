@@ -77,8 +77,11 @@ the goal's second statement, and is the last step.
    Both reach the same frame and system definitions. See the
    [Pong acceptance test](../lang/test/graph_test.c) and
    [object formats](store.md#the-source-graph).
-2. **Publish and fetch.** Transfer missing objects by hash, verify their bytes
-   and keep the accepted root locally. Exercise Add by hash on two instances.
+2. **Publish and fetch (planned).** The [sharing plan](sharing_plan.md)
+   starts Pong over `garden link`, the Garden AP with host clients, and the
+   `quic` cell against an echo server in parallel. Their joint acceptance
+   is an interrupted fetch by main hash between two accounts, followed by
+   an offline run in the recipient Garden.
 3. **Publish a symbol.** Advance an owned name only after its target is
    available. Resolve it once for Add, and compare its head on a later pull.
 4. **Boot by root hash or symbol.** With G2–G4, resolve the selected root,

@@ -231,14 +231,14 @@ flowchart TB
    ([docs/lang.md](lang.md) 3, "A type that changed").
 8. **Two halves of the address space: volatile and persistent.** See section 5
    and docs/m2.md.
-9. **Language for the core: strict C11 (clang + lld). Decided.** `sv/` and `cell/` are C11 and assembly. One toolchain, and the ABI is
-   literally C structs. The supervisor's untrusted-input parsing is the place
-   where a safer language would pay off; that gets fuzzing and sanitizers in
-   process mode rather than a second language. The app language is a
-   separate question (section 7); apps are cross-compiled on macOS, and
-   nothing in the OS depends on which language produced them.
-10. **Third-party code policy.** None at the foundation: none in `sv`, in
-    the cell runtime or in a cell. Interfaces are not code: Linux UAPI
+9. **Current language for the core.** `sv/` and `cell/` build with strict
+   C11, assembly, clang and lld. The ABI is expressed as C structs.
+   Fuzzing and sanitizers exercise the supervisor's input parsing in
+   process mode. Section 7 records the intended move of guest C to G.
+10. **Third-party code policy.** Garden owns the foundation. The temporary
+    [QUIC cell](sharing.md#the-quic-cell) is the one guest exception for its
+    QUIC library and required TLS/crypto backend. When G takes over, remove
+    both and the exception. The interfaces Garden implements include Linux UAPI
     headers for ioctl numbers and structs, the Arm ARM, the Linux kernel API
     document. The toolchain (clang, lld, llvm-objcopy) is a build
     dependency, not part of the system. Two things beside the foundation
@@ -614,9 +614,10 @@ and global graph beyond today's linked instances.
     which a person changes a program and tries it where they are.
 13. **Accounts, the global source graph and "Add by hash...".** What
     the vision asks beyond item 12, with the source-reference design and
-    implementation in [source.md](source.md#sharing-source-by-hash). Section 7
-    records the remaining service and account questions. The
-    parts that exist to build on:
+    implementation in [source.md](source.md#sharing-source-by-hash).
+    The [sharing design](sharing.md) covers local retention, peer transfer
+    and the Garden access point. Three tracks in the [plan](sharing_plan.md)
+    build on these existing parts.
     - **Sync.** The replicator keeps every tree store of an instance in
       step with a second instance's, a store whose owner is not running
       among them ([docs/kvr.md](kvr.md)). It pairs two instances by a
@@ -643,21 +644,19 @@ and global graph beyond today's linked instances.
 ## 7) Open questions
 
 - **What the vision leaves to design** (section 6, item 13).
-  - **What an account is.** How a person has one, how an instance comes
-    to be an account's, and what tells an account's data from a
-    device's own: a space is to say whether it is local or synced
-    (section 5), and today a store is synced when its root 0 is a tree
-    and never otherwise (docs/kvr.md 3). A store's id derives from the
-    name its cell was started with, the same on every instance, and two
-    instances are paired by whoever joins their sockets.
-  - **Where the global graph is, and how a hash finds its bytes.** An
-    instance holds its whole graph in its own store, and sync carries a
-    tree's entries between two instances; nothing asks anyone for the
-    object of a hash.
+  - **Account and instance.** Garden will use an existing Playbit account
+    through its own access point. Device enrollment and the choice of which
+    stores an account shares remain open. A space is to say whether it is
+    local or synced (section 5). Today's replicator syncs a store when its
+    root 0 is a tree (docs/kvr.md 3). A store's id derives from the cell's
+    boot name, and whoever joins two instances' sockets pairs them.
+  - **Availability.** The [first fetch](sharing.md#follow-one-hash) uses an
+    online peer offering the published root. Who keeps a root available
+    after all those peers disconnect remains open.
   - **Publishing and fetching.** A shared function's source hash identifies
     its text and the exact source it reaches. A published symbol maps an
-    owned name to a hash. The transport, retention policy and permissions
-    on those names remain to be designed.
+    owned name to a hash. The ownership, update and discovery permissions
+    for published names remain to be designed.
   - **What an index holds.** Today an instance has refs, each the head
     of one tree of namespaces, and the list of that tree's apps. What
     an account's index is beside those, and how a cell that was added
@@ -675,11 +674,11 @@ and global graph beyond today's linked instances.
   plan [docs/lang_plan.md](lang_plan.md)), which compiles to C; the C
   apps stay beside their twins until it is stable. Open: when the
   language is stable enough for the C apps to go.
-- **Rust or Zig for `sv` later?** Rust (`no_std`, zero crates) would pay off
-  on untrusted-input parsing in `sv` and on typed persistent pointers, and
-  fights the persistent-memory model (ownership assumes one process lifetime).
-  Zig's explicit allocators fit the two-allocator model well but the language
-  still moves. Only with evidence from fuzzing.
+- **Guest implementation in G.** The intended destination for Garden's C
+  code running in the guest, including `sv` and the cell library, is G.
+  Which language and tooling milestones make each conversion practical is
+  open. The [QUIC plan](sharing_plan.md#the-quic-cell-and-the-g-replacement)
+  gives one system cell a concrete replacement test.
 - **Multiple threads per cell** or one task with async rings. Start single;
   see `docs/concurrency.md` for why and for what must stay true so that cells
   can move between machines.

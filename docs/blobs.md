@@ -41,6 +41,10 @@ an object, on one machine.
 
 ## Open questions
 
+For bounded G source objects, the [sharing design](sharing.md#follow-one-hash)
+chooses whole-object verification, root pins and a replica-local cache.
+The questions below still apply to general blobs such as large media.
+
 1. **Is a blob a new kind of object?** The binary cache is a store of
    bytes by hash already. A blob store could be that, made general, or
    a space no one may write after it is sealed.

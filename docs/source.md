@@ -337,7 +337,7 @@ A published symbol such as `rsms/pong` points to a source hash. Publish the
 reachable objects before advancing the symbol. A person can pin the resolved
 hash or follow the symbol for updates. Read access to a symbol can govern
 discovery. Anyone holding the hash can read the source. Network retrieval
-and published symbols are subsequent steps.
+is the next [sharing milestone](sharing_plan.md). Published symbols follow it.
 
 The same rule applies to the planned system root. Given a source hash, or
 a symbol such as `garden/stable` resolved once to that hash, the root must
