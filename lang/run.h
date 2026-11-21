@@ -109,6 +109,7 @@ int apps_print(struct apps* a, struct out* out, struct out* err);
 int run_program(struct checker* ck, char* passes, const char* name, int build, struct out* out);
 int run_tree(struct checker* ck, char* passes, struct out* out, struct apps* apps);
 int run_apps(struct checker* ck, char* passes, struct apps* apps);
-int run_hash(struct checker* ck, char* passes, const char* name, struct out* out);
+int run_hash(
+    struct checker* ck, char* passes, const char* name, const uint8_t* source, struct out* out);
 
 #endif

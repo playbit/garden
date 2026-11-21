@@ -927,10 +927,31 @@ range, a name of no bytes or bytes after its end. A layout that changes
 takes a new kind byte. All integers are little-endian, but the replica
 id in a ref's key.
 
-**A definition**, kind 1: its full form, as `lang full` prints it, the
+**Source references.** New namespace definition entries contain a source
+hash. Kind 4 is a group of one or more definitions. Its body starts with a
+32-bit member count. Members are sorted by full name. Each contains a
+NUL-terminated full name, a 32-byte kind-1 text hash, a 32-bit dependency
+count and that many pairs of NUL-terminated full name and 32-byte source
+hash. Dependencies are distinct and sorted by full name. A zero target
+identifies a member of the same group by name. Grouping definitions which
+reach each other gives finite bytes to hash for recursive types.
+
+A single member is named by the group's hash. In a group of two or more,
+each member is named by a kind-5 object containing the group hash and its
+32-bit zero-based member index. An earlier namespace entry naming kind 1
+remains readable at its original hash. A source edit binds every
+definition. An automatic clean merge preserves kind 1 when the base
+and both heads contain only text definitions or are empty. Other clean
+merges write bound definitions. Readers that understand kinds 4 and 5
+can follow either history. Older readers can follow text-only commits
+through their automatic merges and need an upgrade to read a bound tree. A tree mixing the two formats or containing a binding that
+disagrees with its namespace is invalid. Earlier objects and commits
+retain their original bytes.
+
+**Definition text**, kind 1: its full form, as `lang full` prints it, the
 comment lines with it and the line feed at its end. So the object's
 hash is the definition's text hash (docs/lang.md 2, "The two hashes").
-A definition object is read back as one definition of the name its
+In a text-only tree this object is read back as one definition of the name its
 namespace gives it, and refused otherwise. One that is that definition
 and not in its canonical full form, and lines of a comment that are not
 as the canonical file writes them, are read as what they say: `lang`
@@ -951,7 +972,7 @@ then the entries in their order, each one of
 
 | tag | then |
 |---|---|
-| `0x64` (`d`), a definition | the length of its name, 1 byte; the name, 1 to 64 bytes, a lower word or an upper one (docs/lang.md 2, "Lexical"); its text hash, 32 bytes |
+| `0x64` (`d`), a definition | the length of its name, 1 byte; the name, 1 to 64 bytes, a lower word or an upper one (docs/lang.md 2, "Lexical"); its source hash, 32 bytes (its text hash in older entries) |
 | `0x63` (`c`), a free comment | the length of its lines, 4 bytes, at least 3; the lines, as the comment's above |
 
 then the children in the order of their names' bytes, each a tag, `0x6E`

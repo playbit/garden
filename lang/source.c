@@ -1,0 +1,311 @@
+/* Immutable source references (docs/store.md, "The source graph"). The resolver
+ * supplies exactly the definitions the compiler reaches, including implicit
+ * calls. Every object is built from full names and bytes, never compiler ids. */
+#include <stdlib.h>
+#include <string.h>
+#include "lang/graph_in.h"
+#include "lang/hash.h"
+
+struct named_def {
+    struct checker* ck;
+    uint32_t        id;
+};
+
+/* Only recursive groups have selectors. Their decoded members live for one
+ * read transaction, alongside the store pages their names and edges point to. */
+struct read_group {
+    const uint8_t* hash;
+    uint32_t       first, count;
+};
+
+struct source_work {
+    struct read_group    groups[DEFS_MAX]; /* at most one group per two members */
+    struct source_member members[DEFS_MAX];
+    uint32_t             member_count;
+    struct hnode         nodes[DEFS_MAX];
+    struct hedge         edges[HASH_EDGES_MAX];
+    uint32_t             path[DEFS_MAX];
+    uint32_t             stack[DEFS_MAX];
+    struct named_def     order[DEFS_MAX];
+    uint32_t             edge_count;
+    int                  write;
+};
+
+size_t graph_source_bytes(void) {
+    return sizeof(struct source_work);
+}
+
+const uint8_t* graph_source_id(struct graph* g, uint32_t d) {
+    return g->source->nodes[d].hash;
+}
+
+static void source_edge(void* arg, uint32_t from, uint32_t to) {
+    struct source_work* w = arg;
+    /* Definitions are resolved one at a time. Record each direct target once. */
+    if (w->nodes[to].member == from) {
+        return;
+    }
+    w->nodes[to].member = from;
+    if (w->edge_count >= HASH_EDGES_MAX) {
+        w->edge_count = HASH_EDGES_MAX + 1;
+        return;
+    }
+    struct hnode* node = &w->nodes[from];
+    if (node->edge_count == 0) {
+        node->edge_first = w->edge_count;
+    }
+    w->edges[w->edge_count++].to = to;
+    node->edge_count++;
+}
+
+static int name_order(const void* left, const void* right) {
+    const struct named_def* a = left;
+    const struct named_def* b = right;
+    char                    an[DEF_STR_MAX], bn[DEF_STR_MAX];
+    return strcmp(def_str(a->ck, a->id, an), def_str(b->ck, b->id, bn));
+}
+
+int graph_source_resolve(struct graph* g) {
+    struct source_work* w = g->source;
+    memset(w->nodes, 0, g->ck->def_count * sizeof w->nodes[0]);
+    w->edge_count = 0;
+    resolve_all(g->ck, source_edge, w);
+    if (w->edge_count > HASH_EDGES_MAX) {
+        out_put(g->err, "lang: too many direct source references\n");
+        return 0;
+    }
+    for (uint32_t d = 1; d < g->ck->def_count; d++) {
+        struct hnode* node = &w->nodes[d];
+        if (node->edge_count < 2) {
+            continue;
+        }
+        struct hedge* edges = w->edges + node->edge_first;
+        for (uint32_t i = 0; i < node->edge_count; i++) {
+            w->order[i] = (struct named_def){ g->ck, edges[i].to };
+        }
+        qsort(w->order, node->edge_count, sizeof w->order[0], name_order);
+        for (uint32_t i = 0; i < node->edge_count; i++) {
+            edges[i].to = w->order[i].id;
+        }
+    }
+    return 1;
+}
+
+/* g->obj holds the group being assembled. g->def holds each text while it
+ * is stored. Both include their kind byte at offset zero. */
+static int append(struct graph* g, uint32_t* len, const void* bytes, uint32_t count) {
+    if (count > GRAPH_OBJECT_MAX + 1 - *len) {
+        out_put(g->err, "lang: a source group is larger than a graph object\n");
+        return 0;
+    }
+    memcpy(g->obj + *len, bytes, count);
+    *len += count;
+    return 1;
+}
+
+static int source_object(struct graph* g, uint8_t* obj, uint32_t size, uint8_t hash[32]) {
+    if (g->source->write) {
+        return graph_object_put(g, obj, size - 1, hash);
+    }
+    sha256(obj, size, hash);
+    return 1;
+}
+
+static int source_text(struct graph* g, uint32_t d, uint8_t hash[32]) {
+    fmt_one(&g->u, g->ck->defs[d].node, FMT_FULL);
+    if (g->u.out_overflow || g->u.out_len > GRAPH_OBJECT_MAX) {
+        out_put(g->err, "lang: a definition's full form is larger than a graph object\n");
+        return 0;
+    }
+    g->def[0] = KIND_DEF;
+    memcpy(g->def + 1, g->u.out, g->u.out_len);
+    return source_object(g, g->def, 1 + g->u.out_len, hash);
+}
+
+static int write_member(struct graph* g, uint32_t d, uint32_t* len) {
+    struct hnode* n = &g->source->nodes[d];
+    char          name[DEF_STR_MAX];
+    uint8_t       text[32], count[4];
+    def_str(g->ck, d, name);
+    put32(count, n->edge_count);
+    if (!source_text(g, d, text) || !append(g, len, name, (uint32_t)strlen(name) + 1)
+        || !append(g, len, text, 32) || !append(g, len, count, 4))
+    {
+        return 0;
+    }
+    for (uint32_t i = 0; i < n->edge_count; i++) {
+        uint32_t      to = g->source->edges[n->edge_first + i].to;
+        struct hnode* target = &g->source->nodes[to];
+        def_str(g->ck, to, name);
+        if (!append(g, len, name, (uint32_t)strlen(name) + 1)
+            || !append(g, len, n->unit == target->unit ? graph_zero_hash : target->hash, 32))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int store_group(void* arg, uint32_t* members, uint32_t count, uint32_t unit) {
+    struct graph*       g = arg;
+    struct source_work* w = g->source;
+    for (uint32_t i = 0; i < count; i++) {
+        w->nodes[members[i]].unit = unit;
+        w->order[i] = (struct named_def){ g->ck, members[i] };
+    }
+    qsort(w->order, count, sizeof w->order[0], name_order);
+    g->obj[0] = KIND_GROUP;
+    put32(g->obj + 1, count);
+    uint32_t len = 5;
+    for (uint32_t i = 0; i < count; i++) {
+        if (!write_member(g, w->order[i].id, &len)) {
+            return 0;
+        }
+    }
+    uint8_t member[37] = { KIND_MEMBER };
+    if (!source_object(g, g->obj, len, member + 1)) {
+        return 0;
+    }
+    if (count == 1) {
+        memcpy(w->nodes[members[0]].hash, member + 1, 32);
+        return 1;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        put32(member + 33, i);
+        if (!source_object(g, member, sizeof member, w->nodes[w->order[i].id].hash)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int graph_source_store(struct graph* g, enum source_format format, int write) {
+    struct source_work* w = g->source;
+    w->write = write;
+    if (format == SOURCE_TEXT_ONLY) {
+        for (uint32_t d = 1; d < g->ck->def_count; d++) {
+            if (g->ck->defs[d].kind != D_VARIANT && !source_text(g, d, w->nodes[d].hash)) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    for (uint32_t d = 1; d < g->ck->def_count; d++) {
+        w->nodes[d].index = 0;
+        w->nodes[d].unit = 0;
+    }
+    for (uint32_t d = 1; d < g->ck->def_count; d++) {
+        if (g->ck->defs[d].kind != D_VARIANT && !w->nodes[d].index
+            && !hash_components(w->nodes, w->edges, w->path, w->stack, d, store_group, g))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Read a name and advance past its terminator. */
+static const char* read_name(const uint8_t** at, const uint8_t* end) {
+    const uint8_t* s = *at;
+    const uint8_t* nul = memchr(s, 0, (size_t)(end - s));
+    if (nul == NULL || !graph_full_word(s, (uint32_t)(nul - s))) {
+        return NULL;
+    }
+    *at = nul + 1;
+    return (const char*)s;
+}
+
+static int group_read(
+    const uint8_t* p, uint32_t len, uint32_t count, struct source_member* members) {
+    const uint8_t* end = p + len;
+    const char*    prev = NULL;
+    for (uint32_t i = 0; i < count; i++) {
+        struct source_member m;
+        m.name = read_name(&p, end);
+        if (m.name == NULL || (prev && strcmp(prev, m.name) >= 0) || end - p < 36) {
+            return 0;
+        }
+        prev = m.name;
+        m.text = p;
+        m.count = get32(p + 32);
+        p += 36;
+        m.edges = p;
+        const char* last = NULL;
+        for (uint32_t j = 0; j < m.count; j++) {
+            const char* name = read_name(&p, end);
+            if (name == NULL || (last && strcmp(last, name) >= 0) || end - p < 32) {
+                return 0;
+            }
+            last = name;
+            p += 32;
+        }
+        members[i] = m;
+    }
+    return p == end;
+}
+
+void graph_source_begin(struct graph* g) {
+    g->source->member_count = 0;
+}
+
+/* A group's content hash selects its slot. A miss parses every member once,
+ * even when a namespace interleaves selectors of different groups. */
+static int recursive_member(
+    struct graph* g, const uint8_t hash[32], uint32_t index, struct source_member* out) {
+    struct source_work* w = g->source;
+    if (w->member_count == 0) {
+        memset(w->groups, 0, sizeof w->groups);
+    }
+    uint32_t slot = get32(hash) % DEFS_MAX;
+    while (w->groups[slot].hash && memcmp(w->groups[slot].hash, hash, 32) != 0) {
+        slot = (slot + 1) % DEFS_MAX;
+    }
+    struct read_group* group = &w->groups[slot];
+    if (!group->hash) {
+        const uint8_t* b;
+        uint32_t       len;
+        if (!graph_object_get(g, g->r0, hash, KIND_GROUP, &b, &len) || len < 4) {
+            return 0;
+        }
+        uint32_t count = get32(b);
+        if (count < 2 || count > DEFS_MAX || index >= count) {
+            return 0;
+        }
+        /* A diff or merge can read several whole trees in one transaction. */
+        if (count > DEFS_MAX - w->member_count) {
+            memset(w->groups, 0, sizeof w->groups);
+            w->member_count = 0;
+            group = &w->groups[get32(hash) % DEFS_MAX];
+        }
+        if (!group_read(b + 4, len - 4, count, w->members + w->member_count)) {
+            return 0;
+        }
+        *group = (struct read_group){ hash, w->member_count, count };
+        w->member_count += count;
+    }
+    if (index >= group->count) {
+        return 0;
+    }
+    *out = w->members[group->first + index];
+    return 1;
+}
+
+int graph_source_member(struct graph* g, const uint8_t hash[32], struct source_member* out) {
+    const uint8_t* b;
+    uint32_t       len;
+    if (!graph_object_get(g, g->r0, hash, 0, &b, &len)) {
+        return 0;
+    }
+    if (b[-1] == KIND_DEF) { /* A namespace written before source edges. */
+        *out = (struct source_member){ .text = hash };
+        return 1;
+    }
+    if (b[-1] == KIND_MEMBER && len == 36 && recursive_member(g, b, get32(b + 32), out)) {
+        return 1;
+    }
+    if (b[-1] == KIND_GROUP && len >= 4 && get32(b) == 1 && group_read(b + 4, len - 4, 1, out)) {
+        return 1;
+    }
+    out_put(g->err, "lang: invalid source definition object\n");
+    return 0;
+}

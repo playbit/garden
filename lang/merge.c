@@ -399,6 +399,13 @@ static int side_load(struct graph* g, int k, const uint8_t hash[32], const char*
     uint32_t off = s->o.entries_off;
     for (uint32_t i = 0; i < s->o.entries; i++) {
         graph_item_at(b, len, off, 0, &s->item[i]);
+        if (s->item[i].tag == TAG_DEF) {
+            struct source_member m;
+            if (!graph_source_member(g, s->item[i].hash, &m)) {
+                return 0;
+            }
+            s->item[i].hash = m.text; /* merge directly edited texts */
+        }
         off += s->item[i].size;
     }
     return 1;
@@ -727,7 +734,11 @@ static int def_hash_at(
             for (uint32_t i = 0; i < o.entries; i++, off += it.size) {
                 graph_item_at(b, blen, off, 0, &it);
                 if (it.tag == TAG_DEF && it.name_len == len && memcmp(it.name, name, len) == 0) {
-                    memcpy(out, it.hash, 32);
+                    struct source_member m;
+                    if (!graph_source_member(g, it.hash, &m)) {
+                        return 0;
+                    }
+                    memcpy(out, m.text, 32);
                 }
             }
             return 1;
@@ -1039,19 +1050,20 @@ static int forward(
  * index, of the apps the check folded: the root in root, the commit in
  * commit. 1, or 0 said. */
 static int merged_store(
-    struct graph*  g,
-    const char*    ref,
-    const uint8_t* parents,
-    int            clean,
-    uint8_t        root[32],
-    uint8_t        commit[32]) {
+    struct graph*      g,
+    const char*        ref,
+    const uint8_t*     parents,
+    int                clean,
+    enum source_format format,
+    uint8_t            root[32],
+    uint8_t            commit[32]) {
     int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
     if (w < 0) {
         out_printf(g->err, "lang: the store has no writer (%lld)\n", (long long)w);
         return 0;
     }
     g->puts = 0;
-    if (!graph_tree_store(g, 1, root)
+    if (!graph_tree_store(g, format, root)
         || (clean
             && (!graph_commit_put(g, root, parents, 2, 0, "", "", commit)
                 || !graph_ref_move(g, w, ref, commit))))
@@ -1117,7 +1129,8 @@ int graph_merge_into(
     const uint8_t* hi = o_lo ? head : o;
     memcpy(parents, lo, 32);
     memcpy(parents + 32, hi, 32);
-    const uint8_t* commits[3] = { base, lo, hi };
+    enum source_format format = SOURCE_TEXT_ONLY;
+    const uint8_t*     commits[3] = { base, lo, hi };
     for (int k = 0; k < 3; k++) {
         struct commit c;
         memset(roots[k], 0, 32);
@@ -1128,6 +1141,13 @@ int graph_merge_into(
             return 2;
         }
         memcpy(roots[k], c.root, 32);
+        /* Check each input's bindings before merging its edited texts. */
+        if (graph_tree_read(g, roots[k], 1) != 0) {
+            return 2;
+        }
+        if (g->m->bound_defs) {
+            format = SOURCE_BOUND;
+        }
     }
     int ours = (ours_o != 0) == o_lo ? SIDE_LO : SIDE_HI;
     int status = graph_merge_tree(g, roots, ours);
@@ -1163,7 +1183,7 @@ int graph_merge_into(
     }
     uint8_t root[32];
     uint8_t commit[32];
-    if (!merged_store(g, ref, parents, clean, root, commit)) {
+    if (!merged_store(g, ref, parents, clean, clean ? format : SOURCE_BOUND, root, commit)) {
         return 2;
     }
     if (clean) {

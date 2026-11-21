@@ -73,7 +73,9 @@ A misplaced newline can produce two valid statements. For example, a line
 
 `src/tests/clicker.g` defines namespace `tests.clicker`. Its child namespaces
 live under `src/tests/clicker/`. A namespace may have a file, a directory or
-both. The root namespace, or **prelude**, lives in `src/prelude.g`. `prelude`
+both. A directory contributes a namespace when it contains a `.g` file
+anywhere below it. An empty `.g` file also defines its namespace.
+The root namespace, or **prelude**, lives in `src/prelude.g`. `prelude`
 cannot be a child of the root. Each `.g` path must spell a valid namespace.
 Other file extensions are ignored. Constructors belong to their enum’s
 namespace. A definition and a child namespace cannot share a name (`E028`).
@@ -1222,7 +1224,7 @@ names following `after` are local to the named namespace.
 | `merge ref where [session]` | Merge a ref or commit into the ref. A checked fast-forward advances it directly. A clean merge creates a two-parent commit. On conflicts or a tree that fails to check, a named merge session receives the result (status 3). Invalid syntax, invalid names or compiler faults leave the ref unchanged. |
 | `conflicts session` | List `both`, `deleted` or `rebound` by name, including namespace comment conflicts and base/ours/theirs hashes. Writing the conflicted name clears it. |
 | `log where`, `diff where where` | Log follows first parents (lower hash first on a merge). Diff lists added, removed or changed definitions and namespace-only changes to order or comments. |
-| `show where name [columns]`, `list where [namespace]`, `find where name`, `check where`, `hash where name` | Directory-command semantics. Graph listings prefix definition heads with text hashes. |
+| `show where name [columns]`, `list where [namespace]`, `find where name`, `check where`, `hash where name` | Graph listings prefix definition heads with their stored source hashes. Graph hash prints that hash, the code hash (or `-`) and the name. The directory hash command prints the text hash in its first column. |
 | `apps ref` | List app constants at the ref head in full-name order, with program hash, name and description, or the schema for an unfamiliar `App`. Ref advancement updates the index. A missing or inconsistent index is rebuilt from the head. |
 
 The source-graph specification defines session transactions, conflict

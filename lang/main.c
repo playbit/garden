@@ -321,11 +321,11 @@ int main(int argc, char** argv) {
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
             status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
         } else if (cmd == C_HASH) {
-            status = run_hash(ck, (char*)(ck + 1), name, &answer);
+            status = run_hash(ck, (char*)(ck + 1), name, NULL, &answer);
         } else if (errors != 0) {
             status = 1; /* a name defined twice: what a reference means is not known */
         } else {
-            resolve_all(ck);
+            resolve_all(ck, NULL, NULL);
             status = reading      ? read_out(ck, &u, cmd, name, columns)
                    : name != NULL ? render(ck, &u, cmd, name)
                                   : list_unformatted(&u);

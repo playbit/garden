@@ -70,6 +70,8 @@
 struct resolver {
     struct checker* ck;
     struct unit*    u;
+    resolve_edge_fn edge;
+    void*           edge_arg;
     int             report;            /* a qualified name of nothing is an error, said */
     uint32_t        ns;                /* the namespace of the definition being walked */
     uint32_t        locals[SCOPE_MAX]; /* the name token of each binding in scope */
@@ -228,6 +230,15 @@ static uint8_t keep_of(struct resolver* rs, uint32_t d, uint32_t tok, int lower,
     return REF_KEEP_FULL;
 }
 
+/* Both an explicit name and the implicit printers are program dependencies. */
+static void reach(struct resolver* rs, uint32_t d) {
+    if (rs->edge != NULL) {
+        uint32_t owner = rs->ck->defs[d].owner;
+        rs->edge(rs->edge_arg, rs->ck->def, owner != 0 ? owner : d);
+    }
+    program_add(rs->ck, d);
+}
+
 /* The name at tok of node n names d by the rule. hidden: a local of that
  * name is in scope, so the name is the local's and refers to nothing: d is
  * recorded and not reached. fields: a field of its value follows it. */
@@ -237,7 +248,7 @@ static void refer(
     if (d == 0 || hidden) {
         return;
     }
-    program_add(rs->ck, d);
+    reach(rs, d);
     rs->u->ref_ns[n] = rs->ck->defs[d].ns;
     rs->u->ref_keep[n] = keep_of(rs, d, tok, lower, fields);
 }
@@ -251,7 +262,7 @@ static void reach_printers(struct resolver* rs) {
     for (uint32_t i = 0; i < sizeof printers / sizeof printers[0]; i++) {
         uint32_t d = names_find(rs->ck, NS_ROOT, printers[i], (uint32_t)strlen(printers[i]));
         if (d != 0) {
-            program_add(rs->ck, d);
+            reach(rs, d);
         }
     }
 }
@@ -781,7 +792,8 @@ static void walk(struct resolver* rs, uint32_t n) {
 /* Walks definition d. The statement index for a message is the checker's:
  * 0 in a header, the statement of a function's outermost block, 1 for a
  * body or a value that is one expression. */
-static void resolve_def(struct checker* ck, uint32_t d, int report) {
+static void resolve_def(
+    struct checker* ck, uint32_t d, int report, resolve_edge_fn edge, void* arg) {
     struct resolver rs;
     struct def*     def = &ck->defs[d];
     if (def->resolved || def->kind == D_VARIANT) {
@@ -791,6 +803,8 @@ static void resolve_def(struct checker* ck, uint32_t d, int report) {
     rs.ck = ck;
     rs.u = ck->u;
     rs.report = report;
+    rs.edge = edge;
+    rs.edge_arg = arg;
     rs.ns = def->ns;
     rs.local_count = 0;
     ck->def = d;
@@ -846,13 +860,13 @@ uint32_t program_reach(struct checker* ck) {
     uint32_t errors = ck->errors;
     /* Bound: prog_count grows by a definition once each, DEFS_MAX at most. */
     for (uint32_t i = 0; i < ck->prog_count; i++) {
-        resolve_def(ck, ck->prog[i], 1);
+        resolve_def(ck, ck->prog[i], 1, NULL, NULL);
     }
     return ck->errors - errors;
 }
 
-void resolve_all(struct checker* ck) {
+void resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg) {
     for (uint32_t d = 1; d < ck->def_count; d++) {
-        resolve_def(ck, d, 0);
+        resolve_def(ck, d, 0, edge, arg);
     }
 }

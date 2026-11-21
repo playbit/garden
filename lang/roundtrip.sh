@@ -47,3 +47,25 @@ done <"$OUT/tree.list"
 graph b.store open main mirror >/dev/null
 again=$(graph b.store import mirror "$OUT/export")
 [ "$root" = "$again" ] || fail "the export imported is the root $again, where $TREE is $root"
+
+# A directory with no .g descendants disappears from the export. Creating
+# one must leave both the imported root and the resolution of foo unchanged.
+mkdir -p "$OUT/shadow"
+echo 'fn value -> int = 1' >"$OUT/shadow/foo.g"
+echo 'fn main = exit (foo.value ())' >"$OUT/shadow/outer.g"
+graph a.store open main shadow >/dev/null
+plain=$(graph a.store import shadow "$OUT/shadow")
+mkdir -p "$OUT/shadow/outer/foo/empty"
+shadow=$(graph a.store import shadow "$OUT/shadow")
+[ "$plain" = "$shadow" ] || fail "an empty directory changed the imported root"
+from_dir=$("$LANG" hash "$OUT/shadow" outer.main)
+from_graph=$(graph a.store hash shadow outer.main)
+[ "$(echo "$from_dir" | cut -d ' ' -f 2)" = "$(echo "$from_graph" | cut -d ' ' -f 2)" ] ||
+  fail "the directory and graph disagree on the code hash of outer.main"
+
+# A real source file under the same directory keeps its namespace and ancestors.
+echo 'fn inner -> int = 2' >"$OUT/shadow/outer/foo/empty/leaf.g"
+echo 'fn main = exit (foo.empty.leaf.inner ())' >"$OUT/shadow/outer.g"
+graph a.store import shadow "$OUT/shadow" >/dev/null
+"$LANG" check "$OUT/shadow" outer.main >/dev/null
+graph a.store check shadow >/dev/null

@@ -1765,6 +1765,7 @@ static uint32_t free_comments(struct parser* p, uint32_t* list, uint32_t* list_t
 }
 
 uint32_t parse(struct unit* u) {
+    tree_finish(u);
     struct parser p;
     memset(&p, 0, sizeof p);
     p.u = u;

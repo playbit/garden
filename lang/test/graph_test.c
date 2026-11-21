@@ -1975,6 +1975,368 @@ static void meet_case(void) {
         "conflict on both sides, its resolution, the cap on a ref's name\n");
 }
 
+/* Milestone 13. The peer receives only the source hash of main. The test
+ * transports individual objects directly between the two in-memory stores. */
+struct pong_def {
+    uint8_t hash[32];
+    char    name[80];
+    char    body[256];
+};
+
+static void source_hash(const char* where, const char* name, uint8_t hash[32]) {
+    struct into buf = { serial_a, 0 };
+    struct out  sink = { into_write, &buf };
+    ga.out = &sink;
+    expect(graph_hash(&ga, where, name), 0, "Pong source hash");
+    ga.out = &log_out;
+    need(buf.len > 64 && serial_a[64] == ' ', "source and code hashes printed");
+    serial_a[64] = 0;
+    need(graph_unhex(serial_a, hash), "source hash reads");
+}
+
+static void child_hash(const uint8_t parent[32], const char* name, uint8_t hash[32]) {
+    const uint8_t*   bytes;
+    uint32_t         len;
+    struct ns_object ns;
+    need(
+        graph_object_get(&ga, ga.r0, parent, KIND_NS, &bytes, &len)
+            && graph_ns_parse(&ga, bytes, len, &ns, name),
+        "read stored namespace");
+    struct ns_item it;
+    uint32_t       off = ns.children_off;
+    for (uint32_t i = 0; i < ns.children; i++, off += it.size) {
+        need(graph_item_at(bytes, len, off, 1, &it), "read child");
+        if (strlen(name) == it.name_len && !memcmp(name, it.name, it.name_len)) {
+            memcpy(hash, it.hash, 32);
+            return;
+        }
+    }
+    need(0, "missing child %s", name);
+}
+
+static void copy_object(struct graph* src, struct graph* dst, const uint8_t hash[32]) {
+    const uint8_t* bytes;
+    uint32_t       len;
+    uint8_t        actual[32];
+    need(graph_object_get(src, src->r0, hash, 0, &bytes, &len), "fetch source object");
+    memcpy(dst->def, bytes - 1, len + 1);
+    need(graph_object_put(dst, dst->def, len, actual) && !memcmp(actual, hash, 32), "verify copy");
+}
+
+/* Enumerate an acyclic Pong snapshot using only its stored edges. Optionally
+ * copy it to a peer. Neither the namespace tree nor a symbol is available. */
+static uint32_t pong_walk(
+    struct graph* src, struct graph* dst, const uint8_t root[32], struct pong_def defs[8]) {
+    uint32_t count = 1;
+    memcpy(defs[0].hash, root, 32);
+    need(graph_begin(src), "read pinned Pong root");
+    if (dst) {
+        need(kvt_begin_write(&dst->t, 0, dst->now_ms) >= 0, "peer writer");
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        struct source_member m;
+        const uint8_t*       text;
+        uint32_t             len;
+        need(graph_source_member(src, defs[i].hash, &m) && m.name, "read named member");
+        need(graph_def_get(src, m.text, &text, &len), "read its text");
+        need(strlen(m.name) < sizeof defs[i].name && len < sizeof defs[i].body, "Pong text fits");
+        strcpy(defs[i].name, m.name);
+        memcpy(defs[i].body, text, len);
+        defs[i].body[len] = 0;
+        if (dst) {
+            copy_object(src, dst, defs[i].hash);
+            copy_object(src, dst, m.text);
+        }
+        const uint8_t* edge = m.edges;
+        for (uint32_t e = 0; e < m.count; e++) {
+            const char*          name = (const char*)edge;
+            const uint8_t*       target = edge + strlen(name) + 1;
+            struct source_member dep;
+            need(
+                graph_source_member(src, target, &dep) && !strcmp(name, dep.name),
+                "edge's logical name matches target");
+            uint32_t j = 0;
+            while (j < count && memcmp(defs[j].hash, target, 32)) {
+                j++;
+            }
+            if (j == count) {
+                need(count < 8, "Pong closure fits");
+                memcpy(defs[count++].hash, target, 32);
+            }
+            edge = target + 32;
+        }
+    }
+    graph_end(src, 0);
+    if (dst) {
+        need(kvt_commit(&dst->t, KV_WRITER) >= 0, "peer holds the closure");
+    }
+    return count;
+}
+
+static void pong_build(const uint8_t hash[32], const char* session, uint8_t result[32]) {
+    struct pong_def defs[8];
+    uint32_t        count = pong_walk(&gb, NULL, hash, defs);
+    need(count == 5, "only five reachable definitions");
+    char name[sizeof defs[0].name];
+    strcpy(name, defs[0].name);
+    expect(graph_open(&gb, session, "build"), 0, "open offline tree");
+    for (uint32_t i = 0; i < count; i++) {
+        char* dot = strrchr(defs[i].name, '.');
+        need(dot != NULL, "Pong definition belongs to a namespace");
+        *dot = 0;
+        expect(
+            graph_put(
+                &gb, "build", defs[i].name, defs[i].body, (uint32_t)strlen(defs[i].body), NULL),
+            0,
+            "materialize pinned text");
+    }
+    struct where w;
+    need(
+        graph_begin(&gb) && graph_where_get(&gb, "build", &w)
+            && graph_tree_read(&gb, w.root, 0) == 0,
+        "read offline build");
+    struct into buf = { serial_b, 0 };
+    struct out  sink = { into_write, &buf };
+    expect(run_program(gb.ck, gb.passes, name, 1, &sink), 0, "build offline Pong");
+    need(buf.len > 0, "compiler emitted Pong");
+    sha256(serial_b, buf.len, result);
+    char path[80];
+    snprintf(path, sizeof path, "_build/pong-%s.c", session);
+    FILE* file = fopen(path, "w");
+    need(
+        file && fwrite(serial_b, 1, buf.len, file) == buf.len && fclose(file) == 0,
+        "save the offline build for the guest run");
+    graph_end(&gb, 0);
+    expect(graph_abort(&gb, "build"), 0, "close offline tree");
+}
+
+static void pong_case(void) {
+    static const char* const files[][2] = {
+        { "sys", "type InputRecord = rec key int" },
+        { "sys.wgpu", "fn createinstance -> int = 8" },
+        { "app.pong.render", "fn frame -> int = sys.wgpu.createinstance ()" },
+        { "app.pong",
+          "fn handleinput -> int = { let e = sys.InputRecord { key = 1 }\n return e.key }" },
+        { "app.pong", "fn main = exit (render.frame () + handleinput ())" },
+        { "app.pong", "fn unused -> int = 99" },
+    };
+    uint8_t key[32] = { 42 };
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    garden_new(&kv_b, buf_b, &gb, key, 2);
+    expect(graph_open(&ga, "main", "pong"), 0, "open Pong");
+    for (uint32_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        expect(
+            graph_put(&ga, "pong", files[i][0], files[i][1], (uint32_t)strlen(files[i][1]), NULL),
+            0,
+            "write Pong");
+    }
+    uint8_t main[2][32], input[2][32], frame[2][32], compiled[2][32], original[32];
+    uint8_t pong[2][32], render[2][32], sys[2][32];
+    char    first[65];
+    for (uint32_t v = 0; v < 2; v++) {
+        if (v) {
+            const char* edit =
+                "fn handleinput -> int = { let e = sys.InputRecord { key = 2 }\n return e.key }";
+            expect(
+                graph_put(&ga, "pong", "app.pong", edit, (uint32_t)strlen(edit), NULL),
+                0,
+                "edit input");
+        }
+        expect(graph_commit(&ga, "pong", "Pong", ""), 0, "commit Pong");
+        if (!v) {
+            graph_hex(ga.last, first);
+        }
+        source_hash("main", "app.pong.main", main[v]);
+        source_hash("main", "app.pong.handleinput", input[v]);
+        source_hash("main", "app.pong.render.frame", frame[v]);
+        struct where w;
+        uint8_t      app[32];
+        need(graph_begin(&ga) && graph_where_get(&ga, "main", &w), "read committed namespaces");
+        child_hash(w.root, "app", app);
+        child_hash(app, "pong", pong[v]);
+        child_hash(pong[v], "render", render[v]);
+        child_hash(w.root, "sys", sys[v]);
+        graph_end(&ga, 0);
+        struct pong_def entries[8];
+        need(pong_walk(&ga, &gb, main[v], entries) == 5, "transfer reachable objects");
+    }
+    need(
+        memcmp(main[0], main[1], 32) && memcmp(input[0], input[1], 32)
+            && !memcmp(frame[0], frame[1], 32),
+        "only input and its callers change");
+    need(
+        memcmp(pong[0], pong[1], 32) && !memcmp(render[0], render[1], 32)
+            && !memcmp(sys[0], sys[1], 32),
+        "Pong changes and its render and system subtrees stay shared");
+    source_hash(first, "app.pong.main", original);
+    need(!memcmp(original, main[0], 32), "old namespace still pins original main");
+    pong_build(main[1], "new", compiled[1]);
+    pong_build(main[0], "old", compiled[0]);
+    need(memcmp(compiled[0], compiled[1], 32), "two offline builds emit different programs");
+    dprintf(err_fd, "graphtest: both Pong roots built offline from their reachable source\n");
+}
+
+/* A recursive pair uses one group. Its member identities are stable across
+ * a namespace reorder, and an edit to one member changes both identities. */
+static void recursive_source_case(void) {
+    uint8_t key[32] = { 43 }, before[2][32], after[32], group[32];
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    expect(graph_open(&ga, "main", "cycle"), 0, "open recursive types");
+    const char pair[] = "type P = rec n opt link Q, v int\ntype Q = rec n opt link P, v int";
+    expect(graph_put(&ga, "cycle", "", pair, sizeof pair - 1, NULL), 0, "put recursive types");
+    const char* names[] = { "P", "Q" };
+    for (uint32_t i = 0; i < 2; i++) {
+        source_hash("cycle", names[i], before[i]);
+        const uint8_t*       bytes = NULL;
+        uint32_t             len = 0;
+        struct source_member m;
+        need(
+            graph_begin(&ga) && graph_object_get(&ga, ga.r0, before[i], KIND_MEMBER, &bytes, &len)
+                && len == 36 && get32(bytes + 32) == i,
+            "sorted member selector");
+        if (i == 0) {
+            memcpy(group, bytes, 32);
+        }
+        need(
+            !memcmp(group, bytes, 32) && graph_source_member(&ga, before[i], &m)
+                && !strcmp(m.name, names[i]) && m.count == 1
+                && !strcmp((const char*)m.edges, names[1 - i])
+                && !memcmp(m.edges + 2, graph_zero_hash, 32),
+            "both recursive references resolve within their shared group");
+        graph_end(&ga, 0);
+    }
+    expect(graph_place(&ga, "cycle", "P", "Q"), 0, "reorder recursive types");
+    for (uint32_t i = 0; i < 2; i++) {
+        source_hash("cycle", names[i], after);
+        need(!memcmp(before[i], after, 32), "recursive hashes independent of order");
+    }
+    const char edit[] = "type P = rec n opt link Q, v byte";
+    expect(graph_put(&ga, "cycle", "", edit, sizeof edit - 1, NULL), 0, "edit recursive type");
+    for (uint32_t i = 0; i < 2; i++) {
+        source_hash("cycle", names[i], after);
+        need(memcmp(before[i], after, 32), "an edit changes both recursive hashes");
+    }
+    /* Q's text is identical in both versions. Pairing its old selector with
+     * the new P keeps every text and breaks their stored bindings. */
+    struct where     w;
+    struct ns_object ns;
+    struct ns_item   it;
+    const uint8_t*   bytes = NULL;
+    uint32_t         len = 0;
+    need(
+        graph_begin(&ga) && graph_where_get(&ga, "cycle", &w)
+            && graph_object_get(&ga, ga.r0, w.root, KIND_NS, &bytes, &len)
+            && graph_ns_parse(&ga, bytes, len, &ns, "root"),
+        "read recursive namespace");
+    memcpy(ga.obj, bytes - 1, 1 + len);
+    uint32_t off = ns.entries_off;
+    for (uint32_t i = 0; i < ns.entries; i++, off += it.size) {
+        need(graph_item_at(bytes, len, off, 0, &it), "read recursive namespace entry");
+        if (it.name[0] == 'Q') {
+            memcpy(ga.obj + 1 + (it.hash - bytes), before[1], 32);
+        }
+    }
+    graph_end(&ga, 0);
+    need(
+        kvt_begin_write(&ga.t, 0, ga.now_ms) >= 0 && graph_object_put(&ga, ga.obj, len, after)
+            && kvt_commit(&ga.t, KV_WRITER) >= 0,
+        "store mismatched namespace");
+    need(graph_begin(&ga) && graph_tree_read(&ga, after, 0) == 2, "refuse mismatched bindings");
+    graph_end(&ga, 0);
+    struct session stale = { .name = "stale", .ref = "main" };
+    memcpy(stale.root, after, 32);
+    need(graph_session_put(&ga, &stale), "name the mismatched snapshot");
+    expect(graph_diff(&ga, "cycle", "stale"), 2, "diff refuses contradictory source bindings");
+}
+
+/* Two independent text-only heads with fixed clocks. Their automatic merge
+ * must keep the commit identity of a writer that knows only kinds 1 to 3. */
+static void legacy_merge_case(void) {
+    uint8_t key[32] = { 45 }, root[32], head[32];
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    expect(graph_open(&ga, "main", "work"), 0, "open the fixture session");
+    const char* names[] = { "left", "right" };
+    for (unsigned i = 0; i < 2; i++) {
+        char body[64];
+        int  len = snprintf(body, sizeof body, "fn %s -> int = 1\n", names[i]);
+        expect(graph_replace(&ga, "work", "", body, (uint32_t)len), 0, "prepare one head");
+        struct where w;
+        need(
+            graph_begin(&ga) && graph_where_get(&ga, "work", &w)
+                && graph_tree_read(&ga, w.root, 1) == 0,
+            "read the head's source");
+        int64_t writer = kvt_begin_write(&ga.t, 0, ga.now_ms);
+        need(
+            writer >= 0 && graph_tree_store(&ga, SOURCE_TEXT_ONLY, root)
+                && graph_commit_put(&ga, root, graph_zero_hash, 0, 0, "", "", head)
+                && graph_ref_move(&ga, writer, names[i], head) && kvt_commit(&ga.t, writer) >= 0,
+            "store the text-only head");
+        graph_end(&ga, 0);
+    }
+    expect(graph_merge(&ga, "left", "right", NULL), 0, "merge text-only heads");
+    char merged[65];
+    graph_hex(ga.last, merged);
+    need(
+        !strcmp(merged, "0883be2eed80b522e9fa06eee1412c6f11577bd44c04b556274b660e6e62289b"),
+        "the legacy automatic commit is byte-identical across writers");
+}
+
+/* The short source fits the lexer. Its fully qualified references exceed the
+ * stored tree's 1 MiB limit. The alternate input is the original root. */
+static int import_fixture(struct unit* u, void* original) {
+    const char ns[] = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghij";
+    uint32_t   n = tree_ns(u, NS_ROOT, ns, sizeof ns - 1, ns);
+    uint32_t   room;
+    char*      bytes = tree_room(u, &room);
+    need(n && bytes && room == SRC_MAX, "fresh import fixture");
+    size_t len = (size_t)snprintf(bytes, room, "fn token -> int = 1\n");
+    if (original == NULL) {
+        for (unsigned i = 0; i < 80; i++) {
+            len += (size_t)snprintf(bytes + len, room - len, "fn f%u -> int = {\n var n = 0\n", i);
+            for (unsigned j = 0; j < 200; j++) {
+                const char call[] = " n = n + token ()\n";
+                memcpy(bytes + len, call, sizeof call - 1);
+                len += sizeof call - 1;
+            }
+            len += (size_t)snprintf(bytes + len, room - len, " return n\n}\n");
+        }
+    }
+    need(len < room, "short form fits the unit");
+    return tree_file(u, n, ns, (uint32_t)len) != NULL;
+}
+
+static void import_base_case(void) {
+    uint8_t key[32] = { 44 }, first[32], second[32], root[32];
+    int     original = 1;
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    expect(graph_open(&ga, "main", "writer"), 0, "open writer");
+    expect(graph_import(&ga, "writer", NULL, import_fixture, &original), 0, "original source");
+    memcpy(root, ga.last, 32);
+    expect(graph_commit(&ga, "writer", "first", ""), 0, "first commit");
+    memcpy(first, ga.last, 32);
+    expect(graph_open(&ga, "main", "reader"), 0, "unedited first session");
+    const char add[] = "fn value -> int = 2";
+    expect(graph_put(&ga, "writer", "", add, sizeof add - 1, NULL), 0, "edit source");
+    expect(graph_commit(&ga, "writer", "second", ""), 0, "second commit");
+    memcpy(second, ga.last, 32);
+    expect(graph_import(&ga, "reader", second, import_fixture, NULL), 2, "refuse large full forms");
+    struct session session;
+    need(graph_begin(&ga) && graph_session_named(&ga, "reader", &session), "read after refusal");
+    need(
+        !memcmp(session.base, first, 32) && !memcmp(session.root, root, 32),
+        "refused rebase preserves the original session");
+    graph_end(&ga, 0);
+    expect(
+        graph_import(&ga, "reader", second, import_fixture, &original),
+        0,
+        "retry with original tree");
+    need(graph_begin(&ga) && graph_session_named(&ga, "reader", &session), "read accepted import");
+    need(
+        !memcmp(session.base, second, 32) && !memcmp(session.root, root, 32),
+        "an accepted import records the new base even when its root is identical");
+    graph_end(&ga, 0);
+}
+
 int main(void) {
     err_fd = dup(2);
     need(freopen(LOG, "w", stdout) != NULL && dup2(fileno(stdout), 2) == 2, "the log opens");
@@ -1994,6 +2356,10 @@ int main(void) {
     }
     directed();
     meet_case();
+    pong_case();
+    recursive_source_case();
+    import_base_case();
+    legacy_merge_case();
     dprintf(
         err_fd,
         "graphtest: %u seeds of %u operations: %u writes read back, exported and imported "

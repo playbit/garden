@@ -1101,7 +1101,8 @@ static int hash_unit(struct hasher* h, const uint32_t* members, uint32_t k, uint
 
 /* One strongly connected component, its members members[0..k): a node
  * alone that does not refer to itself, or a unit. */
-static int hash_component(struct hasher* h, const uint32_t* members, uint32_t k, uint32_t unit) {
+static int hash_component(void* arg, uint32_t* members, uint32_t k, uint32_t unit) {
+    struct hasher*      h = arg;
     const struct hnode* node = &h->nodes[members[0]];
     int                 cyclic = k > 1;
     for (uint32_t i = 0; i < node->edge_count && !cyclic; i++) {
@@ -1121,37 +1122,43 @@ static int hash_component(struct hasher* h, const uint32_t* members, uint32_t k,
 /* Tarjan's algorithm from root, with its recursion as a stack of nodes and
  * a cursor into each one's references: a component is complete, and
  * hashed, after every component it refers to. */
-static int hash_components(struct hasher* h, uint32_t root) {
+int hash_components(
+    struct hnode*       nodes,
+    const struct hedge* edges,
+    uint32_t*           path,
+    uint32_t*           stack,
+    uint32_t            root,
+    hash_component_fn   visit,
+    void*               arg) {
     uint32_t next = 1;  /* the next index; 0 is "not visited" */
-    uint32_t depth = 0; /* of h->path */
-    uint32_t held = 0;  /* of h->stack */
-    uint32_t units = 0;
-    h->path[depth++] = root;
-    h->nodes[root].index = h->nodes[root].low = next++;
-    h->nodes[root].cursor = 0;
-    h->stack[held++] = root;
-    h->nodes[root].on_stack = 1;
+    uint32_t depth = 0; /* of path */
+    uint32_t held = 0;  /* of stack */
+    path[depth++] = root;
+    nodes[root].index = nodes[root].low = next++;
+    nodes[root].cursor = 0;
+    stack[held++] = root;
+    nodes[root].on_stack = 1;
     /* Bound: every turn advances one node's cursor or pops it. */
     while (depth != 0) {
-        uint32_t      id = h->path[depth - 1];
-        struct hnode* node = &h->nodes[id];
+        uint32_t      id = path[depth - 1];
+        struct hnode* node = &nodes[id];
         if (node->cursor < node->edge_count) {
-            uint32_t      to = h->edges[node->edge_first + node->cursor++].to;
-            struct hnode* t = &h->nodes[to];
+            uint32_t      to = edges[node->edge_first + node->cursor++].to;
+            struct hnode* t = &nodes[to];
             if (t->index == 0) {
                 t->index = t->low = next++;
                 t->cursor = 0;
                 t->on_stack = 1;
-                h->stack[held++] = to;
-                h->path[depth++] = to; /* bounded by HASH_NODES_MAX: each node once */
+                stack[held++] = to;
+                path[depth++] = to; /* bounded by HASH_NODES_MAX: each node once */
             } else if (t->on_stack && t->index < node->low) {
                 node->low = t->index;
             }
             continue;
         }
         depth--;
-        if (depth != 0 && node->low < h->nodes[h->path[depth - 1]].low) {
-            h->nodes[h->path[depth - 1]].low = node->low;
+        if (depth != 0 && node->low < nodes[path[depth - 1]].low) {
+            nodes[path[depth - 1]].low = node->low;
         }
         if (node->low != node->index) {
             continue;
@@ -1159,9 +1166,9 @@ static int hash_components(struct hasher* h, uint32_t root) {
         uint32_t first = held;
         do {
             first--;
-            h->nodes[h->stack[first]].on_stack = 0;
-        } while (h->stack[first] != id);
-        if (!hash_component(h, h->stack + first, held - first, ++units)) {
+            nodes[stack[first]].on_stack = 0;
+        } while (stack[first] != id);
+        if (!visit(arg, stack + first, held - first, id + 1)) {
             return 0;
         }
         held = first;
@@ -1225,7 +1232,7 @@ int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA2
             HASH_EDGES_MAX);
         return HASH_FAILED;
     }
-    if (!hash_components(h, root)) {
+    if (!hash_components(h->nodes, h->edges, h->path, h->stack, root, hash_component, h)) {
         return HASH_FAILED;
     }
     memcpy(out, h->nodes[root].hash, SHA256_SIZE);
@@ -1233,19 +1240,28 @@ int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA2
 }
 
 uint32_t hash_print(
-    struct hasher* h, struct checker* ck, uint32_t d, const char* name, struct out* out) {
+    struct hasher*  h,
+    struct checker* ck,
+    uint32_t        d,
+    const char*     name,
+    const uint8_t*  source,
+    struct out*     out) {
     uint8_t text[SHA256_SIZE];
     uint8_t code[SHA256_SIZE];
-    hash_text(ck->u, ck->defs[d].node, text);
-    if (ck->u->out_overflow) {
-        out_printf(ck->u->err, "lang: the full form of %s does not fit %u bytes\n", name, OUT_MAX);
-        return UINT32_MAX;
+    if (source == NULL) {
+        hash_text(ck->u, ck->defs[d].node, text);
+        if (ck->u->out_overflow) {
+            out_printf(
+                ck->u->err, "lang: the full form of %s does not fit %u bytes\n", name, OUT_MAX);
+            return UINT32_MAX;
+        }
+        source = text;
     }
     int r = hash_code(h, ck, d, code);
     if (r == HASH_FAILED) {
         return UINT32_MAX;
     }
-    print_hex(text, out);
+    print_hex(source, out);
     out_char(out, ' ');
     if (r == HASH_OK) {
         print_hex(code, out);

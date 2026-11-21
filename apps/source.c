@@ -38,8 +38,8 @@ _Static_assert(
  * host backs it where it is touched, but sv promises the start every block
  * of .bss whole and charges it to the slot's share of RAM, an eighth of
  * the machine (cell/sys.h, SYS_CELL_RAM_SIZE), so its size is what this
- * cell costs. 123,859,344 bytes now, 118 MiB, in 160 MiB with room for the
- * compiler's tables to grow: the binary's word is then 84 blocks, 82 past
+ * cell costs. The 160 MiB budget includes the compiler's tables and the
+ * stored source graph's workspace. The binary's word is 84 blocks, 82 past
  * the first two, which the share of 110 on a machine of 2,048 MiB holds
  * with room for the stacks. The start says both numbers and ends when the
  * work is more than this. */

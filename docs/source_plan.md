@@ -67,6 +67,26 @@ the goal's second statement, and is the last step.
 - **Before G2:** 200 KiB each way over a console port. Whether the port's
   rate makes a build through it slower than a person will wait.
 
+## Sharing and boot from a source root
+
+1. **Store direct source references (implemented).** Resolve each definition's references
+   once for the edited tree and write their names and source hashes. Preserve
+   existing immutable history. In the Pong acceptance test, walk from the hash
+   of `main` alone into an empty store. Change only `handle_input`, repeat
+   for the new hash, then build the old and new program using the copies.
+   Both reach the same frame and system definitions. See the
+   [Pong acceptance test](../lang/test/graph_test.c) and
+   [object formats](store.md#the-source-graph).
+2. **Publish and fetch.** Transfer missing objects by hash, verify their bytes
+   and keep the accepted root locally. Exercise Add by hash on two instances.
+3. **Publish a symbol.** Advance an owned name only after its target is
+   available. Resolve it once for Add, and compare its head on a later pull.
+4. **Boot by root hash or symbol.** With G2–G4, resolve the selected root,
+   obtain compatible builds of its supervisor and reachable system programs,
+   then try and activate it through the existing boot slots. Boot a root
+   naming Home without supplying individual role arguments. Change Home,
+   advance the symbol and show that the earlier root still boots by hash.
+
 ## The system track
 
 ### S1 Init holds the roles

@@ -97,6 +97,33 @@ void tree_begin(struct unit* u) {
     }
 }
 
+/* Keep the root and paths to files. While loading a directory, tree_ns
+ * also creates entries for directories that turn out to contain no G files.
+ * Before parsing, only files and namespaces refer to namespace indices. */
+void tree_finish(struct unit* u) {
+    uint32_t kept[NS_MAX] = { [NS_ROOT] = NS_ROOT };
+    for (uint32_t f = 0; f < u->file_count; f++) {
+        kept[u->files[f].ns] = 1;
+    }
+    for (uint32_t n = u->ns_count; n-- > NS_ROOT + 1;) {
+        if (kept[n]) {
+            kept[u->nss[n].parent] = 1;
+        }
+    }
+    uint32_t count = NS_ROOT + 1;
+    for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
+        if (kept[n]) {
+            u->nss[count] = u->nss[n];
+            u->nss[count].parent = kept[u->nss[count].parent];
+            kept[n] = count++;
+        }
+    }
+    for (uint32_t f = 0; f < u->file_count; f++) {
+        u->files[f].ns = kept[u->files[f].ns];
+    }
+    u->ns_count = count;
+}
+
 uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path) {
     if (!is_lower_word(s, len) || len > NAME_MAX_BYTES) {
         out_printf(

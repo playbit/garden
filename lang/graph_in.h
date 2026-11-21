@@ -2,8 +2,7 @@
  * the merge of docs/source.md 5 among it: the keys and the layouts of
  * docs/store.md, "The source graph", the objects read and written, the
  * refs and the sessions, the model a write edits, and a write's steps.
- * lang/graph.h stays the embedder's interface; nothing outside lang/graph*
- * and the merge includes this. The end of the file is what the merge
+ * lang/graph.h stays the embedder's interface. The end of this file is what the merge
  * gives lang/graph.c back.
  *
  * Every function's name has the prefix graph_, since lang is one link of
@@ -28,7 +27,7 @@
 #define TAG_NS     0x6Eu /* n */
 #define TAG_BINARY 0x69u /* i, of its earlier name, image (docs/store.md) */
 
-enum object_kind { KIND_DEF = 1, KIND_NS = 2, KIND_COMMIT = 3 };
+enum object_kind { KIND_DEF = 1, KIND_NS = 2, KIND_COMMIT = 3, KIND_GROUP = 4, KIND_MEMBER = 5 };
 
 #define NS_HEAD     16u /* comment, entries, children, zero */
 #define COMMIT_HEAD 56u /* root, clock, parents, author, zero, message, generation */
@@ -73,7 +72,7 @@ void graph_print_hash(struct graph* g, const uint8_t h[32]);
 
 /* The object hash names in the tree txn reads: its bytes after the kind
  * byte, valid while txn is open and, for the writer, until its next write.
- * 1, or 0 said: absent, not its key's, or not of the kind. */
+ * Kind zero accepts any verified object. 1, or 0 with a diagnostic. */
 int graph_object_get(
     struct graph*   g,
     int64_t         txn,
@@ -88,6 +87,23 @@ int graph_object_put(struct graph* g, uint8_t* value, uint32_t len, uint8_t hash
 /* The definition object hash names, in root 0's reader: its full form,
  * which ends its line. 1, or 0 said. */
 int graph_def_get(struct graph* g, const uint8_t hash[32], const uint8_t** text, uint32_t* len);
+
+/* A stored member view is valid for the reader's transaction. Each reference
+ * is its full name, terminated by zero, then its source hash (zero in-group). */
+struct source_member {
+    const char*    name;
+    const uint8_t* text;
+    const uint8_t* edges;
+    uint32_t       count;
+};
+int    graph_source_member(struct graph* g, const uint8_t hash[32], struct source_member* member);
+size_t graph_source_bytes(void);
+void   graph_source_begin(struct graph* g);
+int    graph_source_resolve(struct graph* g);
+enum source_format { SOURCE_TEXT_ONLY, SOURCE_BOUND };
+int            graph_source_store(struct graph* g, enum source_format format, int write);
+const uint8_t* graph_source_id(struct graph* g, uint32_t d);
+int            graph_full_word(const uint8_t* name, uint32_t len);
 
 /* An entry or a child of a namespace object, at off: its tag, its name or
  * text, its hash, and the bytes it takes. */
@@ -255,13 +271,8 @@ int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve);
  * reporting). 0, or the status. */
 int graph_edit_read(struct graph* g, int resolve);
 /* The parsed and resolved unit's objects, from its definitions to its
- * root, whose hash is set; written into the store when write is set, the
- * writer open. 1, or 0 said. */
-int graph_tree_store(struct graph* g, int write, uint8_t root[32]);
-/* The objects of the unit, parsed and resolved, into the store, and the
- * session's root moved to them: the root printed. 0, or the status said. */
-int graph_session_store(struct graph* g, struct session* s);
-
+ * root, whose hash is set. The writer is open. 1, or 0 said. */
+int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32]);
 /* ---- the app index: lang/index.c ----------------------------------------------------- */
 
 /* The app index of the ref made the apps a, which the tree's check of

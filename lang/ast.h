@@ -293,6 +293,8 @@ void fmt_comments(struct unit* u, uint32_t def);
 /* Readies an empty unit for its files: the root namespace. Does nothing to
  * one that has it. */
 void tree_begin(struct unit* u);
+/* After loading the files, drop directories with no source anywhere below them. */
+void tree_finish(struct unit* u);
 /* The child of namespace ns named by the len bytes at s, made when ns has
  * none of the name. 0, said with path as what is at fault, when the name
  * is no namespace's or a limit is met. */

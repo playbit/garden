@@ -430,7 +430,8 @@ void program_add(struct checker* ck, uint32_t d);
  * count. */
 uint32_t program_reach(struct checker* ck);
 /* Resolves every definition of the unit, for the renderers. */
-void resolve_all(struct checker* ck);
+typedef void (*resolve_edge_fn)(void* arg, uint32_t from, uint32_t to);
+void resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg);
 
 /* ---- lang/read.c ------------------------------------------------------ */
 

@@ -46,6 +46,7 @@ struct graph_entry {
     uint8_t  name_len; /* a definition's */
     uint32_t name;     /* offsets into the pool */
     uint32_t text;
+    uint8_t  source[32]; /* identity from the stored namespace */
     uint32_t len;
     uint32_t next; /* the namespace's next entry, 0 for none */
 };
@@ -67,7 +68,8 @@ struct graph_model {
     struct graph_ns    ns[NS_MAX + 1]; /* 0 is none, 1 the root */
     uint32_t           ns_count;
     struct graph_entry e[GRAPH_ENTRIES_MAX];
-    uint32_t           e_count; /* 0 is none */
+    uint32_t           e_count;                 /* 0 is none */
+    uint32_t           bound_defs, legacy_defs; /* stored identities in the loaded tree */
     char               text[GRAPH_TEXT_MAX];
     uint32_t           text_len;
 };
@@ -95,14 +97,14 @@ struct graph {
     char*               unit_mem;
     struct checker*     ck;
     char*               passes;
-    struct graph_model* m;    /* the tree */
-    struct graph_model* text; /* a put's or a replace's text, in the passes, which neither runs */
+    struct source_work* source; /* direct definition references and the component walk */
+    struct graph_model* m;      /* the tree */
+    struct graph_model* text;   /* a put's or a replace's text, in the passes, which neither runs */
     uint8_t*            def;  /* a definition object being written: its kind byte, then its bytes */
     uint8_t*            obj;  /* a namespace or commit object being assembled, the same */
     struct apps*        apps; /* the apps a ref's advance folds, outside the passes, or read */
     uint32_t            file_of[NS_MAX];     /* each namespace's file in the unit, plus one */
     uint8_t             ns_hash[NS_MAX][32]; /* each namespace's object, as stored */
-    uint8_t             ns_stored[NS_MAX];   /* it has an object: a file, or a child that has one */
 };
 
 /* The bytes of the work memory graph_attach takes. */

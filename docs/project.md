@@ -613,8 +613,9 @@ and global graph beyond today's linked instances.
     instance, its meeting with a second instance's, and the loop in
     which a person changes a program and tries it where they are.
 13. **Accounts, the global source graph and "Add by hash...".** What
-    the vision asks beyond item 12, with no design yet and nothing
-    started; section 7 has the questions a design answers first. The
+    the vision asks beyond item 12, with the source-reference design and
+    implementation in [source.md](source.md#sharing-source-by-hash). Section 7
+    records the remaining service and account questions. The
     parts that exist to build on:
     - **Sync.** The replicator keeps every tree store of an instance in
       step with a second instance's, a store whose owner is not running
@@ -641,8 +642,7 @@ and global graph beyond today's linked instances.
 
 ## 7) Open questions
 
-- **What the vision leaves to design** (section 6, item 13). None of
-  these is decided:
+- **What the vision leaves to design** (section 6, item 13).
   - **What an account is.** How a person has one, how an instance comes
     to be an account's, and what tells an account's data from a
     device's own: a space is to say whether it is local or synced
@@ -654,13 +654,10 @@ and global graph beyond today's linked instances.
     instance holds its whole graph in its own store, and sync carries a
     tree's entries between two instances; nothing asks anyone for the
     object of a hash.
-  - **Which hash is sent.** A program's hash is a code hash: it names
-    what the program does, with its names erased, and names no object of
-    the graph. An object of the graph is named by its content, and a
-    definition's text refers to others by their full names, which mean
-    something only under a root namespace. So what "Add by hash..."
-    takes, and how the graph gives the source and all it depends on
-    under it, is to be designed.
+  - **Publishing and fetching.** A shared function's source hash identifies
+    its text and the exact source it reaches. A published symbol maps an
+    owned name to a hash. The transport, retention policy and permissions
+    on those names remain to be designed.
   - **What an index holds.** Today an instance has refs, each the head
     of one tree of namespaces, and the list of that tree's apps. What
     an account's index is beside those, and how a cell that was added

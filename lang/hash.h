@@ -40,6 +40,18 @@ struct hedge {
     uint32_t to;  /* the node referred to */
 };
 
+/* Visit a resolved graph's strongly connected components dependency first.
+ * The caller supplies zeroed traversal fields and one path/stack slot per node. */
+typedef int (*hash_component_fn)(void* arg, uint32_t* members, uint32_t count, uint32_t unit);
+int hash_components(
+    struct hnode*       nodes,
+    const struct hedge* edges,
+    uint32_t*           path,
+    uint32_t*           stack,
+    uint32_t            root,
+    hash_component_fn   visit,
+    void*               arg);
+
 struct hasher {
     struct checker* ck;
     uint32_t        def; /* the function whose instance is being written, for its variables */
@@ -73,6 +85,11 @@ int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA2
 /* lang hash: one line on out, the text hash, the code hash or "-", and the
  * name. Returns 0, or UINT32_MAX, said, past a limit. */
 uint32_t hash_print(
-    struct hasher* h, struct checker* ck, uint32_t d, const char* name, struct out* out);
+    struct hasher*  h,
+    struct checker* ck,
+    uint32_t        d,
+    const char*     name,
+    const uint8_t*  source,
+    struct out*     out);
 
 #endif

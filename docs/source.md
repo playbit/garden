@@ -52,7 +52,8 @@ lists what is open.
 ## Scope
 
 - **In the language:** namespaces, one file per namespace, the
-  resolution rule, two hashes per definition (sections 2 and 3).
+  resolution rule, text and code hashes, and source hashes that pin dependencies
+  (sections 2 and 3).
 - **The graph:** definitions, namespaces and commits as content-addressed
   objects in a tree store, refs, sessions, merge, the operations
   (sections 4 to 6).
@@ -218,10 +219,11 @@ flowchart TB
 - The emitter rejects [raw code](lang.md#raw-code) in every package.
   The runtime becomes a namespace when lang_plan.md A9 writes it.
 
-## 3) Identity: two hashes
+## 3) Identity: text, code and source hashes
 
 `lang hash` computes both SHA-256 hashes of a definition from the same
-tree. `lang/hash.c` defines the input bytes. [The two hashes](lang.md#the-two-hashes)
+tree. The graph also stores the source hash that pins the whole definition
+and its dependencies, described below. `lang/hash.c` defines text and code hashes. [The two hashes](lang.md#the-two-hashes)
 
 | | text hash | code hash |
 |---|---|---|
@@ -229,7 +231,7 @@ tree. `lang/hash.c` defines the input bytes. [The two hashes](lang.md#the-two-ha
 | References | full names | the code hashes of what they refer to |
 | Names of types, fields, variants, constants, parameters, locals | as written | erased, replaced by positions |
 | Changes when | someone edits this definition, or renames something it refers to | this definition or anything it reaches changes what is emitted |
-| Used by | the namespace, commits, diff and merge | the binary cache, boot, a persistent root's schema |
+| Used by | canonical text, diff and merge | the binary cache, boot, a persistent root's schema |
 
 - **The checker is nominal, and works on names.** Two types are the
   same type when they have the same full name. `type Foo = rec n int`
@@ -258,9 +260,8 @@ tree. `lang/hash.c` defines the input bytes. [The two hashes](lang.md#the-two-ha
   instance's type. So a call's reference is the code hash of the
   instance called, and a function with type variables or block
   parameters, a template, has no code hash of its own.
-- **The text hash** is over the byte 1 and the full form: the kind byte
-  of a definition object (section 4), so that the object's name is the
-  definition's text hash.
+- **The text hash** covers the kind byte 1 and the full form. The source
+  object refers to the resulting canonical text by that hash (section 4).
 - **Cycles.** Types reach each other through `link`, and a global and a
   function that reads it reach each other when the global's initializer
   calls the function; functions cannot call each other in a cycle, nor
@@ -297,6 +298,54 @@ namespaces, has a copy of each in its binary, where a program that uses
 one of them twice has one copy, so the two binaries behave the same and
 differ by the copy (section 12). Different code hashes promise nothing.
 
+### Sharing source by hash
+
+The shareable identity of a function is its **source hash**. It names an
+immutable definition containing its logical name, canonical source and direct
+references, each a pair of a logical name and the source hash of the definition
+it reaches. An instance that has just the hash of `app.pong.main` can retrieve
+those objects recursively. Names display and edit the program. Hashes select
+the exact source, including when a different version of the same name exists
+in the receiving Garden. A namespace hash also brings its other members.
+
+```mermaid
+flowchart LR
+  P["app.pong · 100"] --> M["main · 101"]
+  Q["app.pong · 105"] --> N["main · 106"]
+  P --> R["app.pong.render · 103"]
+  Q --> R
+  R --> F["render.frame · 104"]
+  P --> H["handle_input · 102"]
+  Q --> J["handle_input · 107"]
+  M --> H
+  N --> J
+  M --> F
+  N --> F
+  H --> I["sys.InputRecord · 200"]
+  J --> I
+  F --> W["sys.wgpu.create_instance · 201"]
+```
+
+These numbers stand for hashes. The G fixture spells the two functions
+`handleinput` and `createinstance`, using G's lowercase identifier syntax.
+Editing `handle_input` changes its source hash, its callers' source hashes
+and their containing namespaces up to the root. Both versions still share `app.pong.render` (103).
+Reading 100 always gives the first tree. Diff and merge compare the canonical
+texts to identify the definitions a person edited.
+
+A published symbol such as `rsms/pong` points to a source hash. Publish the
+reachable objects before advancing the symbol. A person can pin the resolved
+hash or follow the symbol for updates. Read access to a symbol can govern
+discovery. Anyone holding the hash can read the source. Network retrieval
+and published symbols are subsequent steps.
+
+The same rule applies to the planned system root. Given a source hash, or
+a symbol such as `garden/stable` resolved once to that hash, the root must
+identify the required supervisor, system cells and Home. Their compiled
+binaries are build results. Today's boot slot instead identifies the staged
+supervisor, init and its line of role hashes (section 9). G4 supplies the G
+root that replaces that line.
+
 ## 4) The graph
 
 ```mermaid
@@ -306,7 +355,7 @@ flowchart LR
   K --> N["namespace: the root<br/>its comment, its entries in their order"]
   N --> N2["namespace: apps"]
   N2 --> N3["namespace: tests.clicker"]
-  N3 --> D["definition: main<br/>the full form"]
+  N3 --> D["definition: main<br/>canonical text and named source references"]
   N --> D2["definition: print"]
   W["session, in root 1 of the store<br/>base commit, working root"] -.-> N
 ```
@@ -320,19 +369,20 @@ store from boot to boot and the same tree in every Garden.
 
 - **Objects** are immutable and named by content: key `o` and the
   hash, value a kind byte and the bytes, the hash SHA-256 over both.
-  Three kinds:
-  - A **definition**: its full form. Its kind byte is 1, so that its
-    hash is the definition's text hash (section 3).
+
+  - A **definition**: its full name, canonical text and direct source references
+    (section 3). Kind 4 groups mutually dependent definitions and also
+    stores singletons. Kind 5 selects a member of a multi-definition
+    group. Kind 1 stores the canonical text under its text hash.
   - A **namespace**: its comment; then its definitions and free
-    comments in their order, a definition as its name and its text
+    comments in their order, a definition as its name and its source
     hash, a free comment as its text; then its child namespaces and
     binaries sorted by name, each a kind, a name and a hash, a child
     namespace's or for the kind `binary` the content hash of a binary
     (section 8). The order is the list itself: no entry carries a
     position, so two Gardens that hold the same source hold the same
-    object. One object per namespace, so an edit writes one
-    definition and the namespaces above it, and two commits share
-    everything they did not change.
+    object. An edit writes changed texts, the definitions reaching them,
+    and their ancestor namespaces. Unaffected objects are shared.
   - A **commit**: the root namespace's hash, zero, one or two parents in
     hash order, a clock (the tree's hybrid logical clock), an author
     and a message.
@@ -399,7 +449,7 @@ flowchart LR
   W["the working root's objects"] --> F["its files, in memory:<br/>every stored definition in its full form"]
   E["the edit: a text put, an entry deleted,<br/>moved or placed, a directory read"] --> F
   F --> U["parsed and resolved as one tree<br/>(a text may mix the forms)"]
-  U --> R["every definition rendered in full, and hashed"]
+  U --> R["each definition in full, with its named source hashes"]
   R --> O["the objects that are new written#59;<br/>the namespaces above them#59; the session's entry"]
 ```
 
@@ -415,9 +465,9 @@ flowchart LR
   file among the stored full forms; a delete drops an entry; an import
   takes a directory's files in place of all of them. Then the tree is
   parsed and resolved, every definition is rendered in its full form,
-  and those whose text hash is not the stored one are written, with
-  the namespaces from them to the root. Nothing else writes
-  definitions, so the graph is at every moment the import of its own
+  and its direct dependencies are bound to their source hashes. New
+  objects are written with their ancestor namespaces up to the root. Nothing
+  else writes definitions, so the graph is at every moment the import of its own
   export: the mirror's round trip (section 7) is the invariant of every
   operation, not a property to keep by care.
 - **What a write refuses** is a text that does not parse, and a tree
@@ -510,7 +560,10 @@ flowchart LR
 - **A clean merge that checks makes an automatic commit:** the merged
   root, the two parents, a zero clock, no author and no message. It is a
   function of its parents alone, so two Gardens that merge the same two
-  heads make the same commit and need no third.
+  heads make the same commit and need no third. When the base and both
+  heads use text-only definitions, the automatic merge writes text-only
+  definitions too. A Garden upgraded to bound definitions therefore
+  agrees with an older Garden on the exact commit for that history.
 - **Anything else becomes a session** holding the merged namespace, with
   each conflict listed as a name and its three text hashes: base, ours,
   theirs (docs/store.md, "A conflict entry"). A conflicted name holds
@@ -573,7 +626,7 @@ to the port.
 | `open ref session` | a session of that name on the ref's head, or on nothing when the ref has no commit; refused when the name is a session's or a ref's, or 16 are open |
 | `sessions` | the sessions: each one's name, ref and base |
 | `show name [columns]` | the definition in short form, in a session or at a commit, and the comment and head of each definition it refers to; with a width, 20 to 400 columns, the request's `columns`, laid out to fit it, which is not the stored form but reads back as it ([Reading and checking](lang.md#reading-and-checking)) |
-| `list namespace` | its entries in their order: names, kinds, text hashes, and each free comment's text where it stands |
+| `list namespace` | its entries in their order: names, kinds, stored source hashes, and each free comment's text where it stands |
 | `find` | definitions by name, and those that refer to a name |
 | `put namespace text [after name]` | one or more definitions into the session, and the free comments of the text, the one at its top among them, as headings, in the text's order: a definition that exists is replaced where it stands, and what is new goes after the entry named, or at the end, together; a text that does not parse changes nothing |
 | `replace namespace text` | the namespace's comment, entries and order become the text's, a file's: what the text does not define is deleted. This is how a heading or a namespace's comment is changed or removed, and what an import does to every namespace |
@@ -585,7 +638,7 @@ to the port.
 | `conflicts session` | a merge session's conflicts, each its kind, its name and its three text hashes |
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
-| `hash name` | a definition's code hash; for an entry of the kind `binary`, the content hash it holds |
+| `hash name` | the stored source hash, code hash (or `-`) and name of a definition |
 | `apps ref` | the apps at the ref's head, from the index: each constant's full name, its program's hash and what the record says, in the order of the full names (section 11) |
 | `build name` | the program's binary made and cached (section 10), or the diagnostics |
 
@@ -650,6 +703,7 @@ to the port.
   namespaces under it is a directory and no file, as `src/tests/` is,
   and a directory that holds no namespace's file is no namespace, so
   that an export and the directory it came from list the same files.
+  Import and direct compilation resolve names in this same tree.
   On the Mac the import is a write of a session, `lang graph <store>
   import`, and the mirror's import is that session opened, the write and
   its commit. An import of a directory with no
@@ -1277,17 +1331,8 @@ Open:
   replicator opens any space by id (docs/store_plan.md 13), so nothing
   but that enforces that only init writes the cache or only the source
   cell the graph.
-- What "Add by hash..." takes. The hash the vision sends is a
-  program's, a code hash (section 3), which names no object: the graph
-  holds objects by their content hash (section 4) and the binary cache
-  binaries by a code hash and a toolchain id (section 9). The app index
-  holds the program hash of each app at a ref's head (section 11),
-  which finds a program of this instance's own tree and no other, so
-  nothing leads from a code hash to source the instance does not hold.
-  A definition's object does not hold what it depends on either: its
-  text names other definitions by their full names, and only a root
-  namespace says which definitions those are. A commit or a root
-  namespace does hold everything, the whole tree with it.
+- Transport and retention for objects fetched by source hash, and who may
+  advance published symbols (section 3, "Sharing source by hash").
 - What an account's index is. A ref is one tree of namespaces, and the
   app index lists that tree's apps (section 11). A cell added by its
   hash brings definitions under full names the account's tree may
