@@ -184,8 +184,9 @@ static void write_boot_state(struct cell* c) {
     c->ring->tail = 0;
     c->ring->cq_head = 0;
     c->ring->cq_tail = 0;
-    c->ring->stack_cache.inactive = 0;
-    c->ring->stack_cache.evicted = 0;
+    for (uint32_t k = 0; k < SYS_DATA_STACKS_MAX; k++) {
+        c->ring->stack_offer[k] = 0;
+    }
     c->ring_tail = 0;
     c->cq_head = 0;
 }
@@ -3336,28 +3337,27 @@ bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) 
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         struct cell* c = sv_cell(i);
         /* vm_run and reaping access vm outside the lock. A stopped owner
-         * can neither change this mask nor start reusing a stack until we
+         * can neither advance an offer nor start reusing a stack until we
          * publish the eviction and release the lock. */
         if (!c->stack_pages || cell_share(c) != share || c->in_task || c->vm_busy || c->stopping
             || !c->vm_made || !c->vm.stopped)
         {
             continue;
         }
-        volatile struct sys_stack_cache* cache = &c->ring->stack_cache;
-        uint64_t inactive = __atomic_load_n(&cache->inactive, __ATOMIC_ACQUIRE);
-        while (inactive) { /* at most SYS_DATA_STACKS_MAX bits */
-            uint32_t k = (uint32_t)__builtin_ctzll(inactive);
-            uint64_t bit = UINT64_C(1) << k;
-            uint64_t va = SYS_DATA_STACK_VA + (uint64_t)k * SYS_DATA_STACK_STRIDE;
-            if (stack_revoke(c, va, SYS_DATA_STACK_SIZE) < 0) {
+        for (uint32_t k = 0; k < SYS_DATA_STACKS_MAX; k++) {
+            uint32_t offer = __atomic_load_n(&c->ring->stack_offer[k], __ATOMIC_ACQUIRE);
+            if (!offer || offer > SYS_DATA_STACK_SIZE / SYS_PAGE_SIZE) {
+                continue; /* closed, already evicted, or an invalid cell-supplied boundary */
+            }
+            uint64_t first = (uint64_t)(offer - 1) * SYS_PAGE_SIZE;
+            uint64_t base = SYS_DATA_STACK_VA + (uint64_t)k * SYS_DATA_STACK_STRIDE;
+            if (stack_revoke(c, base + first, SYS_DATA_STACK_SIZE - first) < 0) {
                 break;
             }
-            __atomic_fetch_or(&cache->evicted, bit, __ATOMIC_RELEASE);
-            __atomic_fetch_and(&cache->inactive, ~bit, __ATOMIC_RELEASE);
+            __atomic_store_n(&c->ring->stack_offer[k], offer | SYS_STACK_EVICTED, __ATOMIC_RELEASE);
             if (share_held(share) <= keep) {
                 return true;
             }
-            inactive &= ~bit;
         }
     }
     return false;

@@ -35,7 +35,7 @@ int64_t hcall_flags(
     uint64_t e,
     uint64_t f);
 
-/* Enqueue without ringing. If the ring is full (1022 pending) it rings first. */
+/* Enqueue without ringing. If the ring is full it rings first. */
 void hcall_push(
     uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f);
 
@@ -303,8 +303,14 @@ void                  cell_stack_trim(uint32_t k, uint64_t top);
 /* Offer a finished coroutine's whole stack for reclaim. Activate it when
  * the next value needs its base. Keep the first page for an immediate
  * header write; a destination saved for a later write keeps no pages. */
-void     cell_stack_idle(uint32_t k);
-void*    cell_stack_activate(uint32_t k, int header);
+void  cell_stack_idle(uint32_t k);
+void* cell_stack_activate(uint32_t k, int header);
+/* A buffer with inline elements initialized empty can retain the old suffix. Claim the
+ * exclusive end before writing into a new page. An untracked writer gives
+ * up the unused suffix first. */
+void*    cell_stack_buffer(uint32_t k);
+void     cell_stack_claim(const void* end);
+void     cell_stack_unoffer(const void* address);
 uint64_t cell_pool_free(void);
 
 /* Every app defines this. Runs once after the runtime is up; if it returns

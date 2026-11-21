@@ -48,7 +48,7 @@ static uint32_t ring_enqueue(
     uint32_t tail = ring->tail;
     cell_assert(head < SYS_RING_SLOT_COUNT);
     cell_assert(tail < SYS_RING_SLOT_COUNT);
-    if (ring_next(head) == tail) { /* full: 1022 pending */
+    if (ring_next(head) == tail) { /* full */
         cell_ring_doorbell();
         cell_assert(ring->tail == head);
     }

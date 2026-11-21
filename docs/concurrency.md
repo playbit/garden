@@ -192,14 +192,13 @@ good reason; the app-facing time API goes through `sv`. Direct user-mode observa
 memory can also vary between hosts or runs. Replay of arbitrary native
 code is not implemented.
 
-Stack evictions are input to the runtime in the ring header. While a
-cell is stopped, the supervisor may revoke several offered stacks and
-publish their bits before the next resume. A recorder must capture the
-evictions at that stopped execution point. Replay must revoke those
-same mappings, set their eviction bits and clear their offer bits
-before resuming there. A snapshot taken after revocation must preserve
-the pending bits with the ring and the surviving aliases with the
-mapping table (section 2).
+Stack evictions are input in the per-stack offer words at the end of
+the ring. While a task is stopped, the supervisor can revoke a suffix
+and tag its boundary as evicted. A recorder captures each affected stack
+and its page boundary at that stop. Replay revokes those same suffixes
+and publishes the tagged words before resuming there. A snapshot after
+revocation preserves the words with the ring and the surviving aliases
+with the mapping table (section 2).
 
 ```mermaid
 flowchart TB

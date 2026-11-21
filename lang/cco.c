@@ -114,7 +114,7 @@ static void root_params_init(struct emitter* em, uint32_t g, uint32_t mark) {
     for (uint32_t p = fn->a; p != 0 && l != 0; p = at(em, p)->next, l = ty(em, l)->b) {
         uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
         if (varsize(em, t)) {
-            declare_stack_local(em, at(em, p)->tok, NULL, t, p, 1, v);
+            declare_stack_local(em, at(em, p)->tok, NULL, t, p, STACK_HEADER, v);
         }
     }
     for (uint32_t b = mark; b < em->bind_count; b++) {
@@ -309,7 +309,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
                 char kx[CX_MAX];
                 char p[CX_MAX];
                 snprintf(kx, sizeof kx, "g_cos[%s].sbase + %u", slot, s);
-                stack_ptr(em, pts[k], kx, 1, dst);
+                stack_ptr(em, pts[k], kx, STACK_HEADER, dst);
                 temp_c(em, "void*", dst, p);
                 ctype(em, pts[k], sz);
                 snprintf(dst, sizeof dst, "((%s*)%s)", sz, p);
@@ -755,17 +755,6 @@ static void recv_into(struct emitter* em, uint32_t call, const char* dst, char* 
     park_glue(em, r, "g_recv_resume(co)");
 }
 
-/* Whether n is a call of the builtin named name. */
-static int is_builtin_call(struct emitter* em, uint32_t n, const char* name) {
-    const struct node* e = at(em, n);
-    if (e->kind != N_CALL || at(em, e->a)->kind != N_NAME) {
-        return 0;
-    }
-    uint32_t tok = at(em, e->a)->tok;
-    return tok_kind(em, tok) == T_LOWER && tok_is(em->ck, tok, name) && bind_find(em, tok) == 0
-        && names_lookup(em->ck, tok) == 0;
-}
-
 int vemit_co(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
     const struct node* e = at(em, n);
     int                try = e->kind == N_PREFIX && tok_kind(em, e->tok) == T_TRY;
@@ -961,7 +950,7 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     em->indent++;
     uint32_t body_mark = scope_mark(em);
     if (varsize(em, elem)) {
-        declare_stack_local(em, e->tok, NULL, elem, n, 0, slot);
+        declare_stack_local(em, e->tok, NULL, elem, n, STACK_DEFERRED, slot);
         snprintf(init, sizeof init, "g_recv(%s, %s)", c, slot);
     } else {
         temp_new(em, elem, slot);

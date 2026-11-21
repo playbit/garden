@@ -416,10 +416,15 @@
 
 /* ---- Ring layout ------------------------------------------------------ */
 
-/* 64-byte header, then 64-byte slots: (64 KiB - 64) / 64 = 1023 slots. */
+/* The last 256 bytes of the ring hold the 64 data-stack offers. */
 #define SYS_RING_HEADER_SIZE 64
 #define SYS_SLOT_SIZE        64
-#define SYS_RING_SLOT_COUNT  1023
+#define SYS_RING_SLOT_COUNT  1019
+
+/* stack_offer[k] is zero for no offer, or one plus the number of prefix
+ * pages the cell keeps (one offers the whole stack). While the cell is
+ * stopped sv can revoke the suffix and tag that boundary before resume. */
+#define SYS_STACK_EVICTED (1U << 31)
 
 #define SYS_FAULT_SIZE 288
 
@@ -431,7 +436,7 @@
  *
  * Two queues share the ring header. The submission queue is the slots: head
  * and tail are slot positions in [0, SYS_RING_SLOT_COUNT), the pending slots
- * are [tail, head) modulo the slot count, so at most 1022 can be pending at
+ * are [tail, head) modulo the slot count, so at most 1018 can be pending at
  * once; head is written only by the cell, tail only by sv. The completion
  * queue is the SYS_CQ_ENTRIES pages at SYS_CQ_IPA: cq_head and cq_tail are
  * free-running counters, entry i lives at page i % SYS_CQ_ENTRIES, the
@@ -1174,15 +1179,6 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
          + (uint64_t)((unit - SYS_RAM_UNIT_BLOCKS) % SYS_RAM_UNIT_STEP) * (SYS_BLOCK_SIZE << n);
 }
 
-/* One bit per whole data stack. The cell offers it at retirement.
- * Reserving the stack leaves it offered until the next user's first use.
- * While the cell is stopped, sv may revoke an offered stack, set evicted
- * and clear inactive. The cell consumes evicted before reusing the backing.
- * Each update is atomic: a stop can interrupt another bit's update. */
-struct sys_stack_cache {
-    uint64_t inactive, evicted;
-};
-
 /* Written by sv at SYS_BOOT_INFO_IPA before the cell boots; x0 at entry. */
 struct sys_boot_info {
     uint64_t magic; /* SYS_BOOT_MAGIC */
@@ -1216,16 +1212,16 @@ struct sys_slot { /* 64 bytes */
     int64_t  result;           /* >= 0 ok or handle, < 0 error */
 };
 
-struct sys_ring {                       /* 64-byte header, then slots */
-    uint32_t               magic;       /* SYS_RING_MAGIC, written by sv before boot */
-    uint32_t               slot_count;  /* SYS_RING_SLOT_COUNT, written by sv before boot */
-    uint32_t               head;        /* written by the cell: slots [tail, head) are pending */
-    uint32_t               tail;        /* written by sv after processing */
-    uint32_t               cq_head;     /* written by sv: events [cq_tail, cq_head) are unread */
-    uint32_t               cq_tail;     /* written by the cell after reading an event */
-    struct sys_stack_cache stack_cache; /* eviction bits are ring input at resume */
-    uint8_t                pad[24];
-    struct sys_slot        slots[];
+struct sys_ring {               /* 64-byte header, then slots */
+    uint32_t        magic;      /* SYS_RING_MAGIC, written by sv before boot */
+    uint32_t        slot_count; /* SYS_RING_SLOT_COUNT, written by sv before boot */
+    uint32_t        head;       /* written by the cell: slots [tail, head) are pending */
+    uint32_t        tail;       /* written by sv after processing */
+    uint32_t        cq_head;    /* written by sv: events [cq_tail, cq_head) are unread */
+    uint32_t        cq_tail;    /* written by the cell after reading an event */
+    uint8_t         pad[40];
+    struct sys_slot slots[SYS_RING_SLOT_COUNT];
+    uint32_t        stack_offer[SYS_DATA_STACKS_MAX]; /* eviction is input at resume */
 };
 
 /* Written by the cell's exception handler, handed to sv with SYS_OP_PANIC. */
@@ -1582,13 +1578,10 @@ _Static_assert(sizeof(struct sys_inspect_display) == 32, "a display's inspection
 _Static_assert(SYS_TREE_SIZE % SYS_PAGE_SIZE == 0, "the tree object is whole pages");
 _Static_assert(sizeof(struct sys_input) == 32, "an input record is 32 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
-_Static_assert(sizeof(struct sys_ring) == SYS_RING_HEADER_SIZE, "ring header is 64 bytes");
 _Static_assert(
-    sizeof(struct sys_stack_cache) == 16 && SYS_DATA_STACKS_MAX == 64,
-    "the ring has two masks of one bit per stack");
-_Static_assert(
-    SYS_RING_HEADER_SIZE + SYS_RING_SLOT_COUNT * SYS_SLOT_SIZE == SYS_RING_SIZE,
-    "header plus slots fill the ring exactly");
+    __builtin_offsetof(struct sys_ring, slots) == SYS_RING_HEADER_SIZE,
+    "the first slot follows the 64-byte header");
+_Static_assert(sizeof(struct sys_ring) == SYS_RING_SIZE, "slots and stack offers fill the ring");
 _Static_assert(sizeof(struct sys_fault) == SYS_FAULT_SIZE, "fault record is 288 bytes");
 _Static_assert(
     SYS_RING_IPA + SYS_RING_SIZE == SYS_BOOT_END, "ring is the last 64 KiB of RAM's first GiB");

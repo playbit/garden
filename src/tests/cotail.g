@@ -15,6 +15,19 @@ fn worker n int, seed int, ready wchan int, resume rchan int, park bool -> int =
   xs.len
 }
 
+-- The receive reuses the scoped buffer's stack number. Its former live
+-- prefix must also become available while this destination is waiting.
+fn receiveafter ready wchan int, input rchan buffer int -> int = {
+  {
+    var xs = buffer int
+    for i in 0..2097152 { push xs i }
+    assert xs.len == 2097152
+  }
+  try send ready 2
+  let ys = try recv input
+  ys[0]
+}
+
 -- Leave 32 MiB for private backing, the live prefix and its aliases.
 fn main = {
   let ready, signal = channel int
@@ -31,6 +44,17 @@ fn main = {
   assert blocks > 16
   let first = go worker BIG 11 (clone ready) (clone gate) false
   assert try await first == BIG
+  let sendbuf, recvbuf = channel buffer int
+  let waiting = go receiveafter (clone ready) recvbuf
+  assert try recv signal == 2
+  let room = try memcreate ((blocks - 16) * BLOCK)
+  drop room
+  var reply = buffer int
+  push reply 73
+  try send sendbuf reply
+  assert try await waiting == 73
+  let warm = go worker BIG 17 (clone ready) (clone gate) false
+  assert try await warm == BIG
   let small = go worker 2048 29 (clone ready) (clone gate) true
   assert try recv signal == 1
   let m = try memcreate ((blocks - 16) * BLOCK)

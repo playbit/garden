@@ -76,11 +76,21 @@ void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src)
     eline(em, "g_copy(%s, %s, %s);", dst, src, sz);
 }
 
-void stack_ptr(struct emitter* em, uint32_t t, const char* k, int header, char* out) {
+void stack_ptr(struct emitter* em, uint32_t t, const char* k, enum stack_use use, char* out) {
     char cb[CX_MAX];
     ctype(em, t, cb);
+    if (use == STACK_BUFFER) {
+        snprintf(out, CX_MAX, "(%s*)g_buffer(%s)", cb, k);
+        return;
+    }
     snprintf(
-        out, CX_MAX, "(%s*)%s(%s, %d)", cb, is_holder(em->st, t) ? "G_HELD" : "g_stack", k, header);
+        out,
+        CX_MAX,
+        "(%s*)%s(%s, %d)",
+        cb,
+        is_holder(em->st, t) ? "G_HELD" : "g_stack",
+        k,
+        use == STACK_HEADER);
 }
 
 void held_init(struct emitter* em, uint32_t t, const char* p) {
@@ -100,7 +110,7 @@ void declare_stack_local(
     const char*     word,
     uint32_t        type,
     uint32_t        node,
-    int             header,
+    enum stack_use  use,
     char*           out) {
     char cb[CX_MAX];
     char name[CX_MAX];
@@ -112,7 +122,7 @@ void declare_stack_local(
         strcpy(k, "0");
     }
     ctype(em, type, cb);
-    stack_ptr(em, type, k, header, init);
+    stack_ptr(em, type, k, use, init);
     strcat(cb, "*");
     cvar(em, cb, name, init, out);
     eline(em, "(void)%s;", out);
@@ -128,7 +138,7 @@ void param_copy(
     uint32_t        node,
     const char*     src) {
     char v[CX_MAX];
-    declare_stack_local(em, tok, word, type, node, 1, v);
+    declare_stack_local(em, tok, word, type, node, STACK_HEADER, v);
     held_init(em, type, v);
     copy_line(em, type, v, src);
 }
@@ -370,6 +380,11 @@ static void push_slot(struct emitter* em, uint32_t xs, char* out, char* p, char*
         }
         snprintf(init, sizeof init, "((%s*)(%s + 1)) + %s->len", cb, p, p);
         temp_c(em, pt, init, out);
+        if (em->co->conc && !is_holder(em->st, xt)) {
+            /* A reference can lead to another coroutine's cached buffer.
+             * Claim newly entered pages before the first store to the slot. */
+            eline(em, "g_claim_push(%s, sizeof *%s);", out, out);
+        }
         return;
     }
     lvalue(em, p, xt, b);

@@ -73,6 +73,17 @@ void emit_fail(struct emitter* em, const char* what) {
 
 static int is_literal(const struct emitter* em, uint32_t n);
 
+/* Whether n is a call of the builtin named name. */
+int is_builtin_call(struct emitter* em, uint32_t n, const char* name) {
+    const struct node* e = at(em, n);
+    if (e->kind != N_CALL || at(em, e->a)->kind != N_NAME) {
+        return 0;
+    }
+    uint32_t tok = at(em, e->a)->tok;
+    return tok_kind(em, tok) == T_LOWER && tok_is(em->ck, tok, name) && bind_find(em, tok) == 0
+        && names_lookup(em->ck, tok) == 0;
+}
+
 /* Whether evaluating n may run code that writes what an operand before it
  * names (lang.md 2, "The order of evaluation"): a call, a block, a branch,
  * an assignment, a push or trim, a suspension, a move out of a field. A
@@ -1313,7 +1324,7 @@ void declare_local(
     type_refused(em, type);
     if (varsize(em, type)) {
         /* the item of the binding's name node, or of the form that binds it */
-        declare_stack_local(em, tok, word, type, 0, 1, name);
+        declare_stack_local(em, tok, word, type, 0, STACK_HEADER, name);
         held_init(em, type, name);
         copy_line(em, type, name, init);
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
@@ -1340,8 +1351,14 @@ static void emit_let(struct emitter* em, uint32_t n) {
     char               part[CX_MAX];
     if (varsize(em, vt)) {
         em->bind_node = e->a;
-        int header = is_holder(em->st, vt) || !may_run(em, e->b);
-        declare_stack_local(em, at(em, e->a)->tok, NULL, vt, e->a, header, v);
+        enum stack_use use =
+            is_holder(em->st, vt) || !may_run(em, e->b) ? STACK_HEADER : STACK_DEFERRED;
+        if (em->co->conc && ty(em, vt)->kind == TY_VEC && !is_holder(em->st, vt)
+            && is_builtin_call(em, e->b, "buffer"))
+        {
+            use = STACK_BUFFER;
+        }
+        declare_stack_local(em, at(em, e->a)->tok, NULL, vt, e->a, use, v);
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
         held_init(em, vt, v);
         vemit(em, e->b, v, vt); /* consumes a binding it copies from */
@@ -1362,11 +1379,17 @@ static void emit_let(struct emitter* em, uint32_t n) {
     }
 }
 
-/* The value at place p, of the declared type decl, is about to be written
- * over: the handles it holds drop first (lang.md 4: a var assigned over). A
+/* Before replacing a whole value, withdraw its stack's offer and drop
+ * the handles it holds (lang.md 4: a var assigned over). A
  * binding's own flag says whether it still holds its value; ptr says p is
  * the pointer to the value rather than the value. */
-static void drop_old(struct emitter* em, uint32_t b, const char* p, uint32_t decl, int ptr) {
+static void prepare_overwrite(
+    struct emitter* em, uint32_t b, const char* p, uint32_t decl, int ptr) {
+    /* Whole-buffer replacement can receive, copy or build an arbitrary extent
+     * at p. Only ordinary appends claim their new pages as they grow. */
+    if (ptr && em->co->conc && ty(em, decl)->kind == TY_VEC && !is_holder(em->st, decl)) {
+        eline(em, "cell_stack_unoffer(%s);", p);
+    }
     if (decl == TY_ERR || !has_handle(em->st, decl)) {
         return;
     }
@@ -1416,7 +1439,7 @@ static void assign_cons(struct emitter* em, uint32_t n, uint32_t b, uint32_t dec
         return;
     }
     assign_place(em, e->a, p, &decl);
-    drop_old(em, b, p, decl, 0);
+    prepare_overwrite(em, b, p, decl, 0);
     cons_store(em, e->b, vals, p);
 }
 
@@ -1433,7 +1456,7 @@ static void rebuild_cons(
     if (!cons_values(em, n, vals)) {
         return;
     }
-    drop_old(em, b, ptr, want, 1);
+    prepare_overwrite(em, b, ptr, want, 1);
     lvalue(em, ptr, want, lv);
     cons_store(em, n, vals, lv);
 }
@@ -1469,7 +1492,7 @@ static int assign_aside(struct emitter* em, uint32_t n) {
         snprintf(lv, sizeof lv, "(&%s)", p);
         strcpy(p, lv);
     }
-    drop_old(em, 0, p, want, 1);
+    prepare_overwrite(em, 0, p, want, 1);
     copy_line(em, want, p, tmp);
     return 1;
 }
@@ -1500,7 +1523,7 @@ static void emit_assign(struct emitter* em, uint32_t n) {
                 rebuild_cons(em, e->b, eb->cname, target, 0);
                 return;
             }
-            drop_old(em, 0, eb->cname, target, 1);
+            prepare_overwrite(em, 0, eb->cname, target, 1);
             vemit(em, e->b, eb->cname, target); /* a value written through */
             return;
         }
@@ -1512,7 +1535,7 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         }
         coerce(em, v, vt, target, v);
         snprintf(p, sizeof p, "(*%s)", eb->cname);
-        drop_old(em, 0, p, target, 0);
+        prepare_overwrite(em, 0, p, target, 0);
         eline(em, "*%s = %s;", eb->cname, v);
         consume(em, e->b);
         return;
@@ -1539,7 +1562,8 @@ static void emit_assign(struct emitter* em, uint32_t n) {
             rebuild_cons(em, e->b, p, decl, at(em, e->a)->kind == N_NAME ? b : 0);
             return;
         }
-        drop_old(em, at(em, e->a)->kind == N_NAME ? b : 0, p, decl, 1); /* p is the pointer */
+        prepare_overwrite(
+            em, at(em, e->a)->kind == N_NAME ? b : 0, p, decl, 1); /* p is the pointer */
         vemit(em, e->b, p, decl);
         return;
     }
@@ -1571,7 +1595,7 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         strcpy(v, tmp);
     }
     assign_place(em, e->a, p, &decl);
-    drop_old(em, b, p, decl, 0); /* what it held is its no more */
+    prepare_overwrite(em, b, p, decl, 0); /* what it held is its no more */
     eline(em, "%s = %s;", p, v);
     consume(em, e->b);
 }

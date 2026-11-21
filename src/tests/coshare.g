@@ -1,31 +1,47 @@
--- Two sibling cells share a quota. The same request that fails while a
--- coroutine is live must succeed once its owner is waiting with it retired.
+-- One sibling borrows quota from the unused tail of a live coroutine stack.
+-- The same request cannot take its live prefix. Retirement offers the whole stack.
 const BLOCK int = 2097152
 
-fn fill xs ref buffer int, seed int = { for i in 0..65536 { push xs (seed + i) } }
+const LARGE int = 3 * 1024 * 1024
+const SMALL int = 2048
 
-fn live ready wchan int, resume rchan int -> int = {
+-- The borrower still holds its Memory while we read the live prefix.
+fn live n int, seed int, ready wchan int, resume rchan int, park bool -> int = {
   var xs = buffer int
-  fill xs 17
-  try send ready 1
-  assert try recv resume == 1
-  for i in 0..xs.len { assert xs[i] == 17 + i }
+  for i in 0..n { push xs (seed + i) }
+  if park then {
+    try send ready n
+    assert try recv resume == 1
+  }
+  assert xs.len == n
+  for i in 0..n { assert xs[i] == seed + i }
+  if n == SMALL then {
+    try send ready SMALL
+    assert try recv resume == 1
+    for i in n..LARGE { push xs (seed + i) }
+    for i in 0..LARGE { assert xs[i] == seed + i }
+  }
   xs.len
 }
 
 fn owner ready wchan int, resume rchan int, done wchan int = {
   assert try recv resume == 0
-  let job = go live (clone ready) (clone resume)
-  assert try await job == 65536
-  try send ready 2
-  assert try recv resume == 2
-  let again = go live ready resume
-  assert try await again == 65536
+  let warm = go live LARGE 11 (clone ready) (clone resume) false
+  assert try await warm == LARGE
+  let job = go live LARGE 17 (clone ready) (clone resume) true
+  assert try await job == LARGE
+  let small = go live SMALL 29 (clone ready) (clone resume) true
+  assert try await small == LARGE
+  try send ready 0
+  assert try recv resume == 0
+  let again = go live LARGE 43 ready resume false
+  assert try await again == LARGE
   try send done 1
 }
 
--- Find the largest whole-block object that fits before the owner grows.
--- Leave one block free for backing. The live aliases exceed that margin.
+-- Leave 32 MiB of the measured share for private backing and stack aliases.
+-- Enough for the 24 MiB backing and a 16 KiB live prefix, too little for
+-- both that backing and 24 MiB of charged aliases.
 fn requestsize -> int = {
   var lo = 0
   var hi = 131073
@@ -36,32 +52,43 @@ fn requestsize -> int = {
       lo = mid
     } else hi = mid
   }
-  assert lo >= 3
-  (lo - 1) * BLOCK
+  assert lo > 16
+  (lo - 16) * BLOCK
 }
 
--- WAIT can race the arrival of the ready message. The owner's only
--- remaining wakeup comes from this cell after the allocation succeeds.
+-- WAIT can race the arrival of the ready message. Only the borrower
+-- wakes the owner after the allocation has succeeded.
+fn acquire n int -> cap Memory = {
+  let deadline = ticks () + hz ()
+  while ticks () < deadline { if let m = memcreate n then return m }
+  try memcreate n
+}
+
 fn borrower ready rchan int, resume wchan int = {
   let n = requestsize ()
   try send resume 0
-  assert try recv ready == 1
-  if let m = memcreate n then panic "coshare: charged live pages were reclaimed\n"
-  try send resume 1
-  assert try recv ready == 2
-  let deadline = ticks () + hz ()
-  var acquired = false
-  while !acquired {
-    if let m = memcreate n then {
-      drop m
-      acquired = true
-    }
-    if !acquired && ticks () > deadline then panic "coshare: idle quota unavailable\n"
+  assert try recv ready == LARGE
+  for i in 0..32 {
+    if let m = memcreate n then panic "coshare: charged live pages were reclaimed\n"
   }
-  print "coshare: sibling obtained " n " bytes before waking owner\n"
-  try send resume 2
-  assert try recv ready == 1
   try send resume 1
+  assert try recv ready == SMALL
+  let m = acquire n
+  if let bytes = map m then {
+    bytes[0] = 85
+    bytes[n - 1] = 170
+    try send resume 1
+    assert try recv ready == SMALL
+    assert bytes[0] == 85 && bytes[n - 1] == 170
+  } else panic "coshare: could not map borrowed Memory\n"
+  drop m
+  print "coshare: sibling obtained " n " bytes with a live prefix\n"
+  try send resume 1
+  assert try recv ready == 0
+  let idle = acquire n
+  drop idle
+  print "coshare: sibling obtained " n " bytes before waking owner\n"
+  try send resume 0
 }
 
 fn main = {

@@ -70,17 +70,20 @@ for the reply before recycling any of the backing pages. The range
 can contain holes. The runtime then releases the mapped pages and
 returns each empty directory page.
 
-Finishing a coroutine marks its whole stacks inactive after its result
-has been consumed. Starting another coroutine reserves stack numbers.
-Each reserved stack stays eligible for reclamation until the new worker
-first takes its address. The runtime then revokes stale mappings through
-the fault slot. It keeps the first 4 KiB page for an immediate header
-write, so a small worker uses a warm one-page stack without a supervisor
-call. A destination saved before receiving a message or evaluating a call
-keeps no pages. A large worker faults in its own growth as usual.
-When another stack needs backing beyond the current RAM unit, the
-runtime can recycle an inactive stack first. An explicit `trim` still
-revokes immediately.
+When a coroutine releases its stacks, it offers their whole mappings.
+A new coroutine reserves stack numbers without claiming the mappings.
+On first use, a growable buffer declared directly as an empty buffer
+can reuse the mapped suffix when its elements are stored inline. This
+includes records containing references. A buffer that owns slice storage
+uses the eager path. Before an append writes into a new page, it
+claims through the last byte of the new element. A write within an
+already claimed page needs no update. An ordinary whole-buffer overwrite
+first revokes the unused suffix. Other initializers and layouts use the
+eager path, keeping only an immediately written header page. A deferred
+destination releases the previous range, including a buffer from an
+earlier scope on the same stack number. Leaving a lexical scope alone
+keeps its last published prefix until another value takes the stack or
+the coroutine releases it. Explicit `trim` revokes at once.
 
 ## 5) The API
 
@@ -120,24 +123,31 @@ fits, the supervisor grants that prefix. A trim releases the charge for
 each page the kernel actually unmapped. Ending the cell releases the
 rest. Spawned cells draw on their spawner's share.
 
-On a share shortfall, `sv` checks the inactive stacks of stopped cells
-in that share. It reads a 64-bit mask in the ring header, revokes a
-whole usable stack, credits the kernel's actual page count, and records
-the eviction in a second mask before the cell runs again. A waiting
-cell can give up quota without being woken. The first-use tail revoke
-leaves the whole stack offered until the kernel has answered. The runtime
-then withdraws its offer and checks for eviction before touching the stack.
-An evicted stack's directory returns its backing to that cell's pool.
-The cell's original RAM charge stays with it. An active stack or a cell
-currently running is ineligible. This scan is triggered by the share's
-quota. Global machine pressure alone leaves these caches in place.
+On a share shortfall, `sv` checks stacks of stopped cells in that share.
+Each stack has one 32-bit word at the end of the ring. Zero closes the
+offer. A positive word is one plus the number of prefix pages to keep.
+The first 64-byte slot stays at byte 64. The ring holds 1,019 slots and
+64 offer words.
+
+Under its lock, `sv` validates the word, revokes only the offered suffix,
+credits the kernel's count of removed aliases and tags that same word as
+evicted. The owner can be parked throughout. A cell claims a larger
+prefix with compare-and-exchange before writing. If eviction won, the
+word still holds the exact cut to recycle. A new fault withdraws any
+offer on its stack before mapping new pages. The remaining prefix and
+cell-owned backing keep their charges. When another stack needs local
+backing, the allocator takes already-revoked pages first. Global machine
+pressure alone leaves the offers in place.
 
 ```mermaid
 stateDiagram-v2
-    Active --> Inactive: coroutine released
-    Inactive --> Active: first address use drops all but an immediately needed header
-    Inactive --> Evicted: stopped owner and sibling needs quota
-    Evicted --> Active: runtime recycles backing before reuse
+    Active --> Offered: coroutine releases its stack
+    Offered --> Tail: next worker initializes an inline-element buffer
+    Tail --> Tail: append claims through its last page
+    Tail --> Active: entire old range claimed or unused tail trimmed
+    Offered --> Evicted: stopped owner and share needs quota
+    Tail --> Evicted: revoke only the unused suffix
+    Evicted --> Active: owner recycles backing above the recorded cut
 ```
 
 ## 7) Measurements
@@ -158,3 +168,6 @@ placements on the same Mac. [Releasing the previous coroutine’s
 tail](measurements/coroutine-stack-quota.md) measures first-use reclamation,
 its effect on repeated small and large workers, and the quota available
 while a smaller invocation waits.
+[Reclaimable live tails](measurements/live-coroutine-tails.md) compares
+warm appends on all three policies and measures the quota released by
+evicting a live buffer’s unused suffix.

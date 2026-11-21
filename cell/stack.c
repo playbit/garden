@@ -46,10 +46,23 @@ static uint32_t pool_end;   /* RAM's end */
 #define POOL_BOOT_END   ((uint32_t)((SYS_BOOT_END - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE))
 
 /* One past the highest mapped page of each stack bounds the trim scan. */
-static uint32_t                      stack_high[SYS_DATA_STACKS_MAX];
-static uint64_t                      retired; /* offered, including offers sv has evicted */
-static struct sys_stack_cache* const cache =
-    &((struct sys_ring*)(uintptr_t)SYS_RING_IPA)->stack_cache;
+static uint32_t stack_high[SYS_DATA_STACKS_MAX];
+/* The next value can drop this buffer's entire former prefix, even if
+ * growth or eviction has already closed its offer. */
+static uint8_t         buffer_value[SYS_DATA_STACKS_MAX];
+static uint32_t* const offers = ((struct sys_ring*)(uintptr_t)SYS_RING_IPA)->stack_offer;
+
+static uint32_t stack_offer(uint32_t k) {
+    return __atomic_load_n(&offers[k], __ATOMIC_ACQUIRE);
+}
+
+static uint32_t keep_pages(uint32_t offer) {
+    uint32_t word = offer & ~SYS_STACK_EVICTED;
+    cell_assert(word > 0 && word <= PAGES_PER_STACK);
+    return word - 1;
+}
+
+static void trim_pages(uint32_t k, uint32_t first, int private_slot);
 
 static uint64_t page_ipa(uint32_t page) {
     return SYS_CELL_RAM_IPA + (uint64_t)page * SYS_PAGE_SIZE;
@@ -200,18 +213,22 @@ static void make_pool_room(uint32_t need) {
     if (pool_backs >= need || (next < end && end - next >= need - pool_backs)) {
         return;
     }
-    /* A stop can move an offer into evicted. Read the offers first, then
-     * prefer already-revoked backing each time another stack is needed. */
-    uint64_t offered = __atomic_load_n(&cache->inactive, __ATOMIC_ACQUIRE);
-    while (pool_backs < need) { /* at most SYS_DATA_STACKS_MAX stacks */
-        uint64_t evicted = __atomic_load_n(&cache->evicted, __ATOMIC_ACQUIRE);
-        uint64_t candidates = evicted ? evicted : offered;
-        if (candidates == 0) {
+    for (uint32_t n = 0; n < cell_stack_count && pool_backs < need; n++) {
+        uint32_t victim = cell_stack_count;
+        for (uint32_t k = 0; k < cell_stack_count; k++) {
+            uint32_t offer = stack_offer(k);
+            if (offer & SYS_STACK_EVICTED) {
+                victim = k; /* already revoked: no supervisor call */
+                break;
+            }
+            if (offer && victim == cell_stack_count) {
+                victim = k;
+            }
+        }
+        if (victim == cell_stack_count) {
             break;
         }
-        uint32_t k = (uint32_t)__builtin_ctzll(candidates);
-        cell_stack_trim(k, 0);
-        offered &= ~(SYS_U64(1) << k);
+        trim_pages(victim, keep_pages(stack_offer(victim)), 1);
     }
 }
 
@@ -303,7 +320,14 @@ int64_t cell_stack_fault(uint64_t far) {
     uint32_t k = (uint32_t)(off / SYS_DATA_STACK_STRIDE);
     uint64_t in = off % SYS_DATA_STACK_STRIDE;
     cell_assert(k < cell_stack_count && in < SYS_DATA_STACK_SIZE);
-    uint32_t        page = (uint32_t)(in / SYS_PAGE_SIZE);
+    uint32_t page = (uint32_t)(in / SYS_PAGE_SIZE);
+    /* Withdraw the old offer before a new range grant. Otherwise a stop
+     * between the grant and recording its pages could revoke the old suffix
+     * and leave new aliases at addresses the runtime is about to recycle. */
+    uint32_t offer = stack_offer(k);
+    if (offer) {
+        trim_pages(k, keep_pages(offer), 1);
+    }
     enum map_result r = map_page(k, page);
     if (r != MAPPED) {
         say_refused(k, in, r);
@@ -354,56 +378,103 @@ static void recycle(uint32_t k, uint32_t first) {
     stack_high[k] = first;
 }
 
-void cell_stack_idle(uint32_t k) {
-    cell_assert(k < cell_stack_count);
-    uint64_t bit = SYS_U64(1) << k;
-    if (stack_high[k] != 0 && !(retired & bit)) {
-        retired |= bit;
-        __atomic_fetch_or(&cache->inactive, bit, __ATOMIC_RELEASE);
+/* Publish the new boundary before the first write it protects. The only
+ * competing transition is sv tagging the previous word while we are stopped.
+ * On that race, consume the exact cut before offering any surviving tail. */
+static void offer_tail(uint32_t k, uint32_t old, uint32_t first) {
+    cell_assert(k < cell_stack_count && first <= PAGES_PER_STACK);
+    uint32_t next = first < stack_high[k] ? first + 1 : 0;
+    if (!(old & SYS_STACK_EVICTED)
+        && (old == next
+            || __atomic_compare_exchange_n(
+                &offers[k], &old, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)))
+    {
+        return;
     }
+    cell_assert(old & SYS_STACK_EVICTED);
+    uint32_t cut = keep_pages(old);
+    if (cut < stack_high[k]) {
+        recycle(k, cut);
+    }
+    __atomic_store_n(&offers[k], first < stack_high[k] ? first + 1 : 0, __ATOMIC_RELEASE);
 }
 
-/* Keep the page containing byte top - 1. Revoke before recycling. */
-static void trim(uint32_t k, uint64_t top, int first_use) {
-    cell_assert(k < cell_stack_count && top <= SYS_DATA_STACK_SIZE);
-    uint64_t bit = SYS_U64(1) << k;
-    uint32_t first = (uint32_t)((top + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
-    uint32_t high = stack_high[k];
-    if (first_use && (groups[k][0] == NULL || groups[k][0][0] == 0)) {
-        first = 0; /* a sparse predecessor may have no header page */
-    }
-    int offered = (retired & bit) != 0;
-    if (first < high && !(offered && (__atomic_load_n(&cache->evicted, __ATOMIC_ACQUIRE) & bit))) {
+void cell_stack_idle(uint32_t k) {
+    cell_assert(k < cell_stack_count);
+    offer_tail(k, stack_offer(k), 0);
+    buffer_value[k] = 0;
+}
+
+/* The range operation preserves queued application calls on internal trims.
+ * Keep the old offer published until the kernel answers. A stopped-task
+ * eviction can then cut below our requested page, including all the way to 0. */
+static void trim_pages(uint32_t k, uint32_t first, int private_slot) {
+    cell_assert(k < cell_stack_count && first <= PAGES_PER_STACK);
+    uint32_t old = stack_offer(k);
+    uint32_t high = old & SYS_STACK_EVICTED ? keep_pages(old) : stack_high[k];
+    if (first < high) {
         uint64_t base = (uintptr_t)cell_stack_base(k) + (uint64_t)first * SYS_PAGE_SIZE;
         uint64_t size = (uint64_t)(high - first) * SYS_PAGE_SIZE;
-        int64_t  r = first_use ? hcall_fault(SYS_OP_STACK_UNMAP, base, size, 0, 0, 0, 0)
-                               : hcall(SYS_OP_STACK_UNMAP, base, size, 0, 0, 0, 0);
+        int64_t  r = private_slot ? hcall_fault(SYS_OP_STACK_UNMAP, base, size, 0, 0, 0, 0)
+                                  : hcall(SYS_OP_STACK_UNMAP, base, size, 0, 0, 0, 0);
         cell_assert(r == 0);
     }
-    /* Until we claim it, sv may still evict the entire retired stack,
-     * including while the task is stopped for the range revoke above. */
-    if (offered) {
-        __atomic_fetch_and(&cache->inactive, ~bit, __ATOMIC_ACQ_REL);
-        if (__atomic_fetch_and(&cache->evicted, ~bit, __ATOMIC_ACQ_REL) & bit) {
-            first = 0;
+    if (old) {
+        old = __atomic_exchange_n(&offers[k], 0, __ATOMIC_ACQ_REL);
+        if ((old & SYS_STACK_EVICTED) && keep_pages(old) < first) {
+            first = keep_pages(old);
         }
-        retired &= ~bit;
     }
-    if (first < high) {
+    if (first < stack_high[k]) {
         recycle(k, first);
     }
 }
 
-/* The compiler knows whether the value's header is needed now or its
- * destination could be saved while the coroutine runs other code or parks. */
 void* cell_stack_activate(uint32_t k, int header) {
     cell_assert(k < cell_stack_count);
-    if (retired & (SYS_U64(1) << k)) {
-        trim(k, header ? SYS_PAGE_SIZE : 0, 1);
+    if (buffer_value[k] || stack_offer(k)) {
+        trim_pages(k, header && groups[k][0] && groups[k][0][0] ? 1 : 0, 1);
+        buffer_value[k] = 0;
     }
     return cell_stack_base(k);
 }
 
+void* cell_stack_buffer(uint32_t k) {
+    cell_assert(k < cell_stack_count);
+    if (!groups[k][0] || !groups[k][0][0]) {
+        cell_stack_activate(k, 0); /* a sparse predecessor has no header */
+    } else {
+        offer_tail(k, stack_offer(k), 1);
+    }
+    buffer_value[k] = 1;
+    return cell_stack_base(k);
+}
+
+void cell_stack_claim(const void* end) {
+    uint64_t off = (uintptr_t)end - 1 - SYS_DATA_STACK_VA;
+    uint64_t k = off / SYS_DATA_STACK_STRIDE;
+    uint64_t byte = off % SYS_DATA_STACK_STRIDE;
+    if (k < cell_stack_count && byte < SYS_DATA_STACK_SIZE) {
+        uint32_t offer = stack_offer((uint32_t)k);
+        uint32_t first = (uint32_t)(byte / SYS_PAGE_SIZE) + 1;
+        if (offer && keep_pages(offer) < first) {
+            offer_tail((uint32_t)k, offer, first);
+        }
+    }
+}
+
+void cell_stack_unoffer(const void* address) {
+    uint64_t off = (uintptr_t)address - SYS_DATA_STACK_VA;
+    uint64_t k = off / SYS_DATA_STACK_STRIDE;
+    if (k < cell_stack_count && off % SYS_DATA_STACK_STRIDE < SYS_DATA_STACK_SIZE) {
+        uint32_t offer = stack_offer((uint32_t)k);
+        if (offer) {
+            trim_pages((uint32_t)k, keep_pages(offer), 1);
+        }
+    }
+}
+
 void cell_stack_trim(uint32_t k, uint64_t top) {
-    trim(k, top, 0);
+    cell_assert(k < cell_stack_count && top <= SYS_DATA_STACK_SIZE);
+    trim_pages(k, (uint32_t)((top + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE), 0);
 }

@@ -57,8 +57,8 @@ remain measurements of the backend named in their entry.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 24.47 µs median (24.16–24.79), two cool-host boots on the quota fix | 2026-11-20 | [Batched NOPs on a cool Mac](batched-nop-quiet.md) |
-| a batched op | 30 ns median (29–31) in stock hello, 29.37 ns across six batched-only boots | 2026-11-20 | [Batched NOPs on a cool Mac](batched-nop-quiet.md) |
+| a synchronous round trip, `tests/hello` | 24.69 µs median (24.58–25.30), four cool-host boots | 2026-11-20 | [Reclaimable live buffer tails](live-coroutine-tails.md) |
+| a batched op | 29.5 ns median (28–31) in four stock hello boots, 29.37 ns in the earlier six batched-only boots | 2026-11-20 | [Reclaimable live buffer tails](live-coroutine-tails.md), [batched-only windows](batched-nop-quiet.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |
 | a first store to a closed space window, per block, 32 after a commit | 82.71 µs median (77.76–86.46) | 2026-11-20 | [EL0 cells](el0-cells.md) |
@@ -173,7 +173,7 @@ remain measurements of the backend named in their entry.
 | a start's read of a persistent root's entry, warm: of the program's schema; of an earlier form, walked; of a later form, its fields kept | 31.2 to 43.2 ns; 308 to 326 ns; 128 to 129 µs | 2026-11-13 | [lang-a8c-schema](lang-a8c-schema.md) |
 | a start's rewrite of a persistent root's object of an earlier form, 200,000 elements of 24 bytes into 32 | 60.3 to 63.7 ms | 2026-11-13 | [lang-a8c-objects](lang-a8c-objects.md) |
 | a round trip between two coroutines in one cell | 19.4 to 20.3 ns, six boots, against 18.3 to 20.2 before the order of evaluation in the same sitting | 2026-11-16 | [lang-order-of-evaluation](lang-order-of-evaluation.md) |
-| a warm coroutine created and awaited, empty or filling a buffer of 512-byte records | 14.8 ns empty, 88.2 ns for 2 KiB, 356 µs for 1 MiB, 344 µs for 1 MiB with explicit trim, six boots on a busy Mac | 2026-11-20 | [Releasing the previous coroutine’s tail](coroutine-stack-quota.md) |
+| a warm coroutine created and awaited, empty or filling a buffer of 512-byte records | 13.12 ns empty, 71.94 ns for 2 KiB, 16.23 µs for 1 MiB, 241.61 µs for 1 MiB with explicit trim, six cool-host boots | 2026-11-20 | [Reclaimable live buffer tails](live-coroutine-tails.md) |
 | a round trip between two cells, `src/tests/ping.g` | 99.6 to 101.5 µs | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
 | a spawn in the language, which waits for the cell's start: into a slot never used, and on average into one used before | 3.4 to 3.9 ms, and 2.6 to 2.8 | 2026-11-14 | [lang-spawn-start](lang-spawn-start.md) |
 | a spawn in the language to its cell's start, into the slot the last cell left, a slot's first reuse (the next row) left out, which the row above's average holds: one that names its cell, its table read, against one that names none, on average | 1.27 to 1.50 ms against 1.20 to 1.43, eight boots | 2026-11-15 | [lang-a8g-spawn-names](lang-a8g-spawn-names.md) |
