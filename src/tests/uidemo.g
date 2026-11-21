@@ -73,7 +73,7 @@ fn sidebar = {
   ui.open ui.Box { w = 240, h = ui.FILL, color = SIDEBAR, pad = 8, gap = 2 }
   ui.text "Garden" QUIET
   for i in 0..ROWS {
-    let p = ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.CENTER }
+    let p = ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center }
     if p.clicked && selected != i then {
       selected = i
       ui.again ()
@@ -92,7 +92,7 @@ fn page = {
   ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12 }
   ui.text (label selected) INK
   ui.para "Garden Home describes its window anew whenever something changed, by calling the kit: there is no tree of widgets that Home keeps and patches. The kit lays the description out, compares it with what the compositor holds, and sends the node records that differ. A word longer than a line, Supercalifragilisticexpialidociousandthensomemoretomakeitlonger, is broken where the line ends." QUIET
-  ui.open ui.Box { row = true, w = ui.FILL, gap = 8, across = ui.CENTER }
+  ui.open ui.Box { row = true, w = ui.FILL, gap = 8, across = ui.Center }
   ui.text "Name" INK
   if ui.field 1 (ref name) ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
     said = name
@@ -105,8 +105,8 @@ fn page = {
   ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true, color = WHITE }
   for i in 0..100 {
     ui.key i
-    ui.open ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.CENTER, color = (if i % 2 == 0 then WHITE else STRIPE) }
-    ui.icon ui.icons.FILE false
+    ui.open ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if i % 2 == 0 then WHITE else STRIPE) }
+    ui.icon ui.icons.File false
     ui.text (number "Row " i) INK
     ui.close ()
   }
@@ -141,7 +141,7 @@ fn number s str, v int -> buffer 64 byte = {
 -- The sidebar's rows: a tree of three roots, each with what is under it.
 fn depth i int -> int = if i == 0 || i == 8 || i == 10 then 0 else if i == 1 || i == 4 || i == 11 || i == 16 then 1 else 2
 
-fn glyph i int -> int = if depth i == 0 then ui.icons.FOLDER_OPEN else if depth i == 1 then ui.icons.FOLDER else ui.icons.FILE
+fn glyph i int -> ui.icons.Icon = if depth i == 0 then ui.icons.FolderOpen else if depth i == 1 then ui.icons.Folder else ui.icons.File
 fn label i int -> str = if i == 0 then "Source" else if i == 1 then "apps" else if i == 2 then "compositor" else if i == 3 then "home" else if i == 4 then "tests" else if i == 5 then "clicker" else if i == 6 then "uidemo" else if i == 7 then "hello" else if i == 8 then "Data" else if i == 9 then "settings" else if i == 10 then "Instances" else if i == 11 then "this Mac" else if i == 12 then "compositor" else if i == 13 then "gateway" else if i == 14 then "gpu" else if i == 15 then "uidemo" else if i == 16 then "another" else if i == 17 then "init" else if i == 18 then "replicator" else "source"
 
 -- ---- The kit's numbers ----
@@ -181,7 +181,7 @@ fn many round int = {
   ui.open ui.Box { w = ui.FILL, h = ui.FILL }
   for i in 0..666 {
     ui.press i ui.Box { row = true, w = ui.FILL, h = 20, gap = 4 }
-    ui.icon ui.icons.FILE false
+    ui.icon ui.icons.File false
     ui.text (number (if round > 10 && i == 7 && round % 2 == 1 then "Changed " else "Element ") i) INK
     ui.close ()
   }

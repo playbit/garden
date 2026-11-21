@@ -11,14 +11,14 @@ fn mapasync g ref Gpu, buffer Buffer, mode u64, offset u64, size u64, into view 
   if size > u64 into.len then fail "mapasync: a range larger than where it goes"
   room 56
   let future = newfuture g
-  put MapAsync { 56, CMD_BUFFER_MAP_ASYNC, buffer.id, Handle { INSTANCE, 0 }, future, mode, offset, size } 56
+  put MapAsync { 56, CmdBufferMapAsync, buffer.id, Handle { INSTANCE, 0 }, future, mode, offset, size } 56
   wait g future into == STATUS_SUCCESS
 }
 
 -- BufferUnmapTransfer.
 fn unmap g ref Gpu, buffer Buffer = {
   room 16
-  put Head { 16, CMD_BUFFER_UNMAP, buffer.id } 16
+  put Head { 16, CmdBufferUnmap, buffer.id } 16
 }
 
-fn release g ref Gpu, buffer Buffer = unregister g OBJ_BUFFER buffer.id
+fn release g ref Gpu, buffer Buffer = unregister g ObjBuffer buffer.id

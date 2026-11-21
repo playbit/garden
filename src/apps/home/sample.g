@@ -12,25 +12,25 @@ const PROGRAM_HASH str = "Kp3vX9mNq2RtYs7LcWb4DeFgH8jZaU5oPi6Ak1Bv3Cx"
 
 fn instances = {
   machine "MacBook M5" true
-  cell 1 "GPU" data.NOPARENT 0 data.NOSCREEN "" "apps.gpu.main" false true
-  cell 2 "Network" data.NOPARENT 0 data.NOSCREEN "" "apps.gateway.main" false true
-  cell 3 "Garden Home" data.NOPARENT 0 data.HOLDS "" "apps.home.main" true true
-  cell 4 "AnneOS Desktop" data.NOPARENT 0 data.SCREEN "" "AnneOS.Desktop.main" true false
-  cell 1202 "Crash Reporter" 4 0 data.NOSCREEN "main" "AnneOS.CrashReporter.main" false false
-  cell 1234 "Text Edit" 4 0 data.NOSCREEN "Brush size slider" "AnneOS.TextEdit.main" true false
-  cell 1240 "Notes" 4 0 data.NOSCREEN "main" "Apps.Notes.main" true false
-  cell 1251 "Mine Sweeper" 4 0 data.NOSCREEN "main" "AnneOS.MineSweeper.main" true false
-  cell 1263 "Mole Game" 4 0 data.NOSCREEN "main" "Apps.MoleGame.main" true false
+  cell 1 "GPU" data.NOPARENT 0 data.NoScreen "" "apps.gpu.main" false true
+  cell 2 "Network" data.NOPARENT 0 data.NoScreen "" "apps.gateway.main" false true
+  cell 3 "Garden Home" data.NOPARENT 0 data.HoldsScreen "" "apps.home.main" true true
+  cell 4 "AnneOS Desktop" data.NOPARENT 0 data.ScreenClient "" "AnneOS.Desktop.main" true false
+  cell 1202 "Crash Reporter" 4 0 data.NoScreen "main" "AnneOS.CrashReporter.main" false false
+  cell 1234 "Text Edit" 4 0 data.NoScreen "Brush size slider" "AnneOS.TextEdit.main" true false
+  cell 1240 "Notes" 4 0 data.NoScreen "main" "Apps.Notes.main" true false
+  cell 1251 "Mine Sweeper" 4 0 data.NoScreen "main" "AnneOS.MineSweeper.main" true false
+  cell 1263 "Mole Game" 4 0 data.NoScreen "main" "Apps.MoleGame.main" true false
   machine "MacBook M5 (instance 2)" false
-  cell 21 "GPU" data.NOPARENT 1 data.NOSCREEN "" "apps.gpu.main" false true
-  cell 22 "Network" data.NOPARENT 1 data.NOSCREEN "" "apps.gateway.main" false true
-  cell 23 "Garden Home" data.NOPARENT 1 data.HOLDS "" "apps.home.main" true true
+  cell 21 "GPU" data.NOPARENT 1 data.NoScreen "" "apps.gpu.main" false true
+  cell 22 "Network" data.NOPARENT 1 data.NoScreen "" "apps.gateway.main" false true
+  cell 23 "Garden Home" data.NOPARENT 1 data.HoldsScreen "" "apps.home.main" true true
   machine "Pi 500" false
-  cell 31 "GPU" data.NOPARENT 2 data.NOSCREEN "" "apps.gpu.main" false true
-  cell 32 "Network" data.NOPARENT 2 data.NOSCREEN "" "apps.gateway.main" false true
-  cell 33 "Garden Home" data.NOPARENT 2 data.SCREEN "" "apps.home.main" true true
-  cell 34 "Desktop 2000" data.NOPARENT 2 data.HOLDS "" "Apps.Desktop2000.main" true false
-  cell 3401 "Mole Game" 34 2 data.NOSCREEN "stable" "Apps.MoleGame.main" true false
+  cell 31 "GPU" data.NOPARENT 2 data.NoScreen "" "apps.gpu.main" false true
+  cell 32 "Network" data.NOPARENT 2 data.NoScreen "" "apps.gateway.main" false true
+  cell 33 "Garden Home" data.NOPARENT 2 data.ScreenClient "" "apps.home.main" true true
+  cell 34 "Desktop 2000" data.NOPARENT 2 data.HoldsScreen "" "Apps.Desktop2000.main" true false
+  cell 3401 "Mole Game" 34 2 data.NoScreen "stable" "Apps.MoleGame.main" true false
 }
 
 fn machine name str, here bool = {
@@ -42,7 +42,7 @@ fn machine name str, here bool = {
 -- A cell of the sample: a client has a picture, which the sample stands
 -- in for (apps.home.cell), a role is neither paused nor stopped, and the
 -- first machine's Garden Home is this one.
-fn cell id int, label str, parent int, m int, screen int, follows str, program str, client bool, role bool = {
+fn cell id int, label str, parent int, m int, screen data.ScreenState, follows str, program str, client bool, role bool = {
   let i = data.ncells
   data.cells[i] = data.Cell { id = id, parent = parent, machine = m, screen = screen, client = client, role = role, home = id == 3 }
   data.add (ref data.cells[i].label) label
@@ -68,43 +68,43 @@ fn capability handle int, kind str, rights str = {
 -- ---- Source ----
 
 fn source = {
-  let system = entry data.ROOT data.NS "System" "" "The system's own definitions, which every program has." ""
-  entry system data.FN "print" "args" "Writes its arguments to the cell's log." ""
-  entry system data.FN "clock" "-> int" "The time since the cell started, in ticks." ""
-  let apps = entry data.ROOT data.NS "Apps" "" "Apps from others, added by hash." ""
-  let notes = entry apps data.APP "Notes" "" "Notes, kept and found by any word in them." ""
-  entry notes data.FN "main" "" "Shows the notes." "show notes"
-  let mole = entry apps data.APP "MoleGame" "" "Whack the moles." ""
-  entry mole data.FN "main" "" "Starts a round." "play ()"
-  let anne = entry data.ROOT data.NS "AnneOS" "" "Anne's own desktop and the apps on it." ""
-  let crash = entry anne data.APP "CrashReporter" "" "Shows a cell's fault record." ""
-  entry crash data.FN "main" "" "Waits for a fault and shows it." "report (wait ())"
-  let desktop = entry anne data.APP "Desktop" "" "Anne's desktop." ""
-  entry desktop data.FN "main" "" "Holds the display." "lib.window \"Desktop\" ()"
-  let lib = entry anne data.NS "lib" "" "What the apps of AnneOS share." ""
-  entry lib data.FN "window" "title str, bar" "Opens a window with a title and a toolbar." ""
-  let sweeper = entry anne data.APP "MineSweeper" "" "The mines of a board, found by flags." ""
-  entry sweeper data.FN "main" "" "Plays a board." "lib.window \"Mine Sweeper\" board"
-  let edit = entry anne data.APP "TextEdit" "" "A text editor with a brush." ""
-  entry edit data.PERSIST "starts" "int" "How many times Text Edit started." "persist starts int"
-  entry edit data.PERSIST "brushsize" "float" "The brush's size." "persist brushsize float"
-  entry edit data.FN "main" "" "Markdown comment for the \"main\" node here" "starts = starts + 1\nbrushsize = brushsize + 0.5\ncommit starts brushsize\nprint \"settings: start \" starts \", brushsize \" brushsize \"\\n\"\nlib.window \"Text Edit\" toolbar"
-  let bar = entry edit data.NS "toolbar" "" "Markdown comment for the \"toolbar\" namespace here" ""
-  entry bar data.TYPE "metrics" "rec" "The toolbar's measures." "type metrics = rec height int, gap int"
-  entry bar data.FN "toolbar" "" "The toolbar: its buttons and the brush's size." "row metrics.gap {\n  button \"Bold\"\n  slider brushsize 1 64\n}"
-  entry bar data.FN "helper" "x int -> int" "A helper of the toolbar's." "x * metrics.gap"
-  entry edit data.FN "slider" "v ref float, lo float, hi float" "A slider from lo to hi." "drag v lo hi"
+  let system = entry data.ROOT data.Namespace "System" "" "The system's own definitions, which every program has." ""
+  entry system data.Function "print" "args" "Writes its arguments to the cell's log." ""
+  entry system data.Function "clock" "-> int" "The time since the cell started, in ticks." ""
+  let apps = entry data.ROOT data.Namespace "Apps" "" "Apps from others, added by hash." ""
+  let notes = entry apps data.Program "Notes" "" "Notes, kept and found by any word in them." ""
+  entry notes data.Function "main" "" "Shows the notes." "show notes"
+  let mole = entry apps data.Program "MoleGame" "" "Whack the moles." ""
+  entry mole data.Function "main" "" "Starts a round." "play ()"
+  let anne = entry data.ROOT data.Namespace "AnneOS" "" "Anne's own desktop and the apps on it." ""
+  let crash = entry anne data.Program "CrashReporter" "" "Shows a cell's fault record." ""
+  entry crash data.Function "main" "" "Waits for a fault and shows it." "report (wait ())"
+  let desktop = entry anne data.Program "Desktop" "" "Anne's desktop." ""
+  entry desktop data.Function "main" "" "Holds the display." "lib.window \"Desktop\" ()"
+  let lib = entry anne data.Namespace "lib" "" "What the apps of AnneOS share." ""
+  entry lib data.Function "window" "title str, bar" "Opens a window with a title and a toolbar." ""
+  let sweeper = entry anne data.Program "MineSweeper" "" "The mines of a board, found by flags." ""
+  entry sweeper data.Function "main" "" "Plays a board." "lib.window \"Mine Sweeper\" board"
+  let edit = entry anne data.Program "TextEdit" "" "A text editor with a brush." ""
+  entry edit data.Persistent "starts" "int" "How many times Text Edit started." "persist starts int"
+  entry edit data.Persistent "brushsize" "float" "The brush's size." "persist brushsize float"
+  entry edit data.Function "main" "" "Markdown comment for the \"main\" node here" "starts = starts + 1\nbrushsize = brushsize + 0.5\ncommit starts brushsize\nprint \"settings: start \" starts \", brushsize \" brushsize \"\\n\"\nlib.window \"Text Edit\" toolbar"
+  let bar = entry edit data.Namespace "toolbar" "" "Markdown comment for the \"toolbar\" namespace here" ""
+  entry bar data.TypeDef "metrics" "rec" "The toolbar's measures." "type metrics = rec height int, gap int"
+  entry bar data.Function "toolbar" "" "The toolbar: its buttons and the brush's size." "row metrics.gap {\n  button \"Bold\"\n  slider brushsize 1 64\n}"
+  entry bar data.Function "helper" "x int -> int" "A helper of the toolbar's." "x * metrics.gap"
+  entry edit data.Function "slider" "v ref float, lo float, hi float" "A slider from lo to hi." "drag v lo hi"
 }
 
-fn entry parent int, kind int, name str, sig str, comment str, text str -> int = {
+fn entry parent int, kind data.EntryKind, name str, sig str, comment str, text str -> int = {
   let i = data.nentries
   data.entries[i] = data.Entry { parent = parent, kind = kind }
   data.add (ref data.entries[i].name) name
   data.add (ref data.entries[i].sig) sig
   data.addtext (ref data.entries[i].comment) comment
   data.addtext (ref data.entries[i].text) text
-  data.add (ref data.entries[i].source) (if kind == data.FN then SLIDER_HASH else MAIN_HASH)
-  if kind == data.FN then data.add (ref data.entries[i].program) PROGRAM_HASH
+  data.add (ref data.entries[i].source) (if kind == data.Function then SLIDER_HASH else MAIN_HASH)
+  if kind == data.Function then data.add (ref data.entries[i].program) PROGRAM_HASH
   data.nentries = i + 1
   i
 }
@@ -113,21 +113,21 @@ fn entry parent int, kind int, name str, sig str, comment str, text str -> int =
 fn node i int = {
   let full = data.fullname i
   if data.same full "AnneOS.TextEdit.main" then {
-    edge data.REFERS data.PERSIST "AnneOS.TextEdit.starts"
-    edge data.REFERS data.PERSIST "AnneOS.TextEdit.brushsize"
-    edge data.REFERS data.NS "AnneOS.TextEdit.toolbar"
-    edge data.REFERS data.FN "AnneOS.lib.window"
-    edge data.REFERS data.FN "System.print"
-    edge data.REFERRED data.APP "AnneOS.TextEdit.APP"
-  } else if data.same full "AnneOS.TextEdit.toolbar" then edge data.REFERRED data.FN "AnneOS.TextEdit.main" else if data.same full "AnneOS.TextEdit.toolbar.toolbar" then {
-    edge data.REFERS data.TYPE "AnneOS.TextEdit.toolbar.metrics"
-    edge data.REFERS data.FN "AnneOS.TextEdit.slider"
-    edge data.REFERS data.PERSIST "AnneOS.TextEdit.brushsize"
-    edge data.REFERRED data.FN "AnneOS.TextEdit.main"
-  } else if data.same full "AnneOS.MineSweeper.main" || data.same full "AnneOS.Desktop.main" then edge data.REFERS data.FN "AnneOS.lib.window"
+    edge data.RefersTo data.Persistent "AnneOS.TextEdit.starts"
+    edge data.RefersTo data.Persistent "AnneOS.TextEdit.brushsize"
+    edge data.RefersTo data.Namespace "AnneOS.TextEdit.toolbar"
+    edge data.RefersTo data.Function "AnneOS.lib.window"
+    edge data.RefersTo data.Function "System.print"
+    edge data.ReferredBy data.Program "AnneOS.TextEdit.APP"
+  } else if data.same full "AnneOS.TextEdit.toolbar" then edge data.ReferredBy data.Function "AnneOS.TextEdit.main" else if data.same full "AnneOS.TextEdit.toolbar.toolbar" then {
+    edge data.RefersTo data.TypeDef "AnneOS.TextEdit.toolbar.metrics"
+    edge data.RefersTo data.Function "AnneOS.TextEdit.slider"
+    edge data.RefersTo data.Persistent "AnneOS.TextEdit.brushsize"
+    edge data.ReferredBy data.Function "AnneOS.TextEdit.main"
+  } else if data.same full "AnneOS.MineSweeper.main" || data.same full "AnneOS.Desktop.main" then edge data.RefersTo data.Function "AnneOS.lib.window"
 }
 
-fn edge dir int, kind int, name str = {
+fn edge dir data.Direction, kind data.EntryKind, name str = {
   let i = data.nrefs
   data.refs[i] = data.Ref { dir = dir, kind = kind }
   data.add128 (ref data.refs[i].name) name
@@ -153,8 +153,8 @@ fn threads = {
   say slider data.AGENT 0 "Changed toolbar and added slider. It checks, and runs as Text Edit on this computer."
   say slider data.PERSON 0 "let it go up to 64"
   say slider data.AGENT 0 "Done."
-  change slider data.FN "AnneOS.TextEdit.toolbar.toolbar" 1 1 false
-  change slider data.FN "AnneOS.TextEdit.slider" 0 0 true
+  change slider data.Function "AnneOS.TextEdit.toolbar.toolbar" 1 1 false
+  change slider data.Function "AnneOS.TextEdit.slider" 0 0 true
   let mole = thread "Mole Game start time" "Make Mole Game start faster." data.OPEN "2 hours" MAIN_HASH
   say mole data.PERSON 0 "Mole Game takes a second to start. Make it start faster."
   say mole data.NOTE 0 "Started thread from main"
@@ -195,4 +195,4 @@ fn say t int, who int, cell int, text str = {
   if !data.post t who cell author text then print "home: the sample is larger than the store\n"
 }
 
-fn change t int, kind int, name str, added int, removed int, new bool = data.change t kind name added removed new false
+fn change t int, kind data.EntryKind, name str, added int, removed int, new bool = data.change t kind name added removed new false

@@ -995,7 +995,7 @@ static uint32_t parse_atom(struct parser* p) {
         if (kind(p) == T_DOT) {
             advance(p);
             if (kind(p) == T_UPPER) {
-                /* scene.KIND_PRESENT, scene.Rect { }: an upper word is no
+                /* scene.MsgPresent, scene.Rect { }: an upper word is no
                  * field, so what stands before it is its namespace. */
                 uint32_t q = chain_qualifier(p->u, n);
                 if (q == 0) {

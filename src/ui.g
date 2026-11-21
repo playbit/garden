@@ -30,10 +30,10 @@
 --     ui.text s str, color u32       a line of text, as wide as it is long
 --     ui.para s str, color u32       text wrapped to the width it is given (FILL)
 --     ui.paraheight s str, color u32, lineheight int   the same with a given line height
---     ui.cut s str, color u32, along int   a line of text as wide as its parent leaves
+--     ui.cut s str, color u32, along Alignment   a line of text as wide as its parent leaves
 --                                    (FILL), cut with "..." when longer, placed
---                                    along it at START, CENTER or END
---     ui.icon i int, white bool      icon ui.icons.<NAME>, black or white
+--                                    along it at Start, Center or End
+--     ui.icon i ui.icons.Icon, white bool      icon ui.icons.<NAME>, black or white
 --     ui.show c u32, dim bool, b ui.Box   a box with no children that shows the
 --                                    picture of the client of cell c, which the
 --                                    compositor draws there at the box's size, that
@@ -71,7 +71,7 @@
 -- each HUG (0, the content's size), n > 0 units, FILL or ui.fill k (a
 -- share by weight of what the parent has left along its axis, or all of
 -- its inside across it); pad on every side, padx and pady added to it;
--- gap between children; along and across, START, CENTER or END; color,
+-- gap between children; along and across, Start, Center or End; color,
 -- 0xAARRGGBB premultiplied, 0 for none; clip; scroll, along the box's
 -- axis by the wheel, which the compositor does and the kit keeps; tail,
 -- for a scroll box, that it starts at its end and stays there while the
@@ -128,13 +128,13 @@
 --       ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
 --       ui.open ui.Box { w = 240, h = ui.FILL, color = GREY, pad = 8, gap = 2 }
 --       for i in 0..names.len {
---         let p = ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.CENTER }
+--         let p = ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center }
 --         if p.clicked && selected != i then {
 --           selected = i
 --           ui.again ()
 --         }
 --         if selected == i then ui.paint BLACK
---         ui.icon ui.icons.FILE (selected == i)
+--         ui.icon ui.icons.File (selected == i)
 --         ui.text names[i] (if selected == i then WHITE else BLACK)
 --         ui.close ()
 --       }
@@ -158,10 +158,7 @@ const FILL int = -1
 fn fill weight int -> int = -weight
 
 -- Where children go in a box, along its axis and across it.
-const START int = 0
-
-const CENTER int = 1
-const END int = 2
+type Alignment = enum u32 Start#0 | Center#1 | End#2
 
 -- A box: a column of its children, or a row when row is set. Every field
 -- left out is zero: a column that hugs its content, no padding, no gap,
@@ -177,8 +174,8 @@ type Box = rec
   padx int,
   pady int,
   gap int,
-  along int,
-  across int,
+  along Alignment,
+  across Alignment,
   color u32,
   clip bool,
   scroll bool,
@@ -201,15 +198,14 @@ type Window = rec
 
 const ELEMENTS int = 4096
 const POOL int = 262144
-const BOX int = 1
-const TEXT int = 2
-const ICON int = 3
+
+type ElementKind = enum u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the
 -- window, unscrolled.
 type El = rec
-  kind int,
+  kind ElementKind,
   parent int,
   key u64,
   kids int,
@@ -222,7 +218,7 @@ type El = rec
   cut bool,
   caret int,
   color u32,
-  icon int,
+  icon icons.Icon,
   white bool,
   hw int,
   hh int,
@@ -292,7 +288,7 @@ fn key k int = {
 
 -- An element of kind under the box open now: its index, or -1 when the
 -- description is full, or inside a box that was not added.
-fn add kind int -> int = {
+fn add kind ElementKind -> int = {
   if count == ELEMENTS || sunk > 0 then {
     lost = lost + 1
     haskey = false
@@ -321,7 +317,7 @@ fn scramble v u64 -> u64 = {
 
 -- A box opened: what follows is its children, until close.
 fn open b Box = {
-  let i = add BOX
+  let i = add BoxElement
   if i < 0 then {
     sunk = sunk + 1
     return
@@ -355,7 +351,7 @@ fn rule color u32 = if els[current].b.row then box Box { w = 1, h = FILL, color 
 -- A line of text in color, as wide as it is long; a "\n" in it starts
 -- another.
 fn text s str, color u32 = {
-  let i = add TEXT
+  let i = add TextElement
   if i < 0 then return
   intern i s
   els[i].color = color
@@ -367,7 +363,7 @@ fn para s str, color u32 = paraheight s color font.CELLH
 
 -- A paragraph with each line at least as tall as the font cell.
 fn paraheight s str, color u32, lineheight int = {
-  let i = add TEXT
+  let i = add TextElement
   if i < 0 then return
   intern i s
   els[i].color = color
@@ -377,10 +373,10 @@ fn paraheight s str, color u32, lineheight int = {
 }
 
 -- A line of text in color as wide as its parent leaves it, FILL, cut with
--- "..." where it is longer, and placed along that width at START, CENTER
--- or END where it is not.
-fn cut s str, color u32, along int = {
-  let i = add TEXT
+-- "..." where it is longer, and placed along that width at Start, Center
+-- or End where it is not.
+fn cut s str, color u32, along Alignment = {
+  let i = add TextElement
   if i < 0 then return
   intern i s
   if pooltop + 3 <= POOL then {
@@ -442,8 +438,8 @@ fn fold cp int -> byte = {
 }
 
 -- Icon i of ui.icons, black, or white when white is set.
-fn icon i int, white bool = {
-  let e = add ICON
+fn icon i icons.Icon, white bool = {
+  let e = add IconElement
   if e < 0 then return
   els[e].icon = i
   els[e].white = white
@@ -473,7 +469,7 @@ fn show c u32, dim bool, b Box = {
 -- would give them (cell/scene.h, SCENE_MSG_KEYS): a home's alone, as when
 -- it starts an app, whose client may not be the compositor's yet.
 fn givekeys w ref Window, c u32 = {
-  try send w.out (encode scene.Up { kind = scene.KIND_KEYS, cell = c })
+  try send w.out (encode scene.Up { kind = scene.MsgKeys, cell = c })
 }
 
 -- The keys back to the home.
@@ -514,7 +510,7 @@ fn hinted k int, f ref Field, b Box, color u32, hint str, hintcolor u32 -> bool 
   let mine = focus == els[current].key
   let submit = if mine then edit f else false
   if f.len == 0 && hint.len > 0 then text hint hintcolor else text f.text[0..f.len] color
-  if mine && els[count - 1].kind == TEXT then els[count - 1].caret = f.caret + 1
+  if mine && els[count - 1].kind == TextElement then els[count - 1].caret = f.caret + 1
   close ()
   submit
 }
@@ -658,7 +654,7 @@ fn layout = {
 
 fn hugw i int = {
   let kind = els[i].kind
-  if kind == TEXT then els[i].hw = textwidth i else if kind == ICON then els[i].hw = icons.SIZE else {
+  if kind == TextElement then els[i].hw = textwidth i else if kind == IconElement then els[i].hw = icons.SIZE else {
     let inner = if els[i].b.row then els[i].cw + gaps i else els[i].cw
     els[i].hw = base els[i].b.w (inner + 2 * padw i)
   }
@@ -684,7 +680,7 @@ fn widthof i int = {
       } else els[i].w = base n els[i].hw
     } else els[i].w = if n < 0 then max 0 (els[p].w - 2 * padw p) else base n els[i].hw
   }
-  if els[i].kind == BOX && els[i].b.row then {
+  if els[i].kind == BoxElement && els[i].b.row then {
     els[i].leftw = max 0 (els[i].w - 2 * padw i - gaps i - els[i].fw)
     els[i].wleft = els[i].ww
   }
@@ -692,7 +688,7 @@ fn widthof i int = {
 
 fn hugh i int = {
   let kind = els[i].kind
-  if kind == TEXT then els[i].hh = textlines i * els[i].lineheight else if kind == ICON then els[i].hh = icons.SIZE else {
+  if kind == TextElement then els[i].hh = textlines i * els[i].lineheight else if kind == IconElement then els[i].hh = icons.SIZE else {
     let inner = if els[i].b.row then els[i].ch else els[i].ch + gaps i
     els[i].hh = base els[i].b.h (inner + 2 * padh i)
   }
@@ -723,17 +719,17 @@ fn place i int = {
         els[p].hleft = els[p].hleft + n
         els[i].h = share
       } else els[i].h = base n els[i].hh
-      els[i].x = els[p].x + padw p + max 0 (els[p].w - 2 * padw p - els[i].w) * els[p].b.across / 2
+      els[i].x = els[p].x + padw p + max 0 (els[p].w - 2 * padw p - els[i].w) * int (u32 els[p].b.across) / 2
       els[i].y = els[p].y + els[p].cursor
       els[p].cursor = els[p].cursor + els[i].h + els[p].b.gap
     } else {
       els[i].h = if n < 0 then max 0 (els[p].h - 2 * padh p) else base n els[i].hh
       els[i].x = els[p].x + els[p].cursor
-      els[i].y = els[p].y + padh p + max 0 (els[p].h - 2 * padh p - els[i].h) * els[p].b.across / 2
+      els[i].y = els[p].y + padh p + max 0 (els[p].h - 2 * padh p - els[i].h) * int (u32 els[p].b.across) / 2
       els[p].cursor = els[p].cursor + els[i].w + els[p].b.gap
     }
   }
-  if els[i].kind != BOX then return
+  if els[i].kind != BoxElement then return
   if !els[i].b.row then {
     els[i].lefth = max 0 (els[i].h - 2 * padh i - gaps i - els[i].fh)
     els[i].hleft = els[i].wh
@@ -744,7 +740,7 @@ fn place i int = {
   let free = max 0 (inner - gaps i - fixed)
   let used = fixed + gaps i + (if weights > 0 then free else 0)
   let start = if els[i].b.row then padw i else padh i
-  els[i].cursor = start + max 0 (inner - used) * els[i].b.along / 2
+  els[i].cursor = start + max 0 (inner - used) * int (u32 els[i].b.along) / 2
 }
 
 -- The content's extent along a box's axis from its start, its padding at
@@ -1008,16 +1004,17 @@ fn emit i int = {
   if els[i].hidden then return
   if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip and scroll boxes nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
   let kind = els[i].kind
-  if kind == ICON then {
-    let n = scene.Node { kind = scene.Image, parent = parent, x = x, y = y, w = u32 icons.SIZE, h = u32 icons.SIZE, srcx = u32 (icons.srcx els[i].icon), srcy = u32 (icons.srcy els[i].icon els[i].white), srcw = u32 icons.PX, srch = u32 icons.PX, resource = iconname }
+  if kind == IconElement then {
+    let icon = int (u32 els[i].icon)
+    let n = scene.Node { kind = scene.Image, parent = parent, x = x, y = y, w = u32 icons.SIZE, h = u32 icons.SIZE, srcx = u32 (icons.srcx icon), srcy = u32 (icons.srcy icon els[i].white), srcw = u32 icons.PX, srch = u32 icons.PX, resource = iconname }
     queue (claim (mix me 1) me) n 0 0
     return
   }
-  if kind == TEXT && els[i].cut then {
+  if kind == TextElement && els[i].cut then {
     emitcut i parent x y
     return
   }
-  if kind == TEXT then {
+  if kind == TextElement then {
     emittext i parent x y
     return
   }
@@ -1134,7 +1131,7 @@ fn emitcut i int, parent u32, x i32, y i32 = {
   let len = els[i].len
   let fits = len <= room
   let n = min 256 (if fits then len else max 0 (room - 3))
-  let shift = if fits then (els[i].w - len * font.CELLW) * els[i].b.along / 2 else 0
+  let shift = if fits then (els[i].w - len * font.CELLW) * int (u32 els[i].b.along) / 2 else 0
   let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 shift, y = y, color = els[i].color, resource = fontname }
   if n > 0 then queue (claim (mix me 16) me) node els[i].off n
   if fits || room < 3 || els[i].off + len + 3 > pooltop then return
@@ -1294,7 +1291,7 @@ fn frame w ref Window, body (fn) = {
   if held != 0 && find (mix held 1) == 0 then held = 0
   keyn = 0
   records = puts + deletes
-  try send w.out (encode scene.Up { kind = scene.KIND_PRESENT })
+  try send w.out (encode scene.Up { kind = scene.MsgPresent })
   inflight = true
   let t3 = ticks ()
   buildticks = t1 - t0
@@ -1313,7 +1310,7 @@ fn begin = {
   poolcut = false
   current = 0
   haskey = false
-  els[0] = El { kind = BOX, parent = -1, key = 1, press = true, b = Box { w = max 1 winw, h = max 1 winh } }
+  els[0] = El { kind = BoxElement, parent = -1, key = 1, press = true, b = Box { w = max 1 winw, h = max 1 winh } }
   click = pending
   pending = 0
 }
@@ -1332,10 +1329,10 @@ fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  try sendraw out (encode scene.Up { kind = scene.KIND_RING, tag = 1 }) (Some (clone ring))
-  try send out (encode scene.Up { kind = scene.KIND_INFO })
+  try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some (clone ring))
+  try send out (encode scene.Up { kind = scene.MsgInfo })
   let info = try decode scene.Info (try recv inbox)
-  if info.kind != scene.KIND_INFO then panic "ui: FAILED: opening the scene: run beside the compositor, as its client\n"
+  if info.kind != scene.MsgInfo then panic "ui: FAILED: opening the scene: run beside the compositor, as its client\n"
   winw = int info.w
   winh = int info.h
   mycell = int info.cell
@@ -1355,7 +1352,7 @@ fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
 -- A present, and the messages that come until its frame, each handled:
 -- what the kit does when the ring has no room for a record.
 fn flush w ref Window = {
-  try send w.out (encode scene.Up { kind = scene.KIND_PRESENT })
+  try send w.out (encode scene.Up { kind = scene.MsgPresent })
   inflight = true
   while inflight { handle (try recv w.inbox) }
 }
@@ -1376,35 +1373,36 @@ fn grab = { grabbing = true }
 -- pointer, a key, a scroll group moved, or a refusal, which is a bug of
 -- the kit's and ends the cell.
 fn handle m scene.Msg = {
-  let kind = load u32 m 0
-  if kind == scene.KIND_FRAME then {
-    scene.tail = int (try decode scene.Frame m).tail
-    inflight = false
-  } else if kind == scene.KIND_INFO then {
-    let info = try decode scene.Info m
-    if int info.w != winw || int info.h != winh then {
-      winw = int info.w
-      winh = int info.h
-      changed = true
+  if let kind = scene.kind m then {
+    if kind == scene.MsgFrame then {
+      scene.tail = int (try decode scene.Frame m).tail
+      inflight = false
+    } else if kind == scene.MsgInfo then {
+      let info = try decode scene.Info m
+      if int info.w != winw || int info.h != winh then {
+        winw = int info.w
+        winh = int info.h
+        changed = true
+      }
+    } else if kind == scene.MsgPointer then pointer (try decode scene.Pointer m) else if kind == scene.MsgKey then {
+      let k = try decode scene.Key m
+      if k.value != scene.KeyUp && keyn < KEYS then {
+        keycodes[keyn] = k.code
+        keymods[keyn] = k.modifiers
+        keyn = keyn + 1
+        changed = true
+      }
+    } else if kind == scene.MsgScrolled then {
+      let s = try decode scene.Scrolled m
+      if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
+        sent[int s.node].n.scrollx = s.scrollx
+        sent[int s.node].n.scrolly = s.scrolly
+      }
+    } else if kind == scene.MsgRefused then {
+      let r = try decode scene.Refused m
+      print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
+      panic "ui: FAILED: a refusal\n"
     }
-  } else if kind == scene.KIND_POINTER then pointer (try decode scene.Pointer m) else if kind == scene.KIND_KEY then {
-    let k = try decode scene.Key m
-    if k.value != scene.KEY_UP && keyn < KEYS then {
-      keycodes[keyn] = k.code
-      keymods[keyn] = k.modifiers
-      keyn = keyn + 1
-      changed = true
-    }
-  } else if kind == scene.KIND_SCROLLED then {
-    let s = try decode scene.Scrolled m
-    if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
-      sent[int s.node].n.scrollx = s.scrollx
-      sent[int s.node].n.scrolly = s.scrolly
-    }
-  } else if kind == scene.KIND_REFUSED then {
-    let r = try decode scene.Refused m
-    print "ui: FAILED: the compositor refused " r.what " seq " r.seq " for reason " r.reason "\n"
-    panic "ui: FAILED: a refusal\n"
   }
 }
 
@@ -1414,23 +1412,23 @@ fn handle m scene.Msg = {
 fn pointer p scene.Pointer = {
   let id = int p.node
   if id < 1 || id >= sent.len || !sent[id].live then {
-    if p.what == scene.POINTER_UP && p.button == scene.BUTTON_LEFT && held != 0 then {
+    if p.what == scene.PointerUp && p.button == scene.BUTTON_LEFT && held != 0 then {
       held = 0
       changed = true
     }
     return
   }
   let owner = sent[id].owner
-  if p.what == scene.POINTER_ENTER then {
+  if p.what == scene.PointerEnter then {
     hover = owner
     changed = true
-  } else if p.what == scene.POINTER_LEAVE then {
+  } else if p.what == scene.PointerLeave then {
     if hover == owner then hover = 0
     changed = true
-  } else if p.what == scene.POINTER_DOWN && p.button == scene.BUTTON_LEFT then {
+  } else if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT then {
     held = owner
     changed = true
-  } else if p.what == scene.POINTER_UP && p.button == scene.BUTTON_LEFT then {
+  } else if p.what == scene.PointerUp && p.button == scene.BUTTON_LEFT then {
     if held == owner && p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h then pending = owner
     held = 0
     changed = true

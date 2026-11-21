@@ -64,7 +64,7 @@ fn cells g ref gateway.Gateway, live ref buffer u32, incarnations ref buffer u64
       print "reach: cell " c.index " "
       printbytes (gateway.cellname c)
       print ", " (state c.state) "\n"
-      if c.state == gateway.STATE_RUNNABLE || c.state == gateway.STATE_WAITING then {
+      if c.state == gateway.Runnable || c.state == gateway.Waiting then {
         push live c.index
         push incarnations c.incarnation
       }
@@ -126,7 +126,7 @@ fn text g ref gateway.Gateway, what str = {
   while more {
     let m = try recv g.inbox
     let k = gateway.kind m
-    if k == gateway.SOURCE_OUT || k == gateway.SOURCE_ERR then {
+    if k == u32 gateway.MsgSourceOut || k == u32 gateway.MsgSourceErr then {
       printbytes (gateway.payload m)
       printflush ()
     }
@@ -139,11 +139,11 @@ fn text g ref gateway.Gateway, what str = {
 }
 
 fn refused m str = if let e = gateway.fault m then {
-  print "reach: FAILED: the gateway refused a request of type " e.kind ", reason " e.reason "\n"
+  print "reach: FAILED: the gateway refused a request of type " e.kind ", reason " (u32 e.reason) "\n"
   exit 1
 }
 
-fn state s u32 -> str = if s == gateway.STATE_RUNNABLE then "runnable" else if s == gateway.STATE_WAITING then "waiting" else if s == gateway.STATE_PAUSED then "paused" else if s == gateway.STATE_DONE then "done" else "free"
+fn state s gateway.CellState -> str = if s == gateway.Runnable then "runnable" else if s == gateway.Waiting then "waiting" else if s == gateway.Paused then "paused" else if s == gateway.Exited then "done" else "free"
 
 fn fail what str = {
   print "reach: FAILED: " what "\n"

@@ -13,7 +13,7 @@ fn configure g ref Gpu, surface Surface, config SurfaceConfiguration = {
   g.surfacedevice = config.device.id
   g.stale = g.asked || g.ticked
   let usage = if config.usage == 0 then TEXTURE_RENDER_ATTACHMENT else config.usage
-  put Head { 64, CMD_SURFACE_CONFIGURE, surface.id } 16
+  put Head { 64, CmdSurfaceConfigure, surface.id } 16
   put SurfaceConfigDesc { device = config.device.id, format = config.format, usage = usage, width = config.width, height = config.height, alphamode = config.alphamode, presentmode = config.presentmode } 48
 }
 
@@ -26,8 +26,8 @@ fn configure g ref Gpu, surface Surface, config SurfaceConfiguration = {
 fn getcurrenttexture g ref Gpu, surface Surface -> Texture = {
   if g.surfacedevice == 0 then fail "getcurrenttexture of a surface not configured"
   room 32
-  let h = newid g OBJ_TEXTURE
-  put GetCurrentTexture { 32, CMD_SURFACE_GET_CURRENT_TEXTURE, surface.id, g.surfacedevice, h } 28
+  let h = newid g ObjTexture
+  put GetCurrentTexture { 32, CmdSurfaceGetCurrentTexture, surface.id, g.surfacedevice, h } 28
   Texture { h.id }
 }
 
@@ -37,7 +37,7 @@ fn getcurrenttexture g ref Gpu, surface Surface -> Texture = {
 -- the frame after this one only when it says this count (wgpu.ticked).
 fn present g ref Gpu, surface Surface = {
   room 16
-  put Head { 16, CMD_SURFACE_PRESENT, surface.id } 16
+  put Head { 16, CmdSurfacePresent, surface.id } 16
   g.presents = if g.presents == 0xffffffff then 0 else g.presents + 1
   flush g
 }

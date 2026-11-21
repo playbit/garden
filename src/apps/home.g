@@ -136,7 +136,7 @@ fn screen = {
   ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
   if sw > 0 then sidebar.view sw
   ui.open ui.Box { w = mw, h = ui.FILL, clip = true }
-  if selected == SOURCE || selected == NODE then source.view mw else if selected == CELL then cell.view selcell mw else nothing ()
+  if selected == PageSource || selected == PageNode then source.view mw else if selected == PageCell then cell.view selcell mw else nothing ()
   ui.close ()
   if pw > 0 then panel.view pw
   ui.close ()
@@ -245,14 +245,14 @@ global panelshown bool = true
 -- panel's left edge, or right-aligned while the panel is collapsed; and
 -- the panel's toggle at the far right.
 fn topbar sw int, mw int, pw int = {
-  ui.open ui.Box { row = true, w = ui.FILL, h = look.TOPBAR, across = ui.CENTER }
+  ui.open ui.Box { row = true, w = ui.FILL, h = look.TOPBAR, across = ui.Center }
   var left = TOGGLEW + 2 * ARROWW + 5
   if sw > 0 then {
     left = sw
-    ui.open ui.Box { row = true, w = sw, h = ui.FILL, across = ui.CENTER }
+    ui.open ui.Box { row = true, w = sw, h = ui.FILL, across = ui.Center }
     if toggler 1 false then flipside ()
     ui.open ui.Box { w = ui.FILL }
-    ui.cut (if data.live then "Garden" else "Anne's Garden") look.ONCHROME ui.START
+    ui.cut (if data.live then "Garden" else "Anne's Garden") look.ONCHROME ui.Start
     ui.close ()
     arrows ()
     ui.box ui.Box { w = 24 }
@@ -276,7 +276,7 @@ const ARROWW int = 32
 -- A toggle keyed k, a small upright rectangle outlined a unit wide in
 -- white, filled while what it toggles is collapsed. True when pressed.
 fn toggler k int, filled bool -> bool = {
-  let p = ui.press k ui.Box { w = TOGGLEW, h = look.TOPBAR, along = ui.CENTER, across = ui.CENTER }
+  let p = ui.press k ui.Box { w = TOGGLEW, h = look.TOPBAR, along = ui.Center, across = ui.Center }
   ui.open ui.Box { w = 10, h = 14, pad = 1, color = look.ONCHROME }
   ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = (if filled then look.ONCHROME else look.CHROME) }
   ui.close ()
@@ -293,22 +293,22 @@ fn flipside = {
 -- Back and forward ("History"): an arrow with nowhere to go is left
 -- out, its place kept, since the kit draws an icon black or white only.
 fn arrows = {
-  if arrow 4 ui.icons.CHEVRON_LEFT (placeat > 0) then {
+  if arrow 4 ui.icons.ChevronLeft (placeat > 0) then {
     placeat = placeat - 1
     visit places[placeat]
   }
-  if arrow 5 ui.icons.CHEVRON_RIGHT (placeat + 1 < nplaces) then {
+  if arrow 5 ui.icons.ChevronRight (placeat + 1 < nplaces) then {
     placeat = placeat + 1
     visit places[placeat]
   }
 }
 
-fn arrow k int, icon int, can bool -> bool = {
+fn arrow k int, icon ui.icons.Icon, can bool -> bool = {
   if !can then {
     ui.box ui.Box { w = ARROWW, h = ARROWW }
     return false
   }
-  let p = ui.press k ui.Box { w = ARROWW, h = ARROWW, along = ui.CENTER, across = ui.CENTER }
+  let p = ui.press k ui.Box { w = ARROWW, h = ARROWW, along = ui.Center, across = ui.Center }
   ui.icon icon true
   ui.close ()
   p.clicked
@@ -320,7 +320,7 @@ fn arrow k int, icon int, can bool -> bool = {
 -- the node by its full name, the cell's id or the machine, and whether
 -- Concluded Threads was itself the deepest selected.
 type Place = rec
-  kind int,
+  kind Page,
   thread int,
   node buffer 128 byte,
   id int,
@@ -343,9 +343,9 @@ global restoring bool = false
 
 fn here -> Place = {
   var p = Place { kind = selected, thread = current, id = -1, concluded = onconcluded }
-  if selected == NODE && depth > 0 then p.node = data.fullname path[depth - 1]
-  if selected == CELL then p.id = selcell
-  if selected == MACHINE then p.id = selmachine
+  if selected == PageNode && depth > 0 then p.node = data.fullname path[depth - 1]
+  if selected == PageCell then p.id = selcell
+  if selected == PageMachine then p.id = selmachine
   p
 }
 
@@ -391,12 +391,12 @@ fn visit p Place = {
   lastkeyed = false
   let t = if p.thread < data.threads.len then p.thread else data.MAIN
   if t != current then pickthread t
-  if p.kind == CELL then {
-    if data.cellindex p.id >= 0 then selectcell p.id else choose INSTANCES
-  } else if p.kind == MACHINE then {
-    if p.id < data.nmachines then selectmachine p.id else choose INSTANCES
-  } else if p.kind == NODE then {
-    choose SOURCE
+  if p.kind == PageCell then {
+    if data.cellindex p.id >= 0 then selectcell p.id else choose PageInstances
+  } else if p.kind == PageMachine then {
+    if p.id < data.nmachines then selectmachine p.id else choose PageInstances
+  } else if p.kind == PageNode then {
+    choose PageSource
     gonode p.node
   } else {
     choose p.kind
@@ -409,17 +409,17 @@ fn visit p Place = {
 -- for a cell its machine's name and its label, then its id dim; Data,
 -- Instances, or a machine's name.
 fn crumbs room int = {
-  ui.open ui.Box { row = true, w = room, h = ui.FILL, gap = look.GAP, across = ui.CENTER }
+  ui.open ui.Box { row = true, w = room, h = ui.FILL, gap = look.GAP, across = ui.Center }
   var t = buffer 256 byte
   var id = buffer 64 byte
-  if selected == SOURCE || selected == NODE then {
+  if selected == PageSource || selected == PageNode then {
     crumb (ref t) data.threads[current].name false
-    if selected == NODE && depth > 0 then {
+    if selected == PageNode && depth > 0 then {
       crumb (ref t) " / " false
       let full = data.fullname path[depth - 1]
       crumb (ref t) full true
     }
-  } else if selected == CELL then {
+  } else if selected == PageCell then {
     let c = data.cellindex selcell
     if c >= 0 then {
       crumb (ref t) data.machines[data.cells[c].machine].name false
@@ -427,10 +427,10 @@ fn crumbs room int = {
       crumb (ref t) data.cells[c].label false
     } else crumb (ref t) "Cell" false
     id = look.num "" selcell
-  } else if selected == DATA then crumb (ref t) "Data" false else if selected == INSTANCES then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
+  } else if selected == PageData then crumb (ref t) "Data" false else if selected == PageInstances then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
   let idw = if id.len > 0 then id.len * ui.font.CELLW + look.GAP else 0
   ui.open ui.Box { w = look.max 0 (look.min (t.len * ui.font.CELLW) (room - idw)) }
-  ui.cut t look.ONCHROME ui.START
+  ui.cut t look.ONCHROME ui.Start
   ui.close ()
   if id.len > 0 then ui.text id look.DIMCHROME
   ui.close ()
@@ -455,11 +455,11 @@ fn crumb t ref buffer 256 byte, s str, dots bool = {
 -- open.
 fn threadslot pw int, room int = {
   if pw > 0 then {
-    ui.open ui.Box { row = true, w = pw, h = ui.FILL, across = ui.CENTER }
+    ui.open ui.Box { row = true, w = pw, h = ui.FILL, across = ui.Center }
     ui.box ui.Box { w = 5 }
     slot (pw - 5 - TOGGLEW)
   } else {
-    ui.open ui.Box { row = true, h = ui.FILL, across = ui.CENTER }
+    ui.open ui.Box { row = true, h = ui.FILL, across = ui.Center }
     slot room
   }
   if toggler 2 (!panelshown) && panelfits then {
@@ -471,7 +471,7 @@ fn threadslot pw int, room int = {
 
 fn slot w int = {
   let th = data.threads[current]
-  let p = ui.press 3 ui.Box { row = true, w = w, h = 28, padx = 8, gap = 6, across = ui.CENTER }
+  let p = ui.press 3 ui.Box { row = true, w = w, h = 28, padx = 8, gap = 6, across = ui.Center }
   if p.clicked then {
     if panelshown then menu = !menu else if panelfits && !panelopen then {
       panelopen = true
@@ -481,11 +481,11 @@ fn slot w int = {
   }
   let open = menu && panelshown
   if open then ui.paint look.SELCHROME
-  ui.icon (if th.state == data.BRANCH then ui.icons.BRANCH else ui.icons.THINGS_FILLED) true
+  ui.icon (if th.state == data.BRANCH then ui.icons.Branch else ui.icons.ThingsFilled) true
   ui.open ui.Box { w = ui.FILL }
-  ui.cut th.name look.ONCHROME ui.START
+  ui.cut th.name look.ONCHROME ui.Start
   ui.close ()
-  if open then ui.icon ui.icons.MINUS true
+  if open then ui.icon ui.icons.Minus true
   ui.close ()
 }
 
@@ -498,15 +498,9 @@ const SLOTNAME int = 280
 -- ---- The state ----
 
 -- What the sidebar selects, and with it what the main area shows.
-const SOURCE int = 0
+type Page = enum u32 PageSource#0 | PageNode#1 | PageCell#2 | PageData#3 | PageInstances#4 | PageMachine#5
 
-const NODE int = 1
-const CELL int = 2
-const DATA int = 3
-const INSTANCES int = 4
-const MACHINE int = 5
-
-global selected int = SOURCE
+global selected Page = PageSource
 
 -- The cell selected, by id, and the machine.
 global selcell int = 0
@@ -568,7 +562,7 @@ fn toggle k int = {
 -- ---- What a press changes ----
 
 -- Selected: Source, Data, Instances (kind), a machine or a cell.
-fn choose kind int = {
+fn choose kind Page = {
   offconcluded ()
   selected = kind
   depth = 0
@@ -577,14 +571,14 @@ fn choose kind int = {
 }
 
 fn selectmachine m int = {
-  choose MACHINE
+  choose PageMachine
   selmachine = m
 }
 
 -- Cell id selected, its page asked for anew: a slot's cell may be
 -- another since it was last shown.
 fn selectcell id int = {
-  choose CELL
+  choose PageCell
   selcell = id
   data.cellof = -1
 }
@@ -602,7 +596,7 @@ fn selectnode level int, e int = {
   if level >= 8 then return
   path[level] = e
   depth = level + 1
-  selected = NODE
+  selected = PageNode
   nochip = false
   bringcolumn = true
   ui.again ()
@@ -656,10 +650,10 @@ fn reread = {
   if data.settle current then data.listedat = buffer 64 byte
   if data.same w data.listedat then return
   var full = buffer 128 byte
-  if selected == NODE && depth > 0 then full = data.fullname path[depth - 1]
+  if selected == PageNode && depth > 0 then full = data.fullname path[depth - 1]
   data.sourceagain w
   depth = 0
-  if selected == NODE then selected = SOURCE
+  if selected == PageNode then selected = PageSource
   if full.len > 0 then gonode full
 }
 
@@ -676,7 +670,7 @@ fn selectentry e int = {
   for k in 0..n { path[k] = chain[n - 1 - k] }
   depth = n
   offconcluded ()
-  selected = NODE
+  selected = PageNode
   nochip = false
   bringrow = true
   ui.again ()
@@ -704,7 +698,7 @@ global onconcluded bool = false
 
 -- Concluded Threads selected in the browser, the deepest selected.
 fn pickconcluded = {
-  choose SOURCE
+  choose PageSource
   concluded = true
   onconcluded = true
 }

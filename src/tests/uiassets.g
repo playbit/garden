@@ -19,11 +19,11 @@ fn main = {
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
   let out, inbox = endpoint scene.Msg
-  try sendraw out (encode scene.Up { kind = scene.KIND_RING, tag = 1 }) (Some ring)
-  try send out (encode scene.Up { kind = scene.KIND_INFO })
+  try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
+  try send out (encode scene.Up { kind = scene.MsgInfo })
   let reply = try recv inbox
   let info = try decode scene.Info reply
-  if info.kind != scene.KIND_INFO then panic "uiassets: FAILED: opening the scene: run it as a client of the compositor\n"
+  if info.kind != scene.MsgInfo then panic "uiassets: FAILED: opening the scene: run it as a client of the compositor\n"
   font = ui.font.send (clone out)
   icons = ui.icons.send (clone out)
   background bytes info.w info.h
@@ -31,16 +31,17 @@ fn main = {
   text bytes LIGHT_PANEL INK
   grid bytes false BLACK_ICONS
   grid bytes true WHITE_ICONS
-  try send out (encode scene.Up { kind = scene.KIND_PRESENT })
+  try send out (encode scene.Up { kind = scene.MsgPresent })
   print "uiassets: on screen\n"
   loop {
     let m = try recv inbox
-    let kind = load u32 m 0
-    if kind == scene.KIND_FRAME then scene.tail = int (try decode scene.Frame m).tail else if kind == scene.KIND_INFO then {
-      let size = try decode scene.Info m
-      background bytes size.w size.h
-      try send out (encode scene.Up { kind = scene.KIND_PRESENT })
-    } else if kind == scene.KIND_REFUSED then panic "uiassets: FAILED: the compositor refused something\n"
+    if let kind = scene.kind m then {
+      if kind == scene.MsgFrame then scene.tail = int (try decode scene.Frame m).tail else if kind == scene.MsgInfo then {
+        let size = try decode scene.Info m
+        background bytes size.w size.h
+        try send out (encode scene.Up { kind = scene.MsgPresent })
+      } else if kind == scene.MsgRefused then panic "uiassets: FAILED: the compositor refused something\n"
+    }
   }
 }
 

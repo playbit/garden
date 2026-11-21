@@ -11,9 +11,9 @@ fn requestdevice g ref Gpu, adapter Adapter -> opt Device = {
   room 112
   let start = len
   let future = newfuture g
-  let h = newid g OBJ_DEVICE
+  let h = newid g ObjDevice
   let lost = newfuture g
-  put RequestDevice { cmd = CMD_ADAPTER_REQUEST_DEVICE, adapter = adapter.id, manager = Handle { INSTANCE, 0 }, future = future, device = h, lost = lost } 48
+  put RequestDevice { cmd = CmdAdapterRequestDevice, adapter = adapter.id, manager = Handle { INSTANCE, 0 }, future = future, device = h, lost = lost } 48
   put DeviceDescriptor { label = nolabel (), queue = Labelled { label = nolabel () } } 64
   done start
   g.lostfuture = lost
@@ -27,4 +27,4 @@ fn requestdevice g ref Gpu, adapter Adapter -> opt Device = {
   None
 }
 
-fn release g ref Gpu, adapter Adapter = unregister g OBJ_ADAPTER adapter.id
+fn release g ref Gpu, adapter Adapter = unregister g ObjAdapter adapter.id

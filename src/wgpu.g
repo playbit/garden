@@ -155,13 +155,13 @@ fn runsurfaceon tx wchan Note, rx rchan Note, body (fn ref Gpu, opt Surface) = c
 -- handles are tx and rx, the stream opened with the surface's id when
 -- surface is true.
 fn connect tx wchan Note, rx rchan Note, surface bool, body (fn ref Gpu) = {
-  if !send tx Note { kind = NOTE_QUEUE } then fail "the GPU's cell closed this cell's Channel: it refused the client, or there is none (run beside apps/gpu, with gpu=<its cell>)"
+  if !send tx Note { kind = u32 NoteQueue } then fail "the GPU's cell closed this cell's Channel: it refused the client, or there is none (run beside apps/gpu, with gpu=<its cell>)"
   let q = try recv rx
-  if q.kind == NOTE_REFUSED then {
+  if q.kind == u32 NoteRefused then {
     print "wgpu: FAILED: the GPU's cell refused this cell a stream: GPU_GONE reason " q.head "\n"
     exit 1
   }
-  if q.kind != NOTE_QUEUE then fail "the GPU's cell answered with what is not its queues"
+  if q.kind != u32 NoteQueue then fail "the GPU's cell answered with what is not its queues"
   if q.head != DAWN then {
     print "wgpu: FAILED: the GPU's cell serves Dawn " q.head ", and this library is written against " DAWN "\n"
     exit 1
@@ -373,8 +373,8 @@ fn requestadapter g ref Gpu -> opt Adapter = {
   room 72
   let start = len
   let future = newfuture g
-  let h = newid g OBJ_ADAPTER
-  put RequestAdapter { cmd = CMD_INSTANCE_REQUEST_ADAPTER, instance = INSTANCE, manager = Handle { INSTANCE, 0 }, future = future, adapter = h, hasoptions = 1 } 48
+  let h = newid g ObjAdapter
+  put RequestAdapter { cmd = CmdInstanceRequestAdapter, instance = INSTANCE, manager = Handle { INSTANCE, 0 }, future = future, adapter = h, hasoptions = 1 } 48
   put AdapterOptions { backend = BACKEND_METAL } 24
   done start
   if wait g future (nowhere ()) != STATUS_SUCCESS then return None
@@ -652,7 +652,8 @@ const NOTE_TAIL int = 524288
 const WRAP int = 4294967296
 
 -- cell/gpu.h, struct gpu_note: kind, the counts, the client's stream and
--- a slot for each of the two capabilities of the answer to NOTE_QUEUE.
+-- a slot for each of the two capabilities of the answer to NoteQueue.
+-- Receive the raw kind so connect and note can diagnose unknown replies.
 type Note = rec
   kind u32,
   head u32,
@@ -661,9 +662,7 @@ type Note = rec
   mine opt cap Memory,
   theirs opt cap Memory
 
-const NOTE_QUEUE u32 = 1
-const NOTE_MOVED u32 = 2
-const NOTE_REFUSED u32 = 3
+type NoteKind = enum u32 NoteQueue#1 | NoteMoved#2 | NoteRefused#3
 
 -- cell/gpu.h, struct gpu_frame, the header before every payload, and the
 -- kinds a client sends and is sent.
@@ -728,7 +727,7 @@ fn tell g ref Gpu = {
   if g.ourhead == g.toldhead && g.theirtail - g.toldtail < NOTE_TAIL then return
   g.toldhead = g.ourhead
   g.toldtail = g.theirtail
-  if !send g.tx Note { kind = NOTE_MOVED, head = u32 (g.ourhead % WRAP), tail = u32 (g.theirtail % WRAP) } then fail "a note to the GPU's cell, which is gone"
+  if !send g.tx Note { kind = u32 NoteMoved, head = u32 (g.ourhead % WRAP), tail = u32 (g.theirtail % WRAP) } then fail "a note to the GPU's cell, which is gone"
 }
 
 -- Nothing to take: the note that is due, then a sleep until the gpu cell
@@ -741,11 +740,11 @@ fn idle g ref Gpu = {
 -- A note of the gpu cell's: how far it has written its queue and read
 -- this cell's.
 fn note g ref Gpu, n Note = {
-  if n.kind == NOTE_REFUSED then {
+  if n.kind == u32 NoteRefused then {
     print "wgpu: FAILED: the GPU's cell ended this cell's stream: GPU_GONE reason " n.head "\n"
     exit 1
   }
-  if n.kind != NOTE_MOVED then fail "a note of the GPU cell's that is not one"
+  if n.kind != u32 NoteMoved then fail "a note of the GPU cell's that is not one"
   let head = g.theirhead + (int n.head - g.theirhead % WRAP + WRAP) % WRAP
   let tail = g.ourtail + (int n.tail - g.ourtail % WRAP + WRAP) % WRAP
   if head - g.theirtail > QUEUE || head % 8 != 0 || tail > g.ourhead || tail % 8 != 0 then fail "a note of the GPU cell's that says what no reader and writer do"
@@ -882,12 +881,12 @@ fn done start int = store batch[0..FRAME_MAX] start (u64 (len - start))
 
 fn pad8 n int -> int = (n + 7) / 8 * 8
 
--- The handle of a new object of the kind OBJ_: an id released before,
+-- The handle of a new object of the object kind: an id released before,
 -- the last released first, at a generation no object of the kind had
 -- yet, which is what Dawn's server asks of an id used again; or the
 -- kind's next id, at generation 0.
-fn newid g ref Gpu, kind u32 -> Handle = {
-  let k = int kind
+fn newid g ref Gpu, kind ObjectKind -> Handle = {
+  let k = int (u32 kind)
   if spares[k] != 0 && generations[k] != UNDEFINED then {
     spares[k] = spares[k] - 1
     generations[k] = generations[k] + 1
@@ -929,12 +928,12 @@ fn wait g ref Gpu, future u64, into view byte -> u32 = {
 }
 
 -- UnregisterObjectTransfer: this side's reference to the object of the
--- kind OBJ_ is gone. The wire names the id alone, which the next object
+-- given kind is gone. The wire names the id alone, which the next object
 -- of the kind is then made under (newid).
-fn unregister g ref Gpu, kind u32, id u32 = {
+fn unregister g ref Gpu, kind ObjectKind, id u32 = {
   room 24
-  put Unregister { 24, CMD_UNREGISTER_OBJECT, kind, id, 0 } 24
-  let k = int kind
+  put Unregister { 24, CmdUnregisterObject, kind, id, 0 } 24
+  let k = int (u32 kind)
   if spares[k] < SPARES then {
     spare[k * SPARES + spares[k]] = id
     spares[k] = spares[k] + 1
@@ -972,12 +971,16 @@ fn answers g ref Gpu, p str, into view byte = {
 --
 -- Any other is not read: no call here asks for it.
 fn answer g ref Gpu, c str, into view byte = {
-  let cmd = load u32 c 8
-  if cmd == CMD_CHUNKED then {
+  if c.len < 12 then fail "an answer shorter than its command header"
+  if let cmd = decode ReplyCommand c[8..12] then dispatch g cmd c into
+}
+
+fn dispatch g ref Gpu, cmd ReplyCommand, c str, into view byte = {
+  if cmd == ReplyChunked then {
     chunk g c into
     return
   }
-  if cmd == RETURN_INSTANCE_REQUEST_ADAPTER then {
+  if cmd == ReplyInstanceRequestAdapter then {
     answered g c 72 "requestadapter"
     g.backend = 0
     if load u32 c 56 == 0 then return
@@ -986,15 +989,15 @@ fn answer g ref Gpu, c str, into view byte = {
     g.backend = load u32 c (info + 72)
     return
   }
-  if cmd == RETURN_ADAPTER_REQUEST_DEVICE then {
+  if cmd == ReplyAdapterRequestDevice then {
     answered g c 64 "requestdevice"
     return
   }
-  if cmd == RETURN_QUEUE_WORK_DONE then {
+  if cmd == ReplyQueueWorkDone then {
     answered g c 56 "onsubmittedworkdone"
     return
   }
-  if cmd == RETURN_BUFFER_MAP_ASYNC then {
+  if cmd == ReplyBufferMapAsync then {
     answered g c 64 "mapasync"
     let data = 64 + pad8 (message c 40 64).len
     let datalen = load u64 c 56
@@ -1002,17 +1005,17 @@ fn answer g ref Gpu, c str, into view byte = {
     blit into 0 c data (int datalen)
     return
   }
-  if cmd == RETURN_DEVICE_UNCAPTURED_ERROR then {
+  if cmd == ReplyDeviceUncapturedError then {
     if c.len < 40 then fail "an answer shorter than its kind"
     deliver g Error { Device { load u32 c 12 }, load u32 c 20, copy message c 24 40 }
     return
   }
-  if cmd == RETURN_DEVICE_LOGGING then {
+  if cmd == ReplyDeviceLogging then {
     if c.len < 40 then fail "an answer shorter than its kind"
     print "wgpu: device: " (message c 24 40) "\n"
     return
   }
-  if cmd == RETURN_DEVICE_LOST then {
+  if cmd == ReplyDeviceLost then {
     if c.len < 56 then fail "an answer shorter than its kind"
     if load u64 c 24 != g.lostfuture || g.lostcame then fail "a device's loss that no device here has to come"
     g.lostcame = true
@@ -1054,7 +1057,7 @@ fn chunk g ref Gpu, c str, into view byte = {
   if n > c.len - 40 then fail "a chunked command larger than its frame"
   let piece = c[40..40 + n]
   if g.chunkat == 0 then {
-    if n < 64 || int (load u64 piece 0) != total || load u32 piece 8 != RETURN_BUFFER_MAP_ASYNC then fail "a chunked answer that is not a mapped range"
+    if n < 64 || int (load u64 piece 0) != total || load u32 piece 8 != u32 ReplyBufferMapAsync then fail "a chunked answer that is not a mapped range"
     g.chunktotal = total
     g.chunkfuture = load u64 piece 24
     g.chunkstatus = load u32 piece 32
@@ -1118,14 +1121,14 @@ fn nolabel -> Str = Str { 0, WHOLE_SIZE }
 
 -- A method's command with no more than the object: BufferUnmapTransfer,
 -- ComputePassEncoderEndTransfer.
-type Head = rec size u64, cmd u32, self u32
+type Head = rec size u64, cmd Command, self u32
 
 -- A command that makes an object from a descriptor that follows it:
 -- DeviceCreateShaderModuleTransfer, DeviceCreateComputePipelineTransfer,
 -- DeviceCreateBindGroupTransfer, and DeviceGetQueueTransfer with none.
 type Make = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   result Handle
 
@@ -1134,7 +1137,7 @@ type Make = rec
 -- CommandEncoderBeginComputePassTransfer, CommandEncoderFinishTransfer.
 type MakeDefault = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   hasdescriptor u32,
   result Handle,
@@ -1144,7 +1147,7 @@ type MakeDefault = rec
 -- QueueOnSubmittedWorkDoneTransfer.
 type Ask = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   manager Handle,
   future u64
@@ -1152,7 +1155,7 @@ type Ask = rec
 -- InstanceRequestAdapterTransfer.
 type RequestAdapter = rec
   size u64,
-  cmd u32,
+  cmd Command,
   instance u32,
   manager Handle,
   future u64,
@@ -1173,7 +1176,7 @@ type AdapterOptions = rec
 -- loss answers.
 type RequestDevice = rec
   size u64,
-  cmd u32,
+  cmd Command,
   adapter u32,
   manager Handle,
   future u64,
@@ -1199,7 +1202,7 @@ type Labelled = rec next u32, pad u32, label Str
 -- service, which copies a mapping's bytes into the answer, says nothing.
 type CreateBuffer = rec
   size u64,
-  cmd u32,
+  cmd Command,
   device u32,
   result Handle,
   readhandle u64,
@@ -1241,7 +1244,7 @@ type Stage = rec
 -- RenderPipelineGetBindGroupLayoutTransfer.
 type GetBindGroupLayout = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   index u32,
   result Handle,
@@ -1270,7 +1273,7 @@ type BindGroupEntryDesc = rec
 -- ComputePassEncoderSetPipelineTransfer.
 type SetPipeline = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   pipeline u32,
   pad u32
@@ -1278,7 +1281,7 @@ type SetPipeline = rec
 -- ComputePassEncoderSetBindGroupTransfer, with no dynamic offsets.
 type SetBindGroup = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   index u32,
   group u32,
@@ -1287,7 +1290,7 @@ type SetBindGroup = rec
 -- ComputePassEncoderDispatchWorkgroupsTransfer.
 type Dispatch = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   x u32,
   y u32,
@@ -1297,7 +1300,7 @@ type Dispatch = rec
 -- CommandEncoderCopyBufferToBufferTransfer.
 type CopyBufferToBuffer = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   source u32,
   pad u32,
@@ -1310,14 +1313,14 @@ type CopyBufferToBuffer = rec
 -- QueueSubmitTransfer: the command buffers' ids follow it.
 type Submit = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   count u64
 
 -- QueueWriteBufferTransfer: the data follows it.
 type WriteBuffer = rec
   size u64,
-  cmd u32,
+  cmd Command,
   queue u32,
   buffer u32,
   pad u32,
@@ -1327,7 +1330,7 @@ type WriteBuffer = rec
 -- BufferMapAsyncTransfer.
 type MapAsync = rec
   size u64,
-  cmd u32,
+  cmd Command,
   buffer u32,
   manager Handle,
   future u64,
@@ -1338,8 +1341,8 @@ type MapAsync = rec
 -- UnregisterObjectTransfer.
 type Unregister = rec
   size u64,
-  cmd u32,
-  kind u32,
+  cmd Command,
+  kind ObjectKind,
   id u32,
   pad u32
 
@@ -1495,7 +1498,7 @@ type ColorAttachmentDesc = rec
 -- RenderPassEncoderSetVertexBufferTransfer.
 type SetVertexBuffer = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   slot u32,
   buffer u32,
@@ -1505,7 +1508,7 @@ type SetVertexBuffer = rec
 -- RenderPassEncoderDrawTransfer.
 type Draw = rec
   size u64,
-  cmd u32,
+  cmd Command,
   self u32,
   vertexcount u32,
   instancecount u32,
@@ -1532,7 +1535,7 @@ type CopyBufferDesc = rec
 -- that follows it; the data comes next.
 type WriteTexture = rec
   size u64,
-  cmd u32,
+  cmd Command,
   queue u32,
   datasize u64,
   destination CopyTextureDesc
@@ -1563,83 +1566,19 @@ type SurfaceConfigDesc = rec
 -- configured with and the texture's handle.
 type GetCurrentTexture = rec
   size u64,
-  cmd u32,
+  cmd Command,
   surface u32,
   device u32,
   texture Handle
 
 -- The commands' numbers, WireCmd, counted from ChunkedCommand at 0.
-const CMD_CHUNKED u32 = 0
-
-const CMD_ADAPTER_REQUEST_DEVICE u32 = 1
-const CMD_BUFFER_MAP_ASYNC u32 = 6
-const CMD_BUFFER_UNMAP u32 = 8
-const CMD_COMMAND_ENCODER_BEGIN_COMPUTE_PASS u32 = 11
-const CMD_COMMAND_ENCODER_BEGIN_RENDER_PASS u32 = 12
-const CMD_COMMAND_ENCODER_COPY_BUFFER_TO_BUFFER u32 = 14
-const CMD_COMMAND_ENCODER_COPY_TEXTURE_TO_BUFFER u32 = 16
-const CMD_COMMAND_ENCODER_FINISH u32 = 18
-const CMD_COMPUTE_PASS_ENCODER_DISPATCH_WORKGROUPS u32 = 27
-const CMD_COMPUTE_PASS_ENCODER_END u32 = 29
-const CMD_COMPUTE_PASS_ENCODER_SET_BIND_GROUP u32 = 33
-const CMD_COMPUTE_PASS_ENCODER_SET_PIPELINE u32 = 36
-const CMD_COMPUTE_PIPELINE_GET_BIND_GROUP_LAYOUT u32 = 39
-const CMD_DEVICE_CREATE_BIND_GROUP u32 = 41
-const CMD_DEVICE_CREATE_BIND_GROUP_LAYOUT u32 = 42
-const CMD_DEVICE_CREATE_BUFFER u32 = 43
-const CMD_DEVICE_CREATE_COMMAND_ENCODER u32 = 44
-const CMD_DEVICE_CREATE_COMPUTE_PIPELINE u32 = 45
-const CMD_DEVICE_CREATE_PIPELINE_LAYOUT u32 = 52
-const CMD_DEVICE_CREATE_RENDER_PIPELINE u32 = 55
-const CMD_DEVICE_CREATE_SHADER_MODULE u32 = 59
-const CMD_DEVICE_CREATE_TEXTURE u32 = 60
-const CMD_DEVICE_DESTROY u32 = 61
-const CMD_DEVICE_GET_QUEUE u32 = 63
-const CMD_INSTANCE_REQUEST_ADAPTER u32 = 75
-const CMD_QUEUE_ON_SUBMITTED_WORK_DONE u32 = 81
-const CMD_QUEUE_SUBMIT u32 = 83
-const CMD_QUEUE_WRITE_BUFFER u32 = 84
-const CMD_QUEUE_WRITE_TEXTURE u32 = 86
-const CMD_RENDER_PASS_ENCODER_DRAW u32 = 105
-const CMD_RENDER_PASS_ENCODER_END u32 = 109
-const CMD_RENDER_PASS_ENCODER_SET_BIND_GROUP u32 = 118
-const CMD_RENDER_PASS_ENCODER_SET_PIPELINE u32 = 123
-const CMD_RENDER_PASS_ENCODER_SET_VERTEX_BUFFER u32 = 127
-const CMD_RENDER_PIPELINE_GET_BIND_GROUP_LAYOUT u32 = 130
-const CMD_SURFACE_CONFIGURE u32 = 139
-const CMD_SURFACE_GET_CURRENT_TEXTURE u32 = 140
-const CMD_SURFACE_PRESENT u32 = 141
-const CMD_TEXTURE_CREATE_VIEW u32 = 146
-const CMD_UNREGISTER_OBJECT u32 = 152
+type Command = enum u32 CmdChunked#0 | CmdAdapterRequestDevice#1 | CmdBufferMapAsync#6 | CmdBufferUnmap#8 | CmdCommandEncoderBeginComputePass#11 | CmdCommandEncoderBeginRenderPass#12 | CmdCommandEncoderCopyBufferToBuffer#14 | CmdCommandEncoderCopyTextureToBuffer#16 | CmdCommandEncoderFinish#18 | CmdComputePassEncoderDispatchWorkgroups#27 | CmdComputePassEncoderEnd#29 | CmdComputePassEncoderSetBindGroup#33 | CmdComputePassEncoderSetPipeline#36 | CmdComputePipelineGetBindGroupLayout#39 | CmdDeviceCreateBindGroup#41 | CmdDeviceCreateBindGroupLayout#42 | CmdDeviceCreateBuffer#43 | CmdDeviceCreateCommandEncoder#44 | CmdDeviceCreateComputePipeline#45 | CmdDeviceCreatePipelineLayout#52 | CmdDeviceCreateRenderPipeline#55 | CmdDeviceCreateShaderModule#59 | CmdDeviceCreateTexture#60 | CmdDeviceDestroy#61 | CmdDeviceGetQueue#63 | CmdInstanceRequestAdapter#75 | CmdQueueOnSubmittedWorkDone#81 | CmdQueueSubmit#83 | CmdQueueWriteBuffer#84 | CmdQueueWriteTexture#86 | CmdRenderPassEncoderDraw#105 | CmdRenderPassEncoderEnd#109 | CmdRenderPassEncoderSetBindGroup#118 | CmdRenderPassEncoderSetPipeline#123 | CmdRenderPassEncoderSetVertexBuffer#127 | CmdRenderPipelineGetBindGroupLayout#130 | CmdSurfaceConfigure#139 | CmdSurfaceGetCurrentTexture#140 | CmdSurfacePresent#141 | CmdTextureCreateView#146 | CmdUnregisterObject#152
 
 -- The return commands' numbers, the same count.
-const RETURN_ADAPTER_REQUEST_DEVICE u32 = 153
-
-const RETURN_BUFFER_MAP_ASYNC u32 = 154
-const RETURN_DEVICE_LOGGING u32 = 157
-const RETURN_DEVICE_LOST u32 = 158
-const RETURN_DEVICE_UNCAPTURED_ERROR u32 = 160
-const RETURN_INSTANCE_REQUEST_ADAPTER u32 = 161
-const RETURN_QUEUE_WORK_DONE u32 = 162
+type ReplyCommand = enum u32 ReplyChunked#0 | ReplyAdapterRequestDevice#153 | ReplyBufferMapAsync#154 | ReplyDeviceLogging#157 | ReplyDeviceLost#158 | ReplyDeviceUncapturedError#160 | ReplyInstanceRequestAdapter#161 | ReplyQueueWorkDone#162
 
 -- The wire's ObjectType, for an id's kind and for release.
-const OBJ_ADAPTER u32 = 0
-
-const OBJ_BIND_GROUP u32 = 1
-const OBJ_BIND_GROUP_LAYOUT u32 = 2
-const OBJ_BUFFER u32 = 3
-const OBJ_COMMAND_BUFFER u32 = 4
-const OBJ_COMMAND_ENCODER u32 = 5
-const OBJ_COMPUTE_PIPELINE u32 = 6
-const OBJ_DEVICE u32 = 7
-const OBJ_PIPELINE_LAYOUT u32 = 10
-const OBJ_QUEUE u32 = 12
-const OBJ_RENDER_PIPELINE u32 = 14
-const OBJ_SHADER_MODULE u32 = 17
-const OBJ_TEXTURE u32 = 20
-const OBJ_TEXTURE_VIEW u32 = 21
-const OBJ_COMPUTE_PASS_ENCODER u32 = 22
-const OBJ_RENDER_PASS_ENCODER u32 = 24
+type ObjectKind = enum u32 ObjAdapter#0 | ObjBindGroup#1 | ObjBindGroupLayout#2 | ObjBuffer#3 | ObjCommandBuffer#4 | ObjCommandEncoder#5 | ObjComputePipeline#6 | ObjDevice#7 | ObjPipelineLayout#10 | ObjQueue#12 | ObjRenderPipeline#14 | ObjShaderModule#17 | ObjTexture#20 | ObjTextureView#21 | ObjComputePassEncoder#22 | ObjRenderPassEncoder#24
 
 -- webgpu.h's values: the WGSL source's sType, and the success every
 -- status has as 1.

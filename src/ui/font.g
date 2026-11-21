@@ -26,8 +26,8 @@ fn send ch wchan scene.Msg -> arr 32 byte = {
   let px = try map obj
   atlas px
   let hash = sha256 px[0..BYTES]
-  let r = scene.Resource { kind = scene.RESOURCE_FONT, w = u32 W, h = u32 CELLH, cellw = u32 CELLW, cellh = u32 CELLH, first = 32, count = 95, size = u64 BYTES, hash = hash }
-  try sendraw ch (encode scene.Up { kind = scene.KIND_RESOURCE, resource = r, tag = 1 }) (Some obj)
+  let r = scene.Resource { kind = scene.FontResource, w = u32 W, h = u32 CELLH, cellw = u32 CELLW, cellh = u32 CELLH, first = 32, count = 95, size = u64 BYTES, hash = hash }
+  try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }
 

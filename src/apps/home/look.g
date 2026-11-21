@@ -48,7 +48,7 @@ const GAP int = 8
 -- A pressable row keyed k, 24 high, its content indent in from its left:
 -- open, the caller closes it. Black when focused, grey when on the path.
 fn row k int, indent int, focused bool, onpath bool -> ui.Press = {
-  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = ROW, padx = 8, pady = 4, gap = GAP, across = ui.CENTER }
+  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = ROW, padx = 8, pady = 4, gap = GAP, across = ui.Center }
   if indent > 0 then ui.box ui.Box { w = indent }
   if focused then ui.paint BLACK else if onpath then ui.paint PATH
   p
@@ -58,19 +58,19 @@ fn row k int, indent int, focused bool, onpath bool -> ui.Press = {
 fn ink focused bool -> u32 = if focused then WHITE else BLACK
 
 -- The small dot that says a node or a thread has changes.
-fn dot focused bool = ui.icon ui.icons.BREADCRUMB focused
+fn dot focused bool = ui.icon ui.icons.Breadcrumb focused
 
 -- An icon's place left empty: a chevron's, on a row without one.
 fn blank = ui.box ui.Box { w = ICON, h = ICON }
 
 -- The icon of an entry's kind.
-fn kindicon kind int -> int = if kind == data.NS then ui.icons.FOLDER else if kind == data.APP then ui.icons.CIRCLE else if kind == data.FN then ui.icons.FN else if kind == data.PERSIST then ui.icons.PILL else ui.icons.TABLE_1D
+fn kindicon kind data.EntryKind -> ui.icons.Icon = if kind == data.Namespace then ui.icons.Folder else if kind == data.Program then ui.icons.Circle else if kind == data.Function then ui.icons.Fn else if kind == data.Persistent then ui.icons.Pill else ui.icons.Table1d
 
 -- ---- Sections ----
 
 -- A section's title and, when n >= 0, its count beside it in grey.
 fn title s str, n int = {
-  ui.open ui.Box { row = true, h = ROW, gap = GAP, across = ui.CENTER }
+  ui.open ui.Box { row = true, h = ROW, gap = GAP, across = ui.Center }
   ui.text s BLACK
   if n >= 0 then ui.text (num "" n) GREY
   ui.close ()
@@ -78,11 +78,11 @@ fn title s str, n int = {
 
 -- A key and its value on a line, the value at keyw from the line's start.
 fn kv key str, value str, keyw int, keycolor u32 = {
-  ui.open ui.Box { row = true, w = ui.FILL, h = ROW, across = ui.CENTER }
+  ui.open ui.Box { row = true, w = ui.FILL, h = ROW, across = ui.Center }
   ui.open ui.Box { w = keyw }
   ui.text key keycolor
   ui.close ()
-  ui.cut value BLACK ui.START
+  ui.cut value BLACK ui.Start
   ui.close ()
 }
 
@@ -105,7 +105,7 @@ fn link k int, s str, color u32 -> bool = {
 -- black border a unit wide. True when clicked.
 fn button k int, s str, filled bool -> bool = {
   let p = ui.press k ui.Box { h = ROW, pad = 1, color = BLACK }
-  ui.open ui.Box { row = true, h = ui.FILL, padx = 7, across = ui.CENTER, color = (if filled then BLACK else WHITE) }
+  ui.open ui.Box { row = true, h = ui.FILL, padx = 7, across = ui.Center, color = (if filled then BLACK else WHITE) }
   ui.text s (if filled then WHITE else BLACK)
   ui.close ()
   ui.close ()
@@ -117,7 +117,7 @@ fn button k int, s str, filled bool -> bool = {
 -- clicked.
 fn darkbutton k int, s str, filled bool -> bool = {
   let p = ui.press k ui.Box { h = ROW, pad = 1, color = WHITE }
-  ui.open ui.Box { row = true, h = ui.FILL, padx = 7, across = ui.CENTER, color = (if filled then WHITE else DARKGREY) }
+  ui.open ui.Box { row = true, h = ui.FILL, padx = 7, across = ui.Center, color = (if filled then WHITE else DARKGREY) }
   ui.text s (if filled then BLACK else WHITE)
   ui.close ()
   ui.close ()
@@ -128,7 +128,7 @@ fn darkbutton k int, s str, filled bool -> bool = {
 -- at the right, light grey with black text; an agent's at the left, dark
 -- grey with white text.
 fn bubble s str, mine bool, widest int = {
-  ui.open ui.Box { row = true, w = ui.FILL, along = (if mine then ui.END else ui.START) }
+  ui.open ui.Box { row = true, w = ui.FILL, along = (if mine then ui.End else ui.Start) }
   var longest = 0
   var line = 0
   for c in s {
@@ -143,7 +143,7 @@ fn bubble s str, mine bool, widest int = {
 
 -- A grey line centred across the open box.
 fn note s str = {
-  ui.open ui.Box { row = true, w = ui.FILL, along = ui.CENTER }
+  ui.open ui.Box { row = true, w = ui.FILL, along = ui.Center }
   ui.text s GREY
   ui.close ()
 }

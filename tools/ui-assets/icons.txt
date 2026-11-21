@@ -1,7 +1,6 @@
 # The design's icons in tools/ui-assets/icons.png: a name and the top-left
 # corner of its 16 by 16 cell. The order is the atlas's and the indices'
-# of src/ui/icons.g; a name becomes the constant in upper case with "_"
-# for "-", and "•••" is MORE.
+# of ui.icons.Icon. Hyphenated names become PascalCase, and "•••" is More.
 placeholder 16 16
 volume 48 16
 disk-drive 80 16

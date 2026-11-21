@@ -19,7 +19,7 @@ fn view mw int = {
   ui.open ui.Box { w = ui.FILL, h = ui.FILL, color = look.WHITE }
   columns mw
   ui.box ui.Box { w = ui.FILL, h = 1, color = look.RULE }
-  if selected == NODE then nodeview path[depth - 1] mw else {
+  if selected == PageNode then nodeview path[depth - 1] mw else {
     ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true }
     if onconcluded then concludedpage () else threadpage current
     ui.close ()
@@ -60,7 +60,7 @@ fn columns mw int = {
     concludedcolumn ()
     closecolumn ()
   }
-  if names && data.live && data.rootlisted == data.REFUSED then empty (look.max COLUMNW (mw - 2 * COLUMNW)) else if names then {
+  if names && data.live && data.rootlisted == data.Refused then empty (look.max COLUMNW (mw - 2 * COLUMNW)) else if names then {
     for k in 0..levels {
       opencolumn (10 + k) (k == levels - 1)
       column k
@@ -109,10 +109,10 @@ fn threadcolumn = {
       ui.reveal ()
       bringrow = false
     }
-    ui.icon ui.icons.CHECKMARK focused
+    ui.icon ui.icons.Checkmark focused
     ui.text "Concluded Threads" (look.ink focused)
-    ui.cut (look.num "" n) (if focused then look.WHITE else look.GREY) ui.END
-    ui.icon ui.icons.CHEVRON_RIGHT focused
+    ui.cut (look.num "" n) (if focused then look.WHITE else look.GREY) ui.End
+    ui.icon ui.icons.ChevronRight focused
     ui.close ()
   }
   ui.box ui.Box { h = 8 }
@@ -142,16 +142,16 @@ fn threadrow t int, here bool = {
   if p.held || p.clicked then ui.letgo ()
   if p.clicked then {
     pickthread t
-    choose SOURCE
+    choose PageSource
   }
   if focused && bringrow then {
     ui.reveal ()
     bringrow = false
   }
-  ui.icon (if th.state == data.BRANCH then ui.icons.BRANCH else ui.icons.THINGS) focused
-  ui.cut th.name (look.ink focused) ui.START
+  ui.icon (if th.state == data.BRANCH then ui.icons.Branch else ui.icons.Things) focused
+  ui.cut th.name (look.ink focused) ui.Start
   if th.state == data.OPEN && data.changecount t > 0 then look.dot focused
-  ui.icon ui.icons.CHEVRON_RIGHT focused
+  ui.icon ui.icons.ChevronRight focused
   ui.close ()
 }
 
@@ -188,7 +188,7 @@ fn keys = {
 
 fn left = {
   if depth > 1 then pick (depth - 2) path[depth - 2] else if depth == 1 then {
-    choose SOURCE
+    choose PageSource
     bykey ()
   } else if concluded && !onconcluded then {
     onconcluded = true
@@ -201,7 +201,7 @@ fn right = {
     for t in 0..data.threads.len {
       if isconcluded t then {
         pickthread t
-        choose SOURCE
+        choose PageSource
         bykey ()
         return
       }
@@ -303,7 +303,7 @@ fn stepthread down bool = {
   if sel < 0 || to < 0 || to >= n then return
   if order[to] < 0 then pickconcluded () else {
     pickthread order[to]
-    choose SOURCE
+    choose PageSource
   }
   bykey ()
 }
@@ -330,7 +330,7 @@ fn pick level int, e int = {
 -- listed, w wide: an empty graph, whose main has no commit, says how to
 -- fill it; otherwise what the source cell or the gateway said.
 fn empty w int = {
-  ui.open ui.Box { w = w, h = ui.FILL, padx = 16, pady = 24, gap = 8, along = ui.CENTER }
+  ui.open ui.Box { w = w, h = ui.FILL, padx = 16, pady = 24, gap = 8, along = ui.Center }
   if contains data.rootproblem "no session, ref or commit is named main" then {
     look.note "The source graph is empty: nothing was imported into it."
     look.note "garden src import src fills it from a repository's src/."
@@ -350,7 +350,7 @@ fn contains s str, part str -> bool = {
   false
 }
 
-fn isns e int -> bool = data.entries[e].kind == data.NS || data.entries[e].kind == data.APP
+fn isns e int -> bool = data.entries[e].kind == data.Namespace || data.entries[e].kind == data.Program
 
 -- A window is at most 4,096 elements and 4,096 scene nodes (ui), and what
 -- is described last is what does not fit: the thread panel and its
@@ -397,9 +397,9 @@ fn entryrow level int, e int = {
   }
   ui.icon (look.kindicon data.entries[e].kind) focused
   ui.text data.entries[e].name (look.ink focused)
-  ui.cut data.entries[e].sig (if focused then look.WHITE else look.GREY) ui.START
+  ui.cut data.entries[e].sig (if focused then look.WHITE else look.GREY) ui.Start
   if data.threads[current].state == data.OPEN && data.changed current e then look.dot focused
-  if isns e then ui.icon ui.icons.CHEVRON_RIGHT focused
+  if isns e then ui.icon ui.icons.ChevronRight focused
   ui.close ()
 }
 
@@ -418,7 +418,7 @@ fn threadpage t int = {
   let n = data.changecount t
   look.pane 8
   ui.text th.name look.BLACK
-  ui.para (if th.state == data.OPEN && n == 0 then if data.live && data.diffs[t] == data.REFUSED then "This thread's changes could not be read." else "No changes yet." else th.summary) look.BLACK
+  ui.para (if th.state == data.OPEN && n == 0 then if data.live && data.diffs[t] == data.Refused then "This thread's changes could not be read." else "No changes yet." else th.summary) look.BLACK
   ui.open ui.Box { w = ui.FILL }
   if sh.source.len > 0 then look.kv "Source" (look.short sh.source) 63 look.GREY
   if t == data.MAIN then look.kv "Stable" (stable ()) 63 look.GREY else if th.state != data.BRANCH then look.kv "From" th.origin 63 look.GREY
@@ -453,14 +453,14 @@ fn landed = {
   for k in 0..n {
     let t = data.landed[n - 1 - k]
     if t < 0 || t >= data.threads.len then continue
-    ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.CENTER }
-    ui.icon ui.icons.THINGS false
+    ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.Center }
+    ui.icon ui.icons.Things false
     if look.link (t + 1) data.threads[t].name look.BLACK then pickthread t
-    ui.cut data.shown[t].time look.GREY ui.END
+    ui.cut data.shown[t].time look.GREY ui.End
     ui.close ()
-    ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.CENTER }
+    ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.Center }
     look.blank ()
-    ui.cut data.threads[t].summary look.GREY ui.START
+    ui.cut data.threads[t].summary look.GREY ui.Start
     ui.close ()
   }
   ui.box ui.Box { h = 12 }
@@ -491,10 +491,10 @@ fn changelist t int, n int = {
   look.title "Changes" n
   for c in 0..data.nchanges {
     if data.changes[c].thread == t then {
-      ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.CENTER }
+      ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.Center }
       ui.icon (look.kindicon (data.changekind c)) false
       if data.same data.changes[c].name data.ROOTNAME then ui.text data.ROOTNAME look.BLACK else if look.link (c + 1) (look.path data.changes[c].name) look.BLACK then gonode data.changes[c].name
-      ui.cut (lines c) look.GREY ui.END
+      ui.cut (lines c) look.GREY ui.End
       ui.close ()
     }
   }
@@ -530,7 +530,7 @@ fn changelist t int, n int = {
 -- while that is being asked.
 fn unmerged t int = {
   ui.box ui.Box { h = 8 }
-  if data.compared[t] == data.FILLED then ui.para "Uncommitted edits in this thread's session: Merge lands what is committed, so it waits until the agent commits them." look.GREY else if data.compared[t] == data.REFUSED then ui.para "Whether this thread's session holds uncommitted edits could not be read." look.GREY
+  if data.compared[t] == data.Filled then ui.para "Uncommitted edits in this thread's session: Merge lands what is committed, so it waits until the agent commits them." look.GREY else if data.compared[t] == data.Refused then ui.para "Whether this thread's session holds uncommitted edits could not be read." look.GREY
 }
 
 -- What change c did to its node's lines: "+1 -1", or "new", or
@@ -550,7 +550,7 @@ fn lines c int -> buffer 64 byte = {
 -- the graph whether the two differ.
 fn stable -> buffer 64 byte = {
   if !data.live then return if data.shown[data.MAIN].behind == 0 then look.words "up to date" else look.num2 data.shown[data.MAIN].behind " commits behind"
-  if data.diffs[data.STABLE] != data.FILLED then return look.words ""
+  if data.diffs[data.STABLE] != data.Filled then return look.words ""
   if !data.hasref[data.STABLE] then return look.words "never promoted"
   if data.changecount data.STABLE > 0 then look.words "behind main" else look.words "up to date"
 }
@@ -561,12 +561,12 @@ fn runrow c int, bymachine bool = {
   let cell = data.cells[c]
   let p = look.row (100000 + cell.id) 0 false false
   if p.clicked then selectcell cell.id
-  ui.icon ui.icons.CIRCLE false
+  ui.icon ui.icons.Circle false
   ui.open ui.Box { w = ui.fill 3 }
-  ui.cut (if bymachine then data.machines[cell.machine].name else cell.label) look.BLACK ui.START
+  ui.cut (if bymachine then data.machines[cell.machine].name else cell.label) look.BLACK ui.Start
   ui.close ()
   ui.open ui.Box { w = ui.fill 2 }
-  ui.cut (if bymachine then cell.follows else data.machines[cell.machine].name) look.GREY (if bymachine then ui.END else ui.START)
+  ui.cut (if bymachine then cell.follows else data.machines[cell.machine].name) look.GREY (if bymachine then ui.End else ui.Start)
   ui.close ()
   ui.close ()
 }
@@ -628,7 +628,7 @@ fn nodepage e int, w int = {
         if p.clicked then selectnode depth d
         ui.icon (look.kindicon data.entries[d].kind) false
         ui.text data.entries[d].name look.BLACK
-        ui.cut data.entries[d].sig look.GREY ui.START
+        ui.cut data.entries[d].sig look.GREY ui.Start
         ui.close ()
       }
     }
@@ -665,7 +665,7 @@ const LINEHEIGHT int = 16
 -- namespace has none and no edges.
 fn inspector e int = {
   let entry = data.entries[e]
-  let isfn = entry.kind == data.FN && entry.program.len > 0
+  let isfn = entry.kind == data.Function && entry.program.len > 0
   if entry.source.len > 0 || isfn then {
     ui.open ui.Box { w = ui.FILL, padx = 16, pady = 16 }
     if entry.source.len > 0 then look.kv "Source" (look.short entry.source) 72 look.BLACK
@@ -673,8 +673,8 @@ fn inspector e int = {
     ui.close ()
   }
   ui.open ui.Box { w = ui.FILL, padx = 8, pady = 8, gap = 12 }
-  if !isns e then edgelist e data.REFERS "Refers to"
-  if !data.live || !isns e then edgelist e data.REFERRED "Referred to by"
+  if !isns e then edgelist e data.RefersTo "Refers to"
+  if !data.live || !isns e then edgelist e data.ReferredBy "Referred to by"
   if programof e >= 0 then running e
   ui.close ()
 }
@@ -697,7 +697,7 @@ fn running e int = {
   heading "Running" n
   for c in 0..data.ncells {
     if data.same data.cells[c].program full then {
-      ui.open ui.Box { row = true, w = ui.FILL, gap = look.GAP, across = ui.CENTER }
+      ui.open ui.Box { row = true, w = ui.FILL, gap = look.GAP, across = ui.Center }
       ui.open ui.Box { w = ui.FILL }
       runrow c true
       ui.close ()
@@ -709,13 +709,13 @@ fn running e int = {
     }
   }
   ui.open ui.Box { w = ui.FILL, padx = 8, pady = 8, gap = 4 }
-  if state == data.RUNASKED || state == data.RUNBUILDING then ui.text "Building..." look.GREY else if data.runout () then ui.text "Another program is being built..." look.GREY else if look.button 7001 "Run" true then {
+  if state == data.RunAsked || state == data.RunBuilding then ui.text "Building..." look.GREY else if data.runout () then ui.text "Another program is being built..." look.GREY else if look.button 7001 "Run" true then {
     data.run full data.listedat
     ui.again ()
   }
-  if state == data.RUNFAILED then ui.para data.runtext look.GREY
-  if state == data.RUNBUSY then ui.para "A run asked for earlier is still being built: press Run again once it has started or failed." look.GREY
-  if state == data.RUNNOSERVICE then ui.para "Running needs Garden.app's agent service, which runs beside an instance that garden boot or Garden.app started: this one has none." look.GREY
+  if state == data.RunFailed then ui.para data.runtext look.GREY
+  if state == data.RunBusy then ui.para "A run asked for earlier is still being built: press Run again once it has started or failed." look.GREY
+  if state == data.RunNoService then ui.para "Running needs Garden.app's agent service, which runs beside an instance that garden boot or Garden.app started: this one has none." look.GREY
   ui.close ()
   ui.close ()
 }
@@ -729,9 +729,9 @@ fn heading s str, n int = {
 
 -- The program entry e is or is the main of: a namespace with a main, or -1.
 fn programof e int -> int = {
-  if data.entries[e].kind == data.APP then return e
+  if data.entries[e].kind == data.Program then return e
   let up = data.entries[e].parent
-  if data.entries[e].kind == data.FN && data.same data.entries[e].name "main" && up >= 0 && data.entries[up].kind == data.APP then return up
+  if data.entries[e].kind == data.Function && data.same data.entries[e].name "main" && up >= 0 && data.entries[up].kind == data.Program then return up
   -1
 }
 
@@ -778,7 +778,7 @@ fn codeline s str, base int, cols int = {
   loop {
     let room = if a == 0 then cols else cols - hang
     let b = if s.len - a <= room then s.len else breakat s a room (if a == 0 then lead else 0)
-    ui.open ui.Box { row = true, h = LINEHEIGHT, across = ui.CENTER }
+    ui.open ui.Box { row = true, h = LINEHEIGHT, across = ui.Center }
     if a > 0 then ui.box ui.Box { w = hang * ui.font.CELLW }
     codepiece s a b base
     ui.close ()
@@ -855,7 +855,7 @@ fn linked word str -> int = {
   if word.len == 0 || word[0] == 46 then return -1
   var found = -1
   for r in 0..data.nrefs {
-    if data.refs[r].dir == data.REFERS && endsat data.refs[r].name word then {
+    if data.refs[r].dir == data.RefersTo && endsat data.refs[r].name word then {
       if found >= 0 && !data.same data.refs[found].name data.refs[r].name then return -1
       if found < 0 then found = r
     }
@@ -887,7 +887,7 @@ fn space full str -> str = {
 -- end's kind and name, and its namespace in grey when that is not e's,
 -- at most WHEREW wide, the name taking the rest; each cut with "..."
 -- where it is longer. Pressed, a row goes to that node.
-fn edgelist e int, dir int, title str = {
+fn edgelist e int, dir data.Direction, title str = {
   var n = 0
   for r in 0..data.nrefs { if data.refs[r].dir == dir then n = n + 1 }
   ui.open ui.Box { w = ui.FILL }
@@ -895,15 +895,15 @@ fn edgelist e int, dir int, title str = {
   let home = data.fullname (if data.entries[e].parent >= 0 then data.entries[e].parent else e)
   for r in 0..data.nrefs {
     if data.refs[r].dir == dir then {
-      let p = look.row (dir * 100 + r + 1) 0 false false
+      let p = look.row (int (u32 dir) * 100 + r + 1) 0 false false
       if p.clicked then gonode data.refs[r].name
       ui.icon (look.kindicon data.refs[r].kind) false
       let ns = space data.refs[r].name
-      ui.cut (last data.refs[r].name) look.BLACK ui.START
+      ui.cut (last data.refs[r].name) look.BLACK ui.Start
       if !data.same ns home then {
         let where = look.path ns
         ui.open ui.Box { w = look.min (where.len * ui.font.CELLW) WHEREW }
-        ui.cut where look.GREY ui.END
+        ui.cut where look.GREY ui.End
         ui.close ()
       }
       ui.close ()

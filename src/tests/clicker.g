@@ -22,11 +22,11 @@ fn main = {
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
   let out, inbox = endpoint scene.Msg
-  try sendraw out (encode scene.Up { kind = scene.KIND_RING, tag = 1 }) (Some ring)
-  try send out (encode scene.Up { kind = scene.KIND_INFO })
+  try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
+  try send out (encode scene.Up { kind = scene.MsgInfo })
   let reply = try recv inbox
   let info = try decode scene.Info reply
-  if info.kind != scene.KIND_INFO then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n"
+  if info.kind != scene.MsgInfo then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n"
   font = scene.sendfont (clone out)
   scene.put bytes scene.Node { id = BACKGROUND_ID, kind = scene.Rect, w = info.w, h = info.h, color = BACKGROUND } ""
   for i in 0..RECTS { rect bytes i }
@@ -34,15 +34,16 @@ fn main = {
   if info.period == 0 then panic "clicker: FAILED: a period of zero\n"
   let frames = int ((4000000000 + info.period / 2) / info.period)
   for f in 0..frames {
-    try send out (encode scene.Up { kind = scene.KIND_PRESENT })
+    try send out (encode scene.Up { kind = scene.MsgPresent })
     loop {
       let m = try recv inbox
-      let kind = load u32 m 0
-      if kind == scene.KIND_FRAME then {
-        scene.tail = int (try decode scene.Frame m).tail
-        break
+      if let kind = scene.kind m then {
+        if kind == scene.MsgFrame then {
+          scene.tail = int (try decode scene.Frame m).tail
+          break
+        }
+        if kind == scene.MsgPointer then pointer bytes (try decode scene.Pointer m) else if kind == scene.MsgKey then key (try decode scene.Key m) else if kind == scene.MsgRefused then panic "clicker: FAILED: the compositor refused something\n"
       }
-      if kind == scene.KIND_POINTER then pointer bytes (try decode scene.Pointer m) else if kind == scene.KIND_KEY then key (try decode scene.Key m) else if kind == scene.KIND_REFUSED then panic "clicker: FAILED: the compositor refused something\n"
     }
   }
   print CLICKER pointers " pointer messages, " keys " key messages; on:"
@@ -74,10 +75,10 @@ fn pointer ring view byte, p scene.Pointer = {
   if pointers == 0 then first = p.time
   pointers = pointers + 1
   print CLICKER "pointer " (what p.what) " node " p.node " at " p.x "," p.y
-  if p.what == scene.POINTER_DOWN || p.what == scene.POINTER_UP then print " button " p.button
-  if p.what == scene.POINTER_WHEEL then print " units " p.value
+  if p.what == scene.PointerDown || p.what == scene.PointerUp then print " button " p.button
+  if p.what == scene.PointerWheel then print " units " p.value
   print ", t " (p.time / 1000000) " ms\n"
-  if p.what == scene.POINTER_DOWN && p.button == scene.BUTTON_LEFT && p.node >= FIRST_RECT && p.node < FIRST_RECT + u32 RECTS then {
+  if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT && p.node >= FIRST_RECT && p.node < FIRST_RECT + u32 RECTS then {
     let i = int (p.node - FIRST_RECT)
     on[i] = !on[i]
     rect ring i
@@ -125,8 +126,8 @@ fn digits t ref buffer 64 byte, v int = {
 
 -- The words printed for a pointer message's kind and a key's value.
 
-fn what w u32 -> str = if w == scene.POINTER_ENTER then "enter" else if w == scene.POINTER_LEAVE then "leave" else if w == scene.POINTER_MOVE then "move" else if w == scene.POINTER_DOWN then "down" else if w == scene.POINTER_UP then "up" else if w == scene.POINTER_WHEEL then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n"
-fn keyword v u32 -> str = if v == scene.KEY_DOWN then " down" else if v == scene.KEY_UP then " up" else " repeat"
+fn what w scene.PointerAction -> str = if w == scene.PointerEnter then "enter" else if w == scene.PointerLeave then "leave" else if w == scene.PointerMove then "move" else if w == scene.PointerDown then "down" else if w == scene.PointerUp then "up" else if w == scene.PointerWheel then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n"
+fn keyword v scene.KeyAction -> str = if v == scene.KeyDown then " down" else if v == scene.KeyUp then " up" else " repeat"
 
 -- The font's name, once scene.sendfont has sent it: what a text node names.
 global font arr 32 byte

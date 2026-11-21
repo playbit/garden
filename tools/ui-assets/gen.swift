@@ -170,8 +170,8 @@ fn send ch wchan scene.Msg -> arr 32 byte = {
   let px = try map obj
   atlas px
   let hash = sha256 px[0..BYTES]
-  let r = scene.Resource { kind = scene.RESOURCE_FONT, w = u32 W, h = u32 CELLH, cellw = u32 CELLW, cellh = u32 CELLH, first = \(FIRST), count = \(COUNT), size = u64 BYTES, hash = hash }
-  try sendraw ch (encode scene.Up { kind = scene.KIND_RESOURCE, resource = r, tag = 1 }) (Some obj)
+  let r = scene.Resource { kind = scene.FontResource, w = u32 W, h = u32 CELLH, cellw = u32 CELLW, cellh = u32 CELLH, first = \(FIRST), count = \(COUNT), size = u64 BYTES, hash = hash }
+  try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }
 
@@ -279,9 +279,9 @@ for ic in icons {
 }
 if !strays.isEmpty { fail("these icons have ink outside their 16 by 16 cell: \(strays.joined(separator: ", "))") }
 
-func constName(_ n: String) -> String {
-    if n == "•••" { return "MORE" }
-    return n.uppercased().replacingOccurrences(of: "-", with: "_")
+func variantName(_ n: String) -> String {
+    if n == "•••" { return "More" }
+    return n.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }.joined()
 }
 
 let ROWS = (icons.count + COLS - 1) / COLS
@@ -305,13 +305,14 @@ const COUNT int = \(icons.count)
 -- Where icon i is in the atlas, in pixels: its column's x, and its row's
 -- y in black or, with white, in white.
 fn srcx i int -> int = i % COLS * PX
+
 fn srcy i int, white bool -> int = (i / COLS + (if white then ROWS else 0)) * PX
 
 -- An icon's index.
 
 
 """
-for (i, ic) in icons.enumerated() { icons_g += "const \(constName(ic.name)) int = \(i)\n" }
+icons_g += "type Icon = enum u32 " + icons.enumerated().map { "\(variantName($0.element.name))#\($0.offset)" }.joined(separator: " | ") + "\n"
 icons_g += """
 
 -- The atlas, RGBA8 premultiplied: its width and height in pixels, its
@@ -329,8 +330,8 @@ fn send ch wchan scene.Msg -> arr 32 byte = {
   let px = try map obj
   atlas px
   let hash = sha256 px[0..BYTES]
-  let r = scene.Resource { kind = scene.RESOURCE_IMAGE, w = u32 W, h = u32 H, size = u64 BYTES, hash = hash }
-  try sendraw ch (encode scene.Up { kind = scene.KIND_RESOURCE, resource = r, tag = 1 }) (Some obj)
+  let r = scene.Resource { kind = scene.ImageResource, w = u32 W, h = u32 H, size = u64 BYTES, hash = hash }
+  try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }
 

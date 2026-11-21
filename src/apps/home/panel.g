@@ -38,7 +38,7 @@ fn view w int = {
 fn conversation room int = {
   let t = current
   if data.threads[t].state == data.BRANCH then {
-    ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, along = ui.CENTER, gap = 4 }
+    ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, along = ui.Center, gap = 4 }
     var line = buffer 64 byte
     data.add (ref line) data.threads[t].name
     data.add (ref line) " has no conversation of its own."
@@ -48,7 +48,7 @@ fn conversation room int = {
     return
   }
   let wide = room * 8 / 9
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.END, scroll = true, tail = true }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.End, scroll = true, tail = true }
   var answered = -1
   for m in 0..data.messages.len {
     let who = data.messages[m].who
@@ -153,7 +153,7 @@ fn note s str, room int = {
     ui.para s look.DIMCHROME
     return
   }
-  ui.open ui.Box { row = true, w = ui.FILL, along = ui.CENTER }
+  ui.open ui.Box { row = true, w = ui.FILL, along = ui.Center }
   ui.text s look.DIMCHROME
   ui.close ()
 }
@@ -209,11 +209,11 @@ fn threads w int = {
     ui.close ()
     ui.rule look.CHROME
   }
-  let p = ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.CENTER }
+  let p = ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.Center }
   if p.hovered then ui.paint look.DARKGREY
   if p.clicked then {
     menu = false
-    choose SOURCE
+    choose PageSource
   }
   ui.box ui.Box { w = 8 + 2 * look.ICON + 2 * MENUGAP }
   ui.text "Review changes" look.ONCHROME
@@ -231,12 +231,12 @@ const MENUGAP int = 6
 -- its icon, its name, cut where it does not fit, and a dot when it has
 -- changes. A press makes it current.
 fn threadrow t int = {
-  let p = ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.CENTER }
+  let p = ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.Center }
   if p.clicked then pickthread t
   if p.hovered then ui.paint look.DARKGREY
-  if t == current then ui.icon ui.icons.CHECKMARK true else look.blank ()
-  ui.icon ui.icons.THINGS true
-  ui.cut data.threads[t].name look.ONCHROME ui.START
+  if t == current then ui.icon ui.icons.Checkmark true else look.blank ()
+  ui.icon ui.icons.Things true
+  ui.cut data.threads[t].name look.ONCHROME ui.Start
   if data.changecount t > 0 then look.dot true else look.blank ()
   ui.close ()
 }
@@ -265,16 +265,16 @@ fn composer = {
   }
   ui.open ui.Box { w = ui.FILL, padx = 16 }
   ui.open ui.Box { w = ui.FILL, pad = 4, color = look.LIGHTGREY }
-  if !nochip && (selected == NODE || selected == CELL && data.cellindex selcell >= 0) then chip ()
+  if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
   if ui.hinted 1 (ref draft) ui.Box { w = ui.FILL, h = 40, padx = 8, pady = 13 } look.BLACK "Let's make something" look.GREY then {
     if draft.len > 0 then {
       var about = buffer 512 byte
-      if !nochip && selected == NODE then {
+      if !nochip && selected == PageNode then {
         let full = data.fullname path[depth - 1]
         data.addtext (ref about) "About "
         data.addtext (ref about) full
         data.addtext (ref about) ": "
-      } else if !nochip && selected == CELL && data.cellindex selcell >= 0 then {
+      } else if !nochip && selected == PageCell && data.cellindex selcell >= 0 then {
         let cell = look.num "About cell " selcell
         data.addtext (ref about) cell
         data.addtext (ref about) ", "
@@ -300,28 +300,28 @@ fn composer = {
 -- cell's label and machine, cut where it does not fit; the cross at the
 -- right end takes it off the composer.
 fn chip = {
-  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.CENTER, color = look.DARKGREY }
+  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY }
   var name = buffer 64 byte
-  if selected == NODE then {
+  if selected == PageNode then {
     let e = path[depth - 1]
     ui.icon (look.kindicon data.entries[e].kind) true
     name = look.path (data.fullname e)
   } else {
     let c = data.cellindex selcell
-    ui.icon ui.icons.CIRCLE true
+    ui.icon ui.icons.Circle true
     if c >= 0 then {
       data.add (ref name) data.cells[c].label
       data.add (ref name) " on "
       data.add (ref name) data.machines[data.cells[c].machine].name
     }
   }
-  ui.cut name look.ONCHROME ui.START
+  ui.cut name look.ONCHROME ui.Start
   let p = ui.press 1 ui.Box { w = look.ICON, h = look.ICON }
   if p.clicked then {
     nochip = true
     ui.again ()
   }
-  ui.icon ui.icons.CROSS true
+  ui.icon ui.icons.Cross true
   ui.close ()
   ui.close ()
 }

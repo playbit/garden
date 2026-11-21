@@ -10,7 +10,7 @@ fn writebuffer g ref Gpu, queue Queue, buffer Buffer, offset u64, data str = {
   var k = 0
   while k < data.len {
     let n = if data.len - k < WRITE_MAX then data.len - k else WRITE_MAX
-    let head = encode WriteBuffer { size = u64 (40 + pad8 n), cmd = CMD_QUEUE_WRITE_BUFFER, queue = queue.id, buffer = buffer.id, offset = offset + u64 k, datasize = u64 n }
+    let head = encode WriteBuffer { size = u64 (40 + pad8 n), cmd = CmdQueueWriteBuffer, queue = queue.id, buffer = buffer.id, offset = offset + u64 k, datasize = u64 n }
     frame g GPU_WIRE head data[k..k + n] ""
     k = k + n
   }
@@ -43,7 +43,7 @@ fn writetexture g ref Gpu, queue Queue, destination TexelCopyTextureInfo, data s
     let hi = if rowbytes != 0 && lo + k * rowbytes < data.len then lo + k * rowbytes else data.len
     if lo > hi || hi - lo > WRITE_TEXTURE_MAX then fail "writetexture: data that is not the rows it is said to be"
     let origin = Origin3D { destination.origin.x, destination.origin.y + u32 row, destination.origin.z }
-    let head = encode WriteTexture { size = u64 (80 + pad8 (hi - lo)), cmd = CMD_QUEUE_WRITE_TEXTURE, queue = queue.id, datasize = u64 (hi - lo), destination = CopyTextureDesc { texture = destination.texture.id, miplevel = destination.miplevel, origin = origin, aspect = ASPECT_ALL } }
+    let head = encode WriteTexture { size = u64 (80 + pad8 (hi - lo)), cmd = CmdQueueWriteTexture, queue = queue.id, datasize = u64 (hi - lo), destination = CopyTextureDesc { texture = destination.texture.id, miplevel = destination.miplevel, origin = origin, aspect = ASPECT_ALL } }
     let tail = encode WriteTextureEnd { bytesperrow = commandencoder.stride layout.bytesperrow, rowsperimage = UNDEFINED, writesize = Extent3D { size.width, u32 k, 1 } }
     frame g GPU_WIRE head data[lo..hi] tail
     row = row + k
@@ -57,7 +57,7 @@ const WRITE_TEXTURE_MAX int = 1048496
 -- QueueSubmitTransfer and the command buffer's id.
 fn submit g ref Gpu, queue Queue, commands CommandBuffer = {
   room 32
-  put Submit { 32, CMD_QUEUE_SUBMIT, queue.id, 1 } 24
+  put Submit { 32, CmdQueueSubmit, queue.id, 1 } 24
   put commands.id 4
 }
 
@@ -66,8 +66,8 @@ fn submit g ref Gpu, queue Queue, commands CommandBuffer = {
 fn onsubmittedworkdone g ref Gpu, queue Queue -> bool = {
   room 32
   let future = newfuture g
-  put Ask { 32, CMD_QUEUE_ON_SUBMITTED_WORK_DONE, queue.id, Handle { INSTANCE, 0 }, future } 32
+  put Ask { 32, CmdQueueOnSubmittedWorkDone, queue.id, Handle { INSTANCE, 0 }, future } 32
   wait g future (nowhere ()) == STATUS_SUCCESS
 }
 
-fn release g ref Gpu, queue Queue = unregister g OBJ_QUEUE queue.id
+fn release g ref Gpu, queue Queue = unregister g ObjQueue queue.id

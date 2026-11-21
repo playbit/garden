@@ -22,77 +22,7 @@ fn srcy i int, white bool -> int = (i / COLS + (if white then ROWS else 0)) * PX
 
 -- An icon's index.
 
-const PLACEHOLDER int = 0
-const VOLUME int = 1
-const DISK_DRIVE int = 2
-const SESSION int = 3
-const PERSON int = 4
-const TRASH int = 5
-const STOP int = 6
-const PAUSE int = 7
-const PLAY int = 8
-const UPGRADE int = 9
-const DROP_DOWN int = 10
-const POP_UP int = 11
-const CHEVRON_DOWN_INTO int = 12
-const CHEVRON_UP_FROM int = 13
-const CHEVRON_DOWN int = 14
-const CHEVRON_UP int = 15
-const CHEVRON_RIGHT int = 16
-const CHEVRON_LEFT int = 17
-const FOLDER int = 18
-const FOLDER_OPEN int = 19
-const FOLDER_FILLED int = 20
-const FILE int = 21
-const TABLE_1D int = 22
-const TABLE_2D int = 23
-const TABLE_GRID int = 24
-const BOOK_OPEN int = 25
-const AVATAR int = 26
-const AVATAR_FILLED int = 27
-const TEXT_CURSOR int = 28
-const RENAME int = 29
-const SIGNATURE int = 30
-const COPY int = 31
-const FORK int = 32
-const EXIT_EAST int = 33
-const EXIT_NORTH int = 34
-const TALK int = 35
-const TALK_FILLED int = 36
-const BOT int = 37
-const PROGRESS_SPINNER int = 38
-const PLUS int = 39
-const MINUS int = 40
-const CHECKMARK int = 41
-const FINDER int = 42
-const CROSS int = 43
-const PENCIL_LINE int = 44
-const GLOBE int = 45
-const LOCK int = 46
-const WINDOW int = 47
-const THINGS int = 48
-const THINGS_FILLED int = 49
-const TEXT int = 50
-const BINARY int = 51
-const CLEAR int = 52
-const TRIANGLE int = 53
-const TRIANGLE_FILLED int = 54
-const SQUARE int = 55
-const CIRCLE int = 56
-const CIRCLE_FILLED int = 57
-const BREADCRUMB int = 58
-const PILL int = 59
-const PILL_FILLED int = 60
-const FN int = 61
-const CABLE_PLUG int = 62
-const ACCESS_POINT int = 63
-const MORE int = 64
-const ARROW_NORTH_EAST int = 65
-const DISPLAY int = 66
-const DISPLAY_FILLED int = 67
-const POWER_OFF int = 68
-const BRANCH int = 69
-const RELOAD int = 70
+type Icon = enum u32 Placeholder#0 | Volume#1 | DiskDrive#2 | Session#3 | Person#4 | Trash#5 | Stop#6 | Pause#7 | Play#8 | Upgrade#9 | DropDown#10 | PopUp#11 | ChevronDownInto#12 | ChevronUpFrom#13 | ChevronDown#14 | ChevronUp#15 | ChevronRight#16 | ChevronLeft#17 | Folder#18 | FolderOpen#19 | FolderFilled#20 | File#21 | Table1d#22 | Table2d#23 | TableGrid#24 | BookOpen#25 | Avatar#26 | AvatarFilled#27 | TextCursor#28 | Rename#29 | Signature#30 | Copy#31 | Fork#32 | ExitEast#33 | ExitNorth#34 | Talk#35 | TalkFilled#36 | Bot#37 | ProgressSpinner#38 | Plus#39 | Minus#40 | Checkmark#41 | Finder#42 | Cross#43 | PencilLine#44 | Globe#45 | Lock#46 | Window#47 | Things#48 | ThingsFilled#49 | Text#50 | Binary#51 | Clear#52 | Triangle#53 | TriangleFilled#54 | Square#55 | Circle#56 | CircleFilled#57 | Breadcrumb#58 | Pill#59 | PillFilled#60 | Fn#61 | CablePlug#62 | AccessPoint#63 | More#64 | ArrowNorthEast#65 | Display#66 | DisplayFilled#67 | PowerOff#68 | Branch#69 | Reload#70
 
 -- The atlas, RGBA8 premultiplied: its width and height in pixels, its
 -- bytes and the whole pages of the object that holds them.
@@ -109,8 +39,8 @@ fn send ch wchan scene.Msg -> arr 32 byte = {
   let px = try map obj
   atlas px
   let hash = sha256 px[0..BYTES]
-  let r = scene.Resource { kind = scene.RESOURCE_IMAGE, w = u32 W, h = u32 H, size = u64 BYTES, hash = hash }
-  try sendraw ch (encode scene.Up { kind = scene.KIND_RESOURCE, resource = r, tag = 1 }) (Some obj)
+  let r = scene.Resource { kind = scene.ImageResource, w = u32 W, h = u32 H, size = u64 BYTES, hash = hash }
+  try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }
 

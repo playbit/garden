@@ -4,8 +4,8 @@
 -- DeviceGetQueueTransfer: the device's queue, GPUDevice.queue.
 fn getqueue g ref Gpu, device Device -> Queue = {
   room 24
-  let h = newid g OBJ_QUEUE
-  put Make { 24, CMD_DEVICE_GET_QUEUE, device.id, h } 24
+  let h = newid g ObjQueue
+  put Make { 24, CmdDeviceGetQueue, device.id, h } 24
   Queue { h.id }
 }
 
@@ -13,8 +13,8 @@ fn getqueue g ref Gpu, device Device -> Queue = {
 fn createbuffer g ref Gpu, device Device, desc BufferDescriptor -> Buffer = {
   room 88
   let start = len
-  let h = newid g OBJ_BUFFER
-  put CreateBuffer { cmd = CMD_DEVICE_CREATE_BUFFER, device = device.id, result = h } 40
+  let h = newid g ObjBuffer
+  put CreateBuffer { cmd = CmdDeviceCreateBuffer, device = device.id, result = h } 40
   put BufferDesc { label = nolabel (), usage = desc.usage, size = desc.size } 48
   done start
   Buffer { h.id }
@@ -26,8 +26,8 @@ fn createbuffer g ref Gpu, device Device, desc BufferDescriptor -> Buffer = {
 fn createshadermodule g ref Gpu, device Device, code str -> ShaderModule = {
   room (72 + pad8 code.len)
   let start = len
-  let h = newid g OBJ_SHADER_MODULE
-  put Make { cmd = CMD_DEVICE_CREATE_SHADER_MODULE, self = device.id, result = h } 24
+  let h = newid g ObjShaderModule
+  put Make { cmd = CmdDeviceCreateShaderModule, self = device.id, result = h } 24
   put Labelled { next = 1, label = nolabel () } 24
   put Wgsl { stype = STYPE_SHADER_SOURCE_WGSL, code = Str { 1, u64 code.len } } 24
   text code
@@ -42,8 +42,8 @@ fn createshadermodule g ref Gpu, device Device, code str -> ShaderModule = {
 fn createcomputepipeline g ref Gpu, device Device, module ShaderModule, entrypoint str -> ComputePipeline = {
   room (88 + pad8 entrypoint.len)
   let start = len
-  let h = newid g OBJ_COMPUTE_PIPELINE
-  put Make { cmd = CMD_DEVICE_CREATE_COMPUTE_PIPELINE, self = device.id, result = h } 24
+  let h = newid g ObjComputePipeline
+  put Make { cmd = CmdDeviceCreateComputePipeline, self = device.id, result = h } 24
   put ComputePipelineDesc { label = nolabel (), stage = Stage { module = module.id, entry = Str { 1, u64 entrypoint.len } } } 64
   text entrypoint
   done start
@@ -57,8 +57,8 @@ fn createcomputepipeline g ref Gpu, device Device, module ShaderModule, entrypoi
 fn createbindgroup g ref Gpu, device Device, layout BindGroupLayout, entries view BindGroupEntry -> BindGroup = {
   room (64 + 40 * entries.len)
   let start = len
-  let h = newid g OBJ_BIND_GROUP
-  put Make { cmd = CMD_DEVICE_CREATE_BIND_GROUP, self = device.id, result = h } 24
+  let h = newid g ObjBindGroup
+  put Make { cmd = CmdDeviceCreateBindGroup, self = device.id, result = h } 24
   put BindGroupDesc { label = nolabel (), layout = layout.id, entries = u64 entries.len } 40
   for e in entries {
     put BindGroupEntryDesc { binding = e.binding, buffer = e.buffer.id, offset = e.offset, size = (if e.buffer.id == 0 then WHOLE_SIZE else e.size), textureview = e.textureview.id } 40
@@ -70,8 +70,8 @@ fn createbindgroup g ref Gpu, device Device, layout BindGroupLayout, entries vie
 -- DeviceCreateCommandEncoderTransfer, with no descriptor.
 fn createcommandencoder g ref Gpu, device Device -> CommandEncoder = {
   room 32
-  let h = newid g OBJ_COMMAND_ENCODER
-  put MakeDefault { size = 32, cmd = CMD_DEVICE_CREATE_COMMAND_ENCODER, self = device.id, result = h } 32
+  let h = newid g ObjCommandEncoder
+  put MakeDefault { size = 32, cmd = CmdDeviceCreateCommandEncoder, self = device.id, result = h } 32
   CommandEncoder { h.id }
 }
 
@@ -79,8 +79,8 @@ fn createcommandencoder g ref Gpu, device Device -> CommandEncoder = {
 fn createtexture g ref Gpu, device Device, desc TextureDescriptor -> Texture = {
   room 96
   let start = len
-  let h = newid g OBJ_TEXTURE
-  put Make { cmd = CMD_DEVICE_CREATE_TEXTURE, self = device.id, result = h } 24
+  let h = newid g ObjTexture
+  put Make { cmd = CmdDeviceCreateTexture, self = device.id, result = h } 24
   put TextureDesc { label = nolabel (), usage = desc.usage, dimension = DIMENSION_2D, size = desc.size, format = desc.format, miplevels = 1, samples = 1 } 72
   done start
   Texture { h.id }
@@ -91,8 +91,8 @@ fn createtexture g ref Gpu, device Device, desc TextureDescriptor -> Texture = {
 fn createbindgrouplayout g ref Gpu, device Device, entries view BindGroupLayoutEntry -> BindGroupLayout = {
   room (56 + 88 * entries.len)
   let start = len
-  let h = newid g OBJ_BIND_GROUP_LAYOUT
-  put Make { cmd = CMD_DEVICE_CREATE_BIND_GROUP_LAYOUT, self = device.id, result = h } 24
+  let h = newid g ObjBindGroupLayout
+  put Make { cmd = CmdDeviceCreateBindGroupLayout, self = device.id, result = h } 24
   put BindGroupLayoutDesc { label = nolabel (), entries = u64 entries.len } 32
   for e in entries {
     put BindGroupLayoutEntryDesc { binding = e.binding, visibility = e.visibility, buffertype = e.buffer, textureview = VIEW_2D, storageview = VIEW_2D } 88
@@ -106,8 +106,8 @@ fn createbindgrouplayout g ref Gpu, device Device, entries view BindGroupLayoutE
 fn createpipelinelayout g ref Gpu, device Device, layouts view BindGroupLayout -> PipelineLayout = {
   room (64 + pad8 (4 * layouts.len))
   let start = len
-  let h = newid g OBJ_PIPELINE_LAYOUT
-  put Make { cmd = CMD_DEVICE_CREATE_PIPELINE_LAYOUT, self = device.id, result = h } 24
+  let h = newid g ObjPipelineLayout
+  put Make { cmd = CmdDeviceCreatePipelineLayout, self = device.id, result = h } 24
   put PipelineLayoutDesc { label = nolabel (), layouts = u64 layouts.len } 40
   for i in 0..layouts.len { store batch[0..FRAME_MAX] (len + 4 * i) layouts[i].id }
   for i in len + 4 * layouts.len..len + pad8 (4 * layouts.len) { batch[i] = 0 }
@@ -128,8 +128,8 @@ fn createrenderpipeline g ref Gpu, device Device, desc RenderPipelineDescriptor,
   if n != attributes.len then fail "createrenderpipeline: buffers whose attributes are not the attributes given"
   room (184 + pad8 vertexentry.len + 24 * buffers.len + 24 * attributes.len + pad8 fragmententry.len + 48 * targets.len)
   let start = len
-  let h = newid g OBJ_RENDER_PIPELINE
-  put Make { cmd = CMD_DEVICE_CREATE_RENDER_PIPELINE, self = device.id, result = h } 24
+  let h = newid g ObjRenderPipeline
+  put Make { cmd = CmdDeviceCreateRenderPipeline, self = device.id, result = h } 24
   put RenderPipelineDesc { label = nolabel (), layout = desc.layout.id, vertex = RenderStage { module = desc.vertex.id, entry = Str { 1, u64 vertexentry.len }, count = u64 buffers.len }, primitive = PrimitiveDesc { topology = desc.topology }, multisample = MultisampleDesc { count = 1, mask = UNDEFINED }, hasfragment = 1 } 120
   text vertexentry
   for b in buffers {
@@ -156,7 +156,7 @@ fn blends b BlendState -> bool = b.color.operation != 0 || b.color.srcfactor != 
 -- once. Its loss follows, LOST_DESTROYED, on g.events.
 fn destroy g ref Gpu, device Device = {
   room 16
-  put Head { 16, CMD_DEVICE_DESTROY, device.id } 16
+  put Head { 16, CmdDeviceDestroy, device.id } 16
 }
 
 -- GPUDevice.lost: returns once the device is lost, which it may already
@@ -171,4 +171,4 @@ fn lost g ref Gpu, device Device = {
   }
 }
 
-fn release g ref Gpu, device Device = unregister g OBJ_DEVICE device.id
+fn release g ref Gpu, device Device = unregister g ObjDevice device.id

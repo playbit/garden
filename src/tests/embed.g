@@ -98,7 +98,7 @@ fn screen = {
   ui.used n
   ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER }
   ui.open ui.Box { w = 240, h = ui.FILL, pad = 16, gap = 8 }
-  let p = ui.press 1 ui.Box { w = ui.FILL, h = 24, padx = 8, across = ui.CENTER, color = BUTTON }
+  let p = ui.press 1 ui.Box { w = ui.FILL, h = 24, padx = 8, across = ui.Center, color = BUTTON }
   ui.text "Next" INK
   ui.close ()
   if p.clicked && state < 2 then {

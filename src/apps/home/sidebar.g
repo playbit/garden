@@ -9,8 +9,8 @@ fn view w int = {
   ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true }
   sourcerow ()
   if !isclosed SOURCEROW then threads ()
-  branch 2 0 DATAROW ui.icons.FOLDER "Data" DATA
-  branch 3 0 INSTANCESROW ui.icons.FOLDER "Instances" INSTANCES
+  branch 2 0 DATAROW ui.icons.Folder "Data" PageData
+  branch 3 0 INSTANCESROW ui.icons.Folder "Instances" PageInstances
   if !isclosed INSTANCESROW then for m in 0..data.nmachines { machine m }
   ui.close ()
   ui.close ()
@@ -19,7 +19,7 @@ fn view w int = {
 -- A pressable row keyed k on the chrome, 24 high, its content indented a
 -- level a step: open, the caller closes it. SELCHROME when focused.
 fn row k int, level int, focused bool -> ui.Press = {
-  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = ui.CENTER }
+  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = ui.Center }
   if level > 0 then ui.box ui.Box { w = level * look.INDENT - look.GAP }
   if focused then ui.paint look.SELCHROME
   p
@@ -37,10 +37,10 @@ fn sourcerow = {
     let w = data.readat current
     data.sourceagain w
     data.rediff current
-    choose SOURCE
+    choose PageSource
   }
   chevron SOURCEROW
-  ui.icon ui.icons.BOOK_OPEN true
+  ui.icon ui.icons.BookOpen true
   ui.text "Source" look.ONCHROME
   ui.box ui.Box { w = ui.FILL }
   var changes = false
@@ -52,7 +52,7 @@ fn sourcerow = {
 }
 
 -- Whether the main area shows Source or a node.
-fn insource -> bool = selected == SOURCE || selected == NODE
+fn insource -> bool = selected == PageSource || selected == PageNode
 
 -- Under Source while it is open: main and stable, the open threads, and
 -- Concluded Threads with their count when there are any. A press on a
@@ -69,9 +69,9 @@ fn threads = {
   let p = row 4 1 (insource () && concluded)
   if p.clicked then pickconcluded ()
   look.blank ()
-  ui.icon ui.icons.CHECKMARK true
+  ui.icon ui.icons.Checkmark true
   ui.text "Concluded Threads" look.ONCHROME
-  ui.cut (look.num "" n) look.DIMCHROME ui.END
+  ui.cut (look.num "" n) look.DIMCHROME ui.End
   ui.close ()
 }
 
@@ -80,21 +80,21 @@ fn threadrow t int = {
   let p = row (1000 + t) 1 (insource () && !concluded && t == current)
   if p.clicked then {
     pickthread t
-    choose SOURCE
+    choose PageSource
   }
   look.blank ()
-  ui.icon (if th.state == data.BRANCH then ui.icons.BRANCH else ui.icons.THINGS) true
-  ui.cut th.name look.ONCHROME ui.START
+  ui.icon (if th.state == data.BRANCH then ui.icons.Branch else ui.icons.Things) true
+  ui.cut th.name look.ONCHROME ui.Start
   if th.state == data.OPEN && data.changecount t > 0 then look.dot true
   ui.close ()
 }
 
 -- A row with a chevron that opens and closes it: Data, Instances.
 -- Instances pressed asks for the cells again.
-fn branch k int, level int, shut int, icon int, label str, kind int = {
+fn branch k int, level int, shut int, icon ui.icons.Icon, label str, kind Page = {
   let p = row k level (selected == kind)
   if p.clicked then {
-    if kind == INSTANCES then data.cellsagain ()
+    if kind == PageInstances then data.cellsagain ()
     choose kind
   }
   chevron shut
@@ -107,19 +107,19 @@ fn branch k int, level int, shut int, icon int, label str, kind int = {
 fn chevron shut int = {
   let p = ui.press 1 ui.Box { w = look.ICON, h = look.ICON }
   if p.clicked then toggle shut
-  ui.icon (if isclosed shut then ui.icons.CHEVRON_RIGHT else ui.icons.CHEVRON_DOWN) true
+  ui.icon (if isclosed shut then ui.icons.ChevronRight else ui.icons.ChevronDown) true
   ui.close ()
 }
 
 -- A machine's row, the power icon at its right end on this one's, and
 -- its cells under it while it is open.
 fn machine m int = {
-  let p = row (10 + m) 1 (selected == MACHINE && selmachine == m)
+  let p = row (10 + m) 1 (selected == PageMachine && selmachine == m)
   if p.clicked then selectmachine m
   chevron (machinerow m)
-  ui.icon ui.icons.VOLUME true
-  ui.cut data.machines[m].name look.ONCHROME ui.START
-  if data.machines[m].here then ui.icon ui.icons.POWER_OFF true
+  ui.icon ui.icons.Volume true
+  ui.cut data.machines[m].name look.ONCHROME ui.Start
+  if data.machines[m].here then ui.icon ui.icons.PowerOff true
   ui.close ()
   if !isclosed (machinerow m) then cells m
 }
@@ -167,14 +167,14 @@ fn cellrow c int, level int -> bool = {
   let id = data.cells[c].id
   var kids = false
   for j in 0..data.ncells { if data.cells[j].parent == id then kids = true }
-  let p = row (100000 + id) level (selected == CELL && selcell == id)
+  let p = row (100000 + id) level (selected == PageCell && selcell == id)
   if p.clicked then selectcell id
   if kids then chevron id else look.blank ()
   let screen = data.cells[c].screen
-  ui.icon (if screen == data.HOLDS then ui.icons.DISPLAY_FILLED else if screen == data.SCREEN then ui.icons.DISPLAY else if data.cells[c].state == data.PAUSED then ui.icons.CIRCLE_FILLED else ui.icons.CIRCLE) true
+  ui.icon (if screen == data.HoldsScreen then ui.icons.DisplayFilled else if screen == data.ScreenClient then ui.icons.Display else if data.cells[c].state == data.Paused then ui.icons.CircleFilled else ui.icons.Circle) true
   ui.text data.cells[c].label look.ONCHROME
   let follows = data.cells[c].follows
-  ui.cut (if data.same follows "main" then "" else follows) look.DIMCHROME ui.END
+  ui.cut (if data.same follows "main" then "" else follows) look.DIMCHROME ui.End
   ui.close ()
   kids
 }

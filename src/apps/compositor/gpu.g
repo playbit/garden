@@ -100,9 +100,8 @@ type Instance = rec
   kind u32,
   pad u64
 
-const KIND_RECT u32 = 0
-const KIND_IMAGE u32 = 1
-const KIND_GLYPH u32 = 2
+type QuadKind = enum u32 SolidQuad#0 | ImageQuad#1 | GlyphQuad#2
+
 const FLAG_DIM u32 = 4
 
 -- An instance's bytes, and how many the buffer holds: 393,216 bytes,
@@ -156,11 +155,11 @@ global scene Scene = Scene { }
 
 -- A target of the renderer's own and the buffer it is read back
 -- through, made at its first use and anew at another size (maketarget):
--- w by h pixels, pitch the bytes of a row read back. DISPLAY's is the
+-- w by h pixels, pitch the bytes of a row read back. DisplayTarget's is the
 -- Display's size, without a window, which a frame is drawn into at the
--- display's scale; PICTURE's the display's size in units, a pixel a
+-- display's scale; PictureTarget's the display's size in units, a pixel a
 -- unit, for the tree object's picture (apps.compositor, takepicture).
--- frame draws onto one of them or onto SURFACE, the window's.
+-- frame draws onto one of them or onto SurfaceTarget, the window's.
 type Target = rec
   w u32,
   h u32,
@@ -171,9 +170,7 @@ type Target = rec
 
 global targets arr 2 Target = arr 2 Target
 
-const DISPLAY int = 0
-const PICTURE int = 1
-const SURFACE int = 2
+type TargetKind = enum u32 DisplayTarget#0 | PictureTarget#1 | SurfaceTarget#2
 
 -- The uniform as it was written last: a frame onto another target
 -- writes it anew.
@@ -235,7 +232,7 @@ fn start g ref wgpu.Gpu, s opt wgpu.Surface = {
   if let surface = s then {
     scene.onsurface = true
     scene.surface = surface
-  } else maketarget g DISPLAY (u32 displayw) (u32 displayh)
+  } else maketarget g DisplayTarget (u32 displayw) (u32 displayh)
   var arrow = arr 836 byte
   let shape = CURSOR
   for i in 0..209 {
@@ -276,7 +273,8 @@ fn fit g ref wgpu.Gpu -> bool = {
 -- back through, rows of pitch bytes, the multiple of 256 a copy of a
 -- texture to a buffer wants: made when there is none of that size, the
 -- ones before released.
-fn maketarget g ref wgpu.Gpu, t int, w u32, h u32 = {
+fn maketarget g ref wgpu.Gpu, kind TargetKind, w u32, h u32 = {
+  let t = int (u32 kind)
   if targets[t].w == w && targets[t].h == h then return
   if targets[t].w != 0 then {
     wgpu.buffer.release g targets[t].readback
@@ -335,26 +333,27 @@ fn sync g ref wgpu.Gpu, c ref Caps = {
 -- Frame f onto a target: black, then every client's root in its tile,
 -- its motions advanced to f first, then the cursor: a
 -- part for as much of it as the buffer holds, until it is whole. Onto
--- SURFACE the target is the texture of this tick's drawable, which the
+-- SurfaceTarget the target is the texture of this tick's drawable, which the
 -- compositor draws at a tick that says one is there (docs/m7.md 6), and
--- the frame is presented; onto DISPLAY or PICTURE it is the renderer's
+-- the frame is presented; onto DisplayTarget or PictureTarget it is the renderer's
 -- own, for capture, at the display's scale or a pixel a unit. The
 -- uniform says which.
-fn frame g ref wgpu.Gpu, c ref Caps, f int, onto int = {
+fn frame g ref wgpu.Gpu, c ref Caps, f int, onto TargetKind = {
   sync g c
   count = 0
   cleared = false
   client = 0
   begun = false
   stillmoving = 0
-  let tosurface = onto == SURFACE
-  let s = if tosurface then Screen { w = scene.width, h = scene.height, halves = u32 halves } else Screen { w = targets[onto].w, h = targets[onto].h, halves = (if onto == PICTURE then 2 else u32 halves) }
+  let tosurface = onto == SurfaceTarget
+  let t = int (u32 onto)
+  let s = if tosurface then Screen { w = scene.width, h = scene.height, halves = u32 halves } else Screen { w = targets[t].w, h = targets[t].h, halves = (if onto == PictureTarget then 2 else u32 halves) }
   if s.w != written.w || s.h != written.h || s.halves != written.halves then {
     wgpu.queue.writebuffer g scene.queue scene.screen 0 (encode s)
     written = s
   }
   var texture = wgpu.Texture { }
-  var view = if tosurface then wgpu.TextureView { } else targets[onto].view
+  var view = if tosurface then wgpu.TextureView { } else targets[t].view
   if tosurface then {
     texture = wgpu.surface.getcurrenttexture g scene.surface
     view = wgpu.texture.createview g texture
@@ -394,7 +393,7 @@ fn fill f int -> bool = {
   dimmed = 0
   if cursorshown then {
     let b = clipto Clip { 0, 0, int mode.w, int mode.h } pointerx pointery 11 19
-    if b.x0 < b.x1 && b.y0 < b.y1 then quad b Instance { stepx = 65536, stepy = 65536, originx = i32 pointerx, originy = i32 pointery, limitx = 11, limity = 19, kind = KIND_IMAGE } USE_CURSOR
+    if b.x0 < b.x1 && b.y0 < b.y1 then quad b Instance { stepx = 65536, stepy = 65536, originx = i32 pointerx, originy = i32 pointery, limitx = 11, limity = 19, kind = u32 ImageQuad } USE_CURSOR
   }
   true
 }
@@ -418,22 +417,22 @@ fn walk -> bool = {
     let k = e.slot
     let i = node k (u32 e.id)
     let kind = nodes[i].n.kind
-    let most = if kind == u32 @scene.Text then int nodes[i].n.textsize else 1
+    let most = if kind == @scene.Text then int nodes[i].n.textsize else 1
     if count + most >= INSTANCES then return false
     let x = e.ox + int nodes[i].curx
     let y = e.oy + int nodes[i].cury
     dimmed = if e.dim then FLAG_DIM else 0
-    if kind == u32 @scene.Rect then rect e.k x y i else if kind == u32 @scene.Image then image k e.k x y i else if kind == u32 @scene.Text then text k e.k x y i
+    if kind == @scene.Rect then rect e.k x y i else if kind == @scene.Image then image k e.k x y i else if kind == @scene.Text then text k e.k x y i
     var next = e
     next.id = nodes[i].nextsibling
     walks[sp - 1] = next
-    if kind == u32 @scene.Group then {
+    if kind == @scene.Group then {
       var cl = e.k
       if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h)
       walks[sp] = Walk { id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl, slot = k, dim = e.dim }
       sp = sp + 1
     }
-    if kind == u32 @scene.Cell then {
+    if kind == @scene.Cell then {
       let s = embedded k (u32 e.id)
       if s >= 0 then {
         walks[sp] = Walk { id = clients[s].rootfirst, ox = x, oy = y, k = clipto e.k x y (int nodes[i].n.w) (int nodes[i].n.h), slot = s, dim = e.dim || nodes[i].n.flags & @scene.NODE_DIM != 0 }
@@ -450,7 +449,7 @@ fn rect k Clip, x int, y int, i int = {
   let color = nodes[i].n.color
   let b = clipto k x y (int nodes[i].n.w) (int nodes[i].n.h)
   if b.x0 >= b.x1 || b.y0 >= b.y1 || color >> 24 == 0 then return
-  quad b Instance { color = color, kind = KIND_RECT } 0
+  quad b Instance { color = color, kind = u32 SolidQuad } 0
 }
 
 -- Node i of client slot, an image at (x, y): its source rectangle
@@ -462,7 +461,7 @@ fn image slot int, k Clip, x int, y int, i int = {
   if n.w == 0 || n.h == 0 then return
   let b = clipto k x y (int n.w) (int n.h)
   if b.x0 >= b.x1 || b.y0 >= b.y1 then return
-  quad b Instance { srcx = n.srcx, srcy = n.srcy, stepx = u32 (int n.srcw * 65536 / int n.w), stepy = u32 (int n.srch * 65536 / int n.h), originx = wrap x, originy = wrap y, limitx = n.srcx + n.srcw, limity = n.srcy + n.srch, kind = KIND_IMAGE } ((int nodes[i].resource - 1) * CLIENTS + slot + 1)
+  quad b Instance { srcx = n.srcx, srcy = n.srcy, stepx = u32 (int n.srcw * 65536 / int n.w), stepy = u32 (int n.srch * 65536 / int n.h), originx = wrap x, originy = wrap y, limitx = n.srcx + n.srcw, limity = n.srcy + n.srch, kind = u32 ImageQuad } ((int nodes[i].resource - 1) * CLIENTS + slot + 1)
 }
 
 -- Node i of client slot, text at (x, y): a quad a code point, cell after
@@ -481,7 +480,7 @@ fn text slot int, k Clip, x int, y int, i int = {
     b = b + len
     let glyph = if cp >= f.first && cp - f.first < f.count then cp - f.first else f.count - 1
     let box = clipto k gx y (int f.cellw) (int f.cellh)
-    if box.x0 < box.x1 && box.y0 < box.y1 then quad box Instance { srcx = glyph * f.cellw, stepx = 65536, stepy = 65536, originx = wrap gx, originy = wrap y, limitx = (glyph + 1) * f.cellw, limity = f.cellh, color = nodes[i].n.color, kind = KIND_GLYPH } (ri * CLIENTS + slot + 1)
+    if box.x0 < box.x1 && box.y0 < box.y1 then quad box Instance { srcx = glyph * f.cellw, stepx = 65536, stepy = 65536, originx = wrap gx, originy = wrap y, limitx = (glyph + 1) * f.cellw, limity = f.cellh, color = nodes[i].n.color, kind = u32 GlyphQuad } (ri * CLIENTS + slot + 1)
     gx = gx + int f.cellw
   }
 }
@@ -536,7 +535,8 @@ fn part g ref wgpu.Gpu, view wgpu.TextureView = {
 -- frame buffer of the Display or the tree object's picture: copied to a
 -- buffer whose mapped range is px, where the bytes arrive
 -- (wgpu.buffer.mapasync). Returns once they have.
-fn capture g ref wgpu.Gpu, t int, px view byte = {
+fn capture g ref wgpu.Gpu, kind TargetKind, px view byte = {
+  let t = int (u32 kind)
   let encoder = wgpu.device.createcommandencoder g scene.device
   wgpu.commandencoder.copytexturetobuffer g encoder wgpu.TexelCopyTextureInfo { texture = targets[t].texture } wgpu.TexelCopyBufferInfo { targets[t].readback, 0, targets[t].pitch, targets[t].h } wgpu.Extent3D { targets[t].w, targets[t].h, 1 }
   let commands = wgpu.commandencoder.finish g encoder

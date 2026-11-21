@@ -45,14 +45,14 @@ fn threads g ref gateway.Gateway = {
     let s = data.sessionname t
     if !gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 (data.waiting t)) th.name th.summary r s th.origin then print "home: thread " t " was not sent to the gateway\n"
   }
-  done g gateway.THREADS data.threads.len
+  done g gateway.MsgThreads data.threads.len
 }
 
 -- A thread's state as the gateway says it (THREAD_*).
-fn state s int -> u32 = if s == data.BRANCH then gateway.THREAD_BRANCH else if s == data.OPEN then gateway.THREAD_OPEN else if s == data.LANDED then gateway.THREAD_LANDED else gateway.THREAD_DISCARDED
+fn state s int -> gateway.ThreadState = if s == data.BRANCH then gateway.ThreadBranch else if s == data.OPEN then gateway.ThreadOpen else if s == data.LANDED then gateway.ThreadLanded else gateway.ThreadDiscarded
 
 -- A message's author as the gateway says it (WHO_*).
-fn who w int -> u32 = if w == data.AGENT then gateway.WHO_AGENT else if w == data.NOTE then gateway.WHO_NOTE else if w == data.CARD then gateway.WHO_CARD else gateway.WHO_PERSON
+fn who w int -> gateway.Author = if w == data.AGENT then gateway.AuthorAgent else if w == data.NOTE then gateway.AuthorNote else if w == data.CARD then gateway.AuthorCard else gateway.AuthorPerson
 
 -- The thread's messages from q.first, q.max at most, each its number in
 -- the thread, then DONE with the number after the last sent.
@@ -62,7 +62,7 @@ fn who w int -> u32 = if w == data.AGENT then gateway.WHO_AGENT else if w == dat
 fn read g ref gateway.Gateway, q gateway.ThreadRead = {
   let t = int q.thread
   if t >= data.threads.len then {
-    done g gateway.THREAD_READ (-1)
+    done g gateway.MsgThreadRead (-1)
     return
   }
   var sequence = 0
@@ -77,7 +77,7 @@ fn read g ref gateway.Gateway, q gateway.ThreadRead = {
       sequence = sequence + 1
     }
   }
-  done g gateway.THREAD_READ (if sent > 0 then int q.first + sent else look.min (int q.first) sequence)
+  done g gateway.MsgThreadRead (if sent > 0 then int q.first + sent else look.min (int q.first) sequence)
 }
 
 -- An agent's message or a note appended to an open or archived thread,
@@ -86,29 +86,29 @@ fn read g ref gateway.Gateway, q gateway.ThreadRead = {
 -- holds before its zero (gateway.threadmessage).
 fn say g ref gateway.Gateway, q gateway.ThreadSay, text str = {
   let t = int q.thread
-  if t >= data.threads.len || data.threads[t].state == data.BRANCH || q.who != gateway.WHO_AGENT && q.who != gateway.WHO_NOTE then {
-    done g gateway.THREAD_SAY (-1)
+  if t >= data.threads.len || data.threads[t].state == data.BRANCH || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote then {
+    done g gateway.MsgThreadSay (-1)
     return
   }
   let n = data.count t
-  let w = if q.who == gateway.WHO_AGENT then data.AGENT else data.NOTE
+  let w = if q.who == u32 gateway.AuthorAgent then data.AGENT else data.NOTE
   var author = buffer 32 byte
   for c in gateway.authorname q { push author c }
   if !oneline author[0..author.len] || author.len > 31 then {
-    done g gateway.THREAD_SAY (-1)
+    done g gateway.MsgThreadSay (-1)
     return
   }
   if author.len == 0 then for c in if w == data.AGENT then "Agent" else "Home" { push author c }
   if !data.post t w 0 author text then {
     print "home: a message of thread " t " was refused: the store is full\n"
-    done g gateway.THREAD_SAY (-1)
+    done g gateway.MsgThreadSay (-1)
     ui.again ()
     return
   }
   data.save ()
   if w == data.AGENT then data.rediff t
   ui.again ()
-  done g gateway.THREAD_SAY n
+  done g gateway.MsgThreadSay n
 }
 
 -- Whether s is one line: no control character in it. A thread's name,
@@ -122,14 +122,14 @@ fn oneline s str -> bool = {
 -- A thread's name or summary set, or the agent or a thread's activity.
 fn set g ref gateway.Gateway, q gateway.ThreadSet, text str = {
   let t = int q.thread
-  if q.which == gateway.THREAD_AGENT || q.which == gateway.THREAD_ACTIVITY then {
+  if q.which == u32 gateway.ThreadAgent || q.which == u32 gateway.ThreadActivity then {
     told g q text
     return
   }
-  let name = q.which == gateway.THREAD_NAME
-  let ok = t < data.threads.len && data.threads[t].state != data.BRANCH && text.len > 0 && oneline text && (name && text.len < 64 || q.which == gateway.THREAD_SUMMARY && text.len < 256)
+  let name = q.which == u32 gateway.ThreadName
+  let ok = t < data.threads.len && data.threads[t].state != data.BRANCH && text.len > 0 && oneline text && (name && text.len < 64 || q.which == u32 gateway.ThreadSummary && text.len < 256)
   if !ok then {
-    done g gateway.THREAD_SET (-1)
+    done g gateway.MsgThreadSet (-1)
     return
   }
   if name then {
@@ -141,7 +141,7 @@ fn set g ref gateway.Gateway, q gateway.ThreadSet, text str = {
   }
   data.save ()
   ui.again ()
-  done g gateway.THREAD_SET 0
+  done g gateway.MsgThreadSet 0
 }
 
 -- The agent named, on thread 0, or an open thread's activity, each one
@@ -150,10 +150,10 @@ fn set g ref gateway.Gateway, q gateway.ThreadSet, text str = {
 -- or discarded under the agent can still be taken away.
 fn told g ref gateway.Gateway, q gateway.ThreadSet, text str = {
   let t = int q.thread
-  let agent = q.which == gateway.THREAD_AGENT
+  let agent = q.which == u32 gateway.ThreadAgent
   let ok = oneline text && (agent && t == 0 && text.len < 32 || !agent && t < data.threads.len && (text.len == 0 || data.threads[t].state == data.OPEN) && text.len < 128)
   if !ok then {
-    done g gateway.THREAD_SET (-1)
+    done g gateway.MsgThreadSet (-1)
     return
   }
   if agent && !data.same data.agent text then {
@@ -165,7 +165,7 @@ fn told g ref gateway.Gateway, q gateway.ThreadSet, text str = {
     data.add128 (ref data.activity[t]) text
     ui.again ()
   }
-  done g gateway.THREAD_SET 0
+  done g gateway.MsgThreadSet 0
 }
 
-fn done g ref gateway.Gateway, request u32, result int = if !gateway.finish g request result then print "home: the answer to a thread request was not sent: the gateway is gone\n"
+fn done g ref gateway.Gateway, request gateway.MessageKind, result int = if !gateway.finish g request result then print "home: the answer to a thread request was not sent: the gateway is gone\n"

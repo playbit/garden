@@ -19,12 +19,12 @@
 fn main = {
   let out, boot = endpoint Boot
   let shown = frames Shown
-  let records = inputs Record
+  let records = inputs sys.InputRecord
   let dm = try recv boot
-  if dm.kind != BOOT_DISPLAY then fail "the first message is not the Display"
+  if dm.kind != u32 sys.BootDisplay then fail "the first message is not the Display"
   assert dm.display
   let im = try recv boot
-  if im.kind != BOOT_INPUT then fail "the second message is not the Input"
+  if im.kind != u32 sys.BootInput then fail "the second message is not the Input"
   assert im.input
   print "framebuffer: the Display and the Input are held\n"
   let m = try displayinfo Mode dm.display
@@ -99,9 +99,6 @@ type Boot = rec
   gpusend opt wchan arr byte,
   gpurecv opt rchan arr byte
 
-const BOOT_DISPLAY u32 = 1
-const BOOT_INPUT u32 = 4
-
 -- What DISPLAY_INFO says, struct sys_display_info.
 type Mode = rec
   w u32,
@@ -115,32 +112,17 @@ type Mode = rec
 -- A frame event: the frame, when it was shown, the period.
 type Shown = rec frame u64, when u64, period u64
 
--- An input record, struct sys_input.
-type Record = rec
-  kind u32,
-  code u32,
-  value i32,
-  x i32,
-  y i32,
-  reserved u32,
-  time u64
-
-const INPUT_MOVE u32 = 1
-const INPUT_BUTTON u32 = 2
-const INPUT_WHEEL u32 = 3
-const INPUT_KEY u32 = 4
-
 -- An input record, as the holder sees it: what, where, and when.
-fn say r Record = {
+fn say r sys.InputRecord = {
   print "framebuffer: input: "
-  if r.kind == INPUT_MOVE then print "move" else if r.kind == INPUT_BUTTON then {
+  if r.kind == sys.Move then print "move" else if r.kind == sys.Button then {
     if r.value != 0 then print "button down " else print "button up "
-  } else if r.kind == INPUT_WHEEL then {
+  } else if r.kind == sys.Wheel then {
     if r.code == 0 then print "wheel " else print "wheel sideways "
-  } else if r.kind == INPUT_KEY then {
+  } else if r.kind == sys.Key then {
     if r.value == 1 then print "key down " else if r.value == 0 then print "key up " else print "key repeat "
   } else fail "an input record of no kind"
-  if r.kind == INPUT_BUTTON || r.kind == INPUT_KEY then print r.code else if r.kind == INPUT_WHEEL then print r.value
+  if r.kind == sys.Button || r.kind == sys.Key then print r.code else if r.kind == sys.Wheel then print r.value
   print " at " r.x "," r.y ", t " (r.time / 1000000) " ms\n"
 }
 

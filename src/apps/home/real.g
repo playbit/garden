@@ -16,17 +16,17 @@
 -- text holds is cut and said.
 --
 -- The requests and how each answer is read:
---   CELLS   a CELL per slot (struct sys_inspect_cell), then DONE: the
+--   AskCells   a CELL per slot (struct sys_inspect_cell), then DONE: the
 --           cells but free and ended ones, one level, since the inspector
 --           gives no parent
---   CAPS    a CAP per capability (struct sys_inspect_cap), then DONE
---   STOP    DONE, its result init's (apps/init.c, INIT_STOP): gateway.ROLE
+--   AskCaps    a CAP per capability (struct sys_inspect_cap), then DONE
+--   AskStop    DONE, its result init's (apps/init.c, INIT_STOP): gateway.ROLE
 --           for a role of the root, -1 for a cell not running; the cells
 --           are asked again after it
---   PAUSE, RESUME   DONE: 0 done, 1 so already, gateway.ROLE for a role of
+--   AskPause, AskResume   DONE: 0 done, 1 so already, gateway.ROLE for a role of
 --           the root or init, -1 for a cell not running; the cells are
 --           asked again after it
---   LIST, SHOW, FIND, HASH   the source graph's operations at the ref the
+--   AskList, AskShow, AskFind, AskHash   the source graph's operations at the ref the
 --           entries are read at (data.listedat): SOURCE_OUT and SOURCE_ERR
 --           records, the text in pieces, then DONE with the status, 0 when
 --           it ran, 2 for a refusal said on SOURCE_ERR (an empty graph: "no
@@ -34,12 +34,12 @@
 --           at the DONE, by the readers under "The texts", which say where
 --           lang prints each. An answer for another ref than the table's
 --           now is dropped.
---   DIFF    a thread's changes, diff main <its ref>: the same records, a
+--   AskDiff    a thread's changes, diff main <its ref>: the same records, a
 --           line a name that differs, or status 2 and "no session, ref or
 --           commit is named thread-3" when the ref does not exist
---   COMPARE a thread's session against its ref, diff <ref> <session>:
+--   AskCompare a thread's session against its ref, diff <ref> <session>:
 --           the same, no line when the session holds no uncommitted edit
---   MERGE  a thread's ref merged into main, or main into stable: DONE 0
+--   AskMerge  a thread's ref merged into main, or main into stable: DONE 0
 --           for a fast-forward or a clean merge, 1 and "the merge is not
 --           clean (...)" for one that needs a person, which without a
 --           session's name changes nothing
@@ -54,36 +54,11 @@
 
 -- A request: its kind, the cell or the thread it is about, the full name
 -- it is about, a namespace's, empty for the root; where it reads, a ref,
--- and the second ref of a DIFF or a MERGE.
-const CELLS int = 1
-
-const CAPS int = 2
-const STOP int = 3
-const LIST int = 4
-const SHOW int = 5
-const FIND int = 6
-const HASH int = 7
-const DIFF int = 8
-const MERGE int = 9
-
--- find main at the ref read: every namespace that holds a function main,
--- a program (readmains).
-const MAINS int = 10
-
--- A program run at where (data.run): the name its program, the where.
-const RUN int = 11
-
--- A cell paused or resumed (data.pause, data.resume).
-const PAUSE int = 12
-
-const RESUME int = 13
-
--- A thread's session compared with its ref, diff <ref> <session>
--- (data.wantcompared): where the ref, other the session.
-const COMPARE int = 14
+-- and the second ref of an AskDiff or an AskMerge.
+type RequestKind = enum u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14
 
 type Ask = rec
-  kind int,
+  kind RequestKind,
   cell int,
   inc u64,
   name buffer 128 byte,
@@ -104,53 +79,53 @@ const OUT int = 4
 global unsent bool = false
 
 -- A request queued, unless one like it is queued already; a source
--- operation reads at the entries' ref. A SHOW asks at the code view's
+-- operation reads at the entries' ref. An AskShow asks at the code view's
 -- columns, which its cell field carries, and they are the columns asked
 -- at once the queue has taken it. False, with nothing said, while the
 -- queue is full (offer): what asks so is asked again at a later
 -- description, and is marked asked only once this is true.
-fn ask kind int, cell int, name str -> bool = {
-  let c = if kind == SHOW then columns else cell
+fn ask kind RequestKind, cell int, name str -> bool = {
+  let c = if kind == AskShow then columns else cell
   if !offer kind c name data.listedat "" then return false
-  if kind == SHOW then askedat = columns
+  if kind == AskShow then askedat = columns
   true
 }
 
 -- A request queued as queue does, but false with nothing said while the
 -- queue is full, for a request a later description asks again: the log
 -- would have a line at every description until the queue has room.
-fn offer kind int, cell int, name str, where str, other str -> bool = nasks < 32 && queue kind cell name where other
+fn offer kind RequestKind, cell int, name str, where str, other str -> bool = nasks < 32 && queue kind cell name where other
 
 -- The columns the code view has (apps.home.source, nodepage), and the
--- columns the last SHOW asked its text at, 0 before any: lang lays the
+-- columns the last AskShow asked its text at, 0 before any: lang lays the
 -- text out at them, 20 to 400 (gateway.showat).
 global columns int = 0
 
 global askedat int = 0
 
 -- The code view's columns, at every description of it: when they are not
--- the ones the text shown was asked at, its SHOW is asked again at them,
+-- the ones the text shown was asked at, its AskShow is asked again at them,
 -- once, since then they are. While the queue is full nothing is asked
 -- and nothing said: a later description asks when there is room.
 fn fitto cols int = {
   columns = look.max 20 (look.min 400 cols)
   let i = data.nodeof
   if !data.live || columns == askedat || i < 0 || i >= data.nentries then return
-  if data.entries[i].kind == data.NS || data.entries[i].kind == data.APP then return
-  if !ask SHOW 0 (data.fullname i) then return
+  if data.entries[i].kind == data.Namespace || data.entries[i].kind == data.Program then return
+  if !ask AskShow 0 (data.fullname i) then return
 }
 
--- A DIFF or a MERGE of thread t's: where and other its two refs.
-fn askgraph kind int, t int, where str, other str = if !queue kind t "" where other then return
+-- An AskDiff or an AskMerge of thread t's: where and other its two refs.
+fn askgraph kind RequestKind, t int, where str, other str = if !queue kind t "" where other then return
 
 -- A request queued, unless one like it is queued already: false when the
 -- queue is full, or a name is longer than its field.
-fn queue kind int, cell int, name str, where str, other str -> bool = {
+fn queue kind RequestKind, cell int, name str, where str, other str -> bool = {
   for i in 0..nasks {
     if asks[i].kind == kind && asks[i].cell == cell && data.same asks[i].name name && data.same asks[i].where where && data.same asks[i].other other then return true
   }
   if nasks == 32 then {
-    print "home: the queue of requests to the gateway is full: a request of kind " kind " dropped\n"
+    print "home: the queue of requests to the gateway is full: a request of kind " (u32 kind) " dropped\n"
     return false
   }
   if name.len > 128 || where.len > 64 || other.len > 64 then {
@@ -170,12 +145,12 @@ fn queue kind int, cell int, name str, where str, other str -> bool = {
 -- which refuses the request when another cell has started in the slot
 -- since (cell/sys.h, SYS_OP_CELL_STOP), so that it never reaches a cell
 -- the person did not see. False when the queue is full.
-fn queuecell kind int, cell int, inc u64 -> bool = {
+fn queuecell kind RequestKind, cell int, inc u64 -> bool = {
   for i in 0..nasks {
     if asks[i].kind == kind && asks[i].cell == cell && asks[i].inc == inc then return true
   }
   if nasks == 32 then {
-    print "home: the queue of requests to the gateway is full: a request of kind " kind " dropped\n"
+    print "home: the queue of requests to the gateway is full: a request of kind " (u32 kind) " dropped\n"
     return false
   }
   asks[nasks] = Ask { kind = kind, cell = cell, inc = inc }
@@ -200,19 +175,19 @@ fn sendone g ref gateway.Gateway, i int -> bool = {
   let name = asks[i].name
   let where = asks[i].where
   let other = asks[i].other
-  if kind == CELLS then return gateway.cells g
-  if kind == CAPS then return gateway.caps g (u32 asks[i].cell)
-  if kind == STOP then return gateway.stop g (u32 asks[i].cell) asks[i].inc
-  if kind == LIST then return gateway.list g where name
-  if kind == SHOW then return gateway.showat g where name (u32 asks[i].cell)
-  if kind == FIND then return gateway.find g where name
-  if kind == MAINS then return gateway.find g where "main"
-  if kind == DIFF || kind == COMPARE then return gateway.diff g where other
-  if kind == MERGE then return gateway.source g gateway.SOURCE_MERGE 0 "" where "" other ""
-  if kind == RUN then return gateway.run g name where
-  if kind == PAUSE then return gateway.pause g (u32 asks[i].cell) asks[i].inc
-  if kind == RESUME then return gateway.resume g (u32 asks[i].cell) asks[i].inc
-  gateway.source g gateway.SOURCE_HASH 0 "" where name "" ""
+  if kind == AskCells then return gateway.cells g
+  if kind == AskCaps then return gateway.caps g (u32 asks[i].cell)
+  if kind == AskStop then return gateway.stop g (u32 asks[i].cell) asks[i].inc
+  if kind == AskList then return gateway.list g where name
+  if kind == AskShow then return gateway.showat g where name (u32 asks[i].cell)
+  if kind == AskFind then return gateway.find g where name
+  if kind == AskMains then return gateway.find g where "main"
+  if kind == AskDiff || kind == AskCompare then return gateway.diff g where other
+  if kind == AskMerge then return gateway.source g gateway.SourceMerge 0 "" where "" other ""
+  if kind == AskRun then return gateway.run g name where
+  if kind == AskPause then return gateway.pause g (u32 asks[i].cell) asks[i].inc
+  if kind == AskResume then return gateway.resume g (u32 asks[i].cell) asks[i].inc
+  gateway.source g gateway.SourceHash 0 "" where name "" ""
 }
 
 -- ---- The answers ----
@@ -249,22 +224,22 @@ fn take g ref gateway.Gateway, m str = {
     return
   }
   let p = gateway.payload m
-  if kind == gateway.DONE then {
+  if kind == u32 gateway.MsgDone then {
     var result = -1
     if sized p 16 then { if let d = decode gateway.Done p then result = d.result }
     finish result
-  } else if kind == gateway.ERROR then {
+  } else if kind == u32 gateway.MsgError then {
     if sized p 16 then {
-      if let e = decode gateway.Error p then print "home: the gateway refused a request of type " e.kind ", reason " e.reason "\n"
+      if let e = decode gateway.Error p then print "home: the gateway refused a request of type " e.kind ", reason " (u32 e.reason) "\n"
     }
     finish (-1)
-  } else if kind == gateway.CELL && asks[0].kind == CELLS then {
+  } else if kind == u32 gateway.MsgCell && asks[0].kind == AskCells then {
     if sized p 256 then { if let c = decode gateway.Cell p then cell c }
-  } else if kind == gateway.CAP && asks[0].kind == CAPS then {
+  } else if kind == u32 gateway.MsgCap && asks[0].kind == AskCaps then {
     if sized p 48 then { if let c = decode gateway.Cap p then capability c }
-  } else if kind == gateway.SOURCE_OUT then {
+  } else if kind == u32 gateway.MsgSourceOut then {
     for c in p { if text.len < 65536 then push text c else cut = true }
-  } else if kind == gateway.SOURCE_ERR then data.addtext (ref err) p else print "home: a record of type " kind " the request did not ask for, dropped\n"
+  } else if kind == u32 gateway.MsgSourceErr then data.addtext (ref err) p else print "home: a record of type " kind " the request did not ask for, dropped\n"
 }
 
 -- What the gateway told unasked (gateway.told): the cells asked for again,
@@ -275,15 +250,15 @@ fn told t gateway.Told = match t {
   gateway.Ran q text => data.ran (int q.id) q.status (int q.cell) text
 }
 
--- A RUN's answer: the run's id, the Mac builds it now; or the gateway
+-- An AskRun's answer: the run's id, the Mac builds it now; or the gateway
 -- still has a run out; or it has no agent port, so no service runs
 -- programs.
 fn running full str, result int = {
-  if !data.same data.runprogram full || data.runstate != data.RUNASKED then return
+  if !data.same data.runprogram full || data.runstate != data.RunAsked then return
   if result > 0 then {
     data.runid = result
-    data.runstate = data.RUNBUILDING
-  } else if result == gateway.RUN_OUT then data.runstate = data.RUNBUSY else data.runstate = data.RUNNOSERVICE
+    data.runstate = data.RunBuilding
+  } else if result == gateway.RUN_OUT then data.runstate = data.RunBusy else data.runstate = data.RunNoService
 }
 
 -- Whether a record's payload is the size its type's struct is; if not, a
@@ -301,21 +276,21 @@ fn finish result int = {
   let a = asks[0]
   let name = a.name
   let here = data.same a.where data.listedat
-  if a.kind == CELLS then cells result
-  if a.kind == CAPS then caps a.cell result
-  if a.kind == STOP then stopped a.cell result
-  if a.kind == LIST && here then listed name result
-  if a.kind == SHOW && here && result == 0 && nodeis name && a.cell == askedat then readshow text
-  if a.kind == FIND && here && result == 0 && nodeis name then readfind name text
-  if a.kind == HASH && here && result == 0 then readhash name text
-  if a.kind == MAINS && here && result == 0 then readmains text
-  if a.kind == DIFF then diffed a.cell a.other result
-  if a.kind == COMPARE then compared a.cell result
-  if a.kind == MERGE then merged a.cell result
-  if a.kind == RUN then running name result
-  if a.kind == PAUSE || a.kind == RESUME then paused a.cell result
+  if a.kind == AskCells then cells result
+  if a.kind == AskCaps then caps a.cell result
+  if a.kind == AskStop then stopped a.cell result
+  if a.kind == AskList && here then listed name result
+  if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
+  if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
+  if a.kind == AskHash && here && result == 0 then readhash name text
+  if a.kind == AskMains && here && result == 0 then readmains text
+  if a.kind == AskDiff then diffed a.cell a.other result
+  if a.kind == AskCompare then compared a.cell result
+  if a.kind == AskMerge then merged a.cell result
+  if a.kind == AskRun then running name result
+  if a.kind == AskPause || a.kind == AskResume then paused a.cell result
   if cut then print "home: a source operation's output past 65536 bytes was cut\n"
-  if result != 0 && err.len > 0 && !((a.kind == DIFF || a.kind == COMPARE) && noref ()) then {
+  if result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
     print "home: the source graph said: "
     printbytes err
   }
@@ -341,7 +316,7 @@ fn nodeis full str -> bool = data.nodeof >= 0 && data.nodeof < data.nentries && 
 -- built where tools/build-app.sh puts one, _build/apps/<name>.g.bin or
 -- _build/tests/<name>.g.bin, is apps.<name>.main or tests.<name>.main.
 fn cell c gateway.Cell = {
-  if c.state == gateway.STATE_FREE || c.state == gateway.STATE_DONE then return
+  if c.state == gateway.Free || c.state == gateway.Exited then return
   if nfresh == 64 then {
     print "home: more than 64 cells: the rest are not shown\n"
     return
@@ -352,8 +327,8 @@ fn cell c gateway.Cell = {
   var e = whole.len
   if ends whole ".g.bin" then e = e - 6 else if ends whole ".bin" then e = e - 4
   if e < s then e = s
-  var row = data.Cell { id = int c.index, incarnation = c.incarnation, parent = data.NOPARENT, state = (if c.state == gateway.STATE_WAITING then data.IDLE else if c.state == gateway.STATE_PAUSED then data.PAUSED else data.RUNNING) }
-  if c.flags & HOLDS_DISPLAY != 0 then row.screen = data.HOLDS
+  var row = data.Cell { id = int c.index, incarnation = c.incarnation, parent = data.NOPARENT, state = (if c.state == gateway.Waiting then data.Idle else if c.state == gateway.Paused then data.Paused else data.Running) }
+  if c.flags & HOLDS_DISPLAY != 0 then row.screen = data.HoldsScreen
   row.client = c.flags & CLIENT != 0
   row.role = c.flags & ROLEFLAGS != 0 || data.isrole row.id || rootrole whole
   data.add (ref row.label) whole[s..e]
@@ -425,10 +400,10 @@ fn ends s str, tail str -> bool = s.len >= tail.len && data.same s[s.len - tail.
 -- machine's.
 fn cells result int = {
   if result < 0 then return
-  arrived (data.cellsstate != data.FILLED)
+  arrived (data.cellsstate != data.Filled)
   for i in 0..nfresh { data.cells[i] = fresh[i] }
   data.ncells = nfresh
-  data.cellsstate = data.FILLED
+  data.cellsstate = data.Filled
   if data.acting >= 0 && !data.actout then data.acting = -1
 }
 
@@ -552,7 +527,7 @@ fn commentline t ref buffer 512 byte, line str = {
 -- An entry's kind by the word its line starts with: a function, a
 -- persistent root, and as a type everything else, a type, a constant or
 -- a global.
-fn kindof word str -> int = if data.same word "fn" then data.FN else if data.same word "persist" then data.PERSIST else data.TYPE
+fn kindof word str -> data.EntryKind = if data.same word "fn" then data.Function else if data.same word "persist" then data.Persistent else data.TypeDef
 
 -- list's answer for the namespace named full, "" for the root. Its text is
 -- lang/fmt.c, fmt_list, after lang/graph.c, graph_list: the namespace's
@@ -573,10 +548,10 @@ fn listed full str, result int = {
   }
   if result != 0 then {
     if parent == data.ROOT then {
-      data.rootlisted = data.REFUSED
+      data.rootlisted = data.Refused
       data.rootproblem = buffer 512 byte
       data.addtext (ref data.rootproblem) err
-    } else data.entries[parent].listed = data.REFUSED
+    } else data.entries[parent].listed = data.Refused
     return
   }
   var comment = buffer 512 byte
@@ -600,8 +575,8 @@ fn listed full str, result int = {
     if line.len > 0 && !starts line "--" && !starts line "namespace " then definition parent line
     s = e + 1
   }
-  if parent == data.ROOT then data.rootlisted = data.FILLED else {
-    data.entries[parent].listed = data.FILLED
+  if parent == data.ROOT then data.rootlisted = data.Filled else {
+    data.entries[parent].listed = data.Filled
     if comment.len > 0 then data.entries[parent].comment = comment
   }
 }
@@ -631,12 +606,12 @@ fn namespace parent int, rest str = {
   let full = rest[0..k]
   var s = full.len
   while s > 0 && full[s - 1] != 46 { s = s - 1 }
-  let i = entry parent (if data.isprogram full then data.APP else data.NS) full[s..full.len] "" rest[look.min rest.len (k + 5)..rest.len]
-  if i >= 0 then data.entries[i].listed = data.UNASKED
+  let i = entry parent (if data.isprogram full then data.Program else data.Namespace) full[s..full.len] "" rest[look.min rest.len (k + 5)..rest.len]
+  if i >= 0 then data.entries[i].listed = data.Unasked
 }
 
 -- An entry put into the table: its index, or -1 when the table is full.
-fn entry parent int, kind int, name str, sig str, about str -> int = {
+fn entry parent int, kind data.EntryKind, name str, sig str, about str -> int = {
   let i = data.nentries
   if i == 1024 then {
     print "home: the table of the source graph's entries is full\n"
@@ -663,7 +638,7 @@ fn readshow t str = {
   data.nodecomment = buffer 512 byte
   data.nodetext = buffer 16384 byte
   var known = false
-  for r in 0..data.nrefs { if data.refs[r].dir == data.REFERS then known = true }
+  for r in 0..data.nrefs { if data.refs[r].dir == data.RefersTo then known = true }
   var s = 0
   var body = true
   while s < t.len {
@@ -678,7 +653,7 @@ fn readshow t str = {
     } else if !known && line.len > 0 && line[0] != 32 && !starts line "--" then {
       let w = wordend line 0
       let n = wordend line (look.min line.len (w + 1))
-      edge data.REFERS (kindof line[0..w]) line[look.min line.len (w + 1)..n]
+      edge data.RefersTo (kindof line[0..w]) line[look.min line.len (w + 1)..n]
     }
   }
 }
@@ -702,9 +677,9 @@ fn readfind full str, t str = {
         var c = line.len
         while c > 2 && line[c - 1] != 58 { c = c - 1 }
         let by = line[2..look.max 2 (c - 1)]
-        if !hasedge data.REFERRED by then {
+        if !hasedge data.ReferredBy by then {
           let q = data.find by
-          edge data.REFERRED (if q >= 0 then data.entries[q].kind else data.FN) by
+          edge data.ReferredBy (if q >= 0 then data.entries[q].kind else data.Function) by
         }
       }
     } else if line.len > 0 then {
@@ -715,14 +690,14 @@ fn readfind full str, t str = {
   }
 }
 
-fn hasedge dir int, name str -> bool = {
+fn hasedge dir data.Direction, name str -> bool = {
   for r in 0..data.nrefs {
     if data.refs[r].dir == dir && data.same data.refs[r].name name then return true
   }
   false
 }
 
-fn edge dir int, kind int, name str = {
+fn edge dir data.Direction, kind data.EntryKind, name str = {
   if data.nrefs == 64 || name.len == 0 then return
   data.refs[data.nrefs] = data.Ref { dir = dir, kind = kind }
   data.add128 (ref data.refs[data.nrefs].name) name
@@ -793,7 +768,7 @@ fn diffed t int, other str, result int = {
   if session && result != 0 && noref () then {
     data.hassession[t] = false
     let r = data.refname t
-    if !offer DIFF t "" "main" r then data.diffs[t] = data.UNASKED
+    if !offer AskDiff t "" "main" r then data.diffs[t] = data.Unasked
     return
   }
   data.dropchanges t
@@ -809,15 +784,15 @@ fn diffed t int, other str, result int = {
         let name = line[2..line.len]
         if mark == 126 && starts name "namespace " then {
           let space = name[10..name.len]
-          data.change t data.NS (if data.same space "(the root)" then data.ROOTNAME else space) 0 0 false false
-        } else if mark == 43 || mark == 45 || mark == 126 then data.change t (-1) name 0 0 (mark == 43) (mark == 45)
+          data.change t data.Namespace (if data.same space "(the root)" then data.ROOTNAME else space) 0 0 false false
+        } else if mark == 43 || mark == 45 || mark == 126 then data.change t None name 0 0 (mark == 43) (mark == 45)
       }
     }
-    data.diffs[t] = data.FILLED
+    data.diffs[t] = data.Filled
   } else if noref () then {
     data.hasref[t] = false
-    data.diffs[t] = data.FILLED
-  } else data.diffs[t] = data.REFUSED
+    data.diffs[t] = data.Filled
+  } else data.diffs[t] = data.Refused
 }
 
 -- The comparison's answer for thread t, its ref against its session, the
@@ -826,11 +801,11 @@ fn diffed t int, other str, result int = {
 -- that no commit of the ref has. Dropped when the graph changed since it
 -- was asked (data.rediff).
 fn compared t int, result int = {
-  if t < 0 || t >= data.threads.len || data.compared[t] != data.ASKED then return
+  if t < 0 || t >= data.threads.len || data.compared[t] != data.Asked then return
   if result == 0 || noref () then {
     data.uncommitted[t] = result != 0 || text.len > 0
-    data.compared[t] = data.FILLED
-  } else data.compared[t] = data.REFUSED
+    data.compared[t] = data.Filled
+  } else data.compared[t] = data.Refused
 }
 
 -- merge's answer for thread t, its ref into main, or for STABLE, main

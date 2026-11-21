@@ -3,32 +3,39 @@
 -- puts a CELL node naming cell 2 and asks for the keys to cell 2, and the
 -- compositor refuses both, the node for REASON_CELL and the message as
 -- KEYS, each the next refusal after what it sent, frames and unasked
--- INFOs passed over; then it exits. tests.embed's header has the line.
+-- INFOs passed over. An unknown node tag is refused on the same ring. tests.embed's header has the line.
 -- run: nothome: a CELL node refused for its reason, 9, and KEYS refused, as a client that is no home's
 
+-- The record header is 16 bytes; kind follows id and parent in scene_node.
 fn main = {
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
   let out, inbox = endpoint scene.Msg
-  try sendraw out (encode scene.Up { kind = scene.KIND_RING, tag = 1 }) (Some ring)
-  try send out (encode scene.Up { kind = scene.KIND_INFO })
+  try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
+  try send out (encode scene.Up { kind = scene.MsgInfo })
   let info = try decode scene.Info (try recv inbox)
-  if info.kind != scene.KIND_INFO then panic "nothome: FAILED: opening the scene: run beside the compositor, as its client\n"
+  if info.kind != scene.MsgInfo then panic "nothome: FAILED: opening the scene: run beside the compositor, as its client\n"
   scene.put bytes scene.Node { id = 1, kind = scene.Cell, w = 100, h = 100, cell = 2 } ""
-  try send out (encode scene.Up { kind = scene.KIND_PRESENT })
+  try send out (encode scene.Up { kind = scene.MsgPresent })
   var m = try recv inbox
-  while load u32 m 0 != scene.KIND_REFUSED { m = try recv inbox }
+  while load u32 m 0 != u32 scene.MsgRefused { m = try recv inbox }
   let r = try decode scene.Refused m
-  if r.what != scene.REFUSED_RECORD || r.seq != 1 || r.reason != REASON_CELL then panic "nothome: FAILED: the CELL node was not refused as a client's that is no home\n"
-  try send out (encode scene.Up { kind = scene.KIND_KEYS, cell = 2 })
+  if r.what != scene.RefusedRecord || r.seq != 1 || r.reason != scene.BadCell then panic "nothome: FAILED: the CELL node was not refused as a client's that is no home\n"
+  try send out (encode scene.Up { kind = scene.MsgKeys, cell = 2 })
   m = try recv inbox
-  while load u32 m 0 != scene.KIND_REFUSED { m = try recv inbox }
+  while load u32 m 0 != u32 scene.MsgRefused { m = try recv inbox }
   let k = try decode scene.Refused m
-  if k.what != scene.REFUSED_KEYS then panic "nothome: FAILED: KEYS was not refused\n"
-  print "nothome: a CELL node refused for its reason, " r.reason ", and KEYS refused, as a client that is no home's\n"
+  if k.what != scene.RefusedKeys then panic "nothome: FAILED: KEYS was not refused\n"
+  print "nothome: a CELL node refused for its reason, " (u32 r.reason) ", and KEYS refused, as a client that is no home's\n"
+  let pos = int (load u64 bytes 8)
+  scene.put bytes scene.Node { id = 1, kind = scene.Rect } ""
+  store bytes (scene.RING_HEADER + pos + 16 + 8) (u32 99)
+  try send out (encode scene.Up { kind = scene.MsgPresent })
+  m = try recv inbox
+  while load u32 m 0 != u32 scene.MsgRefused { m = try recv inbox }
+  let bad = try decode scene.Refused m
+  if bad.what != scene.RefusedRecord || bad.seq != 2 || bad.reason != scene.BadKind then panic "nothome: FAILED: unknown node kind was not refused\n"
+  print "nothome: unknown node kind refused\n"
   exit 0
 }
-
--- cell/scene.h, SCENE_REASON_CELL.
-const REASON_CELL u32 = 9

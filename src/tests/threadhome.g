@@ -32,7 +32,7 @@
 -- run: threadhome: no Channel to a gateway: this cell is not the home
 
 type Thread = rec
-  state u32,
+  state gateway.ThreadState,
   name str,
   summary str,
   branch str,
@@ -40,7 +40,7 @@ type Thread = rec
 
 type Message = rec
   thread u32,
-  who u32,
+  who gateway.Author,
   author str,
   text str
 
@@ -56,12 +56,12 @@ fn main = {
 
 fn serve g ref gateway.Gateway = {
   var threads = buffer Thread
-  push threads Thread { state = gateway.THREAD_BRANCH, name = "main", summary = "where threads land", branch = "main" }
-  push threads Thread { state = gateway.THREAD_BRANCH, name = "stable", summary = "what Promote moved", branch = "stable" }
-  push threads Thread { state = gateway.THREAD_OPEN, name = "A darker title bar", summary = "the person wants the title bar darker", branch = "thread-2", origin = "stable" }
+  push threads Thread { state = gateway.ThreadBranch, name = "main", summary = "where threads land", branch = "main" }
+  push threads Thread { state = gateway.ThreadBranch, name = "stable", summary = "what Promote moved", branch = "stable" }
+  push threads Thread { state = gateway.ThreadOpen, name = "A darker title bar", summary = "the person wants the title bar darker", branch = "thread-2", origin = "stable" }
   var messages = buffer Message
-  push messages Message { thread = 2, who = gateway.WHO_NOTE, author = "Home", text = "Started from stable." }
-  push messages Message { thread = 2, who = gateway.WHO_PERSON, author = "Rasmus", text = "Make the title bar a little darker." }
+  push messages Message { thread = 2, who = gateway.AuthorNote, author = "Home", text = "Started from stable." }
+  push messages Message { thread = 2, who = gateway.AuthorPerson, author = "Rasmus", text = "Make the title bar a little darker." }
   print "threadhome: a home, with three threads\n"
   var cells = 0
   var asked = 0
@@ -75,34 +75,35 @@ fn serve g ref gateway.Gateway = {
         gateway.Threads => list g threads[0..threads.len] messages[0..messages.len]
         gateway.Read q => read g q threads.len messages[0..messages.len]
         gateway.Say q text => {
-          if q.thread < 2 || int q.thread >= threads.len || q.who != gateway.WHO_AGENT && q.who != gateway.WHO_NOTE then refuse g gateway.THREAD_SAY "say" q.thread else {
+          if q.thread < 2 || int q.thread >= threads.len || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote then refuse g gateway.MsgThreadSay "say" q.thread else {
+            let role = if q.who == u32 gateway.AuthorAgent then gateway.AuthorAgent else gateway.AuthorNote
             let n = count messages[0..messages.len] q.thread
             let author = gateway.authorname q
-            push messages Message { thread = q.thread, who = q.who, author = author, text = text }
-            print "threadhome: say thread " q.thread ", " (who q.who) " "
+            push messages Message { thread = q.thread, who = role, author = author, text = text }
+            print "threadhome: say thread " q.thread ", " (who role) " "
             printbytes author
             print ": message " n "\n"
-            try gateway.finish g gateway.THREAD_SAY n
+            try gateway.finish g gateway.MsgThreadSay n
           }
         }
         gateway.Set q text => {
           let i = int q.thread
-          if q.which == gateway.THREAD_AGENT then {
+          if q.which == u32 gateway.ThreadAgent then {
             print "threadhome: the agent is "
             printbytes text
             print " (" text.len " bytes)\n"
-            try gateway.finish g gateway.THREAD_SET 0
-          } else if q.which == gateway.THREAD_ACTIVITY && i < threads.len then {
+            try gateway.finish g gateway.MsgThreadSet 0
+          } else if q.which == u32 gateway.ThreadActivity && i < threads.len then {
             print "threadhome: the activity of thread " i " is "
             printbytes text
             print " (" text.len " bytes)\n"
-            try gateway.finish g gateway.THREAD_SET 0
+            try gateway.finish g gateway.MsgThreadSet 0
           } else {
-            let ok = i < threads.len && (q.which == gateway.THREAD_NAME && text.len < 64 || q.which == gateway.THREAD_SUMMARY && text.len < 256)
-            if !ok then refuse g gateway.THREAD_SET "set" q.thread else {
-              if q.which == gateway.THREAD_NAME then threads[i].name = text else threads[i].summary = text
-              print "threadhome: set the " (if q.which == gateway.THREAD_NAME then "name" else "summary") " of thread " i "\n"
-              try gateway.finish g gateway.THREAD_SET 0
+            let ok = i < threads.len && (q.which == u32 gateway.ThreadName && text.len < 64 || q.which == u32 gateway.ThreadSummary && text.len < 256)
+            if !ok then refuse g gateway.MsgThreadSet "set" q.thread else {
+              if q.which == u32 gateway.ThreadName then threads[i].name = text else threads[i].summary = text
+              print "threadhome: set the " (if q.which == u32 gateway.ThreadName then "name" else "summary") " of thread " i "\n"
+              try gateway.finish g gateway.MsgThreadSet 0
             }
           }
         }
@@ -115,7 +116,7 @@ fn serve g ref gateway.Gateway = {
         cells = 0
       }
       if let e = gateway.fault m then {
-        print "threadhome: FAILED: the gateway refused a request of type " e.kind ", reason " e.reason "\n"
+        print "threadhome: FAILED: the gateway refused a request of type " e.kind ", reason " (u32 e.reason) "\n"
         exit 1
       }
     }
@@ -123,7 +124,7 @@ fn serve g ref gateway.Gateway = {
 }
 
 -- A request refused, with DONE SYS_E_INVALID.
-fn refuse g ref gateway.Gateway, request u32, what str, thread u32 = {
+fn refuse g ref gateway.Gateway, request gateway.MessageKind, what str, thread u32 = {
   print "threadhome: refused a " what " of thread " thread "\n"
   try gateway.finish g request (-1)
 }
@@ -137,14 +138,14 @@ fn list g ref gateway.Gateway, threads view Thread, messages view Message = {
     try gateway.thread g (u32 i) t.state (u32 n) (u32 w) t.name t.summary t.branch (if i < 2 then "" else "thread-2-work") t.origin
   }
   print "threadhome: threads: " threads.len "\n"
-  try gateway.finish g gateway.THREADS threads.len
+  try gateway.finish g gateway.MsgThreads threads.len
 }
 
 -- The thread's messages from q.first, q.max at most, then DONE with the
 -- sequence number after the last sent.
 fn read g ref gateway.Gateway, q gateway.ThreadRead, threads int, messages view Message = {
   if int q.thread >= threads then {
-    refuse g gateway.THREAD_READ "read" q.thread
+    refuse g gateway.MsgThreadRead "read" q.thread
     return
   }
   var sequence = 0
@@ -159,7 +160,7 @@ fn read g ref gateway.Gateway, q gateway.ThreadRead, threads int, messages view 
     }
   }
   print "threadhome: read thread " q.thread " from " q.first ": " sent " messages\n"
-  try gateway.finish g gateway.THREAD_READ (int q.first + sent)
+  try gateway.finish g gateway.MsgThreadRead (int q.first + sent)
 }
 
 -- The thread's messages.
@@ -173,10 +174,10 @@ fn count messages view Message, thread u32 -> int = {
 fn waiting messages view Message, thread u32 -> int = {
   var n = 0
   for m in messages {
-    if m.thread == thread && m.who == gateway.WHO_PERSON then n = n + 1
-    if m.thread == thread && m.who == gateway.WHO_AGENT then n = 0
+    if m.thread == thread && m.who == gateway.AuthorPerson then n = n + 1
+    if m.thread == thread && m.who == gateway.AuthorAgent then n = 0
   }
   n
 }
 
-fn who w u32 -> str = if w == gateway.WHO_AGENT then "agent" else if w == gateway.WHO_NOTE then "note" else if w == gateway.WHO_PERSON then "person" else "card"
+fn who w gateway.Author -> str = if w == gateway.AuthorAgent then "agent" else if w == gateway.AuthorNote then "note" else if w == gateway.AuthorPerson then "person" else "card"

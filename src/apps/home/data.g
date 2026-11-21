@@ -41,11 +41,7 @@ global live bool = false
 
 -- What a part of the tables is while it comes from the gateway: not asked
 -- for yet, asked for, filled, or refused (its answer said why).
-const UNASKED int = 0
-
-const ASKED int = 1
-const FILLED int = 2
-const REFUSED int = 3
+type LoadState = enum u32 Unasked#0 | Asked#1 | Filled#2 | Refused#3
 
 -- ---- Instances ----
 
@@ -53,18 +49,11 @@ type Machine = rec name buffer 64 byte, here bool
 
 -- A cell's state: runnable or running, ended, waiting for a message, or
 -- paused (cell/sys.h, "Pausing a cell").
-const RUNNING int = 0
+type CellState = enum u32 Running#0 | Stopped#1 | Idle#2 | Paused#3
 
-const STOPPED int = 1
-const IDLE int = 2
-const PAUSED int = 3
-
--- Whether a cell shows on a display: NOSCREEN, a client or holder of one
--- that does not hold it now (SCREEN), or the holder (HOLDS).
-const NOSCREEN int = 0
-
-const SCREEN int = 1
-const HOLDS int = 2
+-- Whether a cell shows on a display: NoScreen, a client or holder of one
+-- that does not hold it now (ScreenClient), or the holder (HoldsScreen).
+type ScreenState = enum u32 NoScreen#0 | ScreenClient#1 | HoldsScreen#2
 
 -- A cell: its id, the label it was started under, the id of the cell that
 -- started it (NOPARENT for none), its machine, its state, what it follows
@@ -85,8 +74,8 @@ type Cell = rec
   label buffer 64 byte,
   parent int,
   machine int,
-  state int,
-  screen int,
+  state CellState,
+  screen ScreenState,
   follows buffer 64 byte,
   program buffer 64 byte,
   client bool,
@@ -99,15 +88,15 @@ global machines arr 4 Machine = arr 4 Machine
 global nmachines int = 0
 global cells arr 64 Cell = arr 64 Cell
 global ncells int = 0
-global cellsstate int = UNASKED
+global cellsstate LoadState = Unasked
 
 -- The machines and their cells, asked for, and asked again when an ask
 -- the queue of requests had no room for is owed (cellsowed).
 fn wantcells = {
   if !live then {
     if nmachines == 0 then sample.instances ()
-  } else if (cellsstate == UNASKED || cellsowed) && real.ask real.CELLS 0 "" then {
-    if cellsstate == UNASKED then cellsstate = ASKED
+  } else if (cellsstate == Unasked || cellsowed) && real.ask real.AskCells 0 "" then {
+    if cellsstate == Unasked then cellsstate = Asked
     cellsowed = false
   }
 }
@@ -115,7 +104,7 @@ fn wantcells = {
 -- The cells asked for again: after a stop, when Instances is pressed, and
 -- when the gateway tells that they changed (apps.home.real, told); owed
 -- while the queue has no room, and asked by wantcells once it has.
-fn cellsagain = if live && !real.ask real.CELLS 0 "" then cellsowed = true
+fn cellsagain = if live && !real.ask real.AskCells 0 "" then cellsowed = true
 
 global cellsowed bool = false
 
@@ -148,7 +137,7 @@ fn wantcell id int = {
     capsowed = live
     if !live then sample.cellpage id
   }
-  if capsowed && real.ask real.CAPS id "" then capsowed = false
+  if capsowed && real.ask real.AskCaps id "" then capsowed = false
 }
 
 global capsowed bool = false
@@ -156,24 +145,19 @@ global capsowed bool = false
 -- ---- Source ----
 
 -- An entry's kind.
-const NS int = 0
-
-const APP int = 1
-const FN int = 2
-const PERSIST int = 3
-const TYPE int = 4
+type EntryKind = enum u32 Namespace#0 | Program#1 | Function#2 | Persistent#3 | TypeDef#4
 
 -- An entry of the source graph: its namespace's entry (-1 for the root),
 -- its kind, its name, what follows the name on its first line, its
 -- comment, its text, the hash of its source and, for a function, of its
 -- program, and for a namespace whether its entries are in the table
--- (UNASKED to REFUSED). From the gateway the comment of a definition is
+-- (Unasked to Refused). From the gateway the comment of a definition is
 -- its first sentence and the text is empty: the node's page reads both
 -- whole into nodecomment and nodetext.
 type Entry = rec
   parent int,
-  kind int,
-  listed int,
+  kind EntryKind,
+  listed LoadState,
   name buffer 64 byte,
   sig buffer 64 byte,
   comment buffer 512 byte,
@@ -189,7 +173,7 @@ global nentries int = 0
 
 -- Whether the root's entries are in the table, and what was said when
 -- they could not be: the graph is empty, or there is no source cell.
-global rootlisted int = UNASKED
+global rootlisted LoadState = Unasked
 
 global rootproblem buffer 512 byte = buffer 512 byte
 
@@ -201,11 +185,11 @@ fn wantcolumn parent int = {
   if !live then {
     if nentries == 0 then sample.source ()
   } else if parent == ROOT then {
-    if mainsowed && real.ask real.MAINS 0 "" then mainsowed = false
-    if rootlisted == UNASKED && real.ask real.LIST 0 "" then rootlisted = ASKED
-  } else if parent >= 0 && parent < nentries && entries[parent].listed == UNASKED then {
+    if mainsowed && real.ask real.AskMains 0 "" then mainsowed = false
+    if rootlisted == Unasked && real.ask real.AskList 0 "" then rootlisted = Asked
+  } else if parent >= 0 && parent < nentries && entries[parent].listed == Unasked then {
     let full = fullname parent
-    if real.ask real.LIST 0 full then entries[parent].listed = ASKED
+    if real.ask real.AskList 0 full then entries[parent].listed = Asked
   }
 }
 
@@ -213,8 +197,8 @@ fn wantcolumn parent int = {
 -- will not be.
 fn listed parent int -> bool = {
   if !live then return true
-  let state = if parent == ROOT then rootlisted else if parent >= 0 && parent < nentries then entries[parent].listed else REFUSED
-  state == FILLED || state == REFUSED
+  let state = if parent == ROOT then rootlisted else if parent >= 0 && parent < nentries then entries[parent].listed else Refused
+  state == Filled || state == Refused
 }
 
 -- Where the entries were read: a ref, the current thread's or main
@@ -225,7 +209,7 @@ global listedat buffer 64 byte = buffer 64 byte
 -- emptied, and the programs owed, which the root's column asks for.
 fn sourceagain where str = if live then {
   nentries = 0
-  rootlisted = UNASKED
+  rootlisted = Unasked
   nodeof = -1
   listedat = buffer 64 byte
   add (ref listedat) where
@@ -237,7 +221,7 @@ global mainsowed bool = false
 
 -- The namespaces that hold a function main, each a program, by their
 -- full names a line each, as find main said at the ref read
--- (real.readmains): their entries are APP, shown with the cell's icon.
+-- (real.readmains): their entries are Program, shown with the cell's icon.
 global programs buffer 8192 byte = buffer 8192 byte
 
 fn isprogram full str -> bool = {
@@ -251,14 +235,14 @@ fn isprogram full str -> bool = {
   false
 }
 
--- Namespace full a program: kept, and its entry APP when it is in the
+-- Namespace full a program: kept, and its entry Program when it is in the
 -- table.
 fn addprogram full str = {
   if full.len == 0 || programs.len + full.len + 1 > 8192 then return
   for c in full { push programs c }
   push programs 10
   let q = find full
-  if q >= 0 && entries[q].kind == NS then entries[q].kind = APP
+  if q >= 0 && entries[q].kind == Namespace then entries[q].kind = Program
 }
 
 -- The entry a full name names, "AnneOS.TextEdit.main", or -1.
@@ -316,11 +300,9 @@ fn add128 t ref buffer 128 byte, s str = { for c in s { if t.len < 128 then push
 
 -- A node's edges: a reference from it or to it, the other end's kind and
 -- full name.
-const REFERS int = 0
+type Direction = enum u32 RefersTo#0 | ReferredBy#1
 
-const REFERRED int = 1
-
-type Ref = rec dir int, kind int, name buffer 128 byte
+type Ref = rec dir Direction, kind EntryKind, name buffer 128 byte
 
 global nodeof int = -1
 global nodecomment buffer 512 byte = buffer 512 byte
@@ -348,14 +330,14 @@ fn wantnode i int = {
       for c in entries[i].comment { push nodecomment c }
       for c in entries[i].text { push nodetext c }
       sample.node i
-    } else if entries[i].kind != NS && entries[i].kind != APP then {
+    } else if entries[i].kind != Namespace && entries[i].kind != Program then {
       real.askedat = 0
       owesfind = true
-      oweshash = entries[i].kind == FN && entries[i].program.len == 0
+      oweshash = entries[i].kind == Function && entries[i].program.len == 0
     }
   }
-  if owesfind && real.offer real.FIND 0 (fullname i) listedat "" then owesfind = false
-  if oweshash && real.offer real.HASH 0 (fullname i) listedat "" then oweshash = false
+  if owesfind && real.offer real.AskFind 0 (fullname i) listedat "" then owesfind = false
+  if oweshash && real.offer real.AskHash 0 (fullname i) listedat "" then oweshash = false
 }
 
 global owesfind bool = false
@@ -444,13 +426,13 @@ global shown arr THREADS_MAX Shown = arr THREADS_MAX Shown
 -- none.
 global refusal buffer 128 byte = buffer 128 byte
 
--- A change of a thread's to source: the entry's full name, its kind (-1
+-- A change of a thread's to source: the entry's full name, its kind (None
 -- when the answer did not say it: changekind), and the lines added and
 -- removed, or new, or deleted. From the graph only whether it is new,
 -- deleted or changed, the lines added and removed both 0.
 type Change = rec
   thread int,
-  kind int,
+  kind opt EntryKind,
   name buffer 128 byte,
   added int,
   removed int,
@@ -466,10 +448,10 @@ const ROOTNAME str = "the root namespace"
 global changes arr CHANGES_MAX Change = arr CHANGES_MAX Change
 global nchanges int = 0
 
--- Whether thread t's changes were asked of the graph (UNASKED to REFUSED)
+-- Whether thread t's changes were asked of the graph (Unasked to Refused)
 -- and whether its session is open and its ref exists, which the answers
 -- say.
-global diffs arr THREADS_MAX int = arr THREADS_MAX int
+global diffs arr THREADS_MAX LoadState = arr THREADS_MAX LoadState
 
 global hasref arr THREADS_MAX bool = arr THREADS_MAX bool
 global hassession arr THREADS_MAX bool = arr THREADS_MAX bool
@@ -569,37 +551,37 @@ fn readat t int -> buffer 64 byte = {
 -- Thread t's changes, asked of the graph when they were not, or asked
 -- again (rediff): what differs between main and its session, or, when no
 -- session of its is open, its ref (apps.home.real, diffed).
-fn wantchanges t int = if live && t != MAIN && t >= 0 && t < threads.len && diffs[t] == UNASKED then {
+fn wantchanges t int = if live && t != MAIN && t >= 0 && t < threads.len && diffs[t] == Unasked then {
   let w = if t == STABLE then refname t else sessionname t
-  if real.offer real.DIFF t "" "main" w then diffs[t] = ASKED
+  if real.offer real.AskDiff t "" "main" w then diffs[t] = Asked
 }
 
 fn rediff t int = if t >= 0 && t < THREADS_MAX then {
-  diffs[t] = UNASKED
-  compared[t] = UNASKED
+  diffs[t] = Unasked
+  compared[t] = Unasked
 }
 
--- Whether thread t's session was compared with its ref (UNASKED to
--- REFUSED), and whether it holds edits the ref does not: what the page
+-- Whether thread t's session was compared with its ref (Unasked to
+-- Refused), and whether it holds edits the ref does not: what the page
 -- shows while the session is open is the session, and what Merge lands
 -- is what was committed to the ref, so Merge is offered only when the two
 -- are one (landable). An answer for a comparison asked before the graph
--- last changed, which rediff made UNASKED, is dropped (apps.home.real,
+-- last changed, which rediff made Unasked, is dropped (apps.home.real,
 -- compared).
-global compared arr THREADS_MAX int = arr THREADS_MAX int
+global compared arr THREADS_MAX LoadState = arr THREADS_MAX LoadState
 
 global uncommitted arr THREADS_MAX bool = arr THREADS_MAX bool
 
 -- Thread t's session compared with its ref, once its changes are in the
 -- table and say that the session is open: the page of the thread asks.
-fn wantcompared t int = if live && t > STABLE && t < threads.len && diffs[t] == FILLED && hassession[t] && compared[t] == UNASKED then {
-  if real.offer real.COMPARE t "" (refname t) (sessionname t) then compared[t] = ASKED
+fn wantcompared t int = if live && t > STABLE && t < threads.len && diffs[t] == Filled && hassession[t] && compared[t] == Unasked then {
+  if real.offer real.AskCompare t "" (refname t) (sessionname t) then compared[t] = Asked
 }
 
 -- Whether Merge lands what thread t's page shows as its changes: always
 -- on the sample; with a gateway, when the changes are its ref's, no
 -- session being open, or its session holds nothing its ref does not.
-fn landable t int -> bool = !live || diffs[t] == FILLED && (!hassession[t] || compared[t] == FILLED && !uncommitted[t])
+fn landable t int -> bool = !live || diffs[t] == Filled && (!hassession[t] || compared[t] == Filled && !uncommitted[t])
 
 -- The source graph changed at where, a ref or a session, or somewhere
 -- when where is empty, as the gateway told (apps.home.real, told): the
@@ -629,7 +611,7 @@ global stalewhere buffer 64 byte = buffer 64 byte
 fn settle t int -> bool = {
   if !stale then return false
   wantchanges t
-  if t < THREADS_MAX && diffs[t] == ASKED then return false
+  if t < THREADS_MAX && diffs[t] == Asked then return false
   stale = false
   stalewhere.len == 0 || same stalewhere listedat || same stalewhere (readat t)
 }
@@ -659,7 +641,7 @@ fn dropchanges t int = {
 }
 
 -- A change of thread t put into the table, unless it is full.
-fn change t int, kind int, name str, added int, removed int, new bool, gone bool = {
+fn change t int, kind opt EntryKind, name str, added int, removed int, new bool, gone bool = {
   if nchanges == CHANGES_MAX then return
   changes[nchanges] = Change { thread = t, kind = kind, added = added, removed = removed, new = new, gone = gone }
   add128 (ref changes[nchanges].name) name
@@ -668,10 +650,10 @@ fn change t int, kind int, name str, added int, removed int, new bool, gone bool
 
 -- The kind of change c's entry: the change's, else the table's when it
 -- holds the entry, else a function's.
-fn changekind c int -> int = {
-  if changes[c].kind >= 0 then return changes[c].kind
+fn changekind c int -> EntryKind = {
+  if let kind = changes[c].kind then return kind
   let q = find changes[c].name
-  if q >= 0 then entries[q].kind else FN
+  if q >= 0 then entries[q].kind else Function
 }
 
 -- Whether entry i, or an entry under it, is changed in thread t.
@@ -759,8 +741,8 @@ fn start text str, origin str -> int = {
     add (ref shown[t].source) shown[MAIN].source
     add (ref shown[t].checks) "pass"
   }
-  diffs[t] = UNASKED
-  compared[t] = UNASKED
+  diffs[t] = Unasked
+  compared[t] = Unasked
   hasref[t] = false
   hassession[t] = false
   t
@@ -793,7 +775,7 @@ fn addsummary t ref buffer 256 byte, s str = { for c in s { if t.len < 256 then 
 -- without one it lands at once.
 fn merge t int = if live then {
   let r = refname t
-  real.askgraph real.MERGE t "main" r
+  real.askgraph real.AskMerge t "main" r
 } else landing t
 
 -- The threads whose ref the graph merged into main and that land when
@@ -820,7 +802,7 @@ fn landings = if live then {
       if threads[t].state != OPEN then landwait[t] = false else {
         wantchanges t
         wantcompared t
-        if diffs[t] == REFUSED || compared[t] == REFUSED then landwait[t] = false else if diffs[t] == FILLED && (!hassession[t] || compared[t] == FILLED) then {
+        if diffs[t] == Refused || compared[t] == Refused then landwait[t] = false else if diffs[t] == Filled && (!hassession[t] || compared[t] == Filled) then {
           landwait[t] = false
           if !hassession[t] || !uncommitted[t] then landing t
         }
@@ -863,7 +845,7 @@ fn follow origin str, to str = {
 
 -- stable moved to main: with a gateway main merged into stable, as a
 -- thread into main.
-fn promote = if live then real.askgraph real.MERGE STABLE "stable" "main" else {
+fn promote = if live then real.askgraph real.AskMerge STABLE "stable" "main" else {
   shown[STABLE].source = shown[MAIN].source
   shown[STABLE].time = look.words "Just now"
   shown[MAIN].behind = 0
@@ -892,13 +874,10 @@ fn reload id int, atmain bool = {
 -- (actout false), which the card shows as Pausing..., Resuming... or
 -- Terminating...; a refusal ends it with a line in cellnote. The sample
 -- changes its own table at once, and refuses a role as init does.
-const PAUSING int = 1
-
-const RESUMING int = 2
-const ENDING int = 3
+type CellAction = enum u32 NoAction#0 | Pausing#1 | Resuming#2 | Ending#3
 
 global acting int = -1
-global action int = 0
+global action CellAction = NoAction
 global actout bool = false
 
 -- The cell a Terminate or a Stop ended: its page, once its row is gone,
@@ -917,24 +896,24 @@ fn isrole id int -> bool = {
   false
 }
 
-fn pause id int = act id PAUSING
-fn resume id int = act id RESUMING
+fn pause id int = act id Pausing
+fn resume id int = act id Resuming
 
 -- Cell id ended, and the cells under it: its rows gone. From the gateway
 -- the rows go when the cells are asked again after the stop.
-fn stop id int = act id ENDING
+fn stop id int = act id Ending
 
 -- What is asked of cell id: of the gateway through the queue, for the
 -- incarnation its row has, the request out once the queue has taken it,
 -- so that a full queue leaves nothing out and the card as it was; on the
 -- sample, its table changed. A cell with no row is asked nothing.
-fn act id int, what int = {
+fn act id int, what CellAction = {
   noted = -1
   cellnote = buffer 128 byte
   let i = cellindex id
   if i < 0 then return
   if live then {
-    if !real.queuecell (if what == PAUSING then real.PAUSE else if what == RESUMING then real.RESUME else real.STOP) id cells[i].incarnation then return
+    if !real.queuecell (if what == Pausing then real.AskPause else if what == Resuming then real.AskResume else real.AskStop) id cells[i].incarnation then return
     acting = id
     action = what
     actout = true
@@ -944,7 +923,7 @@ fn act id int, what int = {
     refused id true
     return
   }
-  if what == PAUSING then cells[i].state = PAUSED else if what == RESUMING then cells[i].state = RUNNING else remove id
+  if what == Pausing then cells[i].state = Paused else if what == Resuming then cells[i].state = Running else remove id
 }
 
 -- What a pause, a resume or a stop of cell id came to (apps.home.real): a
@@ -969,7 +948,7 @@ fn refused id int, role bool = {
 
 fn acted id int = {
   if acting == id then actout = false
-  if acting == id && action == ENDING then ended = id
+  if acting == id && action == Ending then ended = id
   cellsagain ()
 }
 
@@ -1029,15 +1008,9 @@ fn answer m int, yes bool = {
 -- runs programs, as under ./run.sh, where Garden.app is not there, or
 -- because the gateway still has a run out, one asked before Home started
 -- again, which the page says and the next press asks anew.
-const RUNIDLE int = 0
+type RunState = enum u32 RunIdle#0 | RunAsked#1 | RunBuilding#2 | RunFailed#3 | RunNoService#4 | RunBusy#5
 
-const RUNASKED int = 1
-const RUNBUILDING int = 2
-const RUNFAILED int = 3
-const RUNNOSERVICE int = 4
-const RUNBUSY int = 5
-
-global runstate int = RUNIDLE
+global runstate RunState = RunIdle
 global runprogram buffer 128 byte = buffer 128 byte
 global runwhere buffer 64 byte = buffer 64 byte
 global runid int = 0
@@ -1053,42 +1026,42 @@ fn run full str, where str = {
   add (ref runwhere) where
   runtext = buffer 4096 byte
   if !live then {
-    runstate = RUNNOSERVICE
+    runstate = RunNoService
     return
   }
   if full.len >= 128 then {
-    runstate = RUNFAILED
+    runstate = RunFailed
     for c in "The program's name is longer than a request to run it holds, 127 bytes." {
       push runtext c
     }
     return
   }
-  runstate = RUNASKED
-  if !real.queue real.RUN 0 full where "" then runstate = RUNIDLE
+  runstate = RunAsked
+  if !real.queue real.AskRun 0 full where "" then runstate = RunIdle
 }
 
--- How far the run of program full is: RUNIDLE when the last run was of
+-- How far the run of program full is: RunIdle when the last run was of
 -- another program.
-fn runof full str -> int = if same runprogram full then runstate else RUNIDLE
+fn runof full str -> RunState = if same runprogram full then runstate else RunIdle
 
 -- Whether a run is asked or being built, of any program: no other is
 -- asked for meanwhile.
-fn runout -> bool = runstate == RUNASKED || runstate == RUNBUILDING
+fn runout -> bool = runstate == RunAsked || runstate == RunBuilding
 
 -- What became of run id, as the gateway told (apps.home.real, ran): started
 -- as cell, and the cells asked again, which brings its row, and with it
 -- its page and the keys (fresh); failed, its lines kept; no service.
 fn ran id int, status u32, cell int, text str = {
-  if id != runid || runstate != RUNBUILDING then return
+  if id != runid || runstate != RunBuilding then return
   ui.again ()
-  if status == gateway.RAN_STARTED then {
-    runstate = RUNIDLE
+  if status == u32 gateway.RunStarted then {
+    runstate = RunIdle
     runcell = cell
     cellsagain ()
-  } else if status == gateway.RAN_FAILED then {
-    runstate = RUNFAILED
+  } else if status == u32 gateway.RunFailed then {
+    runstate = RunFailed
     for c in text { if runtext.len < 4096 then push runtext c }
-  } else runstate = RUNNOSERVICE
+  } else runstate = RunNoService
 }
 
 -- The cell the last run Home asked for started as, until the cells'

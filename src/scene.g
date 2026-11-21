@@ -1,7 +1,7 @@
 -- scene: the compositor's protocol in the language (cell/scene.h, docs/m4.md
 -- 3), a client's side of it. A client's boot channel to the compositor
--- carries Msg both ways. The protocol's numbers are constants under the
--- header's names, and its messages are recs whose layout is the C
+-- carries Msg both ways. The protocol tags are u32 enums, and its
+-- messages are recs whose layout is the C
 -- structs', built by naming the fields that matter (the rest are zero, as
 -- the C memsets them), sent as their bytes on the boot channel (endpoint
 -- Msg, encode, send, and sendraw where a capability goes with the
@@ -22,19 +22,12 @@ type Msg = arr byte
 -- The messages of cell/scene.h, as they cross the boot channel: the
 -- leading word says which.
 
-const KIND_RING u32 = 1
-const KIND_RESOURCE u32 = 2
-const KIND_PRESENT u32 = 3
-const KIND_INFO u32 = 4
-const KIND_FRAME u32 = 5
-const KIND_REFUSED u32 = 6
-const KIND_POINTER u32 = 7
-const KIND_KEY u32 = 8
-const KIND_SCROLLED u32 = 9
+type MessageKind = enum u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10
+
+fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 
 -- The home's alone (cell/scene.h, SCENE_CLIENT_HOME): the keys to the
 -- client of a cell, or back to the home with KEYS_HOME.
-const KIND_KEYS u32 = 10
 
 const KEYS_HOME u32 = 0xFFFFFFFF
 
@@ -43,7 +36,7 @@ const KEYS_HOME u32 = 0xFFFFFFFF
 -- slot of the object a RING or a RESOURCE brings, whose tag is 1 then. The
 -- object itself goes beside the bytes, by sendraw.
 type Up = rec
-  kind u32,
+  kind MessageKind,
   cell u32,
   resource Resource,
   tag byte,
@@ -51,14 +44,14 @@ type Up = rec
   handle u64
 
 type Info = rec
-  kind u32,
+  kind MessageKind,
   w u32,
   h u32,
   cell u32,
   period u64
 
 type Frame = rec
-  kind u32,
+  kind MessageKind,
   reserved u32,
   frame u64,
   shown u64,
@@ -66,17 +59,13 @@ type Frame = rec
   composite u64,
   tail u64
 
-const POINTER_ENTER u32 = 1
-const POINTER_LEAVE u32 = 2
-const POINTER_MOVE u32 = 3
-const POINTER_DOWN u32 = 4
-const POINTER_UP u32 = 5
-const POINTER_WHEEL u32 = 6
+type PointerAction = enum u32 PointerEnter#1 | PointerLeave#2 | PointerMove#3 | PointerDown#4 | PointerUp#5 | PointerWheel#6
+
 const BUTTON_LEFT u32 = 1
 
 type Pointer = rec
-  kind u32,
-  what u32,
+  kind MessageKind,
+  what PointerAction,
   node u32,
   button u32,
   x i32,
@@ -85,9 +74,7 @@ type Pointer = rec
   buttons u32,
   time u64
 
-const KEY_UP u32 = 0
-const KEY_DOWN u32 = 1
-const KEY_REPEAT u32 = 2
+type KeyAction = enum u32 KeyUp#0 | KeyDown#1 | KeyRepeat#2
 
 -- The modifiers held, a bit each, as the compositor counts them from the
 -- keys.
@@ -98,10 +85,10 @@ const MOD_ALT u32 = 4
 const MOD_META u32 = 8
 
 type Key = rec
-  kind u32,
+  kind MessageKind,
   node u32,
   code u32,
-  value u32,
+  value KeyAction,
   modifiers u32,
   reserved u32,
   time u64
@@ -109,23 +96,21 @@ type Key = rec
 -- The wheel moved a scroll group of the client's: where the compositor
 -- put it, clamped to the content, struct scene_msg_scrolled.
 type Scrolled = rec
-  kind u32,
+  kind MessageKind,
   node u32,
   scrollx i32,
   scrolly i32
 
-const REFUSED_RECORD u32 = 1
-const REFUSED_RESOURCE u32 = 2
-const REFUSED_RING u32 = 3
-const REFUSED_KEYS u32 = 4
+type RefusalReason = enum u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9
+type RefusalKind = enum u32 RefusedRecord#1 | RefusedResource#2 | RefusedRing#3 | RefusedKeys#4
 
 -- A record or a resource the compositor did not take, struct
 -- scene_msg_refused: what, the record's seq, and the SCENE_REASON_ why.
 type Refused = rec
-  kind u32,
-  what u32,
+  kind MessageKind,
+  what RefusalKind,
   seq u64,
-  reason u32,
+  reason RefusalReason,
   reserved u32
 
 -- The ring of node records, a Memory object the compositor reads: its
@@ -145,11 +130,8 @@ type Ring = rec
   head u64,
   pad arr 48 byte
 
-const RECORD_NODE_PUT u32 = 1
-const RECORD_NODE_DELETE u32 = 2
-const RECORD_PAD u32 = 3
-
-type Record = rec size u32, kind u32, seq u64
+type RecordKind = enum u32 NodePut#1 | NodeDelete#2 | Pad#3
+type Record = rec size u32, kind RecordKind, seq u64
 
 -- The node kinds of cell/scene.h. Cell embeds the named client's tree
 -- at the node's size and is available only to the home.
@@ -165,8 +147,8 @@ const NODE_ANIMATE u32 = 1
 const NODE_INPUT u32 = 2
 const NODE_SCROLL u32 = 4
 const NODE_DIM u32 = 8
-const EASE_LINEAR u32 = 0
-const EASE_OUT u32 = 1
+
+type Easing = enum u32 Linear#0 | EaseOut#1
 
 type Node = rec
   id u32,
@@ -180,7 +162,7 @@ type Node = rec
   color u32,
   flags u32,
   duration u32,
-  easing u32,
+  easing Easing,
   scrollx i32,
   scrolly i32,
   srcx u32,
@@ -210,7 +192,7 @@ fn tryput ring view byte, n Node, text str -> bool = {
   if pos < 0 then return false
   seq = seq + 1
   let size = (16 + body + 15) / 16 * 16
-  store ring (RING_HEADER + pos) Record { u32 size, RECORD_NODE_PUT, seq }
+  store ring (RING_HEADER + pos) Record { u32 size, NodePut, seq }
   store ring (RING_HEADER + pos + 16) n
   for k in 0..text.len { ring[RING_HEADER + pos + 128 + k] = text[k] }
   publish ring pos body
@@ -223,7 +205,7 @@ fn trydelete ring view byte, id u32 -> bool = {
   let pos = reserve ring 4
   if pos < 0 then return false
   seq = seq + 1
-  store ring (RING_HEADER + pos) Record { 32, RECORD_NODE_DELETE, seq }
+  store ring (RING_HEADER + pos) Record { 32, NodeDelete, seq }
   store ring (RING_HEADER + pos + 16) id
   publish ring pos 4
   true
@@ -242,7 +224,7 @@ fn reserve ring view byte, body int -> int = {
   if cap - (head - tail) < pad + size then return -1
   if pad == 0 then return pos
   seq = seq + 1
-  store ring (RING_HEADER + pos) Record { u32 pad, RECORD_PAD, seq }
+  store ring (RING_HEADER + pos) Record { u32 pad, Pad, seq }
   store ring 8 (u64 (head + pad))
   0
 }
@@ -261,12 +243,11 @@ fn publish ring view byte, pos int, body int = {
 -- top down, or a font, an atlas of cells in a row; and the runtime's glyphs
 -- drawn into such an atlas and sent, whose hash text nodes name.
 
-const RESOURCE_IMAGE u32 = 1
-const RESOURCE_FONT u32 = 2
+type ResourceKind = enum u32 NoResource#0 | ImageResource#1 | FontResource#2
 
 -- struct scene_resource.
 type Resource = rec
-  kind u32,
+  kind ResourceKind,
   w u32,
   h u32,
   cellw u32,
@@ -287,8 +268,8 @@ fn sendfont ch wchan Msg -> arr 32 byte = {
   for i in 0..48640 { px[i] = 0 }
   atlas px
   let hash = sha256 px[0..48640]
-  let r = Resource { kind = RESOURCE_FONT, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash }
-  try sendraw ch (encode Up { kind = KIND_RESOURCE, resource = r, tag = 1 }) (Some obj)
+  let r = Resource { kind = FontResource, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash }
+  try sendraw ch (encode Up { kind = MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }
 

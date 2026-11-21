@@ -20,7 +20,7 @@ fn view id int, mw int = {
     if placeat > 0 then {
       placeat = placeat - 1
       visit places[placeat]
-    } else choose INSTANCES
+    } else choose PageInstances
   }
   ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
   if mw > CARDW + SPACE then {
@@ -45,12 +45,12 @@ fn picture c int = {
     return
   }
   let cell = data.cells[c]
-  let paused = cell.state == data.PAUSED
+  let paused = cell.state == data.Paused
   if cell.home then placeholder "Garden Home: its picture is this window." else if !cell.client then placeholder "No display output" else if data.live then {
     ui.show (u32 cell.id) paused ui.Box { w = ui.FILL, h = ui.FILL }
     if !paused then showing = cell.id
   } else {
-    ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.CENTER, across = ui.CENTER, color = (if paused then STANDINPAUSED else STANDIN) }
+    ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN) }
     var t = look.words "The picture of "
     data.add (ref t) cell.label
     ui.text t (if paused then look.GREY else look.WHITE)
@@ -60,7 +60,7 @@ fn picture c int = {
 
 -- A white card in the picture's place with s centred in it, dim.
 fn placeholder s str = {
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.CENTER, across = ui.CENTER, color = look.WHITE }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = look.WHITE }
   ui.text s look.GREY
   ui.close ()
 }
@@ -119,23 +119,23 @@ fn card c int = {
 -- does nothing.
 fn toolbar c int = {
   let cell = data.cells[c]
-  let paused = cell.state == data.PAUSED
+  let paused = cell.state == data.Paused
   let busy = data.acting == cell.id
-  ui.open ui.Box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.CENTER }
+  ui.open ui.Box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center }
   ui.box ui.Box { w = 4 }
-  ui.open ui.Box { row = true, h = 26, padx = 8, across = ui.CENTER, color = (if paused && !busy then PAUSEDGROUND else 0) }
+  ui.open ui.Box { row = true, h = 26, padx = 8, across = ui.Center, color = (if paused && !busy then PAUSEDGROUND else 0) }
   ui.text (state cell.state busy) look.BLACK
   ui.close ()
   ui.open ui.Box { w = ui.FILL, padx = 8 }
-  ui.cut (tipname tip) look.GREY ui.END
+  ui.cut (tipname tip) look.GREY ui.End
   ui.close ()
   var over = 0
-  if paused && !cell.role && tool 3 ui.icons.STOP (ref over) && !busy then data.stop cell.id
-  if cell.program.len > 0 && tool 1 ui.icons.BOOK_OPEN (ref over) then showsource c
-  if !cell.role && cell.state != data.STOPPED then {
+  if paused && !cell.role && tool 3 ui.icons.Stop (ref over) && !busy then data.stop cell.id
+  if cell.program.len > 0 && tool 1 ui.icons.BookOpen (ref over) then showsource c
+  if !cell.role && cell.state != data.Stopped then {
     if paused then {
-      if tool 4 ui.icons.PLAY (ref over) && !busy then data.resume cell.id
-    } else if tool 2 ui.icons.PAUSE (ref over) && !busy then data.pause cell.id
+      if tool 4 ui.icons.Play (ref over) && !busy then data.resume cell.id
+    } else if tool 2 ui.icons.Pause (ref over) && !busy then data.pause cell.id
   }
   ui.close ()
   if over != tip then {
@@ -148,9 +148,9 @@ fn toolbar c int = {
 const PAUSEDGROUND u32 = 0xFFFFC155
 
 -- The state's words: what is asked while busy, else the table's.
-fn state s int, busy bool -> str = {
-  if busy then return if data.action == data.PAUSING then "Pausing..." else if data.action == data.RESUMING then "Resuming..." else "Terminating..."
-  if s == data.PAUSED then "Paused" else if s == data.STOPPED then "Stopped" else "Running"
+fn state s data.CellState, busy bool -> str = {
+  if busy then return if data.action == data.Pausing then "Pausing..." else if data.action == data.Resuming then "Resuming..." else "Terminating..."
+  if s == data.Paused then "Paused" else if s == data.Stopped then "Stopped" else "Running"
 }
 
 -- The button the pointer was over at the last description, by its key,
@@ -161,8 +161,8 @@ fn tipname k int -> str = if k == 1 then "Show Source" else if k == 2 then "Paus
 
 -- An icon button keyed k, 32 by 32, the icon centred, grey while the
 -- pointer is over it, which sets over to k. True when clicked.
-fn tool k int, icon int, over ref int -> bool = {
-  let p = ui.press k ui.Box { w = 32, h = 32, along = ui.CENTER, across = ui.CENTER }
+fn tool k int, icon ui.icons.Icon, over ref int -> bool = {
+  let p = ui.press k ui.Box { w = 32, h = 32, along = ui.Center, across = ui.Center }
   if p.hovered then {
     ui.paint look.PATH
     over = k
@@ -207,15 +207,15 @@ fn capabilities = {
 }
 
 fn tablerow a str, b str, r str, color u32 = {
-  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, across = ui.CENTER }
+  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, across = ui.Center }
   ui.open ui.Box { w = 97 }
-  ui.cut a color ui.START
+  ui.cut a color ui.Start
   ui.close ()
   ui.open ui.Box { w = 120 }
-  ui.cut b color ui.START
+  ui.cut b color ui.Start
   ui.close ()
   ui.open ui.Box { w = ui.FILL }
-  ui.cut r color ui.START
+  ui.cut r color ui.Start
   ui.close ()
   ui.close ()
 }
