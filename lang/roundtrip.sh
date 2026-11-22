@@ -9,7 +9,7 @@
 # every run.
 set -eu
 cd "$(dirname "$0")/.."
-LANG=_build/lang
+lang=_build/lang
 TREE=${1:?lang/roundtrip.sh: the tree, src}
 OUT=_build/roundtrip
 rm -rf "$OUT"
@@ -23,7 +23,7 @@ fail() {
 graph() { # <store> <operation> [arguments]: what the operation printed
   store=$1
   shift
-  "$LANG" graph "$OUT/$store" "$@" || fail "lang graph $OUT/$store $*: status $?"
+  "$lang" graph "$OUT/$store" "$@" || fail "lang graph $OUT/$store $*: status $?"
 }
 
 # The .g files of a directory, as lang/dir.c reads them: no name that begins
@@ -58,7 +58,7 @@ plain=$(graph a.store import shadow "$OUT/shadow")
 mkdir -p "$OUT/shadow/outer/foo/empty"
 shadow=$(graph a.store import shadow "$OUT/shadow")
 [ "$plain" = "$shadow" ] || fail "an empty directory changed the imported root"
-from_dir=$("$LANG" hash "$OUT/shadow" outer.main)
+from_dir=$("$lang" hash "$OUT/shadow" outer.main)
 from_graph=$(graph a.store hash shadow outer.main)
 [ "$(echo "$from_dir" | cut -d ' ' -f 2)" = "$(echo "$from_graph" | cut -d ' ' -f 2)" ] ||
   fail "the directory and graph disagree on the code hash of outer.main"
@@ -67,5 +67,5 @@ from_graph=$(graph a.store hash shadow outer.main)
 echo 'fn inner -> int = 2' >"$OUT/shadow/outer/foo/empty/leaf.g"
 echo 'fn main = exit (foo.empty.leaf.inner ())' >"$OUT/shadow/outer.g"
 graph a.store import shadow "$OUT/shadow" >/dev/null
-"$LANG" check "$OUT/shadow" outer.main >/dev/null
+"$lang" check "$OUT/shadow" outer.main >/dev/null
 graph a.store check shadow >/dev/null

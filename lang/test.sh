@@ -72,7 +72,7 @@
 # so that a change of the runtime relinks them without running these again.
 set -eu
 cd "$(dirname "$0")/.."
-LANG=_build/lang
+lang=_build/lang
 OUT=_build/lang-test
 : "${CELL_CC:?lang/test.sh: CELL_CC is the cell compiler and its flags (run make)}"
 mkdir -p "$OUT"
@@ -87,7 +87,7 @@ fail() { # <test> <message>
 
 # fixed_point <test> <rendering>: rendering the rendering changes nothing
 fixed_point() {
-  if ! "$LANG" fmt "$2" > "$2.again" 2> "$2.again.err"; then
+  if ! "$lang" fmt "$2" > "$2.again" 2> "$2.again.err"; then
     cat "$2.again.err" >&2
     fail "$1" "its rendering does not parse"
   elif ! cmp -s "$2" "$2.again"; then
@@ -100,7 +100,7 @@ fixed_point() {
 
 # render <test> <file> <ok|same>: the file renders, as a fixed point or to itself
 render() {
-  if ! "$LANG" fmt "$2" > "$OUT/$1.out" 2> "$OUT/$1.err"; then
+  if ! "$lang" fmt "$2" > "$OUT/$1.out" 2> "$OUT/$1.err"; then
     cat "$OUT/$1.err" >&2
     fail "$1" "does not render"
   elif [ "$3" = same ] && ! cmp -s "$2" "$OUT/$1.out"; then
@@ -115,7 +115,7 @@ render() {
 # stdout are kept in $OUT/<test>.stacks for the -- stacks: and -- suspends:
 # lines
 clean() {
-  if ! "$LANG" check "$2" ${3:-} > "$OUT/$1.stacks" 2> "$OUT/$1.check" || [ -s "$OUT/$1.check" ]
+  if ! "$lang" check "$2" ${3:-} > "$OUT/$1.stacks" 2> "$OUT/$1.check" || [ -s "$OUT/$1.check" ]
   then
     cat "$OUT/$1.check" >&2
     fail "$1" "expected check to be silent"
@@ -164,7 +164,7 @@ compiles() {
 # prints exactly the refusal lines
 builds() {
   status=0
-  "$LANG" build "$2" > "$OUT/$1.c" 2> "$OUT/$1.build" || status=$?
+  "$lang" build "$2" > "$OUT/$1.c" 2> "$OUT/$1.build" || status=$?
   if [ -n "${3:-}" ]; then
     printf '%s\n' "$3" > "$OUT/$1.build.expect"
     if [ "$status" != 1 ]; then
@@ -212,7 +212,7 @@ for file in lang/test/*.g; do
   *)
     printf '%s\n' "$expect" > "$OUT/$name.expect"
     status=0
-    "$LANG" check "$file" $only > /dev/null 2> "$OUT/$name.err" || status=$?
+    "$lang" check "$file" $only > /dev/null 2> "$OUT/$name.err" || status=$?
     if [ "$status" != 1 ]; then
       cat "$OUT/$name.err" >&2
       fail "$name" "expected exit status 1, got $status"
@@ -238,7 +238,7 @@ tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
   t_status=0
   case "$t_cmd" in
   cc)
-    "$LANG" build "$2" $t_arg > "$OUT/$t.c" 2> "$OUT/$t.err" || t_status=$?
+    "$lang" build "$2" $t_arg > "$OUT/$t.c" 2> "$OUT/$t.err" || t_status=$?
     : > "$OUT/$t.out"
     if [ "$t_status" = 0 ] && ! $CELL_CC -c "$OUT/$t.c" -o "$OUT/$t.o" 2>> "$OUT/$t.err"; then
       t_status=cc
@@ -247,10 +247,10 @@ tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
     fi
     ;;
   build)
-    "$LANG" build "$2" $t_arg > "$OUT/$t.c" 2> "$OUT/$t.err" || t_status=$?
+    "$lang" build "$2" $t_arg > "$OUT/$t.c" 2> "$OUT/$t.err" || t_status=$?
     : > "$OUT/$t.out"
     ;;
-  *) "$LANG" "$t_cmd" "$2" $t_arg > "$OUT/$t.out" 2> "$OUT/$t.err" || t_status=$? ;;
+  *) "$lang" "$t_cmd" "$2" $t_arg > "$OUT/$t.out" 2> "$OUT/$t.err" || t_status=$? ;;
   esac
   cat "$OUT/$t.err" "$OUT/$t.out" > "$OUT/$t.got"
   if [ "$t_status" != "$5" ]; then
@@ -293,7 +293,7 @@ done
 # The two hashes (docs/source.md 3, acceptance 2): the expect files pin
 # each hash; here is what they mean, one relation per line.
 hash_of() { # <dir> <name> <field>: field 1 is the text hash, 2 the code hash
-  "$LANG" hash "lang/test/$1" "$2" 2> /dev/null | cut -d ' ' -f "$3"
+  "$lang" hash "lang/test/$1" "$2" 2> /dev/null | cut -d ' ' -f "$3"
 }
 text_of() { hash_of "$1" "$2" 1; }
 code_of() { hash_of "$1" "$2" 2; }
@@ -382,8 +382,8 @@ same "named: a capability's kind" "$(code_of hash_cap named.get)" "$(code_of has
 differ "named: another capability's kind" "$(code_of hash_cap named.get)" "$(code_of hash_cap any.get)"
 same "named: code of scene.Msg" "$(code_of hash_named_a scene.Msg)" \
   "$(printf '\020\021\004' | shasum -a 256 | cut -d ' ' -f 1)"
-"$LANG" build lang/test/hash_named_a app.main > "$OUT/hash_named_a.c" 2>&1 || true
-"$LANG" build lang/test/hash_named_b app.main > "$OUT/hash_named_b.c" 2>&1 || true
+"$lang" build lang/test/hash_named_a app.main > "$OUT/hash_named_a.c" 2>&1 || true
+"$lang" build lang/test/hash_named_b app.main > "$OUT/hash_named_b.c" 2>&1 || true
 if cmp -s "$OUT/hash_named_a.c" "$OUT/hash_named_b.c"; then
   passed=$((passed + 1))
 else
@@ -427,7 +427,7 @@ APPS="$OUT/apps"
 rm -rf "$APPS"
 mkdir -p "$APPS"
 app_graph() { # <operation> [arguments]: lang graph on the store, its stdout in $APPS/out
-  "$LANG" graph "$APPS/store" "$@" > "$APPS/out" 2> "$APPS/err" || {
+  "$lang" graph "$APPS/store" "$@" > "$APPS/out" 2> "$APPS/err" || {
     cat "$APPS/err" >&2
     return 1
   }
@@ -444,9 +444,9 @@ app_lines() { # <what> <ref> <expected line>: apps of the ref prints the line an
   fi
 }
 about="Twelve rects that turn on and off at a click"
-hash_src="$("$LANG" hash src tests.clicker.main 2> /dev/null | cut -d ' ' -f 2)"
+hash_src="$("$lang" hash src tests.clicker.main 2> /dev/null | cut -d ' ' -f 2)"
 line="tests.clicker.APP $hash_src Clicker -- $about"
-"$LANG" apps src > "$APPS/scan" 2>&1 || true
+"$lang" apps src > "$APPS/scan" 2>&1 || true
 grep -v '^tests\.clicker\.APP ' "$APPS/scan" > "$APPS/others" || true
 if grep -q '^tests\.hello\.' "$APPS/scan"; then
   fail apps "lang apps src printed a line of tests.hello, which is no app"
@@ -459,7 +459,7 @@ if app_graph open main w && app_graph import w src && app_graph commit w "src"; 
     fail apps "lang apps src printed '$(cat "$APPS/scan")', expected '$line' among its lines"
   fi
   # one statement more in main
-  "$LANG" fmt src tests.clicker.main |
+  "$lang" fmt src tests.clicker.main |
     awk '/^  exit 0$/ { print "  print \"edited\\n\"" } { print }' > "$APPS/main.g"
   if app_graph put w tests.clicker < "$APPS/main.g" && app_graph commit w "main edited" &&
     app_graph hash main tests.clicker.main; then
@@ -469,7 +469,7 @@ if app_graph open main w && app_graph import w src && app_graph commit w "src"; 
   else
     fail apps "the edit of tests.clicker.main was not committed"
   fi
-  "$LANG" fmt src tests.clicker.APP | sed "s/about = \"$about\"/about = \"Twelve rects, edited\"/" > "$APPS/app.g"
+  "$lang" fmt src tests.clicker.APP | sed "s/about = \"$about\"/about = \"Twelve rects, edited\"/" > "$APPS/app.g"
   if app_graph put w tests.clicker < "$APPS/app.g" && app_graph commit w "about edited"; then
     app_lines "the about edited" main "tests.clicker.APP ${hash_edited:-} Clicker -- Twelve rects, edited"
   else
@@ -481,7 +481,7 @@ if app_graph open main w && app_graph import w src && app_graph commit w "src"; 
     fail apps "the ref other was not branched from main"
   fi
   status=0
-  "$LANG" graph "$APPS/store" apps nothing > /dev/null 2> "$APPS/err" || status=$?
+  "$lang" graph "$APPS/store" apps nothing > /dev/null 2> "$APPS/err" || status=$?
   if [ "$status" = 2 ] && [ "$(cat "$APPS/err")" = "lang: no ref is named nothing" ]; then
     passed=$((passed + 1))
   else
@@ -492,7 +492,7 @@ else
 fi
 same "apps: APP_SCHEMA, the code hash of src's App" \
   "$(tr -d '\n' < lang/apps.c | sed -n 's/.*APP_SCHEMA\[\] = *"\([0-9a-f]*\)".*/\1/p')" \
-  "$("$LANG" hash src App 2> /dev/null | cut -d ' ' -f 2)"
+  "$("$lang" hash src App 2> /dev/null | cut -d ' ' -f 2)"
 
 # The app index's limits are the tree's check's (lang/apps.c, apps_check;
 # an entry past the store's value is lang/test/tree_apps_entry): a tree of
@@ -509,7 +509,7 @@ awk 'BEGIN { for (i = 1; i <= 2048; i++) printf "const A%d App = App { n = %d }\
 awk 'BEGIN { for (i = 1; i <= 2049; i++) printf "const B%d App = App { n = %d }\n", i, i }' \
   > "$LIMITS/count/b.g"
 status=0
-"$LANG" check "$LIMITS/count" > "$LIMITS/out" 2>&1 || status=$?
+"$lang" check "$LIMITS/count" > "$LIMITS/out" 2>&1 || status=$?
 if [ "$status" = 1 ] && [ "$(cat "$LIMITS/out")" = "E004 b.B2049:0 Limit more than 4096 apps" ]; then
   passed=$((passed + 1))
 else
@@ -519,7 +519,7 @@ limit_graph() { # <status> <operation> [arguments]: lang graph on the store ends
   want="$1"
   shift
   status=0
-  "$LANG" graph "$LIMITS/store" "$@" > "$LIMITS/out" 2> "$LIMITS/err" || status=$?
+  "$lang" graph "$LIMITS/store" "$@" > "$LIMITS/out" 2> "$LIMITS/err" || status=$?
   [ "$status" = "$want" ] || {
     cat "$LIMITS/err" >&2
     fail apps "lang graph $*: status $status, expected $want"
@@ -550,7 +550,7 @@ fi
 
 # The text hash is SHA-256 over 0x01 and the full form.
 same "text: the full form" "$(text_of hash_full scene.draw)" \
-  "$({ printf '\001'; "$LANG" full lang/test/hash_full scene.draw; } | shasum -a 256 | cut -d ' ' -f 1)"
+  "$({ printf '\001'; "$lang" full lang/test/hash_full scene.draw; } | shasum -a 256 | cut -d ' ' -f 1)"
 
 # The full form reads back (docs/lang.md 2, "A full name is the
 # language's"): a tree with every file in its full form is the same tree.
@@ -567,7 +567,7 @@ reads_back() { # <test> <dir>
   rm -rf "$copy"
   for f in $(find "$2" -name '*.g' | sort); do
     mkdir -p "$(dirname "$copy/${f#"$2"/}")"
-    if ! "$LANG" full "$2" "$f" > "$copy/${f#"$2"/}" 2> "$OUT/$1.full.err"; then
+    if ! "$lang" full "$2" "$f" > "$copy/${f#"$2"/}" 2> "$OUT/$1.full.err"; then
       cat "$OUT/$1.full.err" >&2
       fail "$1" "lang full of $f"
       return
@@ -575,20 +575,20 @@ reads_back() { # <test> <dir>
   done
   for f in $(find "$2" -name '*.g' | sort); do
     c="$copy/${f#"$2"/}"
-    if ! "$LANG" full "$copy" "$c" 2>&1 | cmp -s - "$c"; then
-      "$LANG" full "$copy" "$c" 2>&1 | diff "$c" - >&2 || true
+    if ! "$lang" full "$copy" "$c" 2>&1 | cmp -s - "$c"; then
+      "$lang" full "$copy" "$c" 2>&1 | diff "$c" - >&2 || true
       fail "$1" "the full form of $f does not read back as itself"
       return
     fi
-    "$LANG" fmt "$2" "$f" > "$OUT/$1.short" 2>&1 || true
-    if ! "$LANG" fmt "$copy" "$c" 2>&1 | cmp -s - "$OUT/$1.short"; then
-      "$LANG" fmt "$copy" "$c" 2>&1 | diff "$OUT/$1.short" - >&2 || true
+    "$lang" fmt "$2" "$f" > "$OUT/$1.short" 2>&1 || true
+    if ! "$lang" fmt "$copy" "$c" 2>&1 | cmp -s - "$OUT/$1.short"; then
+      "$lang" fmt "$copy" "$c" 2>&1 | diff "$OUT/$1.short" - >&2 || true
       fail "$1" "the full form of $f does not shorten to the file's canonical form"
       return
     fi
   done
-  "$LANG" check "$2" > "$OUT/$1.tree" 2>&1 || echo "status $?" >> "$OUT/$1.tree"
-  "$LANG" check "$copy" > "$OUT/$1.tree.full" 2>&1 || echo "status $?" >> "$OUT/$1.tree.full"
+  "$lang" check "$2" > "$OUT/$1.tree" 2>&1 || echo "status $?" >> "$OUT/$1.tree"
+  "$lang" check "$copy" > "$OUT/$1.tree.full" 2>&1 || echo "status $?" >> "$OUT/$1.tree.full"
   if ! cmp -s "$OUT/$1.tree" "$OUT/$1.tree.full"; then
     diff "$OUT/$1.tree" "$OUT/$1.tree.full" >&2 || true
     fail "$1" "the tree in its full form does not check as the tree does"
@@ -599,7 +599,7 @@ reads_back() { # <test> <dir>
 reads_back src src
 for dir in lang/test/*/; do
   dir="${dir%/}"
-  "$LANG" fmt "$dir" > /dev/null 2>&1 || continue # a syntax error, a name defined twice
+  "$lang" fmt "$dir" > /dev/null 2>&1 || continue # a syntax error, a name defined twice
   reads_back "$(basename "$dir")" "$dir"
 done
 
@@ -627,7 +627,7 @@ for file in "$OUT"/doc_*.g; do
   clean "$name" "$file" && render "$name" "$file" ok || continue
   grep -q '^fn main' "$file" || continue
   status=0
-  "$LANG" build "$file" > "$OUT/$name.c" 2> "$OUT/$name.build" || status=$?
+  "$lang" build "$file" > "$OUT/$name.c" 2> "$OUT/$name.build" || status=$?
   if [ "$status" = 0 ] && [ ! -s "$OUT/$name.build" ]; then
     compiles "$name"
   elif [ "$status" = 1 ] && ! grep -q -v '^E0\(29\|3[0-2]\) ' "$OUT/$name.build"; then
