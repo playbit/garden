@@ -403,7 +403,7 @@ struct agent_thread_set {
 /* A text of a thread, whichever way it goes, at most what one message of
  * the home's Channel holds beside a THREAD_MESSAGE's header and fields,
  * the largest of the three records that carry one: the home sends a
- * record a message (src/gateway.g, THREAD_TEXT_MAX). */
+ * record a message (src/std/gateway.g, THREAD_TEXT_MAX). */
 #define AGENT_THREAD_TEXT_MAX                            \
     (SYS_MSG_MAX - (uint32_t)sizeof(struct agent_header) \
      - (uint32_t)sizeof(struct agent_thread_message))

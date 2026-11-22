@@ -11,8 +11,9 @@ quic-echo:
 
 quic-echo-client: $(APP_OBJS) cell/cell.ld $(APP_LANG)
 	@if test -f "$(QUIC_TEST_DIR)/fixture.g"; then \
-	  mkdir -p "$(QUIC_TEST_DIR)/src/tests" && \
-	  cp "$(QUIC_TEST_DIR)/fixture.g" src/prelude.g src/quic.g "$(QUIC_TEST_DIR)/src/" && \
+	  mkdir -p "$(QUIC_TEST_DIR)/src/tests" "$(QUIC_TEST_DIR)/src/std" && \
+	  cp "$(QUIC_TEST_DIR)/fixture.g" src/prelude.g "$(QUIC_TEST_DIR)/src/" && \
+	  cp src/std/quic.g "$(QUIC_TEST_DIR)/src/std/" && \
 	  cp src/tests/quicecho.g "$(QUIC_TEST_DIR)/src/tests/" && \
 	  $(APP_LANG) build "$(QUIC_TEST_DIR)/src" fixture.main > "$(QUIC_TEST_DIR)/caller.c"; \
 	else cp tests/quic/caller.c "$(QUIC_TEST_DIR)/caller.c"; fi

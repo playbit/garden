@@ -176,6 +176,9 @@ def main():
         src(b, "commit", "mine", "Mine")
         before = src(b, "log", "main")
         author(a)
+        named = garden("run", a, "-w", "3", "app.pong.main").stdout
+        if not re.search(r"exited with 10\b", named):
+            raise RuntimeError(f"author could not run Pong by name: {named}")
         old, new = ROOTS
         cut_transfer(a, b, old, relay)
         print("cut", status(b, old, "fetching", 4, 462), flush=True)

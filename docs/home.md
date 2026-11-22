@@ -13,7 +13,7 @@ and argued out in the session this change's pull request names. Section 9 lists 
 Garden Home is what is on screen when nothing else is: the place where a
 person sees what their Garden holds and runs, and asks for changes to it.
 It is a cell like any other, a client of the compositor written in the
-app language (`apps.home`), and one display holder among peers: a desktop
+app language (`sys.home`), and one display holder among peers: a desktop
 of someone's own or a full-screen game holds the display the same way.
 Ctrl-Alt-Space is reserved to flip the display between Home and the cell
 that last had it (not built here: it belongs under every display holder).
@@ -197,7 +197,7 @@ where an agent's edits land.
   a card in the conversation with the action and Not now.
 
 **What Home keeps.** The threads are four persistent roots of
-`apps.home.data` (docs/lang.md 3), each a growable buffer and so an
+`sys.home.data` (docs/lang.md 3), each a growable buffer and so an
 object of its own, committed together after every change: the threads
 (a name of at most 63 bytes, a summary of at most 255, a state, where
 it came from), the messages (their thread, who wrote each, the author's
@@ -289,7 +289,7 @@ sequenceDiagram
   home's answers back (docs/m6.md 3): the threads, a thread's messages
   from a cursor, a message appended (an agent's, or a note), and a
   thread's name or summary set, or the agent or a thread's activity. `garden thread` and the `garden_thread`
-  tools of `garden mcp` are the Mac's side; `gateway` (src/gateway.g)
+  tools of `garden mcp` are the Mac's side; `std.gateway` (src/std/gateway.g)
   the home's.
 - A person's message waits until an agent's message follows it in its
   thread. Which agent answers is what the agents' side says, not what
@@ -357,14 +357,14 @@ sequenceDiagram
 
 ```mermaid
 flowchart TB
-  subgraph home["apps.home (a cell)"]
-    V["views: sidebar, pages, panel<br/>src/apps/home/*.g"]
+  subgraph home["sys.home (a cell)"]
+    V["views: sidebar, pages, panel<br/>src/sys/home/*.g"]
     ST["state: selection, current thread,<br/>what is open, the threads' store"]
-    D["data: requests and their answers<br/>src/apps/home/data.g"]
+    D["data: requests and their answers<br/>src/sys/home/data.g"]
     V --> ST
     V --> D
   end
-  subgraph kit["ui (src/ui.g, src/ui/)"]
+  subgraph kit["std.ui (src/std/ui.g, src/std/ui/)"]
     B["build: a flat tree of elements, by calls"]
     L["layout: rows and columns"]
     R["reconcile: scene nodes that changed"]
@@ -395,16 +395,16 @@ values, no map type, and strings are slices of bytes. So:
   element with its parent's index. Layout is two loops, last to first
   for sizes and first to last for places. Nothing walks by recursion.
 - There are no callbacks. A control's call returns what happened to it
-  since the last description: `let p = ui.press k box`, then `if
+  since the last description: `let p = std.ui.press k box`, then `if
   p.clicked then ...`.
 - An element's identity is a 64-bit key: its parent's key mixed with
   the key the caller gave or with its place among its siblings. A table
   with open addressing maps a key to its scene node and what was last
   sent for it.
 
-## 5) The kit (`ui`)
+## 5) The kit (`std.ui`)
 
-A program has one window: the kit's state is globals of `ui`, as the
+A program has one window: the kit's state is globals of `std.ui`, as the
 ring is of `scene`.
 
 **Elements.** Four kinds:
@@ -427,26 +427,26 @@ ring is of `scene`.
 **Sizes.** Each axis of an element is `fixed n`, `hug` (its content's
 size) or `fill` (a share of what the parent has left).
 
-**A frame.** The program's loop is two lines: while `ui.due ()` says
-something changed and the last frame is on screen, `ui.frame` runs the
-block that describes the window; otherwise `ui.handle` takes the next
+**A frame.** The program's loop is two lines: while `std.ui.due ()` says
+something changed and the last frame is on screen, `std.ui.frame` runs the
+block that describes the window; otherwise `std.ui.handle` takes the next
 message from the compositor.
 
-1. Inside the block the program calls `ui.open` and `ui.close`,
-   `ui.text`, `ui.para`, `ui.icon`, `ui.rule` and the controls made of
-   them (`ui.press`, `ui.field`).
+1. Inside the block the program calls `std.ui.open` and `std.ui.close`,
+   `std.ui.text`, `std.ui.para`, `std.ui.icon`, `std.ui.rule` and the controls made of
+   them (`std.ui.press`, `std.ui.field`).
 2. A click read during a description that changes what was already
-   described calls `ui.again`, and the block runs once more before
+   described calls `std.ui.again`, and the block runs once more before
    anything is sent.
-3. `ui.frame` then lays the tree out, sends what changed and presents.
+3. `std.ui.frame` then lays the tree out, sends what changed and presents.
 
-The comment at the top of `src/ui.g` is the call surface, exactly. It
-also has a line cut to its width with "..." (`ui.cut`), a scroll box
+The comment at the top of `src/std/ui.g` is the call surface, exactly. It
+also has a line cut to its width with "..." (`std.ui.cut`), a scroll box
 that keeps its end in view (`tail`, for a conversation), a field with a
 hint, and a window taken from a Channel the program was handed
-(`ui.windowon`, for the home), and, for a home, a cell's picture
-(`ui.show`) and the keys given to the client of a cell or taken back
-(`ui.givekeys`, `ui.takekeys`), as when it starts an app, so that a game
+(`std.ui.windowon`, for the home), and, for a home, a cell's picture
+(`std.ui.show`) and the keys given to the client of a cell or taken back
+(`std.ui.givekeys`, `std.ui.takekeys`), as when it starts an app, so that a game
 has the keys without a click.
 
 **Scene nodes.** A box with a colour is a RECT; a box that clips or
@@ -470,12 +470,12 @@ pointer, which is held and which was clicked, SCROLLED into a scroll
 box's offset, and KEY messages into characters by a table of the US
 layout (the compositor sends key codes; a held key repeats, and the kit
 takes a repeat as a press). One element has the keys: the field that was last pressed,
-or the one the program gave them (`ui.grab`); a press on anything else
-leaves them where they are. `ui.letgo` takes them from the field, and
+or the one the program gave them (`std.ui.grab`); a press on anything else
+leaves them where they are. `std.ui.letgo` takes them from the field, and
 Escape typed in it does too. While no field has them the keys are the
 program's: its description reads the ones that came since the last
-(`ui.keys`, the codes and modifiers in `ui.keycodes` and `ui.keymods`)
-and takes out what it read (`ui.used`), so that a field that takes the
+(`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
+and takes out what it read (`std.ui.used`), so that a field that takes the
 keys in the same description edits only the rest, and a description
 run again does not read them twice. The compositor sends a client its
 keys once a button was pressed on a node of its that asks for input,
@@ -483,7 +483,7 @@ and the window's own background is one, under everything else: so keys
 arrive after the first press anywhere in the window, and not before. A field is one line, and text longer than
 it is wide moves left to keep the caret in view.
 A scroll box's offset is the compositor's, moved by the wheel, and the
-kit keeps what it last heard; `ui.reveal`, called inside a box, moves
+kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its
 start when it is longer than the scroll box), when that description is
 sent.
@@ -530,7 +530,7 @@ that stands for it, a curly quote as a straight one, a dash as "-", the
 rest as "?". The compositor magnifies by whole pixels, which suits a pixel
 font. This stands in for proportional text: no repository of ours has a
 font rasterizer of its own, and one is a piece of work for later. Text
-goes through `ui.font`, the one place that knows the cell's size.
+goes through `std.ui.font`, the one place that knows the cell's size.
 
 **Icons.** The 16-unit icons of the design in one atlas image, drawn 4
 pixels to a unit (`tools/ui-assets/`), each an IMAGE node of 16 units
@@ -545,7 +545,7 @@ what was described last is not shown, and the log says so; a
 description never ends the program for its length. What is described
 last in Home is the thread panel, so Home's lists of any length, the
 columns' rows and a page's lines, stop while the panel has room, by the
-count of elements so far (`apps.home.source`, ROWSTOP and PAGESTOP),
+count of elements so far (`sys.home.source`, ROWSTOP and PAGESTOP),
 and say what they left out. The largest namespace of `src/` today, 366
 entries, is shown whole.
 
@@ -573,16 +573,16 @@ hold it, and has one endpoint type. So the home's boot endpoint is
 init's boot Channel, as a role's is, and not its Channel to the
 compositor: init queues two messages on it before the home starts, the
 home's end of its Channel to the compositor and its end of the one to
-the gateway (apps/init.c, `start_home`). `gateway.open` reads them
-(src/gateway.g) and the kit takes its window from the first
-(`ui.windowon`). A program that finds no such messages is no home.
+the gateway (apps/init.c, `start_home`). `std.gateway.open` reads them
+(src/std/gateway.g) and the kit takes its window from the first
+(`std.ui.windowon`). A program that finds no such messages is no home.
 
 The home is the binary a root's line names with `home=`, and a test
 run's line names it with the same word, `home=<cell>` beside
 `compositor=`; with no `gateway=` on the line the home has no Channel
 to one and can tell.
 
-`apps.home.data` asks through `gateway` and holds the answers. Every
+`sys.home.data` asks through `gateway` and holds the answers. Every
 request is asynchronous: Home asks, goes on drawing, and describes the
 window again when the answer comes. The gateway answers one request at
 a time, in the order asked, and the port and the home take turns. The
@@ -596,7 +596,7 @@ there, for that source.
 
 ## 7) What the system does not answer yet
 
-With no gateway on its line Home shows `apps.home.sample`, the design's
+With no gateway on its line Home shows `sys.home.sample`, the design's
 screens as far as Home draws them, which is where the design is worked
 on. With a gateway it
 shows what the system answers and leaves the rest out:
@@ -634,8 +634,8 @@ the ref name from the thread number (section 3).
 
 ## 8) Trying it
 
-`tools/build-app.sh apps.home.main` builds Home. Its line is at the top
-of `src/apps/home.g`: the desktop with `home=<cell>`, a gateway and a
+`tools/build-app.sh sys.home.main` builds Home. Its line is at the top
+of `src/sys/home.g`: the desktop with `home=<cell>`, a gateway and a
 source cell, whose graph `garden src import src` fills. `garden shot`
 gives the picture and `garden input -f tests/home-live.input` walks the
 screens; with no gateway on the line Home shows the sample, which

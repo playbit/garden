@@ -4,8 +4,8 @@ fn main = {
   quiccrypto.unhex "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299" key
   var sig = arr 72 byte
   quiccrypto.unhex "3046022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8" sig
-  assert quic.p256.verify key "sample" sig
-  assert !quic.p256.verify key "other" sig
+  assert std.quic.p256.verify key "sample" sig
+  assert !std.quic.p256.verify key "other" sig
   print "quiccert: P-256 vector passed\n"
   certificates ()
   assert !trust CN_ONLY CN_ONLY "echo.garden.test" 1767312000
@@ -22,7 +22,7 @@ fn trust leafhex str, roothex str, host str, now int -> bool = {
   var root = arr 2048 byte
   quiccrypto.unhex leafhex leaf
   quiccrypto.unhex roothex root
-  if let key = quic.x509.authenticate leaf[0..leafhex.len / 2] root[0..roothex.len / 2] host now then return key.size > 0
+  if let key = std.quic.x509.authenticate leaf[0..leafhex.len / 2] root[0..roothex.len / 2] host now then return key.size > 0
   false
 }
 
@@ -66,7 +66,7 @@ fn path roothex str -> bool = {
   quiccrypto.unhex PATH_ENTRY entries
   quiccrypto.unhex roothex root
   var alert = 0
-  if let key = quic.x509.chain leaf[0..PATH_LEAF.len / 2] entries[0..PATH_ENTRY.len / 2] root[0..roothex.len / 2] "echo.garden.test" 1767312000 alert then return key.size == 65
+  if let key = std.quic.x509.chain leaf[0..PATH_LEAF.len / 2] entries[0..PATH_ENTRY.len / 2] root[0..roothex.len / 2] "echo.garden.test" 1767312000 alert then return key.size == 65
   false
 }
 
@@ -76,8 +76,8 @@ fn malformed = {
   quiccrypto.unhex P_LEAF leaf
   quiccrypto.unhex P_CA root
   for n in 0..P_LEAF.len / 2 {
-    if quic.x509.authenticate leaf[0..n] root[0..P_CA.len / 2] "echo.garden.test" 1767312000 then panic "accepted truncated certificate"
+    if std.quic.x509.authenticate leaf[0..n] root[0..P_CA.len / 2] "echo.garden.test" 1767312000 then panic "accepted truncated certificate"
   }
   leaf[P_LEAF.len / 2 - 1] = leaf[P_LEAF.len / 2 - 1] ^ 1
-  if quic.x509.authenticate leaf[0..P_LEAF.len / 2] root[0..P_CA.len / 2] "echo.garden.test" 1767312000 then panic "accepted damaged signature"
+  if std.quic.x509.authenticate leaf[0..P_LEAF.len / 2] root[0..P_CA.len / 2] "echo.garden.test" 1767312000 then panic "accepted damaged signature"
 }

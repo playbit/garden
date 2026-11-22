@@ -280,6 +280,11 @@ func mirrorBase(_ dir: String) throws -> [UInt8]? {
     return out
 }
 
+func lowerWord(_ s: String) -> Bool {
+    let b = Array(s.utf8)
+    return !b.isEmpty && b.count <= 64 && b[0] >= 97 && b[0] <= 122 && b.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) }
+}
+
 // The directory's files as lang/dir.c reads a tree (tree_load and
 // tree_entry): breadth first, a directory's entries in the order of their
 // bytes; a name that begins with "." skipped, file or directory; links
@@ -289,15 +294,8 @@ func mirrorBase(_ dir: String) throws -> [UInt8]? {
 // when it is not, files or no files; a name that does not end in ".g"
 // skipped, and one that does refused when it is a link to nothing or not
 // a regular file. The source cell holds each file's namespace to the same
-// as it reads the text. The text (cell/source.h): each file a struct
-// source_file, its path relative to the directory with "/", its bytes and
-// zeros to 8, the paths in the order of their bytes; refused past
-// SOURCE_TEXT_MAX, with its size.
+// as it reads the text.
 func mirrorFiles(_ dir: String) throws -> (text: [UInt8], count: Int) {
-    func lowerWord(_ s: String) -> Bool {
-        let b = Array(s.utf8)
-        return !b.isEmpty && b.count <= 64 && b[0] >= 97 && b[0] <= 122 && b.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) }
-    }
     var found: [(path: String, size: Int)] = []
     var queue: [(rel: String, depth: Int)] = [("", 0)] // depth: of the namespace the directory is, the root's 0
     var i = 0

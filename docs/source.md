@@ -132,7 +132,7 @@ flowchart TB
   repository. The file `src/tests/clicker.g` holds every definition of
   the namespace `tests.clicker`, and the directory `src/tests/clicker/`
   the namespaces under it, each a file of its own:
-  `src/scene.g`, `src/scene/font.g`. A namespace has a file, a directory
+  `src/std/ui.g`, `src/std/ui/font.g`. A namespace has a file, a directory
   or both. The root namespace has no name for a file to carry: its
   definitions are in `src/prelude.g`, and no namespace of the root is
   named `prelude`. A type's
@@ -1072,19 +1072,19 @@ flowchart LR
 - **The compositor's clients get a type of their own.** A client
   encodes the records of `cell/scene.h` by hand, and a client that
   named `endpoint arr byte` would be a `prog arr byte`, as every C
-  binary is. `scene.Msg`, in `src/scene.g`, the namespace of the
+  binary is. `std.scene.Msg`, in `src/std/scene.g`, the namespace of the
   compositor's protocol in the language, is `arr byte` under a name of
   its own: a named type (docs/lang.md 2, "Definitions"), whose values
   fit across the name at the top and only there, Go's rule for a
-  defined type. A client puts `encode`'s bytes on a `wchan scene.Msg`
-  and reads a `scene.Msg` with `load` and `decode` as it read bytes,
-  and a `prog scene.Msg` is no `prog arr byte`: a compositor's client
+  defined type. A client puts `encode`'s bytes on a `wchan std.scene.Msg`
+  and reads a `std.scene.Msg` with `load` and `decode` as it read bytes,
+  and a `prog std.scene.Msg` is no `prog arr byte`: a compositor's client
   to the checker. To the code a named type is its structure, so
-  `tests.clicker`, which names `endpoint scene.Msg`, is the binary it was
+  `tests.clicker`, which names `endpoint std.scene.Msg`, is the binary it was
   with `endpoint arr byte`, byte for byte. It keeps its own copy of the
   protocol's constants and records, which move into `scene` with a
   second client in the language; with the compositor in the
-  language, as it is, `scene.Msg` can become an enum of the messages,
+  language, as it is, `std.scene.Msg` can become an enum of the messages,
   which changes `cell/scene.h` and every C client.
 - **An app is a constant** of the type `App`, a record in the root
   namespace, that names a program:
@@ -1093,7 +1093,7 @@ flowchart LR
   type App = rec
     name buffer 64 byte,
     about buffer 256 byte,
-    main prog scene.Msg
+    main prog std.scene.Msg
 
   const APP App = App {
     name = "Clicker",
@@ -1121,7 +1121,7 @@ flowchart LR
     draws one.
   - A function that could be started and has no record is not offered,
     and two records may name one function.
-  - `main` is a `prog scene.Msg`, so an app is a compositor's client. A
+  - `main` is a `prog std.scene.Msg`, so an app is a compositor's client. A
     C program has no `App` and is in no list of apps; it is started by
     its hash or its full name, below.
 - **The app index** is what a list reads. For each ref of this Garden
@@ -1519,7 +1519,7 @@ Each of these is open to being overruled:
     the checker cannot tell a C binary that never reads its boot Channel
     from one that reads bytes, a program ported from C keeps its type,
     and no type word is needed that no value has.
-44. **`scene.Msg` is `arr byte` under a name, a named type with Go's
+44. **`std.scene.Msg` is `arr byte` under a name, a named type with Go's
     rule**, a value fitting across the name at the top only, over a
     record of one field, which would not cross cells today and would
     have every client wrap and unwrap its bytes and change its

@@ -40,8 +40,8 @@ endif
 # with the compiler's tests before them, and several makes of one at
 # once run those tests in one directory, where they fail each other.
 # tools/build-app.sh is the one way to build one app. Refused, then.
-ifneq ($(filter _build/apps/% _build/tests/%,$(MAKECMDGOALS)),)
-$(error Makefile: an app's binary is not a goal: tools/build-app.sh builds one app, from apps/<name>.c, tests/<name>.c, apps.<name>.main or tests.<name>.main, and make with no goal builds everything (AGENTS.md section 4))
+ifneq ($(filter _build/apps/% _build/tests/% _build/programs/%,$(MAKECMDGOALS)),)
+$(error Makefile: an app's binary is not a goal: tools/build-app.sh builds one app, from apps/<name>.c, tests/<name>.c, <namespace>.main, and make with no goal builds everything (AGENTS.md section 4))
 endif
 
 .DEFAULT_GOAL := all
@@ -250,23 +250,20 @@ $(CELL_LIB_OBJS): _build/obj/cell-lib/%.o: lib/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
 # ---- apps ----------------------------------------------------------------
-# A binary is an app, a cell the system runs, under apps, or a test, a
-# benchmark or an acceptance's demo, under tests; each is named by its
-# directory and its name, tests/hello, the stem of every rule below. A C
-# app is one source file, linked with the runtime: apps/<name>.c to
-# _build/apps/<name>.bin, tests/<name>.c to _build/tests/<name>.bin. An
-# app in the language is a namespace under apps or tests of the source
-# tree with a main, in src/apps/<name>.g or src/tests/<name>.g: the
-# program apps.<name>.main or tests.<name>.main (docs/lang.md 2,
-# "Namespaces and files"), through its C in _build/obj/tests/<name>.g.c to
-# _build/tests/<name>.g.bin (docs/lang_plan.md A4). The binary keeps the
-# .g, so that a C app and its twin in the language build side by side
-# until the language is stable.
+# C cells and tests keep their source path under _build. Every G namespace
+# that defines main builds its own .g.bin alongside the rest of the image.
 C_APPS := $(patsubst %.c,%,$(sort $(wildcard apps/*.c tests/*.c)))
-# A file with no main is a namespace the apps share and no app. The main
-# is found by its text, "fn main" beginning a line, however it is spaced:
-# this list is made before the formatter has run.
-SRC_G_APPS := $(patsubst src/%.g,%.g,$(sort $(shell grep -lE '^[[:space:]]*fn[[:space:]]+main([^A-Za-z0-9_]|$$)' $(wildcard src/apps/*.g src/tests/*.g) /dev/null)))
+# The compiler discovers main functions in unformatted source too. GNU make
+# remakes this include before it selects the binaries for an image or program.
+SRC_TREE := $(shell find -L src -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
+ifneq ($(filter build _build/initramfs.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+include _build/programs.mk
+endif
+_build/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE)
+	@tools/build-app.sh --list _build/lang src > $@.list
+	@awk '{ sub(/\.bin$$/, "", $$2); print "SRC_G_APPS += " $$2; print "_build/obj/" $$2 ".c.stamp: private G_MAIN := " $$1 }' $@.list > $@.tmp
+	@mv $@.tmp $@
+
 include tests/quic/native.mk
 G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS)
 APPS := $(C_APPS) $(G_APPS)
@@ -313,13 +310,13 @@ $(C_APPS:%=_build/obj/%.o): _build/obj/%.o: %.c Makefile
 # editor's lock file. No namespace's file is any of them (the compiler
 # refuses the first two by name), and the directory, which is listed,
 # changes with each.
-SRC_TREE := $(shell find src \( -type f -o -type d \) -not -path '*[ %]*')
 
+G_MAIN = $(subst /,.,$*).main
 $(SRC_G_APPS:%=_build/obj/%.c.stamp): $(SRC_TREE)
 $(G_APPS:%=_build/obj/%.c.stamp): _build/obj/%.g.c.stamp: $(APP_LANG) | _build/lang.ok $(FORMAT_G)
-	@echo "lang $(subst /,.,$*).main"
+	@echo "lang $(G_MAIN)"
 	@mkdir -p $(@D)
-	@$(APP_LANG) build $(APP_SRC) $(subst /,.,$*).main > $(@:.stamp=.tmp)
+	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) > $(@:.stamp=.tmp)
 	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
 	@touch $@
 
@@ -327,7 +324,7 @@ $(G_APPS:%=_build/obj/%.c): %: %.stamp ;
 
 # The tree's check (lang/run.c, run_tree): every definition of src/
 # resolves and is checked, the ones no program reaches too, and every
-# function named main is one a build would not refuse, under src/apps,
+# function named main is one a build would not refuse, under src/sys,
 # src/tests or neither. It is what
 # docs/source.md 4 asks of the commit a ref points at, and until the graph
 # holds the source, src/ is that commit. After the binaries among build's
@@ -501,15 +498,14 @@ _build/linux/gen_init_cpio: _build/linux/Image
 # (sv/main.c, console_open); every other node comes from the devtmpfs
 # sv mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
-_build/initramfs.cpio: _build/sv _build/cell-launcher $(APP_BINS) _build/linux/gen_init_cpio Makefile
+_build/initramfs.cpio: _build/sv _build/cell-launcher _build/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
 	  echo "nod /dev/console 0600 0 0 c 5 1"; \
 	  echo "dir /garden 0755 0 0"; \
 	  echo "dir /proc 0755 0 0"; \
-	  echo "dir /apps 0755 0 0"; \
-	  echo "dir /tests 0755 0 0"; \
+	  printf '%s\n' $(sort $(APPS)) | awk -F/ '{ p=""; for (i=1; i<NF; i++) { p=p "/" $$i; if (!seen[p]++) print "dir " p " 0755 0 0" } }'; \
 	  echo "file /cell _build/cell-launcher 0755 0 0"; \
 	  echo "file /init _build/sv 0755 0 0"; \
 	  for bin in $(sort $(APP_BINS)); do \

@@ -122,4 +122,4 @@ fn udigit d u64 -> byte = if d == 0 then 48 else if d == 1 then 49 else if d == 
 -- An app: a program a person or an agent picks from a list (docs/source.md
 -- 11), a compositor's client, and what the list shows of it. A constant of
 -- this type names one; the graph's app index holds each, folded.
-type App = rec name buffer 64 byte, about buffer 256 byte, main prog scene.Msg
+type App = rec name buffer 64 byte, about buffer 256 byte, main prog std.scene.Msg

@@ -48,51 +48,51 @@ type Number = rec
 
 -- What a frame is drawn with, made once.
 type Scene = rec
-  surface wgpu.Surface,
-  device wgpu.Device,
-  queue wgpu.Queue,
-  pipeline wgpu.RenderPipeline,
-  group wgpu.BindGroup,
-  uniform wgpu.Buffer
+  surface std.wgpu.Surface,
+  device std.wgpu.Device,
+  queue std.wgpu.Queue,
+  pipeline std.wgpu.RenderPipeline,
+  group std.wgpu.BindGroup,
+  uniform std.wgpu.Buffer
 
 -- The window as the surface was last configured for it, and what the run
 -- counts: the configures after the first, the display's sleeps, the
 -- ticks that said no drawable and the device's errors, the first three
 -- of the counted frames alone.
-global surface wgpu.Window
+global surface std.wgpu.Window
 
 global resizes int
 global sleeps int
 global without int
 global errors int
 
-fn main = wgpu.runsurface { g s =>
+fn main = std.wgpu.runsurface { g s =>
   if let it = s then gradient g it else fail "no surface: run with display=1, and with no other cell that has it"
 }
 
 -- The first frame's tick, and then a frame and the tick after it, at
 -- which the next is drawn: the last frame's tick is waited for too.
-fn gradient g ref wgpu.Gpu, it wgpu.Surface = {
+fn gradient g ref std.wgpu.Gpu, it std.wgpu.Surface = {
   let freq = hz ()
   surface = g.window
   print "gpugradient: the surface is "
   size ()
   print ", a tick every " surface.periodns " ns\n"
-  let adapter = try wgpu.requestadapter g
-  let dev = try wgpu.adapter.requestdevice g adapter
-  let module = wgpu.device.createshadermodule g dev GRADIENT
-  var buffers = arr 1 wgpu.VertexBufferLayout
-  var attributes = arr 1 wgpu.VertexAttribute
-  var targets = arr 1 wgpu.ColorTargetState
-  targets[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_BGRA8UNORM, writemask = wgpu.COLOR_WRITE_ALL }
-  let desc = wgpu.RenderPipelineDescriptor { vertex = module, fragment = module }
-  let pipeline = wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1]
-  let uniform = wgpu.device.createbuffer g dev wgpu.BufferDescriptor { 16, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
-  let layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0
-  var entries = arr 1 wgpu.BindGroupEntry
-  entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 16 }
-  let group = wgpu.device.createbindgroup g dev layout entries[0..1]
-  let queue = wgpu.device.getqueue g dev
+  let adapter = try std.wgpu.requestadapter g
+  let dev = try std.wgpu.adapter.requestdevice g adapter
+  let module = std.wgpu.device.createshadermodule g dev GRADIENT
+  var buffers = arr 1 std.wgpu.VertexBufferLayout
+  var attributes = arr 1 std.wgpu.VertexAttribute
+  var targets = arr 1 std.wgpu.ColorTargetState
+  targets[0] = std.wgpu.ColorTargetState { format = std.wgpu.FORMAT_BGRA8UNORM, writemask = std.wgpu.COLOR_WRITE_ALL }
+  let desc = std.wgpu.RenderPipelineDescriptor { vertex = module, fragment = module }
+  let pipeline = std.wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1]
+  let uniform = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { 16, std.wgpu.BUFFER_UNIFORM + std.wgpu.BUFFER_COPY_DST }
+  let layout = std.wgpu.renderpipeline.getbindgrouplayout g pipeline 0
+  var entries = arr 1 std.wgpu.BindGroupEntry
+  entries[0] = std.wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 16 }
+  let group = std.wgpu.device.createbindgroup g dev layout entries[0..1]
+  let queue = std.wgpu.device.getqueue g dev
   let scene = Scene { it, dev, queue, pipeline, group, uniform }
   if takesize g then said ()
   configure g scene
@@ -139,30 +139,30 @@ fn gradient g ref wgpu.Gpu, it wgpu.Surface = {
 
 -- One frame: the frame's number into the uniform, and the triangle drawn
 -- on the surface's texture and presented. What it made is released.
-fn draw g ref wgpu.Gpu, scene Scene, k int = {
-  wgpu.queue.writebuffer g scene.queue scene.uniform 0 (encode Number { u32 k, 0, 0, 0 })
-  let texture = wgpu.surface.getcurrenttexture g scene.surface
-  let view = wgpu.texture.createview g texture
-  let encoder = wgpu.device.createcommandencoder g scene.device
-  var attachments = arr 1 wgpu.RenderPassColorAttachment
-  attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
-  let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  wgpu.renderpass.setpipeline g pass scene.pipeline
-  wgpu.renderpass.setbindgroup g pass 0 scene.group
-  wgpu.renderpass.draw g pass 3 1 0 0
-  wgpu.renderpass.end g pass
-  let commands = wgpu.commandencoder.finish g encoder
-  wgpu.queue.submit g scene.queue commands
-  wgpu.commandbuffer.release g commands
-  wgpu.renderpass.release g pass
-  wgpu.commandencoder.release g encoder
-  wgpu.textureview.release g view
-  wgpu.surface.present g scene.surface
-  wgpu.texture.release g texture
+fn draw g ref std.wgpu.Gpu, scene Scene, k int = {
+  std.wgpu.queue.writebuffer g scene.queue scene.uniform 0 (encode Number { u32 k, 0, 0, 0 })
+  let texture = std.wgpu.surface.getcurrenttexture g scene.surface
+  let view = std.wgpu.texture.createview g texture
+  let encoder = std.wgpu.device.createcommandencoder g scene.device
+  var attachments = arr 1 std.wgpu.RenderPassColorAttachment
+  attachments[0] = std.wgpu.RenderPassColorAttachment { view, std.wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, std.wgpu.LOAD_CLEAR, std.wgpu.STORE_STORE }
+  let pass = std.wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
+  std.wgpu.renderpass.setpipeline g pass scene.pipeline
+  std.wgpu.renderpass.setbindgroup g pass 0 scene.group
+  std.wgpu.renderpass.draw g pass 3 1 0 0
+  std.wgpu.renderpass.end g pass
+  let commands = std.wgpu.commandencoder.finish g encoder
+  std.wgpu.queue.submit g scene.queue commands
+  std.wgpu.commandbuffer.release g commands
+  std.wgpu.renderpass.release g pass
+  std.wgpu.commandencoder.release g encoder
+  std.wgpu.textureview.release g view
+  std.wgpu.surface.present g scene.surface
+  std.wgpu.texture.release g texture
 }
 
 -- The surface configured at the size this cell was last told.
-fn configure g ref wgpu.Gpu, scene Scene = wgpu.surface.configure g scene.surface wgpu.SurfaceConfiguration { scene.device, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT, surface.width, surface.height, wgpu.ALPHA_OPAQUE, wgpu.PRESENT_FIFO }
+fn configure g ref std.wgpu.Gpu, scene Scene = std.wgpu.surface.configure g scene.surface std.wgpu.SurfaceConfiguration { scene.device, std.wgpu.FORMAT_BGRA8UNORM, std.wgpu.TEXTURE_RENDER_ATTACHMENT, surface.width, surface.height, std.wgpu.ALPHA_OPAQUE, std.wgpu.PRESENT_FIFO }
 
 -- The tick to draw a frame at: the first that says a drawable is there,
 -- its count. A tick that says none is counted and the next asked for.
@@ -170,7 +170,7 @@ fn configure g ref wgpu.Gpu, scene Scene = wgpu.surface.configure g scene.surfac
 -- first tick, and the tick to draw at is one asked for after that: the
 -- drawable it says is of the new size. Once: a size told meanwhile is the
 -- next frame's.
-fn ticktodraw g ref wgpu.Gpu, scene Scene -> int = {
+fn ticktodraw g ref std.wgpu.Gpu, scene Scene -> int = {
   var configured = false
   loop {
     let t = nexttick g
@@ -188,35 +188,35 @@ fn ticktodraw g ref wgpu.Gpu, scene Scene -> int = {
 -- goes to sleep the tick does not come: the sleep is said and waited
 -- out, and the tick asked for again. What the device said meanwhile is
 -- printed.
-fn nexttick g ref wgpu.Gpu -> wgpu.Tick = {
+fn nexttick g ref std.wgpu.Gpu -> std.wgpu.Tick = {
   loop {
-    let t = wgpu.tick g
+    let t = std.wgpu.tick g
     heard g
     if let tick = t then return tick
     print "gpugradient: the display sleeps\n"
     sleeps = sleeps + 1
-    wgpu.wake g
+    std.wgpu.wake g
     heard g
     print "gpugradient: the display is awake\n"
   }
-  wgpu.Tick { }
+  std.wgpu.Tick { }
 }
 
 -- The device's errors, each printed and counted, and its loss, which
 -- ends the run.
-fn heard g ref wgpu.Gpu = {
+fn heard g ref std.wgpu.Gpu = {
   var more = true
   while more {
     select {
       recv g.events e => match e {
-        wgpu.Error d k m => {
+        std.wgpu.Error d k m => {
           print "gpugradient: the device said: "
-          wgpu.say e
+          std.wgpu.say e
           errors = errors + 1
         }
-        wgpu.Lost d r m => {
+        std.wgpu.Lost d r m => {
           print "gpugradient: FAILED: "
-          wgpu.say e
+          std.wgpu.say e
           exit 1
         }
       }
@@ -227,7 +227,7 @@ fn heard g ref wgpu.Gpu = {
 
 -- The size this cell was told becomes the surface's: true when it was
 -- another.
-fn takesize g ref wgpu.Gpu -> bool = {
+fn takesize g ref std.wgpu.Gpu -> bool = {
   let other = g.window.width != surface.width || g.window.height != surface.height
   surface = g.window
   other

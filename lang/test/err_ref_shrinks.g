@@ -29,7 +29,7 @@
 -- a trim (g) and a whole new growable value (h), directly or through a
 -- callee it passes the parameter to (k). The shrink is per field when
 -- the argument is a binding's whole: replacing t.a leaves a view of t.b
--- alive (j, as apps.compositor.rungpu holds its Display's views while
+-- alive (j, as sys.compositor.rungpu holds its Display's views while
 -- its callees replace tables beside it), replacing t.b does not (k, m);
 -- deeper, a field of a field counts as its first-level field (n). A
 -- function's argument that is no place shrinks the root it reaches (p),

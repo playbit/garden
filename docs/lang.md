@@ -80,6 +80,11 @@ cannot be a child of the root. Each `.g` path must spell a valid namespace.
 Other file extensions are ignored. Constructors belong to their enum’s
 namespace. A definition and a child namespace cannot share a name (`E028`).
 
+Garden uses `sys` for system cells and the supervisor interface, `std` for
+shared libraries, and `tests` for test programs. An author can use a username
+as a top-level namespace, for example `rsms.pong` in `src/rsms/pong.g`.
+This is a naming convention. Lookup and access follow the usual rules.
+
 1. Resolve an unqualified name among locals, then in the current namespace,
    then in successive parents through the prelude, then among builtins.
    There are no imports. A local hides a definition of the same name. A new
@@ -1129,7 +1134,7 @@ references in source order. This determines function, global and stack order. A 
    of the root namespace’s `App` record. Each app index entry occupies 40
    bytes plus the record’s layout size and full name. Limits are 4,096 apps,
    4 MiB of entries, 1 MiB per entry and a 32-bit record size. The prelude
-   defines `App` as `name buffer 64 byte, about buffer 256 byte, main prog scene.Msg`
+   defines `App` as `name buffer 64 byte, about buffer 256 byte, main prog std.scene.Msg`
    with a size of 368 bytes.
 2. Check each function named `main` and each function named by `prog` once
    as a program, including memory, suspension and emitter checks.

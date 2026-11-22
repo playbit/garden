@@ -18,39 +18,39 @@ fn decode encoded str -> arr byte = {
   out
 }
 
-fn keys received ref quic.crypto.Keys, encoded str -> bool = {
-  let want = quic.crypto.traffic (decode encoded)
+fn keys received ref std.quic.crypto.Keys, encoded str -> bool = {
+  let want = std.quic.crypto.traffic (decode encoded)
   quiccrypto.same received.cipher want.cipher && quiccrypto.same received.iv want.iv && quiccrypto.same received.hp want.hp
 }
 
 -- A GREASE extension and the QUIC early_data sentinel on an authenticated
 -- ticket keep the connection open. The next ticket carries a bad sentinel.
 fn run mode int = {
-  var s = quic.handshake.State { }
+  var s = std.quic.handshake.State { }
   let random = arr 32 byte
   let scalar = decode "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
   var ca = decode CA
   if mode == 3 then ca[ca.len - 1] = ca[ca.len - 1] ^ 1
   var pscalar = arr 32 byte
   pscalar[31] = 1
-  let hello = quic.handshake.begin s random scalar pscalar "localhost" "test" ca (decode "0f086162636465666768") "12345678"
+  let hello = std.quic.handshake.begin s random scalar pscalar "localhost" "test" ca (decode "0f086162636465666768") "12345678"
   assert quiccrypto.same hello (decode CLIENT)
   let server = decode SERVER
   var flight = decode FLIGHT
   let scid = "ABCDEFGH"
   let now = if mode == 7 then 1800007200 else 1800000000
-  assert quic.handshake.feed s quic.packet.Initial 3 server[3..server.len] scid now
+  assert std.quic.handshake.feed s std.quic.packet.Initial 3 server[3..server.len] scid now
   assert !s.hsready
-  assert quic.handshake.feed s quic.packet.Initial 0 server[0..15] scid now
+  assert std.quic.handshake.feed s std.quic.packet.Initial 0 server[0..15] scid now
   assert s.hsready && !s.verified
   assert keys s.hsread HSS && keys s.hswrite HSC
   if mode == 1 then flight[flight.len - 1] = flight[flight.len - 1] ^ 1
   if mode == 2 then flight[flight.len - 37] = flight[flight.len - 37] ^ 1
   if mode == 4 then flight[34] = flight[34] ^ 1
   if mode == 6 then flight[13] = flight[13] ^ 1
-  assert quic.handshake.feed s quic.packet.Handshake 39 flight[39..flight.len] scid now
+  assert std.quic.handshake.feed s std.quic.packet.Handshake 39 flight[39..flight.len] scid now
   if mode == 5 then flight[40] = flight[40] ^ 1
-  let ok = quic.handshake.feed s quic.packet.Handshake 0 flight[0..45] scid now
+  let ok = std.quic.handshake.feed s std.quic.packet.Handshake 0 flight[0..45] scid now
   if mode != 0 then {
     assert !ok && s.failed && !s.verified
     if mode < 4 || mode == 6 || mode == 7 then assert s.failedverify
@@ -67,22 +67,22 @@ fn run mode int = {
   assert keys s.app.read APS && keys s.app.write APC
   assert s.params.bidilocal == 16 && s.params.bidiremote == 32 && s.params.data == 300 && s.params.streams == 2
   assert s.params.maxackdelayms == 25 && s.params.ackdelayexponent == 3
-  assert quic.handshake.feed s quic.packet.Handshake 0 flight scid now
+  assert std.quic.handshake.feed s std.quic.packet.Handshake 0 flight scid now
   var ticket = decode "0400001c0000003c00000000000001aa000e0a0a00020102002a0004ffffffff"
-  assert quic.handshake.feed s quic.packet.Application 0 ticket scid now
+  assert std.quic.handshake.feed s std.quic.packet.Application 0 ticket scid now
   assert s.verified && !s.failed
   ticket[ticket.len - 1] = 0
-  assert !quic.handshake.feed s quic.packet.Application ticket.len ticket scid now
-  assert s.error == quic.errors.PROTOCOL_VIOLATION
-  assert quic.handshake.ticket (decode "0000003c00000000000001aa00050a0a000201") == quic.errors.alert 50
-  assert quic.handshake.ticket (decode "0000003c00000000000001aa0010002a0004ffffffff002a0004ffffffff") == quic.errors.alert 50
+  assert !std.quic.handshake.feed s std.quic.packet.Application ticket.len ticket scid now
+  assert s.error == std.quic.errors.PROTOCOL_VIOLATION
+  assert std.quic.handshake.ticket (decode "0000003c00000000000001aa00050a0a000201") == std.quic.errors.alert 50
+  assert std.quic.handshake.ticket (decode "0000003c00000000000001aa0010002a0004ffffffff002a0004ffffffff") == std.quic.errors.alert 50
 }
 
 -- The first rebase is by 8170 bytes. A hole and already received bytes
 -- survive that unaligned shift; retransmissions can span the delivered base.
 fn ticketwindow = {
-  var s = quic.handshake.State { verified = true }
-  let level = quic.packet.Application
+  var s = std.quic.handshake.State { verified = true }
+  let level = std.quic.packet.Application
   let one = decode "0400000f0000003c00000000000002aabb0000"
   var pair = arr 38 byte
   for i in 0..one.len {
@@ -90,27 +90,27 @@ fn ticketwindow = {
     pair[i + one.len] = one[i]
   }
   let base = 430 * one.len
-  for i in 0..430 { assert quic.handshake.feed s level (i * one.len) one "" 0 }
-  assert quic.handshake.feed s level (base + 7) one[7..15] "" 0
-  assert quic.handshake.feed s level (base + one.len + 4) one[4..12] "" 0
-  assert quic.handshake.feed s level (base - 2) pair[one.len - 2..one.len + 10] "" 0
-  assert quic.handshake.feed s level (base + 13) one[13..19] "" 0
-  assert quic.handshake.feed s level 0 one "" 0
-  assert quic.handshake.feed s level (base + one.len) one[0..6] "" 0
-  assert quic.handshake.feed s level (base + one.len + 12) one[12..19] "" 0
-  for i in 432..900 { assert quic.handshake.feed s level (i * one.len) one "" 0 }
+  for i in 0..430 { assert std.quic.handshake.feed s level (i * one.len) one "" 0 }
+  assert std.quic.handshake.feed s level (base + 7) one[7..15] "" 0
+  assert std.quic.handshake.feed s level (base + one.len + 4) one[4..12] "" 0
+  assert std.quic.handshake.feed s level (base - 2) pair[one.len - 2..one.len + 10] "" 0
+  assert std.quic.handshake.feed s level (base + 13) one[13..19] "" 0
+  assert std.quic.handshake.feed s level 0 one "" 0
+  assert std.quic.handshake.feed s level (base + one.len) one[0..6] "" 0
+  assert std.quic.handshake.feed s level (base + one.len + 12) one[12..19] "" 0
+  for i in 432..900 { assert std.quic.handshake.feed s level (i * one.len) one "" 0 }
   let end = 900 * one.len
   assert s.tbase + s.tused == end
-  assert quic.handshake.feed s level (end + 6) one[6..8] "" 0
-  assert !quic.handshake.feed s level (end + 7) "x" "" 0
-  assert s.failed && s.error == quic.errors.PROTOCOL_VIOLATION
+  assert std.quic.handshake.feed s level (end + 6) one[6..8] "" 0
+  assert !std.quic.handshake.feed s level (end + 7) "x" "" 0
+  assert s.failed && s.error == std.quic.errors.PROTOCOL_VIOLATION
 }
 
 -- A single maximum-size record can start at any offset. The CRYPTO frame
 -- that completes it can also contain a subsequent record.
 fn fullticket = {
-  var s = quic.handshake.State { verified = true }
-  let level = quic.packet.Application
+  var s = std.quic.handshake.State { verified = true }
+  let level = std.quic.packet.Application
   let small = decode "0400000f0000003c00000000000002aabb0000"
   var large = arr 8192 byte
   large[0] = 4
@@ -120,57 +120,57 @@ fn fullticket = {
   large[14] = 239
   var tail = arr 21 byte
   for i in 0..small.len { tail[2 + i] = small[i] }
-  assert quic.handshake.feed s level 0 small "" 0
-  assert quic.handshake.feed s level small.len large[0..500] "" 0
-  assert quic.handshake.feed s level (small.len + 500) large[500..8190] "" 0
-  assert quic.handshake.feed s level (small.len + 8190) tail "" 0
+  assert std.quic.handshake.feed s level 0 small "" 0
+  assert std.quic.handshake.feed s level small.len large[0..500] "" 0
+  assert std.quic.handshake.feed s level (small.len + 500) large[500..8190] "" 0
+  assert std.quic.handshake.feed s level (small.len + 8190) tail "" 0
   assert s.tbase + s.tused == large.len + 2 * small.len
 }
 
 fn parameters = {
-  var state = quic.handshake.State { }
+  var state = std.quic.handshake.State { }
   state.originalsize = 8
   for i in 0..8 { state.original[i] = byte 49 + byte i }
   let token = "000102030405060708090a0b0c0d0e0f"
-  assert quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647480210000102030405060708090a0b0c0d0e0f") "ABCDEFGH"
+  assert std.quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647480210000102030405060708090a0b0c0d0e0f") "ABCDEFGH"
   assert state.params.hastoken && quiccrypto.same state.params.token (decode token)
-  assert !quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647480200") "ABCDEFGH"
-  assert !quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647480f084142434445464748") "ABCDEFGH"
-  assert !quic.handshake.transportparams state (decode "000831323334353637380f084142434445464748030101") "ABCDEFGH"
-  assert !quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647480a0115") "ABCDEFGH"
-  assert !quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647481000") "ABCDEFGH"
+  assert !std.quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647480200") "ABCDEFGH"
+  assert !std.quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647480f084142434445464748") "ABCDEFGH"
+  assert !std.quic.handshake.transportparams state (decode "000831323334353637380f084142434445464748030101") "ABCDEFGH"
+  assert !std.quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647480a0115") "ABCDEFGH"
+  assert !std.quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647481000") "ABCDEFGH"
   var server = decode SERVER
   let hrr = decode "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
   for i in 0..32 { server[6 + i] = hrr[i] }
   var alert = 0
-  if let accepted = quic.tls.serverhello server[4..server.len] (arr 32 byte) (arr 32 byte) alert then assert false
+  if let accepted = std.quic.tls.serverhello server[4..server.len] (arr 32 byte) (arr 32 byte) alert then assert false
   assert alert == 47
 }
 
 -- Protect with one endpoint's keys and parse with the other's. Packet
 -- numbers cross two changes of phase, including out-of-order old data.
-fn sendkey s ref quic.keys.State, n int -> arr byte = quic.packet.seal s.write quic.packet.Application s.phase n "CID" "" "" "abc" false
+fn sendkey s ref std.quic.keys.State, n int -> arr byte = std.quic.packet.seal s.write std.quic.packet.Application s.phase n "CID" "" "" "abc" false
 
-fn checkkey s ref quic.keys.State, frame str, expected int, now int -> bool = {
+fn checkkey s ref std.quic.keys.State, frame str, expected int, now int -> bool = {
   var b = copy frame
-  if let h = quic.packet.header b 3 then {
+  if let h = std.quic.packet.header b 3 then {
     var hdr = h
-    if let o = quic.packet.application b hdr s expected now 10 8 then return quiccrypto.same b[o.offset..o.offset + o.length] "abc"
+    if let o = std.quic.packet.application b hdr s expected now 10 8 then return quiccrypto.same b[o.offset..o.offset + o.length] "abc"
   }
   false
 }
 
 fn phases = {
-  var client = quic.keys.State { }
-  var server = quic.keys.State { }
+  var client = std.quic.keys.State { }
+  var server = std.quic.keys.State { }
   let a = quictls.b32 APC
   let b = quictls.b32 APS
-  quic.keys.install client b a
-  quic.keys.install server a b
+  std.quic.keys.install client b a
+  std.quic.keys.install server a b
   let first = sendkey server 1
   let old = sendkey server 2
   assert checkkey client first 0 100
-  quic.keys.rotate server 5
+  std.quic.keys.rotate server 5
   let updated = sendkey server 5
   var corrupt = copy updated[0..updated.len]
   corrupt[corrupt.len - 1] = corrupt[corrupt.len - 1] ^ 1
@@ -179,32 +179,32 @@ fn phases = {
   assert checkkey server (sendkey client 8) 0 102
   assert checkkey client old 6 130
   assert !checkkey client old 6 131 && !client.retained
-  quic.keys.rotate server 9
+  std.quic.keys.rotate server 9
   assert checkkey client (sendkey server 9) 6 132 && !client.phase
-  let limit = client.sendbase + quic.keys.PACKET_LIMIT
-  assert !quic.keys.sendready client (limit - 1) (-1) false 300
-  assert quic.keys.sendready client (limit - 1) client.sendbase true 300 && client.phase
+  let limit = client.sendbase + std.quic.keys.PACKET_LIMIT
+  assert !std.quic.keys.sendready client (limit - 1) (-1) false 300
+  assert std.quic.keys.sendready client (limit - 1) client.sendbase true 300 && client.phase
 }
 
 -- Each case seals one peer packet, drives the service, opens the close
 -- with independent read keys, and checks the exact wire code and frame.
-global conn quic.transport.State
+global conn std.quic.transport.State
 
-fn wireclose level quic.packet.Level, hex str, expected int, frame int, verify bool = {
-  conn = quic.transport.State { result = quic.Again, peersize = 12, probe = -1 }
+fn wireclose level std.quic.packet.Level, hex str, expected int, frame int, verify bool = {
+  conn = std.quic.transport.State { result = std.quic.Again, peersize = 12, probe = -1 }
   let client = quictls.b32 APC
   let server = quictls.b32 APS
-  var read = quic.crypto.traffic client
-  var write = quic.crypto.traffic server
-  quic.recovery.init conn.loss 1200
-  quic.streams.init conn.stream
-  quic.streams.configure conn.stream 65536 8192 8192 4
-  assert quic.streams.open conn.stream == 0
-  if level == quic.packet.Application then {
-    quic.keys.install conn.hs.app server client
+  var read = std.quic.crypto.traffic client
+  var write = std.quic.crypto.traffic server
+  std.quic.recovery.init conn.loss 1200
+  std.quic.streams.init conn.stream
+  std.quic.streams.configure conn.stream 65536 8192 8192 4
+  assert std.quic.streams.open conn.stream == 0
+  if level == std.quic.packet.Application then {
+    std.quic.keys.install conn.hs.app server client
     conn.hs.verified = true
-    conn.result = quic.Ok
-  } else if level == quic.packet.Handshake then {
+    conn.result = std.quic.Ok
+  } else if level == std.quic.packet.Handshake then {
     conn.hs.hsready = true
     conn.hs.hsread = write
     conn.hs.hswrite = read
@@ -215,34 +215,34 @@ fn wireclose level quic.packet.Level, hex str, expected int, frame int, verify b
     conn.hs.phase = 1
   }
   let bytes = decode hex
-  let packet = quic.packet.seal write level false 0 conn.local conn.peer[0..12] "" bytes false
-  quic.transport.input conn packet 1 1800000000
-  let verdict = if verify then quic.Verify else quic.Lost
-  assert quic.transport.status conn == verdict
-  quic.transport.input conn packet 2 1800000000
-  quic.transport.close conn
-  var close = quic.transport.drive conn 3
-  assert quic.transport.status conn == verdict && close.len > 0
-  if let header = quic.packet.header close 12 then {
+  let packet = std.quic.packet.seal write level false 0 conn.local conn.peer[0..12] "" bytes false
+  std.quic.transport.input conn packet 1 1800000000
+  let verdict = if verify then std.quic.Verify else std.quic.Lost
+  assert std.quic.transport.status conn == verdict
+  std.quic.transport.input conn packet 2 1800000000
+  std.quic.transport.close conn
+  var close = std.quic.transport.drive conn 3
+  assert std.quic.transport.status conn == verdict && close.len > 0
+  if let header = std.quic.packet.header close 12 then {
     assert header.level == level
     var h = header
-    if let o = quic.packet.unprotect close h read 0 then {
+    if let o = std.quic.packet.unprotect close h read 0 then {
       let body = close[o.offset..o.offset + o.length]
       var i = 0
-      assert quic.packet.number body i == 28
-      assert quic.packet.number body i == expected
-      assert quic.packet.number body i == frame
-      assert quic.packet.number body i == 0
+      assert std.quic.packet.number body i == 28
+      assert std.quic.packet.number body i == expected
+      assert std.quic.packet.number body i == frame
+      assert std.quic.packet.number body i == 0
       for j in i..body.len { assert body[j] == 0 }
     } else assert false
   } else assert false
-  quic.transport.close conn
-  assert (quic.transport.drive conn 4).len == 0 && quic.transport.status conn == verdict
+  std.quic.transport.close conn
+  assert (std.quic.transport.drive conn 4).len == 0 && std.quic.transport.status conn == verdict
 }
 
 -- One syntactically framed certificate carrying an invalid DER byte.
 fn errors = {
-  let app = quic.packet.Application
+  let app = std.quic.packet.Application
   wireclose app "0e00a00000000161" 3 14 false
   wireclose app "0802" 5 8 false
   wireclose app "0811" 4 8 false
@@ -254,9 +254,9 @@ fn errors = {
   wireclose app "06000418000000" 0x10a 6 false
   wireclose app "06000404002000" 13 6 false
   wireclose app "06800020000100" 13 6 false
-  wireclose quic.packet.Initial "0a0000" 10 10 false
-  wireclose quic.packet.Handshake "06800100000100" 13 6 false
-  wireclose quic.packet.Handshake "06000e0b00000a00000006000001000000" 0x12a 6 true
+  wireclose std.quic.packet.Initial "0a0000" 10 10 false
+  wireclose std.quic.packet.Handshake "06800100000100" 13 6 false
+  wireclose std.quic.packet.Handshake "06000e0b00000a00000006000001000000" 0x12a 6 true
 }
 
 -- RFC 5903 section 8.1. Both the public point and shared X coordinate.
@@ -264,21 +264,21 @@ fn agreement = {
   let k = decode "c88f01f510d9ac3f70a292daa2316de544e9aab8afe84049c62a9c57862d1433"
   let pub = decode "04dad0b65394221cf9b051e1feca5787d098dfe637fc90b9ef945d0c37725811805271a0461cdb8252d61f1c456fa3e59ab1f45b33accf5f58389e0577b8990bb3"
   var peer = decode "04d12dfb5289c8d4f81208b70270398c342296970a0bccb74c736fc7554494bf6356fbf3ca366cc23e8157854c13c58d6aac23f046ada30f8353e74f33039872ab"
-  if let share = quic.p256dh.share k then { assert quiccrypto.same share pub } else assert false
+  if let share = std.quic.p256dh.share k then { assert quiccrypto.same share pub } else assert false
   var shared = arr 32 byte
-  assert quic.p256dh.agree k peer shared
+  assert std.quic.p256dh.agree k peer shared
   assert quiccrypto.same shared (decode "d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de")
   let n = decode "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
-  assert !quic.p256dh.valid n && !quic.p256dh.valid (arr 32 byte)
+  assert !std.quic.p256dh.valid n && !std.quic.p256dh.valid (arr 32 byte)
   let last = decode "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550"
   let negbase = decode "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a"
-  if let share = quic.p256dh.share last then {
+  if let share = std.quic.p256dh.share last then {
     assert quiccrypto.same share negbase
   } else assert false
   peer[64] = peer[64] ^ 1
-  assert !quic.p256dh.agree k peer shared
+  assert !std.quic.p256dh.agree k peer shared
   peer[0] = 2
-  assert !quic.p256dh.agree k peer shared
+  assert !std.quic.p256dh.agree k peer shared
 }
 
 fn main = {

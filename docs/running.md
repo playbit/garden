@@ -36,6 +36,23 @@ tools/build-app.sh tests.hello.main    # _build/tests/hello.g.bin
 ```
 
 `tools/build-app.sh` reads the toolchain and flags from `_build/app.env`.
+A personal program such as `rsms.pong.main` builds to
+`_build/programs/rsms/pong.g.bin`. The full build includes it in the image.
+Existing `apps.paint.main` and `tests.hello.main` keep their paths in
+`_build/apps` and `_build/tests`. A binary’s path supplies its default cell
+name and private store when loaded. The four renamed system programs
+(Home, compositor, Garden AP client and native QUIC provider) keep their
+original paths too. If a tree defines both the new and old name of one of
+these four, the system program uses the original path and the other uses
+its full namespace under `_build/programs`. In particular, `sys.ap.main` and
+`sys.quic.main` build to `_build/apps/gardenap.g.bin` and
+`_build/apps/quicprovider.g.bin`.
+
+`garden run` names the cell `<program>@<ref>`. Both this label and the guest
+path used by `garden load` must fit in 231 bytes. A program with a longer
+name can run by its installed source hash, or with an explicit label using
+`garden push` and `garden start <binary-hash> <label>`.
+
 Only the full build builds `apps/source.c`. A run reads binaries from the
 repository over virtio-fs, so an app edit needs no new initramfs. The
 source tree and `lang` commands are in the [G primer](lang-primer.md).
@@ -100,6 +117,10 @@ For Home, use its [sample and live runs](home.md#8-trying-it) and the
 [test input](../tests/home-live.input). When testing the agent service,
 set `GARDEN_AGENT_HARNESS` to a stand-in before `garden boot`. The real
 harness charges the person's account.
+
+To check Home’s Show Source action with an older source graph, run
+`./run.sh incognito=1 _build/tests/homesource.g.bin`. The test exercises a
+cell list that arrives first, fragmented program names and an in-flight ref change.
 
 ## Source graph and boot roots
 

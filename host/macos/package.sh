@@ -48,7 +48,7 @@ ditto $bundle "$part/Garden.app"
 cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
 # The home's binary and the disk's source graph hold the glyphs of
-# Departure Mono (src/ui/font.g), whose licence, the OFL, asks that it go
+# Departure Mono (src/std/ui/font.g), whose licence, the OFL, asks that it go
 # with them.
 mkdir -p "$res/licenses"
 cp tools/ui-assets/DepartureMono-LICENSE.txt "$res/licenses/DepartureMono-LICENSE.txt"
@@ -107,7 +107,7 @@ mkdir -p "$sdk"
 cp tools/build-app.sh "$sdk/build-app.sh"
 cp _build/sdk.env "$sdk/app.env"
 . ./_build/app.env
-headers=$($APP_CC -MM _build/obj/apps/*.g.c _build/obj/tests/*.g.c _build/lang-test/*.c | tr ' \\' '\n\n' | grep '\.h$' | sort -u)
+headers=$($APP_CC -MM $(find _build/obj -name '*.g.c') _build/lang-test/*.c | tr ' \\' '\n\n' | grep '\.h$' | sort -u)
 for f in $APP_OBJS cell/cell.ld $headers; do
   mkdir -p "$sdk/${f%/*}"
   cp "$f" "$sdk/$f"
@@ -116,8 +116,9 @@ done
 # graph holds, with the bundle's lang and this Mac's LLVM: the home, which
 # the disk runs, and a program with a persistent root, whose C includes
 # the headers of one.
-for p in apps.home.main tests.counter.main; do
+for p in sys.home.main tests.counter.main; do
   top=${p%%.*}
+  if [ "$top" = sys ]; then top=apps; fi
   n=${p#*.}
   n=${n%.main}
   built=$("$sdk/build-app.sh" "$p" "$part/src" "$part/check/$top") || _err "the SDK does not build $p"

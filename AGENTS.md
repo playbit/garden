@@ -27,7 +27,7 @@ An **instance** is one running Garden with its supervisor, store and cells.
 
 | Working on | Where to look |
 |---|---|
-| G apps, Home, UI kit | `src/apps/`, `src/ui.g`, `src/ui/`, `src/scene.g`, `src/tests/`. [Home and the kit](docs/home.md) |
+| G apps, Home, UI kit | `src/sys/` for system programs, `src/std/` for libraries, `src/tests/` for tests. Personal apps conventionally use a username, e.g. `rsms.pong`. [Home and the kit](docs/home.md) |
 | G compiler and source graph | `lang/`, `src/prelude.g`, `apps/source.c`. [Language spec](docs/lang.md) · [Source graph](docs/source.md) |
 | Supervisor, launcher, cell runtime | `sv/`, `cell/`, `linux/`. [Shared ABI](cell/sys.h) |
 | C apps, shared libraries and tests | `apps/`, `lib/`, `tests/`. [Run recipes](docs/running.md#tests-by-subsystem) |

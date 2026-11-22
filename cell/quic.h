@@ -9,7 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Private boot grant, matching quic.device.Grants in G. Three mandatory
+/* Private boot grant, matching std.quic.device.Grants in G. Three mandatory
  * handles in this order, represented by zero u64 slots in the payload. */
 struct quic_grants {
     uint64_t udp_send, udp_recv, requests;

@@ -849,7 +849,7 @@ static void start_gpu(void) {
     gpu_compositor = 0;
 }
 
-/* The home, home= of a root's line or a test run's (src/gateway.g): a client of the compositor
+/* The home, home= of a root's line or a test run's (src/std/gateway.g): a client of the compositor
  * whose boot capability is a boot Channel of init's, as a role's is, since a program in the
  * language takes capabilities only in a message typed to hold them and its boot endpoint has one
  * type (docs/lang.md 4). Two CLIENT messages come on it, each a Channel's end as a clone with SEND
@@ -1776,7 +1776,7 @@ static int64_t pin_request(const struct init_request* q) {
 
 /* A root's line names these roles; in a boot from the boot space each runs
  * under its label in the slot of its index. The last, home=, names the
- * binary that is on screen when nothing else is (src/apps/home.g), the
+ * binary that is on screen when nothing else is (src/sys/home.g), the
  * compositor's client as a plain binary is, with a Channel to the gateway
  * (start_home); a test run's line names it with the same word. */
 #define ROOT_ROLES 6

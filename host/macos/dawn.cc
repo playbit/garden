@@ -2,7 +2,7 @@
 // instance on Metal, or on Dawn's Null backend, and a wire server over it
 // for each stream of the GPU ring, fed by host/macos/gpuring.c, which owns
 // the ring and its thread. The client is the app language's wgpu
-// (src/wgpu.g), in a cell.
+// (src/std/wgpu.g), in a cell.
 //
 // The only C++ in the repository: Dawn's wire server is a C++ class.
 #include "dawn.h"

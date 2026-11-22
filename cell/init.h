@@ -32,7 +32,7 @@
  * in a CLIENT naming the home after INIT and SOURCE, the home's in the
  * second of two CLIENTs on the home's boot endpoint, a boot Channel of
  * init's, the first being its end of its Channel to the compositor
- * (apps/init.c, start_home; src/gateway.g). The home asks the gateway and
+ * (apps/init.c, start_home; src/std/gateway.g). The home asks the gateway and
  * never init. */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H

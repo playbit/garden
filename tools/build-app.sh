@@ -3,8 +3,9 @@
 # else (AGENTS.md section 4). An app is a C source relative to the
 # repository, apps/<name>.c for a cell the system runs or tests/<name>.c
 # for a test, or a program of the app language's source tree named as lang
-# names it, apps.<name>.main or tests.<name>.main (docs/lang.md 2); its
-# binary goes under _build/apps or _build/tests, by the same word:
+# names it, <namespace>.main (docs/lang.md 2); its
+# binary keeps the namespace in its name under _build/programs. Bundled
+# system cells and tests keep their boot paths under _build/apps and _build/tests:
 #
 #   tools/build-app.sh tests/hello.c      writes _build/tests/hello.bin
 #   tools/build-app.sh tests.hello.main   writes _build/tests/hello.g.bin
@@ -45,7 +46,41 @@ die() {
   exit 1
 }
 
-usage="apps/<name>.c, tests/<name>.c or a program, apps.<name>.main or tests.<name>.main"
+# Print <program> <binary under _build> for each namespace main. Both make
+# and the SDK use this list so an installed path keeps naming the same store.
+program_paths() {
+  mains=$("$1" mains "$2") || return $?
+  printf '%s\n' "$mains" | awk '
+    BEGIN {
+      boot["sys.home"] = "home"
+      boot["sys.compositor"] = "compositor"
+      boot["sys.ap"] = "gardenap"
+      boot["sys.quic"] = "quicprovider"
+    }
+    NF {
+      ns = $0
+      sub(/\.main$/, "", ns)
+      names[++count] = ns
+      if (ns in boot) claimed["apps." boot[ns]] = 1
+    }
+    END {
+      for (i = 1; i <= count; i++) {
+        ns = names[i]
+        path = ns
+        gsub(/\./, "/", path)
+        if (ns in boot) path = "apps/" boot[ns]
+        else if (ns !~ /^(apps|tests)\./ || ns in claimed) path = "programs/" path
+        print ns ".main", path ".g.bin"
+      }
+    }'
+}
+
+if [ "$#" -eq 3 ] && [ "$1" = --list ]; then
+  program_paths "$2" "$3"
+  exit 0
+fi
+
+usage="apps/<name>.c, tests/<name>.c or a program, <namespace>.main"
 pinned=
 if [ "$#" -eq 4 ] && [ "$1" = --pinned ]; then
   pinned=1
@@ -77,23 +112,26 @@ else
     dir=${1%%/*}
     name=${1#*/}
     name=${name%.c}
+    case "$name" in
+    '' | *[!A-Za-z0-9_]*) die "$1: not $usage" ;;
+    esac
     program=
     source=$1
     binary=_build/$dir/$name.bin
     ;;
-  apps.*.main | tests.*.main)
-    dir=${1%%.*}
-    name=${1#*.}
-    name=${name%.main}
+  *.main)
     program=$1
-    binary=_build/$dir/$name.g.bin
+    ns=${program%.main}
+    # G namespace components are lower-case words. Check before using them in paths.
+    case "$ns" in
+    '' | *[!a-z0-9.]* | [!a-z]* | *. | *..* | *.[0-9]*) die "$1: invalid G namespace" ;;
+    esac
+    name=${ns##*.}
     ;;
   *) name= ;;
   esac
 fi
-case "$name" in
-'' | *[!A-Za-z0-9_]*) die "$1: not $usage" ;;
-esac
+[ -n "$name" ] || die "$1: not $usage"
 
 if [ -z "$sdk" ]; then
   cd "$(dirname "$0")/.."
@@ -131,14 +169,13 @@ else
   # By itself. The tree and the directory are made whole paths before the
   # script enters the SDK, whose record names what it holds from there.
   [ -f "$sdk/app.env" ] || die "no $sdk/app.env: $0 <program> <tree> <directory> is a Garden.app's SDK's (docs/vzrun.md 9), and in a repository $0 <app>"
-  [ -n "$program" ] || die "$1: by itself an app is a program, apps.<name>.main or tests.<name>.main"
+  [ -n "$program" ] || die "$1: by itself an app is a program, <namespace>.main"
   [ -n "$2" ] && [ -n "$3" ] || die "the tree and the directory are each a path, not an empty word"
   tree="$(cd "$2" 2> /dev/null && pwd)" || die "$2: no such directory"
   case "$3" in
   /*) work=$3 ;;
   *) work=$PWD/$3 ;;
   esac
-  binary=$work/${binary##*/}
   cd "$sdk"
   . ./app.env
   # The person's tools, by the names the record gives them. Homebrew's
@@ -157,6 +194,14 @@ else
   # Made once nothing above refused, so that a refusal leaves nothing.
   mkdir -p "$work" || die "$work: cannot make the directory"
 fi
+
+if [ -n "$program" ] && [ -z "$pinned" ]; then
+  paths=$(program_paths "$APP_LANG" "$tree")
+  path=$(printf '%s\n' "$paths" | awk -v prog="$program" '$1 == prog { print $2 }')
+  [ -n "$path" ] || die "$program: no such namespace main"
+  binary=_build/$path
+fi
+if [ -n "$sdk" ]; then binary=$work/${binary##*/}; fi
 
 tmp="$(mktemp -d "$work/build-app.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT

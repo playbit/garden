@@ -30,7 +30,7 @@
  *                                    fmt_list): a line a definition, the
  *                                    headings, the namespaces under it; the
  *                                    root's without a name
- *   lang show src scene.put [80]      the definition, then the comment and
+ *   lang show src std.scene.put [80]      the definition, then the comment and
  *                                    the head of each definition it refers
  *                                    to (lang/read.c); with a width, 20 to
  *                                    400 columns, laid out to fit it
@@ -42,6 +42,7 @@
  *                                    the text hash, the code hash and the
  *                                    name; a program's hash is its root's
  *                                    code hash
+ *   lang mains src                   the qualified name of each namespace main function
  *   lang apps src                    the tree's apps, the scan of the app
  *                                    index (lang/apps.c, docs/source.md
  *                                    11): a line an app, as lang graph
@@ -88,14 +89,14 @@
 #include <sys/stat.h>
 #include "lang/mirror.h"
 
-enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND, C_APPS };
+enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND, C_MAINS, C_APPS };
 
 static int usage(void) {
     fputs(
         "usage: lang build dir program | lang check dir [program] | lang fmt dir [file | name] | "
         "lang full dir file | lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name | "
-        "lang apps dir\n"
+        "lang mains dir | lang apps dir\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
         "       lang graph store operation [arguments]\n",
@@ -253,6 +254,8 @@ int main(int argc, char** argv) {
         cmd = C_SHOW;
     } else if (strcmp(argv[1], "find") == 0) {
         cmd = C_FIND;
+    } else if (strcmp(argv[1], "mains") == 0) {
+        cmd = C_MAINS;
     } else if (strcmp(argv[1], "apps") == 0) {
         cmd = C_APPS;
     } else {
@@ -270,11 +273,11 @@ int main(int argc, char** argv) {
      * whole and built from its main, and hash takes one of its definitions.
      * The reading commands are a tree's: a namespace or nothing for list, a
      * name for show and find; apps a tree's alone. */
-    if (cmd == C_APPS   ? (!tree || name != NULL)
-        : reading       ? (!tree || (name == NULL && cmd != C_LIST))
-        : cmd == C_HASH ? name == NULL
-        : tree          ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
-                        : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
+    if ((cmd == C_APPS || cmd == C_MAINS) ? (!tree || name != NULL)
+        : reading                         ? (!tree || (name == NULL && cmd != C_LIST))
+        : cmd == C_HASH                   ? name == NULL
+        : tree                            ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
+                                          : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
     {
         return usage();
     }
@@ -310,7 +313,16 @@ int main(int argc, char** argv) {
     } else {
         struct checker* ck = (struct checker*)(void*)(arena + unit);
         uint32_t        errors = check_begin(ck, &u);
-        if (whole) {
+        if (cmd == C_MAINS) {
+            status = errors != 0;
+            for (uint32_t d = 1; status == 0 && d < ck->def_count; d++) {
+                const struct def* def = &ck->defs[d];
+                if (def->kind == D_FN && def->ns != NS_ROOT && tok_is(ck, def->tok, "main")) {
+                    char full[DEF_STR_MAX];
+                    puts(def_str(ck, d, full));
+                }
+            }
+        } else if (whole) {
             status = run_tree(ck, (char*)(ck + 1), &answer, NULL);
         } else if (cmd == C_APPS) {
             struct apps* apps = (struct apps*)(void*)(arena + unit + run);

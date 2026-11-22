@@ -635,12 +635,12 @@ none, whatever the Finder shows for it.
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 16 GiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |
-| `licenses/` | the licence of what the app holds that is not ours: Departure Mono's, the OFL, whose glyphs are the kit's font in the home's binary and in the disk's source graph (src/ui/font.g) |
+| `licenses/` | the licence of what the app holds that is not ours: Departure Mono's, the OFL, whose glyphs are the kit's font in the home's binary and in the disk's source graph (src/std/ui/font.g) |
 
 - **The disk** is a store whose boot space holds a root, current and
   good (docs/store.md, "The boot space"): this build's `sv` and init,
   and a line that names the compositor, the gateway, the source cell,
-  the GPU's cell and the home, `apps.home`, which is on screen when
+  the GPU's cell and the home, `sys.home`, which is on screen when
   nothing else is. Its source graph holds `src/`. `package.sh` makes it
   by running it: an instance named `package` booted without a window on
   a new store, the root staged and activated and `src/` imported with
@@ -850,12 +850,13 @@ none, whatever the Finder shows for it.
   made under one is found under the other; a file elsewhere is named by
   its path whole.
 - **A program is built from the instance's source graph** (docs/m6.md
-  7). `garden_build apps.<name>.main`, or `tests.<name>.main`, writes
+  7). `garden_build rsms.pong.main`, for example, writes
   the tree at `main`'s head with the mirror's export (docs/source.md 7)
   into a new directory, which takes the place of `<profile>/src` whole,
   so that no link a person put in the last one is written through, and
   runs the SDK's `build-app.sh` on it, which writes the binary into
-  `<profile>/_build/apps`, or `_build/tests`: about a third of a
+  `<profile>/_build/programs/rsms/pong.g.bin`. System cells and tests keep their
+  paths under `_build/apps` and `_build/tests`. A typical build takes about a third of a
   second on an M5 Max, the export of every file some 35 ms of it. Two builds never
   share the directory: each takes its lock (`src.lock`) for the export
   and the build, since garden processes run side by side on one
@@ -898,7 +899,7 @@ flowchart TD
 ```mermaid
 flowchart LR
   A["agent"] -- "garden_src: open, put, commit" --> G["the source cell's graph"]
-  A -- "garden_build apps.(name).main" --> E["export of main's head"]
+  A -- "garden_build rsms.pong.main" --> E["export of main's head"]
   G --> E
   E --> T["(profile)/src"]
   T --> L["the bundle's lang build"]

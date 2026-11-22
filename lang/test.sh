@@ -412,6 +412,18 @@ same "constant of a rec: its rec renamed" "$(code_of hash_const_rec_a app.APP)" 
 differ "constant of a rec: its program's body" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_b app.APP)"
 same "constant of a rec: text with its program's body" "$(text_of hash_const_rec_a app.APP)" "$(text_of hash_const_rec_b app.APP)"
 
+# An unformatted namespace main still enters the build. A global of the
+# same name and a comment that mentions one do not.
+mains_tree="$OUT/mains/src"
+mkdir -p "$mains_tree/rsms"
+printf 'fn\n main = exit 0\n' > "$mains_tree/rsms/pong.g"
+printf '%s\n' '-- fn main = exit 0' '' 'global main int = 0' > "$mains_tree/rsms/library.g"
+if [ "$("$lang" mains "$mains_tree")" = rsms.pong.main ]; then
+  passed=$((passed + 1))
+else
+  fail mains "expected only rsms.pong.main"
+fi
+
 # The app index (docs/source.md 11; docs/source_plan.md L5), of src/ in a
 # graph of its own: after the import, the line of tests.clicker.APP, whose
 # hash is the code hash of tests.clicker.main, its prog's value, beside the

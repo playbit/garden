@@ -8,13 +8,13 @@ fn main = {
     sender[i] = byte (64 + i)
     dest[i] = byte (80 + i)
   }
-  let room = ap.topic root
-  let header = ap.aad room sender dest 2
-  var keys = ap.key root sender
+  let room = std.ap.topic root
+  let header = std.ap.aad room sender dest 2
+  var keys = std.ap.key root sender
   var body = arr 27 byte
   let plain = "sample pack"
   for i in 0..plain.len { body[i] = plain[i] }
-  assert ap.crypto.seal keys 2 header body
+  assert std.ap.crypto.seal keys 2 header body
   let hex = "0123456789abcdef"
   let expected = "dab5fb623a31f27d5871b788862fb3dc9cadf0d9786cf0afbb6862"
   for i in 0..body.len {
@@ -22,9 +22,9 @@ fn main = {
     assert hex[int (body[i] & 15)] == expected[2 * i + 1]
   }
   body[0] = body[0] ^ 1
-  assert !ap.crypto.open keys 2 header body
+  assert !std.ap.crypto.open keys 2 header body
   body[0] = body[0] ^ 1
-  assert ap.crypto.open keys 2 header body
+  assert std.ap.crypto.open keys 2 header body
   for i in 0..plain.len { assert body[i] == plain[i] }
   var seed = arr 16 byte
   var transcript = buffer 128 byte
@@ -34,7 +34,7 @@ fn main = {
     push transcript (byte (16 + i))
   }
   for i in 0..32 { push transcript (byte (96 + i)) }
-  let signature = ap.sign.signature seed transcript
+  let signature = std.ap.sign.signature seed transcript
   let proof = "96095667db459cfbdf9596e8290631c52ae230104ef03edf9cc748caf996008020f385ddb6a1217083f888b0ad71cb3b1e1f70f55e5786f42604643ea5a7fd01"
   for i in 0..64 {
     assert hex[int (signature[i] >> 4)] == proof[2 * i]
@@ -49,7 +49,7 @@ fn main = {
 fn fragments = {
   let tx, rx = channel arr byte 4
   let unused, other = channel arr byte 1
-  var source = apps.gardenap.Source { out = unused, inbox = rx }
+  var source = sys.ap.Source { out = unused, inbox = rx }
   var first = arr 4000 byte
   first[0] = 16
   first[1] = 1
@@ -59,26 +59,26 @@ fn fragments = {
   tail[0] = 255
   for i in 1..100 { tail[i] = byte i }
   assert send tx (copy first[0..4000])
-  assert (apps.gardenap.incoming source true).len == 0
+  assert (sys.ap.incoming source true).len == 0
   assert send tx (copy tail[0..100])
-  let whole = apps.gardenap.incoming source true
+  let whole = sys.ap.incoming source true
   assert whole.len == 4097 && whole[0] == 3
   for i in 1..3998 { assert whole[i] == first[2 + i] }
   for i in 1..100 { assert whole[3997 + i] == tail[i] }
   assert send tx (copy first[0..4000])
-  assert (apps.gardenap.incoming source true).len == 0
+  assert (sys.ap.incoming source true).len == 0
   var small = arr 3 byte
   small[1] = 1
   small[2] = 5
   assert send tx (copy small[0..3])
-  let next = apps.gardenap.incoming source true
+  let next = sys.ap.incoming source true
   assert next.len == 1 && next[0] == 5
   let sender, queue = channel arr byte
   let check = go emitted queue
-  var peer = apps.gardenap.Source { out = sender, inbox = other }
+  var peer = sys.ap.Source { out = sender, inbox = other }
   var data = arr 4096 byte
   for i in 0..4096 { data[i] = byte (i % 251) }
-  assert apps.gardenap.notify peer 3 data
+  assert sys.ap.notify peer 3 data
   assert try await check
 }
 

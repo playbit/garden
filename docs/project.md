@@ -24,8 +24,8 @@ built.
   own. What Garden brings is what such software stands on, cells,
   capabilities, persistent memory, the GPU and the source graph, and
   the first programs on it. Its compositor and its home are two of
-  those programs, in the source tree like any other (`apps.compositor`,
-  `apps.home`), and a person's own can take their place.
+  those programs, in the source tree like any other (`sys.compositor`,
+  `sys.home`), and a person's own can take their place.
 - **An instance is one running Garden**, virtualized or on hardware. An
   instance has a tree of running cells.
 - **The source graph and the data are an account's, not a computer's.**

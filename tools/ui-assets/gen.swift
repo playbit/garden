@@ -1,5 +1,5 @@
 // gen.swift: writes the kit's font and icons as source in the app
-// language, src/ui/font.g and src/ui/icons.g (docs/home.md 5).
+// language, src/std/ui/font.g and src/std/ui/icons.g (docs/home.md 5).
 // Run by hand on a Mac, from the repository's root:
 //
 //   swift tools/ui-assets/gen.swift [font=<otf>] [icons=<png>] [list=<txt>] [out=<dir>]
@@ -7,7 +7,7 @@
 // font=  Departure Mono's file, ~/Library/Fonts/DepartureMono-Regular.otf
 // icons= the design's icons, tools/ui-assets/icons.png
 // list=  their names and places, tools/ui-assets/icons.txt
-// out=   the directory the two files go to, src/ui
+// out=   the directory the two files go to, src/std/ui
 //
 // The font's outlines, as CoreText gives them at its design size, 11, are
 // filled into cells of a pixel on or off: the tool checks first that every
@@ -29,7 +29,7 @@ func fail(_ s: String) -> Never {
 var fontPath = NSString(string: "~/Library/Fonts/DepartureMono-Regular.otf").expandingTildeInPath
 var iconsPath = "tools/ui-assets/icons.png"
 var listPath = "tools/ui-assets/icons.txt"
-var outDir = "src/ui"
+var outDir = "src/std/ui"
 for a in CommandLine.arguments.dropFirst() {
     guard let eq = a.firstIndex(of: "=") else { fail("an argument is name=value: \(a)") }
     let k = String(a[..<eq])
@@ -142,7 +142,7 @@ func glyphRows(_ i: Int) -> String {
 
 let stride = cellw + 1
 var font_g = """
--- ui.font: the kit's one font (docs/home.md 5, "Text"), \(fontName) by
+-- std.ui.font: the kit's one font (docs/home.md 5, "Text"), \(fontName) by
 -- Helena Zhang at its design size, 11 units: code points 32 to 126 in
 -- cells of \(cellw) by \(cellh), the baseline under row \(above - 1) of a cell, every
 -- character one cell wide. tools/ui-assets/gen.swift wrote this file from
@@ -286,7 +286,7 @@ func variantName(_ n: String) -> String {
 
 let ROWS = (icons.count + COLS - 1) / COLS
 var icons_g = """
--- ui.icons: the kit's icons (docs/home.md 5, "Icons"), the design's,
+-- std.ui.icons: the kit's icons (docs/home.md 5, "Icons"), the design's,
 -- \(icons.count) of 16 by 16 units, drawn \(SCALE) pixels to a unit so that they are
 -- whole at every scale of the display up to \(SCALE): one IMAGE atlas of cells
 -- of \(PX) by \(PX) pixels, \(COLS) to a row, icon i at column i % \(COLS) and row

@@ -1,125 +1,125 @@
 const MS int = 1000000
 
-fn acknowledge s ref quic.recovery.State, space int, lo int, hi int, delay int, now int, e ref quic.recovery.Events = {
-  var ranges = arr 1 quic.recovery.Range
-  ranges[0] = quic.recovery.Range { lo, hi }
-  assert quic.recovery.ack s space ranges delay now e
+fn acknowledge s ref std.quic.recovery.State, space int, lo int, hi int, delay int, now int, e ref std.quic.recovery.Events = {
+  var ranges = arr 1 std.quic.recovery.Range
+  ranges[0] = std.quic.recovery.Range { lo, hi }
+  assert std.quic.recovery.ack s space ranges delay now e
 }
 
 -- Initial ACK delay is ignored, even with a deliberately huge value.
 -- ACK delay clamps to 25ms: adjusted RTT 140ms, prior RTT 100ms.
 fn timing = {
-  var s = quic.recovery.State { }
-  var e = quic.recovery.Events { }
-  quic.recovery.init s 1200
+  var s = std.quic.recovery.State { }
+  var e = std.quic.recovery.Events { }
+  std.quic.recovery.init s 1200
   assert s.window == 12000
-  let first = quic.recovery.timer s 0
+  let first = std.quic.recovery.timer s 0
   assert first.time == 999 * MS && first.space == 0 && !first.loss
-  assert (quic.recovery.timer s (100 * MS)).time == first.time
-  quic.recovery.expire s first (998 * MS) e
+  assert (std.quic.recovery.timer s (100 * MS)).time == first.time
+  std.quic.recovery.expire s first (998 * MS) e
   assert !e.probe
-  quic.recovery.expire s first (999 * MS) e
+  std.quic.recovery.expire s first (999 * MS) e
   assert e.probe && e.lost.len == 0 && s.backoff == 1 && s.window == 12000
-  assert quic.recovery.sent s 0 0 (999 * MS) 1200 true
-  assert (quic.recovery.timer s (999 * MS)).time == 2997 * MS
-  acknowledge s 0 0 0 quic.recovery.NEVER (1099 * MS) e
+  assert std.quic.recovery.sent s 0 0 (999 * MS) 1200 true
+  assert (std.quic.recovery.timer s (999 * MS)).time == 2997 * MS
+  acknowledge s 0 0 0 std.quic.recovery.NEVER (1099 * MS) e
   assert e.acked.len == 1 && e.acked[0] == 0 && e.lost.len == 0
   assert s.smoothed == 100 * MS && s.minimum == 100 * MS && s.variance == 50 * MS
   assert s.backoff == 1 && s.flight == 0
   s.handshakekeys = true
-  quic.recovery.discard s 0
-  let probe = quic.recovery.timer s (1100 * MS)
+  std.quic.recovery.discard s 0
+  let probe = std.quic.recovery.timer s (1100 * MS)
   assert probe.space == 1 && probe.time == 1399 * MS
-  assert quic.recovery.sent s 1 0 (1100 * MS) 80 true
+  assert std.quic.recovery.sent s 1 0 (1100 * MS) 80 true
   acknowledge s 1 0 0 0 (1200 * MS) e
-  assert s.validated && (quic.recovery.timer s (1200 * MS)).time == -1
-  assert quic.recovery.sent s 2 0 (1200 * MS) 80 true
-  assert (quic.recovery.timer s (1200 * MS)).time == -1
+  assert s.validated && (std.quic.recovery.timer s (1200 * MS)).time == -1
+  assert std.quic.recovery.sent s 2 0 (1200 * MS) 80 true
+  assert (std.quic.recovery.timer s (1200 * MS)).time == -1
   s.confirmed = true
-  let app = quic.recovery.timer s (1200 * MS)
+  let app = std.quic.recovery.timer s (1200 * MS)
   assert app.space == 2 && app.time == 1475 * MS
   acknowledge s 2 0 0 (90 * MS) (1365 * MS) e
   assert s.latest == 165 * MS && s.minimum == 100 * MS && s.smoothed == 105 * MS && s.variance == 38125000
-  assert quic.recovery.delayns 125 3 == MS
-  assert quic.recovery.delayns 0x3fffffffffffffff 20 == quic.recovery.NEVER
+  assert std.quic.recovery.delayns 125 3 == MS
+  assert std.quic.recovery.delayns 0x3fffffffffffffff 20 == std.quic.recovery.NEVER
 }
 
 -- One packet threshold loss with later packets still in flight.
 -- Duplicated ACKs cannot grow cwnd, deliver frames twice, or reset timers.
 fn congestion = {
-  var s = quic.recovery.State { }
-  var e = quic.recovery.Events { }
-  quic.recovery.init s 1200
+  var s = std.quic.recovery.State { }
+  var e = std.quic.recovery.Events { }
+  std.quic.recovery.init s 1200
   s.confirmed = true
   for i in 0..10 {
-    assert quic.recovery.cansend s 1200
-    assert quic.recovery.sent s 2 i MS 1200 true
+    assert std.quic.recovery.cansend s 1200
+    assert std.quic.recovery.sent s 2 i MS 1200 true
   }
-  assert !quic.recovery.cansend s 1 && quic.recovery.cansend s 0
+  assert !std.quic.recovery.cansend s 1 && std.quic.recovery.cansend s 0
   acknowledge s 2 0 9 0 (101 * MS) e
   assert e.acked.len == 10 && e.lost.len == 0 && s.window == 24000
-  for i in 10..30 { assert quic.recovery.sent s 2 i (102 * MS) 1200 true }
+  for i in 10..30 { assert std.quic.recovery.sent s 2 i (102 * MS) 1200 true }
   acknowledge s 2 13 13 0 (103 * MS) e
   assert e.lost.len == 1 && e.lost[0] == 10 && s.flight == 21600
   assert s.window == 12000 && s.threshold == s.window && s.recovery == 103 * MS
   acknowledge s 2 13 13 0 (104 * MS) e
   assert e.acked.len == 0 && e.lost.len == 0 && s.flight == 21600
-  let next = quic.recovery.timer s (104 * MS)
+  let next = std.quic.recovery.timer s (104 * MS)
   assert next.loss && next.space == 2 && next.time > 104 * MS
-  quic.recovery.expire s next next.time e
+  std.quic.recovery.expire s next next.time e
   assert e.lost.len == 2 && e.lost[0] == 11 && e.lost[1] == 12
   assert !e.probe && s.window == 12000 && s.flight == 19200
   acknowledge s 2 14 29 0 (next.time + MS) e
   assert e.acked.len == 16 && e.lost.len == 0 && s.flight == 0 && s.window == 12000
-  for i in 30..40 { assert quic.recovery.sent s 2 i (next.time + 2 * MS) 1200 true }
+  for i in 30..40 { assert std.quic.recovery.sent s 2 i (next.time + 2 * MS) 1200 true }
   acknowledge s 2 30 39 0 (next.time + 3 * MS) e
   assert s.window == 13200 && s.credit == 0
 }
 
 fn bounds = {
-  var s = quic.recovery.State { }
-  var e = quic.recovery.Events { }
-  quic.recovery.init s 1200
-  for i in 0..96 { assert quic.recovery.sent s 1 i 0 1 true }
-  assert !quic.recovery.cansend s 1
-  for i in 96..128 { assert quic.recovery.sent s 1 i 0 1 true }
-  assert !quic.recovery.sent s 1 128 0 1 true
-  assert quic.recovery.cansend s 0 && quic.recovery.sent s 1 128 0 0 false
-  assert !quic.recovery.sent s 1 130 0 0 false
-  var r = arr 2 quic.recovery.Range
-  r[0] = quic.recovery.Range { 127, 129 }
-  assert !quic.recovery.ack s 1 r 0 MS e
-  r[0] = quic.recovery.Range { 127, 128 }
-  r[1] = quic.recovery.Range { 126, 126 }
-  assert !quic.recovery.ack s 1 r 0 MS e
+  var s = std.quic.recovery.State { }
+  var e = std.quic.recovery.Events { }
+  std.quic.recovery.init s 1200
+  for i in 0..96 { assert std.quic.recovery.sent s 1 i 0 1 true }
+  assert !std.quic.recovery.cansend s 1
+  for i in 96..128 { assert std.quic.recovery.sent s 1 i 0 1 true }
+  assert !std.quic.recovery.sent s 1 128 0 1 true
+  assert std.quic.recovery.cansend s 0 && std.quic.recovery.sent s 1 128 0 0 false
+  assert !std.quic.recovery.sent s 1 130 0 0 false
+  var r = arr 2 std.quic.recovery.Range
+  r[0] = std.quic.recovery.Range { 127, 129 }
+  assert !std.quic.recovery.ack s 1 r 0 MS e
+  r[0] = std.quic.recovery.Range { 127, 128 }
+  r[1] = std.quic.recovery.Range { 126, 126 }
+  assert !std.quic.recovery.ack s 1 r 0 MS e
   assert s.flight == 128 && s.spaces[1].largest == -1 && s.npackets == 128
-  r[1] = quic.recovery.Range { 0, 123 }
-  assert quic.recovery.ack s 1 r 0 MS e
+  r[1] = std.quic.recovery.Range { 0, 123 }
+  assert std.quic.recovery.ack s 1 r 0 MS e
   assert e.acked.len == 125 && e.lost.len == 2 && s.flight == 1
   assert s.latest == MS && s.validated
-  quic.recovery.discard s 1
+  std.quic.recovery.discard s 1
   assert s.flight == 0 && s.npackets == 0 && s.spaces[1].retired
-  assert !quic.recovery.sent s 1 129 MS 1 true && !quic.recovery.ack s 1 r 0 MS e
+  assert !std.quic.recovery.sent s 1 129 MS 1 true && !std.quic.recovery.ack s 1 r 0 MS e
 }
 
 -- An RTT sample precedes both endpoints. Seven consecutive lost
 -- packets span 600ms, more than three application-data PTOs.
 -- Prior to the first RTT sample, a long loss span halves cwnd once.
 fn persistent = {
-  var s = quic.recovery.State { }
-  var e = quic.recovery.Events { }
-  quic.recovery.init s 1200
+  var s = std.quic.recovery.State { }
+  var e = std.quic.recovery.Events { }
+  std.quic.recovery.init s 1200
   s.confirmed = true
-  assert quic.recovery.sent s 2 0 0 1200 true
+  assert std.quic.recovery.sent s 2 0 0 1200 true
   acknowledge s 2 0 0 0 (10 * MS) e
-  for i in 1..9 { assert quic.recovery.sent s 2 i (i * 100 * MS) 1200 true }
+  for i in 1..9 { assert std.quic.recovery.sent s 2 i (i * 100 * MS) 1200 true }
   acknowledge s 2 8 8 0 (810 * MS) e
   assert e.lost.len == 7 && s.window == 2400 && s.flight == 0
-  quic.recovery.init s 1200
+  std.quic.recovery.init s 1200
   s.confirmed = true
-  assert quic.recovery.sent s 2 0 0 1200 true
-  assert quic.recovery.sent s 2 1 (500 * MS) 1200 true
-  assert quic.recovery.sent s 2 2 (999 * MS) 1200 true
+  assert std.quic.recovery.sent s 2 0 0 1200 true
+  assert std.quic.recovery.sent s 2 1 (500 * MS) 1200 true
+  assert std.quic.recovery.sent s 2 2 (999 * MS) 1200 true
   acknowledge s 2 2 2 0 (1000 * MS) e
   assert s.window == 6000 && e.lost.len == 2
 }

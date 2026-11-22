@@ -312,7 +312,7 @@ language's part, and the index's bytes are docs/store.md's, "The source
 graph"). G1 serves the index in the instance, and G3 describes the
 remaining work to start a listed hash. Named types, `type Msg = arr
 byte`, whose values fit across the name at the top only and which the
-code sees as their structure; `scene.Msg` in `src/scene.g`, which
+code sees as their structure; `std.scene.Msg` in `src/std/scene.g`, which
 `tests.clicker` names, its binary the same bytes. `prog T` and `prog f`
 (`lang/call.c`): `T` read from the endpoint calls of what `f` reaches
 before any body is checked, `arr byte` for none, a function a `prog`

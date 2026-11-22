@@ -190,20 +190,17 @@ let tools: [Tool] = [
     Tool(name: "garden_apps",
          description: graphOnly
              ? "The apps at the head of main in the instance's source graph, one line each, from its app index: a constant of "
-             + "App names each, the record (docs/source.md 11). The program, apps.<name>.main or tests.<name>.main, its name and "
+             + "App names each, the record (docs/source.md 11). The program, <namespace>.main, its name and "
              + "what it is, the record and its program's hash. Every app listed is a client of the compositor: garden_run it "
              + "with client true. Read this before writing an app: the one asked for may exist."
              : standalone
              ? "The apps at the head of main in the instance's source graph, one line each, from its app index: a constant of "
-             + "App names each, the record (docs/source.md 11). The program, apps.<name>.main or tests.<name>.main, its name and "
+             + "App names each, the record (docs/source.md 11). The program, <namespace>.main, its name and "
              + "what it is, the record and its program's hash, and the binary garden_build writes for it under the profile, "
              + "with its size when it is built. Every app listed is a client of the compositor: garden_load it with client true. "
              + "Read this before writing an app: the one asked for may exist."
-             : "The apps in the repository, one line each: the source (a program of the source tree src/ in the app "
-             + "language, apps.<name>.main or tests.<name>.main, whose file is src/apps/<name>.g or src/tests/<name>.g; "
-             + "apps/<name>.c or tests/<name>.c in C), what its header says it is, and its binary under _build/apps or "
-             + "_build/tests with its size when it is built. Under apps are the cells the system runs and the apps people use, "
-             + "under tests the tests, benchmarks and demos. An app whose "
+             : "The repository's programs and their binary paths and sizes. G programs are named <namespace>.main, "
+             + "for example rsms.pong.main. The C cells live in apps/ and tests/. An app whose "
              + "line calls it a client of the compositor has a GUI: garden_load it with client true. Read this before writing "
              + "an app: the one asked for may exist.",
          properties: [:], required: [], readOnly: true),
@@ -226,15 +223,15 @@ let tools: [Tool] = [
     Tool(name: "garden_build",
          description: (standalone
              ? "Build one program of the instance's source graph and nothing else: the tree at the head of main written into "
-             + "the profile's src, then the program apps.<name>.main, the function main of the namespace apps.<name> and what it "
-             + "reaches, built from it into the profile's _build/apps/<name>.g.bin, a test's tests.<name>.main into _build/tests, "
+             + "the profile's src, then the program rsms.pong.main, the function main of the namespace rsms.pong and what it "
+             + "reaches, built from it into the profile's _build/programs/rsms/pong.g.bin, a test's tests.<name>.main into _build/tests, "
              + "with the bundle's lang and this Mac's LLVM, which a person installs with brew install llvm lld when the build says "
              + "it is missing. The result text names the binary; a build that failed is an error result with the compiler's and "
              + "the linker's lines. Then garden_load that binary: no reboot. Commit a change with garden_src first: the build "
              + "reads main's head."
              : "Build one app and nothing else: tools/build-app.sh, which writes _build/apps/<name>.bin from "
-             + "apps/<name>.c, or <name>.g.bin from the program apps.<name>.main in the app language, which is the function "
-             + "main of src/apps/<name>.g and what it reaches in src/, and a test's under _build/tests from tests/<name>.c "
+             + "apps/<name>.c, or _build/programs/rsms/pong.g.bin from the program rsms.pong.main in the app language, which is the function "
+             + "main of src/rsms/pong.g and what it reaches in src/, and a test's under _build/tests from tests/<name>.c "
              + "or tests.<name>.main the same way, with the whole build's flags and link, in a tenth "
              + "to a third of a second, touching no instance, nor sv, the initramfs, vzrun or garden: safe while instances "
              + "run and beside other builds of an app, of this one too. The result text names the binary; a build that failed is an error result "
@@ -247,9 +244,9 @@ let tools: [Tool] = [
              + "and the binary goes beside it, under \(home)/at/<where>, where the next build at that where, of any instance, "
              + "writes it again; garden_run builds so and starts the cell in one call, from the bytes its own build wrote. "
              + "Give an installed program’s full source hash alone to build its verified entry point.",
-         properties: ["app": prop("string", "An installed program’s full source hash, or " + (standalone ? "apps.<name>.main or tests.<name>.main, a program of the source graph"
+         properties: ["app": prop("string", "An installed program’s full source hash, or " + (standalone ? "<namespace>.main, a program of the source graph"
                                   : "apps/<name>.c or tests/<name>.c, a C source relative to the repository, or "
-                                  + "apps.<name>.main or tests.<name>.main, a program of src/")),
+                                  + "<namespace>.main, a program of src/")),
                       "where": prop("string", "a ref or a session of the instance's source graph to build the program at"
                                     + (graphOnly ? "; required for a named program" : standalone ? "; main by default" : "; src/ without it"))],
          required: ["app"], readOnly: false),
@@ -261,7 +258,7 @@ let tools: [Tool] = [
              + "goes to the whole display, and the desktop tiles its clients), look with garden_tree and garden_screenshot, read "
              + "its lines with garden_console, and end it with garden_stop. A program with persistent roots run again at the same "
              + "where while the last run's cell lives is refused with -7: garden_stop that cell first.",
-         properties: ["program": prop("string", "apps.<name>.main, tests.<name>.main, or an installed program’s full source hash"),
+         properties: ["program": prop("string", "<namespace>.main or an installed program’s full source hash"),
                       "where": prop("string", "a ref or a session of the instance's source graph: a thread's ref, thread-2, or its session, thread-2-work; main by default"),
                       "client": prop("boolean", "a client of the compositor, with a tile to draw in; false by default"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
@@ -411,7 +408,7 @@ let tools: [Tool] = [
          required: [], readOnly: false),
     Tool(name: "garden_thread_activity",
          description: "Say what you are doing in an open thread now, a short line the person sees at the foot of the "
-             + "conversation as you work (\"putting apps.pong.ball\", \"building apps.pong.main at thread-2\"), and the "
+             + "conversation as you work (\"putting rsms.pong.ball\", \"building rsms.pong.main at thread-2\"), and the "
              + "thread is marked where Home lists threads; with no text, that you stopped. Say it as you go, a step at a "
              + "time, and stop it when you are done. Kept nowhere.",
          properties: ["thread": prop("integer", "the thread's number"),
@@ -601,7 +598,7 @@ struct ToolResult {
 // tools/build-app.sh <app>, the one-app build (AGENTS.md section 4), run as
 // a child in the repository with its stdout and stderr on one pipe, in
 // order. An app is its C source, apps/<name>.c or tests/<name>.c, or a
-// program of the source tree, apps.<name>.main or tests.<name>.main: the
+// program of the source tree, <namespace>.main: the
 // script's words, and it is the script that
 // says what is neither. It prints the path of the binary it wrote and, when
 // it wrote none, why: what it has to say itself, or the compilers' and the
@@ -614,7 +611,7 @@ struct ToolResult {
 // at main's head in the instance's graph, which the mirror's export writes
 // into a directory of its own first, put in place of the last build's
 // whole, and the binary goes under
-// <profile>/_build/apps or _build/tests, where a repository has it, so that
+// <profile>/_build at the same path as in a repository, so that
 // it is loaded under a repository's name (port.swift, repoPath). A program
 // only, since there is no C source. The export and the build that reads it
 // do not overlap another's into the same directory: garden processes run
@@ -636,18 +633,40 @@ func build(app: String) throws -> BuildResult {
     return try runBuild(buildApp, [try repoPath(app)], app: app, in: repo, said: buildApp)
 }
 
-func buildByItself(_ c: Connection, app: String) throws -> BuildResult {
-    guard let top = ["apps", "tests"].first(where: { app.hasPrefix($0 + ".") }) else {
-        throw Failure("\(app): by itself an app is a program of the instance's source graph, apps.<name>.main or tests.<name>.main")
+// Relative to a repository's _build or an SDK build root. The shell builder
+// uses the same layout. Bundled cells keep their path-derived store names.
+func programBinary(_ program: String, systemMain: (String) throws -> Bool) throws -> String {
+    let words = program.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+    let namespace = words.dropLast()
+    guard words.last == "main", (1...8).contains(namespace.count), namespace.allSatisfy(lowerWord) else {
+        throw Failure("\(program): expected <namespace>.main, for example rsms.pong.main")
     }
-    return try exportAndBuild(c, app: app, at: "main", src: home + "/src", out: home + "/_build/" + top, script: sdkBuildApp)
+    let path = namespace.joined(separator: "/")
+    if namespace.count > 1 {
+        let leaf = namespace.dropFirst().joined(separator: "/")
+        let boot = ["home": "home", "compositor": "compositor", "ap": "gardenap", "quic": "quicprovider"]
+        switch namespace.first {
+        case "sys":
+            if let installed = boot[leaf] { return "apps/" + installed + ".g.bin" }
+        case "apps":
+            if let system = boot.first(where: { $0.value == leaf })?.key, try systemMain(system) { break }
+            return path + ".g.bin"
+        case "tests": return path + ".g.bin"
+        default: break
+        }
+    }
+    return "programs/" + path + ".g.bin"
+}
+
+func buildByItself(_ c: Connection, app: String) throws -> BuildResult {
+    return try exportAndBuild(c, app: app, at: "main", src: home + "/src", out: home + "/_build", script: sdkBuildApp)
 }
 
 // A program built at where, a ref or a session of the instance's source
 // graph, in a repository and by itself alike: the tree there written to
 // <home>/at/<where>/src, a directory of garden's own, and the program
 // built from it with the SDK's form of build-app.sh into
-// <home>/at/<where>/apps or tests (docs/vzrun.md 9). In a repository the
+// <home>/at/<where> (docs/vzrun.md 9). In a repository the
 // SDK is _build/sdk, which garden makes (repoSDK). The binary's path is
 // whole, so that a push reads it wherever garden runs.
 func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
@@ -660,16 +679,13 @@ func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
         return try exportAndBuild(c, app: root, at: root, src: base + "/src", out: base,
                                   script: standalone ? sdkBuildApp : try repoSDK(), pinned: true)
     }
-    guard let top = ["apps", "tests"].first(where: { app.hasPrefix($0 + ".") }) else {
-        throw Failure("\(app): a build at a ref or a session is of a program of the instance's source graph, apps.<name>.main or tests.<name>.main")
-    }
     // a session's or a ref's name, or a commit's digits: a-z, 0-9 and "-" (docs/source.md 6), so a directory's name
     if at.isEmpty || at.utf8.count > 64 || at.hasPrefix("-") || !at.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }) {
         throw Failure("\(at): not a ref's, a session's or a commit's name: 1 to 64 of a-z, 0-9 and -")
     }
     let base = home + "/at/" + at
     try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
-    return try exportAndBuild(c, app: app, at: at, src: base + "/src", out: base + "/" + top,
+    return try exportAndBuild(c, app: app, at: at, src: base + "/src", out: base,
                               script: standalone ? sdkBuildApp : try repoSDK())
 }
 
@@ -714,10 +730,13 @@ func repoSDK() throws -> String {
 // that builds the program at a ref of that name, and another's build may
 // write it again before this push would read it.
 func runAt(_ c: Connection, program: String, at: String, client: Bool) throws -> (build: BuildResult, push: PushResult, start: StartResult) {
+    let label = (try? parseHash(program)).map { "source-" + hashHex($0[...]) } ?? (program + "@" + at)
+    guard label.utf8.count < BOOT_PATH_MAX else {
+        throw Failure("the program and ref exceed the \(BOOT_PATH_MAX - 1)-byte cell label limit. Run its installed source hash or use garden start with a shorter label.")
+    }
     let b = try buildAt(c, app: program, at: at)
     guard let bytes = b.contents else { throw Failure("the build of \(program) at \(at) kept no bytes of \(b.binary)") }
     let p = try push(c, bytes: bytes, binary: b.binary)
-    let label = (try? parseHash(program)).map { "source-" + hashHex($0[...]) } ?? (program + "@" + at)
     let s = try start(c, hash: p.hash, label: label, client: client, discard: false)
     return (b, p, s)
 }
@@ -749,7 +768,12 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
         throw Failure("cannot put the export of \(point) at \(src): \(error.localizedDescription)")
     }
     let name = pinned ? String(decoding: said, as: UTF8.self) : app
-    let arguments = (pinned ? ["--pinned"] : []) + [name, src, out]
+    var directory = out
+    if !pinned {
+        let relative = try programBinary(app) { leaf in try namespaceMains(src).contains("sys." + leaf + ".main") }
+        directory += "/" + (relative as NSString).deletingLastPathComponent
+    }
+    let arguments = (pinned ? ["--pinned"] : []) + [name, src, directory]
     let r = try runBuild(script, arguments, app: name, in: home, said: "the SDK's build-app.sh")
     // the binary's bytes, read while the lock keeps another build from writing it again (runAt)
     let path = r.binary.hasPrefix("/") ? r.binary : home + "/" + r.binary
@@ -763,33 +787,41 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
 
 // The script with its words, as a child in the directory; said is its name in a failure.
 func runBuild(_ script: String, _ arguments: [String], app: String, in directory: String, said: String) throws -> BuildResult {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = [script] + arguments
-    p.currentDirectoryURL = URL(fileURLWithPath: directory)
-    let pipe = Pipe()
-    p.standardInput = FileHandle.nullDevice
-    p.standardOutput = pipe
-    p.standardError = pipe
     let start = DispatchTime.now().uptimeNanoseconds
-    // The end comes through the termination handler, which fires within
-    // microseconds of the exit; waitUntilExit noticed it 65 ms late, a
-    // third again of the build (docs/measurements/m6-step-5-one-app-build.md).
-    let ended = DispatchSemaphore(value: 0)
-    p.terminationHandler = { _ in ended.signal() }
-    do { try p.run() } catch { throw Failure("cannot run /bin/sh \(script): \(error)") }
-    let output = pipe.fileHandleForReading.readDataToEndOfFile()
-    ended.wait()
+    let lines = try commandLines("/bin/sh", [script] + arguments, in: directory, said: "\(said) \(app)")
     let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
-    let lines = String(decoding: output, as: UTF8.self).split(separator: "\n").map(String.init)
-    if p.terminationStatus != 0 {
-        throw Failure((["\(said) \(app) exited \(p.terminationStatus):"] + lines).joined(separator: "\n"))
-    }
     guard let binary = lines.last,
           let bytes = (try? FileManager.default.attributesOfItem(atPath: binary.hasPrefix("/") ? binary : directory + "/" + binary))?[.size] as? Int else {
         throw Failure((["\(said) \(app) exited 0 and its last line names no binary:"] + lines).joined(separator: "\n"))
     }
     return BuildResult(lines: Array(lines.dropLast()), binary: binary, bytes: bytes, ms: ms)
+}
+
+// Consume the output before waiting so a child can write more than a pipe holds.
+func commandLines(_ executable: String, _ arguments: [String], in directory: String, said: String) throws -> [String] {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: executable)
+    p.arguments = arguments
+    p.currentDirectoryURL = URL(fileURLWithPath: directory)
+    let pipe = Pipe()
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = pipe
+    p.standardError = pipe
+    // The termination handler avoids the polling delay of waitUntilExit on the build path.
+    let ended = DispatchSemaphore(value: 0)
+    p.terminationHandler = { _ in ended.signal() }
+    do { try p.run() } catch { throw Failure("cannot run \(said): \(error)") }
+    let output = pipe.fileHandleForReading.readDataToEndOfFile()
+    ended.wait()
+    let lines = String(decoding: output, as: UTF8.self).split(separator: "\n").map(String.init)
+    if p.terminationStatus != 0 {
+        throw Failure((["\(said) exited \(p.terminationStatus):"] + lines).joined(separator: "\n"))
+    }
+    return lines
+}
+
+func namespaceMains(_ tree: String) throws -> Set<String> {
+    Set(try commandLines(bundle + "/Contents/MacOS/lang", ["mains", tree], in: tree, said: "lang mains"))
 }
 
 // The incarnation a stop, a pause or a resume names (cell/agent.h, struct
@@ -868,12 +900,8 @@ func instanceJSON(_ i: InstanceInfo) -> [String: Any] {
 
 // ---- The apps ----------------------------------------------------------------
 
-// An app in the repository: apps/<name>.c, or the program apps.<name>.main
-// of the source tree, whose namespace is the file src/apps/<name>.g, and a
-// test the same under tests; what the comment at its top says it is (the
-// first sentence, the "apps/<name>.c:" or "tests.<name>:" opener dropped),
-// which in a namespace's file is the namespace's comment; and its binary,
-// _build/apps/<name>.bin or <name>.g.bin, or the same under _build/tests.
+// A repository app is a C source file or a qualified G program. Each row
+// carries its binary path and the first sentence of its source comment.
 struct AppInfo {
     let source: String
     let binary: String
@@ -881,23 +909,6 @@ struct AppInfo {
     let description: String
     var record: String? = nil // by itself: the constant of App that lists it
     var hash: String? = nil // by itself: its program's hash, as the record holds it
-}
-
-// Whether a line begins the definition of main: "fn", space, "main" and
-// no more of a word, however it is spaced, as the Makefile's list of apps
-// finds it, since neither waits for the formatter.
-func beginsMain(_ line: Substring) -> Bool {
-    let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).prefix(2)
-    guard words.count == 2, words[0] == "fn", words[1].hasPrefix("main") else { return false }
-    guard let next = words[1].dropFirst(4).first else { return true }
-    return !(next.isLetter || next.isNumber || next == "_")
-}
-
-// Whether a namespace's file defines main, and so is an app.
-func hasMain(_ path: String) -> Bool {
-    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
-    // any line end: "\r\n" is one Character to Swift and no "\n"
-    return text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).contains(where: beginsMain)
 }
 
 // The namespace's comment of a file of the source tree, as the compiler
@@ -926,7 +937,7 @@ func appDescription(text: String) -> String {
             line = String(line.dropFirst(opener.count)).trimmingCharacters(in: .whitespaces)
             break
         }
-        if let colon = line.range(of: ": "), ["apps/", "apps.", "tests/", "tests."].contains(where: line.hasPrefix), words.isEmpty {
+        if let colon = line.range(of: ": "), ["apps/", "sys.", "tests/", "tests."].contains(where: line.hasPrefix), words.isEmpty {
             line = String(line[colon.upperBound...])
         }
         words += (words.isEmpty ? "" : " ") + line
@@ -937,8 +948,8 @@ func appDescription(text: String) -> String {
     return String(words.prefix(240))
 }
 
-// The apps first, then the tests.
-func apps() -> [AppInfo] {
+// C sources and G programs present in the repository.
+func apps() throws -> [AppInfo] {
     var list: [AppInfo] = []
     func size(_ binary: String) -> Int? {
         (try? FileManager.default.attributesOfItem(atPath: repo + "/" + binary))?[.size] as? Int
@@ -949,14 +960,14 @@ func apps() -> [AppInfo] {
             let binary = "_build/\(top)/" + String(n.dropLast(2)) + ".bin"
             list.append(AppInfo(source: top + "/" + n, binary: binary, bytes: size(binary), description: appDescription(dir + "/" + n)))
         }
-        let tree = repo + "/src/" + top
-        for file in ((try? FileManager.default.contentsOfDirectory(atPath: tree)) ?? []).sorted() where file.hasSuffix(".g") {
-            if !hasMain(tree + "/" + file) { continue }
-            let n = String(file.dropLast(2))
-            let binary = "_build/\(top)/" + n + ".g.bin"
-            list.append(AppInfo(source: "\(top).\(n).main", binary: binary, bytes: size(binary),
-                                description: appDescription(text: namespaceComment(tree + "/" + file))))
-        }
+    }
+    let tree = repo + "/src"
+    let mains = try namespaceMains(tree)
+    for program in mains.sorted() {
+        let path = tree + "/" + program.dropLast(5).replacingOccurrences(of: ".", with: "/") + ".g"
+        let binary = "_build/" + (try programBinary(program) { mains.contains("sys." + $0 + ".main") })
+        list.append(AppInfo(source: program, binary: binary, bytes: size(binary),
+                            description: appDescription(text: namespaceComment(path))))
     }
     return list
 }
@@ -966,10 +977,7 @@ func apps() -> [AppInfo] {
 // a line a constant of App: its full name, its program's hash, its name and
 // its about. The program is the namespace's main when that main's code hash
 // is the record's, which the source cell's hash says, and its binary is
-// where garden_build puts the binary of that program, apps.<name>.main or
-// tests.<name>.main. A record that names another function, or one of a
-// namespace deeper than that, has no binary here; an entry of another App
-// than the prelude's is listed by its schema (lang/apps.c).
+// where garden_build puts that program. Other entries retain their record and hash.
 func graphApps(_ c: Connection) throws -> [AppInfo] {
     func ask(_ q: SourceRequest) throws -> (status: Int64, lines: [String], err: String) {
         var out: [UInt8] = []
@@ -992,13 +1000,17 @@ func graphApps(_ c: Connection) throws -> [AppInfo] {
         let named = try ask(SourceRequest(kind: SOURCE_HASH, at: "main", name: program))
         let code = named.status == 0 ? named.lines.first?.split(separator: " ").dropFirst().first.map(String.init) : nil
         let about = w[2].range(of: " -- ").map { w[2].replacingCharacters(in: $0, with: ": ") } ?? w[2]
-        guard code == w[1], words.count == 3, words[0] == "apps" || words[0] == "tests" else {
+        guard code == w[1] else {
             list.append(AppInfo(source: w[0], binary: "", bytes: nil,
-                                description: "\(about). Its program, \(w[1]), is not one garden_build builds, apps.<name>.main or tests.<name>.main",
+                                description: "\(about). Its program, \(w[1]), is not its namespace’s main",
                                 record: w[0], hash: w[1]))
             continue
         }
-        let binary = "\(home)/_build/\(words[0])/\(words[1]).g.bin"
+        let relative = try programBinary(program) { name in
+            let system = try ask(SourceRequest(kind: SOURCE_SHOW, at: "main", name: "sys." + name + ".main"))
+            return system.status == 0 && system.lines.first(where: { !$0.hasPrefix("--") })?.split(separator: " ").first == "fn"
+        }
+        let binary = home + (graphOnly ? "/at/main/" : "/_build/") + relative
         list.append(AppInfo(source: program, binary: binary, bytes: (try? FileManager.default.attributesOfItem(atPath: binary))?[.size] as? Int,
                             description: "\(about), the record \(w[0]), its program's hash \(w[1]).", record: w[0], hash: w[1]))
     }
@@ -1072,7 +1084,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         // for a thread's agent, whose server serves one instance and none of
         // the Mac's files; else the repository's.
         let graph = standalone || graphOnly
-        let list = graph ? try graphApps(try connection(try a.instance)) : apps()
+        let list = graph ? try graphApps(try connection(try a.instance)) : try apps()
         if list.isEmpty && graph { return ToolResult(lines: ["no apps at main's head: no constant of App in its tree"], structured: ["apps": []]) }
         return ToolResult(lines: list.map { "\($0.source): \($0.description)" + ($0.binary.isEmpty ? "" : " Binary \($0.binary), " + ($0.bytes.map { "\($0) bytes." } ?? "not built.")) },
                           structured: ["apps": list.map { a -> [String: Any] in
@@ -1094,7 +1106,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let us = try input(c, events: events)
         return ToolResult(lines: ["\(events.count) records taken in \(us) us"], structured: ["records": events.count, "us": Int(us)])
     case "garden_build":
-        guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c, tests/<name>.c, apps.<name>.main or tests.<name>.main") }
+        guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c, tests/<name>.c, <namespace>.main") }
         let at = try a.string("where")
         let point = at ?? ((try? parseHash(app)) != nil ? "main" : nil)
         if point == nil && graphOnly { throw RPCError(-32602, "where: a ref or a session for a named program of the instance's source graph") }
@@ -1102,7 +1114,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             ?? (standalone ? try buildByItself(try connection(try a.instance), app: app) : try build(app: app))
         return ToolResult(lines: r.lines + [r.line], structured: ["binary": r.binary, "bytes": r.bytes, "ms": Int(r.ms), "lines": r.lines])
     case "garden_run":
-        guard let program = try a.string("program") else { throw RPCError(-32602, "program: apps.<name>.main or tests.<name>.main") }
+        guard let program = try a.string("program") else { throw RPCError(-32602, "program: <namespace>.main") }
         let c = try connection(try a.instance)
         let client = try a.bool("client") ?? false
         let at = try a.string("where") ?? "main"
@@ -1393,20 +1405,20 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
     + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its binary is built; one "
     + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, never in C: a "
-    + "namespace of the source tree in one file, src/apps/<name>.g, which holds every definition of apps.<name> in the "
+    + "namespace of the source tree, conventionally <username>.<name>. For example, src/rsms/pong.g holds the definitions of rsms.pong in the "
     + "order written (put a definition next to what it works with; make's formatter keeps the order; a definition's "
     + "comment goes on the lines directly before it, a comment between definitions with an empty line after it is a "
     + "heading for the definitions that follow, and "
     + "the namespace's, which says what the app is, is the one at the top of the file), and a name found in "
-    + "its own namespace, then the enclosing ones, else written qualified, apps.other.name (docs/lang.md 2; "
-    + "src/tests/clicker.g is a compositor client to start from). Its program is apps.<name>.main. Read the source by "
-    + "name, in place of whole files (docs/lang.md 2, \"Reading\"): _build/lang list src apps.<name> prints a namespace a "
-    + "line a definition, its signature and the first sentence of its comment, _build/lang show src apps.<name>.<definition> "
+    + "its own namespace, then the enclosing ones, else written qualified, std.scene.Msg (docs/lang.md 2; "
+    + "src/tests/clicker.g is a compositor client to start from). Its program is rsms.pong.main. Read the source by "
+    + "name, in place of whole files (docs/lang.md 2, \"Reading\"): _build/lang list src rsms.pong prints a namespace a "
+    + "line a definition, its signature and the first sentence of its comment, _build/lang show src rsms.pong.<definition> "
     + "a definition and the comment and signature of everything it refers to, and _build/lang find src <name> the "
     + "definitions of that name and the places that refer to each. Then garden_build that program ("
     + "tools/build-app.sh for that one binary, a tenth to a third of a second, safe while instances run and beside "
     + "other builds of an app; the whole build, make, is for a change to Garden itself, outside src/, apps/ and tests/, and never for "
-    + "one app), garden_load its binary, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
+    + "one app), garden_load its binary, _build/programs/rsms/pong.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
     + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
     + "exact pixels that neither the tree nor a picture gives; what runs with garden_cells, its printed lines with "
@@ -1439,15 +1451,15 @@ let standaloneInstructions = "Garden is an operating system in which each app ru
     + "garden_console has the cells' printed lines, garden_input sends keys and the pointer. The instance holds the source of its "
     + "programs, in Garden's app language, in its source graph, and a program is written, built and run from there. "
     + "garden_apps lists the apps at the head of main and whether each one's binary is built; read it before writing an app, "
-    + "since the one asked for may exist. garden_src reads the source by name: list a namespace (list main apps), show a "
+    + "since the one asked for may exist. garden_src reads the source by name: list a namespace (list main sys), show a "
     + "definition and what it refers to (show main tests.clicker.main), find a name. It changes it in a session: open main "
     + "<session>, put a namespace's definitions as its file holds them, or replace them, check <session>, commit <session> "
-    + "<message>, which moves main. A new app is a namespace apps.<name> with a fn main. One that draws is a client of the "
-    + "compositor, as tests.clicker is, the one to start from (list main tests.clicker): its main speaks scene.Msg on its "
+    + "<message>, which moves main. A new app has its own namespace, for example rsms.pong, with a fn main. One that draws is a client of the "
+    + "compositor, as tests.clicker is, the one to start from (list main tests.clicker): its main speaks std.scene.Msg on its "
     + "boot endpoint, and a const APP App that names it, prog main, puts it in garden_apps' list, which holds clients alone. "
     + "A program that is no client has no App record, which would not check, and is built and loaded by its name all the "
-    + "same. garden_build apps.<name>.main then writes main's head into \(home)/src and builds the program "
-    + "from it into \(home)/_build/apps/<name>.g.bin, in about a third of a second, with this Mac's LLVM, which Garden does not bring: "
+    + "same. garden_build rsms.pong.main then writes main's head into \(home)/src and builds the program "
+    + "from it into \(home)/_build/programs/rsms/pong.g.bin, in about a third of a second, with this Mac's LLVM, which Garden does not bring: "
     + "when the build says it is missing, the person installs it with brew install llvm lld. A program that does not compile "
     + "fails with the compiler's lines. garden_load the binary garden_build names, with client true for a client of the "
     + "compositor, and garden_tree shows its nodes; after a change, commit, build, garden_stop the cell that runs it, "

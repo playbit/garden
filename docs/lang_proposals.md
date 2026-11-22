@@ -69,7 +69,7 @@ with `store`. There is no form for n bytes from one view into another.
 `wgpu` moves every byte a program writes to the GPU or reads back
 through the queues, so it copies a page at a time, a `store` of a
 4 KiB record that `decode` made of the source, and byte by byte for the
-rest (src/wgpu.g, `blit`). That is two copies of each page; how much of
+rest (src/std/wgpu.g, `blit`). That is two copies of each page; how much of
 a 16 MiB write's or read's time they take, at 2.1 to 3.9 GB/s for the
 whole, was not measured apart (docs/measurements/m7-a2-wgpu.md).
 
@@ -96,7 +96,7 @@ compiler emits at most.
 (docs/m7.md 5), so they are plain functions, emitted once; and the
 renderer's walk stops where its buffer is full and is called again,
 where a walk that drew its part itself would have made every function
-on the way down a coroutine (`apps.compositor.gpu.fill`). The same
+on the way down a coroutine (`sys.compositor.gpu.fill`). The same
 test is 2.5 MB of C. What is left is the calls that do wait: a program
 pays their whole state machine at each place it writes one, 17 of them
 in `tests.wgputest`.

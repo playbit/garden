@@ -1,16 +1,22 @@
 # Writing G
 
-A file is a namespace. In `src/tests/tally.g`, `fn main` is
-`tests.tally.main`. Put an app in `src/apps/<name>.g` the same way. There are
-no imports. Lookup starts with locals, then the current namespace and its
-parents up to the prelude. Write `scene.put` for another namespace's
-definition, or `@scene.put` if a local called `scene` hides it.
+A file is a namespace. An app in `src/rsms/pong.g` with a `fn main` has the
+entry point `rsms.pong.main`. By convention, put your own work under your
+username. These names are ordinary G names and work offline without an account.
+
+Garden keeps its system programs and supervisor interface in `sys`, shared
+libraries in `std`, and tests and demos in `tests`. For example, Home is
+`sys.home` and it draws with `std.ui`. The prelude is visible everywhere.
+There are no imports. Lookup starts with locals, then the current namespace
+and its parents. Use `std.scene.Msg` for the compositor message type, or
+`@std.scene.Msg` to start lookup at the root if a local shadows `std`.
 
 ## Read, edit, run
 
 From the repository root after `gmake`, ask the compiler by name.
 
 ```sh
+_build/lang mains src                     # programs that define a main function
 _build/lang list src tests.clicker        # names, signatures, first sentence of each comment
 _build/lang show src tests.clicker.rect   # one body and the signatures it uses
 _build/lang find src tests.clicker.rect   # resolved references to it
@@ -98,7 +104,7 @@ beside their callers or related definitions.
 | A borrow escapes (`E021`), storage shrinks under a borrow (`E022`), or a handle moved (`E027`) | [Returning a local reference](../lang/test/err_root_return.g) · [Shrinking through a parameter](../lang/test/err_ref_shrinks.g) · [Handle moves](../lang/test/err_moved.g) |
 | Keep data across starts | [A persistent counter](../src/tests/counter.g) · [Persistent roots and commit](lang.md#persistent-roots) |
 | Run work concurrently | [Coroutines and channels in one cell](../src/tests/pingpong.g) · [Spawning worker cells](../src/tests/actors.g) |
-| Draw a window or list a launchable app | [UI demo](../src/tests/uidemo.g) (`main` and `const APP App`) · [UI kit](home.md#5-the-kit-ui) |
+| Draw a window or list a launchable app | [UI demo](../src/tests/uidemo.g) (`main` and `const APP App`) · [UI kit](home.md#5-the-kit-stdui) |
 
 A diagnostic gives the definition and **statement index**. To find an example
 of another code, substitute it in `rg -l 'E021 ' lang/test`. To read a linked

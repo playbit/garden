@@ -41,7 +41,7 @@ static struct root root_of(uint8_t kind, uint32_t id) {
  * and a part reached through a var reference is its root's whole, since
  * the reference may be retargeted within it: enough to tell a record's
  * handle from its tables, which is what a program that passes its state
- * by ref holds views across (apps.compositor.rungpu). */
+ * by ref holds views across (sys.compositor.rungpu). */
 static int root_overlap(struct root a, struct root b) {
     return a.kind == b.kind && a.id == b.id && (a.field == 0 || b.field == 0 || a.field == b.field);
 }

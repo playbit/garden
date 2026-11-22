@@ -1412,7 +1412,7 @@ static void emit_globals(struct emitter* em) {
          * own type, "arr N T" or "buffer N T", is cleared in place where the
          * initializer runs, not built in a temporary and copied: the
          * temporary is a C local of its whole size on the native stack,
-         * 11 MiB for apps.compositor's nodes, past the stack's 1 MiB and
+         * 11 MiB for sys.compositor's nodes, past the stack's 1 MiB and
          * into the page pool, where the guard below the native stack ends
          * the cell (cell/sys.h, SYS_BOOT_BLOCK_IPA). In place, since a
          * function an earlier global's initializer called may have written

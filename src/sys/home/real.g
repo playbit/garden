@@ -1,0 +1,921 @@
+-- sys.home.real: Home's data from the system (docs/home.md 6), what
+-- sys.home.data's requests become when the home has a Channel to the
+-- gateway: each a record sent through gateway, its answer read here into
+-- data's tables. The gateway answers one request at a time, in the order
+-- asked, a record a message, and an answer's records do not say which
+-- request they answer: the queue below keeps what was asked, in order,
+-- and the oldest request sent is the one the next record answers. A
+-- request waits in the queue until the next pass of the loop (pump), and
+-- is sent while fewer than OUT are out, so that a send never waits for
+-- room in the Channel's buffer of eight (src/std/gateway.g); one that cannot
+-- go now goes on a later pass. Nothing here blocks.
+--
+-- The answers are untrusted input: a record whose size is not its
+-- header's or its type's is dropped with a line on the log, a text longer
+-- than a table's field is cut, and a source operation's output past what
+-- text holds is cut and said.
+--
+-- The requests and how each answer is read:
+--   AskCells   a CELL per slot (struct sys_inspect_cell), then DONE: the
+--           cells but free and ended ones, one level, since the inspector
+--           gives no parent
+--   AskCaps    a CAP per capability (struct sys_inspect_cap), then DONE
+--   AskStop    DONE, its result init's (apps/init.c, INIT_STOP): std.gateway.ROLE
+--           for a role of the root, -1 for a cell not running; the cells
+--           are asked again after it
+--   AskPause, AskResume   DONE: 0 done, 1 so already, std.gateway.ROLE for a role of
+--           the root or init, -1 for a cell not running; the cells are
+--           asked again after it
+--   AskList, AskShow, AskFind, AskHash   the source graph's operations at the ref the
+--           entries are read at (data.listedat): SOURCE_OUT and SOURCE_ERR
+--           records, the text in pieces, then DONE with the status, 0 when
+--           it ran, 2 for a refusal said on SOURCE_ERR (an empty graph: "no
+--           session, ref or commit is named main"); the text is read whole
+--           at the DONE, by the readers under "The texts", which say where
+--           lang prints each. An answer for another ref than the table's
+--           now is dropped.
+--   AskDiff    a thread's changes, diff main <its ref>: the same records, a
+--           line a name that differs, or status 2 and "no session, ref or
+--           commit is named thread-3" when the ref does not exist
+--   AskCompare a thread's session against its ref, diff <ref> <session>:
+--           the same, no line when the session holds no uncommitted edit
+--   AskMerge  a thread's ref merged into main, or main into stable: DONE 0
+--           for a fast-forward or a clean merge, 1 and "the merge is not
+--           clean (...)" for one that needs a person, which without a
+--           session's name changes nothing
+--
+-- A record may also be no answer but a thread request the gateway sends on
+-- from the agent port (std.gateway.asked), at any time, also between the
+-- records of an answer: it is served at once (sys.home.answers) and the
+-- answer being read goes on. Or it is what the gateway tells unasked,
+-- between answers (std.gateway.told): that the cells changed, which are asked
+-- for again, or that the agent port's source operation wrote the graph,
+-- after which what Home shows of it is read again (data.touched).
+
+-- A request: its kind, the cell or the thread it is about, the full name
+-- it is about, a namespace's, empty for the root; where it reads, a ref,
+-- and the second ref of an AskDiff or an AskMerge.
+type RequestKind = enum u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14
+
+type Ask = rec
+  kind RequestKind,
+  cell int,
+  inc u64,
+  name buffer 128 byte,
+  where buffer 64 byte,
+  other buffer 64 byte
+
+-- The queue, oldest first: asks[0..nsent] were sent and wait for their
+-- answers, asks[nsent..nasks] wait to be sent.
+global asks arr 32 Ask = arr 32 Ask
+
+global nasks int = 0
+global nsent int = 0
+
+-- At most this many requests out at once.
+const OUT int = 4
+
+-- Whether a send failed and the log said so, which it says once.
+global unsent bool = false
+
+-- A request queued, unless one like it is queued already; a source
+-- operation reads at the entries' ref. An AskShow asks at the code view's
+-- columns, which its cell field carries, and they are the columns asked
+-- at once the queue has taken it. False, with nothing said, while the
+-- queue is full (offer): what asks so is asked again at a later
+-- description, and is marked asked only once this is true.
+fn ask kind RequestKind, cell int, name str -> bool = {
+  let c = if kind == AskShow then columns else cell
+  if !offer kind c name data.listedat "" then return false
+  if kind == AskShow then askedat = columns
+  true
+}
+
+-- A request queued as queue does, but false with nothing said while the
+-- queue is full, for a request a later description asks again: the log
+-- would have a line at every description until the queue has room.
+fn offer kind RequestKind, cell int, name str, where str, other str -> bool = nasks < 32 && queue kind cell name where other
+
+-- The columns the code view has (sys.home.source, nodepage), and the
+-- columns the last AskShow asked its text at, 0 before any: lang lays the
+-- text out at them, 20 to 400 (std.gateway.showat).
+global columns int = 0
+
+global askedat int = 0
+
+-- The code view's columns, at every description of it: when they are not
+-- the ones the text shown was asked at, its AskShow is asked again at them,
+-- once, since then they are. While the queue is full nothing is asked
+-- and nothing said: a later description asks when there is room.
+fn fitto cols int = {
+  columns = look.max 20 (look.min 400 cols)
+  let i = data.nodeof
+  if !data.live || columns == askedat || i < 0 || i >= data.nentries then return
+  if data.entries[i].kind == data.Namespace || data.entries[i].kind == data.Program then return
+  if !ask AskShow 0 (data.fullname i) then return
+}
+
+-- An AskDiff or an AskMerge of thread t's: where and other its two refs.
+fn askgraph kind RequestKind, t int, where str, other str = if !queue kind t "" where other then return
+
+-- A request queued, unless one like it is queued already: false when the
+-- queue is full, or a name is longer than its field.
+fn queue kind RequestKind, cell int, name str, where str, other str -> bool = {
+  for i in 0..nasks {
+    if asks[i].kind == kind && asks[i].cell == cell && data.same asks[i].name name && data.same asks[i].where where && data.same asks[i].other other then return true
+  }
+  if nasks == 32 then {
+    print "home: the queue of requests to the gateway is full: a request of kind " (u32 kind) " dropped\n"
+    return false
+  }
+  if name.len > 128 || where.len > 64 || other.len > 64 then {
+    print "home: a name longer than its field is not asked for\n"
+    return false
+  }
+  asks[nasks] = Ask { kind = kind, cell = cell }
+  data.add128 (ref asks[nasks].name) name
+  data.add (ref asks[nasks].where) where
+  data.add (ref asks[nasks].other) other
+  nasks = nasks + 1
+  true
+}
+
+-- A stop, a pause or a resume of cell queued, for the incarnation inc its
+-- row had when it was asked (data.act): the gateway carries it to sv,
+-- which refuses the request when another cell has started in the slot
+-- since (cell/sys.h, SYS_OP_CELL_STOP), so that it never reaches a cell
+-- the person did not see. False when the queue is full.
+fn queuecell kind RequestKind, cell int, inc u64 -> bool = {
+  for i in 0..nasks {
+    if asks[i].kind == kind && asks[i].cell == cell && asks[i].inc == inc then return true
+  }
+  if nasks == 32 then {
+    print "home: the queue of requests to the gateway is full: a request of kind " (u32 kind) " dropped\n"
+    return false
+  }
+  asks[nasks] = Ask { kind = kind, cell = cell, inc = inc }
+  nasks = nasks + 1
+  true
+}
+
+-- The requests that wait, sent while fewer than OUT are out.
+fn pump g ref std.gateway.Gateway = {
+  if data.mainsowed && ask AskMains data.mainrequest "" then data.mainsowed = false
+  while nsent < nasks && nsent < OUT {
+    if !sendone g nsent then {
+      if !unsent then print "home: a request to the gateway was not sent: asked again later\n"
+      unsent = true
+      return
+    }
+    nsent = nsent + 1
+  }
+}
+
+fn sendone g ref std.gateway.Gateway, i int -> bool = {
+  let kind = asks[i].kind
+  let name = asks[i].name
+  let where = asks[i].where
+  let other = asks[i].other
+  if kind == AskCells then return std.gateway.cells g
+  if kind == AskCaps then return std.gateway.caps g (u32 asks[i].cell)
+  if kind == AskStop then return std.gateway.stop g (u32 asks[i].cell) asks[i].inc
+  if kind == AskList then return std.gateway.list g where name
+  if kind == AskShow then return std.gateway.showat g where name (u32 asks[i].cell)
+  if kind == AskFind then return std.gateway.find g where name
+  if kind == AskMains then return std.gateway.find g where "main"
+  if kind == AskDiff || kind == AskCompare then return std.gateway.diff g where other
+  if kind == AskMerge then return std.gateway.source g std.gateway.SourceMerge 0 "" where "" other ""
+  if kind == AskRun then return std.gateway.run g name where
+  if kind == AskPause then return std.gateway.pause g (u32 asks[i].cell) asks[i].inc
+  if kind == AskResume then return std.gateway.resume g (u32 asks[i].cell) asks[i].inc
+  std.gateway.source g std.gateway.SourceHash 0 "" where name "" ""
+}
+
+-- ---- The answers ----
+
+-- The answer being read: the cells and capabilities that came, and a
+-- source operation's output and diagnostics.
+global fresh arr 64 data.Cell = arr 64 data.Cell
+
+global nfresh int = 0
+global freshcaps arr 64 data.Capability = arr 64 data.Capability
+global nfreshcaps int = 0
+global text buffer 65536 byte = buffer 65536 byte
+global cut bool = false
+global err buffer 512 byte = buffer 512 byte
+
+-- A message from the gateway: a thread request, served at once, or a
+-- record of the oldest request's answer.
+fn take g ref std.gateway.Gateway, m str = {
+  let kind = std.gateway.kind m
+  if kind == 0 || int (load u32 m 4) != m.len - 8 then {
+    print "home: a message from the gateway that is no record, " m.len " bytes, dropped\n"
+    return
+  }
+  if let a = std.gateway.asked m then {
+    answers.serve g a
+    return
+  }
+  if let t = std.gateway.told m then {
+    told t
+    return
+  }
+  if nsent == 0 then {
+    print "home: a record of type " kind " that no request asked for, dropped\n"
+    return
+  }
+  let p = std.gateway.payload m
+  if kind == u32 std.gateway.MsgDone then {
+    var result = -1
+    if sized p 16 then { if let d = decode std.gateway.Done p then result = d.result }
+    finish result
+  } else if kind == u32 std.gateway.MsgError then {
+    if sized p 16 then {
+      if let e = decode std.gateway.Error p then print "home: the gateway refused a request of type " e.kind ", reason " (u32 e.reason) "\n"
+    }
+    finish (-1)
+  } else if kind == u32 std.gateway.MsgCell && asks[0].kind == AskCells then {
+    if sized p 256 then { if let c = decode std.gateway.Cell p then cell c }
+  } else if kind == u32 std.gateway.MsgCap && asks[0].kind == AskCaps then {
+    if sized p 48 then { if let c = decode std.gateway.Cap p then capability c }
+  } else if kind == u32 std.gateway.MsgSourceOut then {
+    if asks[0].kind == AskMains then mainbytes p else {
+      for c in p { if text.len < 65536 then push text c else cut = true }
+    }
+  } else if kind == u32 std.gateway.MsgSourceErr then data.addtext (ref err) p else print "home: a record of type " kind " the request did not ask for, dropped\n"
+}
+
+-- What the gateway told unasked (std.gateway.told): the cells asked for again,
+-- or the source graph's change taken in (data.touched).
+fn told t std.gateway.Told = match t {
+  std.gateway.Cells => data.cellsagain ()
+  std.gateway.Source where => data.touched where
+  std.gateway.Ran q text => data.ran (int q.id) q.status (int q.cell) text
+}
+
+-- An AskRun's answer: the run's id, the Mac builds it now; or the gateway
+-- still has a run out; or it has no agent port, so no service runs
+-- programs.
+fn running full str, result int = {
+  if !data.same data.runprogram full || data.runstate != data.RunAsked then return
+  if result > 0 then {
+    data.runid = result
+    data.runstate = data.RunBuilding
+  } else if result == std.gateway.RUN_OUT then data.runstate = data.RunBusy else data.runstate = data.RunNoService
+}
+
+-- Whether a record's payload is the size its type's struct is; if not, a
+-- line on the log, and the record is dropped.
+fn sized p str, size int -> bool = {
+  if p.len == size then return true
+  print "home: a record of " p.len " bytes where " size " were due, dropped\n"
+  false
+}
+
+-- The oldest request's answer done, with the result of its DONE, or -1
+-- for the gateway's refusal: what came is read into the tables, and the
+-- next request is the oldest.
+fn finish result int = {
+  let a = asks[0]
+  let name = a.name
+  let here = data.same a.where data.listedat
+  if a.kind == AskCells then cells result
+  if a.kind == AskCaps then caps a.cell result
+  if a.kind == AskStop then stopped a.cell result
+  if a.kind == AskList && here then listed name result
+  if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
+  if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
+  if a.kind == AskHash && here && result == 0 then readhash name text
+  if a.kind == AskMains then {
+    if here && a.cell == data.mainrequest then {
+      if result == 0 then readmains ()
+      data.cellsagain ()
+    }
+    installed = 0
+    mainhead = buffer 600 byte
+  }
+  if a.kind == AskDiff then diffed a.cell a.other result
+  if a.kind == AskCompare then compared a.cell result
+  if a.kind == AskMerge then merged a.cell result
+  if a.kind == AskRun then running name result
+  if a.kind == AskPause || a.kind == AskResume then paused a.cell result
+  if cut then print "home: a source operation's output past 65536 bytes was cut\n"
+  if result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
+    print "home: the source graph said: "
+    printbytes err
+  }
+  for i in 1..nasks { asks[i - 1] = asks[i] }
+  nasks = nasks - 1
+  nsent = nsent - 1
+  nfresh = 0
+  nfreshcaps = 0
+  text = buffer 65536 byte
+  cut = false
+  err = buffer 512 byte
+  std.ui.again ()
+}
+
+-- Whether the node whose page is shown is the one full names.
+fn nodeis full str -> bool = data.nodeof >= 0 && data.nodeof < data.nentries && data.same (data.fullname data.nodeof) full
+
+-- ---- Cells ----
+
+-- A CELL: a row, unless its slot is free or its cell ended. Its label is
+-- the last part of its name, a root's role's or its binary's file name
+-- without ".bin" or ".g.bin"; its program, for a binary of the language
+-- built by tools/build-app.sh, is the namespace encoded in the binary path.
+fn cell c std.gateway.Cell = {
+  if c.state == std.gateway.Free || c.state == std.gateway.Exited then return
+  if nfresh == 64 then {
+    print "home: more than 64 cells: the rest are not shown\n"
+    return
+  }
+  let whole = std.gateway.cellname c
+  var s = whole.len
+  while s > 0 && whole[s - 1] != 47 { s = s - 1 }
+  var e = whole.len
+  if ends whole ".g.bin" then e = e - 6 else if ends whole ".bin" then e = e - 4
+  if e < s then e = s
+  var row = data.Cell { id = int c.index, incarnation = c.incarnation, parent = data.NOPARENT, state = (if c.state == std.gateway.Waiting then data.Idle else if c.state == std.gateway.Paused then data.Paused else data.Running) }
+  if c.flags & HOLDS_DISPLAY != 0 then row.screen = data.HoldsScreen
+  row.client = c.flags & CLIENT != 0
+  row.role = c.flags & ROLEFLAGS != 0 || data.isrole row.id || rootrole whole
+  data.add (ref row.label) whole[s..e]
+  if ends whole ".g.bin" then binaryprogram (ref row.program) whole[0..e]
+  runlabel (ref row) whole
+  row.home = row.id == std.ui.mycell
+  if row.home then row.role = true
+  fresh[nfresh] = row
+  nfresh = nfresh + 1
+}
+
+-- What tells this Home and the roles among the cells: Home's own row is
+-- the one of its own cell, which the compositor's INFO said (std.ui.mycell),
+-- whatever name it runs under, since its picture is the one a home must
+-- not show. The
+-- flags tell init (the System), the compositor (the Display and the
+-- Input) and the replicator; the gateway, the source cell and the GPU's
+-- cell no flag tells apart from a cell a person started. A root's are
+-- told by their names, the labels init starts them under (apps/init.c,
+-- root_labels) and refuses a start under while they run, and the source
+-- cell's in every run; in a test run, which names the gateway and the
+-- GPU's cell by their binaries, their pages offer Pause until init's
+-- refusal says otherwise.
+
+-- struct sys_inspect_cell's flags (cell/sys.h, SYS_INSPECT_*): a client
+-- of the compositor; the Display, the Input, the System and the
+-- replicator's, each a role's.
+const CLIENT u64 = 8
+
+const ROLEFLAGS u64 = 1 | 2 | 4 | 16
+
+-- Whether whole is the label of a role a root starts.
+fn rootrole whole str -> bool = data.same whole "compositor" || data.same whole "gateway" || data.same whole "replicator" || data.same whole "source" || data.same whole "gpu"
+
+-- A run's cell, started under <program>@<where> (data.run, garden run):
+-- its row reads as the program, its namespace, and what it follows, the
+-- ref or the session it was built at, which the sidebar shows beside it.
+fn runlabel row ref data.Cell, whole str = {
+  var mark = -1
+  for i in 0..whole.len {
+    if whole[i] == 47 then return
+    if whole[i] == 64 && mark < 0 then mark = i
+  }
+  if mark <= 0 then return
+  let program = whole[0..mark]
+  row.program = buffer 128 byte
+  if program.len <= 128 then data.add128 (ref row.program) program
+  row.label = buffer 64 byte
+  data.add (ref row.label) (if ends program ".main" then program[0..program.len - 5] else program)
+  row.follows = buffer 64 byte
+  data.add (ref row.follows) whole[mark + 1..whole.len]
+}
+
+-- struct sys_inspect_cell's flags: the cell holds the Display.
+const HOLDS_DISPLAY u64 = 1
+
+-- sys cells and tests keep their boot paths. Authored programs carry their
+-- whole namespace below _build/programs, e.g. programs/rsms/pong.
+fn binaryprogram t ref buffer 128 byte, path str = {
+  var i = 0
+  while i < path.len {
+    if (i == 0 || path[i - 1] == 47) && starts path[i..path.len] "_build/" then {
+      i = i + 7
+      let suffix = path[i..path.len]
+      var prefix = ""
+      if starts suffix "apps/" then {
+        i = i + 5
+        let name = path[i..path.len]
+        prefix = "apps."
+        for n in 0..4 {
+          let old = bootprogram (n * 2)
+          if data.same name old[5..old.len] then {
+            let currentname = bootprogram (n * 2 + 1)
+            if data.isprogram currentname then {
+              data.add128 t currentname
+              data.add128 t ".main"
+              return
+            }
+            if !data.isprogram old then return
+            break
+          }
+        }
+      } else if starts suffix "tests/" then {
+        prefix = "tests."
+        i = i + 6
+      } else if starts suffix "programs/" then {
+        i = i + 9
+      } else {
+        continue
+      }
+      if prefix.len + path.len - i + 5 > 128 then return
+      data.add128 t prefix
+      for c in path[i..path.len] { push t (if c == 47 then byte 46 else c) }
+      data.add128 t ".main"
+      return
+    }
+    i = i + 1
+  }
+}
+
+fn ends s str, tail str -> bool = s.len >= tail.len && data.same s[s.len - tail.len..s.len] tail
+
+-- The cells' answer done: the rows that came are the table, this one
+-- machine's.
+fn cells result int = {
+  if result < 0 then return
+  arrived (data.cellsstate != data.Filled)
+  for i in 0..nfresh { data.cells[i] = fresh[i] }
+  data.ncells = nfresh
+  data.cellsstate = data.Filled
+  if data.acting >= 0 && !data.actout then data.acting = -1
+}
+
+-- The cell whose page the cells that came bring (data.showcell): the
+-- run's when it is among them, with the keys when it is a client, else
+-- a client no row of the table had, by its id and its incarnation, so
+-- that a slot used again, by another program or the same, is new; none
+-- from the first record, at Home's start.
+fn arrived first bool = {
+  for i in 0..nfresh {
+    if fresh[i].id == data.runcell then {
+      data.showcell = data.runcell
+      data.givekeys = fresh[i].client
+      data.runcell = -1
+      return
+    }
+  }
+  data.runcell = -1
+  if first then return
+  for i in 0..nfresh {
+    if fresh[i].client && !fresh[i].home then {
+      var known = false
+      for o in 0..data.ncells {
+        if data.cells[o].id == fresh[i].id && data.cells[o].incarnation == fresh[i].incarnation then known = true
+      }
+      if !known then {
+        data.showcell = fresh[i].id
+        data.givekeys = false
+      }
+    }
+  }
+}
+
+-- A CAP: a row of the capabilities, its kind and rights in words.
+fn capability c std.gateway.Cap = {
+  if nfreshcaps == 64 then return
+  var row = data.Capability { handle = int c.slot }
+  data.add (ref row.kind) (objectkind c.kind)
+  rights (ref row.rights) c.rights
+  freshcaps[nfreshcaps] = row
+  nfreshcaps = nfreshcaps + 1
+}
+
+-- An object's kind in a word (cell/sys.h, SYS_OBJ_*).
+fn objectkind k u32 -> str = if k == 1 then "Memory" else if k == 2 then "Channel" else if k == 3 then "Space" else if k == 4 then "Display" else if k == 5 then "Input" else if k == 6 then "System" else if k == 7 then "Cell" else "?"
+
+-- Rights in words (cell/sys.h, SYS_RIGHT_*): "Read + Write".
+fn rights t ref buffer 64 byte, r u32 = {
+  if r & 1 != 0 then right t "Read"
+  if r & 2 != 0 then right t "Write"
+  if r & 4 != 0 then right t "Send"
+  if r & 8 != 0 then right t "Receive"
+}
+
+fn right t ref buffer 64 byte, word str = {
+  if t.len > 0 then data.add t " + "
+  data.add t word
+}
+
+-- The capabilities' answer done: the table of cell id's page, if its page
+-- is still the one shown.
+fn caps id int, result int = {
+  if result < 0 || data.cellof != id then return
+  for i in 0..nfreshcaps { data.caps[i] = freshcaps[i] }
+  data.ncaps = nfreshcaps
+}
+
+-- A stop's answer: refused, a line under the toolbar, std.gateway.ROLE
+-- init's answer to a role of the root and anything else sv's to a cell
+-- not running. Done, the cells asked again, whose answer takes its row
+-- away.
+fn stopped id int, result int = if result < 0 then data.refused id (result == std.gateway.ROLE) else data.acted id
+
+-- A pause's or a resume's answer: refused, the same; done, or so already,
+-- the cells asked again, whose answer says the cell's state.
+fn paused id int, result int = if result < 0 then data.refused id (result == std.gateway.ROLE) else data.acted id
+
+-- ---- The texts ----
+--
+-- What each source operation prints, the format Home reads; the text is
+-- the contract, so each reader names the function in lang/ that writes it.
+
+-- The line of t that starts at s ends at the index this returns, its
+-- "\n"'s or t's end.
+fn lineend t str, s int -> int = {
+  var e = s
+  while e < t.len && t[e] != 10 { e = e + 1 }
+  e
+}
+
+fn starts t str, head str -> bool = t.len >= head.len && data.same t[0..head.len] head
+
+-- The end of the word of t that starts at s, its space's index or t's end.
+fn wordend t str, s int -> int = {
+  var e = s
+  while e < t.len && t[e] != 32 { e = e + 1 }
+  e
+}
+
+-- Where "  -- " starts in t, the sentence of a list's line, or t's end.
+fn sentence t str -> int = {
+  var i = 0
+  while i + 5 <= t.len {
+    if data.same t[i..i + 5] "  -- " then return i
+    i = i + 1
+  }
+  t.len
+}
+
+-- A comment's line, "-- words" or "--", added to t: its words after a
+-- space, an empty one as a line's end.
+fn commentline t ref buffer 512 byte, line str = {
+  if line.len <= 3 then {
+    data.addtext t "\n"
+    return
+  }
+  if t.len > 0 && t[t.len - 1] != 10 then data.addtext t " "
+  data.addtext t line[3..line.len]
+}
+
+-- An entry's kind by the word its line starts with: a function, a
+-- persistent root, and as a type everything else, a type, a constant or
+-- a global.
+fn kindof word str -> data.EntryKind = if data.same word "fn" then data.Function else if data.same word "persist" then data.Persistent else data.TypeDef
+
+-- list's answer for the namespace named full, "" for the root. Its text is
+-- lang/fmt.c, fmt_list, after lang/graph.c, graph_list: the namespace's
+-- comment, its "-- " lines up to the first empty line; then a line per
+-- definition in its order, "<the text hash in 64 hex digits> <kind>
+-- <name> <what follows the name>", and "  -- <the first sentence of its
+-- comment>" when it has one, a free comment between definitions as its
+-- "-- " lines with an empty line either side; then after an empty line a
+-- line per namespace under it, "namespace <its full name>" and its
+-- sentence the same way. The namespaces go into the table first, then
+-- the definitions, so that a column shows what opens before what does
+-- not, as a list of folders does.
+fn listed full str, result int = {
+  var parent = data.ROOT
+  if full.len > 0 then {
+    parent = data.find full
+    if parent < 0 then return
+  }
+  if result != 0 then {
+    if parent == data.ROOT then {
+      data.rootlisted = data.Refused
+      data.rootproblem = buffer 512 byte
+      data.addtext (ref data.rootproblem) err
+    } else data.entries[parent].listed = data.Refused
+    return
+  }
+  var comment = buffer 512 byte
+  var top = true
+  var s = 0
+  while s < text.len {
+    let e = lineend text s
+    let line = text[s..e]
+    if line.len == 0 then top = false else if starts line "--" then {
+      if top then commentline (ref comment) line
+    } else {
+      top = false
+      if starts line "namespace " then namespace parent line[10..line.len]
+    }
+    s = e + 1
+  }
+  s = 0
+  while s < text.len {
+    let e = lineend text s
+    let line = text[s..e]
+    if line.len > 0 && !starts line "--" && !starts line "namespace " then definition parent line
+    s = e + 1
+  }
+  if parent == data.ROOT then data.rootlisted = data.Filled else {
+    data.entries[parent].listed = data.Filled
+    if comment.len > 0 then data.entries[parent].comment = comment
+  }
+}
+
+-- A definition's line of list's answer, an entry under parent.
+fn definition parent int, line str = {
+  if line.len < 67 || line[64] != 32 || !look.ishex line[0..64] then {
+    print "home: a line of list that is no definition's, dropped\n"
+    return
+  }
+  let hash = look.unhex line[0..64]
+  let head = line[65..line.len]
+  let k = sentence head
+  let w = wordend head 0
+  let n = wordend head (look.min k (w + 1))
+  let i = entry parent (kindof head[0..w]) head[look.min k (w + 1)..look.min k n] head[look.min k (n + 1)..k] head[look.min head.len (k + 5)..head.len]
+  if i >= 0 then {
+    let b = look.base58 hash[0..32]
+    data.add (ref data.entries[i].source) b
+  }
+}
+
+-- A namespace's line of list's answer, its full name and its sentence: an
+-- entry under parent named by the full name's last part.
+fn namespace parent int, rest str = {
+  let k = sentence rest
+  let full = rest[0..k]
+  var s = full.len
+  while s > 0 && full[s - 1] != 46 { s = s - 1 }
+  let i = entry parent (if data.isprogram full then data.Program else data.Namespace) full[s..full.len] "" rest[look.min rest.len (k + 5)..rest.len]
+  if i >= 0 then data.entries[i].listed = data.Unasked
+}
+
+-- An entry put into the table: its index, or -1 when the table is full.
+fn entry parent int, kind data.EntryKind, name str, sig str, about str -> int = {
+  let i = data.nentries
+  if i == 1024 then {
+    print "home: the table of the source graph's entries is full\n"
+    return -1
+  }
+  data.entries[i] = data.Entry { parent = parent, kind = kind }
+  data.add (ref data.entries[i].name) name
+  data.add (ref data.entries[i].sig) sig
+  data.addtext (ref data.entries[i].comment) about
+  data.nentries = i + 1
+  i
+}
+
+-- show's answer for the node shown. Its text is lang/read.c, read_show:
+-- the definition as lang/fmt.c, fmt_shown lays it out at the columns asked, its
+-- comment's "-- " lines and then its text, which has no empty line; then
+-- for each definition it refers to, after an empty line or, for one
+-- without a comment after one without, directly, that one's comment's
+-- lines and its head with its full name, "<kind> <full name> ...", laid
+-- out at the columns asked like the definition: a head's lines after its
+-- first begin with a space. A text asked again at other columns takes the
+-- place of the one shown, and its edges, the same, are there already.
+fn readshow t str = {
+  data.nodecomment = buffer 512 byte
+  data.nodetext = buffer 16384 byte
+  var known = false
+  for r in 0..data.nrefs { if data.refs[r].dir == data.RefersTo then known = true }
+  var s = 0
+  var body = true
+  while s < t.len {
+    let e = lineend t s
+    let line = t[s..e]
+    s = e + 1
+    if body then {
+      if line.len == 0 then body = false else if data.nodetext.len == 0 && starts line "--" then commentline (ref data.nodecomment) line else {
+        for c in line { if data.nodetext.len < 16383 then push data.nodetext c }
+        if data.nodetext.len < 16384 then push data.nodetext 10
+      }
+    } else if !known && line.len > 0 && line[0] != 32 && !starts line "--" then {
+      let w = wordend line 0
+      let n = wordend line (look.min line.len (w + 1))
+      edge data.RefersTo (kindof line[0..w]) line[look.min line.len (w + 1)..n]
+    }
+  }
+}
+
+-- find's answer for the node full names. Its text is lang/read.c,
+-- read_find: each definition whose full name is the name or ends in it,
+-- its head with its full name, "<kind> <full name> ...", or "variant
+-- <full name> of <its enum>", and under each the places that refer to it
+-- (place), "  <the referring definition's full name>:<statement>", a
+-- definition once a statement. The places under the node's own head are
+-- its Referred to by, each definition once.
+fn readfind full str, t str = {
+  var mine = false
+  var s = 0
+  while s < t.len {
+    let e = lineend t s
+    let line = t[s..e]
+    s = e + 1
+    if starts line "  " then {
+      if mine then {
+        var c = line.len
+        while c > 2 && line[c - 1] != 58 { c = c - 1 }
+        let by = line[2..look.max 2 (c - 1)]
+        if !hasedge data.ReferredBy by then {
+          let q = data.find by
+          edge data.ReferredBy (if q >= 0 then data.entries[q].kind else data.Function) by
+        }
+      }
+    } else if line.len > 0 then {
+      let w = wordend line 0
+      let n = wordend line (look.min line.len (w + 1))
+      mine = data.same line[look.min line.len (w + 1)..n] full
+    }
+  }
+}
+
+fn hasedge dir data.Direction, name str -> bool = {
+  for r in 0..data.nrefs {
+    if data.refs[r].dir == dir && data.same data.refs[r].name name then return true
+  }
+  false
+}
+
+fn edge dir data.Direction, kind data.EntryKind, name str = {
+  if data.nrefs == 64 || name.len == 0 then return
+  data.refs[data.nrefs] = data.Ref { dir = dir, kind = kind }
+  data.add128 (ref data.refs[data.nrefs].name) name
+  data.nrefs = data.nrefs + 1
+}
+
+-- Each installed binary has a historical and a current source namespace. Its
+-- historical namespace after "apps." is also the basename used for its store.
+fn bootprogram n int -> str = {
+  if n == 0 then return "apps.home"
+  if n == 1 then return "sys.home"
+  if n == 2 then return "apps.compositor"
+  if n == 3 then return "sys.compositor"
+  if n == 4 then return "apps.gardenap"
+  if n == 5 then return "sys.ap"
+  if n == 6 then return "apps.quicprovider"
+  "sys.quic"
+}
+
+-- Keep just the name at the start of each function header in find main's
+-- streamed reply. References can fill many records. A qualified name fits
+-- in 600 bytes (eight namespace words and a definition, each at most 64).
+global mainhead buffer 600 byte = buffer 600 byte
+
+-- The eight boot namespaces have reserved places so Show Source still works
+-- when the source browser's general program list fills up.
+global installed u32 = 0
+
+fn mainbytes chunk str = {
+  for c in chunk {
+    if c == 10 then {
+      if starts mainhead "fn " then {
+        let name = mainhead[3..wordend mainhead 3]
+        if name.len > 5 && ends name ".main" then keepmain name[0..name.len - 5]
+      }
+      mainhead = buffer 600 byte
+    } else if mainhead.len < 600 then push mainhead c
+  }
+}
+
+fn keepmain name str = {
+  for i in 0..8 {
+    if data.same name (bootprogram i) then {
+      installed = installed | u32 1 << u32 i
+      return
+    }
+  }
+  if text.len + name.len + 1 <= data.ORDINARY_PROGRAM_BYTES then {
+    for c in name { push text c }
+    push text 10
+  }
+}
+
+-- Publish a successful reply for the displayed ref. The caller refreshes
+-- cell links even for a ref with no main functions.
+fn readmains = {
+  data.programs = buffer data.PROGRAM_BYTES byte
+  for i in 0..8 { if installed & u32 1 << u32 i != 0 then data.addprogram (bootprogram i) }
+  var s = 0
+  while s < text.len {
+    let e = lineend text s
+    data.addprogram text[s..e]
+    s = e + 1
+  }
+}
+
+-- hash's answer for the definition full names. Its text is lang/hash.c,
+-- hash_print: "<the text hash> <the code hash> <name>", each hash 64 hex
+-- digits, the code hash "-" for a template, which has none. The code hash
+-- of a function is its program's.
+fn readhash full str, t str = {
+  let i = data.find full
+  if i < 0 || t.len < 130 || t[64] != 32 || !look.ishex t[65..129] then return
+  let code = look.unhex t[65..129]
+  data.entries[i].program = buffer 64 byte
+  let b = look.base58 code[0..32]
+  data.add (ref data.entries[i].program) b
+}
+
+-- ---- A thread's changes ----
+
+-- Whether the source graph said that the ref asked of does not exist:
+-- lang/graph.c's refusal of a where that names nothing, "no session, ref
+-- or commit is named thread-3", status 2.
+fn noref -> bool = has err "no session, ref or commit is named"
+
+fn has s str, part str -> bool = {
+  var i = 0
+  while i + part.len <= s.len {
+    if data.same s[i..i + part.len] part then return true
+    i = i + 1
+  }
+  false
+}
+
+-- diff's answer for thread t, main against its ref. Its text is
+-- lang/graph.c's diff: a line a full name that differs, "+ name" for one
+-- the ref has and main has not, "- name" for one main has and the ref has
+-- not, "~ name" for one both hold otherwise; and "~ namespace <full
+-- name>" for a namespace whose definitions agree and whose comment or
+-- order differ, the root's as "~ namespace (the root)", which is listed
+-- under data.ROOTNAME, since it is a change that Merge lands though no
+-- row of the columns is the root. A thread's session is asked first
+-- (data.wantchanges): open, its changes are the thread's and the source is
+-- read there; not open, which lang says as of a ref, its ref is asked
+-- next, or, while the queue has no room for that, the thread's changes
+-- are asked anew at a later description. A ref that does not exist is no
+-- changes, and the source is read at main.
+fn diffed t int, other str, result int = {
+  if t < 0 || t >= data.threads.len then return
+  let session = data.same other (data.sessionname t) && other.len > 0
+  if session && result != 0 && noref () then {
+    data.hassession[t] = false
+    let r = data.refname t
+    if !offer AskDiff t "" "main" r then data.diffs[t] = data.Unasked
+    return
+  }
+  data.dropchanges t
+  if result == 0 then {
+    if session then data.hassession[t] = true else data.hasref[t] = true
+    var s = 0
+    while s < text.len {
+      let e = lineend text s
+      let line = text[s..e]
+      s = e + 1
+      if line.len > 2 && line[1] == 32 then {
+        let mark = line[0]
+        let name = line[2..line.len]
+        if mark == 126 && starts name "namespace " then {
+          let space = name[10..name.len]
+          data.change t data.Namespace (if data.same space "(the root)" then data.ROOTNAME else space) 0 0 false false
+        } else if mark == 43 || mark == 45 || mark == 126 then data.change t None name 0 0 (mark == 43) (mark == 45)
+      }
+    }
+    data.diffs[t] = data.Filled
+  } else if noref () then {
+    data.hasref[t] = false
+    data.diffs[t] = data.Filled
+  } else data.diffs[t] = data.Refused
+}
+
+-- The comparison's answer for thread t, its ref against its session, the
+-- same text as diffed's: no line, and the session holds nothing its ref
+-- does not; a line, or a ref that does not exist, and it holds edits
+-- that no commit of the ref has. Dropped when the graph changed since it
+-- was asked (data.rediff).
+fn compared t int, result int = {
+  if t < 0 || t >= data.threads.len || data.compared[t] != data.Asked then return
+  if result == 0 || noref () then {
+    data.uncommitted[t] = result != 0 || text.len > 0
+    data.compared[t] = data.Filled
+  } else data.compared[t] = data.Refused
+}
+
+-- merge's answer for thread t, its ref into main, or for STABLE, main
+-- into stable (Promote). Done: every thread's changes and the source are
+-- asked again, since main moved, and the thread lands once the graph's
+-- answers say that its session holds nothing its ref did not
+-- (data.landings): one whose session gained edits while its Merge waited
+-- in the queue stays open, what its ref had on main, its page saying
+-- that edits are uncommitted. A merge that needs
+-- a person, or one refused otherwise, leaves the thread open with a note
+-- that says so; a Promote refused says so on main's page.
+fn merged t int, result int = {
+  if t < 0 || t >= data.threads.len then return
+  data.mergenote = buffer 128 byte
+  if result == 0 then {
+    for k in 0..data.threads.len { data.rediff k }
+    if t != data.STABLE then data.landwait[t] = true
+    data.listedat = buffer 64 byte
+    return
+  }
+  var note = buffer 512 byte
+  if t == data.STABLE then data.addtext (ref note) "Not promoted: " else data.addtext (ref note) "Not merged into main: "
+  if has err "not clean" then data.addtext (ref note) "main and this thread changed the same definitions, or what they make together does not check. That needs a person." else if err.len > 0 then data.addtext (ref note) err[0..lineend err 0] else data.addtext (ref note) "the source graph refused it."
+  if t == data.STABLE then data.add128 (ref data.mergenote) note else if data.post t data.Note 0 "Home" note then data.save ()
+}

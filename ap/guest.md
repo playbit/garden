@@ -1,6 +1,6 @@
 # Garden AP client
 
-The milestone 13 source owner and AP cell share one conversation at a time.
+The milestone 13 source owner and the `sys.ap` client share one conversation at a time.
 The source owner keeps the graph, verified cache and pins. The AP cell
 keeps the Playbit credential, selects peers, and authenticates and encrypts
 messages. It speaks [garden-ap/1](protocol.md) over the

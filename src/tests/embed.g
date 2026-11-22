@@ -3,9 +3,9 @@
 -- as the home, home=, beside tests/clicker as cell 2 and tests.clicker as
 -- cell 3, which the home has the whole display beside and which are drawn
 -- only where it shows them: a box of 680 by 480 at 280, 40 shows cell 2
--- and gives it the keys without a click (ui.givekeys); the button Next at
+-- and gives it the keys without a click (std.ui.givekeys); the button Next at
 -- the top left shows cell 3 there instead, dimmed, and gives it the keys,
--- which come back to the home 1.6 s later (ui.takekeys); the next Next
+-- which come back to the home 1.6 s later (std.ui.takekeys); the next Next
 -- shows nothing. Two runs drew the same 13 pictures, the last
 -- 8ddbb88ae320b65a. tests/embed.input types a key and presses a rect of each
 -- clicker through the box, types a key the home hears, and presses where
@@ -34,17 +34,17 @@
 -- run: clicker: 5 pointer messages, 2 key messages; on: 11
 
 fn main = {
-  if let h = gateway.open () then {
-    var w = ui.windowon (clone h.out) (clone h.inbox)
+  if let h = std.gateway.open () then {
+    var w = std.ui.windowon (clone h.out) (clone h.inbox)
     step (ref w)
     loop {
-      if ui.due () then {
-        ui.frame (ref w) { screen () }
+      if std.ui.due () then {
+        std.ui.frame (ref w) { screen () }
         frames = frames + 1
         if frames == 1 then print "embed: on screen\n"
         if next then step (ref w)
         if state == 1 && !taken && ticks () - since >= hz () * 16 / 10 then {
-          ui.takekeys (ref w)
+          std.ui.takekeys (ref w)
           taken = true
           print "embed: the keys back to the home\n"
         }
@@ -52,8 +52,8 @@ fn main = {
           print "embed: done\n"
           exit 0
         }
-        ui.again ()
-      } else ui.handle (try recv w.inbox)
+        std.ui.again ()
+      } else std.ui.handle (try recv w.inbox)
     }
   } else panic "embed: FAILED: no home: run with home=<this cell>\n"
 }
@@ -77,38 +77,38 @@ global since int = 0
 global taken bool = false
 
 -- The next state, and the keys to what it shows.
-fn step w ref ui.Window = {
+fn step w ref std.ui.Window = {
   next = false
   state = state + 1
   since = ticks ()
   if state == 0 then {
-    ui.givekeys w CLICKER
+    std.ui.givekeys w CLICKER
     print "embed: showing cell 2, the keys to it\n"
   } else if state == 1 then {
-    ui.givekeys w GCLICKER
+    std.ui.givekeys w GCLICKER
     print "embed: showing cell 3 dimmed, the keys to it\n"
   } else print "embed: showing nothing\n"
-  ui.again ()
+  std.ui.again ()
 }
 
 -- A row: the sidebar with Next and what is shown, and the box.
 fn screen = {
-  let n = ui.keys ()
-  for i in 0..n { print "embed: key " ui.keycodes[i] "\n" }
-  ui.used n
-  ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER }
-  ui.open ui.Box { w = 240, h = ui.FILL, pad = 16, gap = 8 }
-  let p = ui.press 1 ui.Box { w = ui.FILL, h = 24, padx = 8, across = ui.Center, color = BUTTON }
-  ui.text "Next" INK
-  ui.close ()
+  let n = std.ui.keys ()
+  for i in 0..n { print "embed: key " std.ui.keycodes[i] "\n" }
+  std.ui.used n
+  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = std.ui.FILL, color = PAPER }
+  std.ui.open std.ui.Box { w = 240, h = std.ui.FILL, pad = 16, gap = 8 }
+  let p = std.ui.press 1 std.ui.Box { w = std.ui.FILL, h = 24, padx = 8, across = std.ui.Center, color = BUTTON }
+  std.ui.text "Next" INK
+  std.ui.close ()
   if p.clicked && state < 2 then {
     next = true
-    ui.again ()
+    std.ui.again ()
   }
-  ui.text (if state == 0 then "cell 2" else if state == 1 then "cell 3, dimmed" else "nothing") INK
-  ui.close ()
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 40 }
-  if state == 0 then ui.show CLICKER false ui.Box { w = 680, h = 480 } else if state == 1 then ui.show GCLICKER true ui.Box { w = 680, h = 480 }
-  ui.close ()
-  ui.close ()
+  std.ui.text (if state == 0 then "cell 2" else if state == 1 then "cell 3, dimmed" else "nothing") INK
+  std.ui.close ()
+  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, pad = 40 }
+  if state == 0 then std.ui.show CLICKER false std.ui.Box { w = 680, h = 480 } else if state == 1 then std.ui.show GCLICKER true std.ui.Box { w = 680, h = 480 }
+  std.ui.close ()
+  std.ui.close ()
 }

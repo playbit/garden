@@ -98,13 +98,13 @@ leaf used by the local AP.
 
 The G echo client takes the same address, name, ALPN and DER arguments
 as an AP client. The harness fills them in for each boot.
-[G client example](../src/tests/quicecho.g) · [G bindings](../src/quic.g) ·
+[G client example](../src/tests/quicecho.g) · [G bindings](../src/std/quic.g) ·
 [Dependency pins and licenses](../deps/quic/README.md) ·
 [Measured image, heap and transfer costs](measurements/quic-cell.md).
 
 ## Native G provider
 
-The G provider is `apps.quicprovider.main`. It receives the same service requests
+The G provider is `sys.quic.main`. It receives the same service requests
 and returns the same connection and stream capabilities as the temporary
 provider. Init delivers three typed handles at startup. In wire order these are SEND on UDP,
 RECV on UDP, and RECV on the service. The first handle also supplies
@@ -163,6 +163,6 @@ below 64 MiB. Qualify peak memory on the bulk peer and with four concurrent
 connections. These budgets and the method for reading the kernel's
 high-water mark are recorded in the [native measurements](measurements/quic-native.md).
 
-[Native transport](../src/quic/transport.g) · [Caller dispatch](../src/apps/quicprovider.g) ·
-[Packet protection](../src/quic/crypto.g) · [Handshake](../src/quic/handshake.g) ·
-[Recovery](../src/quic/recovery.g) · [Streams](../src/quic/streams.g).
+[Native transport](../src/std/quic/transport.g) · [Caller dispatch](../src/sys/quic.g) ·
+[Packet protection](../src/std/quic/crypto.g) · [Handshake](../src/std/quic/handshake.g) ·
+[Recovery](../src/std/quic/recovery.g) · [Streams](../src/std/quic/streams.g).

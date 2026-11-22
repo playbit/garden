@@ -1168,7 +1168,7 @@ four, with no new version: a line without it is read as before, an init
 from before it refuses a line that has it and an `sv` from before it
 makes no ring for one, so a root that pairs either with a GPU cell ends
 at its init's start. `home=` came after it the same way: it names the
-binary that is on screen when nothing else is (apps.home), which init
+binary that is on screen when nothing else is (sys.home), which init
 starts as a client of the compositor under the label `home`, so a line
 with it and no compositor is refused where a root is staged. It is no
 role of a test run's line, and it is watched as a role is: a home that
