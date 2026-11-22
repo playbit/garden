@@ -129,6 +129,7 @@ format-g: _build/lang
 	@if $(FORMAT); then echo "format .g"; NO_CLANG_FMT=1 bash tools/format.sh; fi
 
 clean:
+	umount _build/linux/src || true
 	rm -rf _build || trash _build
 
 # ---- the app language ----------------------------------------------------
