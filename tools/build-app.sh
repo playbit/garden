@@ -46,32 +46,48 @@ die() {
 }
 
 usage="apps/<name>.c, tests/<name>.c or a program, apps.<name>.main or tests.<name>.main"
+pinned=
+if [ "$#" -eq 4 ] && [ "$1" = --pinned ]; then
+  pinned=1
+  shift
+fi
 case $# in
 1) sdk= ;;
 3) sdk="$(cd "$(dirname "$0")" && pwd)" ;;
 *) die "usage: $0 <$usage>, or in a Garden.app's SDK $0 <program> <tree> <directory>" ;;
 esac
-case "$1" in
-apps/source.c)
-  die "apps/source.c links lang's library besides the runtime, which make builds it with: run make"
-  ;;
-apps/*.c | tests/*.c)
-  dir=${1%%/*}
-  name=${1#*/}
-  name=${name%.c}
-  program=
-  source=$1
-  binary=_build/$dir/$name.bin
-  ;;
-apps.*.main | tests.*.main)
-  dir=${1%%.*}
-  name=${1#*.}
-  name=${name%.main}
+if [ -n "$pinned" ]; then
+  # The source owner supplies the verified G entry point. Only the SDK
+  # sees it, as one compiler argument. The artifact name is chosen here.
+  case "$1" in
+  '' | *[!a-z0-9.]* | .* | *. | *..*) die "invalid pinned function name" ;;
+  esac
+  name=program
   program=$1
-  binary=_build/$dir/$name.g.bin
-  ;;
-*) name= ;;
-esac
+  binary=program.g.bin
+else
+  case "$1" in
+  apps/source.c)
+    die "apps/source.c links lang's library besides the runtime, which make builds it with: run make"
+    ;;
+  apps/*.c | tests/*.c)
+    dir=${1%%/*}
+    name=${1#*/}
+    name=${name%.c}
+    program=
+    source=$1
+    binary=_build/$dir/$name.bin
+    ;;
+  apps.*.main | tests.*.main)
+    dir=${1%%.*}
+    name=${1#*.}
+    name=${name%.main}
+    program=$1
+    binary=_build/$dir/$name.g.bin
+    ;;
+  *) name= ;;
+  esac
+fi
 case "$name" in
 '' | *[!A-Za-z0-9_]*) die "$1: not $usage" ;;
 esac

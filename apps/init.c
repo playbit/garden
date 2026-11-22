@@ -518,7 +518,10 @@ static void roles(void) {
         memset(binaries[source_cell].path, 0, sizeof binaries[source_cell].path);
         memcpy(binaries[source_cell].path, "source", 6);
     }
-    int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell, source_cell };
+    /* peer= may explicitly assign the port to the source owner. It is
+     * started once, with its regular gateway channel and the peer grant. */
+    int64_t plain_peer = peer_cell == source_cell ? NONE : peer_cell;
+    int64_t r[ROLES] = { compositor, gateway, plain_peer, replicator, gpu_cell, source_cell };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
             if (r[i] != NONE && r[i] == r[j]) {
@@ -714,6 +717,11 @@ static void start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
     start_binary(source_cell, 0, child); /* under source, which roles() made its path */
+    if (peer_cell == source_cell) {
+        tell_or_fail(source_end, SYS_BOOT_PEER, source_cell, 0, NULL, peer);
+        peer_cell = NONE;
+        peer = 0;
+    }
     say_cell(source_cell, "is the source cell: the source graph, its default store");
 }
 

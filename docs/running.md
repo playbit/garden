@@ -122,6 +122,75 @@ A boot with binaries is a test run. On a store with a staged root,
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
 fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary-cache-boot-and-the-way-back).
 
+### Share a program between two Gardens
+
+Run the full Pong acceptance from a built checkout on an Apple silicon Mac.
+
+```sh
+python3 tools/sharing/test-pong.py
+```
+
+The recipe creates two fresh named stores, authors both fixture versions,
+and gives the recipient just their source hashes. It cuts the byte link in
+the second pack, reconnects, and checks reuse on the edit. It halts the
+author and reboots the recipient with its own store and no peer port before
+building and starting both programs. It also checks the old authored commit,
+the recipient's existing main, and collection after pin removal. The
+printed store paths can be inspected after both VMs halt.
+
+For an existing program, use different instance names and start both Gardens
+with the following roles. Run the link in another terminal.
+
+```sh
+g=_build/garden
+for n in author friend; do
+  "$g" boot -n "$n" offscreen=1 service=0 gateway=0 source=1 peer=1 \
+    _build/apps/gateway.bin _build/apps/source.bin
+done
+"$g" link -w 60 author friend
+```
+
+In the first terminal, get the source hash from the author's graph. The
+recipient can start with the first field of that response alone.
+
+```sh
+g=_build/garden
+root=$("$g" src -n author hash main app.pong.main | awk '{print $1}')
+"$g" src -n author publish "$root"
+"$g" src -n friend add "$root"
+"$g" src -n friend status "$root"
+```
+
+`add` checks local storage first. Up to 16 distinct roots can be pinned.
+When all slots are occupied, `drop` a pin before adding another root.
+A remote fetch returns `fetching`; poll
+`status` until `installed`. After a disconnect, reconnect and repeat `add`.
+The counts are complete objects and encoded object bytes for the most
+recent attempt on that root. Time runs from GET to the last durable pack
+or installation. The counters start fresh on reboot.
+If a fetch cannot commit to disk, `status` reports `failed` with the
+counts through the last durable frame. Earlier pins remain available.
+After making room, repeat `add` to reuse the objects already committed.
+
+```sh
+"$g" halt -n author
+"$g" halt -n friend
+"$g" boot -n friend offscreen=1 service=0 gateway=0 source=1 \
+  _build/apps/gateway.bin _build/apps/source.bin
+"$g" run -n friend -w 3 "$root"
+"$g" src -n friend drop "$root"
+"$g" src -n friend collect
+"$g" halt -n friend
+```
+
+`build <source-hash>` and `run <source-hash>` export the installed closure
+from that instance into a private directory for the hash. The SDK compiles
+the function named by the verified root and writes `program.g.bin`; `run`
+pushes the bytes read under the build lock to init and starts its binary.
+The [wire contract](source-pack.md) includes both Pong exchanges. The
+[measurements](measurements/pong-source-link.md) give the encoded object
+bytes, wire bytes, and transfer times.
+
 ## Tests by subsystem
 
 A C test `tests/<name>.c` runs as `_build/tests/<name>.bin`. A G test

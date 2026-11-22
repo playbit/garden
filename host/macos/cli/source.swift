@@ -18,6 +18,8 @@ let sourceForms: [(op: String, words: String)] = [
     ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
     ("hash", "<where> <name>"), ("log", "<where>"), ("diff", "<where> <where>"),
     ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
+    ("publish", "<source-hash>"), ("add", "<source-hash>"), ("status", "<source-hash>"),
+    ("drop", "<source-hash>"), ("collect", ""),
 ]
 
 func sourceForm(_ op: String) -> String {
@@ -42,6 +44,12 @@ enum SourcePlan {
 func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> SourcePlan? {
     let after = w.count == 4 && w[2] == "after"
     switch op {
+    case "publish", "add", "status", "drop":
+        guard w.count == 1 else { return nil }
+        let hash = try parseHash(w[0])
+        let kinds = ["publish": SOURCE_PUBLISH, "add": SOURCE_ADD, "status": SOURCE_STATUS, "drop": SOURCE_DROP]
+        return .request(SourceRequest(kind: kinds[op]!, at: hashHex(hash[...])))
+    case "collect" where w.isEmpty: return .request(SourceRequest(kind: SOURCE_COLLECT))
     case "open" where w.count == 2: return .request(SourceRequest(kind: SOURCE_OPEN, session: w[1], at: w[0]))
     case "sessions" where w.isEmpty: return .request(SourceRequest(kind: SOURCE_SESSIONS))
     case "abort" where w.count == 1: return .request(SourceRequest(kind: SOURCE_ABORT, session: w[0]))
@@ -164,12 +172,12 @@ func mirrorImport(_ c: Connection, dir: String, base: [UInt8]?, text: [UInt8], f
 // empty, names that begin with "." left alone; then <directory>/.base, the
 // commit, 64 hexadecimal digits and a line feed, zeros for a session on
 // nothing. An export that fails writes nothing.
-func mirrorExport(_ c: Connection, at: String, dir: String, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
+func mirrorExport(_ c: Connection, at: String, dir: String, pinned: Bool = false, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     var files: [(path: String, bytes: [UInt8])] = []
     var seen = Set<String>()
     var again: String? = nil
     var commit: [UInt8]? = nil
-    let status = try sourceRequest(c, SourceRequest(kind: SOURCE_EXPORT, at: at), out: out, err: err,
+    let status = try sourceRequest(c, SourceRequest(kind: pinned ? SOURCE_PIN_TREE : SOURCE_EXPORT, at: at), out: out, err: err,
                                    file: { path, bytes in
                                        if files.last?.path == path { // the next piece of a long file
                                            files[files.count - 1].bytes += bytes
@@ -181,6 +189,10 @@ func mirrorExport(_ c: Connection, at: String, dir: String, out: ([UInt8]) -> Vo
                                    base: { commit = $0 })
     if status != 0 { return status }
     if let path = again { throw Failure("the export of \(at) sent \(path) twice, apart") }
+    if pinned {
+        _ = try mirrorWrite(dir, files, nil)
+        return 0
+    }
     guard let b = commit else { throw Failure("the export of \(at) ended without its BASE") }
     let r = try mirrorWrite(dir, files, b)
     let hash = hashHex(b[0..<32])
@@ -191,7 +203,7 @@ func mirrorExport(_ c: Connection, at: String, dir: String, out: ([UInt8]) -> Vo
 
 // The files and .base into the directory, as mirrorExport says: how many
 // files were written and how many removed.
-func mirrorWrite(_ dir: String, _ files: [(path: String, bytes: [UInt8])], _ base: [UInt8]) throws -> (written: Int, removed: Int) {
+func mirrorWrite(_ dir: String, _ files: [(path: String, bytes: [UInt8])], _ base: [UInt8]?) throws -> (written: Int, removed: Int) {
     func same(_ path: String, _ bytes: [UInt8]) -> Bool {
         guard let data = FileManager.default.contents(atPath: path) else { return false }
         return data.count == bytes.count && [UInt8](data) == bytes
@@ -242,8 +254,10 @@ func mirrorWrite(_ dir: String, _ files: [(path: String, bytes: [UInt8])], _ bas
     }
     // a directory that is empty now, the deepest first: rmdir refuses one that is not
     for d in dirs.dropFirst().reversed() { rmdir(d) }
-    let line = Array(hashHex(base[0..<32]).utf8) + [10]
-    if !same(dir + "/.base", line) { try write(dir + "/.base", line) }
+    if let base {
+        let line = Array(hashHex(base[0..<32]).utf8) + [10]
+        if !same(dir + "/.base", line) { try write(dir + "/.base", line) }
+    }
     return (written, removed)
 }
 

@@ -77,9 +77,9 @@ the goal's second statement, and is the last step.
    Both reach the same frame and system definitions. See the
    [Pong acceptance test](../lang/test/graph_test.c) and
    [object formats](store.md#the-source-graph).
-2. **Publish and fetch (planned).** The [sharing plan](sharing_plan.md)
-   starts Pong over `garden link`, the Garden AP with host clients, and the
-   `quic` cell against an echo server in parallel. Their joint acceptance
+2. **Publish and fetch.** [Pong over garden link](running.md#share-a-program-between-two-gardens)
+   implements the direct path. The [sharing plan](sharing_plan.md) adds
+   the AP client and the `quic` cell. Their joint acceptance
    is an interrupted fetch by main hash between two accounts, followed by
    an offline run in the recipient Garden.
 3. **Publish a symbol.** Advance an owned name only after its target is

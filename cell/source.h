@@ -55,7 +55,13 @@
 #define SOURCE_DIFF      19 /* where; other: the second where */
 #define SOURCE_EXPORT    20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
 #define SOURCE_APPS      21 /* where: the ref, whose head's app index is listed */
-#define SOURCE_KINDS     21
+#define SOURCE_PUBLISH   22 /* where: source hash, enable serving its verified closure */
+#define SOURCE_ADD       23 /* where: source hash, install locally or start a peer fetch */
+#define SOURCE_STATUS    24 /* where: source hash, installed/published/fetch state */
+#define SOURCE_DROP      25 /* where: source hash, remove pin and cancel pending fetch */
+#define SOURCE_COLLECT   26 /* collect unreachable source cache objects */
+#define SOURCE_PIN_TREE  27 /* where: installed hash; OUT logical name, FILE per namespace */
+#define SOURCE_KINDS     27
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's

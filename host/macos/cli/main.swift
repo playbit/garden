@@ -473,10 +473,10 @@ do {
         // ref or a session of the instance's graph when where is given.
         guard rest.count == 1 || rest.count == 2 else { throw Failure("garden build <app> [<where>]") }
         let r: BuildResult
-        if rest.count == 2 {
+        if rest.count == 2 || (try? parseHash(rest[0])) != nil {
             let c = try connect(instance)
             defer { close(c.fd) }
-            r = try buildAt(c, app: rest[0], at: rest[1])
+            r = try buildAt(c, app: rest[0], at: rest.count == 2 ? rest[1] : "main")
         } else if standalone {
             let c = try connect(instance)
             defer { close(c.fd) }

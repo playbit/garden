@@ -48,6 +48,7 @@
 #include <unistd.h>
 #include "lang/graph_in.h"
 #include "lang/mirror.h"
+#include "lang/share.h"
 
 #define CAPACITY  64u /* blocks of each store: 128 MiB */
 #define OPS       300u
@@ -1975,14 +1976,6 @@ static void meet_case(void) {
         "conflict on both sides, its resolution, the cap on a ref's name\n");
 }
 
-/* Milestone 13. The peer receives only the source hash of main. The test
- * transports individual objects directly between the two in-memory stores. */
-struct pong_def {
-    uint8_t hash[32];
-    char    name[80];
-    char    body[256];
-};
-
 static void source_hash(const char* where, const char* name, uint8_t hash[32]) {
     struct into buf = { serial_a, 0 };
     struct out  sink = { into_write, &buf };
@@ -2014,87 +2007,92 @@ static void child_hash(const uint8_t parent[32], const char* name, uint8_t hash[
     need(0, "missing child %s", name);
 }
 
-static void copy_object(struct graph* src, struct graph* dst, const uint8_t hash[32]) {
-    const uint8_t* bytes;
-    uint32_t       len;
-    uint8_t        actual[32];
-    need(graph_object_get(src, src->r0, hash, 0, &bytes, &len), "fetch source object");
-    memcpy(dst->def, bytes - 1, len + 1);
-    need(graph_object_put(dst, dst->def, len, actual) && !memcmp(actual, hash, 32), "verify copy");
+/* The transports are independent. Queue wire bytes and deliver on the next
+ * turn, as on the peer port. Only the receiver knows which hashes it lacks. */
+struct pong_link {
+    struct share_stream stream;
+    uint8_t             bytes[16384];
+    uint32_t            size;
+    struct share_peer*  to;
+};
+static struct share_peer      author, recipient;
+static struct pong_link       to_author, to_recipient;
+static struct share_inventory closure;
+static FILE*                  transcript;
+
+static int pong_send(void* arg, const uint8_t* frame, uint32_t size) {
+    struct pong_link* link = arg;
+    uint8_t           wire[SHARE_WIRE_MAX];
+    uint32_t          n = share_encode(frame, size, wire);
+    need(n && n <= sizeof link->bytes - link->size, "Pong wire queue fits");
+    memcpy(link->bytes + link->size, wire, n);
+    link->size += n;
+    if (transcript) {
+        fprintf(transcript, "%c ", link == &to_author ? '>' : '<');
+        for (uint32_t i = 0; i < size; i++)
+            fprintf(transcript, "%02x", frame[i]);
+        fputc('\n', transcript);
+    }
+    return 1;
 }
 
-/* Enumerate an acyclic Pong snapshot using only its stored edges. Optionally
- * copy it to a peer. Neither the namespace tree nor a symbol is available. */
-static uint32_t pong_walk(
-    struct graph* src, struct graph* dst, const uint8_t root[32], struct pong_def defs[8]) {
-    uint32_t count = 1;
-    memcpy(defs[0].hash, root, 32);
-    need(graph_begin(src), "read pinned Pong root");
-    if (dst) {
-        need(kvt_begin_write(&dst->t, 0, dst->now_ms) >= 0, "peer writer");
+static int pong_receive(void* arg, const uint8_t* frame, uint32_t size) {
+    need(share_frame(arg, frame, size), "valid Pong frame %u", frame[1]);
+    return 1;
+}
+
+static void deliver(struct pong_link* link, uint32_t n) {
+    need(n <= link->size, "queued wire bytes");
+    for (uint32_t i = 0; i < n; i++)
+        share_feed(&link->stream, link->bytes + i, 1, pong_receive, link->to);
+    memmove(link->bytes, link->bytes + n, link->size - n);
+    link->size -= n;
+}
+
+static int closed_link(void* arg, const uint8_t* frame, uint32_t size) {
+    (void)arg;
+    (void)frame;
+    (void)size;
+    return 0;
+}
+
+static void pong_transfer(uint64_t id, uint8_t root[32], int cut) {
+    need(share_fetch(&recipient, id, root), "request Pong by hash");
+    deliver(&to_author, to_author.size);
+    deliver(&to_recipient, to_recipient.size);
+    deliver(&to_author, to_author.size);
+    if (cut) {
+        uint32_t n = 1;
+        while (n < to_recipient.size && to_recipient.bytes[n] != 0xc0)
+            n++;
+        need(n + 20 < to_recipient.size, "cut inside second pack");
+        deliver(&to_recipient, n + 20);
+        /* The Mac can retain a suffix over reconnect. Leave only the last
+         * complete (now stale) END after the cut. */
+        memmove(to_recipient.bytes, to_recipient.bytes + to_recipient.size - 14, 14);
+        to_recipient.size = 14;
+    } else {
+        deliver(&to_recipient, to_recipient.size);
+        need(
+            !recipient.fetching && graph_begin(&gb) && share_pinned(&gb, root, SHARE_INSTALLED),
+            "installed");
+        graph_end(&gb, 0);
     }
-    for (uint32_t i = 0; i < count; i++) {
-        struct source_member m;
-        const uint8_t*       text;
-        uint32_t             len;
-        need(graph_source_member(src, defs[i].hash, &m) && m.name, "read named member");
-        need(graph_def_get(src, m.text, &text, &len), "read its text");
-        need(strlen(m.name) < sizeof defs[i].name && len < sizeof defs[i].body, "Pong text fits");
-        strcpy(defs[i].name, m.name);
-        memcpy(defs[i].body, text, len);
-        defs[i].body[len] = 0;
-        if (dst) {
-            copy_object(src, dst, defs[i].hash);
-            copy_object(src, dst, m.text);
-        }
-        const uint8_t* edge = m.edges;
-        for (uint32_t e = 0; e < m.count; e++) {
-            const char*          name = (const char*)edge;
-            const uint8_t*       target = edge + strlen(name) + 1;
-            struct source_member dep;
-            need(
-                graph_source_member(src, target, &dep) && !strcmp(name, dep.name),
-                "edge's logical name matches target");
-            uint32_t j = 0;
-            while (j < count && memcmp(defs[j].hash, target, 32)) {
-                j++;
-            }
-            if (j == count) {
-                need(count < 8, "Pong closure fits");
-                memcpy(defs[count++].hash, target, 32);
-            }
-            edge = target + 32;
-        }
-    }
-    graph_end(src, 0);
-    if (dst) {
-        need(kvt_commit(&dst->t, KV_WRITER) >= 0, "peer holds the closure");
-    }
-    return count;
+    dprintf(
+        err_fd,
+        "graphtest: Pong attempt %llu: %u objects, %u encoded object bytes\n",
+        (unsigned long long)id,
+        recipient.objects,
+        recipient.bytes);
 }
 
 static void pong_build(const uint8_t hash[32], const char* session, uint8_t result[32]) {
-    struct pong_def defs[8];
-    uint32_t        count = pong_walk(&gb, NULL, hash, defs);
-    need(count == 5, "only five reachable definitions");
-    char name[sizeof defs[0].name];
-    strcpy(name, defs[0].name);
-    expect(graph_open(&gb, session, "build"), 0, "open offline tree");
-    for (uint32_t i = 0; i < count; i++) {
-        char* dot = strrchr(defs[i].name, '.');
-        need(dot != NULL, "Pong definition belongs to a namespace");
-        *dot = 0;
-        expect(
-            graph_put(
-                &gb, "build", defs[i].name, defs[i].body, (uint32_t)strlen(defs[i].body), NULL),
-            0,
-            "materialize pinned text");
-    }
-    struct where w;
+    char name[DEF_STR_MAX];
     need(
-        graph_begin(&gb) && graph_where_get(&gb, "build", &w)
-            && graph_tree_read(&gb, w.root, 0) == 0,
-        "read offline build");
+        graph_begin(&gb) && share_pinned(&gb, hash, SHARE_INSTALLED)
+            && share_walk(&gb, hash, &closure, name) == SHARE_OK && closure.count == 10
+            && check_begin(gb.ck, &gb.u) == 0,
+        "read private offline closure");
     struct into buf = { serial_b, 0 };
     struct out  sink = { into_write, &buf };
     expect(run_program(gb.ck, gb.passes, name, 1, &sink), 0, "build offline Pong");
@@ -2107,7 +2105,6 @@ static void pong_build(const uint8_t hash[32], const char* session, uint8_t resu
         file && fwrite(serial_b, 1, buf.len, file) == buf.len && fclose(file) == 0,
         "save the offline build for the guest run");
     graph_end(&gb, 0);
-    expect(graph_abort(&gb, "build"), 0, "close offline tree");
 }
 
 static void pong_case(void) {
@@ -2123,6 +2120,17 @@ static void pong_case(void) {
     uint8_t key[32] = { 42 };
     garden_new(&kv_a, buf_a, &ga, key, 1);
     garden_new(&kv_b, buf_b, &gb, key, 2);
+    author = (struct share_peer){ .g = &ga, .send = pong_send, .arg = &to_recipient };
+    recipient = (struct share_peer){ .g = &gb, .send = pong_send, .arg = &to_author };
+    to_recipient.to = &recipient;
+    to_author.to = &author;
+    expect(graph_open(&gb, "main", "mine"), 0, "recipient session");
+    const char local[] = "fn local -> int = 17";
+    expect(graph_put(&gb, "mine", "", local, sizeof local - 1, NULL), 0, "recipient source");
+    expect(graph_commit(&gb, "mine", "Mine", ""), 0, "recipient main");
+    uint8_t authored[32], after[32];
+    need(graph_begin(&gb) && kvt_root_hash(&gb.t, gb.r0, authored) == 0, "authored root");
+    graph_end(&gb, 0);
     expect(graph_open(&ga, "main", "pong"), 0, "open Pong");
     for (uint32_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         expect(
@@ -2157,8 +2165,27 @@ static void pong_case(void) {
         child_hash(pong[v], "render", render[v]);
         child_hash(w.root, "sys", sys[v]);
         graph_end(&ga, 0);
-        struct pong_def entries[8];
-        need(pong_walk(&ga, &gb, main[v], entries) == 5, "transfer reachable objects");
+        need(
+            share_pin(&ga, main[v], SHARE_PUBLISHED, &closure) == SHARE_OK,
+            "publish verified root");
+        if (!v) {
+            pong_transfer(1, main[v], 1);
+            need(recipient.objects == 4, "four complete objects before cut");
+            uint32_t removed;
+            need(
+                share_collect(&gb, &closure, &removed) && !removed,
+                "pending inventory survives collection");
+            pong_transfer(2, main[v], 0);
+            need(recipient.objects == 6, "resume sends only the six missing payloads");
+            need(
+                share_drop(&recipient, main[v]) && share_collect(&gb, &closure, &removed)
+                    && removed == 10,
+                "cold cache");
+            transcript = fopen("_build/source-pack-v1.hex", "w");
+            need(transcript != NULL, "open wire fixture");
+        }
+        pong_transfer(3 + v, main[v], 0);
+        need(recipient.objects == (v ? 3u : 10u), "cold and edited counts");
     }
     need(
         memcmp(main[0], main[1], 32) && memcmp(input[0], input[1], 32)
@@ -2170,9 +2197,119 @@ static void pong_case(void) {
         "Pong changes and its render and system subtrees stay shared");
     source_hash(first, "app.pong.main", original);
     need(!memcmp(original, main[0], 32), "old namespace still pins original main");
+    need(fclose(transcript) == 0, "write codec fixture");
+    FILE* actual = fopen("_build/source-pack-v1.hex", "r");
+    FILE* expected = fopen("lang/test/source-pack-v1.hex", "r");
+    need(actual && expected, "read public codec fixture");
+    int ch;
+    do {
+        ch = fgetc(expected);
+        need(ch == fgetc(actual), "frame contract matches fixture");
+    } while (ch != EOF);
+    need(
+        !ferror(expected) && !ferror(actual) && !fclose(expected) && !fclose(actual),
+        "fixture read");
+    transcript = NULL;
     pong_build(main[1], "new", compiled[1]);
     pong_build(main[0], "old", compiled[0]);
+    /* Failed attempts leave previously installed pins intact. */
+    uint8_t bogus[32] = { 1 }, bad[64] = { 1, SHARE_OFFER };
+    need(share_fetch(&recipient, 5, bogus), "request absent root");
+    put64(bad + 2, 5);
+    put32(bad + SHARE_HEADER, 1);
+    memcpy(bad + SHARE_HEADER + 8, bogus, 32);
+    put32(bad + SHARE_HEADER + 40, KVT_VALUE_MAX + 1);
+    need(
+        !share_frame(&recipient, bad, SHARE_HEADER + 44) && !recipient.fetching,
+        "refuse over-limit object");
+    need(share_fetch(&recipient, 6, bogus), "fresh request");
+    put64(bad + 2, 6);
+    put32(bad + SHARE_HEADER + 40, 2);
+    need(share_frame(&recipient, bad, SHARE_HEADER + 44), "offer missing object");
+    bad[1] = SHARE_PACK;
+    put32(bad + SHARE_HEADER, 2);
+    bad[SHARE_HEADER + 4] = KIND_DEF;
+    bad[SHARE_HEADER + 5] = '\n';
+    need(
+        !share_frame(&recipient, bad, SHARE_HEADER + 6) && !recipient.fetching,
+        "refuse incorrect hash");
+    need(share_fetch(&recipient, 7, bogus), "retry after bad data");
+    put64(bad + 2, 7);
+    bad[1] = SHARE_END;
+    need(!share_frame(&recipient, bad, SHARE_HEADER), "refuse incomplete inventory");
+    need(graph_begin(&gb) && !share_pinned(&gb, bogus, SHARE_INSTALLED), "never installed");
+    graph_end(&gb, 0);
+    to_author.size = 0;
+    need(share_fetch(&recipient, 8, main[0]), "begin another attempt");
+    deliver(&to_author, to_author.size);
+    deliver(&to_recipient, to_recipient.size);
+    deliver(&to_author, to_author.size);
+    need(share_drop(&recipient, main[0]), "cancel after selection");
+    deliver(&to_recipient, to_recipient.size);
+    need(
+        graph_begin(&gb) && !share_pinned(&gb, main[0], SHARE_INSTALLED),
+        "queued end did not reinstall");
+    graph_end(&gb, 0);
+    recipient.send = closed_link;
+    need(!share_fetch(&recipient, 9, bogus) && !recipient.fetching, "failed send ends attempt");
+    recipient.send = pong_send;
+    need(share_fetch(&recipient, 10, bogus), "new fetch after send failure");
+    bad[0] = 2;
+    put64(bad + 2, 10);
+    need(
+        !share_frame(&recipient, bad, SHARE_HEADER) && !recipient.fetching,
+        "invalid response ends attempt");
+    to_author.size = 0;
+    need(share_fetch(&recipient, 11, main[1]), "request a published root");
+    deliver(&to_author, to_author.size);
+    deliver(&to_recipient, to_recipient.size);
+    need(share_drop(&author, main[1]), "withdraw publication after offer");
+    deliver(&to_author, to_author.size);
+    uint8_t refusal[SHARE_HEADER] = { 1, SHARE_REFUSED }, wire[SHARE_WIRE_MAX];
+    put64(refusal + 2, 11);
+    uint32_t n = share_encode(refusal, sizeof refusal, wire);
+    need(
+        to_recipient.size == n && !memcmp(wire, to_recipient.bytes, n)
+            && share_frame(&recipient, refusal, sizeof refusal) && !recipient.fetching,
+        "withdrawn offer ends the remote attempt with REFUSED");
+    to_recipient.size = 0;
+    need(share_fetch(&recipient, 12, main[0]), "receive old pin again");
+    deliver(&to_author, to_author.size);
+    deliver(&to_recipient, to_recipient.size);
+    deliver(&to_author, to_author.size);
+    need(
+        share_pin(&gb, main[0], SHARE_PUBLISHED, &closure) == SHARE_OK,
+        "publish cached root before END");
+    deliver(&to_recipient, to_recipient.size);
+    need(
+        graph_begin(&gb) && share_pinned(&gb, main[0], SHARE_INSTALLED)
+            && share_pinned(&gb, main[0], SHARE_PUBLISHED),
+        "both independent pins took");
+    graph_end(&gb, 0);
+    need(share_drop(&recipient, main[0]), "drop both pins");
+    /* A valid, unrelated object can satisfy its own advertised hash.
+     * The pending set still has to equal the closure of the requested root. */
+    struct share_inventory offered;
+    need(
+        graph_begin(&gb)
+            && share_walk(&gb, main[0], &offered, (char[DEF_STR_MAX]){ 0 }) == SHARE_OK,
+        "old graph");
+    graph_end(&gb, 0);
+    memcpy(offered.entries[offered.count++].hash, main[1], 32);
+    memcpy(recipient.root, main[0], 32);
+    need(
+        share_pending(&gb, &offered) && !share_install_received(&recipient),
+        "extra inventory entry cannot install a root");
+    uint32_t removed;
+    need(
+        share_drop(&recipient, main[0]) && share_collect(&gb, &closure, &removed) && removed == 3,
+        "remove only the old objects");
+    pong_build(main[1], "new", compiled[1]);
     need(memcmp(compiled[0], compiled[1], 32), "two offline builds emit different programs");
+    need(
+        graph_begin(&gb) && kvt_root_hash(&gb.t, gb.r0, after) == 0 && !memcmp(authored, after, 32),
+        "fetch, build, and collection preserve the entire authored tree");
+    graph_end(&gb, 0);
     dprintf(err_fd, "graphtest: both Pong roots built offline from their reachable source\n");
 }
 
@@ -2205,6 +2342,16 @@ static void recursive_source_case(void) {
             "both recursive references resolve within their shared group");
         graph_end(&ga, 0);
     }
+    const char prog[] = "fn main = { let p = P { v = 3 }\n exit p.v }";
+    expect(
+        graph_put(&ga, "cycle", "", prog, sizeof prog - 1, NULL),
+        0,
+        "root reaching a recursive group");
+    uint8_t root[32];
+    source_hash("cycle", "main", root);
+    need(
+        share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_OK && closure.count == 6,
+        "main and text, P selector, group and two texts, including Q reached only by name");
     expect(graph_place(&ga, "cycle", "P", "Q"), 0, "reorder recursive types");
     for (uint32_t i = 0; i < 2; i++) {
         source_hash("cycle", names[i], after);

@@ -80,7 +80,9 @@ flowchart LR
   finds the agent port, and gives init one end of a Channel, SEND and
   RECV, which init moves to the cell `peer=<cell>` names as its boot
   capability, the way two cells hold the boot Channel; the other end is
-  the port's, held by no cell.
+  the port's, held by no cell. When `peer=` names the `source=` cell,
+  init sends that endpoint to the source owner in a `SYS_BOOT_PEER`
+  message before giving the gateway its source channel.
   Bytes from the port become messages of up to `SYS_MSG_MAX` bytes; a
   message sent is written to the port whole; the port's buffer is the
   back-pressure. `sv` copies bytes and knows no frame. This is
@@ -230,7 +232,7 @@ end, since one session at a time is the rule.
 
 ## 5) In a cell
 
-- **The peer Channel** is the boot capability of the cell `peer=<cell>`
+- **For a plain binary**, the peer Channel is the boot capability of the cell `peer=<cell>`
   names: its end of a Channel whose other end is the peer port, with
   SEND and RECV, as a cell's end of the boot Channel to another cell is.
   Messages on it are bytes for `kvts_*_in`; `kvts_*_out` fills a buffer
@@ -389,12 +391,11 @@ What else was considered is in parentheses.
    since the store's format is the contract. (Reading it to mean "this
    store's root 0 syncs": a policy `sv` would then have to carry out.)
 
-10. **The peer Channel is the boot capability, not a boot message.** A
-    cell that syncs over the boot Channel to another cell syncs over the
-    peer Channel unchanged, and `cell/sys.h` gains nothing. (`SYS_BOOT_PEER`
-    on a boot endpoint, as the gateway's AGENT: a cell that is also a
-    client of the compositor or the gateway could then hold a peer too;
-    none does, and `sv` refuses the combination.)
+10. **A plain sync cell receives the peer Channel as its boot capability.**
+    A cell that syncs over the boot Channel to another cell can run unchanged.
+    The replicator and the [source owner](running.md#share-a-program-between-two-gardens)
+    also serve local callers, so init grants the port in a `SYS_BOOT_PEER`
+    message when their boot roles select it.
 11. **The store has an identity, and the replica id mixes it in.** Two
     Gardens running one binary derive one tree key from one store id,
     which is right, and would derive one replica id, which is not; the

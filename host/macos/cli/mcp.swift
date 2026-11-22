@@ -245,13 +245,14 @@ let tools: [Tool] = [
              + " With where, a ref or a session of the instance's source graph (a thread's, thread-2 or thread-2-work), the "
              + "program is built from the tree there, its work not committed included, written to a directory of garden's own, "
              + "and the binary goes beside it, under \(home)/at/<where>, where the next build at that where, of any instance, "
-             + "writes it again; garden_run builds so and starts the cell in one call, from the bytes its own build wrote.",
-         properties: ["app": prop("string", standalone ? "apps.<name>.main or tests.<name>.main, a program of the source graph"
+             + "writes it again; garden_run builds so and starts the cell in one call, from the bytes its own build wrote. "
+             + "Give an installed program’s full source hash alone to build its verified entry point.",
+         properties: ["app": prop("string", "An installed program’s full source hash, or " + (standalone ? "apps.<name>.main or tests.<name>.main, a program of the source graph"
                                   : "apps/<name>.c or tests/<name>.c, a C source relative to the repository, or "
-                                  + "apps.<name>.main or tests.<name>.main, a program of src/"),
+                                  + "apps.<name>.main or tests.<name>.main, a program of src/")),
                       "where": prop("string", "a ref or a session of the instance's source graph to build the program at"
-                                    + (graphOnly ? "; required here" : standalone ? "; main by default" : "; src/ without it"))],
-         required: graphOnly ? ["app", "where"] : ["app"], readOnly: false),
+                                    + (graphOnly ? "; required for a named program" : standalone ? "; main by default" : "; src/ without it"))],
+         required: ["app"], readOnly: false),
     Tool(name: "garden_run",
          description: "Run a program of the instance's source graph as it is at a ref or a session: built there as garden_build "
              + "with where builds it, pushed into the binary cache and started under the label <program>@<where>, which names "
@@ -260,7 +261,7 @@ let tools: [Tool] = [
              + "goes to the whole display, and the desktop tiles its clients), look with garden_tree and garden_screenshot, read "
              + "its lines with garden_console, and end it with garden_stop. A program with persistent roots run again at the same "
              + "where while the last run's cell lives is refused with -7: garden_stop that cell first.",
-         properties: ["program": prop("string", "apps.<name>.main or tests.<name>.main"),
+         properties: ["program": prop("string", "apps.<name>.main, tests.<name>.main, or an installed program’s full source hash"),
                       "where": prop("string", "a ref or a session of the instance's source graph: a thread's ref, thread-2, or its session, thread-2-work; main by default"),
                       "client": prop("boolean", "a client of the compositor, with a tile to draw in; false by default"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
@@ -650,6 +651,15 @@ func buildByItself(_ c: Connection, app: String) throws -> BuildResult {
 // SDK is _build/sdk, which garden makes (repoSDK). The binary's path is
 // whole, so that a push reads it wherever garden runs.
 func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
+    if let hash = try? parseHash(app) {
+        guard at == "main" else { throw Failure("a pinned program is selected by its source hash alone") }
+        let root = hashHex(hash[...])
+        let base = home + "/pins/" + root
+        try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true,
+                                               attributes: [.posixPermissions: 0o700])
+        return try exportAndBuild(c, app: root, at: root, src: base + "/src", out: base,
+                                  script: standalone ? sdkBuildApp : try repoSDK(), pinned: true)
+    }
     guard let top = ["apps", "tests"].first(where: { app.hasPrefix($0 + ".") }) else {
         throw Failure("\(app): a build at a ref or a session is of a program of the instance's source graph, apps.<name>.main or tests.<name>.main")
     }
@@ -707,13 +717,14 @@ func runAt(_ c: Connection, program: String, at: String, client: Bool) throws ->
     let b = try buildAt(c, app: program, at: at)
     guard let bytes = b.contents else { throw Failure("the build of \(program) at \(at) kept no bytes of \(b.binary)") }
     let p = try push(c, bytes: bytes, binary: b.binary)
-    let s = try start(c, hash: p.hash, label: program + "@" + at, client: client, discard: false)
+    let label = (try? parseHash(program)).map { "source-" + hashHex($0[...]) } ?? (program + "@" + at)
+    let s = try start(c, hash: p.hash, label: label, client: client, discard: false)
     return (b, p, s)
 }
 
 // The tree at where exported into src and the program built from it into
 // out with script, the SDK's form of build-app.sh.
-func exportAndBuild(_ c: Connection, app: String, at point: String, src: String, out: String, script: String) throws -> BuildResult {
+func exportAndBuild(_ c: Connection, app: String, at point: String, src: String, out: String, script: String, pinned: Bool = false) throws -> BuildResult {
     let start = DispatchTime.now().uptimeNanoseconds
     // The directory's lock, flock's, which the kernel drops with the
     // descriptor however this process ends.
@@ -729,7 +740,7 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     // there, whose target is theirs. removeItem takes a link for itself,
     // its target left alone; a src.part a build cut short left goes first.
     try? FileManager.default.removeItem(atPath: part)
-    let status = try mirrorExport(c, at: point, dir: part, out: { said += $0 }, err: { wrong += $0 })
+    let status = try mirrorExport(c, at: point, dir: part, pinned: pinned, out: { said += $0 }, err: { wrong += $0 })
     if status != 0 {
         throw Failure("the export of \(point) into \(part) ended with status \(status):\n" + String(decoding: wrong, as: UTF8.self))
     }
@@ -737,7 +748,9 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     do { try FileManager.default.moveItem(atPath: part, toPath: src) } catch {
         throw Failure("cannot put the export of \(point) at \(src): \(error.localizedDescription)")
     }
-    let r = try runBuild(script, [app, src, out], app: app, in: home, said: "the SDK's build-app.sh")
+    let name = pinned ? String(decoding: said, as: UTF8.self) : app
+    let arguments = (pinned ? ["--pinned"] : []) + [name, src, out]
+    let r = try runBuild(script, arguments, app: name, in: home, said: "the SDK's build-app.sh")
     // the binary's bytes, read while the lock keeps another build from writing it again (runAt)
     let path = r.binary.hasPrefix("/") ? r.binary : home + "/" + r.binary
     guard let contents = FileManager.default.contents(atPath: path) else { throw Failure("\(path): cannot read the binary just built") }
@@ -1083,8 +1096,9 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     case "garden_build":
         guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c, tests/<name>.c, apps.<name>.main or tests.<name>.main") }
         let at = try a.string("where")
-        if at == nil && graphOnly { throw RPCError(-32602, "where: a ref or a session of the instance's source graph; this server builds nothing of the Mac's files") }
-        let r = try at.map { try buildAt(try connection(try a.instance), app: app, at: $0) }
+        let point = at ?? ((try? parseHash(app)) != nil ? "main" : nil)
+        if point == nil && graphOnly { throw RPCError(-32602, "where: a ref or a session for a named program of the instance's source graph") }
+        let r = try point.map { try buildAt(try connection(try a.instance), app: app, at: $0) }
             ?? (standalone ? try buildByItself(try connection(try a.instance), app: app) : try build(app: app))
         return ToolResult(lines: r.lines + [r.line], structured: ["binary": r.binary, "bytes": r.bytes, "ms": Int(r.ms), "lines": r.lines])
     case "garden_run":

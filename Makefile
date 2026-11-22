@@ -168,7 +168,7 @@ _build/graphtest: $(GRAPH_TEST) $(wildcard lang/*.h) $(LANG_LIB_H) Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
-_build/graphtest.ok: _build/graphtest
+_build/graphtest.ok: _build/graphtest lang/test/source-pack-v1.hex
 	@echo "test $<"
 	@$<
 	@touch $@

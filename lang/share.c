@@ -1,0 +1,392 @@
+/* Immutable closures and replica-local retention (docs/store.md). */
+#include <string.h>
+#include "lang/graph_in.h"
+#include "lang/share.h"
+
+#define PIN      'p'
+#define PENDING  'f'
+#define PINS_MAX 16u
+
+static void local_key(uint8_t key[33], uint8_t prefix, const uint8_t hash[32]) {
+    key[0] = prefix;
+    memcpy(key + 1, hash, 32);
+}
+
+int share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes) {
+    struct kvt_entry e;
+    uint8_t          key[33], actual[32];
+    local_key(key, KEY_OBJECT, hash);
+    int64_t n = kvt_get(&g->t, g->r0, key, sizeof key, &e);
+    if (n >= 0)
+        *bytes = e.value;
+    else if (n == KV_E_NOTFOUND)
+        n = kv_get(g->s, g->r1, key, sizeof key, bytes);
+    if (n == KV_E_NOTFOUND)
+        return 0;
+    if (n < 2 || n > KVT_VALUE_MAX)
+        return -1;
+    sha256(*bytes, (uint32_t)n, actual);
+    return memcmp(actual, hash, 32) ? -1 : (int)n;
+}
+
+struct walk {
+    const uint8_t*       objects[SHARE_OBJECTS];
+    struct source_member members[SHARE_OBJECTS];
+    int                  missing;
+};
+
+static int visit(struct graph* g, struct share_inventory* inv, const uint8_t hash[32]) {
+    struct walk* w = (void*)g->passes;
+    for (uint32_t i = 0; i < inv->count; i++)
+        if (!memcmp(inv->entries[i].hash, hash, 32))
+            return (int)i;
+    if (inv->count == SHARE_OBJECTS)
+        return -1;
+    uint32_t i = inv->count;
+    int      n = share_lookup(g, hash, &w->objects[i]);
+    if (n == 0)
+        w->missing = 1;
+    if (n <= 0 || (uint32_t)n > SHARE_BYTES - inv->bytes)
+        return -1;
+    memcpy(inv->entries[i].hash, hash, 32);
+    inv->entries[i].size = (uint32_t)n;
+    inv->bytes += (uint32_t)n;
+    inv->count++;
+    return (int)i;
+}
+
+/* An in-group edge has no physical selector. Recreate each member's
+ * identity for the compiler's binding check, without inventing an object
+ * to request. Every external edge, including a selector, is visited. */
+static int group(
+    struct graph*           g,
+    struct share_inventory* inv,
+    uint32_t                i,
+    int                     root_group,
+    uint32_t                index,
+    char                    name[DEF_STR_MAX]) {
+    struct walk*   w = (void*)g->passes;
+    const uint8_t* b = w->objects[i];
+    uint32_t       len = inv->entries[i].size;
+    if (len < 5)
+        return 0;
+    uint32_t count = get32(b + 1);
+    if (!count || count > SHARE_OBJECTS || (root_group && index >= count)
+        || !graph_group_read(b + 5, len - 5, count, w->members))
+        return 0;
+    if (root_group)
+        strcpy(name, w->members[index].name);
+    for (uint32_t j = 0; j < count; j++) {
+        struct source_member* m = &w->members[j];
+        int                   t = visit(g, inv, m->text);
+        if (t < 0 || w->objects[t][0] != KIND_DEF)
+            return 0;
+        const uint8_t* identity = inv->entries[i].hash;
+        uint8_t        selector[37] = { KIND_MEMBER }, hash[32];
+        if (count > 1) {
+            memcpy(selector + 1, identity, 32);
+            put32(selector + 33, j);
+            sha256(selector, sizeof selector, hash);
+            identity = hash;
+        }
+        if (!graph_model_member(g, m->name, identity, w->objects[t] + 1, inv->entries[t].size - 1))
+            return 0;
+        const uint8_t* edge = m->edges;
+        for (uint32_t e = 0; e < m->count; e++) {
+            edge += strlen((const char*)edge) + 1;
+            if (memcmp(edge, graph_zero_hash, 32) && visit(g, inv, edge) < 0)
+                return 0;
+            edge += 32;
+        }
+    }
+    return 1;
+}
+
+static int read_closure(
+    struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
+    struct walk* w = (void*)g->passes;
+    w->missing = 0;
+    inv->count = inv->bytes = 0;
+    graph_model_clear(g->m);
+    if (visit(g, inv, root) < 0)
+        return 0;
+    uint32_t root_group = 0, index = 0;
+    for (uint32_t i = 0; i < inv->count; i++) {
+        const uint8_t* b = w->objects[i];
+        uint32_t       len = inv->entries[i].size;
+        switch (*b) {
+            case KIND_DEF:
+                if (!i || b[len - 1] != '\n')
+                    return 0;
+                break;
+            case KIND_MEMBER: {
+                if (len != 37)
+                    return 0;
+                int k = visit(g, inv, b + 1);
+                if (k < 0 || w->objects[k][0] != KIND_GROUP || inv->entries[k].size < 5
+                    || get32(w->objects[k] + 1) < 2 || get32(b + 33) >= get32(w->objects[k] + 1))
+                    return 0;
+                if (!i) {
+                    root_group = (uint32_t)k;
+                    index = get32(b + 33);
+                }
+                break;
+            }
+            case KIND_GROUP:
+                if ((!i && (len < 5 || get32(b + 1) != 1))
+                    || !group(g, inv, i, i == root_group, index, name))
+                    return 0;
+                break;
+            default: return 0;
+        }
+    }
+    return 1;
+}
+
+enum share_result share_walk(
+    struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
+    if (!read_closure(g, root, inv, name))
+        return ((struct walk*)g->passes)->missing ? SHARE_MISSING : SHARE_ERROR;
+    if (graph_read_loaded(g, 0) != 0)
+        return SHARE_ERROR;
+    uint32_t d = names_full(g->ck, name);
+    return d && g->ck->defs[d].kind == D_FN && run_program(g->ck, g->passes, name, 1, NULL) == 0
+             ? SHARE_OK
+             : SHARE_ERROR;
+}
+
+/* Every mutation targets the plain map in root 1. The owner serializes
+ * operations and settles successful commits to the space. */
+static int finish(struct graph* g, int ok) {
+    if (!ok) {
+        kv_abort(g->s, KV_WRITER);
+        return 0;
+    }
+    if (kv_commit(g->s, KV_WRITER) < 0)
+        return 0;
+    g->changed = 1;
+    return 1;
+}
+
+static int pin_flags(struct graph* g, int64_t txn, const uint8_t root[32]) {
+    uint8_t        key[33];
+    const uint8_t* v;
+    local_key(key, PIN, root);
+    int64_t n = kv_get(g->s, txn, key, sizeof key, &v);
+    if (n == KV_E_NOTFOUND)
+        return 0;
+    return n == 1 && *v && *v <= 3 ? *v : -1;
+}
+
+int share_pinned(struct graph* g, const uint8_t root[32], enum share_pin flag) {
+    int f = pin_flags(g, g->r1, root);
+    return f > 0 && (f & flag);
+}
+
+static int clear_pending(struct graph* g, const uint8_t root[32]) {
+    const uint8_t* v;
+    uint8_t        key = PENDING;
+    int64_t        n = kv_get(g->s, KV_WRITER, &key, 1, &v);
+    if (n == KV_E_NOTFOUND)
+        return 1;
+    return n >= 32 && (memcmp(v, root, 32) || kv_del(g->s, KV_WRITER, &key, 1) == 0);
+}
+
+/* The pending hashes remain in the read snapshot while the local walk
+ * rebuilds its own inventory. Order may differ; both sets are unique. */
+static int matches_pending(struct graph* g, const struct share_inventory* inv) {
+    const uint8_t* hashes;
+    uint8_t        key = PENDING;
+    if (kv_get(g->s, g->r1, &key, 1, &hashes) != (int64_t)inv->count * 32)
+        return 0;
+    for (uint32_t i = 0; i < inv->count; i++) {
+        uint32_t j = 0;
+        while (j < inv->count && memcmp(inv->entries[i].hash, hashes + 32 * j, 32))
+            j++;
+        if (j == inv->count)
+            return 0;
+    }
+    return 1;
+}
+
+static enum share_result pin(
+    struct graph*           g,
+    const uint8_t           root[32],
+    enum share_pin          flag,
+    struct share_inventory* inv,
+    int                     received) {
+    enum share_result result = SHARE_ERROR;
+    char              name[DEF_STR_MAX];
+    uint8_t           key[33];
+    local_key(key, PIN, root);
+    int f = graph_begin(g) ? pin_flags(g, g->r1, root) : -1;
+    if (!f) {
+        struct kv_cursor c;
+        unsigned         pins = 0;
+        int64_t          r = kv_seek(g->s, g->r1, &c, key, 1);
+        while (r == 0 && c.key_len && *c.key == PIN) {
+            pins++;
+            r = kv_next(g->s, &c);
+        }
+        if (pins >= PINS_MAX) {
+            out_printf(g->err, "source: all %u source pin slots are in use\n", PINS_MAX);
+            f = -1;
+        } else if (r != 0 && r != KV_E_NOTFOUND)
+            f = -1;
+    }
+    if (f >= 0)
+        result = share_walk(g, root, inv, name);
+    if (received && result == SHARE_OK && !matches_pending(g, inv))
+        result = SHARE_ERROR;
+    graph_end(g, 0);
+    if (result != SHARE_OK)
+        return result;
+    if (kv_begin_write(g->s, 1) < 0)
+        return SHARE_ERROR;
+    uint8_t flags = (uint8_t)(f | flag);
+    int     ok = kv_put(g->s, KV_WRITER, key, sizeof key, &flags, 1) == 0
+              && (flag == SHARE_PUBLISHED || clear_pending(g, root));
+    return finish(g, ok) ? SHARE_OK : SHARE_ERROR;
+}
+
+enum share_result share_pin(
+    struct graph* g, const uint8_t root[32], enum share_pin flag, struct share_inventory* inv) {
+    return pin(g, root, flag, inv, 0);
+}
+
+int share_install_received(struct share_peer* p) {
+    return pin(p->g, p->root, SHARE_INSTALLED, &p->receive, 1) == SHARE_OK;
+}
+
+int share_drop(struct share_peer* p, const uint8_t root[32]) {
+    struct graph* g = p->g;
+    uint8_t       key[33];
+    local_key(key, PIN, root);
+    if (kv_begin_write(g->s, 1) < 0)
+        return 0;
+    int64_t r = kv_del(g->s, KV_WRITER, key, sizeof key);
+    if (!finish(g, (r == 0 || r == KV_E_NOTFOUND) && clear_pending(g, root)))
+        return 0;
+    if (!memcmp(p->root, root, 32))
+        p->fetching = 0;
+    return 1;
+}
+
+int share_pending(struct graph* g, const struct share_inventory* inv) {
+    uint8_t key = PENDING;
+    if (!inv->count || inv->count > SHARE_OBJECTS || kv_begin_write(g->s, 1) < 0)
+        return 0;
+    for (uint32_t i = 0; i < inv->count; i++)
+        memcpy(g->obj + 32 * i, inv->entries[i].hash, 32);
+    const uint8_t* old;
+    int64_t        previous = kv_get(g->s, KV_WRITER, &key, 1, &old);
+    if (!finish(
+            g,
+            (previous >= 0 || previous == KV_E_NOTFOUND)
+                && kv_put(g->s, KV_WRITER, &key, 1, g->obj, inv->count * 32) == 0))
+        return 0;
+    if (previous >= 0) {
+        /* Replacing a failed peer's inventory must also release objects
+         * it advertised outside the new set, before accepting more bytes. */
+        struct share_inventory work;
+        uint32_t               removed;
+        return share_collect(g, &work, &removed);
+    }
+    return 1;
+}
+
+int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, uint32_t size) {
+    uint8_t actual[32], key[33];
+    if (size < 2 || size > KVT_VALUE_MAX)
+        return 0;
+    switch (bytes[0]) {
+        case KIND_DEF:
+            if (bytes[size - 1] != '\n' || memchr(bytes + 1, 0, size - 1))
+                return 0;
+            break;
+        case KIND_MEMBER:
+            if (size != 37 || get32(bytes + 33) >= SHARE_OBJECTS)
+                return 0;
+            break;
+        case KIND_GROUP: {
+            if (size < 5)
+                return 0;
+            uint32_t count = get32(bytes + 1);
+            if (!count || count > SHARE_OBJECTS
+                || !graph_group_read(bytes + 5, size - 5, count, (void*)g->passes))
+                return 0;
+            break;
+        }
+        default: return 0;
+    }
+    sha256(bytes, size, actual);
+    if (memcmp(hash, actual, 32) || kv_begin_write(g->s, 1) < 0)
+        return 0;
+    local_key(key, KEY_OBJECT, hash);
+    return finish(g, kv_put(g->s, KV_WRITER, key, sizeof key, bytes, size) == 0);
+}
+
+/* Marks are private to the collector's uncommitted writer. A failed walk
+ * aborts the entire sweep. Readers still see the original map. */
+static int mark(struct graph* g, const uint8_t hash[32]) {
+    uint8_t        key[33];
+    const uint8_t* v;
+    local_key(key, KEY_OBJECT, hash);
+    int64_t n = kv_get(g->s, g->r1, key, sizeof key, &v);
+    if (n == KV_E_NOTFOUND)
+        return 1;
+    key[0] = 'M';
+    return n > 0 && kv_put(g->s, KV_WRITER, key, sizeof key, key, 1) == 0;
+}
+
+static int collect(struct graph* g, struct share_inventory* inv, uint32_t* removed) {
+    struct kv_cursor c;
+    uint8_t          key = PENDING;
+    const uint8_t*   pending;
+    int64_t          n = kv_get(g->s, g->r1, &key, 1, &pending);
+    if (n != KV_E_NOTFOUND) {
+        if (n <= 0 || n % 32 || n > SHARE_OBJECTS * 32)
+            return 0;
+        for (int64_t i = 0; i < n; i += 32)
+            if (!mark(g, pending + i))
+                return 0;
+    }
+    key = PIN;
+    int64_t r = kv_seek(g->s, g->r1, &c, &key, 1);
+    while (r == 0 && c.key_len && *c.key == PIN) {
+        char name[DEF_STR_MAX];
+        if (c.key_len != 33 || share_walk(g, c.key + 1, inv, name) != SHARE_OK)
+            return 0;
+        for (uint32_t i = 0; i < inv->count; i++)
+            if (!mark(g, inv->entries[i].hash))
+                return 0;
+        r = kv_next(g->s, &c);
+    }
+    if (r < 0 && r != KV_E_NOTFOUND)
+        return 0;
+    key = KEY_OBJECT;
+    r = kv_seek(g->s, g->r1, &c, &key, 1);
+    while (r == 0 && c.key_len && *c.key == KEY_OBJECT) {
+        if (c.key_len != 33)
+            return 0;
+        uint8_t m[33];
+        local_key(m, 'M', c.key + 1);
+        int64_t kept = kv_del(g->s, KV_WRITER, m, sizeof m);
+        if (kept == KV_E_NOTFOUND) {
+            if (kv_del(g->s, KV_WRITER, c.key, c.key_len) < 0)
+                return 0;
+            (*removed)++;
+        } else if (kept < 0)
+            return 0;
+        r = kv_next(g->s, &c);
+    }
+    return r == KV_E_NOTFOUND || r == 0;
+}
+int share_collect(struct graph* g, struct share_inventory* inv, uint32_t* removed) {
+    *removed = 0;
+    int ok = graph_begin(g) && kv_begin_write(g->s, 1) >= 0;
+    if (ok)
+        ok = finish(g, collect(g, inv, removed));
+    graph_end(g, 0);
+    return ok;
+}

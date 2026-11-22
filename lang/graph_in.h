@@ -96,6 +96,10 @@ struct source_member {
     const uint8_t* edges;
     uint32_t       count;
 };
+int graph_group_read(const uint8_t* p, uint32_t len, uint32_t count, struct source_member* members);
+int graph_model_member(
+    struct graph* g, const char* full, const uint8_t hash[32], const uint8_t* text, uint32_t len);
+int    graph_read_loaded(struct graph* g, int resolve);
 int    graph_source_member(struct graph* g, const uint8_t hash[32], struct source_member* member);
 size_t graph_source_bytes(void);
 void   graph_source_begin(struct graph* g);

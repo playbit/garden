@@ -22,7 +22,8 @@
 
 #include "cell/cell.h"
 #include "cell/source.h"
-#include "lang/graph.h"
+#include "lang/graph_in.h"
+#include "lang/share.h"
 #include "lang/out.h"
 
 _Static_assert(
@@ -58,6 +59,18 @@ static uint32_t     open_at;      /* the record being extended: its header's off
 static uint32_t     open_type;    /* its type, 0 for none */
 static int          serving;      /* a request is being served: the sinks are its answer's */
 static int          notice;       /* the replicator filled the store since the last meet */
+
+static int64_t                peer_port;
+static struct share_peer      peer;
+static struct share_stream    stream;
+static struct share_inventory closure;
+static uint64_t               started, elapsed;
+static int                    credit, fetch_failed;
+/* A multipart gateway reply may begin while the initial standing backlog
+ * is draining, or later with one pull outstanding. Keep those bytes in
+ * order until the graph readers close. */
+static uint8_t  deferred[SYS_CQ_ENTRIES * SYS_MSG_MAX];
+static uint32_t deferred_size;
 
 static void fail(const char* what) {
     SAY("source: FAILED: ");
@@ -206,6 +219,19 @@ static void sink_write(void* arg, const char* bytes, uint32_t len) {
 static struct out sink_out = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_OUT };
 static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 
+static int send_peer(void* arg, const uint8_t* frame, uint32_t size) {
+    (void)arg;
+    uint8_t  wire[SHARE_WIRE_MAX];
+    uint32_t n = share_encode(frame, size, wire);
+    for (uint32_t i = 0; i < n;) {
+        uint32_t step = n - i > SYS_MSG_MAX ? SYS_MSG_MAX : n - i;
+        if (cell_msg_send(peer_port, wire + i, step, NULL, 0, 0) != 0)
+            return 0;
+        i += step;
+    }
+    return n != 0;
+}
+
 /* ---- the store ---------------------------------------------------------- */
 
 /* After an operation that changed the store: the compaction rule, then
@@ -231,6 +257,46 @@ static int store_settle(const struct kv_stat* before) {
         return 2;
     }
     return 0;
+}
+
+static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
+    (void)arg;
+    struct kv* s = graph.s;
+    /* A frame appends KV pages, followed by at most one compaction into
+     * fresh pages. Nothing reuses the old roots' pages before settlement.
+     * Keep their meta page until that space commit succeeds (docs/kv.md 4). */
+    uint8_t meta[KV_PAGE_SIZE];
+    memcpy(meta, s->base, sizeof meta);
+    struct kv_stat before;
+    kv_stat(s, &before);
+    uint64_t fetching = peer.fetching;
+    uint32_t previous = peer.objects;
+    uint32_t bytes = peer.bytes;
+    int      ok = share_frame(&peer, frame, size);
+    if (store_settle(&before) != 0) {
+        memcpy(s->base, meta, sizeof meta);
+        /* Reopen also makes any blocks grown during the frame free again. */
+        if (kv_open(s, s->base, s->blocks, s->capacity, s->writable, s->host) != 0)
+            fail("invalid saved store meta page");
+        peer.fetching = 0;
+        peer.objects = previous;
+        peer.bytes = bytes;
+        ok = 0;
+    }
+    if (fetching && (previous != peer.objects || (ok && !peer.fetching && frame[1] == SHARE_END)))
+        elapsed = (cell_ticks() - started) * 1000000 / cell_ticks_per_second();
+    if (fetching && !peer.fetching) {
+        fetch_failed = !ok || frame[1] == SHARE_REFUSED;
+        out_printf(
+            &sink_out,
+            "source: fetch %s, %u objects, %u bytes, %llu us\n",
+            fetch_failed ? "failed" : "complete",
+            peer.objects,
+            peer.bytes,
+            (unsigned long long)elapsed);
+    } else if (!ok)
+        SAY("source: refused peer frame\n");
+    return ok;
 }
 
 /* The store made a graph's when it is new, else checked as one: before the
@@ -321,6 +387,11 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_DIFF] = F_WHERE | F_OTHER,
     [SOURCE_EXPORT] = F_WHERE,
     [SOURCE_APPS] = F_WHERE,
+    [SOURCE_PUBLISH] = F_WHERE,
+    [SOURCE_ADD] = F_WHERE,
+    [SOURCE_STATUS] = F_WHERE,
+    [SOURCE_DROP] = F_WHERE,
+    [SOURCE_PIN_TREE] = F_WHERE,
 };
 
 static int zero(const void* p, uint32_t n) {
@@ -477,6 +548,80 @@ static int export_file(void* arg, const char* path, const char* bytes, uint32_t 
     return 0;
 }
 
+static int shared_source(const struct source_request* q) {
+    struct graph* g = &graph;
+    uint8_t       root[32];
+    if (!graph_unhex(q->where, root)) {
+        out_put(g->err, "source: expected a full source hash\n");
+        return 2;
+    }
+    if (q->kind == SOURCE_PUBLISH)
+        return share_pin(g, root, SHARE_PUBLISHED, &closure) == SHARE_OK ? 0 : 2;
+    if (q->kind == SOURCE_DROP)
+        return share_drop(&peer, root) ? 0 : 2;
+    if (q->kind == SOURCE_ADD) {
+        peer.fetching = 0;
+        peer.objects = peer.bytes = 0;
+        elapsed = 0;
+        fetch_failed = 0;
+        memcpy(peer.root, root, 32);
+        enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
+        if (result == SHARE_OK) {
+            out_put(g->out, "installed locally\n");
+            return 0;
+        }
+        if (result != SHARE_MISSING) {
+            fetch_failed = 1;
+            out_put(g->err, "source: cannot install the program locally\n");
+            return 2;
+        }
+        if (!peer_port) {
+            out_put(g->err, "source: assign peer= to the source cell for a fetch\n");
+            return 2;
+        }
+        started = cell_ticks();
+        if (!share_fetch(&peer, started, root)) {
+            fetch_failed = 1;
+            out_put(g->err, "source: peer port refused the request\n");
+            return 2;
+        }
+        out_put(g->out, "fetching\n");
+        return 0;
+    }
+    if (!graph_begin(g))
+        return graph_end(g, 2);
+    int installed = share_pinned(g, root, SHARE_INSTALLED);
+    if (q->kind == SOURCE_STATUS) {
+        int         last = !memcmp(root, peer.root, 32);
+        const char* state =
+            installed               ? "installed"
+            : last && peer.fetching ? "fetching"
+            : last && fetch_failed  ? "failed"
+            : share_pinned(g, root, SHARE_PUBLISHED)
+                ? "published"
+                : "absent";
+        out_printf(
+            g->out,
+            "%s %u objects %u bytes %llu us\n",
+            state,
+            last ? peer.objects : 0,
+            last ? peer.bytes : 0,
+            (unsigned long long)(last ? elapsed : 0));
+        return graph_end(g, 0);
+    }
+    char name[DEF_STR_MAX];
+    if (!installed || share_walk(g, root, &closure, name) != SHARE_OK) {
+        out_put(g->err, "source: no verified installed program at this hash\n");
+        return graph_end(g, 2);
+    }
+    out_put(g->out, name);
+    for (uint32_t i = 0; i < g->u.file_count; i++) {
+        struct file* f = &g->u.files[i];
+        export_file(NULL, g->u.paths + f->path, g->u.src + f->src_off, f->src_len);
+    }
+    return graph_end(g, 0);
+}
+
 static int64_t run(const struct source_request* q) {
     struct graph* g = &graph;
     const char*   after = (q->flags & SOURCE_AFTER) != 0 ? q->other : NULL;
@@ -531,6 +676,18 @@ static int64_t run(const struct source_request* q) {
                 open_type = 0;
             }
             return status;
+        }
+        case SOURCE_PUBLISH:
+        case SOURCE_ADD:
+        case SOURCE_STATUS:
+        case SOURCE_DROP:
+        case SOURCE_PIN_TREE: return shared_source(q);
+        case SOURCE_COLLECT:  {
+            uint32_t removed;
+            if (!share_collect(g, &closure, &removed))
+                return 2;
+            out_printf(g->out, "%u cached objects collected\n", removed);
+            return 0;
         }
         case SOURCE_APPS: return graph_apps(g, q->where);
     }
@@ -591,6 +748,15 @@ static void wait_taken(void) {
             cell_event_done();
             continue;
         }
+        if (peer_port && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)peer_port) {
+            if (e->size > sizeof deferred - deferred_size)
+                fail("peer bytes exceeded outstanding credits");
+            memcpy(deferred + deferred_size, e->payload, e->size);
+            deferred_size += e->size;
+            credit = 0;
+            cell_event_done();
+            continue;
+        }
         if (e->kind == SYS_EVENT_COMMITTED || e->kind == SYS_EVENT_REVISION) {
             cell_event_done();
             continue;
@@ -626,13 +792,51 @@ void cell_main(const struct sys_boot_info* boot) {
     if (answers == NULL) {
         fail("the reply object");
     }
+    peer.g = &graph;
+    peer.send = send_peer;
     store_open();
     SAY("source: the source graph, for the gateway\n");
     for (;;) { /* Bound: the run's end ends the cell */
         if (notice) {
             meet();
         }
-        const struct sys_event* e = cell_event_wait();
+        if (deferred_size) {
+            share_feed(&stream, deferred, deferred_size, receive_peer, NULL);
+            deferred_size = 0;
+        }
+        /* Drain messages delivered while the peer endpoint was standing
+         * before issuing its first pull. A credit then accounts for exactly
+         * one message, including while a gateway reply is outstanding. */
+        const struct sys_event* e = cell_event_next();
+        if (e == NULL) {
+            if (peer_port && !credit) {
+                credit = 1;
+                cell_msg_recv(peer_port, 1);
+            }
+            e = cell_event_wait();
+        }
+        if (peer_port && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)peer_port) {
+            credit = 0;
+            memcpy(deferred, e->payload, e->size);
+            deferred_size = e->size;
+            cell_event_done();
+            continue;
+        }
+        if (!peer_port && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway
+            && e->size == sizeof(struct sys_boot_message) && e->ncaps == 1)
+        {
+            struct sys_boot_message m;
+            memcpy(&m, e->payload, sizeof m);
+            if (m.kind != SYS_BOOT_PEER)
+                fail("unexpected source boot grant");
+            peer_port = (int64_t)e->caps[0];
+            cell_event_done();
+            if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)peer_port, 0, 0, 0, 0, 0)
+                != 0)
+                fail("cannot switch the peer port to counted delivery");
+            SAY("source: peer port for source sharing\n");
+            continue;
+        }
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)cell_sync_endpoint()) {
             notice = 1;
             cell_event_done();

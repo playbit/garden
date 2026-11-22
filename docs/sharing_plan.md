@@ -3,13 +3,13 @@
 This step of milestone 13 succeeds when two people sign in with their Playbit accounts,
 one sends the source hash of Pong's main function, and the other adds and
 runs that exact program in Garden. The immutable references and offline
-compiler fixture shipped together. All three tracks below can start from
-that baseline. [PR #269](https://github.com/rsms/garden/pull/269) ·
+compiler fixture shipped together. The direct-link track now supplies the
+transfer frames for AP integration. [PR #269](https://github.com/rsms/garden/pull/269) ·
 [Sharing design](sharing.md) · [Project milestones](project.md#6-milestones-after-m0)
 
 | Track and kick-off prompt | First peer or test double | Deliverable for integration |
 | --- | --- | --- |
-| [Pong over garden link](../tools/sharing/pong.md) | Two named Gardens connected by the existing byte relay | A verified, resumable source transfer and offline launch |
+| [Pong over garden link (implemented)](running.md#share-a-program-between-two-gardens) | Two named Gardens connected by the existing byte relay | A verified, resumable source transfer and offline launch |
 | Garden access point | A local Garden AP and two host QUIC clients with test identities | An independently deployable relay, a public protocol and an AP client tested against it |
 | [The quic cell](../tools/sharing/quic.md) | A guest client and a standard host QUIC echo server | A certificate-verified, capability-based stream service, followed by its G implementation |
 
@@ -30,12 +30,12 @@ flowchart LR
   frames the byte stream. The AP client carries the same records in directed
   encrypted messages, splitting and reassembling bounded fragments when
   necessary. A lost conversation terminates the attempt. Resume starts a new
-  inventory. Publish the codec and fixture with the first transfer PR.
+  inventory. Use the [v1 frame contract and fixture](source-pack.md).
 - The AP track owns the public AP wire format and the peer envelope.
   Specify the ALPN/version, limits, order within a conversation, membership
   snapshot boundary and explicit gap behavior. Supply independent host
   test vectors for routing, source-hash topic derivation and encryption.
-  A host client can send synthetic payloads until the Pong codec lands.
+  The host client can replay the Pong frame fixture.
 - The QUIC track owns UDP access and the cell's connection and stream
   interface. Its first PR records the observable stream contract and tests
   it against an ordinary echo peer. The AP client can use a host QUIC library
@@ -44,37 +44,11 @@ flowchart LR
 
 ## Pong over garden link
 
-1. Factor the traversal exercised by `pong_case` into source-owned code.
-   Read from the authored graph plus a replica-local cache. Cover selectors,
-   recursive groups, shared dependencies and canonical text. Establish the
-   local cache keys and pin lifetime in the store documentation with the
-   implementation. Protect interrupted fetches and ensure a local collection
-   cannot tombstone a replicated object.
-2. Implement the inventory, missing bitmap and packed records. Exercise two
-   instances over `garden link` with the peer port explicitly assigned to
-   the transfer. The Mac bridge keeps the guest pipe open across socket
-   reconnects. Give each attempt a recoverable framing boundary and test
-   a cut mid-record, including stale bytes from the earlier attempt.
-   Existing replication users keep their peer-port behavior.
-   Accept a root only after a local walk and binding check. A truncated
-   object, incorrect hash, over-limit frame or interrupted transfer leaves
-   the installed roots usable.
-3. Materialize a private build tree from the pinned root on the recipient.
-   Reuse the Mac SDK build, init cache and start path. The fixture names
-   `app.pong.main`. Current CLI helpers accept `apps.*.main` and
-   `tests.*.main`. Carry the verified logical name through the build and
-   choose the output path locally. This track owns that adapter. The
-   dedicated G2 compiler port is a later improvement. [Existing build path](source_plan.md#g2-building-through-the-host)
-
-**Link acceptance.** Start with separate stores and only a root hash on the
-recipient. A cold fetch brings the five reachable definitions and their
-backing objects. Interrupt after some complete objects, reconnect, and count
-zero retransmitted *complete object payloads* already in the cache. Fetch
-the edited Pong and show reuse of the renderer and system definitions. Halt
-the author, restart the recipient, and run both pins (fixture exits 9 and
-10). Record bytes and time for cold, resumed and edited fetches. Removing
-one pin and collecting keeps the other runnable. The recipient's existing
-`main` continues to name the same commit.
+The [two-instance acceptance](../tools/sharing/test-pong.py) exercises
+a byte-stream cut, resume, reuse across edits, restart, offline launch,
+pin removal and collection. The [frame contract](source-pack.md) is the
+integration surface for the AP client. Builds use the verified source
+function name and the Mac SDK until the dedicated G2 compiler lands.
 
 ## Garden access point
 

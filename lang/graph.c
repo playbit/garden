@@ -878,6 +878,26 @@ static int split_name(struct graph* g, const char* full, char ns[PATH_BYTES], co
     return 1;
 }
 
+/* A member of a shared closure, placed by its verified logical name.
+ * graph_read_loaded checks the parsed text and recomputes its bindings. */
+int graph_model_member(
+    struct graph* g, const char* full, const uint8_t hash[32], const uint8_t* text, uint32_t len) {
+    char        ns[PATH_BYTES];
+    const char* name;
+    if (!split_name(g, full, ns, &name))
+        return 0;
+    uint32_t n = model_ns_path(g, ns, 1);
+    if (!n)
+        return 0;
+    uint32_t e = graph_model_entry_new(g, g->m, GE_DEF, name, (uint32_t)strlen(name), text, len);
+    if (!e)
+        return 0;
+    memcpy(g->m->e[e].source, hash, 32);
+    graph_model_append(g->m, n, e);
+    g->m->bound_defs++;
+    return 1;
+}
+
 static int has_dir(const struct graph_model* m, uint32_t n) {
     for (uint32_t c = 2; c < m->ns_count; c++) {
         if (m->ns[c].parent == n && !m->ns[c].gone) {
@@ -1399,7 +1419,7 @@ static int stored_unit(struct graph* g) {
     return 1;
 }
 
-static int read_loaded(struct graph* g, int resolve) {
+int graph_read_loaded(struct graph* g, int resolve) {
     if (!stored_unit(g)) {
         return 2;
     }
@@ -1438,7 +1458,7 @@ static int read_loaded(struct graph* g, int resolve) {
 }
 
 int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve) {
-    return model_load(g, root) ? read_loaded(g, resolve) : 2;
+    return model_load(g, root) ? graph_read_loaded(g, resolve) : 2;
 }
 
 /* The edited model read as a tree: refused, with nothing changed, when its
@@ -1838,7 +1858,7 @@ static int session_tree(struct graph* g, const char* session, struct session* s)
     }
     /* Earlier writers accepted full forms larger than a unit. An edit can
      * shorten such a session before the parser sees it. */
-    return g->m->bound_defs ? read_loaded(g, 1) : 0;
+    return g->m->bound_defs ? graph_read_loaded(g, 1) : 0;
 }
 
 /* The edited model as the session's tree. */
@@ -2792,7 +2812,8 @@ int graph_diff(struct graph* g, const char* a, const char* b) {
             break;
         }
         graph_model_clear(g->m);
-        if (!load_subtree(g, 1, roots[i], 1) || (g->m->bound_defs && read_loaded(g, 1) != 0)) {
+        if (!load_subtree(g, 1, roots[i], 1) || (g->m->bound_defs && graph_read_loaded(g, 1) != 0))
+        {
             return graph_end(g, 2);
         }
     }

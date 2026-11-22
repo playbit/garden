@@ -76,8 +76,8 @@ plan and the open questions.
 | an instance, a tree of cells | `sv`, init and `SPAWN`, on a Mac under Virtualization.framework | an instance on hardware: the Pi's milestone |
 | source and data are an account's | the replicator keeps every tree store of an instance, its source graph among them, in step with a second instance's ([kvr.md](kvr.md)), the two joined by `garden link` on one Mac | an account: nothing built knows one, or which instances are one's; a path between two machines |
 | source changed on one instance, its cell reloaded on another | a commit on either instance reaches the other's graph, and two commits made apart meet on one head ([source.md](source.md) 5) | building in an instance (G2); a running cell replaced by its new build (G3), here or on the other instance |
-| a global graph of immutable blobs named by content hash | the graph's objects are immutable and named by the SHA-256 of their bytes ([source.md](source.md) 4), in each instance's own store | a graph beyond the instances that are linked; an object fetched by its hash |
-| "Add by hash...", and an account's index | a cell started from the binary cache by a hash (`garden start`); the list of a tree's apps, derived in each instance ([source.md](source.md) 11) | both |
+| a global graph of immutable blobs named by content hash | linked instances fetch the reachable source objects of a published program and verify their SHA-256 hashes ([sharing.md](sharing.md)) | discovery beyond the direct link and range reads for large blobs |
+| "Add by hash...", and an account's index | `garden src add` pins a shared program by hash for offline builds and launches. Each instance derives its own app index ([source.md](source.md) 11) and starts cached binaries by hash (`garden start`). | an account-wide index |
 
 Where the documents on sync say "a Garden", "two Gardens" or "the other
 Garden", they mean an instance.
@@ -616,8 +616,8 @@ and global graph beyond today's linked instances.
     the vision asks beyond item 12, with the source-reference design and
     implementation in [source.md](source.md#sharing-source-by-hash).
     The [sharing design](sharing.md) covers local retention, peer transfer
-    and the Garden access point. Three tracks in the [plan](sharing_plan.md)
-    build on these existing parts.
+    and the Garden access point. The [plan](sharing_plan.md) connects the
+    direct-link implementation to the AP and QUIC tracks.
     - **Sync.** The replicator keeps every tree store of an instance in
       step with a second instance's, a store whose owner is not running
       among them ([docs/kvr.md](kvr.md)). It pairs two instances by a
@@ -626,10 +626,10 @@ and global graph beyond today's linked instances.
       bytes and hashed when it is read, so it can come from anywhere and
       be checked ([docs/source.md](source.md) 4). A program is named by
       its code hash, which covers all it reaches
-      ([docs/source.md](source.md) 3); a start takes the hash of a
-      binary's bytes today and a program's hash from source_plan.md G2.
-      Nothing fetches an object by its hash yet
-      ([docs/blobs.md](blobs.md)).
+      ([docs/source.md](source.md) 3). A second Garden can fetch a
+      published program by its full source hash over `garden link`.
+      It pins the verified closure locally and builds and runs it with
+      the author offline. [Two-instance recipe](running.md#share-a-program-between-two-gardens).
     - **A list of what can be started.** Each instance derives the apps
       of its tree into an index ([docs/source.md](source.md) 11), which
       a launcher is to read. An account's index, and what adding a hash

@@ -3,9 +3,10 @@
 **Design for milestone 13.** A person shares the source hash of
 `app.pong.main`. A second Garden obtains the G program that hash identifies,
 builds it, and runs it. Once added, it runs with the author offline. The
-definition objects and the two-version Pong fixture exist today. Network
-fetch, pins for fetched source, the Garden access point (AP), and the
-`quic` cell are proposed here. [Source identity](source.md#sharing-source-by-hash)
+direct-link path runs today, with a replica-local source cache and pins.
+The next tracks add the Garden access point (AP) and the `quic` cell.
+[Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
+[Frame contract and fixtures](source-pack.md) · [Source identity](source.md#sharing-source-by-hash)
 · [Implementation plan](sharing_plan.md)
 
 ## Follow one hash
@@ -29,7 +30,7 @@ sequenceDiagram
   L->>A: Deliver request
   A->>L: Inventory of reachable objects in batches
   L->>B: Deliver inventory
-  B->>L: Missing entries in each batch
+  B->>L: Missing entries in inventory order
   L->>A: Deliver selections
   A->>L: Stream selected objects packed together
   L->>B: Deliver bytes
@@ -60,7 +61,7 @@ one version of Pong preserves everything still reachable from another.
 
 **Packs on the wire.** The provider walks locally from the requested root
 and offers bounded batches of hashes and encoded sizes. The receiver returns
-a bitmap against each batch in its advertised order. The provider streams
+one bitmap after the last batch, in inventory order. The provider streams
 the selected objects as length-delimited records, with identity unambiguous
 from the batch and selection. Pipeline batches so graph depth does not cost
 a round trip per dependency. Check sizes before buffering and hash each

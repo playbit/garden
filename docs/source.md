@@ -336,8 +336,10 @@ texts to identify the definitions a person edited.
 A published symbol such as `rsms/pong` points to a source hash. Publish the
 reachable objects before advancing the symbol. A person can pin the resolved
 hash or follow the symbol for updates. Read access to a symbol can govern
-discovery. Anyone holding the hash can read the source. Network retrieval
-is the next [sharing milestone](sharing_plan.md). Published symbols follow it.
+discovery. Anyone holding the hash can read the source. Two Gardens can now fetch and run a published hash over
+`garden link`. The [two-instance recipe](running.md#share-a-program-between-two-gardens)
+uses independent stores. Internet discovery and published symbols follow
+in the [sharing plan](sharing_plan.md).
 
 The same rule applies to the planned system root. Given a source hash, or
 a symbol such as `garden/stable` resolved once to that hash, the root must

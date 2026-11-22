@@ -215,7 +215,7 @@ static const char* read_name(const uint8_t** at, const uint8_t* end) {
     return (const char*)s;
 }
 
-static int group_read(
+int graph_group_read(
     const uint8_t* p, uint32_t len, uint32_t count, struct source_member* members) {
     const uint8_t* end = p + len;
     const char*    prev = NULL;
@@ -277,7 +277,7 @@ static int recursive_member(
             w->member_count = 0;
             group = &w->groups[get32(hash) % DEFS_MAX];
         }
-        if (!group_read(b + 4, len - 4, count, w->members + w->member_count)) {
+        if (!graph_group_read(b + 4, len - 4, count, w->members + w->member_count)) {
             return 0;
         }
         *group = (struct read_group){ hash, w->member_count, count };
@@ -303,7 +303,9 @@ int graph_source_member(struct graph* g, const uint8_t hash[32], struct source_m
     if (b[-1] == KIND_MEMBER && len == 36 && recursive_member(g, b, get32(b + 32), out)) {
         return 1;
     }
-    if (b[-1] == KIND_GROUP && len >= 4 && get32(b) == 1 && group_read(b + 4, len - 4, 1, out)) {
+    if (b[-1] == KIND_GROUP && len >= 4 && get32(b) == 1
+        && graph_group_read(b + 4, len - 4, 1, out))
+    {
         return 1;
     }
     out_put(g->err, "lang: invalid source definition object\n");
