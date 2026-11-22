@@ -32,6 +32,21 @@
 #include "cell/agent.h"
 #include "cell/init.h"
 
+/* SYS_BOOT_PEER flags for the source owner. Zero selects the direct
+ * byte link. This flag selects the private channel to the Garden AP. */
+#define SOURCE_PEER_AP 1u
+
+enum source_ap_op {
+    AP_PUBLISH = 1,
+    AP_FETCH,
+    AP_RECORD,
+    AP_READY,
+    AP_GAP,
+    AP_DROP,
+    AP_FAILED,
+    AP_IDLE
+};
+
 /* The operations (docs/source.md 6), a request's kind. The fields each
  * uses: session, where, name, other and the text, as below. */
 #define SOURCE_OPEN      1  /* session; where: the ref */

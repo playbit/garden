@@ -29,8 +29,8 @@ def src(instance, op, *words, text=None):
     return garden("src", instance, op, *words, text=text).stdout.strip()
 
 
-def status(instance, root, state, count, size):
-    deadline = time.monotonic() + 15
+def status(instance, root, state, count, size, timeout=15):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         line = src(instance, "status", root)
         if line.startswith(f"{state} {count} objects {size} bytes "):
@@ -124,6 +124,32 @@ def cut_transfer(author, recipient, root, relay):
             path.unlink(missing_ok=True)
 
 
+def author(a):
+    src(a, "open", "main", "pong")
+    input_fn = "fn handleinput -> int = { let e = sys.InputRecord { key = %d }\n return e.key }"
+    for ns, definition in [
+            ("sys", "type InputRecord = rec key int"),
+            ("sys.wgpu", "fn createinstance -> int = 8"),
+            ("app.pong.render", "fn frame -> int = sys.wgpu.createinstance ()"),
+            ("app.pong", input_fn % 1),
+            ("app.pong", "fn main = exit (render.frame () + handleinput ())"),
+            ("app.pong", "fn unused -> int = 99")]:
+        src(a, "put", "pong", ns, text=definition)
+    first_commit = None
+    for version, root in enumerate(ROOTS):
+        if version:
+            src(a, "put", "pong", "app.pong", text=input_fn % 2)
+        commit = src(a, "commit", "pong", "Pong")
+        if not version:
+            first_commit = commit.splitlines()[-1]
+        actual = src(a, "hash", "main", "app.pong.main").split()[0]
+        if actual != root:
+            raise RuntimeError(f"fixture root {root}, author computed {actual}")
+        src(a, "publish", root)
+    if src(a, "hash", first_commit, "app.pong.main").split()[0] != ROOTS[0]:
+        raise RuntimeError("first authored commit no longer names the original")
+
+
 def main():
     tag = uuid.uuid4().hex[:8]
     a, b, relay = [role + tag for role in ("pa", "pb", "cut")]
@@ -149,29 +175,7 @@ def main():
         src(b, "put", "mine", "", text="fn local -> int = 17")
         src(b, "commit", "mine", "Mine")
         before = src(b, "log", "main")
-        src(a, "open", "main", "pong")
-        input_fn = "fn handleinput -> int = { let e = sys.InputRecord { key = %d }\n return e.key }"
-        for ns, definition in [
-                ("sys", "type InputRecord = rec key int"),
-                ("sys.wgpu", "fn createinstance -> int = 8"),
-                ("app.pong.render", "fn frame -> int = sys.wgpu.createinstance ()"),
-                ("app.pong", input_fn % 1),
-                ("app.pong", "fn main = exit (render.frame () + handleinput ())"),
-                ("app.pong", "fn unused -> int = 99")]:
-            src(a, "put", "pong", ns, text=definition)
-        first_commit = None
-        for version, root in enumerate(ROOTS):
-            if version:
-                src(a, "put", "pong", "app.pong", text=input_fn % 2)
-            commit = src(a, "commit", "pong", "Pong")
-            if not version:
-                first_commit = commit.splitlines()[-1]
-            actual = src(a, "hash", "main", "app.pong.main").split()[0]
-            if actual != root:
-                raise RuntimeError(f"fixture root {root}, author computed {actual}")
-            src(a, "publish", root)
-        if src(a, "hash", first_commit, "app.pong.main").split()[0] != ROOTS[0]:
-            raise RuntimeError("first authored commit no longer names the original")
+        author(a)
         old, new = ROOTS
         cut_transfer(a, b, old, relay)
         print("cut", status(b, old, "fetching", 4, 462), flush=True)

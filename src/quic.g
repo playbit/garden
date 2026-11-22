@@ -1,7 +1,7 @@
 -- Authenticated QUIC connections and ordered bidirectional streams. A
 -- connection and each stream allow one outstanding operation. A caller
 -- can use separate streams in separate coroutines.
-type Op = enum u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7
+type Op = enum u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8
 
 type Status = enum u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6
 type Header = rec op Op, status Status
@@ -79,7 +79,7 @@ fn command s ref Stream, op Op, bytes str -> Result = {
   if let r = recv s.inbox then {
     if r.len >= 8 && r.len <= 2056 then if let h = decode Header r[0..8] then {
       if h.op != op then return Result { status = Invalid }
-      if op == Read && h.status == Ok then {
+      if (op == Read || op == WaitRead) && h.status == Ok then {
         if r.len > 8 then return Result { status = Ok, bytes = copy r[8..r.len] }
       } else if r.len == 8 then return Result { status = h.status }
     }
@@ -93,6 +93,10 @@ fn write s ref Stream, bytes str -> Status = if bytes.len == 0 then Invalid else
 
 -- Eof follows the peer's final ordered bytes. Again has an empty payload.
 fn read s ref Stream -> Result = command s Read ""
+
+-- Wait up to 200 ms for bytes, EOF or reset. Again gives the caller
+-- a turn to service other local channels without hot-polling the provider.
+fn waitread s ref Stream -> Result = command s WaitRead ""
 
 -- Finish the sending direction. Reads can continue to Eof.
 fn finish s ref Stream -> Status = (command s Fin "").status

@@ -800,6 +800,9 @@ assertion per type and field of every root.
 
 ## A persistent root's object
 
+The Garden AP client keeps its encrypted profile credential in a local object root.
+The [AP credential record](../ap/guest.md#account-custody-and-vault-direction) specifies its bytes and unlock procedure.
+
 A root whose type is not fixed-size is a space of its own
 (docs/lang_plan.md A8b), whose id its entry holds. The space is this
 Garden's: the replicator carries the entry and not the space, so another

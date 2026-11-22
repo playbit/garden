@@ -76,6 +76,7 @@ corresponding conversation. The precise offsets and limits live in
 | Connection | ACCEPT | Endpoints for a peer-initiated bidirectional stream, or AGAIN while none is pending. |
 | Stream | WRITE with 1–2,048 bytes | OK accepts all bytes into the send window. AGAIN accepts zero. Retry the same bytes. |
 | Stream | READ | OK carries 1–2,048 bytes. AGAIN means no bytes ready. EOF follows the final byte. |
+| Stream | WAIT_READ | Same ordered read as READ. Waits for data, EOF or reset for up to 200 ms, then returns AGAIN so the caller can service other channels. |
 | Stream | FIN | Ends local writes after the accepted bytes. Reads continue. |
 | Stream | RESET | Abandons both directions. A peer's reset of one direction is reported on that direction. |
 

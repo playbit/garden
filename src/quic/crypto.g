@@ -116,10 +116,11 @@ fn schedule key str -> arr 176 byte = {
 }
 
 fn aes rounds str, block str -> arr 16 byte = {
-  assert rounds.len == 176 && block.len == 16
+  assert (rounds.len == 176 || rounds.len == 240) && block.len == 16
+  let count = rounds.len / 16 - 1
   var s = arr 16 byte
   for i in 0..16 { s[i] = block[i] ^ rounds[i] }
-  for r in 1..11 {
+  for r in 1..count + 1 {
     var shifted = arr 16 byte
     for col in 0..4 {
       for row in 0..4 { shifted[4 * col + row] = sub s[4 * ((col + row) % 4) + row] }
@@ -129,7 +130,7 @@ fn aes rounds str, block str -> arr 16 byte = {
       let sum = shifted[k] ^ shifted[k + 1] ^ shifted[k + 2] ^ shifted[k + 3]
       for row in 0..4 {
         let v = shifted[k + row]
-        let mix = if r == 10 then byte 0 else sum ^ xtime (v ^ shifted[k + (row + 1) % 4])
+        let mix = if r == count then byte 0 else sum ^ xtime (v ^ shifted[k + (row + 1) % 4])
         s[k + row] = v ^ mix ^ rounds[16 * r + k + row]
       }
     }

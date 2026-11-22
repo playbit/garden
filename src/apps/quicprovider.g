@@ -9,7 +9,7 @@ type Event = rec
   body arr 2056 byte
 
 type Port = rec reader opt task int, gen int
-type Stream = rec port Port, reply opt wchan arr byte
+type Stream = rec port Port, reply opt wchan arr byte, readdeadline int
 
 type Connection = rec
   live bool,
@@ -187,6 +187,16 @@ fn pump connections ref arr 4 Connection, g ref quic.device.Grants, events wchan
         } else if status != quic.Ok then close connections g c
       }
       if connections[c].live then {
+        for s in 0..8 {
+          let until = connections[c].streams[s].readdeadline
+          if until != 0 then {
+            let r = quic.transport.read states[c] s
+            if r.status != quic.Again || now >= until then {
+              connections[c].streams[s].readdeadline = 0
+              if !respond connections c s quic.WaitRead r then release connections c s
+            } else if next == 0 || until < next then next = until
+          }
+        }
         let due = quic.transport.deadline states[c]
         if due > 0 && (next == 0 || due < next) then next = due
       }
@@ -236,31 +246,40 @@ fn command c int, s int, h ref quic.Header, bytes str -> quic.Result = {
   if h.status != quic.Ok then return quic.Result { status = quic.Invalid }
   if h.op == quic.Write && bytes.len > 0 then return quic.Result { status = quic.transport.write states[c] s bytes }
   if bytes.len == 0 then {
-    if h.op == quic.Read then return quic.transport.read states[c] s
+    if h.op == quic.Read || h.op == quic.WaitRead then return quic.transport.read states[c] s
     if h.op == quic.Fin then return quic.Result { status = quic.transport.finish states[c] s }
     if h.op == quic.Reset then return quic.Result { status = quic.transport.reset states[c] s }
   }
   quic.Result { status = quic.Invalid }
 }
 
+fn respond connections ref arr 4 Connection, c int, s int, op quic.Op, result quic.Result -> bool = {
+  let n = result.bytes.len
+  assert n <= 2048
+  var response = arr 2056 byte
+  store response 0 quic.Header { op, result.status }
+  for i in 0..n { response[8 + i] = result.bytes[i] }
+  if let out = connections[c].streams[s].reply then {
+    let sent = select {
+      send out (copy response[0..8 + n]) => true
+      default => false
+    }
+    connections[c].streams[s].reply = Some out
+    return sent
+  }
+  false
+}
+
 fn data connections ref arr 4 Connection, c int, s int, e ref Event -> bool = {
-  if e.size < 8 || e.size > 2056 then return false
+  if connections[c].streams[s].readdeadline != 0 || e.size < 8 || e.size > 2056 then return false
   if let h = decode quic.Header e.body[0..8] then {
     var header = h
     let result = command c s header e.body[8..e.size]
-    let n = result.bytes.len
-    assert n <= 2048
-    var response = arr 2056 byte
-    store response 0 quic.Header { h.op, result.status }
-    for i in 0..n { response[8 + i] = result.bytes[i] }
-    if let out = connections[c].streams[s].reply then {
-      let sent = select {
-        send out (copy response[0..8 + n]) => true
-        default => false
-      }
-      connections[c].streams[s].reply = Some out
-      return sent
+    if h.op == quic.WaitRead && result.status == quic.Again then {
+      connections[c].streams[s].readdeadline = clock () + 200000000
+      return true
     }
+    return respond connections c s h.op result
   }
   false
 }

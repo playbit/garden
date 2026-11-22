@@ -23,7 +23,8 @@ enum quic_op {
     QUIC_WRITE,
     QUIC_READ,
     QUIC_FIN,
-    QUIC_RESET
+    QUIC_RESET,
+    QUIC_WAIT_READ /* READ with a 200 ms deadline for checking other local work */
 };
 
 enum quic_status {

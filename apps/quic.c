@@ -20,7 +20,7 @@
 struct stream {
     int      used, detached, closed, rx_reset, tx_reset, rx_fin, tx_fin, fin_sent;
     int64_t  id, endpoint;
-    uint64_t acked, sent, written;
+    uint64_t acked, sent, written, read_deadline;
     size_t   received;
     uint8_t  tx[WINDOW], rx[WINDOW];
 };
@@ -626,7 +626,11 @@ static void stream_request(
     const uint8_t*      data,
     size_t              len) {
     unsigned status = QUIC_INVALID;
-    if (!m.status && m.op == QUIC_READ && !len) {
+    if (s->read_deadline) {
+        detach(c, s); /* two concurrent operations on this stream */
+        return;
+    }
+    if (!m.status && (m.op == QUIC_READ || m.op == QUIC_WAIT_READ) && !len) {
         if (s->rx_reset)
             status = QUIC_STREAM_RESET;
         else if (s->received) {
@@ -641,6 +645,9 @@ static void stream_request(
                 finish_connection(c, QUIC_LOST, 1);
             else
                 ngtcp2_conn_extend_max_offset(c->transport, n);
+            return;
+        } else if (m.op == QUIC_WAIT_READ && !s->rx_fin) {
+            s->read_deadline = now() + 200000000;
             return;
         } else
             status = s->rx_fin ? QUIC_EOF : QUIC_AGAIN;
@@ -805,8 +812,24 @@ static int drive(void) {
                 continue;
             }
         }
-        for (unsigned j = 0; j < STREAMS; j++)
-            release_stream(c, &c->stream[j]);
+        for (unsigned j = 0; j < STREAMS && c->transport; j++) {
+            struct stream* s = &c->stream[j];
+            if (s->endpoint && s->read_deadline) {
+                if (s->received || s->rx_fin || s->rx_reset) {
+                    s->read_deadline = 0;
+                    stream_request(c, s, (struct quic_message){ QUIC_WAIT_READ, 0 }, NULL, 0);
+                } else if (s->read_deadline <= ts) {
+                    s->read_deadline = 0;
+                    if (respond(s->endpoint, QUIC_WAIT_READ, QUIC_AGAIN, NULL, 0) < 0)
+                        detach(c, s);
+                } else if (s->read_deadline < next)
+                    next = s->read_deadline;
+            }
+            if (c->transport)
+                release_stream(c, s);
+        }
+        if (!c->transport)
+            continue;
         uint64_t expiry = ngtcp2_conn_get_expiry2(c->transport);
         if (expiry < next)
             next = expiry;

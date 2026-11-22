@@ -61,6 +61,8 @@ static int          serving;      /* a request is being served: the sinks are it
 static int          notice;       /* the replicator filled the store since the last meet */
 
 static int64_t                peer_port;
+static int                    ap_link, ap_pending;
+static uint64_t               closed_ap_port, ap_attempt;
 static struct share_peer      peer;
 static struct share_stream    stream;
 static struct share_inventory closure;
@@ -69,7 +71,7 @@ static int                    credit, fetch_failed;
 /* A multipart gateway reply may begin while the initial standing backlog
  * is draining, or later with one pull outstanding. Keep those bytes in
  * order until the graph readers close. */
-static uint8_t  deferred[SYS_CQ_ENTRIES * SYS_MSG_MAX];
+static uint8_t  deferred[SYS_CQ_ENTRIES * (2 + SYS_MSG_MAX)];
 static uint32_t deferred_size;
 
 static void fail(const char* what) {
@@ -219,8 +221,71 @@ static void sink_write(void* arg, const char* bytes, uint32_t len) {
 static struct out sink_out = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_OUT };
 static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 
+/* A stopped adapter ends its remote conversation. The source store, gateway
+ * and installed programs stay available. CLOSED may already be in the CQ. */
+static void detach_ap(void) {
+    if (!peer_port)
+        return;
+    closed_ap_port = (uint64_t)peer_port;
+    if (cell_cap_drop(peer_port) != 0)
+        fail("drop AP endpoint");
+    peer_port = 0;
+    fetch_failed |= ap_pending || peer.fetching;
+    ap_pending = credit = 0;
+    peer.offering = peer.fetching = 0;
+    SAY("source: AP endpoint closed\n");
+}
+
+static int ap_event(const struct sys_event* e) {
+    if (!ap_link || (e->kind != SYS_EVENT_TAKEN && e->kind != SYS_EVENT_CLOSED))
+        return 0;
+    if (closed_ap_port && e->endpoint == closed_ap_port)
+        return 1;
+    if (!peer_port || e->endpoint != (uint64_t)peer_port)
+        return 0;
+    if (e->kind == SYS_EVENT_CLOSED)
+        detach_ap();
+    return 1;
+}
+
+static int send_fragment(const uint8_t* wire, uint32_t n) {
+    /* sv has no room notification for a full pending queue. Let the
+     * consumer drain a bounded burst, then close a stalled conversation. */
+    uint64_t deadline = cell_ticks() + 5 * cell_ticks_per_second();
+    int64_t  r;
+    do {
+        r = cell_msg_send(peer_port, wire, n, NULL, 0, 0);
+    } while (r == SYS_E_FULL && cell_ticks() < deadline);
+    return r >= 0;
+}
+
+/* Each send either completes or enters the Channel's bounded pending queue.
+ * A saturated or closed channel abandons the conversation on both ends. */
+static int send_ap(uint8_t op, const uint8_t* bytes, uint32_t n) {
+    uint8_t wire[3 + SHARE_FRAME];
+    if (n > SHARE_FRAME || !peer_port)
+        return 0;
+    wire[0] = (uint8_t)((1 + n) >> 8);
+    wire[1] = (uint8_t)(1 + n);
+    wire[2] = op;
+    if (n)
+        memcpy(wire + 3, bytes, n);
+    uint32_t first = n + 3 > SYS_MSG_MAX ? SYS_MSG_MAX : n + 3;
+    if (send_fragment(wire, first)) {
+        if (first == n + 3)
+            return 1;
+        wire[first - 1] = 0xff;
+        if (send_fragment(wire + first - 1, n + 4 - first))
+            return 1;
+    }
+    detach_ap();
+    return 0;
+}
+
 static int send_peer(void* arg, const uint8_t* frame, uint32_t size) {
     (void)arg;
+    if (ap_link)
+        return send_ap(AP_RECORD, frame, size);
     uint8_t  wire[SHARE_WIRE_MAX];
     uint32_t n = share_encode(frame, size, wire);
     for (uint32_t i = 0; i < n;) {
@@ -286,6 +351,7 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     if (fetching && (previous != peer.objects || (ok && !peer.fetching && frame[1] == SHARE_END)))
         elapsed = (cell_ticks() - started) * 1000000 / cell_ticks_per_second();
     if (fetching && !peer.fetching) {
+        ap_pending = 0;
         fetch_failed = !ok || frame[1] == SHARE_REFUSED;
         out_printf(
             &sink_out,
@@ -297,6 +363,72 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     } else if (!ok)
         SAY("source: refused peer frame\n");
     return ok;
+}
+
+/* Preserve each channel message boundary while the gateway reads a PART. */
+static void defer_peer(const struct sys_event* e) {
+    if (e->size + (ap_link ? 2u : 0u) > sizeof deferred - deferred_size)
+        fail("peer bytes exceeded outstanding credits");
+    if (ap_link) {
+        deferred[deferred_size++] = (uint8_t)(e->size >> 8);
+        deferred[deferred_size++] = (uint8_t)e->size;
+    }
+    memcpy(deferred + deferred_size, e->payload, e->size);
+    deferred_size += e->size;
+    credit = 0;
+}
+
+static void ap_feed(const uint8_t* bytes, uint32_t size) {
+    static uint8_t  message[1 + SHARE_FRAME];
+    static uint32_t need, used;
+    if (!size)
+        goto invalid;
+    if (bytes[0] == 0xff) {
+        if (!need || size - 1 != need - used)
+            goto invalid;
+        memcpy(message + used, bytes + 1, size - 1);
+    } else {
+        if (size < 3)
+            goto invalid;
+        need = (uint32_t)bytes[0] * 256 + bytes[1];
+        used = size - 2;
+        if (need > sizeof message || used > need || (used < need && size != SYS_MSG_MAX))
+            goto invalid;
+        memcpy(message, bytes + 2, used);
+        if (used < need)
+            return;
+    }
+    uint32_t n = need;
+    need = used = 0;
+    if (message[0] == AP_RECORD && n >= 1 + SHARE_HEADER) {
+        if (!receive_peer(NULL, message + 1, n - 1)
+            && (message[2] == SHARE_GET || message[2] == SHARE_WANT))
+        {
+            message[2] = SHARE_REFUSED;
+            (void)send_ap(AP_RECORD, message + 1, SHARE_HEADER);
+        }
+    } else if ((message[0] == AP_READY || message[0] == AP_FAILED) && n == 9) {
+        if (ap_pending && !memcmp(&ap_attempt, message + 1, sizeof ap_attempt)) {
+            if (message[0] == AP_READY) {
+                uint8_t root[32];
+                memcpy(root, peer.root, sizeof root);
+                started = cell_ticks();
+                elapsed = 0;
+                if (share_fetch(&peer, started, root))
+                    return;
+            }
+            ap_pending = 0;
+            fetch_failed = 1;
+            peer.fetching = 0;
+        }
+    } else if (message[0] == AP_GAP && n == 1) {
+        peer.offering = peer.fetching = 0;
+    } else
+        goto invalid;
+    return;
+invalid:
+    need = used = 0;
+    detach_ap();
 }
 
 /* The store made a graph's when it is new, else checked as one: before the
@@ -555,11 +687,26 @@ static int shared_source(const struct source_request* q) {
         out_put(g->err, "source: expected a full source hash\n");
         return 2;
     }
-    if (q->kind == SOURCE_PUBLISH)
-        return share_pin(g, root, SHARE_PUBLISHED, &closure) == SHARE_OK ? 0 : 2;
-    if (q->kind == SOURCE_DROP)
-        return share_drop(&peer, root) ? 0 : 2;
+    if (q->kind == SOURCE_PUBLISH) {
+        if (share_pin(g, root, SHARE_PUBLISHED, &closure) != SHARE_OK)
+            return 2;
+        if (ap_link) {
+            ap_pending = 0;
+            return send_ap(AP_PUBLISH, root, 32) ? 0 : 2;
+        }
+        return 0;
+    }
+    if (q->kind == SOURCE_DROP) {
+        if (!share_drop(&peer, root))
+            return 2;
+        if (!memcmp(root, peer.root, 32))
+            ap_pending = 0;
+        if (ap_link && peer_port)
+            (void)send_ap(AP_DROP, root, 32);
+        return 0;
+    }
     if (q->kind == SOURCE_ADD) {
+        ap_pending = 0;
         peer.fetching = 0;
         peer.objects = peer.bytes = 0;
         elapsed = 0;
@@ -567,6 +714,8 @@ static int shared_source(const struct source_request* q) {
         memcpy(peer.root, root, 32);
         enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
         if (result == SHARE_OK) {
+            if (ap_link && peer_port)
+                (void)send_ap(AP_IDLE, NULL, 0);
             out_put(g->out, "installed locally\n");
             return 0;
         }
@@ -580,7 +729,21 @@ static int shared_source(const struct source_request* q) {
             return 2;
         }
         started = cell_ticks();
-        if (!share_fetch(&peer, started, root)) {
+        ap_pending = ap_link;
+        int sent;
+        if (ap_link) {
+            /* Two requests for the same root can overlap admission. READY and
+             * FAILED echo this attempt so a late response cannot finish its retry. */
+            uint8_t command[32 + sizeof ap_attempt];
+            ap_attempt++;
+            memcpy(command, root, 32);
+            memcpy(command + 32, &ap_attempt, sizeof ap_attempt);
+            sent = send_ap(AP_FETCH, command, sizeof command);
+        } else {
+            sent = share_fetch(&peer, started, root);
+        }
+        if (!sent) {
+            ap_pending = 0;
             fetch_failed = 1;
             out_put(g->err, "source: peer port refused the request\n");
             return 2;
@@ -594,9 +757,9 @@ static int shared_source(const struct source_request* q) {
     if (q->kind == SOURCE_STATUS) {
         int         last = !memcmp(root, peer.root, 32);
         const char* state =
-            installed               ? "installed"
-            : last && peer.fetching ? "fetching"
-            : last && fetch_failed  ? "failed"
+            installed                               ? "installed"
+            : last && (peer.fetching || ap_pending) ? "fetching"
+            : last && fetch_failed                  ? "failed"
             : share_pinned(g, root, SHARE_PUBLISHED)
                 ? "published"
                 : "absent";
@@ -748,12 +911,18 @@ static void wait_taken(void) {
             cell_event_done();
             continue;
         }
+        if (ap_event(e)) {
+            cell_event_done();
+            continue;
+        }
+        if (ap_link && closed_ap_port && e->kind == SYS_EVENT_MESSAGE
+            && e->endpoint == closed_ap_port)
+        {
+            cell_event_done();
+            continue;
+        }
         if (peer_port && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)peer_port) {
-            if (e->size > sizeof deferred - deferred_size)
-                fail("peer bytes exceeded outstanding credits");
-            memcpy(deferred + deferred_size, e->payload, e->size);
-            deferred_size += e->size;
-            credit = 0;
+            defer_peer(e);
             cell_event_done();
             continue;
         }
@@ -801,7 +970,14 @@ void cell_main(const struct sys_boot_info* boot) {
             meet();
         }
         if (deferred_size) {
-            share_feed(&stream, deferred, deferred_size, receive_peer, NULL);
+            if (ap_link) {
+                for (uint32_t at = 0; peer_port && at < deferred_size;) {
+                    uint32_t n = (uint32_t)deferred[at] * 256 + deferred[at + 1];
+                    ap_feed(deferred + at + 2, n);
+                    at += n + 2;
+                }
+            } else
+                share_feed(&stream, deferred, deferred_size, receive_peer, NULL);
             deferred_size = 0;
         }
         /* Drain messages delivered while the peer endpoint was standing
@@ -815,10 +991,18 @@ void cell_main(const struct sys_boot_info* boot) {
             }
             e = cell_event_wait();
         }
+        if (ap_event(e)) {
+            cell_event_done();
+            continue;
+        }
+        if (ap_link && closed_ap_port && e->kind == SYS_EVENT_MESSAGE
+            && e->endpoint == closed_ap_port)
+        {
+            cell_event_done();
+            continue;
+        }
         if (peer_port && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)peer_port) {
-            credit = 0;
-            memcpy(deferred, e->payload, e->size);
-            deferred_size = e->size;
+            defer_peer(e);
             cell_event_done();
             continue;
         }
@@ -827,8 +1011,9 @@ void cell_main(const struct sys_boot_info* boot) {
         {
             struct sys_boot_message m;
             memcpy(&m, e->payload, sizeof m);
-            if (m.kind != SYS_BOOT_PEER)
+            if (m.kind != SYS_BOOT_PEER || m.flags > SOURCE_PEER_AP)
                 fail("unexpected source boot grant");
+            ap_link = m.flags == SOURCE_PEER_AP;
             peer_port = (int64_t)e->caps[0];
             cell_event_done();
             if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)peer_port, 0, 0, 0, 0, 0)

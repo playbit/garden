@@ -562,7 +562,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
     // No binary boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
-    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home="]
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home=", "quic=", "quic_client="]
     if spec.binaries.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         throw Failure("a role names a cell of the line, and there is no binary: give the binaries, or none and no role")
     }
@@ -579,8 +579,8 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     // this waits for.
     var vzrunWords: [String] = []
     for a in spec.options {
-        if a == "wgpu=null" || a.hasPrefix("pause=") {
-            let key = a.hasPrefix("pause=") ? "pause=" : a
+        if a == "wgpu=null" || a.hasPrefix("pause=") || a.hasPrefix("mac=") {
+            let key = String(a.prefix(through: a.firstIndex(of: "=")!))
             if vzrunWords.contains(where: { $0.hasPrefix(key) }) { throw Failure("\(a): \(key) given twice") }
             vzrunWords.append(a)
             continue
@@ -641,6 +641,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     // GPU cell, gpu=<cell> or a root's gpu=<hash>.
     argv.append("peer=" + instance.peerSocketPath)
     argv.append("gpu=1")
+    if spec.options.contains(where: { $0.hasPrefix("quic=") }) { argv.append("network=1") }
     argv += vzrunWords
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)

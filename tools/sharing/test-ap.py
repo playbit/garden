@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Fetch, interrupt, resume and run Pong offline in two Garden VMs."""
+import argparse
+import fcntl
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import tempfile
+import time
+
+spec = importlib.util.spec_from_file_location("pong", Path(__file__).with_name("test-pong.py"))
+pong = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pong)
+BUILD = pong.BUILD
+
+
+def wait_log(instance, text, seconds=15):
+    path = BUILD / (instance + ".console")
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if path.exists() and text in path.read_bytes():
+            return
+        time.sleep(.03)
+    raise RuntimeError(f"{instance} did not report {text!r}, see {path}")
+
+
+def start_relay(private, host, port, cut_size=0):
+    env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
+           "GARDEN_TEST_LISTEN": f"{host}:{port}", "GARDEN_TEST_CUT_BYTES": str(cut_size)}
+    proc = subprocess.Popen([BUILD / "adapter-relay", "-test.run=^TestGardenProfiles$"],
+                            env=env, stdout=subprocess.PIPE, text=True)
+    line = proc.stdout.readline().strip()
+    if not line.startswith(host + ":"):
+        proc.terminate()
+        proc.wait(timeout=5)
+        raise RuntimeError(f"test relay failed: {line}")
+    return proc, line.rsplit(":", 1)[1]
+
+
+def check_capture(path):
+    frames = [bytes.fromhex(line) for line in path.read_text().splitlines()]
+    if not any(f[0] == 32 and any(f[1:17]) for f in frames):
+        raise RuntimeError("no directed send captured")
+    for f in frames:
+        if any(bytes.fromhex(root) in f for root in pong.ROOTS) or b"app.pong" in f:
+            raise RuntimeError("relay captured source plaintext")
+        if f[0] == 32 and len(f) > 42 and not any(f[1:17]):
+            raise RuntimeError("source record was broadcast")
+    print("Verified directed source records and opaque capture", flush=True)
+
+
+def run():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
+    parser.add_argument("--provider", choices=["c", "g"], default="c")
+    args = parser.parse_args()
+    # One pair of test NICs per checkout, reused across both provider runs.
+    lease_lock = (BUILD / "ap-vm-test.lock").open("a")
+    fcntl.flock(lease_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    transport = "quic.bin" if args.provider == "c" else "quicprovider.g.bin"
+    os.umask(0o077)
+    tag = secrets.token_hex(4)
+    author, recipient = "apa" + tag, "apb" + tag
+    live = []
+    relay = None
+    private = Path(tempfile.mkdtemp(prefix="garden-ap-vms-"))
+    print("Test identities and profile unlock keys at", private, flush=True)
+
+    def boot(instance, network=True):
+        cells = ["offscreen=1", "service=0", "gateway=0", "source=1"]
+        binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
+        if network:
+            role = "author" if instance == author else "recipient"
+            raw = bytearray(hashlib.sha256(f"Garden AP test {role} {pong.REPO}".encode()).digest()[:6])
+            raw[0] = (raw[0] & 0xfc) | 2
+            mac = os.environ.get("GARDEN_AP_" + role.upper() + "_MAC", raw.hex(":"))
+            cells += ["quic=2", "quic_client=3", "peer=3", "mac=" + mac]
+            binaries += ["_build/apps/" + transport, "_build/apps/gardenap.g.bin"]
+        live.append(instance)
+        pong.garden("boot", instance, *cells, *binaries)
+
+    def halt(instance):
+        pong.garden("halt", instance)
+        live.remove(instance)
+
+    def profile(instance, actor, enroll, valid=True):
+        command = ["node", "host/macos/profile.mjs", BUILD / (instance + ".peer.sock"),
+                   args.host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
+        if enroll:
+            command += [(private / (actor + ".id")).read_text(), private / (actor + ".seed")]
+        subprocess.run(command, check=True, timeout=15)
+        wait_log(instance, b"Garden AP profile unlocked" if valid else b"Garden AP profile locked")
+
+    try:
+        for actor in ("alice", "bob"):
+            for suffix in (".id", ".seed"):
+                (private / (actor + suffix)).write_text(secrets.token_hex(16))
+        subprocess.run([os.environ.get("OPENSSL", "openssl"), "req", "-x509", "-newkey", "ed25519",
+                        "-nodes", "-days", "1", "-subj", "/CN=garden.test",
+                        "-addext", "subjectAltName=DNS:garden.test",
+                        "-keyout", private / "tls.key", "-out", private / "tls.crt"], check=True)
+        subprocess.run(["go", "-C", "ap", "test", "-c", "-o", "../_build/adapter-relay", "."], check=True)
+        fixture = pong.REPO / "lang/test/source-pack-v1.hex"
+        packs = [bytes.fromhex(line[2:]) for line in fixture.read_text().splitlines()
+                 if line.startswith("< 0104")]
+        relay, port = start_relay(private, args.host, "0", 41 + len(packs[1]))
+        boot(author)
+        boot(recipient)
+        profile(author, "alice", True)
+        profile(recipient, "bob", True)
+        pong.author(author)
+        old, new = pong.ROOTS
+        pong.src(author, "publish", old)
+        retired = private / ((private / "bob.id").read_text() + ".retired")
+        retired.touch()
+        pong.src(recipient, "add", old)
+        failure = pong.status(recipient, old, "failed", 0, 0, timeout=75)
+        if retired.read_text().splitlines() != ["denied"] * 3:
+            raise RuntimeError("expected three denied verifier lookups before terminal failure")
+        retired.unlink()
+        if pong.src(recipient, "status", old) != failure:
+            raise RuntimeError("restoring the verifier cleared the failed Add")
+        print("three denied admissions", failure, flush=True)
+        # Explicitly retry the same root in the same VM against the restored verifier.
+        pong.src(recipient, "add", old)
+        print("cut", pong.status(recipient, old, "fetching", 4, 462), flush=True)
+        if pong.src(recipient, "collect") != "0 cached objects collected":
+            raise RuntimeError("collection reclaimed pending objects")
+        relay.terminate()
+        relay.wait(timeout=5)
+        relay, port = start_relay(private, args.host, port)
+        print("resumed", pong.status(recipient, old, "installed", 6, 314, timeout=75), flush=True)
+        pong.src(recipient, "drop", old)
+        if pong.src(recipient, "collect") != "10 cached objects collected":
+            raise RuntimeError("unable to set up cold fetch")
+        pong.src(recipient, "add", old)
+        print("cold", pong.status(recipient, old, "installed", 10, 776), flush=True)
+        pong.src(author, "publish", new)
+        pong.src(recipient, "add", new)
+        print("edit", pong.status(recipient, new, "installed", 3, 355), flush=True)
+        check_capture(private / "capture")
+        relay.terminate()
+        relay.wait(timeout=5)
+        missing = secrets.token_hex(32)
+        pong.src(recipient, "add", missing)
+        print("offline admission", pong.status(recipient, missing, "failed", 0, 0, timeout=75),
+              flush=True)
+        if "installed locally" not in pong.src(recipient, "add", old):
+            raise RuntimeError("cached Add required the relay")
+        halt(author)
+        halt(recipient)
+        boot(recipient)
+        (private / "wrong.unlock").write_bytes(secrets.token_bytes(32))
+        profile(recipient, "wrong", False, valid=False)
+        if "installed" not in pong.src(recipient, "status", old):
+            raise RuntimeError("locked profile blocked the installed source")
+        # More than the cross-cell queue depth. A locked adapter must keep
+        # consuming changes and admit a new request after the correct unlock.
+        for _ in range(20):
+            if "installed locally" not in pong.src(recipient, "add", old):
+                raise RuntimeError("cached operation while locked")
+        relay, port = start_relay(private, args.host, port)
+        pong.src(recipient, "publish", new)
+        profile(recipient, "bob", False)
+        wait_log(recipient, b"Garden AP joined")
+        halt(recipient)
+        boot(recipient, network=False)
+        for root, code in ((old, 9), (new, 10)):
+            output = pong.garden("run", recipient, "-w", "3", root).stdout
+            if not re.search(rf"exited with {code}\b", output):
+                raise RuntimeError(output)
+            print(output.strip(), flush=True)
+    finally:
+        if relay:
+            relay.terminate()
+            relay.wait(timeout=5)
+        for name in reversed(live):
+            pong.garden("halt", name, check=False)
+        print("VM consoles", BUILD / (author + ".console"), BUILD / (recipient + ".console"), flush=True)
+
+
+if __name__ == "__main__":
+    run()

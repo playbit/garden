@@ -6,7 +6,9 @@ builds it, and runs it. Once added, it runs with the author offline. The
 direct-link path runs today, with a replica-local source cache and pins.
 Host clients use the [Garden access point](../ap/protocol.md) to discover
 peers and exchange encrypted messages. The [QUIC stream service](quic.md)
-connects a Garden caller to an authenticated host peer.
+connects a Garden caller to an authenticated host peer. Two Gardens signed
+in with distinct Playbit accounts can use the [Garden AP client](../ap/guest.md)
+to fetch both versions of Pong through the relay.
 [Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
 [Frame contract and fixtures](source-pack.md) · [Source identity](source.md#sharing-source-by-hash)
 · [Implementation plan](sharing_plan.md)

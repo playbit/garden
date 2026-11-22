@@ -44,6 +44,7 @@
 #include "cell/cell.h"
 #include "cell/init.h"
 #include "cell/quic.h"
+#include "cell/source.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
@@ -91,6 +92,8 @@ static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs
 static int64_t       compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
 static int64_t       quic = NONE, quic_client = NONE;
+static int           ap_client;
+static int64_t       ap_source;          /* local end of the codec channel for a Garden AP client */
 static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) */
 static int64_t       home_cell = NONE;   /* the home, home=: the compositor's client that is on */
                                          /* screen when nothing else is (start_home) */
@@ -530,7 +533,10 @@ static void roles(void) {
     }
     /* peer= may explicitly assign the port to the source owner. It is
      * started once, with its regular gateway channel and the peer grant. */
-    int64_t plain_peer = peer_cell == source_cell ? NONE : peer_cell;
+    ap_client = peer_cell != NONE && peer_cell == quic_client;
+    if (ap_client && source_cell == NONE)
+        fail("the Garden AP client needs a source owner");
+    int64_t plain_peer = peer_cell == source_cell || ap_client ? NONE : peer_cell;
     int64_t r[ROLES] = {
         compositor, gateway, plain_peer, replicator, gpu_cell, source_cell, quic, quic_client
     };
@@ -734,7 +740,11 @@ static void start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
     start_binary(source_cell, 0, child); /* under source, which roles() made its path */
-    if (peer_cell == source_cell) {
+    if (peer_cell != NONE && peer_cell == quic_client) {
+        int64_t source;
+        pair_or_fail(&source, &ap_source);
+        tell_or_fail(source_end, SYS_BOOT_PEER, source_cell, SOURCE_PEER_AP, NULL, source);
+    } else if (peer_cell == source_cell) {
         tell_or_fail(source_end, SYS_BOOT_PEER, source_cell, 0, NULL, peer);
         peer_cell = NONE;
         peer = 0;
@@ -900,7 +910,33 @@ static void start_quic(void) {
     drop(udp);
     udp = 0;
     drop(boot);
-    start_binary(quic_client, 0, client);
+    if (!ap_source) {
+        start_binary(quic_client, 0, client);
+        return;
+    }
+    /* The G bootstrap record carries four occupied capability slots. The profile
+     * port is input only. The adapter can send only to source and QUIC. */
+    int64_t inbox;
+    boot = boot_channel(&inbox);
+    start_binary(quic_client, 0, inbox);
+    struct sys_cap_slot slots[4] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
+    int64_t             grants[4] = {
+        client,
+        cell_cap_clone(ap_source, SYS_RIGHT_SEND),
+        cell_cap_clone(ap_source, SYS_RIGHT_RECV),
+        cell_cap_clone(peer, SYS_RIGHT_RECV)
+    };
+    for (uint32_t i = 0; i < 4; i++) {
+        if (grants[i] < 0)
+            fail("AP client grant");
+    }
+    if (cell_msg_send(boot, slots, sizeof slots, grants, 4, 0) < 0)
+        fail("AP client boot");
+    drop(ap_source);
+    drop(peer);
+    drop(boot);
+    ap_source = peer = 0;
+    peer_cell = NONE;
 }
 
 static void wire(void) {
@@ -2201,7 +2237,9 @@ static void tell_or_say(
  * badly has nothing on screen, which is a root that failed, to fall back
  * from as from any other (docs/store.md, "The boot space"). */
 static void role_ended(int64_t k, int64_t code) {
-    if (code < 0) {
+    if (code < 0 && ap_client && (k == quic || k == quic_client)) {
+        say_cell(k, "stopped serving Garden AP, local source stays available");
+    } else if (code < 0) {
         say_cell(
             k,
             k == compositor    ? "was the compositor: it ended badly, and the run ends"
