@@ -1,0 +1,171 @@
+-- TLS 1.3 for QUIC v1. TLS_AES_128_GCM_SHA256 with X25519 and secp256r1
+-- are offered. Each encryption level transports TLS handshake messages
+-- directly in CRYPTO frames (RFC 9001 section 4).
+type Secrets = rec handshake arr 32 byte, client arr 32 byte, server arr 32 byte
+
+fn derive shared str, hellohash str -> Secrets = {
+  let zero = arr 32 byte
+  let early = crypto.hmac zero zero
+  let salt = crypto.expand early "derived" (sha256 "") 32
+  let hs = crypto.hmac salt shared
+  Secrets { hs, crypto.expand hs "c hs traffic" hellohash 32, crypto.expand hs "s hs traffic" hellohash 32 }
+}
+
+fn application hs str, finishedhash str -> Secrets = {
+  let zero = arr 32 byte
+  let salt = crypto.expand hs "derived" (sha256 "") 32
+  let master = crypto.hmac salt zero
+  Secrets { master, crypto.expand master "c ap traffic" finishedhash 32, crypto.expand master "s ap traffic" finishedhash 32 }
+}
+
+fn finished secret str, transcripthash str -> arr 32 byte = {
+  let key = crypto.expand secret "finished" "" 32
+  crypto.hmac key transcripthash
+}
+
+-- Bounded network-order decoding. A negative cursor is sticky.
+fn take data str, cursor ref int, width int -> int = {
+  let p = copy cursor
+  if p < 0 || width < 0 || width > 4 || p > data.len - width then {
+    cursor = -1
+    return -1
+  }
+  var v = 0
+  for i in 0..width { v = v * 256 + int data[p + i] }
+  cursor = p + width
+  v
+}
+
+fn put out view byte, cursor ref int, width int, value int = {
+  let p = copy cursor
+  assert p >= 0 && width >= 1 && width <= 4 && p <= out.len - width
+  assert value >= 0 && u64 value < u64 1 << u64 (width * 8)
+  var v = value
+  for i in 0..width {
+    out[p + width - i - 1] = byte (v % 256)
+    v = v / 256
+  }
+  cursor = p + width
+}
+
+fn append out view byte, cursor ref int, value str = {
+  let p = copy cursor
+  assert p >= 0 && p <= out.len - value.len
+  for i in 0..value.len { out[p + i] = value[i] }
+  cursor = p + value.len
+}
+
+fn extension out view byte, p ref int, kind int, length int = {
+  put out p 2 kind
+  put out p 2 length
+}
+
+-- A new private scalar and independent random are supplied by the cell.
+-- transport is the encoded QUIC transport parameters extension body.
+fn hello random str, publickey str, pshare str, name str, alpn str, transport str -> arr byte = {
+  assert random.len == 32 && publickey.len == 32 && pshare.len == 65
+  assert name.len > 0 && name.len <= 253 && alpn.len > 0 && alpn.len <= 63 && transport.len <= 512
+  var b = arr 1152 byte
+  var p = 4
+  put b p 2 0x0303
+  append b p random
+  put b p 1 0
+  put b p 2 2
+  put b p 2 0x1301
+  put b p 2 0x0100
+  let exts = p
+  p = p + 2
+  extension b p 0 (name.len + 5)
+  put b p 2 (name.len + 3)
+  put b p 1 0
+  put b p 2 name.len
+  append b p name
+  extension b p 10 6
+  put b p 2 4
+  put b p 2 29
+  put b p 2 23
+  extension b p 13 6
+  put b p 2 4
+  put b p 2 0x0403
+  put b p 2 0x0807
+  extension b p 16 (alpn.len + 3)
+  put b p 2 (alpn.len + 1)
+  put b p 1 alpn.len
+  append b p alpn
+  extension b p 43 3
+  put b p 1 2
+  put b p 2 0x0304
+  extension b p 51 107
+  put b p 2 105
+  put b p 2 29
+  put b p 2 32
+  append b p publickey
+  put b p 2 23
+  put b p 2 65
+  append b p pshare
+  extension b p 57 transport.len
+  append b p transport
+  var fix = exts
+  put b fix 2 (p - exts - 2)
+  fix = 0
+  put b fix 1 1
+  put b fix 3 (p - 4)
+  copy b[0..p]
+}
+
+-- RFC 8446 section 4.1.3. Reject unknown, duplicate and unsolicited
+-- extensions, HelloRetryRequest, downgrade or a different key share.
+-- The HelloRetryRequest random from RFC 8446 section 4.1.3.
+fn serverhello body str, scalar str, pscalar str, alert ref int -> opt arr 32 byte = {
+  alert = 50
+  if body.len < 40 then return None
+  alert = 47
+  var p = 0
+  if take body p 2 != 0x0303 then return None
+  var r = 2
+  if take body r 4 == 0xcf21ad74 && take body r 4 == 0xe59a6111 && take body r 4 == 0xbe1d8c02 && take body r 4 == 0x1e65b891 && take body r 4 == 0xc2a21116 && take body r 4 == 0x7abb8c5e && take body r 4 == 0x079e09e2 && take body r 4 == 0xc8a8339c then return None
+  p = 34
+  if take body p 1 != 0 || take body p 2 != 0x1301 || take body p 1 != 0 then return None
+  alert = 50
+  let extlen = take body p 2
+  if p < 0 || extlen != body.len - p then return None
+  var version = false
+  var share = false
+  var key = arr 32 byte
+  while p < body.len {
+    alert = 50
+    let kind = take body p 2
+    let n = take body p 2
+    if p < 0 || n > body.len - p then return None
+    if kind == 43 then {
+      if n != 2 then return None
+      alert = 47
+      if version then return None
+      if take body p 2 != 0x0304 then return None
+      version = true
+    } else if kind == 51 then {
+      if n < 4 then return None
+      let group = take body p 2
+      let width = take body p 2
+      if width != n - 4 then return None
+      alert = 47
+      if share then return None
+      if group == 29 && width == 32 then {
+        if !x25519.agree scalar body[p..p + width] key then return None
+      } else if group == 23 && width == 65 then {
+        if !p256dh.agree pscalar body[p..p + width] key then return None
+      } else return None
+      p = p + width
+      share = true
+    } else {
+      alert = 110
+      return None
+    }
+  }
+  if !share || !version then {
+    alert = 109
+    return None
+  }
+  alert = 0
+  Some key
+}

@@ -1,0 +1,229 @@
+#include "sv/udp.h"
+
+#include "cell/sys.h"
+#include "sv/cap.h"
+#include "sv/cell.h"
+#include "sv/linux.h"
+#include "sv/mem.h"
+#include "sv/sv.h"
+
+/* Linux arm64 UAPI: asm-generic/unistd.h, linux/in.h, asm-generic/socket.h,
+ * linux/time_types.h. MSG_TRUNC returns the original length via recvfrom(2)
+ * even when the caller's buffer is smaller. */
+#define NR_SOCKET   198
+#define NR_BIND     200
+#define NR_SENDTO   206
+#define NR_RECVFROM 207
+#define AF_INET     2
+#define SOCK_DGRAM  2
+#define MSG_TRUNC   0x20
+struct sockaddr_in {
+    uint16_t family;
+    uint16_t port;
+    uint8_t  addr[4];
+    uint8_t  pad[8];
+};
+_Static_assert(sizeof(struct sockaddr_in) == 16, "Linux sockaddr_in");
+
+/* Linux fds are nonnegative signed ints. These epoll data keys cannot
+ * coincide with a descriptor, including after the kernel reuses one. */
+#define UDP_INPUT_KEY (UINT64_C(1) << 32)
+#define UDP_TIMER_KEY (UDP_INPUT_KEY + 1)
+static int64_t  sock = -1, timer = -1;
+static uint32_t endpoint = UINT32_MAX, peer = UINT32_MAX;
+static uint64_t deadline;
+static int      paused;
+static int      bound; /* the socket has a local port after the first datagram send */
+
+void udp_open(uint32_t ep, uint32_t other) {
+    if (sock != -1 || timer != -1 || ep == other) {
+        sv_die("bug: UDP Channel opened twice or with one endpoint");
+    }
+    sock = linux_call6(
+        NR_SOCKET, AF_INET, SOCK_DGRAM | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC, 0, 0, 0, 0);
+    timer = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_O_NONBLOCK | LINUX_TFD_CLOEXEC);
+    if (sock < 0 || timer < 0) {
+        sv_die("quic=: could not open the UDP socket or monotonic timer");
+    }
+    endpoint = ep;
+    peer = other;
+    sv_watch_event(sock, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN, UDP_INPUT_KEY);
+    sv_watch_event(timer, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN, UDP_TIMER_KEY);
+}
+
+int udp_pending(void) {
+    return endpoint != UINT32_MAX && !paused && (bound || deadline != 0);
+}
+int udp_peer(uint32_t obj) {
+    return peer != UINT32_MAX && obj == peer;
+}
+
+void udp_closed(uint32_t ep) {
+    if (ep != endpoint) {
+        return;
+    }
+    /* No cell or queued message can hold sv's end. Release the only SEND
+     * on it; the ordinary discard pass frees the pair when the cell end
+     * loses its last holder. This also holds for a receive cap in a cycle. */
+    if (object_release(peer, SYS_RIGHT_SEND) != ENDPOINT_NO_SENDERS) {
+        sv_die("bug: UDP device endpoint has another sender");
+    }
+    endpoint = peer = UINT32_MAX;
+    if (linux_close(sock) < 0 || linux_close(timer) < 0) {
+        sv_die("could not close the UDP socket or timer");
+    }
+    sock = timer = -1;
+    paused = bound = 0;
+    deadline = 0;
+}
+
+static int64_t arm_timer(const uint8_t* bytes, uint64_t size) {
+    struct sys_udp_timer msg;
+    if (size != sizeof msg) {
+        return SYS_E_INVALID;
+    }
+    memcpy(&msg, bytes, sizeof msg);
+    if (msg.reserved != 0 || msg.zero != 0 || msg.deadline_ns > INT64_MAX) {
+        return SYS_E_INVALID;
+    }
+    struct linux_itimerspec spec = {
+        .value = { (int64_t)(msg.deadline_ns / 1000000000),
+                   (int64_t)(msg.deadline_ns % 1000000000) }
+    };
+    /* <linux/timerfd.h>: TFD_TIMER_ABSTIME = 1. Both timespecs zero cancel. */
+    if (linux_call6(LINUX_NR_timerfd_settime, timer, 1, (intptr_t)&spec, 0, 0, 0) < 0) {
+        return SYS_E_IO;
+    }
+    deadline = msg.deadline_ns;
+    return 0;
+}
+
+int64_t udp_send(const uint8_t* bytes, uint64_t size) {
+    const uint64_t header = offsetof(struct sys_udp_datagram, data);
+    if (!sv_locked() || endpoint == UINT32_MAX) {
+        sv_die("bug: UDP send outside a live Channel");
+    }
+    uint16_t kind;
+    if (size < sizeof kind) {
+        return SYS_E_INVALID;
+    }
+    memcpy(&kind, bytes, sizeof kind);
+    if (kind == SYS_UDP_TIMER) {
+        return arm_timer(bytes, size);
+    }
+    if (kind != SYS_UDP_DATAGRAM || size < header || size > header + SYS_UDP_MAX) {
+        return SYS_E_INVALID;
+    }
+    struct sys_udp_datagram msg;
+    memcpy(&msg, bytes, header);
+    if (msg.port == 0) {
+        return SYS_E_INVALID;
+    }
+    struct sockaddr_in addr = { .family = AF_INET, .port = __builtin_bswap16(msg.port) };
+    memcpy(addr.addr, msg.address, sizeof addr.addr);
+    if (!bound) {
+        /* Bind an ephemeral port before sending, so even a failed sendto
+         * leaves an unambiguous answer to the scheduler's wakeup check. */
+        struct sockaddr_in local = { .family = AF_INET };
+        if (linux_call6(NR_BIND, sock, (intptr_t)&local, sizeof local, 0, 0, 0) < 0) {
+            return SYS_E_IO;
+        }
+        bound = 1;
+    }
+    int64_t n = linux_call6(
+        NR_SENDTO,
+        sock,
+        (intptr_t)(bytes + header),
+        (int64_t)(size - header),
+        0,
+        (intptr_t)&addr,
+        sizeof addr);
+    if (n == -LINUX_EAGAIN || n == -LINUX_ENOBUFS) {
+        return SYS_E_FULL;
+    }
+    return n == (int64_t)(size - header) ? 0 : SYS_E_IO;
+}
+
+static void push(struct queue* q, const void* bytes, uint64_t size) {
+    if (queue_push(q, bytes, size, NULL, 0, UINT32_MAX, 0, 0) == NULL) {
+        sv_die("bug: UDP push to a queue with no room");
+    }
+}
+
+/* At most one queue's worth per wake, including datagrams lost to length
+ * checks, so a busy peer cannot keep the supervisor lock. */
+static void receive(struct queue* q) {
+    for (uint32_t i = 0; i < SYS_CHANNEL_DEPTH && q->count < SYS_CHANNEL_DEPTH; i++) {
+        struct sockaddr_in      addr;
+        uint32_t                len = sizeof addr;
+        struct sys_udp_datagram d;
+        int64_t                 n = linux_call6(
+            NR_RECVFROM,
+            sock,
+            (intptr_t)d.data,
+            SYS_UDP_MAX,
+            MSG_TRUNC,
+            (intptr_t)&addr,
+            (intptr_t)&len);
+        if (n < 0) {
+            /* EAGAIN ends the ready batch. An asynchronous UDP error (for
+             * instance ICMP port unreachable) also consumes this readiness;
+             * loss or an unreachable peer is the transport's to time out. */
+            break;
+        }
+        if (n > SYS_UDP_MAX || len != sizeof addr || addr.family != AF_INET) {
+            continue;
+        }
+        d.kind = SYS_UDP_DATAGRAM;
+        d.port = __builtin_bswap16(addr.port);
+        memcpy(d.address, addr.addr, sizeof d.address);
+        push(q, &d, offsetof(struct sys_udp_datagram, data) + (uint64_t)n);
+    }
+}
+
+void udp_resume(void) {
+    if (endpoint != UINT32_MAX && paused && object_queue(endpoint)->count < SYS_CHANNEL_DEPTH) {
+        paused = 0;
+        sv_watch_event(sock, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN, UDP_INPUT_KEY);
+        sv_watch_event(timer, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN, UDP_TIMER_KEY);
+    }
+}
+
+int udp_readable(uint64_t key) {
+    if (key != UDP_INPUT_KEY && key != UDP_TIMER_KEY) {
+        return 0;
+    }
+    sv_lock();
+    if (endpoint != UINT32_MAX && !paused) {
+        struct queue* q = object_queue(endpoint);
+        if (q->count < SYS_CHANNEL_DEPTH && key == UDP_TIMER_KEY) {
+            uint64_t n;
+            int64_t  r = linux_read(timer, &n, sizeof n);
+            if (r == sizeof n) {
+                struct sys_udp_timer m = { .kind = SYS_UDP_TIMER, .deadline_ns = deadline };
+                push(q, &m, sizeof m);
+                deadline = 0;
+            } else if (r != -LINUX_EAGAIN && r != -LINUX_EINTR) {
+                sv_die("UDP timer read failed");
+            }
+        } else if (key == UDP_INPUT_KEY) {
+            receive(q);
+        }
+        if (q->count != 0) {
+            cell_offer(endpoint);
+        }
+        if (endpoint != UINT32_MAX && q->count == SYS_CHANNEL_DEPTH) {
+            paused = 1;
+            /* DEL also suspends EPOLLERR, which ignores an empty mask. */
+            sv_watch_event(sock, LINUX_EPOLL_CTL_DEL, 0, UDP_INPUT_KEY);
+            sv_watch_event(timer, LINUX_EPOLL_CTL_DEL, 0, UDP_TIMER_KEY);
+        }
+        /* A timer can be the last possible wakeup. Its message may have
+         * no waiting taker, and a full queue can suspend both watches. */
+        if (!udp_pending()) {
+            sv_cell_stopped();
+        }
+    }
+    sv_unlock();
+    return 1;
+}

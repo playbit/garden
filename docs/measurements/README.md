@@ -57,8 +57,8 @@ remain measurements of the backend named in their entry.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 23.44 µs median (23.09–24.45), four cool-host boots | 2026-11-20 | [Scope-exit offers](coroutine-buffer-scope.md) |
-| a batched op | 28.5 ns median (26–29) in four stock hello boots, 29.37 ns in the earlier six batched-only boots | 2026-11-20 | [Scope-exit offers](coroutine-buffer-scope.md), [batched-only windows](batched-nop-quiet.md) |
+| a synchronous round trip, `tests/hello` | 27.034 µs median (24.855–28.062), three shared-host boots | 2026-11-21 | [Native QUIC](quic-native.md) |
+| a batched op | 29 ns median (29–47) in three shared-host stock hello boots | 2026-11-21 | [Native QUIC](quic-native.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |
 | a first store to a closed space window, per block, 32 after a commit | 82.71 µs median (77.76–86.46) | 2026-11-20 | [EL0 cells](el0-cells.md) |
@@ -72,6 +72,7 @@ remain measurements of the backend named in their entry.
 | a capability table's step of 128 slots, written and asked of the room | 3.9 to 7.8 µs, median 6.7, six boots | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
 | a cell's end with a full table, 65,530 capabilities of any kind, beside 100 cells that receive on its endpoint too: another cell's longest `NOP` meanwhile | 1.5 to 3.2 ms, against 0.4 to 0.5 for a table of none | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
 | **Cells** | | | |
+| native G QUIC cell through a second cell | 202,808-byte binary, 405,440 payload bytes/s median on a 256 KiB echo, provider VmHWM 1,656 KiB on bulk and 3,096 KiB with four connections | 2026-11-21 | [Native QUIC](quic-native.md) |
 | a cell that waits, of the host's memory, in a slot after the eighth, `tests/cells` | 442 to 496 KiB, median 452, ten boots | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
 | the same in the first eight slots | 4.0 MiB | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | the source cell, of the guest's memory, in a line's slot: idle, and after an import of `src/`, five puts and checks and a commit | 4 to 9 MiB, and 71 to 87 | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |

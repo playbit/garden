@@ -265,7 +265,9 @@ C_APPS := $(patsubst %.c,%,$(sort $(wildcard apps/*.c tests/*.c)))
 # A file with no main is a namespace the apps share and no app. The main
 # is found by its text, "fn main" beginning a line, however it is spaced:
 # this list is made before the formatter has run.
-G_APPS := $(patsubst src/%.g,%.g,$(sort $(shell grep -lE '^[[:space:]]*fn[[:space:]]+main([^A-Za-z0-9_]|$$)' $(wildcard src/apps/*.g src/tests/*.g) /dev/null)))
+SRC_G_APPS := $(patsubst src/%.g,%.g,$(sort $(shell grep -lE '^[[:space:]]*fn[[:space:]]+main([^A-Za-z0-9_]|$$)' $(wildcard src/apps/*.g src/tests/*.g) /dev/null)))
+include tests/quic/native.mk
+G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS)
 APPS := $(C_APPS) $(G_APPS)
 APP_BINS := $(APPS:%=_build/%.bin)
 
@@ -312,7 +314,8 @@ $(C_APPS:%=_build/obj/%.o): _build/obj/%.o: %.c Makefile
 # changes with each.
 SRC_TREE := $(shell find src \( -type f -o -type d \) -not -path '*[ %]*')
 
-$(G_APPS:%=_build/obj/%.c.stamp): _build/obj/%.g.c.stamp: $(SRC_TREE) $(APP_LANG) | _build/lang.ok $(FORMAT_G)
+$(SRC_G_APPS:%=_build/obj/%.c.stamp): $(SRC_TREE)
+$(G_APPS:%=_build/obj/%.c.stamp): _build/obj/%.g.c.stamp: $(APP_LANG) | _build/lang.ok $(FORMAT_G)
 	@echo "lang $(subst /,.,$*).main"
 	@mkdir -p $(@D)
 	@$(APP_LANG) build $(APP_SRC) $(subst /,.,$*).main > $(@:.stamp=.tmp)
@@ -354,8 +357,10 @@ $(APPS:%=_build/elf_app/%.elf): _build/elf_app/%.elf: _build/obj/%.o $(APP_OBJS)
 	  exit 1; \
 	fi
 
+include tests/quic/echo.mk
+
 # ---- the source cell ------------------------------------------------------
-# apps/source (docs/source.md 6) is the one app linked with more than the
+# apps/source (docs/source.md 6) links more than the
 # runtime: lang's library, the compiler and the source graph, built for a
 # cell with an app's flags, and lang/cell/libc.c, the few functions of a C
 # library they call, whose headers stand in for a system's. lang/main.c,
@@ -373,6 +378,8 @@ _build/obj/cell-lang/libc.o: lang/cell/libc.c Makefile
 _build/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
 _build/elf_app/apps/source.elf: $(SOURCE_OBJS)
 _build/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS)
+
+include deps/quic/build.mk
 
 $(APP_BINS): _build/%.bin: _build/elf_app/%.elf
 	@echo "objcopy $@"

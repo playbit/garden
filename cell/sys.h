@@ -877,6 +877,10 @@
  * backing unit boundary or when only part of it fits the available quota. */
 #define SYS_OP_STACK_MAP      32
 #define SYS_STACK_GRANT_PAGES 256 /* at most 1 MiB at a time */
+/* Cryptographic entropy. a = the UDP Channel (SEND), b = output IPA, c =
+ * 1..SYS_RANDOM_MAX bytes, d..f = 0. Returns 0 after filling every byte. */
+#define SYS_OP_RANDOM  33
+#define SYS_RANDOM_MAX 256 /* Linux getrandom(2) guarantees a small read once seeded. */
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
@@ -971,7 +975,9 @@
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
  * is the agent port, with SEND and RECV; SYSTEM, the System with READ.
- * Init gets the System with READ and WRITE. */
+ * Init gets the System with READ and WRITE. In a quic= boot its second
+ * capability is the network Channel, kept beside SYSTEM so every boot
+ * message still fits the queue before init runs. */
 #define SYS_BOOT_AGENT  6
 #define SYS_BOOT_SYSTEM 7
 /* TREE, to the compositor with READ and WRITE and to the gateway with
@@ -1044,6 +1050,9 @@
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
 #define SYS_BOOT_GPU_CELL 17
+#define SYS_UDP_DATAGRAM  1
+#define SYS_UDP_TIMER     2
+#define SYS_UDP_MAX       1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
@@ -1204,6 +1213,30 @@ struct sys_boot_info {
     uint64_t flags;       /* SYS_CELL_DISCARD or 0: how the starter started it; a   */
                           /* spawned cell's its spawner's                          */
 };
+
+/* Messages of the UDP Channel. The event size supplies the payload length.
+ * IPv4 address octets are in wire order. Port and kind are native integers.
+ * Send and receive one complete datagram, including an empty one, or drop it.
+ * An over-limit incoming packet is lost in full, as UDP permits. */
+struct sys_udp_datagram {
+    uint16_t kind; /* SYS_UDP_DATAGRAM */
+    uint16_t port;
+    uint8_t  address[4];
+    uint8_t  data[SYS_UDP_MAX];
+};
+_Static_assert(offsetof(struct sys_udp_datagram, data) == 8, "UDP header");
+_Static_assert(sizeof(struct sys_udp_datagram) <= SYS_MSG_MAX, "one datagram per message");
+
+/* One replaceable one-shot deadline on this Channel. Send zero to disarm.
+ * A timer event contains the fired deadline. A queued event can predate a
+ * rearm or cancellation, so match its deadline before acting. */
+struct sys_udp_timer {
+    uint16_t kind; /* SYS_UDP_TIMER */
+    uint16_t reserved;
+    uint32_t zero;
+    uint64_t deadline_ns; /* absolute SYS_OP_CLOCK */
+};
+_Static_assert(sizeof(struct sys_udp_timer) == 16, "UDP timer");
 
 struct sys_slot { /* 64 bytes */
     uint32_t op;

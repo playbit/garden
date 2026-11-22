@@ -1,0 +1,21 @@
+# quic-go is only a host test peer. Each VM gets a caller with the host
+# socket and the public half of a fresh trust anchor compiled into it.
+QUIC_CASE ?= all
+QUIC_PROVIDER ?= _build/apps/quic.bin
+QUIC_MAC ?=
+QUIC_HOST ?= $(shell ipconfig getifaddr en0)
+.PHONY: quic-echo quic-echo-client
+quic-echo:
+	go -C tests/quic/peer build -mod=readonly -o ../../../_build/quic-peer .
+	_build/quic-peer -host "$(QUIC_HOST)" -provider "$(QUIC_PROVIDER)" -case "$(QUIC_CASE)" -mac "$(QUIC_MAC)"
+
+quic-echo-client: $(APP_OBJS) cell/cell.ld $(APP_LANG)
+	@if test -f "$(QUIC_TEST_DIR)/fixture.g"; then \
+	  mkdir -p "$(QUIC_TEST_DIR)/src/tests" && \
+	  cp "$(QUIC_TEST_DIR)/fixture.g" src/prelude.g src/quic.g "$(QUIC_TEST_DIR)/src/" && \
+	  cp src/tests/quicecho.g "$(QUIC_TEST_DIR)/src/tests/" && \
+	  $(APP_LANG) build "$(QUIC_TEST_DIR)/src" fixture.main > "$(QUIC_TEST_DIR)/caller.c"; \
+	else cp tests/quic/caller.c "$(QUIC_TEST_DIR)/caller.c"; fi
+	@$(APP_CC) -I"$(QUIC_TEST_DIR)" -c "$(QUIC_TEST_DIR)/caller.c" -o "$(QUIC_TEST_DIR)/caller.o"
+	@$(APP_LD) $(APP_OBJS) "$(QUIC_TEST_DIR)/caller.o" -o "$(QUIC_TEST_DIR)/caller.elf"
+	@$(OBJCOPY) -O binary "$(QUIC_TEST_DIR)/caller.elf" "$(QUIC_TEST_DIR)/caller.bin"

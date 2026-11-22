@@ -29,6 +29,7 @@
 
 #include "cell/sys.h"
 #include "sv/port.h"
+#include "sv/udp.h"
 #include "sv/boot.h"
 #include "sv/cap.h"
 #include "sv/cell.h"
@@ -309,11 +310,15 @@ static int               flush_running; /* it is between a flush's begin and its
 static volatile uint32_t flush_wake;    /* a futex: it sleeps here; a request moves it */
 static volatile uint32_t flush_count;   /* a futex: flushes ended; sv_flush_wait sleeps here */
 struct cell*             sv_replicator_cell;
-void                     sv_watch(int64_t fd) {
-    struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)fd };
-    if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_ADD, fd, &ev) < 0) {
+void                     sv_watch_event(int64_t fd, int64_t op, uint32_t events, uint64_t key) {
+    struct linux_epoll_event ev = { .events = events, .data = key };
+    if (linux_epoll_ctl(epoll_fd, op, fd, &ev) < 0) {
         sv_die("epoll_ctl failed");
     }
+}
+
+void sv_watch(int64_t fd) {
+    sv_watch_event(fd, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN, (uint64_t)fd);
 }
 
 static void watch(int64_t fd) {
@@ -321,10 +326,7 @@ static void watch(int64_t fd) {
 }
 
 void sv_watch_set(int64_t fd, uint32_t events) {
-    struct linux_epoll_event ev = { .events = events, .pad = 0, .data = (uint64_t)fd };
-    if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_MOD, fd, &ev) < 0) {
-        sv_die("epoll_ctl failed");
-    }
+    sv_watch_event(fd, LINUX_EPOLL_CTL_MOD, events, (uint64_t)fd);
 }
 
 static void resources_init(void) {
@@ -388,22 +390,26 @@ static void sv_holds(uint32_t endpoint) {
  * queue is a bug. */
 _Static_assert(
     9 + SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "init's boot messages fit its boot queue");
-static void sv_send(
-    uint32_t endpoint, const struct sys_boot_message* m, uint32_t object, uint32_t rights) {
-    struct msg_cap          cap = { .object = object, .rights = rights };
-    uint32_t                ncaps = object == UINT32_MAX ? 0 : 1;
+static void sv_send_caps(
+    uint32_t                       endpoint,
+    const struct sys_boot_message* m,
+    const struct msg_cap*          caps,
+    uint32_t                       ncaps) {
+    if (ncaps > 2) {
+        sv_die("bug: too many boot capabilities");
+    }
     struct sys_boot_message tagged = *m; /* the capability's slot, by the kind (cell/sys.h) */
     if (sys_boot_slots(&tagged, ncaps) < 0) {
         sv_die("bug: a boot message of sv's with capabilities its kind's slots do not hold");
     }
-    if (ncaps != 0) {
-        object_hold(object, rights); /* the capability in the message: in transit is held */
+    for (uint32_t i = 0; i < ncaps; i++) {
+        object_hold(caps[i].object, caps[i].rights); /* in transit is held */
     }
     if (queue_push(
             object_queue(endpoint),
             (const uint8_t*)&tagged,
             sizeof tagged,
-            &cap,
+            caps,
             ncaps,
             UINT32_MAX,
             0,
@@ -412,6 +418,12 @@ static void sv_send(
     {
         sv_die("bug: a boot message of sv's does not fit its queue");
     }
+}
+
+static void sv_send(
+    uint32_t endpoint, const struct sys_boot_message* m, uint32_t object, uint32_t rights) {
+    struct msg_cap cap = { .object = object, .rights = rights };
+    sv_send_caps(endpoint, m, &cap, object == UINT32_MAX ? 0 : 1);
 }
 
 /* A port's Channel for init (docs/m6.md 2, docs/kvts.md 5): sv keeps the
@@ -438,7 +450,8 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home="
+    "compositor=", "gateway=", "peer=", "replicator=", "gpu=",
+    "source=",     "home=",    "quic=", "quic_client="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 
@@ -457,8 +470,8 @@ static uint32_t boot_space_object(void) {
 }
 
 /* WORDS: the role words of the line, each a key, a number and a space;
- * binaries, the BINARY messages after it. Bound: seven words of at most 11 +
- * 6 + 1 bytes fit SYS_BOOT_PATH_MAX. */
+ * binaries, the BINARY messages after it. Bound: nine words of at most
+ * 12 + 6 + 1 bytes fit SYS_BOOT_PATH_MAX. */
 static void give_words(const char** envp, uint32_t binaries) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
@@ -519,6 +532,23 @@ static void give_line(void) {
     sv_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
 
+/* A UDP socket is unbound until its holder's first send and its timer
+ * disarmed until the first deadline. No input can race init's handoff.
+ * Put the capability beside SYSTEM to keep every boot within 16 messages. */
+static void give_system(uint32_t ep, uint32_t object, int network) {
+    struct sys_boot_message msg = { .kind = SYS_BOOT_SYSTEM };
+    struct msg_cap caps[2] = { { .object = object, .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE } };
+    if (network) {
+        uint32_t device;
+        uint32_t cell;
+        object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &device, &cell);
+        sv_holds(device);
+        udp_open(cell, device);
+        caps[1] = (struct msg_cap){ .object = cell, .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV };
+    }
+    sv_send_caps(ep, &msg, caps, network ? 2 : 1);
+}
+
 /* Init (docs/source.md 8): a boot endpoint whose other end sv keeps, and on
  * it every root capability: the Display, READ and WRITE; the Input, READ,
  * then WRITE; the System, READ and WRITE; the ports' Channels that are
@@ -529,8 +559,9 @@ static void give_line(void) {
  * and hears EXITED for every other cell on this endpoint. */
 static void give_init(
     struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu) {
-    /* The GPU's are three more: the ring and the port's two endpoints. */
-    if (objects_room(NULL) < 10 + binaries + (gpu ? 3u : 0u) || cell_cap_reserve(c, 1) < 0) {
+    int      network = env_value(envp, "quic=") != NULL;
+    uint32_t objects = 10 + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u);
+    if (objects_room(NULL) < objects || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
     }
     uint32_t b0;
@@ -558,8 +589,7 @@ static void give_init(
     m.flags = SYS_BOOT_INPUT_WRITE;
     sv_send(b1, &m, input_object(), SYS_RIGHT_WRITE);
     m.flags = 0;
-    m.kind = SYS_BOOT_SYSTEM;
-    sv_send(b1, &m, (uint32_t)sys, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    give_system(b1, (uint32_t)sys, network);
     if (agent) {
         give_port(PORT_AGENT, SYS_BOOT_AGENT);
     }
@@ -878,13 +908,13 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * index would need, which PID 1 may, and takes what it is given where it may not (a process on a
  * Pi: the hard limit). SV_FDS_OWN, 64, is more than twice sv's own: the console's three, the shared
  * memory file, the store, the epoll and its timers, the display, eight input devices, a script,
- * three ports, the time's, /proc/meminfo and /proc/self/pagemap, and the two or three a file read
- * holds for a moment. Never below SV_LINE_BINARIES_MAX, what a line may boot. The kernel's table of
- * those descriptors sv has grown once, at startup (descriptors_table), so that no start waits for
- * it. cells=<n> on sv's line sets the limit instead, from the slots the line boots (its binaries,
- * or init's and the seven below it) to SYS_CELL_INDEX_LIMIT: for a test that wants a tree to stop
- * at a number. It is a cap and nothing else: the memory is asked at every start whatever the limit
- * says. */
+ * three ports, the UDP socket and timer, the time's, /proc/meminfo and /proc/self/pagemap, and the
+ * two or three a file read holds for a moment. Never below SV_LINE_BINARIES_MAX, what a line may
+ * boot. The kernel's table of those descriptors sv has grown once, at startup (descriptors_table),
+ * so that no start waits for it. cells=<n> on sv's line sets the limit instead, from the slots the
+ * line boots (its binaries, or init's and the seven below it) to SYS_CELL_INDEX_LIMIT: for a test
+ * that wants a tree to stop at a number. It is a cap and nothing else: the memory is asked at every
+ * start whatever the limit says. */
 #define SV_CELL_RAM      (SYS_U64(1) << 20)
 #define SV_CELL_BINARY   (SYS_U64(512) << 10)
 #define SV_CELL_RAM_HUGE (SYS_U64(7) << 20)
@@ -2251,10 +2281,8 @@ void sv_cell_stopped(void) {
     if (input_pending()) {
         return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
     }
-    if (port_pending()) {
-        return; /* a port is open and bound, its endpoint held in a table or in
-                   transit: the agent's records or another Garden's bytes may
-                   still be taken (docs/m6.md 2, docs/kvts.md 5) */
+    if (port_pending() || udp_pending()) {
+        return; /* a console port, a bound UDP socket or an armed timer can deliver input */
     }
     cells_count_check();
     print_str(
@@ -2698,7 +2726,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
             } else if (
                 !input_readable((int64_t)events[i].data)
                 && !port_readable((int64_t)events[i].data, events[i].events)
-                && !time_readable((int64_t)events[i].data))
+                && !udp_readable(events[i].data) && !time_readable((int64_t)events[i].data))
             {
                 sv_die("bug: an event from a descriptor sv did not register");
             }

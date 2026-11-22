@@ -1,0 +1,571 @@
+-- The QUIC cell owns each State until its last connection handle closes.
+-- Transport times are monotonic nanoseconds. Only certificate dates use
+-- the wall clock supplied to input.
+type Work = rec
+  live bool,
+  space int,
+  pn int,
+  size int,
+  frame arr 960 byte
+
+type PeerID = rec
+  valid bool,
+  seq int,
+  size int,
+  bytes arr 20 byte,
+  token arr 16 byte
+
+type State = rec
+  result Status,
+  hs handshake.State,
+  loss recovery.State,
+  receive arr 3 history.State,
+  stream streams.State,
+  initialread crypto.Keys,
+  initialwrite crypto.Keys,
+  local arr 12 byte,
+  original arr 12 byte,
+  peer arr 20 byte,
+  peersize int,
+  firstpeer bool,
+  senttopeer bool,
+  begun int,
+  idle int,
+  lastrecv int,
+  restartidle bool,
+  closing bool,
+  closecode int,
+  closeframe int,
+  invalidpackets int,
+  finishedsent bool,
+  token arr 1100 byte,
+  tokensize int,
+  currentseq int,
+  retirebefore int,
+  cids arr 2 PeerID,
+  work arr 128 Work,
+  probe int
+
+fn sp level packet.Level -> int = if level == packet.Initial then 0 else if level == packet.Handshake then 1 else 2
+fn level n int -> packet.Level = if n == 0 then packet.Initial else if n == 1 then packet.Handshake else packet.Application
+
+fn same a str, b str -> bool = {
+  if a.len != b.len then return false
+  var diff = byte 0
+  for i in 0..a.len { diff = diff | a[i] ^ b[i] }
+  diff == 0
+}
+
+fn param out view byte, p ref int, id int, value int = {
+  packet.put out p id
+  packet.put out p (packet.varsize value)
+  packet.put out p value
+}
+
+fn queue s ref State, space int, data str -> bool = {
+  if data.len == 0 || data.len > 960 then return false
+  for i in 0..s.work.len {
+    if !s.work[i].live then {
+      s.work[i].live = true
+      s.work[i].space = space
+      s.work[i].pn = -1
+      s.work[i].size = data.len
+      for j in 0..data.len { s.work[i].frame[j] = data[j] }
+      return true
+    }
+  }
+  false
+}
+
+fn cryptoframe offset int, data str -> arr byte = {
+  var b = arr 960 byte
+  var p = 0
+  packet.put b p 6
+  packet.put b p offset
+  packet.put b p data.len
+  tls.append b p data
+  copy b[0..p]
+}
+
+fn start s ref State, name str, alpn str, ca str, entropy str, now int -> Status = {
+  if name.len == 0 || name.len > 253 || alpn.len == 0 || alpn.len > 63 || ca.len == 0 || ca.len > 3972 || entropy.len != 120 || now < 0 then return Invalid
+  s = State { result = Again, peersize = 12, begun = now, lastrecv = now, idle = 30000000000, probe = -1 }
+  for i in 0..12 {
+    s.original[i] = entropy[64 + i]
+    s.peer[i] = entropy[64 + i]
+    s.local[i] = entropy[76 + i]
+  }
+  var b = arr 128 byte
+  var p = 0
+  param b p 1 30000
+  param b p 3 1452
+  param b p 4 65536
+  param b p 5 8192
+  param b p 6 8192
+  param b p 8 4
+  packet.put b p 12
+  packet.put b p 0
+  packet.put b p 15
+  packet.put b p 12
+  tls.append b p s.local
+  s.initialread = crypto.initial s.original true
+  s.initialwrite = crypto.initial s.original false
+  recovery.init s.loss 1200
+  streams.init s.stream
+  let hello = handshake.begin s.hs entropy[0..32] entropy[32..64] entropy[88..120] name alpn ca b[0..p] s.original
+  if s.hs.failed || !queue s 0 (cryptoframe 0 hello) then {
+    s.result = Invalid
+    return s.result
+  }
+  Ok
+}
+
+fn readypayload s ref State, space int, bytes view byte, h ref packet.Header, now int -> opt packet.Opened = {
+  let expected = history.expected s.receive[space]
+  if space == 0 then return packet.unprotect bytes h s.initialread expected
+  if space == 1 && s.hs.hsready then return packet.unprotect bytes h s.hs.hsread expected
+  if space == 2 && s.hs.verified then return packet.application bytes h s.hs.app expected now (recovery.pto s.loss true) s.loss.spaces[2].next
+  None
+}
+
+fn seal s ref State, space int, pn int, data str, pad bool -> arr byte = {
+  if space == 0 then return packet.seal s.initialwrite packet.Initial false pn s.peer[0..s.peersize] s.local s.token[0..s.tokensize] data false
+  if space == 1 then return packet.seal s.hs.hswrite packet.Handshake false pn s.peer[0..s.peersize] s.local "" data pad
+  packet.seal s.hs.app.write packet.Application s.hs.app.phase pn s.peer[0..s.peersize] s.local "" data pad
+}
+
+fn events s ref State, space int, ev ref recovery.Events = {
+  for i in 0..s.work.len {
+    if !s.work[i].live || s.work[i].space != space || s.work[i].pn < 0 then continue
+    for pn in ev.acked {
+      if pn == s.work[i].pn then {
+        if space == 2 then streams.acknowledge s.stream s.work[i].frame[0..s.work[i].size]
+        s.work[i].live = false
+      }
+    }
+    for pn in ev.lost { if pn == s.work[i].pn then s.work[i].pn = -1 }
+  }
+  if ev.probe then s.probe = space
+}
+
+fn retire s ref State, space int = {
+  if space == 0 then {
+    s.initialread = crypto.Keys { }
+    s.initialwrite = crypto.Keys { }
+  } else if space == 1 then {
+    s.hs.hsread = crypto.Keys { }
+    s.hs.hswrite = crypto.Keys { }
+  }
+  recovery.discard s.loss space
+  s.receive[space].pending = false
+  for i in 0..s.work.len { if s.work[i].space == space then s.work[i].live = false }
+}
+
+fn status s ref State -> Status = s.result
+
+fn open s ref State -> Status, int = {
+  let id = streams.open s.stream
+  if id < 0 then return Again, -1
+  Ok, id
+}
+
+fn accept s ref State -> Status, int = {
+  let id = streams.accept s.stream
+  if id < 0 then return Again, -1
+  Ok, id
+}
+
+fn read s ref State, id int -> Result = streams.read s.stream id
+fn write s ref State, id int, data str -> Status = streams.write s.stream id data
+fn finish s ref State, id int -> Status = streams.finish s.stream id
+fn reset s ref State, id int -> Status = streams.reset s.stream id
+fn release s ref State, id int = streams.release s.stream id
+
+-- A stateless reset or peer CONNECTION_CLOSE has put the connection in
+-- draining. Releasing the last local handle then sends no further packet.
+fn fail s ref State, code int, frame int = {
+  s.closing = true
+  s.closecode = code
+  s.closeframe = frame
+  s.result = if s.hs.failedverify then Verify else Lost
+}
+
+fn close s ref State = { if s.result == Ok || s.result == Again then fail s 0 0 }
+
+fn control s ref State, kind int, n int -> bool = {
+  var b = arr 16 byte
+  var p = 0
+  packet.put b p kind
+  packet.put b p n
+  queue s 2 b[0..p]
+}
+
+-- RFC 9000 section 19.15. The default active_connection_id_limit is two.
+fn newcid s ref State, data str, cursor ref int -> int = {
+  var p = copy cursor
+  let seq = packet.number data p
+  let before = packet.number data p
+  let n = tls.take data p 1
+  if p < 0 || before > seq || n < 1 || n > 20 || n + 16 > data.len - p then return 7
+  if s.peersize == 0 then return 10
+  let id = data[p..p + n]
+  let token = data[p + n..p + n + 16]
+  cursor = p + n + 16
+  if before > s.retirebefore then s.retirebefore = before
+  if seq < s.retirebefore then return if control s 25 seq then 0 else 1
+  var free = -1
+  var existing = -1
+  for i in 0..2 {
+    let c = ref s.cids[i]
+    if c.valid && c.seq < s.retirebefore then {
+      if !control s 25 c.seq then return 1
+      c.valid = false
+    }
+    if !c.valid then free = i else if c.seq == seq then {
+      if !same id c.bytes[0..c.size] || !same token c.token then return 10
+      existing = i
+    } else if same id c.bytes[0..c.size] || (c.seq != 0 || s.hs.params.hastoken) && same token c.token then return 10
+  }
+  if existing < 0 then {
+    if free < 0 then return 9
+    s.cids[free] = PeerID { valid = true, seq = seq, size = n }
+    for i in 0..n { s.cids[free].bytes[i] = id[i] }
+    for i in 0..16 { s.cids[free].token[i] = token[i] }
+  }
+  if s.currentseq < s.retirebefore then {
+    for i in 0..n { s.peer[i] = id[i] }
+    s.peersize = n
+    s.currentseq = seq
+    s.senttopeer = false
+  }
+  0
+}
+
+fn stateless s ref State, bytes str -> bool = {
+  if bytes.len < 21 || !s.senttopeer then return false
+  let token = bytes[bytes.len - 16..bytes.len]
+  for i in 0..2 {
+    let c = ref s.cids[i]
+    if c.valid && c.seq == s.currentseq && (c.seq != 0 || s.hs.params.hastoken) then return same c.token token
+  }
+  false
+}
+
+-- A Retry keeps the ClientHello and packet number sequence. Its new
+-- destination CID selects fresh Initial keys and restarts loss recovery.
+fn handleretry s ref State, bytes str, h ref retry.Header = {
+  let cid = bytes[h.src..h.src + h.srclen]
+  let token = bytes[h.token..bytes.len - 16]
+  if s.firstpeer || s.hs.retried || !same bytes[h.dest..h.dest + h.destlen] s.local || same cid s.original || token.len > s.token.len || !retry.valid bytes s.original then return
+  s.hs.retried = true
+  s.hs.retrysize = cid.len
+  s.peersize = cid.len
+  for i in 0..cid.len {
+    s.hs.retryid[i] = cid[i]
+    s.peer[i] = cid[i]
+  }
+  s.tokensize = token.len
+  for i in 0..token.len { s.token[i] = token[i] }
+  s.initialread = crypto.initial cid true
+  s.initialwrite = crypto.initial cid false
+  let next = s.loss.spaces[0].next
+  recovery.init s.loss 1200
+  s.loss.spaces[0].next = next
+  for i in 0..s.work.len { s.work[i].live = false }
+  let chunk = recovery.smaller 940 (1130 - token.len)
+  var off = 0
+  while off < s.hs.used {
+    let end = recovery.smaller s.hs.used (off + chunk)
+    assert queue s 0 (cryptoframe off s.hs.transcript[off..end])
+    off = end
+  }
+}
+
+fn owns s ref State, bytes str -> bool = {
+  if let h = retry.header bytes then {
+    if same bytes[h.dest..h.dest + h.destlen] s.local then return true
+  }
+  if let h = packet.header bytes 12 then {
+    if same bytes[h.dcid..h.dcid + h.dlen] s.local then return true
+  }
+  stateless s bytes
+}
+
+fn installed s ref State -> bool = {
+  s.loss.handshakekeys = s.hs.hsready
+  if s.hs.verified && !s.finishedsent then {
+    let p = ref s.hs.params
+    streams.configure s.stream p.data p.bidilocal p.bidiremote p.streams
+    s.loss.maxdelay = p.maxackdelayms * 1000000
+    if p.idlems > 0 && p.idlems < 30000 then s.idle = p.idlems * 1000000
+    s.cids[0].valid = true
+    s.cids[0].size = s.peersize
+    s.cids[0].token = p.token
+    for i in 0..s.peersize { s.cids[0].bytes[i] = s.peer[i] }
+    if !queue s 1 (cryptoframe 0 s.hs.finished) then return false
+    s.finishedsent = true
+    s.result = Ok
+  }
+  true
+}
+
+-- The client has issued only the CID carried by this packet.
+fn frames s ref State, space int, data str, now int, wall int, trigger ref int -> int = {
+  if data.len == 0 then return errors.PROTOCOL_VIOLATION
+  var p = 0
+  while p < data.len {
+    let start = p
+    let kind = packet.number data p
+    trigger = if p < 0 then 0 else kind
+    if p < 0 || kind > 30 then return errors.FRAME_ENCODING
+    if p - start != packet.varsize kind then return errors.PROTOCOL_VIOLATION
+    if kind == 0 then continue
+    if kind == 2 || kind == 3 then {
+      var ranges = buffer 728 recovery.Range
+      let delay = history.ranges data p ranges
+      if delay < 0 then return errors.FRAME_ENCODING
+      if kind == 3 then {
+        for i in 0..3 { let ecn = packet.number data p }
+        if p < 0 then return errors.FRAME_ENCODING
+      }
+      var ev = recovery.Events { }
+      if !recovery.ack s.loss space ranges (recovery.delayns delay s.hs.params.ackdelayexponent) now ev then return errors.PROTOCOL_VIOLATION
+      events s space ev
+      continue
+    }
+    if kind == 28 || kind == 29 && space == 2 then {
+      let error = packet.number data p
+      if kind == 28 then { let frame = packet.number data p }
+      let reason = packet.number data p
+      if p < 0 || reason > data.len - p then return errors.FRAME_ENCODING
+      s.result = Lost
+      return 0
+    }
+    s.receive[space].pending = true
+    if kind == 1 then continue
+    if kind == 6 then {
+      let off = packet.number data p
+      let n = packet.number data p
+      if p < 0 || n > data.len - p then return errors.FRAME_ENCODING
+      if !handshake.feed s.hs (level space) off data[p..p + n] s.peer[0..s.peersize] wall then return s.hs.error
+      if !installed s then return errors.INTERNAL
+      p = p + n
+      continue
+    }
+    if space != 2 then return errors.PROTOCOL_VIOLATION
+    if kind == 30 then {
+      if !s.loss.confirmed then {
+        s.loss.confirmed = true
+        retire s 1
+      }
+    } else if kind == 24 then {
+      let code = newcid s data p
+      if code != 0 then return code
+    } else if kind == 26 || kind == 27 then {
+      if data.len - p < 8 then return errors.FRAME_ENCODING
+      if kind == 26 then {
+        var response = arr 9 byte
+        response[0] = 27
+        for i in 0..8 { response[i + 1] = data[p + i] }
+        if !queue s 2 response then return errors.INTERNAL
+      } else return errors.PROTOCOL_VIOLATION
+      p = p + 8
+    } else if kind == 7 then {
+      let n = packet.number data p
+      if p < 0 || n < 1 || n > data.len - p then return errors.FRAME_ENCODING
+      p = p + n
+    } else if kind == 25 then {
+      let seq = packet.number data p
+      if p < 0 then return errors.FRAME_ENCODING
+      return errors.PROTOCOL_VIOLATION
+    } else {
+      let code = streams.frame s.stream kind data p
+      if code != 0 then return code
+    }
+  }
+  0
+}
+
+-- Reserved bits are checked only after successful authentication.
+fn input s ref State, data str, now int, wall int = {
+  if data.len == 0 || data.len > 1452 || s.result != Again && s.result != Ok then return
+  if let h = retry.header data then {
+    var r = h
+    if s.firstpeer && stateless s data then s.result = Lost else handleretry s data r
+    return
+  }
+  var off = 0
+  while off < data.len {
+    var bytes = copy data[off..data.len]
+    if let hdr = packet.header bytes 12 then {
+      var h = hdr
+      let space = sp h.level
+      if !same bytes[h.dcid..h.dcid + h.dlen] s.local then {
+        if off == 0 && stateless s bytes then s.result = Lost
+        return
+      }
+      off = off + h.end
+      if s.loss.spaces[space].retired then continue
+      if let opened = readypayload s space bytes h now then {
+        if bytes[0] & (if space == 2 then byte 0x18 else byte 0x0c) != 0 then {
+          fail s errors.PROTOCOL_VIOLATION 0
+          return
+        }
+        if space < 2 then {
+          let id = bytes[h.scid..h.scid + h.slen]
+          if !s.firstpeer && space == 0 then {
+            s.peersize = id.len
+            for i in 0..id.len { s.peer[i] = id[i] }
+            s.firstpeer = true
+          } else if !same id s.peer[0..s.peersize] then continue
+        }
+        if !history.record s.receive[space] opened.number then continue
+        s.lastrecv = now
+        s.restartidle = true
+        var trigger = 0
+        let code = frames s space bytes[opened.offset..opened.offset + opened.length] now wall trigger
+        if code != 0 then fail s code trigger
+        if s.result != Again && s.result != Ok then return
+      } else if stateless s data then {
+        s.result = Lost
+        return
+      } else {
+        s.invalidpackets = s.invalidpackets + 1
+        if s.invalidpackets >= keys.INVALID_LIMIT - 1 then {
+          fail s errors.AEAD_LIMIT_REACHED 0
+          return
+        }
+      }
+    } else {
+      if off == 0 && stateless s data then s.result = Lost
+      return
+    }
+  }
+}
+
+-- Retransmit from the oldest encryption level first. A PTO may send
+-- outstanding CRYPTO again before the first packet is declared lost.
+fn selectwork s ref State, now int -> int = {
+  for space in 0..3 {
+    if s.loss.spaces[space].retired then continue
+    for i in 0..s.work.len {
+      let w = ref s.work[i]
+      if !w.live || w.space != space then continue
+      if space == 2 && !streams.needed s.stream w.frame[0..w.size] then {
+        w.live = false
+        continue
+      }
+      if w.pn < 0 && recovery.cansend s.loss 1200 || s.probe == space then return i
+    }
+  }
+  if s.probe >= 0 then {
+    var ping = arr 1 byte
+    ping[0] = 1
+    if queue s s.probe ping then {
+      for i in 0..s.work.len {
+        if s.work[i].live && s.work[i].space == s.probe && s.work[i].pn < 0 then return i
+      }
+    }
+  }
+  if !s.hs.verified || !recovery.cansend s.loss 1200 then return -1
+  for i in 0..s.work.len {
+    if !s.work[i].live then {
+      let data = streams.next s.stream
+      if data.len == 0 then return -1
+      assert data.len <= 960
+      s.work[i].live = true
+      s.work[i].space = 2
+      s.work[i].pn = -1
+      s.work[i].size = data.len
+      for j in 0..data.len { s.work[i].frame[j] = data[j] }
+      return i
+    }
+  }
+  -1
+}
+
+-- RFC 9000 section 10.1 gives even a short peer idle timer three PTOs.
+fn wake s ref State -> int = {
+  if s.result == Again then return recovery.plus s.begun 5000000000
+  let floor = recovery.times (recovery.pto s.loss s.loss.confirmed) 3
+  recovery.plus s.lastrecv (recovery.larger s.idle floor)
+}
+
+fn deadline s ref State -> int = {
+  if s.result != Again && s.result != Ok then return 0
+  var due = wake s
+  if s.hs.app.retained && s.hs.app.olduntil < due then due = s.hs.app.olduntil
+  let a = recovery.timer s.loss (if s.loss.activity >= 0 then s.loss.activity else s.begun)
+  if a.time >= 0 && a.time < due then return a.time
+  due
+}
+
+fn drive s ref State, now int -> arr byte = {
+  if s.result == Ok && s.hs.verified && !keys.sendready s.hs.app s.loss.spaces[2].next s.loss.spaces[2].largest s.loss.confirmed now then {
+    fail s errors.AEAD_LIMIT_REACHED 0
+  }
+  if s.closing then {
+    s.closing = false
+    let space = if s.hs.verified then 2 else if s.hs.hsready then 1 else 0
+    var b = arr 18 byte
+    var p = 0
+    packet.put b p 28
+    packet.put b p s.closecode
+    packet.put b p s.closeframe
+    packet.put b p 0
+    return seal s space s.loss.spaces[space].next b[0..p] false
+  }
+  if s.result != Again && s.result != Ok then return copy ""
+  if now >= wake s then {
+    s.result = Lost
+    return copy ""
+  }
+  let a = recovery.timer s.loss now
+  if a.time >= 0 && now >= a.time then {
+    var ev = recovery.Events { }
+    recovery.expire s.loss a now ev
+    events s a.space ev
+  }
+  let k = selectwork s now
+  var space = -1
+  if k >= 0 then space = s.work[k].space
+  if k < 0 then {
+    for j in 0..3 {
+      if s.receive[j].pending && !s.loss.spaces[j].retired then {
+        space = j
+        break
+      }
+    }
+    if space < 0 then return copy ""
+  }
+  let pn = s.loss.spaces[space].next
+  var payload = arr 1100 byte
+  var p = 0
+  if s.receive[space].pending then {
+    var ack = history.encode s.receive[space] s.receive[space].count
+    let room = if space == 0 then recovery.smaller payload.len (1138 - s.tokensize) else payload.len
+    if k < 0 && ack.len > room then ack = history.encode s.receive[space] 1
+    if ack.len <= room && (k < 0 || ack.len + s.work[k].size <= room) then {
+      tls.append payload p ack
+      s.receive[space].pending = false
+    }
+  }
+  if k >= 0 then {
+    tls.append payload p s.work[k].frame[0..s.work[k].size]
+    s.work[k].pn = pn
+  }
+  let pad = k >= 0 && space == 2 && s.work[k].frame[0] == 27
+  let bytes = seal s space pn payload[0..p] pad
+  if s.firstpeer then s.senttopeer = true
+  if !recovery.sent s.loss space pn now (if k >= 0 || space == 0 then bytes.len else 0) (k >= 0) then {
+    fail s errors.INTERNAL 0
+    return copy ""
+  }
+  if s.probe == space then s.probe = -1
+  if k >= 0 && s.restartidle then {
+    s.lastrecv = now
+    s.restartidle = false
+  }
+  if space == 1 && !s.loss.spaces[0].retired then retire s 0
+  bytes
+}

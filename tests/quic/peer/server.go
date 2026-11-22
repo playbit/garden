@@ -1,0 +1,359 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"sync/atomic"
+	"time"
+
+	quic "github.com/quic-go/quic-go"
+)
+
+// Drop one Initial and one full-size application datagram on the receive
+// path. Clear header-form bits distinguish the two without decrypting them.
+type lossSocket struct {
+	net.PacketConn
+	initial, data atomic.Bool
+}
+
+func (s *lossSocket) ReadFrom(buf []byte) (int, net.Addr, error) {
+	for {
+		n, addr, err := s.PacketConn.ReadFrom(buf)
+		if err != nil {
+			return n, addr, err
+		}
+		if !s.initial.Load() && n >= 1200 && buf[0]&0xf0 == 0xc0 {
+			s.initial.Store(true)
+			continue
+		}
+		if !s.data.Load() && n >= 512 && buf[0]&0x80 == 0 {
+			s.data.Store(true)
+			continue
+		}
+		return n, addr, nil
+	}
+}
+
+// Return the second application datagram before the first, then duplicate
+// the delayed one. The sender must deliver the payload exactly once.
+type reorderSocket struct {
+	net.PacketConn
+	held      []byte
+	addr      net.Addr
+	pending   int
+	reordered atomic.Bool
+}
+
+func (s *reorderSocket) ReadFrom(b []byte) (int, net.Addr, error) {
+	if s.pending > 0 {
+		s.pending--
+		return copy(b, s.held), s.addr, nil
+	}
+	for {
+		n, addr, err := s.PacketConn.ReadFrom(b)
+		if err != nil || s.reordered.Load() || n < 512 || b[0]&0x80 != 0 {
+			return n, addr, err
+		}
+		if s.held != nil {
+			s.reordered.Store(true)
+			s.pending = 2
+			return n, addr, nil
+		}
+		s.held = append([]byte(nil), b[:n]...)
+		s.addr = addr
+	}
+}
+
+// Remember the destination CID from the client's latest short header. The
+// restart fixture uses the same reset key and HMAC construction as quic-go.
+type restartSocket struct {
+	net.PacketConn
+	key quic.StatelessResetKey
+	cid atomic.Pointer[[8]byte]
+}
+
+func (s *restartSocket) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, a, err := s.PacketConn.ReadFrom(b)
+	if err == nil && n >= 9 && b[0]&0xc0 == 0x40 {
+		id := [8]byte(b[1:9])
+		s.cid.Store(&id)
+	}
+	return n, a, err
+}
+
+func (s *restartSocket) reset(addr net.Addr, long bool) error {
+	id := s.cid.Load()
+	if id == nil {
+		return fmt.Errorf("no active destination connection ID")
+	}
+	var b [37]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	b[0] = 0x40 | b[0]&0x3f
+	if long {
+		// Receivers must check the token even for an unknown long header.
+		// RFC 9000 section 10.3 reserves this for other QUIC versions.
+		copy(b[:5], []byte{0xc0, 0x0a, 0x0a, 0x0a, 0x0a})
+	}
+	token := hmac.New(sha256.New, s.key[:])
+	token.Write(id[:])
+	copy(b[len(b)-16:], token.Sum(nil)[:16])
+	_, err := s.WriteTo(b[:], addr)
+	return err
+}
+
+func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode string) (*quic.Listener, error) {
+	conf := &tls.Config{
+		Certificates: cert, NextProtos: []string{alpn},
+		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},
+	}
+	if mode == "p256" {
+		conf.CurvePreferences = []tls.CurveID{tls.CurveP256}
+	}
+	if len(cert) == 4 {
+		conf.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			switch hello.ServerName {
+			case "expired.garden.test":
+				return &cert[1], nil
+			case "cn.garden.test":
+				return &cert[2], nil
+			case "wild.garden.test":
+				return &cert[3], nil
+			default:
+				return &cert[0], nil
+			}
+		}
+	}
+	qconf := &quic.Config{
+		Versions: []quic.Version{quic.Version1}, HandshakeIdleTimeout: 5 * time.Second,
+		MaxIdleTimeout: 15 * time.Second, MaxIncomingStreams: 4, MaxIncomingUniStreams: -1,
+		InitialStreamReceiveWindow: 4096, MaxStreamReceiveWindow: 4096,
+		InitialConnectionReceiveWindow: 32768, MaxConnectionReceiveWindow: 32768,
+	}
+	if s, ok := sock.(*restartSocket); ok {
+		t := &quic.Transport{Conn: sock, ConnectionIDLength: 8, StatelessResetKey: &s.key}
+		return t.Listen(conf, qconf)
+	}
+	if mode == "retry" {
+		t := &quic.Transport{Conn: sock, VerifySourceAddress: func(net.Addr) bool { return true }}
+		return t.Listen(conf, qconf)
+	}
+	return quic.Listen(sock, conf, qconf)
+}
+
+// Bound work even when a caller streams indefinitely. Reading one extra byte
+// distinguishes a legal transfer at the limit from an unbounded transfer.
+func echo(ctx context.Context, s *quic.Stream) error {
+	deadline, _ := ctx.Deadline()
+	if err := s.SetDeadline(deadline); err != nil {
+		return err
+	}
+	const limit = 1 << 20
+	n, err := io.Copy(s, io.LimitReader(s, limit+1))
+	if err != nil {
+		return err
+	}
+	if n > limit {
+		return fmt.Errorf("echo exceeded %d bytes", limit)
+	}
+	return s.Close()
+}
+
+// The client issues no READ on first until the peer reports a blocked
+// write over a separate stream. Reopen the window and verify the suffix.
+func slowReader(ctx context.Context, c *quic.Conn, first *quic.Stream) error {
+	data := make([]byte, 256*1024)
+	for i := range data {
+		data[i] = byte((i * 13) ^ (i >> 8) ^ (i >> 13))
+	}
+	if err := first.SetWriteDeadline(time.Now().Add(250 * time.Millisecond)); err != nil {
+		return err
+	}
+	n, err := first.Write(data)
+	if !errors.Is(err, os.ErrDeadlineExceeded) || n <= 0 || n >= len(data) {
+		return fmt.Errorf("expected partial blocked write, accepted %d bytes, err %v", n, err)
+	}
+	signal, err := c.AcceptStream(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := signal.Write([]byte{'b'}); err != nil {
+		return err
+	}
+	if err := signal.Close(); err != nil {
+		return err
+	}
+	deadline, _ := ctx.Deadline()
+	if err := first.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	if _, err := first.Write(data[n:]); err != nil {
+		return err
+	}
+	return first.Close()
+}
+
+// Opening a higher server-initiated bidirectional stream implicitly opens
+// its lower siblings (RFC 9000 section 2.1). Only stream 5 is materialized
+// on the wire before the guest writes to stream 1.
+func implicit(ctx context.Context, c *quic.Conn) error {
+	low, err := c.OpenStreamSync(ctx)
+	if err != nil {
+		return err
+	}
+	high, err := c.OpenStreamSync(ctx)
+	if err != nil {
+		return err
+	}
+	if low.StreamID() != 1 || high.StreamID() != 5 {
+		return fmt.Errorf("expected server streams 1 and 5, got %d and %d", low.StreamID(), high.StreamID())
+	}
+	deadline, _ := ctx.Deadline()
+	if err := low.SetDeadline(deadline); err != nil {
+		return err
+	}
+	if err := high.SetDeadline(deadline); err != nil {
+		return err
+	}
+	if _, err := high.Write([]byte{'H'}); err != nil {
+		return err
+	}
+	if err := high.Close(); err != nil {
+		return err
+	}
+	for _, s := range []*quic.Stream{low, high} {
+		want := byte('l')
+		if s == high {
+			want = 'h'
+		}
+		got, err := io.ReadAll(io.LimitReader(s, 2))
+		if err != nil {
+			return err
+		}
+		if len(got) != 1 || got[0] != want {
+			return fmt.Errorf("stream %d: expected %q and FIN, got %x", s.StreamID(), want, got)
+		}
+	}
+	if _, err := low.Write([]byte{'L'}); err != nil {
+		return err
+	}
+	return low.Close()
+}
+
+func serve(ctx context.Context, l *quic.Listener, test string, restart *restartSocket) error {
+	if test == "connections" {
+		// Each goroutine owns one connection until it has sent the echoed FIN.
+		done := make(chan error, 4)
+		for range 4 {
+			go func() { done <- serve(ctx, l, "echo", nil) }()
+		}
+		for range 4 {
+			if err := <-done; err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	c, err := l.Accept(ctx)
+	if err != nil {
+		return err
+	}
+	if test == "implicit" {
+		return implicit(ctx, c)
+	}
+	s, err := c.AcceptStream(ctx)
+	if err != nil {
+		return err
+	}
+	switch test {
+	case "receive":
+		return slowReader(ctx, c, s)
+	case "restart", "restartlong":
+		return restart.reset(c.RemoteAddr(), test == "restartlong")
+	case "disconnect":
+		return c.CloseWithError(42, "end of test")
+	case "cleanup":
+		// The client exits after reading a byte, leaving all caps open. The
+		// provider must send CONNECTION_CLOSE before the idle timeout.
+		if _, err := s.Write([]byte{'!'}); err != nil {
+			return err
+		}
+		select {
+		case <-c.Context().Done():
+			cause := context.Cause(c.Context())
+			var transport *quic.TransportError
+			var application *quic.ApplicationError
+			if !(errors.As(cause, &transport) && transport.Remote && transport.ErrorCode == quic.NoError) &&
+				!(errors.As(cause, &application) && application.Remote && application.ErrorCode == 0) {
+				return fmt.Errorf("expected peer close after caller exit: %w", cause)
+			}
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	case "streams":
+		// Keep the first stream's receive window closed until a second
+		// stream has made progress on the same connection.
+		second, err := c.AcceptStream(ctx)
+		if err != nil {
+			return err
+		}
+		if err := echo(ctx, second); err != nil {
+			return err
+		}
+		if err := echo(ctx, s); err != nil {
+			return err
+		}
+		reset, err := c.AcceptStream(ctx)
+		if err != nil {
+			return err
+		}
+		reset.CancelRead(7)
+		reset.CancelWrite(7)
+		incoming, err := c.OpenStreamSync(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := incoming.Write([]byte{'?'}); err != nil {
+			return err
+		}
+		if err := echo(ctx, incoming); err != nil {
+			return err
+		}
+		localReset, err := c.AcceptStream(ctx)
+		if err != nil {
+			return err
+		}
+		var marker [1]byte
+		if _, err := io.ReadFull(localReset, marker[:]); err != nil {
+			return err
+		}
+		if _, err := localReset.Write([]byte{'r'}); err != nil {
+			return err
+		}
+		_, err = localReset.Read(marker[:])
+		var resetErr *quic.StreamError
+		if !errors.As(err, &resetErr) || !resetErr.Remote {
+			return fmt.Errorf("expected client stream reset, got %v", err)
+		}
+		confirmed, err := c.OpenStreamSync(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := confirmed.Write([]byte{'!'}); err != nil {
+			return err
+		}
+		return confirmed.Close()
+	default:
+		return echo(ctx, s)
+	}
+}

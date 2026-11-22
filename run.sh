@@ -5,7 +5,7 @@ _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service"
-  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
+  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [quic=<cell> quic_client=<cell> [mac=<address>]] [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
   exit 0
 elif [ $# -eq 0 ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
@@ -37,7 +37,7 @@ fi
 # eighth of it a slot's share, so a test that grows a cell past a GiB
 # asks for a larger machine (tests/grown.c). Everything else
 # is a binary to run as a cell. A line with a role word (compositor=,
-# gateway=, peer=, replicator=, gpu=, source=, home=) gets init last, _build/apps/init.bin, and
+# gateway=, peer=, replicator=, gpu=, source=, home=, quic=, quic_client=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles
 # (docs/source.md 8), and every index typed is the cell's.
 options=""
@@ -46,17 +46,25 @@ count=0
 roles=""
 display=""
 vzrun_opts=""
+network_mac=""
 mem=2048
 for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
-  compositor=* | gateway=* | source=* | home=*)
+  compositor=* | gateway=* | source=* | home=* | quic_client=*)
     roles=1
     options="$options $arg" ;;
   peer=* | replicator=*)
     roles=1
     vzrun_opts="$vzrun_opts peer=$PWD/_build/garden.peer.sock"
+    options="$options $arg" ;;
+  mac=*)
+    [ -z "$network_mac" ] || _err "duplicate mac="
+    network_mac="$arg" ;;
+  quic=*)
+    roles=1
+    vzrun_opts="$vzrun_opts network=1"
     options="$options $arg" ;;
   gpu=*)
     roles=1
@@ -99,4 +107,4 @@ done
 
 # 2 GiB: sv's block pool is 1 GiB (docs/m2.md 5). The repository is the share
 # and _build/store.img the store.
-exec $args "$cmdline" "$mem" 4 "share=$PWD" disk=_build/store.img $display $vzrun_opts
+exec $args "$cmdline" "$mem" 4 "share=$PWD" disk=_build/store.img $display $vzrun_opts ${network_mac:+"$network_mac"}

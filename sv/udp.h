@@ -1,0 +1,16 @@
+/* An opt-in Linux UDP socket and its one-shot monotonic timer. The Channel
+ * is made and handed to init at boot. Calls changing it run under sv's lock. */
+#ifndef SV_UDP_H
+#define SV_UDP_H
+#include <stdint.h>
+
+void udp_open(uint32_t endpoint, uint32_t peer);
+void udp_closed(uint32_t endpoint);
+/* Whether the watched socket or timer can wake a waiting cell. */
+int     udp_pending(void);
+int     udp_peer(uint32_t object);
+void    udp_resume(void);
+int     udp_readable(uint64_t key);
+int64_t udp_send(const uint8_t* bytes, uint64_t size);
+
+#endif

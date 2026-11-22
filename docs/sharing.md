@@ -5,8 +5,8 @@
 builds it, and runs it. Once added, it runs with the author offline. The
 direct-link path runs today, with a replica-local source cache and pins.
 Host clients use the [Garden access point](../ap/protocol.md) to discover
-peers and exchange encrypted messages. Garden clients will connect through
-the planned `quic` cell.
+peers and exchange encrypted messages. The [QUIC stream service](quic.md)
+connects a Garden caller to an authenticated host peer.
 [Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
 [Frame contract and fixtures](source-pack.md) · [Source identity](source.md#sharing-source-by-hash)
 · [Implementation plan](sharing_plan.md)
@@ -120,27 +120,25 @@ independent of adding Pong by hash. [Tree pull](kvts.md) · [Replicator and live
 
 ## The QUIC cell
 
-Linux supplies UDP. Garden's current tiny kernel configuration and Mac runner
-need a datagram path that preserves packet boundaries and peer addresses.
+Linux supplies UDP. A networked test boot attaches a virtio NIC and passes complete IPv4
+datagrams and peer addresses over a Channel.
 Init grants this capability to the `quic` system cell. It owns UDP, timers,
 TLS peer verification, entropy, flow control and connection state. A caller
 with a connection capability can open streams and receive incoming streams.
 A stream carries ordered bytes in both directions, reports backpressure,
 supports a clean end to one direction and reports reset or connection loss.
-Use Garden Channels for control, stream data and events to start. A thin G
-client library can wrap the operations. The AP client owns the account,
-subscriptions and peer envelopes.
+The public [stream ABI and G bindings](quic.md) carry requests, data and
+endpoint capabilities in Garden Channel messages. The AP client owns the
+account, subscriptions and peer envelopes.
 
-The temporary implementation is a third-party QUIC library and its required
-TLS/crypto backend confined to that cell. Try ngtcp2 first because the caller
-drives packet I/O and time. Qualify a certificate-verified handshake in a
-freestanding cell early, including memory and image cost. The public contract
-is the observable stream behavior above. The G implementation can replay
-the same packet and timer traces and run against the same independent server.
-Once it passes the stream and AP tests, switch the cell implementation and
-remove the temporary guest libraries, build glue and dependency exception
-in the same change. This follows Garden's longer-term move of guest C,
-including the supervisor and cell runtime, to G.
+The G provider runs the same host interoperability suite as the temporary
+ngtcp2 and wolfSSL provider. Its transport consumes datagrams, monotonic
+time and certificate-verification time independently of the cell dispatcher.
+RFC vectors exercise the handshake, packet keys, acknowledgements, loss and
+stream flow control. The final cutover uses the unchanged AP client for a
+two-account Pong transfer, including resumption and offline launch. At that
+point the C provider, guest dependencies and temporary build and policy
+exceptions can be removed together.
 [ngtcp2 embedding guide](https://nghttp2.org/ngtcp2/programmers-guide.html) ·
 [QUIC transport](https://www.rfc-editor.org/rfc/rfc9000.html) ·
 [TLS for QUIC](https://www.rfc-editor.org/rfc/rfc9001.html) ·

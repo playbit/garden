@@ -15,6 +15,8 @@ static const struct builtin builtins[] = {
     { "write", "str", SB_NONE },
     { "exit", "int", SB_NONE },
     { "clock", "-> int", SB_NONE },
+    { "walltime", "-> int", SB_NONE },
+    { "randombytes", "wchan arr byte, view byte -> bool", SB_NONE },
     { "nop", "-> int", SB_NONE }, /* Decision: the slot's result, 0, so that a program can read
                                      it, which makes the call synchronous (lang/ccall.c) */
     { "ticks", "-> int", SB_NONE },

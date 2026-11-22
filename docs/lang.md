@@ -495,7 +495,9 @@ are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-c
 | `memcreate size` | `opt cap Memory` | Size is a positive whole number of pages up to `SYS_MEMORY_SIZE_MAX`. Invalid size or exhausted memory, share or slots yields `None`. |
 | `map m` | `opt view byte` | Ask the supervisor to map a Memory object. Window space or mapping-count exhaustion yields `None`. A page-table allocation beyond the cell’s RAM share ends the cell. Each call maps again. Keep the view to reuse it. |
 | `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. |
-| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel, with `None` or a READ clone of a Memory gift. The gift binding moves, but its original mapping stays valid. A closed direction, full peer queue or empty message to a port returns `false`. |
+| `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
+| `randombytes udp dst` | `bool` | Fill a writable byte view of length 1 through 256 using the UDP device’s SEND capability. Failure leaves the destination untouched. |
+| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel, with `None` or a READ clone of a Memory gift. The gift binding moves, but its original mapping stays valid. A closed direction, full peer queue, failed device write or empty message to a port returns `false`. |
 | `decode T bytes` | `opt T` | Copy and validate the bytes of a fixed-size, flat, handle-free `T`. Invalid size or contents gives `None`. |
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |

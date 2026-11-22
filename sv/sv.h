@@ -50,6 +50,9 @@ extern struct sv_slot* sv_chunks[SV_CHUNKS_MAX]; /* NULL: a chunk not made */
 extern uint32_t        sv_cell_count;
 /* fd joins the main thread's wait (sv/main.c), reported by its own number. */
 void sv_watch(int64_t fd);
+/* Set the epoll registration and its event identity. The UDP socket and
+ * timer use private keys so queued events survive a descriptor's close. */
+void sv_watch_event(int64_t fd, int64_t op, uint32_t events, uint64_t key);
 
 /* The Display's holder: the cell whose table has the Display with WRITE,
  * which gets its frame events, on SCHED_FIFO (docs/m4.md 2); the Input's:

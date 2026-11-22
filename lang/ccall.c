@@ -302,6 +302,9 @@ static const char* sys_op_name(const char* name) {
     if (strcmp(name, "clock") == 0) {
         return "SYS_OP_CLOCK";
     }
+    if (strcmp(name, "walltime") == 0) {
+        return "SYS_OP_TIME";
+    }
     if (strcmp(name, "memcreate") == 0) {
         return "SYS_OP_MEM_CREATE";
     }
@@ -791,6 +794,10 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     }
     if (strcmp(bi->name, "displaypresent") == 0) {
         xdisplaypresent(em, n, out);
+        return;
+    }
+    if (strcmp(bi->name, "randombytes") == 0) {
+        xrandombytes(em, n, out);
         return;
     }
     if (strcmp(bi->name, "sendraw") == 0) {

@@ -5,7 +5,7 @@
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
 //         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
 //         [fullscreen=1]
-//         [agent=<socket> [service=1]] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
+//         [agent=<socket> [service=1]] [peer=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
 //   vzrun
 //
 // With no arguments, in a Garden.app that holds a disk: Garden by itself,
@@ -34,8 +34,8 @@
 // be made fullscreen, by its green button or the system's shortcut, and
 // with fullscreen=1 it is before the VM starts: the surface is then the
 // screen's size (docs/vzrun.md 2). A virtio entropy device is
-// always attached: sv's ids are random. Nothing else: no network, no
-// balloon. With agent=<path>, a second port of the console device carries
+// always attached: sv's ids are random. With network=1 a virtio NIC
+// uses NAT and the guest gets an address by DHCP. With agent=<path>, a second port of the console device carries
 // the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
 // which any number of the Mac's garden processes connect to at once, their
 // requests taking turns (agentport.swift); the run then has no timeout but
@@ -133,12 +133,12 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
 // With no arguments in a Garden.app that holds a disk, the arguments are
 // standalone.swift's: Garden by itself (docs/vzrun.md 9).
 let standalone = CommandLine.arguments.count == 1 ? standaloneArguments() : nil
 let args = standalone ?? CommandLine.arguments
-if args.count < 6 || args.count > 19 {
+if args.count < 6 || args.count > 20 {
     fail(usage)
 }
 let kernelURL = URL(fileURLWithPath: args[1])
@@ -156,6 +156,8 @@ var eventView: EventView? = nil // the window's events, for the run's numbers
 var surfaceView: SurfaceView? = nil // the window's WebGPU surface, with display= and gpu=1 (docs/m7.md 6)
 var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
 var agentService = false // service=1: Garden.app's agent service beside the port (agentport.swift)
+var network = false
+var networkMAC: VZMACAddress?
 var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
@@ -171,6 +173,14 @@ for arg in args.dropFirst(6) {
         agentPath = String(arg.dropFirst("agent=".count))
     } else if arg == "service=1" {
         agentService = true
+    } else if arg == "network=1" {
+        network = true
+    } else if arg.hasPrefix("mac=") {
+        guard networkMAC == nil, let mac = VZMACAddress(string: String(arg.dropFirst(4))),
+              mac.isLocallyAdministeredAddress && mac.isUnicastAddress else {
+            fail("mac= needs one locally administered unicast Ethernet address")
+        }
+        networkMAC = mac
     } else if arg.hasPrefix("peer=") {
         peerPath = String(arg.dropFirst("peer=".count))
     } else if arg == "gpu=1" {
@@ -221,6 +231,7 @@ if wgpuNull && displaySize != nil { fail("wgpu=null runs without a window: not w
 if fullscreen && displaySize == nil { fail("fullscreen=1 needs display=") }
 if fullscreen && background { fail("fullscreen=1 takes the screen and the keyboard, which background=1 leaves alone") }
 if incognito && diskPath == nil { fail("incognito=1 needs disk=") }
+if networkMAC != nil && !network { fail("mac= needs network=1") }
 if agentService && agentPath == nil { fail("service=1 needs agent=: the agent service speaks to the agent port") }
 
 for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPath: url.path) {
@@ -232,7 +243,7 @@ for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPa
 // guest has no clock that knows the time: time=host has sv take the time
 // from the time port (docs/time.md). And with a window, window=1: its
 // keyboard and pointer are on the input port (docs/vzrun.md 1).
-let ourWords = "time=host" + (displaySize != nil ? " window=1" : "")
+let ourWords = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " ip=dhcp" : "")
 let commandLine: String
 if let dashes = args[3].range(of: " -- ") {
     commandLine = args[3].replacingCharacters(in: dashes, with: " \(ourWords) -- ")
@@ -305,6 +316,12 @@ if let image = diskPath {
     config.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: attachment)]
 }
 config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+if network {
+    let nic = VZVirtioNetworkDeviceConfiguration()
+    if let mac = networkMAC { nic.macAddress = mac }
+    nic.attachment = VZNATNetworkDeviceAttachment()
+    config.networkDevices = [nic]
+}
 if let g = gpuPort {
     config.customVirtioDevices = [g.configuration()]
 }

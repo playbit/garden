@@ -3,6 +3,7 @@
  * Everything read from a cell's RAM is untrusted input: every IPA is bounds
  * checked, every op validated, every unknown value rejected. */
 #include "sv/port.h"
+#include "sv/udp.h"
 #include "sv/cell.h"
 
 #include "sv/display.h"
@@ -1221,6 +1222,7 @@ static void cap_release(uint32_t object, uint32_t rights) {
     if ((closed & ENDPOINT_NO_RECEIVERS) != 0 && !o->discarded) {
         o->discarded = 1; /* closed for senders: nobody can ever take its queue */
         discard_list[discard_count++] = object;
+        udp_closed(object);
         port_closed(object); /* a port bound to it reads no further (sv/port.c); a send
                                 toward its end is SYS_E_CLOSED from now on, as toward
                                 any end sv keeps (sv_holds in sv/main.c) */
@@ -1312,6 +1314,7 @@ static void untakeable_discard(void) {
         }
         object_at(untakeable_list[i])->discarded = 1;
         discard_list[discard_count++] = untakeable_list[i];
+        udp_closed(untakeable_list[i]);
         port_closed(untakeable_list[i]);
     }
 }
@@ -1732,6 +1735,7 @@ static void deliver_one(struct cell* c) {
         "dmb ish" ::
             : "memory"); /* the entries are in memory before the head says so */
     ring->cq_head = c->cq_head;
+    udp_resume();
     port_resume(); /* a port's queue may have room again (docs/m6.md 2) */
 }
 
@@ -1972,6 +1976,9 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     uint32_t       peer = object_at(ep->object)->peer;
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     /* A port's end: the bytes go to the Mac (docs/m6.md 2). */
+    if (udp_peer(peer)) {
+        return n == 0 ? udp_send(payload, s->c) : SYS_E_INVALID;
+    }
     uint32_t port = port_of_endpoint(peer);
     if (port != PORT_COUNT) {
         if (n != 0 || s->c == 0) {
@@ -2871,6 +2878,25 @@ static int64_t space_unmap_handle(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
+static int64_t op_random(struct cell* c, const struct sys_slot* s) {
+    if ((s->d | s->e | s->f) != 0 || s->c == 0 || s->c > SYS_RANDOM_MAX) {
+        return SYS_E_INVALID;
+    }
+    struct cap* ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
+    if (ep == NULL || !udp_peer(object_at(ep->object)->peer)) {
+        return SYS_E_INVALID;
+    }
+    if ((ep->rights & SYS_RIGHT_SEND) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    if (!cell_in_ram(c, s->b, s->c)) {
+        return SYS_E_BOUNDS;
+    }
+    /* The kernel generator was initialized when sv made the store IDs. */
+    int64_t got = linux_getrandom(cell_ram_at(c, s->b), s->c);
+    return got == (int64_t)s->c ? 0 : SYS_E_IO;
+}
+
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
     if (s->flags != 0 && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
         && s->op != SYS_OP_MSG_RECV) { /* those check their own */
@@ -2895,6 +2921,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
                 return SYS_E_INVALID;
             }
             return op_exit(c, s);
+        case SYS_OP_RANDOM: return op_random(c, s);
         case SYS_OP_CLOCK:
             if ((s->a | s->b | s->c | s->d | s->e | s->f) != 0) {
                 return SYS_E_INVALID;

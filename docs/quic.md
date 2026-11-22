@@ -1,0 +1,167 @@
+# QUIC connections and streams
+
+Milestone 13 uses a transport cell to connect a Garden application to an
+IPv4 peer using QUIC v1. The local application chooses the peer address,
+expected DNS name, ALPN and DER trust anchor. For the first peer these
+are a host UDP socket, the echo server's name, its per-run ALPN and the
+public certificate of its per-run test CA. The AP client supplies its own
+values. The QUIC cell keeps TLS secrets and packet buffers in volatile
+cell memory. Linux supplies UDP, kernel randomness and a monotonic clock.
+Linux kTLS handles TLS records on an established TCP connection after the
+handshake. QUIC carries TLS handshake messages in CRYPTO frames over UDP
+and applies its own packet and header protection. The provider therefore
+uses the TLS handshake secrets directly. [Linux kTLS](https://docs.kernel.org/networking/tls.html) ·
+[TLS for QUIC, sections 4 and 5](https://www.rfc-editor.org/rfc/rfc9001.html#section-4)
+
+```mermaid
+sequenceDiagram
+    participant I as Init
+    participant A as Client cell
+    participant Q as QUIC cell
+    participant S as Supervisor
+    participant P as Host peer
+    S->>I: UDP Channel
+    I->>Q: UDP Channel and service endpoint
+    I->>A: Service endpoint
+    A->>Q: CONNECT with identity, trust and reply capability
+    Q->>S: Datagram and loss deadline
+    S->>P: UDP over virtio-net
+    P->>Q: Handshake packets via the UDP Channel
+    Q->>A: Authenticated connection endpoints
+    A->>Q: OPEN
+    Q->>A: Stream endpoints
+    A->>Q: WRITE then FIN
+    P->>Q: Echo and peer FIN
+    A->>Q: READ
+    Q->>A: Ordered bytes, then EOF
+```
+
+## Boot and authority
+
+A test boot names the provider with `quic=` and one caller with
+`quic_client=`. Both values are binary indices on the boot line. The
+runner attaches a NAT virtio NIC for this boot and asks Linux to configure
+IPv4 by DHCP. Init moves the UDP Channel to the provider and connects
+the caller to that provider with a separate Channel. The provider holds
+RECV on the service and the caller holds SEND. Each CONNECT carries its
+own reply Channel. A caller may delegate its service capability.
+Connection and stream handles may also move
+through ordinary Garden Channels.
+
+The UDP endpoint sends and receives one `sys_udp_datagram` per message. Its
+eight-byte header contains kind, a port in native byte order, and four IPv4
+address octets. Up to 1,452 bytes follow, including zero for an empty
+datagram. Oversized incoming packets are discarded whole. A full supervisor
+mailbox pauses reception. A full Linux send buffer returns `SYS_E_FULL`.
+A `sys_udp_timer` replaces the endpoint's one-shot monotonic deadline.
+Zero disarms it. Expiration echoes the armed deadline, so the caller can
+recognize an event already queued before a replacement. The SEND right on
+the UDP endpoint authorizes `SYS_OP_RANDOM` for up to 256 bytes per call.
+The final receive capability's release closes the socket and timer.
+
+## Caller contract
+
+All fields have Garden's little-endian C layout. The operation and status
+are unsigned 32-bit values. Requests set status to zero. Each response
+echoes its operation. Keep one outstanding request on each connection or
+stream, including across delegates. A request initially refused by
+`MSG_SEND` stays with the caller. A closed response Channel ends the
+corresponding conversation. The precise offsets and limits live in
+[cell/quic.h](../cell/quic.h).
+
+| Endpoint | Request | Result |
+| --- | --- | --- |
+| Service | CONNECT with a fresh reply Channel | Connection endpoints after certificate chain, validity, DNS name, handshake and ALPN checks succeed. |
+| Connection | OPEN | Endpoints for a new locally initiated bidirectional stream, or AGAIN at the stream limit. |
+| Connection | ACCEPT | Endpoints for a peer-initiated bidirectional stream, or AGAIN while none is pending. |
+| Stream | WRITE with 1–2,048 bytes | OK accepts all bytes into the send window. AGAIN accepts zero. Retry the same bytes. |
+| Stream | READ | OK carries 1–2,048 bytes. AGAIN means no bytes ready. EOF follows the final byte. |
+| Stream | FIN | Ends local writes after the accepted bytes. Reads continue. |
+| Stream | RESET | Abandons both directions. A peer's reset of one direction is reported on that direction. |
+
+A stream's local send buffer remains valid until the peer acknowledges its
+bytes. Reading consumes bytes and advances both stream and connection flow
+control. Dropping a live stream abandons it. Dropping a connection ends its
+streams. Loss of the connection closes all its endpoint pairs and releases
+transport state. Closing the service leaves established connections usable.
+
+The temporary provider limits each cell to four connections, each with four
+outgoing and four incoming streams and 8 KiB of send and receive storage per
+stream. It transmits packets of at most 1,200 bytes. The handshake deadline
+is five seconds and the advertised idle timeout is thirty seconds. No early
+data is sent. Certificate dates use the guest's host-synchronized wall clock.
+The provider accepts P-256 ECDSA and Ed25519 server credentials. DNS
+verification requires a matching subjectAltName. A wildcard can occupy
+the whole leftmost label. A caller can supply the exact self-signed DER
+leaf used by the local AP.
+
+The G echo client takes the same address, name, ALPN and DER arguments
+as an AP client. The harness fills them in for each boot.
+[G client example](../src/tests/quicecho.g) · [G bindings](../src/quic.g) ·
+[Dependency pins and licenses](../deps/quic/README.md) ·
+[Measured image, heap and transfer costs](measurements/quic-cell.md).
+
+## Native G provider
+
+The G provider is `apps.quicprovider.main`. It receives the same service requests
+and returns the same connection and stream capabilities as the temporary
+provider. Init delivers three typed handles at startup. In wire order these are SEND on UDP,
+RECV on UDP, and RECV on the service. The first handle also supplies
+entropy. There is one receive coroutine per issued endpoint. The dispatcher
+alone changes connection state. A generation on each receive event keeps a
+closed endpoint's last event from acting on the next user of its slot.
+
+```mermaid
+flowchart LR
+    Caller[Caller cell] -->|Channel requests| Dispatcher[G dispatcher]
+    Dispatcher -->|Stream operations| Streams[Stream windows and byte offsets]
+    Network[UDP and timer capabilities] -->|Packets and deadlines| Dispatcher
+    Dispatcher -->|Datagram and time| Transport[QUIC packet engine]
+    Transport <--> TLS[Authenticated TLS 1.3 handshake]
+    Transport <--> Recovery[ACK ranges and NewReno recovery]
+    Transport <--> Streams
+    Transport -->|Protected datagram| Network
+```
+
+The client offers TLS 1.3 AES-128-GCM/SHA-256 with X25519 or P-256 key agreement and verifies
+P-256 ECDSA or Ed25519 credentials. Its certificate profile accepts a
+directly pinned leaf or a chain to a supplied DER anchor, with at most four
+intermediates. It checks DNS SAN, certificate validity, issuer constraints
+and the server's CertificateVerify and Finished before offering a connection.
+The ClientHello carries both key shares. Each connection draws an independent
+private scalar for each group and uses rejection sampling for P-256. AP
+servers must present one of the two advertised signature schemes. Peers
+requiring RSA signatures or certificate revocation checks fall outside this
+profile. Unknown critical extensions and unsupported policy or name constraints
+cause certificate validation to fail. [TLS 1.3 compliance requirements](https://www.rfc-editor.org/rfc/rfc8446.html#section-9.1)
+
+QUIC Retry tokens are bounded at 1,100 bytes. The packet engine validates
+the Retry tag, repeats the original ClientHello under fresh Initial keys,
+and binds the Retry source CID to the peer's TLS transport parameters.
+The handshake omits session resumption, 0-RTT and TLS HelloRetryRequest.
+
+The native provider holds four connection slots, four locally initiated and
+four peer-initiated bidirectional streams per connection, and twelve
+simultaneously issued stream endpoints across its dispatcher. The stream
+service reports AGAIN at the admission limit. Each direction has an 8 KiB
+window. RFC 9002 recovery tracks at most 128 in-flight packets per
+connection across three packet number spaces. The dispatcher sends at most
+ten packets per connection before scheduling its next wake.
+
+Use a built checkout for the RFC vectors and the independent peer.
+
+```sh
+gmake quic-vectors
+gmake quic-echo QUIC_PROVIDER=_build/apps/quicprovider.g.bin
+gmake quic-echo QUIC_PROVIDER=_build/apps/quic.bin
+```
+
+For cutover, the 256 KiB verified echo must deliver at least 128 KiB/s.
+Peak resident memory for the provider's Linux process must stay at or
+below 64 MiB. Qualify peak memory on the bulk peer and with four concurrent
+connections. These budgets and the method for reading the kernel's
+high-water mark are recorded in the [native measurements](measurements/quic-native.md).
+
+[Native transport](../src/quic/transport.g) · [Caller dispatch](../src/apps/quicprovider.g) ·
+[Packet protection](../src/quic/crypto.g) · [Handshake](../src/quic/handshake.g) ·
+[Recovery](../src/quic/recovery.g) · [Streams](../src/quic/streams.g).

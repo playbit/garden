@@ -43,6 +43,7 @@
 
 #include "cell/cell.h"
 #include "cell/init.h"
+#include "cell/quic.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
@@ -85,17 +86,18 @@ static struct binary binaries[SYS_BOOT_BINARIES_MAX];
 static uint32_t      binary_count;
 static int64_t       binaries_wanted = -1; /* from WORDS */
 static char          words[SYS_BOOT_PATH_MAX];
-static int64_t       display, input_read, input_write, system_, agent, peer;
+static int64_t       display, input_read, input_write, system_, agent, peer, udp;
 static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/m7.md 3) */
 static int64_t       compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
+static int64_t       quic = NONE, quic_client = NONE;
 static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) */
 static int64_t       home_cell = NONE;   /* the home, home=: the compositor's client that is on */
                                          /* screen when nothing else is (start_home) */
 static int64_t source_end;               /* the gateway's end of the source cell's Channel */
 static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
                              /* sent (start_gateway, start_home) */
-#define ROLES 6              /* compositor, gateway, peer, replicator, gpu, source */
+#define ROLES 8 /* compositor, gateway, peer, replicator, gpu, source, quic, quic_client */
 static int64_t to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                   /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
@@ -447,7 +449,13 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
                 input_read = cap;
             }
             return;
-        case SYS_BOOT_SYSTEM:   system_ = cap; return;
+        case SYS_BOOT_SYSTEM:
+            if (e->ncaps != 1 && e->ncaps != 2) {
+                fail("SYSTEM: expected the System and optionally the UDP Channel");
+            }
+            system_ = cap;
+            udp = e->ncaps == 2 ? (int64_t)e->caps[1] : 0;
+            return;
         case SYS_BOOT_AGENT:    agent = cap; return;
         case SYS_BOOT_PEER:     peer = cap; return;
         case SYS_BOOT_GPU_RING: gpu_ring = cap; return;
@@ -513,6 +521,8 @@ static void roles(void) {
     replicator = role("replicator=");
     gpu_cell = role("gpu=");
     source_cell = role("source=");
+    quic = role("quic=");
+    quic_client = role("quic_client=");
     home_cell = role("home="); /* a root's too, as root_binaries wrote the words */
     if (source_cell != NONE) { /* its label, before system_labels takes the names (start_source) */
         memset(binaries[source_cell].path, 0, sizeof binaries[source_cell].path);
@@ -521,7 +531,9 @@ static void roles(void) {
     /* peer= may explicitly assign the port to the source owner. It is
      * started once, with its regular gateway channel and the peer grant. */
     int64_t plain_peer = peer_cell == source_cell ? NONE : peer_cell;
-    int64_t r[ROLES] = { compositor, gateway, plain_peer, replicator, gpu_cell, source_cell };
+    int64_t r[ROLES] = {
+        compositor, gateway, plain_peer, replicator, gpu_cell, source_cell, quic, quic_client
+    };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
             if (r[i] != NONE && r[i] == r[j]) {
@@ -531,6 +543,9 @@ static void roles(void) {
         if (r[i] != NONE && r[i] == home_cell) {
             fail("one cell named for two roles");
         }
+    }
+    if ((quic != NONE) != (quic_client != NONE) || (quic != NONE) != (udp != 0)) {
+        fail("quic= needs a UDP Channel and quic_client=");
     }
     if (peer_cell != NONE && replicator != NONE) {
         fail("peer= and replicator=: one peer port");
@@ -584,7 +599,9 @@ static void system_labels(void) {
     if (!self_known) {
         fail("bug: the system's names before init's own");
     }
-    int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell, source_cell };
+    int64_t r[ROLES] = {
+        compositor, gateway, peer_cell, replicator, gpu_cell, source_cell, quic, quic_client
+    };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
             memcpy(system_names[1 + i], binaries[r[i]].path, SYS_BOOT_PATH_MAX);
@@ -660,7 +677,7 @@ static void start_replicator(void) {
 /* Is k a binary without a role? */
 static int plain(int64_t k) {
     return binaries[k].present && k != compositor && k != gateway && k != peer_cell
-        && k != replicator && k != gpu_cell && k != source_cell;
+        && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client;
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
@@ -865,6 +882,27 @@ static void start_home(void) {
                         : "is the home: the compositor's client, with no gateway");
 }
 
+static void start_quic(void) {
+    int64_t child, service, client;
+    int64_t boot = boot_channel(&child);
+    service = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &client);
+    if (service < 0 || uncounted(service) < 0) {
+        fail("the QUIC service Channel");
+    }
+    start_binary(quic, 0, child);
+    const struct quic_grants m = { 0 };
+    int64_t                  caps[] = {
+        cell_cap_clone(udp, SYS_RIGHT_SEND), cell_cap_clone(udp, SYS_RIGHT_RECV), service
+    };
+    if (caps[0] < 0 || caps[1] < 0 || cell_msg_send(boot, &m, sizeof m, caps, 3, 0) < 0) {
+        fail("the QUIC provider grants");
+    }
+    drop(udp);
+    udp = 0;
+    drop(boot);
+    start_binary(quic_client, 0, client);
+}
+
 static void wire(void) {
     if (compositor != NONE && gateway != NONE) {
         tree = cell_mem_create(SYS_TREE_SIZE);
@@ -891,6 +929,9 @@ static void wire(void) {
     }
     if (gpu_cell != NONE) {
         start_gpu();
+    }
+    if (quic != NONE) {
+        start_quic();
     }
     if (peer_cell != NONE) {
         start_binary(peer_cell, 0, peer);
@@ -2163,10 +2204,12 @@ static void role_ended(int64_t k, int64_t code) {
     if (code < 0) {
         say_cell(
             k,
-            k == compositor  ? "was the compositor: it ended badly, and the run ends"
-            : k == gateway   ? "was the gateway: it ended badly, and the run ends"
-            : k == gpu_cell  ? "held the GPU: it ended badly, and the run ends"
-            : k == home_cell ? "was the home: it ended badly, and the run ends"
+            k == compositor    ? "was the compositor: it ended badly, and the run ends"
+            : k == gateway     ? "was the gateway: it ended badly, and the run ends"
+            : k == gpu_cell    ? "held the GPU: it ended badly, and the run ends"
+            : k == home_cell   ? "was the home: it ended badly, and the run ends"
+            : k == quic        ? "was the QUIC provider: it faulted, and the run ends"
+            : k == quic_client ? "was the QUIC client: it faulted, and the run ends"
             : k == source_cell
                 ? "was the source cell: it ended badly, and the run ends"
                 : "was the replicator: it ended badly, and the run ends");
@@ -2187,6 +2230,10 @@ static void role_ended(int64_t k, int64_t code) {
         gpu_cell = NONE;
     } else if (k == source_cell) {
         source_cell = NONE; /* the gateway hears its EXITED and drops the Channel */
+    } else if (k == quic) {
+        quic = NONE;
+    } else if (k == quic_client) {
+        quic_client = NONE;
     } else if (k == home_cell) {
         home_cell = NONE; /* the compositor heard GONE, as of any client */
     } else {
@@ -2287,7 +2334,7 @@ static void exited(const struct sys_boot_message* m) {
         tell_or_say(to_replicator, 0, k, m);
     }
     if (k == compositor || k == gateway || k == replicator || k == gpu_cell || k == source_cell
-        || k == home_cell)
+        || k == home_cell || k == quic || k == quic_client)
     {
         role_ended(k, m->code);
     }
@@ -2423,7 +2470,7 @@ static int holds_role(uint64_t cell) {
     int64_t c = (int64_t)cell;
     return c >= 0
         && (c == compositor || c == gateway || c == replicator || c == gpu_cell || c == source_cell
-            || c == home_cell);
+            || c == home_cell || c == quic || c == quic_client);
 }
 
 /* Whether the fields the request's kind does not use are zero, and a used

@@ -1294,6 +1294,18 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
     eline(em, "memcpy(%s + 1, %s, (size_t)%s->len);", dst, src, dst);
 }
 
+/* sv accepts only cell RAM as the target. G views may live in a mapped
+ * stack, so the synchronous call fills the runtime's bounce buffer. */
+void xrandombytes(struct emitter* em, uint32_t n, char* out) {
+    uint32_t ch = at(em, n)->b;
+    uint32_t dst = at(em, ch)->next;
+    char     c[CX_MAX], v[CX_MAX], init[CX_MAX * 3 + 64];
+    xoperand(em, ch, may_run(em, dst), c);
+    view_arg(em, dst, v);
+    snprintf(init, sizeof init, "g_randombytes(%s, %s.data, %s.len)", c, v, v);
+    temp_init(em, TY_BOOL, init, out);
+}
+
 /* sendraw ch bytes gift -> bool: the bytes and a READ clone of the gift, a
  * Memory capability (lang/call.c check_gift), on the channel; the binding
  * the gift came from is dead after (lang.md 4), its handle and mapping the

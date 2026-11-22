@@ -66,6 +66,7 @@
 #define LINUX_CLOCK_MONOTONIC 1
 #define LINUX_EPOLL_CLOEXEC   LINUX_O_CLOEXEC /* <linux/eventpoll.h> */
 #define LINUX_EPOLL_CTL_ADD   1               /* <linux/eventpoll.h> */
+#define LINUX_EPOLL_CTL_DEL   2               /* <linux/eventpoll.h> */
 #define LINUX_EPOLL_CTL_MOD   3               /* <linux/eventpoll.h> */
 #define LINUX_EPOLLIN         1               /* <linux/eventpoll.h>: readable */
 #define LINUX_EPOLLOUT        4               /* <linux/eventpoll.h>: writable */
@@ -96,6 +97,7 @@
 #define LINUX_EFAULT          14         /* <asm-generic/errno-base.h> */
 #define LINUX_EBUSY           16         /* <asm-generic/errno-base.h>: mounted already */
 #define LINUX_ENOSYS          38         /* <asm-generic/errno.h> */
+#define LINUX_ENOBUFS         105        /* <asm-generic/errno.h> */
 #define LINUX_ENOMEM          12         /* <asm-generic/errno-base.h> */
 #define LINUX_EINVAL          22         /* <asm-generic/errno-base.h> */
 /* <linux/fs.h>: _IOR(0x12, 114, size_t), a block device's size in bytes. */

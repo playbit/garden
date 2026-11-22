@@ -203,16 +203,51 @@ The milestone's acceptance criteria decide which tests a change needs.
 |---|---|
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) |
 | Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
+| QUIC streams (M13) | `gmake quic-echo` after a Garden build. [Caller example](../tests/quic/caller.c) · [Independent echo server](../tests/quic/peer/server.go) |
 | RAM, stacks and sharing | `ramtouch`, `stack`, `guard`, `membench`, `boundary`. Use `hog` with `neighbour`. [Promise accounting](../tests/promise.c) · [Stack growth after a refusal](../tests/swell.c) · [Large objects](../tests/large.c) |
 | Store ownership and crash recovery | `space`, `owner`, `header`, `share`, `counter`, `uncommitted`, `notes`, `board`, `bench`. Boot `race` twice on the same test store to verify committed revisions. For deliberate damage, use [corrupt.sh](../tools/corrupt.sh) between boots on a disposable disk. |
 | Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` with `hello`, or `hoard` with `tidy`. [Four writers at the commit limit](../tests/spacedirt.c) |
 | Key-value trees and sync | `kv`, `kvbench`, `kvt`, `kvtbench`. Run two copies of `kvsync` or `kvsyncbench` with `incognito=1 fork=1`. For two instances use `peer=` and `garden link`. Use `replicator=` with `journal` or `kvrbench` for [replication](kvr.md). |
+| Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [six test cells](../tests/quic/vectors) cover RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, and reordered streams. The target checks each exit and saves the console in `_build/quic-vectors.log`. |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpuring.c) · [Three GPU clients](../tests/gpuclient.c) · [WebGPU compute and readback](../src/tests/wgputest.g) |
 | G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `pingpong`, `cogrow`. Run `ask` with `answer`. `panic`, `closed`, `stacksout` and `startfail` have expected faults in their headers. |
 | Coroutine stack reuse and quota | `cocache` measures repeated workers, `coshare` checks a sibling's quota, and `cotail` parks a small worker between two large invocations. |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`, `gpugradient`. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
+
+The QUIC harness needs Go 1.26 on the host and downloads the versions in
+its module lockfile. It starts quic-go on an ephemeral IPv4 port, builds
+the test caller with the address and a fresh test CA, and boots the two
+cells with a disposable store. The server keeps both private keys in
+memory. By default the peer binds the IPv4 address of en0. Specify
+`QUIC_HOST=<local IPv4 address>` for a different interface the VM can
+reach. Choose `QUIC_PROVIDER=<binary path within the repository>` to run
+the same caller contract against another build. Repeated echo boots share one
+locally administered Ethernet address derived from the checkout path, so
+they reuse their DHCP lease. Supply `QUIC_MAC=<address>` to select a test
+VM identity, and use distinct addresses for concurrent VMs. For manual
+QUIC boots, `./run.sh quic=0 quic_client=1 mac=<address> ...` applies
+that address to the NAT device.
+
+```sh
+gmake quic-echo QUIC_CASE=echo
+gmake quic-echo
+```
+
+The full run checks C and G callers, P-256 and Ed25519 certificates,
+rejection of an untrusted issuer, a wrong DNS name, a CN-only leaf, a partial
+wildcard and an expired leaf,
+Retry address validation, loss of an Initial and an application datagram, and
+reordering with duplication during a bulk transfer. It blocks reads at
+each end in turn, checks another stream can progress, exercises incoming
+streams and both directions of reset, checks an orderly peer close and a stateless reset,
+and exits the caller with live capabilities. In the `implicit` case the peer
+opens server streams 1 and 5 and sends on 5 first. The caller accepts both
+and writes to 1 before the host sends any data on it. The bulk case times 256 KiB
+of verified echo from WRITE through the peer's FIN. Each case gets 60
+seconds. Both peers must pass and the console log stays under `_build/`.
+[Version pins](../tests/quic/peer/go.mod)
 
 `gmake` also runs the host-side compiler, graph, numeric, schema and store
 tests. [Compiler test inputs](../lang/test.sh) · [Store model tests](../lib/test/) ·
