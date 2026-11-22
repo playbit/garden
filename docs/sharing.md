@@ -4,7 +4,9 @@
 `app.pong.main`. A second Garden obtains the G program that hash identifies,
 builds it, and runs it. Once added, it runs with the author offline. The
 direct-link path runs today, with a replica-local source cache and pins.
-The next tracks add the Garden access point (AP) and the `quic` cell.
+Host clients use the [Garden access point](../ap/protocol.md) to discover
+peers and exchange encrypted messages. Garden clients will connect through
+the planned `quic` cell.
 [Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
 [Frame contract and fixtures](source-pack.md) · [Source identity](source.md#sharing-source-by-hash)
 · [Implementation plan](sharing_plan.md)
