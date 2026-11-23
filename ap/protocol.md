@@ -17,25 +17,25 @@ stream end, reset and connection loss end the session. There is one topic per
 connection at a time. Use Leave to switch or another connection for parallel
 subscriptions.
 
-| Hex | Direction | Body |
+| Operation | Direction | Body |
 | --- | --- | --- |
-| 01 Identify | C → AP | account ID (16) |
-| 02 Challenge | AP → C | random nonce (32) |
-| 03 Proof | C → AP | Ed25519 signature (64) |
-| 04 Welcome | AP → C | fresh random nonzero peer ID (16) |
-| 05 IdentifyEmail | C → AP | normalized email (1–254) |
-| 06 Identity | AP → C | canonical account ID (16), display label (1–254) |
-| 07 Denied | AP → C | empty |
-| 10 Join | C → AP | topic (32) |
-| 11 Snapshot | AP → C | zero or more (peer ID 16, account ID 16) pairs |
-| 12 Present | AP → C | peer ID (16), account ID (16) |
-| 13 Gone | AP → C | peer ID (16) |
-| 14 Leave | C → AP | empty |
-| 15 Left | AP → C | empty |
-| 20 Send | C → AP | destination (16), sequence (8), ciphertext and tag (16 to 16,400) |
-| 21 Delivery | AP → C | authenticated sender peer ID (16), followed by the complete Send body |
-| 22 Accepted | AP → C | sequence (8) |
-| 23 Unavailable | AP → C | sequence (8) |
+| `0x01` Identify | C → AP | account ID (16) |
+| `0x02` Challenge | AP → C | random nonce (32) |
+| `0x03` Proof | C → AP | Ed25519 signature (64) |
+| `0x04` Welcome | AP → C | fresh random nonzero peer ID (16) |
+| `0x05` IdentifyEmail | C → AP | normalized email (1–254) |
+| `0x06` Identity | AP → C | canonical account ID (16), display label (1–254) |
+| `0x07` Denied | AP → C | empty |
+| `0x10` Join | C → AP | topic (32) |
+| `0x11` Snapshot | AP → C | zero or more (peer ID 16, account ID 16) pairs |
+| `0x12` Present | AP → C | peer ID (16), account ID (16) |
+| `0x13` Gone | AP → C | peer ID (16) |
+| `0x14` Leave | C → AP | empty |
+| `0x15` Left | AP → C | empty |
+| `0x20` Send | C → AP | destination (16), sequence (8), ciphertext and tag (16 to 16,400) |
+| `0x21` Delivery | AP → C | authenticated sender peer ID (16), followed by the complete Send body |
+| `0x22` Accepted | AP → C | sequence (8) |
+| `0x23` Unavailable | AP → C | sequence (8) |
 
 ## Authentication
 
