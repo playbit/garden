@@ -1,0 +1,278 @@
+--- a/clang/lib/Basic/Targets.cpp
++++ b/clang/lib/Basic/Targets.cpp
+@@ -110,6 +110,9 @@
+
+ std::unique_ptr<TargetInfo> AllocateTarget(const llvm::Triple &Triple,
+                                            const TargetOptions &Opts) {
++  if (Triple.getArch() != llvm::Triple::aarch64 || !Triple.isOSBinFormatELF() ||
++      Triple.getOS() != llvm::Triple::UnknownOS)
++    return nullptr;
+   llvm::Triple::OSType os = Triple.getOS();
+
+   switch (Triple.getArch()) {
+--- a/clang/lib/CodeGen/CodeGenModule.cpp
++++ b/clang/lib/CodeGen/CodeGenModule.cpp
+@@ -119,6 +119,8 @@
+   const llvm::Triple &Triple = Target.getTriple();
+   const CodeGenOptions &CodeGenOpts = CGM.getCodeGenOpts();
+
++  if (Triple.getArch() != llvm::Triple::aarch64 || !Triple.isOSBinFormatELF())
++    llvm::report_fatal_error("Garden requires AArch64 ELF");
+   switch (Triple.getArch()) {
+   default:
+     return createDefaultTargetCodeGenInfo(CGM);
+--- a/lld/ELF/Driver.cpp
++++ b/lld/ELF/Driver.cpp
+@@ -233,6 +233,10 @@
+   if (!buffer)
+     return;
+   MemoryBufferRef mbref = *buffer;
++  if (identify_magic(mbref.getBuffer()) != file_magic::elf_relocatable) {
++    Err(ctx) << path << ": expected an ELF relocatable object";
++    return;
++  }
+
+   if (ctx.arg.formatBinary) {
+     loadJobs.push_back({mbref,
+@@ -709,7 +713,11 @@
+     if (errCount(ctx))
+       return;
+
+-    invokeELFT(link, args);
++    if (ctx.arg.ekind != ELF64LEKind || ctx.arg.emachine != EM_AARCH64) {
++      Err(ctx) << "Garden requires little-endian AArch64 ELF";
++      return;
++    }
++    link<ELF64LE>(args);
+   }
+
+   // LTO cleanup may create time trace events. Wait for it to complete before
+@@ -2751,7 +2759,7 @@
+   }
+ }
+
+-static void markBuffersAsDontNeed(Ctx &ctx, bool skipLinkedOutput) {
++[[maybe_unused]] static void markBuffersAsDontNeed(Ctx &ctx, bool skipLinkedOutput) {
+   // With --thinlto-index-only, all buffers are nearly unused from now on
+   // (except symbol/section names used by infrequent passes). Mark input file
+   // buffers as MADV_DONTNEED so that these pages can be reused by the expensive
+@@ -3398,7 +3406,10 @@
+   // except a few linker-synthesized ones will be added to the symbol table.
+   const size_t numObjsBeforeLTO = ctx.objectFiles.size();
+   const size_t numInputFilesBeforeLTO = ctx.driver.files.size();
+-  compileBitcodeFiles<ELFT>(skipLinkedOutput);
++  if (skipLinkedOutput || !ctx.bitcodeFiles.empty()) {
++    Err(ctx) << "Garden links native ELF objects";
++    return;
++  }
+
+   // Symbol resolution finished. Report backward reference problems,
+   // --print-archive-stats=, and --why-extract=.
+--- a/lld/ELF/Target.cpp
++++ b/lld/ELF/Target.cpp
+@@ -51,6 +51,10 @@
+ }
+
+ void elf::setTarget(Ctx &ctx) {
++  if (ctx.arg.emachine != EM_AARCH64) {
++    Fatal(ctx) << "Garden requires an AArch64 input";
++    return;
++  }
+   switch (ctx.arg.emachine) {
+   case EM_386:
+   case EM_IAMCU:
+--- a/llvm/include/llvm/MC/MCContext.h
++++ b/llvm/include/llvm/MC/MCContext.h
+@@ -98,7 +98,7 @@
+   };
+
+ private:
+-  Environment Env;
++  static constexpr Environment Env = IsELF;
+
+   /// The name of the Segment where Swift5 Reflection Section data will be
+   /// outputted
+--- a/llvm/lib/MC/MCAsmBackend.cpp
++++ b/llvm/lib/MC/MCAsmBackend.cpp
+@@ -32,7 +32,10 @@
+ MCAsmBackend::createObjectWriter(raw_pwrite_stream &OS) const {
+   auto TW = createObjectTargetWriter();
+   bool IsLE = Endian == llvm::endianness::little;
+-  switch (TW->getFormat()) {
++  const auto Format = TW->getFormat();
++  if (Format != Triple::ELF)
++    report_fatal_error("Garden requires an ELF object writer");
++  switch (Format) {
+   case Triple::MachO:
+     return std::make_unique<MachObjectWriter>(
+         cast<MCMachObjectTargetWriter>(std::move(TW)), OS, IsLE);
+@@ -66,7 +69,10 @@
+ MCAsmBackend::createDwoObjectWriter(raw_pwrite_stream &OS,
+                                     raw_pwrite_stream &DwoOS) const {
+   auto TW = createObjectTargetWriter();
+-  switch (TW->getFormat()) {
++  const auto Format = TW->getFormat();
++  if (Format != Triple::ELF)
++    report_fatal_error("Garden requires an ELF object writer");
++  switch (Format) {
+   case Triple::COFF:
+     return createWinCOFFDwoObjectWriter(
+         cast<MCWinCOFFObjectTargetWriter>(std::move(TW)), OS, DwoOS);
+--- a/llvm/lib/MC/MCContext.cpp
++++ b/llvm/lib/MC/MCContext.cpp
+@@ -82,40 +82,8 @@
+     MainFileName = std::string(SrcMgr->getMemoryBuffer(SrcMgr->getMainFileID())
+                                    ->getBufferIdentifier());
+
+-  switch (TheTriple.getObjectFormat()) {
+-  case Triple::MachO:
+-    Env = IsMachO;
+-    break;
+-  case Triple::COFF:
+-    if (!TheTriple.isOSWindowsOrUEFI()) {
+-      reportFatalUsageError(
+-          "cannot initialize MC for non-Windows COFF object files");
+-    }
+-
+-    Env = IsCOFF;
+-    break;
+-  case Triple::ELF:
+-    Env = IsELF;
+-    break;
+-  case Triple::Wasm:
+-    Env = IsWasm;
+-    break;
+-  case Triple::XCOFF:
+-    Env = IsXCOFF;
+-    break;
+-  case Triple::GOFF:
+-    Env = IsGOFF;
+-    break;
+-  case Triple::DXContainer:
+-    Env = IsDXContainer;
+-    break;
+-  case Triple::SPIRV:
+-    Env = IsSPIRV;
+-    break;
+-  case Triple::UnknownObjectFormat:
+-    report_fatal_error("Cannot initialize MC for unknown object file format.");
+-    break;
+-  }
++  if (!TheTriple.isOSBinFormatELF())
++    reportFatalUsageError("Garden requires an ELF assembler");
+ }
+
+ const MCTargetOptions &MCContext::getTargetOptions() const {
+--- a/llvm/lib/MC/TargetRegistry.cpp
++++ b/llvm/lib/MC/TargetRegistry.cpp
+@@ -38,6 +38,8 @@
+     std::unique_ptr<MCObjectWriter> OW, std::unique_ptr<MCCodeEmitter> Emitter,
+     const MCSubtargetInfo &STI) const {
+   MCStreamer *S = nullptr;
++  if (!T.isOSBinFormatELF())
++    report_fatal_error("Garden requires an ELF object streamer");
+   switch (T.getObjectFormat()) {
+   case Triple::UnknownObjectFormat:
+     llvm_unreachable("Unknown object format");
+--- a/llvm/lib/Object/Binary.cpp
++++ b/llvm/lib/Object/Binary.cpp
+@@ -46,6 +46,8 @@
+                                                        LLVMContext *Context,
+                                                        bool InitContent) {
+   file_magic Type = identify_magic(Buffer.getBuffer());
++  if (Type != file_magic::elf_relocatable && Type != file_magic::elf_executable)
++    return errorCodeToError(object_error::invalid_file_type);
+
+   switch (Type) {
+   case file_magic::archive:
+--- a/llvm/lib/Object/ObjectFile.cpp
++++ b/llvm/lib/Object/ObjectFile.cpp
+@@ -152,6 +152,8 @@
+   StringRef Data = Object.getBuffer();
+   if (Type == file_magic::unknown)
+     Type = identify_magic(Data);
++  if (Type != file_magic::elf_relocatable && Type != file_magic::elf_executable)
++    return errorCodeToError(object_error::invalid_file_type);
+
+   switch (Type) {
+   case file_magic::unknown:
+--- a/llvm/lib/Target/AArch64/AArch64TargetMachine.cpp
++++ b/llvm/lib/Target/AArch64/AArch64TargetMachine.cpp
+@@ -306,10 +306,8 @@
+ // AArch64 Lowering public interface.
+ //===----------------------------------------------------------------------===//
+ static std::unique_ptr<TargetLoweringObjectFile> createTLOF(const Triple &TT) {
+-  if (TT.isOSBinFormatMachO())
+-    return std::make_unique<AArch64_MachoTargetObjectFile>();
+-  if (TT.isOSBinFormatCOFF())
+-    return std::make_unique<AArch64_COFFTargetObjectFile>();
++  if (!TT.isOSBinFormatELF())
++    report_fatal_error("Garden requires AArch64 ELF");
+
+   return std::make_unique<AArch64_ELFTargetObjectFile>();
+ }
+--- a/llvm/lib/Target/AArch64/MCTargetDesc/AArch64AsmBackend.cpp
++++ b/llvm/lib/Target/AArch64/MCTargetDesc/AArch64AsmBackend.cpp
+@@ -781,14 +781,8 @@
+                                               const MCRegisterInfo &MRI,
+                                               const MCTargetOptions &Options) {
+   const Triple &TheTriple = STI.getTargetTriple();
+-  if (TheTriple.isOSBinFormatMachO()) {
+-    return new DarwinAArch64AsmBackend(T, TheTriple, MRI);
+-  }
+-
+-  if (TheTriple.isOSBinFormatCOFF())
+-    return new COFFAArch64AsmBackend(T, TheTriple);
+-
+-  assert(TheTriple.isOSBinFormatELF() && "Invalid target");
++  if (!TheTriple.isOSBinFormatELF())
++    report_fatal_error("Garden requires an AArch64 ELF assembler");
+
+   uint8_t OSABI = MCELFObjectTargetWriter::getOSABI(TheTriple.getOS());
+   bool IsILP32 = STI.getTargetTriple().getEnvironment() == Triple::GNUILP32;
+--- a/llvm/lib/Target/AArch64/MCTargetDesc/AArch64MCTargetDesc.cpp
++++ b/llvm/lib/Target/AArch64/MCTargetDesc/AArch64MCTargetDesc.cpp
+@@ -347,6 +347,8 @@
+ static MCAsmInfo *createAArch64MCAsmInfo(const MCRegisterInfo &MRI,
+                                          const Triple &TheTriple,
+                                          const MCTargetOptions &Options) {
++  if (!TheTriple.isOSBinFormatELF())
++    reportFatalUsageError("Garden requires an AArch64 ELF assembler");
+   MCAsmInfo *MAI;
+   if (TheTriple.isOSBinFormatMachO())
+     MAI = new AArch64MCAsmInfoDarwin(TheTriple.getArch() == Triple::aarch64_32,
+@@ -379,15 +381,6 @@
+     return new AArch64AppleInstPrinter(MAI, MII, MRI);
+
+   return nullptr;
+-}
+-
+-static MCStreamer *
+-createMachOStreamer(MCContext &Ctx, std::unique_ptr<MCAsmBackend> &&TAB,
+-                    std::unique_ptr<MCObjectWriter> &&OW,
+-                    std::unique_ptr<MCCodeEmitter> &&Emitter) {
+-  return createMachOStreamer(Ctx, std::move(TAB), std::move(OW),
+-                             std::move(Emitter), /*ignore=*/false,
+-                             /*LabelSections*/ true);
+ }
+
+ namespace {
+@@ -538,8 +531,6 @@
+
+     // Register the obj streamers.
+     TargetRegistry::RegisterELFStreamer(*T, createAArch64ELFStreamer);
+-    TargetRegistry::RegisterMachOStreamer(*T, createMachOStreamer);
+-    TargetRegistry::RegisterCOFFStreamer(*T, createAArch64WinCOFFStreamer);
+
+     // Register the LFI rewriter.
+     TargetRegistry::RegisterMCLFIRewriter(*T, createAArch64MCLFIRewriter);
+--- a/llvm/lib/Target/AArch64/MCTargetDesc/AArch64TargetStreamer.cpp
++++ b/llvm/lib/Target/AArch64/MCTargetDesc/AArch64TargetStreamer.cpp
+@@ -144,7 +144,5 @@
+   const Triple &TT = STI.getTargetTriple();
+   if (TT.isOSBinFormatELF())
+     return new AArch64TargetELFStreamer(S);
+-  if (TT.isOSBinFormatCOFF())
+-    return new AArch64TargetWinCOFFStreamer(S);
+   return nullptr;
+ }

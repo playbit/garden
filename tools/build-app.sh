@@ -30,12 +30,9 @@
 #
 #   <sdk>/build-app.sh tests.hello.main <tree> <dir>   writes <dir>/hello.g.bin
 #
-# The C compiler, the linker and the two tools after it are the person's,
-# which Garden does not bring: looked for in the record's APP_PATH,
-# Homebrew's places, then on PATH. With the LLVM the app was built with the
-# binary is a repository's; with another it is that compiler's. None of
-# the repository's checks of what changed: what the SDK holds changes with
-# the bundle alone, whose signature seals it.
+# The release record names the bundle's pinned LLVM helper. Its ELF linker
+# checks _start in the SDK's linker script and writes the flat binary.
+# The repository SDK uses make's development record.
 #
 # Safe to run several at once, for one app too: the steps write to a
 # directory of the run's own and the binary is renamed into place.
@@ -133,6 +130,7 @@ else
 fi
 [ -n "$name" ] || die "$1: not $usage"
 
+APP_FLAT_LD=
 if [ -z "$sdk" ]; then
   cd "$(dirname "$0")/.."
   [ -n "$program" ] || [ -f "$source" ] || die "$source: no such file"
@@ -178,18 +176,6 @@ else
   esac
   cd "$sdk"
   . ./app.env
-  # The person's tools, by the names the record gives them. Homebrew's
-  # LLVM first, which is what make built the runtime with: clang there is
-  # the compiler of a repository's binaries, so the binary is the one a
-  # repository builds. PATH's clang is Apple's on every Mac, which has
-  # no lld and makes other code. -fuse-ld=lld is clang's ld.lld, which
-  # it finds on PATH.
-  PATH="$APP_PATH:$PATH"
-  missing=
-  for tool in "${APP_CC%% *}" ld.lld "$APP_NM" "$APP_OBJCOPY"; do
-    command -v "$tool" > /dev/null || missing="$missing $tool"
-  done
-  [ -z "$missing" ] || die "no${missing} on this Mac, in $(echo "$APP_PATH" | sed 's/:/, /g') or on PATH: building a program needs Homebrew's LLVM and lld, which Garden does not bring: brew install llvm lld"
   [ -x "$APP_LANG" ] || die "no $sdk/$APP_LANG, the app language's compiler: this Garden.app is not whole"
   # Made once nothing above refused, so that a refusal leaves nothing.
   mkdir -p "$work" || die "$work: cannot make the directory"
@@ -212,10 +198,14 @@ if [ -n "$program" ]; then
   "$APP_LANG" build "$tree" "$program" > "$source"
 fi
 $APP_CC -c "$source" -o "$tmp/$name.o"
-$APP_LD $APP_OBJS "$tmp/$name.o" -o "$tmp/$name.elf"
-start="$("$APP_NM" "$tmp/$name.elf" | awk '$3 == "_start" { print $1 }')"
-[ "$start" = "$APP_START" ] || die "$binary: _start is at 0x$start, not 0x$APP_START"
-"$APP_OBJCOPY" -O binary "$tmp/$name.elf" "$tmp/$name.bin"
+if [ -n "$APP_FLAT_LD" ]; then
+  $APP_FLAT_LD $APP_OBJS "$tmp/$name.o" -o "$tmp/$name.bin"
+else
+  $APP_LD $APP_OBJS "$tmp/$name.o" -o "$tmp/$name.elf"
+  start="$($APP_NM "$tmp/$name.elf" | awk '$3 == "_start" { print $1 }')"
+  [ "$start" = "$APP_START" ] || die "$binary: _start is at 0x$start, not 0x$APP_START"
+  $APP_OBJCOPY -O binary "$tmp/$name.elf" "$tmp/$name.bin"
+fi
 mkdir -p "${binary%/*}"
 mv -f "$tmp/$name.bin" "$binary"
 # The whole build made this binary from an executable it keeps, and takes

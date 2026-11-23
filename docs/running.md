@@ -13,7 +13,16 @@ milestone. [Development environment](project.md#9-dev-environment)
 | Host compiler and model tests | Apple's `xcrun clang` with ASan and UBSan. Homebrew LLVM cross-compiles the guest. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
+| Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It downloads the pinned Mac LLVM package, verifies its SHA-256 and caches it under `_build/deps`. A clean release build downloads it once. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
+
+To update the release compiler, change its version, upstream source SHA-256,
+patch, helper or cell flags, then run `gmake llvm-package` on arm64 macOS
+with CMake, Ninja and Python 3. The archive contains the stripped helper,
+the builder’s reference tools, builtin headers, cell flags and licenses.
+Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
+`deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
+Publish the tested archive and replace the local URL with its download URL.
 
 ## Build and boot
 

@@ -737,8 +737,7 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
         agentThrowaway = state
         atexit { if let d = agentThrowaway { try? FileManager.default.removeItem(atPath: d) } }
     }
-    // The login shell's PATH, for the harness and for the builds, which
-    // need the person's LLVM; the harness.
+    // Resolve the harness with the person's login PATH.
     let path = loginPath()
     if let p = path { setenv("PATH", p, 1) }
     let harness = findHarness(path)

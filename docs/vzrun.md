@@ -638,7 +638,7 @@ none, whatever the Finder shows for it.
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 16 GiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |
-| `licenses/` | the licence of what the app holds that is not ours: Departure Mono's, the OFL, whose glyphs are the kit's font in the home's binary and in the disk's source graph (src/std/ui/font.g) |
+| `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and Departure Mono’s OFL for the glyphs in the Home binary and the disk’s source graph (`src/std/ui/font.g`) |
 
 - **The disk** is a store whose boot space holds a root, current and
   good (docs/store.md, "The boot space"): this build's `sv` and init,
@@ -654,34 +654,20 @@ none, whatever the Finder shows for it.
   about 650 KB packed and unpack in a few hundredths of a second; `xz`
   over the whole device was five times the size and took seconds to
   unpack, and macOS has no `xz` of its own, where its `tar` reads one.
-- **The SDK** is what the build of a program reads in a repository,
-  each at its path there, so that `tools/build-app.sh` runs its steps
-  in it as it does in a repository: the script; `app.env`, a record
-  `make` writes from the variables `_build/app.env` is written from
-  (`_build/sdk.env`), naming the bundle's `lang` and each tool by its
-  name alone; the cell runtime's objects and `cell/cell.ld`, which the
-  record names; and the headers a program's C includes, which
-  `package.sh` takes from the compiler, `-MM` over the C of every
-  program the build emitted. Given a program, a source tree and a
-  directory, the script builds the program's binary there with the
-  bundle's `lang` and the person's LLVM, which Garden does not bring:
-  `clang`, `ld.lld`, `llvm-nm` and `llvm-objcopy`, looked for in
-  Homebrew's places, `/opt/homebrew/opt/llvm/bin` and
-  `/opt/homebrew/opt/lld/bin`, then on `PATH`. In that order because
-  the `clang` on `PATH` is Apple's on every Mac, which compiles a
-  program's C with a cell's flags but has no `lld`, refusing
-  `-fuse-ld=lld`, and with Homebrew's `ld.lld` links a binary other
-  than `make`'s, being another compiler; Xcode has an `llvm-nm` and no
-  `llvm-objcopy`. Homebrew's `clang` is the one `make` builds with, so
-  on a Mac whose Homebrew LLVM is the version that built the app a
-  program the SDK builds is the binary a repository builds, which
-  `package.sh` checks for the home and for a program with a persistent
-  root before it seals the bundle. Another version compiles the
-  program and links it with the runtime's objects as they were built,
-  which runs the same and is other bytes, and may warn where this one
-  does not, which `-Werror` makes a failed build; nothing checks the
-  version yet. Without one of the four the build fails with one
-  message that names what is missing and `brew install llvm lld`.
+- **The SDK** builds a G function offline. `garden run HASH client` exports
+  the installed pin, then the bundle's `lang` emits C for its entry point.
+  `Resources/sdk/build-app.sh` runs `MacOS/garden-llvm` with the SDK's
+  Clang builtin headers. The helper compiles C to an AArch64 ELF object
+  using the cell flags from make. LLD's ELF linker combines it with the
+  SDK runtime and writes the flat cell binary. The packaged `cell.ld`
+  asserts that `_start` is at the address the supervisor expects.
+  [Pinned Mac package](../deps/llvm/package) · [Source build](../deps/llvm/package.mk)
+- Packaging builds the runtime, Home, compositor, QUIC and AP roles, and
+  persistent counter with the pinned upstream tools. For each it checks
+  the ELF's `_start` with nm and compares objcopy’s output with a raw
+  link of the same objects. It stages the release roles on the disk and
+  rebuilds Home and the counter through the copied SDK. Both binaries
+  must match their references byte for byte before signing.
 - **The loader.** With no binary on the line `sv` boots the root the
   disk holds, executing the root's `sv` when that is not itself, so the
   initramfs needs `sv` and nothing else: 244 KB where the repository's,
@@ -869,8 +855,7 @@ none, whatever the Finder shows for it.
   never reaches `main`: the graph refuses the commit with the
   compiler's diagnostics (docs/source.md 6), and the tree's check holds
   every `main` to what a build of it refuses. A build fails, then, for
-  a program `main` does not hold, with `lang`'s line, and for a tool
-  the Mac lacks. `garden_apps` lists the app index of `main`'s head
+  a program `main` does not hold, with `lang`'s line, or when the bundle is incomplete. `garden_apps` lists the app index of `main`'s head
   through `garden src apps`: each record's program, the namespace's
   `main` when that main's code hash is the one in the record, and
   whether its binary is built in the profile.
@@ -906,7 +891,7 @@ flowchart LR
   G --> E
   E --> T["(profile)/src"]
   T --> L["the bundle's lang build"]
-  L --> C["Homebrew's clang#59; ld.lld with<br/>the SDK's runtime and cell.ld#59;<br/>llvm-nm, llvm-objcopy"]
+  L --> C["garden-llvm: Clang compiles#59; LLD links the SDK runtime#59;<br/>cell.ld checks _start and LLD writes the flat cell"]
   C --> B["(profile)/_build/apps/(name).g.bin"]
   B -- "garden_load, client" --> I["init starts it as<br/>/garden/_build/apps/(name).g.bin"]
 ```

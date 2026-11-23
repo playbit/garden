@@ -69,6 +69,7 @@ HOST_CC_CHECK := xcrun -f clang >/dev/null || { echo "Makefile: xcrun finds no c
 OBJCOPY := $(LLVM_BIN)/llvm-objcopy
 NM := $(LLVM_BIN)/llvm-nm
 READELF := $(LLVM_BIN)/llvm-readelf
+CELL_LINKER := --ld-path=/opt/homebrew/opt/lld/bin/ld.lld
 MACOS := 1
 else
 CC := clang
@@ -77,6 +78,7 @@ HOST_CC_CHECK := true
 OBJCOPY := llvm-objcopy
 NM := llvm-nm
 READELF := llvm-readelf
+CELL_LINKER := -fuse-ld=lld
 MACOS :=
 endif
 
@@ -256,7 +258,7 @@ C_APPS := $(patsubst %.c,%,$(sort $(wildcard apps/*.c tests/*.c)))
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
-ifneq ($(filter build _build/initramfs.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build release-sdk _build/initramfs.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include _build/programs.mk
 endif
 _build/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE)
@@ -280,7 +282,7 @@ APP_BINS := $(APPS:%=_build/%.bin)
 APP_LANG := _build/lang
 APP_SRC := src
 APP_CC := $(CC) $(CELL_FLAGS)
-APP_LD := $(CC) $(CELL_TARGET) -nostdlib -fuse-ld=lld -Wl,--gc-sections -T cell/cell.ld
+APP_LD := $(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -Wl,--gc-sections -T cell/cell.ld
 APP_OBJS := $(CELL_OBJS)
 APP_NM := $(NM)
 APP_OBJCOPY := $(OBJCOPY)
@@ -697,32 +699,7 @@ _build/vzrun: | _build/Garden.app.ok
 _build/garden: | _build/Garden.app.ok
 	@ln -sfn Garden.app/Contents/MacOS/garden $@
 
-# The record of a Garden.app by itself (docs/vzrun.md 9), which
-# host/macos/package.sh puts in the bundle's SDK as app.env, beside the
-# runtime's objects, its linker script and the headers a program's C
-# includes, each at its path here, so that the record above serves a
-# build in the SDK's directory as it is but for two things. Its lang is
-# the bundle's, and its tools are named and not placed: they are the
-# person's, which tools/build-app.sh looks for in APP_PATH, Homebrew's
-# places for LLVM and for lld, before PATH (docs/vzrun.md 9 says why that
-# order). Phony, as the record above is.
-SDK_APP_LANG := ../../MacOS/lang
-SDK_APP_CC := $(subst $(LLVM_BIN)/,,$(APP_CC))
-SDK_APP_LD := $(subst $(LLVM_BIN)/,,$(APP_LD))
-SDK_APP_OBJS := $(APP_OBJS)
-SDK_APP_NM := $(notdir $(APP_NM))
-SDK_APP_OBJCOPY := $(notdir $(APP_OBJCOPY))
-SDK_APP_START := $(APP_START)
-SDK_APP_PATH := $(LLVM_BIN):/opt/homebrew/opt/lld/bin
-SDK_RECORD := APP_LANG APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_PATH
-.PHONY: _build/sdk.env
-build: _build/sdk.env
-_build/sdk.env: _build/app.env
-	@{ \
-	  echo "# app.env of a Garden.app's SDK: what build-app.sh beside it builds a program with. Written by make: the Makefile is the source."; \
-	  $(foreach v,$(SDK_RECORD),echo "$(v)='$(SDK_$(v))'";) \
-	} > $@.tmp
-	@mv $@.tmp $@
+include deps/llvm/build.mk
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
 # and sv keeps its own layout on (docs/store.md): 16 GiB, 8192 extents of

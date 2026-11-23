@@ -225,8 +225,8 @@ let tools: [Tool] = [
              ? "Build one program of the instance's source graph and nothing else: the tree at the head of main written into "
              + "the profile's src, then the program rsms.pong.main, the function main of the namespace rsms.pong and what it "
              + "reaches, built from it into the profile's _build/programs/rsms/pong.g.bin, a test's tests.<name>.main into _build/tests, "
-             + "with the bundle's lang and this Mac's LLVM, which a person installs with brew install llvm lld when the build says "
-             + "it is missing. The result text names the binary; a build that failed is an error result with the compiler's and "
+             + "with the bundle's G compiler and LLVM helper. "
+             + "The result text names the binary; a build that failed is an error result with the compiler's and "
              + "the linker's lines. Then garden_load that binary: no reboot. Commit a change with garden_src first: the build "
              + "reads main's head."
              : "Build one app and nothing else: tools/build-app.sh, which writes _build/apps/<name>.bin from "
@@ -695,31 +695,22 @@ func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
 // whose build-app.sh is a link to tools/build-app.sh and whose cell, lib
 // and _build are links to the repository's, so that what the bundle's SDK
 // holds at a repository's paths (host/macos/package.sh) is there at the
-// same paths; and app.env, the record make writes for the bundle's SDK,
-// _build/sdk.env, but for its lang, which is the repository's, not the
-// bundle's. Written again at every build, so that it follows make. The
-// SDK's form checks nothing of what changed since make: a build at a ref
-// after a change under cell/, lib/ or lang/ wants make first.
+// same paths. Its app.env uses the development compiler and runtime from
+// make's record. The SDK form skips the repository freshness checks.
 func repoSDK() throws -> String {
     let fm = FileManager.default
     let dir = repo + "/_build/sdk"
-    guard let record = try? String(contentsOfFile: repo + "/_build/sdk.env", encoding: .utf8) else {
-        throw Failure("no _build/sdk.env, which make writes: run make")
+    guard fm.isReadableFile(atPath: repo + "/_build/app.env") else {
+        throw Failure("no _build/app.env, which make writes: run make")
     }
-    if repo.contains("'") { throw Failure("\(repo): a repository whose path has a quote cannot go into a record") }
     try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    for (name, target) in [("build-app.sh", repo + "/tools/build-app.sh"), ("_build", repo + "/_build"), ("cell", repo + "/cell"), ("lib", repo + "/lib")] {
+    for (name, target) in [("app.env", repo + "/_build/app.env"), ("build-app.sh", repo + "/tools/build-app.sh"), ("_build", repo + "/_build"), ("cell", repo + "/cell"), ("lib", repo + "/lib")] {
         let path = dir + "/" + name
         if (try? fm.destinationOfSymbolicLink(atPath: path)) == target { continue }
         try? fm.removeItem(atPath: path)
         do { try fm.createSymbolicLink(atPath: path, withDestinationPath: target) } catch {
             throw Failure("cannot make \(path): \(error.localizedDescription)")
         }
-    }
-    let lines = record.split(separator: "\n", omittingEmptySubsequences: false)
-        .map { $0.hasPrefix("APP_LANG=") ? "APP_LANG='\(repo)/_build/lang'" : String($0) }
-    do { try lines.joined(separator: "\n").write(toFile: dir + "/app.env", atomically: true, encoding: .utf8) } catch {
-        throw Failure("cannot write \(dir)/app.env: \(error.localizedDescription)")
     }
     return dir + "/build-app.sh"
 }
@@ -1461,8 +1452,8 @@ let standaloneInstructions = "Garden is an operating system in which each app ru
     + "boot endpoint, and a const APP App that names it, prog main, puts it in garden_apps' list, which holds clients alone. "
     + "A program that is no client has no App record, which would not check, and is built and loaded by its name all the "
     + "same. garden_build rsms.pong.main then writes main's head into \(home)/src and builds the program "
-    + "from it into \(home)/_build/programs/rsms/pong.g.bin, in about a third of a second, with this Mac's LLVM, which Garden does not bring: "
-    + "when the build says it is missing, the person installs it with brew install llvm lld. A program that does not compile "
+    + "from it into \(home)/_build/programs/rsms/pong.g.bin, with the bundle's G compiler and LLVM helper. "
+    + "A program that does not compile "
     + "fails with the compiler's lines. garden_load the binary garden_build names, with client true for a client of the "
     + "compositor, and garden_tree shows its nodes; after a change, commit, build, garden_stop the cell that runs it, "
     + "since a program with persistent roots is their one writer and a second load of it beside the first is refused, and "

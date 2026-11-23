@@ -32,13 +32,17 @@ for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/sv \
   _build/apps/init.bin _build/apps/compositor.g.bin _build/apps/gateway.bin \
   _build/apps/source.bin _build/apps/gpu.bin _build/apps/home.g.bin \
   _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin \
-  _build/app.env _build/sdk.env _build/tests/counter.g.bin; do
+  _build/app.env _build/tests/counter.g.bin; do
   [ -f "$f" ] || _err "$f: no such file (did you run make?)"
 done
 [ -f $bundle/Contents/Resources/Assets.car ] \
   || _err "$bundle has no icon: make builds it with actool, which is Xcode's"
 [ -f $bundle/Contents/Resources/skill/SKILL.md ] && [ -x $bundle/Contents/Resources/skill/garden ] \
   || _err "$bundle has no skill, or its link to garden leads nowhere (did you run make?)"
+
+# Make the runtime and the release references with the pinned backend.
+gmake release-sdk
+ref=_build/release-sdk
 
 part=$out/part
 app=$out/Garden.app
@@ -66,9 +70,9 @@ trap '$garden halt -n package >/dev/null 2>&1 || true; rm -rf "$part" _build/pac
 $garden boot -n package offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin >/dev/null
 $garden src -n package import "$part/src" >/dev/null
 staged=$($garden stage -n package sv=_build/sv init=_build/apps/init.bin \
-  compositor=_build/apps/compositor.g.bin gateway=_build/apps/gateway.bin \
-  source=_build/apps/source.bin gpu=_build/apps/gpu.bin home=_build/apps/home.g.bin \
-  quic=_build/apps/quicprovider.g.bin gardenap=_build/apps/gardenap.g.bin)
+  compositor=$ref/apps/compositor.g.bin gateway=_build/apps/gateway.bin \
+  source=_build/apps/source.bin gpu=_build/apps/gpu.bin home=$ref/apps/home.g.bin \
+  quic=$ref/apps/quicprovider.g.bin gardenap=$ref/apps/gardenap.g.bin)
 root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
 [ -n "$root" ] || _err "garden stage named no root: $staged"
 # The disk's version is its root's hash: what the app compares with the
@@ -99,38 +103,43 @@ mv _build/package.store.img "$part/disk.img"
 # written is a few hundred KiB, and unpacks in a few hundredths of a second.
 /usr/bin/tar -cJf "$res/disk.tar.xz" -C "$part" disk.img
 
-# The SDK: what tools/build-app.sh, copied beside it, builds a program with
-# by itself (docs/vzrun.md 9), each at its path in a repository: the
-# record make wrote for it as app.env, the runtime's objects and its
-# linker script, which the record names, and the headers a program's C
-# includes, which are what the compiler says the C of every program this
-# build emitted read (-MM), the tree's and the compiler's tests'.
+# Keep the SDK's paths relative to its own directory, as in make's record.
 sdk=$res/sdk
 mkdir -p "$sdk"
 cp tools/build-app.sh "$sdk/build-app.sh"
-cp _build/sdk.env "$sdk/app.env"
-. ./_build/app.env
-headers=$($APP_CC -MM $(find _build/obj -name '*.g.c') _build/lang-test/*.c | tr ' \\' '\n\n' | grep '\.h$' | sort -u)
-for f in $APP_OBJS cell/cell.ld $headers; do
+cp "$ref/app.env" "$sdk/app.env"
+cp "$ref/garden-llvm" "$part/Garden.app/Contents/MacOS/garden-llvm"
+cp "$ref"/licenses/*.txt "$res/licenses/"
+. "$sdk/app.env"
+for f in $APP_OBJS; do
   mkdir -p "$sdk/${f%/*}"
-  cp "$f" "$sdk/$f"
+  cp "$ref/$f" "$sdk/$f"
 done
-# The SDK builds what make built, byte for byte, from the tree the disk's
-# graph holds, with the bundle's lang and this Mac's LLVM: the home, which
-# the disk runs, and a program with a persistent root, whose C includes
-# the headers of one.
+# Copy the Garden and builtin headers reached by the generated C, keeping
+# the builtin headers at Clang's relative resource path.
+mkdir -p "$sdk/cell"
+cp "$ref/cell/cell.ld" "$sdk/cell/cell.ld"
+for f in $(cat "$ref/headers"); do
+  dest=${f#"$ref"/}
+  mkdir -p "$sdk/${dest%/*}"
+  cp "$f" "$sdk/$dest"
+done
+# Compare the installed tools and copied SDK against make's pinned ELF builds.
+mkdir -p "$part/check/include"
+echo '#error the SDK read a header from the caller environment' > "$part/check/include/stdint.h"
 for p in sys.home.main tests.counter.main; do
   top=${p%%.*}
   if [ "$top" = sys ]; then top=apps; fi
   n=${p#*.}
   n=${n%.main}
-  built=$("$sdk/build-app.sh" "$p" "$part/src" "$part/check/$top") || _err "the SDK does not build $p"
-  cmp -s "$built" "_build/$top/$n.g.bin" || _err "the SDK builds $p unlike make, which built _build/$top/$n.g.bin"
+  built=$(CPATH="$PWD/$part/check/include" PATH=/usr/bin:/bin "$sdk/build-app.sh" "$p" "$part/src" "$part/check/$top") || _err "the SDK does not build $p"
+  cmp -s "$built" "$ref/$top/$n.g.bin" || _err "the SDK builds $p unlike make, which built $ref/$top/$n.g.bin"
 done
 
 # The bundle's signature seals what was added. codesign says on its
 # standard error that it replaced the signature make made, and says there
 # why when it fails, which is then said.
+codesign --force --sign - "$part/Garden.app/Contents/MacOS/garden-llvm"
 codesign --force --sign - --entitlements host/macos/Garden.entitlements "$part/Garden.app" 2> "$part/codesign.err" \
   || { cat "$part/codesign.err" >&2; _err "codesign could not sign $part/Garden.app"; }
 codesign --verify --strict --deep "$part/Garden.app"
