@@ -44,7 +44,12 @@ type State = rec
   retirebefore int,
   cids arr 2 PeerID,
   work arr 128 Work,
-  probe int
+  probe int,
+  prefix arr 256 byte,
+  prefixsize int,
+  prefixid int,
+  earlyactive bool,
+  rejectedbefore int
 
 fn sp level packet.Level -> int = if level == packet.Initial then 0 else if level == packet.Handshake then 1 else 2
 fn level n int -> packet.Level = if n == 0 then packet.Initial else if n == 1 then packet.Handshake else packet.Application
@@ -87,9 +92,35 @@ fn cryptoframe offset int, data str -> arr byte = {
   copy b[0..p]
 }
 
-fn start s ref State, name str, alpn str, ca str, entropy str, now int -> Status = {
+fn initialflight s ref State, hello str, chunk int -> bool = {
+  var off = 0
+  while off < hello.len {
+    let end = recovery.smaller hello.len (off + chunk)
+    if !queue s 0 (cryptoframe off hello[off..end]) then return false
+    off = end
+  }
+  true
+}
+
+fn stageprefix s ref State -> bool = {
+  assert s.prefixsize > 0 && s.prefixid < 0
+  let id = streams.open s.stream
+  if id < 0 then return false
+  assert id == 0 && s.stream.slots[id].id == 0
+  assert streams.write s.stream id s.prefix[0..s.prefixsize] == Ok
+  s.prefixid = id
+  true
+}
+
+-- Local max_idle_timeout is advertised in milliseconds. Zero disables the peer's timer.
+const IDLE_MS int = 30000
+
+fn idletimeout peer int -> int = (if peer > 0 && peer < IDLE_MS then peer else IDLE_MS) * 1000000
+
+fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int, cached ref handshake.Ticket, prefix str -> Status = {
+  if prefix.len > s.prefix.len then return Invalid
   if name.len == 0 || name.len > 253 || alpn.len == 0 || alpn.len > 63 || ca.len == 0 || ca.len > 3972 || entropy.len != 120 || now < 0 then return Invalid
-  s = State { result = Again, peersize = 12, begun = now, lastrecv = now, idle = 30000000000, probe = -1 }
+  s = State { result = Again, peersize = 12, begun = now, lastrecv = now, idle = idletimeout 0, probe = -1, prefixid = -1 }
   for i in 0..12 {
     s.original[i] = entropy[64 + i]
     s.peer[i] = entropy[64 + i]
@@ -97,7 +128,7 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int -> Status
   }
   var b = arr 128 byte
   var p = 0
-  param b p 1 30000
+  param b p 1 IDLE_MS
   param b p 3 1452
   param b p 4 65536
   param b p 5 8192
@@ -112,10 +143,20 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int -> Status
   s.initialwrite = crypto.initial s.original false
   recovery.init s.loss 1200
   streams.init s.stream
-  let hello = handshake.begin s.hs entropy[0..32] entropy[32..64] entropy[88..120] name alpn ca b[0..p] s.original
-  if s.hs.failed || !queue s 0 (cryptoframe 0 hello) then {
+  let limits = ref cached.params
+  let early = prefix.len > 0 && cached.early && limits.data >= prefix.len && limits.bidiremote >= prefix.len && limits.streams > 0
+  let hello = handshake.begin s.hs entropy[0..32] entropy[32..64] entropy[88..120] name alpn ca b[0..p] s.original cached wall now early
+  if s.hs.failed || !initialflight s hello 940 then {
     s.result = Invalid
     return s.result
+  }
+  s.prefixsize = prefix.len
+  for i in 0..prefix.len { s.prefix[i] = prefix[i] }
+  if s.hs.earlyoffered then {
+    s.idle = idletimeout limits.idlems
+    streams.configure s.stream limits.data limits.bidilocal limits.bidiremote limits.streams
+    s.earlyactive = stageprefix s
+    assert s.earlyactive
   }
   Ok
 }
@@ -131,6 +172,7 @@ fn readypayload s ref State, space int, bytes view byte, h ref packet.Header, no
 fn seal s ref State, space int, pn int, data str, pad bool -> arr byte = {
   if space == 0 then return packet.seal s.initialwrite packet.Initial false pn s.peer[0..s.peersize] s.local s.token[0..s.tokensize] data false
   if space == 1 then return packet.seal s.hs.hswrite packet.Handshake false pn s.peer[0..s.peersize] s.local "" data pad
+  if s.earlyactive && !s.hs.verified then return packet.seal s.hs.earlywrite packet.Early false pn s.peer[0..s.peersize] s.local "" data false
   packet.seal s.hs.app.write packet.Application s.hs.app.phase pn s.peer[0..s.peersize] s.local "" data pad
 }
 
@@ -164,6 +206,12 @@ fn retire s ref State, space int = {
 fn status s ref State -> Status = s.result
 
 fn open s ref State -> Status, int = {
+  if s.prefixsize > 0 then {
+    if s.prefixid < 0 && !stageprefix s then return Again, -1
+    s.prefixsize = 0
+    s.prefix = arr 256 byte
+    return Ok, s.prefixid
+  }
   let id = streams.open s.stream
   if id < 0 then return Again, -1
   Ok, id
@@ -253,10 +301,12 @@ fn stateless s ref State, bytes str -> bool = {
 
 -- A Retry keeps the ClientHello and packet number sequence. Its new
 -- destination CID selects fresh Initial keys and restarts loss recovery.
+-- RFC 9000 section 17.2.5.3 preserves packet numbers across Retry.
+-- Wait for 1-RTT to retransmit the prefix under the new connection ID.
 fn handleretry s ref State, bytes str, h ref retry.Header = {
   let cid = bytes[h.src..h.src + h.srclen]
   let token = bytes[h.token..bytes.len - 16]
-  if s.firstpeer || s.hs.retried || !same bytes[h.dest..h.dest + h.destlen] s.local || same cid s.original || token.len > s.token.len || !retry.valid bytes s.original then return
+  if s.firstpeer || s.hs.retried || !same bytes[h.dest..h.dest + h.destlen] s.local || same cid s.original || token.len == 0 || token.len > s.token.len || !retry.valid bytes s.original then return
   s.hs.retried = true
   s.hs.retrysize = cid.len
   s.peersize = cid.len
@@ -268,17 +318,14 @@ fn handleretry s ref State, bytes str, h ref retry.Header = {
   for i in 0..token.len { s.token[i] = token[i] }
   s.initialread = crypto.initial cid true
   s.initialwrite = crypto.initial cid false
-  let next = s.loss.spaces[0].next
+  let initialpn = s.loss.spaces[0].next
+  let applicationpn = s.loss.spaces[2].next
+  if s.earlyactive then abandonprefix s
   recovery.init s.loss 1200
-  s.loss.spaces[0].next = next
+  s.loss.spaces[0].next = initialpn
+  s.loss.spaces[2].next = applicationpn
   for i in 0..s.work.len { s.work[i].live = false }
-  let chunk = recovery.smaller 940 (1130 - token.len)
-  var off = 0
-  while off < s.hs.used {
-    let end = recovery.smaller s.hs.used (off + chunk)
-    assert queue s 0 (cryptoframe off s.hs.transcript[off..end])
-    off = end
-  }
+  assert initialflight s s.hs.transcript[0..s.hs.used] (recovery.smaller 940 (1130 - token.len))
 }
 
 fn owns s ref State, bytes str -> bool = {
@@ -291,13 +338,30 @@ fn owns s ref State, bytes str -> bool = {
   stateless s bytes
 }
 
+fn abandonprefix s ref State = {
+  s.earlyactive = false
+  s.hs.earlywrite = crypto.Keys { }
+  s.prefixid = -1
+  recovery.discard s.loss 2
+  streams.init s.stream
+  for i in 0..s.work.len { if s.work[i].space == 2 then s.work[i].live = false }
+}
+
+-- RFC 9001 section 4.6.2 resets streams and discards rejected packets.
 fn installed s ref State -> bool = {
   s.loss.handshakekeys = s.hs.hsready
   if s.hs.verified && !s.finishedsent then {
     let p = ref s.hs.params
+    if s.hs.earlyoffered && !s.hs.earlyaccepted then {
+      s.rejectedbefore = s.loss.spaces[2].next
+      if s.earlyactive then abandonprefix s
+    }
+    if s.earlyactive then s.stream.slots[s.prefixid].txlimit = p.bidiremote
+    s.earlyactive = false
+    s.hs.earlywrite = crypto.Keys { }
     streams.configure s.stream p.data p.bidilocal p.bidiremote p.streams
     s.loss.maxdelay = p.maxackdelayms * 1000000
-    if p.idlems > 0 && p.idlems < 30000 then s.idle = p.idlems * 1000000
+    s.idle = idletimeout p.idlems
     s.cids[0].valid = true
     s.cids[0].size = s.peersize
     s.cids[0].token = p.token
@@ -324,6 +388,7 @@ fn frames s ref State, space int, data str, now int, wall int, trigger ref int -
       var ranges = buffer 728 recovery.Range
       let delay = history.ranges data p ranges
       if delay < 0 then return errors.FRAME_ENCODING
+      if space == 2 && s.rejectedbefore > 0 && ranges[ranges.len - 1].lo < s.rejectedbefore then return errors.PROTOCOL_VIOLATION
       if kind == 3 then {
         for i in 0..3 { let ecn = packet.number data p }
         if p < 0 then return errors.FRAME_ENCODING
@@ -347,7 +412,7 @@ fn frames s ref State, space int, data str, now int, wall int, trigger ref int -
       let off = packet.number data p
       let n = packet.number data p
       if p < 0 || n > data.len - p then return errors.FRAME_ENCODING
-      if !handshake.feed s.hs (level space) off data[p..p + n] s.peer[0..s.peersize] wall then return s.hs.error
+      if !handshake.feed s.hs (level space) off data[p..p + n] s.peer[0..s.peersize] wall now then return s.hs.error
       if !installed s then return errors.INTERNAL
       p = p + n
       continue
@@ -405,7 +470,7 @@ fn input s ref State, data str, now int, wall int = {
         return
       }
       off = off + h.end
-      if s.loss.spaces[space].retired then continue
+      if h.level == packet.Early || s.loss.spaces[space].retired then continue
       if let opened = readypayload s space bytes h now then {
         if bytes[0] & (if space == 2 then byte 0x18 else byte 0x0c) != 0 then {
           fail s errors.PROTOCOL_VIOLATION 0
@@ -446,8 +511,9 @@ fn input s ref State, data str, now int, wall int = {
 -- Retransmit from the oldest encryption level first. A PTO may send
 -- outstanding CRYPTO again before the first packet is declared lost.
 fn selectwork s ref State, now int -> int = {
+  let early = s.earlyactive && (s.hs.phase < 3 || s.hs.earlyaccepted)
   for space in 0..3 {
-    if s.loss.spaces[space].retired then continue
+    if s.loss.spaces[space].retired || space == 2 && !s.hs.verified && !early then continue
     for i in 0..s.work.len {
       let w = ref s.work[i]
       if !w.live || w.space != space then continue
@@ -467,7 +533,7 @@ fn selectwork s ref State, now int -> int = {
       }
     }
   }
-  if !s.hs.verified || !recovery.cansend s.loss 1200 then return -1
+  if !s.hs.verified && !early || !recovery.cansend s.loss 1200 then return -1
   for i in 0..s.work.len {
     if !s.work[i].live then {
       let data = streams.next s.stream
@@ -486,9 +552,10 @@ fn selectwork s ref State, now int -> int = {
 
 -- RFC 9000 section 10.1 gives even a short peer idle timer three PTOs.
 fn wake s ref State -> int = {
-  if s.result == Again then return recovery.plus s.begun 5000000000
   let floor = recovery.times (recovery.pto s.loss s.loss.confirmed) 3
-  recovery.plus s.lastrecv (recovery.larger s.idle floor)
+  let idle = recovery.plus s.lastrecv (recovery.larger s.idle floor)
+  if s.result == Again then return recovery.smaller (recovery.plus s.begun 5000000000) idle
+  idle
 }
 
 fn deadline s ref State -> int = {
@@ -520,6 +587,7 @@ fn drive s ref State, now int -> arr byte = {
     s.result = Lost
     return copy ""
   }
+  if s.hs.verified && s.prefixsize > 0 && s.prefixid < 0 then { let staged = stageprefix s }
   let a = recovery.timer s.loss now
   if a.time >= 0 && now >= a.time then {
     var ev = recovery.Events { }

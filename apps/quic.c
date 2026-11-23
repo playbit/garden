@@ -33,7 +33,10 @@ struct connection {
     ngtcp2_sockaddr_in     local, remote;
     ngtcp2_path            path;
     int64_t                reply, endpoint, peer_streams;
-    unsigned               cursor;
+    unsigned               cursor, connect_op;
+    struct stream*         prefix_stream;
+    size_t                 prefix_len;
+    uint8_t                prefix[QUIC_PREFIX_MAX];
     int                    verified, verify_failed, name_matched;
     char                   name[QUIC_NAME_MAX + 1];
     uint16_t               alpn_len;
@@ -266,7 +269,7 @@ static int64_t respond(int64_t ep, unsigned op, unsigned status, const void* byt
         struct quic_message msg;
         uint8_t             data[QUIC_DATA_MAX];
     } r = { .msg = { op, status } };
-    if (op == QUIC_CONNECT || op == QUIC_OPEN || op == QUIC_ACCEPT) {
+    if (op == QUIC_CONNECT || op == QUIC_CONNECT_OPEN || op == QUIC_OPEN || op == QUIC_ACCEPT) {
         struct quic_offer offer = { .msg = { op, status } };
         return cell_msg_send(ep, &offer, sizeof offer, NULL, 0, SYS_MSG_NOW);
     }
@@ -335,7 +338,7 @@ static void finish_connection(struct connection* c, unsigned reason, int send_cl
             (void)datagram(c, &d, (size_t)n);
     }
     if (c->reply)
-        (void)respond(c->reply, QUIC_CONNECT, reason, NULL, 0);
+        (void)respond(c->reply, c->connect_op, reason, NULL, 0);
     drop(&c->reply);
     drop(&c->endpoint);
     for (unsigned i = 0; i < STREAMS; i++)
@@ -454,17 +457,32 @@ static void connect_request(const struct sys_event* e) {
         return;
     }
     int64_t             reply = (int64_t)e->caps[0];
+    unsigned            op = QUIC_CONNECT;
     struct quic_connect q;
     if (e->size != sizeof q)
         goto invalid;
     memcpy(&q, e->payload, sizeof q);
     const uint8_t* name = q.data;
-    if (q.msg.op != QUIC_CONNECT || q.msg.status || !q.port || !q.ca_len || !q.alpn_len
+    size_t         used = (size_t)q.name_len + q.alpn_len + q.ca_len;
+    size_t         prefix = 0;
+    if (q.msg.op == QUIC_CONNECT_OPEN)
+        op = QUIC_CONNECT_OPEN;
+    if (q.msg.op != op || q.msg.status || !q.port || !q.ca_len || !q.alpn_len
         || q.alpn_len > QUIC_ALPN_MAX || q.name_len > QUIC_NAME_MAX || q.reply != 0
-        || (size_t)q.name_len + q.alpn_len + q.ca_len > sizeof q.data
-        || !valid_name(name, q.name_len))
+        || used > sizeof q.data || !valid_name(name, q.name_len))
         goto invalid;
-    for (size_t i = (size_t)q.name_len + q.alpn_len + q.ca_len; i < sizeof q.data; i++)
+    if (op == QUIC_CONNECT_OPEN) {
+        if (sizeof q.data - used < 34)
+            goto invalid;
+        prefix = (size_t)q.data[used] | (size_t)q.data[used + 1] << 8;
+        unsigned scope = 0;
+        for (size_t i = used + 2; i < used + 34; i++)
+            scope |= q.data[i];
+        if (!scope || prefix == 0 || prefix > QUIC_PREFIX_MAX || prefix > sizeof q.data - used - 34)
+            goto invalid;
+        used += 34 + prefix;
+    }
+    for (size_t i = used; i < sizeof q.data; i++)
         if (q.data[i])
             goto invalid;
     for (unsigned i = 0; i < CONNECTIONS; i++) {
@@ -472,6 +490,10 @@ static void connect_request(const struct sys_event* e) {
         if (c->transport)
             continue;
         c->reply = reply;
+        c->connect_op = op;
+        c->prefix_len = prefix;
+        if (prefix)
+            memcpy(c->prefix, q.data + used - prefix, prefix);
         int status = start_tls(c, &q, name);
         if (status == QUIC_OK)
             status = start_transport(c, &q);
@@ -479,11 +501,11 @@ static void connect_request(const struct sys_event* e) {
             finish_connection(c, status, 0);
         return;
     }
-    (void)respond(reply, QUIC_CONNECT, QUIC_AGAIN, NULL, 0);
+    (void)respond(reply, op, QUIC_AGAIN, NULL, 0);
     drop(&reply);
     return;
 invalid:
-    (void)respond(reply, QUIC_CONNECT, QUIC_INVALID, NULL, 0);
+    (void)respond(reply, op, QUIC_INVALID, NULL, 0);
     drop(&reply);
 }
 
@@ -589,20 +611,35 @@ static void detach(struct connection* c, struct stream* s) {
     release_stream(c, s);
 }
 
+static struct stream* open_local_stream(struct connection* c) {
+    struct stream* s = available(c, 0);
+    if (!s)
+        return NULL;
+    int rv = ngtcp2_conn_open_bidi_stream(c->transport, &s->id, s);
+    if (rv == NGTCP2_ERR_STREAM_ID_BLOCKED)
+        return NULL;
+    if (rv != 0) {
+        finish_connection(c, QUIC_LOST, 1);
+        return NULL;
+    }
+    s->used = 1;
+    if (c->prefix_len) {
+        // QUIC stream 0 belongs to CONNECT_OPEN until its first OPEN.
+        memcpy(s->tx, c->prefix, c->prefix_len);
+        s->written = c->prefix_len;
+        memset(c->prefix, 0, c->prefix_len);
+        c->prefix_len = 0;
+        c->prefix_stream = s;
+    }
+    return s;
+}
+
 static void open_stream(struct connection* c, unsigned op) {
     struct stream* s = NULL;
     if (op == QUIC_OPEN) {
-        s = available(c, 0);
-        if (s) {
-            int rv = ngtcp2_conn_open_bidi_stream(c->transport, &s->id, s);
-            if (rv == NGTCP2_ERR_STREAM_ID_BLOCKED)
-                s = NULL;
-            else if (rv != 0) {
-                finish_connection(c, QUIC_LOST, 1);
-                return;
-            } else
-                s->used = 1;
-        }
+        s = c->prefix_stream ? c->prefix_stream : open_local_stream(c);
+        if (!c->transport)
+            return;
     } else {
         for (unsigned i = STREAMS / 2; i < STREAMS; i++) {
             struct stream* p = &c->stream[i];
@@ -615,7 +652,11 @@ static void open_stream(struct connection* c, unsigned op) {
         return;
     }
     s->endpoint = give_endpoint(c->endpoint, op);
-    if (!s->endpoint)
+    if (s == c->prefix_stream) {
+        c->prefix_stream = NULL;
+        if (!s->endpoint)
+            finish_connection(c, QUIC_LOST, 1);
+    } else if (!s->endpoint)
         detach(c, s);
 }
 
@@ -800,12 +841,17 @@ static int drive(void) {
                 continue;
             }
         }
+        if (c->verified && c->prefix_len) {
+            (void)open_local_stream(c);
+            if (!c->transport)
+                continue;
+        }
         if (transmit(c, ts) < 0) {
             finish_connection(c, QUIC_LOST, 1);
             continue;
         }
         if (c->verified && c->reply) {
-            c->endpoint = give_endpoint(c->reply, QUIC_CONNECT);
+            c->endpoint = give_endpoint(c->reply, c->connect_op);
             drop(&c->reply);
             if (!c->endpoint) {
                 finish_connection(c, QUIC_LOST, 1);

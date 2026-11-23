@@ -6,11 +6,33 @@ type Params = rec
   bidiremote int,
   data int,
   streams int,
+  unidata int,
+  unistreams int,
+  activeids int,
   idlems int,
   maxackdelayms int,
   ackdelayexponent int,
   hastoken bool,
   token arr 16 byte
+
+-- Even successive tickets must return to certificate authentication within ten minutes.
+const MAX_RESUMPTION_LIFETIME int = 600
+
+-- A single-use TLS ticket, bound to the original certificate path and
+-- application protocol. The transport copies this only within the live cell.
+type Ticket = rec
+  size int,
+  bytes arr 512 byte,
+  psk arr 32 byte,
+  ageadd int,
+  received int,
+  issued int,
+  validuntil int,
+  authuntil int,
+  authdeadline int,
+  scope arr 32 byte,
+  early bool,
+  params Params
 
 type State = rec
   hsready bool,
@@ -20,6 +42,19 @@ type State = rec
   error int,
   phase int,
   params Params,
+  remembered Params,
+  newticket Ticket,
+  scope arr 32 byte,
+  offered bool,
+  resumed bool,
+  earlyoffered bool,
+  earlyaccepted bool,
+  earlywrite crypto.Keys,
+  psk arr 32 byte,
+  resmaster arr 32 byte,
+  authfrom int,
+  authuntil int,
+  authdeadline int,
   hsread crypto.Keys,
   hswrite crypto.Keys,
   app keys.State,
@@ -55,7 +90,7 @@ type State = rec
   transcript arr 69632 byte,
   used int
 
-fn begin s ref State, random str, scalar str, pscalar str, name str, alpn str, ca str, transport str, originaldcid str -> arr byte = {
+fn begin s ref State, random str, scalar str, pscalar str, name str, alpn str, ca str, transport str, originaldcid str, cached ref Ticket, wall int, now int, early bool -> arr byte = {
   s = State { }
   if random.len != 32 || scalar.len != 32 || !x509.dnsname name || alpn.len < 1 || alpn.len > 63 || ca.len < 1 || ca.len > 3972 || transport.len > 512 || originaldcid.len < 8 || originaldcid.len > 20 then {
     s.failed = true
@@ -88,7 +123,31 @@ fn begin s ref State, random str, scalar str, pscalar str, name str, alpn str, c
   for i in 0..originaldcid.len { s.original[i] = originaldcid[i] }
   s.originalsize = originaldcid.len
   s.phase = 1
-  let client = tls.hello random share pshare name alpn transport
+  var context = arr 96 byte
+  var p = 0
+  tls.append context p (sha256 name)
+  tls.append context p (sha256 alpn)
+  tls.append context p (sha256 ca)
+  s.scope = sha256 context
+  let elapsed = now - cached.received
+  var size = 0
+  var age = 0
+  if cached.size > 0 && cached.size <= cached.bytes.len && elapsed >= 0 && elapsed / 1000000000 < cached.validuntil - cached.issued && wall >= cached.issued && wall < cached.validuntil && wall < cached.authuntil && now < cached.authdeadline && x509.equal cached.scope s.scope then {
+    size = cached.size
+    age = (elapsed / 1000000 + cached.ageadd) % 4294967296
+    s.offered = true
+    s.psk = cached.psk
+    s.remembered = cached.params
+    s.earlyoffered = early && cached.early
+    s.authfrom = cached.issued
+    s.authuntil = cached.authuntil
+    s.authdeadline = cached.authdeadline
+  }
+  let client = tls.hello random share pshare name alpn transport cached.bytes[0..size] age s.psk s.earlyoffered
+  if s.earlyoffered then {
+    let secret = crypto.hmac (arr 32 byte) s.psk
+    s.earlywrite = crypto.traffic (crypto.expand secret "c e traffic" (sha256 client) 32)
+  }
   for i in 0..client.len { s.transcript[i] = client[i] }
   s.used = client.len
   client
@@ -128,7 +187,7 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
   var source = false
   var original = false
   var retryseen = false
-  var out = Params { maxackdelayms = 25, ackdelayexponent = 3 }
+  var out = Params { maxackdelayms = 25, ackdelayexponent = 3, activeids = 2 }
   while p < data.len {
     let kind = packet.number data p
     let n = packet.number data p
@@ -165,7 +224,9 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
       if kind == 5 then out.bidilocal = v
       if kind == 6 then out.bidiremote = v
       if (kind == 8 || kind == 9) && v > 0x1000000000000000 then return false
+      if kind == 7 then out.unidata = v
       if kind == 8 then out.streams = v
+      if kind == 9 then out.unistreams = v
       if kind == 10 then {
         if v > 20 then return false
         out.ackdelayexponent = v
@@ -174,7 +235,10 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
         if v >= 16384 then return false
         out.maxackdelayms = v
       }
-      if kind == 14 && v < 2 then return false
+      if kind == 14 then {
+        if v < 2 then return false
+        out.activeids = v
+      }
     }
   }
   if !source || !original || retryseen != s.retried then return false
@@ -182,6 +246,9 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
   true
 }
 
+-- RFC 9000 7.4.1: session-specific connection IDs, reset tokens and
+-- ACK parameters are never carried forward. Accepted 0-RTT cannot
+-- reduce any of the limits the client was permitted to use.
 fn extensions s ref State, body str, peerscid str -> bool = {
   var p = 0
   let size = tls.take body p 2
@@ -215,6 +282,8 @@ fn extensions s ref State, body str, peerscid str -> bool = {
     } else if id == 57 && !tp then {
       if !transportparams s der peerscid then return refused s errors.TRANSPORT_PARAMETER
       tp = true
+    } else if id == 42 && s.earlyoffered && s.resumed && n == 0 && !s.earlyaccepted then {
+      s.earlyaccepted = true
     } else {
       if id != 0 && id != 10 && id != 16 && id != 57 then return refused s (errors.alert 110)
       return refused s (errors.alert 47)
@@ -225,10 +294,11 @@ fn extensions s ref State, body str, peerscid str -> bool = {
     return refused s (errors.alert 120)
   }
   if !tp then return refused s (errors.alert 109)
+  if s.earlyaccepted && (s.params.data < s.remembered.data || s.params.bidilocal < s.remembered.bidilocal || s.params.bidiremote < s.remembered.bidiremote || s.params.streams < s.remembered.streams || s.params.unidata < s.remembered.unidata || s.params.unistreams < s.remembered.unistreams || s.params.activeids < s.remembered.activeids) then return refused s errors.PROTOCOL_VIOLATION
   true
 }
 
-fn certificate s ref State, body str, now int -> bool = {
+fn certificate s ref State, body str, wall int, now int -> bool = {
   var p = 0
   if tls.take body p 1 != 0 then return refused s (errors.alert 50)
   let length = tls.take body p 3
@@ -239,8 +309,13 @@ fn certificate s ref State, body str, now int -> bool = {
   p = p + n
   if tls.take body p 2 != 0 then return refused s (errors.alert 50)
   var alert = 0
-  if let key = x509.chain leaf body[p..body.len] s.ca[0..s.casize] s.host[0..s.hostsize] now alert then {
+  var expiry = 0
+  if let key = x509.chain leaf body[p..body.len] s.ca[0..s.casize] s.host[0..s.hostsize] wall alert expiry then {
     s.key = key
+    s.authfrom = wall
+    s.authuntil = if expiry < wall + MAX_RESUMPTION_LIFETIME then expiry else wall + MAX_RESUMPTION_LIFETIME
+    let span = (s.authuntil - wall) * 1000000000
+    s.authdeadline = if now <= 0x7fffffffffffffff - span then now + span else 0x7fffffffffffffff
     return true
   }
   refused s (errors.alert alert)
@@ -277,23 +352,27 @@ fn serverfinished s ref State, bytes str -> bool = {
   s.finished[3] = 32
   let mac = tls.finished s.secrets.client transcript
   for i in 0..32 { s.finished[4 + i] = mac[i] }
+  if !record s s.finished then return false
+  s.resmaster = crypto.expand app.handshake "res master" (sha256 s.transcript[0..s.used]) 32
   s.secrets = tls.Secrets { }
   s.verified = true
   true
 }
 
--- Consume unsolicited tickets without caching them. RFC 8701 section 4.1
--- permits unknown extensions. RFC 9001 section 4.6.1 defines early_data.
-fn ticket bytes str -> int = {
+-- RFC 8446 4.6.1: derive a distinct PSK from the ticket nonce; its
+-- lifetime cannot extend the original certificate-authenticated trust.
+fn ticket s ref State, bytes str, wall int, now int -> int = {
   let malformed = errors.alert 50
   var p = 0
   let lifetime = tls.take bytes p 4
   let ageadd = tls.take bytes p 4
   let nonce = tls.take bytes p 1
   if p < 0 || lifetime > 604800 || nonce > bytes.len - p then return malformed
+  let noncepos = p
   p = p + nonce
   let size = tls.take bytes p 2
   if p < 0 || size == 0 || size > bytes.len - p then return malformed
+  let ticketpos = p
   p = p + size
   let exts = tls.take bytes p 2
   if p < 0 || exts != bytes.len - p then return malformed
@@ -310,17 +389,27 @@ fn ticket bytes str -> int = {
       p = p + n
     }
   }
+  if lifetime > 0 && wall >= s.authfrom && wall < s.authuntil && now < s.authdeadline && size <= s.newticket.bytes.len then {
+    var out = Ticket { size = size, ageadd = ageadd, received = now, issued = wall, authuntil = s.authuntil, authdeadline = s.authdeadline, scope = s.scope, early = early }
+    out.validuntil = if wall + lifetime < s.authuntil then wall + lifetime else s.authuntil
+    out.psk = crypto.expand s.resmaster "resumption" bytes[noncepos..noncepos + nonce] 32
+    for i in 0..size { out.bytes[i] = bytes[ticketpos + i] }
+    out.params = Params { idlems = s.params.idlems, data = s.params.data, bidilocal = s.params.bidilocal, bidiremote = s.params.bidiremote, streams = s.params.streams, unidata = s.params.unidata, unistreams = s.params.unistreams, activeids = s.params.activeids }
+    s.newticket = out
+  }
   0
 }
 
-fn message s ref State, level packet.Level, bytes str, peerscid str, now int -> bool = {
+fn message s ref State, level packet.Level, bytes str, peerscid str, wall int, now int -> bool = {
   let kind = bytes[0]
   let body = bytes[4..bytes.len]
   if level == packet.Initial && s.phase == 1 && kind == 2 then {
     var alert = 0
-    if let shared = tls.serverhello body s.privatekey s.pscalar alert then {
+    if let shared = tls.serverhello body s.privatekey s.pscalar s.offered s.resumed alert then {
       if !record s bytes then return false
-      s.secrets = tls.derive shared (sha256 s.transcript[0..s.used])
+      if !s.resumed then s.psk = arr 32 byte
+      s.secrets = tls.derive shared (sha256 s.transcript[0..s.used]) s.psk
+      s.psk = arr 32 byte
       s.hsread = crypto.traffic s.secrets.server
       s.hswrite = crypto.traffic s.secrets.client
       s.privatekey = arr 32 byte
@@ -333,15 +422,20 @@ fn message s ref State, level packet.Level, bytes str, peerscid str, now int -> 
   }
   if level == packet.Application then {
     if !s.verified || kind != 4 then return refused s (errors.alert 10)
-    let error = ticket body
+    let error = ticket s body wall now
     if error != 0 then return refused s error
     return true
   }
   if level != packet.Handshake then return refused s (errors.alert 10)
+  if s.resumed && (wall < s.authfrom || wall >= s.authuntil || now >= s.authdeadline) then {
+    s.failedverify = true
+    return refused s (errors.alert 45)
+  }
   if s.phase == 2 && kind == 8 then {
     if !extensions s body peerscid then return false
+    if s.resumed then s.phase = 4
   } else if s.phase == 3 && kind == 11 then {
-    if !certificate s body now then {
+    if !certificate s body wall now then {
       s.failedverify = true
       return false
     }
@@ -394,7 +488,7 @@ fn slidetickets s ref State = {
   s.tused = 0
 }
 
-fn application s ref State, offset int, data str, peerscid str, now int -> bool = {
+fn application s ref State, offset int, data str, peerscid str, wall int, now int -> bool = {
   var cursor = offset
   if cursor < s.tbase + s.tused then cursor = s.tbase + s.tused
   let end = offset + data.len
@@ -411,21 +505,21 @@ fn application s ref State, offset int, data str, peerscid str, now int -> bool 
       if n < 0 then return refused s errors.CRYPTO_BUFFER_EXCEEDED
       if n == 0 then break
       let pos = s.tused
-      if !message s packet.Application s.tickets[pos..pos + n] peerscid now then return false
+      if !message s packet.Application s.tickets[pos..pos + n] peerscid wall now then return false
       s.tused = pos + n
     }
   }
   true
 }
 
-fn feed s ref State, level packet.Level, offset int, data str, peerscid str, now int -> bool = {
+fn feed s ref State, level packet.Level, offset int, data str, peerscid str, wall int, now int -> bool = {
   if s.failed then return false
   if offset < 0 || data.len > 0x3fffffffffffffff - offset then {
     s.failed = true
     return refused s errors.FRAME_ENCODING
   }
   if level == packet.Application then {
-    let ok = application s offset data peerscid now
+    let ok = application s offset data peerscid wall now
     s.failed = !ok
     return ok
   }
@@ -446,14 +540,14 @@ fn feed s ref State, level packet.Level, offset int, data str, peerscid str, now
       if n > 0 then {
         let start = s.iused
         s.iused = start + n
-        ok = message s level s.initial[start..start + n] peerscid now
+        ok = message s level s.initial[start..start + n] peerscid wall now
       }
     } else {
       n = recordsize s.flight s.fused s.fready (s.flight.len - s.fused)
       if n > 0 then {
         let start = s.fused
         s.fused = start + n
-        ok = message s level s.flight[start..start + n] peerscid now
+        ok = message s level s.flight[start..start + n] peerscid wall now
       }
     }
     if n < 0 || !ok then {

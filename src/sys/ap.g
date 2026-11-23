@@ -307,17 +307,31 @@ fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, sour
 
 fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source, joined ref bool = {
   let version = epoch
-  let status, conn = std.quic.connect q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize]
-  if status != std.quic.Ok then return
+  let prefix = std.ap.identify p.account
+  var binding = buffer 64 byte
+  for b in "garden.ap.resumption.v1" { push binding b }
+  for b in p.account { push binding b }
+  var generation = arr 8 byte
+  std.quic.crypto.putbe generation (u64 version)
+  for b in generation { push binding b }
+  let scope = std.quic.crypto.hmac p.seed binding
+  let status, conn, stream = std.quic.connectopen q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize] scope prefix
+  if status != std.quic.Ok || epoch != version then return
   var connection = try conn
-  let opened, stream = std.quic.open connection
-  if opened != std.quic.Ok then return
   var s = try stream
   var r = std.ap.Reader { }
-  var state = std.ap.Session { }
-  if std.ap.login r s p.name[0..p.namesize] std.ap.IDENTIFY p.account p.seed state != std.ap.Admitted then return
-  if epoch != version then return
-  if !std.ap.join r s t.root state then return
+  var state = std.ap.Session { root = t.root, room = std.ap.topic t.root }
+  let nonce = std.ap.challenge r s
+  if nonce.len != 32 || epoch != version then return
+  let request = std.ap.proof p.name[0..p.namesize] p.account p.seed state.room nonce
+  loop {
+    if epoch != version then return
+    let written = std.quic.write s request
+    if written == std.quic.Ok then break
+    if written != std.quic.Again || clock () >= r.deadline then return
+  }
+  if std.ap.welcome r s state != std.ap.Admitted || epoch != version then return
+  if !std.ap.snapshot r s state || epoch != version then return
   joined = true
   print "Garden AP joined\n"
   if t.mode == FETCH then {

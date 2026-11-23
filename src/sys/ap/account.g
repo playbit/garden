@@ -18,7 +18,7 @@ fn prove service std.quic.Service, p Profile, key arr 16 byte, email arr byte, s
         var s = ready
         var reader = std.ap.Reader { }
         var session = std.ap.Session { }
-        let admission = std.ap.login reader s p.name[0..p.namesize] std.ap.EMAIL email key session
+        let admission = std.ap.loginemail reader s p.name[0..p.namesize] email key session
         if admission == std.ap.Refused then answer.status = std.account.REFUSED
         if admission == std.ap.Admitted then {
           let identity = std.ap.readframe reader s
@@ -63,6 +63,7 @@ fn save candidate ref Candidate = {
   commit credential
 }
 
+-- Acknowledge durable changes to Home before waiting for a sharing session to wake.
 fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, paste wchan arr byte = {
   let out, results = channel Candidate 1
   var job = HomeWork { }
@@ -100,8 +101,8 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
             active.enrolled = true
             candidate = Candidate { }
             epoch = epoch + 1
-            let refreshed = send wake (copy "\0")
             let sent = send tx (std.account.packet std.account.STATUS serial active.display)
+            let refreshed = send wake (copy "\0")
           } else if op == std.account.CANCEL && generation == serial || op == std.account.SIGNOUT && generation > serial then {
             job.worker = None
             candidate = Candidate { }
@@ -115,8 +116,8 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
               trim active.display
               active.enrolled = false
               epoch = epoch + 1
-              let refreshed = send wake (copy "\0")
               let sent = send tx (std.account.packet std.account.STATUS generation "")
+              let refreshed = send wake (copy "\0")
             }
           }
         }

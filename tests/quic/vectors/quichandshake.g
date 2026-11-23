@@ -1,16 +1,16 @@
 -- Full handshake from an independent Go crypto/tls QUICServer. Go
 -- accepted the client Finished and emitted the traffic secrets below.
 -- The certificate is public and its fixed test clock is epoch 1800000000.
-const APC str = "dd2c6a3e11abd30d7eba841dd60a239fc1a108a0aaac1dfd6d3c940896b8faeb"
+const APC str = "b958ed80668d8704451a9e439292fd3dd4727a0e4f17e84082df4b10b98ae28e"
 
-const APS str = "6412ae279d2c9446647d74ca3627dc295b6153b573e31b43a5e30a62395420bf"
-const CA str = "3081c8307ca003020102020101300506032b65703000301e170d3237303131353037303030305a170d3237303131353039303030305a3000302a300506032b65700321006261d88d92d03e5d6ba28b595cf414168d95b635bcbf2acec6c242f167792caea31b301930170603551d110101ff040d300b82096c6f63616c686f7374300506032b65700341007f11eb4471abc7f3cc33ef46809b8c83cba7dcf904961c141c69e7e0c6f67f419abdd52744886cfc380b9676baaa19aea4eb0e0a3e7672ebcbd083f139d44201"
-const CLIENT str = "010000e0030300000000000000000000000000000000000000000000000000000000000000000000021301010000b50000000e000c0000096c6f63616c686f7374000a00060004001d0017000d00060004040308070010000700050474657374002b00030203040033006b0069001d00208520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a00170041046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f50039000a0f086162636465666768"
-const FINISHED str = "1400002074bedcee410b6519319002672d496b1eb8d65c238b5926dde7e67b991f5b492e"
-const FLIGHT str = "080000360034001000070005047465737400390021000831323334353637380f0841424344454647480402412c050110060120080102000000000b0000d4000000d00000cb3081c8307ca003020102020101300506032b65703000301e170d3237303131353037303030305a170d3237303131353039303030305a3000302a300506032b65700321006261d88d92d03e5d6ba28b595cf414168d95b635bcbf2acec6c242f167792caea31b301930170603551d110101ff040d300b82096c6f63616c686f7374300506032b65700341007f11eb4471abc7f3cc33ef46809b8c83cba7dcf904961c141c69e7e0c6f67f419abdd52744886cfc380b9676baaa19aea4eb0e0a3e7672ebcbd083f139d4420100000f00004408070040e781bd1a4b57a01fbd2b2d219cf6f793d93e03a49d56c6ecb020e083103a90a098e413dceb79f59464817debd90966f3a0aa3b7d96d7801ec8a7a249a40f4f00140000207b8ce3438167e603355e40370c78cdf20fbc8ef1cf32edd9157011ba6fe33e5d"
-const HSC str = "8a05afba417c877c1766ab0af85f1cf870b8e7563f8d646d81e65d35f9381c17"
-const HSS str = "383d7d71077bf35c4c9b047a5a2f02164301bfd0a1ed26520d698af68efdc8a1"
-const SERVER str = "020000560303564c11d355e0e4deda4e4a0905a41d70cead97a84969599c9e5a661992f92a7400130100002e002b0002030400330024001d00204696aa3680634c98baee063823367b382f54aa484dbeca874ff42c9b3cd90e66"
+const APS str = "e850dc89e6fe1c217a2ad22403c50f0e8907fc091107a11406c700b76523ccde"
+const CA str = "3081c8307ca003020102020101300506032b65703000301e170d3237303131353037303030305a170d3237303131353038303130305a3000302a300506032b657003210017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080cea31b301930170603551d110101ff040d300b82096c6f63616c686f7374300506032b6570034100b612c596e5777fc3fc9366532717800c158e160f77676b4e86d59bd359f56f91a1ba65307d988d0f9012c640d69e1f884b25dda476144f82b469feddfc2f0302"
+const CLIENT str = "010000e6030300000000000000000000000000000000000000000000000000000000000000000000021301010000bb0000000e000c0000096c6f63616c686f7374000a00060004001d0017000d00060004040308070010000700050474657374002b00030203040033006b0069001d00208520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a00170041046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f50039000a0f086162636465666768002d00020101"
+const FINISHED str = "14000020d40dbac07bb13e0ea7a164834016f86effe422751da77ed68987657aab9819b6"
+const FLIGHT str = "080000360034001000070005047465737400390021000831323334353637380f0841424344454647480402412c050110060120080102000000000b0000d4000000d00000cb3081c8307ca003020102020101300506032b65703000301e170d3237303131353037303030305a170d3237303131353038303130305a3000302a300506032b657003210017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080cea31b301930170603551d110101ff040d300b82096c6f63616c686f7374300506032b6570034100b612c596e5777fc3fc9366532717800c158e160f77676b4e86d59bd359f56f91a1ba65307d988d0f9012c640d69e1f884b25dda476144f82b469feddfc2f030200000f00004408070040aa8d16bd9ef4ba6e55f76845a4214e048df3a95bd6bb3432408ddd1ba5f67515e05daeb9f5a115485d4dd5ac7622decb530791a91058fd6ad70fe744312f6c011400002090c1970464c91ef673093557265ebd29f76dbeeae0060dc0562987d44bcdc285"
+const HSC str = "80d9578db57f171bd188a2fe53be23c438a32f4671dde8c9ad7892edefd23361"
+const HSS str = "00e99ef1d2edf3b558862987c2ca4cce3127f69e3e4ed1811cc8f48bab230396"
+const SERVER str = "020000560303908128ea1f3292ce033a89747d81b11bf472dff7f51ee2a1e06b6fe5755c91e500130100002e002b0002030400330024001d00200546c2a4b138266ece36d5fdbdc6cc207048c259a31a388afacebdc56f78a640"
 
 fn decode encoded str -> arr byte = {
   var out = copy encoded[0..encoded.len / 2]
@@ -33,24 +33,25 @@ fn run mode int = {
   if mode == 3 then ca[ca.len - 1] = ca[ca.len - 1] ^ 1
   var pscalar = arr 32 byte
   pscalar[31] = 1
-  let hello = std.quic.handshake.begin s random scalar pscalar "localhost" "test" ca (decode "0f086162636465666768") "12345678"
+  var cached = std.quic.handshake.Ticket { }
+  let hello = std.quic.handshake.begin s random scalar pscalar "localhost" "test" ca (decode "0f086162636465666768") "12345678" cached 1800000000 0 false
   assert quiccrypto.same hello (decode CLIENT)
   let server = decode SERVER
   var flight = decode FLIGHT
   let scid = "ABCDEFGH"
   let now = if mode == 7 then 1800007200 else 1800000000
-  assert std.quic.handshake.feed s std.quic.packet.Initial 3 server[3..server.len] scid now
+  assert std.quic.handshake.feed s std.quic.packet.Initial 3 server[3..server.len] scid now 0
   assert !s.hsready
-  assert std.quic.handshake.feed s std.quic.packet.Initial 0 server[0..15] scid now
+  assert std.quic.handshake.feed s std.quic.packet.Initial 0 server[0..15] scid now 0
   assert s.hsready && !s.verified
   assert keys s.hsread HSS && keys s.hswrite HSC
   if mode == 1 then flight[flight.len - 1] = flight[flight.len - 1] ^ 1
   if mode == 2 then flight[flight.len - 37] = flight[flight.len - 37] ^ 1
   if mode == 4 then flight[34] = flight[34] ^ 1
   if mode == 6 then flight[13] = flight[13] ^ 1
-  assert std.quic.handshake.feed s std.quic.packet.Handshake 39 flight[39..flight.len] scid now
+  assert std.quic.handshake.feed s std.quic.packet.Handshake 39 flight[39..flight.len] scid now 0
   if mode == 5 then flight[40] = flight[40] ^ 1
-  let ok = std.quic.handshake.feed s std.quic.packet.Handshake 0 flight[0..45] scid now
+  let ok = std.quic.handshake.feed s std.quic.packet.Handshake 0 flight[0..45] scid now 0
   if mode != 0 then {
     assert !ok && s.failed && !s.verified
     if mode < 4 || mode == 6 || mode == 7 then assert s.failedverify
@@ -67,15 +68,16 @@ fn run mode int = {
   assert keys s.app.read APS && keys s.app.write APC
   assert s.params.bidilocal == 16 && s.params.bidiremote == 32 && s.params.data == 300 && s.params.streams == 2
   assert s.params.maxackdelayms == 25 && s.params.ackdelayexponent == 3
-  assert std.quic.handshake.feed s std.quic.packet.Handshake 0 flight scid now
+  assert std.quic.handshake.feed s std.quic.packet.Handshake 0 flight scid now 0
+  quicresumption.run s now
   var ticket = decode "0400001c0000003c00000000000001aa000e0a0a00020102002a0004ffffffff"
-  assert std.quic.handshake.feed s std.quic.packet.Application 0 ticket scid now
+  assert std.quic.handshake.feed s std.quic.packet.Application 0 ticket scid now 0
   assert s.verified && !s.failed
   ticket[ticket.len - 1] = 0
-  assert !std.quic.handshake.feed s std.quic.packet.Application ticket.len ticket scid now
+  assert !std.quic.handshake.feed s std.quic.packet.Application ticket.len ticket scid now 0
   assert s.error == std.quic.errors.PROTOCOL_VIOLATION
-  assert std.quic.handshake.ticket (decode "0000003c00000000000001aa00050a0a000201") == std.quic.errors.alert 50
-  assert std.quic.handshake.ticket (decode "0000003c00000000000001aa0010002a0004ffffffff002a0004ffffffff") == std.quic.errors.alert 50
+  assert std.quic.handshake.ticket s (decode "0000003c00000000000001aa00050a0a000201") now 0 == std.quic.errors.alert 50
+  assert std.quic.handshake.ticket s (decode "0000003c00000000000001aa0010002a0004ffffffff002a0004ffffffff") now 0 == std.quic.errors.alert 50
 }
 
 -- The first rebase is by 8170 bytes. A hole and already received bytes
@@ -90,19 +92,19 @@ fn ticketwindow = {
     pair[i + one.len] = one[i]
   }
   let base = 430 * one.len
-  for i in 0..430 { assert std.quic.handshake.feed s level (i * one.len) one "" 0 }
-  assert std.quic.handshake.feed s level (base + 7) one[7..15] "" 0
-  assert std.quic.handshake.feed s level (base + one.len + 4) one[4..12] "" 0
-  assert std.quic.handshake.feed s level (base - 2) pair[one.len - 2..one.len + 10] "" 0
-  assert std.quic.handshake.feed s level (base + 13) one[13..19] "" 0
-  assert std.quic.handshake.feed s level 0 one "" 0
-  assert std.quic.handshake.feed s level (base + one.len) one[0..6] "" 0
-  assert std.quic.handshake.feed s level (base + one.len + 12) one[12..19] "" 0
-  for i in 432..900 { assert std.quic.handshake.feed s level (i * one.len) one "" 0 }
+  for i in 0..430 { assert std.quic.handshake.feed s level (i * one.len) one "" 0 0 }
+  assert std.quic.handshake.feed s level (base + 7) one[7..15] "" 0 0
+  assert std.quic.handshake.feed s level (base + one.len + 4) one[4..12] "" 0 0
+  assert std.quic.handshake.feed s level (base - 2) pair[one.len - 2..one.len + 10] "" 0 0
+  assert std.quic.handshake.feed s level (base + 13) one[13..19] "" 0 0
+  assert std.quic.handshake.feed s level 0 one "" 0 0
+  assert std.quic.handshake.feed s level (base + one.len) one[0..6] "" 0 0
+  assert std.quic.handshake.feed s level (base + one.len + 12) one[12..19] "" 0 0
+  for i in 432..900 { assert std.quic.handshake.feed s level (i * one.len) one "" 0 0 }
   let end = 900 * one.len
   assert s.tbase + s.tused == end
-  assert std.quic.handshake.feed s level (end + 6) one[6..8] "" 0
-  assert !std.quic.handshake.feed s level (end + 7) "x" "" 0
+  assert std.quic.handshake.feed s level (end + 6) one[6..8] "" 0 0
+  assert !std.quic.handshake.feed s level (end + 7) "x" "" 0 0
   assert s.failed && s.error == std.quic.errors.PROTOCOL_VIOLATION
 }
 
@@ -120,10 +122,10 @@ fn fullticket = {
   large[14] = 239
   var tail = arr 21 byte
   for i in 0..small.len { tail[2 + i] = small[i] }
-  assert std.quic.handshake.feed s level 0 small "" 0
-  assert std.quic.handshake.feed s level small.len large[0..500] "" 0
-  assert std.quic.handshake.feed s level (small.len + 500) large[500..8190] "" 0
-  assert std.quic.handshake.feed s level (small.len + 8190) tail "" 0
+  assert std.quic.handshake.feed s level 0 small "" 0 0
+  assert std.quic.handshake.feed s level small.len large[0..500] "" 0 0
+  assert std.quic.handshake.feed s level (small.len + 500) large[500..8190] "" 0 0
+  assert std.quic.handshake.feed s level (small.len + 8190) tail "" 0 0
   assert s.tbase + s.tused == large.len + 2 * small.len
 }
 
@@ -143,7 +145,8 @@ fn parameters = {
   let hrr = decode "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
   for i in 0..32 { server[6 + i] = hrr[i] }
   var alert = 0
-  if let accepted = std.quic.tls.serverhello server[4..server.len] (arr 32 byte) (arr 32 byte) alert then assert false
+  var resumed = false
+  if let accepted = std.quic.tls.serverhello server[4..server.len] (arr 32 byte) (arr 32 byte) false resumed alert then assert false
   assert alert == 47
 }
 
@@ -186,10 +189,85 @@ fn phases = {
   assert std.quic.keys.sendready client (limit - 1) client.sendbase true 300 && client.phase
 }
 
--- Each case seals one peer packet, drives the service, opens the close
--- with independent read keys, and checks the exact wire code and frame.
 global conn std.quic.transport.State
 
+-- The peer opens stream credit after the handshake. The prefix has to
+-- reach it even when the caller waits to claim stream 0 with OPEN.
+fn prefixcredit = {
+  let prefix = "prefix"
+  conn = std.quic.transport.State { result = std.quic.Ok, peersize = 12, probe = -1, idle = 30000000000, prefixid = -1, prefixsize = prefix.len }
+  for i in 0..prefix.len { conn.prefix[i] = prefix[i] }
+  conn.hs.verified = true
+  conn.finishedsent = true
+  let client = quictls.b32 APC
+  let server = quictls.b32 APS
+  var read = std.quic.crypto.traffic client
+  var write = std.quic.crypto.traffic server
+  std.quic.keys.install conn.hs.app server client
+  std.quic.recovery.init conn.loss 1200
+  conn.loss.confirmed = true
+  std.quic.streams.init conn.stream
+  std.quic.streams.configure conn.stream 65536 8192 8192 0
+  assert (std.quic.transport.drive conn 1).len == 0 && conn.prefixid == -1
+  let credit = std.quic.packet.seal write std.quic.packet.Application false 0 conn.local "" "" (decode "1201") false
+  std.quic.transport.input conn credit 2 1800000000
+  var sent = std.quic.transport.drive conn 2
+  if let header = std.quic.packet.header sent 12 then {
+    var h = header
+    if let o = std.quic.packet.unprotect sent h read 0 then {
+      let body = sent[o.offset..o.offset + o.length]
+      var p = 0
+      assert std.quic.packet.number body p == 2
+      for i in 0..4 { assert std.quic.packet.number body p == 0 }
+      assert std.quic.packet.number body p == 14
+      assert std.quic.packet.number body p == 0
+      assert std.quic.packet.number body p == 0
+      assert std.quic.packet.number body p == prefix.len
+      assert quiccrypto.same body[p..body.len] prefix
+    } else assert false
+  } else assert false
+  let status, id = std.quic.transport.open conn
+  assert status == std.quic.Ok && id == 0 && (std.quic.transport.drive conn 3).len == 0
+}
+
+-- Exercise the public binding with the opposite ordering. One CONNECT_OPEN
+-- supplies the prefix and the same verified connection receives both OPENs.
+fn firstopen = {
+  let tx, rx = channel std.quic.Request
+  let peer = go latecredit rx
+  var service = std.quic.Service { tx }
+  var scope = arr 32 byte
+  scope[0] = 1
+  let status, conn, stream = std.quic.connectopen service (arr 4 byte) 443 "localhost" "test" "ca" scope "prefix"
+  assert status == std.quic.Ok
+  let c = try conn
+  let s = try stream
+  assert try await peer
+}
+
+fn latecredit requests rchan std.quic.Request -> bool = {
+  let q = try recv requests
+  let end = int q.namesize + int q.alpnsize + int q.casize
+  assert q.head.op == std.quic.ConnectOpen && q.body[end] == 6 && quiccrypto.same q.body[end + 34..end + 40] "prefix"
+  let commands, opens = channel arr byte
+  let replies, offers = channel std.quic.StreamOffer
+  assert send q.reply (std.quic.ConnOffer { head = std.quic.Header { op = q.head.op }, out = Some commands, inbox = Some offers })
+  for i in 0..2 {
+    let request = try recv opens
+    assert quiccrypto.same request (encode std.quic.Header { op = std.quic.Open })
+    if i == 0 then {
+      assert send replies (std.quic.StreamOffer { head = std.quic.Header { std.quic.Open, std.quic.Again } })
+    } else {
+      let out, rx = channel arr byte
+      let tx, inbox = channel arr byte
+      assert send replies (std.quic.StreamOffer { head = std.quic.Header { op = std.quic.Open }, out = Some out, inbox = Some inbox })
+    }
+  }
+  true
+}
+
+-- Each case seals one peer packet, drives the service, opens the close
+-- with independent read keys, and checks the exact wire code and frame.
 fn wireclose level std.quic.packet.Level, hex str, expected int, frame int, verify bool = {
   conn = std.quic.transport.State { result = std.quic.Again, peersize = 12, probe = -1 }
   let client = quictls.b32 APC
@@ -287,7 +365,9 @@ fn main = {
   agreement ()
   errors ()
   phases ()
+  prefixcredit ()
+  firstopen ()
   parameters ()
   for mode in 0..8 { run mode }
-  print "quichandshake: independent TLS transcript, traffic secrets and refusals passed\n"
+  print "quichandshake: independent TLS transcript, traffic secrets, refusals and delayed stream credit passed\n"
 }

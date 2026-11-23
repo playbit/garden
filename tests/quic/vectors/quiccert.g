@@ -66,7 +66,8 @@ fn path roothex str -> bool = {
   quiccrypto.unhex PATH_ENTRY entries
   quiccrypto.unhex roothex root
   var alert = 0
-  if let key = std.quic.x509.chain leaf[0..PATH_LEAF.len / 2] entries[0..PATH_ENTRY.len / 2] root[0..roothex.len / 2] "echo.garden.test" 1767312000 alert then return key.size == 65
+  var expiry = 0
+  if let key = std.quic.x509.chain leaf[0..PATH_LEAF.len / 2] entries[0..PATH_ENTRY.len / 2] root[0..roothex.len / 2] "echo.garden.test" 1767312000 alert expiry then return key.size == 65
   false
 }
 

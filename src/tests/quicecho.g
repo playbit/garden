@@ -2,6 +2,16 @@
 -- A second cell owns this caller and holds only the QUIC service endpoint.
 fn run ip arr 4 byte, port u16, name str, alpn str, ca str = {
   var q = std.quic.service ()
+  var scope = arr 32 byte
+  scope[0] = 1
+  for i in 0..2 {
+    let host = if i == 0 then "bad_name" else "wrong.garden.test"
+    let expected = if i == 0 then std.quic.Invalid else std.quic.Verify
+    let refused, connection, stream = std.quic.connectopen q ip port host alpn ca scope "prefix"
+    assert refused == expected
+    if let c = connection then panic "refused peer returned a connection"
+    if let s = stream then panic "refused peer returned a stream"
+  }
   let status, conn = std.quic.connect q ip port name alpn ca
   assert status == std.quic.Ok
   var c = try conn

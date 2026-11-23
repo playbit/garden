@@ -26,37 +26,53 @@ type Reader = rec
   end int,
   deadline int
 
-fn writeframe s ref quic.Stream, op byte, body str -> bool = {
-  if body.len > 16440 then return false
-  let length = body.len + 1
-  var data = arr 16445 byte
-  for i in 0..4 { data[i] = byte (u32 length >> u32 (8 * (3 - i)) & 255) }
-  data[4] = op
-  for i in 0..body.len { data[5 + i] = body[i] }
+fn header op byte, size int -> arr 5 byte = {
+  var bytes = arr 5 byte
+  for i in 0..4 { bytes[i] = byte (u32 (size + 1) >> u32 (8 * (3 - i)) & 255) }
+  bytes[4] = op
+  bytes
+}
+
+fn identify account arr 16 byte -> buffer 21 byte = {
+  var data = buffer 21 byte
+  for b in header IDENTIFY 16 { push data b }
+  for b in account { push data b }
+  data
+}
+
+fn writebytes s ref quic.Stream, data str -> bool = {
   var pos = 0
   let deadline = clock () + 10000000000
-  while pos < length + 4 {
-    let end = if length + 4 < pos + 2048 then length + 4 else pos + 2048
+  while pos < data.len {
+    let end = if data.len < pos + 2048 then data.len else pos + 2048
     let status = quic.write s data[pos..end]
     if status == quic.Ok then pos = end else if status != quic.Again || clock () >= deadline then return false
   }
   true
 }
 
+fn writeframe s ref quic.Stream, op byte, body str -> bool = {
+  if body.len > 16440 then return false
+  var data = buffer 16445 byte
+  for b in header op body.len { push data b }
+  for b in body { push data b }
+  writebytes s data
+}
+
 -- Returns false on a stream gap. readframe discards the reader on any error.
+-- WaitRead may have crossed the frame deadline even when it returned bytes.
 fn take r ref Reader, s ref quic.Stream, dest view byte -> bool = {
   var used = 0
   while used < dest.len {
+    if r.deadline != 0 && clock () >= r.deadline then return false
     if r.begin == r.end then {
-      var result = quic.waitread s
-      while result.status == quic.Again {
-        if r.deadline != 0 && clock () >= r.deadline then return false
-        result = quic.waitread s
-      }
+      let result = quic.waitread s
+      if result.status == quic.Again then continue
       if result.status != quic.Ok then return false
       for i in 0..result.bytes.len { r.pending[i] = result.bytes[i] }
       r.begin = 0
       r.end = result.bytes.len
+      continue
     }
     let n = if r.end - r.begin < dest.len - used then r.end - r.begin else dest.len - used
     for i in 0..n { dest[used + i] = r.pending[r.begin + i] }
@@ -129,21 +145,38 @@ type Session = rec
 -- Admission ends at WELCOME. Only an explicit share joins a source topic.
 type Admission = enum u32 Unreachable#0 | Refused#1 | Admitted#2
 
-fn login r ref Reader, s ref quic.Stream, name str, selector byte, identity str, seed str, state ref Session -> Admission = {
+fn challenge r ref Reader, s ref quic.Stream -> arr byte = {
   r.deadline = clock () + 10000000000
-  if !writeframe s selector identity then return Unreachable
-  let challenge = readframe r s
-  if challenge.len != 33 || challenge[0] != CHALLENGE then return Unreachable
+  let frame = readframe r s
+  if frame.len != 33 || frame[0] != CHALLENGE then return copy ""
+  copy frame[1..33]
+}
+
+-- The caller can check that it still owns the account after reading the
+-- challenge and before offering this signed request to the transport.
+fn proof name str, identity str, seed str, room str, nonce str -> buffer 106 byte = {
+  assert nonce.len == 32
   var message = buffer 576 byte
-  let domain = if selector == EMAIL then "garden.ap.email.v1\0" else "garden.ap.login.v1\0"
+  let domain = if room.len == 0 then "garden.ap.email.v1\0" else "garden.ap.login.v1\0"
   for b in domain { push message b }
   for b in name { push message b }
   push message 0
   for b in identity { push message b }
-  if selector == EMAIL then push message 0
-  for b in challenge[1..33] { push message b }
-  let proof = sign.signature seed message
-  if !writeframe s PROOF proof then return Unreachable
+  if room.len == 0 then push message 0
+  for b in nonce { push message b }
+  let signature = sign.signature seed message
+  var request = buffer 106 byte
+  for b in header PROOF 64 { push request b }
+  for b in signature { push request b }
+  if room.len != 0 then {
+    assert room.len == 32
+    for b in header JOIN 32 { push request b }
+    for b in room { push request b }
+  }
+  request
+}
+
+fn welcome r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
   let welcome = readframe r s
   let zero = arr 16 byte
   if welcome.len == 1 && welcome[0] == DENIED then return Refused
@@ -152,11 +185,18 @@ fn login r ref Reader, s ref quic.Stream, name str, selector byte, identity str,
   Admitted
 }
 
-fn join r ref Reader, s ref quic.Stream, root str, state ref Session -> bool = {
-  for i in 0..32 { state.root[i] = root[i] }
-  state.room = topic root
+fn loginemail r ref Reader, s ref quic.Stream, name str, email str, seed str, state ref Session -> Admission = {
+  if !writeframe s EMAIL email then return Unreachable
+  let nonce = challenge r s
+  if nonce.len == 32 then {
+    let request = proof name email seed "" nonce
+    if writebytes s request then return welcome r s state
+  }
+  Unreachable
+}
+
+fn snapshot r ref Reader, s ref quic.Stream, state ref Session -> bool = {
   r.deadline = clock () + 10000000000
-  if !writeframe s JOIN state.room then return false
   let snap = readframe r s
   if snap.len == 0 || snap[0] != SNAPSHOT || (snap.len - 1) % 32 != 0 || snap.len > 993 then return false
   for i in 0..(snap.len - 1) / 32 {

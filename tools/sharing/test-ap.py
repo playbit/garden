@@ -53,6 +53,14 @@ def check_capture(path):
     print("Verified directed source records and opaque capture", flush=True)
 
 
+def check_routes(path, *wanted):
+    routes = set(path.read_text().splitlines())
+    expected = {f"{actor} {route}" for actor in ("alice", "bob") for route in wanted}
+    if not expected.issubset(routes):
+        raise RuntimeError(f"expected same-connection proof and Join for {sorted(expected)}, saw {sorted(routes)}")
+    print("Verified authenticated connection routes:", ", ".join(sorted(expected)), flush=True)
+
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
@@ -139,9 +147,32 @@ def run():
             raise RuntimeError("unable to set up cold fetch")
         pong.src(recipient, "add", old)
         print("cold", pong.status(recipient, old, "installed", 10, 776), flush=True)
+        if args.provider == "g":
+            early = (private / "early").read_text().splitlines()
+            if not early or set(early) != {"0 0 21 false"}:
+                raise RuntimeError(f"expected only the 21-byte Identify on early stream 0, saw {early}")
+            print("Verified native 0-RTT Identify on stream 0", flush=True)
+            routes = private / "routes"
+            # Rejoin the same topic to force a new warm connection for the
+            # author even if initial publish commands were coalesced.
+            authors = routes.read_text().splitlines().count("alice accept")
+            pong.src(author, "publish", old)
+            deadline = time.monotonic() + 15
+            while routes.read_text().splitlines().count("alice accept") == authors:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("author did not authenticate with accepted early data")
+                time.sleep(.03)
+            check_routes(routes, "cold", "accept")
+            (private / "reject-early").touch()
+        else:
+            if (private / "early").read_text():
+                raise RuntimeError("C fallback sent early application data")
+            check_routes(private / "routes", "cold")
         pong.src(author, "publish", new)
         pong.src(recipient, "add", new)
         print("edit", pong.status(recipient, new, "installed", 3, 355), flush=True)
+        if args.provider == "g":
+            check_routes(private / "routes", "decline")
         check_capture(private / "capture")
         relay.terminate()
         relay.wait(timeout=5)

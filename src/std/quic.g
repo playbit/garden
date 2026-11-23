@@ -6,7 +6,7 @@
 -- Authenticated QUIC connections and ordered bidirectional streams. A
 -- connection and each stream allow one outstanding operation. A caller
 -- can use separate streams in separate coroutines.
-type Op = enum u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8
+type Op = enum u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9
 
 type Status = enum u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6
 type Header = rec op Op, status Status
@@ -28,6 +28,8 @@ type Request = rec
   body arr 3972 byte,
   reply wchan ConnOffer
 
+const PREFIX_MAX int = 256
+
 type Service = rec out wchan Request
 type Connection = rec out wchan arr byte, inbox rchan StreamOffer
 type Stream = rec out wchan arr byte, inbox rchan arr byte
@@ -40,17 +42,29 @@ fn service -> Service = {
 
 -- Authenticate name against the supplied DER trust anchor and negotiate
 -- the exact ALPN. The IP address is four network-order octets.
-fn connect q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str -> Status, opt Connection = {
-  if port == 0 || name.len == 0 || name.len > 253 || alpn.len == 0 || alpn.len > 63 || ca.len == 0 || ca.len > 3972 - name.len - alpn.len then return Invalid, None
+fn connect q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str -> Status, opt Connection = dial q ip port name alpn ca Connect "" ""
+
+fn dial q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str, op Op, scope str, prefix str -> Status, opt Connection = {
+  if op != Connect && op != ConnectOpen then return Invalid, None
+  if op == ConnectOpen && (scope.len != 32 || prefix.len == 0 || prefix.len > PREFIX_MAX) then return Invalid, None
+  let extra = if op == ConnectOpen then 34 + prefix.len else 0
+  if port == 0 || name.len == 0 || name.len > 253 || alpn.len == 0 || alpn.len > 63 || ca.len == 0 || ca.len > 3972 - name.len - alpn.len - extra then return Invalid, None
   let reply, result = channel ConnOffer 1
-  var request = Request { head = Header { op = Connect }, ip = ip, port = port, namesize = u16 name.len, alpnsize = u16 alpn.len, casize = u16 ca.len, reply = reply }
+  var request = Request { head = Header { op = op }, ip = ip, port = port, namesize = u16 name.len, alpnsize = u16 alpn.len, casize = u16 ca.len, reply = reply }
   for i in 0..name.len { request.body[i] = name[i] }
   for i in 0..alpn.len { request.body[name.len + i] = alpn[i] }
   for i in 0..ca.len { request.body[name.len + alpn.len + i] = ca[i] }
+  if op == ConnectOpen then {
+    let end = name.len + alpn.len + ca.len
+    request.body[end] = byte (prefix.len % 256)
+    request.body[end + 1] = byte (prefix.len / 256)
+    for i in 0..32 { request.body[end + 2 + i] = scope[i] }
+    for i in 0..prefix.len { request.body[end + 34 + i] = prefix[i] }
+  }
   if !send q.out request then return Lost, None
   if let response = recv result then {
     var r = response
-    if r.head.op != Connect then return Invalid, None
+    if r.head.op != op then return Invalid, None
     if r.head.status != Ok then return r.head.status, None
     if let tx = r.out then if let rx = r.inbox then return Ok, Some Connection { tx, rx }
     return Invalid, None
@@ -72,6 +86,42 @@ fn stream c ref Connection, op Op -> Status, opt Stream = {
 
 fn open c ref Connection -> Status, opt Stream = stream c Open
 fn accept c ref Connection -> Status, opt Stream = stream c Accept
+
+-- Send only an application-defined replay-safe prefix before authentication.
+-- The private scope binds cached credentials to the caller's security context.
+-- Only the authenticated stream is returned. Its next write follows the prefix.
+-- A large trust anchor can fill the CONNECT body. Use the ordinary
+-- authenticated path if the same anchor leaves no space for the prefix.
+fn connectopen q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str, scope arr 32 byte, prefix str -> Status, opt Connection, opt Stream = {
+  if prefix.len == 0 || prefix.len > PREFIX_MAX then return Invalid, None, None
+  let fits = name.len + alpn.len + ca.len <= 3972 - 34 - prefix.len
+  let op = if fits then ConnectOpen else Connect
+  let status, connection = dial q ip port name alpn ca op scope prefix
+  if let value = connection then {
+    var c = value
+    let result, ready = firststream c
+    if let selected = ready then {
+      var s = selected
+      if !fits then {
+        let written = write s prefix
+        if written != Ok then return written, None, None
+      }
+      return Ok, Some c, Some s
+    }
+    return result, None, None
+  }
+  status, None, None
+}
+
+-- First-stream credit can arrive after the handshake.
+fn firststream c ref Connection -> Status, opt Stream = {
+  let deadline = clock () + 10000000000
+  while clock () < deadline {
+    let status, ready = open c
+    if status != Again then return status, ready
+  }
+  Again, None
+}
 
 type Result = rec status Status, bytes arr byte
 

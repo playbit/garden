@@ -124,7 +124,23 @@ fn persistent = {
   assert s.window == 6000 && e.lost.len == 2
 }
 
+-- Rejecting 0-RTT leaves the handshake timer, congestion window and
+-- next application packet number available for one 1-RTT retransmission.
+fn early = {
+  var s = std.quic.recovery.State { }
+  std.quic.recovery.init s 1200
+  assert std.quic.recovery.sent s 2 0 0 120 true
+  let timer = std.quic.recovery.timer s 0
+  assert timer.time == 999 * MS && timer.space == 0 && !timer.loss
+  assert std.quic.recovery.sent s 0 0 0 1200 true
+  std.quic.recovery.discard s 2
+  assert s.flight == 1200 && s.window == 12000 && s.npackets == 1
+  assert s.spaces[2].next == 1 && !s.spaces[2].retired
+  assert std.quic.recovery.sent s 2 1 MS 120 true
+}
+
 fn main = {
+  early ()
   timing ()
   congestion ()
   bounds ()

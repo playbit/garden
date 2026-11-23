@@ -329,7 +329,7 @@ fn signedby der str, cert ref Cert, issuerraw str, issuer ref Cert, depth int, n
 -- allowed signing/EKU usage, validity interval and CertificateVerify.
 -- The leaf is the trust anchor. Bound and frame each additional
 -- CertificateEntry without extending trust to a presented issuer.
-fn chain leaf str, entries str, anchor str, host str, now int, alert ref int -> opt Key = {
+fn chain leaf str, entries str, anchor str, host str, now int, alert ref int, expiry ref int -> opt Key = {
   alert = 42
   if !dnsname host || entries.len > 65536 then return None
   var current = parse leaf host
@@ -340,6 +340,7 @@ fn chain leaf str, entries str, anchor str, host str, now int, alert ref int -> 
   let pin = equal leaf anchor
   if !live current now || current.ca && !pin || !current.dns || current.ku && !current.signing then return None
   let key = current.key
+  expiry = current.todate
   var previousstart = 0
   var previousend = 0
   var pos = 0
@@ -369,6 +370,7 @@ fn chain leaf str, entries str, anchor str, host str, now int, alert ref int -> 
     } else if !signedby entries[previousstart..previousend] current der issuer depth now then return None
     previousstart = start
     previousend = start + n
+    if issuer.todate < copy expiry then expiry = issuer.todate
     current = issuer
     depth = depth + 1
   }
@@ -384,10 +386,12 @@ fn chain leaf str, entries str, anchor str, host str, now int, alert ref int -> 
   if depth == 0 then {
     if !signedby leaf current anchor trusted depth now then return None
   } else if !signedby entries[previousstart..previousend] current anchor trusted depth now then return None
+  if trusted.todate < copy expiry then expiry = trusted.todate
   Some key
 }
 
 fn authenticate leaf str, anchor str, dns str, now int -> opt Key = {
   var alert = 0
-  chain leaf "" anchor dns now alert
+  var expiry = 0
+  chain leaf "" anchor dns now alert expiry
 }

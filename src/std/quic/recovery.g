@@ -261,6 +261,8 @@ fn ack s ref State, space int, ranges slice Range, delay int, now int, e ref Eve
 
 -- A loss deadline always takes priority over PTO. The anti-deadlock
 -- deadline remains anchored when a caller polls without new input.
+-- RFC 9002 section 6.2.1 forbids application PTO before confirmation.
+-- Its in-flight packets must not suppress the address-validation timer.
 fn timer s ref State, now int -> Alarm = {
   assert now >= 0
   if s.activity < 0 then s.activity = now
@@ -273,8 +275,8 @@ fn timer s ref State, now int -> Alarm = {
   var count = 0
   for i in 0..3 {
     let q = ref s.spaces[i]
-    count = count + q.eliciting
     if q.eliciting > 0 && (i < 2 || s.confirmed) then {
+      count = count + q.eliciting
       let due = plus q.lastsend (times (pto s (i == 2)) (int (u64 1 << u64 s.backoff)))
       if alarm.time < 0 || due < alarm.time then alarm = Alarm { due, i, false }
     }
@@ -301,10 +303,12 @@ fn expire s ref State, alarm Alarm, now int, e ref Events = {
   }
 }
 
+-- RFC 9002 section 6.4 also discards outstanding 0-RTT recovery state.
+-- Its application packet number space remains open for 1-RTT (section 4.1).
 fn discard s ref State, space int = {
-  assert space == 0 || space == 1
+  assert space >= 0 && space < 3
   let q = ref s.spaces[space]
-  q.retired = true
+  q.retired = space != 2
   q.deadline = -1
   q.eliciting = 0
   var keep = 0

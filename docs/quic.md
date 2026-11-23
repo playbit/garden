@@ -72,7 +72,8 @@ corresponding conversation. The precise offsets and limits live in
 | Endpoint | Request | Result |
 | --- | --- | --- |
 | Service | CONNECT with a fresh reply Channel | Connection endpoints after certificate chain, validity, DNS name, handshake and ALPN checks succeed. |
-| Connection | OPEN | Endpoints for a new locally initiated bidirectional stream, or AGAIN at the stream limit. |
+| Service | CONNECT_OPEN with a private 32-byte scope and 1–256 replay-safe prefix bytes | The provider opens stream 0 and delivers its prefix once. The first OPEN on the verified connection returns that stream. |
+| Connection | OPEN | Endpoints for a locally initiated bidirectional stream, or AGAIN at the stream limit. |
 | Connection | ACCEPT | Endpoints for a peer-initiated bidirectional stream, or AGAIN while none is pending. |
 | Stream | WRITE with 1–2,048 bytes | OK accepts all bytes into the send window. AGAIN accepts zero. Retry the same bytes. |
 | Stream | READ | OK carries 1–2,048 bytes. AGAIN means no bytes ready. EOF follows the final byte. |
@@ -139,7 +140,22 @@ cause certificate validation to fail. [TLS 1.3 compliance requirements](https://
 QUIC Retry tokens are bounded at 1,100 bytes. The packet engine validates
 the Retry tag, repeats the original ClientHello under fresh Initial keys,
 and binds the Retry source CID to the peer's TLS transport parameters.
-The handshake omits session resumption, 0-RTT and TLS HelloRetryRequest.
+CONNECT_OPEN can resume TLS using a session ticket and fresh Diffie–Hellman
+key agreement. The provider caches up to eight tickets in memory. A cache
+entry binds the private caller scope, server name, port, ALPN, and trust
+anchor. The ticket and the original certificate chain both limit its
+lifetime. At the certificate check, the provider sets a monotonic deadline
+of ten minutes or the remaining chain validity, whichever is shorter.
+Renewed tickets inherit that deadline. Only the supplied prefix can travel
+in a 0-RTT packet. Cached flow-control limits must permit that prefix.
+While offering early data, the client applies the remembered peer idle
+timeout, with a floor of three probe timeouts and a five-second handshake
+deadline. The authenticated handshake supplies the new idle timeout.
+The provider returns connection and stream capabilities after verifying
+the server Finished.
+On a cold connection or declined early data it sends the prefix in 1-RTT.
+The temporary C provider supports the same operation using 1-RTT.
+TLS HelloRetryRequest remains unsupported. [QUIC and TLS](https://www.rfc-editor.org/rfc/rfc9001.html#section-4.6)
 
 The native provider holds four connection slots, four locally initiated and
 four peer-initiated bidirectional streams per connection, and twelve

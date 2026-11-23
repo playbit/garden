@@ -2429,7 +2429,7 @@ static void legacy_merge_case(void) {
 }
 
 /* The short source fits the lexer. Its fully qualified references exceed the
- * stored tree's 1 MiB limit. The alternate input is the original root. */
+ * stored tree's source-unit limit. The alternate input is the original root. */
 static int import_fixture(struct unit* u, void* original) {
     const char ns[] = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghij";
     uint32_t   n = tree_ns(u, NS_ROOT, ns, sizeof ns - 1, ns);
@@ -2438,7 +2438,7 @@ static int import_fixture(struct unit* u, void* original) {
     need(n && bytes && room == SRC_MAX, "fresh import fixture");
     size_t len = (size_t)snprintf(bytes, room, "fn token -> int = 1\n");
     if (original == NULL) {
-        for (unsigned i = 0; i < 80; i++) {
+        for (unsigned i = 0; i < 160; i++) {
             len += (size_t)snprintf(bytes + len, room - len, "fn f%u -> int = {\n var n = 0\n", i);
             for (unsigned j = 0; j < 200; j++) {
                 const char call[] = " n = n + token ()\n";

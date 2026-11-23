@@ -47,7 +47,7 @@ fn main = {
   connectionids ()
   let shared = b32 "8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d"
   let hello = b32 "860c06edc07858ee8e78f0e7428c58edd6b43f2ca3e6e95f02ed063cf0e1cad8"
-  let s = std.quic.tls.derive shared hello
+  let s = std.quic.tls.derive shared hello (arr 32 byte)
   assert quiccrypto.same s.handshake (b32 "1dc826e93606aa6fdc0aadc12f741b01046aa6b99f691ed221a9f0ca043fbeac")
   assert quiccrypto.same s.client (b32 "b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21")
   assert quiccrypto.same s.server (b32 "b67b7d690cc16c4e75e54213cb2d37b4e9c912bcded9105d42befd59d391ad38")

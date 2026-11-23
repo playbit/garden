@@ -1150,7 +1150,7 @@ its reach. `lang build file.g` uses `main` as entry and includes all text
 definitions, even an unreferenced global’s initializer. `lang hash file.g main`
 covers only `main` and what it reaches.
 
-Source-unit limits include 1 MiB of text, 64 bytes per name, eight namespace
+Source-unit limits include 2 MiB of text, 64 bytes per name, eight namespace
 levels, 4,096 definitions and free comments per file, and parser nesting
 depth 64. The bounded compiler tables define other enforced limits.
 [Source limits](../lang/ast.h) · [Type-checker limits](../lang/check.h)

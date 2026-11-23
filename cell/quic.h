@@ -24,7 +24,8 @@ enum quic_op {
     QUIC_READ,
     QUIC_FIN,
     QUIC_RESET,
-    QUIC_WAIT_READ /* READ with a 200 ms deadline for checking other local work */
+    QUIC_WAIT_READ, /* READ with a 200 ms deadline for checking other local work */
+    QUIC_CONNECT_OPEN
 };
 
 enum quic_status {
@@ -47,11 +48,12 @@ struct quic_message {
     uint32_t status;
 };
 
-#define QUIC_DATA_MAX 2048
-#define QUIC_NAME_MAX 253
-#define QUIC_ALPN_MAX 63
+#define QUIC_DATA_MAX   2048
+#define QUIC_NAME_MAX   253
+#define QUIC_ALPN_MAX   63
+#define QUIC_PREFIX_MAX 256
 
-/* Returned by CONNECT, OPEN and ACCEPT. The successful response moves an
+/* Returned by CONNECT, CONNECT_OPEN, OPEN and ACCEPT. The successful response moves an
  * attenuated SEND and RECV handle, in that order. The optional slots are
  * tagged for G's cross-cell representation. Errors have two absent slots. */
 struct quic_offer {
@@ -61,7 +63,9 @@ struct quic_offer {
 
 /* Numeric fields are little endian. address is four IPv4 octets, port
  * is host order. The fixed-size data field starts with the DNS name
- * (without NUL), ALPN token, and DER trust anchor, in order. */
+ * (without NUL), ALPN token, and DER trust anchor, in order. CONNECT_OPEN
+ * appends a two-byte prefix length, 32 private cache-scope bytes, and the
+ * replay-safe prefix. The first OPEN claims the stream bearing that prefix. */
 struct quic_connect {
     struct quic_message msg;
     uint8_t             address[4];

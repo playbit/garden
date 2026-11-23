@@ -107,9 +107,7 @@ struct tok {
                       name, read from the root (set by the parser) */
 };
 
-/* A unit is at most this many tokens: 1 MiB of one-character tokens and
- * spaces is 512 Ki tokens, and of one-character lines twice that, which is
- * refused; nothing a definition store holds comes close. */
+/* Token and text budgets are independent; dense units can exhaust tokens first. */
 #define LEX_TOKENS_MAX (1u << 19)
 
 /* Tokenizes src[0..len) into toks, T_EOF last, each token's offset counted

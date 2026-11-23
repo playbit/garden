@@ -4,9 +4,9 @@ Negotiate exactly `garden-ap/1` over server-authenticated QUIC with TLS 1.3.
 Use a configured lowercase ASCII DNS name, verify its certificate and send
 that name in SNI. The server accepts its configured name only. A new
 incompatible protocol selects a new ALPN, independently of Garden images,
-Pong records and Playbit AP versions. Complete the handshake before opening
-client bidirectional stream 0. This stream carries the whole session.
-0-RTT, additional streams and datagrams have no application semantics.
+Pong records and Playbit AP versions. Client bidirectional stream 0 carries the entire session. Its framed
+Identify can travel in QUIC 0-RTT on reconnect. All other client frames
+require a verified handshake. Additional streams and datagrams are unused.
 
 Every frame is a four-byte unsigned big-endian length, then one opcode byte
 and its body. Length includes the opcode. Admit 1 through 16,441 bytes before
@@ -59,30 +59,49 @@ The client retains its own account key.
 
 ### Reconnecting to a shared topic
 
-Home remembers the signed-in account locally. When a publisher or fetcher
-reconnects, it opens a single stream and presents the canonical account ID from its profile.
+Home remembers the signed-in account locally. To resume publishing or
+fetching, Garden uses its canonical account ID and the topic it wishes to
+join. A cached early-data ticket lets the first flight carry the framed
+Identify (21 bytes, including its length prefix).
 
 ```mermaid
 sequenceDiagram
     participant G as Garden
     participant R as Garden AP
     participant D as Account authority
-    G->>R: QUIC and TLS handshake
-    R-->>G: Verified server flight
-    G->>R: Identify (saved account ID)
-    R-->>G: Challenge (fresh nonce)
-    G->>R: Proof (signature)
+    G->>R: ClientHello + 0-RTT Identify
+    R-->>G: Server handshake flight + fresh Challenge
+    G->>R: Finished, then Proof + Join in one stream write
     R->>D: Read current public key and status
     D-->>R: Account records
-    R-->>G: Welcome (new peer ID)
-    G->>R: Join (topic)
-    R-->>G: Snapshot (current peers)
+    R-->>G: Welcome (new peer ID), then Snapshot
 ```
 
-On a path without loss or QUIC Retry, budget one client–AP round trip for
-the handshake, two for authentication, and one for joining. Stream opening
-adds no network exchange. The database read runs inside the Proof/Welcome
-exchange. While the connection stays open the relay refreshes status itself.
+| Path | Client flights through the first Snapshot | Ideal client–AP round trips |
+| --- | --- | --- |
+| Early Identify accepted | ClientHello + Identify, then Finished + Proof/Join | 2 |
+| Cold connection or declined early data | Handshake, Identify, then Proof/Join | 3 |
+| Client that waits for Welcome before sending Join | Handshake, Identify, Proof, then Join | 4 |
+
+These counts assume a lossless path without a QUIC Retry or a new DNS lookup.
+The database read and endpoint processing add elapsed time within those
+flights. The AP also supports clients that send Join after receiving Welcome.
+
+Only the ID-form Identify is replay-safe. An early Identify elicits one
+fresh random challenge on that connection. The AP waits for the handshake
+before reading the proof or looking up an account. It verifies the signature
+and admits the account before processing the queued Join. A TLS ticket
+grants transport resumption alone. Each admission still receives a fresh
+peer ID, current revocation checks, and a new membership snapshot.
+After Welcome, Garden gives the Snapshot its own ten-second read deadline.
+IdentifyEmail uses a fresh, fully handshaken connection.
+
+When the AP declines early data, Garden sends Identify on stream 0 after
+the handshake. This delivers one Identify to the application. Loss recovery
+uses QUIC stream offsets to suppress duplicates. The native provider's
+tickets live in bounded memory and are scoped to the server identity, trust
+anchor, protocol, and caller's account context. Restarting the provider
+starts with a cold connection. [QUIC early data](https://www.rfc-editor.org/rfc/rfc9001.html#section-4.6)
 
 ## Membership and routing
 

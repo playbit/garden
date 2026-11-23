@@ -40,9 +40,35 @@ fn main = {
     assert hex[int (signature[i] >> 4)] == proof[2 * i]
     assert hex[int (signature[i] & 15)] == proof[2 * i + 1]
   }
+  snapshots ()
   fragments ()
   dialogeof ()
   print "Garden AP signature and encryption vectors passed\n"
+}
+
+-- Welcome consumed the authentication budget. A delayed Snapshot still
+-- completes on the admitted stream, even across a WaitRead timeout.
+-- The length arrived on time and the last byte is available past the deadline.
+fn snapshots = {
+  let commands, requests = channel arr byte 3
+  let replies, inbox = channel arr byte 2
+  var s = std.quic.Stream { commands, inbox }
+  assert send replies (encode std.quic.Header { std.quic.WaitRead, std.quic.Again })
+  var snapshot = arr 13 byte
+  store snapshot 0 std.quic.Header { op = std.quic.WaitRead }
+  snapshot[11] = 1
+  snapshot[12] = std.ap.SNAPSHOT
+  assert send replies (copy snapshot[0..13])
+  var r = std.ap.Reader { deadline = 1 }
+  var state = std.ap.Session { }
+  assert std.ap.snapshot r s state && r.deadline == 0
+  var partial = std.ap.Reader { end = 4, deadline = 1 }
+  partial.pending[3] = 1
+  var finalbyte = arr 9 byte
+  store finalbyte 0 std.quic.Header { op = std.quic.WaitRead }
+  finalbyte[8] = std.ap.SNAPSHOT
+  assert send replies (copy finalbyte[0..9])
+  assert (std.ap.readframe partial s).len == 0
 }
 
 -- The full source record spans two local Channel messages. A new header

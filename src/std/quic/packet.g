@@ -1,6 +1,6 @@
 -- QUIC v1 packet headers, variable-length integers and packet numbers.
 -- All offsets and lengths are checked before a slice into a UDP datagram.
-type Level = enum u32 Initial#0 | Handshake#2 | Application#4
+type Level = enum u32 Initial#0 | Early#1 | Handshake#2 | Application#4
 
 fn varsize n int -> int = {
   assert n >= 0 && n < 0x4000000000000000
@@ -75,8 +75,8 @@ fn header data str, shortlen int -> opt Header = {
   var p = 1
   if tls.take data p 4 != 1 then return None
   let kind = data[0] >> 4 & 3
-  if kind != 0 && kind != 2 then return None
-  var h = Header { level = (if kind == 0 then Initial else Handshake) }
+  if kind > 2 then return None
+  var h = Header { level = (if kind == 0 then Initial else if kind == 1 then Early else Handshake) }
   h.dlen = tls.take data p 1
   h.dcid = p
   if p < 0 || h.dlen > 20 || h.dlen > data.len - p then return None
@@ -129,7 +129,7 @@ fn seal keys ref crypto.Keys, level Level, phase bool, pn int, dcid str, scid st
     tls.put b p 1 (if phase then 0x47 else 0x43)
     tls.append b p dcid
   } else {
-    tls.put b p 1 (if level == Initial then 0xc3 else 0xe3)
+    tls.put b p 1 (if level == Initial then 0xc3 else if level == Early then 0xd3 else 0xe3)
     tls.put b p 4 1
     tls.put b p 1 dcid.len
     tls.append b p dcid

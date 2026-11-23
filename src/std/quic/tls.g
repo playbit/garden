@@ -3,9 +3,8 @@
 -- directly in CRYPTO frames (RFC 9001 section 4).
 type Secrets = rec handshake arr 32 byte, client arr 32 byte, server arr 32 byte
 
-fn derive shared str, hellohash str -> Secrets = {
-  let zero = arr 32 byte
-  let early = crypto.hmac zero zero
+fn derive shared str, hellohash str, psk str -> Secrets = {
+  let early = crypto.hmac (arr 32 byte) psk
   let salt = crypto.expand early "derived" (sha256 "") 32
   let hs = crypto.hmac salt shared
   Secrets { hs, crypto.expand hs "c hs traffic" hellohash 32, crypto.expand hs "s hs traffic" hellohash 32 }
@@ -62,10 +61,14 @@ fn extension out view byte, p ref int, kind int, length int = {
 
 -- A new private scalar and independent random are supplied by the cell.
 -- transport is the encoded QUIC transport parameters extension body.
-fn hello random str, publickey str, pshare str, name str, alpn str, transport str -> arr byte = {
+-- RFC 8446 4.2.9: offer only PSK with fresh ephemeral Diffie-Hellman.
+-- pre_shared_key must be last. The binder covers the ClientHello
+-- through identities with the final lengths, excluding the binders list.
+fn hello random str, publickey str, pshare str, name str, alpn str, transport str, ticket str, age int, psk str, early bool -> arr byte = {
   assert random.len == 32 && publickey.len == 32 && pshare.len == 65
   assert name.len > 0 && name.len <= 253 && alpn.len > 0 && alpn.len <= 63 && transport.len <= 512
-  var b = arr 1152 byte
+  assert ticket.len <= 512 && psk.len == 32
+  var b = arr 1792 byte
   var p = 4
   put b p 2 0x0303
   append b p random
@@ -105,18 +108,40 @@ fn hello random str, publickey str, pshare str, name str, alpn str, transport st
   append b p pshare
   extension b p 57 transport.len
   append b p transport
+  extension b p 45 2
+  put b p 2 0x0101
+  var binder = 0
+  if ticket.len > 0 then {
+    if early then extension b p 42 0
+    extension b p 41 (43 + ticket.len)
+    put b p 2 (6 + ticket.len)
+    put b p 2 ticket.len
+    append b p ticket
+    put b p 4 age
+    binder = p
+    put b p 2 33
+    put b p 1 32
+    p = p + 32
+  }
   var fix = exts
   put b fix 2 (p - exts - 2)
   fix = 0
   put b fix 1 1
   put b fix 3 (p - 4)
+  if binder != 0 then {
+    let secret = crypto.hmac (arr 32 byte) psk
+    let key = crypto.expand secret "res binder" (sha256 "") 32
+    let mac = finished key (sha256 b[0..binder])
+    for i in 0..32 { b[binder + 3 + i] = mac[i] }
+  }
   copy b[0..p]
 }
 
 -- RFC 8446 section 4.1.3. Reject unknown, duplicate and unsolicited
 -- extensions, HelloRetryRequest, downgrade or a different key share.
 -- The HelloRetryRequest random from RFC 8446 section 4.1.3.
-fn serverhello body str, scalar str, pscalar str, alert ref int -> opt arr 32 byte = {
+fn serverhello body str, scalar str, pscalar str, offered bool, resumed ref bool, alert ref int -> opt arr 32 byte = {
+  resumed = false
   alert = 50
   if body.len < 40 then return None
   alert = 47
@@ -157,6 +182,11 @@ fn serverhello body str, scalar str, pscalar str, alert ref int -> opt arr 32 by
       } else return None
       p = p + width
       share = true
+    } else if kind == 41 && offered then {
+      if n != 2 then return None
+      alert = 47
+      if copy resumed || take body p 2 != 0 then return None
+      resumed = true
     } else {
       alert = 110
       return None
