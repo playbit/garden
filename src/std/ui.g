@@ -179,7 +179,8 @@ type Box = rec
   color u32,
   clip bool,
   scroll bool,
-  tail bool
+  tail bool,
+  overlay bool
 
 -- What happened to a pressable since the last description.
 type Press = rec hovered bool, held bool, clicked bool
@@ -510,7 +511,7 @@ fn hinted k int, f ref Field, b Box, color u32, hint str, hintcolor u32 -> bool 
   let mine = focus == els[current].key
   let submit = if mine then edit f else false
   if f.len == 0 && hint.len > 0 then text hint hintcolor else text f.text[0..f.len] color
-  if mine && els[count - 1].kind == TextElement then els[count - 1].caret = f.caret + 1
+  if mine && els[count - 1].kind == TextElement then els[count - 1].caret = textcells f.text[0..f.caret] + 1
   close ()
   submit
 }
@@ -560,6 +561,13 @@ fn letgo = {
   grabbing = false
 }
 
+-- A UTF-8 scalar occupies one display cell in the kit’s font (intern).
+fn textcells text str -> int = {
+  var n = 0
+  for b in text { if b & 192 != 128 then n = n + 1 }
+  n
+}
+
 -- The keys that came, applied to f: true when one was Enter. At Escape
 -- the field lets go of the keys, and those after it are the program's, in
 -- a description again.
@@ -573,21 +581,25 @@ fn edit f ref Field -> bool = {
       if keyn > 0 then again ()
       return submit
     }
-    if code == KEY_BACKSPACE then {
-      if f.caret > 0 then {
-        for j in f.caret..f.len { f.text[j - 1] = f.text[j] }
-        f.len = f.len - 1
-        f.caret = f.caret - 1
+    if code == KEY_LEFT || code == KEY_BACKSPACE then {
+      let end = f.caret
+      if end > 0 then {
+        f.caret = end - 1
+        while f.caret > 0 && f.text[f.caret] & 192 == 128 { f.caret = f.caret - 1 }
+        if code == KEY_BACKSPACE then {
+          for j in end..f.len { f.text[f.caret + j - end] = f.text[j] }
+          f.len = f.len - (end - f.caret)
+        }
       }
-    } else if code == KEY_DELETE then {
+    } else if code == KEY_RIGHT || code == KEY_DELETE then {
       if f.caret < f.len then {
-        for j in f.caret + 1..f.len { f.text[j - 1] = f.text[j] }
-        f.len = f.len - 1
+        var end = f.caret + 1
+        while end < f.len && f.text[end] & 192 == 128 { end = end + 1 }
+        if code == KEY_RIGHT then f.caret = end else {
+          for j in end..f.len { f.text[f.caret + j - end] = f.text[j] }
+          f.len = f.len - (end - f.caret)
+        }
       }
-    } else if code == KEY_LEFT then {
-      if f.caret > 0 then f.caret = f.caret - 1
-    } else if code == KEY_RIGHT then {
-      if f.caret < f.len then f.caret = f.caret + 1
     } else if code == KEY_HOME then f.caret = 0 else if code == KEY_END then f.caret = f.len else if code == KEY_ENTER then submit = true else {
       let c = character code keymods[q]
       if c != 0 && f.len < 256 then {
@@ -693,7 +705,7 @@ fn hugh i int = {
     els[i].hh = base els[i].b.h (inner + 2 * padh i)
   }
   let p = els[i].parent
-  if p < 0 then return
+  if p < 0 || els[i].b.overlay then return
   let b = base els[i].b.h els[i].hh
   if !els[p].b.row then {
     els[p].ch = els[p].ch + b
@@ -710,6 +722,11 @@ fn place i int = {
     els[i].h = winh
     els[i].x = 0
     els[i].y = 0
+  } else if els[i].b.overlay then {
+    assert p == 0
+    els[i].x = 0
+    els[i].y = 0
+    els[i].h = winh
   } else {
     let n = els[i].b.h
     if !els[p].b.row then {

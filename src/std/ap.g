@@ -8,6 +8,9 @@ const IDENTIFY byte = 1
 const CHALLENGE byte = 2
 const PROOF byte = 3
 const WELCOME byte = 4
+const EMAIL byte = 5
+const IDENTITY byte = 6
+const DENIED byte = 7
 const JOIN byte = 16
 const SNAPSHOT byte = 17
 const PRESENT byte = 18
@@ -17,7 +20,11 @@ const DELIVERY byte = 33
 const ACCEPTED byte = 34
 const UNAVAILABLE byte = 35
 
-type Reader = rec pending arr 2048 byte, begin int, end int
+type Reader = rec
+  pending arr 2048 byte,
+  begin int,
+  end int,
+  deadline int
 
 fn writeframe s ref quic.Stream, op byte, body str -> bool = {
   if body.len > 16440 then return false
@@ -27,10 +34,11 @@ fn writeframe s ref quic.Stream, op byte, body str -> bool = {
   data[4] = op
   for i in 0..body.len { data[5 + i] = body[i] }
   var pos = 0
+  let deadline = clock () + 10000000000
   while pos < length + 4 {
     let end = if length + 4 < pos + 2048 then length + 4 else pos + 2048
     let status = quic.write s data[pos..end]
-    if status == quic.Ok then pos = end else if status != quic.Again then return false
+    if status == quic.Ok then pos = end else if status != quic.Again || clock () >= deadline then return false
   }
   true
 }
@@ -41,7 +49,10 @@ fn take r ref Reader, s ref quic.Stream, dest view byte -> bool = {
   while used < dest.len {
     if r.begin == r.end then {
       var result = quic.waitread s
-      while result.status == quic.Again { result = quic.waitread s }
+      while result.status == quic.Again {
+        if r.deadline != 0 && clock () >= r.deadline then return false
+        result = quic.waitread s
+      }
       if result.status != quic.Ok then return false
       for i in 0..result.bytes.len { r.pending[i] = result.bytes[i] }
       r.begin = 0
@@ -115,24 +126,36 @@ type Session = rec
   ack u64,
   peers arr 31 Member
 
-fn login r ref Reader, s ref quic.Stream, name str, id str, seed str, root str, state ref Session -> bool = {
-  if !writeframe s IDENTIFY id then return false
+-- Admission ends at WELCOME. Only an explicit share joins a source topic.
+type Admission = enum u32 Unreachable#0 | Refused#1 | Admitted#2
+
+fn login r ref Reader, s ref quic.Stream, name str, selector byte, identity str, seed str, state ref Session -> Admission = {
+  r.deadline = clock () + 10000000000
+  if !writeframe s selector identity then return Unreachable
   let challenge = readframe r s
-  if challenge.len != 33 || challenge[0] != CHALLENGE then return false
-  var message = buffer 336 byte
-  for b in "garden.ap.login.v1\0" { push message b }
+  if challenge.len != 33 || challenge[0] != CHALLENGE then return Unreachable
+  var message = buffer 576 byte
+  let domain = if selector == EMAIL then "garden.ap.email.v1\0" else "garden.ap.login.v1\0"
+  for b in domain { push message b }
   for b in name { push message b }
   push message 0
-  for b in id { push message b }
+  for b in identity { push message b }
+  if selector == EMAIL then push message 0
   for b in challenge[1..33] { push message b }
   let proof = sign.signature seed message
-  if !writeframe s PROOF proof then return false
+  if !writeframe s PROOF proof then return Unreachable
   let welcome = readframe r s
   let zero = arr 16 byte
-  if welcome.len != 17 || welcome[0] != WELCOME || equal welcome[1..17] zero then return false
+  if welcome.len == 1 && welcome[0] == DENIED then return Refused
+  if welcome.len != 17 || welcome[0] != WELCOME || equal welcome[1..17] zero then return Unreachable
   for i in 0..16 { state.id[i] = welcome[i + 1] }
+  Admitted
+}
+
+fn join r ref Reader, s ref quic.Stream, root str, state ref Session -> bool = {
   for i in 0..32 { state.root[i] = root[i] }
   state.room = topic root
+  r.deadline = clock () + 10000000000
   if !writeframe s JOIN state.room then return false
   let snap = readframe r s
   if snap.len == 0 || snap[0] != SNAPSHOT || (snap.len - 1) % 32 != 0 || snap.len > 993 then return false
@@ -140,6 +163,7 @@ fn login r ref Reader, s ref quic.Stream, name str, id str, seed str, root str, 
     let off = 1 + 32 * i
     if !present state snap[off..off + 16] then return false
   }
+  r.deadline = 0
   true
 }
 

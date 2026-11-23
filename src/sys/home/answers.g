@@ -81,7 +81,7 @@ fn read g ref std.gateway.Gateway, q std.gateway.ThreadRead = {
     if data.messages[m].thread == t then {
       if sequence >= int q.first && sent < int q.max then {
         let g2 = data.messages[m]
-        if !std.gateway.threadmessage g q.thread (u32 sequence) (who g2.who) g2.author (data.text m) then print "home: message " sequence " of thread " t " was not sent to the gateway\n"
+        if !std.gateway.threadmessage g q.thread (u32 sequence) (who g2.who) g2.author (copy data.text m) then print "home: message " sequence " of thread " t " was not sent to the gateway\n"
         sent = sent + 1
       }
       sequence = sequence + 1

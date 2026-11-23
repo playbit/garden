@@ -130,12 +130,16 @@
 --   } else if let d = std.gateway.done m then { ... }     -- a request of its own done
 
 -- The ends a home holds, from open.
-type Home = rec out wchan scene.Msg, inbox rchan scene.Msg, gateway opt Gateway
+type Home = rec
+  out wchan scene.Msg,
+  inbox rchan scene.Msg,
+  gateway opt Gateway,
+  account opt Gateway
 
 -- The Channel to the gateway.
 type Gateway = rec out wchan scene.Msg, inbox rchan scene.Msg
 
--- A boot message, struct sys_boot_message, as a home's two arrive: a
+-- A boot message, struct sys_boot_message, as a home's grants arrive: a
 -- Channel's end in CLIENT's two slots, send and recv.
 type Boot = rec
   kind u32,
@@ -158,7 +162,16 @@ fn open -> opt Home = {
     recv boot m => {
       var first = m
       var second = try recv boot
-      return ends first second
+      var home = try ends first second
+      select {
+        recv boot third => {
+          var owner = third
+          if owner.kind != u32 sys.BootClient then return None
+          if let tx = owner.send then if let rx = owner.recv then home.account = Some Gateway { out = tx, inbox = rx }
+        }
+        default => { }
+      }
+      return Some home
     }
     default => { }
   }

@@ -616,7 +616,7 @@ shows what the system answers and leaves the rest out:
 | the cells that run a definition | for a program and its `main` only: the cells a run started under its name |
 | a namespace's hash and edges | its comment and its definitions: `show` and `find` take a definition |
 | the cells as they are now | the cells init started and the gateway's starts, asked again whenever the gateway tells the home that one started or ended; a cell another cell spawned shows when the next of those is told, or when Instances is pressed |
-| the machines of the Garden, and its name | "This instance", and "Garden" in the top bar: a Garden has no account and no name yet |
+| the machines of the Garden, and its name | "This instance" in the sidebar. The live top bar offers optional Playbit sign-in and shows the admitted account’s display name or confirmed email. |
 | when a thread was last written to | "Just now" within a run, nothing after a restart: the language has no wall clock for a program |
 | whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |
 | the cells that run a thread | none: a cell follows no ref |

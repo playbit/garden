@@ -22,16 +22,16 @@
  * and commits it with SYNC, with its own store, at every change. A
  * root's line is words one space apart, each a role and a binary's hash,
  * 64 lowercase hexadecimal digits: compositor=, gateway=, replicator=,
- * source=, gpu=, each at most once, the gateway required, and home=, the
- * binary that is on screen when nothing else is, a client of the
- * compositor, below SYS_BOOT_LINE_MAX bytes (docs/store.md, "The boot
- * space").
+ * source=, gpu=, home=, quic= and gardenap=, each at most once. A root
+ * requires a gateway. The AP pair requires source and shares a slot with
+ * the alternative replicator. The line fits below SYS_BOOT_LINE_MAX
+ * bytes (docs/store.md, "The boot space").
  *
  * A root's home is the one cell beside the gateway that reaches what the
  * gateway serves: init makes a Channel between the two, the gateway's end
  * in a CLIENT naming the home after INIT and SOURCE, the home's in the
- * second of two CLIENTs on the home's boot endpoint, a boot Channel of
- * init's, the first being its end of its Channel to the compositor
+ * second CLIENT on the home's boot endpoint. The first grants the
+ * compositor Channel and an optional third grants the account Channel
  * (apps/init.c, start_home; src/std/gateway.g). The home asks the gateway and
  * never init. */
 #ifndef CELL_INIT_H

@@ -641,7 +641,9 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     // GPU cell, gpu=<cell> or a root's gpu=<hash>.
     argv.append("peer=" + instance.peerSocketPath)
     argv.append("gpu=1")
-    if spec.options.contains(where: { $0.hasPrefix("quic=") }) { argv.append("network=1") }
+    // A staged root can request QUIC after a restart of this same VM.
+    // Init grants the UDP endpoint only to the root’s QUIC provider.
+    argv.append("network=1")
     argv += vzrunWords
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)

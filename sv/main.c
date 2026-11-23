@@ -559,7 +559,8 @@ static void give_system(uint32_t ep, uint32_t object, int network) {
  * and hears EXITED for every other cell on this endpoint. */
 static void give_init(
     struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu) {
-    int      network = env_value(envp, "quic=") != NULL;
+    int network =
+        boot_root_slot() >= 0 ? boot_root_role("quic=", 5) : env_value(envp, "quic=") != NULL;
     uint32_t objects = 10 + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u);
     if (objects_room(NULL) < objects || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
@@ -2464,10 +2465,13 @@ static const char root_init_name[] = "/garden/_build/apps/init.bin";
  * roles from (docs/source.md 9). */
 static void boot_root_cells(const char** envp) {
     int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
-    int peer = port_open(PORT_PEER);   /* and a replicator without this */
+    int peer = boot_root_role("gardenap=", 9) && port_open_account();
+    if (!peer) {
+        peer = port_open(PORT_PEER); /* named test profiles and replicator peers */
+    }
     /* and a GPU cell without the ring and its port, which are made for a
      * root that names one and for no other. */
-    int gpu = boot_root_gpu() && port_open(PORT_GPU);
+    int gpu = boot_root_role("gpu=", 4) && port_open(PORT_GPU);
     sv_cell_count = SV_INIT_SLOT + 1;
     for (uint32_t i = 0; i <= SV_INIT_SLOT; i++) {
         (void)slot_make(i);

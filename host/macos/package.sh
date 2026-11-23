@@ -31,6 +31,7 @@ bundle=_build/Garden.app
 for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/sv \
   _build/apps/init.bin _build/apps/compositor.g.bin _build/apps/gateway.bin \
   _build/apps/source.bin _build/apps/gpu.bin _build/apps/home.g.bin \
+  _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin \
   _build/app.env _build/sdk.env _build/tests/counter.g.bin; do
   [ -f "$f" ] || _err "$f: no such file (did you run make?)"
 done
@@ -45,6 +46,7 @@ res=$part/Garden.app/Contents/Resources
 mkdir -p "$part"
 trap 'rm -rf "$part"' EXIT
 ditto $bundle "$part/Garden.app"
+cp host/macos/amazon-root-ca-3.pem "$res/garden-ap.pem"
 cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
 # The home's binary and the disk's source graph hold the glyphs of
@@ -65,7 +67,8 @@ $garden boot -n package offscreen=1 service=0 gateway=0 source=1 _build/apps/gat
 $garden src -n package import "$part/src" >/dev/null
 staged=$($garden stage -n package sv=_build/sv init=_build/apps/init.bin \
   compositor=_build/apps/compositor.g.bin gateway=_build/apps/gateway.bin \
-  source=_build/apps/source.bin gpu=_build/apps/gpu.bin home=_build/apps/home.g.bin)
+  source=_build/apps/source.bin gpu=_build/apps/gpu.bin home=_build/apps/home.g.bin \
+  quic=_build/apps/quicprovider.g.bin gardenap=_build/apps/gardenap.g.bin)
 root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
 [ -n "$root" ] || _err "garden stage named no root: $staged"
 # The disk's version is its root's hash: what the app compares with the

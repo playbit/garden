@@ -6,7 +6,10 @@ type Boot = rec
   service opt wchan std.quic.Request,
   tosource opt wchan arr byte,
   source opt rchan arr byte,
-  profile opt rchan arr byte
+  profile opt rchan arr byte,
+  tohome opt wchan arr byte,
+  home opt rchan arr byte,
+  paste opt wchan arr byte
 
 type Profile = rec
   ip arr 4 byte,
@@ -16,29 +19,53 @@ type Profile = rec
   namesize int,
   casize int,
   account arr 16 byte,
-  seed arr 16 byte
+  seed arr 16 byte,
+  unlock arr 32 byte,
+  display buffer 254 byte,
+  enrolled bool
 
 -- A variable-sized persistent root lives in a profile-local space. Its
 -- blocks hold only the encrypted credential. The unlock key stays in RAM.
 persist credential buffer byte
 
-fn profile input rchan arr byte, closed ref bool -> opt Profile = {
+global active Profile = Profile { }
+global epoch int = 0
+
+fn portrecord input rchan arr byte, closed ref bool, carry ref buffer 8000 byte -> opt buffer 3980 byte = {
   var record = buffer 3980 byte
   var length = 0
-  while record.len < 2 || record.len < length + 2 {
-    if let chunk = recv input then {
-      if chunk.len == 0 || chunk.len > 3980 - record.len then return None
-      for b in chunk { push record b }
-      if record.len >= 2 then {
-        length = int record[0] * 256 + int record[1]
-        if length < 42 || length > 3978 then return None
+  loop {
+    if carry.len >= 2 then {
+      length = int carry[0] * 256 + int carry[1]
+      if length < 1 || length > 3978 then {
+        trim carry
+        return None
       }
+      if carry.len >= length + 2 then break
+    }
+    if let chunk = recv input then {
+      if chunk.len == 0 || chunk.len > 4000 then {
+        trim carry
+        return None
+      }
+      for b in chunk { push carry b }
     } else {
       closed = true
       return None
     }
   }
-  if record.len != length + 2 || record[2] != 1 then return None
+  for i in 0..length + 2 { push record carry[i] }
+  var rest = buffer 4000 byte
+  for i in length + 2..carry.len { push rest carry[i] }
+  trim carry
+  for b in rest { push carry b }
+  Some record
+}
+
+-- A restored disk can receive a new host key. Only a fresh proof confirmed
+-- by Home may replace the unreadable credential. Headless unlock stays strict.
+fn profile record str, home bool -> opt Profile = {
+  if record.len < 44 || record[2] != 1 then return None
   var p = Profile { }
   for i in 0..4 { p.ip[i] = record[3 + i] }
   p.port = u16 record[7] << 8 | u16 record[8]
@@ -51,35 +78,36 @@ fn profile input rchan arr byte, closed ref bool -> opt Profile = {
   for i in 0..p.casize { p.ca[i] = record[12 + n + i] }
   let tail = record.len - end - 32
   if tail != 0 && tail != 80 then return None
-  if credential.len != 0 && credential.len != 80 then return None
   let unlock = record[end..end + 32]
-  var existing = arr 32 byte
-  if credential.len != 0 then { if !decryptcredential credential unlock existing then return None }
+  for i in 0..32 { p.unlock[i] = unlock[i] }
+  if credential.len != 0 && !decryptcredential credential unlock p && (!home || tail != 0) then return None
   if tail == 80 then {
-    var provided = arr 32 byte
+    var provided = Profile { }
     if !decryptcredential record[end + 32..record.len] unlock provided then return None
-    if credential.len != 0 && !std.ap.equal existing provided then return None
-    if credential.len == 0 then {
+    if p.enrolled && (!std.ap.equal provided.account p.account || !std.ap.equal provided.seed p.seed) then return None
+    if !p.enrolled then {
       for b in record[end + 32..record.len] { push credential b }
       commit credential
+      p.account = provided.account
+      p.seed = provided.seed
+      p.enrolled = true
     }
-    existing = provided
-  } else if credential.len == 0 then return None
-  for i in 0..16 {
-    p.account[i] = existing[i]
-    p.seed[i] = existing[16 + i]
   }
   Some p
 }
 
-fn decryptcredential record str, unlock str, result view byte -> bool = {
-  if record.len != 80 || unlock.len != 32 || result.len != 32 then return false
+fn decryptcredential record str, unlock str, p ref Profile -> bool = {
+  if record.len < 80 || record.len > 334 || unlock.len != 32 then return false
   let secret = std.quic.crypto.hmac unlock record[0..32]
   var keys = std.ap.crypto.Keys { std.ap.crypto.schedule secret }
-  var body = arr 48 byte
-  for i in 0..48 { body[i] = record[32 + i] }
+  var body = copy record[32..record.len]
   if !std.ap.crypto.open keys 1 "garden.ap.profile.v1" body then return false
-  for i in 0..32 { result[i] = body[i] }
+  for i in 0..16 {
+    p.account[i] = body[i]
+    p.seed[i] = body[16 + i]
+  }
+  for i in 32..body.len - 16 { push p.display body[i] }
+  p.enrolled = true
   true
 }
 
@@ -106,7 +134,8 @@ type Source = rec
   pending arr 4097 byte,
   used int,
   need int,
-  closed bool
+  closed bool,
+  epoch int
 
 type Transfer = rec
   mode byte,
@@ -140,6 +169,7 @@ fn fragment source ref Source, chunk str -> arr byte = {
     source.closed = true
     return copy ""
   }
+  if chunk.len == 1 && chunk[0] == 0 then return copy "\0"
   if chunk[0] == 255 then {
     if source.need == 0 || chunk.len != source.need - source.used + 1 then panic "source fragment"
     for i in 1..chunk.len { source.pending[source.used + i - 1] = chunk[i] }
@@ -176,7 +206,13 @@ fn notify source ref Source, op byte, data str -> bool = {
   true
 }
 
-fn choose t ref Transfer, data str -> bool = {
+fn choose t ref Transfer, source ref Source, data str -> bool = {
+  if data.len == 1 && data[0] == 0 then {
+    source.epoch = epoch
+    if t.mode == FETCH then { let failed = notify source FAILED t.attempt }
+    t = Transfer { }
+    return true
+  }
   if data.len == 1 && data[0] == IDLE || data.len == 33 && data[0] == DROP && std.ap.equal data[1..33] t.root then {
     t = Transfer { }
     return true
@@ -269,7 +305,8 @@ fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, sour
   false
 }
 
-fn session t ref Transfer, p ref Profile, q ref std.quic.Service, source ref Source, joined ref bool = {
+fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source, joined ref bool = {
+  let version = epoch
   let status, conn = std.quic.connect q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize]
   if status != std.quic.Ok then return
   var connection = try conn
@@ -278,18 +315,20 @@ fn session t ref Transfer, p ref Profile, q ref std.quic.Service, source ref Sou
   var s = try stream
   var r = std.ap.Reader { }
   var state = std.ap.Session { }
-  if !std.ap.login r s p.name[0..p.namesize] p.account p.seed t.root state then return
+  if std.ap.login r s p.name[0..p.namesize] std.ap.IDENTIFY p.account p.seed state != std.ap.Admitted then return
+  if epoch != version then return
+  if !std.ap.join r s t.root state then return
   joined = true
   print "Garden AP joined\n"
   if t.mode == FETCH then {
     let empty = arr 16 byte
     if !std.ap.transmit state s empty "?" then return
   }
-  while true {
+  while epoch == version {
     let local = incoming source false
     if source.closed then return
     if local.len > 0 then {
-      if choose t local then return
+      if choose t source local then return
       if !outbound t state s local then return
     }
     if r.begin == r.end then {
@@ -300,23 +339,37 @@ fn session t ref Transfer, p ref Profile, q ref std.quic.Service, source ref Sou
         r.end = piece.bytes.len
       } else if piece.status != std.quic.Again then return
     }
-    if r.begin != r.end then {
+    if r.begin != r.end && epoch == version then {
+      r.deadline = clock () + 10000000000
       var frame = std.ap.readframe r s
-      if frame.len == 0 || !network t state s source frame then return
+      if epoch != version || frame.len == 0 || !network t state s source frame then return
     }
   }
 }
 
-fn unlock provision rchan arr byte, out wchan opt Profile = {
+fn unlock provision rchan arr byte, out wchan opt Profile, home opt wchan arr byte, recover bool = {
   var closed = false
+  var paste = HomeWork { paste = home }
+  var carry = buffer 8000 byte
+  var ready = false
   while !closed {
-    if let unlocked = profile (clone provision) closed then {
-      let sent = send out (Some unlocked)
-      return
+    if let record = portrecord (clone provision) closed carry then {
+      if ready then {
+        if record[2] == 2 && record.len == 7 then {
+          for i in 0..4 { active.ip[i] = record[3 + i] }
+        } else if record[2] == 3 && record.len > 11 && record.len <= 265 then {
+          if let tx = paste.paste then {
+            let sent = send tx (std.account.packet std.account.PASTE (std.account.serial record[2..11]) record[11..record.len])
+            if sent then paste.paste = Some tx
+          }
+        }
+      } else if let unlocked = profile record recover then {
+        active = unlocked
+        ready = send out (Some unlocked)
+      } else print "Garden AP profile locked\n"
     }
-    if !closed then print "Garden AP profile locked\n"
   }
-  let sent = send out None
+  if !ready then { let sent = send out None }
 }
 
 -- Pick up a new root even if account admission or the server is down.
@@ -329,40 +382,54 @@ fn main = {
   let setup = boot.profile
   var q = std.quic.Service { try service }
   let queue, inbox = channel arr byte
-  let input = go forward (try rx) queue
+  let input = go forward (try rx) (clone queue)
   var source = Source { out = try tx, inbox = inbox }
   let offer, result = channel opt Profile
-  let unlocking = go unlock (try setup) offer
-  var p = Profile { }
+  let accountout = boot.tohome
+  let accountin = boot.home
+  var h = HomeWork { }
+  var recover = false
+  if let out = accountout then if let commands = accountin then if let pasteout = boot.paste then {
+    recover = true
+    h.paste = Some (clone out)
+    h.replies = Some (clone out)
+    h.worker = Some (go homeaccount std.quic.Service { clone q.out } commands out (clone queue) pasteout)
+  }
+  let unlocking = go unlock (try setup) offer h.paste recover
   var t = Transfer { }
   var ready = false
   while !ready {
     select {
-      recv result value => {
-        if let unlocked = value then {
-          p = unlocked
-          ready = true
-        } else return
-      }
+      recv result value => { if let unlocked = value then { ready = true } else return }
       recv source.inbox chunk => {
         let command = fragment source chunk
         if source.closed then return
-        let chosen = choose t command
+        let chosen = choose t source command
       }
     }
   }
   print "Garden AP profile unlocked\n"
+  if let dest = h.replies then {
+    let sent = send dest (std.account.packet std.account.STATUS 0 active.display)
+  }
   var failures = 0
   while true {
-    while t.mode == 0 || failures >= 3 {
+    while t.mode == 0 || failures >= 3 || source.epoch != epoch {
       let command = incoming source true
       if source.closed then return
-      if choose t command then failures = 0
+      if choose t source command then failures = 0
+      if !active.enrolled && t.mode != 0 then {
+        if t.mode == FETCH then { let failed = notify source FAILED t.attempt }
+        t = Transfer { }
+      }
     }
+    let version = epoch
     var joined = false
-    session t p q source joined
+    session t active q source joined
     if source.closed then return
-    if joined then failures = 0 else failures = failures + 1
+    if epoch != version then {
+      failures = 0
+    } else if joined then failures = 0 else failures = failures + 1
     if failures == 3 then {
       print "Garden AP sign-in unavailable. Publish or Add to retry.\n"
       if t.mode == FETCH && !notify source FAILED t.attempt then return
@@ -372,6 +439,13 @@ fn main = {
     if !notify source GAP "" then return
     let pending = incoming source false
     if source.closed then return
-    if pending.len > 0 && choose t pending then failures = 0
+    if pending.len > 0 && choose t source pending then failures = 0
   }
 }
+
+fn homeaccount q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, paste wchan arr byte -> int = {
+  account.serve q rx tx wake paste
+  0
+}
+
+type HomeWork = rec paste opt wchan arr byte, replies opt wchan arr byte, worker opt task int

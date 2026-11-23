@@ -91,6 +91,7 @@ static int64_t       display, input_read, input_write, system_, agent, peer, udp
 static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/m7.md 3) */
 static int64_t       compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
+static int64_t       home_account; /* Private Channel to the AP client. */
 static int64_t       quic = NONE, quic_client = NONE;
 static int           ap_client;
 static int64_t       ap_source;          /* local end of the codec channel for a Garden AP client */
@@ -852,12 +853,13 @@ static void start_gpu(void) {
 /* The home, home= of a root's line or a test run's (src/std/gateway.g): a client of the compositor
  * whose boot capability is a boot Channel of init's, as a role's is, since a program in the
  * language takes capabilities only in a message typed to hold them and its boot endpoint has one
- * type (docs/lang.md 4). Two CLIENT messages come on it, each a Channel's end as a clone with SEND
+ * type (docs/lang.md 4). Each CLIENT message carries a Channel end as a clone with SEND
  * and one with RECV: the first names the compositor, the home's end of its Channel to it, which a
  * client of a test run holds as its boot capability; the second names the gateway, the home's end
- * of its Channel to it (start_gateway), or no cell and no capability when there is no gateway. Init
+ * of its Channel to it (start_gateway), or no cell and no capability when there is no gateway. An
+ * optional third carries the private Channel to the Garden AP client. Init
  * then drops its end, which never takes: what the home sends on its boot endpoint is refused.
- * Both are sent before the start, into the queue of the cell's end, on which init is counted with
+ * All are sent before the start, into the queue of the cell's end, on which init is counted with
  * no credit so that it never takes them, as sv gives init a port's end (sv/main.c, give_port):
  * the home finds them there at its first instruction, and a cell that finds none is no home
  * (gateway.open). A start sv refuses drops the end with them, and the capabilities they hold. */
@@ -881,6 +883,11 @@ static void start_home(void) {
         home_gateway != 0 ? binaries[gateway].path : NULL,
         home_gateway);
     home_gateway = 0;
+    if (home_account != 0) {
+        tell_or_fail(
+            mine, SYS_BOOT_CLIENT, quic_client, 0, binaries[quic_client].path, home_account);
+        home_account = 0;
+    }
     drop(mine);
     start_binary(home_cell, SYS_CELL_CLIENT, child);
     if (cell_of(home_cell) == NULL) { /* sv refused it, busy, as start_binary said */
@@ -914,23 +921,34 @@ static void start_quic(void) {
         start_binary(quic_client, 0, client);
         return;
     }
-    /* The G bootstrap record carries four occupied capability slots. The profile
-     * port is input only. The adapter can send only to source and QUIC. */
+    /* The AP receives its profile and Channels to QUIC and source. With Home it
+     * can also request an explicit account-field paste on the profile port. */
     int64_t inbox;
     boot = boot_channel(&inbox);
     start_binary(quic_client, 0, inbox);
-    struct sys_cap_slot slots[4] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
-    int64_t             grants[4] = {
+    struct sys_cap_slot slots[7] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
+    int64_t             grants[7] = {
         client,
         cell_cap_clone(ap_source, SYS_RIGHT_SEND),
         cell_cap_clone(ap_source, SYS_RIGHT_RECV),
         cell_cap_clone(peer, SYS_RIGHT_RECV)
     };
-    for (uint32_t i = 0; i < 4; i++) {
+    uint32_t count = 4;
+    if (home_cell != NONE) {
+        int64_t account;
+        pair_or_fail(&home_account, &account);
+        slots[4].tag = slots[5].tag = slots[6].tag = 1;
+        grants[4] = cell_cap_clone(account, SYS_RIGHT_SEND);
+        grants[5] = cell_cap_clone(account, SYS_RIGHT_RECV);
+        grants[6] = cell_cap_clone(peer, SYS_RIGHT_SEND);
+        drop(account);
+        count = 7;
+    }
+    for (uint32_t i = 0; i < count; i++) {
         if (grants[i] < 0)
             fail("AP client grant");
     }
-    if (cell_msg_send(boot, slots, sizeof slots, grants, 4, 0) < 0)
+    if (cell_msg_send(boot, slots, sizeof slots, grants, count, 0) < 0)
         fail("AP client boot");
     drop(ap_source);
     drop(peer);
@@ -1775,21 +1793,25 @@ static int64_t pin_request(const struct init_request* q) {
 /* ---- The boot space (docs/store.md, "The boot space") ----------------- */
 
 /* A root's line names these roles; in a boot from the boot space each runs
- * under its label in the slot of its index. The last, home=, names the
+ * under its label in the slot of its index. The home= role names the
  * binary that is on screen when nothing else is (src/sys/home.g), the
  * compositor's client as a plain binary is, with a Channel to the gateway
  * (start_home); a test run's line names it with the same word. */
-#define ROOT_ROLES 6
+#define ROOT_ROLES 8
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=", "replicator=", "source=", "gpu=", "home="
+    "compositor=", "gateway=", "replicator=", "source=", "gpu=", "home=", "quic=", "gardenap="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway", "replicator", "source", "gpu", "home"
+    "compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap"
 };
 #define ROLE_COMPOSITOR 0
 #define ROLE_GATEWAY    1
+#define ROLE_REPLICATOR 2
+#define ROLE_SOURCE     3
 #define ROLE_GPU        4
 #define ROLE_HOME       5
+#define ROLE_QUIC       6
+#define ROLE_GARDENAP   7
 
 struct root_line {
     uint8_t has[ROOT_ROLES];
@@ -1837,7 +1859,10 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
         i += 2 * SHA256_SIZE;
         r->has[k] = 1;
     }
-    return i == len && r->has[ROLE_GATEWAY] ? 0 : SYS_E_INVALID;
+    if (i != len || !r->has[ROLE_GATEWAY] || r->has[ROLE_QUIC] != r->has[ROLE_GARDENAP]
+        || (r->has[ROLE_GARDENAP] && (r->has[ROLE_REPLICATOR] || !r->has[ROLE_SOURCE])))
+        return SYS_E_INVALID;
+    return 0;
 }
 
 /* The boot space's slots, mapped: NULL when the map is refused. */
@@ -1873,7 +1898,10 @@ static int slot_root(uint32_t k) {
  * each, so that the roles are wired as a test run's are. The pool is
  * fresh, so each object is a new one, and the binary keeps it for its
  * cell's record (start_binary). */
-_Static_assert(ROOT_ROLES <= SYS_BOOT_BINARIES_MAX, "a root's roles are binaries of a line");
+/* The replicator and the AP profile both own port 2 and cannot coexist.
+ * Keep the six original role slots stable when booting older roots. */
+static const uint8_t root_slot_for_role[ROOT_ROLES] = { 0, 1, 2, 3, 4, 5, 2, 6 };
+_Static_assert(SYS_BOOT_BINARIES_MAX >= 7, "a desktop with the AP occupies seven slots");
 static void root_binaries(void) {
     if (slots_map() == NULL || !slot_root(root_slot)) {
         fail("the slot sv booted is not a root in the boot space");
@@ -1896,16 +1924,22 @@ static void root_binaries(void) {
             SAY(" is not in the binary cache\n");
             cell_exit(1);
         }
-        binaries[k].present = 1;
-        binaries[k].mem = objects[o].mem;
-        binaries[k].size = objects[o].size;
-        memcpy(binaries[k].path, root_labels[k], length(root_labels[k], 16) + 1);
-        binaries[k].object = (uint8_t)(o + 1);
+        uint32_t slot = root_slot_for_role[k];
+        binaries[slot].present = 1;
+        binaries[slot].mem = objects[o].mem;
+        binaries[slot].size = objects[o].size;
+        memcpy(binaries[slot].path, root_labels[k], length(root_labels[k], 16) + 1);
+        binaries[slot].object = (uint8_t)(o + 1);
         binary_count++;
-        memcpy(words + n, root_keys[k], length(root_keys[k], 16));
-        n += length(root_keys[k], 16);
-        words[n++] = (char)('0' + k);
+        const char* word = k == ROLE_GARDENAP ? "quic_client=" : root_keys[k];
+        memcpy(words + n, word, length(word, 16));
+        n += length(word, 16);
+        words[n++] = (char)('0' + slot);
         words[n++] = ' ';
+        if (k == ROLE_GARDENAP) {
+            memcpy(words + n, "peer=6 ", 7);
+            n += 7;
+        }
     }
     SAY("init: a root from slot ");
     put_u64(root_slot);

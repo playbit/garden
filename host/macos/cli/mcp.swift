@@ -344,6 +344,8 @@ let tools: [Tool] = [
          properties: ["sv": prop("string", "the sv: _build/sv, or a hash"), "init": prop("string", "init: _build/apps/init.bin, or a hash"),
                       "compositor": prop("string", "the compositor's binary or hash"), "gateway": prop("string", "the gateway's binary or hash"),
                       "replicator": prop("string", "the replicator's binary or hash"),
+                      "quic": prop("string", "the QUIC provider binary or hash"),
+                      "gardenap": prop("string", "the Garden AP client binary or hash"),
                       "source": prop("string", "the source cell's binary or hash"),
                       "gpu": prop("string", "the GPU cell's binary or hash"),
                       "home": prop("string", "the home's binary or hash; it needs a compositor")],
@@ -1176,7 +1178,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw RPCError(-32602, "sv, init and gateway")
         }
         var roles: [(key: String, binary: String)] = []
-        for k in ["compositor", "gateway", "replicator", "source", "gpu", "home"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
+        for k in ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
         let r = try stage(try connection(try a.instance), sv: sv, initBinary: initBinary, roles: roles)
         return ToolResult(lines: r.trial.lines + ["staged the root \(r.trial.root) in \(r.us) us"], structured: ["root": r.trial.root])
     case "garden_src":

@@ -486,13 +486,13 @@ int boot_root_restarts(void) {
     return root_slot == SYS_BOOT_SLOT_CURRENT && !root_by_system && root_fallback;
 }
 
-int boot_root_gpu(void) {
+int boot_root_role(const char* word, uint32_t len) {
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
     if (root_slot < 0 || s->line_len >= SYS_BOOT_LINE_MAX) {
         sv_die("bug: a root's line in a test run, or one slot_check let past");
     }
-    for (uint32_t i = 0; i + 4 <= s->line_len; i++) { /* Bound: the line */
-        if ((i == 0 || s->line[i - 1] == ' ') && memcmp(s->line + i, "gpu=", 4) == 0) {
+    for (uint32_t i = 0; i + len <= s->line_len; i++) { /* Bound: the line */
+        if ((i == 0 || s->line[i - 1] == ' ') && memcmp(s->line + i, word, len) == 0) {
             return 1;
         }
     }

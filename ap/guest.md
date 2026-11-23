@@ -8,7 +8,8 @@ messages. It speaks [garden-ap/1](protocol.md) over the
 
 ```mermaid
 flowchart LR
-  M[Mac profile unlock key] -->|Local input port| A[Garden AP cell]
+  M[Mac runner] -->|Profile unlock key and requested paste| A[Garden AP cell]
+  A -->|Focused Home field paste request| M
   V[Encrypted record on guest disk] --> A
   S[Source owner and Pong codec] <-->|Local Channel| A
   A <-->|Authenticated stream| Q[QUIC cell]
@@ -83,13 +84,69 @@ The binary, source graph and kernel command line contain no account secret.
 A host process able to control this VM or read both the disk and its
 unlock key can access the credential.
 
-For this VM adapter the encrypted object is 80 bytes. It contains a
+The standalone Mac app creates a mode-0600 unlock key in its own profile.
+The AP cell unlocks offline and accepts DNS updates on the profile port.
+If a restored disk has lost its host unlock key, Home opens signed out. A
+new sign-in must prove the Playbit key and be confirmed before the cell
+replaces the old encrypted credential. A canceled or refused sign-in leaves
+that credential recoverable with the original host key.
+Only Home and the AP cell receive the account Channel. Home submits a
+generation with each attempt. The AP cell offers a confirmed identity after
+WELCOME and saves it only on confirmation of the same pending generation.
+Cancel retires that offer. Sign out empties the credential root and retires
+the sharing conversation. Local source, installed versions and pins belong
+to the source owner.
+
+The original CLI enrollment object is 80 bytes. It contains a
 32-byte random enrollment salt followed by AES-256-GCM ciphertext and
 tag over the 16-byte account ID and 16-byte account secret. Its encryption
 key is HMAC-SHA256(host unlock key, salt). Each newly sealed record gets
 a fresh salt. The nonce is 11 zero bytes followed by 01 and the associated
-data is the ASCII string `garden.ap.profile.v1`. An existing authenticated
-record accepts only its enrolled account and secret.
+data is the ASCII string `garden.ap.profile.v1`. A Home enrollment appends the
+authenticated display label to the plaintext. The cell derives its salt by
+HMAC with the unlock key over the domain `garden.ap.profile.salt.v1`, the
+fresh WELCOME peer ID and the complete plaintext. CLI reprovisioning of
+an existing record requires the enrolled account and secret.
+
+```mermaid
+sequenceDiagram
+    participant Home
+    participant Account as Garden AP cell
+    participant Relay as Garden relay
+    participant Directory as Account authority
+    Home->>Account: Email, account key, attempt
+    Account->>Relay: IdentifyEmail
+    Relay-->>Account: Fresh challenge
+    Account->>Relay: Signed proof
+    Relay->>Directory: Resolve email and read verifier and status
+    Directory-->>Relay: Account ID, current public key and status
+    Relay->>Relay: Verify signed email challenge
+    Relay-->>Account: Welcome, canonical ID and display label
+    Account-->>Home: Offer for this attempt
+    Home->>Account: Confirm current attempt
+    Account->>Account: Commit encrypted credential
+    Account-->>Home: Display identity
+```
+
+The standalone runner delivers the unlock key on console port 6. With Home
+present, init also gives the AP cell send access to this port. Command-V
+follows keyboard focus through the compositor. An editable Home account
+field sends its 8-byte request ID back through the AP. The runner reads the
+clipboard once for a recent Command-V in the active window and returns
+the ID and up to 254 UTF-8 bytes. Home accepts the matching response while
+the original field is still editing. The key field accepts printable ASCII.
+A named VM keeps a network device across staged-root restarts, and init
+grants the UDP endpoint to a root that names a QUIC provider.
+The supervisor opens it only for a root that names Garden AP. A replicator
+uses port 2 and cannot receive these records.
+
+The Home acceptance boots a real desktop with a local relay and disposable
+identities. It exercises the form, interrupted admission, retry, local
+persistence and a second sign-in.
+
+```sh
+python3 tools/sharing/test-home-signin.py --host "$(ipconfig getifaddr en0)"
+```
 
 Garden's planned vault occupies a dedicated disk partition or segment.
 On hardware, Garden prompts locally and derives the vault unlock key from

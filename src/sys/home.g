@@ -55,7 +55,14 @@ fn main = {
     data.machines[0] = data.Machine { here = true }
     data.add (ref data.machines[0].name) "This instance"
     data.nmachines = 1
-    serve (ref w) (ref g)
+    if let a = h.account then {
+      var owner = a
+      let tx, rx = channel std.scene.Msg
+      let watch = go accountreplies (clone owner.inbox) tx
+      serve (ref w) (ref g) (clone owner.out) rx
+    }
+    let idle, unused = channel std.scene.Msg
+    serve (ref w) (ref g) idle unused
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
   data.begin ()
@@ -71,12 +78,25 @@ fn main = {
   }
 }
 
+-- A closed channel does not wake a select. Forward EOF as an empty reply
+-- so loss of the AP also releases a dialog waiting for its final receipt.
+fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
+  for packet in inbox { if !send out packet then return }
+  let ended = send out (copy "")
+}
+
 -- The loop with a gateway: the requests that wait sent, then the window
 -- described when it is due, else the next message, the compositor's or
 -- the gateway's, whichever comes first.
-fn serve w ref std.ui.Window, g ref std.gateway.Gateway = {
+fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg = {
   var frames = 0
   loop {
+    if signin.command.len > 0 then {
+      let sent = send accountout (copy signin.command[0..signin.command.len])
+      for i in 0..signin.command.len { signin.command[i] = 0 }
+      trim signin.command
+      if !sent then signin.disconnected ()
+    }
     real.pump g
     if std.ui.due () then {
       std.ui.frame w { screen () }
@@ -87,6 +107,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway = {
       select {
         recv w.inbox m => std.ui.handle m
         recv g.inbox a => real.take g a
+        recv inbox reply => signin.reply reply
       }
     }
   }
@@ -115,6 +136,9 @@ fn opened -> std.gateway.Home = {
 -- for that or by its toggle, no field has the keys: they are the
 -- browser's.
 fn screen = {
+  let modal = signin.dialog
+  let buffered = std.ui.keyn
+  if modal then std.ui.keyn = 0
   data.wantthreads ()
   data.landings ()
   reread ()
@@ -141,7 +165,11 @@ fn screen = {
   if pw > 0 then panel.view pw
   std.ui.close ()
   std.ui.close ()
-  keys ()
+  if modal then {
+    std.ui.keyn = buffered
+    keywish = HOMEKEYS
+    signin.view ()
+  } else keys ()
 }
 
 -- ---- The keys ----
@@ -252,13 +280,17 @@ fn topbar sw int, mw int, pw int = {
     std.ui.open std.ui.Box { row = true, w = sw, h = std.ui.FILL, across = std.ui.Center }
     if toggler 1 false then flipside ()
     std.ui.open std.ui.Box { w = std.ui.FILL }
-    std.ui.cut (if data.live then "Garden" else "Anne's Garden") look.ONCHROME std.ui.Start
+    if data.live then signin.control () else std.ui.cut "Anne's Garden" look.ONCHROME std.ui.Start
     std.ui.close ()
     arrows ()
     std.ui.box std.ui.Box { w = 24 }
     std.ui.close ()
   } else {
     if toggler 1 true then flipside ()
+    if data.live then {
+      left = left + signin.width ()
+      signin.control ()
+    }
     arrows ()
     std.ui.box std.ui.Box { w = 5 }
   }

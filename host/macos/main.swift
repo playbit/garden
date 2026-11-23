@@ -355,7 +355,15 @@ do {
             fileHandleForWriting: bridge.fromGuest.fileHandleForWriting)
         consoleDevice.ports[1] = port
     }
-    if let path = peerPath {
+    if standalone != nil {
+        let port = VZVirtioConsolePortConfiguration()
+        port.name = "garden-account"
+        let input = Pipe(), requests = Pipe()
+        port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: input.fileHandleForReading,
+                                                           fileHandleForWriting: requests.fileHandleForWriting)
+        consoleDevice.ports[6] = port
+        startAccountProfile(input.fileHandleForWriting, requests: requests.fileHandleForReading)
+    } else if let path = peerPath {
         let bridge = PortBridge(label: "peer", path: path)
         peer = bridge
         let port = VZVirtioConsolePortConfiguration()
@@ -385,18 +393,6 @@ let BTN_LEFT: UInt16 = 0x110, BTN_RIGHT: UInt16 = 0x111, BTN_MIDDLE: UInt16 = 0x
 let REL_HWHEEL: UInt16 = 6, REL_WHEEL: UInt16 = 8
 let ABS_X: UInt16 = 0, ABS_Y: UInt16 = 1
 let axisMax = 32767.0
-
-// The Mac's virtual key codes of a US keyboard to the kernel's KEY_* numbers.
-let keyCodes: [UInt16: UInt16] = [
-    0: 30, 1: 31, 2: 32, 3: 33, 4: 35, 5: 34, 6: 44, 7: 45, 8: 46, 9: 47, 11: 48, 12: 16, 13: 17,
-    14: 18, 15: 19, 16: 21, 17: 20, 18: 2, 19: 3, 20: 4, 21: 5, 22: 7, 23: 6, 24: 13, 25: 10,
-    26: 8, 27: 12, 28: 9, 29: 11, 30: 27, 31: 24, 32: 22, 33: 26, 34: 23, 35: 25, 36: 28, 37: 38,
-    38: 36, 39: 40, 40: 37, 41: 39, 42: 43, 43: 51, 44: 53, 45: 49, 46: 50, 47: 52, 48: 15, 49: 57,
-    50: 41, 51: 14, 53: 1, 54: 126, 55: 125, 56: 42, 57: 58, 58: 56, 59: 29, 60: 54, 61: 100,
-    62: 97, 96: 63, 97: 64, 98: 65, 99: 61, 100: 66, 101: 67, 103: 87, 109: 68, 111: 88, 115: 102,
-    116: 104, 117: 111, 118: 62, 119: 107, 120: 60, 121: 109, 122: 59, 123: 105, 124: 106,
-    125: 108, 126: 103,
-]
 
 // The peer port's bridge (docs/kvts.md 5): a Unix socket that garden link
 // connects to, one connection at a time, and a pipe each way to the port.
@@ -810,11 +806,10 @@ final class EventView: NSView {
     // sent and whose release it was not yet, and for each modifier that
     // is down the code of the key that was said for it, the left one or
     // the right. Caps Lock is in neither: it is a state, not a held key.
-    var held = Set<UInt16>()
+    var keys = GuestKeys(standalone: standalone != nil)
     var modifierKey = [UInt: UInt16]()
     var wheelRest = 0.0 // of a pixel, from a trackpad's fractions
     var hwheelRest = 0.0
-    var unmapped = 0
 
     init(frame: NSRect, writer: Int32) {
         self.writer = writer
@@ -972,38 +967,24 @@ final class EventView: NSView {
         if hpixels != 0 { record(EV_REL, REL_HWHEEL, Int32(hpixels)) }
         syn()
     }
-    func key(_ event: NSEvent, _ down: Bool) {
-        guard let code = keyCodes[event.keyCode] else {
-            unmapped += 1
-            return
-        }
-        // The Mac's repeat of a held key, at the person's rate, is the
-        // record's repeat, 2, of a key the guest has down.
-        if down && event.isARepeat {
-            if held.contains(code) {
-                record(EV_KEY, code, 2)
-                syn()
-            }
-            return
-        }
-        // A press is always said. A release is said only of what the
-        // guest has down: one whose press it never saw, as the menu's
-        // shortcut's, or that was released for it already (released), is
-        // nothing to it.
-        if down {
-            // The modifiers as the event has them, first: one that was
-            // held while the window had lost the keyboard is up for the
-            // guest, and is held for this key.
+    func key(_ event: NSEvent) {
+        guard let (code, value) = keys.update(event) else { return }
+        if event.type == .keyDown && !event.isARepeat {
             modifiers(event.modifierFlags, key: event.keyCode)
-            held.insert(code)
-        } else if held.remove(code) == nil {
-            return
         }
-        record(EV_KEY, code, down ? 1 : 0)
+        record(EV_KEY, code, value)
         syn()
     }
-    override func keyDown(with event: NSEvent) { key(event, true) }
-    override func keyUp(with event: NSEvent) { key(event, false) }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if standalone != nil, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
+            armAccountPaste(in: window)
+            key(event) // the compositor delivers the logical shortcut to the focused guest
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+    override func keyDown(with event: NSEvent) { key(event) }
+    override func keyUp(with event: NSEvent) { key(event) }
     // The Mac's keys of each modifier, the left one first, which is said
     // when the event's own key is not one of them.
     static let modifiers: [(NSEvent.ModifierFlags, [UInt16])] = [
@@ -1052,11 +1033,11 @@ final class EventView: NSView {
     }
     @objc func released(_ notification: Notification) {
         hide(false) // the Mac's pointer is the person's again
-        for code in (Array(held) + Array(modifierKey.values)).sorted() { // Bound: the keys of a keyboard
+        disarmAccountPaste(in: window)
+        for code in keys.releaseAll().union(modifierKey.values).sorted() { // Bound: the keys of a keyboard
             record(EV_KEY, code, 0)
             syn()
         }
-        held.removeAll()
         modifierKey.removeAll()
         flags.formIntersection(.capsLock)
     }

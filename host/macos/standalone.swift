@@ -339,7 +339,7 @@ func standaloneArguments() -> [String]? {
     }
     return [
         CommandLine.arguments[0], resources + "/Image", resources + "/initramfs.cpio", standaloneLine, "2048", "4",
-        "disk=" + home + "/disk.img", "display=1", "gpu=1", "agent=" + home + "/garden.sock", "service=1",
+        "disk=" + home + "/disk.img", "network=1", "display=1", "gpu=1", "agent=" + home + "/garden.sock", "service=1",
         "pid=" + home + "/garden.pid",
     ]
 }

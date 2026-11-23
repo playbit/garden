@@ -475,7 +475,13 @@ ifeq ($(MACOS),)
 build:
 	@echo "Makefile: not macOS: skipping _build/initramfs.cpio and _build/Garden.app"
 else
-build: _build/initramfs.cpio _build/loader.cpio _build/Garden.app.ok _build/vzrun _build/garden _build/store.img
+build: _build/initramfs.cpio _build/loader.cpio _build/Garden.app.ok _build/vzrun _build/garden _build/store.img _build/paste-shortcut.ok
+
+_build/paste-shortcut.ok: host/macos/keyboard.swift tests/macos/paste-shortcut.swift
+	@mkdir -p _build
+	@swiftc -warnings-as-errors $^ -o _build/paste-shortcut
+	@_build/paste-shortcut
+	@touch $@
 
 # The kernel, and the initramfs writer with it, are linux/build.sh's: the one
 # script that knows about the kernel (docs/m1.md 1.1). It runs GNU make 4 of

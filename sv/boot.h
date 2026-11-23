@@ -51,11 +51,9 @@ void boot_root_say(void);
  * when the slot was chosen. With no root in good a restart would reach
  * nothing else. */
 int boot_root_restarts(void);
-/* Whether the booted slot's line has a word that begins gpu=: a root
- * that names a GPU cell, for which sv opens the GPU port and makes the
- * ring (docs/m7.md 4). The one look sv takes at the line; init parses
- * it. */
-int boot_root_gpu(void);
+/* Check a role prefix on a word boundary before granting the selected root
+ * its GPU ring or UDP port. Init parses and validates the whole line. */
+int boot_root_role(const char* word, uint32_t len);
 /* The run is over and the store flushed: sv executes its own file with no
  * binary and the environment less the words of a test run, on the default
  * scheduling policy, and the next life boots the boot space. Powers off

@@ -1,0 +1,43 @@
+-- The private Home-to-account Channel. Every reply echoes the request generation.
+const BEGIN byte = 1
+
+const CANCEL byte = 2
+const CONFIRM byte = 3
+const SIGNOUT byte = 4
+const OFFER byte = 5
+const STATUS byte = 6
+const REFUSED byte = 7
+const OFFLINE byte = 8
+const PASTE byte = 9
+
+fn packet op byte, serial u64, body str -> arr byte = {
+  var bytes = buffer 300 byte
+  push bytes op
+  for i in 0..8 { push bytes (byte (serial >> u64 (i * 8) & 255)) }
+  for b in body { push bytes b }
+  copy bytes[0..bytes.len]
+}
+
+fn serial packet str -> u64 = {
+  var n = u64 0
+  for i in 0..8 { n = n | u64 packet[1 + i] << u64 (8 * i) }
+  n
+}
+
+fn seed text str -> opt arr 16 byte = {
+  if text.len != 23 || text[0] != 97 then return None
+  let alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+  var value = arr 16 byte
+  for b in text[1..23] {
+    var d = 0
+    while d < 58 && alphabet[d] != b { d = d + 1 }
+    if d == 58 then return None
+    for k in 0..16 {
+      let v = int value[15 - k] * 58 + d
+      value[15 - k] = byte (v % 256)
+      d = v / 256
+    }
+    if d != 0 then return None
+  }
+  Some value
+}

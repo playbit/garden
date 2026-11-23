@@ -1161,7 +1161,11 @@ without the padding. **The line** is words one space apart, each a role
 and the SHA-256 of the binary init starts for it, 64 lowercase hexadecimal
 digits: `compositor=`, `gateway=`, `replicator=`, `source=`, `gpu=`,
 `home=`, each at most once, the gateway required; the six with their
-hashes are 435 bytes. The binaries the line names live in the binary cache, above, whose
+hashes are 435 bytes. An AP desktop additionally names `quic=` and
+`gardenap=` together, with `source=` present. The QUIC provider occupies the
+replicator slot and Garden AP takes slot 6. A root may use either the AP
+profile port or the replicator peer port. Earlier roots keep their slot
+numbers and hashes. The binaries the line names live in the binary cache, above, whose
 collection keeps every hash a slot names, and deletes nothing when it
 cannot read a slot whole. `gpu=` came after the other
 four, with no new version: a line without it is read as before, an init

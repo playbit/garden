@@ -81,13 +81,13 @@ int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]) {
     return -1;
 }
 
-int port_open(uint32_t which) {
+static int open_node(uint32_t which, uint32_t node) {
     struct port* p = port_at(which);
     if (p->open) {
         sv_die("bug: a port opened twice");
     }
     char    path[PORT_NODE_SIZE];
-    int64_t r = port_node_open(1 + which, LINUX_O_RDWR, path);
+    int64_t r = port_node_open(node, LINUX_O_RDWR, path);
     if (r < 0) {
         return 0;
     }
@@ -102,6 +102,14 @@ int port_open(uint32_t which) {
     print_str(SV_STDERR, port_names[which]);
     print_str(SV_STDERR, " port\n");
     return 1;
+}
+
+int port_open(uint32_t which) {
+    return open_node(which, 1 + which);
+}
+
+int port_open_account(void) {
+    return open_node(PORT_PEER, 6); /* dedicated standalone account port */
 }
 
 void port_bind(uint32_t which, uint32_t endpoint, uint32_t port_endpoint) {

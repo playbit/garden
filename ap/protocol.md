@@ -23,6 +23,9 @@ subscriptions.
 | 02 Challenge | AP → C | random nonce (32) |
 | 03 Proof | C → AP | Ed25519 signature (64) |
 | 04 Welcome | AP → C | fresh random nonzero peer ID (16) |
+| 05 IdentifyEmail | C → AP | normalized email (1–254) |
+| 06 Identity | AP → C | canonical account ID (16), display label (1–254) |
+| 07 Denied | AP → C | empty |
 | 10 Join | C → AP | topic (32) |
 | 11 Snapshot | AP → C | zero or more (peer ID 16, account ID 16) pairs |
 | 12 Present | AP → C | peer ID (16), account ID (16) |
@@ -51,8 +54,35 @@ Verify under the active account key. Reject wrong, inactive or absent keys
 with the same application close 2. One authentication attempt, with a
 10-second deadline including stream opening, consumes the challenge. Welcome
 binds the account to this peer for this connection. Reconnecting always
-requires a fresh challenge. The server expires admission at the earlier of the account authority deadline and five minutes
-(close 5). The client retains its own account key.
+requires a fresh challenge. The AP closes the connection with code 5 if admission expires or is revoked.
+The client retains its own account key.
+
+### Reconnecting to a shared topic
+
+Home remembers the signed-in account locally. When a publisher or fetcher
+reconnects, it opens a single stream and presents the canonical account ID from its profile.
+
+```mermaid
+sequenceDiagram
+    participant G as Garden
+    participant R as Garden AP
+    participant D as Account authority
+    G->>R: QUIC and TLS handshake
+    R-->>G: Verified server flight
+    G->>R: Identify (saved account ID)
+    R-->>G: Challenge (fresh nonce)
+    G->>R: Proof (signature)
+    R->>D: Read current public key and status
+    D-->>R: Account records
+    R-->>G: Welcome (new peer ID)
+    G->>R: Join (topic)
+    R-->>G: Snapshot (current peers)
+```
+
+On a path without loss or QUIC Retry, budget one client–AP round trip for
+the handshake, two for authentication, and one for joining. Stream opening
+adds no network exchange. The database read runs inside the Proof/Welcome
+exchange. While the connection stays open the relay refreshes status itself.
 
 ## Membership and routing
 
@@ -124,3 +154,20 @@ The fixed [v1 examples](testdata/v1.json) include all prefixes, a login
 transcript and signature, a join cut, both routes and authenticated ciphertext.
 Their [Node generator](testdata/vectors.mjs) runs independently of the Go
 client and service.
+
+## Sign in from Home
+
+An email sign-in uses IdentifyEmail (05) in place of Identify. Its body is
+the normalized Playbit email (1–254 UTF-8 bytes, folding ASCII A–Z to a–z).
+The relay issues
+the same Challenge for every well-formed email. The client signs
+`"garden.ap.email.v1" || 00 || verified DNS name || 00 || email || 00 || nonce`
+with the existing account signing key and sends Proof. On success the ordinary
+Welcome is followed by Identity (06), the canonical 16-byte account ID and
+1–254 bytes of display name or the confirmed email. Unknown email, wrong key
+and expired or missing verifier all receive Denied (07, empty). A stream loss
+before both success frames leaves the profile untouched. No topic is joined.
+
+The AP verifies the signed challenge against the current account key. It closes
+active sessions with code 5 if the key is revoked, changes, or can no longer be
+verified. Reconnecting requires proof of a fresh challenge.
