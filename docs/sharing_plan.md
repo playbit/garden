@@ -1,111 +1,125 @@
 # Implementing Garden sharing
 
-This step of milestone 13 succeeds when two people sign in with their Playbit accounts,
-one sends the source hash of Pong's main function, and the other adds and
-runs that exact program in Garden. The immutable references and offline
-compiler fixture shipped together. The direct-link track now supplies the
-transfer frames for AP integration. [PR #269](https://github.com/rsms/garden/pull/269) ·
+The next milestone 13 acceptance test is **paste a hash on a clean Mac and play
+Clicker**. The friend receives a zip and the source hash of one G function.
+Garden supplies the compiler, the other Garden supplies missing source, and
+Home takes the friend from that hash to a running compositor client.
 [Sharing design](sharing.md) · [Project milestones](project.md#6-milestones-after-m0)
 
-| Track and kick-off prompt | First peer or test double | Deliverable for integration |
+## First acceptance test
+
+1. Build the release zip. On the author's Garden, change Clicker's on-colour
+   to a distinctive value **after** packaging. Commit the edit, select
+   `tests.clicker.main` in Home and choose Share. Home publishes that exact
+   revision and copies its full 64-hex **source hash** to the macOS clipboard.
+   Keep the author online and publishing it. The AP relays between peers.
+2. Give a friend that hash and the signed, notarized, stapled Garden app in
+   `Garden.zip`. Use a physical Apple silicon Mac running a supported macOS
+   with a fresh Garden profile, stock system tools and no developer checkout,
+   external SDK, Xcode, Command Line Tools or Homebrew. Open the downloaded
+   app normally through Gatekeeper. Home must work while signed out.
+3. From the macOS clipboard, paste the raw hash into **Add by hash**. Show
+   the hash and offer **Cancel** or **Add**. On confirmation, use the optional
+   Playbit sign-in flow if the fetch needs it and resume the same request.
+   Use a distinct recipient account admitted by the public Garden AP. An
+   operator-provisioned profile can exercise the transport during development.
+   The friend must be able to use their ordinary account through Home.
+4. Show progress while Garden fetches, verifies and pins the missing source,
+   builds the exact function with its bundled SDK and opens Clicker. Click a
+   rectangle and see the author's colour and the updated “clicked” line.
+   Stock Clicker runs for about four seconds. Let the friend reopen the pin.
+5. Record the pasted hash, the recipient's initial cache miss, a nonzero
+   verified transfer, the local build and the visible result. Disconnect the
+   author, reboot the recipient offline and play that same version again.
+   Adding the same hash twice should leave one pin. The recipient's existing
+   source ref must still point to its original revision.
+
+Use the same zip on the sender and recipient when qualifying the release.
+The starter disk already imports `src/`, including Clicker. The sender-only
+edit and a fresh binary cache exercise both the network and the compiler.
+The friend's steps are Finder and Home actions. The test operator may use
+the CLI to observe transfer counts and inspect pins.
+[Clicker](../src/tests/clicker.g) · [Transfer status and pinned builds](running.md#share-a-program-between-two-gardens)
+
+## Two parallel changes
+
+| Effort | What it delivers | How it can start today |
 | --- | --- | --- |
-| [Pong over garden link (implemented)](running.md#share-a-program-between-two-gardens) | Two named Gardens connected by the existing byte relay | A verified, resumable source transfer and offline launch |
-| Garden access point | A local Garden AP and two host QUIC clients with test identities | An independently deployable relay, a public protocol and an AP client tested against it |
-| [The quic cell](../tools/sharing/quic.md) | A guest client and a standard host QUIC echo server | A certificate-verified, capability-based stream service, followed by its G implementation |
+| [Bundled compiler](../tools/sharing/bundled-compiler.md) | Garden.app builds a verified source closure offline on a clean Mac. | Exercise the existing `garden run HASH client` and release SDK with a locally installed pin. |
+| [Share and Add in Home](../tools/sharing/home-share-add.md) | The author copies a published hash. The friend pastes it, confirms and plays the pinned app. | Drive the existing source service and host build path on two development profiles. Integrate the optional sign-in work at its Home entry point. |
 
 ```mermaid
 flowchart LR
-  A["Pong over garden link"] --> J["Run the same transfer through the Garden AP"]
-  B["Garden AP and two host clients"] --> J
-  C["Temporary QUIC cell and echo server"] --> J
-  C --> G["G QUIC cell passes the same stream tests"]
-  J --> X["Repeat two-account Pong acceptance with G"]
-  G --> X
+    A["Author chooses Share"] --> P["Source owner publishes the function hash"]
+    P -->|missing objects via Garden AP| I["Recipient verifies and pins the closure"]
+    H["Friend pastes hash and chooses Add"] --> I
+    I --> R["Run the installed hash as a compositor client"]
+    C["Compiler bundled in Garden.app"] --> R
+    R --> T["Friend clicks and sees the author's colour"]
 ```
 
-## Interfaces the three efforts share
+**Compiler.** Keep the G frontend and build on the Mac for this milestone.
+Package a small arm64 macOS helper for the AArch64 freestanding cell target,
+matching Clang resource headers and Garden's existing runtime objects and
+linker script. Pin the newest stable upstream LLVM release at implementation
+start. On 2026-11-22 that is **23.1.6**. Use one release for Clang, LLVM and
+LLD. The release build and bundled SDK must agree byte for byte on Home and
+the persistent counter. Keep the existing entry-point and flat-binary checks.
+Measure the helper, the zip delta and a cold Clicker build. The Linux guest
+can keep its current image, authority and build interface.
+[Upstream release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.6) · [SDK packaging](../host/macos/package.sh) · [Longer-term G2 build port](source_plan.md#g2-building-through-the-host)
 
-- The Pong track owns the peer transfer records. Its engine consumes and
-  emits bounded frames for one ordered, duplex conversation. The link driver
-  frames the byte stream. The AP client carries the same records in directed
-  encrypted messages, splitting and reassembling bounded fragments when
-  necessary. A lost conversation terminates the attempt. Resume starts a new
-  inventory. Use the [v1 frame contract and fixture](source-pack.md).
-- The AP track owns the public AP wire format and the peer envelope.
-  Specify the ALPN/version, limits, order within a conversation, membership
-  snapshot boundary and explicit gap behavior. Supply independent host
-  test vectors for routing, source-hash topic derivation and encryption.
-  The host client can replay the Pong frame fixture.
-- The QUIC track owns UDP access and the cell's connection and stream
-  interface. Its first PR records the observable stream contract and tests
-  it against an ordinary echo peer. The AP client can use a host QUIC library
-  until the guest endpoint is ready. Keep the transport fixtures usable by
-  both the temporary cell and G.
+**Home.** Use the source owner's existing publish, add, status and pin
+semantics. Ask Home's existing host Run service to build and start the
+installed hash as a client. Keep useful progress visible while waiting for a
+publisher, fetching or building. Show failures with a way to retry. A
+locally installed hash should open offline. Keep clipboard access tied to
+the person's Copy or Paste action. The optional sign-in effort owns account
+admission integration, credentials and starting the AP and QUIC roles in
+the packaged system. Reuse that work and coordinate package edits. The
+Home agent owns the combined clean-Mac run once its dependencies land.
+[Home](home.md) · [Source transfer](source-pack.md) · [Guest AP client](../ap/guest.md)
 
-## Pong over garden link
+## What already works
 
-The [two-instance acceptance](../tools/sharing/test-pong.py) exercises
-a byte-stream cut, resume, reuse across edits, restart, offline launch,
-pin removal and collection. The [frame contract](source-pack.md) is the
-integration surface for the AP client. Builds use the verified source
-function name and the Mac SDK until the dedicated G2 compiler lands.
+- The source owner transfers a function and its immutable dependencies over
+  `garden link` or over the Garden AP. It verifies objects, resumes an
+  interrupted inventory, pins the completed closure and can export it for
+  an offline build. The two-version Pong fixture checks return values and
+  cache reuse. Clicker supplies the interactive test above.
+  [Link fixture](../tools/sharing/test-pong.py) · [Frame contract](source-pack.md)
+- Two independently enrolled Testing accounts have fetched and run pinned
+  programs through the public AP endpoint with both QUIC providers. The AP
+  holds no copy for an offline publisher. An instance currently selects one
+  active source topic at a time. The separate sign-in branch reports an
+  ordinary Playbit account signing in from a fresh Garden.app through the
+  deployed relay. The remaining test here combines that flow with Share,
+  Add and the bundled compiler in the same release.
+  [AP fixture](../tools/sharing/test-ap.py)
 
-## Garden access point
+## After paste works
 
-1. Implement a local Garden-owned AP with a standard server QUIC library.
-   Write the public wire specification and a small host client alongside it.
-   With two distinct fixture accounts, exercise authentication, join,
-   presence, fan-out, a directed reply and encrypted payloads. Force a slow
-   reader and a server restart. Check bounded memory and successful rejoin.
-2. Implement the production account verifier against the supported Playbit
-   identity lookup. Exercise challenge replay, wrong account, revoked
-   credentials and the supported sign-in flow with two test accounts.
-3. When the cell stream interface is available, the AP track owns the
-   Garden-side AP client and the adapter for the Pong transfer. Run two
-   Gardens through the relay. AP restart should cost a reconnect and a
-   new inventory. The acceptor's pins and verified cache survive.
+Deliver `https://garden.playbit.app/s#HASH` as a macOS universal link. Configure
+the app entitlement and the domain association, then route both cold launch
+and an already-running Garden into the same Add confirmation. Check Cancel,
+sign-in/resume and successful launch with an actual link delivered to a
+friend. The raw hash remains usable from the clipboard.
+
+Later milestones cover per-store subscriptions, live records and snapshot
+catch-up through KV merge. Exercise subscription during a write, duplicates,
+gaps and concurrent offline edits, then compare final roots on reconnect.
+Published symbols, boot by a system root and range-readable blobs have their
+own acceptance criteria.
+[Source milestones](source_plan.md#sharing-and-boot-from-a-source-root) · [Blobs](blobs.md)
 
 ## The quic cell and the G replacement
 
-1. Expose bounded UDP send/receive with datagram boundaries and peer
-   addresses. Check kernel configuration, Mac guest networking, timers,
-   entropy and certificate trust. Give only the transport cell the required
-   capabilities. Exercise one bidirectional echo stream with a real host
-   QUIC server. Pin and record the temporary library, TLS backend, licenses
-   and freestanding build cost.
-2. Drive the cell through its public interface. Test simultaneous streams,
-   receive/send backpressure, half-close, reset, connection loss, peer
-   certificate rejection and cleanup when a client exits. Capture memory
-   bounds and useful throughput. Hand the AP track a working stream client
-   and a reproducible echo test.
-3. **Replace the provider behind the same interface.** Drive the G
-   transport with packet input, time and simulated loss independent of the
-   cell harness. Implement handshake and packet protection, acknowledgements,
-   loss recovery and congestion control, then stream delivery and flow
-   control. Use RFC vectors, loss/reorder traces and an independent QUIC
-   endpoint throughout. Run the identical caller tests against each
-   provider during development. Verify certificate failures as well as
-   successful connections. Account for any temporary TLS/crypto dependency
-   in the G cutover.
-4. Ship G when the same AP client can sign in, fetch and resume Pong and
-   pass the agreed memory and throughput budgets through it. Remove the
-   temporary C provider, its guest TLS/crypto backend, build rules and
-   exception in AGENTS.md together. The host AP and interoperability test
-   server have independent implementations and release cycles.
-
-## Integration and subsequent work
-
-Start with the temporary cell as soon as the three track deliverables meet.
-Use two different Playbit accounts and two separate Garden profiles.
-Communicate only the full main source hash. Interrupt a directed pack,
-reconnect, finish Add, disconnect the author, reboot the recipient and run
-both versions offline. Verify the AP can report routing and presence while
-its captured application payloads reveal neither the root hash nor source
-text. Repeat with the G provider and the same public wire fixtures.
-
-A subsequent milestone adds a per-store subscription, live committed records
-and snapshot catch-up through the existing KV merge path. Test subscribe
-during a write, duplicate delivery, a gap and concurrent offline edits,
-and compare final roots after reconnect. Published symbols, system boot by
-root and large range-readable blobs retain their own acceptance criteria.
-[Source milestones](source_plan.md#sharing-and-boot-from-a-source-root) · [Blob design questions](blobs.md)
+Both the temporary C provider and `sys.quic.main` speak the caller's stream
+interface. Keep the RFC vectors, independent echo peer, certificate rejection,
+backpressure, stream cleanup and reconnect tests usable during cutover. The
+native measurements already meet the memory and throughput budgets. Repeat
+those checks, the two-account AP transfer, interrupted fetch and offline
+relaunch on the release candidate. After qualification, retire the guest C
+provider, its TLS/crypto dependencies, build rules and the AGENTS.md exception
+together.
+[Stream interface and cutover criteria](quic.md) · [Native measurements](measurements/quic-native.md)
