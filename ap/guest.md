@@ -38,7 +38,7 @@ request QUIC connections. It gives UDP to the transport cell.
 ```sh
 _build/garden boot -n alice offscreen=1 service=0 gateway=0 source=1 quic=2 quic_client=3 peer=3 \
   _build/apps/gateway.bin _build/apps/source.bin _build/apps/quic.bin _build/apps/gardenap.g.bin
-node host/macos/profile.mjs _build/alice.peer.sock \
+node host/macos/profile.mjs _build/alice.account \
   "$PRIVATE_DIR/alice.unlock" "$ACCOUNT_ID_HEX" "$PRIVATE_SEED_FILE"
 ```
 
@@ -70,7 +70,7 @@ peers receive a directed REFUSED. Membership changes, stream loss, relay
 restart or an unavailable destination terminate that conversation. After
 rejoining, an outstanding Add starts a fresh inventory from the verified
 objects in the recipient's store. Three consecutive unsuccessful admissions
-mark an outstanding Add as failed and return the adapter to waiting for
+mark an outstanding Publish or Add as failed and return the adapter to waiting for
 the next Publish or Add. A locked profile accepts another unlock attempt.
 The source store remains usable when the adapter closes.
 
@@ -137,8 +137,10 @@ the ID and up to 254 UTF-8 bytes. Home accepts the matching response while
 the original field is still editing. The key field accepts printable ASCII.
 A named VM keeps a network device across staged-root restarts, and init
 grants the UDP endpoint to a root that names a QUIC provider.
-The supervisor opens it only for a root that names Garden AP. A replicator
-uses port 2 and cannot receive these records.
+In a named VM, the supervisor opens port 6 when the root names Garden AP
+or the explicit boot assigns the peer port to the QUIC client. The named
+profile socket (`<name>.account`) supplies only that port. The raw peer
+socket (`<name>.peer.sock`) supplies only port 2, including across restarts.
 
 The Home acceptance boots a real desktop with a local relay and disposable
 identities. It exercises the form, interrupted admission, retry, local

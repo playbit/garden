@@ -23,6 +23,13 @@ fn request op byte, body str = {
   for b in std.account.packet op generation body { push command b }
 }
 
+fn requestpaste = {
+  pasteid = pasteid + 1
+  pasting = true
+  trim command
+  for b in std.account.packet std.account.PASTE pasteid "" { push command b }
+}
+
 fn close = {
   email = std.ui.Field { }
   key = std.ui.Field { }
@@ -191,10 +198,7 @@ fn view = {
     }
     if code == std.ui.KEY_ENTER then submit () else if !pending && name.len == 0 && error != Unconfirmed then {
       if available && code == 47 && std.ui.keymods[i] == std.scene.MOD_META then {
-        pasteid = pasteid + 1
-        pasting = true
-        trim command
-        for b in std.account.packet std.account.PASTE pasteid "" { push command b }
+        requestpaste ()
       } else if code == 15 then {
         pasting = false
         second = !second

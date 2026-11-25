@@ -60,9 +60,11 @@ static uint32_t     open_type;    /* its type, 0 for none */
 static int          serving;      /* a request is being served: the sinks are its answer's */
 static int          notice;       /* the replicator filled the store since the last meet */
 
-static int64_t                peer_port;
-static int                    ap_link, ap_pending;
-static uint64_t               closed_ap_port, ap_attempt;
+static int64_t  peer_port;
+static int      ap_link, ap_pending, status_watched;
+static uint64_t closed_ap_port, ap_attempt;
+static uint8_t  publish_root[32];
+static enum { PUB_NONE, PUB_WAITING, PUB_SERVING, PUB_FAILED } publication;
 static struct share_peer      peer;
 static struct share_stream    stream;
 static struct share_inventory closure;
@@ -221,6 +223,17 @@ static void sink_write(void* arg, const char* bytes, uint32_t len) {
 static struct out sink_out = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_OUT };
 static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 
+/* Each status read arms one wake. Changes before the next read coalesce.
+ * No reply object or capability accompanies this standalone word. */
+static void status_changed(void) {
+    if (status_watched) {
+        uint32_t kind = SOURCE_STATUS_CHANGED;
+        status_watched = 0;
+        if (cell_msg_send(gateway, &kind, sizeof kind, NULL, 0, 0) < 0)
+            fail("sharing status notification");
+    }
+}
+
 /* A stopped adapter ends its remote conversation. The source store, gateway
  * and installed programs stay available. CLOSED may already be in the CQ. */
 static void detach_ap(void) {
@@ -230,9 +243,12 @@ static void detach_ap(void) {
     if (cell_cap_drop(peer_port) != 0)
         fail("drop AP endpoint");
     peer_port = 0;
+    if (publication != PUB_NONE)
+        publication = PUB_FAILED;
     fetch_failed |= ap_pending || peer.fetching;
     ap_pending = credit = 0;
     peer.offering = peer.fetching = 0;
+    status_changed();
     SAY("source: AP endpoint closed\n");
 }
 
@@ -350,6 +366,8 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     }
     if (fetching && (previous != peer.objects || (ok && !peer.fetching && frame[1] == SHARE_END)))
         elapsed = (cell_ticks() - started) * 1000000 / cell_ticks_per_second();
+    if (fetching && (!peer.fetching || previous != peer.objects || bytes != peer.bytes))
+        status_changed();
     if (fetching && !peer.fetching) {
         ap_pending = 0;
         fetch_failed = !ok || frame[1] == SHARE_REFUSED;
@@ -408,7 +426,12 @@ static void ap_feed(const uint8_t* bytes, uint32_t size) {
             (void)send_ap(AP_RECORD, message + 1, SHARE_HEADER);
         }
     } else if ((message[0] == AP_READY || message[0] == AP_FAILED) && n == 9) {
-        if (ap_pending && !memcmp(&ap_attempt, message + 1, sizeof ap_attempt)) {
+        if (memcmp(&ap_attempt, message + 1, sizeof ap_attempt))
+            return;
+        status_changed();
+        if (publication != PUB_NONE) {
+            publication = message[0] == AP_READY ? PUB_SERVING : PUB_FAILED;
+        } else if (ap_pending) {
             if (message[0] == AP_READY) {
                 uint8_t root[32];
                 memcpy(root, peer.root, sizeof root);
@@ -422,6 +445,10 @@ static void ap_feed(const uint8_t* bytes, uint32_t size) {
             peer.fetching = 0;
         }
     } else if (message[0] == AP_GAP && n == 1) {
+        if (publication == PUB_SERVING) {
+            publication = PUB_WAITING;
+            status_changed();
+        }
         peer.offering = peer.fetching = 0;
     } else
         goto invalid;
@@ -522,6 +549,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_PUBLISH] = F_WHERE,
     [SOURCE_ADD] = F_WHERE,
     [SOURCE_STATUS] = F_WHERE,
+    [SOURCE_PREVIEW] = F_WHERE,
     [SOURCE_DROP] = F_WHERE,
     [SOURCE_PIN_TREE] = F_WHERE,
 };
@@ -690,15 +718,25 @@ static int shared_source(const struct source_request* q) {
     if (q->kind == SOURCE_PUBLISH) {
         if (share_pin(g, root, SHARE_PUBLISHED, &closure) != SHARE_OK)
             return 2;
+        memcpy(publish_root, root, 32);
+        publication = peer_port ? PUB_SERVING : PUB_FAILED;
         if (ap_link) {
+            uint8_t command[32 + sizeof ap_attempt];
             ap_pending = 0;
-            return send_ap(AP_PUBLISH, root, 32) ? 0 : 2;
+            publication = PUB_WAITING;
+            ap_attempt++;
+            memcpy(command, root, 32);
+            memcpy(command + 32, &ap_attempt, sizeof ap_attempt);
+            if (!send_ap(AP_PUBLISH, command, sizeof command))
+                publication = PUB_FAILED;
         }
         return 0;
     }
     if (q->kind == SOURCE_DROP) {
         if (!share_drop(&peer, root))
             return 2;
+        if (!memcmp(root, publish_root, 32))
+            publication = PUB_NONE;
         if (!memcmp(root, peer.root, 32))
             ap_pending = 0;
         if (ap_link && peer_port)
@@ -706,6 +744,7 @@ static int shared_source(const struct source_request* q) {
         return 0;
     }
     if (q->kind == SOURCE_ADD) {
+        publication = PUB_NONE;
         ap_pending = 0;
         peer.fetching = 0;
         peer.objects = peer.bytes = 0;
@@ -755,6 +794,7 @@ static int shared_source(const struct source_request* q) {
         return graph_end(g, 2);
     int installed = share_pinned(g, root, SHARE_INSTALLED);
     if (q->kind == SOURCE_STATUS) {
+        status_watched = 1;
         int         last = !memcmp(root, peer.root, 32);
         const char* state =
             installed                               ? "installed"
@@ -770,9 +810,22 @@ static int shared_source(const struct source_request* q) {
             last ? peer.objects : 0,
             last ? peer.bytes : 0,
             (unsigned long long)(last ? elapsed : 0));
+        if (publication != PUB_NONE && !memcmp(root, publish_root, 32))
+            out_put(
+                g->out,
+                publication == PUB_SERVING ? "serving\n"
+                : publication == PUB_WAITING
+                    ? "connecting\n"
+                    : "offline\n");
         return graph_end(g, 0);
     }
     char name[DEF_STR_MAX];
+    if (q->kind == SOURCE_PREVIEW) {
+        enum share_result result = share_walk(g, root, &closure, name);
+        if (result == SHARE_OK)
+            out_put(g->out, name);
+        return graph_end(g, result == SHARE_ERROR ? 2 : 0);
+    }
     if (!installed || share_walk(g, root, &closure, name) != SHARE_OK) {
         out_put(g->err, "source: no verified installed program at this hash\n");
         return graph_end(g, 2);
@@ -844,8 +897,10 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_ADD:
         case SOURCE_STATUS:
         case SOURCE_DROP:
-        case SOURCE_PIN_TREE: return shared_source(q);
-        case SOURCE_COLLECT:  {
+        case SOURCE_PREVIEW:
+        case SOURCE_PIN_TREE:  return shared_source(q);
+        case SOURCE_INSTALLED: return share_list_installed(g, &closure);
+        case SOURCE_COLLECT:   {
             uint32_t removed;
             if (!share_collect(g, &closure, &removed))
                 return 2;
@@ -869,6 +924,8 @@ static void serve(const struct source_request* q) {
     }
     serving = 0;
     answer_send(SOURCE_DONE, status);
+    if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_DROP)
+        status_changed();
 }
 
 /* ---- the refs meeting --------------------------------------------------- */

@@ -338,6 +338,7 @@ fn empty w int = {
     look.note "The source graph could not be read."
     std.ui.para (if data.rootproblem.len > 0 then data.rootproblem else "The gateway refused: is there a source cell on the line?") look.GREY
   }
+  sharing.addbutton ()
   std.ui.close ()
 }
 
@@ -368,6 +369,10 @@ const PAGESTOP int = 2900
 fn column level int = {
   let parent = if level == 0 then data.ROOT else path[level - 1]
   data.wantcolumn parent
+  if level == 0 && data.live then {
+    sharing.addbutton ()
+    std.ui.box std.ui.Box { h = 8 }
+  }
   var more = 0
   for e in 0..data.nentries {
     if data.entries[e].parent == parent then {
@@ -375,10 +380,6 @@ fn column level int = {
     }
   }
   if more > 0 then std.ui.text (look.num2 more " more, not shown") look.GREY
-  if level == 0 then {
-    std.ui.box std.ui.Box { h = 8 }
-    if look.button 99999 "Add by hash..." false then nothingyet ()
-  }
 }
 
 -- Entry e in the column of level: its kind's icon, its name and what
@@ -663,12 +664,24 @@ const LINEHEIGHT int = 16
 -- refers to it, and for a program and its main the cells that run it
 -- and Run. From the gateway a hash shows once it is known, and a
 -- namespace has none and no edges.
+global committed data.LoadState = data.Unasked
+
+global shareable bool = false
+
 fn inspector e int = {
   let entry = data.entries[e]
   let isfn = entry.kind == data.Function && entry.program.len > 0
   if entry.source.len > 0 || isfn then {
     std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16, pady = 16 }
-    if entry.source.len > 0 then look.kv "Source" (look.short entry.source) 72 look.BLACK
+    if data.live && look.ishex entry.source then {
+      look.kv "Source" (look.short (look.sourcehash entry.source)) 72 look.BLACK
+    } else if entry.source.len > 0 then look.kv "Source" (look.short entry.source) 72 look.BLACK
+    let work = data.hassession[current] && data.same data.listedat (data.sessionname current)
+    let runnable = data.live && entry.kind == data.Function && entry.sig.len == 0 && look.ishex entry.source
+    if runnable && work && committed == data.Unasked && real.offer real.AskCommitted data.mainrequest (data.fullname e) (data.refname current) "" then committed = data.Asked
+    if runnable && (!work || committed == data.Filled && shareable) then {
+      if look.button 7100 "Share" false then sharing.publish entry.source (data.fullname e)
+    }
     if isfn then look.kv "Program" (look.short entry.program) 72 look.BLACK
     std.ui.close ()
   }
@@ -913,6 +926,3 @@ fn edgelist e int, dir data.Direction, title str = {
 }
 
 const WHEREW int = 84
-
--- What a control that does nothing yet does: Add by hash (docs/home.md 7).
-fn nothingyet = { }

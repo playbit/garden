@@ -109,9 +109,14 @@ or for USB.
   `flagsChanged` give the Mac's virtual key codes, mapped by a table of
   the US layout's keys to `KEY_*`, the modifiers from `flagsChanged`,
   and from a press's own flags where they differ, then as the left key.
-  In the standalone app, Command-V follows the active Mac layout and sends
+  In a window with a Garden AP profile, Command-V follows the active Mac layout and sends
   the guest `KEY_V` with or without Caps Lock. Its key-up uses the code
-  sent at key-down, even after a layout or modifier change.
+  sent at key-down, even after a layout or modifier change. A named window
+  offers both the account port (6) and the peer port (2). The supervisor
+  opens the account port for the AP role in an explicit boot or a stored
+  root. The development profile socket (`<name>.account`) connects only to port 6.
+  The raw peer socket (`<name>.peer.sock`) connects only to port 2.
+  Only the account port handles requests for a native paste.
   A key the table lacks is otherwise dropped and counted. The Mac's repeat of a
   held key, at the rate the person set, is sent as the record's repeat,
   value 2, for a key the guest has down; nothing in the guest repeats

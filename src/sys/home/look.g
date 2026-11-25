@@ -246,6 +246,39 @@ fn base58 b str -> buffer 64 byte = {
 
 const ALPHABET str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
+-- The source service's hex hash in Home's base58 spelling.
+fn sourcehash hex str -> buffer 64 byte = base58 (unhex hex)
+
+-- A pasted base58 hash as the 64 hex digits the source service accepts.
+-- Each leading zero byte must have its own leading '1'.
+fn parsehash text str -> opt buffer 64 byte = {
+  if text.len < 32 || text.len > 44 then return None
+  var zeros = 0
+  while zeros < text.len && text[zeros] == ALPHABET[0] { zeros = zeros + 1 }
+  if zeros > 32 then return None
+  var bytes = arr 32 byte
+  for c in text[zeros..text.len] {
+    var carry = 0
+    while carry < ALPHABET.len && ALPHABET[carry] != c { carry = carry + 1 }
+    if carry == ALPHABET.len then return None
+    for i in 0..32 - zeros {
+      let k = 31 - i
+      let v = int bytes[k] * 58 + carry
+      bytes[k] = byte (v % 256)
+      carry = v / 256
+    }
+    if carry != 0 then return None
+  }
+  if zeros < 32 && bytes[zeros] == 0 then return None
+  let digits = "0123456789abcdef"
+  var hex = buffer 64 byte
+  for b in bytes {
+    push hex digits[int b / 16]
+    push hex digits[int b % 16]
+  }
+  Some hex
+}
+
 -- Whether s is 64 hexadecimal digits in lower case, a hash as lang prints
 -- one.
 fn ishex s str -> bool = {

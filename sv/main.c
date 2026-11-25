@@ -2331,10 +2331,16 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
     if (env_value(envp, "gateway=") != NULL && !port_open(PORT_AGENT)) {
         sv_die("gateway=: no agent port: run with agent=1");
     }
-    if ((env_value(envp, "peer=") != NULL || env_value(envp, "replicator=") != NULL)
-        && !port_open(PORT_PEER))
-    {
-        sv_die("peer=, replicator=: no peer port: vzrun needs peer=<socket>");
+    const char* peer = env_value(envp, "peer=");
+    const char* client = env_value(envp, "quic_client=");
+    if (peer != NULL || env_value(envp, "replicator=") != NULL) {
+        int account = peer != NULL && client != NULL
+                   && parse_u64(peer, "peer=") == parse_u64(client, "quic_client=");
+        if (!port_open_peer(account)) {
+            sv_die(
+                account ? "AP profile: no account port: vzrun needs account=<socket>"
+                        : "peer=, replicator=: no peer port: vzrun needs peer=<socket>");
+        }
     }
     if (env_value(envp, "gpu=") != NULL && !port_open(PORT_GPU)) {
         sv_die("gpu=: no GPU port: vzrun needs gpu=1");
@@ -2465,10 +2471,7 @@ static const char root_init_name[] = "/garden/_build/apps/init.bin";
  * roles from (docs/source.md 9). */
 static void boot_root_cells(const char** envp) {
     int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
-    int peer = boot_root_role("gardenap=", 9) && port_open_account();
-    if (!peer) {
-        peer = port_open(PORT_PEER); /* named test profiles and replicator peers */
-    }
+    int peer = port_open_peer(boot_root_role("gardenap=", 9));
     /* and a GPU cell without the ring and its port, which are made for a
      * root that names one and for no other. */
     int gpu = boot_root_role("gpu=", 4) && port_open(PORT_GPU);

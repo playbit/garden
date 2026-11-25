@@ -193,7 +193,8 @@ struct agent_target {
                                  /* EXITED): ask for the cells */
 #define AGENT_SOURCE_CHANGED 122 /* a struct agent_source_changed: a source operation from */
                                  /* the port wrote the graph and ended with status 0 or 3 */
-#define AGENT_RUN_OUTCOME 124    /* a RAN as the port sent it, struct agent_ran and its text: */
+#define AGENT_SHARE_CHANGED 125  /* no payload: re-read the active source sharing status */
+#define AGENT_RUN_OUTCOME   124  /* a RAN as the port sent it, struct agent_ran and its text: */
                                  /* what became of the run of that id; one owed at most, the */
                                  /* latest */
 
@@ -212,11 +213,14 @@ struct agent_target {
 /* A run: the program as lang names it, "tests.clicker.main", and where,
  * a ref or a session of the source graph, each NUL-terminated. */
 struct agent_run {
-    uint32_t id;       /* the gateway's, from 1; 0 in the home's RUN */
-    uint32_t reserved; /* 0 */
+    uint32_t id;     /* the gateway's, from 1; 0 in the home's RUN */
+    uint32_t action; /* AGENT_BUILD_RUN or AGENT_SHARE_HASH */
     char     program[128];
     char     where[72];
 };
+
+#define AGENT_BUILD_RUN  0 /* build program at where and start a compositor client */
+#define AGENT_SHARE_HASH 1 /* publish program (64 hex source hash) and copy it on the Mac */
 
 /* What became of a run, its text after it. */
 struct agent_ran {
@@ -225,6 +229,7 @@ struct agent_ran {
     uint32_t cell;     /* the cell started, for AGENT_RAN_STARTED */
     uint32_t reserved; /* 0 */
 };
+#define AGENT_RAN_SHARED  3 /* published and copied to the Mac clipboard */
 #define AGENT_RAN_STARTED 0 /* the cell runs; the text is the start's line */
 #define AGENT_RAN_FAILED \
     1 /* the text is why: the build's lines, or the push's or the start's refusal */

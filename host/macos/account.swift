@@ -45,7 +45,7 @@ func disarmAccountPaste(in window: NSWindow?) {
     if pasteWindow === window { pasteWindow = nil }
 }
 
-private func listenForPaste(_ requests: FileHandle, output: FileHandle) {
+func listenForPaste(_ requests: FileHandle, write: @escaping (Data) -> Void) {
     DispatchQueue(label: "Garden account paste requests").async {
         while true {
             var id = Data()
@@ -58,11 +58,13 @@ private func listenForPaste(_ requests: FileHandle, output: FileHandle) {
                 let window = pasteWindow
                 pasteWindow = nil
                 guard window?.isKeyWindow == true, ProcessInfo.processInfo.systemUptime <= pasteUntil else { return }
-                guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty, text.utf8.count <= 254,
-                      text.unicodeScalars.allSatisfy({ $0.value >= 32 && !(127...159).contains($0.value) }) else { return }
-                let length = 9 + text.utf8.count
-                let record = Data([UInt8(length >> 8), UInt8(truncatingIfNeeded: length), 3]) + request + Data(text.utf8)
-                accountQueue.async { try? output.write(contentsOf: record) }
+                let text = NSPasteboard.general.string(forType: .string) ?? ""
+                let valid = text.utf8.count <= 254 &&
+                      text.unicodeScalars.allSatisfy({ $0.value >= 32 && !(127...159).contains($0.value) })
+                let bytes = valid ? Data(text.utf8) : Data()
+                let length = 9 + bytes.count
+                let record = Data([UInt8(length >> 8), UInt8(truncatingIfNeeded: length), 3]) + request + bytes
+                accountQueue.async { write(record) }
             }
         }
     }
@@ -71,7 +73,7 @@ private func listenForPaste(_ requests: FileHandle, output: FileHandle) {
 private let accountNetwork = NWPathMonitor()
 private let resolverQueue = DispatchQueue(label: "Garden relay DNS")
 func startAccountProfile(_ output: FileHandle, requests: FileHandle) {
-    listenForPaste(requests, output: output)
+    listenForPaste(requests) { try? output.write(contentsOf: $0) }
     accountQueue.async {
         guard let key = profileKey(), let url = Bundle.main.url(forResource: "garden-ap", withExtension: "pem"),
               let pem = try? String(contentsOf: url, encoding: .ascii),

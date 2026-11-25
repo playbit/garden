@@ -112,7 +112,7 @@ static int      home_overflow; /* a record of the answer being made was dropped 
 /* The events the home is owed (cell/agent.h, AGENT_CELLS_CHANGED): each
  * put into home_out by home_tell once what was sent before is all taken,
  * two of a kind owed being one; and how many were told and folded. */
-static int                         home_owes_cells, home_owes_source;
+static int                         home_owes_cells, home_owes_source, home_owes_share;
 static struct agent_source_changed home_owed_source;
 static uint64_t                    home_told, home_folded;
 /* Home's Run (cell/agent.h, AGENT_RUN): the last id given, the id of the
@@ -712,6 +712,7 @@ static void source_gone(int64_t r) {
         fail("CAP_DROP");
     }
     source = 0;
+    home_owes_share = home_send != 0;
     done(AGENT_SOURCE, r);
 }
 
@@ -1044,7 +1045,7 @@ static int terminated(const char* field, uint32_t size) {
 static void run_pass(const uint8_t* payload) {
     struct agent_run r;
     memcpy(&r, payload, sizeof r);
-    if (port == 0 || !terminated(r.program, sizeof r.program)
+    if (port == 0 || r.action > AGENT_SHARE_HASH || !terminated(r.program, sizeof r.program)
         || !terminated(r.where, sizeof r.where))
     {
         done(AGENT_RUN, SYS_E_INVALID);
@@ -1055,7 +1056,6 @@ static void run_pass(const uint8_t* payload) {
         return;
     }
     r.id = ++run_id;
-    r.reserved = 0;
     run_out = r.id;
     int served = to_home; /* RUN_ASKED is the port's, unasked, as EXITED is */
     to_home = 0;
@@ -1369,7 +1369,7 @@ static void home_close(void) {
     home_stashed = home_stash_first = 0;
     home_out_head = home_out_tail = 0;
     relay_owed = 0;
-    home_owes_cells = home_owes_source = 0;
+    home_owes_cells = home_owes_source = home_owes_share = 0;
     SAY("gateway: the home's Channel closed\n");
 }
 
@@ -1477,6 +1477,16 @@ static int answer_ends(const uint8_t* m, uint32_t n) {
  * gateway's sends pending leaves a CLOSED for each, and a message it sent
  * last may stand behind the first of them. */
 static int home_event(const struct sys_event* e) {
+    if (source && e->endpoint == (uint64_t)source && e->kind == SYS_EVENT_MESSAGE
+        && e->size == sizeof(uint32_t) && e->ncaps == 0)
+    {
+        uint32_t kind;
+        memcpy(&kind, e->payload, sizeof kind);
+        if (kind == SOURCE_STATUS_CHANGED) {
+            home_owes_share = home_send != 0;
+            return 1;
+        }
+    }
     if (home_send == 0 && home_recv == 0 && e->endpoint != 0
         && (e->endpoint == (uint64_t)home_send_was || e->endpoint == (uint64_t)home_recv_was))
     {
@@ -1620,6 +1630,13 @@ static void home_tell(void) {
         home_owes_cells = 0;
         home_told++;
     }
+    if (home_owes_share) {
+        struct agent_header h = { .type = AGENT_SHARE_CHANGED, .size = 0 };
+        memcpy(home_out + home_out_tail, &h, sizeof h);
+        home_out_tail += (uint32_t)sizeof h;
+        home_owes_share = 0;
+        home_told++;
+    }
     if (home_owes_source) {
         struct agent_header h = { .type = AGENT_SOURCE_CHANGED, .size = sizeof home_owed_source };
         memcpy(home_out + home_out_tail, &h, sizeof h);
@@ -1654,6 +1671,7 @@ static void home_turn(void) {
         home_stash_first = (k + 1) % SYS_CQ_ENTRIES;
         home_stashed--;
         home_serve(home_msg, n);
+        home_tell(); /* A status change may have arrived while the request was being served. */
     }
     if (home_recv != 0 && home_settled && home_out_head == home_out_tail && home_stashed == 0
         && !home_credit)
@@ -1952,6 +1970,7 @@ static void boot_message(const struct sys_event* e) {
                 }
                 source = 0;
                 source_ended = 1;
+                home_owes_share = home_send != 0;
             }
             return;
         }

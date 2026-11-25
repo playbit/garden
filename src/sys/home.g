@@ -1,42 +1,6 @@
--- sys.home: Garden Home (docs/home.md), what is on screen when nothing
--- else is. A client of the compositor written with the kit, ui, on the
--- Channel to the compositor that init hands the home (std.gateway.open): on
--- a black ground the top bar, the sidebar (Source, Data, Instances), the
--- main area, which shows the page of what is selected (the current
--- thread's, a node's of the source graph, a cell's), and the thread
--- panel, its conversation and composer. Its regions are the namespaces under it, its data the tables
--- of sys.home.data, which sys.home.real fills from the gateway's
--- answers, or sys.home.sample when the line has no gateway, which says so
--- on the log: the design's own content, to iterate on the design without
--- a system behind it. With a gateway Home keeps its threads, persistent
--- roots of this program (sys.home.data, "The store of threads"), shows
--- a thread's changes from the source graph, and answers the thread
--- requests an agent outside asks of the agent port (sys.home.answers):
--- garden thread list, read, say, note, name and summary. It describes
--- its window anew whenever something changed, or an answer came, and
--- stays. It is no app of a list of apps, as the
--- compositor is none: a root starts it, or home= on a test line, and
--- nothing else does.
--- On a store whose source graph holds src/ (garden src import src):
--- _build/garden boot offscreen=1 incognito=1 compositor=0 gateway=1
--- source=2 home=3 gpu=4 _build/apps/compositor.g.bin
--- _build/apps/gateway.bin _build/apps/source.bin _build/apps/home.g.bin
--- _build/apps/gpu.bin, then garden input -f tests/home-live.input,
--- garden shot and garden halt; without incognito=1, and with -n <name>
--- for a store of the instance's own, the threads are there at the next
--- boot. Without a gateway, on the sample, the
--- frames are the pictures: ./run.sh compositor=0 gpu=2 home=1 frames=200
--- input=tests/home.input _build/apps/compositor.g.bin
--- _build/apps/home.g.bin _build/apps/gpu.bin, which lasts until vzrun's
--- timeout, since the home stays. The two scripts press by position, and
--- their positions are those of this layout on the offscreen display,
--- 1280 by 800: the sidebar 240 wide, the panel 280 from x 1000, the top
--- bar's arrows at x 152 and 184 (32 and 64 with the sidebar collapsed),
--- the thread slot from x 1005, the toggles at x 16 and 1264, the browser's
--- columns 272 wide from the main area's left edge, the row of them
--- scrolled to its end, a cell's toolbar's buttons 32 wide ending at x
--- 996 and centred at y 60, and Source's list of threads open in the
--- sample's walk; a change that moves what they press moves them.
+-- Garden Home presents the source browser, cells and persistent threads as a
+-- compositor client. See docs/home.md and the live and sample input scripts
+-- in tests/. Their coordinates follow the offscreen 1280 by 800 layout.
 -- run: home: on screen
 -- and without a gateway, before it:
 -- run: home: no gateway on the line: the sample's data (sys.home.sample)
@@ -57,6 +21,7 @@ fn main = {
     data.nmachines = 1
     if let a = h.account then {
       var owner = a
+      sharing.hasaccount = true
       let tx, rx = channel std.scene.Msg
       let watch = go accountreplies (clone owner.inbox) tx
       serve (ref w) (ref g) (clone owner.out) rx
@@ -97,6 +62,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
       trim signin.command
       if !sent then signin.disconnected ()
     }
+    sharing.advance ()
     real.pump g
     if std.ui.due () then {
       std.ui.frame w { screen () }
@@ -107,7 +73,9 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
       select {
         recv w.inbox m => std.ui.handle m
         recv g.inbox a => real.take g a
-        recv inbox reply => signin.reply reply
+        recv inbox reply => {
+          if !signin.dialog && reply.len >= 9 && reply[0] == std.account.PASTE then sharing.paste reply else signin.reply reply
+        }
       }
     }
   }
@@ -122,21 +90,11 @@ fn opened -> std.gateway.Home = {
 
 -- ---- The window ----
 
--- On the black ground of the chrome: the top bar across the window, and
--- under it the sidebar, the main area and the thread panel, which the
--- ground parts. The sidebar is a sixth of the window, 240 to 320 wide,
--- the panel a sixth, 280 to 320, each 0 while it is collapsed, and the
--- main area the rest. A side the window has no room for beside MAINMIN
--- of main area is not shown, as at a scale of 3 or 4 on a small display:
--- the sidebar goes first, and the panel only once the sidebar is gone,
--- so nothing is laid out past the window's edge. A side's toggle, and
--- the thread slot for the panel, do nothing while the window has no room
--- for that side: a press there would change what is wanted with nothing
--- to show for it, or show the other side. While the panel is not shown,
--- for that or by its toggle, no field has the keys: they are the
--- browser's.
+-- Keep MAINMIN available for the main area. Hide the sidebar first, then the
+-- thread panel. A side that cannot fit ignores its toggle. With no panel,
+-- the browser takes the keys.
 fn screen = {
-  let modal = signin.dialog
+  let modal = signin.dialog || sharing.phase != sharing.Closed
   let buffered = std.ui.keyn
   if modal then std.ui.keyn = 0
   data.wantthreads ()
@@ -168,24 +126,13 @@ fn screen = {
   if modal then {
     std.ui.keyn = buffered
     keywish = HOMEKEYS
-    signin.view ()
+    if signin.dialog then signin.view () else sharing.view ()
   } else keys ()
 }
 
--- ---- The keys ----
---
--- Who has the keys: the compositor gives them to whatever a press lands
--- on, the client whose picture is pressed or the home anywhere else, so
--- a press in Home's own parts takes them back by itself (docs/home.md
--- 5). Home asks for them in three cases no press says: an app its own
--- Run started is given them as its page is shown; and they are taken
--- back when the picture of a client that may have them is shown no more,
--- the main area gone to another place, the cell paused or ended, since
--- the compositor then gives them to no one, and when the cell they were
--- given to is gone, whose slot the next client would take them in. The
--- kit asks outside a description (std.ui.givekeys, std.ui.takekeys), so a
--- description leaves its wish in keywish and the loop carries it out
--- after the frame (carry).
+-- The compositor directs pointer focus. Home explicitly focuses a client
+-- launched by Run and takes focus back when its picture or cell disappears.
+-- Record the request during layout and apply it after the frame in carry.
 const NOWISH int = -2
 
 const HOMEKEYS int = -1
@@ -211,13 +158,8 @@ fn arrive = {
   data.givekeys = false
 }
 
--- After the description: a wish to give the keys to a cell whose picture
--- it did not show is dropped, since the compositor gives a client that is
--- not shown no key and nothing would take them back: the main area has no
--- room for the picture beside the card, or the cell is paused. Given, no
--- field of Home's has them, so the composer's caret goes. The keys are
--- taken back when the picture shown last is shown no more, or the cell
--- given them is gone.
+-- Give keys only to a visible client. Clear the composer caret on handoff
+-- and reclaim focus when the client or its picture is gone.
 fn keys = {
   if keywish >= 0 && cell.showing != keywish then {
     keywish = NOWISH

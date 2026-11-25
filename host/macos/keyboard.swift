@@ -17,20 +17,16 @@ let keyCodes: [UInt16: UInt16] = [
 // use the original code even after the keyboard layout or modifiers change.
 struct GuestKeys {
     private var held = [UInt16: UInt16]()
-    private let standalone: Bool
     private(set) var unmapped = 0
-
-    init(standalone: Bool) { self.standalone = standalone }
 
     static func isPaste(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
         return event.type == .keyDown && flags == .command && event.charactersIgnoringModifiers?.lowercased() == "v"
     }
 
-    mutating func update(_ event: NSEvent) -> (UInt16, Int32)? {
+    mutating func update(_ event: NSEvent, paste: Bool = false) -> (UInt16, Int32)? {
         let physical = event.keyCode
-        let logicalPaste = standalone && Self.isPaste(event)
-        guard let code = held[physical] ?? (logicalPaste ? KEY_V : keyCodes[physical]) else {
+        guard let code = held[physical] ?? (paste ? KEY_V : keyCodes[physical]) else {
             unmapped += 1
             return nil
         }

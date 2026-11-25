@@ -108,8 +108,8 @@ int port_open(uint32_t which) {
     return open_node(which, 1 + which);
 }
 
-int port_open_account(void) {
-    return open_node(PORT_PEER, 6); /* dedicated standalone account port */
+int port_open_peer(int account) {
+    return account ? open_node(PORT_PEER, 6) : port_open(PORT_PEER);
 }
 
 void port_bind(uint32_t which, uint32_t endpoint, uint32_t port_endpoint) {

@@ -96,7 +96,7 @@ def run():
         live.remove(instance)
 
     def profile(instance, actor, enroll, valid=True):
-        command = ["node", "host/macos/profile.mjs", BUILD / (instance + ".peer.sock"),
+        command = ["node", "host/macos/profile.mjs", BUILD / (instance + ".account"),
                    args.host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
             command += [(private / (actor + ".id")).read_text(), private / (actor + ".seed")]

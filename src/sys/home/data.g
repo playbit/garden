@@ -1,34 +1,6 @@
--- sys.home.data: everything Home's views read, as plain tables, and the
--- requests that fill them (docs/home.md 6). A view asks with a want
--- function and draws whatever the tables hold now, nothing yet included;
--- an action asks for a change and the tables show it once it is made.
--- With a gateway (live, which sys.home.main sets) a want sends a request
--- to the gateway and the tables fill when its answer comes
--- (sys.home.real), and an action is an operation sent the same way;
--- without one every request is answered at once from sys.home.sample,
--- the design's own content. The threads and their conversations are
--- Home's own: with a gateway they are kept in its store, persistent roots
--- committed at every change ("The store of threads", below), and read and
--- written by an agent outside through the gateway (sys.home.answers);
--- without one the sample's, kept nowhere.
---
--- The tables:
---
---     machines[0..nmachines]   the machines of this Garden: name, this one
---     cells[0..ncells]         their cells: id, label, parent's id, state, what it follows
---     entries[0..nentries]     the source graph at listedat, the current thread's
---                              session, ref or main: name, kind, text
---     nodecomment, nodetext    the comment and the text of entry nodeof
---     refs[0..nrefs]           the edges of entry nodeof: refers to, referred to by
---     caps                     the page of cell cellof: its capabilities
---     threads                  main, stable and the threads, open and archived (kept)
---     messages                 every thread's conversation, in order, their
---                              texts in texts (kept)
---     landed                   main's log, the threads that landed, oldest first (kept)
---     changes[0..nchanges]     the threads' changes to source, from the graph's diff
---     agent, activity          the agent that answers, empty for none, and what
---                              it does in each thread now, as the agents' side
---                              said (not kept)
+-- Home's views read these tables. The gateway fills them asynchronously through
+-- real.g, and sample.g supplies them on an isolated boot. Home persists thread
+-- conversations in its own roots (docs/home.md 6).
 
 -- Every text of a table is a buffer 64 byte, a name, a hash, a label or
 -- a short line, a buffer 128 byte, a full name, or a buffer 512 byte: a
@@ -55,19 +27,8 @@ type CellState = enum u32 Running#0 | Stopped#1 | Idle#2 | Paused#3
 -- that does not hold it now (ScreenClient), or the holder (HoldsScreen).
 type ScreenState = enum u32 NoScreen#0 | ScreenClient#1 | HoldsScreen#2
 
--- A cell: its id, the label it was started under, the id of the cell that
--- started it (NOPARENT for none), its machine, its state, what it follows
--- (a thread's name, main or stable; empty for a role of the root, which
--- follows none) and the full name of its program; whether it is a client
--- of the compositor, whose picture its page shows, whether it is a role
--- of the root, which init neither pauses nor stops (apps/init.c,
--- holds_role), and whether it is this Home, whose picture is the window
--- itself and which the compositor does not show inside it. Its
--- incarnation is which of the cells that ran in its slot it is, as the
--- inspector says it (cell/sys.h, struct sys_inspect_cell): what a pause,
--- a resume or a stop of it names, so that sv refuses one that would
--- reach another cell started in the slot since the row was read; 0 on
--- the sample.
+-- A root role cannot be paused or stopped. An action names the cell's
+-- incarnation so a reused slot cannot receive it. Home itself has no embedded picture.
 type Cell = rec
   id int,
   incarnation u64,
@@ -147,13 +108,8 @@ global capsowed bool = false
 -- An entry's kind.
 type EntryKind = enum u32 Namespace#0 | Program#1 | Function#2 | Persistent#3 | TypeDef#4
 
--- An entry of the source graph: its namespace's entry (-1 for the root),
--- its kind, its name, what follows the name on its first line, its
--- comment, its text, the hash of its source and, for a function, of its
--- program, and for a namespace whether its entries are in the table
--- (Unasked to Refused). From the gateway the comment of a definition is
--- its first sentence and the text is empty: the node's page reads both
--- whole into nodecomment and nodetext.
+-- List gives the first sentence and source identity. Selecting the entry reads
+-- its full comment and body into nodecomment and nodetext.
 type Entry = rec
   parent int,
   kind EntryKind,
@@ -318,17 +274,13 @@ global nodetext buffer 16384 byte = buffer 16384 byte
 global refs arr 64 Ref = arr 64 Ref
 global nrefs int = 0
 
--- Entry i's comment and text and its edges, asked for, at every
--- description of its page: from the gateway a definition's text and what
--- it refers to, what refers to it and, for a function, its program's
--- hash. The text is asked by the code view, at its columns (real.fitto,
--- which real.askedat 0 has ask); the other two here, and what the queue
--- of requests had no room for when the entry was selected, as when an
--- arrow key is held down a column of definitions, at a later description
--- (owesfind, oweshash).
+-- Read the selected node and its edges. real.fitto requests its text at the
+-- available width. Requests refused by a full queue are retried while visible.
 fn wantnode i int = {
   if nodeof != i then {
     nodeof = i
+    source.committed = Unasked
+    source.shareable = false
     nrefs = 0
     nodecomment = buffer 512 byte
     nodetext = buffer 16384 byte
@@ -396,18 +348,9 @@ type Message = rec
 const MAIN int = 0
 const STABLE int = 1
 
--- The store of threads, the persistent roots of Home's cell (docs/lang.md
--- 3, "Persistent roots"): four growable buffers, each an object of its
--- own, a space whose pages a commit writes as they were written, so that
--- a message costs the store the pages it touched and not the whole of
--- what is kept, as a fixed-size root, an entry of the table, would on
--- every commit. Home holds at most THREADS_MAX threads with main and
--- stable among them, MESSAGES_MAX messages and TEXT_MAX bytes of their
--- texts. A message is never removed, so what is full stays full: a
--- message that does not fit is refused with a line in the panel
--- (refusal) and the store left as it was. With a gateway every change is
--- committed at once (save); without one the sample fills the same
--- buffers and nothing is committed.
+-- Each of the four persistent buffers commits only its dirty pages. Messages
+-- are append-only. Refuse an insertion that would exceed any limit before
+-- changing the store. The sample uses the same buffers without committing.
 const THREADS_MAX int = 64
 
 const MESSAGES_MAX int = 4096
@@ -613,7 +556,7 @@ fn settle t int -> bool = {
   wantchanges t
   if t < THREADS_MAX && diffs[t] == Asked then return false
   stale = false
-  stalewhere.len == 0 || same stalewhere listedat || same stalewhere (readat t)
+  stalewhere.len == 0 || same stalewhere listedat || same stalewhere (readat t) || same stalewhere (refname t)
 }
 
 -- Whether cell c runs thread t's source: it follows the thread by its
@@ -778,20 +721,9 @@ fn merge t int = if live then {
   real.askgraph real.AskMerge t "main" r
 } else landing t
 
--- The threads whose ref the graph merged into main and that land when
--- what the graph says of them is in again (sys.home.real, merged, asks
--- it anew, main having moved): archived when no session of theirs is
--- open, or the session holds nothing the ref did not; left open when it
--- holds edits the merge did not have, or the graph refuses to say: a
--- landing that waited past a refusal would land on whatever the thread
--- holds at a later change of the graph, commits the merge never had
--- among it. The page of a thread so left offers the way to finish it
--- (sys.home.source, changelist). Between the merge and these answers
--- an agent's commit to the ref is not seen: the merge and the questions
--- are three requests, not one. What was known at the press is not
--- asked: anything that changes the graph
--- between the press and the merge's answer, another thread's commit
--- among it, makes it unknown without the session having gained a thing.
+-- After merging, compare the ref and work session before archiving. A session
+-- with additional edits, or a refused comparison, leaves the thread open.
+-- The merge and subsequent queries are separate graph requests.
 global landwait arr THREADS_MAX bool = arr THREADS_MAX bool
 
 -- At every description: the landings that wait, each asked for what it
@@ -866,14 +798,8 @@ fn reload id int, atmain bool = {
   cellof = -1
 }
 
--- ---- Pause, Resume, Terminate ----
---
--- A cell paused, resumed or ended, as its card's toolbar asks. From the
--- gateway the request is out (acting, action) until its DONE, and then
--- until the cells' record that the gateway's news of the change brings
--- (actout false), which the card shows as Pausing..., Resuming... or
--- Terminating...; a refusal ends it with a line in cellnote. The sample
--- changes its own table at once, and refuses a role as init does.
+-- Cell actions remain pending through DONE until the updated cells record
+-- arrives. Refusal sets cellnote. The sample updates its table directly.
 type CellAction = enum u32 NoAction#0 | Pausing#1 | Resuming#2 | Ending#3
 
 global acting int = -1
@@ -996,18 +922,9 @@ fn answer m int, yes bool = {
   retext m t
 }
 
--- ---- Run ----
---
--- Home's Run (docs/home.md 7): a program, a namespace with a main, built
--- on the Mac at where the source is read (listedat) and started beside
--- Home as the compositor's client, by Garden.app's agent service, which the
--- gateway passes the request to (std.gateway.run). One run at a time: the
--- program asked for, where, and how far it is: asked, then building once
--- the gateway gave its id, then started, when its cell appears among the
--- cells, or failed with the Mac's lines, or refused because no service
--- runs programs, as under ./run.sh, where Garden.app is not there, or
--- because the gateway still has a run out, one asked before Home started
--- again, which the page says and the next press asks anew.
+-- One outstanding Run builds on the Mac and starts a compositor client.
+-- Track the gateway id through build and launch. Show service refusals and
+-- compiler diagnostics on the program's page (docs/home.md 7).
 type RunState = enum u32 RunIdle#0 | RunAsked#1 | RunBuilding#2 | RunFailed#3 | RunNoService#4 | RunBusy#5
 
 global runstate RunState = RunIdle
@@ -1068,13 +985,8 @@ fn ran id int, status u32, cell int, text str = {
 -- record after it came: -1 for none.
 global runcell int = -1
 
--- An app that came is shown (docs/home.md 2): a client of the compositor
--- that the cells' record has and the one before it had not, whoever
--- started it, a run of Home's, a thread's agent or a garden load, since
--- with a home a client is on screen only where Home shows it. Its page
--- is selected at the next description (sys.home, screen), and given the
--- keys when it is the run's (sys.home.real, arrived). The first record,
--- at Home's start, shows none.
+-- Select newly arrived compositor clients, skipping the initial snapshot. A
+-- client started by Home's Run also gets the keys (real.arrived).
 global showcell int = -1
 
 global givekeys bool = false

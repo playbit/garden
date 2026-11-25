@@ -134,6 +134,8 @@ struct Instance {
     }
     var socketPath: String { "\(home)/\(name).sock" }
     var peerSocketPath: String { "\(home)/\(name).peer.sock" } // every boot of a repository's has it (docs/kvts.md 5)
+    // A distinct suffix keeps dotted instance names disjoint and fits the peer socket path budget.
+    var accountSocketPath: String { "\(home)/\(name).account" }
     var consolePath: String { "\(home)/\(name).console" }
     var pidPath: String { "\(home)/\(name).pid" }
     // The default instance shares run.sh's store; a named one has its own.
@@ -640,6 +642,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     // refuses a role without its port; sv makes the GPU ring only for a line that names a
     // GPU cell, gpu=<cell> or a root's gpu=<hash>.
     argv.append("peer=" + instance.peerSocketPath)
+    argv.append("account=" + instance.accountSocketPath)
     argv.append("gpu=1")
     // A staged root can request QUIC after a restart of this same VM.
     // Init grants the UDP endpoint only to the root’s QUIC provider.
@@ -1231,6 +1234,26 @@ func activate(_ c: Connection, root: String) throws -> ActivateResult {
 
 // A hash as garden writes it: 64 hexadecimal digits, whole.
 func hashHex(_ h: ArraySlice<UInt8>) -> String { h.map { String(format: "%02x", $0) }.joined() }
+
+// Home copies the full base58 hash, with one '1' for each leading zero byte.
+func hashBase58(_ hash: [UInt8]) -> String {
+    let alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8)
+    let zeros = hash.prefix(while: { $0 == 0 }).count
+    var digits: [Int] = [] // least significant first
+    for byte in hash.dropFirst(zeros) {
+        var carry = Int(byte)
+        for i in digits.indices {
+            carry += digits[i] * 256
+            digits[i] = carry % 58
+            carry /= 58
+        }
+        while carry > 0 {
+            digits.append(carry % 58)
+            carry /= 58
+        }
+    }
+    return String(repeating: "1", count: zeros) + String(decoding: digits.reversed().map { alphabet[$0] }, as: UTF8.self)
+}
 
 // Exactly 64 characters, each 0-9, a-f or A-F; anything else is refused.
 func parseHash(_ s: String) throws -> [UInt8] {

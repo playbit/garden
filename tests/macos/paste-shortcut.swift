@@ -9,13 +9,13 @@ import AppKit
     }
 
     static func main() {
-        var keys = GuestKeys(standalone: true)
+        var keys = GuestKeys()
         // On Dvorak the physical US period key is logical V.
         let down = event(47, "V", [.command, .capsLock])
         precondition(GuestKeys.isPaste(down))
-        var namedVM = GuestKeys(standalone: false)
+        var namedVM = GuestKeys()
         precondition(namedVM.update(down)! == (52, 1))
-        precondition(keys.update(down)! == (47, 1))
+        precondition(keys.update(down, paste: true)! == (47, 1))
         precondition(keys.update(event(47, "v", repeated: true))! == (47, 2))
         precondition(keys.update(event(47, ".", [], up: true))! == (47, 0))
         for extra: NSEvent.ModifierFlags in [.shift, .option, .control, .function] {
@@ -29,7 +29,7 @@ import AppKit
 
         // Focus loss releases the logical key once even when its physical
         // US counterpart was held too. Later Mac releases cannot stick it.
-        precondition(keys.update(down)! == (47, 1))
+        precondition(keys.update(down, paste: true)! == (47, 1))
         precondition(keys.update(event(9, "v", []))! == (47, 2))
         precondition(keys.update(event(47, "v", up: true)) == nil)
         precondition(keys.releaseAll() == [47])

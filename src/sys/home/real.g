@@ -1,61 +1,13 @@
--- sys.home.real: Home's data from the system (docs/home.md 6), what
--- sys.home.data's requests become when the home has a Channel to the
--- gateway: each a record sent through gateway, its answer read here into
--- data's tables. The gateway answers one request at a time, in the order
--- asked, a record a message, and an answer's records do not say which
--- request they answer: the queue below keeps what was asked, in order,
--- and the oldest request sent is the one the next record answers. A
--- request waits in the queue until the next pass of the loop (pump), and
--- is sent while fewer than OUT are out, so that a send never waits for
--- room in the Channel's buffer of eight (src/std/gateway.g); one that cannot
--- go now goes on a later pass. Nothing here blocks.
---
--- The answers are untrusted input: a record whose size is not its
--- header's or its type's is dropped with a line on the log, a text longer
--- than a table's field is cut, and a source operation's output past what
--- text holds is cut and said.
---
--- The requests and how each answer is read:
---   AskCells   a CELL per slot (struct sys_inspect_cell), then DONE: the
---           cells but free and ended ones, one level, since the inspector
---           gives no parent
---   AskCaps    a CAP per capability (struct sys_inspect_cap), then DONE
---   AskStop    DONE, its result init's (apps/init.c, INIT_STOP): std.gateway.ROLE
---           for a role of the root, -1 for a cell not running; the cells
---           are asked again after it
---   AskPause, AskResume   DONE: 0 done, 1 so already, std.gateway.ROLE for a role of
---           the root or init, -1 for a cell not running; the cells are
---           asked again after it
---   AskList, AskShow, AskFind, AskHash   the source graph's operations at the ref the
---           entries are read at (data.listedat): SOURCE_OUT and SOURCE_ERR
---           records, the text in pieces, then DONE with the status, 0 when
---           it ran, 2 for a refusal said on SOURCE_ERR (an empty graph: "no
---           session, ref or commit is named main"); the text is read whole
---           at the DONE, by the readers under "The texts", which say where
---           lang prints each. An answer for another ref than the table's
---           now is dropped.
---   AskDiff    a thread's changes, diff main <its ref>: the same records, a
---           line a name that differs, or status 2 and "no session, ref or
---           commit is named thread-3" when the ref does not exist
---   AskCompare a thread's session against its ref, diff <ref> <session>:
---           the same, no line when the session holds no uncommitted edit
---   AskMerge  a thread's ref merged into main, or main into stable: DONE 0
---           for a fast-forward or a clean merge, 1 and "the merge is not
---           clean (...)" for one that needs a person, which without a
---           session's name changes nothing
---
--- A record may also be no answer but a thread request the gateway sends on
--- from the agent port (std.gateway.asked), at any time, also between the
--- records of an answer: it is served at once (sys.home.answers) and the
--- answer being read goes on. Or it is what the gateway tells unasked,
--- between answers (std.gateway.told): that the cells changed, which are asked
--- for again, or that the agent port's source operation wrote the graph,
--- after which what Home shows of it is read again (data.touched).
+-- Read the gateway's ordered replies into Home's tables. Because source
+-- records carry no request ID, the oldest sent request owns every record
+-- until Done or Error. Drop replies for a ref that is no longer displayed.
+-- Serve thread requests and notifications even between parts of a reply.
+-- The queue bounds (pump) leave room in the channel for that traffic.
 
 -- A request: its kind, the cell or the thread it is about, the full name
 -- it is about, a namespace's, empty for the root; where it reads, a ref,
 -- and the second ref of an AskDiff or an AskMerge.
-type RequestKind = enum u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14
+type RequestKind = enum u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20
 
 type Ask = rec
   kind RequestKind,
@@ -185,6 +137,11 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskMains then return std.gateway.find g where "main"
   if kind == AskDiff || kind == AskCompare then return std.gateway.diff g where other
   if kind == AskMerge then return std.gateway.source g std.gateway.SourceMerge 0 "" where "" other ""
+  if kind == AskShare then return std.gateway.share g where
+  if kind == AskAdd then return std.gateway.source g std.gateway.SourceAdd 0 "" where "" "" ""
+  if kind == AskStatus then return std.gateway.source g std.gateway.SourceStatus 0 "" where "" "" ""
+  if kind == AskPreview then return std.gateway.source g std.gateway.SourcePreview 0 "" where "" "" ""
+  if kind == AskInstalled then return std.gateway.source g std.gateway.SourceInstalled 0 "" "" "" "" ""
   if kind == AskRun then return std.gateway.run g name where
   if kind == AskPause then return std.gateway.pause g (u32 asks[i].cell) asks[i].inc
   if kind == AskResume then return std.gateway.resume g (u32 asks[i].cell) asks[i].inc
@@ -249,8 +206,12 @@ fn take g ref std.gateway.Gateway, m str = {
 -- or the source graph's change taken in (data.touched).
 fn told t std.gateway.Told = match t {
   std.gateway.Cells => data.cellsagain ()
+  std.gateway.ShareChanged => sharing.statusowed = true
   std.gateway.Source where => data.touched where
-  std.gateway.Ran q text => data.ran (int q.id) q.status (int q.cell) text
+  std.gateway.Ran q text => {
+    sharing.outcome (int q.id) q.status text
+    data.ran (int q.id) q.status (int q.cell) text
+  }
 }
 
 -- An AskRun's answer: the run's id, the Mac builds it now; or the gateway
@@ -286,6 +247,10 @@ fn finish result int = {
   if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
   if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
   if a.kind == AskHash && here && result == 0 then readhash name text
+  if a.kind == AskCommitted && a.cell == data.mainrequest && nodeis name && data.same a.where (data.refname current) then {
+    source.committed = data.Filled
+    source.shareable = result == 0 && text.len > 64 && text[64] == 32 && data.same text[0..64] data.entries[data.nodeof].source
+  }
   if a.kind == AskMains then {
     if here && a.cell == data.mainrequest then {
       if result == 0 then readmains ()
@@ -298,6 +263,7 @@ fn finish result int = {
   if a.kind == AskCompare then compared a.cell result
   if a.kind == AskMerge then merged a.cell result
   if a.kind == AskRun then running name result
+  sharing.answer a result text err
   if a.kind == AskPause || a.kind == AskResume then paused a.cell result
   if cut then print "home: a source operation's output past 65536 bytes was cut\n"
   if result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
@@ -340,7 +306,10 @@ fn cell c std.gateway.Cell = {
   if c.flags & HOLDS_DISPLAY != 0 then row.screen = data.HoldsScreen
   row.client = c.flags & CLIENT != 0
   row.role = c.flags & ROLEFLAGS != 0 || data.isrole row.id || rootrole whole
-  data.add (ref row.label) whole[s..e]
+  if starts whole "source-" && look.ishex whole[7..whole.len] then {
+    data.add (ref row.label) "source-"
+    data.add (ref row.label) (look.short (look.sourcehash whole[7..whole.len]))
+  } else data.add (ref row.label) whole[s..e]
   if ends whole ".g.bin" then binaryprogram (ref row.program) whole[0..e]
   runlabel (ref row) whole
   row.home = row.id == std.ui.mycell
@@ -631,16 +600,12 @@ fn definition parent int, line str = {
     print "home: a line of list that is no definition's, dropped\n"
     return
   }
-  let hash = look.unhex line[0..64]
   let head = line[65..line.len]
   let k = sentence head
   let w = wordend head 0
   let n = wordend head (look.min k (w + 1))
   let i = entry parent (kindof head[0..w]) head[look.min k (w + 1)..look.min k n] head[look.min k (n + 1)..k] head[look.min head.len (k + 5)..head.len]
-  if i >= 0 then {
-    let b = look.base58 hash[0..32]
-    data.add (ref data.entries[i].source) b
-  }
+  if i >= 0 then { data.add (ref data.entries[i].source) line[0..64] }
 }
 
 -- A namespace's line of list's answer, its full name and its sentence: an

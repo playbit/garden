@@ -2310,6 +2310,17 @@ static void pong_case(void) {
         graph_begin(&gb) && kvt_root_hash(&gb.t, gb.r0, after) == 0 && !memcmp(authored, after, 32),
         "fetch, build, and collection preserve the entire authored tree");
     graph_end(&gb, 0);
+    uint8_t pin_key[33] = { 'p' };
+    memcpy(pin_key + 1, main[1], 32);
+    const uint8_t invalid_flags[] = { 0, 4, 5 };
+    for (size_t i = 0; i < sizeof invalid_flags; i++) {
+        need(
+            kv_begin_write(gb.s, 1) >= 0
+                && kv_put(gb.s, KV_WRITER, pin_key, sizeof pin_key, &invalid_flags[i], 1) == 0
+                && kv_commit(gb.s, KV_WRITER) >= 0,
+            "set invalid pin flags");
+        expect(share_list_installed(&gb, &closure), 2, "refuse invalid installed-pin flags");
+    }
     dprintf(err_fd, "graphtest: both Pong roots built offline from their reachable source\n");
 }
 

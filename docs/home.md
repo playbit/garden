@@ -171,8 +171,9 @@ and no other face.
   panel stays whatever is selected.
 
 Every hash and id a person sees is base58 (alphabet
-`123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`), shown as
-six characters and an ellipsis, copied whole.
+`123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`). Share and
+Add by hash show the complete source hash. Compact labels elsewhere show
+six characters and an ellipsis. Copying a hash gives its full spelling.
 
 ## 3) Threads
 
@@ -586,13 +587,68 @@ to one and can tell.
 request is asynchronous: Home asks, goes on drawing, and describes the
 window again when the answer comes. The gateway answers one request at
 a time, in the order asked, and the port and the home take turns. The
-language has no timer, so Home cannot poll: the gateway tells it,
+gateway tells Home,
 unasked and between answers, that the cells changed (a start through
 the gateway, an end init saw) and that the agent port's source
 operation wrote the graph, naming the ref or the session it wrote
 (docs/m6.md 3). Home then asks again for the cells, or for the changes
 of the threads that name it and, when the source it shows was read
 there, for that source.
+
+A home calls `std.gateway.open` once, then selects between compositor,
+gateway and (when granted) account messages. Source requests return
+`MsgSourceOut` and `MsgSourceErr` records followed by `MsgDone` with the
+status. Home pairs each reply with the oldest outstanding request.
+It handles thread requests (`std.gateway.asked`) and unsolicited events
+(`std.gateway.told`) before consulting that queue. A thread request
+needs an immediate answer because the gateway waits for its `MsgDone`
+before serving Home again. The operation arguments and reply layouts are
+in [the G bindings](../src/std/gateway.g), [the agent protocol](../cell/agent.h)
+and [the source protocol](../cell/source.h).
+
+### Share a function and play a pin
+
+In Source, select a committed function and press **Share**. Home keeps the
+source hash of the displayed row. The Mac service asks the source owner to
+publish that hash, then copies its full base58 spelling to the Mac clipboard.
+The source owner notifies Home when admission or transfer status changes.
+Share offers Retry if the connection fails while the dialog is open.
+Keep the author's Garden online while a friend fetches it.
+
+In the friend's Source browser, choose **Add by hash...** and press
+Command-V. Home decodes the full base58 hash, checks the local closure and
+shows its name when it can verify it. Cancel abandons the preview. Add
+confirms that exact version.
+A cache miss can bring up Playbit sign-in. Home keeps the
+confirmed hash through sign-in and shows the source owner's transfer
+status. Once installed, the Mac service exports and builds the pin and
+starts it as a compositor client. **Play installed programs** in the same
+dialog reads the source owner's pins, including after an offline restart.
+Close or Escape dismisses the sharing dialog while an operation is pending.
+A build already requested from the Mac can finish in the background.
+
+```mermaid
+sequenceDiagram
+    participant H as Home
+    participant M as Mac service
+    participant S as Source owner
+    H->>M: Share selected source hash
+    M->>S: Publish exact hash
+    S-->>M: Published
+    M-->>H: Copied to Mac clipboard
+    H->>S: Check publisher admission
+    H->>S: Preview pasted hash
+    S-->>H: Verified local name or cache miss
+    opt Confirmed cache miss while signed out
+        H->>H: Keep hash through Playbit sign-in
+    end
+    H->>S: Add confirmed hash
+    S-->>H: Sharing status changed
+    H->>S: Read transfer status
+    S-->>H: Installed
+    H->>M: Run installed hash
+    M-->>H: Started compositor client
+```
 
 ## 7) What the system does not answer yet
 
@@ -626,7 +682,7 @@ shows what the system answers and leaves the rest out:
 | a definition 8 namespaces deep, or a full name past 128 bytes | not selectable, or cut: the language allows both (`lang/ast.h`), Home's tables hold less |
 | a merge that conflicts, resolved | a note in the thread that it needs a person: Home opens no merge session |
 
-Further design work includes Data's pages, Add by hash, sharing,
+Further design work includes Data's pages,
 proportional text and its rasterizer, an agent inside Garden, and
 Ctrl-Alt-Space to switch display holders. Representing a thread and
 its ref as one graph object also remains open. Home currently derives
@@ -666,7 +722,8 @@ By Rasmus unless said.
    composer where the conversation is not shown.
 5. A cell's label is what it follows, never its state. A dot means
    changes that have not landed.
-6. Every hash and id shown is base58, six characters and an ellipsis.
+6. Share shows and copies the complete base58 source hash. Add by hash
+   shows that same value before confirmation and beside each installed pin.
 7. Home reaches the system through the gateway, by a Channel from init.
 8. Departure Mono from an atlas now; text rendering later.
 9. The conversation is Garden's data and an existing harness answers

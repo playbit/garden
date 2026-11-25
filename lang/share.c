@@ -168,19 +168,44 @@ static int finish(struct graph* g, int ok) {
     return 1;
 }
 
+static int valid_pin_flags(const uint8_t* value, int64_t len) {
+    return len == 1 && *value && !(*value & ~(SHARE_INSTALLED | SHARE_PUBLISHED));
+}
+
 static int pin_flags(struct graph* g, int64_t txn, const uint8_t root[32]) {
     uint8_t        key[33];
-    const uint8_t* v;
+    const uint8_t* v = NULL;
     local_key(key, PIN, root);
     int64_t n = kv_get(g->s, txn, key, sizeof key, &v);
     if (n == KV_E_NOTFOUND)
         return 0;
-    return n == 1 && *v && *v <= 3 ? *v : -1;
+    return valid_pin_flags(v, n) ? *v : -1;
 }
 
 int share_pinned(struct graph* g, const uint8_t root[32], enum share_pin flag) {
     int f = pin_flags(g, g->r1, root);
     return f > 0 && (f & flag);
+}
+
+int share_list_installed(struct graph* g, struct share_inventory* inv) {
+    if (!graph_begin(g))
+        return graph_end(g, 2);
+    struct kv_cursor c;
+    uint8_t          prefix = PIN;
+    int64_t          r = kv_seek(g->s, g->r1, &c, &prefix, 1);
+    while (r == 0 && c.key_len && c.key[0] == PIN) {
+        if (c.key_len != 33 || !valid_pin_flags(c.value, c.value_len))
+            return graph_end(g, 2);
+        if (c.value[0] & SHARE_INSTALLED) {
+            char hash[65], name[DEF_STR_MAX];
+            graph_hex(c.key + 1, hash);
+            if (share_walk(g, c.key + 1, inv, name) != SHARE_OK)
+                return graph_end(g, 2);
+            out_printf(g->out, "%s %s\n", hash, name);
+        }
+        r = kv_next(g->s, &c);
+    }
+    return graph_end(g, r == 0 || r == KV_E_NOTFOUND ? 0 : 2);
 }
 
 static int clear_pending(struct graph* g, const uint8_t root[32]) {

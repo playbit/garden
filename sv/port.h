@@ -36,9 +36,9 @@ int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]);
 /* Opens port which and joins the main thread's wait with it. 1 when there
  * is one, 0 when not. */
 int port_open(uint32_t which);
-/* Bind host port 6 to the AP profile Channel only for a stored Garden AP root.
- * A replicator on port 2 must never receive the standalone profile unlock key. */
-int port_open_account(void);
+/* The AP profile uses port 6 in both windowed and headless runs.
+ * A raw peer or replicator may only use port 2. */
+int port_open_peer(int account);
 /* The Channel of an open port: the cell side, where the port's bytes
  * queue as messages, held with RECV by a cell or in transit to one, and
  * the port's end, whose messages go out. Reading starts here. */

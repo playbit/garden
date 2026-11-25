@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Exercise Clicker sharing in two disposable Home profiles using the Mac SDK and test AP."""
+import argparse
+import fcntl
+import importlib.util
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+spec = importlib.util.spec_from_file_location("adapter", Path(__file__).with_name("test-ap.py"))
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+pong = adapter.pong
+ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def base58(data):
+    number = int.from_bytes(data, "big")
+    digits = ""
+    while number:
+        number, digit = divmod(number, 58)
+        digits = ALPHABET[digit] + digits
+    return "1" * (len(data) - len(data.lstrip(b"\0"))) + digits
+
+
+def run(host):
+    os.umask(0o077)
+    tag = secrets.token_hex(3)
+    author, friend = "shareauthor" + tag, "sharefriend" + tag
+    private = Path(tempfile.mkdtemp(prefix="garden-home-share-"))
+    live = []
+    relay = None
+
+    def cli(instance, op, *args):
+        return pong.garden(op, instance, *args).stdout
+
+    def boot(instance, online):
+        roles = ["compositor=0", "gateway=1", "source=2", "home=3", "gpu=4"]
+        cells = ["compositor.g", "gateway", "source", "home.g", "gpu"]
+        if online:
+            mac = bytes.fromhex("024a" + tag + ("01" if instance == author else "02"))
+            roles += ["quic=5", "quic_client=6", "peer=6", "mac=" + mac.hex(":")]
+            cells += ["quicprovider.g", "gardenap.g"]
+        live.append(instance)
+        cli(instance, "boot", "offscreen=1", *roles, *[f"_build/apps/{cell}.bin" for cell in cells])
+
+    def halt(instance):
+        cli(instance, "halt")
+        live.remove(instance)
+
+    def profile(instance, actor):
+        args = ["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".account"),
+                host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
+        subprocess.run(args, check=True)
+        adapter.wait_log(instance, b"Garden AP profile unlocked")
+
+    def find(instance, pattern, timeout=20):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            snapshot = pong.garden("tree", instance, check=False)
+            # The compositor can present during all three snapshot attempts.
+            if snapshot.returncode and "sv refused: -5" not in snapshot.stderr:
+                raise RuntimeError(snapshot.stderr)
+            matches = re.findall(pattern, snapshot.stdout) if snapshot.returncode == 0 else []
+            if matches:
+                x, y, w, h = map(int, matches[-1])
+                return x + w // 2, y + h // 2
+            time.sleep(.05)
+        raise RuntimeError(f"{instance}: no visible match for {pattern}")
+
+    visible = r' visible (\d+),(\d+) (\d+)x(\d+) color '
+    def label(instance, text):
+        return find(instance, r'text at [^\n]*?' + visible + r'\w+ "' + re.escape(text) + '"')
+
+    def click(instance, text):
+        x, y = label(instance, text)
+        cli(instance, "input", f"move {x} {y}", "down left", "up left")
+        time.sleep(.08)
+
+    def paste(instance, value):
+        # Offscreen VMs use the same focused-field ticket as the Mac window.
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.connect(str(pong.BUILD / (instance + ".account")))
+            sock.settimeout(3)
+            cli(instance, "input", "key 125 down", "key 47 down", "key 47 up", "key 125 up")
+            request = sock.recv(8, socket.MSG_WAITALL)
+            assert len(request) == 8
+            body = b'\x03' + request + value.encode()
+            sock.sendall(len(body).to_bytes(2, "big") + body)
+
+    def signin(instance, actor):
+        label(instance, "Email")
+        paste(instance, actor + "@example.invalid")
+        label(instance, actor + "@example.invalid")
+        cli(instance, "input", "key 15 down", "key 15 up")
+        number = int((private / (actor + ".seed")).read_text(), 16)
+        digits = ""
+        for _ in range(22):
+            number, digit = divmod(number, 58)
+            digits = ALPHABET[digit] + digits
+        paste(instance, "a" + digits)
+        label(instance, "*" * 23)
+        click(instance, "Sign in")
+
+    def play(shot):
+        x, y = find(friend, r'node/10 rect at [^\n]*?' + visible + r'ff505860', timeout=120)
+        cli(friend, "input", f"move {x} {y}", "down left", "up left")
+        find(friend, r'text at [^\n]*?' + visible + r'\w+ "clicked: 10 at \+\d+ ms"', timeout=3)
+        tree = cli(friend, "tree")
+        assert f"color {colour.lower()}" in tree
+        assert f'"source-{short_hash}"' in tree
+        cli(friend, "shot", "-f", str(private / shot))
+        print(f"{shot}: rectangle 10 turned #{colour[2:]}", flush=True)
+
+    try:
+        for actor in ("alice", "bob"):
+            (private / (actor + ".id")).write_text(secrets.token_hex(16))
+            (private / (actor + ".seed")).write_text(secrets.token_hex(16))
+            (private / (actor + ".unlock")).write_bytes(secrets.token_bytes(32))
+        subprocess.run(["go", "-C", "ap", "test", "-c", "-o", "../_build/adapter-relay", "."], check=True)
+        subprocess.run([os.environ.get("OPENSSL", "/opt/homebrew/opt/openssl@3/bin/openssl"), "req",
+                        "-x509", "-newkey", "ed25519", "-nodes", "-days", "1", "-subj", "/CN=garden.test",
+                        "-addext", "subjectAltName=DNS:garden.test", "-keyout", private / "tls.key",
+                        "-out", private / "tls.crt"], check=True)
+        relay, port = adapter.start_relay(private, host, "0")
+        for instance, actor in ((author, "alice"), (friend, "bob")):
+            boot(instance, True)
+            profile(instance, actor)
+            tree = private / instance
+            for file in ("prelude.g", "sys.g", "std.g", "std/scene.g", "tests/clicker.g"):
+                (tree / file).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(pong.REPO / "src" / file, tree / file)
+            pong.src(instance, "import", str(tree))
+        original = pong.src(friend, "log", "main")
+        colour = f"FF{192 + secrets.randbelow(64):02X}{32 + secrets.randbelow(64):02X}{96 + secrets.randbelow(80):02X}"
+        pong.src(author, "open", "main", "edit")
+        pong.src(author, "put", "edit", "tests.clicker", text=f"const ON u32 = 0x{colour}\n")
+        pong.src(author, "commit", "edit", "Change clicked rectangles")
+        root = pong.src(author, "hash", "main", "tests.clicker.main").split()[0]
+        binary = pong.BUILD / "pins" / root / "program.g.bin"
+        assert not binary.exists()
+        for word in ("tests", "clicker", "main", "Share"):
+            click(author, word)
+        # Move main after the Share click, while its hash is waiting for sign-in.
+        label(author, "Email")
+        pong.src(author, "open", "main", "later")
+        pong.src(author, "put", "later", "tests.clicker", text="const ON u32 = 0xFF000000\n")
+        pong.src(author, "commit", "later", "Change the author branch again")
+        signin(author, "alice")
+        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied to the Mac clipboard\.')
+        share_hash = base58(bytes.fromhex(root))
+        short_hash = share_hash[:6] + "..."
+        label(author, share_hash)
+        time.sleep(.3)
+        frame = cli(author, "tree").splitlines()[0]
+        time.sleep(1.6)
+        assert frame.startswith("frame ") and cli(author, "tree").splitlines()[0] == frame
+        print("Idle Share stayed on " + frame.split(":")[0], flush=True)
+        cli(author, "shot", "-f", str(private / "author.png"))
+        raw = subprocess.check_output(["pbpaste"], text=True)
+        assert raw == share_hash
+        # A leading '1' represents a whole zero byte, including in the all-zero hash.
+        for data in (bytes(32), bytes(range(32))):
+            value = base58(data)
+            click(friend, "Add by hash...")
+            paste(friend, value)
+            label(friend, "Fetch and play this version from its author?")
+            label(friend, value)
+            click(friend, "Cancel")
+        for button in ("Cancel", "Add"):
+            assert pong.src(friend, "status", root).startswith("absent ")
+            click(friend, "Add by hash...")
+            if button == "Cancel":
+                for invalid in ("", root, short_hash, "0" + raw[1:], "1" * 33, "2" * 32, "z" * 44):
+                    paste(friend, invalid)
+                    label(friend, "Enter the full base58 source hash.")
+                assert pong.src(friend, "status", root).startswith("absent ")
+            paste(friend, raw)
+            label(friend, "Fetch and play this version from its author?")
+            label(friend, raw)
+            cli(friend, "shot", "-f", str(private / "confirm.png"))
+            click(friend, button)
+        signin(friend, "bob")
+        play("friend.png")
+        status = pong.src(friend, "status", root)
+        assert re.match(r'installed [1-9]\d* objects [1-9]\d* bytes', status)
+        print(f"{root}: {status}, cold binary {binary.stat().st_size} bytes", flush=True)
+        assert pong.src(friend, "log", "main") == original
+        # A repeated Add previews the verified name and reuses one pin.
+        deadline = time.monotonic() + 15
+        while '"clicked: 10 at ' in cli(friend, "tree"):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Clicker did not finish its four-second run")
+            time.sleep(.1)
+        click(friend, "Source")
+        click(friend, "Add by hash...")
+        paste(friend, raw)
+        label(friend, "Add and play this local version?")
+        # Keep the build pending while the person dismisses it and uses Home again.
+        with (binary.parent / "src.lock").open("r") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            click(friend, "Add")
+            label(friend, "Building and opening the installed program...")
+            cli(friend, "shot", "-f", str(private / "building.png"))
+            click(friend, "Close")
+            click(friend, "Add by hash...")
+            click(friend, "Cancel")
+        play("repeat.png")
+        # Retired ordinary-account fixtures make the publisher exhaust admission.
+        # Restore it and retry from Home without touching the recipient's pin.
+        retired = private / ((private / "alice.id").read_text() + ".retired")
+        retired.touch()
+        relay.terminate()
+        relay.wait(timeout=5)
+        relay, port = adapter.start_relay(private, host, port)
+        end = time.monotonic() + 90
+        while len(retired.read_text().splitlines()) < 3 and time.monotonic() < end:
+            time.sleep(.25)
+        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied\. Unable to serve')
+        assert retired.read_text().splitlines() == ["denied"] * 3
+        retired.unlink()
+        click(author, "Retry")
+        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied to the Mac clipboard\.', timeout=30)
+        print("Home reported publisher admission failure and recovered on Retry", flush=True)
+        halt(author)
+        halt(friend)
+        boot(friend, False)
+        click(friend, "Add by hash...")
+        label(friend, raw)
+        assert cli(friend, "tree").count('"tests.clicker.main"') == 1
+        with (binary.parent / "src.lock").open("r") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            click(friend, "tests.clicker.main")
+            label(friend, "Building and opening the installed program...")
+            cli(friend, "input", "key 1 down", "key 1 up")
+            click(friend, "Add by hash...")
+            click(friend, "Cancel")
+        play("offline.png")
+        assert pong.src(friend, "log", "main") == original
+        print("Synthetic screenshots:", private)
+    finally:
+        for instance in live:
+            pong.garden("halt", instance, check=False)
+        if relay:
+            relay.terminate()
+            relay.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
+    run(parser.parse_args().host)

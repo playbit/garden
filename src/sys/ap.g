@@ -209,7 +209,7 @@ fn notify source ref Source, op byte, data str -> bool = {
 fn choose t ref Transfer, source ref Source, data str -> bool = {
   if data.len == 1 && data[0] == 0 then {
     source.epoch = epoch
-    if t.mode == FETCH then { let failed = notify source FAILED t.attempt }
+    if t.mode != 0 then { let failed = notify source FAILED t.attempt }
     t = Transfer { }
     return true
   }
@@ -218,10 +218,10 @@ fn choose t ref Transfer, source ref Source, data str -> bool = {
     return true
   }
   if data.len == 0 then return false
-  if !(data[0] == PUBLISH && data.len == 33 || data[0] == FETCH && data.len == 41) then return false
+  if data.len != 41 || !(data[0] == PUBLISH || data[0] == FETCH) then return false
   t = Transfer { mode = data[0] }
   for i in 0..32 { t.root[i] = data[i + 1] }
-  if t.mode == FETCH then for i in 0..8 { t.attempt[i] = data[33 + i] }
+  for i in 0..8 { t.attempt[i] = data[33 + i] }
   true
 }
 
@@ -332,6 +332,7 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
   }
   if std.ap.welcome r s state != std.ap.Admitted || epoch != version then return
   if !std.ap.snapshot r s state || epoch != version then return
+  if t.mode == PUBLISH && !notify source READY t.attempt then return
   joined = true
   print "Garden AP joined\n"
   if t.mode == FETCH then {
@@ -371,7 +372,7 @@ fn unlock provision rchan arr byte, out wchan opt Profile, home opt wchan arr by
       if ready then {
         if record[2] == 2 && record.len == 7 then {
           for i in 0..4 { active.ip[i] = record[3 + i] }
-        } else if record[2] == 3 && record.len > 11 && record.len <= 265 then {
+        } else if record[2] == 3 && record.len >= 11 && record.len <= 265 then {
           if let tx = paste.paste then {
             let sent = send tx (std.account.packet std.account.PASTE (std.account.serial record[2..11]) record[11..record.len])
             if sent then paste.paste = Some tx
@@ -424,7 +425,15 @@ fn main = {
   }
   print "Garden AP profile unlocked\n"
   if let dest = h.replies then {
-    let sent = send dest (std.account.packet std.account.STATUS 0 active.display)
+    var label = active.display
+    if active.enrolled && label.len == 0 then {
+      let digits = "0123456789abcdef"
+      for b in active.account {
+        push label digits[int b / 16]
+        push label digits[int b % 16]
+      }
+    }
+    let sent = send dest (std.account.packet std.account.STATUS 0 label)
   }
   var failures = 0
   while true {
@@ -433,7 +442,7 @@ fn main = {
       if source.closed then return
       if choose t source command then failures = 0
       if !active.enrolled && t.mode != 0 then {
-        if t.mode == FETCH then { let failed = notify source FAILED t.attempt }
+        let failed = notify source FAILED t.attempt
         t = Transfer { }
       }
     }
@@ -446,7 +455,7 @@ fn main = {
     } else if joined then failures = 0 else failures = failures + 1
     if failures == 3 then {
       print "Garden AP sign-in unavailable. Publish or Add to retry.\n"
-      if t.mode == FETCH && !notify source FAILED t.attempt then return
+      if t.mode != 0 && !notify source FAILED t.attempt then return
     }
     t.peer = arr 16 byte
     t.request = arr 8 byte

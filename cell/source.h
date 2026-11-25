@@ -76,14 +76,17 @@ enum source_ap_op {
 #define SOURCE_DROP      25 /* where: source hash, remove pin and cancel pending fetch */
 #define SOURCE_COLLECT   26 /* collect unreachable source cache objects */
 #define SOURCE_PIN_TREE  27 /* where: installed hash; OUT logical name, FILE per namespace */
-#define SOURCE_KINDS     27
+#define SOURCE_PREVIEW   28 /* where: verified local function name, empty on a cache miss */
+#define SOURCE_INSTALLED 29 /* local installed pins: source hash and verified name per line */
+#define SOURCE_KINDS     29
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's
  * answers, a struct source_reply. */
-#define SOURCE_TAKEN 99
-#define SOURCE_PART  100
-#define SOURCE_DONE  101
+#define SOURCE_TAKEN          99
+#define SOURCE_PART           100
+#define SOURCE_DONE           101
+#define SOURCE_STATUS_CHANGED 102 /* one uint32_t: re-read sharing status after a change */
 
 /* A request's flags. */
 #define SOURCE_AFTER \

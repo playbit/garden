@@ -154,6 +154,16 @@ fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary
 
 ### Share a program between two Gardens
 
+The Home acceptance uses two named development profiles, an isolated AP and
+the repository SDK. It writes the published source hash to the Mac clipboard,
+replays Command-V in the focused field, and returns that clipboard value with
+the guest's paste request ID. It checks cancellation, sign-in, transfer,
+the clicked rectangle, publisher admission retry and offline replay.
+
+```sh
+python3 tools/sharing/test-home-share.py --host "$(ipconfig getifaddr en0)"
+```
+
 Run the full Pong acceptance from a built checkout on an Apple silicon Mac.
 
 ```sh

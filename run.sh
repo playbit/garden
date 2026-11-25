@@ -19,9 +19,9 @@ fi
 # in points, which shows what a cell draws on its WebGPU surface and so
 # needs gpu=<cell> (docs/vzrun.md 2), and agent=1, also vzrun's: the
 # agent port on the socket _build/garden.sock (docs/m6.md 2); peer=<cell> is
-# both: sv's, naming the cell that holds the peer Channel, and vzrun's peer
-# port on the socket _build/garden.peer.sock (docs/kvts.md 5), as is
-# replicator=<cell>, the cell that syncs every store through that port
+# sv's cell holding the peer Channel. For a QUIC client with that role, the
+# host provides _build/garden.account. A raw peer uses _build/garden.peer.sock
+# (docs/kvts.md 5), as does replicator=<cell>, which syncs stores through that port
 # (docs/kvr.md 3); gpu=<cell> likewise: sv's, naming the cell that holds
 # the GPU ring, and vzrun's gpu=1, the GPU port and the device through
 # which it maps the ring (docs/m7.md 3), and wgpu=null, vzrun's alone:
@@ -57,7 +57,7 @@ for arg; do
     options="$options $arg" ;;
   peer=* | replicator=*)
     roles=1
-    vzrun_opts="$vzrun_opts peer=$PWD/_build/garden.peer.sock"
+    vzrun_opts="$vzrun_opts peer=$PWD/_build/garden.peer.sock account=$PWD/_build/garden.account"
     options="$options $arg" ;;
   mac=*)
     [ -z "$network_mac" ] || _err "duplicate mac="

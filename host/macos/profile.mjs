@@ -20,6 +20,9 @@ if (![2, 4, 6, 8].includes(args.length) ||
     !/^[0-9]+$/.test(portText) || +portText < 1 || +portText > 65535) {
   throw Error('usage: node profile.mjs SOCKET [HOST PORT TLS-NAME CA-PEM] HOST-UNLOCK-FILE [ACCOUNT-HEX SEED-FILE]');
 }
+if (!socket.endsWith('.account')) {
+  throw Error('expected the named Garden account socket (<name>.account)');
+}
 const directory = lstatSync(dirname(socket));
 if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o022)) {
   throw Error('expected a socket directory writable only by its owner');

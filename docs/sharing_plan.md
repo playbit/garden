@@ -11,7 +11,7 @@ Home takes the friend from that hash to a running compositor client.
 1. Build the release zip. On the author's Garden, change Clicker's on-colour
    to a distinctive value **after** packaging. Commit the edit, select
    `tests.clicker.main` in Home and choose Share. Home publishes that exact
-   revision and copies its full 64-hex **source hash** to the macOS clipboard.
+   revision and copies its complete base58 **source hash** to the macOS clipboard.
    Keep the author online and publishing it. The AP relays between peers.
 2. Give a friend that hash and the signed, notarized, stapled Garden app in
    `Garden.zip`. Use a physical Apple silicon Mac running a supported macOS

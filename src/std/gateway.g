@@ -1,133 +1,8 @@
--- std.gateway: a root's home's side of the gateway (apps/gateway.c, "The
--- home"; cell/agent.h), what the home asks of the system as an agent
--- outside asks it of the agent port: the cells, a cell's capabilities,
--- the spaces, the compositor's tree, the binary cache, a start, a stop, a
--- pause and a resume, and the source graph's operations.
---
--- A home's boot endpoint is no Channel to the compositor, as a client's
--- is, but init's boot Channel to it (apps/init.c, start_home), since a
--- program takes a capability only in a message typed to hold it: two
--- CLIENT messages, struct sys_boot_message, the first naming the
--- compositor with the home's end of its Channel to it, the second naming
--- the gateway with the home's end of its Channel to it, or nothing when
--- there is no gateway. Both ends come in CLIENT's two slots, so both are
--- typed std.scene.Msg, an arr byte.
---
--- open -> opt Home: at the start, in place of endpoint std.scene.Msg. None
---   when this cell is no home: nothing was on its boot endpoint when it
---   started, as for a client of the compositor, whose Channel waits for
---   the client to speak first and which this program cannot speak to then.
---   Home.out and Home.inbox are the Channel to the compositor; Home.gateway
---   the Channel to the gateway, None when the root has none.
---
--- Each request below sends one record, at once into the Channel's buffer
--- of eight or waiting for room, and is false when the gateway is gone.
--- The answers come later on Gateway.inbox, a record a message, which the
--- caller takes in its own select beside the compositor's messages: the
--- records the request says (cell/agent.h), then a MsgDone, whose result is
--- the request's, the gateway's MsgError in its place for a request it did not
--- take. The gateway answers one request at a time, in the order asked.
---   ping g ref Gateway, n u64 -> bool          MsgPong with n, no MsgDone
---   cells g ref Gateway -> bool                MsgCell per slot, MsgDone with the count
---   caps g ref Gateway, cell u32 -> bool       MsgCap per capability, MsgDone
---   spaces g ref Gateway -> bool               MsgSpace per space, MsgDone
---   tree g ref Gateway -> bool                 MsgTreeHeader, MsgNode each, MsgDone
---   binaries g ref Gateway -> bool             MsgBinary each, MsgPinned each, MsgDone
---   start g ref Gateway, hash arr 32 byte, label str, client bool -> bool
---                                              MsgDone, the cell's index
---   stop g ref Gateway, cell u32, incarnation u64 -> bool
---                                              MsgDone: 0, ROLE for a role of the root,
---                                              -1 for a slot not running or a cell not
---                                              of that incarnation, a MsgCell's, 0 for any
---   pause g ref Gateway, cell u32, incarnation u64 -> bool
---                                              MsgDone: 0 paused, 1 paused already, ROLE
---                                              for a role of the root or init, -1 as for
---                                              stop (cell/sys.h, "Pausing a cell"); its
---                                              MsgCell's state is Paused
---   resume g ref Gateway, cell u32, incarnation u64 -> bool
---                                              MsgDone: 0 resumed, 1 not paused, the same
---   source g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str -> bool
---                                              OUT and ERR, then MsgDone, the status;
---                                              operation and flags, the fields
---                                              as cell/source.h says each kind uses them
---   list, show, find, log and diff: source of their kinds, where a ref, a
---   session or a commit ("main" after garden src import), as garden src
---   says them:
---     list g ref Gateway, where str, namespace str -> bool
---     show g ref Gateway, where str, name str -> bool
---     showat g ref Gateway, where str, name str, columns u32 -> bool
---                                              laid out for columns, 20 to 400
---     find g ref Gateway, where str, name str -> bool
---     log g ref Gateway, where str -> bool
---     diff g ref Gateway, where str, other str -> bool
--- Reading an answer m, a std.scene.Msg:
---   kind m str -> u32                          the record's type, 0 for no record
---   payload m str -> str                       its bytes: OUT's and ERR's text
---   done m str -> opt Done                     a MsgDone
---   cell m str -> opt Cell                     a MsgCell; cellname c Cell -> str
---   fault m str -> opt Error                   a MsgError
--- The rest decode as these do, by decode of the payload into Cap, Space,
--- Binary or Pin. A source's text, a put's or a replace's, is at most
--- TEXT_MAX bytes, what one message holds; the gateway refuses the records
--- that move bytes between Garden and the Mac, input, and changes to the
--- boot space, the pins and the run, with a MsgError of ErrorHome.
---
--- An example, the cells, beside the compositor:
---   if let h = std.gateway.open () then if let g = h.gateway then {
---     try std.gateway.cells g
---     var more = true
---     while more {
---       select {
---         recv g.inbox m => {
---           if let c = std.gateway.cell m then print c.index " " (std.gateway.cellname c) "\n"
---           if let d = std.gateway.done m then more = false
---         }
---         recv h.inbox s => { }                  -- the compositor's, as a client's
---       }
---     }
---   }
---
--- Home's threads (docs/home.md 3), which an agent outside reads and
--- writes: the agent asks the agent port, and the gateway sends the
--- request on to the home as it came, one more message on Gateway.inbox
--- among the answers to the home's own requests, and relays the home's
--- answer back until its MsgDone. The home answers at once, never waiting
--- for an answer of its own meanwhile, since the gateway holds the home's
--- requests until that MsgDone; the requests are MsgThreads, MsgThreadRead,
--- MsgThreadSay and MsgThreadSet (cell/agent.h), which the home may not ask.
---   asked m str -> opt Asked                   the thread request m is, None for any
---                                              other record: Threads, Read q, Say q text
---                                              (authorname q, the author's name) or Set q text,
---                                              a name, a summary, the agent or an activity,
---                                              empty for no agent or none
---   thread g ref Gateway, number u32, state ThreadState, messages u32, waiting u32, name str, summary str, branch str, session str, origin str -> bool
---                                              a MsgThread, one a thread to Threads; state
---                                              as above, name below 64 bytes, summary 256,
---                                              branch, the ref it names, session, the
---                                              session its work goes into, and origin, the
---                                              ref it was started from, 64 each
---   threadmessage g ref Gateway, thread u32, sequence u32, who Author, author str, text str -> bool
---                                              a MsgThreadMessage, one a message to Read;
---                                              author below 32 bytes, text 1
---                                              to THREAD_TEXT_MAX
---   finish g ref Gateway, request MessageKind, result int -> bool
---                                              the MsgDone that ends the answer to request,
---                                              MsgThreads and the others: the count of
---                                              threads, the sequence number after the last
---                                              message sent, the new message's, 0; or
---                                              SYS_E_INVALID, -1, for a thread that is
---                                              none, or a Say or a Set it refuses
--- Each is false for a field too long, or when the gateway is gone. Serving
--- them in a home's loop:
---   recv g.inbox m => if let a = std.gateway.asked m then match a {
---     std.gateway.Threads => {
---       for i in 0..threads.len { try std.gateway.thread g (u32 i) ... }
---       try std.gateway.finish g std.gateway.MsgThreads threads.len
---     }
---     std.gateway.Read q => { ... try std.gateway.finish g std.gateway.MsgThreadRead next }
---     std.gateway.Say q text => { ... try std.gateway.finish g std.gateway.MsgThreadSay sequence }
---     std.gateway.Set q text => { ... try std.gateway.finish g std.gateway.MsgThreadSet 0 }
---   } else if let d = std.gateway.done m then { ... }     -- a request of its own done
+-- Home's channels to the compositor, gateway and optional account service.
+-- A request sends one record. Its ordered reply ends in MsgDone or MsgError
+-- (ping replies with MsgPong). Read both channels in the same select.
+-- Before consuming an answer, handle incoming thread requests (asked) and
+-- notifications (told). See docs/home.md 6, cell/agent.h and cell/source.h.
 
 -- The ends a home holds, from open.
 type Home = rec
@@ -193,7 +68,7 @@ fn ends first ref Boot, second ref Boot -> opt Home = {
 -- The records of cell/agent.h: a header, then size bytes.
 type Header = rec kind MessageKind, size u32
 
-type MessageKind = enum u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgRun#27 | MsgPause#30 | MsgResume#31 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgRunOutcome#124
+type MessageKind = enum u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgRun#27 | MsgPause#30 | MsgResume#31 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgRunOutcome#124 | MsgShareChanged#125
 
 -- A MsgError's reasons: a type the gateway does not know, a size not the
 -- type's, a request the gateway serves the port and not a home, a thread
@@ -329,7 +204,7 @@ const TEXT_MAX int = 2616
 
 -- The source graph's operations, a request's kind, and its flags
 -- (cell/source.h), which say which fields each uses.
-type SourceOp = enum u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplace#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourceApps#21
+type SourceOp = enum u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplace#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourceApps#21 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29
 
 const SOURCE_AFTER u32 = 1
 const SOURCE_SESSION u32 = 4
@@ -440,12 +315,13 @@ fn asked m str -> opt Asked = {
 -- failed. Never an answer: a home reads it beside them and asks again for
 -- what it shows.
 --   told m str -> opt Told                     Cells, Source where, or Ran q text
-type Told = enum Cells | Source where arr byte | Ran q Outcome, text arr byte
+type Told = enum Cells | Source where arr byte | Ran q Outcome, text arr byte | ShareChanged
 
 fn told m str -> opt Told = {
   let k = kind m
   let p = payload m
   if k == u32 MsgCellsChanged && p.len == 0 then return Some Cells
+  if k == u32 MsgShareChanged && p.len == 0 then return Some ShareChanged
   if k == u32 MsgSourceChanged && p.len == 72 then {
     var n = 0
     while n < 72 && p[n] != 0 { n = n + 1 }
@@ -471,16 +347,19 @@ type AskRun = rec
   kind MessageKind,
   size u32,
   id u32,
-  reserved u32,
+  action u32,
   program arr 128 byte,
   where arr 72 byte
 
 -- SYS_E_FULL (cell/sys.h), as a MsgRun's MsgDone: a run is out already.
 const RUN_OUT int = -5
 
-fn run g ref Gateway, program str, where str -> bool = {
+fn run g ref Gateway, program str, where str -> bool = hostrequest g program where 0
+fn share g ref Gateway, hash str -> bool = hostrequest g hash "" 1
+
+fn hostrequest g ref Gateway, program str, where str, action u32 -> bool = {
   if program.len >= 128 || where.len >= 72 then return false
-  var a = AskRun { kind = MsgRun, size = 208 }
+  var a = AskRun { kind = MsgRun, size = 208, action = action }
   for i in 0..program.len { a.program[i] = program[i] }
   for i in 0..where.len { a.where[i] = where[i] }
   send g.out (encode a)
@@ -496,7 +375,7 @@ type Outcome = rec
   cell u32,
   reserved u32
 
-type RunStatus = enum u32 RunStarted#0 | RunFailed#1 | RunNoService#2
+type RunStatus = enum u32 RunStarted#0 | RunFailed#1 | RunNoService#2 | RunShared#3
 
 -- A Ran's text at most: one message, 4000 bytes, less a record's header and
 -- the struct (cell/agent.h, AGENT_RAN_TEXT_MAX).

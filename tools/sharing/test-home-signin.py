@@ -47,18 +47,21 @@ def run(host):
 
     staged = None
 
-    def boot():
+    def boot(windowed=False):
         nonlocal live
         if staged:
-            cli("boot", "offscreen=1", "service=0", "system=" + staged)
+            cli("boot", "background=1" if windowed else "offscreen=1", "service=0", "system=" + staged)
         else:
             cli("boot", "offscreen=1", "service=0", "compositor=0", "gateway=1", "source=2", "home=3", "gpu=4",
                 "quic=5", "quic_client=6", "peer=6", *["_build/apps/" + f + ".bin" for f in
                 ("compositor.g", "gateway", "source", "home.g", "gpu", "quicprovider.g", "gardenap.g")])
         live = True
-        subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".peer.sock"),
-                        host, port, "garden.test", private / "tls.crt", unlock], check=True)
-        adapter.wait_log(name, b"Garden AP profile unlocked")
+        with socket.socket(socket.AF_UNIX) as raw:
+            if windowed:
+                raw.connect(str(pong.BUILD / (name + ".peer.sock")))
+            subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
+                            host, port, "garden.test", private / "tls.crt", unlock], check=True)
+            adapter.wait_log(name, b"Garden AP profile unlocked")
 
     def halt():
         nonlocal live
@@ -91,7 +94,7 @@ def run(host):
     def paste(text=None):
         # Only the focused guest field can request this physical shortcut.
         with socket.socket(socket.AF_UNIX) as s:
-            s.connect(str(pong.BUILD / (name + ".peer.sock")))
+            s.connect(str(pong.BUILD / (name + ".account")))
             s.settimeout(2 if text is not None else .3)
             cli("input", "key 125 down", "key 47 down", "key 47 up", "key 125 up")
             try:
@@ -241,6 +244,15 @@ def run(host):
         local()
         print("Staged root admitted a UTF-8 email; confirmed recovery alone replaced the previous credential", flush=True)
         console = (pong.BUILD / (name + ".console")).read_bytes()
+        assert not any(key.encode() in console for key in keys.values())
+        halt()
+        boot(windowed=True)
+        label("alice")
+        click("Add by hash...")
+        paste()  # an injected shortcut in the field cannot read the native clipboard
+        console = (pong.BUILD / (name + ".console")).read_bytes()
+        assert re.search(rb"vport[0-9]+p6: the peer port", console)
+        print("Windowed stored root received its profile on the dedicated account port", flush=True)
         assert not any(key.encode() in console for key in keys.values())
         print("Synthetic screenshots:", private, flush=True)
     finally:

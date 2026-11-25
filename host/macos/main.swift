@@ -5,7 +5,7 @@
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
 //         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
 //         [fullscreen=1]
-//         [agent=<socket> [service=1]] [peer=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
+//         [agent=<socket> [service=1]] [peer=<socket>] [account=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
 //   vzrun
 //
 // With no arguments, in a Garden.app that holds a disk: Garden by itself,
@@ -133,12 +133,12 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [account=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
 // With no arguments in a Garden.app that holds a disk, the arguments are
 // standalone.swift's: Garden by itself (docs/vzrun.md 9).
 let standalone = CommandLine.arguments.count == 1 ? standaloneArguments() : nil
 let args = standalone ?? CommandLine.arguments
-if args.count < 6 || args.count > 20 {
+if args.count < 6 || args.count > 21 {
     fail(usage)
 }
 let kernelURL = URL(fileURLWithPath: args[1])
@@ -160,6 +160,8 @@ var network = false
 var networkMAC: VZMACAddress?
 var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
+var accountPath: String? = nil // named development profile socket, physically separate from peer links
+var nativeAccountPaste = standalone != nil // updated on the AppKit thread for a named window
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
 var wgpuNull = false // wgpu=null: every stream of the ring on Dawn's Null backend (docs/m7.md 6)
 var pauseSeconds: Double? = nil // pause=<seconds>: the VM paused that long, three seconds in
@@ -183,6 +185,8 @@ for arg in args.dropFirst(6) {
         networkMAC = mac
     } else if arg.hasPrefix("peer=") {
         peerPath = String(arg.dropFirst("peer=".count))
+    } else if arg.hasPrefix("account=") {
+        accountPath = String(arg.dropFirst("account=".count))
     } else if arg == "gpu=1" {
         gpuPort = GPUPort()
     } else if arg == "wgpu=null" {
@@ -230,6 +234,7 @@ if wgpuNull && gpuPort == nil { fail("wgpu=null needs gpu=1") }
 if wgpuNull && displaySize != nil { fail("wgpu=null runs without a window: not with display=") }
 if fullscreen && displaySize == nil { fail("fullscreen=1 needs display=") }
 if fullscreen && background { fail("fullscreen=1 takes the screen and the keyboard, which background=1 leaves alone") }
+if let accountPath, accountPath == peerPath { fail("account= and peer= need distinct sockets") }
 if incognito && diskPath == nil { fail("incognito=1 needs disk=") }
 if networkMAC != nil && !network { fail("mac= needs network=1") }
 if agentService && agentPath == nil { fail("service=1 needs agent=: the agent service speaks to the agent port") }
@@ -355,6 +360,11 @@ do {
             fileHandleForWriting: bridge.fromGuest.fileHandleForWriting)
         consoleDevice.ports[1] = port
     }
+    if let path = peerPath {
+        let bridge = PortBridge(label: "peer", path: path, accountPaste: false)
+        peer = bridge
+        consoleDevice.ports[2] = bridge.port("garden-peer")
+    }
     if standalone != nil {
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-account"
@@ -363,15 +373,9 @@ do {
                                                            fileHandleForWriting: requests.fileHandleForWriting)
         consoleDevice.ports[6] = port
         startAccountProfile(input.fileHandleForWriting, requests: requests.fileHandleForReading)
-    } else if let path = peerPath {
-        let bridge = PortBridge(label: "peer", path: path)
-        peer = bridge
-        let port = VZVirtioConsolePortConfiguration()
-        port.name = "garden-peer"
-        port.attachment = VZFileHandleSerialPortAttachment(
-            fileHandleForReading: bridge.toGuest.fileHandleForReading,
-            fileHandleForWriting: bridge.fromGuest.fileHandleForWriting)
-        consoleDevice.ports[2] = port
+    } else if let path = accountPath {
+        let bridge = PortBridge(label: "account", path: path, accountPaste: displaySize != nil)
+        consoleDevice.ports[6] = bridge.port("garden-account")
     }
     if let g = gpuPort {
         consoleDevice.ports[3] = g.port() // /dev/vport<n>p3 (docs/m7.md 3)
@@ -411,7 +415,15 @@ final class PortBridge {
     var dropped = 0
     let label: String
 
-    init(label: String, path: String) {
+    func port(_ name: String) -> VZVirtioConsolePortConfiguration {
+        let port = VZVirtioConsolePortConfiguration()
+        port.name = name
+        port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: toGuest.fileHandleForReading,
+                                                           fileHandleForWriting: fromGuest.fileHandleForWriting)
+        return port
+    }
+
+    init(label: String, path: String, accountPaste: Bool) {
         self.label = label
         signal(SIGPIPE, SIG_IGN) // a connection gone is a write error, not the end of vzrun
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -450,6 +462,12 @@ final class PortBridge {
                 close(c)
             }
         }.start()
+        if accountPaste {
+            listenForPaste(fromGuest.fileHandleForReading) { [self] record in
+                inputLock.withLock { try? toGuest.fileHandleForWriting.write(contentsOf: record) }
+            }
+            return
+        }
         Thread { [self] in
             var buf = [UInt8](repeating: 0, count: 65536)
             while true { // the guest's bytes to the connection, once there is one
@@ -457,8 +475,10 @@ final class PortBridge {
                 if n <= 0 { fail("the \(label) port's pipe is closed") }
                 condition.lock()
                 while connection < 0 { condition.wait() } // the peer's bytes wait for a link
-                let c = connection
+                let c = dup(connection)
                 condition.unlock()
+                if c < 0 { fail("cannot retain the \(label) connection") }
+                defer { close(c) }
                 if !PortBridge.writeAll(c, buf, n) {
                     condition.lock()
                     dropped += n
@@ -470,7 +490,12 @@ final class PortBridge {
 
     // The connection's bytes to the guest as they come, until it closes:
     // the peer port's, whose framing is the cells' own (docs/kvts.md 5).
+    // A development profile and a window paste share one framed input stream.
+    // A connection can write its provisioning record in several chunks.
+    let inputLock = NSLock()
     func copy(_ c: Int32, to guest: Int32) {
+        inputLock.lock()
+        defer { inputLock.unlock() }
         var buf = [UInt8](repeating: 0, count: 65536)
         while true { // Bound: the connection's bytes
             let n = read(c, &buf, buf.count)
@@ -806,7 +831,7 @@ final class EventView: NSView {
     // sent and whose release it was not yet, and for each modifier that
     // is down the code of the key that was said for it, the left one or
     // the right. Caps Lock is in neither: it is a state, not a held key.
-    var keys = GuestKeys(standalone: standalone != nil)
+    var keys = GuestKeys()
     var modifierKey = [UInt: UInt16]()
     var wheelRest = 0.0 // of a pixel, from a trackpad's fractions
     var hwheelRest = 0.0
@@ -967,8 +992,8 @@ final class EventView: NSView {
         if hpixels != 0 { record(EV_REL, REL_HWHEEL, Int32(hpixels)) }
         syn()
     }
-    func key(_ event: NSEvent) {
-        guard let (code, value) = keys.update(event) else { return }
+    func key(_ event: NSEvent, paste: Bool = false) {
+        guard let (code, value) = keys.update(event, paste: paste) else { return }
         if event.type == .keyDown && !event.isARepeat {
             modifiers(event.modifierFlags, key: event.keyCode)
         }
@@ -976,9 +1001,9 @@ final class EventView: NSView {
         syn()
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if standalone != nil, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
+        if nativeAccountPaste, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
             armAccountPaste(in: window)
-            key(event) // the compositor delivers the logical shortcut to the focused guest
+            key(event, paste: true) // the compositor delivers the logical shortcut to the focused guest
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -1153,7 +1178,20 @@ let terminator = Terminator()
 
 // Virtualization delivers its delegate calls on the VM queue. Window state,
 // alerts and the end of a run belong to the main queue.
-final class Delegate: NSObject, VZVirtualMachineDelegate {
+final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceDelegate {
+    func consoleDevice(_ consoleDevice: VZVirtioConsoleDevice, didOpen port: VZVirtioConsolePort) {
+        if port.name == "garden-account" { DispatchQueue.main.async { nativeAccountPaste = true } }
+    }
+
+    func consoleDevice(_ consoleDevice: VZVirtioConsoleDevice, didClose port: VZVirtioConsolePort) {
+        if port.name == "garden-account" {
+            DispatchQueue.main.async {
+                nativeAccountPaste = false
+                disarmAccountPaste(in: eventView?.window)
+            }
+        }
+    }
+
     func guestDidStop(_ vm: VZVirtualMachine) {
         runLock.withLock { guestRuns = false }
         DispatchQueue.main.async { self.stopped() }
@@ -1201,6 +1239,9 @@ let delegate = Delegate()
 let vmQueue = DispatchQueue(label: "garden.vzrun.vm")
 let vm = vmQueue.sync {
     let machine = VZVirtualMachine(configuration: config, queue: vmQueue)
+    if accountPath != nil && displaySize != nil {
+        (machine.consoleDevices.first as? VZVirtioConsoleDevice)?.delegate = delegate
+    }
     machine.delegate = delegate
     return machine
 }

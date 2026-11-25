@@ -30,6 +30,7 @@ int               share_pinned(struct graph* g, const uint8_t root[32], enum sha
 enum share_result share_pin(
     struct graph* g, const uint8_t root[32], enum share_pin flag, struct share_inventory* work);
 
+int share_list_installed(struct graph* g, struct share_inventory* work);
 int share_collect(struct graph* g, struct share_inventory* work, uint32_t* removed);
 int share_pending(struct graph* g, const struct share_inventory* inv);
 int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, uint32_t size);

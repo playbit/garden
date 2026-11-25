@@ -1898,7 +1898,8 @@ static int slot_root(uint32_t k) {
  * each, so that the roles are wired as a test run's are. The pool is
  * fresh, so each object is a new one, and the binary keeps it for its
  * cell's record (start_binary). */
-/* The replicator and the AP profile both own port 2 and cannot coexist.
+/* An AP root uses the replicator's slot for its QUIC provider. The two
+ * topologies are mutually exclusive and share one logical peer Channel.
  * Keep the six original role slots stable when booting older roots. */
 static const uint8_t root_slot_for_role[ROOT_ROLES] = { 0, 1, 2, 3, 4, 5, 2, 6 };
 _Static_assert(SYS_BOOT_BINARIES_MAX >= 7, "a desktop with the AP occupies seven slots");

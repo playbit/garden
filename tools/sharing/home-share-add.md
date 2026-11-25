@@ -8,7 +8,7 @@ existing relay. The bundled-compiler agent and the optional Playbit sign-in
 agent can both work in parallel.
 
 1. In Home, let the author select a committed runnable function, publish its
-   exact **source hash** and copy all 64 hex digits to the Mac clipboard.
+   exact **source hash** and copy its full base58 spelling to the Mac clipboard.
    Use the selected revision even if the branch subsequently moves. Tell
    the author to keep Garden online to serve it. In the recipient's Home,
    wire up **Add by hash** with real macOS paste. Validate the input and
