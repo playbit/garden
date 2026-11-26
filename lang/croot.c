@@ -315,6 +315,7 @@ static void emit_roots_runtime(struct emitter* em) {
         " * the commit names. */\n"
         "#define G_ROOT_HEAD    40\n"
         "#define G_ROOT_VERSION 2\n"
+        "#define G_ROOT_OWNED   3\n"
         "#define G_ROOT_VALUE   0\n"
         "#define G_ROOT_OBJECT  1\n"
         "#define G_PAD8(n)      (((n) + 7u) & ~7u)\n"
@@ -431,7 +432,7 @@ static void emit_roots_runtime(struct emitter* em) {
         "        return g_other_form(\"its entry is of version 1, which this program does not "
         "read\");\n"
         "    }\n"
-        "    if (e->value[0] != G_ROOT_VERSION) {\n"
+        "    if (e->value[0] != G_ROOT_VERSION && e->value[0] != G_ROOT_OWNED) {\n"
         "        return \"its entry's version is none a program writes\";\n"
         "    }\n"
         "    *s = (uint32_t)e->value[2] | (uint32_t)e->value[3] << 8;\n"
@@ -477,10 +478,11 @@ static void emit_roots_runtime(struct emitter* em) {
         "}\n"
         "\n"
         "/* An entry's header and schema at b; where its value goes. */\n"
-        "static __attribute__((unused)) uint32_t g_entry_write(uint8_t* b, uint8_t kind,\n"
+        "static __attribute__((unused)) uint32_t g_entry_write(uint8_t* b, uint8_t version, "
+        "uint8_t kind,\n"
         "    uint32_t size, const uint8_t* type, const uint8_t* schema, uint32_t slen) {\n"
         "    memset(b, 0, G_ROOT_HEAD + G_PAD8(slen));\n"
-        "    b[0] = G_ROOT_VERSION;\n"
+        "    b[0] = version;\n"
         "    b[1] = kind;\n"
         "    b[2] = (uint8_t)slen;\n"
         "    b[3] = (uint8_t)(slen >> 8);\n"
@@ -568,6 +570,7 @@ static void emit_entries_runtime(struct emitter* em) {
         " * and the value in the union's shape (docs/lang.md 3, \"A type that\n"
         " * changed\"). The walk's three schemas and its line are the runtime's. */\n"
         "struct g_kept {\n"
+        "    int owns_fields;\n"
         "    int64_t old; /* retired by the first commit after discard */\n"
         "    uint8_t* p;    /* 0: the root keeps nothing */\n"
         "    uint32_t len;  /* the entry's bytes */\n"
@@ -611,7 +614,8 @@ static void emit_entries_runtime(struct emitter* em) {
         "        return \"no Memory is left to keep the fields this program does not know\";\n"
         "    }\n"
         "    sha256(g_union, (uint64_t)ul, h);\n"
-        "    uint32_t at = g_entry_write(p, G_ROOT_VALUE, (uint32_t)size, h, g_union, "
+        "    uint32_t at = g_entry_write(p, kept->owns_fields ? G_ROOT_OWNED : "
+        "g_entry_versions[kept - g_kepts], G_ROOT_VALUE, (uint32_t)size, h, g_union, "
         "(uint32_t)ul);\n"
         "    int64_t converted = schema_convert(from, v, from->nodes[1].size, &g_sch_c, p + at, "
         "size, 0, key, "
@@ -700,6 +704,7 @@ static void emit_entries_runtime(struct emitter* em) {
         "    if (got < 0) {\n"
         "        return \"its entry cannot be read\";\n"
         "    }\n"
+        "    kept->owns_fields = e.value_len >= G_ROOT_HEAD && e.value[0] == G_ROOT_OWNED;\n"
         "    if (g_discard && g_table.s == cell_store() && e.value_len >= G_ROOT_HEAD\n"
         "        && e.value[0] == G_ROOT_VERSION && e.value[1] == G_ROOT_OBJECT) {\n"
         "        uint32_t size_field;\n"
@@ -745,6 +750,8 @@ static void emit_entries_runtime(struct emitter* em) {
         "    if (why == 0) {\n"
         "        return;\n"
         "    }\n"
+        "    if (g_discard && g_form && kept->owns_fields)\n"
+        "        G_ROOT_FAIL(key, len, \"cannot discard a document with owned fields\");\n"
         "    if (!g_discard || !g_form) {\n"
         "        g_root_fail_why(key, len, why);\n"
         "    }\n"
@@ -771,11 +778,15 @@ static void emit_entries_runtime(struct emitter* em) {
         "    }\n"
         "    uint8_t* kv = kept->p + G_ROOT_HEAD + G_PAD8(kept->slen);\n"
         "    if (schema_parse(&g_sch_a, schema, slen) != 0\n"
-        "        || schema_parse(&g_sch_b, kept->p + G_ROOT_HEAD, kept->slen) != 0\n"
-        "        || schema_convert(&g_sch_a, (const uint8_t*)place, size, &g_sch_b, kv,\n"
-        "               g_sch_b.nodes[1].size, 0, key, g_why, (struct schema_conv*)0) != 0) {\n"
-        "        G_FAIL(\"persist: a value does not go into the form its entry keeps\\n\");\n"
+        "        || schema_parse(&g_sch_b, kept->p + G_ROOT_HEAD, kept->slen) != 0) {\n"
+        "        G_FAIL(\"persist: invalid retained schema\\n\");\n"
         "    }\n"
+        "    int64_t r = schema_convert(&g_sch_a, (const uint8_t*)place, size, &g_sch_b, kv,\n"
+        "            g_sch_b.nodes[1].size, SCHEMA_KEEP_OWNERS, key, g_why, NULL);\n"
+        "    if (r == SCHEMA_E_OWNER)\n"
+        "        G_ROOT_FAIL(key, len, \"edit would discard a kept object field\");\n"
+        "    if (r != 0) G_FAIL(\"persist: a value does not go into the form its entry "
+        "keeps\\n\");\n"
         "    if (schema_check(&g_sch_b, kv, g_sch_b.nodes[1].size) != 0) {\n"
         "        G_ROOT_FAIL(key, len, \"a field this program does not know links to what it \"\n"
         "            \"changed: nothing committed\");\n"
@@ -792,7 +803,8 @@ static void emit_entries_runtime(struct emitter* em) {
         "    const uint8_t* b = kept->p;\n"
         "    uint32_t       n = kept->len;\n"
         "    if (b == 0) {\n"
-        "        uint32_t at = g_entry_write(g_root_entry, G_ROOT_VALUE, size, type, schema, "
+        "        uint32_t at = g_entry_write(g_root_entry, g_entry_versions[kept - g_kepts], "
+        "G_ROOT_VALUE, size, type, schema, "
         "slen);\n"
         "        memcpy(g_root_entry + at, place, size);\n"
         "        b = g_root_entry;\n"
@@ -826,10 +838,11 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "#define G_OBJ_HEAD    64\n"
         "#define G_OBJ_VERSION 2\n"
         "#define G_OBJ_OFF(s)  (G_OBJ_HEAD + (((s) + 63u) & ~63u))\n"
-        "#define G_OBJ_SLOTS   ((SYS_SPACE_SLOTS - KV_BLOCKS_MAX) / G_OBJECTS)\n"
-        "_Static_assert(G_OBJECTS <= CELL_RUNS_MAX && G_OBJECTS < SYS_TX_SPACES_MAX,\n"
-        "    \"every object a run, and one COMMIT holds them with the store\");\n"
+        "#define G_OBJ_SLOTS   ((SYS_SPACE_SLOTS - KV_BLOCKS_MAX - G_CHILD_SLOTS) / G_OBJECTS)\n"
+        "_Static_assert(G_OBJECTS <= CELL_RUNS_MAX / 2 && G_OBJECTS < SYS_TX_SPACES_MAX,\n"
+        "    \"leave runs for field handles, and one COMMIT holds the roots with the store\");\n"
         "struct g_obj {\n"
+        "    int owns_fields;\n"
         "    int64_t old; /* retired with the entry that supersedes it */\n"
         "    int64_t  handle;\n"
         "    uint64_t id[2];\n"
@@ -863,6 +876,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    if (got < 0) {\n"
         "        return \"its entry cannot be read\";\n"
         "    }\n"
+        "    g_objs[i].owns_fields = e.value_len >= G_ROOT_HEAD && e.value[0] == G_ROOT_OWNED;\n"
         "    const char* why = g_entry_head(&e, G_ROOT_OBJECT, &s);\n"
         "    if (why != 0) {\n"
         "        return why;\n"
@@ -884,6 +898,8 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         " * that the entry stays as it was until then, and g_root_warn's line. */\n"
         "static void g_obj_drop_root(uint32_t i, const char* key, uint32_t len, const char* why,\n"
         "    const char* tname, const char* source) {\n"
+        "    if (g_discard && g_form && g_objs[i].owns_fields)\n"
+        "        G_ROOT_FAIL(key, len, \"cannot discard a document with owned fields\");\n"
         "    if (!g_discard || !g_form) {\n"
         "        g_root_fail_why(key, len, why);\n"
         "    }\n"
@@ -1012,7 +1028,8 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "static void g_obj_put(int64_t w, uint32_t i, const char* key, uint32_t len,\n"
         "    const uint8_t* type, const uint8_t* schema, uint32_t slen) {\n"
         "    g_retire(&g_objs[i].old);\n"
-        "    uint32_t at = g_entry_write(g_obj_entry, G_ROOT_OBJECT, 16, type, schema, slen);\n"
+        "    uint32_t at = g_entry_write(g_obj_entry, g_object_versions[i], G_ROOT_OBJECT, 16, "
+        "type, schema, slen);\n"
         "    memcpy(g_obj_entry + at, g_objs[i].id, 16);\n"
         "    int64_t e = kvt_put(&g_table, w, (const uint8_t*)key, len, g_obj_entry, at + 16);\n"
         "    if (e == KV_E_FULL) {\n"
@@ -2085,7 +2102,28 @@ uint32_t emit_roots(struct emitter* em) {
     }
     ebuf_printf(
         &em->decls, "\n#define G_SCHEMA_MAX %u\n#define G_ENTRIES    %u\n", schema_max, entries);
+    ebuf_printf(
+        &em->decls,
+        "#define G_CHILD_SLOTS %s\n",
+        ck->object_types ? "((SYS_SPACE_SLOTS - KV_BLOCKS_MAX) / 2)" : "0");
     emit_roots_runtime(em);
+    /* Keep documents without owners readable by earlier binaries. */
+    for (unsigned object = 0; object <= 1; object++) {
+        if (!(object ? objects : entries))
+            continue;
+        ebuf_printf(
+            &em->decls, "static const uint8_t g_%s_versions[] = {", object ? "object" : "entry");
+        for (uint32_t i = 0; i < ck->prog_count; i++) {
+            uint32_t d = ck->prog[i];
+            if (object ? root_object(em, d) : root_entry(em, d))
+                ebuf_put(
+                    &em->decls,
+                    type_contains(ck, ck->defs[d].type, TY_OBJ)
+                        ? "G_ROOT_OWNED,"
+                        : "G_ROOT_VERSION,");
+        }
+        ebuf_put(&em->decls, "};\n");
+    }
     if (entries != 0) {
         /* Decision: the entry is built in one buffer as large as the
          * largest root's, which a union of every root's type sizes. */
@@ -2161,6 +2199,103 @@ uint32_t emit_roots(struct emitter* em) {
  * that this commit's clock names this machine's object, in one
  * transaction, which one COMMIT makes durable with every named object's
  * space (lang/call.c checked that each argument is a root by its name). */
+/* Field paths are checked persistent places. Their definition numbers are
+ * local transaction keys, never written to the store. */
+static uint32_t field_root(struct emitter* em, uint32_t a) {
+    while (at(em, a)->kind == N_FIELD || at(em, a)->kind == N_INDEX)
+        a = at(em, a)->a;
+    return names_lookup(em->ck, at(em, a)->tok);
+}
+
+void xchild(struct emitter* em, uint32_t n, uint32_t op, char* out) {
+    uint32_t a = at(em, n)->b;
+    char     v[CX_MAX], field[CX_MAX], value[CX_MAX], cb[CX_MAX], init[CX_MAX + 80];
+    if (op == SB_OBJREF) {
+        xemit(em, a, v);
+        snprintf(init, sizeof init, "cell_obj_ref(%s)", v);
+        temp_init(em, em->ck->ntype[n], init, out);
+        return;
+    }
+    uint32_t ft;
+    xplace(em, a, field, &ft);
+    uint32_t t = em->ck->types[ft].a;
+    if (op != SB_MOVEOBJ && !em->child_type[t]) {
+        uint8_t  schema[SCHEMA_BYTES_MAX], hash[SHA256_SIZE];
+        uint32_t len = shape_write(em->ck, t, schema);
+        sha256(schema, len, hash);
+        char check[CX_MAX];
+        char sizes[CX_MAX * 4] = "";
+        if (varsize(em, t)) {
+            elem_sizes(em, t, sizes, sizeof sizes);
+            strcpy(check, "NULL");
+        } else {
+            check_fn(em, t, check);
+        }
+        ebuf_printf(&em->decls, "static const uint8_t g_payload_%u[] = {", t);
+        for (uint32_t i = 0; i < len; i++)
+            ebuf_printf(&em->decls, "%u,", schema[i]);
+        ebuf_printf(&em->decls, "};\nstatic const struct cell_obj_type g_child_type_%u = {{", t);
+        for (uint32_t i = 0; i < SHA256_SIZE; i++)
+            ebuf_printf(&em->decls, "%s0x%02x", i ? ", " : "", hash[i]);
+        if (varsize(em, t))
+            ebuf_printf(&em->decls, "}, 0, 1 + (0%s) / SYS_BLOCK_SIZE,", sizes);
+        else
+            ebuf_printf(&em->decls, "}, sizeof(%s), 0,", ctype(em, t, cb));
+        ebuf_printf(&em->decls, " %u, g_payload_%u, %s};\n", len, t, check);
+        em->child_type[t] = 1;
+    }
+    uint32_t root = field_root(em, a);
+    uint32_t b = at(em, a)->next;
+    if (op == SB_OPENOBJ) {
+        snprintf(init, sizeof init, "cell_obj_open(%u, &(%s), &g_child_type_%u)", root, field, t);
+        temp_init(em, TY_INT, init, v);
+        temp_new(em, em->ck->ntype[n], out);
+        eline(em, "%s.tag = (uint8_t)(%s > 0);", out, v);
+        eline(em, "%s.v = %s;", out, v);
+    } else if (op == SB_MOVEOBJ) {
+        xplace(em, b, v, &ft);
+        eline(em, "cell_obj_move(%u, &(%s), %u, &(%s));", root, field, field_root(em, b), v);
+    } else {
+        if (varsize(em, t) && em->ck->ntype[b] != t) {
+            char k[CX_MAX], type[CX_MAX];
+            if (!stack_expr(em, n, k)) {
+                refuse(em, E_STACKS, "Stacks", "the field initializer needs a stack");
+                return;
+            }
+            ctype(em, t, type);
+            strcat(type, "*");
+            stack_ptr(em, t, k, is_holder(em->st, t) || !may_run(em, b), init);
+            temp_c(em, type, init, cb);
+            held_init(em, t, cb);
+            vemit(em, b, cb, t);
+        } else {
+            xemit(em, b, v);
+            coerce(em, v, em->ck->ntype[b], t, cb);
+        }
+        if (varsize(em, t)) {
+            size_expr(em, t, cb, value);
+            eline(
+                em,
+                "cell_obj_new(%u, &(%s), &g_child_type_%u, %s, %s);",
+                root,
+                field,
+                t,
+                cb,
+                value);
+        } else {
+            temp_init(em, t, cb, value);
+            eline(
+                em,
+                "cell_obj_new(%u, &(%s), &g_child_type_%u, &%s, sizeof %s);",
+                root,
+                field,
+                t,
+                value,
+                value);
+        }
+    }
+}
+
 void xcommit(struct emitter* em, uint32_t n) {
     struct checker* ck = em->ck;
     char            w[CX_MAX];
@@ -2232,5 +2367,19 @@ void xcommit(struct emitter* em, uint32_t n) {
             sname,
             entry_index(em, d));
     }
+    if (ck->object_types) {
+        eline(em, "{");
+        eprintf(em, "const uint32_t roots[] = {");
+        for (uint32_t a = args; a; a = at(em, a)->next)
+            eprintf(em, "%u,", names_lookup(ck, at(em, a)->tok));
+        eprintf(em, "};\n");
+        eline(
+            em,
+            "cell_obj_prepare(roots, sizeof roots / sizeof roots[0], g_tx, &g_tx_n, g_deletes, "
+            "&g_delete_count);");
+        eline(em, "}");
+    }
     eline(em, "g_commit_end(%s, SYS_COMMIT_SYNC);", w);
+    if (ck->object_types)
+        eline(em, "cell_obj_committed();");
 }

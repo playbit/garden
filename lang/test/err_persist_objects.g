@@ -1,7 +1,7 @@
 -- expect: E033 r32:0 Persist buffer int is not fixed-size, and a program keeps at most 32 such roots
 -- A root whose type is not fixed-size is an object of its own, a run of
 -- the space slots (lang.md 3, "Persistent roots"): a program keeps at most
--- 32 of them, the runs the runtime keeps (cell/cell.h, CELL_RUNS_MAX).
+-- 32 of them, leaving run descriptors for open field handles.
 persist r0 buffer int
 persist r1 buffer int
 persist r2 buffer int

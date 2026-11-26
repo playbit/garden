@@ -67,9 +67,13 @@ static const struct builtin builtins[] = {
     { "endpoint", "", SB_ENDPOINT }, /* endpoint T -> wchan T, rchan T: the boot channel, typed */
     { "sleep", "", SB_SLEEP },       /* sleep n: refused until sv has a timer op (lang.md 4) */
     /* values (lang.md 2 and 3) */
-    { "print", "", SB_PRINT },   /* the one variadic builtin, a statement */
-    { "push", "", SB_PUSH },     /* push xs v -> ref T, xs a buffer T or buffer n T */
-    { "trim", "", SB_TRIM },     /* trim xs: gives the pages above its top back */
+    { "print", "", SB_PRINT }, /* the one variadic builtin, a statement */
+    { "push", "", SB_PUSH },   /* push xs v -> ref T, xs a buffer T or buffer n T */
+    { "trim", "", SB_TRIM },   /* trim xs: gives the pages above its top back */
+    { "newobj", "", SB_NEWOBJ },
+    { "openobj", "", SB_OPENOBJ },
+    { "moveobj", "", SB_MOVEOBJ },
+    { "objref", "", SB_OBJREF },
     { "commit", "", SB_COMMIT }, /* commit a b: the roots named written back, durable */
     { "decode", "", SB_DECODE }, /* decode T bytes -> opt T */
     { "buffer", "", SB_EMPTY },  /* a type written as a value is its empty value */

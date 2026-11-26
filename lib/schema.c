@@ -374,6 +374,7 @@ static void put_kind(struct line* l, const struct schema* s, uint32_t x) {
         case SCHEMA_ARR:    puts0(l, "arr"); return;
         case SCHEMA_BUF:    puts0(l, "buffer"); return;
         case SCHEMA_OPT:    puts0(l, "opt"); return;
+        case SCHEMA_OBJ:    puts0(l, "obj"); return;
         case SCHEMA_LINK:   puts0(l, "link"); return;
         case SCHEMA_PACKED: puts0(l, "packed"); return;
         case SCHEMA_BACK:   puts0(l, "a type around it"); return;
@@ -542,6 +543,11 @@ static int64_t close_node(struct parse* p, uint32_t i) {
     struct schema_node* c = x->child != 0 ? &s->nodes[x->child] : NULL;
     uint64_t            size;
     x->end = p->pos;
+    if (x->kind == SCHEMA_OBJ)
+        x->owns = 1;
+    else if (x->kind != SCHEMA_LINK)
+        for (uint32_t f = x->child; f; f = s->nodes[f].next)
+            x->owns |= s->nodes[f].owns;
     switch (x->kind) {
         case SCHEMA_REC:
         case SCHEMA_VARIANT:  return close_fields(s, x);
@@ -592,6 +598,10 @@ static int64_t close_node(struct parse* p, uint32_t i) {
             x->align = c->align;
             x->var = c->var;
             x->link = c->link;
+            return 0;
+        case SCHEMA_OBJ:
+            x->size = 16;
+            x->align = 8;
             return 0;
         case SCHEMA_LINK:
             x->no_zero = 1; /* zero is not a link to a value */
@@ -701,6 +711,7 @@ static int64_t read_node(struct parse* p, uint32_t name, uint8_t name_len) {
         case SCHEMA_BUF:
         case SCHEMA_OPT:
         case SCHEMA_LINK:
+        case SCHEMA_OBJ:
         case SCHEMA_PACKED: return open_frame(p, (uint32_t)i, 1, PF_CHILD);
         case SCHEMA_SLICE:  return SCHEMA_E_SLICE;
         case SCHEMA_BACK:   {
@@ -1407,14 +1418,27 @@ loose:
 /* A tag at sb of to's node y, which a value of from's tag replaces: the
  * part it heads zeroed when the tag changes, so that nothing of another
  * variant's or of no value's is left in it. */
-static void put_tag(struct conv* c, uint64_t sb, uint32_t size, uint32_t tag, uint32_t width) {
-    if (c->out != 0 && (width == 4 ? rd32(c->out + sb) : c->out[sb]) != tag) {
+static int put_tag(struct conv* c, const struct frame* f, uint32_t tag, uint32_t width) {
+    if (!c->out)
+        return 0;
+    uint64_t                  sb = f->sb;
+    const struct schema_node* node = &c->to->nodes[f->b];
+    uint32_t                  size = node->size;
+    uint32_t                  old = width == 4 ? rd32(c->out + sb) : c->out[sb];
+    if (old != tag) {
+        if ((c->flags & SCHEMA_KEEP_OWNERS) && node->owns) {
+            uint32_t live =
+                node->kind == SCHEMA_OPT ? (old ? node->child : 0) : variant_for(c->to, node, old);
+            if (live && c->to->nodes[live].owns)
+                return SCHEMA_E_OWNER;
+        }
         /* a packed enum's room may end at its live variant: as far as cap */
         memset(c->out + sb, 0, size < c->cap - sb ? size : c->cap - sb);
         for (uint32_t i = 0; i < width; i++) {
             c->out[sb + i] = (uint8_t)(tag >> (8 * i));
         }
     }
+    return 0;
 }
 
 /* A length of an arr or a buffer at sa, its elements of xs bytes
@@ -1432,6 +1456,8 @@ static int64_t put_len(
     *len = (uint64_t)l;
     reach(c, f->sb + 8 + *len * ys);
     if (c->out != 0) {
+        if ((c->flags & SCHEMA_KEEP_OWNERS) && c->to->nodes[f->b].owns && l < rd64(c->out + f->sb))
+            return SCHEMA_E_OWNER;
         memcpy(c->out + f->sb, &l, 8);
     }
     return 0;
@@ -1442,6 +1468,8 @@ static int64_t put_len(
 static int alike(const struct conv* c, uint32_t x, uint32_t y) {
     const struct schema_node* a = &c->from->nodes[x];
     const struct schema_node* b = &c->to->nodes[y];
+    if (a->kind == SCHEMA_OBJ && b->kind == SCHEMA_OBJ)
+        return 1; /* the id survives payload conversion */
     return !a->link && a->end - a->start == b->end - b->start
         && memcmp(c->from->bytes + a->start, c->to->bytes + b->start, a->end - a->start) == 0;
 }
@@ -1527,7 +1555,8 @@ static int64_t convert_enter(struct conv* c, struct frame* f) {
                 puts0(&c->l, ", not a declared enum u32 tag");
                 return SCHEMA_E_UNKNOWN;
             }
-            put_tag(c, f->sb, y->size, (uint32_t)value, 4);
+            if (put_tag(c, f, (uint32_t)value, 4) < 0)
+                return SCHEMA_E_OWNER;
             return 1;
         }
         case SCHEMA_LINK: {
@@ -1543,7 +1572,8 @@ static int64_t convert_enter(struct conv* c, struct frame* f) {
             if (tag > 1) {
                 return SCHEMA_E_VALUE;
             }
-            put_tag(c, f->sb, y->size, tag, 1);
+            if (put_tag(c, f, tag, 1) < 0)
+                return SCHEMA_E_OWNER;
             f->ca = x->child;
             f->cb = y->child;
             f->n = tag;
@@ -1565,7 +1595,8 @@ static int64_t convert_enter(struct conv* c, struct frame* f) {
                 puts0(&c->l, ", a variant this program does not know");
                 return SCHEMA_E_UNKNOWN;
             }
-            put_tag(c, f->sb, y->size, tag, width);
+            if (put_tag(c, f, tag, width) < 0)
+                return SCHEMA_E_OWNER;
             f->n = 1;
             return 0;
         }

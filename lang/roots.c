@@ -453,7 +453,7 @@ int is_lent(const struct stacks* st, uint32_t n) {
  * opt part, of a var or of what a reference reaches, can: the move takes
  * its value and leaves None, and the rest stays its binding's (is_taken,
  * read by the emitter). Anything else is a value of its own, which the
- * context now owns. Decision: a binding that holds a Memory capability
+ * context now owns. Decision: a binding that owns a child mapping or Memory capability
  * and moves takes what is rooted in it along, as its drop does
  * (shrunk_check): the view mapped from it dangles once the capability is
  * another holder's to drop, and at once when it leaves the cell, where sv
@@ -605,7 +605,7 @@ static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct
         }
         uint32_t b = find_bind(st, e->tok);
         if (b != 0) {
-            if (!(pos & P_KEPT) && tinfo_get(st, out->type, 0)->has_mem) {
+            if (!(pos & P_KEPT) && tinfo_get(st, out->type, 0)->has_mapping) {
                 shrunk_check(st, out, m, (pos & P_ALONG) != 0);
             }
             consume(st, b, 0);
@@ -631,7 +631,7 @@ static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct
          * read-write") */
         if (opt && b != 0 && (st->binds[b].mut || is_ref_type(st, st->binds[b].type))) {
             borrowed_check(st, b, m);
-            if (tinfo_get(st, out->type, 0)->has_mem) {
+            if (tinfo_get(st, out->type, 0)->has_mapping) {
                 if (!(pos & P_KEPT) || out->wide || out->far) {
                     shrunk_check(st, out, m, 0);
                 } else {
@@ -2358,7 +2358,7 @@ static void call_shrinks(
             m = shrink_of(st, g, k);
         } else if (pt != 0 && is_ref_type(st, pt)) {
             uint32_t t = ref_target(st, pt);
-            m = tinfo_get(st, t, 0)->has_mem || is_varsize(st, t) ? 1 : 0;
+            m = tinfo_get(st, t, 0)->has_mapping || is_varsize(st, t) ? 1 : 0;
         }
         if (m == 0) {
             continue;
@@ -2639,6 +2639,28 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             out->pinned = xa[0].pinned && holds_links(st, out->type); /* into the copy */
             return;
         }
+        case SB_OBJREF:
+            xwalk(st, args, P_VALUE, &xa[0]);
+            out->root = out->place = xa[0].place;
+            out->wide = xa[0].wide;
+            out->far = xa[0].far;
+            return;
+        case SB_NEWOBJ: {
+            uint32_t b = at(st, args)->next;
+            uint32_t t = ty(st, ntype(st, args))->a;
+            int      build = is_varsize(st, t) && t != ntype(st, b);
+            xwalk(st, args, P_VALUE, &xa[0]);
+            if (build)
+                item_add(st, 0, n, stack_take(st, 1), 0);
+            xwalk(st, b, build ? P_SINK : P_VALUE, &xa[0]);
+            copied_check(st, &xa[0], 1, "the child initializer");
+            return;
+        }
+        case SB_OPENOBJ:
+        case SB_MOVEOBJ:
+            for (uint32_t a = args; a; a = at(st, a)->next)
+                xwalk(st, a, P_VALUE, &xa[0]);
+            return;
         case SB_TRIM:
             xwalk(st, args, P_VALUE, &xa[0]);
             shrunk_check(st, &xa[0], args, 0);
@@ -3226,7 +3248,7 @@ static void join_into(struct stacks* st, struct xr* out, const struct xr* branch
  * (a return, a panic), whose temporary the choice never is (lang/emit.c).
  * first is the first branch that has storage. */
 static int by_address(struct stacks* st, uint32_t t) {
-    return t != TY_ERR && (is_varsize(st, t) || tinfo_get(st, t, 0)->has_mem);
+    return t != TY_ERR && (is_varsize(st, t) || tinfo_get(st, t, 0)->has_mapping);
 }
 
 static int yields_place(const struct xr* v) {
@@ -3749,7 +3771,7 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
          * held is dropped where it lands, and a growable one is rebuilt,
          * as below; a holder of slices appends */
         uint32_t through = type_through(st->ck, wb->type);
-        if (tinfo_get(st, through, 0)->has_mem || is_resized(st, through)) {
+        if (tinfo_get(st, through, 0)->has_mapping || is_resized(st, through)) {
             shrunk_check(st, &pl, e->a, 0);
         } else if (has_handle(st, through)) {
             shrink_note(st, pl.place); /* a caller that read the handle first refuses the call */
@@ -3765,7 +3787,7 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
      * 3, "Slices"). A place holding a Memory capability likewise: the one
      * it held is dropped where the new value lands, and sv unmaps it, so a
      * view mapped through it may not be live, as at its drop (move_check). */
-    if (is_resized(st, pl.decl) || tinfo_get(st, pl.decl, 0)->has_mem) {
+    if (is_resized(st, pl.decl) || tinfo_get(st, pl.decl, 0)->has_mapping) {
         shrunk_check(st, &pl, e->a, 0);
     } else if (has_handle(st, pl.decl)) {
         /* through a ref parameter, or into a global: a caller, or this

@@ -214,6 +214,8 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
         case TY_ENUM:   sappend(buf, max, "%s", def_cstr(em, x->a, tmp)); return;
         case TY_OPT:    sappend(buf, max, "opt_"); break;
         case TY_REF:    sappend(buf, max, "ref_"); break;
+        case TY_OBJ:    sappend(buf, max, "obj_"); break;
+        case TY_OPEN:   sappend(buf, max, "opened_"); break;
         case TY_LINK:   sappend(buf, max, "link_"); break;
         case TY_VIEW:   sappend(buf, max, "view_"); break;
         case TY_SLICE:  sappend(buf, max, "slice_"); break;
@@ -824,6 +826,8 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
         case TY_WCHAN:
         case TY_RCHAN:
         case TY_TASK:  strcpy(buf, "int64_t"); return buf;
+        case TY_OBJ:   strcpy(buf, "struct cell_obj_id"); return buf;
+        case TY_OPEN:  strcpy(buf, "int64_t"); return buf;
         case TY_LINK:  strcpy(buf, "int32_t"); return buf;
         case TY_PROG:
             /* a program's code hash, 32 bytes as an arr 32 byte's, one C type
@@ -1445,6 +1449,7 @@ static void emit_prologue(struct emitter* em) {
         "/* %s, emitted by lang build (docs/lang_plan.md A4 to A7). Do not edit. */\n"
         "#include \"cell/sys.h\"\n"
         "#include \"cell/cell.h\"\n"
+        "#include \"cell/obj.h\"\n"
         "#include \"lib/sha256.h\"\n"
         "\n"
         "#define G_FAIL(msg) \\\n"
@@ -1891,6 +1896,7 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
     }
     need_drop_protos(em);
     switch (x->kind) {
+        case TY_OPEN:  strcpy(buf, "cell_obj_drop"); return buf;
         case TY_WCHAN: strcpy(buf, "g_wchan_drop"); return buf;
         case TY_CELL:  /* a Cell capability: its drop ends the cell (docs/mailbox.md 6) */
         case TY_CAP:   strcpy(buf, "g_cap_drop"); return buf;

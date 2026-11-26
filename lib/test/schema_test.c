@@ -1415,7 +1415,65 @@ static void snapshot_prefix(void) {
     CHECK(schema_value_prefix(&sa, v, sizeof words, 1) == 40);
 }
 
+/* The older element has no id field. Updating its scalar preserves the
+ * retained id. Trimming the element or clearing its option must refuse. */
+static void kept_owners(void) {
+    for (int option = 0; option <= 1; option++) {
+        struct w forms[2] = { 0 };
+        for (int later = 0; later <= 1; later++) {
+            struct w* w = &forms[later];
+            if (option)
+                k(w, SCHEMA_OPT);
+            else
+                bufn(w, 1);
+            rec(w, 1 + later);
+            nm(w, "n");
+            k(w, SCHEMA_INT);
+            if (later) {
+                nm(w, "c");
+                k(w, SCHEMA_OBJ);
+                k(w, SCHEMA_INT);
+            }
+        }
+        parse_ok(&sa, &forms[0]);
+        parse_ok(&sb, &forms[1]);
+        uint64_t prior[] = { 1, 10, 23, 90 };
+        uint64_t edit[] = { 1, 11 };
+        char     why[SCHEMA_WHY_MAX];
+        CHECK(
+            schema_convert(
+                &sa,
+                (uint8_t*)edit,
+                sizeof edit,
+                &sb,
+                (uint8_t*)prior,
+                sizeof prior,
+                SCHEMA_KEEP_OWNERS,
+                "doc",
+                why,
+                NULL)
+            == 0);
+        CHECK(prior[1] == 11 && prior[2] == 23 && prior[3] == 90);
+        edit[0] = 0;
+        CHECK(
+            schema_convert(
+                &sa,
+                (uint8_t*)edit,
+                sizeof edit,
+                &sb,
+                (uint8_t*)prior,
+                sizeof prior,
+                SCHEMA_KEEP_OWNERS,
+                "doc",
+                why,
+                NULL)
+            == SCHEMA_E_OWNER);
+        CHECK(prior[0] == 1 && prior[2] == 23 && prior[3] == 90);
+    }
+}
+
 int main(void) {
+    kept_owners();
     snapshot_prefix();
     int_tags();
     int_tag_links();

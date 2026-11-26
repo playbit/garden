@@ -289,7 +289,7 @@ uint32_t read_type(struct checker* ck, uint32_t t) {
 static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
     const struct node* e = at(ck, n);
     struct place       bp;
-    uint32_t           base = check_expr(ck, e->a, 0, 0, &bp);
+    uint32_t           base = check_expr(ck, e->a, 0, X_OBJ_PLACE, &bp);
     if (base == TY_ERR) {
         return TY_ERR;
     }
@@ -347,7 +347,7 @@ static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
 static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
     const struct node* e = at(ck, n);
     struct place       bp;
-    uint32_t           base = check_expr(ck, e->a, 0, 0, &bp);
+    uint32_t base = check_expr(ck, e->a, 0, at(ck, e->b)->kind == N_RANGE ? 0 : X_OBJ_PLACE, &bp);
     if (base == TY_ERR) {
         return TY_ERR;
     }
@@ -1366,6 +1366,10 @@ uint32_t check_expr(
             check_error(ck, 8, "Type", "not an expression");
             t = TY_ERR;
             break;
+    }
+    if (!(flags & X_OBJ_PLACE) && type_contains(ck, t, TY_OBJ)) {
+        check_error(ck, 19, "Place", "an owned object field cannot be copied, use moveobj");
+        t = TY_ERR;
     }
     /* A bool or opt result cannot be discarded (lang.md 4), and neither can
      * a value holding a handle: nothing would drop it (Decision). */

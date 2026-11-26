@@ -37,8 +37,8 @@ struct co; /* lang/co.h: which instances suspend, marked before this pass */
 #define ROOT_SLOTS     (2u * DEFS_MAX) /* the table of keys: half full at most */
 /* Any other root is an object of its own (lang/croot.c), a space mapped at
  * a run of the space slots that grows (cell/cell.h, cell_space_run): at
- * most CELL_RUNS_MAX of them, whose spaces with the default store's are
- * fewer than one COMMIT takes, SYS_TX_SPACES_MAX. */
+ * most half of CELL_RUNS_MAX so field handles can also register runs.
+ * The roots and default store fit one COMMIT, SYS_TX_SPACES_MAX. */
 #define ROOT_OBJECTS_MAX 32u
 
 /* ---- the shape of a type ---------------------------------------------- */
@@ -66,7 +66,7 @@ struct tinfo {
     uint8_t  has_cap;       /* a cap, wchan or rchan at any depth: what sv moves in a message */
     uint8_t  has_chan;      /* a wchan or rchan at any depth: the channel runtime is needed */
     uint8_t  has_handle;    /* a handle at any depth (lang.md 4): moves, drops at scope exit */
-    uint8_t  has_mem;       /* a cap that may be a Memory capability: what a view is mapped from */
+    uint8_t  has_mapping;   /* holds a capability or open child handle that lends a mapping */
     uint8_t  has_slice;     /* a slice at any depth: a holder keeps its elements (lang.md 3) */
     uint8_t  tuple_parts;   /* stacks owned by sized fields in a tuple or optional tuple */
     uint8_t  tuple_storage; /* enum tuple_storage: only pointers carried by a tuple */

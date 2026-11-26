@@ -711,7 +711,7 @@ value:
 
 | offset | size | field | contents |
 |---|---|---|---|
-| 0 | 1 | version | 2 |
+| 0 | 1 | version | 2 for an ordinary root, 3 for a schema with owned fields |
 | 1 | 1 | kind | 0: the root's bytes follow; 1: its object's id follows |
 | 2 | 2 | schema length | `s`, the length of the schema, 1 to 4,096 |
 | 4 | 4 | size | the bytes after the schema and its padding, `n`: the root's for kind 0, at most 1,048,495 less the schema and its padding; 16 for kind 1 |
@@ -725,12 +725,14 @@ holds entries and is no tree, a store some other program wrote, ends the
 cell then. No entry, or a tombstone, is the root's zero value, its
 all-zero bytes, for a root of a fixed-size type; for any other, the
 start makes its object (below) and puts its entry. An entry whose
-version is not 2, whose schema runs past it, or whose kind is not the
+version is unrecognized, whose schema runs past it, or whose kind is not the
 type's ends the cell with a line that names the root, but for a
 development start (`SYS_CELL_DISCARD`; docs/lang.md 3, "A development
 start"): under it an entry of version 1 or of the other kind, or of a
 schema the start cannot read the program's type from, gives the root its
 zero value, and the entry stays as it was until the root's next commit.
+An incompatible version 3 document stops the cell even in development mode,
+preserving its owning fields.
 Version 1, which held no schema and the code hash of the root's type
 where the hash is, is not read: nothing was released (docs/lang_plan.md
 A8c). An entry whose schema hash is the program's is read as one of the
@@ -773,6 +775,7 @@ docs/lang.md 2, "Types":
 | 25 | `slice T` | `T`'s node; reserved for docs/lang_plan.md A12b: no program writes one yet, and a start that finds one ends the cell |
 | 26 | a back reference | `k`, 2 bytes: the `k`-th rec or enum around this node, 0 the nearest; only under a `link`, which is how a type that reaches itself is written |
 | 27 | `enum u32` | a nonzero variant count, 2 bytes, then the variants described below |
+| 28 | `obj T` | the payload type’s node. The value is a 16-byte space id, aligned to 8 bytes. Two zero words denote an empty field. |
 
 For kind 27 a fieldless variant stores its name and its unique four-byte
 tag. A variant with fields starts with a zero byte (an empty name length),
@@ -900,6 +903,34 @@ spaces when their records have bit 5.
 The first rewrite of an older, unmarked space retains its allocation.
 A program reading a bound namespace takes a snapshot and leaves the
 source object under its original table.
+
+## A persistent field's object
+
+A document stores an `obj T` as two little-endian 64-bit id words. The
+space is created under the document's table with cell provenance. Its
+header uses the version 2 layout above with byte 1 equal to 1. Byte 1
+is zero for an existing object root. The schema and its hash describe
+the payload alone. The table id, reserved bytes, schema hash and payload
+extent are checked when opening the child. The document's table entry
+uses version 3 so that pre-A8f binaries reject it before inspecting the
+storage kind, even on a development start. Documents without owned
+fields retain entry version 2.
+
+Converting a document preserves the ids of matching fields. Opening an
+earlier compatible payload stages a new space in the current shape and
+keeps the old id durable until the document commits. A later or incompatible
+payload cannot be opened through the earlier type. Development reset of
+an incompatible document with a recognized owning schema stops before
+clearing its fields. An earlier compatible reader can edit a scalar and keep
+later fields. When overlaying that edit on a retained schema, shortening a
+counted buffer or dropping an active variant or option that may own a child
+is refused. A later program can still reopen the original fields.
+
+A replacement commit publishes the table entry, any containing object
+root and the new child, and unlinks the former child in one generation.
+A move within the table keeps the id and the object's owner. A restart
+sees the selected durable generation in full. The store's dying list
+handles the remaining reclamation. [Field operations](lang-a8f.md)
 
 ## The source graph
 

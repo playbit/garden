@@ -234,7 +234,7 @@ int64_t cell_space_snapshot_at(
 /* A run that grows (docs/lang.md 3, "Persistent roots"; lang/croot.c, a
  * persistent root that is an object): cell_space_run reserves slots and,
  * after them, guard slots for the handle's space, maps its block 0 at the
- * first (info receives sv's report) and keeps the run for the cell's life.
+ * first (info receives sv's report) and keeps the run until released or the cell ends.
  * A later touch of a block of the run that has no mapping maps it, and
  * grows the space first when sv says the block is past its end: an
  * EL0 fault handled on the task's alternate stack,
@@ -244,7 +244,9 @@ int64_t cell_space_snapshot_at(
  * says the limit, then the fault record. Returns 0 with *va the run's address;
  * SYS_E_FULL when CELL_RUNS_MAX runs are kept or no free run of slots is
  * that long; or sv's error for the map, with nothing kept. */
-#define CELL_RUNS_MAX 32
+/* At most 32 program roots keep permanent runs. Field handles share the
+ * remaining descriptors, up to one transaction's worth of runs in all. */
+#define CELL_RUNS_MAX SYS_TX_SPACES_MAX
 int64_t cell_space_run(
     int64_t                handle,
     uint64_t               slots,
@@ -253,6 +255,10 @@ int64_t cell_space_run(
     uint64_t               name_len,
     uint64_t*              va,
     struct sys_space_info* info);
+
+/* Release a registered run and return its current block count. The handle
+ * and any uncommitted data remain available to a later map or commit. */
+uint64_t cell_space_run_unmap(int64_t handle);
 
 /* The key-value store (docs/kv.md; lib/kv.h; cell/kv.c). cell_kv_open
  * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens

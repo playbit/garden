@@ -13,7 +13,6 @@ storage it needs until copied or discarded. [Semicolons](lang.md#semicolons) · 
 
 | Open step | What remains to demonstrate |
 |---|---|
-| A8f · Owned object fields | A program can create and open an `obj T` field and delete the old object in the commit that replaces it. This needs store step 3c. Whether objects must also move between owners depends on A8f's ownership design. [Store plan](store_plan.md) |
 | A8g · Spawn by program hash | Spawn a separately built `prog T` with its bindings. Today `prog f` works in an app record and a spawn takes a function in the same binary. |
 | A9 · Raw code | Emit the raw forms and run the first rewritten runtime file. The parser accepts the forms and the emitter reports `E031`. [Raw code](lang.md#raw-code) |
 | A12b · Persistent slices | Store slice elements with a root, validate them on read, reopen them after a boot and exercise schema upgrades and commit limits. |
@@ -883,11 +882,9 @@ and an object across two commits, and the compiler fixture exercises
 
 #### A8f `obj T`
 
-- **Builds:** a field that holds another object's id and owns it, moved
-  and never copied, deleted with the commit that overwrites it; the
-  words that make and open one; references into it rooted in the open
-  handle.
-- **Observable:** a document of objects, each opened by its field.
+Implemented with store step 3c. The table owns each field object's
+space. Moving a field between documents in the table keeps the space's
+owner. [Ownership design](lang-a8f.md) · [Restart acceptance](../tests/objfields.py)
 
 #### A8g The spawn side
 

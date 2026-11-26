@@ -49,6 +49,7 @@ enum {
     SCHEMA_SLICE = 25,
     SCHEMA_BACK = 26,
     SCHEMA_ENUM_U32 = 27,
+    SCHEMA_OBJ = 28, /* a 16-byte id followed in the schema by its payload type */
     SCHEMA_VARIANT = 64,
 };
 
@@ -57,6 +58,7 @@ enum {
 #define SCHEMA_E_SHAPE   (-3) /* two schemas neither of which reads as the other */
 #define SCHEMA_E_VALUE   (-4) /* bytes that are no value of the schema */
 #define SCHEMA_E_UNKNOWN (-5) /* a value the other shape cannot hold */
+#define SCHEMA_E_OWNER   (-7) /* an overlay would clear a branch with an owning field */
 #define SCHEMA_E_LIMIT   (-6) /* a union past SCHEMA_BYTES_MAX, a size past 32 bits */
 
 /* A node of a parsed schema; node 0 is none and node 1 the root. A field
@@ -72,6 +74,7 @@ struct schema_node {
     uint8_t  var;         /* its value is variable-size */
     uint8_t  check;       /* it holds a bool, a tag, a length or a link */
     uint8_t  link : 1;    /* it holds a link */
+    uint8_t  owns : 1;    /* a live value of this node can contain an owning field */
     uint8_t  tagged : 1;  /* a variant with an explicit u32 tag */
     uint8_t  no_zero : 1; /* all-zero bytes do not form a value of this type */
     uint8_t  depth;       /* the root's is 0 */
@@ -151,8 +154,11 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n);
  * whose target is absent or has the wrong type after conversion, or under
  * SCHEMA_LOOSE a bare link on no value;
  * SCHEMA_E_VALUE for a value that is not one of from in n bytes;
- * SCHEMA_E_LIMIT for one past cap. */
+ * SCHEMA_E_LIMIT for one past cap, or SCHEMA_E_OWNER when protecting retained owners. */
 #define SCHEMA_LOOSE 1u
+/* Overlay on an existing valid entry. Refuse to erase a branch or a counted
+ * element that may contain an owner unknown to this program. */
+#define SCHEMA_KEEP_OWNERS 2u
 struct schema_conv {
     uint64_t end;      /* how far into out the value reaches */
     uint64_t elements; /* the elements of arr and buffer converted */

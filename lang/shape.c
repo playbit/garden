@@ -128,6 +128,10 @@ static void node(struct shape* s, uint32_t t) {
             s->open_count--;
             break;
         }
+        case TY_OBJ:
+            byte(s, SCHEMA_OBJ);
+            node(s, x->a);
+            break;
         case TY_FIX:
         case TY_BOUND:
             byte(s, x->kind == TY_FIX ? SCHEMA_ARRN : SCHEMA_BUFN);

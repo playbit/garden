@@ -222,6 +222,19 @@ int64_t cell_space_run(
     return 0;
 }
 
+uint64_t cell_space_run_unmap(int64_t handle) {
+    for (uint32_t i = 0; i < run_count; i++) {
+        if (runs[i].handle == handle) {
+            uint64_t blocks = runs[i].blocks;
+            runs[i] = runs[--run_count];
+            cell_space_unmap(handle);
+            return blocks;
+        }
+    }
+    cell_assert(0);
+    return 0;
+}
+
 static uint64_t put_dec(char* buf, uint64_t v) {
     char     digits[20];
     uint64_t n = 0;

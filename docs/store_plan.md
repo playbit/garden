@@ -481,7 +481,7 @@ Changes to stored bytes follow the [compatibility contract](store.md).
 | 3a | the core: an owner, a birth, a delete and its walk, with the model test; `sv` unchanged | done (section 13) |
 | 3b | `sv` and `cell/sys.h`: an object made under an owner, opened through it and born at a commit | done (section 13; docs/measurements/store-owner.md) |
 | 3c | `cell/sys.h`: a commit deletes; the rewrite of a root's object and `fork=` delete what they leave | implemented ([measurements](measurements/store-3c.md)) |
-| | a move to another owner, if `obj T` needs it (docs/lang_plan.md, A8f) | waits for its caller |
+| | a move to another owner | A8f keeps the same table owner across a field move |
 | 4 | return disk pages after KV compaction | open. `kv_compact` marks blocks free in the table's own bitmap. Their old contents still occupy the backing object. |
 
 - **Step 1** is the superblock, the free-space area, nodes, objects 0
@@ -807,7 +807,8 @@ flowchart TB
   S --> T["the table of a cell it spawned by a name (A8g)"]
   T --> R2["that cell's roots' objects"]
   T --> T2["the tables of the cells that one spawned by a name"]
-  R --> O["a field's object (obj T): under the root's object or under the table, A8f's to say"]
+  S --> O["a field's object (obj T), named by its document"]
+  R -. "field holds id" .-> O
 ```
 
 ### `cell/sys.h`
@@ -1292,13 +1293,11 @@ it is not the choice.
     or at the next open, and the sixteenth boot with `fork=` no longer
     ends `sv`. (Deleted by `sv` at the run's end: a run that is killed
     leaves its forks.)
-29. **A move to another owner is not built until `obj T` needs one.**
-    Section 9 had it in this step. A8f's note says whether a field's
-    object is owned by the cell's table, and then nothing moves
-    between owners inside a cell, or by the object that holds the
-    field. (Now: six records relinked, and a refusal of a move under
-    what the object itself owns, which walks a chain of owners, for
-    no caller.)
+29. **A8f keeps the table as store owner.** Moving `draft.cover` to
+    `saved.cover` under the same table changes the field that holds the
+    id. One commit publishes both documents. The child's owner record
+    stays the same. [Language ownership design](lang-a8f.md)
+
 30. **3b kept version 3.** Objects created before 3b have no recorded
     owner. A program can open an owned object through its table. A
     pre-3b object lacking that relationship reports `its object is not

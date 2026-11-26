@@ -826,6 +826,26 @@ An explicit G commit accepts at most 16 retirements, including the old
 objects of discarded roots. Exceeding the limit ends the cell before
 publication. Every named root retains its preceding durable value.
 
+### Owned object fields
+
+A persistent document can contain `obj T` fields. Each field is empty
+initially. `newobj draft.cover value` creates a child initialized from
+`value` and stages its id in the field. `openobj draft.cover` returns
+`opt opened T`, with `None` for an empty field. A nonempty field whose
+child is unavailable reports an error. Each child admits one writable handle
+at a time. Opening it again before that handle drops reports an error. Use `let h = try openobj draft.cover`
+and `let cover = objref h` to borrow a writable `ref T`. The open handle
+moves and drops like other local handles. A reference borrowed from it must
+end before its handle drops or moves out of reach.
+
+`moveobj draft.cover saved.cover` transfers the id and empties the source.
+Copying a field or a record holding one is a compile error. Commit both
+documents to publish a transfer between roots. Replacing an occupied
+field retires its former child in the same durable commit. An already-open
+handle can still read that child. Payloads can be fixed-size or growing
+persistent values. Owned fields belong in the document. A payload that
+itself contains an owned field is refused. [Design and limits](lang-a8f.md)
+
 ## 4) Concurrency: coroutines in a cell, actors across cells
 
 ### Coroutines

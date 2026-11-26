@@ -30,7 +30,7 @@
 #define VARIANTS_MAX   256u                  /* variants of one enum, and arms of one match */
 #define FIELDS_MAX     256u                  /* fields of one rec or variant */
 #define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
-#define SYS_MAX        64u                   /* builtins, lang/sys.c */
+#define SYS_MAX        80u                   /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
 /* A spawn's word, without its NUL: cell/sys.h's SYS_SPAWN_WORD_MAX less
  * one, which the emitted C holds it to (lang/cco.c, xspawn). */
@@ -80,6 +80,8 @@ enum type_kind {
     TY_VAR,   /* a = the variable's index in its function or builtin */
     TY_PROG,  /* a = element: a program's code hash, typed by what it speaks on its boot
                  endpoint (docs/source.md 11); 32 bytes, whatever the element */
+    TY_OBJ,   /* a = payload, a persistent field owning a space by id */
+    TY_OPEN,  /* a = payload, a live handle lending a reference to it */
     TY_KIND_COUNT
 };
 
@@ -215,6 +217,7 @@ struct checker {
     uint32_t boot_queue[DEFS_MAX]; /* prog_boot's walk: the definitions a program reaches */
     /* types */
     struct type types[TYPES_MAX];
+    uint8_t     object_types; /* an object or open handle occurs in this program */
     uint32_t    type_count;
     uint32_t    type_buckets[TYPES_MAX];
     uint32_t    sys_sig[SYS_MAX]; /* the TY_FN of each builtin that has one */
@@ -328,9 +331,10 @@ struct place {
     uint8_t  slice;    /* reached through a slice, which is never written (lang.md 3) */
 };
 
-#define X_STMT  1u /* the value is unused: a bool or opt here is an error */
-#define X_TOP   2u /* a definition's outermost block: its statements are numbered */
-#define X_CONST 4u /* a constant's construction: its buffer n byte fields take strings */
+#define X_STMT      1u /* the value is unused: a bool or opt here is an error */
+#define X_TOP       2u /* a definition's outermost block: its statements are numbered */
+#define X_OBJ_PLACE 8u /* a field projection or an operation on its ownership */
+#define X_CONST     4u /* a constant's construction: its buffer n byte fields take strings */
 
 uint32_t check_expr(
     struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl);
@@ -480,7 +484,8 @@ int      type_is_sized(const struct checker* ck, uint32_t t);
 int      type_is_reference(const struct checker* ck, uint32_t t);
 int      type_is_bool_or_opt(const struct checker* ck, uint32_t t);
 int      type_is_handle(const struct checker* ck, uint32_t t); /* wchan, rchan, task, cap, cell */
-int      type_has_handle(struct checker* ck, uint32_t t);      /* one at any depth */
+int      type_contains(struct checker* ck, uint32_t t, uint8_t kind);
+int      type_has_handle(struct checker* ck, uint32_t t); /* one at any depth */
 int      type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place);
 int type_unify(struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place);
 uint32_t    type_subst(struct checker* ck, uint32_t t, const uint32_t* bindings);
@@ -518,10 +523,14 @@ enum sys_special {
     SB_DECODE,
     SB_SLEEP,
     SB_EMPTY,
-    SB_CLONE,       /* clone h: a second handle with the same right (lang.md 4) */
-    SB_DROP,        /* drop h: the handle's early drop, which ends its binding */
-    SB_LOAD,        /* load T bytes off -> T: a number read from bytes (lang.md 2) */
-    SB_CONV,        /* int e, u32 e, ...: a number as another width, checked (lang.md 2) */
+    SB_CLONE, /* clone h: a second handle with the same right (lang.md 4) */
+    SB_DROP,  /* drop h: the handle's early drop, which ends its binding */
+    SB_LOAD,  /* load T bytes off -> T: a number read from bytes (lang.md 2) */
+    SB_CONV,  /* int e, u32 e, ...: a number as another width, checked (lang.md 2) */
+    SB_NEWOBJ,
+    SB_OPENOBJ,
+    SB_MOVEOBJ,
+    SB_OBJREF,
     SB_COMMIT,      /* commit a b: persistent roots written back, durable (lang.md 3) */
     SB_DISPLAYINFO, /* displayinfo T d -> opt T: the Display's mode and last frame */
     SB_FRAMES,      /* frames T -> rchan T: the cell's frame events, typed */

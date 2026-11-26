@@ -24,6 +24,7 @@ void types_init(struct checker* ck) {
     }
     ck->type_count = TY_CELL + 1;
     ck->structural = 0;
+    ck->object_types = 0;
 }
 
 /* Whether the fields of a type of this kind are types (a, or a and b). */
@@ -45,6 +46,8 @@ static int kind_has_elem(uint8_t kind) {
         case TY_FN:
         case TY_TUPLE:
         case TY_LIST:
+        case TY_OPEN:
+        case TY_OBJ:
         case TY_PROG:   return 1;
         default:        return 0;
     }
@@ -85,6 +88,8 @@ static uint32_t intern(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b,
 }
 
 uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
+    if (kind == TY_OBJ || kind == TY_OPEN)
+        ck->object_types = 1;
     if (kind <= TY_CELL) {
         return kind; /* a scalar is its own id */
     }
@@ -241,6 +246,7 @@ int type_is_handle(const struct checker* ck, uint32_t t) {
         case TY_RCHAN:
         case TY_TASK:
         case TY_CAP:
+        case TY_OPEN:
         case TY_CELL:  return 1;
         default:       return 0;
     }
@@ -249,9 +255,9 @@ int type_is_handle(const struct checker* ck, uint32_t t) {
 /* Whether t holds a handle at any depth: through fields, variants,
  * elements, an opt or a packed. Bounded by the depth types nest through
  * definitions; a type that holds itself was reported by the stacks pass. */
-static int holds_handle(struct checker* ck, uint32_t t, uint32_t depth) {
+static int holds(struct checker* ck, uint32_t t, uint32_t depth, uint8_t kind) {
     const struct type* ty = &ck->types[t];
-    if (depth > PARSE_DEPTH_MAX || type_is_handle(ck, t)) {
+    if (depth > PARSE_DEPTH_MAX || (kind ? ty->kind == kind : type_is_handle(ck, t))) {
         return depth <= PARSE_DEPTH_MAX;
     }
     switch (ty->kind) {
@@ -260,10 +266,10 @@ static int holds_handle(struct checker* ck, uint32_t t, uint32_t depth) {
         case TY_BOUND:
         case TY_VEC:
         case TY_OPT:
-        case TY_PACKED: return holds_handle(ck, ty->a, depth + 1);
+        case TY_PACKED: return holds(ck, ty->a, depth + 1, kind);
         case TY_TUPLE:
             for (uint32_t l = ty->a; l != 0; l = ck->types[l].b) {
-                if (holds_handle(ck, ck->types[l].a, depth + 1)) {
+                if (holds(ck, ck->types[l].a, depth + 1, kind)) {
                     return 1;
                 }
             }
@@ -274,7 +280,7 @@ static int holds_handle(struct checker* ck, uint32_t t, uint32_t depth) {
             for (uint32_t v = body->a; v != 0; v = ck->u->nodes[v].next) {
                 uint32_t fields = body->kind == N_REC ? v : ck->u->nodes[v].a;
                 for (uint32_t p = fields; p != 0; p = ck->u->nodes[p].next) {
-                    if (holds_handle(ck, field_type(ck, p), depth + 1)) {
+                    if (holds(ck, field_type(ck, p), depth + 1, kind)) {
                         return 1;
                     }
                 }
@@ -288,8 +294,12 @@ static int holds_handle(struct checker* ck, uint32_t t, uint32_t depth) {
     }
 }
 
+int type_contains(struct checker* ck, uint32_t t, uint8_t kind) {
+    return ck->object_types && t != TY_ERR && holds(ck, t, 0, kind);
+}
+
 int type_has_handle(struct checker* ck, uint32_t t) {
-    return t != TY_ERR && holds_handle(ck, t, 0);
+    return t != TY_ERR && holds(ck, t, 0, 0);
 }
 
 /* ---- resolution ------------------------------------------------------- */
@@ -308,10 +318,11 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
         const char* word;
         uint8_t     kind;
     } cons[] = {
-        { "arr", TY_ARR },     { "buffer", TY_VEC },  { "view", TY_VIEW }, { "ref", TY_REF },
-        { "slice", TY_SLICE }, { "link", TY_LINK },   { "opt", TY_OPT },   { "packed", TY_PACKED },
-        { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN }, { "task", TY_TASK }, { "cap", TY_CAP },
-        { "prog", TY_PROG },
+        { "arr", TY_ARR },     { "buffer", TY_VEC },    { "view", TY_VIEW },
+        { "ref", TY_REF },     { "slice", TY_SLICE },   { "link", TY_LINK },
+        { "opt", TY_OPT },     { "packed", TY_PACKED }, { "wchan", TY_WCHAN },
+        { "rchan", TY_RCHAN }, { "task", TY_TASK },     { "cap", TY_CAP },
+        { "prog", TY_PROG },   { "obj", TY_OBJ },       { "opened", TY_OPEN },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (tok_is(ck, tok, cons[i].word)) {
@@ -727,6 +738,8 @@ static int unify(
         case TY_WCHAN:
         case TY_RCHAN:
         case TY_TASK:
+        case TY_OPEN:
+        case TY_OBJ:
         case TY_PROG:  return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 0);
         default:       return 0;
     }
@@ -778,7 +791,8 @@ const char* type_word(uint8_t kind) {
         [TY_ARR] = "arr",     [TY_VEC] = "buffer", [TY_VIEW] = "view",     [TY_REF] = "ref",
         [TY_LINK] = "link",   [TY_OPT] = "opt",    [TY_PACKED] = "packed", [TY_WCHAN] = "wchan",
         [TY_RCHAN] = "rchan", [TY_TASK] = "task",  [TY_FIX] = "arr",       [TY_BOUND] = "buffer",
-        [TY_CAP] = "cap",     [TY_PROG] = "prog",  [TY_SLICE] = "slice",
+        [TY_CAP] = "cap",     [TY_OBJ] = "obj",    [TY_OPEN] = "opened",   [TY_PROG] = "prog",
+        [TY_SLICE] = "slice",
     };
     if (kind >= TY_INT && kind <= TY_CELL) {
         return scalar_names[kind];
@@ -870,7 +884,8 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         [TY_REF] = "ref ",       [TY_LINK] = "link ",   [TY_OPT] = "opt ",
         [TY_PACKED] = "packed ", [TY_WCHAN] = "wchan ", [TY_RCHAN] = "rchan ",
         [TY_TASK] = "task ",     [TY_FIX] = "arr ",     [TY_BOUND] = "buffer ",
-        [TY_PROG] = "prog ",     [TY_SLICE] = "slice ",
+        [TY_OBJ] = "obj ",       [TY_OPEN] = "opened ", [TY_PROG] = "prog ",
+        [TY_SLICE] = "slice ",
     };
     static const char* const cap_names[] = {
         "cap Memory", "cap Channel", "cap Any", "cap Display", "cap Input", "cap Clipboard"
@@ -917,6 +932,8 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         case TY_WCHAN:
         case TY_RCHAN:
         case TY_TASK:
+        case TY_OPEN:
+        case TY_OBJ:
         case TY_PROG:
             tw_puts(w, con_names[ty->kind]);
             tw_type(ck, w, ty->a, depth + 1);

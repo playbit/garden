@@ -159,12 +159,13 @@ struct emitter {
     uint32_t okin[TYPES_MAX];   /* a type holding a link: the root its g_ok was last emitted for */
     uint32_t ats[ATFNS_MAX][2]; /* the g_at functions emitted: a type, a link's target in it */
     uint32_t at_count;
-    uint8_t  checkfn[TYPES_MAX]; /* its g_check function */
-    uint8_t  fitsfn[TYPES_MAX];  /* its g_fits function (lang/croot.c) */
-    uint8_t  shaped[TYPES_MAX];  /* its layout held to its schema's (lang/croot.c) */
-    uint8_t  prog_decl;          /* struct g_prog was emitted */
-    uint8_t  slice_decl;         /* struct g_slice and its functions were emitted */
-    uint8_t  rt_protos;          /* the runtime's drop prototypes were emitted */
+    uint8_t  child_type[TYPES_MAX]; /* payload descriptor emitted */
+    uint8_t  checkfn[TYPES_MAX];    /* its g_check function */
+    uint8_t  fitsfn[TYPES_MAX];     /* its g_fits function (lang/croot.c) */
+    uint8_t  shaped[TYPES_MAX];     /* its layout held to its schema's (lang/croot.c) */
+    uint8_t  prog_decl;             /* struct g_prog was emitted */
+    uint8_t  slice_decl;            /* struct g_slice and its functions were emitted */
+    uint8_t  rt_protos;             /* the runtime's drop prototypes were emitted */
     /* coroutines (lang/cco.c) */
     uint32_t co_root;              /* the root instance being emitted as a state machine, else 0 */
     uint32_t co_state;             /* the last resume point numbered in it */
@@ -543,6 +544,7 @@ void xsha256(struct emitter* em, uint32_t n, char* out);
  * compiler's. */
 uint32_t emit_roots(struct emitter* em);
 /* commit a b: the roots named written back and made durable (lang.md 3). */
+void xchild(struct emitter* em, uint32_t n, uint32_t op, char* out);
 void xcommit(struct emitter* em, uint32_t n);
 /* Which spawns of the program name their cell (lang.md 4, "Actors"),
  * computed once before anything is emitted, into em->named. */

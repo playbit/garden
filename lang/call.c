@@ -63,9 +63,11 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
         const char* word;
         uint8_t     kind;
     } cons[] = {
-        { "arr", TY_ARR },       { "buffer", TY_VEC }, { "view", TY_VIEW },   { "ref", TY_REF },
-        { "link", TY_LINK },     { "opt", TY_OPT },    { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN },
-        { "packed", TY_PACKED }, { "task", TY_TASK },  { "prog", TY_PROG },   { "slice", TY_SLICE },
+        { "arr", TY_ARR },     { "buffer", TY_VEC },  { "view", TY_VIEW },
+        { "ref", TY_REF },     { "link", TY_LINK },   { "opt", TY_OPT },
+        { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN }, { "packed", TY_PACKED },
+        { "task", TY_TASK },   { "prog", TY_PROG },   { "obj", TY_OBJ },
+        { "opened", TY_OPEN }, { "slice", TY_SLICE },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (!tok_is(ck, tok, cons[i].word)) {
@@ -1105,6 +1107,52 @@ static uint32_t call_builtin(
             }
             return TY_UNIT;
         }
+        case SB_OBJREF: {
+            if (count_list(ck, args) != 1) {
+                check_error(ck, 9, "Arity", "objref takes one open handle");
+                return TY_ERR;
+            }
+            uint32_t t = check_expr(ck, args, 0, 0, NULL);
+            if (ck->types[t].kind != TY_OPEN) {
+                check_error(ck, 8, "Type", "objref takes an opened object");
+                return TY_ERR;
+            }
+            return type_new(ck, TY_REF, ck->types[t].a, 0);
+        }
+        case SB_NEWOBJ:
+        case SB_MOVEOBJ:
+        case SB_OPENOBJ: {
+            unsigned count = bi->special == SB_OPENOBJ ? 1 : 2;
+            if (count_list(ck, args) != count) {
+                check_error(ck, 9, "Arity", "%s takes %u arguments", bi->name, count);
+                return TY_ERR;
+            }
+            uint32_t elem = 0;
+            for (uint32_t a = args; a; a = at(ck, a)->next) {
+                if (elem && bi->special == SB_NEWOBJ) {
+                    uint32_t value = check_expr(ck, a, elem, 0, NULL);
+                    if (!type_fits(ck, value, elem, 0))
+                        type_error(ck, elem, value);
+                    break;
+                }
+                struct place pl;
+                uint32_t     t = check_expr(ck, a, 0, X_OBJ_PLACE, &pl);
+                if (ck->types[t].kind != TY_OBJ || at(ck, a)->kind != N_FIELD || !pl.def
+                    || ck->defs[pl.def].kind != D_PERSIST)
+                {
+                    check_error(ck, 19, "Place", "%s takes a persistent object's field", bi->name);
+                    return TY_ERR;
+                }
+                if (elem && elem != ck->types[t].a)
+                    type_error(ck, elem, ck->types[t].a);
+                elem = ck->types[t].a;
+                field_write(ck, &pl);
+                persist_named(ck, pl.def, 1); /* the open handle lends a writable reference */
+            }
+            return bi->special == SB_OPENOBJ
+                     ? type_new(ck, TY_OPT, type_new(ck, TY_OPEN, elem, 0), 0)
+                     : TY_UNIT;
+        }
         case SB_COMMIT:
             /* commit a b: the persistent roots named written back in one
              * transaction of the instance's table and made durable (lang.md
@@ -1120,7 +1168,7 @@ static uint32_t call_builtin(
             }
             for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
                 struct place pl;
-                uint32_t     t = check_expr(ck, a, 0, 0, &pl);
+                uint32_t     t = check_expr(ck, a, 0, X_OBJ_PLACE, &pl);
                 if (t != TY_ERR
                     && (at(ck, a)->kind != N_NAME || pl.def == 0
                         || ck->defs[pl.def].kind != D_PERSIST))

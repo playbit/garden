@@ -98,7 +98,7 @@ static uint32_t tinfo_fields(
         info->has_cap |= fi->has_cap;
         info->has_chan |= fi->has_chan;
         info->has_handle |= fi->has_handle;
-        info->has_mem |= fi->has_mem;
+        info->has_mapping |= fi->has_mapping;
         info->has_slice |= fi->has_slice;
         if (fi->tuple_storage) {
             info->tuple_storage = TUPLE_INDIRECT;
@@ -162,7 +162,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         info->has_cap |= vi.has_cap;
         info->has_chan |= vi.has_chan;
         info->has_handle |= vi.has_handle;
-        info->has_mem |= vi.has_mem;
+        info->has_mapping |= vi.has_mapping;
         info->has_slice |= vi.has_slice;
         info->tuple_storage |= vi.tuple_storage;
         if (vi.shape > info->shape) {
@@ -219,7 +219,8 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             tinfo_scalar(info, 8);
             info->has_cap = 1;
             info->has_handle = 1;
-            info->has_mem = ty_->a != CAP_CHANNEL && ty_->a != CAP_INPUT && ty_->a != CAP_CLIPBOARD;
+            info->has_mapping =
+                ty_->a != CAP_CHANNEL && ty_->a != CAP_INPUT && ty_->a != CAP_CLIPBOARD;
             break;
         case TY_WCHAN:
         case TY_RCHAN:
@@ -227,6 +228,11 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_cap = 1;
             info->has_chan = 1;
             info->has_handle = 1;
+            break;
+        case TY_OPEN:
+            tinfo_scalar(info, 8);
+            info->has_handle = 1;
+            info->has_mapping = 1; /* objref borrows this handle's mapping */
             break;
         case TY_TASK:
             tinfo_scalar(info, 8);
@@ -281,6 +287,19 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_link = 1;
             info->any_link = 1;
             break;
+        case TY_OBJ:
+            tinfo_scalar(info, 8);
+            info->size = 16;
+            in = element_info(st, t, depth);
+            if (in->has_handle || in->has_ref || type_contains(st->ck, ty_->a, TY_OBJ)) {
+                tinfo_error(
+                    st,
+                    E_SCHEMA,
+                    "Schema",
+                    t,
+                    "requires a persistent payload without owned fields");
+            }
+            break;
         case TY_PROG: /* a program's code hash, laid out as an arr 32 byte is */
             tinfo_scalar(info, 1);
             info->size = 32;
@@ -300,7 +319,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
                 info->has_handle |= in->has_handle;
                 info->has_cap |= in->has_cap;
                 info->has_chan |= in->has_chan;
-                info->has_mem |= in->has_mem;
+                info->has_mapping |= in->has_mapping;
             }
             info->tuple_parts = parts > STACKS_MAX ? STACKS_MAX + 1 : (uint8_t)parts;
             break;
@@ -350,7 +369,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_cap = in->has_cap;
             info->has_chan = in->has_chan;
             info->has_handle = in->has_handle;
-            info->has_mem = in->has_mem;
+            info->has_mapping = in->has_mapping;
             info->has_slice = in->has_slice;
             info->tuple_storage = in->tuple_storage;
             info->any_link = in->any_link; /* links between its elements, or out of them */
@@ -638,6 +657,14 @@ static void desc_walk(
  * descriptor computed, once per type. */
 void msg_check(struct stacks* st, uint32_t t) {
     if (t == TY_ERR || st->msg_seen[t]) {
+        return;
+    }
+    if (type_contains(st->ck, t, TY_OBJ) || type_contains(st->ck, t, TY_OPEN)) {
+        check_error(
+            st->ck,
+            E_NOTFLAT,
+            "NotFlat",
+            "object ownership and open handles are local to their table");
         return;
     }
     st->msg_seen[t] = 1;
@@ -1083,7 +1110,7 @@ static void shrinkables(struct stacks* st) {
         {
             continue;
         }
-        if (is_varsize(st, def->type) || tinfo_get(st, def->type, 0)->has_mem) {
+        if (is_varsize(st, def->type) || tinfo_get(st, def->type, 0)->has_mapping) {
             st->shrinkable[d] = (uint8_t)(count < 64 ? count + 1 : 64);
             count++;
         }
