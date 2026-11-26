@@ -110,6 +110,7 @@ Garden should have as few "moving parts" as possible, where each part combines w
    mapping interface or cell authority in the PR with exact line links and
    request human review.
 10. Include before/after screenshots in the PR for changes to what is drawn.
+    Use local-user's `gh` to attach screenshots to GitHub pull requests.
 11. For a branch or PR review follow [the review procedure](tools/agent-code-review.md).
     On another author's PR, post the Find and Refute verdicts. On your own
     code PR, run the independent review loop and address findings. Reply to
