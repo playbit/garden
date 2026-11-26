@@ -315,10 +315,10 @@ $(C_APPS:%=_build/obj/%.o): _build/obj/%.o: %.c Makefile
 
 G_MAIN = $(subst /,.,$*).main
 $(SRC_G_APPS:%=_build/obj/%.c.stamp): $(SRC_TREE)
-$(G_APPS:%=_build/obj/%.c.stamp): _build/obj/%.g.c.stamp: $(APP_LANG) | _build/lang.ok $(FORMAT_G)
+$(G_APPS:%=_build/obj/%.c.stamp): _build/obj/%.g.c.stamp: $(APP_LANG) tools/build-app.sh | _build/lang.ok $(FORMAT_G)
 	@echo "lang $(G_MAIN)"
 	@mkdir -p $(@D)
-	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) > $(@:.stamp=.tmp)
+	@tools/build-app.sh --emit $(APP_LANG) $(APP_SRC) $(G_MAIN) > $(@:.stamp=.tmp)
 	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
 	@touch $@
 
@@ -727,6 +727,7 @@ _build/garden: | _build/Garden.app.ok
 	@ln -sfn Garden.app/Contents/MacOS/garden $@
 
 include deps/llvm/build.mk
+include host/macos/package.mk
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
 # and sv keeps its own layout on (docs/store.md): 16 GiB, 8192 extents of

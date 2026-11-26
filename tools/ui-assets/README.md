@@ -1,7 +1,7 @@
 # ui-assets
 
 `gen.swift` writes the kit's font and icons as source in the app
-language: `src/std/ui/font.g` (`std.ui.font`) and `src/std/ui/icons.g` (`std.ui.icons`),
+language: `src/std/text/departure.g` (`std.text.departure`) and `src/std/ui/icons.g` (`std.ui.icons`),
 docs/home.md 5. It is run by hand on a Mac, from the repository's root,
 when the font or an icon changes:
 

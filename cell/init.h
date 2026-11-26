@@ -22,7 +22,7 @@
  * and commits it with SYNC, with its own store, at every change. A
  * root's line is words one space apart, each a role and a binary's hash,
  * 64 lowercase hexadecimal digits: compositor=, gateway=, replicator=,
- * source=, gpu=, home=, quic= and gardenap=, each at most once. A root
+ * source=, gpu=, home=, clipboard=, quic= and gardenap=, each at most once. A root
  * requires a gateway. The AP pair requires source and shares a slot with
  * the alternative replicator. The line fits below SYS_BOOT_LINE_MAX
  * bytes (docs/store.md, "The boot space").
@@ -30,10 +30,10 @@
  * A root's home is the one cell beside the gateway that reaches what the
  * gateway serves: init makes a Channel between the two, the gateway's end
  * in a CLIENT naming the home after INIT and SOURCE, the home's in the
- * second CLIENT on the home's boot endpoint. The first grants the
- * compositor Channel and an optional third grants the account Channel
- * (apps/init.c, start_home; src/std/gateway.g). The home asks the gateway and
- * never init. */
+ * second message on the home's boot endpoint. The first carries display-owner
+ * control or the remote compositor Channel. Init then sends the clipboard
+ * Channel if configured, followed by the account Channel if configured.
+ * It queues these grants before starting Home (apps/init.c, make_home_boot). */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H
 
@@ -42,6 +42,18 @@
 #include "cell/sys.h"
 #include "lib/kv.h"
 #include "lib/sha256.h"
+
+/* Direct Home's first bootstrap record (std.gateway.Boot). Init gives the owner a RECV end
+ * for display grants and a SEND end for its first-frame acknowledgement.
+ * A remote Home sees ordinary CLIENT messages with this slot empty. */
+struct init_home_control {
+    uint8_t             header[offsetof(struct sys_boot_message, display)];
+    struct sys_cap_slot control;
+    struct sys_cap_slot ready;
+    struct sys_cap_slot unused[5];
+};
+_Static_assert(
+    sizeof(struct init_home_control) == sizeof(struct sys_boot_message), "Home boot record");
 
 #define INIT_START_CLIPBOARD 8 /* init-only: give the cell a session clipboard port at boot */
 
@@ -82,9 +94,7 @@
                         /* listing then ROOTS's; INIT_E_NOBINARY for a binary the cache does */
                         /* not hold, INIT_E_TOOBIG for a binary larger than its region of the */
                         /* slot, KV_E_CORRUPT for an entry that is not its binary (deleted), */
-                        /* SYS_E_INVALID for a bad line, for one with a compositor */
-                        /* and no gpu, the cell it draws with, and for one with a home */
-                        /* and no compositor, whose client it is */
+                        /* SYS_E_INVALID for a bad line or a display owner without a GPU */
 #define INIT_ACTIVATE                                                                          \
     10                /* the slot holding root hash, trial, good or current, copied to current \
                        */

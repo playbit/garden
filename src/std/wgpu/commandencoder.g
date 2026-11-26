@@ -11,15 +11,19 @@ fn begincomputepass g ref Gpu, encoder CommandEncoder -> ComputePassEncoder = {
 -- CommandEncoderBeginRenderPassTransfer, WGPURenderPassDescriptorTransfer
 -- and a WGPURenderPassColorAttachmentTransfer per attachment, color
 -- attachment 0 first.
-fn beginrenderpass g ref Gpu, encoder CommandEncoder, attachments view RenderPassColorAttachment -> RenderPassEncoder = {
-  room (72 + 56 * attachments.len)
+fn beginrenderpass g ref Gpu, encoder CommandEncoder, attachments view RenderPassColorAttachment -> RenderPassEncoder = renderpass g encoder attachments None
+
+fn renderpass g ref Gpu, encoder CommandEncoder, attachments view RenderPassColorAttachment, depth opt DepthAttachment -> RenderPassEncoder = {
+  let hasdepth = if let d = depth then u32 1 else 0
+  room (72 + 56 * attachments.len + 40 * int hasdepth)
   let start = len
   let h = newid g ObjRenderPassEncoder
   put Make { cmd = CmdCommandEncoderBeginRenderPass, self = encoder.id, result = h } 24
-  put RenderPassDesc { label = nolabel (), colors = u64 attachments.len } 48
+  put RenderPassDesc { label = nolabel (), colors = u64 attachments.len, hasdepthstencil = hasdepth } 48
   for a in attachments {
     put ColorAttachmentDesc { view = a.view.id, depthslice = UNDEFINED, loadop = a.loadop, storeop = a.storeop, clearvalue = a.clearvalue } 56
   }
+  if let d = depth then put DepthAttachmentDesc { view = d.view.id, loadop = d.loadop, storeop = d.storeop, clearvalue = d.clearvalue } 40
   done start
   RenderPassEncoder { h.id }
 }

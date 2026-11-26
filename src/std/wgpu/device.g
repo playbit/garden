@@ -126,11 +126,12 @@ fn createrenderpipeline g ref Gpu, device Device, desc RenderPipelineDescriptor,
   var n = 0
   for b in buffers { n = n + int b.attributecount }
   if n != attributes.len then fail "createrenderpipeline: buffers whose attributes are not the attributes given"
-  room (184 + pad8 vertexentry.len + 24 * buffers.len + 24 * attributes.len + pad8 fragmententry.len + 48 * targets.len)
+  let hasdepth = if let d = desc.depth then u32 1 else 0
+  room (184 + 72 * int hasdepth + pad8 vertexentry.len + 24 * buffers.len + 24 * attributes.len + pad8 fragmententry.len + 48 * targets.len)
   let start = len
   let h = newid g ObjRenderPipeline
   put Make { cmd = CmdDeviceCreateRenderPipeline, self = device.id, result = h } 24
-  put RenderPipelineDesc { label = nolabel (), layout = desc.layout.id, vertex = RenderStage { module = desc.vertex.id, entry = Str { 1, u64 vertexentry.len }, count = u64 buffers.len }, primitive = PrimitiveDesc { topology = desc.topology }, multisample = MultisampleDesc { count = 1, mask = UNDEFINED }, hasfragment = 1 } 120
+  put RenderPipelineDesc { label = nolabel (), layout = desc.layout.id, vertex = RenderStage { module = desc.vertex.id, entry = Str { 1, u64 vertexentry.len }, count = u64 buffers.len }, primitive = PrimitiveDesc { topology = desc.topology }, hasdepthstencil = hasdepth, multisample = MultisampleDesc { count = 1, mask = UNDEFINED }, hasfragment = 1 } 120
   text vertexentry
   for b in buffers {
     put VertexBufferDesc { stepmode = b.stepmode, arraystride = b.arraystride, attributes = u64 b.attributecount } 24
@@ -138,6 +139,7 @@ fn createrenderpipeline g ref Gpu, device Device, desc RenderPipelineDescriptor,
   for a in attributes {
     put VertexAttributeDesc { format = a.format, offset = a.offset, shaderlocation = a.shaderlocation } 24
   }
+  if let d = desc.depth then put DepthDesc { format = d.format, write = (if d.write then 1 else 0), compare = d.compare, readmask = UNDEFINED, writemask = UNDEFINED } 68
   put RenderStage { module = desc.fragment.id, entry = Str { 1, u64 fragmententry.len }, count = u64 targets.len } 40
   text fragmententry
   for t in targets {

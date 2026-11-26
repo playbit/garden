@@ -11,7 +11,11 @@ const struct sys_event* __wrap_cell_event_next(void) {
     {
         struct sys_boot_message m;
         memcpy(&m, e->payload, sizeof m);
-        if (m.kind == SYS_BOOT_DISPLAY) {
+        /* Direct Home receives DISPLAY on a receive-only control end.
+         * Only the standalone owner replies on the same endpoint. */
+        if (m.kind == 0 && m.display.tag && m.input.tag)
+            probed = 1;
+        else if (m.kind == SYS_BOOT_DISPLAY) {
             probed = 1;
             int64_t marker = cell_mem_create(123 * SYS_PAGE_SIZE);
             int64_t inbox = (int64_t)e->endpoint;

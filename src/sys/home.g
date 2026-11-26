@@ -1,5 +1,5 @@
 -- Garden Home presents the source browser, cells and persistent threads as a
--- compositor client. See docs/home.md and the live and sample input scripts
+-- display owner or compositor client. See docs/home.md and the live and sample input scripts
 -- in tests/. Their coordinates follow the offscreen 1280 by 800 layout.
 -- run: home: on screen
 -- and without a gateway, before it:
@@ -7,9 +7,48 @@
 
 -- The browser has the keys at the start, and the composer once it is
 -- pressed or typed into (docs/home.md 5).
+-- UI and display can send simultaneously when a pointer crosses into Home
+-- while its next presentation is queued. Each drains its own inbox.
 fn main = {
-  var h = opened ()
-  var w = std.ui.windowon (clone h.out) (clone h.inbox)
+  let unused, boot = endpoint std.gateway.Boot
+  select {
+    recv boot m => {
+      var first = m
+      start boot first
+    }
+    default => panic "home: FAILED: select the Home role with home=<cell>\n"
+  }
+}
+
+fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
+  if let control = first.control then {
+    if let ready = first.ready then local boot control ready else panic "home: missing display acknowledgement channel\n"
+  } else {
+    var h = try std.gateway.remote boot first
+    var w = std.ui.windowon (clone h.out) (clone h.inbox)
+    desktop h w
+  }
+}
+
+fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot = {
+  let out, commands = channel std.scene.Msg 2
+  let replies, inbox = channel std.scene.Msg 2
+  var h = std.gateway.Home { out = clone out, inbox = clone inbox }
+  var gateway = try recv boot
+  if let tx = gateway.send then if let rx = gateway.recv then h.gateway = Some std.gateway.Gateway { tx, rx }
+  if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"
+  let font = std.ui.font.asset ()
+  let icons = std.ui.icons.asset ()
+  let fontname = font.desc.hash
+  let iconname = icons.desc.hash
+  let display = go sys.desktop.drive control ready (Some sys.desktop.Local { replies, font, icons }) commands
+  try send out (encode std.scene.Up { kind = std.scene.MsgInfo })
+  std.ui.start (try decode std.scene.Info (try recv inbox)) fontname iconname
+  var w = std.ui.Window { out = out, inbox = inbox }
+  desktop h w
+}
+
+fn desktop h ref std.gateway.Home, w ref std.ui.Window = {
   toggle SOURCEROW
   toggle DATAROW
   if let held = h.gateway then {
@@ -30,10 +69,10 @@ fn main = {
       sharing.hasaccount = true
       let tx, rx = channel std.scene.Msg
       let watch = go accountreplies (clone owner.inbox) tx
-      serve (ref w) (ref g) (clone owner.out) rx (ref clipport)
+      serve w (ref g) (clone owner.out) rx (ref clipport)
     }
     let idle, unused = channel std.scene.Msg
-    serve (ref w) (ref g) idle unused (ref clipport)
+    serve w (ref g) idle unused (ref clipport)
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
   data.begin ()
@@ -41,8 +80,8 @@ fn main = {
   var frames = 0
   loop {
     if std.ui.due () then {
-      std.ui.frame (ref w) { screen () }
-      carry (ref w)
+      draw w
+      carry w
       frames = frames + 1
       if frames == 1 then print "home: on screen\n"
     } else std.ui.handle (try recv w.inbox)
@@ -72,7 +111,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
     sharing.advance ()
     real.pump g
     if std.ui.due () then {
-      std.ui.frame w { screen () }
+      draw w
       carry w
       frames = frames + 1
       if frames == 1 then print "home: on screen\n"
@@ -87,11 +126,14 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
   }
 }
 
--- The ends init hands the home (std.gateway.open): a cell started as anything
--- else ends here.
-fn opened -> std.gateway.Home = {
-  if let h = std.gateway.open () then return h
-  panic "home: FAILED: not started as the home: a root's line or a test run's names it with home=<cell> beside compositor= (apps/init.c, start_home)\n"
+-- The display loop consumes this layout when it receives PRESENT.
+fn draw w ref std.ui.Window = {
+  if std.scene.host.home < 0 then std.ui.frame w {
+    screen ()
+  } else {
+    std.ui.describe { screen () }
+    std.ui.present w
+  }
 }
 
 -- ---- The window ----
@@ -408,8 +450,8 @@ fn crumbs room int = {
     } else crumb (ref t) "Cell" false
     id = look.num "" selcell
   } else if selected == PageData then crumb (ref t) "Data" false else if selected == PageInstances then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
-  let idw = if id.len > 0 then id.len * std.ui.font.CELLW + look.GAP else 0
-  std.ui.open std.ui.Box { w = look.max 0 (look.min (t.len * std.ui.font.CELLW) (room - idw)) }
+  let idw = if id.len > 0 then id.len * std.text.departure.CELLW + look.GAP else 0
+  std.ui.open std.ui.Box { w = look.max 0 (look.min (t.len * std.text.departure.CELLW) (room - idw)) }
   std.ui.cut t look.ONCHROME std.ui.Start
   std.ui.close ()
   if id.len > 0 then std.ui.text id look.DIMCHROME
@@ -471,7 +513,7 @@ fn slot w int = {
 
 -- The slot's width while the panel is collapsed: its icon and the
 -- thread's name, at most SLOTNAME wide.
-fn slotw -> int = 16 + look.ICON + 6 + look.min SLOTNAME (data.threads[current].name.len * std.ui.font.CELLW)
+fn slotw -> int = 16 + look.ICON + 6 + look.min SLOTNAME (data.threads[current].name.len * std.text.departure.CELLW)
 
 const SLOTNAME int = 280
 

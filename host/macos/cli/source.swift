@@ -6,6 +6,7 @@
 // the operations, the directory read and written here by the rules that
 // lang/dir.c and lang/mirror.c follow for lang graph, so that a tree
 // imports and exports alike through either.
+import CryptoKit
 import Foundation
 
 // Each operation and its words after it, in lang graph's order: the usage,
@@ -30,9 +31,27 @@ func sourceForm(_ op: String) -> String {
 let sourceUsage = "usage: garden src [-n <name>] <operation> [words], one of:\n"
     + sourceForms.map { "  " + sourceForm($0.op) }.joined(separator: "\n")
 
+struct MirrorSnapshot: Equatable {
+    let base: [UInt8]?
+    let text: [UInt8]
+    let count: Int
+
+    // Read the files and their .base under the caller's directory lock.
+    init(_ dir: String) throws {
+        base = try mirrorBase(dir)
+        (text, count) = try mirrorFiles(dir)
+    }
+}
+
+func lockMirror(_ dir: String, _ lock: Int32) throws -> Int32 {
+    let fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | lock)
+    if fd < 0 { throw Failure("cannot lock \(dir): \(String(cString: strerror(errno)))") }
+    return fd
+}
+
 enum SourcePlan {
     case request(SourceRequest)
-    case mirrorImport(dir: String, base: [UInt8]?, text: [UInt8], files: Int)
+    case mirrorImport(dir: String, snapshot: MirrorSnapshot)
     case mirrorExport(at: String, dir: String)
 }
 
@@ -76,9 +95,9 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     case "log" where w.count == 1: return .request(SourceRequest(kind: SOURCE_LOG, at: w[0]))
     case "diff" where w.count == 2: return .request(SourceRequest(kind: SOURCE_DIFF, at: w[0], other: w[1]))
     case "import" where w.count == 1:
-        let base = try mirrorBase(w[0])
-        let files = try mirrorFiles(w[0])
-        return .mirrorImport(dir: w[0], base: base, text: files.text, files: files.count)
+        let fd = try lockMirror(w[0], O_SHLOCK)
+        defer { close(fd) }
+        return .mirrorImport(dir: w[0], snapshot: try MirrorSnapshot(w[0]))
     case "export" where w.count == 1 || w.count == 2: return .mirrorExport(at: w.count == 2 ? w[0] : "main", dir: w[w.count - 1])
     case "apps" where w.count == 1: return .request(SourceRequest(kind: SOURCE_APPS, at: w[0]))
     default: return nil
@@ -103,8 +122,8 @@ func sourceColumns(_ word: String) throws -> UInt32 {
 func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     switch plan {
     case .request(let q): return try sourceRequest(c, q, out: out, err: err)
-    case .mirrorImport(let dir, let base, let text, let files):
-        return try mirrorImport(c, dir: dir, base: base, text: text, files: files, out: out, err: err)
+    case .mirrorImport(let dir, let snapshot):
+        return try mirrorImport(c, dir: dir, snapshot: snapshot, out: out, err: err)
     case .mirrorExport(let at, let dir): return try mirrorExport(c, at: at, dir: dir, out: out, err: err)
     }
 }
@@ -117,43 +136,70 @@ let nothingToCommit = "nothing to commit: the session's root is its base's"
 
 // garden src import <directory>: the session mirror opened on main unless
 // one is open, the directory's files imported into it, on .base's commit
-// when .base names one, the session committed, and its ref exported back
-// into the directory, so that the directory is the ref's head and .base
-// names it. The ref is the open session's own, main unless mirror was
+// when .base names one. Commit that root and export the resulting commit
+// back into the directory, so .base and the files describe one revision. The ref is the open session's own, main unless mirror was
 // opened on another. A commit with nothing to commit leaves the directory
 // as it is, and so does a merge session made by a commit whose ref moved
 // on (status 3), which a person resolves with conflicts and the writes.
-func mirrorImport(_ c: Connection, dir: String, base: [UInt8]?, text: [UInt8], files: Int,
+func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot,
                   out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     func note(_ s: String) { out(Array(("garden: " + s + "\n").utf8)) }
     // the sessions, a line each: "<name> <ref> <base>[ <other>]" (lang/graph.c, session_print)
     var listing: [UInt8] = []
     var status = try sourceRequest(c, SourceRequest(kind: SOURCE_SESSIONS), out: { listing += $0 }, err: err)
     if status != 0 { return status }
-    var ref = "main"
-    let open = String(decoding: listing, as: UTF8.self).split(separator: "\n")
-        .map { $0.split(separator: " ").map(String.init) }.first(where: { $0.first == "mirror" })
-    if let words = open, words.count >= 2 {
-        ref = words[1]
-    } else {
+    let sessions = String(decoding: listing, as: UTF8.self).split(separator: "\n")
+    if !sessions.contains(where: { $0.split(separator: " ").first == "mirror" }) {
         status = try sourceRequest(c, SourceRequest(kind: SOURCE_OPEN, session: "mirror", at: "main"), out: out, err: err)
         if status != 0 { return status }
     }
     // a .base of zeros is an export of a session on nothing (lang/mirror.c, mirror_import)
-    let on = base.flatMap { b in b.contains { $0 != 0 } ? b : nil }
+    let text = snapshot.text
+    let on = snapshot.base.flatMap { b in b.contains { $0 != 0 } ? b : nil }
     var root: [UInt8] = []
-    status = try sourceRequest(c, SourceRequest(kind: SOURCE_IMPORT, flags: on != nil ? SOURCE_BASE : 0, base: on ?? [], session: "mirror", text: text),
-                               out: { root += $0; out($0) }, err: err)
+    var request = SourceRequest(kind: SOURCE_IMPORT, flags: on != nil ? SOURCE_BASE : 0, base: on ?? [], session: "mirror")
+    func imported(_ bytes: [UInt8]) { root += bytes; out(bytes) }
+    if text.count <= SOURCE_TEXT_MAX {
+        request.text = text
+        status = try sourceRequest(c, request, out: imported, err: err)
+    } else {
+        request.flags |= SOURCE_CHUNK
+        let digest = Array(SHA256.hash(data: Data(text)))
+        let headerSize = 8 + digest.count
+        var offset = 0
+        while offset < text.count {
+            let end = min(text.count, offset + SOURCE_TEXT_MAX - headerSize)
+            request.text = le32(UInt32(offset)) + le32(UInt32(text.count)) + digest + text[offset..<end]
+            status = try sourceRequest(c, request, out: imported, err: err)
+            if end < text.count && status != SOURCE_CONTINUE {
+                if status == 0 { throw Failure("the source cell finished an incomplete import") }
+                return status
+            }
+            offset = end
+        }
+    }
     if status != 0 { return status }
+    let hash = String(decoding: root, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    let commit = SourceRequest(kind: SOURCE_COMMIT, flags: SOURCE_IF_ROOT, base: try parseHash(hash),
+                               session: "mirror", text: Array("the import of \(dir)".utf8))
     var said: [UInt8] = []
-    status = try sourceRequest(c, SourceRequest(kind: SOURCE_COMMIT, session: "mirror", text: Array("the import of \(dir)".utf8)),
-                               out: out, err: { said += $0; err($0) })
+    var committed: [UInt8] = []
+    status = try sourceRequest(c, commit, out: { committed += $0; out($0) }, err: { said += $0; err($0) })
     switch status {
     case 0:
-        return try mirrorExport(c, at: ref, dir: dir, out: out, err: err)
+        let revision = String(decoding: committed, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try parseHash(revision)
+        do {
+            let status = try mirrorExport(c, at: revision, dir: dir, expected: snapshot, out: out, err: err)
+            if status != 0 { err(Array("garden: import committed \(revision), export ended with status \(status)\n".utf8)) }
+            return status
+        } catch {
+            let failure = error as? Failure
+            throw Failure("import committed \(revision), export failed: \(failure?.message ?? String(describing: error))",
+                          lost: failure?.lost ?? false)
+        }
     case 2 where String(decoding: said, as: UTF8.self).contains(nothingToCommit):
-        let hash = String(decoding: root, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        note("nothing changed: the \(files) files of \(dir) are the root \(hash), the session mirror's base's; \(dir) is left as it is")
+        note("nothing changed: the \(snapshot.count) files of \(dir) are the root \(hash), the session mirror's base's; \(dir) is left as it is")
         return 0
     case 3:
         note("the merge session mirror holds conflicts (garden src conflicts mirror); \(dir) is left as it is")
@@ -172,7 +218,8 @@ func mirrorImport(_ c: Connection, dir: String, base: [UInt8]?, text: [UInt8], f
 // empty, names that begin with "." left alone; then <directory>/.base, the
 // commit, 64 hexadecimal digits and a line feed, zeros for a session on
 // nothing. An export that fails writes nothing.
-func mirrorExport(_ c: Connection, at: String, dir: String, pinned: Bool = false, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
+func mirrorExport(_ c: Connection, at: String, dir: String, pinned: Bool = false, expected: MirrorSnapshot? = nil,
+                  out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     var files: [(path: String, bytes: [UInt8])] = []
     var seen = Set<String>()
     var again: String? = nil
@@ -189,15 +236,21 @@ func mirrorExport(_ c: Connection, at: String, dir: String, pinned: Bool = false
                                    base: { commit = $0 })
     if status != 0 { return status }
     if let path = again { throw Failure("the export of \(at) sent \(path) twice, apart") }
-    if pinned {
-        _ = try mirrorWrite(dir, files, nil)
-        return 0
+    if !pinned && commit == nil { throw Failure("the export of \(at) ended without its BASE") }
+    if expected == nil && mkdir(dir, 0o777) != 0 && errno != EEXIST {
+        throw Failure("cannot make the directory \(dir)")
     }
-    guard let b = commit else { throw Failure("the export of \(at) ended without its BASE") }
-    let r = try mirrorWrite(dir, files, b)
+    let fd = try lockMirror(dir, O_EXLOCK)
+    defer { close(fd) }
+    if let expected, try MirrorSnapshot(dir) != expected {
+        throw Failure("\(dir) changed during import; local files were kept. Retry the import.")
+    }
+    let r = try mirrorWrite(dir, files, pinned ? nil : commit)
+    guard !pinned, let b = commit else { return 0 }
     let hash = hashHex(b[0..<32])
-    out(Array(("garden: \(dir) is the tree of \(at), " + (b.contains { $0 != 0 } ? "the commit \(hash)" : "a session on nothing")
-        + ": \(files.count) files, \(r.written) written, \(r.removed) removed\n").utf8))
+    let revision = b.contains { $0 != 0 } ? "the commit \(hash)" : "a session on nothing"
+    let source = at == hash ? revision : "\(at), \(revision)"
+    out(Array("garden: \(dir) is the tree of \(source): \(files.count) files, \(r.written) written, \(r.removed) removed\n".utf8))
     return 0
 }
 
@@ -214,7 +267,6 @@ func mirrorWrite(_ dir: String, _ files: [(path: String, bytes: [UInt8])], _ bas
         let ok = writeAll(fd, bytes, bytes.count)
         if close(fd) != 0 || !ok { throw Failure("cannot write \(path)") }
     }
-    if mkdir(dir, 0o777) != 0 && errno != EEXIST { throw Failure("cannot make the directory \(dir)") }
     var kept = Set<String>()
     var written = 0
     for f in files {
@@ -334,16 +386,16 @@ func mirrorFiles(_ dir: String) throws -> (text: [UInt8], count: Int) {
     func entry(_ pathLen: Int, _ len: Int) -> Int { 8 + (pathLen + len + 7) / 8 * 8 }
     let size = found.reduce(0) { $0 + entry($1.path.utf8.count, $1.size) }
     func tooLarge(_ n: Int) -> Failure {
-        Failure("the import of \(dir) is \(n) bytes of files, more than \(SOURCE_TEXT_MAX), what a record holds after the request")
+        Failure("the import of \(dir) is \(n) bytes of files, more than the \(SOURCE_IMPORT_MAX)-byte import limit")
     }
-    if size > SOURCE_TEXT_MAX { throw tooLarge(size) }
+    if size > SOURCE_IMPORT_MAX { throw tooLarge(size) }
     var text: [UInt8] = []
     for f in found {
         guard let data = FileManager.default.contents(atPath: dir + "/" + f.path) else { throw Failure("cannot read \(dir)/\(f.path)") }
         let p = Array(f.path.utf8)
         text += le32(UInt32(p.count)) + le32(UInt32(data.count)) + p + [UInt8](data)
         text += [UInt8](repeating: 0, count: (8 - (p.count + data.count) % 8) % 8)
-        if text.count > SOURCE_TEXT_MAX { throw tooLarge(text.count) } // a file that grew since its stat
+        if text.count > SOURCE_IMPORT_MAX { throw tooLarge(text.count) } // a file that grew since its stat
     }
     return (text, found.count)
 }

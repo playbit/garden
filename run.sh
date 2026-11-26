@@ -9,9 +9,8 @@ if [ "${1-}" = --help ]; then
   exit 0
 elif [ $# -eq 0 ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
-  exec _build/garden boot compositor=0 gateway=1 source=2 home=3 gpu=4 clipboard=5 \
-    _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/source.bin \
-    _build/apps/home.g.bin _build/apps/gpu.bin _build/apps/clipboard.g.bin
+  exec _build/garden boot home=0 gateway=1 source=2 gpu=3 clipboard=4 \
+    _build/apps/home.g.bin _build/apps/gateway.bin _build/apps/source.bin _build/apps/gpu.bin _build/apps/clipboard.g.bin
 fi
 
 # name=value words are sv's options (fork=<cell>, docs/m2.md 5) and go

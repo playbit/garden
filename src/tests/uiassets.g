@@ -77,7 +77,7 @@ global icons arr 32 byte
 -- the text and under the black icons.
 fn background ring view byte, w u32, h u32 = {
   std.scene.put ring std.scene.Node { id = 1, kind = std.scene.Rect, w = w, h = h, color = BACKGROUND } ""
-  panel ring 2 (LIGHT_PANEL - 8) (SENTENCE.len * std.ui.font.CELLW + 16) (3 * ROW + 12)
+  panel ring 2 (LIGHT_PANEL - 8) (SENTENCE.len * std.text.departure.CELLW + 16) (3 * ROW + 12)
   panel ring 3 (ICONS - 8) (COLUMNS * PITCH + 8) ((std.ui.icons.COUNT + COLUMNS - 1) / COLUMNS * PITCH + 8)
 }
 

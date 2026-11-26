@@ -142,6 +142,13 @@ int graph_place(struct graph* g, const char* session, const char* name, const ch
 int graph_import(
     struct graph* g, const char* session, const uint8_t* base, graph_loader load, void* arg);
 int graph_commit(struct graph* g, const char* session, const char* message, const char* author);
+/* Commit only if the session still holds the imported tree, when expected_root is supplied. */
+int graph_commit_if_root(
+    struct graph*  g,
+    const char*    session,
+    const char*    message,
+    const char*    author,
+    const uint8_t* expected_root);
 /* The commit at where, a ref or a commit's digits, merged into the ref
  * (docs/source.md 5): session, when not NULL, names the merge session to
  * make if the merge is not clean. 0, 3 when it made one, or the status. */

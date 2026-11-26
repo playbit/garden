@@ -174,7 +174,7 @@ fn triangle g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothi
   attributes[0] = std.wgpu.VertexAttribute { std.wgpu.VERTEX_FLOAT32X2, 0, 0 }
   var targets = arr 1 std.wgpu.ColorTargetState
   targets[0] = std.wgpu.ColorTargetState { format = std.wgpu.FORMAT_RGBA8UNORM, writemask = std.wgpu.COLOR_WRITE_ALL }
-  let desc = std.wgpu.RenderPipelineDescriptor { plan, module, module, std.wgpu.TOPOLOGY_TRIANGLE_LIST }
+  let desc = std.wgpu.RenderPipelineDescriptor { layout = plan, vertex = module, fragment = module, topology = std.wgpu.TOPOLOGY_TRIANGLE_LIST }
   let pipeline = std.wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..1] attributes[0..1] "fs" targets[0..1]
   let same = std.wgpu.renderpipeline.getbindgrouplayout g pipeline 0
   let size = std.wgpu.Extent3D { u32 SIDE, u32 SIDE, 1 }

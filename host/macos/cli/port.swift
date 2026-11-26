@@ -1011,7 +1011,7 @@ struct Tree {
 func tree(_ c: Connection) throws -> Tree {
     let start = DispatchTime.now().uptimeNanoseconds
     let (records, result) = try request(c, AGENT_TREE, [])
-    if result == -1 { throw Failure("no compositor: the tree object exists only with compositor= and gateway=") }
+    if result == -1 { throw Failure("no compositor: the tree object needs a display owner and gateway=") }
     if result < 0 { throw Failure("sv refused: \(result)") }
     guard let h = records.first(where: { $0.type == AGENT_TREE_HEADER })?.payload, h.count == 128 else { throw Failure("no tree header") }
     let header = TreeHeader(frame: u64(h[0..<8]), count: u32(h[8..<12]), truncated: u32(h[12..<16]) != 0, w: u32(h[16..<20]), h: u32(h[20..<24]),
@@ -1106,7 +1106,7 @@ func stage(_ c: Connection, sv: String, initBinary: String, roles: [(key: String
     case INIT_E_TOOBIG: throw Failure("a binary is larger than its region of a slot: 1,044,480 bytes for the sv, 1 MiB for init")
     case KV_E_CORRUPT: throw Failure("the binary cache's entry for a binary the root names is not that binary, and was deleted: push it again")
     case SYS_E_INVALID:
-        throw Failure("the stage was refused (-1): a bad line, no gateway, a compositor without gpu=<x>, which it draws with, or a home without the compositor it is a client of")
+        throw Failure("the stage was refused (-1): a bad line, no gateway, a display owner without gpu=<x>")
     case ..<0: throw Failure("the stage was refused: \(result)")
     default: break
     }
@@ -1565,6 +1565,9 @@ let SOURCE_CHECK: UInt32 = 16, SOURCE_HASH: UInt32 = 17, SOURCE_LOG: UInt32 = 18
 let SOURCE_APPS: UInt32 = 21, SOURCE_PUBLISH: UInt32 = 22, SOURCE_ADD: UInt32 = 23, SOURCE_STATUS: UInt32 = 24
 let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt32 = 27
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
+let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10
+let SOURCE_CONTINUE: Int64 = 4
+let SOURCE_IMPORT_MAX = 4 << 20 // cell/source.h: the complete framed file stream
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
 let SOURCE_WORD_SIZE = 72 // its session and where: a name of 64 bytes at most, its NUL, rounded to 8
 let SOURCE_NAME_SIZE = 592 // its name and other: 584 bytes at most, its NUL, rounded to 8
@@ -1579,7 +1582,7 @@ let SOURCE_AUTHOR_MAX = 255 // GRAPH_AUTHOR_MAX (lang/graph.h): a commit's autho
 struct SourceRequest {
     var kind: UInt32
     var flags: UInt32 = 0
-    var base: [UInt8] = [] // IMPORT with SOURCE_BASE: a commit's 32 bytes
+    var base: [UInt8] = [] // IMPORT with SOURCE_BASE: a commit; COMMIT with SOURCE_IF_ROOT: a tree
     var session = ""
     var at = "" // a session, a ref or a commit; MERGE's and OPEN's ref
     var name = ""
@@ -1643,7 +1646,7 @@ func sourceFilePath(_ b: ArraySlice<UInt8>) -> String? {
 // to err, each FILE's path and bytes to file (a file longer than a record
 // holds comes in several of one path, in order, to be appended), the
 // BASE's 32 bytes to base, every EXITED to the handler, until the DONE:
-// the status, 0, 1, 2 or 3 (lang/graph.h), or SYS_E_INVALID for no source
+// a graph status, SOURCE_CONTINUE for a nonfinal import piece, or SYS_E_INVALID for no source
 // cell or a request the cell refused. A record that is not one of these
 // is refused once the DONE came, so that the stream stays in step; a
 // caller applies an export's files only after a DONE of 0.

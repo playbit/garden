@@ -1174,13 +1174,15 @@ from before it refuses a line that has it and an `sv` from before it
 makes no ring for one, so a root that pairs either with a GPU cell ends
 at its init's start. `home=` came after it the same way: it names the
 binary that is on screen when nothing else is (sys.home), which init
-starts as a client of the compositor under the label `home`, so a line
-with it and no compositor is refused where a root is staged. It is no
-role of a test run's line, and it is watched as a role is: a home that
-ends badly ends the run, so that a root whose home fails is a root that
-failed, `garden stop` refuses its cell, and nothing else starts under
-its label, for as long as the run lasts: a home that ends without a
-fault is gone until the next boot, as a role is.
+starts under the label `home`. A root with `home=` and `gpu=` can
+give Home the display directly. A root that also names `compositor=`
+starts Home as its scene client. Both paths use the same stored label,
+root line format and boot slots. Init watches Home in either role.
+A fault in the display owner starts desktop recovery. Init waits for
+its loans, then restarts the owner and its scene clients. If the
+replacement fails during startup, the run ends. A fault in a separate
+Home client also ends the run. Init reserves the Home label and refuses
+`garden stop` for a running Home. A clean Home exit lasts until reboot.
 
 A word added with no new version is a line an earlier init cannot read.
 An init from before `home=`, and one from before `gpu=`, kept such a

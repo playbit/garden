@@ -29,7 +29,7 @@ rm -rf "$out"
 garden=_build/garden
 bundle=_build/Garden.app
 for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/sv \
-  _build/apps/init.bin _build/apps/compositor.g.bin _build/apps/gateway.bin \
+  _build/apps/init.bin _build/apps/gateway.bin \
   _build/apps/source.bin _build/apps/gpu.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
   _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin \
   _build/app.env _build/tests/counter.g.bin; do
@@ -54,7 +54,7 @@ cp host/macos/amazon-root-ca-3.pem "$res/garden-ap.pem"
 cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
 # The home's binary and the disk's source graph hold the glyphs of
-# Departure Mono (src/std/ui/font.g), whose licence, the OFL, asks that it go
+# Departure Mono (src/std/text/departure.g), whose licence, the OFL, asks that it go
 # with them.
 mkdir -p "$res/licenses"
 cp tools/ui-assets/DepartureMono-LICENSE.txt "$res/licenses/DepartureMono-LICENSE.txt"
@@ -70,7 +70,7 @@ trap '$garden halt -n package >/dev/null 2>&1 || true; rm -rf "$part" _build/pac
 $garden boot -n package offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin >/dev/null
 $garden src -n package import "$part/src" >/dev/null
 staged=$($garden stage -n package sv=_build/sv init=_build/apps/init.bin \
-  compositor=$ref/apps/compositor.g.bin gateway=_build/apps/gateway.bin \
+  gateway=_build/apps/gateway.bin \
   source=_build/apps/source.bin gpu=_build/apps/gpu.bin home=$ref/apps/home.g.bin \
   quic=$ref/apps/quicprovider.g.bin gardenap=$ref/apps/gardenap.g.bin clipboard=$ref/apps/clipboard.g.bin)
 root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')

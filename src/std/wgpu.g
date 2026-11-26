@@ -496,13 +496,18 @@ const STAGE_COMPUTE u64 = 4
 -- std.wgpu.device.createrenderpipeline takes beside it: the layout, the zero
 -- value for "auto", the one Dawn derives from the shaders; the modules of
 -- the vertex and the fragment stage; and the GPUPrimitiveTopology,
--- TOPOLOGY_, the zero value for triangle-list. No depth, stencil or
--- multisampling.
+-- TOPOLOGY_, the zero value for triangle-list. An optional depth state selects depth testing.
 type RenderPipelineDescriptor = rec
   layout PipelineLayout,
   vertex ShaderModule,
   fragment ShaderModule,
-  topology u32
+  topology u32,
+  depth opt DepthState
+
+type DepthState = rec format u32, write bool, compare u32
+
+const FORMAT_DEPTH24PLUS u32 = 46
+const COMPARE_LESS u32 = 2
 
 -- GPUVertexBufferLayout without its attributes, which follow it in the
 -- attributes std.wgpu.device.createrenderpipeline takes: attributecount of
@@ -1606,3 +1611,38 @@ const VIEW_2D u32 = 2
 const ASPECT_ALL u32 = 1
 const UNDEFINED u32 = 0xFFFFFFFF
 const STATUS_SUCCESS u32 = 1
+
+-- The depth fields used by a render pass. Undefined stencil operations
+-- select the defaults for a depth-only format.
+type DepthAttachment = rec
+  view TextureView,
+  loadop u32,
+  storeop u32,
+  clearvalue f32
+
+-- chromium/7895 WireCmd_autogen.cpp, WGPUDepthStencilStateTransfer and
+-- WGPURenderPassDepthStencilAttachmentTransfer. The two stencil faces each
+-- contain four enum words. The wire rounds the first transfer to 72 bytes.
+type DepthDesc = rec
+  next u32,
+  format u32,
+  write u32,
+  compare u32,
+  faces arr 8 u32,
+  readmask u32,
+  writemask u32,
+  bias i32,
+  slope f32,
+  clamp f32
+
+type DepthAttachmentDesc = rec
+  next u32,
+  view u32,
+  loadop u32,
+  storeop u32,
+  clearvalue f32,
+  readonly u32,
+  stencilload u32,
+  stencilstore u32,
+  stencilclear u32,
+  stencilreadonly u32

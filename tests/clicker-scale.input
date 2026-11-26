@@ -1,0 +1,20 @@
+500 move 120 120
+720 key 125 down
+800 key 13 down
+950 key 13 up
+1000 key 125 up
+1250 down left
+1450 key 125 down
+1550 key 12 down
+1630 key 12 up
+1700 key 125 up
+1950 up left
+2200 move 1020 120
+2400 key 125 down
+2500 key 13 down
+2600 key 13 up
+2700 key 125 up
+3100 key 125 down
+3200 key 12 down
+3300 key 12 up
+3400 key 125 up

@@ -1,4 +1,4 @@
--- Home's channels to the compositor, gateway and optional account service.
+-- Home's scene, gateway, account and clipboard channels.
 -- A request sends one record. Its ordered reply ends in MsgDone or MsgError
 -- (ping replies with MsgPong). Read both channels in the same select.
 -- Before consuming an answer, handle incoming thread requests (asked) and
@@ -24,8 +24,8 @@ type Boot = rec
   flags u32,
   incarnation u32,
   path arr 232 byte,
-  display opt cap Display,
-  input opt cap Input,
+  control opt rchan scene.host.Boot,
+  ready opt wchan scene.host.Boot,
   memory opt cap Memory,
   send opt wchan scene.Msg,
   recv opt rchan scene.Msg,
@@ -37,27 +37,34 @@ fn open -> opt Home = {
   select {
     recv boot m => {
       var first = m
-      var second = try recv boot
-      var home = try ends first second
-      for i in 0..2 {
-        select {
-          recv boot next => {
-            var grant = next
-            if grant.kind != u32 sys.BootClient then return None
-            if grant.flags == 0x80000000 then {
-              if let tx = grant.gpusend then if let rx = grant.gpurecv then home.clipboard = Some clipboard.Link { out = tx, inbox = rx }
-            } else if let tx = grant.send then if let rx = grant.recv then {
-              home.account = Some Gateway { out = tx, inbox = rx }
-            }
-          }
-          default => { }
-        }
-      }
-      return Some home
+      return remote boot first
     }
     default => { }
   }
   None
+}
+
+fn remote boot rchan Boot, first ref Boot -> opt Home = {
+  var second = try recv boot
+  var home = try ends first second
+  if optionalgrants boot home then Some home else None
+}
+
+-- Init queues the optional account and clipboard grants before starting either Home.
+fn optionalgrants boot rchan Boot, home ref Home -> bool = {
+  for i in 0..2 {
+    select {
+      recv boot next => {
+        var grant = next
+        if grant.kind != u32 sys.BootClient then return false
+        if grant.flags == 0x80000000 then {
+          if let tx = grant.gpusend then if let rx = grant.gpurecv then home.clipboard = Some clipboard.Link { out = tx, inbox = rx }
+        } else if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
+      }
+      default => { }
+    }
+  }
+  true
 }
 
 -- The home's ends from its first boot message and the second, which init

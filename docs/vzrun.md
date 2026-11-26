@@ -646,13 +646,13 @@ none, whatever the Finder shows for it.
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 16 GiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |
-| `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and Departure Mono’s OFL for the glyphs in the Home binary and the disk’s source graph (`src/std/ui/font.g`) |
+| `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and Departure Mono’s OFL for the glyphs in the Home binary and the disk’s source graph (`src/std/text/departure.g`) |
 
 - **The disk** is a store whose boot space holds a root, current and
   good (docs/store.md, "The boot space"): this build's `sv` and init,
-  and a line that names the compositor, the gateway, the source cell,
-  the GPU's cell and the home, `sys.home`, which is on screen when
-  nothing else is. Its source graph holds `src/`. `package.sh` makes it
+  and a line that names the gateway, source, GPU, QUIC provider, Garden
+  access-point client, session clipboard and Home. Home owns the display and hosts scene
+  clients. Its source graph holds `src/`. `package.sh` makes it
   by running it: an instance named `package` booted without a window on
   a new store, the root staged and activated and `src/` imported with
   `garden`, as a person would, then halted. `src/` is imported from a
@@ -670,7 +670,7 @@ none, whatever the Finder shows for it.
   SDK runtime and writes the flat cell binary. The packaged `cell.ld`
   asserts that `_start` is at the address the supervisor expects.
   [Pinned Mac package](../deps/llvm/package) · [Source build](../deps/llvm/package.mk)
-- Packaging builds the runtime, Home, compositor, QUIC and AP roles, and
+- Packaging builds the runtime, Home, clipboard, QUIC and AP roles, and
   persistent counter with the pinned upstream tools. For each it checks
   the ELF's `_start` with nm and compares objcopy’s output with a raw
   link of the same objects. It stages the release roles on the disk and
@@ -882,7 +882,7 @@ flowchart TD
   Q -- "Quit" --> X
   Q -- "Backup & Replace" --> N["rename disk.img and disk.version<br/>to disk-backup-(time)"] --> U
   U --> B["boot: kernel, loader, disk#59;<br/>sv boots the root in slot current"]
-  B --> H["compositor, gateway, source, gpu, home"]
+  B --> H["gateway, source, gpu, quic, gardenap,<br/>clipboard, home as display owner"]
 ```
 
 ```mermaid
@@ -905,8 +905,4 @@ nothing here says the app runs on 27.0 or 27.1.
 
 Not built: anything that brings a disk a person has to a newer root
 than the one it was made with, short of replacing it; a build with no
-LLVM on the person's Mac, which waits for a compiler in Garden; and a
-home that keeps the screen to itself or follows its tile: the
-compositor gives a second client half the display and tells the first
-nothing, so the home's text is cut at the tile's edge while another
-program runs.
+LLVM on the person's Mac, which waits for a compiler in Garden.

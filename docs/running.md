@@ -82,8 +82,8 @@ diagnosis](vzrun.md#8-the-time-port).
 
 ## Choose a run
 
-Run `./run.sh` to open Garden Home in a window. It boots init, the compositor,
-gateway, source, Home, and GPU cells through `_build/garden boot`. The
+Run `./run.sh` to open Garden Home in a window. It boots init, Home, the gateway,
+the source owner and the GPU cell through `_build/garden boot`. The
 [agent service](m6.md#7-garden-on-the-mac) uses Claude Code on the Mac to
 answer Home's threads. Use `_build/garden halt` to stop the instance.
 
@@ -101,6 +101,19 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | Run the packaged app | After `gmake`, `host/macos/package.sh` builds `_build/release/Garden.app`. Set `GARDEN_PROFILE` to a test directory to try its bundled disk. [Standalone app, version changes and signing](vzrun.md#9-gardenapp-by-itself) |
 
 This offscreen run replays clicks and captures the resulting frames.
+
+The default `./run.sh` boots Home as the display owner. To inspect a
+disposable Home desktop and launch an unchanged scene binary:
+
+```sh
+_build/garden boot -n canvas-home offscreen=1 incognito=1 home=0 gateway=1 source=2 gpu=3 \
+  _build/apps/home.g.bin _build/apps/gateway.bin _build/apps/source.bin _build/apps/gpu.bin
+_build/garden load -n canvas-home _build/tests/coloratlas.g.bin client
+_build/garden tree -n canvas-home
+_build/garden halt -n canvas-home
+```
+
+A standalone compositor takes the same scene binaries:
 
 ```sh
 ./run.sh compositor=0 gpu=2 frames=250 input=tests/clicker.input \
@@ -132,7 +145,9 @@ the client's visible response to a click, and the counter and incarnation of
 an unrelated running cell. The compositor sends malformed readiness messages
 with a Memory attachment. The replicator holds the graphical client's heap
 during the restart to exercise a busy start and admission of other work.
-The instance halts at the end.
+The test repeats the recovery with Home as the display owner on an offscreen
+Display. The restored Home must list the client whose heap was busy and
+route input to it. Both instances halt at the end.
 
 For Home, use its [sample and live runs](home.md#8-trying-it) and the
 [test input](../tests/home-live.input). When testing the agent service,
@@ -159,6 +174,10 @@ Import after a file edit. After graph edits, `_build/garden src export src`
 writes the tree back for git. The ignored `src/.base` records the base
 commit so that an import can merge intervening changes. [Mirror and merge](source.md#7-the-mirror)
 
+Run `python3 tests/source-import.py` to export the bundled graph, add a personal
+copy of UI demo, and import it over multiple records. The test interrupts a transfer and
+interleaves two CLI imports before commit and before export.
+
 A boot with binaries is a test run. On a store with a staged root,
 `_build/garden boot` boots current and `system=<root>` selects a slot by
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
@@ -179,7 +198,9 @@ python3 tools/sharing/test-home-signin.py --host "$(ipconfig getifaddr en0)"
 On an unlocked Mac, add `--native-clipboard` to either command to use a
 unique named AppKit pasteboard and the test Garden window’s native Paste
 responder. The real account profile and general pasteboard stay private.
-Both modes exercise the same Home fields, source service and account channel.
+The sign-in test exercises direct Home in development and staged roots.
+The sharing test exercises Home with the separate compositor. Both use the
+same Home fields, source service and account channel.
 
 Run the full Pong acceptance from a built checkout on an Apple silicon Mac.
 
@@ -276,6 +297,43 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Coroutine stack reuse and quota | `cocache` measures repeated workers, `coshare` checks a sibling's quota, and `cotail` parks a small worker between two large invocations. |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`, `gpugradient`. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
+
+To check pointer coordinates across a scale change, replay a stationary
+hover and a held drag in Clicker. At raw (120,120), node 10 receives a
+move at (80,60), then (40,20) when the 1.5× frame is shown. With the
+button held, returning to 1× sends (80,60) before the release. With
+Clicker in the second tile, the replay's next two scales send a leave
+from node 12 at (−107,20) and from node 11 at (180,60).
+
+```sh
+./run.sh incognito=1 compositor=0 gpu=2 input=tests/clicker-scale.input \
+  _build/apps/compositor.g.bin _build/tests/clicker.bin _build/apps/gpu.bin
+./run.sh incognito=1 compositor=0 gpu=3 input=tests/clicker-scale.input \
+  _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.bin
+```
+
+### World-space text and depth
+
+The EXIT room takes the display-owner slot and connects directly to WebGPU.
+W/S move forward and back, A/D strafe, Q/E turn, and Space slides the door.
+Walk through the opening to finish. R resets the room and Escape exits.
+
+```sh
+./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
+  _build/tests/worldtext.g.bin _build/apps/gpu.bin
+./run.sh display=800x600 incognito=1 compositor=0 gpu=1 input=tests/worldtext.input \
+  _build/tests/worldtext.g.bin _build/apps/gpu.bin
+./run.sh incognito=1 compositor=0 gpu=1 frames=2 \
+  _build/tests/worldtext.g.bin _build/apps/gpu.bin
+```
+
+The second command plays through the door. The third reads the game's
+own color texture at fixed camera and door positions. It checks projected
+ink bounds and door parallax, reads exposed ink, covered ink and clear
+glyph texels, and compares the entire image with the draw order reversed.
+The two display frames in `_build/frames/` show the sign exposed and
+partly covered. Layout and mask generation use `std.text`. The game owns
+the mesh, camera, shader, depth attachment and surface.
 
 The QUIC harness needs Go 1.26 on the host and downloads the versions in
 its module lockfile. It starts quic-go on an ephemeral IPv4 port, builds

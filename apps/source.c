@@ -22,6 +22,7 @@
 
 #include "cell/cell.h"
 #include "cell/source.h"
+#include "lib/sha256.h"
 #include "lang/graph_in.h"
 #include "lang/share.h"
 #include "lang/out.h"
@@ -578,7 +579,8 @@ static int request_fields(const struct source_request* q) {
     uint16_t u = uses[q->kind];
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
-        : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE
+        : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE | SOURCE_CHUNK
+        : q->kind == SOURCE_COMMIT                       ? SOURCE_IF_ROOT
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
@@ -587,7 +589,7 @@ static int request_fields(const struct source_request* q) {
         (u & F_SESSION) != 0 || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
     return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
-        && (q->flags & SOURCE_BASE ? !zero(q->base, sizeof q->base) : zero(q->base, sizeof q->base))
+        && (((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT)) != 0) == !zero(q->base, sizeof q->base))
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
         && (has_session || q->session[0] == 0)
         && field(q->where, sizeof q->where, 64, (u & F_WHERE) != 0)
@@ -838,6 +840,75 @@ static int shared_source(const struct source_request* q) {
     return graph_end(g, 0);
 }
 
+/* The gateway serves each record separately. Keep at most one incomplete
+ * mirror in a private Memory object. Its digest and offset prevent an
+ * interleaved or retried request from consuming another stream's data. */
+_Static_assert(
+    SRC_MAX + FILES_MAX * (sizeof(struct source_file) + SOURCE_PATH_MAX + 7) <= SOURCE_IMPORT_MAX,
+    "the framed files of a full language tree fit an import");
+static struct {
+    int64_t  mem;
+    uint8_t* data;
+    uint32_t used, total;
+    uint8_t  digest[SHA256_SIZE];
+} incoming;
+
+static void drop_import(void) {
+    if (incoming.mem > 0 && cell_cap_drop(incoming.mem) != 0)
+        fail("drop the import buffer");
+    memset(&incoming, 0, sizeof incoming);
+}
+
+static int64_t import_files(const struct source_request* q) {
+    struct files   f = { (const uint8_t*)transfer, q->text };
+    const uint8_t* base = (q->flags & SOURCE_BASE) ? q->base : NULL;
+    if (!(q->flags & SOURCE_CHUNK))
+        return graph_import(&graph, q->session, base, files_load, &f);
+
+    struct source_import_chunk part;
+    if (q->text <= sizeof part)
+        return SYS_E_INVALID;
+    memcpy(&part, transfer, sizeof part);
+    uint32_t n = q->text - sizeof part;
+    if (part.total <= SOURCE_TEXT_MAX || part.total > SOURCE_IMPORT_MAX || part.offset > part.total
+        || n > part.total - part.offset)
+        return SYS_E_INVALID;
+    if (part.offset == 0) {
+        drop_import();
+        uint64_t size = (part.total + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1);
+        int64_t  mem = cell_mem_create(size);
+        if (mem < 0)
+            return mem;
+        incoming.mem = mem;
+        incoming.data = cell_mem_map(mem, NULL);
+        if (!incoming.data) {
+            drop_import();
+            return SYS_E_FULL;
+        }
+        incoming.total = part.total;
+        memcpy(incoming.digest, part.digest, sizeof part.digest);
+    }
+    if (part.offset != incoming.used || part.total != incoming.total
+        || memcmp(incoming.digest, part.digest, sizeof part.digest) != 0)
+    {
+        out_put(&sink_err, "source: import transfer changed; retry the import\n");
+        return SYS_E_BUSY;
+    }
+    memcpy(incoming.data + incoming.used, transfer + sizeof part, n);
+    incoming.used += n;
+    if (incoming.used < incoming.total)
+        return SOURCE_CONTINUE;
+    uint8_t digest[SHA256_SIZE];
+    sha256(incoming.data, incoming.used, digest);
+    int64_t result = SYS_E_INVALID;
+    if (memcmp(digest, incoming.digest, sizeof digest) == 0) {
+        f = (struct files){ incoming.data, incoming.used };
+        result = graph_import(&graph, q->session, base, files_load, &f);
+    }
+    drop_import();
+    return result;
+}
+
 static int64_t run(const struct source_request* q) {
     struct graph* g = &graph;
     const char*   after = (q->flags & SOURCE_AFTER) != 0 ? q->other : NULL;
@@ -854,12 +925,8 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_DELETE:   return graph_delete(g, q->session, q->name);
         case SOURCE_MOVE:     return graph_move(g, q->session, q->name, q->other);
         case SOURCE_PLACE:    return graph_place(g, q->session, q->name, after);
-        case SOURCE_IMPORT:   {
-            struct files f = { (const uint8_t*)transfer, q->text };
-            return graph_import(
-                g, q->session, (q->flags & SOURCE_BASE) != 0 ? q->base : NULL, files_load, &f);
-        }
-        case SOURCE_COMMIT: {
+        case SOURCE_IMPORT:   return import_files(q);
+        case SOURCE_COMMIT:   {
             static char message[GRAPH_MESSAGE_MAX + 1];
             if (q->text > GRAPH_MESSAGE_MAX || memchr(transfer, 0, q->text) != NULL) {
                 out_printf(
@@ -870,7 +937,8 @@ static int64_t run(const struct source_request* q) {
             }
             memcpy(message, transfer, q->text);
             message[q->text] = 0;
-            return graph_commit(g, q->session, message, q->other);
+            return graph_commit_if_root(
+                g, q->session, message, q->other, (q->flags & SOURCE_IF_ROOT) ? q->base : NULL);
         }
         case SOURCE_MERGE:
             return graph_merge(

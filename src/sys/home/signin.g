@@ -133,7 +133,7 @@ fn submit = {
   std.ui.again ()
 }
 
-fn width -> int = if name.len == 0 then 16 + 7 * std.ui.font.CELLW else look.min 96 (std.ui.textcells name * std.ui.font.CELLW)
+fn width -> int = if name.len == 0 then 16 + 7 * std.text.departure.CELLW else look.min 96 (std.ui.textcells name * std.text.departure.CELLW)
 
 fn control = {
   var pressed = false

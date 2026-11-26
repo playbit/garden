@@ -2265,7 +2265,12 @@ int graph_import(
 
 /* ---- commit -------------------------------------------------------------------- */
 
-static int commit(struct graph* g, const char* session, const char* message, const char* author) {
+static int commit(
+    struct graph*  g,
+    const char*    session,
+    const char*    message,
+    const char*    author,
+    const uint8_t* expected_root) {
     struct session s;
     struct commit  base;
     uint8_t        head[32];
@@ -2281,6 +2286,11 @@ static int commit(struct graph* g, const char* session, const char* message, con
         return 2;
     }
     if (!graph_session_named(g, session, &s)) {
+        return 2;
+    }
+    if (expected_root != NULL && memcmp(s.root, expected_root, 32) != 0) {
+        out_printf(
+            g->err, "lang: the session %s changed after import; retry the import\n", session);
         return 2;
     }
     int      has_base = memcmp(s.base, graph_zero_hash, 32) != 0;
@@ -2410,11 +2420,20 @@ int graph_merge(struct graph* g, const char* ref, const char* where, const char*
         g, graph_merge_into(g, ref, head, w.commit, 0, session != NULL ? &s : NULL, 1));
 }
 
-int graph_commit(struct graph* g, const char* session, const char* message, const char* author) {
+int graph_commit_if_root(
+    struct graph*  g,
+    const char*    session,
+    const char*    message,
+    const char*    author,
+    const uint8_t* expected_root) {
     if (!graph_begin(g)) {
         return graph_end(g, 2);
     }
-    return graph_end(g, commit(g, session, message, author));
+    return graph_end(g, commit(g, session, message, author, expected_root));
+}
+
+int graph_commit(struct graph* g, const char* session, const char* message, const char* author) {
+    return graph_commit_if_root(g, session, message, author, NULL);
 }
 
 /* ---- reading ------------------------------------------------------------------- */

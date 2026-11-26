@@ -191,11 +191,9 @@ type Field = rec text arr 256 byte, len int, caret int
 
 -- The window's handles: the two ends of its Channel to the compositor and
 -- the ring of node records, mapped.
-type Window = rec
-  out wchan scene.Msg,
-  inbox rchan scene.Msg,
-  ring cap Memory,
-  bytes view byte in ring
+type Window = rec out wchan scene.Msg, inbox rchan scene.Msg, remote opt Ring
+
+type Ring = rec ring cap Memory, bytes view byte in ring
 
 const ELEMENTS int = 4096
 const POOL int = 262144
@@ -299,7 +297,7 @@ fn add kind ElementKind -> int = {
   els[p].kids = els[p].kids + 1
   let k = if haskey then mix els[p].key (nextkey ^ 0x8000000000000000) else mix els[p].key (u64 els[p].kids)
   haskey = false
-  els[count] = El { kind = kind, parent = p, key = k, lineheight = font.CELLH }
+  els[count] = El { kind = kind, parent = p, key = k, lineheight = std.text.departure.CELLH }
   count = count + 1
   count - 1
 }
@@ -360,7 +358,7 @@ fn text s str, color u64 = {
 
 -- A paragraph: text as wide as its parent lets it be, wrapped at spaces
 -- to that width, a word longer than a line broken where the line ends.
-fn para s str, color u64 = paraheight s color font.CELLH
+fn para s str, color u64 = paraheight s color std.text.departure.CELLH
 
 -- A paragraph with each line at least as tall as the font cell.
 fn paraheight s str, color u64, lineheight int = {
@@ -369,7 +367,7 @@ fn paraheight s str, color u64, lineheight int = {
   intern i s
   els[i].color = color
   els[i].wrap = true
-  els[i].lineheight = max font.CELLH lineheight
+  els[i].lineheight = max std.text.departure.CELLH lineheight
   els[i].b.w = FILL
 }
 
@@ -774,7 +772,7 @@ fn extent i int -> int = {
 
 const NOWRAP int = 1073741824
 
-fn columns i int -> int = if els[i].wrap then max 1 (els[i].w / font.CELLW) else NOWRAP
+fn columns i int -> int = if els[i].wrap then max 1 (els[i].w / std.text.departure.CELLW) else NOWRAP
 
 fn textwidth i int -> int = {
   var widest = 0
@@ -785,7 +783,7 @@ fn textwidth i int -> int = {
     widest = max widest (end - s)
     s = next
   }
-  widest * font.CELLW
+  widest * std.text.departure.CELLW
 }
 
 fn textlines i int -> int = {
@@ -904,18 +902,18 @@ fn claim k u64, owner u64 -> u32 = {
 
 -- Node id as n, its text the pool's len bytes from off: a record when it
 -- differs from what was last sent.
-fn update w ref Window, id u32, n scene.Node, off int, len int = {
-  if id == 0 then return
+fn update id u32, n scene.Node, off int, len int -> bool = {
+  if id == 0 then return false
   var m = n
   m.id = id
   m.textsize = u32 len
   let i = int id
-  if sent[i].shown && same sent[i].n m && sametext i off len then return
+  if sent[i].shown && same sent[i].n m && sametext i off len then return false
   sent[i].n = m
   sent[i].shown = true
   for k in 0..len { senttext[(i - 1) * 256 + k] = pool[off + k] }
-  while !scene.tryput w.bytes m pool[off..off + len] { flush w }
   puts = puts + 1
+  true
 }
 
 fn same a scene.Node, b scene.Node -> bool = a.kind == b.kind && a.parent == b.parent && a.order == b.order && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.color == b.color && a.flags == b.flags && a.scrollx == b.scrollx && a.scrolly == b.scrolly && a.srcx == b.srcx && a.srcy == b.srcy && a.srcw == b.srcw && a.srch == b.srch && a.textsize == b.textsize && a.cell == b.cell
@@ -1146,16 +1144,16 @@ fn shown pos int, size int, off int, view int -> int = {
 -- and "...", which cut put after them in the pool.
 fn emitcut i int, parent u32, x i32, y i32 = {
   let me = els[i].key
-  let room = max 0 (els[i].w / font.CELLW)
+  let room = max 0 (els[i].w / std.text.departure.CELLW)
   let len = els[i].len
   let fits = len <= room
   let n = min 256 (if fits then len else max 0 (room - 3))
-  let shift = if fits then (els[i].w - len * font.CELLW) * int (u32 els[i].b.along) / 2 else 0
+  let shift = if fits then (els[i].w - len * std.text.departure.CELLW) * int (u32 els[i].b.along) / 2 else 0
   let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 shift, y = y, color = els[i].color, resource = fontname }
   if n > 0 then queue (claim (mix me 16) me) node els[i].off n
   if fits || room < 3 || els[i].off + len + 3 > pooltop then return
   var dots = node
-  dots.x = x + i32 (n * font.CELLW)
+  dots.x = x + i32 (n * std.text.departure.CELLW)
   queue (claim (mix me 17) me) dots (els[i].off + len) 3
 }
 
@@ -1169,12 +1167,12 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
   if els[i].caret > 0 then {
     let p = els[i].parent
     let room = els[p].w - 2 * padw p
-    let past = (els[i].caret - 1) * font.CELLW + 1 - room
-    if past > 0 then x = x0 - i32 ((past + font.CELLW - 1) / font.CELLW * font.CELLW)
+    let past = (els[i].caret - 1) * std.text.departure.CELLW + 1 - room
+    if past > 0 then x = x0 - i32 ((past + std.text.departure.CELLW - 1) / std.text.departure.CELLW * std.text.departure.CELLW)
   }
   let cols = columns i
   let lineheight = els[i].lineheight
-  let top = y + i32 ((lineheight - font.CELLH) / 2)
+  let top = y + i32 ((lineheight - std.text.departure.CELLH) / 2)
   var s = els[i].off
   let e = s + els[i].len
   var line = 0
@@ -1184,7 +1182,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     var piece = 0
     while c < end {
       let n = min 256 (end - c)
-      let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 ((c - s) * font.CELLW), y = top + i32 (line * lineheight), color = els[i].color, resource = fontname }
+      let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 ((c - s) * std.text.departure.CELLW), y = top + i32 (line * lineheight), color = els[i].color, resource = fontname }
       queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n
       c = c + n
       piece = piece + 1
@@ -1193,7 +1191,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     s = next
   }
   if els[i].caret > 0 then {
-    let n = scene.Node { kind = scene.Rect, parent = parent, x = x + i32 ((els[i].caret - 1) * font.CELLW), y = y, w = 1, h = u32 font.CELLH, color = els[i].color }
+    let n = scene.Node { kind = scene.Rect, parent = parent, x = x + i32 ((els[i].caret - 1) * std.text.departure.CELLW), y = y, w = 1, h = u32 std.text.departure.CELLH, color = els[i].color }
     queue (claim (mix me 3) me) n 0 0
   }
 }
@@ -1201,10 +1199,10 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
 -- The nodes no element named in this description deleted, a record each
 -- but for those under a group that goes too, which go with it; their ids
 -- free again, and the table of keys made anew from the nodes left.
-fn sweep w ref Window = {
+fn sweep remove (fn u32) = {
   for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp && sent[id].shown && !covered id then {
-      while !scene.trydelete w.bytes (u32 id) { flush w }
+      remove (u32 id)
       deletes = deletes + 1
     }
   }
@@ -1265,6 +1263,26 @@ fn again = {
 -- hovered or held when it comes back: no message says so of a node
 -- that is gone.
 fn frame w ref Window, body (fn) = {
+  describe { body () }
+  if let r = w.remote then {
+    changes { remove id n bytes =>
+      if remove then {
+        while !scene.trydelete r.bytes id { flush w }
+      } else {
+        while !scene.tryput r.bytes n bytes { flush w }
+      }
+    }
+    w.remote = Some r
+  } else panic "ui: a remote frame needs a ring"
+  present w
+}
+
+fn present w ref Window = {
+  try send w.out (encode scene.Up { kind = scene.MsgPresent })
+  inflight = true
+}
+
+fn describe body (fn) = {
   var t0 = ticks ()
   for pass in 0..4 {
     begin ()
@@ -1280,7 +1298,14 @@ fn frame w ref Window, body (fn) = {
   saidpool = poolcut
   let t1 = ticks ()
   layout ()
-  let t2 = ticks ()
+  keyn = 0
+  buildticks = t1 - t0
+  layoutticks = ticks () - t1
+}
+
+-- Deliver changed nodes in order to a local tree or to the scene writer.
+fn changes write (fn bool, u32, scene.Node, str) = {
+  let started = ticks ()
   stamp = stamp + 1
   nout = 0
   puts = 0
@@ -1293,7 +1318,7 @@ fn frame w ref Window, body (fn) = {
     for id in 1..sent.len {
       if sent[id].live && sent[id].stamp == stamp && sent[id].shown && covered id then sent[id].shown = false
     }
-    sweep w
+    sweep { id => write true id sent[int id].n "" }
     stamp = stamp + 1
     nout = 0
     dropped = 0
@@ -1304,18 +1329,15 @@ fn frame w ref Window, body (fn) = {
   revealkey = 0
   revealing = -1
   orders ()
-  for j in 0..nout { update w outs[j].id outs[j].n outs[j].off outs[j].len }
-  sweep w
+  for j in 0..nout {
+    let o = ref outs[j]
+    if update o.id o.n o.off o.len then write false o.id sent[int o.id].n pool[o.off..o.off + o.len]
+  }
+  sweep { id => write true id sent[int id].n "" }
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
   if held != 0 && find (mix held 1) == 0 then held = 0
-  keyn = 0
   records = puts + deletes
-  try send w.out (encode scene.Up { kind = scene.MsgPresent })
-  inflight = true
-  let t3 = ticks ()
-  buildticks = t1 - t0
-  layoutticks = t2 - t1
-  reconcileticks = t3 - t2
+  reconcileticks = ticks () - started
 }
 
 -- A new description: the root, the window's size, open; the click that
@@ -1352,11 +1374,16 @@ fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
   try send out (encode scene.Up { kind = scene.MsgInfo })
   let info = try decode scene.Info (try recv inbox)
   if info.kind != scene.MsgInfo then panic "ui: FAILED: opening the scene: run beside the compositor, as its client\n"
+  start info (font.send (clone out)) (icons.send (clone out))
+  Window { out = out, inbox = inbox, remote = Some Ring { ring, bytes } }
+}
+
+fn start info scene.Info, font arr 32 byte, icons arr 32 byte = {
   winw = int info.w
   winh = int info.h
   mycell = int info.cell
-  fontname = font.send (clone out)
-  iconname = icons.send (clone out)
+  fontname = font
+  iconname = icons
   if sent.len == 0 then push sent Sent { n = scene.Node { kind = scene.Group } }
   freecount = 0
   var id = NODES
@@ -1365,7 +1392,6 @@ fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
     freecount = freecount + 1
     id = id - 1
   }
-  Window { out = out, inbox = inbox, ring = ring, bytes = bytes }
 }
 
 -- A present, and the messages that come until its frame, each handled:
@@ -1453,4 +1479,12 @@ fn pointer p scene.Pointer = {
     held = 0
     changed = true
   }
+}
+
+type Asset = rec desc scene.Resource, object cap Memory
+
+fn sendasset ch wchan scene.Msg, a Asset -> arr 32 byte = {
+  let r = a.desc
+  try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some (clone a.object))
+  r.hash
 }

@@ -100,7 +100,7 @@ static int64_t       binaries_wanted = -1; /* from WORDS */
 static char          words[SYS_BOOT_PATH_MAX];
 static int64_t       display, input_read, input_write, system_, agent, peer, udp;
 static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/m7.md 3) */
-static int64_t       compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
+static int64_t       display_owner = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
 static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
@@ -113,14 +113,16 @@ static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) *
 static int64_t       home_cell = NONE;   /* the home, home=: the compositor's client that is on */
                                          /* screen when nothing else is (start_home) */
 static int64_t source_end;               /* the gateway's end of the source cell's Channel */
+static int64_t gateway_home; /* gateway's end, delivered after all desktop clients have started */
 static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
                              /* sent (start_gateway, start_home) */
-#define ROLES 9 /* compositor, gateway, peer, replicator, gpu, source, quic, quic_client */
-static int64_t to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
-static int64_t to_gpu;                                   /* the same, to the GPU's cell */
+#define ROLES \
+    9 /* display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, clipboard */
+static int64_t to_display, to_gateway, to_replicator; /* init's ends, SEND */
+static int64_t to_gpu;                                /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
  * them, each until it is sent (gpu_clients, start_compositor, start_gpu). */
-static int64_t     compositor_gpu, gpu_compositor;
+static int64_t     display_gpu, gpu_display;
 static int64_t     requests; /* init's end of INIT, SEND and RECV */
 static int64_t     tree, tree_read;
 static int64_t     boot_space; /* with WORDS: the boot space, READ and WRITE */
@@ -140,11 +142,11 @@ static uint32_t       desktop_count, desktop_next;
 /* One prepared start survives a busy reply: boot and sync have not moved,
  * and no duplicate grant is sent to Home, the gateway or the AP on retry. */
 static struct {
-    int64_t  boot, sync, owner, scene, gateway;
+    int64_t  boot, sync, owner, scene;
     uint64_t retry_at, retry_delay, deadline;
 } restarting;
 static int         display_away, tree_away, awaiting_frame;
-static const char* compositor_name;
+static const char* display_name;
 
 /* A START that landed in a slot whose latest cell init has not heard end
  * yet: that EXITED is queued behind the request, so the new cell is wired
@@ -407,9 +409,7 @@ static int64_t finish(
     int64_t k = c->index;
     int64_t r = 0;
     if (e0 != 0) {
-        r = to_compositor == 0
-              ? SYS_E_CLOSED
-              : tell(to_compositor, SYS_BOOT_CLIENT, k, 0, name, e0);
+        r = to_display == 0 ? SYS_E_CLOSED : tell(to_display, SYS_BOOT_CLIENT, k, 0, name, e0);
         if (r >= 0) {
             e0 = 0; /* moved */
         }
@@ -467,8 +467,8 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         drop(boot); /* left in this table, as every handle of a refused start */
         drop(o0);
         drop(o1);
-        if (to_compositor != 0) {
-            tell_or_say(to_compositor, SYS_BOOT_GONE, k, NULL);
+        if (to_display != 0) {
+            tell_or_say(to_display, SYS_BOOT_GONE, k, NULL);
         }
         if (binaries[k].gpu_client && to_gpu != 0) {
             tell_or_say(to_gpu, SYS_BOOT_GONE, k, NULL);
@@ -579,7 +579,7 @@ static int64_t role(const char* key) {
 
 static void roles(void) {
     clipboard = role("clipboard=");
-    compositor = role("compositor=");
+    display_owner = role("compositor=");
     gateway = role("gateway=");
     peer_cell = role("peer=");
     replicator = role("replicator=");
@@ -599,8 +599,8 @@ static void roles(void) {
         fail("the Garden AP client needs a source owner");
     int64_t plain_peer = peer_cell == source_cell || ap_client ? NONE : peer_cell;
     int64_t r[ROLES] = {
-        compositor,  gateway, plain_peer,  replicator, gpu_cell,
-        source_cell, quic,    quic_client, clipboard
+        display_owner, gateway, plain_peer,  replicator, gpu_cell,
+        source_cell,   quic,    quic_client, clipboard
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
@@ -621,8 +621,10 @@ static void roles(void) {
     if (source_cell != NONE && gateway == NONE) {
         fail("source= without gateway=: nothing would ask the source cell anything");
     }
-    if (home_cell != NONE && compositor == NONE) {
-        fail("home= without compositor=: a home is the compositor's client");
+    if (home_cell != NONE && display_owner == NONE) {
+        if (gpu_cell == NONE)
+            fail("a Home display owner needs gpu=");
+        display_owner = home_cell;
     }
     if ((gateway != NONE && agent == 0) || ((peer_cell != NONE || replicator != NONE) && peer == 0)
         || (gpu_cell != NONE && (gpu == 0 || gpu_ring == 0)))
@@ -668,8 +670,8 @@ static void system_labels(void) {
         fail("bug: the system's names before init's own");
     }
     int64_t r[ROLES] = {
-        compositor,  gateway, peer_cell,   replicator, gpu_cell,
-        source_cell, quic,    quic_client, clipboard
+        display_owner, gateway, peer_cell,   replicator, gpu_cell,
+        source_cell,   quic,    quic_client, clipboard
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
@@ -750,7 +752,7 @@ static void start_replicator(void) {
 
 /* Is k a binary without a role? */
 static int plain(int64_t k) {
-    return binaries[k].present && k != compositor && k != gateway && k != peer_cell
+    return binaries[k].present && k != display_owner && k != gateway && k != peer_cell
         && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client
         && k != clipboard;
 }
@@ -764,66 +766,73 @@ static int plain(int64_t k) {
  * client, so before anything it could draw for: it is that cell's
  * client (gpu_clients). A holder of the Display that reads its first two
  * messages and no more, as tests/framebuffer does, never meets it. */
-static void compositor_cap(int64_t cap, uint32_t kind, uint32_t flags, uint32_t disposition) {
-    struct sys_boot_message     m = { .kind = kind, .cell = (uint32_t)compositor, .flags = flags };
+static void display_cap(int64_t cap, uint32_t kind, uint32_t flags, uint32_t disposition) {
+    struct sys_boot_message m = { .kind = kind, .cell = (uint32_t)display_owner, .flags = flags };
     const struct sys_attachment a = {
         .handle = (uint64_t)cap,
         .rights = kind == SYS_BOOT_INPUT ? SYS_RIGHT_READ : SYS_RIGHT_SAME,
         .disposition = disposition
     };
-    if (sys_boot_slots(&m, 1) < 0
-        || cell_msg_send_attached(to_compositor, &m, sizeof m, &a, 1, 0) < 0)
+    if (sys_boot_slots(&m, 1) < 0 || cell_msg_send_attached(to_display, &m, sizeof m, &a, 1, 0) < 0)
     {
         fail("device grant to the compositor");
     }
 }
 
-static int64_t compositor_inbox(void) {
+static int64_t display_inbox(void) {
     int64_t child;
-    to_compositor = cell_channel_create(
+    to_display = cell_channel_create(
         SYS_CHANNEL_DEPTH,
         SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         &child);
-    if (to_compositor < 0)
+    if (to_display < 0)
         fail("compositor boot Channel");
     return child;
 }
 
-static void grant_compositor(void) {
-    compositor_cap(
+static void grant_display(void) {
+    display_cap(
         display,
         SYS_BOOT_DISPLAY,
         (gateway != NONE ? SYS_BOOT_DISPLAY_STAY : 0)
-            | (compositor_gpu != 0 ? SYS_BOOT_DISPLAY_GPU : 0),
+            | (display_gpu != 0 ? SYS_BOOT_DISPLAY_GPU : 0),
         SYS_CAP_LEND);
     display_away = 1;
     int64_t input = cell_cap_clone(input_read, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
     if (input < 0)
         fail("clone compositor Input");
-    compositor_cap(input, SYS_BOOT_INPUT, 0, SYS_CAP_MOVE);
+    display_cap(input, SYS_BOOT_INPUT, 0, SYS_CAP_MOVE);
     if (tree != 0) {
-        compositor_cap(tree, SYS_BOOT_TREE, 0, SYS_CAP_LEND);
+        display_cap(tree, SYS_BOOT_TREE, 0, SYS_CAP_LEND);
         tree_away = 1;
     }
-    if (compositor_gpu != 0) {
-        tell_or_fail(to_compositor, SYS_BOOT_GPU_CELL, compositor, 0, NULL, compositor_gpu);
-        compositor_gpu = 0;
+    if (display_gpu != 0) {
+        tell_or_fail(to_display, SYS_BOOT_GPU_CELL, display_owner, 0, NULL, display_gpu);
+        display_gpu = 0;
     }
-    say_cell(compositor, "is the compositor: the Display and the Input");
+    say_cell(
+        display_owner,
+        display_owner == home_cell
+            ? "is Home: the Display and the Input"
+            : "is the compositor: the Display and the Input");
 }
 
-static void start_compositor(void) {
-    compositor_name = binaries[compositor].path;
-    int64_t child = compositor_inbox();
-    start_binary(compositor, 0, child);
-    grant_compositor();
+static int64_t make_home_boot(int64_t end, int direct);
+
+static void start_display(void) {
+    display_name = binaries[display_owner].path;
+    int64_t child = display_inbox();
+    if (display_owner == home_cell)
+        child = make_home_boot(child, 1);
+    start_binary(display_owner, 0, child);
+    grant_display();
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         if (plain(k)) {
             int64_t e0;
             pair_or_fail(&e0, &client_boot[k]);
             uint32_t flags = k == home_cell ? SCENE_CLIENT_HOME : 0;
-            tell_or_fail(to_compositor, SYS_BOOT_CLIENT, k, flags, binaries[k].path, e0);
+            tell_or_fail(to_display, SYS_BOOT_CLIENT, k, flags, binaries[k].path, e0);
         }
     }
 }
@@ -866,8 +875,7 @@ static void start_gateway(void) {
     if (requests < 0) {
         fail("CHANNEL_CREATE");
     }
-    /* AGENT last: the port's queued bytes reach the gateway right after
-     * it, and by then the gateway holds everything it serves them with. */
+    /* Queue the services before letting the gateway read the agent port. */
     tell_or_fail(
         to_gateway,
         SYS_BOOT_SYSTEM,
@@ -893,13 +901,8 @@ static void start_gateway(void) {
      * gateway's whose TAKEN says that the home took one, so that a full
      * queue always has a TAKEN coming. No other cell gets such a
      * Channel. */
-    if (home_cell != NONE) {
-        int64_t mine;
-        if (pair_of(SYS_CHANNEL_DEPTH / 2, &mine, &home_gateway) < 0) {
-            fail("CHANNEL_CREATE");
-        }
-        tell_or_fail(to_gateway, SYS_BOOT_CLIENT, home_cell, 0, binaries[home_cell].path, mine);
-    }
+    if (home_cell != NONE && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
+        fail("CHANNEL_CREATE");
     tell_or_fail(to_gateway, SYS_BOOT_AGENT, gateway, 0, NULL, agent);
     agent = input_write = tree_read = 0;
     say_cell(gateway, "is the gateway: the agent port, the System and the Input");
@@ -915,9 +918,9 @@ static void start_gateway(void) {
  * more message in a buffer that fills. */
 static void gpu_clients(void) {
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
-        binaries[k].gpu_client = compositor == NONE ? plain(k) : k == compositor;
+        binaries[k].gpu_client = display_owner == NONE ? plain(k) : k == display_owner;
     }
-    if (compositor != NONE && pair_of(0, &gpu_compositor, &compositor_gpu) < 0) {
+    if (display_owner != NONE && pair_of(0, &gpu_display, &display_gpu) < 0) {
         fail("CHANNEL_CREATE");
     }
 }
@@ -932,7 +935,7 @@ static void start_gpu(void) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_GPU;
-    m.flags = compositor == NONE ? 0 : GPU_BOOT_DESKTOP;
+    m.flags = display_owner == NONE ? 0 : GPU_BOOT_DESKTOP;
     m.cell = (uint32_t)gpu_cell;
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         m.code += binaries[k].gpu_client;
@@ -945,15 +948,15 @@ static void start_gpu(void) {
     say_cell(gpu_cell, "holds the GPU: the ring and the GPU port");
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         if (binaries[k].gpu_client) {
-            int64_t e0 = gpu_compositor;
-            if (k != compositor && pair_of(0, &e0, &client_boot[k]) < 0) {
+            int64_t e0 = gpu_display;
+            if (k != display_owner && pair_of(0, &e0, &client_boot[k]) < 0) {
                 fail("CHANNEL_CREATE");
             }
             tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, binaries[k].path, e0);
             say_cell(k, "is a client of the GPU's cell");
         }
     }
-    gpu_compositor = 0;
+    gpu_display = 0;
 }
 
 /* Each grant becomes one private port of the session clipboard. Init alone
@@ -1019,7 +1022,7 @@ static int64_t clipboard_boot(int64_t* scene) {
     int64_t result = pair(&mine, &child);
     if (result < 0)
         return result;
-    result = tell(mine, SYS_BOOT_CLIENT, compositor, 0, NULL, *scene);
+    result = tell(mine, SYS_BOOT_CLIENT, display_owner, 0, NULL, *scene);
     if (result >= 0) {
         *scene = 0;
         result = offer_clipboard(mine, 0);
@@ -1053,29 +1056,34 @@ static void start_clipboard(void) {
     }
 }
 
-/* The home, home= of a root's line or a test run's (src/std/gateway.g): a client of the compositor
- * whose boot capability is a boot Channel of init's, as a role's is, since a program in the
- * language takes capabilities only in a message typed to hold them and its boot endpoint has one
- * type (docs/lang.md 4). Each CLIENT message carries a Channel end as a clone with SEND
- * and one with RECV: the first names the compositor, the home's end of its Channel to it, which a
- * client of a test run holds as its boot capability; the second names the gateway, the home's end
- * of its Channel to it (start_gateway), or no cell and no capability when there is no gateway.
+/* Init queues Home's typed grants before starting it (src/std/gateway.g). The first
+ * gives a direct Home its display control and acknowledgement channels, or gives
+ * a separate Home its scene channel. The second names the gateway and carries Home's
+ * end of that channel (start_gateway), or no capability when there is no gateway.
  * Optional CLIENT grants carry the private session clipboard and the Garden AP account channel.
  * Init then drops its end, which never takes: what the home sends on its boot endpoint is refused.
  * All are sent before the start, into the queue of the cell's end, on which init is counted with
  * no credit so that it never takes them, as sv gives init a port's end (sv/main.c, give_port):
  * the home finds them there at its first instruction, and a cell that finds none is no home
  * (gateway.open). A start sv refuses drops the end with them, and the capabilities they hold. */
-static int64_t make_home_boot(int64_t compositor_end) {
-    if (to_compositor == 0) {
-        fail("a home without a compositor, whose client it is");
-    }
+static int64_t make_home_boot(int64_t end, int direct) {
     int64_t child;
     int64_t mine = boot_channel(&child);
     if (uncounted(child) < 0) {
         fail("MSG_RECV with no credit on a home's boot endpoint");
     }
-    tell_or_fail(mine, SYS_BOOT_CLIENT, compositor, 0, compositor_name, compositor_end);
+    if (direct) {
+        struct init_home_control grant = { .control.tag = 1, .ready.tag = 1 };
+        int64_t                  tx = cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
+        struct sys_attachment    caps[] = {
+            { (uint64_t)end, SYS_RIGHT_RECV, SYS_CAP_MOVE },
+            { (uint64_t)tx, SYS_RIGHT_SEND, SYS_CAP_MOVE }
+        };
+        if (tx < 0 || cell_msg_send_attached(mine, &grant, sizeof grant, caps, 2, 0) < 0)
+            fail("Home display control grant");
+    } else {
+        tell_or_fail(mine, SYS_BOOT_CLIENT, display_owner, 0, display_name, end);
+    }
     tell_or_fail(
         mine,
         SYS_BOOT_CLIENT,
@@ -1096,7 +1104,7 @@ static int64_t make_home_boot(int64_t compositor_end) {
 }
 
 static void start_home(void) {
-    int64_t child = make_home_boot(client_boot[home_cell]);
+    int64_t child = make_home_boot(client_boot[home_cell], 0);
     client_boot[home_cell] = 0;
     start_binary(home_cell, SYS_CELL_CLIENT, child);
     if (cell_of(home_cell) == NULL) { /* sv refused it, busy, as start_binary said */
@@ -1173,8 +1181,17 @@ static void start_quic(void) {
     peer_cell = NONE;
 }
 
+/* An eager Home can already have queued its first cell-list request.
+ * The gateway may serve it once every boot or recovery client is visible to INSPECT. */
+static void connect_home(void) {
+    if (gateway_home != 0) {
+        tell_or_fail(to_gateway, SYS_BOOT_CLIENT, home_cell, 0, NULL, gateway_home);
+        gateway_home = 0;
+    }
+}
+
 static void wire(void) {
-    if (compositor != NONE && gateway != NONE) {
+    if (display_owner != NONE && gateway != NONE) {
         tree = cell_mem_create(SYS_TREE_SIZE);
         tree_read = tree < 0 ? -1 : cell_cap_clone(tree, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         if (tree_read < 0) {
@@ -1190,8 +1207,8 @@ static void wire(void) {
     if (replicator != NONE) {
         start_replicator();
     }
-    if (compositor != NONE) {
-        start_compositor();
+    if (display_owner != NONE && display_owner != home_cell) {
+        start_display();
     }
     if (source_cell != NONE) {
         start_source();
@@ -1210,11 +1227,13 @@ static void wire(void) {
         peer = 0;
         say_cell(peer_cell, "holds the peer Channel: the other Garden, through the peer port");
     }
+    if (home_cell != NONE && display_owner == home_cell)
+        start_display();
     /* The boot Channel of docs/m1.md 2.1: without a compositor and without
      * a GPU's cell, whose clients the plain binaries then are, binaries 0 and
      * 1, when neither has a role, each hold one end as their boot endpoint,
      * as sv gave them in the bare form. */
-    if (compositor == NONE && gpu_cell == NONE && plain(0) && plain(1)) {
+    if (display_owner == NONE && gpu_cell == NONE && plain(0) && plain(1)) {
         pair_or_fail(&client_boot[0], &client_boot[1]);
         SAY("init: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
     }
@@ -1222,12 +1241,13 @@ static void wire(void) {
         if (plain(k) && k == home_cell) {
             start_home();
         } else if (plain(k)) {
-            start_binary(k, to_compositor != 0 ? SYS_CELL_CLIENT : 0, client_boot[k]);
+            start_binary(k, to_display != 0 ? SYS_CELL_CLIENT : 0, client_boot[k]);
             client_boot[k] = 0;
         }
     }
+    connect_home();
     /* What no role took: nobody holds the Display or reads the Input. */
-    if (compositor == NONE) {
+    if (display_owner == NONE) {
         drop(display);
         drop(input_read);
         display = input_read = 0;
@@ -2333,17 +2353,14 @@ static int64_t stage_write(
  * with the slot as it was. A line with a compositor and no GPU's cell is
  * refused here, where a root is made: the compositor draws with that cell
  * and with nothing else (docs/m7.md 7), so such a root would come up with
- * nothing on screen. So is a line with a home and no compositor, whose
- * client the home is. */
+ * nothing on screen. A Home display owner needs the same GPU role. */
 static int64_t stage(const struct init_request* q, uint8_t root[SHA256_SIZE]) {
     struct root_line r;
     uint64_t         len = length(q->name, sizeof q->name);
     if (len >= SYS_BOOT_LINE_MAX || line_parse(q->name, len, &r) < 0) {
         return SYS_E_INVALID;
     }
-    if ((r.has[ROLE_COMPOSITOR] && !r.has[ROLE_GPU])
-        || (r.has[ROLE_HOME] && !r.has[ROLE_COMPOSITOR]))
-    {
+    if ((r.has[ROLE_COMPOSITOR] || r.has[ROLE_HOME]) && !r.has[ROLE_GPU]) {
         return SYS_E_INVALID;
     }
     int64_t made = listing_make(); /* the reply's listing: made before anything changes */
@@ -2483,8 +2500,8 @@ static void tell_or_say(
     if (r < 0) {
         SAY("init: a message to the ");
         put_str(
-            endpoint == to_compositor ? "compositor"
-            : endpoint == to_gateway  ? "gateway"
+            endpoint == to_display   ? "compositor"
+            : endpoint == to_gateway ? "gateway"
             : endpoint == to_gpu
                 ? "GPU's cell"
                 : "replicator");
@@ -2502,22 +2519,24 @@ static void role_ended(int64_t k, int64_t code) {
     } else if (code < 0) {
         say_cell(
             k,
-            k == clipboard     ? "was the clipboard: it ended badly, and the run ends"
-            : k == compositor  ? "was the compositor: it ended badly, and the run ends"
-            : k == gateway     ? "was the gateway: it ended badly, and the run ends"
-            : k == gpu_cell    ? "held the GPU: it ended badly, and the run ends"
-            : k == home_cell   ? "was the home: it ended badly, and the run ends"
-            : k == quic        ? "was the QUIC provider: it faulted, and the run ends"
-            : k == quic_client ? "was the QUIC client: it faulted, and the run ends"
+            k == clipboard       ? "was the clipboard: it ended badly, and the run ends"
+            : k == display_owner ? "was the compositor: it ended badly, and the run ends"
+            : k == gateway       ? "was the gateway: it ended badly, and the run ends"
+            : k == gpu_cell      ? "held the GPU: it ended badly, and the run ends"
+            : k == home_cell     ? "was the home: it ended badly, and the run ends"
+            : k == quic          ? "was the QUIC provider: it faulted, and the run ends"
+            : k == quic_client   ? "was the QUIC client: it faulted, and the run ends"
             : k == source_cell
                 ? "was the source cell: it ended badly, and the run ends"
                 : "was the replicator: it ended badly, and the run ends");
         leave(1);
     }
-    if (k == compositor) {
-        drop(to_compositor);
-        to_compositor = 0;
-        compositor = NONE;
+    if (k == display_owner) {
+        drop(to_display);
+        to_display = 0;
+        display_owner = NONE;
+        if (k == home_cell)
+            home_cell = NONE;
     } else if (k == gateway) {
         drop(to_gateway);
         drop(requests);
@@ -2623,7 +2642,9 @@ static void retire_desktop(struct cell* comp) {
         SAY("init: the replacement compositor failed during startup\n");
         leave(1);
     }
-    desktop[0] = (struct restart){ .launch = comp->launch, .index = comp->index };
+    desktop[0] = (struct restart){
+        .launch = comp->launch, .index = comp->index, .home = comp->index == home_cell
+    };
     desktop_count = 1;
     uint32_t home = 0;
     for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
@@ -2650,9 +2671,9 @@ static void retire_desktop(struct cell* comp) {
         desktop[desktop_count - 1] = desktop[home];
         desktop[home] = last;
     }
-    drop(to_compositor);
-    to_compositor = 0;
-    compositor = NONE;
+    drop(to_display);
+    to_display = 0;
+    display_owner = NONE;
     home_cell = NONE;
     SAY("init: recovering the desktop after compositor failure\n");
 }
@@ -2754,21 +2775,19 @@ static void prepare_restart(struct restart* r) {
             memset(bytes + SCENE_PICTURE, 0, sizeof(struct scene_picture));
             /* The new loan removes this writable mapping. */
         }
-        if (to_gpu && pair_of(0, &gpu_compositor, &compositor_gpu) < 0)
+        if (to_gpu && pair_of(0, &gpu_display, &display_gpu) < 0)
             fail("new GPU Channel");
-        restarting.boot = compositor_inbox();
+        restarting.boot = display_inbox();
     } else {
         pair_or_fail(&restarting.scene, &restarting.boot);
-        if (r->home) {
-            if (to_gateway
-                && pair_of(SYS_CHANNEL_DEPTH / 2, &restarting.gateway, &home_gateway) < 0)
-                fail("new Home gateway Channel");
-            rebind_account();
-            restarting.boot = make_home_boot(restarting.boot);
-        } else if ((r->launch.flags & INIT_START_CLIPBOARD) && clipboard_boot(&restarting.boot) < 0)
-        {
-            fail("could not restore a client clipboard port");
-        }
+    }
+    if (r->home) {
+        if (to_gateway && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
+            fail("new Home gateway Channel");
+        rebind_account();
+        restarting.boot = make_home_boot(restarting.boot, desktop_next == 0);
+    } else if ((r->launch.flags & INIT_START_CLIPBOARD) && clipboard_boot(&restarting.boot) < 0) {
+        fail("could not restore a client clipboard port");
     }
 }
 
@@ -2796,22 +2815,20 @@ static void restore_desktop(void) {
         int64_t k = restart_cell(r);
         if (k == SYS_E_BUSY)
             return;
+        if (r->home)
+            home_cell = k;
         if (desktop_next == 0) {
-            compositor = k;
+            display_owner = k;
             awaiting_frame = 1;
             if (to_gpu) {
                 cell_of(k)->gpu_client = 1;
-                tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, compositor_name, gpu_compositor);
-                gpu_compositor = 0;
+                tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, display_name, gpu_display);
+                gpu_display = 0;
             }
-            grant_compositor();
+            grant_display();
         } else {
-            if (r->home)
-                home_cell = k;
-            if (restarting.gateway)
-                tell_or_fail(to_gateway, SYS_BOOT_CLIENT, k, 0, r->launch.name, restarting.gateway);
             tell_or_fail(
-                to_compositor,
+                to_display,
                 SYS_BOOT_CLIENT,
                 k,
                 r->home ? SCENE_CLIENT_HOME : 0,
@@ -2821,6 +2838,7 @@ static void restore_desktop(void) {
         memset(&restarting, 0, sizeof restarting);
         desktop_next++;
     }
+    connect_home();
     desktop_count = desktop_next = 0;
 }
 
@@ -2838,10 +2856,10 @@ static void exited(const struct sys_boot_message* m) {
         return; /* a cell init did not start, or one whose slot was reused */
     }
     int recovering = 0;
-    if (k == compositor && m->code != 0 && m->code != SYS_EXIT_STOPPED) {
+    if (k == display_owner && m->code != 0 && m->code != SYS_EXIT_STOPPED) {
         retire_desktop(c);
         recovering = 1;
-    } else if (k == compositor && (awaiting_frame || desktop_count)) {
+    } else if (k == display_owner && (awaiting_frame || desktop_count)) {
         leave(1);
     }
     for (uint32_t i = 1; i < desktop_count; i++) {
@@ -2858,15 +2876,15 @@ static void exited(const struct sys_boot_message* m) {
     if (!recovering && m->code != 0 && first_code == 0) {
         first_code = m->code < 0 ? 1 : m->code;
     }
-    if (c->client && to_compositor != 0) {
-        tell_or_say(to_compositor, SYS_BOOT_GONE, k, NULL);
+    if (c->client && to_display != 0) {
+        tell_or_say(to_display, SYS_BOOT_GONE, k, NULL);
     }
     c->client = 0;
     if (c->gpu_client && to_gpu != 0) {
         struct sys_boot_message gone = {
             .kind = SYS_BOOT_GONE,
             .cell = (uint32_t)k,
-            .flags = k == compositor ? GPU_GONE_FINAL : 0
+            .flags = k == display_owner ? GPU_GONE_FINAL : 0
         };
         if (recovering) {
             tell_or_fail(to_gpu, SYS_BOOT_GONE, k, 0, NULL, 0);
@@ -2881,8 +2899,9 @@ static void exited(const struct sys_boot_message* m) {
         tell_or_say(to_replicator, 0, k, m);
     }
     if (!recovering
-        && (k == compositor || k == gateway || k == replicator || k == gpu_cell || k == source_cell
-            || k == home_cell || k == quic || k == quic_client || k == clipboard))
+        && (k == display_owner || k == gateway || k == replicator || k == gpu_cell
+            || k == source_cell || k == home_cell || k == quic || k == quic_client
+            || k == clipboard))
     {
         role_ended(k, m->code);
     }
@@ -2964,7 +2983,7 @@ static int64_t start_prepare(const struct init_request* q) {
         if (clipboard_slot(0) < 0)
             return SYS_E_FULL;
     }
-    if ((q->flags & SYS_CELL_CLIENT) != 0 && to_compositor == 0) {
+    if ((q->flags & SYS_CELL_CLIENT) != 0 && to_display == 0) {
         return SYS_E_INVALID; /* a client of nobody would wait forever */
     }
     if (!cell_room()) {
@@ -3030,8 +3049,9 @@ static int64_t start_request(const struct init_request* q, int* later) {
 static int holds_role(uint64_t cell) {
     int64_t c = (int64_t)cell;
     return c >= 0
-        && (c == compositor || c == gateway || c == replicator || c == gpu_cell || c == source_cell
-            || c == home_cell || c == quic || c == quic_client || c == clipboard);
+        && (c == display_owner || c == gateway || c == replicator || c == gpu_cell
+            || c == source_cell || c == home_cell || c == quic || c == quic_client
+            || c == clipboard);
 }
 
 /* Whether the fields the request's kind does not use are zero, and a used
@@ -3200,7 +3220,7 @@ void cell_main(const struct sys_boot_info* boot) {
             /* Only the current compositor's exact, empty boot record acknowledges a frame.
              * It is an ordinary cell: even a malformed reply may carry live handles. */
             static const struct sys_boot_message ready = { 0 };
-            if (awaiting_frame && e->endpoint == (uint64_t)to_compositor && !e->ncaps
+            if (awaiting_frame && e->endpoint == (uint64_t)to_display && !e->ncaps
                 && e->size == sizeof ready && memcmp(e->payload, &ready, sizeof ready) == 0)
             {
                 SAY("init: replacement compositor presented its first frame\n");

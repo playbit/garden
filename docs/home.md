@@ -12,9 +12,9 @@ and argued out in the session this change's pull request names. Section 9 lists 
 
 Garden Home is what is on screen when nothing else is: the place where a
 person sees what their Garden holds and runs, and asks for changes to it.
-It is a cell like any other, a client of the compositor written in the
-app language (`sys.home`), and one display holder among peers: a desktop
-of someone's own or a full-screen game holds the display the same way.
+The default root gives `sys.home` the display, input and GPU channel.
+Home draws its own retained nodes and remote clients through one scene host.
+A desktop of someone's own or a full-screen game can hold the same grants.
 Ctrl-Alt-Space is reserved to flip the display between Home and the cell
 that last had it (not built here: it belongs under every display holder).
 
@@ -531,7 +531,7 @@ that stands for it, a curly quote as a straight one, a dash as "-", the
 rest as "?". The compositor magnifies by whole pixels, which suits a pixel
 font. This stands in for proportional text: no repository of ours has a
 font rasterizer of its own, and one is a piece of work for later. Text
-goes through `std.ui.font`, the one place that knows the cell's size.
+goes through `std.text.departure`, the one place that knows the cell's size.
 
 **Icons.** The 16-unit icons of the design in one atlas image, drawn 4
 pixels to a unit (`tools/ui-assets/`), each an IMAGE node of 16 units
@@ -569,19 +569,37 @@ Home is then nearly as capable as an agent outside, and no more: this
 is a change to what a cell may touch, decided by Rasmus (section 9),
 and it is in one place, init's start of the home.
 
-A program in the language takes a capability only in a message typed to
-hold it, and has one endpoint type. So the home's boot endpoint is
-init's boot Channel, as a role's is, and not its Channel to the
-compositor: init queues two messages on it before the home starts, the
-home's end of its Channel to the compositor and its end of the one to
-the gateway (apps/init.c, `start_home`). `std.gateway.open` reads them
-(src/std/gateway.g) and the kit takes its window from the first
-(`std.ui.windowon`). A program that finds no such messages is no home.
+A root with `home=` and `gpu=` gives Home the display when it omits
+`compositor=`. Init gives Home a receive end for display-owner grants and a send
+end for the first-frame acknowledgement. Next comes the gateway record,
+then a clipboard channel and an account channel for each configured service.
+Init authenticates each scene client when it attaches it. Home
+borrows the Display and writable inspection object. The gateway keeps its
+read-only view. If Home faults, init recovers the loans and restarts Home
+and its scene clients through the same desktop recovery path as the standalone
+compositor.
 
-The home is the binary a root's line names with `home=`, and a test
-run's line names it with the same word, `home=<cell>` beside
-`compositor=`; with no `gateway=` on the line the home has no Channel
-to one and can tell.
+Home's UI applies retained-node changes locally. The display loop composes
+one bounded frame with the client's original node identities, scroll
+positions and clips. The canvas paints its rows. Once shown, the same rows
+supply input targets and inspector geometry. Frame replies carry the client
+tail captured at composition. The previous frame survives through readback.
+
+```mermaid
+flowchart LR
+  UI["Home UI"] --> Host["std.scene.host"]
+  Client["Remote scene client"] --> Host
+  Host --> Frame["Composed frame"]
+  Frame --> Paint["std.canvas"]
+  Frame --> Pick["Home input routing"]
+  Frame --> Tree["Inspection object"]
+  Paint --> Present["Home presents"]
+  Tree --> Gateway["Gateway reads"]
+```
+
+With an explicit `compositor=`, that cell runs the display loop and Home
+uses its remote scene channel. Either configuration preserves the home's
+store label. The gateway and account endpoints can be absent.
 
 `sys.home.data` asks through `gateway` and holds the answers. Every
 request is asynchronous: Home asks, goes on drawing, and describes the
@@ -595,8 +613,8 @@ operation wrote the graph, naming the ref or the session it wrote
 of the threads that name it and, when the source it shows was read
 there, for that source.
 
-A home calls `std.gateway.open` once, then selects between compositor,
-gateway and any granted account and clipboard channels. Source requests return
+Home selects between scene, gateway and any granted account and clipboard
+channels. Source requests return
 `MsgSourceOut` and `MsgSourceErr` records followed by `MsgDone` with the
 status. Home pairs each reply with the oldest outstanding request.
 It handles thread requests (`std.gateway.asked`) and unsolicited events

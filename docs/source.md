@@ -615,7 +615,15 @@ checks its size, its text's length and that its kind is an
 operation's and forwards it, and the source cell checks every field. A text, a put's or a replace's, a commit's
 message or an import's files, travels in the gateway's transfer object,
 which carries a push's binary to init too: at most `SOURCE_TEXT_MAX`,
-1,047,200 bytes. The answer is agent records, `AGENT_SOURCE_OUT` and
+1,047,200 bytes per request. A larger mirror sends consecutive pieces,
+each with the offset, total length and SHA-256 of the complete file stream.
+The source cell holds one partial import in a private Memory object. Each
+nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph untouched.
+The final piece must match the digest before the ordinary import runs.
+A new transfer can replace an abandoned one. A writer whose offset or
+digest no longer matches must restart its transfer. The 4 MiB framed limit
+covers the compiler’s full source and all namespace paths.
+The answer is agent records, `AGENT_SOURCE_OUT` and
 `_ERR`, what the operation says and what is wrong, through lang's sinks
 (`lang/out.h`), and `_FILE` and `_BASE`, an export's, written into the
 cell's reply object and handed to the gateway a `PART` at a time, each
@@ -690,8 +698,14 @@ to the port.
   imports the directory's files into it on the base `.base` names, and
   commits it, so an import is an ordinary commit and a directory edited
   while the graph moved on is an ordinary merge. On success it exports
-  the session's ref, `main`, into the directory, so that the directory is the ref's head and
-  `.base` names it; a merge session, status 3, leaves the session and
+  the resulting commit into the directory and records that revision in `.base`.
+  The commit checks the imported root in the same graph operation. If another
+  writer replaced it, the command asks for a retry and leaves the local files
+  intact. A later ref advance cannot change the export. Before writing the
+  accepted revision back, Garden takes the directory's exclusive lock and
+  compares its files and `.base` with the original snapshot. If either changed,
+  it keeps the newer local state. An export error after commit reports both
+  the accepted revision and the reason the export failed. A merge session, status 3, leaves the session and
   the directory as they are for a person to resolve. The mirror needs
   no mechanism of its own: both are loops over section 6's operations,
   the directory read and written by `garden` (host/macos/cli/source.swift)

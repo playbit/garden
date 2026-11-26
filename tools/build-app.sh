@@ -78,6 +78,22 @@ if [ "$#" -eq 3 ] && [ "$1" = --list ]; then
   exit 0
 fi
 
+# The bundled cc1 has fixed flags. Express Home's size preference in its
+# translation unit so the development and release builds both fit a cached
+# binary, including the UI and the display loop.
+emit() {
+  if [ "$3" = sys.home.main ]; then
+    echo '#pragma clang attribute push(__attribute__((minsize)), apply_to=function)'
+  fi
+  "$1" build "$2" "$3" || return $?
+  if [ "$3" = sys.home.main ]; then echo '#pragma clang attribute pop'; fi
+}
+
+if [ "$#" -eq 4 ] && [ "$1" = --emit ]; then
+  emit "$2" "$3" "$4"
+  exit $?
+fi
+
 usage="apps/<name>.c, tests/<name>.c or a program, <namespace>.main"
 pinned=
 if [ "$#" -eq 4 ] && [ "$1" = --pinned ]; then
@@ -196,7 +212,7 @@ trap 'exit 1' HUP INT TERM
 
 if [ -n "$program" ]; then
   source=$tmp/$name.g.c
-  "$APP_LANG" build "$tree" "$program" > "$source"
+  emit "$APP_LANG" "$tree" "$program" > "$source"
 fi
 $APP_CC -c "$source" -o "$tmp/$name.o"
 if [ -n "$APP_FLAT_LD" ]; then

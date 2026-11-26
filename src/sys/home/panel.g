@@ -149,7 +149,7 @@ const SHOWN_BYTES int = 32768
 -- A note in the chrome's grey: centred on a line, or wrapped when it is
 -- longer than room.
 fn note s str, room int = {
-  if look.cells s * std.ui.font.CELLW > room then {
+  if look.cells s * std.text.departure.CELLW > room then {
     std.ui.para s look.DIMCHROME
     return
   }

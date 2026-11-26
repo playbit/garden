@@ -55,9 +55,9 @@ def run(host, native):
         if staged:
             cli("boot", *clipboard.options, "service=0", "system=" + staged)
         else:
-            cli("boot", *clipboard.options, "service=0", "compositor=0", "gateway=1", "source=2", "home=3", "gpu=4",
-                "quic=5", "quic_client=6", "peer=6", "clipboard=7", *["_build/apps/" + f + ".bin" for f in
-                ("compositor.g", "gateway", "source", "home.g", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g")])
+            cli("boot", *clipboard.options, "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
+                "quic=4", "quic_client=5", "peer=5", "clipboard=6", *["_build/apps/" + f + ".bin" for f in
+                ("home.g", "gateway", "source", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g")])
         live = True
         with socket.socket(socket.AF_UNIX) as raw:
             raw.connect(str(pong.BUILD / (name + ".peer.sock")))
@@ -126,7 +126,7 @@ def run(host, native):
         label("Sign in")
         paste()  # a Command-V outside an account field never requests the clipboard
         staged = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "sv=_build/sv",
-            "init=_build/apps/init.bin", "compositor=_build/apps/compositor.g.bin", "gateway=_build/apps/gateway.bin",
+            "init=_build/apps/init.bin", "gateway=_build/apps/gateway.bin",
             "source=_build/apps/source.bin", "gpu=_build/apps/gpu.bin", "home=_build/apps/home.g.bin",
             "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin")).group(1)
         cli("shot", "-f", str(private / "signed-out.png"))

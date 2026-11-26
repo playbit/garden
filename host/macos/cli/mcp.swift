@@ -160,8 +160,8 @@ let tools: [Tool] = [
                  : "")
              + "Boot an instance of Garden through vzrun and wait for its gateway's first pong. binaries are the cells, "
              + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make); gateway is "
-             + "the index of the cell that serves this port, compositor the index of the one that holds the Display, gpu the "
-             + "index of the GPU's cell, with which the compositor draws. The desktop: binaries "
+             + "the index of the cell that serves this port. Home holds the Display when home is set and compositor is omitted. The gpu is the "
+             + "index of the GPU cell. For the standalone compositor, use binaries "
              + "[\"_build/apps/compositor.g.bin\",\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"], compositor 0, gateway 1, "
              + "gpu 2; garden "
              + "adds init, _build/apps/init.bin, as the last cell, which holds every root capability and wires the roles. The VM "
@@ -177,7 +177,7 @@ let tools: [Tool] = [
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
                       "gpu": prop("integer", "the GPU's cell, _build/apps/gpu.bin, which a line with a compositor needs"),
-                      "home": prop("integer", "the home: the compositor's client that is on screen when nothing else is, with a Channel to the gateway"),
+                      "home": prop("integer", "the home cell with its gateway Channel; it holds the Display unless compositor is set"),
                       "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
                       "input": prop("string", "an input script, replayed from sv's start at its times"),
                       "offscreen": prop("boolean", "no window: the compositor's frames go to sv's Display, in memory; false by default"),
@@ -339,8 +339,8 @@ let tools: [Tool] = [
          description: "Stage a root in the instance's boot space, its trial slot: the sv it requires, the init that wires it, and "
              + "the compositor, the gateway (required), the replicator, the source cell, the GPU cell and the home it starts, each a hash in "
              + "the binary cache or a binary path, pushed first; the compositor, _build/apps/compositor.g.bin, draws with the "
-             + "GPU cell, _build/apps/gpu.bin, so a root with a compositor names both and one without the GPU cell is "
-             + "refused; the home, _build/apps/home.g.bin, is the compositor's client that is on screen when nothing else is. "
+             + "GPU cell, _build/apps/gpu.bin, so a root with a display owner also names its GPU cell and one without the GPU cell is "
+             + "refused; the home, _build/apps/home.g.bin, hosts the desktop directly unless a separate compositor is named. "
              + "The result is the root's hash; the staged root runs only once "
              + "garden_try or garden_activate boots it.",
          properties: ["sv": prop("string", "the sv: _build/sv, or a hash"), "init": prop("string", "init: _build/apps/init.bin, or a hash"),
@@ -351,7 +351,7 @@ let tools: [Tool] = [
                       "clipboard": prop("string", "the session clipboard binary or hash"),
                       "source": prop("string", "the source cell's binary or hash"),
                       "gpu": prop("string", "the GPU cell's binary or hash"),
-                      "home": prop("string", "the home's binary or hash; it needs a compositor")],
+                      "home": prop("string", "the home's binary or hash; it can own the display directly")],
          required: ["sv", "init", "gateway"], readOnly: false),
     Tool(name: "garden_src",
          description: "An operation on the instance's source graph, which its source cell holds (docs/source.md 6): lang graph's, "
@@ -1395,7 +1395,7 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
 // ---- The server --------------------------------------------------------------
 
 let instructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. An instance is a Garden "
-    + "VM on this Mac, booted through vzrun by garden_boot: the desktop is binaries [\"_build/apps/compositor.g.bin\","
+    + "VM on this Mac, booted through vzrun by garden_boot. Home owns the display on a root with home and gpu when compositor is omitted. The standalone compositor runs with binaries [\"_build/apps/compositor.g.bin\","
     + "\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
     + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its binary is built; one "
     + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, never in C: a "
@@ -1419,7 +1419,7 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "garden_console, and end the instance with garden_halt. A program of the instance's source graph, as it is at a ref or a "
     + "session with what was not committed yet, is built with garden_build and where, or built and started in one call with "
     + "garden_run, which names no file of the Mac. garden_boot with no binaries boots the root its boot space "
-    + "holds as current. A root is an sv, an init and the compositor, gateway, replicator, source and GPU cell it starts: garden_stage puts "
+    + "holds as current. A root contains sv, init and its configured roles, including the gateway: garden_stage puts "
     + "one in the trial slot, garden_try boots it beside the instance, garden_activate restarts the instance into it and "
     + "declares it good once it is up, and a root that fails twice falls back to good's; garden_roots lists the slots. "
     + "A load is a garden_push of the binary into the instance's "

@@ -91,8 +91,10 @@ enum source_ap_op {
 /* A request's flags. */
 #define SOURCE_AFTER \
     0x1 /* PUT, PLACE: other names the entry after which; else at the end, or the top */
-#define SOURCE_BASE    0x2 /* IMPORT: base holds the commit the files were exported from */
-#define SOURCE_SESSION 0x4 /* MERGE: session names the merge session to make if it is not clean */
+#define SOURCE_BASE    0x2  /* IMPORT: base holds the commit the files were exported from */
+#define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
+#define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its file bytes */
+#define SOURCE_IF_ROOT 0x10 /* COMMIT: base holds the expected session root */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),
  * from a page too narrow to read code on to one wider than a screen. */
@@ -116,29 +118,39 @@ enum source_ap_op {
 
 struct source_request {
     uint32_t kind;    /* SOURCE_* */
-    uint32_t flags;   /* SOURCE_AFTER, SOURCE_BASE, SOURCE_SESSION, as the kind takes */
+    uint32_t flags;   /* The flags allowed for this request kind. */
     uint32_t text;    /* bytes of the text in the gateway's transfer object, 0 for none */
     uint32_t columns; /* SHOW: the width its text is laid out at, SOURCE_COLUMNS_MIN to */
                       /* _MAX, or 0 for the canonical form (docs/lang.md 2, "Reading") */
-    uint8_t base[32]; /* IMPORT with BASE: a commit's hash */
+    uint8_t base[32]; /* IMPORT with BASE: a commit; COMMIT with IF_ROOT: the expected tree */
     char    session[SOURCE_WORD_SIZE]; /* a session's name */
     char    where[SOURCE_WORD_SIZE];   /* a session, a ref or a commit; MERGE: the ref */
     char    name[SOURCE_NAME_SIZE];    /* a full name, or a namespace's */
     char    other[SOURCE_NAME_SIZE];   /* the operation's second name, as the kind says */
 };
 
-/* The longest text: what an AGENT_SOURCE record holds after the request,
- * 1,047,200 bytes. A tree that fits the graph fits one import: its files
- * are shorter than their full forms, which lang's SRC_MAX, a mebibyte,
- * bounds (docs/source.md 12). */
+/* The longest text in one AGENT_SOURCE record after its request. */
 #define SOURCE_TEXT_MAX (AGENT_RECORD_MAX - sizeof(struct source_request))
 
+/* A larger full-tree import sends consecutive pieces of the same file stream.
+ * The digest names all its bytes. Offset zero starts a transfer. Only the
+ * verified final piece imports into the session; an unfinished transfer is
+ * replaceable and has made no graph change. */
+struct source_import_chunk {
+    uint32_t offset;
+    uint32_t total;
+    uint8_t  digest[32];
+};
+#define SOURCE_IMPORT_MAX (4u << 20) /* all language source bytes, plus framed namespace paths */
+#define SOURCE_CONTINUE   4          /* DONE for a nonfinal import piece */
+_Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
+
 struct source_reply {
-    uint32_t kind;   /* SOURCE_PART, SOURCE_DONE */
-    uint32_t bytes;  /* of records in the reply object, from its first byte */
-    int64_t  status; /* DONE: the operation's, 0, 1 for a diagnostic of the language, 2, 3 */
-                     /* for a merge session made (lang/graph.h); or SYS_E_INVALID for a */
-                     /* request refused before it ran */
+    uint32_t kind;  /* SOURCE_PART, SOURCE_DONE */
+    uint32_t bytes; /* of records in the reply object, from its first byte */
+    /* DONE: graph status (0–3), SOURCE_CONTINUE for another import piece,
+     * or a negative error for a refused request. */
+    int64_t status;
 };
 
 /* A file of an import's text, then its path, its bytes and zeros to 8;

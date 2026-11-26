@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fault the frame-presenting compositor in a private Garden and verify recovery."""
+"""Restart each display owner in a private Garden and verify recovery."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -49,11 +49,13 @@ def cell_records(name):
 def build(private):
     subprocess.run(["sh", "-ec", '''
         . ./_build/app.env
-        $APP_LANG build src sys.compositor.main > "$1/comp.c"
-        $APP_CC -c "$1/comp.c" -o "$1/comp.o"
         $APP_CC -c tests/desktop/fault.c -o "$1/fault.o"
-        $APP_LD -Wl,--wrap=cell_event_next $APP_OBJS "$1/comp.o" "$1/fault.o" -o "$1/comp.elf"
-        $APP_OBJCOPY -O binary "$1/comp.elf" "$1/comp.bin"
+        for app in compositor home; do
+            tools/build-app.sh --emit "$APP_LANG" src "sys.$app.main" > "$1/$app.c"
+            $APP_CC -c "$1/$app.c" -o "$1/$app.o"
+            $APP_LD -Wl,--wrap=cell_event_next $APP_OBJS "$1/$app.o" "$1/fault.o" -o "$1/$app.elf"
+            $APP_OBJCOPY -O binary "$1/$app.elf" "$1/$app.bin"
+        done
         $APP_CC -c tests/desktop/contention.c -o "$1/contention.o"
         $APP_LD -Wl,--wrap=cell_event_wait $APP_OBJS _build/obj/apps/replicator.o "$1/contention.o" -o "$1/replicator.elf"
         $APP_OBJCOPY -O binary "$1/replicator.elf" "$1/replicator.bin"
@@ -82,10 +84,10 @@ def cell_notices(private):
     print("Init consumed both notices after dropping the Cell and exited successfully.", flush=True)
 
 
-def exercise(private, name):
+def exercise(private, name, direct):
     def cli(op, *words):
         return subprocess.check_output([BUILD / "garden", op, "-n", name, *words],
-                                       cwd=ROOT, text=True, timeout=65)
+                                       cwd=ROOT, text=True, stderr=subprocess.STDOUT, timeout=65)
     console = BUILD / (name + ".console")
 
     def logs():
@@ -96,8 +98,15 @@ def exercise(private, name):
         return int(values[-1], 16) if values else 0
 
     def visible_text(cell, word):
+        try:
+            tree = cli("tree")
+        except subprocess.CalledProcessError as error:
+            # The gateway returns SYS_E_FULL if publication overtakes its three reads.
+            if error.output.strip() == "garden: sv refused: -5":
+                return []
+            raise
         return re.findall(rf'cell/{cell}/node/\d+ text at .*?visible (\d+),(\d+) \d+x\d+ .*?"{word}"',
-                          cli("tree"))
+                          tree)
 
     def show_demo(home, client):
         # The initial cell list selects no client. Use Home's Running row
@@ -106,20 +115,29 @@ def exercise(private, name):
         cli("input", f"move {int(x)+2} {int(y)+2}", "down left", "up left")
         return wait(lambda: visible_text(client, "apps"), "UI demo sidebar")
 
-    comp = str(private.relative_to(ROOT) / "comp.bin")
+    owner = str(private.relative_to(ROOT) / ("home.bin" if direct else "compositor.bin"))
     witness_bin = str(private.relative_to(ROOT) / "witness.bin")
     replicator = str(private.relative_to(ROOT) / "replicator.bin")
-    cli("boot", "display=1", "service=0", "compositor=0", "gateway=1", "source=2", "home=3",
-        "gpu=4", "replicator=5", comp, "_build/apps/gateway.bin", "_build/apps/source.bin",
-        "_build/apps/home.g.bin", "_build/apps/gpu.bin", replicator)
+    if direct:
+        cli("boot", "offscreen=1", "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
+            "replicator=4", "clipboard=5", owner, "_build/apps/gateway.bin", "_build/apps/source.bin",
+            "_build/apps/gpu.bin", replicator, "_build/apps/clipboard.g.bin", "_build/tests/uidemo.g.bin")
+    else:
+        cli("boot", "display=1", "service=0", "compositor=0", "gateway=1", "source=2", "home=3",
+            "gpu=4", "replicator=5", owner, "_build/apps/gateway.bin", "_build/apps/source.bin",
+            "_build/apps/home.g.bin", "_build/apps/gpu.bin", replicator, "_build/tests/uidemo.g.bin")
     try:
         wait(lambda: "home: on screen" in logs(), "original Home frame")
+        home_cell = next(v[0] for k, v in cell_records(name).items()
+                         if k.endswith("/home.bin" if direct else "/home.g.bin"))
+        wait(lambda: visible_text(home_cell, "uidemo"), "boot client in Home's first cell list")
         cli("load", witness_bin)
-        cli("load", "_build/tests/uidemo.g.bin", "client")
         before = cell_records(name)
         def label(fragment):
             return next(k for k in before if fragment in k)
-        comp, home, app = label("/comp.bin"), label("/home.g.bin"), label("/uidemo.g.bin")
+        comp = label(owner)
+        home = comp if direct else label("/home.g.bin")
+        app = label("/uidemo.g.bin")
         init, peer = label("/init.bin"), label("/witness.bin")
         show_demo(before[home][0], before[app][0])
         wait(lambda: "uidemo: on screen" in logs(), "original client frame")
@@ -138,7 +156,7 @@ def exercise(private, name):
         assert refused.returncode and "(-7)" in refused.stderr, refused
         wait(lambda: "replacement compositor presented its first frame" in logs(), "replacement presentation")
         assert "test: replicator acquired UI demo heap" in logs()
-        assert logs().count("test: malformed compositor replies sent") == 2
+        assert logs().count("test: malformed compositor replies sent") == (0 if direct else 2)
         assert "503808 bytes" not in cli("caps", str(before[init][0]))
         wait(lambda: all(k in cell_records(name) for k in (app, home)), "desktop after replication")
         after = cell_records(name)
@@ -175,4 +193,5 @@ if __name__ == "__main__":
         if not args.cell_notices:
             build(private)
             print(name, flush=True)
-            exercise(private, name)
+            exercise(private, name, direct=False)
+            exercise(private, name, direct=True)

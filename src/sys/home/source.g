@@ -635,7 +635,7 @@ fn nodepage e int, w int = {
     }
     if more > 0 then std.ui.text (look.num2 more " more, not shown") look.GREY
   } else {
-    let cols = look.max 1 ((w - 2 * PADX) / std.ui.font.CELLW)
+    let cols = look.max 1 ((w - 2 * PADX) / std.text.departure.CELLW)
     real.fitto cols
     code data.nodetext cols
   }
@@ -792,7 +792,7 @@ fn codeline s str, base int, cols int = {
     let room = if a == 0 then cols else cols - hang
     let b = if s.len - a <= room then s.len else breakat s a room (if a == 0 then lead else 0)
     std.ui.open std.ui.Box { row = true, h = LINEHEIGHT, across = std.ui.Center }
-    if a > 0 then std.ui.box std.ui.Box { w = hang * std.ui.font.CELLW }
+    if a > 0 then std.ui.box std.ui.Box { w = hang * std.text.departure.CELLW }
     codepiece s a b base
     std.ui.close ()
     a = b
@@ -915,7 +915,7 @@ fn edgelist e int, dir data.Direction, title str = {
       std.ui.cut (last data.refs[r].name) look.BLACK std.ui.Start
       if !data.same ns home then {
         let where = look.path ns
-        std.ui.open std.ui.Box { w = look.min (where.len * std.ui.font.CELLW) WHEREW }
+        std.ui.open std.ui.Box { w = look.min (where.len * std.text.departure.CELLW) WHEREW }
         std.ui.cut where look.GREY std.ui.End
         std.ui.close ()
       }

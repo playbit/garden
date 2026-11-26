@@ -27,12 +27,12 @@
 
 /* The compositor's clients at once, its own number and not sv's count of
  * cells: a client is a tile, a column of the display beside the others
- * (src/sys/compositor.g), and seven of a display 1280 wide are 182 pixels
+ * (src/std/scene/host.g), and seven of a display 1280 wide are 182 pixels
  * each, which a narrower one is of no use as; and each is a table of
  * SCENE_NODE_MAX nodes in the compositor's RAM, 1.7 MiB, and three of its
  * capabilities, its Channel's two ends and a ring, which the compositor
- * counts against its table beside the resources' (the comment over
- * yield there). A client past them is refused with a line. */
+ * counts against its table beside the resources. A client past the
+ * limit is refused with a line. */
 #define SCENE_CLIENTS_MAX  7
 #define SCENE_NODE_MAX     4096              /* per client: a screen of text is a few hundred */
 #define SCENE_TEXT_MAX     256               /* a line, not a paragraph */
@@ -40,7 +40,7 @@
 #define SCENE_RING_SIZE    SYS_U64(0x100000) /* 1 MiB: 7,281 rect puts after the header */
 #define SCENE_RESOURCE_MAX 192 /* the compositor's capabilities to resources at once, */
                                /* one for each client that sent a resource, of its    */
-                               /* table of 255 (src/sys/compositor.g, resourcecaps)  */
+                               /* table of 255 (src/std/scene/host.g, resourcecaps)  */
 /* A resource's bytes at most, 64 MiB, a 4096 x 4096 image, and what the
  * resources one client sent may hold in all: less than a third of what its
  * own Memory objects can on a machine of 2 GiB, where a slot's share of
