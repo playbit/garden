@@ -1086,7 +1086,6 @@ final class WindowDelegate: NSObject, NSWindowDelegate {
         [.fullScreen, .hideDock, .hideMenuBar]
     }
     func windowDidEnterFullScreen(_ notification: Notification) {
-        quitItem?.keyEquivalent = ""
         if !started {
             started = true
             startVM()
@@ -1102,14 +1101,6 @@ final class WindowDelegate: NSObject, NSWindowDelegate {
         shutDown()
         return false
     }
-    // Command-Q is the menu's Quit while Garden is a window among the
-    // Mac's. Fullscreen, Garden has the keyboard as a game would: the key
-    // is the guest's like any other, and what the Mac does not let an
-    // application take, with the menu's fullscreen keys to come back by,
-    // is all that is not.
-    func windowDidExitFullScreen(_ notification: Notification) {
-        quitItem?.keyEquivalent = "q"
-    }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         if started {
             return // the person's own try, which the system refused
@@ -1121,22 +1112,23 @@ final class WindowDelegate: NSObject, NSWindowDelegate {
 }
 let windowDelegate = WindowDelegate()
 
-// The application's menu, of one item: the window made fullscreen and
-// back. The system's shortcuts for that, Control-Command-F and Globe-F,
-// are the item's: without it they are keys like any other, and every
-// other key is the guest's (EventView). By itself, a second: Quit, with
-// Command-Q while the window is not fullscreen (WindowDelegate), which
-// ends the run as closing the window does, by asking the guest to halt
-// (Terminator).
-var quitItem: NSMenuItem? = nil
-func fullscreenMenu() -> NSMenu {
+// App Shortcuts can assign a key equivalent even when the item has none.
+// Keep these actions in the menu so those keys reach the guest too.
+final class MenuOnlyItem: NSMenuItem {
+    override var userKeyEquivalent: String { "" }
+}
+
+func applicationMenu() -> NSMenu {
     let items = NSMenu()
     let item = items.addItem(
         withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
     item.keyEquivalentModifierMask = [.control, .command]
-    if standalone != nil {
-        quitItem = items.addItem(withTitle: "Quit Garden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    }
+    items.addItem(.separator())
+    items.addItem(MenuOnlyItem(title: "Hide Garden", action: #selector(NSApplication.hide(_:)), keyEquivalent: ""))
+    items.addItem(MenuOnlyItem(
+        title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: ""))
+    items.addItem(.separator())
+    items.addItem(MenuOnlyItem(title: "Quit Garden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
     let first = NSMenuItem()
     first.submenu = items
     let menu = NSMenu()
@@ -1400,7 +1392,7 @@ if let size = displaySize {
     // no number (EventView.pointer).
     window.contentMinSize = NSSize(width: 64, height: 64)
     window.delegate = windowDelegate
-    app.mainMenu = fullscreenMenu()
+    app.mainMenu = applicationMenu()
     if standalone != nil { app.delegate = terminator }
     window.setFrameOrigin(NSPoint(x: 40, y: 40))
     if background {

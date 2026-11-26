@@ -238,14 +238,16 @@ or for USB.
   when the window is its own black, and over it `EventView`, first
   responder, with a tracking area over itself, which draws nothing. The
   window is titled "Garden" and placed at 40, 40.
+- **The Garden menu** has Enter Full Screen, Hide Garden, Hide Others,
+  and Quit Garden. With the default fullscreen shortcuts, Command-H,
+  Option-Command-H, and Command-Q go to the guest while its display has
+  keyboard focus, in a window or fullscreen.
 - **Fullscreen.** The window can be made fullscreen
-  (`.fullScreenPrimary`): by its green button, and by the one item of
-  the application's menu, "Enter Full Screen", which is there so that
-  the system's shortcuts, Control-Command-F and Globe-F, are the
-  item's. Without it they are keys for the guest, as every other key
-  is. The fullscreen window is the screen's size, less a MacBook's
-  strip beside its camera, and leaving fullscreen gives the window its
-  size and place back. Over a fullscreen window the Mac's menu bar and
+  (`.fullScreenPrimary`) by its green button, the Garden menu, or the
+  system's shortcuts, Control-Command-F and Globe-F. The fullscreen
+  window is the screen's size, less a MacBook's strip beside its camera.
+  Leaving fullscreen gives the window its size and place back. Over a
+  fullscreen window the Mac's menu bar and
   Dock are hidden and do not come down at the screen's edge: while
   macOS draws over the window, the window server composites it and
   frames are lost (docs/m7.md 6), and the menu bar is what the pointer
@@ -785,15 +787,8 @@ none, whatever the Finder shows for it.
   the DONE that answers a record no client sent among it. A guest that
   has not stopped ten seconds after it was asked is not going to: the
   run is ended then as a cut of the power ends it, which the store is
-  made for, the console says so, and the status is 3. A run that was
-  given its arguments has none of this: its window closes with the
-  guest.
-- **Command-Q** is the menu's Quit while Garden is a window among the
-  Mac's. Fullscreen, Garden has the keyboard as a game has: the key is
-  the guest's like any other, and what is not is what macOS lets no
-  application take, and the menu's fullscreen keys, Control-Command-F
-  and Globe-F, which are the way back to a window until Garden has one
-  of its own.
+  made for, the console says so, and the status is 3. For a run that was
+  given its arguments, Quit Garden ends the host process directly.
 - **What cannot go on** is said in an alert, since a person who
   double-clicked has no terminal, and in the console when the start had
   come to have one: a profile that cannot be made or locked and a
