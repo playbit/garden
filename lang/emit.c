@@ -1508,7 +1508,7 @@ static void emit_prologue(struct emitter* em) {
         " * on the way in the event's capabilities, how many were taken and how\n"
         " * many are channels. */\n"
         "struct g_xfer {\n"
-        "    uint64_t caps[SYS_MSG_CAPS];\n"
+        "    struct sys_attachment caps[SYS_MSG_CAPS];\n"
         "    int64_t* field[SYS_MSG_CAPS];\n"
         "    uint8_t  kind[SYS_MSG_CAPS];\n"
         "    uint8_t  made[SYS_MSG_CAPS];\n"

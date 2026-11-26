@@ -83,7 +83,8 @@ static const struct sys_event* event_wait(void) {
  * has released all it held. */
 static void litter_ended(void) {
     int64_t send;
-    int64_t recv = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &send);
+    int64_t recv = cell_channel_create(
+        1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &send);
     if (recv <= 0 || hcall(SYS_OP_MSG_RECV, (uint64_t)recv, 1, 0, 0, 0, 0) != 1) {
         fail("a Channel to the spawned cell");
     }

@@ -146,7 +146,7 @@ static int drop_all(int64_t expect) {
 static uint64_t pairs(int64_t m) {
     uint64_t best = UINT64_MAX;
     for (int p = 0; p < 3; p++) {
-        int64_t h = cell_cap_clone(m, SYS_RIGHT_READ);
+        int64_t h = cell_cap_clone(m, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         if (h <= 0 || cell_cap_drop(h) != 0) {
             fail("a clone and its drop", h);
         }
@@ -162,7 +162,7 @@ static uint64_t pairs(int64_t m) {
             hcall_flush();
         }
         uint64_t t = cell_ticks() - t0;
-        int64_t  c = cell_cap_clone(m, SYS_RIGHT_READ);
+        int64_t  c = cell_cap_clone(m, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         if ((uint64_t)c != SYS_HANDLE(gen + 1, index) || cell_cap_drop(c) != 0) {
             fail("a clone's handle is not the one counted", c);
         }
@@ -236,7 +236,11 @@ static const struct sys_event* event_wait(void) {
 static int tree(int64_t m) {
     static int64_t cells[LEAVES_MAX];
     int64_t        send;
-    int64_t recv = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &send);
+    int64_t        recv = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &send);
     if (recv <= 0) {
         fail("the leaves' Channel", recv);
     }
@@ -244,7 +248,8 @@ static int tree(int64_t m) {
     struct leaf_said last = { 0, 1 };
     while (leaves < LEAVES_MAX && last.full) {
         int64_t handles[2] = {
-            cell_cap_clone(m, SYS_RIGHT_READ), cell_cap_clone(send, SYS_RIGHT_SEND)
+            cell_cap_clone(m, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE),
+            cell_cap_clone(send, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE)
         };
         int64_t c = cell_spawn(1, NULL, 0, handles, 2);
         if (handles[0] <= 0 || handles[1] <= 0 || c <= 0) {
@@ -291,7 +296,8 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     uint64_t pair_few = pairs(m);
     int64_t  recv;
-    int64_t  send = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &recv);
+    int64_t  send = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &recv);
     if (send <= 0) {
         fail("CHANNEL_CREATE", send);
     }

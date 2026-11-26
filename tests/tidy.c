@@ -92,7 +92,8 @@ static void after(void) {
  * without an answer, sv's, is a CLOSED. */
 static int round_after(void) {
     int64_t send;
-    int64_t recv = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &send);
+    int64_t recv = cell_channel_create(
+        1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &send);
     if (recv <= 0 || hcall(SYS_OP_MSG_RECV, (uint64_t)recv, 1, 0, 0, 0, 0) != 1) {
         SAY("tidy: FAILED: a Channel to the cell for its second round\n");
         return 0;

@@ -156,6 +156,7 @@ struct object {
      * taker served last. */
     uint32_t         senders;
     uint32_t         receivers;
+    uint32_t         dormant_receivers; /* loans that can restore a receiver in a live table */
     uint32_t         depth;
     uint32_t         discarded; /* 1: closed for senders and the queue discarded, once */
     uint32_t         cursor;
@@ -189,9 +190,15 @@ struct object {
 };
 
 /* A capability inside a message: in transit between tables. */
+struct loan_claim {
+    uint64_t handle; /* zero on an ordinary move */
+    uint64_t incarnation;
+    uint32_t lender;
+};
 struct msg_cap {
-    uint32_t object;
-    uint32_t rights;
+    struct loan_claim claim;
+    uint32_t          object;
+    uint32_t          rights;
 };
 
 /* A message queued at an endpoint for its takers (docs/mailbox.md 3). */
@@ -217,8 +224,8 @@ struct queue {
  * list, object naming the next free slot. In use, two words are the kind's
  * own: a Memory capability's mapping, a Space capability's REVISION
  * waiting for the cell (sv/cell.c, "REVISION events"), and a Channel
- * capability's place in its record's list of slots with RECV, so that a
- * slot is 32 bytes, as before it held the second. */
+ * capability's place in its record's list of slots with RECV, with a separate
+ * return claim for a loan. */
 struct cap {
     uint64_t generation; /* 0: the slot is free; else the generation in the handle */
     uint32_t object;     /* index into the object table; free: the next free slot, 0 for none */
@@ -235,20 +242,22 @@ struct cap {
         uint32_t unmapped;      /* Memory: released outside the lock during its current op */
         uint32_t revision_next; /* Space: the slot whose REVISION waits after this one's; 0 */
     };
-    uint32_t receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
-                       /* of it in the table's records; 0 for every other slot */
+    struct loan_claim claim;    /* borrower: where its handle returns on close */
+    bool              dormant;  /* lender: reserved until return or abandonment */
+    uint32_t          receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
+                                /* of it in the table's records; 0 for every other slot */
 };
-_Static_assert(sizeof(struct cap) == 32, "a slot is 32 bytes");
+_Static_assert(sizeof(struct cap) == 64, "a slot and its return claim fit a cache line");
 
 /* The endpoints a cell may be counted on at once before it holds them
  * (endpoint_count_ahead). 3: the ports' ends, which init is counted on at
  * boot (sv/main.c, give_port, which asserts that the ports are no more). */
 #define CAP_AHEAD_MAX 3
 
-/* What a table grows by: slots, and records with them. 128 slots are a
- * page of 4 KiB and their records 6 KiB: a cell of a few capabilities,
+/* What a table grows by: slots, and records with them. 128 slots are
+ * 8 KiB and their records 6 KiB: a cell of a few capabilities,
  * which most are, keeps its first step for life, and a cell of thousands
- * takes 10 KiB of its slot's share for 128 more. The share counts a step's
+ * takes 14 KiB of its slot's share for 128 more. The share counts a step's
  * bytes: on a host of 16 KiB pages a step shares its pages with the steps
  * beside it, and the host backs up to a page more of slots and of records
  * than the share counts. */
@@ -328,6 +337,7 @@ void cap_table_end(struct cap_table* t);
 int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights);
 /* The slot a handle names, if the handle is well formed, current and names
  * an object of the given kind (0: any kind). NULL otherwise. */
+struct cap* cap_lookup_reserved(struct cap_table* t, uint64_t handle);
 struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind);
 /* The handle of a slot of t. */
 int64_t cap_handle(const struct cap_table* t, const struct cap* c);

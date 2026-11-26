@@ -57,8 +57,8 @@ remain measurements of the backend named in their entry.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 27.034 µs median (24.855–28.062), three shared-host boots | 2026-11-21 | [Native QUIC](quic-native.md) |
-| a batched op | 29 ns median (29–47) in three shared-host stock hello boots | 2026-11-21 | [Native QUIC](quic-native.md) |
+| a synchronous round trip, `tests/hello` | 25.258 µs median (25.165–26.339), three shared-host boots | 2026-11-25 | [Capability loans](capability-loans.md) |
+| a batched op | 32 ns median (30–41), three shared-host boots | 2026-11-25 | [Capability loans](capability-loans.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |
 | a first store to a closed space window, per block, 32 after a commit | 82.71 µs median (77.76–86.46) | 2026-11-20 | [EL0 cells](el0-cells.md) |

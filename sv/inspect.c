@@ -110,6 +110,7 @@ int64_t inspect_caps(uint64_t index, uint64_t start, uint8_t* dst, uint64_t size
         r.slot = (uint32_t)i;
         r.kind = o->kind;
         r.rights = k->rights;
+        r.loan = k->dormant ? SYS_INSPECT_LENT : k->claim.handle != 0 ? SYS_INSPECT_BORROWED : 0;
         r.object = k->object;
         r.holds = o->holds;
         r.peer = -1;

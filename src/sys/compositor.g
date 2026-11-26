@@ -38,7 +38,7 @@ fn main = {
   stay = first.flags & BOOT_DISPLAY_STAY != 0
   let fwdtx, fwdrx = channel Fwd
   if let d = first.display then {
-    var caps = Caps { display = d, boot = boot, shown = frames Shown, records = inputs InputRecord, fwd = fwdrx, fwdtx = fwdtx }
+    var caps = Caps { display = d, boot = boot, ready = out, shown = frames Shown, records = inputs InputRecord, fwd = fwdrx, fwdtx = fwdtx }
     if first.flags & BOOT_DISPLAY_GPU == 0 then fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.bin"
     var second = try recv caps.boot
     while second.kind != u32 BootGpuCell {
@@ -180,6 +180,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       if capturing then pictured t0 t1 else {
         if !window then { let presented = try displaypresent c.display k }
         composited = composited + 1
+        if composited == 1 then { let sent = send c.ready Boot { } }
         ready = false
         composite c t0 t1
         if window && composited == 1 then print "compositor: frame 1 presented " (us t1) " us after the cell's start\n"
@@ -628,6 +629,7 @@ type Caps = rec
   tree opt Mapped,
   display cap Display,
   boot rchan Boot,
+  ready wchan Boot,
   shown rchan Shown,
   records rchan InputRecord,
   fwd rchan Fwd,

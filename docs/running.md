@@ -122,6 +122,18 @@ _build/garden shot
 _build/garden halt
 ```
 
+To exercise compositor recovery, run `python3 tests/desktop/recovery.py` after
+the build. It opens a private named instance in the foreground so the Mac
+window receives drawables. Leave its window visible for the test.
+The test links a fault injector into the production compositor binary. F12
+traps after Home and UI demo have drawn. It checks the Display loan slot and
+object, each restarted cell's incarnation, the replacement's first frame,
+the client's visible response to a click, and the counter and incarnation of
+an unrelated running cell. The compositor sends malformed readiness messages
+with a Memory attachment. The replicator holds the graphical client's heap
+during the restart to exercise a busy start and admission of other work.
+The instance halts at the end.
+
 For Home, use its [sample and live runs](home.md#8-trying-it) and the
 [test input](../tests/home-live.input). When testing the agent service,
 set `GARDEN_AGENT_HARNESS` to a stand-in before `garden boot`. The real
@@ -242,7 +254,7 @@ The milestone's acceptance criteria decide which tests a change needs.
 | Concern | Tests and setups |
 |---|---|
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) |
-| Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
+| Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Rights, loans and return after slot reuse](../tests/loan.c) · [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
 | QUIC streams (M13) | `gmake quic-echo` after a Garden build. [Caller example](../tests/quic/caller.c) · [Independent echo server](../tests/quic/peer/server.go) |
 | RAM, stacks and sharing | `ramtouch`, `stack`, `guard`, `membench`, `boundary`. Use `hog` with `neighbour`. [Promise accounting](../tests/promise.c) · [Stack growth after a refusal](../tests/swell.c) · [Large objects](../tests/large.c) |
 | Store ownership and crash recovery | `space`, `owner`, `header`, `share`, `counter`, `uncommitted`, `notes`, `board`, `bench`. Boot `race` twice on the same test store to verify committed revisions. For deliberate damage, use [corrupt.sh](../tools/corrupt.sh) between boots on a disposable disk. |

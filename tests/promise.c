@@ -76,13 +76,17 @@ static void leaf(void) {
 /* Cells that wait until a SPAWN is refused: how many, and the refusal. */
 static uint64_t fill(int64_t* refusal) {
     int64_t s;
-    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    int64_t r = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &s);
     if (r <= 0) {
         fail("the root's Channel");
     }
     uint64_t cells = 0;
     for (;;) { /* Bound: the root's share of the object table, a Cell object each */
-        int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND);
+        int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         if (clone <= 0) {
             fail("a SEND clone for a leaf");
         }

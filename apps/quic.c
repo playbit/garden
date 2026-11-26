@@ -282,13 +282,15 @@ static int64_t respond(int64_t ep, unsigned op, unsigned status, const void* byt
  * the other holder's exit, even if it never sends a request. */
 static int64_t give_endpoint(int64_t to, unsigned op) {
     int64_t other;
-    int64_t ep = cell_channel_create(SYS_CHANNEL_DEPTH, DUPLEX, DUPLEX, &other);
+    int64_t ep = cell_channel_create(
+        SYS_CHANNEL_DEPTH, DUPLEX | SYS_RIGHT_DELEGATE, DUPLEX | SYS_RIGHT_DELEGATE, &other);
     if (ep < 0) {
         (void)respond(to, op, QUIC_AGAIN, NULL, 0);
         return 0;
     }
     int64_t handles[2] = {
-        cell_cap_clone(other, SYS_RIGHT_SEND), cell_cap_clone(other, SYS_RIGHT_RECV)
+        cell_cap_clone(other, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(other, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
     };
     cell_cap_drop(other);
     struct quic_offer offer = { .msg = { op, QUIC_OK }, .send.tag = 1, .recv.tag = 1 };

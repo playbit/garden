@@ -222,7 +222,7 @@ void cell_main(const struct sys_boot_info* boot) {
         "an id pointer outside RAM");
     EXPECT(
         hcall(SYS_OP_SPACE_CREATE, 1, 0, IPA(id), 0, 0, 0) == SYS_E_INVALID, "a space of no owner");
-    int64_t store_ro = cell_cap_clone((int64_t)store, SYS_RIGHT_READ);
+    int64_t store_ro = cell_cap_clone((int64_t)store, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(store_ro > 0, "a READ-only clone of the default store");
     EXPECT(
         hcall(SYS_OP_SPACE_CREATE, 1, 0, IPA(id), (uint64_t)store_ro, 0, 0) == SYS_E_RIGHTS,
@@ -264,7 +264,7 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("space: created, opened, mapped and grown\n");
 
     /* A READ-only capability, as another cell would get it: a clone. */
-    int64_t ro = cell_cap_clone(h, SYS_RIGHT_READ);
+    int64_t ro = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(ro > 0, "the READ-only clone");
     EXPECT(cell_cap_clone(h, SYS_RIGHT_WRITE) == SYS_E_RIGHTS, "a clone with WRITE");
     EXPECT(
@@ -296,7 +296,10 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(commit(2, both, 2) == SYS_E_INVALID, "an unknown COMMIT flag");
     int64_t b;
     int64_t a = cell_channel_create(
-        SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_RECV, &b);
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &b);
     EXPECT(a > 0, "a Channel");
     list[0] = a;
     EXPECT(commit(0, list, 1) == SYS_E_INVALID, "COMMIT of a Channel");

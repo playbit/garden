@@ -184,8 +184,7 @@ sequenceDiagram
 ```
 
 - **`MSG_SEND`** 8: a = the endpoint handle (SEND), b = the payload's
-  IPA, c = its size, 0 to `SYS_MSG_MAX`, d = the IPA of a `uint64_t
-  handles[e]` or 0, e = their count, 0 to `SYS_MSG_CAPS`, f = 0; the
+  IPA, c = its size, 0 to `SYS_MSG_MAX`, d = the IPA of a `sys_attachment[e]` array or 0, e = their count, 0 to `SYS_MSG_CAPS`, f = 0; the
   slot's flags `SYS_MSG_NOW` or 0. The payload is copied at once.
 - **A send completes at once or is pending.** The message is queued at E
   and `sv` offers it to E's takers (section 4) before the op returns. It
@@ -411,42 +410,56 @@ flowchart LR
   toward the newest, which keeps their order (cell/sys.h, "Protocol";
   the language's spawn does, lang/crtsv.c).
 
-## 5) Handles move; `CAP_CLONE` copies; WRITE is exclusive
+## 5) Handle rights, moves and loans
 
-- **`CAP_CLONE`** 26: a = a handle, b = rights, a nonzero subset of the
-  handle's that never includes WRITE, c to f = 0. Result = a new handle in
-  the same cell to the same object with those rights and no mapping, or
-  `SYS_E_RIGHTS` for rights the handle lacks or WRITE, `SYS_E_FULL` with
-  no free slot and none a step of the table can give: past every index,
-  or where the slot's share or the machine's room has not the step
-  (`cell/sys.h`, `SYS_CAP_SLOTS`). The counts of a Channel endpoint grow
-  by the clone's rights. This is the language's `clone h`, and the way to
-  a READ-only handle.
-- **`MSG_SEND` moves.** Every handle in the message is validated before
-  anything moves, so a bad one refuses the whole send and nothing is half
-  sent; then each capability leaves the sender's table with its rights as
-  they are, its mappings removed as `CAP_DROP` removes them, and arrives
-  in the receiver's table from the event. A send does not narrow rights:
-  narrow with `CAP_CLONE` first. A receiver whose table has no room for a
-  message's capabilities ends, as a fault ends it: the cell, not the run;
-  the message stays for another taker or the close. A role cell's end is
-  the run's, as its fault is. The handles leave the sender's table after
-  the offer, so that a refused send leaves them where they were: a cell
-  that takes its own message needs room for them beside the ones it sends.
-  Revocation releases the Linux grant. The cell allocates Memory object
-  addresses forward through a 256 GiB window. A clone, map, drop loop
-  eventually receives `SYS_E_FULL` when those addresses are spent,
-  including any alignment before a mapping (`cell/sys.h`).
-- **WRITE is exclusive by construction.** Only the creator's capability
-  ever has WRITE (`MEM_CREATE`, `SPACE_CREATE`, `SPAWN`, and what `sv`
-  gives at boot), a clone never has it, and a send moves it. Among what
-  cells can do, an object has one writer at a time, which is what lang.md
-  4 says a writable Memory capability is and lang.md 8 asked `sv` to
-  enforce. What `sv` hands out at boot is `sv`'s: two cells of one binary
-  hold WRITE on one heap and one default store (docs/m2.md 1, the
-  single-writer convention), but for a binary whose store has one writer
-  (cell/sys.h, `SYS_BINARY_ONE_WRITER`), a start of which `sv` refuses
-  while another live cell holds the store with WRITE (docs/kv.md 5).
+`DUPLICATE` authorizes `CAP_CLONE`. The caller chooses a subset of its
+rights including at least one object access right. A clone starts without
+mappings. Writable Memory can yield a READ clone. Memory, Space, Cell,
+Display and System keep exclusive WRITE on duplication. Channel handles
+use SEND and RECV for access. Either delegation right can be withheld
+from a clone. Separate boot grants to the same store still follow the
+single-writer convention in [M2](m2.md).
+
+`TRANSFER` authorizes each attachment of `MSG_SEND` or `SPAWN`. A
+`sys_attachment` names the handle, a delivered-rights mask (or
+`SYS_RIGHT_SAME`), and MOVE or LEND. The supervisor checks every
+attachment before accepting any of them. An invalid handle, repeated
+handle, invalid disposition or excess rights refuse the entire operation.
+Accepted moves retire the sender's slot. The receiver gets a new handle
+with the requested rights, including any further delegation the sender
+authorized. Memory, Space and Display require READ for a mapping.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active
+    Active --> Reserved: loan accepted and mappings revoked
+    Reserved --> Active: borrower closes or exits, or queued message is discarded
+    Reserved --> Abandoned: lender drops claim or exits
+    Abandoned --> [*]: borrower releases its grant
+```
+
+The borrower can use the delivered access rights. It receives neither
+DUPLICATE nor TRANSFER. While reserved, the original handle accepts
+only `CAP_DROP` to abandon the return claim. The supervisor identifies
+the claim by lender incarnation, slot and generation. On return it removes
+the borrower's mappings, cancels any pending Display presentation, enables
+the original handle, and posts one `SYS_EVENT_RETURNED` with that handle in
+`endpoint`. The lender maps the object again if it needs an address.
+An abandoned claim generates no event. Each cell has room for
+`SYS_LOANS_MAX` (32) active loans and outstanding return notices together.
+The supervisor keeps the slot reserved until room on the completion queue
+allows it to activate the handle and post its notice together. The lender
+can still abandon a pending return by dropping the reserved handle.
+A live reservation for RECV keeps that endpoint's queue reachable. If a
+lender parks the only path to the borrower in that same queue, it must
+abandon its claim to break the dependency. Normal channel collection on a
+cell exit can then reclaim the abandoned queues.
+
+Memory addresses advance through a 256 GiB window. Repeated clone, map
+and drop eventually exhaust that address range, including alignment.
+A receiving cell with too few capability slots ends. The queued message
+remains available to another taker or is discarded on close.
+
 - **The scene ring's tail.** The client writes the ring of cell/scene.h,
   `head` and the records. The compositor holds a READ clone of the ring
   and keeps the tail itself, and the client learns it from the
@@ -499,7 +512,7 @@ sequenceDiagram
 ```
 
 - **`SPAWN`** 27: a = the entry index, b = the payload's IPA, c = its
-  size, d = the IPA of `uint64_t handles[e]` or 0, e = their count, as
+  size, d = the IPA of `sys_attachment[e]` or 0, e = their count, as
   `MSG_SEND`'s message; f = 0, or the IPA of the cell's word,
   `SYS_SPAWN_WORD_MAX` 64 bytes that hold it and its NUL, in RAM's first
   GiB below `SYS_BOOT_END` as an op's buffer is, which
@@ -561,9 +574,8 @@ sequenceDiagram
   System's holder names a cell by it too: the inspector's record says
   it, and `CELL_STOP` and `CELL_PAUSE` by index take it and refuse a cell
   of another (cell/sys.h). Its
-  capability has WRITE alone: it cannot be cloned (a clone never has
-  WRITE and must have something) and moves when sent, so a cell has one
-  owner, as the language's `cell` handle does.
+  capability has WRITE and TRANSFER. Its owner can move or lend it. The
+  last release of ownership ends the cell.
 - **Dropping it ends the cell.** `CAP_DROP` of the capability, the end of
   the cell holding it, or the discard of a message carrying it ends the
   spawned cell as `CELL_STOP` does: `sv` marks it stopping and kicks its
@@ -648,7 +660,7 @@ and CLOSED.
 
 | What | Number | Why |
 |---|---|---|
-| `SYS_OP_CHANNEL_CREATE` | 7 | a = IPA of endpoint 1's handle, b = depth 0..16, c = endpoint 0's rights, d = endpoint 1's, each a nonzero subset of SEND and RECV; result = endpoint 0's handle |
+| `SYS_OP_CHANNEL_CREATE` | 7 | a = IPA of endpoint 1's handle, b = depth 0..16, c = endpoint 0's rights, d = endpoint 1's, each including SEND or RECV and optional delegation rights; result = endpoint 0's handle |
 | `SYS_OP_MSG_SEND` | 8 | the arguments of section 3 |
 | `SYS_OP_MSG_RECV` | 25 | after `TIME` 24 |
 | `SYS_OP_CAP_CLONE` | 26 | |
@@ -909,17 +921,16 @@ Each is a `Decision:` comment at the place in the code.
    that never pulls needs nothing; a cell that pulls once has a scheduler
    that wants to say when, and switching back would make the event
    stream's meaning depend on history (section 4).
-6. **Handles move; `CAP_CLONE` copies; WRITE is exclusive by
-   construction.** One owner per handle is the language's rule, and a
-   send that copies with narrowed rights is two rules in one op (section
-   5).
+6. **Delegation is explicit.** A transfer moves or lends one handle with
+   the rights its sender selects. Duplication checks the object's allowed
+   access rights (section 5).
 7. **The scene ring's tail goes into the frame message.** The alternative,
    a WRITE clone for Memory objects, would make exclusive WRITE a
    convention again; the compositor reads the ring only at a present,
    which a frame message answers, so the client loses nothing (section 5).
 8. **`SYS_MSG_CAPS` is 8**, in every event (section 5).
 9. **`SPAWN` needs no System handle**, takes an entry index, and gives a
-   Cell capability with WRITE alone, whose drop ends the cell. The heap is
+   Cell capability with WRITE and TRANSFER, whose drop ends the cell. The heap is
    the binary's, shared, as a second cell of the binary gets it; what an
    entry may touch is the language's (section 6).
 10. **A spawned cell's RAM is a copy of its binary's Memory object**, kept

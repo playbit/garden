@@ -79,7 +79,7 @@ static void send_ok(uint64_t v) {
  * open, closed and tried again. */
 static void open_snapshot(void) {
     for (uint32_t tries = 0; tries < 8; tries++) {
-        handle = cell_cap_clone(store, SYS_RIGHT_READ);
+        handle = cell_cap_clone(store, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         EXPECT(handle > 0, "a handle of the writer's store");
         int64_t r = cell_kv_open_snapshot(handle, &s);
         if (r == 0) {

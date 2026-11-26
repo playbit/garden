@@ -1393,7 +1393,11 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (space < 0) {
         return space;
     }
-    int64_t h = new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE, 1);
+    int64_t h = new_handle(
+        c,
+        (uint32_t)space,
+        SYS_RIGHT_READ | SYS_RIGHT_WRITE | (owner->rights & SYS_RIGHT_DELEGATE),
+        1);
     if (h < 0) {
         sv_die("no room for a handle after the room check");
     }
@@ -1457,7 +1461,7 @@ static int64_t replicator_open(struct cell* c, const uint64_t id[2]) {
         return SYS_E_INVALID;
     }
     uint32_t rights = boot_space_is(id) ? SYS_RIGHT_READ : SYS_RIGHT_READ | SYS_RIGHT_WRITE;
-    return new_handle(c, (uint32_t)space, rights, 1);
+    return new_handle(c, (uint32_t)space, rights | SYS_RIGHT_DELEGATE, 1);
 }
 
 /* Through a handle of the owner, with its rights: no such space and
@@ -1486,7 +1490,7 @@ int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
     if (c != sv_replicator_cell && replicator_writes((uint32_t)space)) {
         return SYS_E_BUSY; /* the replicator writes it: no capability meanwhile (docs/kvr.md 2) */
     }
-    return new_handle(c, (uint32_t)space, owner->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE), 1);
+    return new_handle(c, (uint32_t)space, owner->rights, 1);
 }
 
 /* Does the capability in slot cap_index map any of blocks [first, first + count)? */
@@ -1637,7 +1641,7 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     struct sys_space_info info = {
         .id = { id[0], id[1] },
         .blocks = blocks,
-        .rights = cap->rights,
+        .rights = cap->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE),
         .generation = generation,
         .flags = flags,
     };
@@ -2477,7 +2481,7 @@ static int64_t boot_space_at(
         print_str(SV_STDERR, "\n");
         space = f;
     }
-    int64_t handle = new_handle(c, (uint32_t)space, rights, own);
+    int64_t handle = new_handle(c, (uint32_t)space, rights | SYS_RIGHT_DELEGATE, own);
     if (handle < 0) {
         sv_die("no room for the handle of a cell's heap, default store or table");
     }

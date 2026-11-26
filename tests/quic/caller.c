@@ -107,7 +107,8 @@ static uint32_t connect_peer(
     memcpy(q.data + name_len, FIXTURE_ALPN, q.alpn_len);
     memcpy(q.data + used, ca, ca_len);
     int64_t send;
-    int64_t recv = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &send);
+    int64_t recv = cell_channel_create(
+        1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &send);
     EXPECT(recv > 0, "reply channel");
     uint32_t status = call(service, recv, &q, sizeof q, send);
     if (status != QUIC_OK) {

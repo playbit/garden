@@ -135,7 +135,7 @@ void cell_main(const struct sys_boot_info* boot) {
     committed_at = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
     int64_t both[2] = { heap, handle };
     EXPECT(cell_commit(both, 2, 0) > 0, "round 0 commits, with the record that names the store");
-    int64_t ro = cell_cap_clone(handle, SYS_RIGHT_READ);
+    int64_t ro = cell_cap_clone(handle, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(ro > 0, "a READ clone of the store");
     EXPECT(cell_kv_close(s) == 0, "the store closes after round 0");
     uint8_t msg[24];

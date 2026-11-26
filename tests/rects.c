@@ -186,7 +186,7 @@ static void expect_resource_refusal(
     m.kind = SCENE_MSG_RESOURCE;
     m.resource = *r;
     m.object.tag = 1;
-    int64_t clone = cell_cap_clone(object, SYS_RIGHT_READ);
+    int64_t clone = cell_cap_clone(object, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (clone <= 0 || cell_cap_drop(object) != 0) {
         fail("a READ clone of the resource");
     }

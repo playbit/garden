@@ -631,7 +631,7 @@ static void push(const uint8_t* payload, uint32_t size) {
     memcpy(transfer, payload, size);
     int64_t clone = 0;
     if (!transfer_sent) {
-        clone = cell_cap_clone(transfer_mem, SYS_RIGHT_READ);
+        clone = cell_cap_clone(transfer_mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         if (clone < 0) {
             done(AGENT_PUSH, clone);
             return;
@@ -762,7 +762,7 @@ static void source_ask(const struct source_request* q, const uint8_t* text) {
         }
         memcpy(transfer, text, q->text);
         if (!source_transfer) {
-            clone = cell_cap_clone(transfer_mem, SYS_RIGHT_READ);
+            clone = cell_cap_clone(transfer_mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
             if (clone < 0) {
                 done(AGENT_SOURCE, clone);
                 return;

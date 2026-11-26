@@ -399,7 +399,11 @@ void cell_main(const struct sys_boot_info* boot) {
     VERIFY(p, 0, "start to end");
     VERIFY(p, 1, "end to start");
     int64_t s;
-    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    int64_t r = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &s);
     EXPECT(r > 0 && s > 0, "a Channel for the second cell");
     int64_t child = cell_spawn(1, NULL, 0, &s, 1);
     EXPECT(child > 0, "the second cell starts beside the 640 mapped blocks");

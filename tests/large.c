@@ -143,7 +143,8 @@ static _Noreturn void work(uint64_t entry) {
         /* A send nobody can take: a Channel of depth 0 whose receiver, this
          * cell, has no credit, asked for now. */
         int64_t s;
-        int64_t recv = cell_channel_create(0, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+        int64_t recv = cell_channel_create(
+            0, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &s);
         if (recv <= 0
             || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)recv, 0, 0, 0, 0, 0) != 0)
         {
@@ -208,7 +209,11 @@ static uint64_t largest(void) {
  * them it made while the cell's mapping ended. */
 static uint64_t beside(uint64_t entry, uint64_t size, int64_t heap) {
     int64_t s;
-    int64_t recv = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    int64_t recv = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &s);
     if (recv <= 0) {
         fail("entry 0's Channel");
     }

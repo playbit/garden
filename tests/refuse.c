@@ -107,7 +107,7 @@ static int fill(uint32_t* refused) {
  * refused. */
 static uint32_t spawn_one(int64_t r, int64_t s, const char* which, int* limited) {
     uint32_t refused = 0;
-    int64_t  clone = cell_cap_clone(s, SYS_RIGHT_SEND);
+    int64_t  clone = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(clone > 0, "a SEND clone");
     int64_t cell = cell_spawn(1, NULL, 0, &clone, 1);
     if (cell == SYS_E_FULL) {
@@ -147,7 +147,11 @@ static uint32_t spawn_one(int64_t r, int64_t s, const char* which, int* limited)
 /* Entry 0: the parent. */
 static void parent(void) {
     int64_t s;
-    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    int64_t r = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &s);
     EXPECT(r > 0 && s > 0, "CHANNEL_CREATE");
     uint32_t refused = spawn_one(r, s, "first", NULL); /* a slot never used */
     refused += spawn_one(r, s, "second", NULL);        /* the slot the first left */

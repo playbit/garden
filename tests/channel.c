@@ -148,7 +148,7 @@ static int64_t clone_moves(int64_t a, int64_t b, int64_t mem, volatile uint64_t*
         cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_SEND) == SYS_E_RIGHTS,
         "a clone with a right the handle lacks");
     EXPECT(cell_cap_clone(mem, 0) == SYS_E_INVALID, "a clone with no rights");
-    int64_t rc = cell_cap_clone(mem, SYS_RIGHT_READ);
+    int64_t rc = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(rc > 0, "CAP_CLONE");
     static const char text[] = "a message with a capability";
     EXPECT(pull(b, 1) == 1, "a credit for the capability");
@@ -194,7 +194,8 @@ static void pending_bound(void) {
     int64_t s[9];
     int64_t r[9];
     for (uint32_t i = 0; i < 9; i++) {
-        s[i] = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r[i]);
+        s[i] = cell_channel_create(
+            0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &r[i]);
         EXPECT(s[i] > 0 && cancel(r[i]) == 0, "a rendezvous Channel, counted with no credit");
     }
     for (uint32_t i = 0; i < 8; i++) {
@@ -229,11 +230,13 @@ static void dropped_sender_owed(void) {
     EXPECT(SYS_CHANNEL_DEPTH >= SYS_CQ_ENTRIES, "a rendezvous queue's discard fills the CQ");
     int64_t r0;
     int64_t r1;
-    int64_t s0 = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r0);
-    int64_t s1 = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r1);
+    int64_t s0 = cell_channel_create(
+        0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &r0);
+    int64_t s1 = cell_channel_create(
+        0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &r1);
     EXPECT(s0 > 0 && s1 > 0, "two rendezvous Channels");
     EXPECT(cancel(r0) == 0 && cancel(r1) == 0, "counted with no credit");
-    int64_t t = cell_cap_clone(s1, SYS_RIGHT_SEND);
+    int64_t t = cell_cap_clone(s1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(t > 0, "a clone of the second's SEND end");
     int64_t seq[SYS_CQ_ENTRIES];
     for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
@@ -265,10 +268,11 @@ static void dropped_sender_owed(void) {
 static void many_receivers(void) {
     int64_t s;
     int64_t r[RECV_HANDLES];
-    r[0] = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    r[0] = cell_channel_create(
+        1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &s);
     EXPECT(r[0] > 0 && s > 0, "a Channel for twenty handles with RECV");
     for (uint32_t i = 1; i < RECV_HANDLES; i++) {
-        r[i] = cell_cap_clone(r[i - 1], SYS_RIGHT_RECV);
+        r[i] = cell_cap_clone(r[i - 1], SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         EXPECT(r[i] > 0, "a clone with RECV");
     }
     EXPECT(send(s, "a", 0) == 0, "a send to the end held twenty times");
@@ -300,15 +304,16 @@ static void many_receivers(void) {
  * the latest pull's, and once that is dropped the other. */
 static void named_moves(void) {
     int64_t s;
-    int64_t a = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
-    int64_t b = cell_cap_clone(a, SYS_RIGHT_RECV);
+    int64_t a = cell_channel_create(
+        1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &s);
+    int64_t b = cell_cap_clone(a, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     EXPECT(a > 0 && b > 0, "a Channel's RECV end and a clone of it");
     EXPECT(send(s, "a", 0) == 0, "a send to the end held twice");
     byte(a, 'a', "standing, on the first handle");
     EXPECT(cell_cap_drop(a) == 0, "the first handle dropped");
     EXPECT(send(s, "b", 0) == 0, "a send to the end held once");
     byte(b, 'b', "standing, on the other once the first was dropped");
-    int64_t c = cell_cap_clone(b, SYS_RIGHT_RECV);
+    int64_t c = cell_cap_clone(b, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     EXPECT(c > 0 && pull(c, 2) == 2, "a clone, pulled on with two credits");
     EXPECT(send(s, "c", 0) == 0, "a send a credit takes");
     byte(c, 'c', "counted, on the handle pulled on");
@@ -327,7 +332,8 @@ static void closing(void) {
      * CLOSED; a pull after that gets SYS_E_CLOSED and a CLOSED event, so
      * that a pull pushed with a WAIT ends the WAIT. */
     int64_t d1;
-    int64_t d0 = cell_channel_create(2, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &d1);
+    int64_t d0 = cell_channel_create(
+        2, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &d1);
     EXPECT(d0 > 0 && d1 > 0, "a Channel of depth 2");
     EXPECT(cancel(d1) == 0, "counted with no credit");
     EXPECT(send(d0, "m", 0) == 0 && send(d0, "n", 0) == 0, "two sends into a buffer of two");
@@ -351,7 +357,8 @@ static void closing(void) {
      * send is pending; the sender hears CLOSED with its seq, and a send
      * after is refused. */
     int64_t r1;
-    int64_t r0 = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r1);
+    int64_t r0 = cell_channel_create(
+        0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &r1);
     EXPECT(r0 > 0 && r1 > 0, "a rendezvous Channel");
     EXPECT(cancel(r1) == 0, "counted with no credit");
     int64_t seqp = send(r0, "p", 0);
@@ -364,7 +371,8 @@ static void closing(void) {
     SAY("channel: the last RECV dropped: the pending send hears CLOSED, the next is refused\n");
 
     /* A rendezvous with a taker waiting: taken at once, result 0, no TAKEN. */
-    r0 = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r1);
+    r0 = cell_channel_create(
+        0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &r1);
     EXPECT(r0 > 0 && pull(r1, 1) == 1, "a taker waiting");
     EXPECT(send(r0, "r", SYS_MSG_NOW) == 0, "NOW with a taker waiting");
     byte(r1, 'r', "the rendezvous message");
@@ -378,7 +386,8 @@ static void closing(void) {
  * as a deadlock. */
 static void send_and_wait(void) {
     int64_t w1;
-    int64_t w0 = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &w1);
+    int64_t w0 = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &w1);
     EXPECT(w0 > 0 && w1 > 0, "a Channel to send and wait on");
     EXPECT(cell_msg_send_wait(w0, "w", 1, NULL, 0, 0) == 0, "a send and its WAIT");
     EXPECT(cell_event_next() != NULL, "the WAIT of a send that completed found no event");
@@ -445,13 +454,14 @@ static void send_and_wait(void) {
  * told"). */
 static void dropped_sender(void) {
     int64_t r;
-    int64_t s = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r);
+    int64_t s = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &r);
     EXPECT(s > 0 && r > 0, "CHANNEL_CREATE for the dropped sender");
     EXPECT(pull(r, 1) == 1, "a credit");
     EXPECT(send(s, "1", 0) == 0, "a send the credit takes");
     byte(r, '1', "message 1");
     EXPECT(send(s, "2", 0) == 0, "a send into the buffer");
-    int64_t t = cell_cap_clone(s, SYS_RIGHT_SEND);
+    int64_t t = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(t > 0, "a clone of the SEND end");
     int64_t seq3 = send(t, "3", 0);
     EXPECT(seq3 > 0, "a send through the clone past the buffer is pending");
@@ -463,7 +473,7 @@ static void dropped_sender(void) {
     EXPECT(pull(r, 1) == 0, "the pull for 3, taken by the pull itself");
     byte(r, '3', "message 3");
     EXPECT(send(s, "4", 0) == 0, "a send into the buffer again");
-    t = cell_cap_clone(s, SYS_RIGHT_SEND);
+    t = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     int64_t seq5 = t > 0 ? send(t, "5", 0) : 0;
     EXPECT(seq5 > 0, "a pending send through a second clone");
     EXPECT(cell_cap_drop(t) == 0 && cell_cap_drop(r) == 0, "the clone dropped, then the RECV end");
@@ -476,13 +486,20 @@ static void dropped_sender(void) {
 
 void cell_main(const struct sys_boot_info* boot) {
     int64_t b;
-    int64_t a = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &b);
+    int64_t a = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &b);
     EXPECT(a > 0 && b > 0 && a != b, "CHANNEL_CREATE");
     EXPECT(
-        cell_channel_create(SYS_CHANNEL_DEPTH + 1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &b)
+        cell_channel_create(
+            SYS_CHANNEL_DEPTH + 1,
+            SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+            SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            &b)
             == SYS_E_INVALID,
         "a depth past the slots");
-    EXPECT(cell_channel_create(1, 0, SYS_RIGHT_RECV, &b) == SYS_E_INVALID, "an end with no rights");
+    EXPECT(
+        cell_channel_create(1, 0, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &b) == SYS_E_INVALID,
+        "an end with no rights");
     sends_and_taken(a, b);
 
     int64_t mem = cell_mem_create(MEM_SIZE);

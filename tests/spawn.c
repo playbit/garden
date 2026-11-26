@@ -128,10 +128,12 @@ static void exiter(void) {
  * holds, pulled on, at *watch: its CLOSED says the cell is gone. */
 static int64_t spawn_exiter(int64_t* go, int64_t* watch) {
     int64_t caps[2];
-    *go = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &caps[0]);
+    *go = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &caps[0]);
     EXPECT(*go > 0 && caps[0] > 0, "a Channel for an entry 3's code");
     if (watch != NULL) {
-        *watch = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &caps[1]);
+        *watch = cell_channel_create(
+            1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &caps[1]);
         EXPECT(*watch > 0 && caps[1] > 0, "a Channel that closes with entry 3");
         EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)*watch, 1, 0, 0, 0, 0) == 1, "a credit for it");
     }
@@ -174,7 +176,8 @@ static void events(void) {
     cell = spawn_exiter(&go, NULL);
     expect_started(cell);
     int64_t self_in;
-    int64_t self = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &self_in);
+    int64_t self = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &self_in);
     EXPECT(self > 0 && self_in > 0, "a Channel to itself");
     EXPECT(cell_msg_send(self, NULL, 0, &cell, 1, 0) == 0, "the Cell handle to itself");
     const struct sys_event* e = cell_event_wait();
@@ -194,7 +197,8 @@ static void events(void) {
     cell = spawn_exiter(&go, &watch);
     expect_started(cell);
     int64_t q1;
-    int64_t q0 = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &q1);
+    int64_t q0 = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &q1);
     EXPECT(q0 > 0, "a Channel to hold the Cell handle");
     EXPECT(
         hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)q1, 0, 0, 0, 0, 0) == 0,
@@ -219,18 +223,22 @@ static void events(void) {
 /* Entry 0: the parent. */
 static void parent(void) {
     int64_t s;
-    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    int64_t r = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &s);
     EXPECT(r > 0 && s > 0, "CHANNEL_CREATE");
     int64_t cells[2];
     for (uint32_t i = 0; i < 2; i++) {
-        int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND);
+        int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         EXPECT(clone > 0, "a SEND clone");
         uint64_t at = clock_ns();
         cells[i] = cell_spawn(1, &at, sizeof at, &clone, 1);
         EXPECT(cells[i] > 0, "SPAWN of entry 1");
         EXPECT(cell_cap_drop(clone) == SYS_E_INVALID, "the clone is still here after the spawn");
     }
-    int64_t last = cell_cap_clone(s, SYS_RIGHT_SEND);
+    int64_t last = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(last > 0 && cell_cap_drop(s) == 0, "the last clone, and the parent's SEND dropped");
     EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)r, 3, 0, 0, 0, 0) == 3, "three credits");
     for (uint32_t i = 0; i < 2; i++) {
@@ -261,14 +269,19 @@ static void parent(void) {
      * child holds a SEND clone of a fresh Channel the parent pulls on,
      * so that its end closes the Channel: the parent hears CLOSED. */
     int64_t x1;
-    int64_t x0 = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &x1);
-    int64_t c1 = cell_cap_clone(x1, SYS_RIGHT_SEND);
+    int64_t x0 = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &x1);
+    int64_t c1 = cell_cap_clone(x1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(x0 > 0 && c1 > 0 && cell_cap_drop(x1) == 0, "a Channel for the discarded child");
     int64_t discarded = cell_spawn(2, NULL, 0, &c1, 1);
     EXPECT(discarded > 0, "SPAWN of an entry 2 to discard");
     EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)x0, 1, 0, 0, 0, 0) == 1, "a credit for its CLOSED");
     int64_t q1;
-    int64_t q0 = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &q1);
+    int64_t q0 = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &q1);
     EXPECT(q0 > 0, "a Channel to park the Cell handle in");
     EXPECT(
         hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)q1, 0, 0, 0, 0, 0) == 0,

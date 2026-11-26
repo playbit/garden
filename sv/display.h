@@ -28,7 +28,8 @@ const struct display_mode* display_mode(void);
 uint8_t* display_buffer(uint32_t i);
 uint64_t display_buffer_size(void);
 /* Whether a present is not on screen yet: a second one must wait. */
-int display_busy(void);
+int  display_busy(void);
+void display_cancel(void);
 /* Shows buffer i at the next vblank: the number of the frame it becomes,
  * from 1. Not while busy. */
 uint64_t display_present(uint32_t i);

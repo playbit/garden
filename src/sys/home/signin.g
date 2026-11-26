@@ -24,7 +24,7 @@ fn request op byte, body str = {
 }
 
 fn requestpaste = {
-  pasteid = pasteid + 1
+  pasteid = u64 (clock ())
   pasting = true
   trim command
   for b in std.account.packet std.account.PASTE pasteid "" { push command b }

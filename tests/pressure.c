@@ -136,7 +136,7 @@ void cell_main(const struct sys_boot_info* boot) {
      * it. The first snapshot copies, under the writer; the writer's handle
      * closes; the second maps that shadow, not the unit, so that the writable
      * map after it has no snapshot windows to split off. */
-    int64_t ro = cell_cap_clone(fresh, SYS_RIGHT_READ);
+    int64_t ro = cell_cap_clone(fresh, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(ro > 0 && cell_space_map(ro, 1, 1) != NULL, "a read-only window beside the writer's");
     int64_t  s1 = cell_space_open(cell_store_handle(), id2);
     uint64_t v1 = s1 > 0 ? cell_space_reserve(s1, 1) : 0;

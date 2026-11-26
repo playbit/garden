@@ -43,7 +43,7 @@
 #include <stdint.h>
 
 #define GPU_MAGIC   0x55504747u /* "GGPU" */
-#define GPU_VERSION 8u          /* of this file's layout and frames */
+#define GPU_VERSION 9u          /* of this file's layout and frames */
 /* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
@@ -110,8 +110,8 @@ struct gpu_frame {
  * GPU_GONE_PROTOCOL for a stream that is open, which ends it. */
 #define GPU_OPEN 2
 /* To vzrun: the stream's client is gone. The server and every object it
- * held go. No payload, no answer; for a stream that is not open, nothing:
- * vzrun may have ended it while the frame was on its way. */
+ * held go. The host echoes the empty CLOSE after all earlier replies,
+ * including when it already ended the stream. The number can then be reused. */
 #define GPU_CLOSE 3
 /* To vzrun, no payload: tell this stream at the screen's next tick. To
  * the cell, at that tick, with a struct gpu_vsync: the tick's count,
@@ -278,13 +278,18 @@ struct gpu_gone {
 #define GPU_GONE_NO_STREAM 4  /* a GPU_WIRE for a stream that is not open              */
 
 /* The streams vzrun serves at once, and the clients a gpu cell has over a
- * run: a client has a place in the gpu cell's table, whatever its cell's
- * index is, its stream is the place plus one, and a place is used once
+ * desktop: a client has a place in the gpu cell's table, whatever its cell's
+ * index is, its stream is the place plus one, and a close echo frees the place
  * (apps/gpu.c). 8: a stream is a wire server of Dawn's in vzrun and two
  * queues of GPU_QUEUE that the gpu cell makes, so eight are 32 MiB, a
  * seventh of its slot's share of memory on a machine of 2 GiB (cell/sys.h,
  * SYS_MEMORY_SIZE_MAX). */
 #define GPU_STREAMS_MAX 8u
+
+/* GPU boot flags: wait for a replacement desktop client between streams.
+ * Init marks its final GONE when the compositor ends normally. */
+#define GPU_BOOT_DESKTOP 1u
+#define GPU_GONE_FINAL   1u
 
 /* What sv and vzrun say to each other about the ring, on the ring port,
  * which sv holds and no cell does (docs/m7.md 3): the GPU port's bytes

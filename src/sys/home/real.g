@@ -456,6 +456,8 @@ fn capability c std.gateway.Cap = {
   var row = data.Capability { handle = int c.slot }
   data.add (ref row.kind) (objectkind c.kind)
   rights (ref row.rights) c.rights
+  if c.loan == 1 then data.add (ref row.rights) " (lent)"
+  if c.loan == 2 then data.add (ref row.rights) " (borrowed)"
   freshcaps[nfreshcaps] = row
   nfreshcaps = nfreshcaps + 1
 }
@@ -469,6 +471,8 @@ fn rights t ref buffer 64 byte, r u32 = {
   if r & 2 != 0 then right t "Write"
   if r & 4 != 0 then right t "Send"
   if r & 8 != 0 then right t "Receive"
+  if r & 16 != 0 then right t "Duplicate"
+  if r & 32 != 0 then right t "Transfer"
 }
 
 fn right t ref buffer 64 byte, word str = {

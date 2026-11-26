@@ -66,7 +66,7 @@ static void counter(void) {
     struct sys_mem_info info;
     volatile uint64_t*  count = cell_mem_map(mem, &info);
     EXPECT(count != NULL, "its map");
-    int64_t clone = cell_cap_clone(mem, SYS_RIGHT_READ);
+    int64_t clone = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(clone > 0, "a READ clone of it");
     EXPECT(cell_msg_send(out, NULL, 0, &clone, 1, 0) == 0, "the clone sent");
     for (;;) {
@@ -125,7 +125,7 @@ static void exited(uint32_t slot, uint64_t incarnation) {
 
 /* A counter spawned, its Cell handle into *cell and its page mapped. */
 static volatile const uint64_t* spawn_counter(int64_t rep_r, int64_t rep_s, int64_t* cell) {
-    int64_t s = cell_cap_clone(rep_s, SYS_RIGHT_SEND);
+    int64_t s = cell_cap_clone(rep_s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(s > 0, "a SEND clone");
     *cell = cell_spawn(1, NULL, 0, &s, 1);
     EXPECT(*cell > 0, "SPAWN of a counter");
@@ -190,7 +190,11 @@ static int64_t pause(uint64_t slot, uint64_t how, uint64_t incarnation) {
 static void parent(void) {
     boot_messages();
     int64_t rep_s;
-    int64_t rep_r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &rep_s);
+    int64_t rep_r = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &rep_s);
     EXPECT(rep_r > 0, "the report Channel");
 
     int64_t                  a;

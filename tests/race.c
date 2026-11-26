@@ -166,7 +166,8 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("COMMIT of the heap and the space");
     }
     int64_t back;
-    int64_t done = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &back);
+    int64_t done = cell_channel_create(
+        1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &back);
     if (done <= 0 || cell_spawn(1, id, sizeof id, &back, 1) <= 0) {
         fail("SPAWN of the writer");
     }

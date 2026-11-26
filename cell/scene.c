@@ -47,7 +47,7 @@ int64_t cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info*
     ring_capacity = SCENE_RING_SIZE - sizeof *ring;
     /* The compositor reads the ring: a READ clone goes, the writable handle
      * and its mapping stay here (docs/mailbox.md 5). */
-    int64_t clone = cell_cap_clone(ring_object, SYS_RIGHT_READ);
+    int64_t clone = cell_cap_clone(ring_object, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (clone <= 0) {
         return clone;
     }
@@ -139,7 +139,7 @@ int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
     sha256(bytes, r->size, r->hash);
     /* The compositor holds the bytes READ; this cell's handle, and its
      * mapping, go with the copy done (docs/mailbox.md 5). */
-    int64_t clone = cell_cap_clone(object, SYS_RIGHT_READ);
+    int64_t clone = cell_cap_clone(object, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (clone <= 0) {
         return clone;
     }

@@ -23,11 +23,11 @@
  * or frame is not one loses its stream: vzrun is told GPU_CLOSE, the
  * client GPU_GONE when its queue has room, or in a note when it has no
  * queue yet, and nothing more of its is taken. The others go on. A place
- * is used once: frames of a stream that ended may still be on their way,
- * and a second client under the same number would be given them. So a
- * run has GPU_STREAMS_MAX clients at most, and one init names after them
- * is refused with a line: a note says so to a client that waits already,
- * and one that has not sent yet finds the Channel closed (client_named).
+ * stays reserved until init reports the end and the host echoes GPU_CLOSE.
+ * Earlier frames have then all been drained. If every place is held, a
+ * new client is refused with a line: a note says so to a client that waits
+ * already, and one that has not sent yet finds the Channel closed
+ * (client_named).
  *
  * One limit is stated and not cured here: the ring is one queue, so while
  * a client does not make room for a frame meant for it, the frames behind
@@ -37,11 +37,11 @@
  * vzrun waits as well. A client that takes what it is sent while it waits
  * for room, as cell/gpu.h asks, never causes it for long.
  *
- * The cell exits when its last client is gone, or at once when it has
- * none.
+ * A desktop GPU stays available between compositor incarnations. On a
+ * finite test line it exits when the last expected client is gone.
  *   ./run.sh gpu=0 _build/apps/gpu.bin _build/tests/gpuclient.bin */
-#include "cell/cell.h"
 #include "cell/gpu.h"
+#include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
@@ -64,10 +64,13 @@ struct client {
     uint64_t answers;       /* frames of vzrun's for it that came after one of its */
     uint64_t waited;        /* and the ticks from that frame to each              */
     uint32_t cell;          /* its cell's index, as init names it */
-    uint8_t  used;          /* init named a client for this place, once */
+    uint8_t  used;          /* this place is occupied or draining */
     uint8_t  open;          /* vzrun has a wire server for it */
     uint8_t  close_due;     /* a GPU_CLOSE for it waits for room in the ring */
     uint8_t  over;          /* its stream ended: nothing more is taken or given */
+    uint8_t  unlisted;      /* init sent GONE, distinct from noticing a closed Channel */
+    uint8_t  close_count;   /* a protocol close and the final fence at most */
+    uint8_t  closed;        /* host fence received, no old replies can follow */
     uint8_t  gone;          /* the cell ended, or closed its end */
 };
 
@@ -75,6 +78,7 @@ static struct client    clients[GPU_STREAMS_MAX]; /* by place: a stream's number
 static int64_t          boot_cap, port;
 static int64_t          expected = -1; /* clients init said will come */
 static uint32_t         seen, ended;   /* clients init named, and those that are gone */
+static int              desktop;       /* wait for init to name the next compositor */
 static uint32_t         refused;       /* named with no place left: their GONEs are to come */
 static struct gpu_ring* ring;
 static uint8_t*         to_host;
@@ -211,6 +215,7 @@ static void client_gone(struct client* c) {
         SAY(" ns after it went onto the ring on average\n");
     }
     end_stream(c, 0, "its client is gone");
+    c->close_due = 1; /* fence even a stream the host has already closed */
     c->gone = 1;
     ended++;
     (void)cell_cap_drop(c->send);
@@ -257,9 +262,9 @@ static int make_queues(struct client* c) {
     const uint8_t* q = NULL;
     uint8_t*       o = NULL;
     caps[0] = cell_mem_create(GPU_QUEUE);
-    caps[1] = own < 0 ? -1 : cell_cap_clone(own, SYS_RIGHT_READ);
+    caps[1] = own < 0 ? -1 : cell_cap_clone(own, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (caps[0] >= 0 && caps[1] >= 0) {
-        mine = cell_cap_clone(caps[0], SYS_RIGHT_READ);
+        mine = cell_cap_clone(caps[0], SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         q = mine < 0 ? NULL : cell_mem_map(mine, NULL);
         o = q == NULL ? NULL : cell_mem_map(own, NULL);
     }
@@ -316,12 +321,11 @@ static void note(struct client* c, const struct sys_event* e) {
     }
 }
 
-/* The client init named by its cell's index, or NULL. A place is used
- * once and init names its clients at boot, so an index names one client
- * for the run, as it did when the index was the place. */
+/* The client currently named by init. After GONE the old stream may still
+ * be draining while another cell incarnation uses the same cell index. */
 static struct client* client_of(uint32_t cell) {
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
-        if (clients[k].used && clients[k].cell == cell) {
+        if (clients[k].used && !clients[k].unlisted && clients[k].cell == cell) {
             return &clients[k];
         }
     }
@@ -329,10 +333,8 @@ static struct client* client_of(uint32_t cell) {
 }
 
 /* The place of a new client: its cell's index while the table has that
- * place and no client had it, so that among the cells of a line a
- * stream's number is its cell's index plus one, the number vzrun's lines
- * and this cell's have always said; else the lowest no client had. NULL
- * when every place was used. */
+ * place free, so boot clients normally see their cell index plus one;
+ * otherwise use the lowest free place. NULL when all places are held. */
 static struct client* client_place(uint32_t cell) {
     if (cell < GPU_STREAMS_MAX && !clients[cell].used) {
         return &clients[cell];
@@ -362,7 +364,7 @@ static void client_named(uint32_t cell, int64_t send, int64_t recv) {
         struct gpu_note note = { .kind = GPU_NOTE_REFUSED, .head = GPU_GONE_NO_SERVICE };
         SAY("gpu: client cell ");
         put_u64(cell);
-        SAY(" refused: every stream of the run was used\n");
+        SAY(" refused: every stream is occupied\n");
         (void)cell_msg_send(send, &note, sizeof note, NULL, 0, 0); /* fails: it is gone */
         (void)cell_cap_drop(send);
         (void)cell_cap_drop(recv);
@@ -400,10 +402,18 @@ static void boot_message(const struct sys_event* e) {
     } else if (m.kind == SYS_BOOT_GPU && port == 0 && cap != 0 && m.code >= 0) {
         port = cap;
         expected = m.code;
+        desktop = (m.flags & GPU_BOOT_DESKTOP) != 0;
     } else if (m.kind == SYS_BOOT_CLIENT && c == NULL && e->ncaps == 2) {
         client_named(m.cell, cap, (int64_t)e->caps[1]);
     } else if (m.kind == SYS_BOOT_GONE && c != NULL && cap == 0) {
         client_gone(c);
+        c->unlisted = 1;
+        if (c->closed) {
+            memset(c, 0, sizeof *c);
+        }
+        if (m.flags & GPU_GONE_FINAL) {
+            desktop = 0;
+        }
     } else if (m.kind == SYS_BOOT_GONE && refused != 0 && cap == 0) {
         refused--; /* of a client that got no place: nothing of its to end */
     } else {
@@ -529,6 +539,7 @@ static uint32_t to_ring(void) {
         struct gpu_frame f = { .size = 0, .kind = GPU_CLOSE, .stream = (uint16_t)(k + 1) };
         if (clients[k].close_due && put_host(&f, NULL)) {
             clients[k].close_due = 0;
+            clients[k].close_count++;
             moved++;
         }
     }
@@ -574,13 +585,23 @@ static uint32_t to_clients(void) {
         int                     is_gone = f->kind == GPU_GONE && f->size == sizeof(struct gpu_gone);
         int                     is_surface = (f->kind == GPU_OPEN || f->kind == GPU_SURFACE)
                                           && f->size == sizeof(struct gpu_surface);
-        int is_one = f->kind == GPU_WIRE || is_gone || is_surface
+        int                     close_echo = f->kind == GPU_CLOSE && f->size == 0;
+        int is_one = f->kind == GPU_WIRE || close_echo || is_gone || is_surface
                   || (f->kind == GPU_VSYNC && f->size == sizeof(struct gpu_vsync));
         if (f->stream == 0 || f->stream > GPU_STREAMS_MAX || !is_one) {
             fail(is_gone ? "vzrun ended the ring's use" : "a frame of vzrun's that is not one");
         }
         struct client* c = &clients[f->stream - 1];
-        if (c->used && !c->over && c->ours != NULL) {
+        if (close_echo) {
+            if (!c->used || c->close_count == 0) {
+                fail("unexpected stream close echo");
+            }
+            c->close_count--;
+            c->closed = c->gone && !c->close_due && c->close_count == 0;
+            if (c->closed && c->unlisted) {
+                memset(c, 0, sizeof *c);
+            }
+        } else if (c->used && !c->over && c->ours != NULL) {
             if (!give(c, f, held_payload)) {
                 waits += !waiting;
                 waiting = 1;
@@ -657,7 +678,7 @@ void cell_main(const struct sys_boot_info* boot) {
                 closes += clients[k].close_due;
             }
         }
-        if (seen == (uint64_t)expected && ended == seen && closes == 0) {
+        if (!desktop && seen >= (uint64_t)expected && ended == seen && closes == 0) {
             leave();
         }
         /* Work, or a held frame whose stream ended during this turn: go

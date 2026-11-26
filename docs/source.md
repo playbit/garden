@@ -776,10 +776,37 @@ sequenceDiagram
   ring, a Memory object (docs/m7.md 3), and the boot space with READ
   and WRITE (section 9), which is the authority over what the next boot
   runs, `sv` included. That list is all the authority there is.
-  Init keeps a capability, moves it on with a message, or sends a clone
-  with fewer rights; a clone never carries WRITE (docs/mailbox.md 5),
-  which is why the Input comes twice. The language needs no capability
-  type that it does not get from `cell/sys.h`.
+  Init can keep a handle, move it, lend it, or duplicate a subset of its
+  rights. Input comes as separate read and write grants. The compositor
+  receives a nontransferable read clone. The gateway receives the input
+  injection grant. See [handle rights and loans](mailbox.md#5-handle-rights-moves-and-loans).
+- **Recovering the desktop.** Init lends the compositor the Display and the
+  writable scene inspection Memory. The gateway keeps its read clone for the
+  lifetime of the instance. On an unexpected compositor exit, init stops each
+  attached graphical client by incarnation, including Home. It waits for their
+  exits and the return of both loans. The replacement receives fresh channels
+  to the GPU and clients. Home reconnects to the running gateway and to the AP
+  session when present. Init starts each client from the same binary, under
+  the same label and with the same RAM share. The compositor acknowledges its
+  first presentation on its boot channel. An intentional exit stays final.
+  If the replacement exits during startup, init takes the root-failure path.
+
+  ```mermaid
+  sequenceDiagram
+    participant I as Init
+    participant S as Supervisor
+    participant C as Compositor
+    participant G as GPU cell
+    I->>S: Lend Display and scene Memory to compositor
+    S->>C: Deliver device grants
+    C--xS: Fault
+    S-->>I: Loan returns and compositor exit
+    I->>S: Stop attached clients by incarnation
+    S-->>I: Client exits
+    I->>G: End old stream and attach replacement
+    I->>S: Start replacement, lend devices, restart clients
+    C-->>I: First frame presented
+  ```
 - **Starting a cell.** `SYS_OP_CELL_START` takes a struct in place of
   its arguments: the binary, the label, the Channel endpoint that
   becomes the child's boot capability, the one that becomes its `sync`

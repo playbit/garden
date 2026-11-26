@@ -820,6 +820,8 @@ func rightsName(_ r: UInt32) -> String {
     if r & 2 != 0 { parts.append("WRITE") }
     if r & 4 != 0 { parts.append("SEND") }
     if r & 8 != 0 { parts.append("RECV") }
+    if r & 16 != 0 { parts.append("DUPLICATE") }
+    if r & 32 != 0 { parts.append("TRANSFER") }
     return parts.isEmpty ? "no rights" : parts.joined(separator: "|")
 }
 
@@ -872,10 +874,13 @@ struct CapInfo { // struct sys_inspect_cap
     let size: UInt64
     let mapped: UInt64
     let peer: Int64 // a Channel's: the other endpoint's object, which a capability to that end has as its object
+    let loan: UInt32
     let holds: UInt32 // the capabilities naming the object: every table's, those inside messages, sv's own
     var kindName: String { Int(kind) < capKinds.count ? capKinds[Int(kind)] : "kind \(kind)" }
     var line: String {
         var line = "slot \(slot): \(kindName) \(rightsName(rights)), object \(object), \(holds) " + (holds == 1 ? "capability" : "capabilities")
+        if loan == 1 { line += ", lent" }
+        if loan == 2 { line += ", borrowed" }
         switch kind {
         case 1: line += ", \(size) bytes" + (mapped != 0 ? ", mapped at 0x\(hex(mapped))" : "")
         case 2: line += ", \(size) waiting, the other end object \(peer)"
@@ -894,7 +899,7 @@ func caps(_ c: Connection, _ cell: UInt32) throws -> [CapInfo] {
     for r in records where r.type == AGENT_CAP && r.payload.count == 48 {
         let p = r.payload
         out.append(CapInfo(slot: u32(p[0..<4]), kind: u32(p[4..<8]), rights: u32(p[8..<12]), object: u32(p[12..<16]),
-                           size: u64(p[16..<24]), mapped: u64(p[24..<32]), peer: Int64(bitPattern: u64(p[32..<40])), holds: u32(p[40..<44])))
+                           size: u64(p[16..<24]), mapped: u64(p[24..<32]), peer: Int64(bitPattern: u64(p[32..<40])), loan: u32(p[44..<48]), holds: u32(p[40..<44])))
     }
     return out
 }
@@ -1350,7 +1355,7 @@ func start(_ c: Connection, hash: String, label: String, client: Bool, discard: 
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("the binary cache's entry for \(hash) is not that binary, and was deleted: garden push it again")
-    case SYS_E_BUSY: throw Failure("the start was refused (-7), and the instance's console says which way: its program keeps persistent roots and a cell holds the store of \(label) with WRITE, its one writer (docs/kv.md 5), the console naming the cell when it was started under that label: garden cells, then garden stop that cell, and start again; or the replicator was writing its heap or store for a few ms: start again")
+    case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with a flag at byte 4 this sv does not know, is -1)")
     default: return StartResult(cell: UInt32(result), label: label, us: us)
     }

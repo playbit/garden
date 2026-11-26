@@ -42,6 +42,7 @@
 #include <stdbool.h>
 
 #include "cell/cell.h"
+#include "cell/gpu.h"
 #include "cell/init.h"
 #include "cell/quic.h"
 #include "cell/source.h"
@@ -70,15 +71,24 @@ struct binary {
  * replicator's table of owners is as large. A START with no record free
  * is refused with SYS_E_FULL before anything is started. */
 #define INIT_CELLS_MAX 64
+struct launch {
+    int64_t  mem;
+    uint64_t size, ram_share;
+    uint32_t flags;
+    uint8_t  object;
+    char     name[SYS_BOOT_PATH_MAX];
+};
+
 struct cell {
-    uint8_t  used;
-    uint8_t  live;        /* wired, and its EXITED not heard yet */
-    uint8_t  client;      /* the compositor knows it: it hears GONE */
-    uint8_t  gpu_client;  /* the GPU's cell hears its GONE (docs/m7.md 4) */
-    uint8_t  from;        /* 1 + the binary object it was started from, or 0 */
-    uint32_t index;       /* the key */
-    uint32_t incarnation; /* of the live cell */
-    uint32_t latest;      /* of the latest cell init started there, live or pending */
+    struct launch launch; /* the exact binary and label for a desktop restart */
+    uint8_t       used;
+    uint8_t       live;        /* wired, and its EXITED not heard yet */
+    uint8_t       client;      /* the compositor knows it: it hears GONE */
+    uint8_t       gpu_client;  /* the GPU's cell hears its GONE (docs/m7.md 4) */
+    uint8_t       from;        /* 1 + the binary object it was started from, or 0 */
+    uint32_t      index;       /* the key */
+    uint32_t      incarnation; /* of the live cell */
+    uint32_t      latest;      /* of the latest cell init started there, live or pending */
 };
 _Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every binary of the line");
 
@@ -91,6 +101,7 @@ static int64_t       display, input_read, input_write, system_, agent, peer, udp
 static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/m7.md 3) */
 static int64_t       compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
+static int64_t       to_ap;
 static int64_t       home_account; /* Private Channel to the AP client. */
 static int64_t       quic = NONE, quic_client = NONE;
 static int           ap_client;
@@ -99,21 +110,42 @@ static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) *
 static int64_t       home_cell = NONE;   /* the home, home=: the compositor's client that is on */
                                          /* screen when nothing else is (start_home) */
 static int64_t source_end;               /* the gateway's end of the source cell's Channel */
-static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
-                             /* sent (start_gateway, start_home) */
-#define ROLES 8 /* compositor, gateway, peer, replicator, gpu, source, quic, quic_client */
+static int64_t home_gateway;             /* the home's end of its Channel to the gateway,
+                                            until it is */
+                                         /* sent (start_gateway, start_home) */
+#define ROLES                                                                  \
+    8 /* compositor, gateway, peer, replicator, gpu, source, quic, quic_client \
+       */
 static int64_t to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                   /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
  * them, each until it is sent (gpu_clients, start_compositor, start_gpu). */
-static int64_t     compositor_gpu, gpu_compositor;
-static int64_t     requests; /* init's end of INIT, SEND and RECV */
-static int64_t     tree, tree_read;
-static int64_t     boot_space; /* with WORDS: the boot space, READ and WRITE */
-static int         root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
-static uint32_t    root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
-static int64_t     client_boot[SYS_BOOT_BINARIES_MAX]; /* a boot client's end, until it starts */
+static int64_t  compositor_gpu, gpu_compositor;
+static int64_t  requests; /* init's end of INIT, SEND and RECV */
+static int64_t  tree, tree_read;
+static int64_t  boot_space; /* with WORDS: the boot space, READ and WRITE */
+static int      root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
+static uint32_t root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
+static int64_t  client_boot[SYS_BOOT_BINARIES_MAX]; /* a boot client's end, until
+                                                       it starts */
 static struct cell cells[INIT_CELLS_MAX];
+/* Keep the failed compositor and its clients' launch records rooted until
+ * each replacement starts. An unrelated incarnation can reuse any old slot. */
+struct restart {
+    struct launch launch;
+    uint32_t      index, incarnation;
+    int           waiting, home;
+};
+static struct restart desktop[INIT_CELLS_MAX];
+static uint32_t       desktop_count, desktop_next;
+/* One prepared start survives a busy reply: boot and sync have not moved,
+ * and no duplicate grant is sent to Home, the gateway or the AP on retry. */
+static struct {
+    int64_t  boot, sync, owner, scene, gateway;
+    uint64_t retry_at, retry_delay, deadline;
+} restarting;
+static int         display_away, tree_away, awaiting_frame;
+static const char* compositor_name;
 
 /* A START that landed in a slot whose latest cell init has not heard end
  * yet: that EXITED is queued behind the request, so the new cell is wired
@@ -127,8 +159,9 @@ struct pending {
     uint32_t waits;       /* the incarnation whose EXITED it waits for */
     uint32_t flags;
     uint32_t object; /* 1 + the binary object it was started from (below) */
-    int64_t  e0;     /* the compositor's end of a client's Channel, or 0 */
-    int64_t  o1;     /* the replicator's end of an owner's Channel, or 0 */
+    uint64_t ram_share;
+    int64_t  e0; /* the compositor's end of a client's Channel, or 0 */
+    int64_t  o1; /* the replicator's end of an owner's Channel, or 0 */
     char     name[SYS_BOOT_PATH_MAX];
 };
 static struct pending pending[PENDING_MAX];
@@ -238,8 +271,8 @@ static int64_t tell(
     uint32_t n = cap == 0 ? 0 : 1;
     int      split = (kind == SYS_BOOT_CLIENT || kind == SYS_BOOT_GPU_CELL) && cap != 0;
     if (split) {
-        caps[0] = cell_cap_clone(cap, SYS_RIGHT_SEND);
-        caps[1] = cell_cap_clone(cap, SYS_RIGHT_RECV);
+        caps[0] = cell_cap_clone(cap, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        caps[1] = cell_cap_clone(cap, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         if (caps[0] < 0 || caps[1] < 0) {
             fail("CAP_CLONE of a Channel's end");
         }
@@ -276,7 +309,10 @@ static int64_t uncounted(int64_t endpoint) {
 static int64_t pair_of(uint64_t depth, int64_t* e0, int64_t* e1) {
     int64_t b;
     int64_t a = cell_channel_create(
-        depth, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_RECV, &b);
+        depth,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &b);
     *e0 = *e1 = 0;
     if (a < 0) {
         return a;
@@ -309,7 +345,10 @@ static void pair_or_fail(int64_t* e0, int64_t* e1) {
  * on it is refused, as on an end sv keeps; the cell's in *child. At boot. */
 static int64_t boot_channel(int64_t* child) {
     int64_t mine = cell_channel_create(
-        SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_SEND | SYS_RIGHT_RECV, child);
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        child);
     if (mine < 0) {
         fail("CHANNEL_CREATE");
     }
@@ -429,6 +468,11 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     if (c == NULL) {
         fail("bug: no record for a binary of the line");
     }
+    c->launch.mem = binaries[k].mem;
+    c->launch.size = binaries[k].size;
+    c->launch.flags = flags;
+    c->launch.object = binaries[k].object;
+    memcpy(c->launch.name, binaries[k].path, sizeof c->launch.name);
     c->from = binaries[k].object;
     c->gpu_client = binaries[k].gpu_client;
     if (finish(c, flags, inc, 0, o1, binaries[k].path) != k) {
@@ -675,7 +719,12 @@ static void start_replicator(void) {
     start_binary(replicator, SYS_CELL_REPLICATOR, child);
     tell_or_fail(mine, SYS_BOOT_PEER, replicator, 0, NULL, peer);
     tell_or_fail(
-        mine, SYS_BOOT_SYSTEM, replicator, 0, NULL, cell_cap_clone(system_, SYS_RIGHT_READ));
+        mine,
+        SYS_BOOT_SYSTEM,
+        replicator,
+        0,
+        NULL,
+        cell_cap_clone(system_, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE));
     peer = 0;
     to_replicator = mine; /* from here every cell started is an owner */
     say_cell(replicator, "is the replicator: the peer port and the System");
@@ -696,28 +745,60 @@ static int plain(int64_t k) {
  * client, so before anything it could draw for: it is that cell's
  * client (gpu_clients). A holder of the Display that reads its first two
  * messages and no more, as tests/framebuffer does, never meets it. */
-static void start_compositor(void) {
+static void compositor_cap(int64_t cap, uint32_t kind, uint32_t flags, uint32_t disposition) {
+    struct sys_boot_message     m = { .kind = kind, .cell = (uint32_t)compositor, .flags = flags };
+    const struct sys_attachment a = {
+        .handle = (uint64_t)cap,
+        .rights = kind == SYS_BOOT_INPUT ? SYS_RIGHT_READ : SYS_RIGHT_SAME,
+        .disposition = disposition
+    };
+    if (sys_boot_slots(&m, 1) < 0
+        || cell_msg_send_attached(to_compositor, &m, sizeof m, &a, 1, 0) < 0)
+    {
+        fail("device grant to the compositor");
+    }
+}
+
+static int64_t compositor_inbox(void) {
     int64_t child;
-    to_compositor = boot_channel(&child);
-    start_binary(compositor, 0, child);
-    tell_or_fail(
-        to_compositor,
+    to_compositor = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &child);
+    if (to_compositor < 0)
+        fail("compositor boot Channel");
+    return child;
+}
+
+static void grant_compositor(void) {
+    compositor_cap(
+        display,
         SYS_BOOT_DISPLAY,
-        compositor,
         (gateway != NONE ? SYS_BOOT_DISPLAY_STAY : 0)
             | (compositor_gpu != 0 ? SYS_BOOT_DISPLAY_GPU : 0),
-        NULL,
-        display);
-    tell_or_fail(to_compositor, SYS_BOOT_INPUT, compositor, 0, NULL, input_read);
+        SYS_CAP_LEND);
+    display_away = 1;
+    int64_t input = cell_cap_clone(input_read, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+    if (input < 0)
+        fail("clone compositor Input");
+    compositor_cap(input, SYS_BOOT_INPUT, 0, SYS_CAP_MOVE);
     if (tree != 0) {
-        tell_or_fail(to_compositor, SYS_BOOT_TREE, compositor, 0, NULL, tree);
+        compositor_cap(tree, SYS_BOOT_TREE, 0, SYS_CAP_LEND);
+        tree_away = 1;
     }
     if (compositor_gpu != 0) {
         tell_or_fail(to_compositor, SYS_BOOT_GPU_CELL, compositor, 0, NULL, compositor_gpu);
         compositor_gpu = 0;
     }
-    display = input_read = tree = 0;
     say_cell(compositor, "is the compositor: the Display and the Input");
+}
+
+static void start_compositor(void) {
+    compositor_name = binaries[compositor].path;
+    int64_t child = compositor_inbox();
+    start_binary(compositor, 0, child);
+    grant_compositor();
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         if (plain(k)) {
             int64_t e0;
@@ -760,8 +841,8 @@ static void start_gateway(void) {
     int64_t theirs;
     requests = cell_channel_create(
         SYS_CHANNEL_DEPTH,
-        SYS_RIGHT_SEND | SYS_RIGHT_RECV,
-        SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         &theirs);
     if (requests < 0) {
         fail("CHANNEL_CREATE");
@@ -769,7 +850,12 @@ static void start_gateway(void) {
     /* AGENT last: the port's queued bytes reach the gateway right after
      * it, and by then the gateway holds everything it serves them with. */
     tell_or_fail(
-        to_gateway, SYS_BOOT_SYSTEM, gateway, 0, NULL, cell_cap_clone(system_, SYS_RIGHT_READ));
+        to_gateway,
+        SYS_BOOT_SYSTEM,
+        gateway,
+        0,
+        NULL,
+        cell_cap_clone(system_, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE));
     tell_or_fail(to_gateway, SYS_BOOT_INPUT, gateway, SYS_BOOT_INPUT_WRITE, NULL, input_write);
     if (tree_read != 0) {
         tell_or_fail(to_gateway, SYS_BOOT_TREE, gateway, 0, NULL, tree_read);
@@ -827,6 +913,7 @@ static void start_gpu(void) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_GPU;
+    m.flags = compositor == NONE ? 0 : GPU_BOOT_DESKTOP;
     m.cell = (uint32_t)gpu_cell;
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         m.code += binaries[k].gpu_client;
@@ -863,7 +950,7 @@ static void start_gpu(void) {
  * no credit so that it never takes them, as sv gives init a port's end (sv/main.c, give_port):
  * the home finds them there at its first instruction, and a cell that finds none is no home
  * (gateway.open). A start sv refuses drops the end with them, and the capabilities they hold. */
-static void start_home(void) {
+static int64_t make_home_boot(int64_t compositor_end) {
     if (to_compositor == 0) {
         fail("a home without a compositor, whose client it is");
     }
@@ -872,9 +959,7 @@ static void start_home(void) {
     if (uncounted(child) < 0) {
         fail("MSG_RECV with no credit on a home's boot endpoint");
     }
-    int64_t compositor_end = client_boot[home_cell];
-    client_boot[home_cell] = 0;
-    tell_or_fail(mine, SYS_BOOT_CLIENT, compositor, 0, binaries[compositor].path, compositor_end);
+    tell_or_fail(mine, SYS_BOOT_CLIENT, compositor, 0, compositor_name, compositor_end);
     tell_or_fail(
         mine,
         SYS_BOOT_CLIENT,
@@ -889,6 +974,12 @@ static void start_home(void) {
         home_account = 0;
     }
     drop(mine);
+    return child;
+}
+
+static void start_home(void) {
+    int64_t child = make_home_boot(client_boot[home_cell]);
+    client_boot[home_cell] = 0;
     start_binary(home_cell, SYS_CELL_CLIENT, child);
     if (cell_of(home_cell) == NULL) { /* sv refused it, busy, as start_binary said */
         return;
@@ -902,14 +993,20 @@ static void start_home(void) {
 static void start_quic(void) {
     int64_t child, service, client;
     int64_t boot = boot_channel(&child);
-    service = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &client);
+    service = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &client);
     if (service < 0 || uncounted(service) < 0) {
         fail("the QUIC service Channel");
     }
     start_binary(quic, 0, child);
     const struct quic_grants m = { 0 };
     int64_t                  caps[] = {
-        cell_cap_clone(udp, SYS_RIGHT_SEND), cell_cap_clone(udp, SYS_RIGHT_RECV), service
+        cell_cap_clone(udp, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(udp, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
+        service
     };
     if (caps[0] < 0 || caps[1] < 0 || cell_msg_send(boot, &m, sizeof m, caps, 3, 0) < 0) {
         fail("the QUIC provider grants");
@@ -929,18 +1026,18 @@ static void start_quic(void) {
     struct sys_cap_slot slots[7] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
     int64_t             grants[7] = {
         client,
-        cell_cap_clone(ap_source, SYS_RIGHT_SEND),
-        cell_cap_clone(ap_source, SYS_RIGHT_RECV),
-        cell_cap_clone(peer, SYS_RIGHT_RECV)
+        cell_cap_clone(ap_source, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(peer, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
     };
     uint32_t count = 4;
     if (home_cell != NONE) {
         int64_t account;
         pair_or_fail(&home_account, &account);
         slots[4].tag = slots[5].tag = slots[6].tag = 1;
-        grants[4] = cell_cap_clone(account, SYS_RIGHT_SEND);
-        grants[5] = cell_cap_clone(account, SYS_RIGHT_RECV);
-        grants[6] = cell_cap_clone(peer, SYS_RIGHT_SEND);
+        grants[4] = cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        grants[5] = cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        grants[6] = cell_cap_clone(peer, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         drop(account);
         count = 7;
     }
@@ -952,7 +1049,10 @@ static void start_quic(void) {
         fail("AP client boot");
     drop(ap_source);
     drop(peer);
-    drop(boot);
+    if (home_cell != NONE)
+        to_ap = boot;
+    else
+        drop(boot);
     ap_source = peer = 0;
     peer_cell = NONE;
 }
@@ -960,7 +1060,7 @@ static void start_quic(void) {
 static void wire(void) {
     if (compositor != NONE && gateway != NONE) {
         tree = cell_mem_create(SYS_TREE_SIZE);
-        tree_read = tree < 0 ? -1 : cell_cap_clone(tree, SYS_RIGHT_READ);
+        tree_read = tree < 0 ? -1 : cell_cap_clone(tree, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         if (tree_read < 0) {
             fail("the tree object");
         }
@@ -1009,14 +1109,17 @@ static void wire(void) {
         }
     }
     /* What no role took: nobody holds the Display or reads the Input. */
-    drop(display);
-    drop(input_read);
+    if (compositor == NONE) {
+        drop(display);
+        drop(input_read);
+        display = input_read = 0;
+    }
     drop(input_write);
     drop(agent);
     drop(peer);
     drop(gpu);
     drop(gpu_ring);
-    display = input_read = input_write = agent = peer = gpu = gpu_ring = 0;
+    input_write = agent = peer = gpu = gpu_ring = 0;
 }
 
 /* ---- The binary cache (docs/source.md 9) -------------------------------- */
@@ -1104,11 +1207,12 @@ static void binary_key(uint8_t key[BINARY_KEY], const uint8_t hash[SHA256_SIZE])
  * commit meets sv's flush of the store under its one lock, which made a
  * load several times slower. The store's space is committed, without SYNC,
  * at two points only: at the end of a COLLECT (a push at the cap runs
- * one), and at a HALT when dirty, before sv is asked to halt. The cache is derived from
- * binaries that exist elsewhere, so a crash or a killed VM losing what was pushed or
- * pinned since the last halt or collection costs a push again. STAGE,
- * ACTIVATE and GOOD commit it with the boot space, with SYNC (slots_commit):
- * a root's binaries are the first thing that must not be lost. */
+ * one), and at a HALT when dirty, before sv is asked to halt. The cache is
+ * derived from binaries that exist elsewhere, so a crash or a killed VM losing
+ * what was pushed or pinned since the last halt or collection costs a push
+ * again. STAGE, ACTIVATE and GOOD commit it with the boot space, with SYNC
+ * (slots_commit): a root's binaries are the first thing that must not be lost.
+ */
 static int dirty;
 /* Something may have become garbage since the last collection: a push that
  * stored, a pin moved or removed, a cell init started from the cache that
@@ -1302,6 +1406,9 @@ static uint32_t object_users(uint32_t o) {
     }
     for (uint32_t i = 0; i < PENDING_MAX; i++) {
         n += pending[i].used && pending[i].object == o + 1;
+    }
+    for (uint32_t i = 0; i < desktop_count; i++) {
+        n += desktop[i].launch.object == o + 1;
     }
     return n;
 }
@@ -1738,7 +1845,7 @@ static int64_t listing_make(void) {
         return 0;
     }
     int64_t m = cell_mem_create(INIT_TRANSFER_SIZE);
-    int64_t clone = m < 0 ? m : cell_cap_clone(m, SYS_RIGHT_READ);
+    int64_t clone = m < 0 ? m : cell_cap_clone(m, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     listing = clone < 0 ? NULL : cell_mem_map(m, NULL);
     if (listing == NULL) {
         drop(m > 0 ? m : 0);
@@ -2267,10 +2374,11 @@ static void tell_or_say(
     }
 }
 
-/* A role cell ended, or a root's home: badly, and the run ends; else its
- * role is gone. The home is watched as a role is: a root whose home ends
- * badly has nothing on screen, which is a root that failed, to fall back
- * from as from any other (docs/store.md, "The boot space"). */
+/* An intentional compositor exit, or another role cell or a root's home:
+ * an unhandled role fault ends the run. A compositor fault is handled in
+ * retire_desktop before this point. The home is watched as a role is: a root
+ * whose home ends badly has nothing on screen, which is a root that failed, to
+ * fall back from as from any other (docs/store.md, "The boot space"). */
 static void role_ended(int64_t k, int64_t code) {
     if (code < 0 && ap_client && (k == quic || k == quic_client)) {
         say_cell(k, "stopped serving Garden AP, local source stays available");
@@ -2306,6 +2414,8 @@ static void role_ended(int64_t k, int64_t code) {
     } else if (k == quic) {
         quic = NONE;
     } else if (k == quic_client) {
+        drop(to_ap);
+        to_ap = 0;
         quic_client = NONE;
     } else if (k == home_cell) {
         home_cell = NONE; /* the compositor heard GONE, as of any client */
@@ -2325,7 +2435,16 @@ static int64_t finish_start(
     int64_t      e0,
     int64_t      o1,
     const char*  name,
-    uint32_t     o) {
+    uint32_t     o,
+    uint64_t     ram_share) {
+    c->launch = (struct launch){
+        .mem = objects[o].mem,
+        .size = objects[o].size,
+        .ram_share = ram_share,
+        .flags = flags,
+        .object = (uint8_t)(o + 1)
+    };
+    memcpy(c->launch.name, name, length(name, sizeof c->launch.name - 1));
     int64_t r = finish(c, flags, inc, e0, o1, name); /* live in its record either way */
     c->from = (uint8_t)(o + 1);
     return r;
@@ -2375,6 +2494,207 @@ static int spawned_named(const struct sys_boot_message* m) {
     return 1;
 }
 
+/* Save the live desktop before stopping a single client. Start/stop requests
+ * name incarnations: the old slot may already belong to a different cell. */
+static void retire_desktop(struct cell* comp) {
+    if (awaiting_frame || desktop_count != 0) {
+        SAY("init: the replacement compositor failed during startup\n");
+        leave(1);
+    }
+    desktop[0] = (struct restart){ .launch = comp->launch, .index = comp->index };
+    desktop_count = 1;
+    uint32_t home = 0;
+    for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+        struct cell* c = &cells[i];
+        if (!c->used || !c->live || !c->client)
+            continue;
+        if (c->index == home_cell)
+            home = desktop_count;
+        desktop[desktop_count++] = (struct restart){
+            .launch = c->launch,
+            .index = c->index,
+            .incarnation = c->incarnation,
+            .waiting = 1,
+            .home = c->index == home_cell
+        };
+        int64_t r = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, c->index, c->incarnation, 0, 0, 0);
+        if (r != 0 && r != SYS_E_INVALID)
+            fail("stop old compositor client");
+    }
+    /* Home takes its initial list once. Start it after every affected client
+     * so even a delayed writer release appears in the new desktop's list. */
+    if (home && home != desktop_count - 1) {
+        struct restart last = desktop[desktop_count - 1];
+        desktop[desktop_count - 1] = desktop[home];
+        desktop[home] = last;
+    }
+    drop(to_compositor);
+    to_compositor = 0;
+    compositor = NONE;
+    home_cell = NONE;
+    SAY("init: recovering the desktop after compositor failure\n");
+}
+
+/* Prefer the original slot. If another cell or one of its shares still
+ * occupies it, walk possible slots. Skip cells whose EXITED is in init's
+ * inbox so this start never overtakes another incarnation's accounting. */
+static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint32_t* inc) {
+    uint32_t next = 0;
+    uint32_t k = r->index;
+    for (;;) {
+        int64_t result = SYS_E_INVALID;
+        if (cell_of(k) == NULL) {
+            struct launch* b = &r->launch;
+            result = cell_start(
+                k, b->flags, b->mem, b->size, b->name, boot, owner, b->ram_share, inc);
+            if (result >= 0)
+                return result;
+            if (result != SYS_E_INVALID && result != SYS_E_FULL)
+                return result;
+        }
+        if (k != r->index) {
+            struct sys_inspect_cell cell;
+            int64_t                 n = hcall(
+                SYS_OP_INSPECT,
+                (uint64_t)system_,
+                (uint64_t)&cell,
+                sizeof cell,
+                SYS_INSPECT_CELLS,
+                k,
+                0);
+            if (n <= 0)
+                return n < 0 ? n : result; /* even the next unused slot failed */
+        }
+        if (next == r->index)
+            next++;
+        if (next >= SYS_CELL_INDEX_LIMIT)
+            return SYS_E_FULL;
+        k = next++;
+    }
+}
+
+static int64_t restart_cell(struct restart* r) {
+    uint32_t inc;
+    int64_t  k = restart_slot(r, restarting.boot, restarting.sync, &inc);
+    if (k == SYS_E_BUSY && to_replicator) {
+        uint64_t now = cell_ticks();
+        uint64_t second = cell_ticks_per_second();
+        if (!restarting.deadline) {
+            SAY("init: waiting for a busy desktop store\n");
+            restarting.deadline = now + 5 * second;
+            restarting.retry_delay = second / 100; /* 10 ms; back off to 160 ms */
+        }
+        if (now < restarting.deadline) {
+            restarting.retry_at = now + restarting.retry_delay;
+            if (restarting.retry_delay < 16 * (second / 100))
+                restarting.retry_delay *= 2;
+            return k;
+        }
+    }
+    if (k < 0) {
+        say_cell(r->index, "could not be restarted");
+        leave(1);
+    }
+    struct cell* c = cell_add(k, inc);
+    if (c == NULL)
+        fail("no record for a restarted cell");
+    c->launch = r->launch;
+    c->from = c->launch.object;
+    if (finish(c, c->launch.flags, inc, 0, restarting.owner, c->launch.name) != k)
+        leave(1);
+    return k;
+}
+
+/* Rebind Home to the surviving AP session. Its profile, key and current
+ * transport stay with that cell; only the two client grants change. */
+static void rebind_account(void) {
+    if (!to_ap)
+        return;
+    int64_t account;
+    pair_or_fail(&home_account, &account);
+    struct sys_cap_slot slots[7] = { [4].tag = 1, [5].tag = 1 };
+    int64_t             ends[] = { cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+                                   cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) };
+    if (ends[0] < 0 || ends[1] < 0 || cell_msg_send(to_ap, slots, sizeof slots, ends, 2, 0) < 0)
+        fail("AP Home rebind");
+    drop(account);
+}
+
+static void prepare_restart(struct restart* r) {
+    if (to_replicator)
+        pair_or_fail(&restarting.sync, &restarting.owner);
+    if (desktop_next == 0) {
+        if (tree) {
+            uint8_t* bytes = cell_mem_map(tree, NULL);
+            if (!bytes)
+                fail("clear the old inspection tree");
+            memset(bytes, 0, sizeof(struct scene_tree_header));
+            memset(bytes + SCENE_PICTURE, 0, sizeof(struct scene_picture));
+            /* The new loan removes this writable mapping. */
+        }
+        if (to_gpu && pair_of(0, &gpu_compositor, &compositor_gpu) < 0)
+            fail("new GPU Channel");
+        restarting.boot = compositor_inbox();
+    } else {
+        pair_or_fail(&restarting.scene, &restarting.boot);
+        if (r->home) {
+            if (to_gateway
+                && pair_of(SYS_CHANNEL_DEPTH / 2, &restarting.gateway, &home_gateway) < 0)
+                fail("new Home gateway Channel");
+            rebind_account();
+            restarting.boot = make_home_boot(restarting.boot);
+        }
+    }
+}
+
+static void restore_desktop(void) {
+    if (!desktop_count)
+        return;
+    if (desktop_next == 0) {
+        if (display_away || tree_away)
+            return;
+        for (uint32_t i = 1; i < desktop_count; i++) {
+            if (desktop[i].waiting)
+                return;
+        }
+    }
+    while (desktop_next < desktop_count) {
+        struct restart* r = &desktop[desktop_next];
+        if (!restarting.boot)
+            prepare_restart(r);
+        if (restarting.retry_at && cell_ticks() < restarting.retry_at)
+            return;
+        int64_t k = restart_cell(r);
+        if (k == SYS_E_BUSY)
+            return;
+        if (desktop_next == 0) {
+            compositor = k;
+            awaiting_frame = 1;
+            if (to_gpu) {
+                cell_of(k)->gpu_client = 1;
+                tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, compositor_name, gpu_compositor);
+                gpu_compositor = 0;
+            }
+            grant_compositor();
+        } else {
+            if (r->home)
+                home_cell = k;
+            if (restarting.gateway)
+                tell_or_fail(to_gateway, SYS_BOOT_CLIENT, k, 0, r->launch.name, restarting.gateway);
+            tell_or_fail(
+                to_compositor,
+                SYS_BOOT_CLIENT,
+                k,
+                r->home ? SCENE_CLIENT_HOME : 0,
+                r->launch.name,
+                restarting.scene);
+        }
+        memset(&restarting, 0, sizeof restarting);
+        desktop_next++;
+    }
+    desktop_count = desktop_next = 0;
+}
+
 static void exited(const struct sys_boot_message* m) {
     int64_t      k = m->cell;
     struct cell* c = cell_of(k);
@@ -2388,11 +2708,25 @@ static void exited(const struct sys_boot_message* m) {
         }
         return; /* a cell init did not start, or one whose slot was reused */
     }
+    int recovering = 0;
+    if (k == compositor && m->code != 0 && m->code != SYS_EXIT_STOPPED) {
+        retire_desktop(c);
+        recovering = 1;
+    } else if (k == compositor && (awaiting_frame || desktop_count)) {
+        leave(1);
+    }
+    for (uint32_t i = 1; i < desktop_count; i++) {
+        if (desktop[i].waiting && desktop[i].index == k && desktop[i].incarnation == c->incarnation)
+        {
+            desktop[i].waiting = 0;
+            recovering = 1;
+        }
+    }
     c->live = 0;
     garbage |= c->from != 0; /* its binary may be no root now */
     c->from = 0;
     live_count--;
-    if (m->code != 0 && first_code == 0) {
+    if (!recovering && m->code != 0 && first_code == 0) {
         first_code = m->code < 0 ? 1 : m->code;
     }
     if (c->client && to_compositor != 0) {
@@ -2400,14 +2734,26 @@ static void exited(const struct sys_boot_message* m) {
     }
     c->client = 0;
     if (c->gpu_client && to_gpu != 0) {
-        tell_or_say(to_gpu, SYS_BOOT_GONE, k, NULL);
+        struct sys_boot_message gone = {
+            .kind = SYS_BOOT_GONE,
+            .cell = (uint32_t)k,
+            .flags = k == compositor ? GPU_GONE_FINAL : 0
+        };
+        if (recovering) {
+            tell_or_fail(to_gpu, SYS_BOOT_GONE, k, 0, NULL, 0);
+        } else {
+            /* A finite GPU run may have noticed its last peer's closure and exited.
+             */
+            tell_or_say(to_gpu, 0, k, &gone);
+        }
     }
     c->gpu_client = 0;
     if (to_replicator != 0 && k != replicator) {
         tell_or_say(to_replicator, 0, k, m);
     }
-    if (k == compositor || k == gateway || k == replicator || k == gpu_cell || k == source_cell
-        || k == home_cell || k == quic || k == quic_client)
+    if (!recovering
+        && (k == compositor || k == gateway || k == replicator || k == gpu_cell || k == source_cell
+            || k == home_cell || k == quic || k == quic_client))
     {
         role_ended(k, m->code);
     }
@@ -2419,7 +2765,8 @@ static void exited(const struct sys_boot_message* m) {
     p->used = 0; /* the record is the next cell's, its latest as it was */
     reply(
         INIT_START,
-        finish_start(c, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1),
+        finish_start(
+            c, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1, p->ram_share),
         NULL);
 }
 
@@ -2433,7 +2780,8 @@ static int64_t park(
     int64_t      e0,
     int64_t      o1,
     const char*  name,
-    uint32_t     o) {
+    uint32_t     o,
+    uint64_t     ram_share) {
     for (uint32_t i = 0; i < PENDING_MAX; i++) {
         struct pending* p = &pending[i];
         if (!p->used) {
@@ -2443,6 +2791,7 @@ static int64_t park(
             p->waits = c->latest;
             p->flags = flags;
             p->object = o + 1;
+            p->ram_share = ram_share;
             p->e0 = e0;
             p->o1 = o1;
             memset(p->name, 0, sizeof p->name);
@@ -2493,6 +2842,8 @@ static int64_t start_prepare(const struct init_request* q) {
  * or 1 in *later when the slot's last cell has not been heard to end yet:
  * the reply comes once it has (exited). */
 static int64_t start_request(const struct init_request* q, int* later) {
+    if (desktop_count != 0) /* reserve the vacated records for the whole desktop */
+        return SYS_E_BUSY;
     int64_t o = start_prepare(q);
     if (o < 0) {
         return o;
@@ -2525,7 +2876,7 @@ static int64_t start_request(const struct init_request* q, int* later) {
     }
     struct cell* c = cell_of(r);
     if (c != NULL) { /* its latest cell's EXITED is queued behind this request */
-        int64_t parked = park(c, q->flags, inc, e0, o1, q->name, (uint32_t)o);
+        int64_t parked = park(c, q->flags, inc, e0, o1, q->name, (uint32_t)o, q->size);
         *later = parked == 0;
         return parked;
     }
@@ -2533,7 +2884,7 @@ static int64_t start_request(const struct init_request* q, int* later) {
     if (c == NULL) {
         fail("bug: no record for a started cell after start_prepare found one");
     }
-    return finish_start(c, q->flags, inc, e0, o1, q->name, (uint32_t)o);
+    return finish_start(c, q->flags, inc, e0, o1, q->name, (uint32_t)o, q->size);
 }
 
 /* Whether cell holds a role of the root's that the gateway may neither
@@ -2663,10 +3014,16 @@ void cell_main(const struct sys_boot_info* boot) {
     system_labels();
     wire();
     for (;;) { /* Bound: every cell's end, or a HALT */
-        if (live_count == 0 && gateway == NONE) {
+        if (live_count == 0 && gateway == NONE && !desktop_count) {
             leave(first_code);
         }
-        const struct sys_event* e = cell_event_wait();
+        /* WAIT has no deadline. Only while a restart is contended, poll the CQ
+         * between timed retries so close, exit, control and HALT stay responsive. */
+        const struct sys_event* e = restarting.retry_at ? cell_event_next() : cell_event_wait();
+        if (e == NULL) {
+            restore_desktop();
+            continue;
+        }
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
             struct sys_boot_message m;
             boot_message(e, &m);
@@ -2678,9 +3035,40 @@ void cell_main(const struct sys_boot_info* boot) {
             e->kind == SYS_EVENT_MESSAGE && requests != 0 && e->endpoint == (uint64_t)requests)
         {
             request(e);
-        } else if (e->kind != SYS_EVENT_INPUT && e->kind != SYS_EVENT_COMMITTED) {
-            fail("an event init does not expect");
+        } else if (
+            e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)display && display_away)
+        {
+            display_away = 0;
+            SAY("init: Display loan returned on handle ");
+            put_u64((uint64_t)display);
+            SAY("\n");
+        } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)tree && tree_away) {
+            tree_away = 0;
+        } else if (e->kind == SYS_EVENT_MESSAGE) {
+            /* Only the current compositor's exact, empty boot record acknowledges a frame.
+             * It is an ordinary cell: even a malformed reply may carry live handles. */
+            static const struct sys_boot_message ready = { 0 };
+            if (awaiting_frame && e->endpoint == (uint64_t)to_compositor && !e->ncaps
+                && e->size == sizeof ready && memcmp(e->payload, &ready, sizeof ready) == 0)
+            {
+                SAY("init: replacement compositor presented its first frame\n");
+                awaiting_frame = 0;
+            }
+            for (uint32_t i = 0; i < e->ncaps; i++)
+                drop((int64_t)e->caps[i]);
+        } else {
+            switch (e->kind) {
+                case SYS_EVENT_INPUT:
+                case SYS_EVENT_COMMITTED: break;
+                /* A received Cell can put a notice behind its attachment on the
+                 * CQ. Init tracks its children through EXITED from sv; a notice
+                 * for a handle it discarded needs no action. */
+                case SYS_EVENT_STARTED:
+                case SYS_EVENT_ENDED:   break;
+                default:                fail("an event init does not expect");
+            }
         }
         cell_event_done();
+        restore_desktop();
     }
 }

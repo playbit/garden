@@ -311,6 +311,9 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->parked = 0;
     c->lent = NULL;
     c->borrower = NULL;
+    c->loans = 0;
+    c->returned_count = 0;
+    c->returned_head = 0;
     c->note_head = 0;
     c->note_count = 0;
     c->client = 0;
@@ -554,6 +557,7 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
 static void           cell_finish(struct cell* c, int64_t code, uint32_t fault);
 static void           cap_leave(struct cell* c, struct cap* k);
 static void           revision_forget(struct cell* c, struct cap* k);
+static void           cap_close(struct cell* c, struct cap* k);
 static void           cap_table_release(struct cell* c);
 static void           cap_release(uint32_t object, uint32_t rights);
 static void           discard_run(void);
@@ -683,10 +687,7 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
         if (k->generation == 0) {
             continue;
         }
-        uint32_t object = k->object;
-        uint32_t rights = k->rights;
-        cap_leave(c, k);
-        cap_release(object, rights);
+        cap_close(c, k);
     }
     /* No record of the cell's is in an endpoint's list from here. Before
      * the discards below, which free an endpoint nothing holds any more:
@@ -739,7 +740,8 @@ static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     if (object < 0) {
         return object;
     }
-    int64_t h = cell_cap_give(c, (uint32_t)object, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    int64_t h = cell_cap_give(
+        c, (uint32_t)object, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE);
     if (h < 0) {
         sv_die("bug: a capability slot counted free was not");
     }
@@ -805,7 +807,9 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
         c->large_maps += o->mapping != NULL; /* at most the table's slots */
         c->window_next = ipa + span;
     }
-    struct sys_mem_info info = { .size = o->size, .rights = cap->rights };
+    struct sys_mem_info info = {
+        .size = o->size, .rights = cap->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE)
+    };
     memcpy(cell_ram_at(c, s->b), &info, sizeof info);
     return (int64_t)cap->mapped_ipa;
 }
@@ -991,10 +995,14 @@ static void holder_leave(struct cell* c, const struct cap* k) {
         if (c->display_writes == 0) {
             sv_die("bug: a slot with WRITE on the Display leaves a table that counts none");
         }
+        /* Even a loan delivered to this cell retires the sender's mappings.
+         * The receiver's slot can already exist during immediate delivery. */
+        display_unmap(c);
+        display_cancel();
+        c->frame_pending = 0;
         if (--c->display_writes != 0) {
             return;
         }
-        display_unmap(c);
         if (sv_display_holder == c) {
             sv_display_holder = holder_find(c, SYS_OBJ_DISPLAY);
             if (sv_display_holder != NULL) {
@@ -1038,7 +1046,7 @@ static void cell_holder_enter(struct cell* c, uint32_t object, int64_t h) {
 
 /* A Cell capability's slot leaves c's table: in transit, dropped, or
  * already in the table it moved to, which holds it then. A Cell capability
- * cannot be cloned (it has WRITE alone), so the table holds it in this
+ * cannot be cloned (its grant omits DUPLICATE), so the table holds it in this
  * slot alone, but while it moves within the table (a message to the
  * cell's own endpoint): then it entered its new slot first, which holds it
  * and whose handle the object has (cell_holder_enter), and not this one's. */
@@ -1115,7 +1123,7 @@ static void sends_forget(struct cell* c, uint64_t handle, uint32_t endpoint) {
  * endpoint_leave), and the holders. The capability itself goes on inside
  * a message or into another table, or the caller releases it. A slot's
  * two words of its kind's own are read by its kind (struct cap). */
-static void cap_leave(struct cell* c, struct cap* k) {
+static void cap_detach(struct cell* c, struct cap* k) {
     holder_leave(c, k);
     cell_holder_leave(c, k);
     uint32_t kind = object_at(k->object)->kind;
@@ -1140,6 +1148,12 @@ static void cap_leave(struct cell* c, struct cap* k) {
         }
     }
     endpoint_leave(&c->caps, k);
+    k->mapped_ipa = 0;
+    k->unmapped = 0;
+}
+
+static void cap_leave(struct cell* c, struct cap* k) {
+    cap_detach(c, k);
     cap_drop(&c->caps, k);
 }
 
@@ -1212,7 +1226,8 @@ static struct share* share_of(uint32_t owner) {
  * left are all the replicator's loses those writes too (space_cap_gone). */
 static void cap_release(uint32_t object, uint32_t rights) {
     struct object* o = object_at(object);
-    if (o->kind == SYS_OBJ_CELL && sv_cell(o->cell)->incarnation == o->incarnation) {
+    if (o->kind == SYS_OBJ_CELL && o->holds == 1 && sv_cell(o->cell)->incarnation == o->incarnation)
+    {
         (void)sv_cell_stop(o->cell); /* SYS_E_INVALID once ended: inert */
     }
     uint32_t closed = object_release(object, rights);
@@ -1257,6 +1272,59 @@ static void cap_release(uint32_t object, uint32_t rights) {
     }
 }
 
+/* A reservation keeps the object's original rights alive while the borrower
+ * holds a separate, attenuated grant. Only its return claim can reactivate it. */
+static void loan_return(const struct loan_claim* claim) {
+    if (claim->handle == 0) {
+        return;
+    }
+    struct cell* c = sv_cell(claim->lender);
+    if (c->incarnation != claim->incarnation
+        || (c->state != CELL_RUNNABLE && c->state != CELL_WAITING))
+    {
+        return;
+    }
+    struct cap* k = cap_lookup_reserved(&c->caps, claim->handle);
+    if (k == NULL || !k->dormant) {
+        return;
+    }
+    if (c->loans == 0 || c->returned_count == SYS_LOANS_MAX) {
+        sv_die("bug: return without a reserved notice");
+    }
+    c->returned[(c->returned_head + c->returned_count) % SYS_LOANS_MAX] = claim->handle;
+    c->returned_count++;
+    deliver_and_wake(c);
+}
+
+static void cap_close(struct cell* c, struct cap* k) {
+    uint32_t          object = k->object;
+    uint32_t          rights = k->rights;
+    struct loan_claim claim = k->claim;
+    if (k->dormant) {
+        if (object_at(object)->kind == SYS_OBJ_CHANNEL && (rights & SYS_RIGHT_RECV) != 0) {
+            object_at(object)->dormant_receivers--;
+        }
+        /* A returned borrower may be waiting for space on a full CQ. */
+        uint64_t handle = (uint64_t)cap_handle(&c->caps, k);
+        for (uint32_t i = 0; i < c->returned_count; i++) {
+            if (c->returned[(c->returned_head + i) % SYS_LOANS_MAX] == handle) {
+                for (uint32_t j = i + 1; j < c->returned_count; j++) {
+                    c->returned[(c->returned_head + j - 1) % SYS_LOANS_MAX] =
+                        c->returned[(c->returned_head + j) % SYS_LOANS_MAX];
+                }
+                c->returned_count--;
+                break;
+            }
+        }
+        c->loans--;
+        cap_drop(&c->caps, k);
+    } else {
+        cap_leave(c, k);
+    }
+    cap_release(object, rights);
+    loan_return(&claim);
+}
+
 static void note_push(const struct message* m, uint32_t kind);
 
 /* Every discard listed, each queue once: a pending sender told CLOSED, the
@@ -1279,6 +1347,7 @@ static void discard_run(void) {
             }
             for (uint32_t i = 0; i < m->ncaps; i++) { /* Bound: SYS_MSG_CAPS */
                 cap_release(m->caps[i].object, m->caps[i].rights);
+                loan_return(&m->caps[i].claim);
             }
             queue_pop(q);
         }
@@ -1336,14 +1405,16 @@ static void untakeable_check(void) {
 /* ---- Channels (docs/mailbox.md) ---------------------------------------- */
 
 /* CHANNEL_CREATE: two endpoint objects, each the other's peer, with the
- * depth b and the rights c and d, each a nonzero subset of SEND and RECV.
+ * depth b and rights c and d, each including SEND or RECV.
  * Endpoint 0's handle is the result, endpoint 1's is written at a. */
 static int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
-    const uint64_t mask = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    const uint64_t mask = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
     if ((s->e | s->f) != 0 || s->b > SYS_CHANNEL_DEPTH) {
         return SYS_E_INVALID;
     }
-    if (s->c == 0 || (s->c & ~mask) != 0 || s->d == 0 || (s->d & ~mask) != 0) {
+    if ((s->c & (SYS_RIGHT_SEND | SYS_RIGHT_RECV)) == 0 || (s->c & ~mask) != 0
+        || (s->d & (SYS_RIGHT_SEND | SYS_RIGHT_RECV)) == 0 || (s->d & ~mask) != 0)
+    {
         return SYS_E_INVALID;
     }
     if (!cell_in_ram(c, s->a, sizeof(uint64_t))) {
@@ -1572,6 +1643,25 @@ static void cell_tell_event(struct cell* c, struct sys_event* e) {
  * FRAME, REVISION, the STARTED and ENDED of the cells whose Cell
  * capabilities it holds, then the hand's records. 1 when one was written. */
 static int deliver_own(struct cell* c, struct sys_event* e) {
+    if (c->returned_count != 0) {
+        uint64_t    handle = c->returned[c->returned_head];
+        struct cap* k = cap_lookup_reserved(&c->caps, handle);
+        if (k == NULL || !k->dormant) {
+            sv_die("bug: return notice without its reserved handle");
+        }
+        if (object_at(k->object)->kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_RECV) != 0) {
+            object_at(k->object)->dormant_receivers--;
+        }
+        k->dormant = false;
+        endpoint_enter(&c->caps, k, c->index);
+        holder_enter(c, k->object, k->rights);
+        cell_holder_enter(c, k->object, (int64_t)handle);
+        c->returned_head = (c->returned_head + 1) % SYS_LOANS_MAX;
+        c->returned_count--;
+        c->loans--;
+        event_header(e, handle, SYS_EVENT_RETURNED, 0, 0);
+        return 1;
+    }
     if (c->committed_pending != 0) {
         event_header(e, 0, SYS_EVENT_COMMITTED, 0, sizeof(uint64_t));
         memcpy(e->payload, &c->committed_pending, sizeof(uint64_t));
@@ -1691,6 +1781,7 @@ static int deliver_message(struct cell* c, struct sys_event* e) {
         if (h < 0) {
             sv_die("bug: capability slots counted free were not");
         }
+        c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)].claim = m->caps[i].claim;
         e->caps[i] = (uint64_t)h;
     }
     if (m->size != 0) {
@@ -1921,13 +2012,14 @@ static int64_t read_handles(
     if (e == 0) {
         return 0;
     }
-    if (!cell_in_ram(c, d, e * sizeof(uint64_t))) {
+    if (!cell_in_ram(c, d, e * sizeof(struct sys_attachment))) {
         return SYS_E_BOUNDS;
     }
-    uint64_t handles[SYS_MSG_CAPS];
-    memcpy(handles, cell_ram_at(c, d), e * sizeof(uint64_t)); /* a copy: untrusted */
-    for (uint64_t i = 0; i < e; i++) {                        /* Bound: SYS_MSG_CAPS */
-        struct cap* k = cap_lookup(&c->caps, handles[i], 0);
+    struct sys_attachment handles[SYS_MSG_CAPS];
+    uint32_t              loans = c->loans;
+    memcpy(handles, cell_ram_at(c, d), e * sizeof(handles[0])); /* a copy: untrusted */
+    for (uint64_t i = 0; i < e; i++) {                          /* Bound: SYS_MSG_CAPS */
+        struct cap* k = cap_lookup(&c->caps, handles[i].handle, 0);
         if (k == NULL || k == ep || (ep != NULL && k->object == object_at(ep->object)->peer)) {
             return SYS_E_INVALID;
         }
@@ -1936,11 +2028,58 @@ static int64_t read_handles(
                 return SYS_E_INVALID;
             }
         }
+        if ((k->rights & SYS_RIGHT_TRANSFER) == 0) {
+            return SYS_E_RIGHTS;
+        }
+        uint32_t rights = handles[i].rights == SYS_RIGHT_SAME ? k->rights : handles[i].rights;
+        if ((rights & ~k->rights) != 0 || (rights & ~SYS_RIGHT_DELEGATE) == 0) {
+            return SYS_E_RIGHTS;
+        }
+        uint32_t kind = object_at(k->object)->kind;
+        if ((kind == SYS_OBJ_MEMORY || kind == SYS_OBJ_SPACE || kind == SYS_OBJ_DISPLAY)
+            && (rights & SYS_RIGHT_READ) == 0)
+        {
+            return SYS_E_RIGHTS; /* A writable mapping is necessarily readable. */
+        }
         sent[i] = k;
-        caps[i].object = k->object;
-        caps[i].rights = k->rights;
+        caps[i] = (struct msg_cap){ .object = k->object, .rights = rights };
+        switch (handles[i].disposition) {
+            case SYS_CAP_MOVE: break;
+            case SYS_CAP_LEND:
+                if (++loans > SYS_LOANS_MAX) {
+                    return SYS_E_FULL;
+                }
+                caps[i].claim = (struct loan_claim){
+                    .lender = c->index, .incarnation = c->incarnation, .handle = handles[i].handle
+                };
+                caps[i].rights &= ~SYS_RIGHT_DELEGATE;
+                break;
+            default: return SYS_E_INVALID;
+        }
     }
     return (int64_t)e;
+}
+
+/* Called under the same lock as delivery after the operation can no longer
+ * fail. A loan reserves the original hold; a narrowed move replaces it. */
+static void attachment_sent(struct cell* c, struct cap* k, const struct msg_cap* sent) {
+    if (sent->claim.handle != 0) {
+        object_hold(k->object, sent->rights);
+        cap_detach(c, k);
+        k->dormant = true;
+        c->loans++;
+        if (object_at(k->object)->kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_RECV) != 0) {
+            object_at(k->object)->dormant_receivers++;
+        }
+    } else {
+        uint32_t object = k->object;
+        uint32_t rights = k->rights;
+        cap_leave(c, k);
+        if (rights != sent->rights) {
+            object_hold(object, sent->rights);
+            cap_release(object, rights);
+        }
+    }
 }
 
 /* MSG_SEND (docs/mailbox.md 3, 5): the payload at b (c bytes) and the e
@@ -2015,8 +2154,9 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
      * where they were; a cell that took its own message just now was
      * checked for room with them still here (docs/mailbox.md 5). */
     for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS */
-        cap_leave(c, sent[i]);
+        attachment_sent(c, sent[i], &caps[i]);
     }
+    discard_run();
     return result;
 }
 
@@ -2080,7 +2220,9 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
     if (k == NULL) {
         return SYS_E_INVALID;
     }
-    if ((s->b & ~(uint64_t)k->rights) != 0 || (s->b & SYS_RIGHT_WRITE) != 0) {
+    if ((k->rights & SYS_RIGHT_DUPLICATE) == 0 || (s->b & ~(uint64_t)k->rights) != 0
+        || (s->b & SYS_RIGHT_WRITE) != 0 || (s->b & ~((uint64_t)SYS_RIGHT_DELEGATE)) == 0)
+    {
         return SYS_E_RIGHTS;
     }
     int64_t r = cell_cap_reserve(c, 1); /* k stays where it is: the table never moves */
@@ -2113,7 +2255,7 @@ static int64_t spawn_word(struct cell* c, uint64_t ipa, char* word) {
 }
 
 /* SPAWN (docs/mailbox.md 6; Decision 9 of docs/mailbox.md 13: no System
- * handle, an entry index, a Cell capability with WRITE alone whose drop
+ * handle, an entry index, a Cell capability with WRITE and TRANSFER whose drop
  * ends the cell): a cell from this cell's binary with the entry a, its
  * first message the payload and the handles as MSG_SEND takes them, named
  * by the word at f when f is not 0; the handles leave this table for the
@@ -2151,9 +2293,10 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
     /* They entered the new cell's table with its first message, and leave
      * this one now, as in cell_cap_move. */
     for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS */
-        cap_leave(c, sent[i]);
+        attachment_sent(c, sent[i], &caps[i]);
     }
-    int64_t h = cell_cap_give(c, (uint32_t)object, SYS_RIGHT_WRITE);
+    discard_run();
+    int64_t h = cell_cap_give(c, (uint32_t)object, SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER);
     if (h < 0) {
         sv_die("bug: a capability slot counted free was not");
     }
@@ -2192,6 +2335,7 @@ void cell_first_message(
         if (h < 0) {
             sv_die("bug: a fresh table with no room for a first message's capabilities");
         }
+        c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)].claim = caps[i].claim;
         e->caps[i] = (uint64_t)h;
     }
     if (size != 0) {
@@ -2342,14 +2486,11 @@ static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
     if ((s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
-    struct cap* k = cap_lookup(&c->caps, s->a, 0);
+    struct cap* k = cap_lookup_reserved(&c->caps, s->a);
     if (k == NULL) {
         return SYS_E_INVALID;
     }
-    uint32_t object = k->object;
-    uint32_t rights = k->rights;
-    cap_leave(c, k);
-    cap_release(object, rights);
+    cap_close(c, k);
     discard_run();
     return 0;
 }
@@ -2511,7 +2652,10 @@ static int64_t start_handle(struct cell* c, uint64_t handle, struct cap** k) {
         return 0;
     }
     *k = cap_lookup(&c->caps, handle, SYS_OBJ_CHANNEL);
-    return *k == NULL ? SYS_E_INVALID : 0;
+    if (*k == NULL) {
+        return SYS_E_INVALID;
+    }
+    return ((*k)->rights & SYS_RIGHT_TRANSFER) != 0 ? 0 : SYS_E_RIGHTS;
 }
 
 /* CELL_START (docs/m6.md 5): by the System's holder of WRITE, the struct
@@ -2559,9 +2703,15 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     }
     struct cap* boot;
     struct cap* sync;
-    if (start_handle(c, a.boot, &boot) < 0 || start_handle(c, a.sync, &sync) < 0
-        || (boot != NULL && sync != NULL && boot->object == sync->object))
-    {
+    int64_t     checked = start_handle(c, a.boot, &boot);
+    if (checked < 0) {
+        return checked;
+    }
+    checked = start_handle(c, a.sync, &sync);
+    if (checked < 0) {
+        return checked;
+    }
+    if (boot != NULL && sync != NULL && boot->object == sync->object) {
         return SYS_E_INVALID;
     }
     int64_t r = sv_cell_start(c, mem->object, &a, boot, sync);
@@ -2787,12 +2937,27 @@ static void ahead_note(struct cell* c, uint64_t handle, struct ahead* a) {
 static void mappings_ahead(struct cell* c, const struct sys_slot* s, struct ahead* a) {
     a->count = 0;
     if (s->op == SYS_OP_CAP_DROP) {
-        ahead_note(c, s->a, a);
-    } else if (s->e != 0 && s->e <= SYS_MSG_CAPS && cell_in_ram(c, s->d, s->e * sizeof(uint64_t))) {
-        uint64_t handles[SYS_MSG_CAPS];
-        memcpy(handles, cell_ram_at(c, s->d), s->e * sizeof(uint64_t)); /* a copy: untrusted */
-        for (uint64_t i = 0; i < s->e; i++) {                           /* Bound: SYS_MSG_CAPS */
-            ahead_note(c, handles[i], a);
+        if ((s->b | s->c | s->d | s->e | s->f) == 0) {
+            ahead_note(c, s->a, a);
+        }
+    } else if (s->e != 0) {
+        struct cap* ep = NULL;
+        if (s->op == SYS_OP_MSG_SEND) {
+            ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
+            if (ep == NULL || (ep->rights & SYS_RIGHT_SEND) == 0 || s->f != 0
+                || (s->flags & ~(uint32_t)SYS_MSG_NOW) != 0)
+            {
+                return;
+            }
+        }
+        if (s->c > SYS_MSG_MAX || (s->c == 0 ? s->b != 0 : !cell_in_ram(c, s->b, s->c))) {
+            return;
+        }
+        struct cap*    sent[SYS_MSG_CAPS];
+        struct msg_cap caps[SYS_MSG_CAPS];
+        int64_t        n = read_handles(c, s->d, s->e, ep, sent, caps);
+        for (int64_t i = 0; i < n; i++) { /* negative: invalid attachment, revoke nothing */
+            ahead_note(c, (uint64_t)cap_handle(&c->caps, sent[i]), a);
         }
     }
     if (a->count == 0) {

@@ -116,7 +116,7 @@ int64_t cap_tables_init(void) {
         return -1;
     }
     /* With transparent huge pages always (thp_anon=2M:always), the first
-     * touch of a 2 MiB range would take a huge page for a step of 10 KiB. */
+     * touch of a 2 MiB range would take a huge page for a step of 14 KiB. */
     int64_t r = linux_madvise((uint8_t*)(uintptr_t)p, size, LINUX_MADV_NOHUGEPAGE);
     if (r < 0) {
         host_refused("madvise of the capability tables", r);
@@ -252,7 +252,7 @@ int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
     return handle;
 }
 
-struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind) {
+struct cap* cap_lookup_reserved(struct cap_table* t, uint64_t handle) {
     uint64_t index = SYS_HANDLE_INDEX(handle);
     uint64_t generation = SYS_HANDLE_GENERATION(handle);
     if ((handle >> 63) != 0 || index == 0 || index >= t->top || generation == 0) {
@@ -262,7 +262,12 @@ struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind) {
     if (c->generation != generation) {
         return NULL; /* free, or retired and reallocated since */
     }
-    if (kind != 0 && objects[c->object].kind != kind) {
+    return c;
+}
+
+struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind) {
+    struct cap* c = cap_lookup_reserved(t, handle);
+    if (c == NULL || c->dormant || (kind != 0 && objects[c->object].kind != kind)) {
         return NULL;
     }
     return c;
@@ -1259,6 +1264,10 @@ static void reach_tables(void) {
     for (uint32_t e = 0; e < object_top; e++) {
         const struct object* o = &objects[e];
         if (o->kind != SYS_OBJ_CHANNEL) {
+            continue;
+        }
+        if (o->dormant_receivers != 0) {
+            reach_root(e, SYS_RIGHT_RECV);
             continue;
         }
         uint32_t seen = 0;

@@ -76,7 +76,7 @@ static void peer_run(int64_t ep) {
     check(m != NULL);
     int64_t          report = cell_mem_create(SYS_BLOCK_SIZE);
     struct feedback* f = cell_mem_map(report, NULL);
-    int64_t          copy = cell_cap_clone(report, SYS_RIGHT_READ);
+    int64_t          copy = cell_cap_clone(report, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     uint64_t         greeting = 0;
     check(f && copy > 0 && cell_msg_send_wait(ep, &greeting, 8, &copy, 1, 0) == 0);
     for (uint32_t phase = 1; phase <= 4; phase++) {
@@ -148,7 +148,7 @@ static void unmap(
         check(p[i] == i + 1);
     }
     /* Keep the backing pages alive across the timed revocation. */
-    int64_t keep = cell_cap_clone(h, SYS_RIGHT_READ);
+    int64_t keep = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     check(keep > 0);
     uint64_t seq = ROUNDS + phase0;
     check(cell_msg_send(ep, &seq, sizeof seq, NULL, 0, 0) == 0);
@@ -210,7 +210,8 @@ void cell_main(const struct sys_boot_info* boot) {
     check(cell_commit(&heap, 1, SYS_COMMIT_SYNC) > 0);
     int64_t  far;
     uint32_t both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
-    int64_t  ep = cell_channel_create(SYS_CHANNEL_DEPTH, both, both, &far);
+    int64_t  ep = cell_channel_create(
+        SYS_CHANNEL_DEPTH, both | SYS_RIGHT_DELEGATE, both | SYS_RIGHT_DELEGATE, &far);
     check(ep > 0 && cell_spawn(1, NULL, 0, &far, 1) > 0);
     const struct sys_event* started = cell_event_wait();
     check(started->kind == SYS_EVENT_STARTED);
@@ -229,7 +230,7 @@ void cell_main(const struct sys_boot_info* boot) {
     check(cap > 0);
     struct monitor* m = cell_mem_map(cap, NULL);
     check(m != NULL);
-    int64_t clone = cell_cap_clone(cap, SYS_RIGHT_READ);
+    int64_t clone = cell_cap_clone(cap, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     seq = 0;
     check(clone > 0 && cell_msg_send_wait(ep, &seq, sizeof seq, &clone, 1, 0) == 0);
     int64_t report;

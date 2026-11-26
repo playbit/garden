@@ -536,7 +536,8 @@ static void owner_say_hello(struct owner* o) {
     struct sync_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYNC_HELLO;
-    int64_t ro = cell_cap_clone(batch_handle, SYS_RIGHT_READ); /* moves with the message */
+    int64_t ro = cell_cap_clone(
+        batch_handle, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE); /* moves with the message */
     EXPECT(ro > 0, "a READ clone of the batch object");
     EXPECT(cell_msg_send(o->channel, &m, sizeof m, &ro, 1, 0) == 0, "HELLO to the owner");
     o->hello = 1;

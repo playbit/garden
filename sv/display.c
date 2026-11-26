@@ -47,7 +47,7 @@ void display_open(uint64_t frames) {
     mode.h = MEMORY_H;
     mode.pitch = MEMORY_W * 4;
     mode.period_ns = MEMORY_PERIOD;
-    vblank_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC);
+    vblank_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC | LINUX_O_NONBLOCK);
     if (vblank_fd < 0) {
         sv_die("display: timerfd_create failed");
     }
@@ -88,6 +88,20 @@ uint64_t display_buffer_size(void) {
 
 int display_busy(void) {
     return in_flight != 0;
+}
+
+/* A grant ends before its holder can receive the next vblank. A timerfd
+ * disarm clears an unread expiry (Linux timerfd_settime(2)); the event
+ * loop may already have collected its epoll notification. */
+void display_cancel(void) {
+    if (in_flight == 0) {
+        return;
+    }
+    struct linux_itimerspec off = { 0 };
+    if (linux_timerfd_settime(vblank_fd, &off) < 0) {
+        sv_die("display: could not cancel the last holder's vblank");
+    }
+    in_flight = 0;
 }
 
 /* The path of frame n's file: /garden/_build/frames/<n>.png. */
@@ -191,16 +205,17 @@ int64_t display_fd(void) {
 
 uint64_t display_shown(uint64_t* when_ns) {
     uint64_t expiries;
-    if (linux_read(vblank_fd, &expiries, sizeof expiries) != sizeof expiries) {
+    int64_t  nread = linux_read(vblank_fd, &expiries, sizeof expiries);
+    if (nread == -LINUX_EAGAIN) {
+        return 0;
+    }
+    if (nread != sizeof expiries) {
         sv_die("display: the vblank could not be read");
     }
     uint64_t n = in_flight;
     *when_ns = vblank_due_ns;
     if (n == 0) {
         return 0;
-    }
-    if (n != in_flight) {
-        sv_die("bug: the display showed a frame that was not in flight");
     }
     in_flight = 0;
     shown = n;

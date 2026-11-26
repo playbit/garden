@@ -61,7 +61,7 @@ void cell_main(const struct sys_boot_info* boot) {
     memset(&m, 0, sizeof m);
     m.kind = SCENE_MSG_RING;
     m.object.tag = 1;
-    int64_t clone = cell_cap_clone(object, SYS_RIGHT_READ);
+    int64_t clone = cell_cap_clone(object, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (clone <= 0 || cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0) != 0) {
         fail("the RING message");
     }

@@ -842,6 +842,8 @@ func cellJSON(_ c: CellInfo) -> [String: Any] {
 
 func capJSON(_ c: CapInfo) -> [String: Any] {
     var out: [String: Any] = ["slot": Int(c.slot), "kind": c.kindName, "rights": rightsName(c.rights), "object": Int(c.object), "holds": Int(c.holds)]
+    if c.loan == 1 { out["loan"] = "lent" }
+    if c.loan == 2 { out["loan"] = "borrowed" }
     switch c.kind {
     case 1:
         out["bytes"] = Int(c.size)

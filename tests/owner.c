@@ -205,7 +205,7 @@ static void stranger(int64_t heap, int64_t store, int64_t peer) {
     EXPECT(p != NULL, "a space of its own");
     p[0] = BYTE;
     EXPECT(cell_commit(&mine, 1, 0) > 0, "its commit");
-    int64_t ro = cell_cap_clone(mine, SYS_RIGHT_READ);
+    int64_t ro = cell_cap_clone(mine, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(ro > 0, "a READ clone of it");
     EXPECT(cell_msg_send(peer, id, sizeof id, &ro, 1, 0) == 0, "the id and the clone to the other");
     const struct sys_event* e = cell_event_wait();

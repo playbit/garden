@@ -51,9 +51,9 @@
                         /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
                         /* no slot, every binary object in use, or as many cells of init's */
                         /* running as its table holds (apps/init.c, INIT_CELLS_MAX), */
-                        /* SYS_E_BUSY when sv refuses it so: its program keeps persistent */
-                        /* roots and a cell under the name holds its store, or the */
-                        /* replicator writes its heap or store (cell/sys.h, CELL_START) */
+                        /* SYS_E_BUSY while init reserves the desktop's records during */
+                        /* recovery, or when sv refuses a one-writer program or a space */
+                        /* the replicator is writing (cell/sys.h, CELL_START) */
 #define INIT_STOP 2     /* CELL_STOP of cell and incarnation, unless it holds a role: the  */
                         /* compositor, the gateway, the replicator, the GPU's cell or the */
                         /* source cell, or is a root's home: INIT_E_ROLE, which tells it  */

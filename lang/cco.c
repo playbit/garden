@@ -857,9 +857,19 @@ void xclone(struct emitter* em, uint32_t n, char* out) {
         snprintf(
             init,
             sizeof init,
-            "hcall(SYS_OP_CAP_CLONE, (uint64_t)%s, SYS_RIGHT_READ, 0, 0, 0, 0)",
+            "hcall(SYS_OP_CAP_CLONE, (uint64_t)%s, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE, 0, 0, 0, "
+            "0)",
             v);
         temp_init(em, t, init, out);
+        eline(em, "if (%s == SYS_E_RIGHTS) {", out);
+        em->indent++;
+        eline(
+            em,
+            "%s = hcall(SYS_OP_CAP_CLONE, (uint64_t)%s, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE, 0, "
+            "0, 0, 0);",
+            out,
+            v);
+        eclose(em);
         eline(em, "if (%s <= 0) {", out);
         em->indent++;
         emit_fail(em, "clone failed");

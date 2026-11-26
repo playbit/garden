@@ -135,13 +135,20 @@ static void branch(void) {
     int64_t up = (int64_t)e->caps[0];
     cell_event_done();
     int64_t s;
-    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    int64_t r = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &s);
     if (r <= 0) {
         fail("a branch's Channel");
     }
     struct report rep = { 0, 0, 0, 0, 0 };
     while (rep.leaves < o.leaves) {
-        int64_t ends[2] = { cell_cap_clone(s, SYS_RIGHT_SEND), cell_cap_clone(up, SYS_RIGHT_SEND) };
+        int64_t ends[2] = {
+            cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+            cell_cap_clone(up, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE)
+        };
         if (ends[0] <= 0 || ends[1] <= 0) {
             fail("the SEND clones for a leaf");
         }
@@ -193,7 +200,11 @@ static void say_result(int64_t r) {
 /* Entry 0, the root. */
 static void root(void) {
     int64_t s;
-    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    int64_t r = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &s);
     if (r <= 0) {
         fail("the root's Channel");
     }
@@ -203,7 +214,7 @@ static void root(void) {
     int64_t        refused = 0;
     struct report  all = { 0, 0, 0, 0, 0 };
     while (cells < TARGET && refused == 0) {
-        int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND);
+        int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         if (clone <= 0) {
             fail("a SEND clone for a branch");
         }

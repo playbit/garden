@@ -22,7 +22,7 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_exit(1);
     }
     rw[0] = 42;
-    int64_t rc = cell_cap_clone(mem, SYS_RIGHT_READ);
+    int64_t rc = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (rc <= 0) {
         SAY("readonly: cloning the capability failed\n");
         cell_exit(1);

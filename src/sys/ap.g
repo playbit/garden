@@ -400,15 +400,13 @@ fn main = {
   let input = go forward (try rx) (clone queue)
   var source = Source { out = try tx, inbox = inbox }
   let offer, result = channel opt Profile
-  let accountout = boot.tohome
-  let accountin = boot.home
   var h = HomeWork { }
   var recover = false
-  if let out = accountout then if let commands = accountin then if let pasteout = boot.paste then {
+  let notifyhome, records = channel arr byte
+  if let out = boot.tohome then if let commands = boot.home then if let pasteout = boot.paste then {
     recover = true
-    h.paste = Some (clone out)
-    h.replies = Some (clone out)
-    h.worker = Some (go homeaccount std.quic.Service { clone q.out } commands out (clone queue) pasteout)
+    h.paste = Some (clone notifyhome)
+    h.worker = Some (go homes channelin records std.quic.Service { clone q.out } commands out (clone queue) pasteout)
   }
   let unlocking = go unlock (try setup) offer h.paste recover
   var t = Transfer { }
@@ -424,17 +422,7 @@ fn main = {
     }
   }
   print "Garden AP profile unlocked\n"
-  if let dest = h.replies then {
-    var label = active.display
-    if active.enrolled && label.len == 0 then {
-      let digits = "0123456789abcdef"
-      for b in active.account {
-        push label digits[int b / 16]
-        push label digits[int b % 16]
-      }
-    }
-    let sent = send dest (std.account.packet std.account.STATUS 0 label)
-  }
+  if recover then { let sent = send notifyhome (copy "") }
   var failures = 0
   while true {
     while t.mode == 0 || failures >= 3 || source.epoch != epoch {
@@ -471,4 +459,47 @@ fn homeaccount q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wc
   0
 }
 
-type HomeWork = rec paste opt wchan arr byte, replies opt wchan arr byte, worker opt task int
+fn status -> arr byte = {
+  var label = active.display
+  if active.enrolled && label.len == 0 then {
+    let digits = "0123456789abcdef"
+    for b in active.account {
+      push label digits[int b / 16]
+      push label digits[int b % 16]
+    }
+  }
+  std.account.packet std.account.STATUS 0 label
+}
+
+-- The profile port and sharing session outlive the desktop. Dropping the
+-- old worker cancels pending account operations before accepting a new Home.
+fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, input rchan arr byte, output wchan arr byte, wake wchan arr byte, paste wchan arr byte -> int = {
+  var dest = output
+  var job = HomeWork { }
+  var ready = false
+  job.worker = Some (go homeaccount std.quic.Service { clone q.out } input (clone dest) (clone wake) (clone paste))
+  loop {
+    select {
+      recv bindings grant => {
+        var next = grant
+        if let tx = next.tohome then if let rx = next.home then {
+          job.worker = None
+          dest = tx
+          job.worker = Some (go homeaccount std.quic.Service { clone q.out } rx (clone dest) (clone wake) (clone paste))
+          if ready then { let sent = send dest (status ()) }
+        }
+      }
+      recv updates message => {
+        if message.len == 0 then {
+          ready = true
+          let sent = send dest (status ())
+        } else {
+          let sent = send dest message
+        }
+      }
+    }
+  }
+  0
+}
+
+type HomeWork = rec paste opt wchan arr byte, worker opt task int

@@ -147,13 +147,20 @@ int64_t cell_channel_create(
         SYS_OP_CHANNEL_CREATE, (uint64_t)(uintptr_t)endpoint1, depth, rights0, rights1, 0, 0);
 }
 
-int64_t cell_msg_send(
-    int64_t        endpoint,
-    const void*    payload,
-    uint64_t       size,
-    const int64_t* handles,
-    uint64_t       count,
-    uint32_t       flags) {
+/* The simple send/spawn entry points move each handle with all its rights. */
+static void move_handles(struct sys_attachment* out, const int64_t* handles, uint64_t count) {
+    for (uint64_t i = 0; i < count; i++) { /* callers checked SYS_MSG_CAPS */
+        out[i] = (struct sys_attachment){ (uint64_t)handles[i], SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    }
+}
+
+int64_t cell_msg_send_attached(
+    int64_t                      endpoint,
+    const void*                  payload,
+    uint64_t                     size,
+    const struct sys_attachment* handles,
+    uint64_t                     count,
+    uint32_t                     flags) {
     return hcall_flags(
         SYS_OP_MSG_SEND,
         flags,
@@ -163,6 +170,21 @@ int64_t cell_msg_send(
         count == 0 ? 0 : (uint64_t)(uintptr_t)handles,
         count,
         0);
+}
+
+int64_t cell_msg_send(
+    int64_t        endpoint,
+    const void*    payload,
+    uint64_t       size,
+    const int64_t* handles,
+    uint64_t       count,
+    uint32_t       flags) {
+    if (count > SYS_MSG_CAPS || (handles == NULL && count != 0)) {
+        return SYS_E_INVALID;
+    }
+    struct sys_attachment caps[SYS_MSG_CAPS];
+    move_handles(caps, handles, count);
+    return cell_msg_send_attached(endpoint, payload, size, caps, count, flags);
 }
 
 /* Two slots and one doorbell: sv serves them in order under its lock, so
@@ -177,6 +199,11 @@ int64_t cell_msg_send_wait(
     const int64_t* handles,
     uint64_t       count,
     uint32_t       flags) {
+    if (count > SYS_MSG_CAPS || (handles == NULL && count != 0)) {
+        return SYS_E_INVALID;
+    }
+    struct sys_attachment caps[SYS_MSG_CAPS];
+    move_handles(caps, handles, count);
     uint32_t head = ring->head;
     uint32_t tail = ring->tail;
     cell_assert(head < SYS_RING_SLOT_COUNT);
@@ -190,7 +217,7 @@ int64_t cell_msg_send_wait(
         (uint64_t)endpoint,
         (uint64_t)(uintptr_t)payload,
         size,
-        count == 0 ? 0 : (uint64_t)(uintptr_t)handles,
+        count == 0 ? 0 : (uint64_t)(uintptr_t)caps,
         count,
         0);
     ring->slots[send].flags = flags; /* before the doorbell: sv reads the slot then */
@@ -219,6 +246,21 @@ int64_t cell_cap_drop(int64_t handle) {
 
 int64_t cell_spawn(
     uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count) {
+    if (count > SYS_MSG_CAPS || (handles == NULL && count != 0)) {
+        return SYS_E_INVALID;
+    }
+    struct sys_attachment caps[SYS_MSG_CAPS];
+    move_handles(caps, handles, count);
+    return cell_spawn_attached(entry, payload, size, caps, count, NULL);
+}
+
+int64_t cell_spawn_attached(
+    uint64_t                     entry,
+    const void*                  payload,
+    uint64_t                     size,
+    const struct sys_attachment* handles,
+    uint64_t                     count,
+    const char*                  word) {
     return hcall(
         SYS_OP_SPAWN,
         entry,
@@ -226,7 +268,7 @@ int64_t cell_spawn(
         size,
         count == 0 ? 0 : (uint64_t)(uintptr_t)handles,
         count,
-        0);
+        (uint64_t)(uintptr_t)word);
 }
 
 int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how) {

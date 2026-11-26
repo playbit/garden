@@ -352,7 +352,7 @@ static void expect(const char* codes) {
 }
 
 static int64_t out_clone(void) {
-    int64_t c = cell_cap_clone(out, SYS_RIGHT_SEND);
+    int64_t c = cell_cap_clone(out, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     if (c <= 0) {
         fail("a clone of the notes' SEND end");
     }
@@ -373,9 +373,18 @@ struct pair {
 static struct pair start(char lender_mode, char borrowed_mode) {
     struct pair p;
     int64_t     lk1, cl_r, ck_r;
-    int64_t     lk0 = cell_channel_create(SYS_CHANNEL_DEPTH, BOTH, BOTH, &lk1);
-    p.to_lender = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &cl_r);
-    p.to_borrowed = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &ck_r);
+    int64_t     lk0 = cell_channel_create(
+        SYS_CHANNEL_DEPTH, BOTH | SYS_RIGHT_DELEGATE, BOTH | SYS_RIGHT_DELEGATE, &lk1);
+    p.to_lender = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &cl_r);
+    p.to_borrowed = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &ck_r);
     if (lk0 <= 0 || p.to_lender <= 0 || p.to_borrowed <= 0) {
         fail("the Channels of a pair");
     }
@@ -557,7 +566,8 @@ static uint64_t round_trips(int64_t ep, int batched, uint64_t rounds) {
 
 static int64_t echo_start(void) {
     int64_t far;
-    int64_t ep = cell_channel_create(SYS_CHANNEL_DEPTH, BOTH, BOTH, &far);
+    int64_t ep = cell_channel_create(
+        SYS_CHANNEL_DEPTH, BOTH | SYS_RIGHT_DELEGATE, BOTH | SYS_RIGHT_DELEGATE, &far);
     if (ep <= 0 || cell_spawn(1, "-", 1, &far, 1) <= 0) {
         fail("SPAWN of the echo");
     }
@@ -661,7 +671,11 @@ static void as_holder(int64_t boot_ep) {
 }
 
 static void parent(const struct sys_boot_info* boot) {
-    in = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &out);
+    in = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &out);
     if (in <= 0) {
         fail("the Channel for notes");
     }

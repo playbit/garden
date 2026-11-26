@@ -177,7 +177,11 @@ static void grow(void) {
  * whether it sent its byte before the Channel closed with it. */
 static int spawn_grow(void) {
     int64_t s;
-    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    int64_t r = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &s);
     if (r <= 0 || s <= 0) {
         fail("a Channel for entry 1");
     }

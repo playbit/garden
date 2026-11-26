@@ -223,13 +223,20 @@
 #define SYS_OBJ_SYSTEM \
     6 /* the system: READ is the inspector, WRITE changes what runs (docs/m6.md 1) */
 #define SYS_OBJ_CELL \
-    7 /* a cell SPAWN started: WRITE alone, whose drop ends the cell (docs/mailbox.md 6) */
+    7 /* a cell SPAWN started: WRITE and TRANSFER, whose drop ends the cell (docs/mailbox.md 6) */
 
 #define SYS_RIGHT_READ  0x1 /* Memory, space: the cell may read the pages */
-#define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write them; never on a clone */
+#define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write the pages */
 #define SYS_RIGHT_SEND  0x4 /* Channel endpoint: the cell may MSG_SEND on it */
 #define SYS_RIGHT_RECV  0x8 /* Channel endpoint: messages sent to it reach the */
                             /* cell: standing, or by MSG_RECV (docs/mailbox.md 4) */
+
+/* Authority over the handle itself. Only the rights explicitly requested
+ * on a clone or delivery travel with it. */
+#define SYS_RIGHT_DUPLICATE 0x10
+#define SYS_RIGHT_TRANSFER  0x20
+#define SYS_RIGHT_DELEGATE  (SYS_RIGHT_DUPLICATE | SYS_RIGHT_TRANSFER)
+#define SYS_RIGHT_SAME      0xffffffffu /* delivery with the source handle's rights */
 
 /* ---- Messages (docs/mailbox.md 3, 4, 5) ------------------------------- */
 
@@ -256,6 +263,8 @@
  * coroutine parks on at most one send (docs/mailbox.md 3; Decision 13 of
  * docs/mailbox.md 13). */
 #define SYS_SENDS_PENDING_MAX 128
+/* Concurrent claims per lender, including returns waiting for CQ room. */
+#define SYS_LOANS_MAX 32
 
 /* MSG_SEND's slot flag: succeed only if the send would complete at once,
  * else SYS_E_FULL with nothing queued (docs/mailbox.md 3). */
@@ -516,9 +525,9 @@
                                   /* record and terminates the cell. Does not return.   */
 #define SYS_OP_MEM_CREATE 5       /* a = size, a multiple of SYS_PAGE_SIZE, at     */
                                   /* most SYS_MEMORY_SIZE_MAX. result = a Memory   */
-                                  /* handle with READ and WRITE to a new object,   */
-                                  /* every byte zero; SYS_E_FULL with no free      */
-                                  /* slot, no room in the table, past the slot's   */
+                                  /* handle with READ, WRITE, DUPLICATE and        */
+                                  /* TRANSFER to a zeroed object. SYS_E_FULL with  */
+                                  /* no free slot, no room in the table, past its  */
                                   /* share of the table or of memory               */
                                   /* (SYS_OBJECTS_SHARE, SYS_MEMORY_SIZE_MAX), or  */
                                   /* with less memory left in the machine than the */
@@ -531,16 +540,16 @@
 #define SYS_OP_CHANNEL_CREATE 7   /* a = IPA of a uint64_t, b = the depth, 0 to */
                                   /* SYS_CHANNEL_DEPTH, c = endpoint 0's rights,*/
                                   /* d = endpoint 1's, each a nonzero subset of */
-                                  /* SEND and RECV. result = handle of endpoint */
-                                  /* 0; endpoint 1's handle is written at a.   */
+                                  /* SEND, RECV and optional delegation rights. */
+                                  /* Returns endpoint 0 and writes 1 at a.     */
 #define SYS_OP_MSG_SEND 8         /* a = endpoint handle (SEND), b = payload   */
                                   /* IPA, c = payload size (0..SYS_MSG_MAX),   */
-                                  /* d = IPA of a uint64_t handles[e] or 0, e  */
+                                  /* d = IPA of sys_attachment[e] or 0, e  */
                                   /* = their count, 0..SYS_MSG_CAPS; flags =   */
                                   /* SYS_MSG_NOW or 0. The payload is copied   */
-                                  /* at once; each handle leaves this cell's   */
-                                  /* table, its mappings removed, and arrives  */
-                                  /* in the receiver's with its rights; the    */
+                                  /* at once. Each attachment requires TRANSFER*/
+                                  /* and revokes the sender's mappings. The    */
+                                  /* receiver takes its delivered rights; the  */
                                   /* message queues at the peer endpoint. The  */
                                   /* handles must be distinct, valid, and      */
                                   /* neither a nor its peer, where the message */
@@ -795,17 +804,16 @@
                                   /* so that a pull pushed with a WAIT ends it;   */
                                   /* SYS_E_INVALID when they would exceed         */
                                   /* SYS_CQ_ENTRIES.                              */
-#define SYS_OP_CAP_CLONE 26       /* a = handle, b = rights, a nonzero subset of  */
-                                  /* the handle's without WRITE. result = a new   */
-                                  /* handle to the same object with those rights  */
-                                  /* and no mapping; SYS_E_RIGHTS for rights the  */
-                                  /* handle lacks or WRITE; SYS_E_FULL with no    */
-                                  /* free slot and none a step of the table can   */
-                                  /* give: past every index, or the slot's share  */
-                                  /* or the machine's room has not the step       */
-                                  /* (SYS_CAP_SLOTS; docs/mailbox.md 5).          */
+#define SYS_OP_CAP_CLONE 26       /* a = handle with DUPLICATE, b = granted rights. */
+                                  /* A nonzero subset of the handle's rights that */
+                                  /* its object kind permits for duplication.     */
+                                  /* Returns a new handle with those rights and   */
+                                  /* no mapping. SYS_E_RIGHTS for denied rights,  */
+                                  /* SYS_E_FULL if the table cannot grow and has */
+                                  /* no free slot (SYS_CAP_SLOTS, docs/mailbox.md */
+                                  /* 5).                                          */
 #define SYS_OP_SPAWN 27           /* a = the entry index, b = payload IPA, c =    */
-                                  /* its size, d = IPA of a uint64_t handles[e]   */
+                                  /* its size, d = IPA of sys_attachment[e]       */
                                   /* or 0, e = their count, as MSG_SEND's; f = 0, */
                                   /* or the IPA of a word, SYS_SPAWN_WORD_MAX     */
                                   /* bytes holding its NUL, in RAM's first GiB,   */
@@ -821,7 +829,7 @@
                                   /* name and the word, so that no name reaches   */
                                   /* it but this chain of words (docs/mailbox.md  */
                                   /* 6). Its first event the message. result = a  */
-                                  /* Cell handle, WRITE, whose drop ends the      */
+                                  /* Cell handle with WRITE and TRANSFER; its drop ends the      */
                                   /* cell; SYS_E_FULL with no free slot, object   */
                                   /* or handle slot, or a host that refuses the   */
                                   /* cell a thread, its RAM or a VM, the handles  */
@@ -1300,6 +1308,18 @@ struct sys_display_info {
     uint64_t frame_ns;  /* when it was shown, CLOCK_MONOTONIC */
 };
 
+    /* A capability attached to MSG_SEND or SPAWN. The delivered rights must
+     * include object access. SAME preserves access; a loan always strips
+     * TRANSFER and DUPLICATE. */
+    #define SYS_CAP_MOVE 0
+    #define SYS_CAP_LEND 1
+struct sys_attachment {
+    uint64_t handle;
+    uint32_t rights;
+    uint32_t disposition;
+};
+_Static_assert(sizeof(struct sys_attachment) == 16, "a handle and two 32-bit fields");
+
 /* A capability's place in a message, where the language lays out an opt
  * of a handle (docs/lang.md 3, "Messages are flat"), so that a program in
  * the language receives the message as a record: the tag, 1 when the
@@ -1489,8 +1509,11 @@ struct sys_inspect_cap { /* 48 bytes */
     uint32_t holds;      /* the capabilities naming the object: in every cell's table, in */
                          /* transit inside messages, and sv's own, one of which is the  */
                          /* binary's for every cell that runs from a Memory object      */
-    uint32_t reserved;   /* 0 */
+    uint32_t loan;       /* SYS_INSPECT_LENT, SYS_INSPECT_BORROWED, or 0 */
 };
+
+    #define SYS_INSPECT_LENT     1
+    #define SYS_INSPECT_BORROWED 2
 
 struct sys_inspect_display { /* 32 bytes */
     uint32_t w, h;           /* the display's mode, in pixels */
@@ -1566,6 +1589,8 @@ struct sys_event {
                                   /* STARTED not yet on the CQ is folded into it, and   */
                                   /* one not yet on the CQ when the handle moves goes   */
                                   /* with it to its next holder (docs/mailbox.md 6)     */
+
+    #define SYS_EVENT_RETURNED 10 /* endpoint is the lender's original handle, size 0 */
 
 /* SYS_EVENT_ENDED's payload. */
 struct sys_ended {

@@ -103,7 +103,7 @@ void cell_main(const struct sys_boot_info* boot) {
     for (uint64_t i = 0; i < MEM_SIZE / sizeof(uint64_t); i++) {
         p[i] = pattern(i);
     }
-    int64_t ro = cell_cap_clone(mem, SYS_RIGHT_READ);
+    int64_t ro = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (ro <= 0) {
         fail("CAP_CLONE");
     }

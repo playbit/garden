@@ -262,7 +262,7 @@ void cell_main(const struct sys_boot_info* boot) {
 
     /* A READ-only capability to the heap, as another cell would get it:
      * it cannot commit. */
-    int64_t ro = cell_cap_clone(heap, SYS_RIGHT_READ);
+    int64_t ro = cell_cap_clone(heap, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     cell_assert(ro > 0);
     cell_assert(cell_commit(&ro, 1, 0) == SYS_E_RIGHTS);
     SAY("board: ");

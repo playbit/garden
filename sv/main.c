@@ -422,7 +422,7 @@ static void sv_send_caps(
 
 static void sv_send(
     uint32_t endpoint, const struct sys_boot_message* m, uint32_t object, uint32_t rights) {
-    struct msg_cap cap = { .object = object, .rights = rights };
+    struct msg_cap cap = { .object = object, .rights = rights | SYS_RIGHT_DELEGATE };
     sv_send_caps(endpoint, m, &cap, object == UINT32_MAX ? 0 : 1);
 }
 
@@ -537,14 +537,18 @@ static void give_line(void) {
  * Put the capability beside SYSTEM to keep every boot within 16 messages. */
 static void give_system(uint32_t ep, uint32_t object, int network) {
     struct sys_boot_message msg = { .kind = SYS_BOOT_SYSTEM };
-    struct msg_cap caps[2] = { { .object = object, .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE } };
+    struct msg_cap          caps[2] = {
+        { .object = object, .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE }
+    };
     if (network) {
         uint32_t device;
         uint32_t cell;
         object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &device, &cell);
         sv_holds(device);
         udp_open(cell, device);
-        caps[1] = (struct msg_cap){ .object = cell, .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV };
+        caps[1] = (struct msg_cap){
+            .object = cell, .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE
+        };
     }
     sv_send_caps(ep, &msg, caps, network ? 2 : 1);
 }
@@ -569,7 +573,7 @@ static void give_init(
     uint32_t b1;
     object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &b0, &b1);
     sv_holds(b0); /* the far end is sv's for the run (docs/mailbox.md 1) */
-    int64_t h = cell_cap_give(c, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    int64_t h = cell_cap_give(c, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     if (h < 0) {
         sv_die("no room for init's boot endpoint");
     }
@@ -2418,8 +2422,10 @@ static void boot_bare(
     uint32_t e0;
     uint32_t e1;
     object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &e0, &e1);
-    int64_t h0 = cell_cap_give(sv_cell(0), e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    int64_t h1 = cell_cap_give(sv_cell(1), e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    int64_t h0 = cell_cap_give(
+        sv_cell(0), e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+    int64_t h1 = cell_cap_give(
+        sv_cell(1), e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     if (h0 < 0 || h1 < 0) {
         sv_die("no room for the boot channel capabilities");
     }

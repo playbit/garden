@@ -98,7 +98,8 @@ static void check(const uint8_t* p, uint64_t last, const char* where) {
  * block the thousand commits spread over the extents its revision names;
  * then the whole store, read and checked. */
 static void snapshot_check(uint64_t last) {
-    int64_t h = cell_cap_clone(cell_store_handle(), SYS_RIGHT_READ); /* no owner: sv's */
+    int64_t h = cell_cap_clone(
+        cell_store_handle(), SYS_RIGHT_READ | SYS_RIGHT_DELEGATE); /* no owner: sv's */
     EXPECT(h > 0, "a handle of the store of its own");
     uint64_t va = cell_space_reserve(h, BLOCKS);
     uint64_t t0 = cell_ticks();
@@ -109,7 +110,7 @@ static void snapshot_check(uint64_t last) {
     put_u64(us);
     SAY(" us\n");
     EXPECT(cell_space_close(h) == 0, "the snapshot of block 0 closes");
-    h = cell_cap_clone(cell_store_handle(), SYS_RIGHT_READ);
+    h = cell_cap_clone(cell_store_handle(), SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(h > 0, "a handle of the store of its own again");
     va = cell_space_reserve(h, BLOCKS);
     EXPECT(va != 0 && cell_space_snapshot_at(h, 0, BLOCKS, va, NULL) == 0, "the snapshot maps");

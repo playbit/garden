@@ -108,7 +108,7 @@ static void counter(void) {
     struct sys_mem_info info;
     volatile uint64_t*  count = cell_mem_map(mem, &info);
     EXPECT(count != NULL, "its map");
-    int64_t clone = cell_cap_clone(mem, SYS_RIGHT_READ);
+    int64_t clone = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(clone > 0, "a READ clone of it");
     EXPECT(cell_msg_send(out, NULL, 0, &clone, 1, 0) == 0, "the clone sent");
     for (;;) {
@@ -157,7 +157,8 @@ static void lender(void) {
         memcpy(&q, e->payload, sizeof q);
         cell_event_done();
         int64_t rs;
-        int64_t rr = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &rs);
+        int64_t rr = cell_channel_create(
+            1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &rs);
         EXPECT(rr > 0, "a Channel for the answer");
         EXPECT(cell_msg_send_wait(caps[1], &q, sizeof q, &rs, 1, 0) == 0, "the request passed on");
         e = cell_event_wait();
@@ -242,7 +243,7 @@ static int no_message(void) {
 }
 
 static int64_t send_clone(int64_t end) {
-    int64_t clone = cell_cap_clone(end, SYS_RIGHT_SEND);
+    int64_t clone = cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(clone > 0, "a SEND clone");
     return clone;
 }
@@ -256,7 +257,8 @@ static void refusals(int64_t cell, int64_t rep_r, int64_t rep_s) {
     EXPECT(hcall(SYS_OP_CELL_PAUSE, (uint64_t)cell, 0, SYS_PAUSE, 1, 0, 0) == SYS_E_INVALID, "d");
     /* The cell itself, through its own Cell handle. */
     int64_t ss;
-    int64_t sr = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &ss);
+    int64_t sr = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &ss);
     EXPECT(sr > 0, "a Channel to the cell that pauses itself");
     int64_t caps[2] = { send_clone(rep_s), ss };
     int64_t s = cell_spawn(5, NULL, 0, caps, 2);
@@ -283,12 +285,17 @@ static void refusals(int64_t cell, int64_t rep_r, int64_t rep_s) {
 
 static void parent(void) {
     int64_t rep_s;
-    int64_t rep_r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &rep_s);
+    int64_t rep_r = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &rep_s);
     EXPECT(rep_r > 0, "the report Channel");
 
     /* The middle and its counter. */
     int64_t kc_s;
-    int64_t kc_r = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &kc_s);
+    int64_t kc_r = cell_channel_create(
+        1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &kc_s);
     EXPECT(kc_r > 0, "the counter's Channel");
     int64_t mcaps[2] = { kc_s, send_clone(rep_s) };
     int64_t mid = cell_spawn(1, NULL, 0, mcaps, 2);
@@ -343,13 +350,21 @@ static void parent(void) {
 
     /* The worker, paused in WAIT, and three requests. */
     int64_t in_r;
-    int64_t in_s = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &in_r);
+    int64_t in_s = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &in_r);
     EXPECT(in_s > 0, "the worker's Channel");
     int64_t bcaps[2] = { in_r, send_clone(rep_s) };
     int64_t b = cell_spawn(3, NULL, 0, bcaps, 2);
     EXPECT(b > 0, "SPAWN of the worker");
     int64_t rs;
-    int64_t rr = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &rs);
+    int64_t rr = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &rs);
     EXPECT(rr > 0, "the answers' Channel");
     spin(50); /* the worker is in WAIT */
     EXPECT(cell_pause(b, 0, SYS_PAUSE) == 0, "the worker paused");
@@ -381,7 +396,11 @@ static void parent(void) {
 
     /* The lender, whose doorbell lends the worker its thread. */
     int64_t go_r;
-    int64_t go_s = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &go_r);
+    int64_t go_s = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &go_r);
     EXPECT(go_s > 0, "the lender's Channel");
     int64_t lcaps[3] = { go_r, send_clone(in_s), send_clone(rep_s) };
     int64_t l = cell_spawn(4, NULL, 0, lcaps, 3);

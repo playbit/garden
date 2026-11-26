@@ -56,9 +56,11 @@ static void invalid_receiver(void) {
 
 static void send_to_invalid_receiver(void) {
     int64_t                  mem = cell_mem_create(SYS_PAGE_SIZE);
-    int64_t                  read = cell_cap_clone(mem, SYS_RIGHT_READ);
+    int64_t                  read = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     volatile const uint32_t* ready = cell_mem_map(read, NULL);
-    int64_t recv, send = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &recv);
+    int64_t                  recv,
+        send = cell_channel_create(
+            1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &recv);
     check(ready != NULL && send > 0);
     int64_t caps[] = { mem, recv };
     int64_t child = cell_spawn(6, NULL, 0, caps, 2);
@@ -114,10 +116,13 @@ void cell_main(const struct sys_boot_info* boot) {
     check(boot->entry == 0);
     int64_t command = cell_mem_create(SYS_PAGE_SIZE), status = cell_mem_create(SYS_PAGE_SIZE);
     volatile uint64_t* go = cell_mem_map(command, NULL);
-    volatile uint64_t* changed = cell_mem_map(cell_cap_clone(status, SYS_RIGHT_READ), NULL);
-    int64_t            send, recv = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &send);
+    volatile uint64_t* changed = cell_mem_map(
+        cell_cap_clone(status, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE), NULL);
+    int64_t send,
+        recv = cell_channel_create(
+            1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &send);
     check(go != NULL && changed != NULL && recv > 0);
-    int64_t caps[] = { cell_cap_clone(command, SYS_RIGHT_READ), status, send };
+    int64_t caps[] = { cell_cap_clone(command, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE), status, send };
     cell_msg_recv(recv, 1);
     int64_t waiting = cell_spawn(1, NULL, 0, caps, 3);
     check(waiting > 0);

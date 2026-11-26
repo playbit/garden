@@ -92,8 +92,10 @@ static void said(const char* what, uint64_t rounds, uint64_t ns) {
 static int parked(void) {
     int64_t a1;
     int64_t b1;
-    int64_t a0 = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &a1);
-    int64_t b0 = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &b1);
+    int64_t a0 = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &a1);
+    int64_t b0 = cell_channel_create(
+        1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &b1);
     int64_t m1 = cell_mem_create(4 * 1024 * 1024);
     int64_t m2 = cell_mem_create(4 * 1024 * 1024);
     if (a0 <= 0 || b0 <= 0 || m1 <= 0 || m2 <= 0) {
@@ -114,12 +116,16 @@ static int parked(void) {
  * when it did what it was to do, and its Cell handle is dropped. */
 static void spawned(uint64_t entry, uint64_t rounds) {
     int64_t send;
-    int64_t recv = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &send);
+    int64_t recv = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        &send);
     if (recv <= 0) {
         fail("CHANNEL_CREATE refused", 0);
     }
     for (uint64_t i = 0; i < rounds; i++) {
-        int64_t gift = cell_cap_clone(send, SYS_RIGHT_SEND);
+        int64_t gift = cell_cap_clone(send, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         if (gift <= 0) {
             fail("CAP_CLONE refused", i);
         }
@@ -173,7 +179,8 @@ void cell_main(const struct sys_boot_info* boot) {
     t0 = clock_ns();
     for (uint64_t i = 0; i < 2000; i++) {
         int64_t b;
-        int64_t a = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &b);
+        int64_t a = cell_channel_create(
+            1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &b);
         if (a <= 0 || cell_cap_drop(a) != 0 || cell_cap_drop(b) != 0) {
             fail("CHANNEL_CREATE or a CAP_DROP refused", i);
         }

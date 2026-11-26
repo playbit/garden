@@ -103,7 +103,7 @@ static void answer_send(uint32_t kind, int64_t status) {
     struct source_reply a = { .kind = kind, .bytes = answered, .status = status };
     int64_t             clone = 0;
     if (!answers_sent) {
-        clone = cell_cap_clone(answers_mem, SYS_RIGHT_READ);
+        clone = cell_cap_clone(answers_mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         if (clone < 0) {
             fail("CAP_CLONE of the reply object");
         }

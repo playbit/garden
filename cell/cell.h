@@ -76,7 +76,7 @@ int64_t cell_display_present(int64_t handle, uint32_t buffer);
 /* Channels (docs/mailbox.md), each one hcall unless said; results as
  * cell/sys.h says. cell_channel_create: a Channel of depth 0 to
  * SYS_CHANNEL_DEPTH, endpoint 0's handle with rights0, endpoint 1's with
- * rights1 at *endpoint1, each a nonzero subset of SEND and RECV.
+ * rights1 at *endpoint1. Each needs SEND or RECV and may add delegation.
  * cell_msg_send: size payload bytes and count handles (in RAM, at most
  * SYS_MSG_CAPS, distinct, none the endpoint) to the peer of endpoint;
  * the handles leave this cell for the receiver's; flags SYS_MSG_NOW or 0;
@@ -86,10 +86,24 @@ int64_t cell_display_present(int64_t handle, uint32_t buffer);
  * from which it is counted there; pushed, not rung, so that the next
  * cell_wait flushes it in the same doorbell and finds what it let in.
  * cell_cap_clone: a second handle to the same object with rights, a
- * nonzero subset of the handle's without WRITE. cell_cap_drop: retires
+ * subset allowed by the object kind. Requires DUPLICATE. cell_cap_drop: retires
  * the handle, its mappings with it; the last SEND or RECV on an endpoint
  * closes its direction, and a Cell's drop ends the cell. */
 int64_t cell_channel_create(uint64_t depth, uint32_t rights0, uint32_t rights1, int64_t* endpoint1);
+int64_t cell_msg_send_attached(
+    int64_t                      endpoint,
+    const void*                  payload,
+    uint64_t                     size,
+    const struct sys_attachment* caps,
+    uint64_t                     count,
+    uint32_t                     flags);
+int64_t cell_spawn_attached(
+    uint64_t                     entry,
+    const void*                  payload,
+    uint64_t                     size,
+    const struct sys_attachment* caps,
+    uint64_t                     count,
+    const char*                  word);
 int64_t cell_msg_send(
     int64_t        endpoint,
     const void*    payload,

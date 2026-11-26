@@ -439,12 +439,12 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
         }
         case GPU_WIRE: return garden_gpu_wire(f->stream, payload, f->size);
         case GPU_CLOSE:
-            if (f->size != 0) {
+            if (f->size != 0 || f->stream > GPU_STREAMS_MAX) {
                 return GPU_BAD;
             }
             vsync_clear(s, f->stream);
             garden_gpu_close(f->stream);
-            return 0;
+            return emit_frame(s, f, NULL);
         case GPU_VSYNC: {
             if (f->size != 0) {
                 return GPU_BAD;

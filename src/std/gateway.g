@@ -110,7 +110,7 @@ type Cap = rec
   mapped u64,
   peer int,
   holds u32,
-  reserved u32
+  loan u32
 
 -- struct sys_inspect_space: a space of the store.
 type Space = rec

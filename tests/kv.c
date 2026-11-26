@@ -236,7 +236,7 @@ static void refusals(void) {
 /* The same space through a capability without WRITE, a clone of the
  * handle: reads work, a writer is refused. */
 static void readonly(int64_t handle) {
-    int64_t ro = cell_cap_clone(handle, SYS_RIGHT_READ);
+    int64_t ro = cell_cap_clone(handle, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     EXPECT(ro > 0, "the READ-only clone");
     EXPECT(cell_kv_open(ro, &ro_store) == 0, "the store opens through READ");
     EXPECT(kv_begin_write(&ro_store, 0) == KV_E_READONLY, "no writer without WRITE");
