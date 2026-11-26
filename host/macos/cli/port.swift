@@ -972,7 +972,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let w: UInt32, h: UInt32
     let visX: Int32, visY: Int32, visW: UInt32, visH: UInt32
     let scrollX: Int32, scrollY: Int32
-    let color: UInt32
+    let color: UInt64
     let flags: UInt32
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
     let text: String
@@ -989,7 +989,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         var line = String(repeating: "  ", count: Int(depth)) + "cell/\(cell)/node/\(id) \(kindName) at \(x),\(y)"
         if w != 0 || h != 0 { line += " \(w)x\(h)" }
         line += visW != 0 && visH != 0 ? " visible \(visX),\(visY) \(visW)x\(visH)" : shown ? " not visible" : " not shown"
-        if kind == 2 || kind == 4 { line += " color \(String(format: "%08x", color))" }
+        if kind == 2 || kind == 4 { line += " color \(String(format: "%016llx", color))" }
         if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(scrollX),\(scrollY)" }
         if kind == 4 { line += " \"" + text + "\"" }
         if kind == 5 { line += " shows cell \(shows)" }
@@ -1020,18 +1020,20 @@ func tree(_ c: Connection) throws -> Tree {
                             underCell: u32(h[52..<56]), underNode: u32(h[56..<60]), focusCell: u32(h[60..<64]), focusNode: u32(h[64..<68]),
                             grabCell: u32(h[68..<72]), grabNode: u32(h[72..<76]), writeUs: u32(h[76..<80]))
     var nodes: [TreeNode] = []
-    for r in records where r.type == AGENT_NODE && r.payload.count == 416 {
+    for r in records where r.type == AGENT_NODE {
         let p = r.payload
+        guard p.count == 424 else { throw Failure("unsupported tree node of \(p.count) bytes (expected 424)") }
         // struct scene_node at 48: id 0, parent 4, kind 8, order 12, x 16, y 20, w 24, h 28, color 32,
-        // flags 36, duration 40, easing 44, scroll 48 and 52, src 56 to 72, text_size 72, cell 76; the text at 160
-        let textSize = Int(u32(p[120..<124]))
+        // flags 40, text_size 76, cell 80; the text after the 120-byte node at 168
+        let textSize = Int(u32(p[124..<128]))
         nodes.append(TreeNode(cell: u32(p[0..<4]), tile: u32(p[4..<8]), id: u32(p[48..<52]), kind: u32(p[56..<60]), depth: u32(p[32..<36]),
                               x: i32(p[8..<12]), y: i32(p[12..<16]), w: u32(p[72..<76]), h: u32(p[76..<80]),
                               visX: i32(p[16..<20]), visY: i32(p[20..<24]), visW: u32(p[24..<28]), visH: u32(p[28..<32]),
-                              scrollX: i32(p[36..<40]), scrollY: i32(p[40..<44]), color: u32(p[80..<84]), flags: u32(p[84..<88]),
-                              shows: u32(p[124..<128]),
-                              text: String(decoding: p[160..<(160 + min(textSize, 256))], as: UTF8.self)))
+                              scrollX: i32(p[36..<40]), scrollY: i32(p[40..<44]), color: u64(p[80..<88]), flags: u32(p[88..<92]),
+                              shows: u32(p[128..<132]),
+                              text: String(decoding: p[168..<(168 + min(textSize, 256))], as: UTF8.self)))
     }
+    guard nodes.count == result, nodes.count == header.count else { throw Failure("tree node count differs from the reported count") }
     return Tree(header: header, nodes: nodes, count: result, us: (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }
 

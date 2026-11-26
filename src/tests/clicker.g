@@ -61,10 +61,10 @@ const RECTS int = 12
 const FIRST_RECT u32 = 10
 const BACKGROUND_ID u32 = 1
 const LINE_ID u32 = 2
-const BACKGROUND u32 = 0xFF202428
-const OFF u32 = 0xFF505860
-const ON u32 = 0xFF40C080
-const WHITE u32 = 0xFFFFFFFF
+const BACKGROUND u64 = 0x3C002556247D23B0
+const OFF u64 = 0x3C002F5B2E352D55
+const ON u64 = 0x3C00338A38173058
+const WHITE u64 = 0x3C003C003C003C00
 
 global on arr RECTS bool
 global pointers int

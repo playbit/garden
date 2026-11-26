@@ -9,6 +9,7 @@ import re
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -109,14 +110,14 @@ def run(host):
         click(instance, "Sign in")
 
     def play(shot):
-        x, y = find(friend, r'node/10 rect at [^\n]*?' + visible + r'ff505860', timeout=120)
+        x, y = find(friend, r'node/10 rect at [^\n]*?' + visible + r'3c002f5b2e352d55', timeout=120)
         cli(friend, "input", f"move {x} {y}", "down left", "up left")
         find(friend, r'text at [^\n]*?' + visible + r'\w+ "clicked: 10 at \+\d+ ms"', timeout=3)
         tree = cli(friend, "tree")
         assert f"color {colour.lower()}" in tree
         assert f'"source-{short_hash}"' in tree
         cli(friend, "shot", "-f", str(private / shot))
-        print(f"{shot}: rectangle 10 turned #{colour[2:]}", flush=True)
+        print(f"{shot}: rectangle 10 has linear P3 color {colour}", flush=True)
 
     try:
         for actor in ("alice", "bob"):
@@ -138,9 +139,11 @@ def run(host):
                 shutil.copy(pong.REPO / "src" / file, tree / file)
             pong.src(instance, "import", str(tree))
         original = pong.src(friend, "log", "main")
-        colour = f"FF{192 + secrets.randbelow(64):02X}{32 + secrets.randbelow(64):02X}{96 + secrets.randbelow(80):02X}"
+        rgb = ((192 + secrets.randbelow(64)) / 255, (32 + secrets.randbelow(64)) / 255,
+               (96 + secrets.randbelow(80)) / 255)
+        colour = f"{int.from_bytes(struct.pack('<4e', *rgb, 1.0), 'little'):016X}"
         pong.src(author, "open", "main", "edit")
-        pong.src(author, "put", "edit", "tests.clicker", text=f"const ON u32 = 0x{colour}\n")
+        pong.src(author, "put", "edit", "tests.clicker", text=f"const ON u64 = 0x{colour}\n")
         pong.src(author, "commit", "edit", "Change clicked rectangles")
         root = pong.src(author, "hash", "main", "tests.clicker.main").split()[0]
         binary = pong.BUILD / "pins" / root / "program.g.bin"
@@ -150,7 +153,7 @@ def run(host):
         # Move main after the Share click, while its hash is waiting for sign-in.
         label(author, "Email")
         pong.src(author, "open", "main", "later")
-        pong.src(author, "put", "later", "tests.clicker", text="const ON u32 = 0xFF000000\n")
+        pong.src(author, "put", "later", "tests.clicker", text="const ON u64 = 0x3C00000000000000\n")
         pong.src(author, "commit", "later", "Change the author branch again")
         signin(author, "alice")
         find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied to the Mac clipboard\.')

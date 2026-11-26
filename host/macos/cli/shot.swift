@@ -5,17 +5,10 @@
 // read through the gateway: sv copies the rows out of the Display's
 // buffer in one INSPECT, so every row is of one frame, and the gateway
 // hands them over a record at a time (cell/agent.h, AGENT_SHOT and
-// AGENT_ROWS). The bytes are the buffer's own, XRGB8888. On a window's
-// WebGPU surface the compositor presents nothing on the Display, and the
-// shot is of the picture it keeps instead, taken when the scene comes to
-// rest (cell/scene.h, "The picture"), with the same bytes.
-//
-// As a picture it is a PNG of those values and nothing else: 8 bits a
-// channel, no gamma, no colour profile, no rendering intent, written here
-// and not through ImageIO, which would tag the file with a colour space
-// and may convert to it. A reader that honours profiles then has none to
-// honour, and one that reads the file's bytes gets the display's.
-//
+// AGENT_ROWS). The compositor publishes a premultiplied, linear Display P3
+// RGBA16Float snapshot at one pixel per scene unit. A memory Display
+// without a compositor picture supplies XRGB8888. TIFF copies the native
+// floating-point samples. PNG and the text legend show SDR sRGB values.
 // As text it is one character a pixel with a legend of the colours, for
 // the small rectangle whose exact values are the question: a line's
 // colour, a box's size, the column a stripe starts in. A picture cannot
@@ -23,22 +16,48 @@
 // all, so the text has limits, and its refusals name the picture.
 import Compression
 import Foundation
+import CoreGraphics
+import ImageIO
 
 let AGENT_SHOT: UInt32 = 20, AGENT_ROWS: UInt32 = 21, AGENT_SHOT_TAKEN: UInt32 = 113, AGENT_PIXELS: UInt32 = 114
-let shotMax = 0x1000000 // AGENT_SHOT_MAX: a shot's bytes at most
+let shotPixelsMax = 0x400000 // AGENT_SHOT_PIXELS_MAX
+
+enum ShotFormat: UInt32 {
+    case xrgb8888 = 1
+    case rgba16Float = 2
+    var bytesPerPixel: Int { self == .rgba16Float ? 8 : 4 }
+}
 
 struct Shot {
     let displayW: Int, displayH: Int
     let frame: UInt64 // the frame it is of, from 1
     let latest: UInt64 // the frame the desktop is at: frame, or later for a picture of the last rest
     let x: Int, y: Int, w: Int, h: Int
-    let pixels: [UInt8] // w * h * 4, rows from the top: B, G, R, X
+    let format: ShotFormat
+    let pixels: [UInt8] // tightly packed rows, top to bottom
     let us: UInt64
 
     // A pixel's colour, 0xRRGGBB.
     func color(_ px: Int, _ py: Int) -> UInt32 {
-        let i = (py * w + px) * 4
-        return UInt32(pixels[i + 2]) << 16 | UInt32(pixels[i + 1]) << 8 | UInt32(pixels[i])
+        let i = (py * w + px) * format.bytesPerPixel
+        if format == .xrgb8888 {
+            return UInt32(pixels[i + 2]) << 16 | UInt32(pixels[i + 1]) << 8 | UInt32(pixels[i])
+        }
+        func component(_ offset: Int) -> Float {
+            let j = i + offset
+            return Float(Float16(bitPattern: UInt16(pixels[j]) | UInt16(pixels[j + 1]) << 8))
+        }
+        // Match the compositor's SDR output. Associated RGB is the scene over black.
+        func encode(_ v: Float) -> UInt32 {
+            guard v > 0 else { return 0 }
+            if v >= 1 { return 255 }
+            let s = v <= 0.0031308 ? 12.92 * v : 1.055 * powf(v, 1 / 2.4) - 0.055
+            return UInt32((s * 255).rounded(.toNearestOrEven))
+        }
+        let r = component(0), g = component(2), b = component(4)
+        return encode(1.22494018 * r - 0.22494018 * g) << 16
+            | encode(-0.04205695 * r + 1.04205695 * g) << 8
+            | encode(-0.01963755 * r - 0.07863605 * g + 1.09827360 * b)
     }
     // What a picture behind the desktop is: of the last rest. The desktop
     // was in motion while it was waited for, or its display sleeps, when
@@ -89,16 +108,17 @@ func shotOnce(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?, _ star
     var (records, result) = try request(c, AGENT_SHOT, payload)
     while DispatchTime.now().uptimeNanoseconds < deadline { // Bound: half a second
         let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload
-        let behind = result > 0 && (t.map { $0.count == 48 && (u64($0[40..<48]) == 0 || u64($0[40..<48]) > u64($0[8..<16])) } ?? false)
+        let behind = result > 0 && (t.map { $0.count == 56 && (u64($0[40..<48]) == 0 || u64($0[40..<48]) > u64($0[8..<16])) } ?? false)
         if result != -7 && !behind { break }
         usleep(10_000)
         (records, result) = try request(c, AGENT_SHOT, payload)
     }
     if result == -1 { throw Failure("the rectangle \(r.w)x\(r.h) at \(r.x),\(r.y) is not within the display, or the picture is not cell/scene.h's") }
-    if result == -5 { throw Failure("the rectangle is more than a shot holds, 16 MiB of pixels: take a part of it") }
+    if result == -5 { throw Failure("the rectangle is more than a shot holds, 4 Mi pixels: take a part of it") }
     if result == -7 { throw Failure("the picture was being written, or did not hold the rectangle and was behind the desktop, whenever it was asked for, for half a second") }
     if result < 0 { throw Failure("sv refused: \(result)") }
-    guard let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload, t.count == 48 else { throw Failure("no SHOT_TAKEN", lost: true) }
+    guard let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload, t.count == 56,
+          let format = ShotFormat(rawValue: u32(t[48..<52])) else { throw Failure("no SHOT_TAKEN", lost: true) }
     let frame = u64(t[8..<16]), latest = u64(t[40..<48])
     if result == 0 || frame == 0 { throw Failure("nothing was presented on the display yet: no cell holds it, or its holder has not drawn") }
     let x = Int(t[32]) | Int(t[33]) << 8, y = Int(t[34]) | Int(t[35]) << 8
@@ -107,25 +127,26 @@ func shotOnce(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?, _ star
     // What the gateway says it took is checked before it sizes anything:
     // the rows DONE counted, within the display, no more than a shot holds,
     // and the rectangle asked for when one was.
-    if Int64(h) != result || w == 0 || x + w > displayW || y + h > displayH || w * h * 4 > shotMax
+    if Int64(h) != result || w == 0 || x + w > displayW || y + h > displayH || w * h > shotPixelsMax
         || (rect != nil && (x != r.x || y != r.y || w != r.w || h != r.h)) {
         throw Failure("a SHOT_TAKEN of \(w)x\(h) at \(x),\(y) for \(result) rows of a display of \(displayW)x\(displayH)", lost: true)
     }
     var pixels: [UInt8] = []
-    pixels.reserveCapacity(w * h * 4)
-    let step = max(1, AGENT_RECORD_MAX / (w * 4))
+    let rowBytes = w * format.bytesPerPixel
+    pixels.reserveCapacity(rowBytes * h)
+    let step = max(1, AGENT_RECORD_MAX / rowBytes)
     var first = 0
     while first < h { // Bound: the shot's rows
         let rows = min(step, h - first)
         let (got, n) = try request(c, AGENT_ROWS, le32(UInt32(first)) + le32(UInt32(rows)))
         if n == SYS_E_BUSY { return nil }
-        guard n == Int64(rows), let p = got.first(where: { $0.type == AGENT_PIXELS })?.payload, p.count == rows * w * 4 else {
+        guard n == Int64(rows), let p = got.first(where: { $0.type == AGENT_PIXELS })?.payload, p.count == rows * rowBytes else {
             throw Failure("rows \(first) to \(first + rows) of the shot did not come: \(n)", lost: true)
         }
         pixels += p
         first += rows
     }
-    return Shot(displayW: displayW, displayH: displayH, frame: frame, latest: latest, x: x, y: y, w: w, h: h, pixels: pixels,
+    return Shot(displayW: displayW, displayH: displayH, frame: frame, latest: latest, x: x, y: y, w: w, h: h, format: format, pixels: pixels,
                 us: (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }
 
@@ -166,7 +187,7 @@ func zlibStream(_ bytes: [UInt8]) throws -> [UInt8] {
 }
 
 // The shot as a PNG, each of its pixels scale by scale of the picture's:
-// truecolour, 8 bits, the three chunks a PNG must have and no other.
+// truecolour, 8 bits per channel in sRGB.
 func png(_ s: Shot, scale: Int) throws -> [UInt8] {
     let w = s.w * scale, h = s.h * scale
     var raw: [UInt8] = []
@@ -175,8 +196,9 @@ func png(_ s: Shot, scale: Int) throws -> [UInt8] {
         var row: [UInt8] = [0] // the filter: none
         row.reserveCapacity(1 + w * 3)
         for x in 0..<s.w {
-            let i = (y * s.w + x) * 4
-            for _ in 0..<scale { row += [s.pixels[i + 2], s.pixels[i + 1], s.pixels[i]] }
+            let rgb = s.color(x, y)
+            let r = UInt8(rgb >> 16), g = UInt8(truncatingIfNeeded: rgb >> 8), b = UInt8(truncatingIfNeeded: rgb)
+            for _ in 0..<scale { row.append(r); row.append(g); row.append(b) }
         }
         for _ in 0..<scale { raw += row }
     }
@@ -186,7 +208,33 @@ func png(_ s: Shot, scale: Int) throws -> [UInt8] {
     }
     return [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
         + chunk("IHDR", be32(UInt32(w)) + be32(UInt32(h)) + [8, 2, 0, 0, 0])
-        + chunk("IDAT", try zlibStream(raw)) + chunk("IEND", [])
+        + chunk("sRGB", [0]) + chunk("IDAT", try zlibStream(raw)) + chunk("IEND", [])
+}
+
+// ImageIO accepts the framebuffer's associated RGBA half words directly.
+func tiff(_ s: Shot) throws -> [UInt8] {
+    guard s.format == .rgba16Float else {
+        throw Failure("HDR capture is unavailable for a framebuffer-only source")
+    }
+    let flags: CGBitmapInfo = [.floatComponents, .byteOrder16Little,
+                                CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)]
+    let out = NSMutableData()
+    guard let space = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3),
+          let provider = CGDataProvider(data: Data(s.pixels) as CFData),
+          let image = CGImage(width: s.w, height: s.h, bitsPerComponent: 16, bitsPerPixel: 64,
+                              bytesPerRow: s.w * 8, space: space, bitmapInfo: flags, provider: provider,
+                              decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+          let dest = CGImageDestinationCreateWithData(out, "public.tiff" as CFString, 1, nil)
+    else { throw Failure("could not create an RGBA16Float TIFF") }
+    let options: [CFString: Any] = [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFCompression: 1]]
+    CGImageDestinationAddImage(dest, image, options as CFDictionary)
+    guard CGImageDestinationFinalize(dest) else { throw Failure("could not encode the RGBA16Float TIFF") }
+    return [UInt8](out as Data)
+}
+
+func isTIFF(_ path: String) -> Bool {
+    let ext = (path as NSString).pathExtension.lowercased()
+    return ext == "tif" || ext == "tiff"
 }
 
 // The pictures' directory: the repository's, a path relative to it, or by
@@ -206,21 +254,21 @@ func shotPath(_ instance: String, _ s: Shot) -> String {
 }
 
 // The file of a picture an agent asked to be kept under a name of its
-// own, to compare with another: <shots>/<name>.png, the name letters,
-// digits, ".", "_" and "-", so that it names a file there and nowhere else.
+// own. A TIFF extension requests native samples. PNG is the default.
 func savedShotPath(_ name: String) throws -> String {
     let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
     if name.isEmpty || name.count > 64 || name.hasPrefix(".") || !name.allSatisfy({ allowed.contains($0) }) {
-        throw Failure("save: a name of 1 to 64 letters, digits, \".\", \"_\" and \"-\", not beginning with \".\"; the file is \(shots)/<name>.png")
+        throw Failure("save requires 1 to 64 letters, digits, periods, underscores or hyphens. The first character must be a letter, digit, underscore or hyphen.")
     }
-    return "\(shots)/\(name).png"
+    return "\(shots)/" + (isTIFF(name) || name.lowercased().hasSuffix(".png") ? name : name + ".png")
 }
 
-func writeShot(_ path: String, _ bytes: [UInt8]) throws {
+func writeShot(_ path: String, _ shot: Shot) throws {
+    let bytes = try isTIFF(path) ? tiff(shot) : png(shot, scale: 1)
     let url = URL(fileURLWithPath: path)
     do {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(bytes).write(to: url)
+        try Data(bytes).write(to: url, options: .atomic)
     } catch {
         throw Failure("cannot write \(path): \(error.localizedDescription)")
     }
@@ -239,7 +287,7 @@ let textShotMarks = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0
 // multiplied: they are whatever was typed.
 func textShotRefusal(_ w: Int, _ h: Int, picture: String) -> String? {
     if w >= 1 && h >= 1 && w <= textShotW && h <= textShotH && w * h <= textShotPixels { return nil }
-    return "a text shot is for a small rectangle whose exact pixels are the question: 1 to \(textShotW) wide, 1 to \(textShotH) high and "
+    return "a text shot shows 8-bit sRGB preview values for a rectangle 1 to \(textShotW) wide, 1 to \(textShotH) high and "
         + "at most \(textShotPixels) pixels, and this is \(w) by \(h). Look at the picture first (\(picture), which takes a rectangle), "
         + "then take the part in doubt"
 }

@@ -655,7 +655,13 @@ final class SurfaceView: NSView {
     // view is hidden: a stream may ask for ticks before it draws. And the
     // thread that asks the layer for drawables.
     func startTicks(of window: NSWindow, hz: Int) {
-        NotificationCenter.default.addObserver(
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(screenChanged(_:)),
+                           name: NSWindow.didChangeScreenNotification, object: window)
+        center.addObserver(self, selector: #selector(screenChanged(_:)),
+                           name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        updateHeadroom()
+        center.addObserver(
             self, selector: #selector(shownChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification,
             object: window)
         garden_gpu_surface_asleep(1) // until the window is shown, which the notification says
@@ -678,23 +684,37 @@ final class SurfaceView: NSView {
                 // drawable that is still referenced from here when Dawn
                 // releases it without a present is one the layer never
                 // gets back, of its two.
-                var got = true
-                while got && garden_gpu_drawable_state() == 1 {
-                    got = autoreleasepool {
+                while true {
+                    let request = garden_gpu_drawable_request()
+                    if request == 0 { break }
+                    let handed = autoreleasepool {
                         guard let d = metal.nextDrawable() else { return false }
                         d.addPresentedHandler { [self] p in glass(p) }
-                        garden_gpu_drawable(Unmanaged<AnyObject>.passRetained(d).toOpaque())
-                        return true
+                        return garden_gpu_drawable(request, Unmanaged<AnyObject>.passRetained(d).toOpaque()) != 0
                     }
-                    if got {
-                        DispatchQueue.main.async { [self] in handedOver() }
-                    }
+                    if !handed { break }
+                    DispatchQueue.main.async { [self] in handedOver() }
                 }
             }
         }
         t.name = "garden.vzrun.drawables"
         t.qualityOfService = .userInteractive
         t.start()
+    }
+
+    // AppKit posts the screen-parameters notification when current EDR
+    // headroom changes, including brightness changes on the same screen.
+    static func headroom(of screen: NSScreen?) -> Float {
+        let value = Float(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1)
+        return value.isFinite && value >= 1 ? value : 1
+    }
+    @objc func screenChanged(_ notification: Notification) {
+        updateHeadroom()
+    }
+    private func updateHeadroom() {
+        if garden_gpu_surface_headroom(Self.headroom(of: window?.screen)) != 0 {
+            gpuring_surface_news()
+        }
     }
     // A stream took the surface, or the surface is free again: the view
     // shows or hides, and what the stream's frames took to the glass is
@@ -755,7 +775,7 @@ final class SurfaceView: NSView {
         count += UInt64(max(1, min(periods, 1_000_000)))
         if asleep {
             gpuring_tick(count, said) // the screen's, for the other streams: none for the surface's
-        } else if garden_gpu_drawable_state() == 1 && owed < 2 {
+        } else if garden_gpu_drawable_request() != 0 && owed < 2 {
             owed += 1 // the surface's tick waits for the drawable (handedOver)
             gpuring_tick(count, said)
         } else {
@@ -805,6 +825,30 @@ final class SurfaceView: NSView {
 @_cdecl("garden_drawable_presented")
 func gardenDrawablePresented(_ drawable: UnsafeMutableRawPointer) {
     surfaceView?.presented(drawable)
+}
+
+// The Metal swapchain sets pixelFormat when it installs a configuration.
+// Dawn's void surfaceConfigure also returns on validation errors. In
+// that case the layer still has the format from the previous swapchain.
+final class SurfaceLayer: CAMetalLayer {
+    var installedFormat = false
+    override var pixelFormat: MTLPixelFormat {
+        didSet { installedFormat = true }
+    }
+}
+
+// Runs on the ring's thread before a drawable is requested.
+@_cdecl("garden_surface_color")
+func gardenSurfaceColor(_ layer: UnsafeMutableRawPointer, _ afterConfigure: Int32) -> Int32 {
+    let metal = Unmanaged<SurfaceLayer>.fromOpaque(layer).takeUnretainedValue()
+    let configured = afterConfigure != 0 && metal.installedFormat
+    metal.installedFormat = false
+    let edr = configured && metal.pixelFormat == .rgba16Float
+    metal.colorspace = CGColorSpace(name: edr ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)!
+    metal.wantsExtendedDynamicRangeContent = edr
+    // The ring thread has no run loop to commit these layer changes.
+    CATransaction.flush()
+    return configured ? 1 : 0
 }
 
 // For dawn.cc, on the ring's thread: is the drawable one of the layer as
@@ -1333,7 +1377,7 @@ timePort.observeClockChanges()
 // and when one was presented. The view is put in the window below.
 let screenHz = NSScreen.main?.maximumFramesPerSecond ?? 60
 if let size = displaySize {
-    let layer = CAMetalLayer()
+    let layer = SurfaceLayer()
     // Two drawables and not the layer's three: a frame that is presented
     // waits behind fewer, 23 ms to the glass where three give 32
     // (docs/measurements/m7-b1-latency.md; engine's makeBackingLayer),
@@ -1344,7 +1388,7 @@ if let size = displaySize {
         frame: NSRect(x: 0, y: 0, width: size.width, height: size.height), layer: layer)
     garden_gpu_display(
         Unmanaged.passUnretained(layer).toOpaque(), surfaceView!.size.0, surfaceView!.size.1, surfaceView!.scale,
-        UInt32(1_000_000_000 / screenHz),
+        UInt32(1_000_000_000 / screenHz), SurfaceView.headroom(of: NSScreen.main),
         { taken in DispatchQueue.main.async { surfaceView?.taken(taken != 0) } },
         { surfaceView?.wanted.signal() })
 }

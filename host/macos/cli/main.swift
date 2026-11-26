@@ -527,12 +527,11 @@ do {
     case "tree":
         try withConnection(instance) { c in for line in try tree(c).lines { say(line) } }
     case "shot", "pixels":
-        // garden shot [x y w h] [-f <file.png>]: the display, or a rectangle
-        // of it, as a PNG of the display's own values. garden pixels x y w h:
-        // a small rectangle as text, a character a pixel.
+        // Save the scene or a crop as an SDR PNG or linear P3 TIFF.
+        // garden pixels prints a small SDR rectangle as a character per pixel.
         let numbers = rest.compactMap { Int($0) }
         if numbers.count != rest.count || !(numbers.count == 4 || (numbers.isEmpty && command == "shot")) {
-            fail(command == "shot" ? "garden shot [x y w h] [-f <file.png>]" : "garden pixels x y w h")
+            fail(command == "shot" ? "garden shot [x y w h] [-f <file.png|file.tiff>]" : "garden pixels x y w h")
         }
         let rect = numbers.isEmpty ? nil : (x: numbers[0], y: numbers[1], w: numbers[2], h: numbers[3])
         if command == "pixels", let no = textShotRefusal(numbers[2], numbers[3], picture: "garden shot") { fail(no) }
@@ -542,7 +541,7 @@ do {
                 for line in try textShot(s, picture: "garden shot") { say(line) }
             } else {
                 let path = file ?? shotPath(name, s)
-                try writeShot(path, try png(s, scale: 1))
+                try writeShot(path, s)
                 say(s.line)
                 say("garden: \(path)")
             }

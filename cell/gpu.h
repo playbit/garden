@@ -124,9 +124,8 @@ struct gpu_frame {
 /* To the cell: vzrun ended the stream, or with stream 0 the ring's use.
  * The payload is a struct gpu_gone. */
 #define GPU_GONE 5
-/* To the cell, for the stream that has the surface: the surface's size
- * changed, as when the person resized the window or moved it to a screen
- * of another scale, or the display went to sleep or woke. The payload is
+/* To the cell, for the stream that has the surface: its size, scale,
+ * visibility or current EDR headroom changed. The payload is
  * a struct gpu_surface, the surface as it is now: a width, a height and
  * a scale that are not 0, and the period the answer to GPU_OPEN had. It
  * comes at any time after that answer, also before the client has
@@ -134,7 +133,7 @@ struct gpu_frame {
  * surface anew at a size that is another than it has, and asks for a
  * tick and waits for it before it draws, as after any configure; until
  * it has, its frames are scaled to the window. A frame that says the
- * size the client has says only whether the display sleeps. A configure
+ * size the client has can report sleep or current EDR headroom. A configure
  * loses the frames that were on their way to the screen, so the frame is
  * sent when the size has stayed as it is for a moment, a tenth of a
  * second in vzrun, and says what the size is then: of sizes that follow
@@ -155,8 +154,8 @@ struct gpu_open {
 
 /* The surface a stream was given under the handle it named: the window's,
  * which one stream has at a time, the first that asks. Its size, the
- * screen's scale, the screen's period, the time from tick to tick, and
- * its flags, of which there is one, that the display sleeps. All zero
+ * screen's scale, the screen's period, the time from tick to tick, its
+ * sleep flag, supported presentation modes and current EDR headroom. All zero
  * when the stream asked for none, when there is no window, or when
  * another stream has it: the handle then names nothing.
  *
@@ -201,12 +200,19 @@ struct gpu_open {
  * configure does not come before. The other bits of flags are 0, and a
  * client ignores them. */
 #define GPU_SURFACE_ASLEEP 1u /* the display sleeps */
+/* Presentation modes advertised to the owner. For each mode the client
+ * selects its texture format in Dawn's SurfaceConfigure. The host supplies
+ * the matching color space and dynamic range before handing out drawables. */
+#define GPU_MODE_SDR_SRGB      1u /* BGRA8Unorm, display-encoded sRGB, SDR */
+#define GPU_MODE_EDR_LINEAR_P3 2u /* RGBA16Float, extended linear Display P3, EDR */
 struct gpu_surface {
     uint32_t width; /* in the screen's pixels, as height is */
     uint32_t height;
     uint32_t period_ns;
     uint32_t flags; /* GPU_SURFACE_* */
     uint32_t scale; /* the screen's pixels to the host's unit of length, a point on a Mac */
+    uint32_t modes; /* bit set of GPU_MODE_*; zero without a surface */
+    float headroom; /* current screen maximum relative to SDR white (1.0), zero without a surface */
 };
 
 /* A tick of the screen. tick is the screen's refreshes since vzrun
@@ -540,7 +546,7 @@ static inline int gpu_note_slots(const struct gpu_note* n) {
 
 _Static_assert(sizeof(struct gpu_queue) == 192, "three cache lines");
 _Static_assert(sizeof(struct gpu_open) == 16, "two handles");
-_Static_assert(sizeof(struct gpu_surface) == 20, "a size, a period, flags and a scale");
+_Static_assert(sizeof(struct gpu_surface) == 28, "the surface, its modes and current headroom");
 _Static_assert(sizeof(struct gpu_vsync) == 16, "a count, flags and the presents");
 _Static_assert(sizeof(struct gpu_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(sizeof(struct gpu_note) == 48, "four words and two slots");

@@ -2,6 +2,14 @@
 -- WGPUSurface's: the window's surface, which std.wgpu.runsurface gives a
 -- program (docs/m7.md 6).
 
+fn supports window Window, mode PresentationMode -> bool = window.modes & u32 mode != 0
+
+-- Render pipelines targeting this mode use the same format as the drawable.
+fn format mode PresentationMode -> u32 = match mode {
+  SdrSrgb => FORMAT_BGRA8UNORM
+  EdrLinearP3 => FORMAT_RGBA16FLOAT
+}
+
 -- SurfaceConfigureTransfer and WGPUSurfaceConfigurationTransfer: the
 -- surface's textures from here on, as config says. A configure takes
 -- away the drawable a tick said was there, so a program asks for a tick
@@ -9,12 +17,13 @@
 -- lets go of one asked for before: one that has not come yet, and one
 -- that came and the program has not read (std.wgpu.ticked).
 fn configure g ref Gpu, surface Surface, config SurfaceConfiguration = {
+  if !supports g.window config.mode then fail "the surface does not support this presentation mode"
   room 64
   g.surfacedevice = config.device.id
   g.stale = g.asked || g.ticked
   let usage = if config.usage == 0 then TEXTURE_RENDER_ATTACHMENT else config.usage
   put Head { 64, CmdSurfaceConfigure, surface.id } 16
-  put SurfaceConfigDesc { device = config.device.id, format = config.format, usage = usage, width = config.width, height = config.height, alphamode = config.alphamode, presentmode = config.presentmode } 48
+  put SurfaceConfigDesc { device = config.device.id, format = format config.mode, usage = usage, width = config.width, height = config.height, alphamode = config.alphamode, presentmode = config.presentmode } 48
 }
 
 -- SurfaceGetCurrentTextureTransfer: the texture of the frame the program

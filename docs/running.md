@@ -251,6 +251,10 @@ the test you choose for its setup, companion cells and expected output. To
 find a recipe by flag, for example, run `rg -n 'refuse=|cells=250' tests`.
 The milestone's acceptance criteria decide which tests a change needs.
 
+`tests.presentation.main` reads a pixel from each presentation mode on
+the same window, then switches back. Run it without `display=` to check
+the reply for a client with no surface. [Run recipe](../src/tests/presentation.g)
+
 | Concern | Tests and setups |
 |---|---|
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) |
@@ -262,7 +266,7 @@ The milestone's acceptance criteria decide which tests a change needs.
 | Key-value trees and sync | `kv`, `kvbench`, `kvt`, `kvtbench`. Run two copies of `kvsync` or `kvsyncbench` with `incognito=1 fork=1`. For two instances use `peer=` and `garden link`. Use `replicator=` with `journal` or `kvrbench` for [replication](kvr.md). |
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [six test cells](../tests/quic/vectors) cover RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, and reordered streams. The target checks each exit and saves the console in `_build/quic-vectors.log`. |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
-| Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpuring.c) · [Three GPU clients](../tests/gpuclient.c) · [WebGPU compute and readback](../src/tests/wgputest.g) |
+| Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpuring.c) · [Three GPU clients](../tests/gpuclient.c) · [WebGPU compute and readback](../src/tests/wgputest.g) |
 | G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `pingpong`, `cogrow`. Run `ask` with `answer`. `panic`, `closed`, `stacksout` and `startfail` have expected faults in their headers. |
 | Coroutine stack reuse and quota | `cocache` measures repeated workers, `coshare` checks a sibling's quota, and `cotail` parks a small worker between two large invocations. |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |

@@ -37,7 +37,7 @@
 #define SCENE_NODE_MAX     4096              /* per client: a screen of text is a few hundred */
 #define SCENE_TEXT_MAX     256               /* a line, not a paragraph */
 #define SCENE_DEPTH_MAX    32                /* the renderer's stack */
-#define SCENE_RING_SIZE    SYS_U64(0x100000) /* 1 MiB: two frames of the biggest tree */
+#define SCENE_RING_SIZE    SYS_U64(0x100000) /* 1 MiB: 7,281 rect puts after the header */
 #define SCENE_RESOURCE_MAX 192 /* the compositor's capabilities to resources at once, */
                                /* one for each client that sent a resource, of its    */
                                /* table of 255 (src/sys/compositor.g, resourcecaps)  */
@@ -49,7 +49,7 @@
  * texture of each resource a client sent, and one object sent under 192 names, a byte changed
  * between, would else be 192 textures of its size (docs/m7.md 7). */
 #define SCENE_RESOURCE_SIZE_MAX SYS_U64(0x4000000)
-#define SCENE_RING_MAGIC        0x474E4952 /* "RING" */
+#define SCENE_RING_MAGIC        0x324E4952 /* "RIN2": nodes carry binary16 RGBA */
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -88,14 +88,19 @@
 #define SCENE_EASE_LINEAR 0
 #define SCENE_EASE_OUT    1
 
-struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for TEXT */
+/* Wire colors are straight, linear-light extended Display P3. Four binary16
+ * words in RGBA memory order give 0xAAAABBBBGGGGRRRR on little endian.
+ * RGB must be finite. 1.0 is SDR white, values above it use EDR headroom,
+ * and negative values extend the gamut. Alpha clamps to [0, 1], with NaN
+ * treated as transparent. The same rules apply to RGBA16Float images. */
+struct scene_node {              /* 120 bytes, then text_size bytes of UTF-8 for TEXT */
     uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
     uint32_t parent;             /* 0 the root, or a node of this client */
     uint32_t kind;               /* SCENE_NODE_* */
     uint32_t order;              /* among siblings, lowest first; ties by id */
     int32_t  x, y;               /* from the parent's origin and scroll */
     uint32_t w, h;               /* group: the clip when nonzero; rect, image: the size; text: 0 */
-    uint32_t color;              /* rect: the fill; text: the glyphs; 0xAARRGGBB premultiplied */
+    uint64_t color;              /* rect fill or glyph ink, in the wire color format above */
     uint32_t flags;              /* SCENE_NODE_*, or 0 */
     uint32_t duration_ms;        /* with ANIMATE: how long the motion takes */
     uint32_t easing;             /* with ANIMATE: SCENE_EASE_* */
@@ -105,6 +110,7 @@ struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for
     uint32_t text_size;    /* text: the bytes after the record, 0..SCENE_TEXT_MAX */
     uint32_t cell;         /* CELL: the cell whose client it shows; else zero */
     uint8_t  resource[32]; /* image: the image; text: the font; else zero */
+    uint32_t reserved;     /* zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
@@ -138,7 +144,7 @@ struct scene_tree_header { /* 128 bytes */
     uint8_t  pad[48];
 };
 
-struct scene_tree_node {   /* 416 bytes */
+struct scene_tree_node {   /* 424 bytes */
     uint32_t cell;         /* the client's cell */
     uint32_t tile;         /* its tile, or SCENE_TREE_NO_TILE */
     int32_t  x, y;         /* the node's origin on the display */
@@ -157,16 +163,16 @@ struct scene_tree_node {   /* 416 bytes */
  * Display, so the inspector's shot finds the desktop here, in the tree
  * object after the tree: when the scene comes to rest after a frame, the
  * compositor draws it once more, a pixel a unit of the display, and
- * reads it back into the rows, h of them, pitch bytes apart, w * 4 of
- * each the pixels, XRGB8888 as the Display's buffer holds them. Its
+ * reads it back into the rows, h of them, pitch bytes apart, w * 8 of
+ * each the pixels: premultiplied RGBA16Float, linear extended Display P3. Its
  * frame is the frame it is a picture of, the tree's numbering, and is 0
- * while the rows are written; w is 0 until the first is. A reader takes
+ * while the rows are written. A nonzero w with frame 0 means a picture is
+ * pending. The compositor publishes that state before presenting offscreen.
+ * A reader takes
  * the header, the rows it wants and the frame once more: the same frame
  * both times is a whole picture. Without a window the compositor writes
- * it after every frame while the display's scale is not 1, and else
- * nothing writes it and the shot is the Display's (docs/m6.md 6); nor
- * while the display is more than SCENE_PICTURE_MAX holds, when w is 0
- * again. */
+ * it after every frame when there is a tree; at unit scale it reads the
+ * same texture used to present that frame. An oversized picture has w = 0. */
 #define SCENE_PICTURE      SYS_U64(0x400000) /* the header: after the tree's 4 MiB */
 #define SCENE_PICTURE_ROWS (SCENE_PICTURE + SYS_PAGE_SIZE)
 #define SCENE_PICTURE_MAX  (SYS_TREE_SIZE - SCENE_PICTURE_ROWS) /* the rows' bytes at most */
@@ -174,7 +180,7 @@ struct scene_tree_node {   /* 416 bytes */
 struct scene_picture { /* 32 bytes */
     uint64_t frame;    /* the frame it is a picture of; 0 while the rows are written */
     uint32_t w, h;     /* the display: w is 0 while there is no picture */
-    uint32_t pitch;    /* bytes from a row to the next: w * 4 up to a multiple of 256 */
+    uint32_t pitch;    /* bytes from a row to the next: w * 8 up to a multiple of 256 */
     uint32_t reserved;
     uint64_t pad;
 };
@@ -200,21 +206,24 @@ struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
 
 /* ---- Resources ------------------------------------------------------------- */
 
-#define SCENE_RESOURCE_IMAGE 1 /* w * h * 4 bytes of RGBA8, premultiplied, rows top down */
+#define SCENE_RESOURCE_IMAGE 1 /* rows top down in the declared format */
 #define SCENE_RESOURCE_FONT  2 /* an image of count cells of cell_w x cell_h, in a row */
 /* A side of an image or an atlas, at most; the size caps the area. 8192
  * is the largest side of a texture a WebGPU device has by default, and
  * the compositor makes a texture of each resource (docs/m7.md 7). */
 #define SCENE_IMAGE_SIDE_MAX 8192
 
+#define SCENE_FORMAT_RGBA8   1 /* straight Display P3, sRGB transfer curve */
+#define SCENE_FORMAT_RGBA16F 2 /* straight linear extended Display P3, finite RGB */
+
 struct scene_resource {      /* in the RESOURCE message; the bytes are in the object */
     uint32_t kind;           /* SCENE_RESOURCE_* */
     uint32_t w, h;           /* the image's size, or the atlas's */
     uint32_t cell_w, cell_h; /* font: one glyph's box; else zero */
     uint32_t first, count;   /* font: the code points, first..first + count - 1; else zero */
-    uint32_t reserved;
-    uint64_t size;     /* the bytes, from the object's start */
-    uint8_t  hash[32]; /* SHA-256 of the bytes: the name nodes use */
+    uint32_t format;         /* SCENE_FORMAT_*; font atlases use RGBA8 coverage in alpha */
+    uint64_t size;           /* the bytes, from the object's start */
+    uint8_t  hash[32];       /* SHA-256 of the bytes: the name nodes use */
 };
 
 /* ---- Messages ---------------------------------------------------------------- */
@@ -348,6 +357,7 @@ struct scene_msg_refused {
 #define SCENE_REASON_SOURCE 8 /* an image node's source rectangle is empty or outside the image */
 #define SCENE_REASON_CELL   9 /* a CELL node from a client that is no home, of the home's own */
                               /* cell, or of a cell another node of the home's shows   */
+#define SCENE_REASON_COLOR 10 /* non-finite RGB in a node or image */
 
 /* ---- The client library (cell/scene.c) ------------------------------------- */
 
@@ -394,7 +404,7 @@ const uint8_t* cell_font(void);
  * among the modifiers; 0 for any other key or modifier. */
 char cell_key_char(uint32_t code, uint32_t modifiers);
 
-_Static_assert(sizeof(struct scene_node) == 112, "a node record is 112 bytes");
+_Static_assert(sizeof(struct scene_node) == 120, "a node record is 120 bytes");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
@@ -406,7 +416,7 @@ _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
 _Static_assert(sizeof(struct scene_tree_header) == 128, "the tree's header is 128 bytes");
-_Static_assert(sizeof(struct scene_tree_node) == 416, "a tree record is 416 bytes");
+_Static_assert(sizeof(struct scene_tree_node) == 424, "a tree record is 424 bytes");
 _Static_assert(
     sizeof(struct scene_tree_header)
             + (uint64_t)SCENE_TREE_NODES_MAX * sizeof(struct scene_tree_node) + 8
@@ -414,6 +424,6 @@ _Static_assert(
     "the tree's records fit before the picture");
 _Static_assert(sizeof(struct scene_picture) == 32, "the picture's header is 32 bytes");
 _Static_assert(
-    SCENE_PICTURE_MAX >= (uint64_t)2560 * 4 * 1600, "a picture of 2560 by 1600, as much as a shot");
+    SCENE_PICTURE_MAX >= (uint64_t)2560 * 8 * 1600, "a picture of 2560 by 1600, as much as a shot");
 
 #endif /* CELL_SCENE_H */

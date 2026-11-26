@@ -12,7 +12,7 @@
 const CELLW int = 7
 const CELLH int = 14
 
--- The atlas: the cells in a row, RGBA8 premultiplied white, its bytes and
+-- The atlas: the cells in a row, RGBA8 white, its bytes and
 -- the whole pages of the object that holds them.
 
 const W int = 95 * CELLW
@@ -26,7 +26,7 @@ fn send ch wchan scene.Msg -> arr 32 byte = {
   let px = try map obj
   atlas px
   let hash = sha256 px[0..BYTES]
-  let r = scene.Resource { kind = scene.FontResource, w = u32 W, h = u32 CELLH, cellw = u32 CELLW, cellh = u32 CELLH, first = 32, count = 95, size = u64 BYTES, hash = hash }
+  let r = scene.Resource { kind = scene.FontResource, format = scene.FORMAT_RGBA8, w = u32 W, h = u32 CELLH, cellw = u32 CELLW, cellh = u32 CELLH, first = 32, count = 95, size = u64 BYTES, hash = hash }
   try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }

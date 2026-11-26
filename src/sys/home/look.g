@@ -3,35 +3,35 @@
 -- link, a button, a chat bubble, and the texts they show built from the
 -- tables' numbers and names.
 
-const WHITE u32 = 0xFFFFFFFF
-const BLACK u32 = 0xFF000000
+const WHITE u64 = 0x3C003C003C003C00
+const BLACK u64 = 0x3C00000000000000
 
--- Black at 40%, premultiplied: grey text on any ground.
-const GREY u32 = 0x66000000
+-- Black at 40% opacity: grey text on any ground.
+const GREY u64 = 0x3666000000000000
 
 -- A row on the path to what is selected, and the rules.
-const PATH u32 = 0xFFDDDDDD
+const PATH u64 = 0x3C0039C939C939C9
 
-const RULE u32 = 0xFFDDDDDD
+const RULE u64 = 0x3C0039C939C939C9
 
 -- The dark chrome (docs/home.md 2): the window's ground, which the top
 -- bar, the sidebar and the thread panel are on, in white; the main area's
 -- pages are white cards on it.
-const CHROME u32 = 0xFF000000
+const CHROME u64 = 0x3C00000000000000
 
-const ONCHROME u32 = 0xFFFFFFFF
+const ONCHROME u64 = 0x3C003C003C003C00
 
--- White at 40%, premultiplied: grey text on the chrome.
-const DIMCHROME u32 = 0x66666666
+-- White at 40% opacity: grey text on the chrome.
+const DIMCHROME u64 = 0x36663C003C003C00
 
 -- A selected row on the chrome, and the thread menu's ground.
-const SELCHROME u32 = 0xFF555555
+const SELCHROME u64 = 0x3C002DD02DD02DD0
 
 -- A person's bubble and the composer's box; an agent's bubble, its card
 -- and the composer's chip.
-const LIGHTGREY u32 = 0xFFA7A7A7
+const LIGHTGREY u64 = 0x3C00362F362F362F
 
-const DARKGREY u32 = 0xFF333333
+const DARKGREY u64 = 0x3C00283D283D283D
 
 -- The top bar's height.
 const TOPBAR int = 40
@@ -55,7 +55,7 @@ fn row k int, indent int, focused bool, onpath bool -> std.ui.Press = {
 }
 
 -- Ink on a row: white on a focused one.
-fn ink focused bool -> u32 = if focused then WHITE else BLACK
+fn ink focused bool -> u64 = if focused then WHITE else BLACK
 
 -- The small dot that says a node or a thread has changes.
 fn dot focused bool = std.ui.icon std.ui.icons.Breadcrumb focused
@@ -77,7 +77,7 @@ fn title s str, n int = {
 }
 
 -- A key and its value on a line, the value at keyw from the line's start.
-fn kv key str, value str, keyw int, keycolor u32 = {
+fn kv key str, value str, keyw int, keycolor u64 = {
   std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = ROW, across = std.ui.Center }
   std.ui.open std.ui.Box { w = keyw }
   std.ui.text key keycolor
@@ -93,7 +93,7 @@ fn pane gap int = std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16, pady = 12
 
 -- A link keyed k: text over a rule a unit high, its colour's. True when
 -- clicked.
-fn link k int, s str, color u32 -> bool = {
+fn link k int, s str, color u64 -> bool = {
   let p = std.ui.press k std.ui.Box { }
   std.ui.text s color
   std.ui.rule color

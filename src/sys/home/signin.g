@@ -212,7 +212,7 @@ fn view = {
       }
     }
   }
-  let shade = std.ui.press 741 std.ui.Box { overlay = true, w = std.ui.FILL, across = std.ui.Center, along = std.ui.Center, color = 0x99000000 }
+  let shade = std.ui.press 741 std.ui.Box { overlay = true, w = std.ui.FILL, across = std.ui.Center, along = std.ui.Center, color = 0x38CD000000000000 }
   std.ui.open std.ui.Box { w = look.min 312 std.ui.winw, pad = 32, gap = 8, color = look.WHITE }
   if name.len > 0 then std.ui.para name look.BLACK else if error != Unconfirmed then {
     std.ui.text "Sign in to your Playbit account" look.BLACK

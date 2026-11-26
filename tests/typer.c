@@ -45,7 +45,7 @@ static void put(const struct scene_node* n) {
 }
 
 static void text(
-    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t color, const char* s, uint32_t n) {
+    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint64_t color, const char* s, uint32_t n) {
     struct {
         struct scene_node n;
         char              text[SCENE_TEXT_MAX];
@@ -91,7 +91,7 @@ static void key(const struct scene_msg_key* k) {
         }
         field[length++] = c;
     }
-    text(3, 2, 8, 12, 0xFF202020u, field, length);
+    text(3, 2, 8, 12, 0x3C00236523652365ULL, field, length);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -106,7 +106,7 @@ void cell_main(const struct sys_boot_info* boot) {
     n.kind = SCENE_NODE_RECT;
     n.w = info.w;
     n.h = info.h;
-    n.color = 0xFF202428u;
+    n.color = 0x3C002556247D23B0ULL;
     put(&n);
     memset(&n, 0, sizeof n);
     n.id = 2; /* the field */
@@ -116,11 +116,11 @@ void cell_main(const struct sys_boot_info* boot) {
     n.y = 60;
     n.w = 600;
     n.h = 40;
-    n.color = 0xFFE8E8E8u;
+    n.color = 0x3C003A753A753A75ULL;
     put(&n);
-    text(3, 2, 8, 12, 0xFF202020u, field, 0);
+    text(3, 2, 8, 12, 0x3C00236523652365ULL, field, 0);
     static const char hint[] = "click the field and type; backspace takes one back";
-    text(4, 0, 40, 120, 0xFFA0A8B0u, hint, sizeof hint - 1);
+    text(4, 0, 40, 120, 0x3C0036E0363E35BDULL, hint, sizeof hint - 1);
     if (info.period_ns == 0) {
         fail("a period of zero");
     }

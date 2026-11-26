@@ -8,6 +8,7 @@
  *   ./run.sh compositor=0 gpu=2 input=tests/inputbench.input _build/apps/compositor.g.bin
  * _build/tests/inputbench.bin _build/apps/gpu.bin */
 #include "cell/cell.h"
+#include "tests/bench_color.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
 #define RECT_MAX 1000
@@ -100,7 +101,7 @@ static void rect(uint32_t i) {
     n.y = (int32_t)((i * 53) % (info.h - 40));
     n.w = 40;
     n.h = 40;
-    n.color = on[i] ? 0xFF40C080u : 0xFF000000u | ((i * 0x9E3779B1u) >> 8);
+    n.color = on[i] ? 0x3C00338A38173058ULL : bench_color(i);
     if (cell_node_put(&n) <= 0) {
         fail("NODE_PUT into the ring");
     }
@@ -115,7 +116,7 @@ static void background(uint32_t w, uint32_t h) {
     bg.kind = SCENE_NODE_RECT;
     bg.w = w;
     bg.h = h;
-    bg.color = 0xFF202428u;
+    bg.color = 0x3C002556247D23B0ULL;
     if (cell_node_put(&bg) <= 0) {
         fail("NODE_PUT of the background");
     }

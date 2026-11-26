@@ -108,8 +108,7 @@ Stream*                 gStreams = nullptr; // GPU_STREAMS_MAX of them, from the
 // The window's surface (garden_gpu_display): the layer and what Swift said
 // of it, the surface Dawn made of it at the first stream that asked, and
 // the stream that has it, or 0. gSaid is the surface as Swift last said
-// it, its size, the screen's scale and period and whether the display
-// sleeps: vzrun's main thread writes it and the ring's reads it, under
+// it, including screen headroom: vzrun's main thread writes it and the ring's reads it, under
 // gSaidLock, so that a size is read with the scale it was said with.
 void*              gLayer = nullptr;
 os_unfair_lock     gSaidLock = OS_UNFAIR_LOCK_INIT;
@@ -136,8 +135,8 @@ uint32_t           gSurfaceOwner = 0;
 // (garden_gpu_drawable_ready). gCurrent is the one the frame under way is
 // drawn on, kept from the texture's making to the present, since Dawn asks
 // for a drawable again each time the client asks for the same frame's
-// texture. Both are retained while they are here. gConfigured says that
-// the stream that has the surface has configured it: a drawable is asked
+// texture. Both are retained while they are here. gConfigured names the
+// current configuration, or zero while unconfigured: a drawable is asked
 // of the layer only then, and gWanted is called when one may be wanted,
 // which is after a configure, when a frame's texture is made, of the one
 // that waited or of none, when a tick is told with none, and after a
@@ -152,13 +151,19 @@ extern "C" void wgpuSurfaceGetCurrentTextureWithMtlDrawable(WGPUSurface surface,
                                                             void* mtlDrawable);
 // In main.swift: is the drawable one of the layer as it is configured now?
 extern "C" int garden_drawable_fits(void* layer, void* drawable);
+// Match Core Animation's interpretation to the pixel format installed by Dawn.
+extern "C" int garden_surface_color(void* layer, int after_configure);
 // In main.swift: Dawn has presented the drawable, now, for the time it
 // takes from here to the glass.
 extern "C" void garden_drawable_presented(void* drawable);
 
 void*         gNext = nullptr;
 void*         gCurrent = nullptr;
-uint32_t      gConfigured;
+// The ring thread issues a new serial for each successful configuration.
+// The lock orders cancellation with handover, never with nextDrawable().
+os_unfair_lock gHandoffLock = OS_UNFAIR_LOCK_INIT;
+uint64_t       gLastConfiguration;
+uint64_t       gConfigured;
 void          (*gWanted)(void) = nullptr;
 DawnProcTable gProcs; // Dawn native's, with the surface's four calls replaced
 // What the stream that has the surface did with it, said when it ends:
@@ -237,7 +242,7 @@ void frame_presented() {
 }
 
 // Says that a drawable may be wanted, whenever that may have become so:
-// the thread that asks the layer looks at garden_gpu_drawable_state.
+// the thread that asks the layer looks at garden_gpu_drawable_request.
 void want_drawable() {
     if (gWanted != nullptr && __atomic_load_n(&gConfigured, __ATOMIC_SEQ_CST) != 0) {
         gWanted();
@@ -309,29 +314,50 @@ WGPUStatus surface_present(WGPUSurface surface) {
 
 // A new configuration, or none: what was handed over for the old one is
 // not drawn on.
-void forget_drawables(void) {
+bool cancel_drawables(void) {
+    os_unfair_lock_lock(&gHandoffLock);
+    bool previous = __atomic_exchange_n(&gConfigured, 0, __ATOMIC_SEQ_CST) != 0;
+    void* next = __atomic_exchange_n(&gNext, nullptr, __ATOMIC_SEQ_CST);
+    os_unfair_lock_unlock(&gHandoffLock);
+    if (next != nullptr) {
+        CFRelease(next);
+    }
     release(&gCurrent);
-    release(&gNext);
+    return previous;
 }
 
 void surface_configure(WGPUSurface surface, const WGPUSurfaceConfiguration* config) {
-    if (surface == gSurface) {
-        __atomic_store_n(&gConfigured, 0, __ATOMIC_SEQ_CST);
-        forget_drawables();
+    const auto& procs = dawn::native::GetProcs();
+    if (surface != gSurface) {
+        procs.surfaceConfigure(surface, config);
+        return;
     }
-    dawn::native::GetProcs().surfaceConfigure(surface, config);
-    if (surface == gSurface) {
-        __atomic_store_n(&gConfigured, 1, __ATOMIC_SEQ_CST);
+    bool previous = cancel_drawables();
+    bool supported = config->format == WGPUTextureFormat_BGRA8Unorm
+        || config->format == WGPUTextureFormat_RGBA16Float;
+    if (supported) {
+        procs.surfaceConfigure(surface, config);
+    } else {
+        procs.deviceInjectError(config->device, WGPUErrorType_Validation,
+            {"format has no advertised Garden presentation mode", WGPU_STRLEN});
+    }
+    if (garden_surface_color(gLayer, supported)) {
+        __atomic_store_n(&gConfigured, ++gLastConfiguration, __ATOMIC_SEQ_CST);
         want_drawable();
+    } else if (previous) {
+        // A validation error leaves Dawn's previous swapchain attached.
+        procs.surfaceUnconfigure(surface);
     }
 }
 
 void surface_unconfigure(WGPUSurface surface) {
     if (surface == gSurface) {
-        __atomic_store_n(&gConfigured, 0, __ATOMIC_SEQ_CST);
-        forget_drawables();
+        cancel_drawables();
     }
     dawn::native::GetProcs().surfaceUnconfigure(surface);
+    if (surface == gSurface) {
+        garden_surface_color(gLayer, 0);
+    }
 }
 
 Stream* stream_at(uint32_t stream) {
@@ -348,7 +374,11 @@ void drop(Stream* s) {
     if (gSurfaceOwner == static_cast<uint32_t>(s - gStreams) + 1) {
         // Its device went with its server: the surface is nobody's, and the
         // next stream that asks configures it anew.
-        surface_unconfigure(gSurface);
+        if (__atomic_load_n(&gConfigured, __ATOMIC_SEQ_CST) != 0) {
+            surface_unconfigure(gSurface);
+        }
+        dawn::native::GetProcs().surfaceRelease(gSurface);
+        gSurface = nullptr;
         fprintf(stderr,
                 "vzrun: gpu: the surface: %llu frames drawn, each on a drawable of the %llu "
                 "handed over; %llu asked for with none there\n",
@@ -457,22 +487,24 @@ void use_server_calls() {
 
 }  // namespace
 
-int garden_gpu_drawable_state(void) {
-    if (__atomic_load_n(&gConfigured, __ATOMIC_SEQ_CST) == 0) {
-        return 0;
-    }
-    return __atomic_load_n(&gNext, __ATOMIC_SEQ_CST) == nullptr ? 1 : 2;
+uint64_t garden_gpu_drawable_request(void) {
+    return __atomic_load_n(&gNext, __ATOMIC_SEQ_CST) == nullptr
+        ? __atomic_load_n(&gConfigured, __ATOMIC_SEQ_CST) : 0;
 }
 
-void garden_gpu_drawable(void* drawable) {
-    (void)__atomic_add_fetch(&gHanded, 1, __ATOMIC_SEQ_CST);
-    // Put where there is none, and never in the place of one that waits,
-    // which the ring's thread may be looking at (next_fits).
-    void* none = nullptr;
-    if (!__atomic_compare_exchange_n(&gNext, &none, drawable, false, __ATOMIC_SEQ_CST,
-                                     __ATOMIC_SEQ_CST)) {
+int garden_gpu_drawable(uint64_t request, void* drawable) {
+    os_unfair_lock_lock(&gHandoffLock);
+    bool keep = request != 0 && request == __atomic_load_n(&gConfigured, __ATOMIC_SEQ_CST)
+        && __atomic_load_n(&gNext, __ATOMIC_SEQ_CST) == nullptr;
+    if (keep) {
+        __atomic_store_n(&gNext, drawable, __ATOMIC_SEQ_CST);
+        (void)__atomic_add_fetch(&gHanded, 1, __ATOMIC_SEQ_CST);
+    }
+    os_unfair_lock_unlock(&gHandoffLock);
+    if (!keep) {
         CFRelease(drawable);
     }
+    return keep;
 }
 
 int garden_gpu_drawable_ready(uint32_t stream) {
@@ -504,10 +536,14 @@ void garden_gpu_display(void* layer,
                         uint32_t height,
                         uint32_t scale,
                         uint32_t period_ns,
+                        float headroom,
                         void (*shown)(int),
                         void (*wanted)(void)) {
     gLayer = layer;
     gSaid.period_ns = period_ns; // before the ring is served: nobody reads yet
+    // The pinned Metal backend supports both drawable formats on every screen.
+    gSaid.modes = GPU_MODE_SDR_SRGB | GPU_MODE_EDR_LINEAR_P3;
+    gSaid.headroom = headroom;
     garden_gpu_surface_size(width, height, scale);
     gShown = shown;
     gWanted = wanted;
@@ -606,6 +642,14 @@ void garden_gpu_surface_asleep(int asleep) {
     os_unfair_lock_lock(&gSaidLock);
     gSaid.flags = asleep != 0 ? GPU_SURFACE_ASLEEP : 0;
     os_unfair_lock_unlock(&gSaidLock);
+}
+
+int garden_gpu_surface_headroom(float headroom) {
+    os_unfair_lock_lock(&gSaidLock);
+    bool changed = headroom != gSaid.headroom;
+    gSaid.headroom = headroom;
+    os_unfair_lock_unlock(&gSaidLock);
+    return changed;
 }
 
 uint32_t garden_gpu_surface_now(struct gpu_surface* surface) {

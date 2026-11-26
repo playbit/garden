@@ -11,6 +11,7 @@
  * Two of them side by side are the tiling, and the second's images are
  * the first's: the compositor says it holds them already. */
 #include "cell/cell.h"
+#include "lib/sha256.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define DISC   64  /* the disc image's side */
@@ -61,7 +62,7 @@ static void put(const struct scene_node* n, const char* what) {
 }
 
 static void rect(
-    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t color) {
+    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t color) {
     struct scene_node n;
     node(&n, id, parent, SCENE_NODE_RECT);
     n.x = x;
@@ -87,11 +88,11 @@ static void image(
     put(&n, "an image");
 }
 
-/* A premultiplied pixel. */
+/* A straight-alpha Display P3 pixel. */
 static void pixel(uint8_t* p, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
-    p[0] = (uint8_t)(r * a / 255);
-    p[1] = (uint8_t)(g * a / 255);
-    p[2] = (uint8_t)(b * a / 255);
+    p[0] = (uint8_t)r;
+    p[1] = (uint8_t)g;
+    p[2] = (uint8_t)b;
     p[3] = (uint8_t)a;
 }
 
@@ -215,6 +216,9 @@ static void refusals(const struct scene_resource* disc) {
     expect_refusal("a parent that is the node itself", &n, SCENE_REASON_PARENT);
     node(&n, 7, 0, 9);
     expect_refusal("an unknown kind", &n, SCENE_REASON_KIND);
+    node(&n, 7, 0, SCENE_NODE_RECT);
+    n.reserved = 1;
+    expect_refusal("a nonzero reserved node word", &n, SCENE_REASON_KIND);
     node(&n, 8, 0, SCENE_NODE_IMAGE);
     n.w = 16;
     n.h = 16;
@@ -222,6 +226,9 @@ static void refusals(const struct scene_resource* disc) {
     n.src_h = 16;
     n.resource[0] = 1;
     expect_refusal("a hash nobody sent", &n, SCENE_REASON_RESOURCE);
+    node(&n, 8, 0, SCENE_NODE_RECT);
+    n.color = 0x3C0000007C000000ULL;
+    expect_refusal("a non-finite green channel", &n, SCENE_REASON_COLOR);
     /* A chain of SCENE_DEPTH_MAX groups is the deepest tree allowed; one more is refused. */
     for (uint32_t i = 0; i < SCENE_DEPTH_MAX; i++) {
         node(&n, 100 + i, i == 0 ? 0 : 100 + i - 1, SCENE_NODE_GROUP);
@@ -239,6 +246,7 @@ static void refusals(const struct scene_resource* disc) {
     struct scene_resource font;
     memset(&font, 0, sizeof font);
     font.kind = SCENE_RESOURCE_FONT;
+    font.format = SCENE_FORMAT_RGBA8;
     font.w = 16;
     font.h = 16;
     font.cell_w = 8;
@@ -269,9 +277,25 @@ static void refusals(const struct scene_resource* disc) {
     expect_resource_refusal(
         "a hash that is not the bytes'", &bad, disc_image, disc->size, SCENE_REASON_HASH);
     bad = *disc;
+    bad.format = SCENE_FORMAT_RGBA16F;
+    bad.w /= 2;
+    expect_resource_refusal(
+        "the same bytes declared with another format",
+        &bad,
+        disc_image,
+        disc->size,
+        SCENE_REASON_RESOURCE);
+    bad = *disc;
     bad.size = disc->size - 4;
     expect_resource_refusal(
         "a size that is not the image's", &bad, disc_image, disc->size, SCENE_REASON_KIND);
+    const uint64_t texel = 0x3C007E0000000000ULL;
+    bad = (struct scene_resource){
+        .kind = SCENE_RESOURCE_IMAGE, .format = SCENE_FORMAT_RGBA16F, .w = 1, .h = 1, .size = 8
+    };
+    sha256(&texel, sizeof texel, bad.hash);
+    expect_resource_refusal(
+        "a non-finite image texel", &bad, &texel, sizeof texel, SCENE_REASON_COLOR);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -290,6 +314,7 @@ void cell_main(const struct sys_boot_info* boot) {
     struct scene_resource disc;
     memset(&disc, 0, sizeof disc);
     disc.kind = SCENE_RESOURCE_IMAGE;
+    disc.format = SCENE_FORMAT_RGBA8;
     disc.w = DISC;
     disc.h = DISC;
     disc.size = sizeof disc_image;
@@ -297,21 +322,22 @@ void cell_main(const struct sys_boot_info* boot) {
     struct scene_resource big;
     memset(&big, 0, sizeof big);
     big.kind = SCENE_RESOURCE_IMAGE;
+    big.format = SCENE_FORMAT_RGBA8;
     big.w = BIG;
     big.h = BIG;
     big.size = sizeof big_image;
     resource_put(&big, big_image, "the gradient");
-    rect(1, 0, 0, 0, info.w, info.h, 0xFF202020u); /* the background */
-    rect(2, 0, 40, 40, 200, 120, 0xFFE04040u);
-    rect(3, 0, 120, 100, 200, 120, 0x80808080u); /* half transparent, over the red */
-    struct scene_node g;                         /* a clip: the rect inside is cut */
+    rect(1, 0, 0, 0, info.w, info.h, 0x3C00236523652365ULL); /* the background */
+    rect(2, 0, 40, 40, 200, 120, 0x3C002C0A2CC238FAULL);
+    rect(3, 0, 120, 100, 200, 120, 0x38043C003C003C00ULL); /* half transparent, over the red */
+    struct scene_node g;                                   /* a clip: the rect inside is cut */
     node(&g, 4, 0, SCENE_NODE_GROUP);
     g.x = 400;
     g.y = 40;
     g.w = 100;
     g.h = 100;
     put(&g, "the group");
-    rect(5, 4, 50, 50, 100, 100, 0xFF40E040u);
+    rect(5, 4, 50, 50, 100, 100, 0x3C002E7F39C73196ULL);
     image(10, 40, 300, DISC, DISC, &disc);          /* at its size */
     image(11, 160, 300, 3 * DISC, 3 * DISC, &disc); /* three times it */
     image(12, 40, 520, BIG / 2, BIG / 2, &big);     /* half its side, over the background */

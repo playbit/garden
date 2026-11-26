@@ -135,7 +135,7 @@ void cell_main(const struct sys_boot_info* boot) {
     n.kind = SCENE_NODE_RECT;
     n.w = info.w;
     n.h = info.h;
-    n.color = 0xFF202428u;
+    n.color = 0x3C002556247D23B0ULL;
     put(&n);
     group(0);
     for (uint32_t i = 0; i < LINES; i++) {
@@ -149,7 +149,7 @@ void cell_main(const struct sys_boot_info* boot) {
         line.n.kind = SCENE_NODE_TEXT;
         line.n.x = 8;
         line.n.y = (int32_t)(i * LINE_H + 2);
-        line.n.color = i % 10 == 0 ? 0xFFFFE080u : 0xFFD0D8E0u;
+        line.n.color = i % 10 == 0 ? 0x3C0034483A083BA3ULL : 0x3C0039EA397B3920ULL;
         memcpy(line.n.resource, font, sizeof line.n.resource);
         memcpy(line.text, "Line ", 5);
         line.text[5] = (char)('0' + (i + 1) / 100);

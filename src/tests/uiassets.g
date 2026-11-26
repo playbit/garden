@@ -49,10 +49,10 @@ fn main = {
 -- a light panel, then the icons in a grid on another light panel and the
 -- same on the dark background.
 
-const BACKGROUND u32 = 0xFF202428
-const PANEL u32 = 0xFFF5F5F5
-const LIGHT u32 = 0xFFE8E8E8
-const INK u32 = 0xFF202428
+const BACKGROUND u64 = 0x3C002556247D23B0
+const PANEL u64 = 0x3C003B4E3B4E3B4E
+const LIGHT u64 = 0x3C003A753A753A75
+const INK u64 = 0x3C002556247D23B0
 const LEFT int = 24
 const ROW int = 18
 const PITCH int = 24
@@ -87,13 +87,13 @@ fn panel ring view byte, id u32, y int, w int, h int = {
 
 -- Three lines at y in a colour, nodes from 10 + y: the code points 32 to
 -- 79, then 80 to 126, then a sentence.
-fn text ring view byte, y int, color u32 = {
+fn text ring view byte, y int, color u64 = {
   line ring y 0 color 32 80
   line ring y 1 color 80 127
   std.scene.put ring std.scene.Node { id = u32 (10 + y + 2), kind = std.scene.Text, x = i32 LEFT, y = i32 (y + 2 * ROW), color = color, textsize = u32 SENTENCE.len, resource = font } SENTENCE
 }
 
-fn line ring view byte, y int, row int, color u32, lo int, hi int = {
+fn line ring view byte, y int, row int, color u64, lo int, hi int = {
   var t = buffer 64 byte
   for c in lo..hi { push t (byte c) }
   std.scene.put ring std.scene.Node { id = u32 (10 + y + row), kind = std.scene.Text, x = i32 LEFT, y = i32 (y + row * ROW), color = color, textsize = u32 t.len, resource = font } t[0..t.len]

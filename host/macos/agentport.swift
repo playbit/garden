@@ -209,7 +209,7 @@ final class AgentPort {
     static let otherSeconds: UInt64 = 30
     static let resyncSeconds: UInt64 = 5
     static let holdGapNs: UInt64 = 250_000_000 // garden sends the next ROWS at once
-    static let holdSeconds: UInt64 = 5 // a shot of 16 MiB, its largest, is some 16 ROWS
+    static let holdSeconds: UInt64 = 5 // a full half-float shot fits in about 32 ROWS
 
     var haltWasAsked: Bool {
         lock.lock()

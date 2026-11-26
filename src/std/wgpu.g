@@ -207,7 +207,14 @@ type Window = rec
   height u32,
   scale u32,
   periodns u32,
-  asleep bool
+  asleep bool,
+  modes u32,
+  headroom f32
+
+-- Each bit in Window.modes is a complete presentation mode. Headroom is
+-- the current screen maximum relative to SDR white. Both are zero without
+-- a surface. A headroom change updates g.window even with no tick requested.
+type PresentationMode = enum u32 SdrSrgb#1 | EdrLinearP3#2
 
 -- A tick of the screen, as tick gives it (cell/gpu.h, struct gpu_vsync):
 -- count, the screen's refreshes so far, so that two ticks say how many
@@ -463,6 +470,8 @@ const TEXTURE_RENDER_ATTACHMENT u64 = 16
 -- from, each texel four of 0 to 255.
 const FORMAT_RGBA8UNORM u32 = 22
 
+const FORMAT_RGBA8UNORM_SRGB u32 = 23
+const FORMAT_RGBA16FLOAT u32 = 40
 const FORMAT_RGBA8UINT u32 = 25
 const FORMAT_BGRA8UNORM u32 = 27
 
@@ -585,7 +594,7 @@ type TexelCopyBufferInfo = rec
 type TexelCopyBufferLayout = rec offset u64, bytesperrow u32
 
 -- GPUCanvasConfiguration, webgpu.h's WGPUSurfaceConfiguration: the
--- surface's textures made by device, of format, width by height pixels,
+-- surface's textures made by device, of the chosen mode, width by height pixels,
 -- for what usage says, the TEXTURE_ flags added together, the zero value
 -- for TEXTURE_RENDER_ATTACHMENT; shown over what is behind the window by
 -- the WGPUCompositeAlphaMode that is ALPHA_, and at the screen's refresh
@@ -593,7 +602,7 @@ type TexelCopyBufferLayout = rec offset u64, bytesperrow u32
 -- Auto and Undefined, which leave both to Dawn. No view formats.
 type SurfaceConfiguration = rec
   device Device,
-  format u32,
+  mode PresentationMode,
   usage u64,
   width u32,
   height u32,
@@ -791,7 +800,7 @@ fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
     answers g p into
     return
   }
-  if kind == GPU_OPEN && p.len == 20 && !g.opened then {
+  if kind == GPU_OPEN && !g.opened then {
     g.window = window p
     g.opened = true
     return
@@ -807,7 +816,7 @@ fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
     g.asked = false
     return
   }
-  if kind == GPU_SURFACE && p.len == 20 then {
+  if kind == GPU_SURFACE then {
     let w = window p
     if w.width == 0 then fail "a GPU_SURFACE of no surface"
     g.window = w
@@ -818,10 +827,18 @@ fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
 
 -- cell/gpu.h, struct gpu_surface, as a Window: a width, a height and a
 -- scale that are all 0, for no surface, or none 0; the period; and the
--- flags, of which GPU_SURFACE_ASLEEP, 1, is the one.
+-- flags, modes and current EDR headroom.
+-- A surface's headroom is a finite binary32 value of at least 1.0.
 fn window p str -> Window = {
-  let w = Window { width = load u32 p 0, height = load u32 p 4, scale = load u32 p 16, periodns = load u32 p 8, asleep = load u32 p 12 % 2 == 1 }
+  if p.len != 28 then fail "invalid surface description size"
+  let w = Window { width = load u32 p 0, height = load u32 p 4, scale = load u32 p 16, periodns = load u32 p 8, asleep = load u32 p 12 % 2 == 1, modes = load u32 p 20, headroom = load f32 p 24 }
   if (w.width == 0 || w.height == 0 || w.scale == 0) && (w.width != 0 || w.height != 0 || w.scale != 0) then fail "a surface of no size or no scale"
+  let headroombits = load u32 p 24
+  if w.width == 0 then {
+    if w.modes != 0 || headroombits != 0 then fail "modes or headroom without a surface"
+  } else {
+    if w.modes == 0 || headroombits < 0x3F800000 || headroombits >= 0x7F800000 then fail "invalid presentation modes or headroom"
+  }
   w
 }
 

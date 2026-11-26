@@ -995,8 +995,9 @@
  * surface, the desktop's picture, which the compositor takes when the
  * scene comes to rest (cell/scene.h, "The picture"). */
 #define SYS_BOOT_TREE 8
-#define SYS_TREE_SIZE \
-    SYS_U64(0x1400000) /* 20 MiB: the tree's 4, then a picture of 2560 by 1600 and its header */
+#define SYS_TREE_SIZE                                                                             \
+    SYS_U64(0x2400000) /* 36 MiB: 4 for the tree, then a 2560 by 1600 RGBA16Float picture and its \
+                          header */
 /* PEER, to the replicator (docs/kvr.md 3), with its index as the cell:
  * its end of the Channel whose peer is the peer port, SEND and RECV; its
  * SYSTEM message carries the System with READ. EXITED follows for every

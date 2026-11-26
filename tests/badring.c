@@ -67,8 +67,12 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     /* One rect, the record and its body written by hand. */
     uint8_t*            data = (uint8_t*)ring + sizeof *ring;
-    struct scene_record r = { .size = 128, .type = SCENE_RECORD_NODE_PUT, .seq = 1 };
-    struct scene_node   n;
+    struct scene_record r = {
+        .size = (sizeof(struct scene_record) + sizeof(struct scene_node) + 15) & ~15u,
+        .type = SCENE_RECORD_NODE_PUT,
+        .seq = 1
+    };
+    struct scene_node n;
     memset(&n, 0, sizeof n);
     n.id = 1;
     n.kind = SCENE_NODE_RECT;
@@ -76,11 +80,11 @@ void cell_main(const struct sys_boot_info* boot) {
     n.y = 20;
     n.w = 120;
     n.h = 120;
-    n.color = 0xFF4040E0u;
+    n.color = 0x3C0039772A902A90ULL;
     memcpy(data, &r, sizeof r);
     memcpy(data + sizeof r, &n, sizeof n);
     __asm__ volatile("dmb ish" ::: "memory");
-    ring->head = 128;
+    ring->head = r.size;
     send(compositor, SCENE_MSG_PRESENT);
     if (wait_reply(compositor) != SCENE_MSG_FRAME) {
         fail("the first present was not shown");

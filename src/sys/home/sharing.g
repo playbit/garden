@@ -232,7 +232,7 @@ fn view = {
       return
     }
   }
-  let shade = std.ui.press 752 std.ui.Box { overlay = true, w = std.ui.FILL, across = std.ui.Center, along = std.ui.Center, color = 0x99000000 }
+  let shade = std.ui.press 752 std.ui.Box { overlay = true, w = std.ui.FILL, across = std.ui.Center, along = std.ui.Center, color = 0x38CD000000000000 }
   std.ui.open std.ui.Box { w = look.min 480 std.ui.winw, pad = 24, gap = 10, color = look.WHITE }
   std.ui.text (if author then "Share program" else "Add by hash") look.BLACK
   if phase == Entry then {

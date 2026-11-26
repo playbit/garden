@@ -66,9 +66,9 @@ fn placeholder s str = {
 }
 
 -- The sample's stand-in for a client's picture, and for a paused one's.
-const STANDIN u32 = 0xFF3B5B7A
+const STANDIN u64 = 0x3C0031F02E912AFB
 
-const STANDINPAUSED u32 = 0xFF8A8A8A
+const STANDINPAUSED u64 = 0x3C00341134113411
 
 -- The cell whose picture, not dimmed, this description shows, -1 for
 -- none: sys.home, keys, reads it.
@@ -145,7 +145,7 @@ fn toolbar c int = {
 }
 
 -- The ground of the state Paused.
-const PAUSEDGROUND u32 = 0xFFFFC155
+const PAUSEDGROUND u64 = 0x3C00306E38643B56
 
 -- The state's words: what is asked while busy, else the table's.
 fn state s data.CellState, busy bool -> str = {
@@ -206,7 +206,7 @@ fn capabilities = {
   std.ui.close ()
 }
 
-fn tablerow a str, b str, r str, color u32 = {
+fn tablerow a str, b str, r str, color u64 = {
   std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = look.ROW, across = std.ui.Center }
   std.ui.open std.ui.Box { w = 97 }
   std.ui.cut a color std.ui.Start

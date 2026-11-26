@@ -49,12 +49,12 @@ static const struct scene_tree_header* tree; /* the tree object, READ, from TREE
 static uint8_t inspect_buf[16384];
 static uint8_t tree_copy[SCENE_PICTURE] __attribute__((aligned(8))); /* the tree, not the picture */
 /* The shot kept: INSPECT's header and the rows, and the rectangle they
- * are. 16 MiB that most runs never use, and that the host backs only
+ * are. 32 MiB that most runs never use, and that the host backs only
  * where a SHOT wrote it: nothing touches .bss at the start
  * (cell/cell.ld). */
 static uint8_t shot[sizeof(struct sys_inspect_display) + AGENT_SHOT_MAX]
     __attribute__((aligned(8)));
-static struct agent_rect shot_rect; /* h is the rows taken: 0 for none */
+static struct agent_shot kept_shot; /* rect.h is zero when no shot is available */
 static uint8_t           buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
 static uint8_t           message[SYS_MSG_MAX]; /* the port's message being fed */
 static uint8_t*          transfer;    /* the gateway's object for a PUSH's binary and a SOURCE's */
@@ -476,8 +476,15 @@ static void done(uint32_t type, int64_t result) {
  * or all of it, into the shot in one INSPECT, so that every row is of one
  * frame: the rows, or what INSPECT returned. */
 static int64_t shot_display(struct agent_rect* r, struct agent_shot* t) {
+    t->format = AGENT_SHOT_XRGB8888;
     int64_t n = hcall(
-        SYS_OP_INSPECT, (uint64_t)system_, (uint64_t)shot, sizeof shot, SYS_INSPECT_DISPLAY, 0, 0);
+        SYS_OP_INSPECT,
+        (uint64_t)system_,
+        (uint64_t)shot,
+        sizeof t->display,
+        SYS_INSPECT_DISPLAY,
+        0,
+        0);
     memcpy(&t->display, shot, sizeof t->display);
     if (n == 0 && r->x == 0 && r->y == 0 && r->w == 0 && r->h == 0) {
         if (t->display.w > UINT16_MAX || t->display.h > UINT16_MAX) {
@@ -486,12 +493,15 @@ static int64_t shot_display(struct agent_rect* r, struct agent_shot* t) {
         r->w = (uint16_t)t->display.w;
         r->h = (uint16_t)t->display.h;
     }
+    if (n == 0 && (uint64_t)r->w * r->h > AGENT_SHOT_PIXELS_MAX) {
+        return SYS_E_FULL;
+    }
     if (n == 0) {
         n = hcall(
             SYS_OP_INSPECT,
             (uint64_t)system_,
             (uint64_t)shot,
-            sizeof shot,
+            sizeof t->display + (uint64_t)r->w * r->h * 4,
             SYS_INSPECT_DISPLAY,
             r->x | (uint64_t)r->y << 16 | (uint64_t)r->w << 32 | (uint64_t)r->h << 48,
             0);
@@ -521,7 +531,7 @@ static int64_t shot_picture(struct agent_rect* r, struct agent_shot* t) {
             continue;
         }
         if (h.w == 0 || h.h == 0 || h.w > UINT16_MAX || h.h > UINT16_MAX
-            || h.pitch < (uint64_t)h.w * 4 || (uint64_t)h.pitch * h.h > SCENE_PICTURE_MAX)
+            || h.pitch < (uint64_t)h.w * 8 || (uint64_t)h.pitch * h.h > SCENE_PICTURE_MAX)
         {
             return SYS_E_INVALID;
         }
@@ -538,13 +548,13 @@ static int64_t shot_picture(struct agent_rect* r, struct agent_shot* t) {
                      ? SYS_E_BUSY
                      : SYS_E_INVALID;
         }
-        uint64_t row = (uint64_t)r->w * 4;
+        uint64_t row = (uint64_t)r->w * 8;
         if (row * r->h > AGENT_SHOT_MAX) {
             return SYS_E_FULL;
         }
         uint8_t*       to = shot + sizeof(struct sys_inspect_display);
         const uint8_t* from =
-            base + SCENE_PICTURE_ROWS + (uint64_t)r->y * h.pitch + (uint64_t)r->x * 4;
+            base + SCENE_PICTURE_ROWS + (uint64_t)r->y * h.pitch + (uint64_t)r->x * 8;
         for (uint32_t k = 0; k < r->h; k++) { /* Bound: the rectangle's rows */
             memcpy(to + k * row, from + (uint64_t)k * h.pitch, row);
         }
@@ -554,6 +564,7 @@ static int64_t shot_picture(struct agent_rect* r, struct agent_shot* t) {
             t->display.w = h.w;
             t->display.h = h.h;
             t->display.frame = h.frame;
+            t->format = AGENT_SHOT_RGBA16F;
             memcpy(shot, &t->display, sizeof t->display);
             t->latest = ((const struct scene_tree_header*)tree)->frame;
             return r->h;
@@ -568,25 +579,35 @@ static int64_t shot_picture(struct agent_rect* r, struct agent_shot* t) {
 static void shot_take(struct agent_rect r) {
     struct agent_shot t;
     memset(&t, 0, sizeof t);
-    shot_rect.h = 0;
+    kept_shot.rect.h = 0;
     const struct scene_picture* p =
         tree != NULL ? (const struct scene_picture*)((const uint8_t*)tree + SCENE_PICTURE) : NULL;
-    int64_t n = p != NULL && p->w != 0 ? shot_picture(&r, &t) : shot_display(&r, &t);
+    int64_t n;
+    if (p != NULL && p->w != 0) {
+        n = shot_picture(&r, &t);
+    } else {
+        n = shot_display(&r, &t);
+        /* The first compositor picture may have started during INSPECT. */
+        __asm__ volatile("dmb ish" ::: "memory");
+        if (p != NULL && p->w != 0) {
+            n = SYS_E_BUSY;
+        }
+    }
     if (n < 0) {
         done(AGENT_SHOT, n);
         return;
     }
     t.rect = r;
     t.rect.h = (uint16_t)n;
-    shot_rect = t.rect;
+    kept_shot = t;
     send(AGENT_SHOT_TAKEN, &t, sizeof t);
     done(AGENT_SHOT, n);
 }
 
 /* ROWS: rows of the shot kept, as one PIXELS. */
 static void shot_rows(struct agent_rows r) {
-    uint64_t row = (uint64_t)shot_rect.w * 4;
-    if (r.rows == 0 || r.first >= shot_rect.h || r.rows > shot_rect.h - r.first) {
+    uint64_t row = (uint64_t)kept_shot.rect.w * (kept_shot.format == AGENT_SHOT_RGBA16F ? 8 : 4);
+    if (r.rows == 0 || r.first >= kept_shot.rect.h || r.rows > kept_shot.rect.h - r.first) {
         done(AGENT_ROWS, SYS_E_INVALID);
         return;
     }

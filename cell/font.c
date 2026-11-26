@@ -112,7 +112,7 @@ static const char* const glyphs[COUNT] = {
     "...../...../.#..#/#.#.#/#..#./...../...../...../.....", /* ~ */
 };
 
-static uint8_t atlas[COUNT * FONT_CELL_W * FONT_CELL_H * 4]; /* RGBA8, premultiplied white */
+static uint8_t               atlas[COUNT * FONT_CELL_W * FONT_CELL_H * 4]; /* RGBA8 white */
 static struct scene_resource font;
 static int                   sent;
 
@@ -143,6 +143,7 @@ const uint8_t* cell_font(void) {
         }
         memset(&font, 0, sizeof font);
         font.kind = SCENE_RESOURCE_FONT;
+        font.format = SCENE_FORMAT_RGBA8;
         font.w = COUNT * FONT_CELL_W;
         font.h = FONT_CELL_H;
         font.cell_w = FONT_CELL_W;

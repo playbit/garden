@@ -37,10 +37,8 @@ int gpuring_released(int out_fd);
 // the stream that has the surface, count or less. The ring's thread is
 // woken when a stream waits for a tick (docs/m7.md 6).
 void gpuring_tick(uint64_t count, uint64_t surface);
-// The surface's size or the screen's scale changed and has settled, or
-// the display went to sleep or woke, on vzrun's main thread: the stream that has the surface
-// is told with a GPU_SURFACE what the surface is by then
-// (garden_gpu_surface_size and garden_gpu_surface_asleep have it).
+// On the main thread, after a change in settled size or scale, visibility
+// or current EDR headroom. The ring sends the latest state to the owner.
 void gpuring_surface_news(void);
 // The run's end, on vzrun's main thread, once the guest has stopped: the
 // ring's thread serves the frames the cell left, ends every stream, the

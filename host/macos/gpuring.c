@@ -180,10 +180,8 @@ int gpuring_finish(void) {
     return 1;
 }
 
-// The surface's size, the screen's scale and the display's sleep
-// (docs/m7.md 6). dawn.cc has them, as vzrun's main thread stored them.
-// gpuring_surface_news is called there when the size or the scale has
-// changed and settled, and when the display went to sleep or woke:
+// The surface's size, scale, visibility and headroom (docs/m7.md 6).
+// dawn.cc has them, as vzrun's main thread stored them. On a change,
 // surface_news is set, and a byte into the pipe wakes the ring's thread,
 // which tells the stream that has the surface what the surface is by
 // then. The flag before the pipe is looked at: when there is no pipe yet,
@@ -485,9 +483,8 @@ static void serve_tick(struct serve* s) {
     }
 }
 
-// The surface's size or the screen's scale changed, or the display went
-// to sleep or woke: the
-// stream that has the surface is told what the surface is now. The flag
+// Size, scale, visibility or EDR headroom changed. The stream that has
+// the surface is told what the surface is now. The flag
 // is taken first, so that a change that comes after the look at it is
 // said by a frame of its own.
 static void serve_size(struct serve* s) {

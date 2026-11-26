@@ -62,9 +62,9 @@ fn main = {
 const CLICKER u32 = 2
 
 const GCLICKER u32 = 3
-const PAPER u32 = 0xFF303438
-const INK u32 = 0xFFFFFFFF
-const BUTTON u32 = 0xFF606870
+const PAPER u64 = 0x3C0028FE286027C9
+const INK u64 = 0x3C003C003C003C00
+const BUTTON u64 = 0x3C00311B30682FBB
 
 -- What the home shows: 0 cell 2, 1 cell 3 dimmed, 2 nothing; -1 before
 -- the first step. next is a click on Next, since the ticks when the state

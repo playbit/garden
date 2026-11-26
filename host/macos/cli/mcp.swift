@@ -460,7 +460,7 @@ let tools: [Tool] = [
              + "is there and exactly where, a line a node, and a picture does not. A header line (the frame, the display's "
              + "size, tiles, clients, the pointer and the node under it, the focus, the grab, buttons, modifiers), then a line per "
              + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, rect, image, text), its origin on "
-             + "the display, its size, the part the clip leaves visible, a rect's or text's color as aarrggbb, a text's string, "
+             + "the display, its size, the part the clip leaves visible, a rect's or text's color as 16 hex digits (AAAABBBBGGGGRRRR, binary16 linear Display P3), a text's string, "
              + "and its flags (animate, input, scroll). A node is as its client put it; the positions are the compositor's.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_screenshot",
@@ -468,30 +468,28 @@ let tools: [Tool] = [
              + "compositor draws on the window's WebGPU surface, the picture of the desktop it takes when the scene comes to rest, "
              + "waited for half a second at most, so a desktop in motion, or whose window is minimized or covered, is the picture "
              + "of its last rest, which latest past frame says. What another cell draws on that surface is in no picture. "
-             + "Use it when how something looks is the question, which garden_tree cannot say: layout by eye, a drawing, an "
-             + "image's content, whether text is cut off. It is not for what garden_tree answers (what is there, where, a "
-             + "text's string, a rect's colour and size), and a picture cannot be read to the pixel: for the exact colours and "
-             + "sizes of a small part, find the part here and then take garden_pixels of it."
-             + (graphOnly ? "" : " With save, the picture is also "
-                 + "written to \(shots)/<save>.png at scale 1, for a tool that compares two pictures: a PNG of the display's "
-                 + "own values, 8 bits a channel, with no colour profile, so such a tool reads its bytes as they are."),
+             + "Use it for layout, image content and clipped text. garden_tree gives node geometry, text and paint. "
+             + "garden_pixels gives the 8-bit sRGB preview values for a small rectangle."
+             + (graphOnly ? "" : " With save, a .tif or .tiff name writes the compositor's native linear Display P3 "
+                 + "RGBA16Float pixels with associated alpha, including HDR values. Other names save an 8-bit sRGB PNG. "
+                 + "Files are written to \(shots) at scale 1."),
          properties: ["x": prop("integer", "the rectangle's left, in the display's pixels; with y, w and h, or none of the four for the whole display"),
                       "y": prop("integer", "its top"), "w": prop("integer", "its width"), "h": prop("integer", "its height"),
                       "scale": prop("integer", "each pixel as scale by scale pixels of the picture, 1 to 8, 1 by default, for a small "
                                     + "rectangle, which is easier to look at larger; the picture is then at most 2000 a side")]
              .merging(graphOnly ? [:] : ["save": prop("string", "a name of letters, digits, \".\", \"_\" and \"-\": the picture is also written to "
-                                   + "\(shots)/<save>.png, replacing a file of that name")]) { a, _ in a },
+                                   + "\(shots); .tif or .tiff saves float16, otherwise PNG, replacing a file of that name")]) { a, _ in a },
          required: [], readOnly: false),
     Tool(name: "garden_pixels",
-         description: "A small rectangle of the display as text, one character a pixel, with a legend of each character's colour "
+         description: "A small rectangle of the SDR preview as text, one character per pixel, with an 8-bit sRGB legend "
              + "as RRGGBB: \"_\" is white, \"#\" black, a letter or digit each other colour. A row begins with its y; above the "
-             + "rows a ruler marks every x that is a multiple of ten. Only for exact values that neither garden_tree nor a "
-             + "picture gives: the pixels of what was drawn and is no node's own figure, such as an image's content, a "
-             + "glyph, an edge where nodes overlap or a clip cuts, when a drawing is matched to a reference pixel for pixel. "
+             + "rows a ruler marks every x that is a multiple of ten. Use this to compare a rendered image, glyph "
+             + "or clipped edge with an SDR reference pixel for pixel. "
              + "A rect's colour and size are in garden_tree. It costs about a token a pixel, so it is refused beyond "
              + "\(textShotW) wide, \(textShotH) high or \(textShotPixels) pixels, and for more than \(textShotMarks.count) colours besides "
              + "white and black (a photograph, a gradient, smoothed text). Read garden_tree first, look with "
-             + "garden_screenshot second, and take this of the part still in doubt.",
+             + "garden_screenshot second, and take this of the part still in doubt."
+             + (graphOnly ? "" : " For native composited RGBA values, save a .tiff with garden_screenshot."),
          properties: ["x": prop("integer", "the rectangle's left, in the display's pixels"), "y": prop("integer", "its top"),
                       "w": prop("integer", "its width"), "h": prop("integer", "its height")],
          required: ["x", "y", "w", "h"], readOnly: true),
@@ -1308,7 +1306,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         var lines = [s.line]
         var structured = s.json
         if let p = path {
-            try writeShot(p, try png(s, scale: 1))
+            try writeShot(p, s)
             lines.append("garden: \(p)" + (scale == 1 ? "" : ", at scale 1; the picture here is at scale \(scale)"))
             structured["path"] = p
         }
@@ -1416,7 +1414,7 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "one app), garden_load its binary, _build/programs/rsms/pong.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
     + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
-    + "exact pixels that neither the tree nor a picture gives; what runs with garden_cells, its printed lines with "
+    + "8-bit sRGB preview values; what runs with garden_cells, its printed lines with "
     + "garden_console, and end the instance with garden_halt. A program of the instance's source graph, as it is at a ref or a "
     + "session with what was not committed yet, is built with garden_build and where, or built and started in one call with "
     + "garden_run, which names no file of the Mac. garden_boot with no binaries boots the root its boot space "
@@ -1429,7 +1427,7 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "keeps. A "
     + "cell's end arrives as a log notification. Paths are relative to the repository. Instances share the store image: one at "
     + "a time, unless booted incognito, on a clone of it that the instance throws away, as a test should be. "
-    + "Which test apps stay: tests/inputbench stays until a key, with 12 rects of 40x40 at (37i, 53i) that toggle to ff40c080 on a "
+    + "Which test apps stay: tests/inputbench stays until a key, with 12 rects of 40x40 at (37i, 53i) that toggle to 3c00338a38173058 on a "
     + "click (1,000 rects after Enter, key 28), and tests/list stays through its wheel's 25 moves; tests/clicker and tests/typer exit four "
     + "seconds after their first frame, tests/rects, tests/slide, tests/board and tests/framebuffer after their own scripts, and "
     + "tests/hello is a benchmark that runs thirty seconds without drawing. To drive a short-lived app, load it, send the input "
@@ -1442,7 +1440,7 @@ let standaloneInstructions = "Garden is an operating system in which each app ru
     + "garden_boot, with no binaries and no options, opens it when it does not run, and garden_halt ends it. What is on screen is "
     + "Garden Home, the cell labelled home, until a program runs. Read the screen with garden_tree, which says what is there and "
     + "where and is the first thing to read; look at it with garden_screenshot only when how it looks is the question, and take "
-    + "garden_pixels, a small rectangle as text, only for exact pixels that neither gives. garden_cells lists what runs, "
+    + "garden_pixels, a small rectangle as text, for 8-bit sRGB preview values. garden_cells lists what runs, "
     + "garden_console has the cells' printed lines, garden_input sends keys and the pointer. The instance holds the source of its "
     + "programs, in Garden's app language, in its source graph, and a program is written, built and run from there. "
     + "garden_apps lists the apps at the head of main and whether each one's binary is built; read it before writing an app, "

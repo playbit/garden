@@ -141,16 +141,18 @@ remain measurements of the backend named in their entry.
 | a commit on one Garden to the program's notice on the other | 38.3 ms | 2026-11-13 | [store-v3](store-v3.md) |
 | a commit on each of two linked Gardens to one head on both, their source cells' meets, at the first look; the other's `main` after an import | within 32 ms of the commits; within 73 ms | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |
 | **The display and input** | | | |
-| the compositor's turn for 1,000 rects, drawn with the GPU on the window's surface, budget 4 ms | 175 to 296 µs, 376 at most | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
-| the same frame from its tick to Dawn's present, drawn at the tick, and its bytes on the GPU ring | 0.36 to 1.03 ms, 1.5 at most; 48,640 bytes | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
-| a client's present to the frame message that says it is shown, on the window's surface at 120 Hz | 8.0 to 9.1 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
-| `NODE_PUT`, per node | 1,584 ns idle, 1,078 busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
-| an input record to the cell's message, 12 rects, mean, beside the compositor on the window's surface | 622 to 744 µs | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
-| an input record to the present of the frame that shows it, mean, and with Dawn's present to the glass | 0.87 to 1.06 ms; about 22 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
-| the compositor's first present on the window's surface, after its cell's start, Metal having its pipeline | 34 to 45 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
-| the same where Metal compiles the pipeline: the first run of a shader text from a path; of it, the fragment stage's library and the pipeline state | 230 ms more; 199 to 211 ms and 17 to 23 ms | 2026-11-14 | [m7-cold-start](m7-cold-start.md) |
+| the compositor's turn for 1,000 rects, linear P3 on the Studio Display XDR, budget 4 ms | 343–384 µs mean and 526–593 µs maximum in two boots after the drawable handoff change. An earlier boot peaked at 10,237 µs | 2026-11-25 | [Linear P3](linear-p3.md) |
+| the same scene from its tick to Dawn's present, and bytes per frame on the GPU ring | 3.76 ms mean, 26.32 ms maximum over 20 frames. Frames 2–20 averaged 2.57 ms. Each frame used 64,640 bytes | 2026-11-25 | [Linear P3](linear-p3.md) |
+| client present to the frame message for 1,000 rects on the window's surface at 120 Hz | 9.77 ms mean (6.86–25.97) | 2026-11-25 | [Linear P3](linear-p3.md) |
+| `NODE_PUT` including node construction on warm scene-ring pages, per node | 37 ns median (29–37) | 2026-11-25 | [Linear P3](linear-p3.md) |
+| an input record to the cell's message, 12 rects on the window's surface | 418 µs mean over 61 records | 2026-11-25 | [Linear P3](linear-p3.md) |
+| input to the present of the frame that shows it, and the estimated time to glass | 1.60 ms mean to present, about 16.4 ms including present to glass | 2026-11-25 | [Linear P3](linear-p3.md) |
+| the compositor's first window present after its cell's start on the shared Mac | 181 ms with inputbench, 529 ms with the traced scenebench | 2026-11-25 | [Linear P3](linear-p3.md) |
+| additional first-present time when Metal compiles a new shader, and the time in the fragment library and pipeline state | 230 ms more, including 199 to 211 ms and 17 to 23 ms respectively | 2026-11-14 | [m7-cold-start](m7-cold-start.md) |
 | the kit's frame of 2,000 elements, build, layout and reconcile: all new; the same again, mean; one text changed, mean | 2.6 to 2.7 ms; 0.44 to 0.47 ms; 0.92 to 1.09 ms | 2026-11-18 | [home-kit](home-kit.md) |
 | **The GPU ring** | | | |
+| Surface state sent on open and on change | 28 bytes, 40 including the frame header and padding | 2026-11-25 | [Presentation modes](surface-presentation.md) |
+| window cadence on a shared 120 Hz Studio Display XDR, 2560 × 1600 surface after warm-up | 99–100 frames/s, 227–254 missed ticks in 1,200 frames | 2026-11-25 | [Linear P3](linear-p3.md) |
 | a round trip, both sides awake | 273 to 278 ns, no exit | 2026-11-10 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
 | frames a second on the window's WebGPU surface, the MacBook's display at 120 Hz, the surface at the screen's pixels | 119 to 120 in a window, with 0 to 8 refreshes in 1,200 without a frame | 2026-11-14 | [m7-fullscreen-hand](m7-fullscreen-hand.md) |

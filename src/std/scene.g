@@ -101,7 +101,7 @@ type Scrolled = rec
   scrollx i32,
   scrolly i32
 
-type RefusalReason = enum u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9
+type RefusalReason = enum u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9 | BadColor#10
 type RefusalKind = enum u32 RefusedRecord#1 | RefusedResource#2 | RefusedRing#3 | RefusedKeys#4
 
 -- A record or a resource the compositor did not take, struct
@@ -116,7 +116,7 @@ type Refused = rec
 -- The ring of node records, a Memory object the compositor reads: its
 -- header, a record's, the node a record carries, and the one writer.
 
-const RING_MAGIC u32 = 0x474E4952
+const RING_MAGIC u32 = 0x324E4952
 const RING_SIZE int = 1048576
 const RING_HEADER int = 64
 
@@ -150,6 +150,10 @@ const NODE_DIM u32 = 8
 
 type Easing = enum u32 Linear#0 | EaseOut#1
 
+-- Straight RGBA binary16 in memory order, linear extended Display P3.
+-- RGB is finite. 1.0 (0x3C00) is SDR white. Alpha clamps to [0, 1], with NaN transparent.
+const NODE_BYTES int = 120
+
 type Node = rec
   id u32,
   parent u32,
@@ -159,7 +163,7 @@ type Node = rec
   y i32,
   w u32,
   h u32,
-  color u32,
+  color u64,
   flags u32,
   duration u32,
   easing Easing,
@@ -171,7 +175,8 @@ type Node = rec
   srch u32,
   textsize u32,
   cell u32,
-  resource arr 32 byte
+  resource arr 32 byte,
+  reserved u32
 
 global seq u64
 global tail int
@@ -187,14 +192,14 @@ global tail int
 fn put ring view byte, n Node, text str = if !tryput ring n text then panic "scene: FAILED: NODE_PUT into the ring\n"
 
 fn tryput ring view byte, n Node, text str -> bool = {
-  let body = 112 + text.len
+  let body = NODE_BYTES + text.len
   let pos = reserve ring body
   if pos < 0 then return false
   seq = seq + 1
   let size = (16 + body + 15) / 16 * 16
   store ring (RING_HEADER + pos) Record { u32 size, NodePut, seq }
   store ring (RING_HEADER + pos + 16) n
-  for k in 0..text.len { ring[RING_HEADER + pos + 128 + k] = text[k] }
+  for k in 0..text.len { ring[RING_HEADER + pos + 16 + NODE_BYTES + k] = text[k] }
   publish ring pos body
   true
 }
@@ -239,11 +244,14 @@ fn publish ring view byte, pos int, body int = {
   store ring 8 (load u64 ring 8 + u64 size)
 }
 
--- The resources: an image, w * h * 4 bytes of RGBA8 premultiplied, rows
+-- The resources: an image, straight RGBA8 Display P3 or linear RGBA16Float, rows
 -- top down, or a font, an atlas of cells in a row; and the runtime's glyphs
 -- drawn into such an atlas and sent, whose hash text nodes name.
 
 type ResourceKind = enum u32 NoResource#0 | ImageResource#1 | FontResource#2
+
+const FORMAT_RGBA8 u32 = 1
+const FORMAT_RGBA16F u32 = 2
 
 -- struct scene_resource.
 type Resource = rec
@@ -254,13 +262,13 @@ type Resource = rec
   cellh u32,
   first u32,
   count u32,
-  reserved u32,
+  format u32,
   size u64,
   hash arr 32 byte
 
 -- The runtime's font as a resource (docs/m4.md 5.2): 95 cells of 8 x 16
 -- for code points 32 to 126 in a row, a glyph of 5 x 9 drawn in each one
--- pixel in from the left and three down, RGBA8 premultiplied white; the
+-- pixel in from the left and three down, RGBA8 white; the
 -- hash of the atlas is the name text nodes use.
 fn sendfont ch wchan Msg -> arr 32 byte = {
   let obj = try memcreate 49152
@@ -268,7 +276,7 @@ fn sendfont ch wchan Msg -> arr 32 byte = {
   for i in 0..48640 { px[i] = 0 }
   atlas px
   let hash = sha256 px[0..48640]
-  let r = Resource { kind = FontResource, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash }
+  let r = Resource { kind = FontResource, format = FORMAT_RGBA8, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash }
   try sendraw ch (encode Up { kind = MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }

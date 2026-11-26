@@ -109,9 +109,8 @@ fn main = {
 -- Never while frames flow, so a picture taken in motion is of the last
 -- rest.
 --
--- Without a window each frame is drawn into a texture of the Display's
--- size, whose bytes arrive in the Display's frame buffer, which is
--- presented; the Display's frame event is the clock.
+-- Without a window each frame is drawn into a linear P3 texture. The
+-- final pass converts it to the SDR Display, whose frame event is the clock.
 fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
   mode = try displayinfo Mode c.display
   displayw = int mode.w
@@ -172,10 +171,12 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
     let capturing = owed && rest && !dirty
     if draw || capturing then {
       let k = composited % BUFFERS
+      let offscreenpicture = !window && treeheld && fits ()
+      if capturing || offscreenpicture then beginpicture c
       let t0 = ticks ()
       if capturing then gpu.maketarget g gpu.PictureTarget mode.w mode.h
       gpu.frame g c (if capturing then composited else composited + 1) (if capturing then gpu.PictureTarget else if window then gpu.SurfaceTarget else gpu.DisplayTarget)
-      if capturing then takepicture c g else if !window then gpu.capture g gpu.DisplayTarget (if k == 0 then b0 else b1)
+      if capturing then takepicture c g gpu.PictureTarget else if !window then gpu.display g (if k == 0 then b0 else b1)
       let t1 = ticks ()
       if capturing then pictured t0 t1 else {
         if !window then { let presented = try displaypresent c.display k }
@@ -184,11 +185,13 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
         ready = false
         composite c t0 t1
         if window && composited == 1 then print "compositor: frame 1 presented " (us t1) " us after the cell's start\n"
-        if !window && halves != 2 && treeheld && fits () then {
+        if offscreenpicture then {
           let t2 = ticks ()
-          gpu.maketarget g gpu.PictureTarget mode.w mode.h
-          gpu.frame g c composited gpu.PictureTarget
-          takepicture c g
+          if halves == 2 then takepicture c g gpu.DisplayTarget else {
+            gpu.maketarget g gpu.PictureTarget mode.w mode.h
+            gpu.frame g c composited gpu.PictureTarget
+            takepicture c g gpu.PictureTarget
+          }
           pictured t2 (ticks ())
         }
       }
@@ -548,7 +551,7 @@ type Resource = rec
   cellh u32,
   first u32,
   count u32,
-  reserved u32,
+  format u32,
   size u64,
   hash arr 32 byte
 
@@ -943,7 +946,7 @@ fn bootmsg c ref Caps, m ref Boot = {
   fail "a boot message of an unknown kind"
 }
 
-const TREE_SIZE int = 20971520
+const TREE_SIZE int = 37748736
 
 -- The picture in the tree object (cell/scene.h, "The picture"): its
 -- header, where its rows start and how many bytes of them it holds.
@@ -957,7 +960,7 @@ type Picture = rec
 
 const PICTURE int = 4194304
 const PICTURE_ROWS int = 4198400
-const PICTURE_MAX int = 16773120
+const PICTURE_MAX int = TREE_SIZE - PICTURE_ROWS
 
 -- A client's messages into the one channel main takes them from, tagged
 -- with its slot and the slot's generation, until main says the client is
@@ -1167,16 +1170,16 @@ fn dropclient c ref Caps, k int = {
 -- One record, its body of size bytes at off, applied or refused.
 fn apply c ref Caps, k int, r RecordHead, v view byte, off int, size int = {
   if r.kind == u32 std.scene.NodePut then {
-    if size < 112 then {
+    if size < std.scene.NODE_BYTES then {
       refuse c k std.scene.RefusedRecord r.seq std.scene.BadText
       return
     }
-    if let n = decode std.scene.Node v[off..off + 112] then {
-      if 112 + int n.textsize > size then {
+    if let n = decode std.scene.Node v[off..off + std.scene.NODE_BYTES] then {
+      if std.scene.NODE_BYTES + int n.textsize > size then {
         refuse c k std.scene.RefusedRecord r.seq std.scene.BadText
         return
       }
-      let reason = put c k n v (off + 112)
+      let reason = put c k n v (off + std.scene.NODE_BYTES)
       if reason != std.scene.NoReason then refuse c k std.scene.RefusedRecord r.seq reason
     } else refuse c k std.scene.RefusedRecord r.seq std.scene.BadKind
     return
@@ -1297,9 +1300,11 @@ fn freesubtree k int, id u32 = {
   }
 }
 
--- The resource of that hash, or -1.
-fn resourceof hash arr 32 byte -> int = {
-  for i in 0..resourcecount { if resources[i].used && same resources[i].r.hash hash then return i }
+-- The resource this client named by that hash, or -1.
+fn resourceof k int, hash arr 32 byte -> int = {
+  for i in 0..resourcecount {
+    if resources[i].sent[k] && same resources[i].r.hash hash then return i
+  }
   -1
 }
 
@@ -1312,6 +1317,7 @@ fn same a arr 32 byte, b arr 32 byte -> bool = {
 -- refused for, the tree untouched.
 fn put c ref Caps, k int, r std.scene.Node, v view byte, textat int -> std.scene.RefusalReason = {
   if r.id == 0 || int r.id > NODES then return std.scene.BadId
+  if r.reserved != 0 then return std.scene.BadKind
   if r.kind != std.scene.Cell && r.cell != 0 then return std.scene.BadKind
   if r.kind == std.scene.Cell then {
     let reason = cellcheck k r
@@ -1319,18 +1325,19 @@ fn put c ref Caps, k int, r std.scene.Node, v view byte, textat int -> std.scene
   }
   var resource = 0
   if r.kind == std.scene.Image then {
-    let ri = resourceof r.resource
-    if ri < 0 || !resources[ri].sent[k] || resources[ri].r.kind != u32 std.scene.ImageResource then return std.scene.BadResource
+    let ri = resourceof k r.resource
+    if ri < 0 || resources[ri].r.kind != u32 std.scene.ImageResource then return std.scene.BadResource
     let rw = resources[ri].r.w
     let rh = resources[ri].r.h
     if r.srcw == 0 || r.srch == 0 || r.srcw > rw || r.srch > rh || r.srcx > rw - r.srcw || r.srcy > rh - r.srch then return std.scene.BadSource
     resource = ri + 1
   }
   if r.kind == std.scene.Text then {
-    let ri = resourceof r.resource
-    if ri < 0 || !resources[ri].sent[k] || resources[ri].r.kind != u32 std.scene.FontResource then return std.scene.BadResource
+    let ri = resourceof k r.resource
+    if ri < 0 || resources[ri].r.kind != u32 std.scene.FontResource then return std.scene.BadResource
     resource = ri + 1
   }
+  if !finitecolor r.color then return std.scene.BadColor
   if r.flags & (0xFFFFFFFF ^ (std.scene.NODE_ANIMATE | std.scene.NODE_INPUT | std.scene.NODE_SCROLL | std.scene.NODE_DIM)) != 0 then return std.scene.BadKind
   if r.flags & std.scene.NODE_DIM != 0 && r.kind != std.scene.Cell then return std.scene.BadKind
   if int r.textsize > TEXT_MAX || r.kind != std.scene.Text && r.textsize != 0 then return std.scene.BadText
@@ -1395,15 +1402,29 @@ fn delete k int, id u32 -> bool = {
 
 -- ---- Resources ----
 
+-- A binary16 exponent of all ones denotes infinity or NaN.
+fn finitecolor v u64 -> bool = v & 0x7C00 != 0x7C00 && v >> 16 & 0x7C00 != 0x7C00 && v >> 32 & 0x7C00 != 0x7C00
+
+-- Clamp the alpha word before any floating-point operation. Positive
+-- binary16 values sort by their bits. Negative values and NaNs map to zero.
+fn clampalpha v u64 -> u64 = {
+  let a = v >> 48
+  if a <= 0x3C00 then return v
+  let rgb = v & 0x0000FFFFFFFFFFFF
+  if a <= 0x7C00 then rgb | 0x3C00000000000000 else rgb
+}
+
 -- Whether a resource's header describes bytes of its size: NoReason or its refusal reason.
 fn resourcecheck r Resource -> std.scene.RefusalReason = {
-  if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w == 0 || r.h == 0 || r.w > IMAGE_SIDE_MAX || r.h > IMAGE_SIDE_MAX || r.size != u64 r.w * u64 r.h * 4 || r.reserved != 0 then return std.scene.BadKind
+  if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w == 0 || r.h == 0 || r.w > IMAGE_SIDE_MAX || r.h > IMAGE_SIDE_MAX then return std.scene.BadKind
+  let bytes = if r.format == std.scene.FORMAT_RGBA8 then 4 else if r.format == std.scene.FORMAT_RGBA16F then 8 else 0
+  if r.size != u64 r.w * u64 r.h * u64 bytes then return std.scene.BadKind
   if r.kind == u32 std.scene.ImageResource then {
     if r.cellw != 0 || r.cellh != 0 || r.first != 0 || r.count != 0 then return std.scene.BadKind
     return std.scene.NoReason
   }
   if r.kind == u32 std.scene.FontResource then {
-    if r.cellw == 0 || r.cellh == 0 || r.count == 0 || r.cellw > r.w || r.count > r.w || r.cellw * r.count != r.w || r.cellh != r.h then return std.scene.BadKind
+    if r.format != std.scene.FORMAT_RGBA8 || r.cellw == 0 || r.cellh == 0 || r.count == 0 || r.cellw > r.w || r.count > r.w || r.cellw * r.count != r.w || r.cellh != r.h then return std.scene.BadKind
     return std.scene.NoReason
   }
   std.scene.BadKind
@@ -1411,6 +1432,8 @@ fn resourcecheck r Resource -> std.scene.RefusalReason = {
 
 -- A RESOURCE message: the object mapped, and refused unless it holds the
 -- bytes its header describes (hold).
+-- A sender may still write its object. Check and upload the same
+-- private copy of its half-float samples.
 fn resource c ref Caps, k int, w ref Fwd = {
   let r = w.m.resource
   if let h = w.m.object then {
@@ -1421,6 +1444,18 @@ fn resource c ref Caps, k int, w ref Fwd = {
     }
     if let v = map h then {
       if u64 v.len >= r.size then {
+        if r.format == std.scene.FORMAT_RGBA16F then {
+          let n = int r.size
+          if let snapshot = memcreate ((n + 4095) / 4096 * 4096) then {
+            if let bytes = map snapshot then {
+              std.wgpu.blit bytes 0 v 0 n
+              hold c k r Mapped { mem = snapshot, bytes = bytes }
+              return
+            }
+          }
+          refuse c k std.scene.RefusedResource 0 std.scene.BadFull
+          return
+        }
         hold c k r Mapped { mem = h, bytes = v }
         return
       }
@@ -1444,15 +1479,35 @@ fn hold c ref Caps, k int, r Resource, o Mapped = {
     refuse c k std.scene.RefusedResource 0 std.scene.BadHash
     return
   }
-  let held = resourceof hash
-  if held >= 0 && resources[held].sent[k] then {
-    print ": already held\n"
-    return
+  var held = -1
+  for i in 0..resourcecount {
+    if !resources[i].used || !same resources[i].r.hash hash then continue
+    let other = resources[i].r
+    let matches = other.kind == r.kind && other.format == r.format && other.w == r.w && other.h == r.h && other.cellw == r.cellw && other.cellh == r.cellh && other.first == r.first && other.count == r.count
+    if resources[i].sent[k] then {
+      if matches then print ": already held\n" else {
+        print ": conflicting resource description, refused\n"
+        refuse c k std.scene.RefusedResource 0 std.scene.BadResource
+      }
+      return
+    }
+    if matches then held = i
   }
   if resourcecaps == RESOURCES || clients[k].held + r.size > RESOURCE_SIZE_MAX then {
     print ": no room, refused\n"
     refuse c k std.scene.RefusedResource 0 std.scene.BadFull
     return
+  }
+  if r.format == std.scene.FORMAT_RGBA16F then {
+    for i in 0..int (r.size / 8) {
+      let v = load u64 o.bytes (i * 8)
+      if !finitecolor v then {
+        print ": non-finite RGB, refused\n"
+        refuse c k std.scene.RefusedResource 0 std.scene.BadColor
+        return
+      }
+      if v >> 48 > 0x3C00 then store o.bytes (i * 8) (clampalpha v)
+    }
   }
   if held >= 0 then {
     print ": already held\n"
@@ -1770,9 +1825,8 @@ global lastinput u64 = 0
 
 -- The display at another scale: its size in units anew, every client
 -- whose tile changed told (retile), the pointer where it is on the
--- screen, in units, and the frame drawn again; the picture of the tree
--- object, a pixel a unit, is kept on the Display's path too while the
--- scale is not 1, and the Display is the shot again when it is.
+-- screen, in units, and the frame drawn again. On both paths the tree's
+-- picture always has one pixel per unit.
 fn rescale c ref Caps, to int, time u64 = {
   halves = to
   layout ()
@@ -1784,8 +1838,10 @@ fn rescale c ref Caps, to int, time u64 = {
   pointerx = rawx * int mode.w / displayw
   pointery = rawy * int mode.h / displayh
   moved c time
-  if treeheld && !fits () then print "compositor: a display of " mode.w "x" mode.h " is more than a picture holds: no picture of it\n"
-  if treeheld && (!fits () || !gpu.scene.onsurface && halves == 2) then nopicture c
+  if treeheld && !fits () then {
+    print "compositor: a display of " mode.w "x" mode.h " is more than a picture holds: no picture of it\n"
+    nopicture c
+  }
 }
 
 fn pointer c ref Caps, h Hit, what std.scene.PointerAction, button u32, value i32, time u64 = {
@@ -1917,16 +1973,21 @@ fn composite c ref Caps, t0 int, t1 int = {
   if composited <= REPORTED then print "compositor: frame " composited " composited in " took " us\n"
 }
 
--- The scene, drawn as frame composited showed it into the renderer's own
--- target, read back into the tree object's picture (cell/scene.h, "The
--- picture"): its frame zero while the rows arrive, then the header, then
--- the frame, each store a barrier before it, since the reader is another
--- cell.
-fn takepicture c ref Caps, g ref std.wgpu.Gpu = {
+-- Invalidate the old frame before changing dimensions. The nonzero width
+-- tells the gateway to wait for HDR even before the first SDR present.
+fn beginpicture c ref Caps = {
   if let t = c.tree then {
     store t.bytes PICTURE (u64 0)
-    gpu.capture g gpu.PictureTarget t.bytes[PICTURE_ROWS..PICTURE_ROWS + int gpu.targets[int (u32 gpu.PictureTarget)].pitch * int mode.h]
-    store t.bytes PICTURE Picture { w = mode.w, h = mode.h, pitch = gpu.targets[int (u32 gpu.PictureTarget)].pitch }
+    store t.bytes PICTURE Picture { w = mode.w, h = mode.h, pitch = gpu.pitchof mode.w }
+    c.tree = Some t
+  }
+}
+
+-- Publish the frame number after every row of that frame is in the tree.
+fn takepicture c ref Caps, g ref std.wgpu.Gpu, kind gpu.TargetKind = {
+  if let t = c.tree then {
+    let target = gpu.targets[int (u32 kind)]
+    gpu.capture g target t.bytes[PICTURE_ROWS..PICTURE_ROWS + int target.pitch * int target.h]
     store t.bytes PICTURE (u64 composited)
     c.tree = Some t
   }
@@ -1971,7 +2032,7 @@ fn treewrite v view byte, frame u64 = {
     if home >= 0 && k != home && clients[k].used && !clients[k].gone && !clients[k].dropped && shownby[k] == 0 then treeclient v k Clip { } TREE_NO_TILE
   }
   let count = treecount
-  store v (128 + count * 416) frame
+  store v (128 + count * 424) frame
   let took = us (ticks () - t0)
   store v 0 TreeHeader { count = u32 count, truncated = treetruncated, w = mode.w, h = mode.h, tiles = u32 (tiles ()), clients = u32 (live ()), pointerx = i32 pointerx, pointery = i32 pointery, cursorshown = (if cursorshown then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = cellof target, undernode = target.node, focuscell = cellof focus, focusnode = focus.node, grabcell = cellof grab, grabnode = grab.node, writeus = u32 took }
   store v 0 frame
@@ -2015,7 +2076,7 @@ fn treeclient v view byte, k int, tile Clip, tileno u32 = {
         tr.vish = u32 (vy1 - vy0)
       }
       for t in 0..int nodes[i].n.textsize { tr.text[t] = nodes[i].text[t] }
-      store v (128 + treecount * 416) tr
+      store v (128 + treecount * 424) tr
       treecount = treecount + 1
     } else treetruncated = 1
     var next = e

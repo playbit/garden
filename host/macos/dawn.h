@@ -29,11 +29,11 @@ typedef void (*garden_gpu_done)(void);
 // The window's surface, for Swift, once, before the ring is served: a
 // CAMetalLayer that Dawn owns from the first stream that asks for a
 // surface, its size and the screen's scale as they are then
-// (garden_gpu_surface_size), the screen's period, and two things to
+// (garden_gpu_surface_size), the screen's period and headroom, and two things to
 // call on the ring's thread: shown, when a stream takes the surface (1)
 // and when it is free again (0); and wanted, when the stream that has the
 // surface, configured, may have no drawable waiting for its next frame:
-// garden_gpu_drawable_state says whether.
+// garden_gpu_drawable_request says whether.
 // Without this call there is no surface and no tick.
 void garden_gpu_display(
     void*    layer,
@@ -41,18 +41,15 @@ void garden_gpu_display(
     uint32_t height,
     uint32_t scale,
     uint32_t period_ns,
+    float    headroom,
     void (*shown)(int),
     void (*wanted)(void));
-// A drawable for the surface's next frame, for Swift, from the thread
-// that asked the layer for it: a CAMetalDrawable, retained for this call
-// to keep or release. The stream that has the surface draws its next
-// frame on it. It is kept when none waits, until that frame or until the
-// surface is configured anew, and released at once when one waits.
-void garden_gpu_drawable(void* drawable);
-// For Swift, on any thread: 0 while no stream has the surface configured,
-// 1 while one has and no drawable waits for its next frame, 2 while one
-// waits.
-int garden_gpu_drawable_state(void);
+// For Swift, on any thread: the configuration that wants a drawable, or
+// zero when unconfigured or a drawable is already waiting.
+uint64_t garden_gpu_drawable_request(void);
+// Hand over the retained CAMetalDrawable from that request. Returns 1
+// when kept for the next frame. A late or redundant drawable is released.
+int garden_gpu_drawable(uint64_t request, void* drawable);
 // A tick's answer for a stream, on the ring's thread: 1 when the stream
 // has the surface, configured, and a drawable of that configuration is
 // there for the texture it next asks the surface for, else 0
@@ -75,6 +72,8 @@ uint32_t garden_gpu_surface_stream(void);
 // the surface is answered from then on, and what the stream that has it
 // is told (gpuring_surface_news).
 void garden_gpu_surface_size(uint32_t width, uint32_t height, uint32_t scale);
+// Current EDR headroom of the window's screen. Returns 1 when it changed.
+int garden_gpu_surface_headroom(float headroom);
 // Whether the display sleeps, for Swift on vzrun's main thread when the
 // window stops being shown or is shown again: what a stream that takes
 // the surface is answered, and what the stream that has it is told

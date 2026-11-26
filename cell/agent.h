@@ -168,9 +168,7 @@ struct agent_target {
 #define AGENT_PINNED      111 /* a struct agent_pin */
 #define AGENT_ROOT        112 /* a struct agent_root */
 #define AGENT_SHOT_TAKEN  113 /* a struct agent_shot */
-#define AGENT_PIXELS      114 /* rows of a shot, its width * 4 bytes each: the bytes of the */
-                              /* Display's buffer or the picture, XRGB8888, which is B, G,  */
-                              /* R, X in memory                                             */
+#define AGENT_PIXELS      114 /* tightly packed rows in the pixel format of SHOT_TAKEN */
 #define AGENT_SOURCE_OUT  115 /* bytes a source operation said as its output */
 #define AGENT_SOURCE_ERR  116 /* bytes it said as what is wrong: diagnostics, refusals */
 #define AGENT_SOURCE_FILE 117 /* an export's file: a struct source_file, the path, the bytes; */
@@ -248,8 +246,11 @@ struct agent_source_changed {
     char where[72]; /* NUL-terminated, a name of 1 to 64 bytes, or empty */
 };
 
-/* A shot's pixels at most: a display of 2560 by 1600. */
-#define AGENT_SHOT_MAX 0x1000000
+/* The same 4 Mi pixels at either depth, including a 2560 by 1600 display. */
+#define AGENT_SHOT_PIXELS_MAX 0x400000
+#define AGENT_SHOT_MAX        (8 * AGENT_SHOT_PIXELS_MAX)
+#define AGENT_SHOT_XRGB8888   1
+#define AGENT_SHOT_RGBA16F    2 /* associated alpha, linear extended Display P3 */
 
 struct agent_rect {
     uint16_t x, y, w, h; /* in the display's pixels */
@@ -261,6 +262,8 @@ struct agent_shot {
     uint64_t latest; /* the frame the desktop is at: the tree's, 0 while it is written, for */
                      /* a picture, which is behind while it is another; for the Display's */
                      /* frame, that frame */
+    uint32_t format; /* AGENT_SHOT_* pixel format, also used by ROWS */
+    uint32_t reserved;
 };
 
 struct agent_rows {
@@ -420,7 +423,7 @@ _Static_assert(sizeof(struct agent_pin) == 280, "a pin is 280 bytes");
 _Static_assert(sizeof(struct agent_binary) == 48, "a BINARY is 48 bytes");
 _Static_assert(sizeof(struct agent_stage) == 1088, "a STAGE is 1,088 bytes");
 _Static_assert(sizeof(struct agent_root) == 1288, "a ROOT is 1,288 bytes");
-_Static_assert(sizeof(struct agent_shot) == 48, "a SHOT_TAKEN is 48 bytes");
+_Static_assert(sizeof(struct agent_shot) == 56, "a SHOT_TAKEN is 56 bytes");
 _Static_assert(sizeof(struct agent_thread) == 528, "a THREAD is 528 bytes");
 _Static_assert(sizeof(struct agent_thread_read) == 16, "a THREAD_READ is 16 bytes");
 _Static_assert(

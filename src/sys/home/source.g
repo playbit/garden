@@ -654,8 +654,8 @@ fn prose s str = {
   }
 }
 
--- Black at 80%, premultiplied: a comment's prose.
-const PROSE u32 = 0xCC000000
+-- Black at 80% opacity: a comment's prose.
+const PROSE u64 = 0x3A66000000000000
 
 const LINEHEIGHT int = 16
 

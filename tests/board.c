@@ -71,7 +71,7 @@ static void text_line(
     uint32_t       parent,
     int32_t        x,
     int32_t        y,
-    uint32_t       color,
+    uint64_t       color,
     const uint8_t* font,
     const char*    a,
     const char*    b,
@@ -122,6 +122,7 @@ static void thumbnail(const struct message* m, struct scene_resource* r) {
     cell_assert(cell_space_close(p) == 0);
     memset(r, 0, sizeof *r);
     r->kind = SCENE_RESOURCE_IMAGE;
+    r->format = SCENE_FORMAT_RGBA8;
     r->w = THUMB;
     r->h = THUMB;
     r->size = sizeof pixels;
@@ -144,7 +145,7 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
     n.kind = SCENE_NODE_RECT;
     n.w = info.w;
     n.h = info.h;
-    n.color = 0xFF181C20u;
+    n.color = 0x3C00233E21E720E7ULL;
     cell_assert(cell_node_put(&n) > 0);
     char     count[24] = "board: ";
     char*    d = count + 7;
@@ -159,7 +160,7 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
         *d++ = digits[--k];
     }
     *d = 0;
-    text_line(2, 0, 16, 12, 0xFFFFFFFFu, font, count, " messages, newest first", "");
+    text_line(2, 0, 16, 12, 0x3C003C003C003C00ULL, font, count, " messages, newest first", "");
     memset(&n, 0, sizeof n);
     n.id = 3; /* the list: a clipping group */
     n.kind = SCENE_NODE_GROUP;
@@ -188,7 +189,7 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
             3,
             THUMB + 16,
             (int32_t)(i * ROW_H + 24),
-            0xFFE0E0E0u,
+            0x3C0039F739F739F7ULL,
             font,
             m->by->name,
             ": ",

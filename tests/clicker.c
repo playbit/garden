@@ -69,7 +69,7 @@ static void rect(uint32_t i) {
     n.y = (int32_t)(60 + (i / COLS) * (RECT_H + 40));
     n.w = RECT_W;
     n.h = RECT_H;
-    n.color = on[i] ? 0xFF40C080u : 0xFF505860u;
+    n.color = on[i] ? 0x3C00338A38173058ULL : 0x3C002F5B2E352D55ULL;
     put(&n);
 }
 
@@ -86,7 +86,7 @@ static void line(uint32_t i, uint64_t when_ms) {
     t.n.kind = SCENE_NODE_TEXT;
     t.n.x = 40;
     t.n.y = 440;
-    t.n.color = 0xFFFFFFFFu;
+    t.n.color = 0x3C003C003C003C00ULL;
     memcpy(t.n.resource, font, sizeof t.n.resource);
     const char* a = "clicked: ";
     uint32_t    k = 0;
@@ -172,7 +172,7 @@ void cell_main(const struct sys_boot_info* boot) {
     bg.kind = SCENE_NODE_RECT;
     bg.w = info.w;
     bg.h = info.h;
-    bg.color = 0xFF202428u;
+    bg.color = 0x3C002556247D23B0ULL;
     put(&bg);
     for (uint32_t i = 0; i < ROWS * COLS; i++) {
         rect(i);

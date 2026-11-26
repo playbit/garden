@@ -60,7 +60,7 @@ static void put(const struct scene_node* n) {
 }
 
 static void rect(
-    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t color) {
+    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t color) {
     struct scene_node n;
     node(&n, id, parent, SCENE_NODE_RECT);
     n.x = x;
@@ -88,8 +88,8 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("opening the scene: run with compositor=0 and the compositor first");
     }
     uint32_t list_w = info.w - 80;
-    rect(1, 0, 0, 0, info.w, info.h, 0xFF202020u);    /* the background */
-    rect(2, 0, 0, 40, MOVER_W, MOVER_H, 0xFFE0A040u); /* the mover, at the left */
+    rect(1, 0, 0, 0, info.w, info.h, 0x3C00236523652365ULL);    /* the background */
+    rect(2, 0, 0, 40, MOVER_W, MOVER_H, 0x3C002D6E35D53967ULL); /* the mover, at the left */
     struct scene_node g; /* the list: a clipping group, its lines below its edge */
     node(&g, 3, 0, SCENE_NODE_GROUP);
     g.flags = SCENE_NODE_SCROLL; /* the wheel scrolls it too (docs/m5.md 4) */
@@ -109,7 +109,7 @@ void cell_main(const struct sys_boot_info* boot) {
             (int32_t)(i * LINE_H),
             list_w,
             24,
-            i % 2 == 0 ? 0xFF4060A0u : 0xFF6080C0u);
+            i % 2 == 0 ? 0x3C0035452F592C07ULL : 0x3C0037F632CD304EULL);
         struct {
             struct scene_node n;
             char              text[SCENE_TEXT_MAX];
@@ -117,7 +117,7 @@ void cell_main(const struct sys_boot_info* boot) {
         node(&line.n, 40 + i, 3, SCENE_NODE_TEXT);
         line.n.x = 8;
         line.n.y = (int32_t)(i * LINE_H + 4);
-        line.n.color = 0xFFFFFFFFu;
+        line.n.color = 0x3C003C003C003C00ULL;
         memcpy(line.n.resource, font, sizeof line.n.resource);
         memcpy(line.text, "Line ", 5);
         line.text[5] = (char)('0' + (i + 1) / 10);
@@ -138,7 +138,7 @@ void cell_main(const struct sys_boot_info* boot) {
     m.y = 40;
     m.w = MOVER_W;
     m.h = MOVER_H;
-    m.color = 0xFFE0A040u;
+    m.color = 0x3C002D6E35D53967ULL;
     m.flags = SCENE_NODE_ANIMATE;
     m.duration_ms = 1000;
     m.easing = SCENE_EASE_OUT;

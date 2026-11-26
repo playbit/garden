@@ -49,6 +49,7 @@ type Number = rec
 -- What a frame is drawn with, made once.
 type Scene = rec
   surface std.wgpu.Surface,
+  mode std.wgpu.PresentationMode,
   device std.wgpu.Device,
   queue std.wgpu.Queue,
   pipeline std.wgpu.RenderPipeline,
@@ -77,14 +78,15 @@ fn gradient g ref std.wgpu.Gpu, it std.wgpu.Surface = {
   surface = g.window
   print "gpugradient: the surface is "
   size ()
-  print ", a tick every " surface.periodns " ns\n"
+  print ", a tick every " surface.periodns " ns, EDR headroom " surface.headroom "\n"
+  let mode = if std.wgpu.surface.supports surface std.wgpu.EdrLinearP3 then std.wgpu.EdrLinearP3 else std.wgpu.SdrSrgb
   let adapter = try std.wgpu.requestadapter g
   let dev = try std.wgpu.adapter.requestdevice g adapter
   let module = std.wgpu.device.createshadermodule g dev GRADIENT
   var buffers = arr 1 std.wgpu.VertexBufferLayout
   var attributes = arr 1 std.wgpu.VertexAttribute
   var targets = arr 1 std.wgpu.ColorTargetState
-  targets[0] = std.wgpu.ColorTargetState { format = std.wgpu.FORMAT_BGRA8UNORM, writemask = std.wgpu.COLOR_WRITE_ALL }
+  targets[0] = std.wgpu.ColorTargetState { format = std.wgpu.surface.format mode, writemask = std.wgpu.COLOR_WRITE_ALL }
   let desc = std.wgpu.RenderPipelineDescriptor { vertex = module, fragment = module }
   let pipeline = std.wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1]
   let uniform = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { 16, std.wgpu.BUFFER_UNIFORM + std.wgpu.BUFFER_COPY_DST }
@@ -93,7 +95,7 @@ fn gradient g ref std.wgpu.Gpu, it std.wgpu.Surface = {
   entries[0] = std.wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 16 }
   let group = std.wgpu.device.createbindgroup g dev layout entries[0..1]
   let queue = std.wgpu.device.getqueue g dev
-  let scene = Scene { it, dev, queue, pipeline, group, uniform }
+  let scene = Scene { it, mode, dev, queue, pipeline, group, uniform }
   if takesize g then said ()
   configure g scene
   print "gpugradient: an adapter, a device, a shader from WGSL, a pipeline, the surface configured\n"
@@ -162,7 +164,7 @@ fn draw g ref std.wgpu.Gpu, scene Scene, k int = {
 }
 
 -- The surface configured at the size this cell was last told.
-fn configure g ref std.wgpu.Gpu, scene Scene = std.wgpu.surface.configure g scene.surface std.wgpu.SurfaceConfiguration { scene.device, std.wgpu.FORMAT_BGRA8UNORM, std.wgpu.TEXTURE_RENDER_ATTACHMENT, surface.width, surface.height, std.wgpu.ALPHA_OPAQUE, std.wgpu.PRESENT_FIFO }
+fn configure g ref std.wgpu.Gpu, scene Scene = std.wgpu.surface.configure g scene.surface std.wgpu.SurfaceConfiguration { scene.device, scene.mode, std.wgpu.TEXTURE_RENDER_ATTACHMENT, surface.width, surface.height, std.wgpu.ALPHA_OPAQUE, std.wgpu.PRESENT_FIFO }
 
 -- The tick to draw a frame at: the first that says a drawable is there,
 -- its count. A tick that says none is counted and the next asked for.
@@ -229,6 +231,7 @@ fn heard g ref std.wgpu.Gpu = {
 -- another.
 fn takesize g ref std.wgpu.Gpu -> bool = {
   let other = g.window.width != surface.width || g.window.height != surface.height
+  if g.window.headroom != surface.headroom then print "gpugradient: EDR headroom " g.window.headroom "\n"
   surface = g.window
   other
 }

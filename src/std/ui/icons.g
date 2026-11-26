@@ -24,7 +24,7 @@ fn srcy i int, white bool -> int = (i / COLS + (if white then ROWS else 0)) * PX
 
 type Icon = enum u32 Placeholder#0 | Volume#1 | DiskDrive#2 | Session#3 | Person#4 | Trash#5 | Stop#6 | Pause#7 | Play#8 | Upgrade#9 | DropDown#10 | PopUp#11 | ChevronDownInto#12 | ChevronUpFrom#13 | ChevronDown#14 | ChevronUp#15 | ChevronRight#16 | ChevronLeft#17 | Folder#18 | FolderOpen#19 | FolderFilled#20 | File#21 | Table1d#22 | Table2d#23 | TableGrid#24 | BookOpen#25 | Avatar#26 | AvatarFilled#27 | TextCursor#28 | Rename#29 | Signature#30 | Copy#31 | Fork#32 | ExitEast#33 | ExitNorth#34 | Talk#35 | TalkFilled#36 | Bot#37 | ProgressSpinner#38 | Plus#39 | Minus#40 | Checkmark#41 | Finder#42 | Cross#43 | PencilLine#44 | Globe#45 | Lock#46 | Window#47 | Things#48 | ThingsFilled#49 | Text#50 | Binary#51 | Clear#52 | Triangle#53 | TriangleFilled#54 | Square#55 | Circle#56 | CircleFilled#57 | Breadcrumb#58 | Pill#59 | PillFilled#60 | Fn#61 | CablePlug#62 | AccessPoint#63 | More#64 | ArrowNorthEast#65 | Display#66 | DisplayFilled#67 | PowerOff#68 | Branch#69 | Reload#70
 
--- The atlas, RGBA8 premultiplied: its width and height in pixels, its
+-- The atlas, straight RGBA8: its width and height in pixels, its
 -- bytes and the whole pages of the object that holds them.
 
 const W int = COLS * PX
@@ -39,7 +39,7 @@ fn send ch wchan scene.Msg -> arr 32 byte = {
   let px = try map obj
   atlas px
   let hash = sha256 px[0..BYTES]
-  let r = scene.Resource { kind = scene.ImageResource, w = u32 W, h = u32 H, size = u64 BYTES, hash = hash }
+  let r = scene.Resource { kind = scene.ImageResource, format = scene.FORMAT_RGBA8, w = u32 W, h = u32 H, size = u64 BYTES, hash = hash }
   try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }
@@ -159,9 +159,9 @@ fn icon px view byte, i int, s str = {
         let b = ((black + j / PX) * W + x) * 4
         px[b + 3] = v
         let w = ((white + j / PX) * W + x) * 4
-        px[w] = v
-        px[w + 1] = v
-        px[w + 2] = v
+        px[w] = 255
+        px[w + 1] = 255
+        px[w + 2] = 255
         px[w + 3] = v
       }
     }

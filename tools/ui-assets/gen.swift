@@ -156,7 +156,7 @@ var font_g = """
 const CELLW int = \(cellw)
 const CELLH int = \(cellh)
 
--- The atlas: the cells in a row, RGBA8 premultiplied white, its bytes and
+-- The atlas: the cells in a row, RGBA8 white, its bytes and
 -- the whole pages of the object that holds them.
 
 const W int = \(COUNT) * CELLW
@@ -170,7 +170,7 @@ fn send ch wchan scene.Msg -> arr 32 byte = {
   let px = try map obj
   atlas px
   let hash = sha256 px[0..BYTES]
-  let r = scene.Resource { kind = scene.FontResource, w = u32 W, h = u32 CELLH, cellw = u32 CELLW, cellh = u32 CELLH, first = \(FIRST), count = \(COUNT), size = u64 BYTES, hash = hash }
+  let r = scene.Resource { kind = scene.FontResource, format = scene.FORMAT_RGBA8, w = u32 W, h = u32 CELLH, cellw = u32 CELLW, cellh = u32 CELLH, first = \(FIRST), count = \(COUNT), size = u64 BYTES, hash = hash }
   try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }
@@ -315,7 +315,7 @@ fn srcy i int, white bool -> int = (i / COLS + (if white then ROWS else 0)) * PX
 icons_g += "type Icon = enum u32 " + icons.enumerated().map { "\(variantName($0.element.name))#\($0.offset)" }.joined(separator: " | ") + "\n"
 icons_g += """
 
--- The atlas, RGBA8 premultiplied: its width and height in pixels, its
+-- The atlas, straight RGBA8: its width and height in pixels, its
 -- bytes and the whole pages of the object that holds them.
 
 const W int = COLS * PX
@@ -330,7 +330,7 @@ fn send ch wchan scene.Msg -> arr 32 byte = {
   let px = try map obj
   atlas px
   let hash = sha256 px[0..BYTES]
-  let r = scene.Resource { kind = scene.ImageResource, w = u32 W, h = u32 H, size = u64 BYTES, hash = hash }
+  let r = scene.Resource { kind = scene.ImageResource, format = scene.FORMAT_RGBA8, w = u32 W, h = u32 H, size = u64 BYTES, hash = hash }
   try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some obj)
   hash
 }
@@ -368,9 +368,9 @@ fn icon px view byte, i int, s str = {
         let b = ((black + j / PX) * W + x) * 4
         px[b + 3] = v
         let w = ((white + j / PX) * W + x) * 4
-        px[w] = v
-        px[w + 1] = v
-        px[w + 2] = v
+        px[w] = 255
+        px[w + 1] = 255
+        px[w + 2] = 255
         px[w + 3] = v
       }
     }

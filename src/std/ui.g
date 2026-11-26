@@ -26,11 +26,11 @@
 --     std.ui.open b std.ui.Box               a box; what follows is its children until
 --     std.ui.close ()
 --     std.ui.box b std.ui.Box                a box with no children: a spacer, a swatch
---     std.ui.rule color u32              a line one unit thick across the open box
---     std.ui.text s str, color u32       a line of text, as wide as it is long
---     std.ui.para s str, color u32       text wrapped to the width it is given (FILL)
---     std.ui.paraheight s str, color u32, lineheight int   the same with a given line height
---     std.ui.cut s str, color u32, along Alignment   a line of text as wide as its parent leaves
+--     std.ui.rule color u64              a line one unit thick across the open box
+--     std.ui.text s str, color u64       a line of text, as wide as it is long
+--     std.ui.para s str, color u64       text wrapped to the width it is given (FILL)
+--     std.ui.paraheight s str, color u64, lineheight int   the same with a given line height
+--     std.ui.cut s str, color u64, along Alignment   a line of text as wide as its parent leaves
 --                                    (FILL), cut with "..." when longer, placed
 --                                    along it at Start, Center or End
 --     std.ui.icon i std.ui.icons.Icon, white bool      icon std.ui.icons.<NAME>, black or white
@@ -41,9 +41,9 @@
 --                                    a home's alone, one box a cell
 --     std.ui.key k int                   the key of the next element, k >= 0
 --     std.ui.press k int, b std.ui.Box -> std.ui.Press   a pressable box keyed k, open; close it
---     std.ui.paint color u32             the open box's colour, set after press
---     std.ui.field k int, f ref std.ui.Field, b std.ui.Box, color u32 -> bool   true on Enter
---     std.ui.hinted k, f, b, color, hint str, hintcolor u32 -> bool
+--     std.ui.paint color u64             the open box's colour, set after press
+--     std.ui.field k int, f ref std.ui.Field, b std.ui.Box, color u64 -> bool   true on Enter
+--     std.ui.hinted k, f, b, color, hint str, hintcolor u64 -> bool
 --                                    a field that shows hint while it is empty
 --     std.ui.grab ()                     the next field described takes the keys
 --     std.ui.letgo ()                    no field has the keys: they are the program's
@@ -72,7 +72,7 @@
 -- share by weight of what the parent has left along its axis, or all of
 -- its inside across it); pad on every side, padx and pady added to it;
 -- gap between children; along and across, Start, Center or End; color,
--- 0xAARRGGBB premultiplied, 0 for none; clip; scroll, along the box's
+-- straight linear P3 RGBA16Float (std.scene.Node), 0 for none; clip; scroll, along the box's
 -- axis by the wheel, which the compositor does and the kit keeps; tail,
 -- for a scroll box, that it starts at its end and stays there while the
 -- content grows, unless the wheel moved it away: a conversation.
@@ -176,7 +176,7 @@ type Box = rec
   gap int,
   along Alignment,
   across Alignment,
-  color u32,
+  color u64,
   clip bool,
   scroll bool,
   tail bool,
@@ -218,7 +218,7 @@ type El = rec
   lineheight int,
   cut bool,
   caret int,
-  color u32,
+  color u64,
   icon icons.Icon,
   white bool,
   hw int,
@@ -338,7 +338,7 @@ fn close = {
 
 -- The box open now filled with color: for a pressable, whose colour
 -- follows what press returned.
-fn paint color u32 = { if sunk == 0 then els[current].b.color = color }
+fn paint color u64 = { if sunk == 0 then els[current].b.color = color }
 
 -- A box with no children: a spacer, a rule, a swatch.
 fn box b Box = {
@@ -347,11 +347,11 @@ fn box b Box = {
 }
 
 -- A rule across the box open now, one unit thick, in color.
-fn rule color u32 = if els[current].b.row then box Box { w = 1, h = FILL, color = color } else box Box { w = FILL, h = 1, color = color }
+fn rule color u64 = if els[current].b.row then box Box { w = 1, h = FILL, color = color } else box Box { w = FILL, h = 1, color = color }
 
 -- A line of text in color, as wide as it is long; a "\n" in it starts
 -- another.
-fn text s str, color u32 = {
+fn text s str, color u64 = {
   let i = add TextElement
   if i < 0 then return
   intern i s
@@ -360,10 +360,10 @@ fn text s str, color u32 = {
 
 -- A paragraph: text as wide as its parent lets it be, wrapped at spaces
 -- to that width, a word longer than a line broken where the line ends.
-fn para s str, color u32 = paraheight s color font.CELLH
+fn para s str, color u64 = paraheight s color font.CELLH
 
 -- A paragraph with each line at least as tall as the font cell.
-fn paraheight s str, color u32, lineheight int = {
+fn paraheight s str, color u64, lineheight int = {
   let i = add TextElement
   if i < 0 then return
   intern i s
@@ -376,7 +376,7 @@ fn paraheight s str, color u32, lineheight int = {
 -- A line of text in color as wide as its parent leaves it, FILL, cut with
 -- "..." where it is longer, and placed along that width at Start, Center
 -- or End where it is not.
-fn cut s str, color u32, along Alignment = {
+fn cut s str, color u64, along Alignment = {
   let i = add TextElement
   if i < 0 then return
   intern i s
@@ -492,11 +492,11 @@ fn press k int, b Box -> Press = {
 -- clips, the text and, while it has the keys, the caret. The keys that
 -- came since the last description edit f first. True when Enter was one
 -- of them.
-fn field k int, f ref Field, b Box, color u32 -> bool = hinted k f b color "" color
+fn field k int, f ref Field, b Box, color u64 -> bool = hinted k f b color "" color
 
 -- A field that shows hint in hintcolor while it is empty. A press on it
 -- gives it the keys, and so does grab.
-fn hinted k int, f ref Field, b Box, color u32, hint str, hintcolor u32 -> bool = {
+fn hinted k int, f ref Field, b Box, color u64, hint str, hintcolor u64 -> bool = {
   var bb = b
   bb.clip = true
   let p = press k bb

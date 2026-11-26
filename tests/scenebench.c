@@ -11,6 +11,7 @@
  *   ./run.sh compositor=0 gpu=3 _build/apps/compositor.g.bin _build/tests/scenebench.bin
  * _build/tests/hello.bin _build/apps/gpu.bin */
 #include "cell/cell.h"
+#include "tests/bench_color.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
 #define FRAMES   20 /* presents per scene */
@@ -94,7 +95,7 @@ static void rects(uint32_t count) {
         n.y = (int32_t)((i * 53) % (info.h - 40));
         n.w = 40;
         n.h = 40;
-        n.color = i % 2 == 0 ? 0xFF000000u | ((i * 0x9E3779B1u) >> 8) : 0x80404040u;
+        n.color = i % 2 == 0 ? bench_color(i) : 0x380432D932D932D9ULL;
         put(&n);
     }
 }
@@ -183,6 +184,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     memset(&image_r, 0, sizeof image_r);
     image_r.kind = SCENE_RESOURCE_IMAGE;
+    image_r.format = SCENE_FORMAT_RGBA8;
     image_r.w = info.w;
     image_r.h = info.h;
     image_r.size = size;
@@ -217,7 +219,7 @@ void cell_main(const struct sys_boot_info* boot) {
         node(&line.n, 1000 + i, SCENE_NODE_TEXT);
         line.n.x = 8;
         line.n.y = (int32_t)(4 + i * 14);
-        line.n.color = 0xFFFFFFFFu;
+        line.n.color = 0x3C003C003C003C00ULL;
         memcpy(line.n.resource, font, sizeof line.n.resource);
         for (uint32_t k = 0; k < GLYPHS; k++) {
             line.text[k] = (char)(33 + (i + k) % 94);
