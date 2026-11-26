@@ -30,7 +30,8 @@ Settled here unless marked as open.
   UBSan on under the tests. It is Tier B (AGENTS.md 2.6): plain code with
   bounded recursion. The source cell links the G compiler front end and
   graph library with the freestanding shim in `lang/cell/`. The Mac
-  tool emits C for the builds people run today. [Source plan, G1 and G2](source_plan.md#where-they-meet)
+  tool emits C. The repository build and the SDK use `lang mains src`
+  to discover each namespace’s `main` function. [Source plan, G1 and G2](source_plan.md#where-they-meet)
 - **It emits one C11 file per program** against `cell/`, compiled with the
   cell flags and linked with `cell/*.o` and `cell/cell.ld` as a C app is
   today. The C compiler is trusted. The emitted C has no undefined
@@ -42,14 +43,14 @@ Settled here unless marked as open.
   header.
 - **One build mode.** Every check is on. A release mode with checks off
   comes with a measurement that says it is worth having.
-- **Tests are programs.** `lang/test/<name>.g` holds a program and its
-  expectation in comments: `-- expect: <diagnostic line>` for what `check`
-  must print, `-- expect: ok` for silence, `-- run: <line>` for what the
-  program prints on the Garden image. `lang/test.sh` runs the check tests
-  on the Mac, fast enough to run on every build, and the `Makefile` runs it
-  after building the compiler, so a compiler that fails them builds no app; the run tests
-  are binaries, booted together in one `run.sh` since several binaries run as
-  several cells.
+- **Tests are programs.** Each `lang/test/<name>.g` fixture records its
+  expectations in comments. `-- expect: ok` means the checker succeeds
+  without diagnostics. A `-- expect: <diagnostic line>` records an expected
+  error. On the Mac, `gmake _build/lang.ok` runs `lang/test.sh` to check
+  diagnostics and formatting and compile the emitted C with the cell flags.
+  `gmake _build/lang-link.ok` links the resulting objects with the cell
+  runtime. A `-- run: <line>` records expected guest output. Checking that
+  output requires a separate Garden boot. [Build and run guide](running.md#tests-by-subsystem)
 - **Channels start inside a cell.** The scheduler handles local channels.
   Passing an endpoint to another cell promotes the channel to a supervisor
   mailbox. [Channels across cells](lang.md#channels-across-cells)
@@ -84,7 +85,8 @@ later. Everything is whole-program and deterministic: the same input
 gives the same C, byte for byte, with no table iterated in address order.
 
 ```
-lang/main.c       the commands: fmt, check, build, hash, of a source tree or a text; full, list, show, find of a tree; graph
+lang/main.c       fmt, check, build and hash for source trees or texts
+                  full, list, show, find, mains and apps for a tree, and graph for a store
 lang/run.c        a run without the command line: the unit's memory, a program's checks and C, the tree's check, a hash
 lang/lex.c        tokens into a fixed array
 lang/parse.c      recursive descent with a nesting limit; the grammar of lang.md 2

@@ -36,7 +36,7 @@ on one thread. For a first program and build commands, see the [G primer](lang-p
 |---|---|
 | Values, functions, fields, namespaces, primitive type words | `[a-z][a-z0-9]*` |
 | User types, variants, constants | `[A-Z][a-zA-Z0-9_]*`. Constants conventionally use `UPPER_CASE`. |
-| Absolute name | `@` immediately followed by a letter, as in `@scene.put`. A detached `@` is `E002`. |
+| Absolute name | `@` immediately followed by a letter, as in `@std.scene.put`. A detached `@` is `E002`. |
 | Integer | Decimal digits or `0x` followed by hexadecimal digits. No suffix. |
 | Decimal | Digits, `.`, digits. Numeric literals take their type from context. Without a numeric context, integer literals default to `int` and decimals to `float`. An integer literal can supply a floating-point value. |
 | Boolean | `true`, `false` |
@@ -153,7 +153,7 @@ head of an ordinary call a local hides a builtin.
 | `link T` | Signed 32-bit offset from its field to a `T` in the same pool or array. |
 | `opt T` | `Some v` or `None`. A value option has a tag and payload. `opt ref T` uses null and `opt link T` uses offset zero. |
 | `packed E` | Enum `E` sized to the end of its active variant. |
-| `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Display`, `Input`, `Any`. |
+| `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Display`, `Input`, `Clipboard`, `Any`. |
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
 | `task T`, `cell` | Coroutine result handle and spawned-cell handle. |
 | `prog T` | Program code hash, 32 bytes. `T` is its boot endpoint’s message type. |
@@ -502,7 +502,7 @@ are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-c
 | `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
 | `randombytes udp dst` | `bool` | Fill a writable byte view of length 1 through 256 using the UDP device’s SEND capability. Failure leaves the destination untouched. |
-| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel, with `None` or a READ clone of a Memory gift. The gift binding moves, but its original mapping stays valid. A closed direction, full peer queue, failed device write or empty message to a port returns `false`. |
+| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None` or a Memory gift with READ, DUPLICATE and TRANSFER. The receiver gets a clone with those three rights. Failure to clone ends the sending cell. The gift binding moves and its original mapping stays valid. A closed direction, full peer queue, failed device write or empty message to a port returns `false`. |
 | `decode T bytes` | `opt T` | Copy and validate the bytes of a fixed-size, flat, handle-free `T`. Invalid size or contents gives `None`. |
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |
@@ -860,11 +860,13 @@ drops the handles it held.
 |---|---|
 | `send tx v`, `recv rx`, `await t`, `map m`, display operations, `select` channel operands | Use the bound handle in place. The sent value transfers any handles it contains. |
 | `clone tx`, `clone rx` | New holder of the same channel side. |
-| `clone m` on `cap Memory` | New READ capability. A write through its mapping faults. Tasks and cell handles have one owner and cannot be cloned. |
+| `clone m` on `cap Memory` | Requires READ and DUPLICATE. The clone has both rights and retains TRANSFER if `m` has it. A write through its mapping faults. If the supervisor refuses the clone, the cell ends with `clone failed`. |
 | Move or drop Memory | Invalidates borrows of the mapping. A function may return the handle it mapped. A `sendraw` gift keeps the mapping, and an `in` field can carry a view with its handle. |
 | Move a writable optional field or element | **Take** the value and write `None` in its place. Binding, passing, sending, `if let` and `match` can take. Ordinary parts cannot be moved out separately. |
 | Drop a task | Cancel its coroutine. Drop an unawaited result and its handles when disposed. |
 | Drop a `cell` | Stop the cell if it is still running. A handle to an ended cell is inert. |
+
+Only channel ends and Memory capabilities support `clone`.
 
 A take requires a writable part of a `var` or a place reached through a
 writable reference. A narrowed handle in an immutable option field can be
@@ -915,11 +917,14 @@ A channel stays local until a handle crosses in a message or `spawn`. The
 runtime then creates supervisor endpoints at the declared depth, transfers
 buffered values and parked sends in order, and routes all local holders
 through the supervisor. A cell holds one capability per side regardless of
-its local holder count. Passing a side clones its capability if another
-holder remains or transfers the last one. Dropping the last local handle
-drops that side’s capability. A promoted channel uses two of the program
-group’s 128 supervisor objects. The boot endpoint uses the capability given
-at startup and retains it for the cell’s lifetime.
+its local holder count. Passing the last holder transfers its capability.
+If other holders remain, the runtime first tries to clone the capability.
+For an imported end with TRANSFER but no DUPLICATE, a successful send
+transfers the original and closes that side for the remaining local holders.
+Dropping the last local handle drops that side’s capability. A promoted
+channel uses two of the program group’s 128 supervisor objects. The boot
+endpoint uses the capability given at startup and retains it for the cell’s
+lifetime.
 
 - **Delivery.** A cross-cell send completes when buffered or when the
   receiving **cell** takes the value. A sender waiting for the `TAKEN`
@@ -1116,6 +1121,7 @@ the leading `@`.
 | `lang build src name` | Check the named function as an entry and emit its reachable program as C on stdout. |
 | `lang check src` | Check the whole tree, including unused definitions and emit-time restrictions on each program. Print definition and program counts. |
 | `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips stack, coroutine and emission checks. |
+| `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |
 | `lang apps src` | Scan and fold app constants in the directory and print the app listing. |
 
 A **head** is one line. Omit function bodies and global initializers. Keep
@@ -1158,6 +1164,7 @@ depth 64. The bounded compiler tables define other enforced limits.
 
 ### The two hashes
 
+For a source directory, `lang hash` reports a text hash and a code hash.
 The text hash is SHA-256 of byte `0x01` followed by the canonical full
 definition, including its comment. Changing a referenced full name can
 change this hash. File order, namespace headings and free comments are
@@ -1181,7 +1188,6 @@ A function move generally preserves its code hash. A spawn without an
 explicit word hashes the last namespace component of the target when present,
 even if the child ultimately needs no name. Renaming a function, moving a
 global, or changing a persistent schema can change the hash of every caller.
-Editing a comment changes only text identity.
 
 Mutually reachable definitions form a unit of at most 256 members. First
 hash member bodies with intra-unit references replaced by a placeholder.
@@ -1190,7 +1196,7 @@ hash. Sort distinct resulting hashes into classes. Hash the unit’s class
 bodies with intra-unit references replaced by class numbers, then hash each
 member as the unit hash and its class number. [Hash encoding](../lang/hash.c)
 
-A program’s hash is its root function’s code hash. It excludes the toolchain
+The program hash in `prog T` is its root function’s code hash. It excludes the toolchain
 and source locations. Equal hashes can produce different binary bytes through
 duplicate structurally identical definitions or embedded persistent-root
 source locations and type names. Different hashes can also compile to the
@@ -1201,9 +1207,16 @@ though that namespace determines relative persistent keys.
 
 Garden’s source cell holds the canonical graph in its default store. Root 0
 stores immutable, content-addressed definitions, namespaces and commits,
-plus refs. Root 1 holds sessions and the app index. A namespace stores its
-comment and ordered entries. A definition stores its full form. `src/` is
-the directory projection. [Graph model](source.md#4-the-graph) · [Stored format](store.md#the-source-graph)
+plus refs. Root 1 holds sessions, the app index, cached source objects and
+pins. A namespace stores its comment and ordered entries. `src/` is the
+directory projection. [Graph model](source.md#4-the-graph) · [Stored format](store.md#the-source-graph)
+
+Home shares and pins a function by its **source hash**. This identifies
+the definition’s full name, its text hash and the names and source hashes
+of its direct dependencies. Editing a helper’s comment changes its text
+and source hashes. Each caller that reaches the helper gets a new source
+hash, even though its own text hash and the program’s code hash stay the
+same. [Sharing source by hash](source.md#sharing-source-by-hash)
 
 `lang graph store operation` operates on a local store file. The command
 creates a missing store, serializes access with `store.lock` and replaces
