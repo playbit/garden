@@ -473,6 +473,7 @@ fn rights t ref buffer 64 byte, r u32 = {
   if r & 8 != 0 then right t "Receive"
   if r & 16 != 0 then right t "Duplicate"
   if r & 32 != 0 then right t "Transfer"
+  if r & 64 != 0 then right t "Snapshot"
 }
 
 fn right t ref buffer 64 byte, word str = {

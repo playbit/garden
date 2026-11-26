@@ -1,6 +1,6 @@
 # Implementing the Garden app language
 
-A1–A7, B1–B2, A8a–A8c, named spawn (the first half of A8g), A11 and
+A1–A7, B1–B2, A8a–A8c, A8e, named spawn (the first half of A8g), A11 and
 volatile slices (A12) have shipped. The source graph superseded A10.
 Completed steps record the design and acceptance runs at the time, including
 spellings that later steps replaced. For current syntax and behavior, see the [G specification](lang.md).
@@ -13,9 +13,8 @@ storage it needs until copied or discarded. [Semicolons](lang.md#semicolons) · 
 
 | Open step | What remains to demonstrate |
 |---|---|
-| A8e · Namespace binding | A child can read a named snapshot of its parent's committed roots. A spawn diagnoses a missing binding or a write through a read-only binding. Today's named spawn gives the child its own table. |
 | A8f · Owned object fields | A program can create and open an `obj T` field and delete the old object in the commit that replaces it. This needs store step 3c. Whether objects must also move between owners depends on A8f's ownership design. [Store plan](store_plan.md) |
-| A8g · Spawn by program hash | After A8e, spawn a separately built `prog T` with its bindings. Today `prog f` works in an app record and a spawn takes a function in the same binary. |
+| A8g · Spawn by program hash | Spawn a separately built `prog T` with its bindings. Today `prog f` works in an app record and a spawn takes a function in the same binary. |
 | A9 · Raw code | Emit the raw forms and run the first rewritten runtime file. The parser accepts the forms and the emitter reports `E031`. [Raw code](lang.md#raw-code) |
 | A12b · Persistent slices | Store slice elements with a root, validate them on read, reopen them after a boot and exercise schema upgrades and commit limits. |
 | A12c · Slices across cells | Send a record containing slices, reconstruct its borrows on receive and reject a malformed offset. The checker currently rejects slices in both roots and messages with `E024`. [Slices](lang.md#slices) |
@@ -725,9 +724,7 @@ checker and the emitter.
 ### A8 Persistent roots
 
 G keeps roots in M2 spaces and a key-value tree. The root's name is
-its key, so renaming it creates a distinct root. Named spawn shipped
-first. The remaining spawn work is namespace binding (A8e), followed
-by spawn of a separate program (A8g). [Persistent roots](lang.md#persistent-roots)
+its key, so renaming it creates a distinct root. Named spawn and namespace binding shipped. The remaining spawn work is starting a separate program (A8g). [Persistent roots](lang.md#persistent-roots)
 
 #### A8a Fixed-size roots, entries of the instance's table
 
@@ -877,34 +874,12 @@ and the development start.
 
 #### A8e Roots in a namespace the starter gives
 
-A8g already gives a named child a table of its own. The supervisor
-enforces a single writer for a binary with persistent roots. A8e adds
-a binding to another namespace at spawn, so the child can read its
-contents as committed at startup. [Current root and writer rules](lang.md#persistent-roots)
-
-- **Builds:** `persist name T in namespace`; the binary's list of the
-  namespaces it needs, each as read or as written, by whether the
-  program commits a root in it; the binding at a `spawn`, a clone of
-  the spawner's own table, which reads; the read of such a root at the
-  start, from the table as it was committed; and the refusals of a
-  spawn, one that leaves a namespace unbound, `chess needs shared`, and
-  one that binds a clone where the program writes, `chess writes
-  shared`. The first namespaces are the cells' own tables, and a cell's
-  own handle with WRITE does not leave it: so until a namespace that is
-  no cell's table exists, which waits for a program that needs one,
-  every spawn of a program that commits a root in a given namespace is
-  refused.
-- **The step's note settles:** how a `spawn` writes a binding; the key
-  of a root in a given namespace; how the cell reads the table, where a
-  mapping of a space at its committed revision is built (docs/kvr.md
-  2); what that costs a start; and how the list takes the place of the
-  binary's flag that is its first entry already, that the program writes
-  its own table, which `sv` holds a start to (cell/sys.h,
-  `SYS_BINARY_ONE_WRITER`; docs/kv.md 5).
-- **Observable:** a spawned cell reads what its spawner committed, and
-  a cell spawned later what the spawner committed since; a spawn
-  without the binding is refused with its line, and so is a spawn of a
-  program that commits a root in the namespace.
+Done. A named child reads its parent's committed roots through a
+snapshot-only binding, alongside its own writable table. Each entry
+declares its namespace requirements. `tests.snaproots` reads an entry
+and an object across two commits, and the compiler fixture exercises
+`chess needs shared` and `chess writes shared`.
+[Design and ABI](lang-a8e.md) · [Persistent roots](lang.md#persistent-roots) · [Startup cost](measurements/lang-a8e.md)
 
 #### A8f `obj T`
 
@@ -1126,7 +1101,8 @@ hash, which waits for a blob (docs/blobs.md); `slice n T`; and a
 | B2 | mailbox Channels, pull receive, the taken event, holder counts, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
 | A8a | nothing in `sv` or `cell/`; generated code over the default store's tree | `cell/kv.c`, `lib/kvt.c` used, not changed | none |
 | A8b | growable runs of space slots, mapped on first touch with a guard at each run’s end | `cell/space.c`, `cell/cell.h` | fault handling requires human review |
-| A8c, A8e to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g's first change gives a spawned cell a name and a table of its own: a word in `SPAWN`'s `f`, a table whose id is chained from the spawner's and the word, the refusal of a table a live named cell holds | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
+| A8e | Namespace declarations, SPAWN binding mask, snapshot-only Space in boot info | `cell/sys.h`, `sv/cell.c`, `sv/space.c` | ABI and cell authority require human review |
+| A8c, A8f to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g's first change gives a spawned cell a name and a table of its own: a word in `SPAWN`'s `f`, a table whose id is chained from the spawner's and the word, the refusal of a table a live named cell holds | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
 | A11, A12 to A12c | nothing in `sv` or `cell/sys.h`; A12b gives an object's run a second part that grows and its header a count | `cell/space.c`, `cell/cell.h` for A12b, if the run's split is the runtime's | A12b: what a cell may map, flagged if `cell/` changes |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 

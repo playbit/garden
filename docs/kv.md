@@ -468,9 +468,9 @@ flowchart LR
   `cell_commit`. Two cells started of one binary share it as they share
   the heap, under the heap's single-writer convention, unless the
   binary says that its store has one writer (cell/sys.h,
-  `SYS_BINARY_ONE_WRITER`), as every program of the language with a
-  persistent root does, since its cell writes its table at its start
-  and at its commits (docs/lang.md 3): `sv` then refuses a start of it
+  `SYS_BINARY_ONE_WRITER` or the default WRITE bit in main's namespace
+  declaration), as a G program does when it initializes its table
+  or commits its own roots (docs/lang.md 3): `sv` then refuses a start of it
   with `SYS_E_BUSY`, and says so on the console, while a live cell
   other than the replicator holds a capability with WRITE to the store
   the start would get. The capability is the authority, as it is for

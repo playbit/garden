@@ -51,7 +51,7 @@ static void walk_stmts(struct co* co, uint32_t n, int top);
  * block's own graph node. */
 static void walk_block_arg(struct co* co, uint32_t block) {
     uint32_t saved_gnode = co->gnode;
-    co->gnode = block_gnode(co->ck, block);
+    co->gnode = block_gnode(co->ck, block, saved_gnode);
     walk_stmts(co, block, 0);
     co->gnode = saved_gnode;
 }
@@ -270,7 +270,7 @@ static void co_walk_instance(struct co* co, uint32_t g) {
     if (ck->defs[d].type == TY_ERR || fn->c == 0) {
         return;
     }
-    if (ck->defs[d].nvars != 0) {
+    if (ck->defs[d].nvars != 0 || ck->gnodes[g].nblocks) {
         check_instance(ck, g); /* its types on the nodes */
     }
     ck->def = d;

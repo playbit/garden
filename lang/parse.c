@@ -859,6 +859,12 @@ static uint32_t parse_persist(struct parser* p, uint32_t d) {
         return 0;
     }
     p->u->nodes[d].a = type;
+    if (accept(p, T_IN)) {
+        p->u->nodes[d].b = expect(p, T_LOWER, "a storage namespace");
+        if (p->u->nodes[d].b == 0) {
+            return 0;
+        }
+    }
     return d;
 }
 
@@ -1331,6 +1337,17 @@ static uint32_t parse_prefix(struct parser* p) {
             uint32_t a = parse_prefix(p);
             if (a == 0) {
                 return 0;
+            }
+            if (p->u->toks[p->u->nodes[n].tok].kind == T_SPAWN && accept(p, T_IN)) {
+                uint32_t tail = 0;
+                do {
+                    if (kind(p) != T_LOWER) {
+                        unexpected(p, "a storage namespace");
+                        return 0;
+                    }
+                    uint32_t binding = leaf(p, N_NAME);
+                    append(p, &p->u->nodes[n].b, &tail, binding);
+                } while (kind(p) == T_LOWER);
             }
             p->u->nodes[n].a = a;
             return n;

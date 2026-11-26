@@ -2068,7 +2068,7 @@ static void copied_check(struct stacks* st, const struct xr* v, int part, const 
  * result (consume). */
 static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struct xr* out) {
     const struct node* b = at(st, block);
-    uint32_t           g = block_gnode(st->ck, block);
+    uint32_t           g = block_gnode(st->ck, block, st->gnode);
     struct ginfo*      gi = &st->ginfo[g];
     uint32_t           saved_gnode = st->gnode;
     uint64_t           saved_used = st->used;
@@ -2589,7 +2589,7 @@ static void walk_call_block(
         k += st->binds[p].kind == WB_BLOCK;
     }
     uint32_t block = k < FN_BLOCKS_MAX ? st->ck->gnodes[st->inst].blocks[k] : 0;
-    if (block != 0 && st->co->suspends[block_gnode(st->ck, block)]) {
+    if (block != 0 && st->co->suspends[block]) {
         wait_check(st, list, xa, na);
     }
     xr_none(out, ntype(st, n));
@@ -4142,7 +4142,7 @@ void walk_instance(struct stacks* st, uint32_t g) {
     if (sig == TY_ERR || fn->c == 0) {
         return;
     }
-    if (ck->defs[d].nvars != 0) {
+    if (ck->defs[d].nvars != 0 || ck->gnodes[g].nblocks) {
         check_instance(ck, g);
     }
     ck->def = d;

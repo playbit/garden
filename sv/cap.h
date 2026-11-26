@@ -143,7 +143,8 @@ struct object {
     uint8_t* mapping;
     uint64_t owed;
     bool     whole;
-    uint32_t space; /* Space: the store's index of it (sv/store.h); its writers below */
+    uint32_t snapshot_holds; /* Space: handles limited to committed pages */
+    uint32_t space;          /* Space: the store's index of it (sv/store.h); its writers below */
     /* A Channel endpoint, a mailbox (docs/mailbox.md 1, 2, 4; Decision 1
      * of docs/mailbox.md 13: a Channel stays a pair of endpoints, each
      * direction a mailbox): the

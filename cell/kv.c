@@ -305,7 +305,7 @@ int64_t cell_kv_open(int64_t handle, struct kv* s) {
     return r;
 }
 
-int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s) {
+int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_info* info) {
     uint64_t va = cell_space_reserve(handle, KV_BLOCKS_MAX);
     if (va == 0) {
         return SYS_E_FULL;
@@ -322,6 +322,8 @@ int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s) {
         }
     }
     if (r == 0) {
+        if (info != NULL)
+            *info = kv_info;
         r = kv_open(s, (void*)(uintptr_t)va, (uint32_t)kv_info.blocks, KV_BLOCKS_MAX, 0, handle);
     }
     if (r < 0) {

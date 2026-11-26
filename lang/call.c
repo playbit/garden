@@ -171,7 +171,7 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
  * block's own edges in the call graph. Decision: a block with no names
  * binds "it" when the fn type has one parameter, as in "filter xs { it > 0;
  * }"; otherwise it names as many as the fn type has. */
-static void check_block_arg(
+static uint32_t check_block_arg(
     struct checker* ck, uint32_t block, uint32_t pat, uint32_t* bindings, uint32_t bind_def) {
     const struct node* b = at(ck, block);
     uint32_t           fn = type_subst(ck, pat, bindings);
@@ -181,13 +181,13 @@ static void check_block_arg(
     if (ck->types[params].has_var) {
         char buf[TYPE_STR_MAX];
         check_error(ck, 11, "Generic", "%s is not known before the block", type_str(ck, fn, buf));
-        return;
+        return 0;
     }
     if (nnames == 0 && nparams == 1) {
         nnames = 1;
     } else if (nnames != nparams) {
         check_error(ck, 9, "Arity", "the block takes %u names, got %u", nparams, nnames);
-        return;
+        return 0;
     }
     uint32_t mark = ck->scope_len;
     uint32_t l = params;
@@ -199,7 +199,8 @@ static void check_block_arg(
         }
     }
     uint32_t saved_gnode = ck->gnode;
-    ck->gnode = block_gnode(ck, block);
+    uint32_t g = block_gnode(ck, block, saved_gnode);
+    ck->gnode = g;
     struct frame* fr = &ck->frames[ck->frame_count++];
     fr->kind = FR_BLOCK;
     fr->result = type_results(ck, ck->types[pat].b);
@@ -220,6 +221,7 @@ static void check_block_arg(
     ck->frame_count--;
     ck->gnode = saved_gnode;
     scope_pop(ck, mark);
+    return g;
 }
 
 /* The arguments of a call against the parameters of sig: values first,
@@ -279,8 +281,7 @@ static int check_args(
             check_error(ck, 4, "Limit", "more than %u block parameters", FN_BLOCKS_MAX);
             continue;
         }
-        blocks[(*nblocks)++] = a;
-        check_block_arg(ck, a, pt, bindings, bind_def);
+        blocks[(*nblocks)++] = check_block_arg(ck, a, pt, bindings, bind_def);
     }
     return ck->errors == errors;
 }
@@ -364,7 +365,7 @@ static uint32_t call_param(struct checker* ck, uint32_t b, uint32_t args, uint32
     uint32_t none[FN_VARS_MAX] = { 0 };
     check_args(ck, args, sig, none, NULL, NULL, name, 0);
     if (ck->scope[b].node != 0) {
-        edge_add(ck, ck->gnode, block_gnode(ck, ck->scope[b].node), 0);
+        edge_add(ck, ck->gnode, ck->scope[b].node, 0);
     }
     return type_results(ck, ck->types[sig].b);
 }
@@ -375,6 +376,68 @@ static int is_printable(struct checker* ck, uint32_t t) {
     uint32_t through = type_scalar(ck, type_through(ck, t));
     return type_is_numeric(through) || through == TY_BOOL
         || type_fits(ck, t, type_new(ck, TY_SLICE, TY_BYTE, 0), 0);
+}
+
+uint32_t str_literal_tok(struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    if (e->kind == N_STR) {
+        return e->tok;
+    }
+    if (e->kind != N_NAME || ck->u->toks[e->tok].kind != T_UPPER) {
+        return 0;
+    }
+    uint32_t d = names_lookup(ck, e->tok);
+    if (d == 0 || ck->defs[d].kind != D_CONST || ck->types[ck->defs[d].type].kind != TY_SLICE) {
+        return 0;
+    }
+    return at(ck, (uint32_t)ck->defs[d].value)->tok; /* its value is its literal */
+}
+
+/* A print whose arguments are all such literals, which is one write of
+ * their one literal (xprint). */
+int print_is_literal(struct checker* ck, uint32_t args) {
+    if (args == 0) {
+        return 0;
+    }
+    for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
+        if (!str_literal_tok(ck, a)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The prelude printer for a numeric width class or a bool. Other
+ * printable values are coerced to a byte view for printbytes. */
+const char* print_fn(uint32_t through) {
+    switch (through) {
+        case TY_INT:
+        case TY_I8:
+        case TY_I16:
+        case TY_I32:   return "printint";
+        case TY_BYTE:
+        case TY_U16:
+        case TY_U32:
+        case TY_U64:   return "printuint";
+        case TY_FLOAT:
+        case TY_F32:   return "printfloat";
+        case TY_BOOL:  return "printbool";
+        default:       return NULL;
+    }
+}
+
+/* These calls have no syntax nodes. Record them in the same lexical instance
+ * as an explicit call, including calls in a global initializer. */
+static void print_edge(struct checker* ck, const char* name) {
+    uint32_t d = names_find(ck, NS_ROOT, name, (uint32_t)strlen(name));
+    if (d == 0 || ck->defs[d].kind != D_FN)
+        return; /* emission diagnoses a missing printer */
+    check_def(ck, d);
+    uint32_t none[FN_VARS_MAX] = { 0 };
+    uint32_t g = instance_get(ck, d, none, NULL, 0);
+    edge_add(ck, ck->gnode, g, 0);
+    if (g && !ck->gnode && ck->def && ck->defs[ck->def].kind == D_GLOBAL && !ck->gnodes[g].init)
+        ck->gnodes[g].init = ck->def;
 }
 
 /* The gift of sendraw is a Memory capability, which crosses as a READ clone
@@ -867,6 +930,14 @@ static uint32_t call_builtin(
                     check_error(ck, 8, "Type", "cannot print %s", type_str(ck, t, buf));
                 }
             }
+            if (!print_is_literal(ck, args)) {
+                for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
+                    uint32_t    t = type_through(ck, ck->ntype[a]);
+                    const char* fn = print_fn(type_scalar(ck, t));
+                    print_edge(ck, fn ? fn : "printbytes");
+                }
+                print_edge(ck, "printflush");
+            }
             return TY_UNIT;
         case SB_PUSH:
         case SB_TRIM: {
@@ -1055,6 +1126,8 @@ static uint32_t call_builtin(
                         || ck->defs[pl.def].kind != D_PERSIST))
                 {
                     check_error(ck, 19, "Place", "commit takes persistent roots, each by its name");
+                } else if (t != TY_ERR) {
+                    persist_named(ck, pl.def, 1);
                 }
             }
             return TY_UNIT;

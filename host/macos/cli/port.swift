@@ -822,6 +822,7 @@ func rightsName(_ r: UInt32) -> String {
     if r & 8 != 0 { parts.append("RECV") }
     if r & 16 != 0 { parts.append("DUPLICATE") }
     if r & 32 != 0 { parts.append("TRANSFER") }
+    if r & 64 != 0 { parts.append("SNAPSHOT") }
     return parts.isEmpty ? "no rights" : parts.joined(separator: "|")
 }
 

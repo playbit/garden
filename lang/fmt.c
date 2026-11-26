@@ -717,6 +717,10 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             put_tok(f, e->tok);
             put_s(f, " ");
             fmt_expr(f, e->a, P_PREFIX, flags, indent);
+            for (uint32_t p = e->b; p != 0; p = at(f, p)->next) {
+                put_s(f, p == e->b ? " in " : " ");
+                put_tok(f, at(f, p)->tok);
+            }
             break;
         case N_AWAIT:
             put_s(f, "await ");
@@ -999,6 +1003,10 @@ static void fmt_persist(struct fmt* f, const struct node* d, const char* name) {
     put_name(f, d->tok, name);
     put_s(f, " ");
     fmt_type(f, d->a);
+    if (d->b != 0) {
+        put_s(f, " in ");
+        put_tok(f, d->b);
+    }
 }
 
 /* Whether d is a fn of two parameters or more, whose parameters can break. */

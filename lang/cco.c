@@ -142,7 +142,7 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
         refuse(em, E_RAW, "Raw", "raw fn %s (A9)", name);
         return;
     }
-    if (ck->defs[d].nvars != 0) {
+    if (ck->defs[d].nvars != 0 || ck->gnodes[g].nblocks) {
         check_instance(ck, g);
         ck->def = d;
         ck->stmt = 0;
@@ -460,6 +460,7 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     if (named < 0) {
         return;
     }
+    uint32_t bindings = roots_bindings(em, n, g, word);
     snprintf(wc, sizeof wc, named ? "\"%s\"" : "(const char*)0", word);
     if (spawn_name_node(ck, n) != 0) {
         args = at(em, spawn_name_node(ck, n))->next;
@@ -485,7 +486,7 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     eline(em, "%s.n = 0;", x);
     char r[CX_MAX];
     if (k == 0) {
-        snprintf(init, sizeof init, "g_spawn(%u, %s, (void*)0, 0, &%s)", tag, wc, x);
+        snprintf(init, sizeof init, "g_spawn(%u, %uu, %s, (void*)0, 0, &%s)", tag, bindings, wc, x);
         temp_init(em, TY_CELL, init, r);
         spawn_result(em, n, r, tag, NULL, NULL, 0, out);
         return;
@@ -509,7 +510,15 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
         }
     }
     snprintf(
-        init, sizeof init, "g_spawn(%u, %s, &%s, (int64_t)sizeof %s, &%s)", tag, wc, rec, rec, x);
+        init,
+        sizeof init,
+        "g_spawn(%u, %uu, %s, &%s, (int64_t)sizeof %s, &%s)",
+        tag,
+        bindings,
+        wc,
+        rec,
+        rec,
+        x);
     temp_init(em, TY_CELL, init, r);
     spawn_result(em, n, r, tag, rec, pts, k, out);
 }

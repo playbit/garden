@@ -116,7 +116,12 @@
  * sv holds a start to. The value of the absolute symbol cell_binary_flags
  * when the program defines one, which lang does, and 0 when it does not,
  * the value a weak reference to it takes. sv reads them with the word at
- * every start and refuses a binary with a bit it does not know. */
+ * every start. Zero declares no namespaces, SYS_BINARY_ONE_WRITER just
+ * the writable default table. Otherwise the word is the aligned link
+ * address of a sys_namespace_header in the binary. Its access rows are
+ * indexed by entry (zero for main),
+ * followed by count-1 namespace names of SYS_NAMESPACE_NAME bytes.
+ * Bit i names slot i in reads and writes, bit zero the default table. */
 #define SYS_BINARY_FLAGS 4
 /* The program keeps persistent roots, which it writes in its default
  * store's table at its start and at its commits (docs/lang.md 3): the
@@ -126,9 +131,12 @@
  * message in transit (docs/kv.md 5): another cell of the program, or one
  * it gave the handle to. A cell it spawns without a word gets the store
  * with READ alone. A start under fork= gets a fork that nobody holds.
- * lang sets it in every program with a root, as the literal 1, which the
- * C it writes holds to this value. */
+ * lang uses the compact value for own-table roots alone. In an extended
+ * declaration, main's default WRITE bit carries the same reservation. */
 #define SYS_BINARY_ONE_WRITER 1
+
+#define SYS_NAMESPACE_SLOTS 32 /* one bit per name in SPAWN flags */
+#define SYS_NAMESPACE_NAME  65 /* a G identifier of up to 64 bytes and its NUL */
 
 /* Allocation granularity of sv's backing ranges and Memory windows. */
 #define SYS_MAP_ALIGN SYS_U64(0x10000)
@@ -238,6 +246,7 @@
 #define SYS_RIGHT_DUPLICATE 0x10
 #define SYS_RIGHT_TRANSFER  0x20
 #define SYS_RIGHT_DELEGATE  (SYS_RIGHT_DUPLICATE | SYS_RIGHT_TRANSFER)
+#define SYS_RIGHT_SNAPSHOT  0x40 /* Space: map committed revisions only, also on owned spaces */
 #define SYS_RIGHT_SAME      0xffffffffu /* delivery with the source handle's rights */
 
 /* ---- Messages (docs/mailbox.md 3, 4, 5) ------------------------------- */
@@ -366,7 +375,7 @@
  * names it, since a store has no result to return (docs/project.md 10).
  * A dirty unit is charged to the slot of the cell whose store found it
  * clean, as a Memory object is charged, until a commit writes it or its
- * space's last capability goes, or its last but the replicator's (sv/space.c,
+ * space's last live capability outside the replicator goes (sv/space.c,
  * space_cap_gone), which discards the writes, so that what
  * a cell leaves uncommitted at its end is charged on only while another
  * holder can still commit it. Half of the least pool, whatever the
@@ -830,7 +839,10 @@
                                   /* table and the word, or this cell's start     */
                                   /* name and the word, so that no name reaches   */
                                   /* it but this chain of words (docs/mailbox.md  */
-                                  /* 6). Its first event the message. result = a  */
+                                  /* 6). flags select the supplied namespace     */
+                                  /* slots, exactly its external reads, with no   */
+                                  /* external writes. A binding requires a word. */
+                                  /* Its first event is the message. result = a  */
                                   /* Cell handle with WRITE and TRANSFER; its drop ends the      */
                                   /* cell; SYS_E_FULL with no free slot, object   */
                                   /* or handle slot, or a host that refuses the   */
@@ -1203,6 +1215,16 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
          + (uint64_t)((unit - SYS_RAM_UNIT_BLOCKS) % SYS_RAM_UNIT_STEP) * (SYS_BLOCK_SIZE << n);
 }
 
+struct sys_namespace_header {
+    uint32_t count, entries;
+};
+struct sys_namespace_access {
+    uint32_t reads, writes; /* writes is a subset of reads */
+};
+_Static_assert(
+    sizeof(struct sys_namespace_header) == 8 && sizeof(struct sys_namespace_access) == 8,
+    "two 32-bit words per namespace header and entry");
+
 /* Written by sv at SYS_BOOT_INFO_IPA before the cell boots; x0 at entry. */
 struct sys_boot_info {
     uint64_t magic; /* SYS_BOOT_MAGIC */
@@ -1227,6 +1249,7 @@ struct sys_boot_info {
                           /* first message (docs/mailbox.md 6)                     */
     uint64_t flags;       /* SYS_CELL_DISCARD or 0: how the starter started it; a   */
                           /* spawned cell's its spawner's                          */
+    uint64_t binding;     /* snapshot-only Space for the bound namespaces, zero without a binding */
 };
 
 /* Messages of the UDP Channel. The event size supplies the payload length.
@@ -1609,7 +1632,7 @@ struct sys_ended {
 
 _Static_assert(
     SYS_CAP_SLOTS <= SYS_U64(1) << SYS_HANDLE_INDEX_BITS, "a slot's index fits a handle's");
-_Static_assert(sizeof(struct sys_boot_info) == 104, "boot info is 104 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 112, "boot info is 112 bytes");
 _Static_assert(
     SYS_BOOT_INFO_IPA + sizeof(struct sys_boot_info) <= SYS_FAULT_SLOT_IPA
         && SYS_FAULT_SLOT_IPA % SYS_SLOT_SIZE == 0,

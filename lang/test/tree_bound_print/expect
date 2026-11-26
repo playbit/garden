@@ -1,0 +1,10 @@
+$ build app.missing
+= 1
+E030 app.missing:1 Persistent chess needs shared
+$ build app.writer
+= 1
+E030 app.writer:1 Persistent chess writes shared
+$ cc app.bound
+= 0
+$ cc app.plain
+= 0

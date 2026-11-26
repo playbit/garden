@@ -160,6 +160,71 @@ static uint32_t tag_size(const struct schema* s, const struct schema_node* x) {
     return x->kind == SCHEMA_ENUM_U32 ? 4u : 1u;
 }
 
+/* Follow the single variable-size tail. Offsets of fields in a variant
+ * already include its union's offset. The parse bounds every field list
+ * and fixed offset, and excludes variable-size array elements. */
+int64_t schema_value_prefix(const struct schema* s, const uint8_t* v, uint64_t prefix, int copy) {
+    uint64_t base = 0;
+    uint32_t node = 1;
+    for (uint32_t step = 0; step < s->count; step++) {
+        const struct schema_node* x = &s->nodes[node];
+        if (!x->var)
+            return (int64_t)(base + x->size);
+        switch (x->kind) {
+            case SCHEMA_OPT:
+                if (!copy) {
+                    if (base + 1 > prefix || v[base] == 0)
+                        return (int64_t)(base + 1);
+                    if (v[base] > 1)
+                        return SCHEMA_E_VALUE;
+                }
+                node = x->child;
+                base += roundup(1, s->nodes[node].align);
+                break;
+            case SCHEMA_REC:
+            case SCHEMA_VARIANT:
+                node = x->child;
+                while (s->nodes[node].next) /* Bound: x->count fields */
+                    node = s->nodes[node].next;
+                base += s->nodes[node].off;
+                break;
+            case SCHEMA_ARR:
+            case SCHEMA_BUF: {
+                uint64_t head = base + 8;
+                if (head > prefix)
+                    return (int64_t)head;
+                int64_t  len = rd64(v + base);
+                uint32_t size = s->nodes[x->child].size;
+                if (len < 0 || (uint64_t)len > (INT64_MAX - head) / size)
+                    return SCHEMA_E_VALUE;
+                return (int64_t)(head + (uint64_t)len * size);
+            }
+            case SCHEMA_PACKED:
+            case SCHEMA_ENUM:
+            case SCHEMA_ENUM_U32: {
+                int                       packed = x->kind == SCHEMA_PACKED;
+                const struct schema_node* e = packed ? &s->nodes[x->child] : x;
+                uint32_t                  width = tag_size(s, e);
+                if (base + width > prefix)
+                    return (int64_t)(base + width);
+                node = variant_for(s, e, width == 4 ? rd32(v + base) : v[base]);
+                if (!node)
+                    return SCHEMA_E_VALUE;
+                const struct schema_node* live = &s->nodes[node];
+                if (!live->var) {
+                    if (copy && !packed)
+                        return (int64_t)(base + e->size);
+                    return (
+                        int64_t)(base + (live->count ? (uint64_t)live->off + live->size : width));
+                }
+                break;
+            }
+            default: return SCHEMA_E_VALUE;
+        }
+    }
+    return SCHEMA_E_VALUE;
+}
+
 /* close_enum lays out a fieldless enum as the tag alone. */
 static int int_to_enum(const struct schema_node* from, const struct schema_node* to) {
     return from->kind == SCHEMA_INT && to->kind == SCHEMA_ENUM_U32 && to->size == sizeof(uint32_t);

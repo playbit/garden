@@ -870,7 +870,11 @@ static void persist_keys(struct stacks* st) {
                 st->root_taken[taken++] = (h + probe) & (ROOT_SLOTS - 1);
                 break;
             }
-            if (strcmp(root_key(ck, *slot, other), key) == 0) {
+            uint32_t ns = ck->u->nodes[ck->defs[d].node].b;
+            uint32_t prev = ck->u->nodes[ck->defs[*slot].node].b;
+            if ((ns == prev || (ns && prev && tok_eq(ck, ns, prev)))
+                && strcmp(root_key(ck, *slot, other), key) == 0)
+            {
                 check_error(
                     ck,
                     E_PERSIST,
@@ -1004,7 +1008,7 @@ void report_name(struct stacks* st, struct out* out, uint32_t g) {
             type_str(ck, gn->bindings[k], buf));
     }
     for (uint32_t k = 0; k < gn->nblocks; k++) {
-        const struct ginfo* bi = &st->ginfo[block_gnode(ck, gn->blocks[k])];
+        const struct ginfo* bi = &st->ginfo[gn->blocks[k]];
         out_printf(out, " {%s:%u", def_str(ck, bi->bdef, name), bi->bstmt);
         if (bi->bord > 1) {
             out_printf(out, ".%u", bi->bord);

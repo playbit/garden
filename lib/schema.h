@@ -100,6 +100,12 @@ struct schema {
  * SCHEMA_E_SLICE or SCHEMA_E_LIMIT. s keeps the bytes' address. */
 int64_t schema_parse(struct schema* s, const uint8_t* bytes, uint32_t len);
 
+/* Bytes of a stored object to map. If its size needs a tag or length
+ * beyond prefix, return the end of that field and ask again with it mapped.
+ * A byte copy retains an inactive opt's backing value as G's size does.
+ * A conversion reads only its tag. A bad tag or length is SCHEMA_E_VALUE. */
+int64_t schema_value_prefix(const struct schema* s, const uint8_t* v, uint64_t prefix, int copy);
+
 /* Whether a value of from reads as one of to by the rules of docs/lang.md
  * 3: the same kinds, counts and names at every node, either side's recs
  * and enums with more fields or variants at their end, a rec or variant

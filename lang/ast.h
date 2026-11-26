@@ -34,7 +34,7 @@ enum node_kind {
                   0 for a declaration, d = comments, flags & NF_RAW */
     N_GLOBAL,  /* tok = name, a = type, b = initializer or 0, c = attributes
                   (N_ALIGN, N_SECTION), d = comments */
-    N_PERSIST, /* tok = name, a = type, d = comments */
+    N_PERSIST, /* tok = name, a = type, b = storage namespace token or 0, d = comments */
     N_CONST,   /* tok = name (an upper word), a = type, b = value, d = comments */
     /* A free comment: comment lines of a tree file that belong to no
      * definition, an entry of the file where they stand (lang.md 2,
@@ -70,7 +70,7 @@ enum node_kind {
     N_BLOCK,  /* a = parameters (N_NAME) of a function value, b = statements */
     N_UNARY,  /* tok = - or !, a = operand */
     N_BINARY, /* tok = operator, a = left, b = right */
-    N_PREFIX, /* tok = try ref copy go spawn, a = operand */
+    N_PREFIX, /* tok = try ref copy go spawn, a = operand, b = spawn binding names */
     N_AWAIT,  /* a = operands */
     N_AT,     /* a = address, b = type */
     N_ASM,    /* a = N_STR, b = operands (N_NAME) */

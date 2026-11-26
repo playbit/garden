@@ -1392,7 +1392,31 @@ static void int_tag_buffer(void) {
     CHECK(strstr(why, "[1].who holds 1, not a declared enum u32 tag"));
 }
 
+/* Map only through the live end, even when the allocation was once much
+ * larger. A tail header may straddle the first mapping. */
+static void snapshot_prefix(void) {
+    struct w form = { 0 };
+    rec(&form, 2);
+    nm(&form, "id");
+    k(&form, SCHEMA_INT);
+    nm(&form, "tail");
+    k(&form, SCHEMA_OPT);
+    k(&form, SCHEMA_BUF);
+    k(&form, SCHEMA_INT);
+    parse_ok(&sa, &form);
+    int64_t  words[] = { 42, 1, 2, 10, 20 };
+    uint8_t* v = (uint8_t*)words;
+    CHECK(schema_value_prefix(&sa, v, 8, 0) == 9);
+    CHECK(schema_value_prefix(&sa, v, 16, 0) == 24);
+    CHECK(schema_value_prefix(&sa, v, 24, 0) == 40);
+    CHECK(schema_value_prefix(&sa, v, sizeof words, 1) == 40);
+    words[1] = 0;
+    CHECK(schema_value_prefix(&sa, v, sizeof words, 0) == 9);
+    CHECK(schema_value_prefix(&sa, v, sizeof words, 1) == 40);
+}
+
 int main(void) {
+    snapshot_prefix();
     int_tags();
     int_tag_links();
     int_tag_buffer();

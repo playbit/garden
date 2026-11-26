@@ -167,6 +167,7 @@ struct cell {
     uint32_t charged;      /* the slot whose share pays for what this cell makes: its own for a */
                            /* booted or started cell, its spawner's for a spawned one, so that a */
                            /* cell and all it spawns have one share (cell_share, sv/sv.h) */
+    uint64_t store_handle; /* supervisor copy of the default handle, for spawn bindings */
     uint64_t heap_handle;  /* supervisor copy, independent of the writable boot record */
     uint64_t window_next;  /* next free IPA in the window */
     uint32_t memory_maps;  /* Memory and Display grants held at once */
@@ -269,8 +270,8 @@ void cell_create(
 /* The blocks of RAM from its base a start of the binary commits: its word
  * at SYS_BINARY_RAM, and at least SYS_RAM_START_LEAST; 0 for a binary that
  * does not fit a cell: not within the Memory object, a word that does not
- * hold the binary or is past SYS_RAM_BLOCKS_MAX, or a flag at
- * SYS_BINARY_FLAGS that sv does not know. The flags into *flags, unless it
+ * hold the binary or is past SYS_RAM_BLOCKS_MAX, or a namespace declaration
+ * invalid for a direct start. The default WRITE bit into *flags, unless it
  * is NULL. A start reads them once and passes them on to what it asks,
  * checks and commits (sv/main.c, start_memory; cell_prepare), since a cell
  * that holds the object with WRITE may change the word between two reads;
@@ -281,16 +282,23 @@ uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32
  * small pages (sv/cell.c, CELL_RAM_SMALL_HEAD). What a start asks
  * the machine's memory for differs with it (sv/main.c, start_memory). */
 #define CELL_HUGE_SLOTS (SYS_BOOT_BINARIES_MAX + 1)
+struct cell_entry {
+    uint64_t index;
+    uint32_t bindings;
+    bool     one_writer; /* default-store reservation already admitted for main */
+};
 /* Prepare a cell at run time using the same loader. A start refused for
- * RAM or for a task returns SYS_E_FULL and leaves the slot free. */
+ * RAM or for a task returns SYS_E_FULL. A private image that does not fit
+ * the entry's reservation or bindings returns SYS_E_INVALID. Both leave the slot free. */
 int64_t cell_prepare(
-    struct cell* c,
-    uint32_t     index,
-    uint32_t     binary_object,
-    uint64_t     binary_size,
-    uint32_t     blocks,
-    const char*  name,
-    const char*  by);
+    struct cell*      c,
+    uint32_t          index,
+    uint32_t          binary_object,
+    uint64_t          binary_size,
+    uint32_t          blocks,
+    struct cell_entry entry,
+    const char*       name,
+    const char*       by);
 /* A spawned cell's entry index into its boot info, and its first message
  * as event 0 of its CQ, the capabilities into its table (docs/mailbox.md
  * 6). Before the cell runs. */
@@ -353,6 +361,7 @@ void cell_report(void);
 void cell_set_boot_cap(struct cell* c, int64_t handle);
 /* The same for the handle of the cell's heap (docs/m2.md 1, heap). */
 void cell_set_heap(struct cell* c, int64_t handle);
+void cell_set_binding(struct cell* c, uint32_t object);
 void cell_set_store(struct cell* c, int64_t handle);
 void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
 

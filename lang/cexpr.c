@@ -202,22 +202,6 @@ static void xliteral(struct emitter* em, uint32_t n, char* out) {
         out, CX_MAX, "(%s)%s%llu%s", cb, sign, (unsigned long long)mag, is_unsigned ? "ULL" : "LL");
 }
 
-uint32_t str_literal_tok(struct emitter* em, uint32_t n) {
-    const struct node* e = at(em, n);
-    if (e->kind == N_STR) {
-        return e->tok;
-    }
-    if (e->kind != N_NAME || em->ck->u->toks[e->tok].kind != T_UPPER) {
-        return 0;
-    }
-    uint32_t d = names_lookup(em->ck, e->tok);
-    if (d == 0 || em->ck->defs[d].kind != D_CONST || ty(em, em->ck->defs[d].type)->kind != TY_SLICE)
-    {
-        return 0;
-    }
-    return at(em, (uint32_t)em->ck->defs[d].value)->tok; /* its value is its literal */
-}
-
 /* The bytes a string token denotes, counted; an unknown escape is reported
  * where it stands. */
 static uint32_t str_count(struct emitter* em, const struct tok* tk) {
@@ -267,7 +251,7 @@ void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* data, char* 
     uint32_t          k = 0;
     uint32_t          a = n;
     for (uint32_t i = 0; i < count && a != 0; i++, a = at(em, a)->next) {
-        uint32_t tk = str_literal_tok(em, a); /* the caller checked: a literal */
+        uint32_t tk = str_literal_tok(em->ck, a); /* the caller checked: a literal */
         total += tk != 0 ? str_count(em, &toks[tk]) : 0;
     }
     uint32_t id = ++em->strings;
@@ -277,7 +261,7 @@ void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* data, char* 
         eline(em, "static const uint8_t s%u[%u] = {", id, total);
         a = n;
         for (uint32_t i = 0; i < count && a != 0; i++, a = at(em, a)->next) {
-            uint32_t tk = str_literal_tok(em, a);
+            uint32_t tk = str_literal_tok(em->ck, a);
             if (tk != 0) {
                 str_bytes(em, &toks[tk], &k, total);
             }

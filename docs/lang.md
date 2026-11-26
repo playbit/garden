@@ -703,7 +703,7 @@ have a zero value, contain no borrow or handle at any depth, and fit the
 storage limits. Links must stay within the root. The key is the definition’s
 name relative to the entry function’s namespace, or its full name if outside
 that namespace. For `apps.paint.main`, `apps.paint.settings.brush` has key
-`settings.brush`. Keys are at most 510 bytes and must be unique in a program
+`settings.brush`. Own-table keys are at most 510 bytes and must be unique within that table
 (`E033`). Changing the key creates a distinct root and leaves the old entry
 intact.
 
@@ -712,8 +712,33 @@ the same name opens the same table. Programs with persistent roots request
 a single writer (`SYS_BINARY_ONE_WRITER`). The supervisor refuses a start
 while another non-replicator holder has WRITE on that store. This check
 applies to binaries requesting it. A named spawn gets its own table. Each
-cell with a table reads **all** program roots before global initializers.
+cell with a table reads all program roots declared in its own table before global initializers.
 An unnamed worker skips opening them.
+
+`persist name T in shared` declares a root in a table supplied at spawn.
+Here `shared` is a storage namespace and the key is the bare word `name`.
+Keys must be unique within each storage namespace. The same key can occur
+in the cell's own table and in a bound table.
+
+`spawn reader "chess" out in shared` binds the parent's own table to
+`shared` for that child. Multiple names can follow `in`, separated by
+spaces. Each must occur once and be required by the child. The binary can
+declare up to 31 such names of up to 64 bytes each. The child's entry,
+its calls and its global initializers determine which names it needs.
+A missing binding gives `chess needs shared`. A reachable `commit` of a
+bound root gives `chess writes shared` even on a conditional path. Both
+are build errors (`E030`). A direct start supplies no bindings.
+
+At startup all bound names read one snapshot of the parent's committed
+table. Fixed-size entries are copied and checked. Object entries are
+opened through the snapshot capability and their committed values are
+copied into private working spaces, subject to the mapping and dirty
+limits. Startup maps through the last byte of the committed value, even
+when a trim has left the storage object larger. Compatible older object layouts are converted in that copy.
+Startup checks that the table generation still matches after copying
+objects. A racing commit can refuse startup. Local edits in the child
+affect its working copy. Later commits by the parent appear in a later
+child's snapshot. [Binary declaration and snapshot protocol](lang-a8e.md)
 
 | Root type | Start and ordinary access | Commit |
 |---|---|---|
@@ -970,6 +995,7 @@ A passed Memory capability grants access to the same object with its rights.
 |---|---|
 | The entry reaches a persistent root or spawns a named descendant | The spawn must name the child. A global initializer reaching a root makes every spawn in the program named. |
 | `spawn f "word" args` | Append the literal word to the spawner’s name. It must contain 1–63 ASCII letters, digits, hyphens or underscores (`E010`). |
+| `spawn f "word" args in shared` | Read the parent’s committed table as `shared` before global initialization. |
 | Named spawn with no literal | Use the last component of `f`’s namespace. A root-namespace function needs an explicit word. An overlong implicit word or an explicit name for an unnamed worker is `E030`. |
 | No roots or named descendants reached | Unnamed worker. Multiple instances can run without table contention. Its inherited store is read-only. |
 
@@ -1068,7 +1094,7 @@ failures use the function’s bare name and statement index.
 | E027 | Moved | Use after move/drop, partial or repeated move, copy of a handle, or overwrite of a handle in use. |
 | E028 | Namespace | Namespace and definition share a name. |
 | E029 | Actor | Unsupported variable-size type in cross-cell transport or `decode`. |
-| E030 | Persistent | Spawn naming rule violated. |
+| E030 | Persistent | Invalid spawn name or namespace binding, including a missing name or a commit through a read-only binding. |
 | E031 | Raw | Emitter reached a [raw code](#raw-code) construct. |
 | E032 | Undefined | A called function has no body. |
 | E033 | Persist | Persistent key, zero value, schema size/depth, entry size or object-root limit violated. |
@@ -1181,7 +1207,7 @@ The code hash describes checked structure and dependencies.
 | `prog T`, `prog f` | Type kind alone for `prog T`. The expression `prog f` includes the referenced program instance. |
 | Constant | Its type and folded value. Record constants use field order and referenced program instances. Counts use their numeric value. |
 | Function | Bare name and body, including the placement of runtime checks. A template has no standalone code hash (`-`). |
-| Global, persistent root | Full name and type, plus a global’s initializer or the root’s schema hash. The latter includes field and variant names, excluding the type’s own name. |
+| Global, persistent root | Full name and type, plus a global’s initializer or the root’s storage namespace and schema hash. The latter includes field and variant names, excluding the type’s own name. |
 | Other tokens | Language words and operators by spelling, integer literals by value, decimal and string literals as written. Comments contribute nothing. |
 
 A function move generally preserves its code hash. A spawn without an

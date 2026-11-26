@@ -33,7 +33,12 @@ const char* def_str(const struct checker* ck, uint32_t d, char* buf) {
 }
 
 const char* root_key(const struct checker* ck, uint32_t d, char* buf) {
-    char     ns[DEF_STR_MAX];
+    char ns[DEF_STR_MAX];
+    if (ck->u->nodes[ck->defs[d].node].b != 0) {
+        const struct tok* name = &ck->u->toks[ck->defs[d].tok];
+        snprintf(buf, DEF_STR_MAX, "%.*s", (int)name->len, ck->u->src + name->off);
+        return buf;
+    }
     uint32_t prog = ck->root != 0 ? ck->defs[ck->root].ns : NS_ROOT;
     def_str(ck, d, buf);
     ns_str(ck->u, prog, ns, sizeof ns);

@@ -128,8 +128,8 @@ uint32_t cell_binary_load(const char* path, uint64_t* size) {
         binary_dead(
             path,
             "byte 8 is not the blocks of RAM the binary needs before main (cell/sys.h, "
-            "SYS_BINARY_RAM), or byte 4 has a flag sv does not know (SYS_BINARY_FLAGS): "
-            "linked before those words, or not by cell/cell.ld");
+            "SYS_BINARY_RAM), or its namespace declaration at byte 4 is invalid for a direct start "
+            "(SYS_BINARY_FLAGS)");
     }
     *size = n;
     return (uint32_t)object;
@@ -174,10 +174,11 @@ static void write_boot_state(struct cell* c) {
     boot->ring_size = SYS_RING_SIZE;
     boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
     boot->heap = 0;     /* cell_set_heap, before the cell runs */
-    boot->store = 0;    /* cell_set_store, likewise */
-    boot->sync = 0;     /* cell_set_sync, with a replicator */
-    boot->entry = 0;    /* cell_set_entry, for a spawned cell */
-    boot->flags = 0;    /* cell_set_discard, for a development start */
+    boot->binding = 0;
+    boot->store = 0; /* cell_set_store, likewise */
+    boot->sync = 0;  /* cell_set_sync, with a replicator */
+    boot->entry = 0; /* cell_set_entry, for a spawned cell */
+    boot->flags = 0; /* cell_set_discard, for a development start */
     store_identity(boot->identity);
     c->ring = (volatile struct sys_ring*)cell_ram_at(c, SYS_RING_IPA);
     c->ring->magic = SYS_RING_MAGIC;
@@ -245,7 +246,7 @@ _Static_assert(
 /* A fresh sealed task uses the slot's backing. The previous cell's end
  * reaped its task and discarded the backing pages. A failed start leaves
  * an empty slot and never exposes pages of the previous cell. */
-static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) {
+static int64_t slot_ram(struct cell* c, struct vm_refusal* why) {
     if (c->vm_made) {
         sv_die("a free slot still has a running task");
     }
@@ -257,6 +258,10 @@ static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) 
             return -1;
         }
     }
+    return 0;
+}
+
+static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) {
     if (blocks < SYS_RAM_START_LEAST || blocks > SYS_RAM_BLOCKS_MAX) {
         sv_die("bug: a start's blocks of RAM out of their range");
     }
@@ -401,7 +406,7 @@ void cell_create(
     c->path = path;
     copy_name(c->heap_name, path);
     struct vm_refusal why;
-    if (slot_vm(c, blocks, &why) < 0) {
+    if (slot_ram(c, &why) < 0 || slot_vm(c, blocks, &why) < 0) {
         vm_refusal_print(&why);
         sv_exit(SV_EXIT_SV_ERROR);
     }
@@ -412,6 +417,36 @@ void cell_create(
     write_boot_state(c);
 }
 
+static bool namespace_access(
+    const uint8_t* binary, uint64_t size, uint64_t entry, struct sys_namespace_access* access) {
+    uint32_t declaration;
+    memcpy(&declaration, binary + SYS_BINARY_FLAGS, sizeof declaration);
+    *access = (struct sys_namespace_access){ 0 };
+    if (declaration <= SYS_BINARY_ONE_WRITER) {
+        access->reads = access->writes = declaration;
+        return true;
+    }
+    uint64_t ipa = declaration;
+    if (ipa < SYS_CELL_RAM_IPA || ipa % 4 != 0)
+        return false;
+    uint64_t                    off = ipa - SYS_CELL_RAM_IPA;
+    struct sys_namespace_header header;
+    if (off > size || sizeof header > size - off)
+        return false;
+    memcpy(&header, binary + off, sizeof header);
+    off += sizeof header;
+    if (header.count < 2 || header.count > SYS_NAMESPACE_SLOTS || entry >= header.entries) {
+        return false;
+    }
+    uint64_t rows = (uint64_t)header.entries * sizeof *access;
+    uint64_t names = (header.count - 1) * SYS_NAMESPACE_NAME;
+    if (rows + names > size - off)
+        return false;
+    memcpy(access, binary + off + entry * sizeof *access, sizeof *access);
+    uint32_t allowed = UINT32_MAX >> (SYS_NAMESPACE_SLOTS - header.count);
+    return !(access->reads & ~allowed) && !(access->writes & ~access->reads);
+}
+
 uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32_t* flags) {
     const struct object* binary = object_at(binary_object);
     if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_RAM + sizeof(uint64_t)
@@ -419,40 +454,68 @@ uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32
     {
         return 0;
     }
-    /* sv's own copy of the binary, not the cell's RAM: read once, here. */
-    uint32_t given;
+    /* Read the backing object's RAM word once to size the start. */
     uint64_t word;
-    memcpy(&given, binary->host + SYS_BINARY_FLAGS, sizeof given);
     memcpy(&word, binary->host + SYS_BINARY_RAM, sizeof word);
-    uint64_t own = (binary_size + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
-    if ((given & ~(uint32_t)SYS_BINARY_ONE_WRITER) != 0 || word < own || word > SYS_RAM_BLOCKS_MAX)
+    uint64_t                    own = (binary_size + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
+    struct sys_namespace_access access;
+    if (!namespace_access(binary->host, binary_size, 0, &access) || word < own
+        || word > SYS_RAM_BLOCKS_MAX)
     {
         return 0;
     }
+    if (access.reads & ~1u)
+        return 0; /* a direct start supplies no external names */
     if (flags != NULL) {
-        *flags = given;
+        *flags = access.writes & SYS_BINARY_ONE_WRITER;
     }
     return word < SYS_RAM_START_LEAST ? SYS_RAM_START_LEAST : (uint32_t)word;
 }
 
+/* Admit the private bytes that will run. The backing Memory may still
+ * have a writable mapping while sv copies it. Recheck main's reservation
+ * as well as the selected row before the slot acquires any authority. */
+static bool image_admits(const uint8_t* image, uint64_t size, struct cell_entry entry) {
+    struct sys_namespace_access main;
+    if (!namespace_access(image, size, 0, &main) || (main.reads & ~1u)
+        || main.writes != (uint32_t)entry.one_writer)
+        return false;
+    struct sys_namespace_access access = main;
+    if (entry.index && !namespace_access(image, size, entry.index, &access))
+        return false;
+    return (access.reads & ~1u) == entry.bindings && !(access.writes & ~1u);
+}
+
 int64_t cell_prepare(
-    struct cell* c,
-    uint32_t     index,
-    uint32_t     binary_object,
-    uint64_t     binary_size,
-    uint32_t     blocks,
-    const char*  name,
-    const char*  by) {
+    struct cell*      c,
+    uint32_t          index,
+    uint32_t          binary_object,
+    uint64_t          binary_size,
+    uint32_t          blocks,
+    struct cell_entry entry,
+    const char*       name,
+    const char*       by) {
     if (c->state != CELL_FREE) {
         sv_die("bug: a cell prepared in a slot that is not free");
     }
     start_check(binary_object, binary_size, blocks);
     struct vm_refusal why;
-    if (slot_vm(c, blocks, &why) < 0) {
+    if (slot_ram(c, &why) < 0)
         return start_refused(cause_of(why.part), why.call, why.err);
+    memcpy(c->ram, object_at(binary_object)->host, binary_size);
+    int64_t r = SYS_E_INVALID;
+    if (image_admits(c->ram, binary_size, entry)) {
+        r = slot_vm(c, blocks, &why);
+        if (r < 0)
+            r = start_refused(cause_of(why.part), why.call, why.err);
+    }
+    if (r < 0) {
+        if (task_discard(c->ram, (binary_size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1))
+            < 0)
+            sv_die("could not discard a refused binary copy");
+        return r;
     }
     /* From here nothing fails, and the cell is written. */
-    const struct object* binary = object_at(binary_object);
     copy_name(c->name, name);
     c->path = c->name;
     fresh_state(c, index);
@@ -465,7 +528,6 @@ int64_t cell_prepare(
      * cell that started this one does with its handle. Taken here, after
      * everything the host could refuse. */
     object_hold(binary_object, SYS_RIGHT_READ);
-    memcpy(c->ram, binary->host, binary_size);
     say(c, "");
     print_str(SV_STDERR, c->path);
     print_str(SV_STDERR, ", ");
@@ -484,6 +546,14 @@ void cell_set_entry(struct cell* c, uint64_t entry) {
     boot->entry = entry;
 }
 
+void cell_set_binding(struct cell* c, uint32_t object) {
+    struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
+    int64_t               h = cell_cap_give(c, object, SYS_RIGHT_SNAPSHOT);
+    if (h < 0 || boot->binding != 0)
+        sv_die("bug: no slot for a fresh cell's binding");
+    boot->binding = (uint64_t)h;
+}
+
 void cell_set_discard(struct cell* c) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
     boot->flags |= SYS_CELL_DISCARD;
@@ -498,6 +568,7 @@ void cell_set_heap(struct cell* c, int64_t handle) {
 
 void cell_set_store(struct cell* c, int64_t handle) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
+    c->store_handle = (uint64_t)handle;
     boot->store = (uint64_t)handle;
 }
 
@@ -664,9 +735,7 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     /* Nothing from this task may access a grant once it is released. */
     vm_destroy(&c->vm);
     c->vm_made = 0;
-    space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
-                           /* until a space's last capability goes, or its last but   */
-                           /* the replicator's, below (cap_release)                   */
+    space_release_cell(c); /* cap_release discards writes when the last live holder goes */
     space_vm_busy(c, false);
     if (c->snapshot) {
         space_snapshot(c);
@@ -1227,7 +1296,7 @@ static struct share* share_of(uint32_t owner) {
  * runs after its releases; a space's writes not yet committed go with it
  * (space_discard), and once its object is freed the store's walk may let
  * a new space go (space_unheld). A space still held whose capabilities
- * left are all the replicator's loses those writes too (space_cap_gone). */
+ * left are snapshot-only or the replicator's loses those writes too (space_cap_gone). */
 static void cap_release(uint32_t object, uint32_t rights) {
     struct object* o = object_at(object);
     if (o->kind == SYS_OBJ_CELL && o->holds == 1 && sv_cell(o->cell)->incarnation == o->incarnation)
@@ -1249,7 +1318,7 @@ static void cap_release(uint32_t object, uint32_t rights) {
     }
     if (!object_unheld(object)) {
         if (o->kind == SYS_OBJ_SPACE) {
-            space_cap_gone(object); /* the last cell's, with the replicator's watch left */
+            space_cap_gone(object);
         }
         return;
     }
@@ -2297,6 +2366,21 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
             return w;
         }
     }
+    struct sys_namespace_access access;
+    const struct object*        binary = object_at(c->binary_object);
+    if (!namespace_access(binary->host, c->binary_size, s->a, &access)
+        || s->flags != (access.reads & ~1u) || (access.writes & ~1u))
+    {
+        return SYS_E_INVALID;
+    }
+    uint32_t binding = CELL_NO_OBJECT;
+    if (s->flags) {
+        struct cap* source = cap_lookup(&c->caps, c->store_handle, SYS_OBJ_SPACE);
+        uint32_t    need = SYS_RIGHT_READ | SYS_RIGHT_DELEGATE;
+        if (!s->f || !source || (source->rights & need) != need)
+            return SYS_E_RIGHTS;
+        binding = source->object;
+    }
     struct cap*    sent[SYS_MSG_CAPS];
     struct msg_cap caps[SYS_MSG_CAPS];
     int64_t        n = read_handles(c, s->d, s->e, NULL, sent, caps);
@@ -2309,7 +2393,14 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
     }
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     int64_t        object = sv_cell_spawn(
-        c, s->a, s->f != 0 ? word : NULL, payload, s->c, caps, (uint32_t)n);
+        c,
+        (struct cell_entry){ s->a, s->flags, c->one_writer },
+        s->f != 0 ? word : NULL,
+        binding,
+        payload,
+        s->c,
+        caps,
+        (uint32_t)n);
     if (object < 0) {
         return object;
     }
@@ -3087,7 +3178,7 @@ static int64_t op_random(struct cell* c, const struct sys_slot* s) {
 
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
     if (s->flags != 0 && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
-        && s->op != SYS_OP_MSG_RECV) { /* those check their own */
+        && s->op != SYS_OP_MSG_RECV && s->op != SYS_OP_SPAWN) { /* those check their own */
         return SYS_E_INVALID;
     }
     switch (s->op) {

@@ -131,7 +131,6 @@ struct def {
                             checker.cfields of its first field's, its construction the node's b */
     uint32_t
         vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped parameter */
-    uint32_t root;         /* D_GLOBAL: the first persistent root its initializer names, or 0 */
     uint32_t boot;      /* D_FN a prog names: its program's boot type, what prog_boot found, names
                            intact; 0 until asked, TY_ERR when that failed */
     uint32_t boot_seen; /* the function whose program prog_boot last found this in */
@@ -150,8 +149,9 @@ struct bind {
     uint32_t    tok;  /* the name, or 0 when word names it */
     const char* word; /* a name no token spells: "it", a block's implicit parameter */
     uint32_t    type;
-    uint32_t    node; /* B_NARROW: the index of the narrowed binding; B_FIELD: the field's node in
-                         the condition; B_PARAM: the block node for a fn-typed parameter, else 0 */
+    uint32_t
+        node; /* B_NARROW: the index of the narrowed binding; B_FIELD: the field's node in
+                 the condition; B_PARAM: the block graph node for a fn-typed parameter, else 0 */
 };
 
 /* ---- instances and the call graph (lang/check.c) ---------------------- */
@@ -164,13 +164,13 @@ struct gnode {
     uint8_t  nblocks;
     uint8_t  checked; /* G_FN: the body was checked, or waits in the worklist */
     uint32_t def;     /* G_FN: the definition; G_BLOCK: the N_BLOCK */
+    uint32_t lexical; /* G_BLOCK: the graph node in whose scope the block was written */
     uint32_t bindings[FN_VARS_MAX];
-    uint32_t blocks[FN_BLOCKS_MAX]; /* the block filling each fn-typed parameter, in order */
+    uint32_t blocks[FN_BLOCKS_MAX]; /* block graph nodes filling the fn-typed parameters */
     uint32_t edges;                 /* head of the edge list */
     uint32_t chain;                 /* the next gnode in the same hash bucket */
-    uint32_t root;   /* the first persistent root its body names, or 0: what names a spawn's
-                        cell (lang/croot.c, roots_named) */
-    uint32_t init;   /* the global whose initializer calls it, the first, or 0 */
+    uint32_t init;                  /* the global whose initializer calls it, the first, or 0 */
+    uint32_t reads, writes;         /* storage namespaces reached in this cell */
     uint32_t spawns; /* head of the list of what its body spawns, edges of their own */
 };
 
@@ -200,6 +200,9 @@ struct checker {
     struct unit* u;
     /* names */
     struct def defs[DEFS_MAX];
+    uint32_t   storage_names[32]; /* slot zero is the cell's own table */
+    uint32_t   storage_count;
+    uint32_t   init_reads, init_writes;
     uint32_t   def_count;
     uint32_t   names[NAMES_MAX]; /* open addressing: a definition index by its namespace and
                                     name, 0 empty */
@@ -292,8 +295,9 @@ uint32_t instance_get(
     const uint32_t* bindings,
     const uint32_t* blocks,
     uint32_t        nblocks);
-uint32_t block_gnode(struct checker* ck, uint32_t block);
-void     persist_named(struct checker* ck, uint32_t d);
+uint32_t block_gnode(struct checker* ck, uint32_t block, uint32_t lexical);
+void     persist_named(struct checker* ck, uint32_t d, int write);
+uint32_t storage_mask(struct checker* ck, uint32_t tok);
 
 /* ---- lang/shape.c ----------------------------------------------------- */
 
@@ -348,8 +352,12 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags);
  * resolver found: a lower word, no local's and no definition's; 0 for any
  * other call. */
 uint32_t builtin_of(const struct checker* ck, uint32_t n);
-uint32_t count_list(const struct checker* ck, uint32_t n);
-uint32_t count_types(const struct checker* ck, uint32_t l);
+/* print's literal fast path and type-selected prelude calls, shared with emission. */
+uint32_t    str_literal_tok(struct checker* ck, uint32_t n);
+int         print_is_literal(struct checker* ck, uint32_t args);
+const char* print_fn(uint32_t scalar);
+uint32_t    count_list(const struct checker* ck, uint32_t n);
+uint32_t    count_types(const struct checker* ck, uint32_t l);
 
 /* ---- lang/const.c ----------------------------------------------------- */
 

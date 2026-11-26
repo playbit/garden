@@ -8,6 +8,8 @@
 -- before it to after it, which is the cell's start done, and each cell is
 -- waited for to its end, the close of its channel, so that every spawn
 -- after the first is into the slot the one before left.
+-- For A8e, a final series alternates an ordinary and a bound read under
+-- the same name. Both return 1. Drop the warm-up pair, average the next 20.
 -- run: spawnbench: unnamed: the first <us> us, the next <us> us, then 18 of <us> us on average, the longest <us> us
 -- run: spawnbench: named: the first <us> us, then 19 of <us> us on average, the longest <us> us
 
@@ -47,6 +49,25 @@ fn main = {
     for v in rx { }
   }
   print "spawnbench: named: the first " (first / 1000) " us, then 19 of " (rest / 19000) " us on average, the longest " (worst / 1000) " us\n"
+  count = 1
+  commit count
+  var plain = 0
+  var bound = 0
+  for i in 0..21 {
+    let a, ra = channel int
+    let ta = ticks ()
+    let ca = try spawn reader "fred" a
+    if i > 0 then plain = plain + ns (ticks () - ta) freq
+    assert try recv ra == 1
+    for v in ra { }
+    let b, rb = channel int
+    let tb = ticks ()
+    let cb = try spawn snapshot.reader "fred" b in shared
+    if i > 0 then bound = bound + ns (ticks () - tb) freq
+    assert try recv rb == 1
+    for v in rb { }
+  }
+  print "spawnbench: 20 pairs through STARTED, named " (plain / 20000) " us, bound " (bound / 20000) " us\n"
   exit 0
 }
 

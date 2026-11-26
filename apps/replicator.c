@@ -233,7 +233,7 @@ static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* k
     for (uint32_t tries = 0; tries < 8; tries++) {
         *handle = cell_space_open(0, id); /* by the id alone: the replicator's (cell/sys.h) */
         EXPECT(*handle > 0, "a store's space by id");
-        int64_t r = cell_kv_open_snapshot(*handle, kv);
+        int64_t r = cell_kv_open_snapshot(*handle, kv, NULL);
         if (r != KV_E_BUSY) {
             if (r < 0) {
                 EXPECT(cell_space_close(*handle) == 0, "the handle closes");

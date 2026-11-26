@@ -154,7 +154,7 @@ static struct {
     uint32_t dirty_most[2]; /* the most units of each kind, huge and small, one slot's cells
                                held dirty at once (cell/sys.h, SYS_DIRTY_SHARE) */
     uint64_t discards;      /* dirty units whose writes went with their space's last capability */
-    uint64_t watched;       /* and with its last but the replicator's (space_cap_gone) */
+    uint64_t watched;       /* and with only snapshot readers or the replicator left */
     uint64_t settled;       /* windows whose grant waited for their cell's VM, busy in a
                                call the lock was given up for (window_update) */
     uint64_t cleared;       /* small units freed while a busy VM may still map them: cleared
@@ -1423,11 +1423,12 @@ static int replicator_writes(uint32_t space) {
 
 /* The capabilities in c's table that name the object and have every right
  * of rights, 0 for any. Bound: the slots c's table made. */
-static uint32_t caps_to(const struct cell* c, uint32_t obj, uint32_t rights) {
+static uint32_t caps_to(const struct cell* c, uint32_t obj, uint32_t rights, uint32_t exclude) {
     uint32_t n = 0;
     for (uint32_t i = 1; i < c->caps.top; i++) { /* Bound: the slots c's table made */
         const struct cap* k = &c->caps.slots[i];
-        n += k->generation != 0 && k->object == obj && (k->rights & rights) == rights;
+        n += k->generation != 0 && k->object == obj && (k->rights & rights) == rights
+          && !(k->rights & exclude);
     }
     return n;
 }
@@ -1445,7 +1446,7 @@ static int held_by_other(const struct cell* c, uint32_t space) {
     if (obj < 0) {
         return 0;
     }
-    return object_at((uint32_t)obj)->holds > caps_to(c, (uint32_t)obj, 0);
+    return object_at((uint32_t)obj)->holds > caps_to(c, (uint32_t)obj, 0, 0);
 }
 
 /* SPACE_OPEN by the id alone, the replicator's, which watches every space
@@ -1574,6 +1575,8 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     if (cap == NULL) {
         return SYS_E_INVALID;
     }
+    if ((cap->rights & SYS_RIGHT_SNAPSHOT) && !snapshot)
+        return SYS_E_RIGHTS;
     if (!cell_in_ram(c, s->d, sizeof(struct sys_space_info))) {
         return SYS_E_BOUNDS;
     }
@@ -1641,7 +1644,9 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     struct sys_space_info info = {
         .id = { id[0], id[1] },
         .blocks = blocks,
-        .rights = cap->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE),
+        .rights = (cap->rights & SYS_RIGHT_SNAPSHOT)
+                    ? SYS_RIGHT_READ
+                    : cap->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE),
         .generation = generation,
         .flags = flags,
     };
@@ -1694,28 +1699,10 @@ static void space_discard_watched(uint32_t space) {
     }
 }
 
-/* A capability to the Space object was destroyed and others remain. When
- * they are all the replicator's, no cell is left that holds the space,
- * and what was left uncommitted in it goes, as it goes with a space's
- * last capability (docs/m6.md decision 5): the replicator's watch of a
- * store is a capability it keeps, and without this a store it watches
- * would keep a dead cell's writes for the next cell started on it. The
- * dirt is a cell's, or the replicator's own of a pull that ended in an
- * error, which it closes without a commit: it writes a space only while
- * no other cell holds a capability to it, and commits what it keeps
- * before it closes the handle it wrote through (docs/kvr.md 2). A unit
- * a window still maps is left, and the space with it. A Space object's
- * holds are capabilities in tables and in messages, none of sv's own
- * (held_by_other), so they are all the replicator's when its table has
- * as many. A watch whose block lost its dirt stays on the shadow, the
- * committed block, as an old revision, with no REVISION since nothing
- * was committed: a small unit pinned until the store's next commit
- * (docs/snapshots.md 2). Bound: the slots the replicator's table made,
- * each time a capability to a space that holds dirt is destroyed while
- * a replicator runs and others remain: a cell that ended with writes
- * not committed, and a second handle to a space being written that is
- * closed, a cell's or the replicator's. No walk for a space with no
- * dirt. */
+/* Keep uncommitted pages while a live capability outside the replicator
+ * can still see them. Snapshot-only handles pin committed revisions and
+ * never keep a discarded writer's working copy alive. A message in
+ * transit holds its live capability just as a cell does. */
 void space_cap_gone(uint32_t object) {
     locked();
     const struct object* o = object_at(object);
@@ -1723,14 +1710,14 @@ void space_cap_gone(uint32_t object) {
     if (o->space >= OSTORE_RECORDS_MAX) {
         sv_die("bug: a Space object of no space of the store");
     }
-    if (r == NULL || o->holds == 0 || space_held_units[o->space].dirty == 0) {
+    if ((!r && !o->snapshot_holds) || !o->holds || !space_held_units[o->space].dirty) {
         return;
     }
-    uint32_t theirs = caps_to(r, object, 0);
-    if (theirs > o->holds) {
+    uint32_t theirs = r ? caps_to(r, object, 0, SYS_RIGHT_SNAPSHOT) : 0;
+    if (o->snapshot_holds > o->holds || theirs > o->holds - o->snapshot_holds) {
         sv_die("bug: the replicator holds more capabilities to a space than the space counts");
     }
-    if (theirs != o->holds) {
+    if (theirs != o->holds - o->snapshot_holds) {
         return; /* a cell holds it, or a message does */
     }
     space_discard_watched(o->space);
@@ -2566,7 +2553,7 @@ static uint32_t replicator_writers(uint32_t obj) {
     if (sv_replicator_cell == NULL) {
         return 0;
     }
-    return caps_to(sv_replicator_cell, obj, SYS_RIGHT_WRITE);
+    return caps_to(sv_replicator_cell, obj, SYS_RIGHT_WRITE, 0);
 }
 
 /* A start's check of the one writer of a store (cell/sys.h,
@@ -2600,7 +2587,7 @@ int space_store_held(const char* path) {
 /* Whether the cell's table holds a capability with WRITE to the object.
  * Bound: the slots its table made. */
 static bool cell_writes(const struct cell* c, uint32_t obj) {
-    return caps_to(c, obj, SYS_RIGHT_WRITE) != 0;
+    return caps_to(c, obj, SYS_RIGHT_WRITE, 0) != 0;
 }
 
 /* Whether the cell was started under the name: neither spawned with a
@@ -2709,7 +2696,7 @@ void space_report(void) {
         if (fills.watched != 0) {
             print_str(SV_STDERR, " and ");
             print_u64(SV_STDERR, fills.watched);
-            print_str(SV_STDERR, " with the last but the replicator's");
+            print_str(SV_STDERR, " with only snapshot readers or the replicator left");
         }
         print_str(SV_STDERR, "\n");
     }

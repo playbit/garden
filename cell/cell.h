@@ -263,9 +263,9 @@ int64_t cell_kv_close(struct kv* s);
  * space mapped as a snapshot and opened read-only; cell_kv_open's errors,
  * KV_E_READONLY for a store never committed, and KV_E_BUSY when a commit
  * landed between the snapshot's two maps, after which the caller closes
- * the handle, takes another, by its id through the owner or as a clone
- * of one it keeps, and calls again. cell_kv_close closes it. */
-int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s);
+ * or reuses the handle. info, when supplied, receives the selected id
+ * and generation on success and for an empty store. cell_kv_close closes it. */
+int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_info* info);
 
 /* The cell's default store (docs/kv.md 5): the space sv names by the binary
  * as it names the heap, forked with it under fork=, given in the boot

@@ -57,7 +57,7 @@ _Static_assert(
 
 enum ebind_kind {
     EB_LOCAL,  /* a C variable: a parameter, a let, a var, a loop or arm name */
-    EB_BLOCK,  /* a fn-typed parameter: node = the block filling it, frame = its lexical frame */
+    EB_BLOCK,  /* a fn-typed parameter: node = its block graph node, frame = its lexical frame */
     EB_NARROW, /* an opt narrowed by if or assert: node = the binding it narrows */
 };
 
@@ -78,7 +78,7 @@ struct ebind {
     const char* word;        /* "it", a block's implicit parameter */
     uint32_t    type;        /* the declared type; EB_NARROW: the narrowed type */
     uint32_t    frame;       /* the id of the frame it was made in */
-    uint32_t    node;        /* EB_BLOCK: the block; EB_NARROW: the binding narrowed */
+    uint32_t    node;        /* EB_BLOCK: its graph node; EB_NARROW: the binding narrowed */
     uint32_t    lexical;     /* EB_BLOCK: the index of the frame the block is written in */
     uint32_t    bdef;        /* EB_BLOCK: the definition and statement it is written in */
     uint32_t    bstmt;
@@ -192,7 +192,6 @@ struct emitter {
     uint8_t  named[GNODES_MAX];       /* a spawn of it names its cell, which has a table */
     uint8_t  entry_named;             /* cell_main asks g_entry_named (lang/crtsv.c) */
     uint8_t  reach_state[GNODES_MAX]; /* the walk of what reaches a root: 0, 1 open, 2 done */
-    uint32_t reach[GNODES_MAX];       /* done: the first root the node reaches, or 0 */
     uint32_t reach_edge[GNODES_MAX];  /* open: the next edge to follow */
     uint32_t reach_stack[GNODES_MAX]; /* the open nodes */
     /* the coroutine frame's field names, a set (cvar): each one's offset in
@@ -368,9 +367,6 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed);
  * type, init is a pointer to the value copied onto the local's stack. */
 void declare_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, const char* init, int mut);
-/* The token of a string literal, or of the literal a string constant names
- * (lang/const.c), or 0 when n is neither. */
-uint32_t str_literal_tok(struct emitter* em, uint32_t n);
 /* The count literals n.. (string literals and string constants) as one
  * static array of bytes, read-only: data names it and len its count. */
 void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* data, char* len);
@@ -555,7 +551,9 @@ void roots_named(struct emitter* em);
  * its cell, the word given or the last word of g's namespace; 0 when it
  * names none; -1, refused, for a word given to a spawn that names none or
  * none to be had. */
-int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word);
+void     emit_namespaces(struct emitter* em);
+uint32_t roots_bindings(struct emitter* em, uint32_t n, uint32_t g, const char* word);
+int      roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word);
 
 /* ---- lang/crt.c ----------------------------------------------------------- */
 

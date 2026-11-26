@@ -1279,7 +1279,7 @@ static void emit_function(struct emitter* em, uint32_t g) {
         check_error(ck, 8, "Type", "%s suspends and is emitted as a function", name); /* a bug */
         return;
     }
-    if (ck->defs[d].nvars != 0) {
+    if (ck->defs[d].nvars != 0 || ck->gnodes[g].nblocks) {
         check_instance(ck, g);
         ck->def = d;
         ck->stmt = 0;
@@ -1634,7 +1634,7 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     if (roots == UINT32_MAX) {
         return UINT32_MAX;
     }
-    if (roots != 0) {
+    if (roots != 0 && em->ck->storage_count == 1) {
         /* The program's own cell writes its table at its start and at its
          * commits, so the binary says that its store has one writer, which
          * sv holds every start of it to (docs/kv.md 5): an absolute symbol,
@@ -1740,6 +1740,7 @@ uint32_t emit(
             emit_coroutine(em, em->rwork[em->rwork_head++]);
         }
     }
+    emit_namespaces(em);
     if (em->co->conc) {
         emit_runtime(em);
     }

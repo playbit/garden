@@ -103,7 +103,7 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
     uint32_t            saved_def = ck->def;
     uint32_t            saved_stmt = ck->stmt;
     char                args[FN_PARAMS_MAX][CX_MAX];
-    if (ck->defs[d].nvars != 0) {
+    if (ck->defs[d].nvars != 0 || ck->gnodes[g].nblocks) {
         check_instance(ck, g); /* the callee's nodes typed for this instance */
         ck->def = saved_def;
         ck->stmt = saved_stmt;
@@ -227,7 +227,8 @@ static void xcall_fn(struct emitter* em, uint32_t n, uint32_t d, char* out) {
 void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) {
     struct checker*    ck = em->ck;
     struct ebind       eb = em->binds[b]; /* a copy: the stack may grow */
-    const struct node* blk = at(em, eb.node);
+    uint32_t           block = ck->gnodes[eb.node].def;
+    const struct node* blk = at(em, block);
     uint32_t           params = ty(em, eb.type)->a;
     uint32_t           result = type_results(ck, ty(em, eb.type)->b);
     uint32_t           saved_def = ck->def;
@@ -248,8 +249,8 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
     fr->saved_def = saved_def;
     fr->saved_stmt = saved_stmt;
     fr->def = eb.bdef;
-    fr->gnode = block_gnode(ck, eb.node); /* its stacks (lang/stacks.c) */
-    fr->dyn = dyn;                        /* above the calling frame's need */
+    fr->gnode = eb.node; /* its stacks (lang/stacks.c) */
+    fr->dyn = dyn;       /* above the calling frame's need */
     fr->rel_base = rel;
     snprintf(fr->dest, sizeof fr->dest, "%s", out);
     ck->def = eb.bdef;
@@ -258,7 +259,7 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
     eopen(em);
     if (blk->a == 0 && l != 0) {
         if (varsize(em, ty(em, l)->a)) {
-            param_copy(em, 0, "it", ty(em, l)->a, eb.node, args[0]);
+            param_copy(em, 0, "it", ty(em, l)->a, block, args[0]);
         } else {
             bind_local(em, 0, "it", ty(em, l)->a, args[0]);
             flag_declare(em, em->bind_count - 1);
@@ -274,7 +275,7 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
             }
         }
     }
-    emit_stmts(em, eb.node, out[0] != 0 ? out : NULL, result, 0);
+    emit_stmts(em, block, out[0] != 0 ? out : NULL, result, 0);
     handle_drops(em, mark); /* the parameters still held */
     eclose(em);
     if (fr->label_used) {
@@ -395,26 +396,6 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
     strcpy(out, r); /* nop, clock: the slot's result */
 }
 
-/* A string literal, or a string constant, whose every use is its literal
- * (lang/const.c): static data that stays until a flush. */
-static int is_str_literal(struct emitter* em, uint32_t n) {
-    return str_literal_tok(em, n) != 0;
-}
-
-/* A print whose arguments are all such literals, which is one write of
- * their one literal (xprint). */
-static int print_is_literal(struct emitter* em, uint32_t args) {
-    if (args == 0) {
-        return 0;
-    }
-    for (uint32_t a = args; a != 0; a = at(em, a)->next) {
-        if (!is_str_literal(em, a)) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
 uint32_t sys_stmt(struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
     if (e->kind != N_CALL || at(em, e->a)->kind != N_NAME) {
@@ -441,10 +422,10 @@ uint32_t sys_stmt(struct emitter* em, uint32_t n) {
      * and a string constant is its literal (lang/const.c); a value on a
      * data stack is not (g_write bounces it), nor is print's buffer, which
      * the next print refills, so a print is a write only of literals alone */
-    if (strcmp(sys_at(s)->name, "write") == 0 && (e->b == 0 || !is_str_literal(em, e->b))) {
+    if (strcmp(sys_at(s)->name, "write") == 0 && (e->b == 0 || !str_literal_tok(em->ck, e->b))) {
         return 0;
     }
-    if (strcmp(sys_at(s)->name, "print") == 0 && !print_is_literal(em, e->b)) {
+    if (strcmp(sys_at(s)->name, "print") == 0 && !print_is_literal(em->ck, e->b)) {
         return 0;
     }
     return s;
@@ -519,29 +500,6 @@ uint32_t def_named(struct emitter* em, const char* name) {
     return d != 0 && ck->defs[d].kind == D_FN ? d : 0;
 }
 
-/* The prelude's printer for an argument of print by its width class, with
- * the C cast that widens to the printer's type, or NULL for a string or a
- * view, which is appended as it is (Decision: printint for the signed,
- * printuint for the unsigned, printfloat for the floats, printbool; the
- * widening is lossless and the prelude needs no conversions). */
-static const char* print_fn(uint32_t through, const char** cast) {
-    *cast = "";
-    switch (through) {
-        case TY_INT:
-        case TY_I8:
-        case TY_I16:
-        case TY_I32:   *cast = "(int64_t)"; return "printint";
-        case TY_BYTE:
-        case TY_U16:
-        case TY_U32:
-        case TY_U64:   *cast = "(uint64_t)"; return "printuint";
-        case TY_FLOAT:
-        case TY_F32:   *cast = "(double)"; return "printfloat";
-        case TY_BOOL:  return "printbool";
-        default:       return NULL;
-    }
-}
-
 /* A call of the prelude's function fn with the argument arg, "" for none. */
 static void prelude_call(struct emitter* em, const char* fn, const char* arg) {
     char     name[CX_MAX];
@@ -567,11 +525,10 @@ static void xprint(struct emitter* em, uint32_t n) {
     uint32_t    args = at(em, n)->b;
     uint32_t    view = type_new(em->ck, TY_SLICE, TY_BYTE, 0); /* printbytes takes a str */
     const char* fns[PRINT_ARGS_MAX];
-    const char* casts[PRINT_ARGS_MAX];
     char        vals[PRINT_ARGS_MAX][CX_MAX];
     char        v[CX_MAX];
     uint32_t    k = 0;
-    if (print_is_literal(em, args)) {
+    if (print_is_literal(em->ck, args)) {
         char data[CX_MAX];
         char len[CX_MAX];
         xstr_cat(em, args, count_list(em->ck, args), data, len);
@@ -581,7 +538,7 @@ static void xprint(struct emitter* em, uint32_t n) {
     for (uint32_t a = args; a != 0 && k < PRINT_ARGS_MAX; a = at(em, a)->next, k++) {
         uint32_t t = ntype(em, a);
         uint32_t through = type_through(em->ck, t);
-        fns[k] = print_fn(through, &casts[k]);
+        fns[k] = print_fn(type_scalar(em->ck, through));
         xemit(em, a, v);
         if (fns[k] == NULL) {
             coerce(em, v, t, view, v);
@@ -595,8 +552,7 @@ static void xprint(struct emitter* em, uint32_t n) {
         temp_init(em, through, v, vals[k]);
     }
     for (uint32_t i = 0; i < k; i++) {
-        snprintf(v, sizeof v, "%s%s", casts[i], vals[i]);
-        prelude_call(em, fns[i] != NULL ? fns[i] : "printbytes", v);
+        prelude_call(em, fns[i] != NULL ? fns[i] : "printbytes", vals[i]);
     }
     prelude_call(em, "printflush", "");
 }

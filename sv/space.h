@@ -98,8 +98,8 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
  * space_cap_gone. */
 void space_release_cap(struct cell* c, uint32_t cap_index);
 /* A capability to the Space object was destroyed and the object is still
- * held: when every capability left is the replicator's, the space's
- * writes not yet committed are discarded, as with its last capability. */
+ * held: when only snapshot readers and the replicator remain,
+ * discard uncommitted writes as on the last live capability's close. */
 void space_cap_gone(uint32_t object);
 void space_release_cell(struct cell* c);
 /* c's VM is busy from here, in a call to the host that sv's lock is given

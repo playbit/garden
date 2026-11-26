@@ -1,10 +1,11 @@
 /* lang/croot.c: the persistent roots as C (docs/lang.md 3, "Persistent
- * roots"; docs/lang_plan.md A8a, A8b, A8c). Every root has an entry in the
+ * roots"; docs/lang_plan.md A8). A default root has an entry in the
  * instance's table, which is root 0 of the cell's default store as a tree
  * (docs/kv.md 5, docs/kvt.md): the tree is what the replicator carries to
  * another Garden and merges entry by entry, the last writer's winning
- * (docs/kvr.md). The entry's key is the root's name relative to the
- * program's namespace (lang/names.c root_key), its value the header of
+ * (docs/kvr.md). A bound root reads the spawner's committed table. Its key
+ * is its bare name, a default root's its name relative to the program's
+ * namespace (lang/names.c root_key). The value starts with the header of
  * docs/store.md, "A persistent root's entry", the root's schema
  * (lang/shape.c), then what the kind of root keeps there.
  *
@@ -81,62 +82,35 @@ static const struct node* at(const struct emitter* em, uint32_t n) {
 
 /* ---- what reaches a root ------------------------------------------------------ */
 
-/* The first persistent root the graph node g reaches through its calls, go
- * starts and the blocks it runs, or 0: a walk with an explicit stack, each
- * node's answer kept, since the call graph has no cycle (E017). A spawn adds
- * no call edge: what it reaches is its own cell's (roots_named). */
-static uint32_t root_reach(struct emitter* em, uint32_t g) {
+/* Accumulate each instance's namespace masks in postorder. Only call edges
+ * run in this cell. A spawn edge contributes to naming below. */
+static void storage_reach(struct emitter* em, uint32_t g) {
     struct checker* ck = em->ck;
     uint32_t        top = 0;
-    if (em->reach_state[g] == 2) {
-        return em->reach[g];
-    }
+    if (em->reach_state[g])
+        return;
     em->reach_state[g] = 1;
     em->reach_edge[g] = ck->gnodes[g].edges;
     em->reach_stack[top++] = g;
-    while (top > 0) { /* Bound: each node is pushed once, each edge followed once */
+    while (top) {
         uint32_t n = em->reach_stack[top - 1];
         uint32_t e = em->reach_edge[n];
-        if (e != 0 && em->reach[n] == 0 && ck->gnodes[n].root == 0) {
-            uint32_t to = ck->edges[e].to;
-            em->reach_edge[n] = ck->edges[e].next;
-            if (em->reach_state[to] == 2) {
-                em->reach[n] = em->reach[to];
-            } else if (em->reach_state[to] == 0) {
-                em->reach_state[to] = 1;
-                em->reach_edge[to] = ck->gnodes[to].edges;
-                em->reach_stack[top++] = to;
-            }
+        if (!e) {
+            top--;
+            em->reach_state[n] = 2;
             continue;
         }
-        if (em->reach[n] == 0) {
-            em->reach[n] = ck->gnodes[n].root;
-        }
-        em->reach_state[n] = 2;
-        top--;
-        if (top > 0 && em->reach[em->reach_stack[top - 1]] == 0) {
-            em->reach[em->reach_stack[top - 1]] = em->reach[n];
-        }
-    }
-    return em->reach[g];
-}
-
-/* Whether a global's initializer reaches a root: one the initializer names
- * itself, or one a function it calls reaches. */
-static int init_reaches_root(struct emitter* em) {
-    struct checker* ck = em->ck;
-    for (uint32_t i = 0; i < ck->prog_count; i++) {
-        uint32_t d = ck->prog[i];
-        if (ck->defs[d].kind == D_GLOBAL && ck->defs[d].root != 0) {
-            return 1;
+        uint32_t to = ck->edges[e].to;
+        if (!em->reach_state[to]) {
+            em->reach_state[to] = 1;
+            em->reach_edge[to] = ck->gnodes[to].edges;
+            em->reach_stack[top++] = to;
+        } else {
+            ck->gnodes[n].reads |= ck->gnodes[to].reads;
+            ck->gnodes[n].writes |= ck->gnodes[to].writes;
+            em->reach_edge[n] = ck->edges[e].next;
         }
     }
-    for (uint32_t n = 1; n < ck->gnode_count; n++) {
-        if (ck->gnodes[n].init != 0 && root_reach(em, n) != 0) {
-            return 1;
-        }
-    }
-    return 0;
 }
 
 /* A spawn of g names its cell, and the cell has a table (lang.md 4,
@@ -150,9 +124,17 @@ static int init_reaches_root(struct emitter* em) {
  * one more node or ends, so there are at most as many as nodes. */
 void roots_named(struct emitter* em) {
     struct checker* ck = em->ck;
-    int             all = init_reaches_root(em);
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
-        em->named[g] = (uint8_t)(all || ck->gnodes[g].root != 0);
+        storage_reach(em, g);
+        if (ck->gnodes[g].init) {
+            ck->init_reads |= ck->gnodes[g].reads;
+            ck->init_writes |= ck->gnodes[g].writes;
+        }
+    }
+    for (uint32_t g = 1; g < ck->gnode_count; g++) {
+        ck->gnodes[g].reads |= ck->init_reads;
+        ck->gnodes[g].writes |= ck->init_writes;
+        em->named[g] = ck->gnodes[g].reads != 0;
     }
     int changed = 1;
     for (uint32_t pass = 0; changed && pass < ck->gnode_count; pass++) { /* Bound: the nodes */
@@ -229,6 +211,84 @@ int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
     }
     memcpy(word, ns, strlen(ns) + 1);
     return 1;
+}
+
+/* All bindings in A8e come from one table. The mask names its aliases in
+ * this binary. Check the complete requirements of the callee before moving
+ * any arguments into the spawn. */
+uint32_t roots_bindings(struct emitter* em, uint32_t n, uint32_t g, const char* word) {
+    struct checker* ck = em->ck;
+    uint32_t        mask = 0;
+    for (uint32_t p = at(em, n)->b; p; p = at(em, p)->next) {
+        uint32_t tok = at(em, p)->tok;
+        uint32_t bit = storage_mask(ck, tok);
+        if (!bit || !(bit & ck->gnodes[g].reads) || (bit & mask)) {
+            refuse(
+                em,
+                E_PERSISTENT,
+                "Persistent",
+                "%s has an unused or repeated binding %.*s",
+                word,
+                (int)ck->u->toks[tok].len,
+                tok_text(ck, tok));
+            return 0;
+        }
+        mask |= bit;
+    }
+    for (uint32_t i = 1; i < ck->storage_count; i++) {
+        uint32_t bit = 1u << i;
+        if (!(ck->gnodes[g].reads & bit))
+            continue;
+        if (!(mask & bit) || (ck->gnodes[g].writes & bit)) {
+            refuse(
+                em,
+                E_PERSISTENT,
+                "Persistent",
+                "%s %s %.*s",
+                word,
+                (mask & bit) ? "writes" : "needs",
+                (int)ck->u->toks[ck->storage_names[i]].len,
+                tok_text(ck, ck->storage_names[i]));
+            return 0;
+        }
+    }
+    return mask;
+}
+
+/* One ordered row per entry tag and one name per bound slot. Entry zero
+ * is a direct start. The compact own-table declaration needs no trailer. */
+void emit_namespaces(struct emitter* em) {
+    struct checker* ck = em->ck;
+    if (ck->storage_count == 1)
+        return;
+    struct ebuf* b = &em->decls;
+    ebuf_printf(
+        b,
+        "\nstatic const struct { struct sys_namespace_header header; "
+        "struct sys_namespace_access entry[%u]; char names[%u][SYS_NAMESPACE_NAME]; "
+        "} g_namespaces __attribute__((used, aligned(4))) = { {%u, %u}, {\n",
+        em->co_count + 1,
+        ck->storage_count - 1,
+        ck->storage_count,
+        em->co_count + 1);
+    for (uint32_t k = 0; k <= em->co_count; k++) {
+        uint32_t g = k ? em->co_roots[k] : inst_of_def(em, ck->root);
+        uint32_t own =
+            k == 0 || em->named[g] ? 1u : 0; /* opens and initializes the default store */
+        ebuf_printf(b, "    {%uu, %uu},\n", ck->gnodes[g].reads | own, ck->gnodes[g].writes | own);
+    }
+    ebuf_put(b, "}, {\n");
+    for (uint32_t i = 1; i < ck->storage_count; i++) {
+        uint32_t tok = ck->storage_names[i];
+        ebuf_printf(b, "    \"%.*s\",\n", (int)ck->u->toks[tok].len, tok_text(ck, tok));
+    }
+    ebuf_put(
+        b,
+        "} };\n"
+        "__asm__(\".globl cell_binary_flags\\n.set cell_binary_flags, g_namespaces\\n\");\n"
+        "static uint32_t g_bound_reads(uint64_t entry) {\n"
+        "    if (entry >= g_namespaces.header.entries) G_FAIL(\"persist: unknown entry\\n\");\n"
+        "    return g_namespaces.entry[entry].reads & ~1u;\n}\n");
 }
 
 /* ---- the runtime ---------------------------------------------------------------- */
@@ -801,7 +861,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "\n"
         "/* An object's header at b, of this version and this table, its schema\n"
         " * inside its block 0, its length at *s; else why not. */\n"
-        "static const char* g_obj_head(const uint8_t* b, uint32_t* s) {\n"
+        "static const char* g_obj_head(const uint8_t* b, uint32_t* s, const uint64_t* owner) {\n"
         "    uint64_t store[2];\n"
         "    uint64_t zero;\n"
         "    uint32_t off;\n"
@@ -819,8 +879,8 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "G_OBJ_OFF(*s)) {\n"
         "        return \"its object's header is not one of this version\";\n"
         "    }\n"
-        "    cell_store_id(store);\n"
-        "    if (memcmp(b + 40, store, 16) != 0) {\n"
+        "    if (owner == NULL) { cell_store_id(store); owner = store; }\n"
+        "    if (memcmp(b + 40, owner, 16) != 0) {\n"
         "        return \"its object is another table's, a fork's or another Garden's\";\n"
         "    }\n"
         "    return 0;\n"
@@ -884,7 +944,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    }\n"
         "    g_obj_map(i, key, len, name, name_len, guard, &info);\n"
         "    uint32_t    s;\n"
-        "    const char* why = g_obj_head(o->base, &s);\n"
+        "    const char* why = g_obj_head(o->base, &s, NULL);\n"
         "    if (why != 0) {\n"
         "        g_root_fail_why(key, len, why);\n"
         "    }\n"
@@ -984,14 +1044,16 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         " * only one and ends with it (cell_space_close). 0 and why when the slots\n"
         " * or sv refuse. */\n"
         "static uint8_t* g_obj_window(\n"
-        "    int64_t handle, uint64_t blocks, struct sys_space_info* info, const char** why) {\n"
+        "    int64_t handle, uint64_t blocks, struct sys_space_info* info, const char** why, int "
+        "snapshot) {\n"
         "    uint64_t va = cell_space_reserve(handle, blocks);\n"
         "    if (va == 0) {\n"
         "        *why = g_other_form(\n"
         "            \"its object and its rewrite need more of the space slots than are free\");\n"
         "        return (uint8_t*)0;\n"
         "    }\n"
-        "    if (cell_space_map_at(handle, 0, blocks, va, info) < 0) {\n"
+        "    if ((snapshot ? cell_space_snapshot_at : cell_space_map_at)(handle, 0, blocks, va, "
+        "info) < 0) {\n"
         "        *why = \"sv refused the map of its object\";\n"
         "        return (uint8_t*)0;\n"
         "    }\n"
@@ -1011,8 +1073,8 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "}\n"
         "\n"
         "/* The space with id opened, or why not, a negative handle. */\n"
-        "static int64_t g_obj_open_id(const uint64_t id[2], const char** why) {\n"
-        "    int64_t h = cell_space_open(cell_store_handle(), id);\n"
+        "static int64_t g_obj_open_id(int64_t owner, const uint64_t id[2], const char** why) {\n"
+        "    int64_t h = cell_space_open(owner, id);\n"
         "    /* Decision: a development start drops an object of another form that is\n"
         "     * not on this machine, as it does one it cannot convert */\n"
         "    *why = h == SYS_E_INVALID ? g_other_form(\"its object is not on this machine\")\n"
@@ -1034,9 +1096,19 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    return why;\n"
         "}\n"
         "\n"
+        "/* A bound object of the same shape is a byte copy, including its links. */\n"
+        "static int64_t g_obj_copy(int copy, const uint8_t* v, uint64_t n,\n"
+        "    uint8_t* out, uint64_t cap, const char* key, struct schema_conv* m) {\n"
+        "    if (!copy) return schema_convert(&g_sch_o, v, n, &g_sch_p, out, cap,\n"
+        "        SCHEMA_LOOSE, key, g_owhy, m);\n"
+        "    if (n > cap) return SCHEMA_E_LIMIT;\n"
+        "    m->end = n;\n"
+        "    if (out) memcpy(out, v, (size_t)n);\n"
+        "    return 0;\n"
+        "}\n"
         "/* An object of another schema than the program's (docs/lang.md 3, \"A root\n"
         " * that is an object\"), rewritten before any root's run takes the space\n"
-        " * slots: the old one mapped whole at slots of its own, its schema compared\n"
+        " * slots: its source mapped at slots of its own, its schema compared\n"
         " * with the program's, the value measured in the program's shape, a new\n"
         " * object of as many blocks made and mapped the same way, its header written\n"
         " * and the value converted into it, and its entry put in w, whose commit\n"
@@ -1048,7 +1120,9 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         " * the new space's after a second handle of it is open, which keeps its\n"
         " * writes and which the run of the start maps. Where the old object cannot\n"
         " * be read as one of the program's form, why not, its handle closed. */\n"
-        "static const char* g_obj_rewrite(int64_t w, uint32_t i, const char* key, uint32_t len,\n"
+        "static const char* g_obj_rewrite(int64_t w, const uint64_t* source_id, "
+        "uint32_t i, const "
+        "char* key, uint32_t len,\n"
         "    const uint8_t* type, const uint8_t* schema, uint32_t slen) {\n"
         "    struct g_obj*         o = &g_objs[i];\n"
         "    struct sys_space_info info;\n"
@@ -1057,25 +1131,18 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    uint32_t              more;\n"
         "    uint64_t              t0 = cell_ticks();\n"
         "    const char*           why;\n"
-        "    int64_t               old = g_obj_open_id(o->id, &why);\n"
+        "    int64_t owner = source_id ? (int64_t)g_boot->binding : cell_store_handle();\n"
+        "    int64_t               old = g_obj_open_id(owner, o->id, &why);\n"
         "    if (why != 0) {\n"
         "        return why;\n"
         "    }\n"
-        "    if (g_obj_window(old, 1, &info, &why) == 0) { /* block 0: the count of blocks */\n"
-        "        return g_obj_give_up(key, len, old, why);\n"
-        "    }\n"
-        "    g_obj_drop(key, len, old);\n"
-        "    uint64_t blocks = info.blocks;\n"
-        "    old = g_obj_open_id(o->id, &why);\n"
-        "    if (why != 0) {\n"
-        "        return why;\n"
-        "    }\n"
-        "    const uint8_t* ob = g_obj_window(old, blocks, &info, &why);\n"
+        "    uint64_t blocks = 1;\n"
+        "    const uint8_t* ob = g_obj_window(old, blocks, &info, &why, source_id != NULL);\n"
         "    if (ob == 0) {\n"
         "        return g_obj_give_up(key, len, old, why);\n"
         "    }\n"
         "    uint32_t s;\n"
-        "    why = g_obj_head(ob, &s);\n"
+        "    why = g_obj_head(ob, &s, source_id);\n"
         "    if (why != 0) {\n"
         "        return g_obj_give_up(key, len, old, why);\n"
         "    }\n"
@@ -1111,10 +1178,34 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    }\n"
         "    /* the measure, bounded by the root's run, where the new object is\n"
         "     * mapped at the start: no value larger is read at all */\n"
-        "    uint64_t n = blocks * SYS_BLOCK_SIZE - ooff;\n"
+        "    const uint64_t generation = info.generation;\n"
+        "    const int copy = source_id && !o->other;\n"
+        "    uint64_t n;\n"
+        "    for (;;) { /* Each pass maps through the next tag, length or end, bounded by schema "
+        "depth. */\n"
+        "        n = blocks * SYS_BLOCK_SIZE - ooff;\n"
+        "        uint64_t need = info.blocks;\n"
+        "        if (source_id) {\n"
+        "            int64_t end = schema_value_prefix(&g_sch_o, ob + ooff, n, copy);\n"
+        "            if (end < 0 || (uint64_t)end > info.blocks * SYS_BLOCK_SIZE - ooff)\n"
+        "                return g_obj_give_up(key, len, old, \"its object runs past its blocks or "
+        "has an invalid value\");\n"
+        "            n = (uint64_t)end;\n"
+        "            need = (ooff + n + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;\n"
+        "        }\n"
+        "        if (need <= blocks) break;\n"
+        "        cell_space_unmap(old);\n"
+        "        blocks = need;\n"
+        "        ob = g_obj_window(old, blocks, &info, &why, source_id != NULL);\n"
+        "        if (!ob) return g_obj_give_up(key, len, old, why);\n"
+        "        if (source_id && info.generation != generation)\n"
+        "            return g_obj_give_up(key, len, old, \"its committed object changed during "
+        "startup\");\n"
+        "        g_sch_o.bytes = ob + G_OBJ_HEAD;\n"
+        "    }\n"
         "    uint32_t noff = G_OBJ_OFF(slen);\n"
-        "    r = schema_convert(&g_sch_o, ob + ooff, n, &g_sch_p, (uint8_t*)0,\n"
-        "        (uint64_t)G_OBJ_SLOTS * SYS_BLOCK_SIZE - noff, SCHEMA_LOOSE, key, g_owhy, &m);\n"
+        "    r = g_obj_copy(copy, ob + ooff, n, NULL,\n"
+        "        (uint64_t)G_OBJ_SLOTS * SYS_BLOCK_SIZE - noff, key, &m);\n"
         "    /* Decision: a value the program's form cannot hold, a variant or a\n"
         "     * field it lacks or a bare link on no value, which an earlier program\n"
         "     * left after a trim and which no form can hold, is of another form to\n"
@@ -1137,25 +1228,26 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    }\n"
         "    uint64_t nblocks = (noff + m.end + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;\n"
         "    g_obj_create(i, key, len, nblocks);\n"
-        "    uint8_t* nb = g_obj_window(o->handle, nblocks, &info, &why);\n"
+        "    uint8_t* nb = g_obj_window(o->handle, nblocks, &info, &why, 0);\n"
         "    if (nb == 0) {\n"
         "        g_obj_drop(key, len, o->handle); /* new and named by no commit: gone with it */\n"
         "        o->handle = 0;\n"
         "        return g_obj_give_up(key, len, old, why);\n"
         "    }\n"
         "    g_obj_header(nb, type, schema, slen);\n"
-        "    r = schema_convert(&g_sch_o, ob + ooff, n, &g_sch_p, nb + noff,\n"
-        "        nblocks * SYS_BLOCK_SIZE - noff, SCHEMA_LOOSE, key, g_owhy, &m);\n"
+        "    r = g_obj_copy(copy, ob + ooff, n, nb + noff,\n"
+        "        nblocks * SYS_BLOCK_SIZE - noff, key, &m);\n"
         "    if (r != 0) {\n"
         "        G_FAIL(\"persist: a value that was measured does not convert\\n\");\n"
         "    }\n"
         "    int64_t writer = o->handle;\n"
-        "    o->handle = g_obj_open_id(o->id, &why);\n"
+        "    o->handle = g_obj_open_id(cell_store_handle(), o->id, &why);\n"
         "    if (why != 0) {\n"
         "        G_ROOT_FAIL(key, len, \"its new object cannot be opened\");\n"
         "    }\n"
         "    g_obj_drop(key, len, writer);\n"
         "    g_obj_drop(key, len, old);\n"
+        "    if (source_id) { o->other = 0; return NULL; } /* child's private working copy */\n"
         "    g_obj_put(w, i, key, len, type, schema, slen);\n"
         "    o->other = 0;\n"
         "    uint64_t us = (cell_ticks() - t0) * 1000000 / cell_ticks_per_second();\n"
@@ -1187,22 +1279,22 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         " * dropped as a rewrite drops one, where the open would end the cell\n"
         " * (docs/lang.md 3, \"A development start\"). Anything else, damage, is\n"
         " * the open's to say. */\n"
-        "static void g_obj_peek_root(\n"
+        "static __attribute__((unused)) void g_obj_peek_root(\n"
         "    uint32_t i, const char* key, uint32_t len, const char* tname, const char* source) {\n"
         "    struct sys_space_info info;\n"
         "    const char*           why;\n"
         "    uint32_t              s;\n"
         "    g_form = 0;\n"
-        "    int64_t h = g_obj_open_id(g_objs[i].id, &why);\n"
+        "    int64_t h = g_obj_open_id(cell_store_handle(), g_objs[i].id, &why);\n"
         "    if (why != 0) {\n"
         "        if (g_form) {\n"
         "            g_obj_drop_root(i, key, len, why, tname, source);\n"
         "        }\n"
         "        return;\n"
         "    }\n"
-        "    const uint8_t* b = g_obj_window(h, 1, &info, &why);\n"
+        "    const uint8_t* b = g_obj_window(h, 1, &info, &why, 0);\n"
         "    g_form = 0;\n"
-        "    why = b != 0 ? g_obj_head(b, &s) : (const char*)0;\n"
+        "    why = b != 0 ? g_obj_head(b, &s, NULL) : (const char*)0;\n"
         "    g_obj_drop(key, len, h);\n"
         "    if (why != 0 && g_form) {\n"
         "        g_obj_drop_root(i, key, len, why, tname, source);\n"
@@ -1210,11 +1302,14 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "}\n"
         "\n"
         "/* g_obj_rewrite, and where it says why not, g_obj_drop_root. */\n"
-        "static void g_obj_rewrite_root(int64_t w, uint32_t i, const char* key, uint32_t len,\n"
+        "static void g_obj_rewrite_root(int64_t w, const uint64_t* source_id, "
+        "uint32_t i, const "
+        "char* key, uint32_t len,\n"
         "    const uint8_t* type, const uint8_t* schema, uint32_t slen, const char* tname,\n"
         "    const char* source) {\n"
         "    g_form = 0;\n"
-        "    const char* why = g_obj_rewrite(w, i, key, len, type, schema, slen);\n"
+        "    const char* why = g_obj_rewrite(w, source_id, i, key, len, type, schema, "
+        "slen);\n"
         "    if (why != 0) {\n"
         "        g_obj_drop_root(i, key, len, why, tname, source);\n"
         "    }\n"
@@ -1636,9 +1731,8 @@ static void load_entries(struct emitter* em) {
         "\n"
         "/* Every root's entry, before the globals' initializers and main, then\n"
         " * every object opened, or made with its entry in one commit. */\n"
-        "static void g_roots_load(void) {\n"
-        "    g_discard = (g_boot->flags & SYS_CELL_DISCARD) != 0;\n"
-        "    kvt_attach(&g_table, cell_store());\n"
+        "static void g_read_entries(struct kv* store, uint32_t namespaces) {\n"
+        "    kvt_attach(&g_table, store);\n"
         "    int64_t r = kv_begin_read(g_table.s, 0);\n"
         "    if (r < 0) {\n"
         "        G_FAIL(\"persist: the table cannot be read\\n\");\n"
@@ -1660,6 +1754,10 @@ static void load_entries(struct emitter* em) {
         }
         root_cnames(em, d, place, hash);
         root_key(ck, d, key);
+        ebuf_printf(
+            &em->decls,
+            "        if (namespaces & %uu)\n",
+            storage_mask(ck, at(em, ck->defs[d].node)->b));
         root_source(em, d, source, sizeof source);
         if (root_object(em, d)) {
             ebuf_printf(
@@ -1696,13 +1794,14 @@ static void load_entries(struct emitter* em) {
         "    }\n"
         "    if (kv_end_read(g_table.s, r) != 0) {\n"
         "        G_FAIL(\"persist: the table's reader does not end\\n\");\n"
-        "    }\n");
+        "    }\n"
+        "}\n");
 }
 
 /* g_roots_load's second part: every object the table names opened, the
  * others made in one writer, whose commit holds them and their entries,
  * and each root's pointer set to its value. */
-static void load_objects(struct emitter* em) {
+static void load_objects(struct emitter* em, uint32_t object_namespaces) {
     struct checker* ck = em->ck;
     char            sname[CX_MAX];
     char            tn[TYPE_STR_MAX];
@@ -1726,6 +1825,27 @@ static void load_objects(struct emitter* em) {
         root_key(ck, d, key);
         schema_cname(em, d, sname);
         root_source(em, d, source, sizeof source);
+        uint32_t ns = at(em, ck->defs[d].node)->b;
+        if (ns) {
+            ebuf_printf(
+                &em->decls,
+                "    if ((bound & %uu) && g_objs[%u].found) {\n"
+                "        g_obj_rewrite_root(0, snapshot.id, %u, \"%s\", %u, %s, %s, "
+                "sizeof %s, "
+                "\"%s\", \"%s\");\n"
+                "    }\n",
+                storage_mask(ck, ns),
+                k,
+                k,
+                key,
+                (uint32_t)strlen(key),
+                hash,
+                sname,
+                sname,
+                type_str(ck, ck->defs[d].type, tn),
+                source);
+            continue;
+        }
         ebuf_printf(
             &em->decls,
             "    if (g_objs[%u].found && g_objs[%u].other) {\n"
@@ -1733,7 +1853,9 @@ static void load_objects(struct emitter* em) {
             "            w = g_obj_begin(\"%s\", %u);\n"
             "            made = 1;\n"
             "        }\n"
-            "        g_obj_rewrite_root(w, %u, \"%s\", %u, %s, %s, (uint32_t)sizeof %s, \"%s\",\n"
+            "        g_obj_rewrite_root(w, NULL, %u, \"%s\", %u, %s, %s, (uint32_t)sizeof "
+            "%s, "
+            "\"%s\",\n"
             "            \"%s\");\n"
             "    } else if (g_discard && g_objs[%u].found) {\n"
             "        g_obj_peek_root(%u, \"%s\", %u, \"%s\", \"%s\");\n"
@@ -1757,6 +1879,20 @@ static void load_objects(struct emitter* em) {
             tn,
             source);
     }
+    if (object_namespaces) {
+        ebuf_printf(
+            &em->decls,
+            "    if (bound & %uu) {\n"
+            "        struct sys_space_info end;\n"
+            "        int64_t h = (int64_t)g_boot->binding;\n"
+            "        uint64_t va = cell_space_reserve(h, 1);\n"
+            "        if (!va || cell_space_snapshot_at(h, 0, 1, va, &end) < 0 ||\n"
+            "            end.generation != snapshot.generation)\n"
+            "            G_FAIL(\"persist: binding changed while reading objects\\n\");\n"
+            "        cell_assert(cell_space_close(h) == 0);\n"
+            "    }\n",
+            object_namespaces);
+    }
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t d = ck->prog[i];
         if (!root_object(em, d)) {
@@ -1767,6 +1903,9 @@ static void load_objects(struct emitter* em) {
         root_cnames(em, d, place, hash);
         schema_cname(em, d, sname);
         root_key(ck, d, key);
+        uint32_t ns = at(em, ck->defs[d].node)->b;
+        if (ns)
+            ebuf_printf(&em->decls, "    if (bound & %uu) {\n", storage_mask(ck, ns));
         len = (uint32_t)strlen(key);
         sizes[0] = 0;
         elem_sizes(em, ck->defs[d].type, sizes, sizeof sizes);
@@ -1777,7 +1916,7 @@ static void load_objects(struct emitter* em) {
             "        g_obj_open(%u, \"%s\", %u, \"persist %s\", %u, %s, (uint32_t)sizeof %s, "
             "guard%u,\n"
             "            %s);\n"
-            "    } else if (g_objs[%u].dropped) { /* its entry waits for its commit */\n"
+            "    } else if (%u || g_objs[%u].dropped) { /* a private or discarded object */\n"
             "        g_obj_make(0, %u, \"%s\", %u, \"persist %s\", %u, %s, %s, (uint32_t)sizeof "
             "%s,\n"
             "            guard%u, 0);\n"
@@ -1803,6 +1942,7 @@ static void load_objects(struct emitter* em) {
             sname,
             k,
             fits_fn(em, ck->defs[d].type, check),
+            ns != 0,
             k,
             k,
             key,
@@ -1828,6 +1968,8 @@ static void load_objects(struct emitter* em) {
             ctype(em, ck->defs[d].type, cb),
             k,
             k);
+        if (ns)
+            ebuf_put(&em->decls, "    }\n");
     }
     /* Decision: without SYNC. What the creation needs is that the object
      * and its entry reach the drive in one flush, which one COMMIT gives;
@@ -1854,6 +1996,7 @@ uint32_t emit_roots(struct emitter* em) {
     char            check[CX_MAX];
     uint32_t        entries = 0;
     uint32_t        objects = 0;
+    uint32_t        object_namespaces = 0;
     uint32_t        schema_max = 0;
     uint32_t        len;
     for (uint32_t i = 0; i < ck->prog_count; i++) {
@@ -1873,6 +2016,9 @@ uint32_t emit_roots(struct emitter* em) {
         schema_max = (len + 7) / 8 * 8 > schema_max ? (len + 7) / 8 * 8 : schema_max;
         if (varsize(em, ck->defs[d].type)) {
             objects++;
+            uint32_t ns = at(em, ck->defs[d].node)->b;
+            if (ns)
+                object_namespaces |= storage_mask(ck, ns);
         } else {
             entries++;
         }
@@ -1906,12 +2052,47 @@ uint32_t emit_roots(struct emitter* em) {
         if (root_entry(em, ck->prog[i])) {
             check_fn(em, ck->defs[ck->prog[i]].type, check);
         } else if (root_object(em, ck->prog[i])) {
-            fits_fn(em, ck->defs[ck->prog[i]].type, check);
+            uint32_t d = ck->prog[i];
+            fits_fn(em, ck->defs[d].type, check);
         }
     }
     load_entries(em);
+    if (ck->storage_count > 1) {
+        ebuf_put(
+            &em->decls,
+            "static uint32_t g_bound_reads(uint64_t entry);\n"
+            "static struct kv g_snapshot;\n");
+    }
+    ebuf_put(
+        &em->decls,
+        "static void g_roots_load(void) {\n"
+        "    g_discard = (g_boot->flags & SYS_CELL_DISCARD) != 0;\n"
+        "    g_read_entries(cell_store(), 1);\n");
+    if (ck->storage_count > 1) {
+        ebuf_put(
+            &em->decls,
+            "    uint32_t bound = g_bound_reads(g_boot->entry);\n"
+            "    struct sys_space_info snapshot;\n"
+            "    if (bound) {\n"
+            "        int64_t h = (int64_t)g_boot->binding;\n"
+            "        int64_t r = KV_E_BUSY;\n"
+            "        for (unsigned i = 0; i < 8 && r == KV_E_BUSY; i++)\n"
+            "            r = cell_kv_open_snapshot(h, &g_snapshot, &snapshot);\n"
+            "        if (r == 0) {\n"
+            "            g_read_entries(&g_snapshot, bound);\n"
+            "            cell_space_unmap(h);\n"
+            "            kvt_attach(&g_table, cell_store());\n"
+            "        } else if (r != KV_E_READONLY) {\n"
+            "            G_FAIL(\"persist: cannot open committed namespace\\n\");\n"
+            "        }\n");
+        ebuf_printf(
+            &em->decls,
+            "        if (!(bound & %uu)) cell_assert(cell_space_close(h) == 0);\n",
+            object_namespaces);
+        ebuf_put(&em->decls, "    }\n");
+    }
     if (objects != 0) {
-        load_objects(em);
+        load_objects(em, object_namespaces);
     }
     ebuf_put(&em->decls, "}\n");
     return entries + objects;

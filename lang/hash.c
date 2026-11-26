@@ -76,7 +76,8 @@ enum {
     K_PERSIST = 5,
     K_FN = 6,
     K_ENUM_U32 = 7,
-    K_ENUM_U32_FIELDS = 8
+    K_ENUM_U32_FIELDS = 8,
+    K_BOUND_PERSIST = 9
 };
 
 /* A type's byte, by the checker's kind. 0: no type is hashed as that kind. */
@@ -153,7 +154,8 @@ enum {
     X_CONTINUE = 40,
     X_ASSERT = 41,
     X_PANIC = 42,
-    X_PROG = 43, /* prog f: a reference to f's instance */
+    X_BOUND_START = 44, /* a spawn with explicit namespace bindings */
+    X_PROG = 43,        /* prog f: a reference to f's instance */
 };
 
 /* ---- the hasher's tables ------------------------------------------------ */
@@ -642,10 +644,16 @@ static void put_spawn_word(struct hasher* h, uint32_t n) {
 
 static void put_start(struct hasher* h, uint32_t n) {
     const struct node* e = at(h, n);
-    put_u8(h, X_START);
+    put_u8(h, e->b ? X_BOUND_START : X_START);
     put_tok(h, e->tok);
     put_instance(h, n);
     put_list(h, at(h, e->a)->kind == N_CALL ? at(h, e->a)->b : 0);
+    if (e->b != 0) {
+        put_u32(h, list_count(h, e->b));
+        for (uint32_t p = e->b; p != 0; p = at(h, p)->next) {
+            put_tok(h, at(h, p)->tok);
+        }
+    }
     if (h->ck->u->toks[e->tok].kind == T_SPAWN && spawn_name_node(h->ck, n) == 0) {
         put_spawn_word(h, n);
     }
@@ -912,7 +920,9 @@ static void body_def(struct hasher* h, uint32_t d) {
             uint8_t  schema[SCHEMA_BYTES_MAX];
             uint8_t  sh[SHA256_SIZE];
             uint32_t len = shape_write(ck, def->type, schema);
-            put_u8(h, K_PERSIST);
+            put_u8(h, n->b ? K_BOUND_PERSIST : K_PERSIST);
+            if (n->b)
+                put_tok(h, n->b);
             put_full_name(h, d);
             put_type(h, def->type);
             sha256(schema, len, sh);
@@ -937,7 +947,7 @@ static void body_instance(struct hasher* h, uint32_t g) {
     if (gn->kind != G_FN || sig == 0 || sig == TY_ERR) {
         internal(h, "an instance the checker did not pass");
     }
-    if (def->nvars != 0) {
+    if (def->nvars != 0 || ck->gnodes[g].nblocks) {
         uint32_t errors = ck->errors;
         check_instance(ck, g);
         ck->def = 0;

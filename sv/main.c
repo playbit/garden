@@ -1359,9 +1359,8 @@ int64_t sv_cell_start(
     if ((a->flags & SYS_CELL_REPLICATOR) != 0 && cell_live(sv_replicator_cell)) {
         return SYS_E_INVALID; /* one replicator: the exclusion rule names one cell */
     }
-    /* The binary's flags and word, read once: the cell that holds the
-     * object may write them, and what is asked and checked must be what is
-     * committed (cell_binary_blocks). */
+    /* Size RAM and check the store reservation before allocating a slot.
+     * cell_prepare rechecks the reservation on the private image. */
     uint32_t flags;
     uint32_t blocks = cell_binary_blocks(binary_object, a->size, &flags);
     if (blocks == 0) {
@@ -1412,7 +1411,15 @@ int64_t sv_cell_start(
     }
     char by[32];
     by_cell(by, "started by cell ", parent->index);
-    r = cell_prepare(c, c->index, binary_object, a->size, blocks, a->name, by);
+    r = cell_prepare(
+        c,
+        c->index,
+        binary_object,
+        a->size,
+        blocks,
+        (struct cell_entry){ .one_writer = !!flags },
+        a->name,
+        by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
@@ -1572,8 +1579,9 @@ static void spawn_spaces(
 
 int64_t sv_cell_spawn(
     struct cell*          parent,
-    uint64_t              entry,
+    struct cell_entry     entry,
     const char*           word,
+    uint32_t              binding,
     const uint8_t*        payload,
     uint64_t              size,
     const struct msg_cap* caps,
@@ -1584,7 +1592,7 @@ int64_t sv_cell_spawn(
     char            name[SYS_BOOT_PATH_MAX];
     uint64_t        id[2];
     const uint64_t* table;
-    int64_t         r = spawn_check(parent, entry, word, name, id, &table);
+    int64_t         r = spawn_check(parent, entry.index, word, name, id, &table);
     if (r < 0) {
         return r;
     }
@@ -1618,7 +1626,8 @@ int64_t sv_cell_spawn(
     by_cell(by, "spawned by cell ", parent->index);
     /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the binary's
      * Memory object, kept per cell; no file is read twice. */
-    r = cell_prepare(c, c->index, parent->binary_object, parent->binary_size, blocks, name, by);
+    r = cell_prepare(
+        c, c->index, parent->binary_object, parent->binary_size, blocks, entry, name, by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
@@ -1633,7 +1642,9 @@ int64_t sv_cell_spawn(
     cell_ram_recharge(c, charged_share(c), cell_share(parent));
     c->charged = parent->charged;
     charged_share(c)->cells++;
-    spawn_spaces(c, parent, table, entry);
+    spawn_spaces(c, parent, table, entry.index);
+    if (binding != CELL_NO_OBJECT)
+        cell_set_binding(c, binding);
     cell_first_message(c, payload, size, caps, ncaps);
     int64_t object = object_create_cell(
         c->index, c->incarnation, parent->charged, cell_share(parent));
@@ -2460,9 +2471,11 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
     struct cell* init = slot_make(SV_INIT_SLOT);
     uint64_t     size;
     uint32_t     binary = cell_binary_load(argv[1 + first], &size);
-    uint32_t     blocks = cell_binary_blocks(binary, size, NULL); /* checked by the load */
+    uint32_t     flags;
+    uint32_t     blocks = cell_binary_blocks(binary, size, &flags); /* checked by the load */
     boot_memory(SV_INIT_SLOT, argv[1 + first], size, blocks);
     cell_create(init, SV_INIT_SLOT, argv[1 + first], binary, size, blocks);
+    init->one_writer = !!(flags & SYS_BINARY_ONE_WRITER);
     space_heap(init, argv[1 + first], 0);
     space_default_store(init, argv[1 + first], 0);
     give_init(
@@ -2506,19 +2519,28 @@ static void boot_root_cells(const char** envp) {
     }
     uint64_t size;
     uint32_t binary = boot_root_init(&size);
-    uint32_t blocks = cell_binary_blocks(binary, size, NULL);
+    uint32_t flags;
+    uint32_t blocks = cell_binary_blocks(binary, size, &flags);
     if (blocks == 0) {
         sv_die(
-            "the root's init does not fit a cell: a binary linked before the word at byte 8 "
-            "(cell/sys.h, SYS_BINARY_RAM) is not one, nor one with a flag at byte 4 this sv "
-            "does not know (SYS_BINARY_FLAGS); stage a root from a build that fits");
+            "the root's init has an invalid RAM word (SYS_BINARY_RAM) or a namespace declaration "
+            "invalid for a direct start (SYS_BINARY_FLAGS); stage a root from a build that fits");
     }
     boot_memory(SV_INIT_SLOT, root_init_name, size, blocks);
-    int64_t r = cell_prepare(init, SV_INIT_SLOT, binary, size, blocks, root_init_name, by);
+    int64_t r = cell_prepare(
+        init,
+        SV_INIT_SLOT,
+        binary,
+        size,
+        blocks,
+        (struct cell_entry){ .one_writer = !!flags },
+        root_init_name,
+        by);
     if (r < 0) {
         cell_report(); /* what the host refused, and by which call */
         sv_die("the host refused the root's init a cell");
     }
+    init->one_writer = !!flags;
     memcpy(init->heap_name, init->name, sizeof init->heap_name);
     space_heap(init, init->heap_name, 0);
     space_default_store(init, init->heap_name, 0);

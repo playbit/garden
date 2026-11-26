@@ -339,6 +339,18 @@ static void check_global(struct checker* ck, uint32_t d) {
 static void check_persist(struct checker* ck, uint32_t d) {
     const struct node* p = &ck->u->nodes[ck->defs[d].node];
     ck->defs[d].type = resolve_type(ck, p->a);
+    uint32_t name = p->b;
+    if (name && ck->u->toks[name].len > NAME_MAX_BYTES) {
+        check_error(ck, 4, "Limit", "a storage namespace longer than %u bytes", NAME_MAX_BYTES);
+    } else if (ck->root && !storage_mask(ck, name)) {
+        /* Standalone builds include unused declarations too. Only a use
+         * (persist_named) adds the slot to an entry's access masks. */
+        if (ck->storage_count == 32) {
+            check_error(ck, 4, "Limit", "more than 31 bound storage namespaces");
+        } else {
+            ck->storage_names[ck->storage_count++] = name;
+        }
+    }
 }
 
 /* Checks a definition once: a type's fields, a global's initializer, a
@@ -475,27 +487,65 @@ uint32_t instance_get(
     return g;
 }
 
-/* A name of the persistent root d where the checker stands: the instance or
- * block being checked, or else the global whose initializer it is in, keeps
- * the first, so that the emitter knows what a spawned cell would reach
- * (lang/croot.c). */
-void persist_named(struct checker* ck, uint32_t d) {
-    if (ck->gnode != 0) {
-        if (ck->gnodes[ck->gnode].root == 0) {
-            ck->gnodes[ck->gnode].root = d;
+/* Bit zero names the default store. Bound names have a slot per program. */
+uint32_t storage_mask(struct checker* ck, uint32_t tok) {
+    if (!tok) {
+        return 1;
+    }
+    for (uint32_t i = 1; i < ck->storage_count; i++) {
+        if (tok_eq(ck, tok, ck->storage_names[i])) {
+            return 1u << i;
         }
-    } else if (ck->def != 0 && ck->defs[ck->def].kind == D_GLOBAL && ck->defs[ck->def].root == 0) {
-        ck->defs[ck->def].root = d;
+    }
+    return 0;
+}
+
+void persist_named(struct checker* ck, uint32_t d, int write) {
+    uint32_t tok = ck->u->nodes[ck->defs[d].node].b;
+    uint32_t mask = storage_mask(ck, tok);
+    if (ck->gnode) {
+        ck->gnodes[ck->gnode].reads |= mask;
+        if (write)
+            ck->gnodes[ck->gnode].writes |= mask;
+    } else if (ck->def && ck->defs[ck->def].kind == D_GLOBAL) {
+        ck->init_reads |= mask;
+        if (write)
+            ck->init_writes |= mask;
     }
 }
 
 /* The graph node of a block that is a function value: the calls inside it
- * are its edges, and the instance that calls the block has an edge to it. */
-uint32_t block_gnode(struct checker* ck, uint32_t block) {
+ * are its edges, and the instance that calls the block has an edge to it.
+ * A block can capture a different callback in each enclosing instance. */
+uint32_t block_gnode(struct checker* ck, uint32_t block, uint32_t lexical) {
     uint32_t h = block_hash(block);
+    int      seen = 0;
     for (uint32_t g = ck->gnode_buckets[h]; g != 0; g = ck->gnodes[g].chain) {
-        if (ck->gnodes[g].kind == G_BLOCK && ck->gnodes[g].def == block) {
-            return g;
+        const struct gnode* gn = &ck->gnodes[g];
+        if (gn->kind == G_BLOCK && gn->def == block) {
+            if (gn->lexical == lexical)
+                return g;
+            seen = 1;
+        }
+    }
+    /* A recursive call may pass the same literal in ever deeper environments.
+     * Close that edge so the ordinary cycle check diagnoses the recursion.
+     * A function's block arguments were all written in the same scope. */
+    if (seen) {
+        for (uint32_t g = lexical; g != 0;) {
+            const struct gnode* gn = &ck->gnodes[g];
+            if (gn->kind == G_BLOCK) {
+                if (gn->def == block)
+                    return g;
+                g = gn->lexical;
+            } else {
+                for (uint32_t i = 0; i < gn->nblocks; i++) {
+                    uint32_t arg = gn->blocks[i];
+                    if (ck->gnodes[arg].def == block)
+                        return arg;
+                }
+                g = gn->nblocks ? ck->gnodes[gn->blocks[0]].lexical : 0;
+            }
         }
     }
     uint32_t g = gnode_new(ck);
@@ -503,6 +553,7 @@ uint32_t block_gnode(struct checker* ck, uint32_t block) {
         return 0;
     }
     ck->gnodes[g].kind = G_BLOCK;
+    ck->gnodes[g].lexical = lexical;
     ck->gnodes[g].def = block;
     ck->gnodes[g].chain = ck->gnode_buckets[h];
     ck->gnode_buckets[h] = g;
@@ -713,6 +764,8 @@ uint32_t check_begin(struct checker* ck, struct unit* u) {
     ck->u = u;
     ck->errors = 0;
     ck->def_count = 0;
+    ck->storage_count = 1;
+    ck->init_reads = ck->init_writes = 0;
     ck->gnode_count = 1; /* index 0 is none */
     memset(&ck->gnodes[0], 0, sizeof ck->gnodes[0]);
     memset(ck->gnode_buckets, 0, sizeof ck->gnode_buckets);

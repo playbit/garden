@@ -115,8 +115,9 @@ int64_t sv_cell_start(
     struct cap*                  sync);
 int64_t sv_cell_spawn(
     struct cell*          parent,
-    uint64_t              entry,
+    struct cell_entry     entry,
     const char*           word,
+    uint32_t              binding,
     const uint8_t*        payload,
     uint64_t              size,
     const struct msg_cap* caps,
