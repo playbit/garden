@@ -1,18 +1,16 @@
 # The store, version 3: objects as hash trees
 
-Garden runs version 3. Steps 0–2, the limits increase, and steps 3a and
-3b have shipped. The core can delete objects and reclaim their trees.
+Garden reads versions 3 and 4 and writes version 4. Steps 0–2, the limits
+increase, and steps 3a–3c are implemented. The core can delete objects and reclaim their trees.
 Cells create and open objects through an owner. A commit gives a new
 object its persistent lifetime, and `sv` reclaims it if its last
 capability goes first or it is still new at the next boot. [Store format](store.md) · [Ownership and birth tests](../tests/owner.c)
 
-Two implementation steps remain. **3c** adds a delete list to a cell's
-commit so a root rewrite can retire the previous object atomically and
-`sv` can retire temporary forks. **4** returns disk pages freed by
-key-value compaction. Section 9 tracks both. Section 12 records the
-separate work needed to exceed 64 GiB or 16,382 objects, and section 13
-records the design and acceptance criteria for 3c. A move between owners
-waits for the ownership decision in language step A8f.
+Step 3c retires cell-created objects in the transaction that replaces them.
+See the [stored-data contract](store.md) for the version 3 compatibility
+rule and the [measurements](measurements/store-3c.md) for its acceptance
+runs. Step 4 returns disk pages freed by key-value compaction. Section 12
+tracks limits beyond 64 GiB or 16,382 objects.
 
 Sections 1–7 describe the version 3 design against its version 2
 baseline. Sections 10–11 record the decisions and implementation changes.
@@ -457,8 +455,7 @@ sequenceDiagram
 ## 8) What the rest of the system sees
 
 - **`cell/sys.h`.** Step 3b added the owner to create and open. A cell's
-  `COMMIT` still takes one list of spaces to commit. Step 3c adds the
-  delete list (section 13).
+  `COMMIT` takes a publish list and a delete list (section 13).
 - **`lib/kv.c`** does not change its pages. Its dead pages are live
   bytes to `sv`, and a compaction does not zero the blocks it frees
   (docs/kv.md 4), so a table holds on the drive every page it ever
@@ -483,7 +480,7 @@ Changes to stored bytes follow the [compatibility contract](store.md).
 | | the limits step 2 kept, lifted: objects 0 and 1 trees, 16,382 objects for 1,022, a device of 64 GiB for 16 | done (docs/measurements/store-limits.md) |
 | 3a | the core: an owner, a birth, a delete and its walk, with the model test; `sv` unchanged | done (section 13) |
 | 3b | `sv` and `cell/sys.h`: an object made under an owner, opened through it and born at a commit | done (section 13; docs/measurements/store-owner.md) |
-| 3c | `cell/sys.h`: a commit deletes; the rewrite of a root's object and `fork=` delete what they leave | not started |
+| 3c | `cell/sys.h`: a commit deletes; the rewrite of a root's object and `fork=` delete what they leave | implemented ([measurements](measurements/store-3c.md)) |
 | | a move to another owner, if `obj T` needs it (docs/lang_plan.md, A8f) | waits for its caller |
 | 4 | return disk pages after KV compaction | open. `kv_compact` marks blocks free in the table's own bitmap. Their old contents still occupy the backing object. |
 
@@ -757,7 +754,7 @@ trees of pages.
 
 Status: the step's note, written before any code, and brought in line
 with the core and `sv` where building 3a and 3b found a reason, each
-said where it is. 3a and 3b are built; 3c is not. Decisions 22 to 31,
+said where it is. 3a, 3b and 3c are built. Decisions 22 to 31,
 at the section's end, are Rasmus's, taken on 2026-11-16, 22 to 30 as
 the note proposed them and 31 after 3b's review; the rest follows from
 them.
@@ -767,16 +764,12 @@ requires a capability to its owner. Only the registered replicator can
 open one by id alone. An interrupted start can leave a new root object
 only until its last handle drops or the store reopens. [Space ABI](../cell/sys.h)
 
-The outstanding cases for 3c and its callers are below.
-
-- A rewrite of a root's object leaves the old one (docs/store.md, "A
-  persistent root's object").
-- `fork=` leaves two forks a boot, and the sixteenth boot ends `sv`
-  (sv/space.c, `boot_space`).
-- Each superseded committed object continues to consume a record and
-  its pages (section 12).
-- `obj T` needs a field's object deleted with the commit that
-  overwrites the field (docs/lang.md 3; docs/lang_plan.md, A8f).
+Step 3c addressed three more cases. Rewriting a version 4 root retires
+the superseded object and returns its record and pages through the
+walk. A temporary heap or store fork retires at its last close or at
+recovery, so repeated boots can use the same original. The first rewrite
+of an unmarked version 3 allocation retains the allocation. A8f uses
+the same delete list for a field's replacement child.
 
 **The rule.**
 
@@ -820,7 +813,7 @@ flowchart TB
 ### `cell/sys.h`
 
 3b shipped the create, open and inspector rows below. The second list
-in the commit row is the proposed 3c ABI.
+in the commit row is the 3c ABI.
 
 | | before step 3 | with step 3 |
 |---|---|---|
@@ -829,7 +822,9 @@ in the commit row is the proposed 3c ABI.
 | `SYS_OP_COMMIT` | a = IPA of the handles, b = their count, 1 to 64 | b = 0 to 64; c = IPA of the handles to delete, d = their count, 0 to `SYS_TX_DELETES_MAX`, 16; b + d at least 1 |
 | `struct sys_inspect_space` | `reserved[2]` | `owner[2]`, the owner's id or zero; `flags` gains `SYS_SPACE_NEW` 0x2 and `SYS_SPACE_DELETING` 0x4, which a create refuses; `flags` 32 bits and `index`, the space's number, in the other 32; a listing passes a record given back and pages by the last record's index, as the cells' does |
 
-Step 3c's proposed commit semantics follow.
+Step 3c also exposes `SYS_SPACE_DELETABLE` for a space with recorded cell
+provenance. Unmarked pre-3c objects keep their allocations on rewrite.
+The commit semantics follow.
 
 - Each is a handle with WRITE (`SYS_E_RIGHTS`) of an object that has an
   owner (`SYS_E_INVALID`: what `sv` made, a heap, a default store, a
@@ -1210,7 +1205,7 @@ checks as it checks those that are not; the table's count in
   3b's review had one cell's loop of 6,000 a second refuse another's
   create 2.4 s in, the walk giving back about 1,150 records a second.
 
-**3c, the delete.** Open. Changes the commit ABI in `cell/sys.h`.
+**3c, the delete.** Implemented. Changes the commit ABI in `cell/sys.h`.
 
 - **Builds:** the commit's second list and `sv`'s wait for room; the
   runtime's commit with deletes; the old object of a rewritten root,
@@ -1304,12 +1299,14 @@ it is not the choice.
     field. (Now: six records relinked, and a refusal of a move under
     what the object itself owns, which walks a chain of owners, for
     no caller.)
-30. **The version stays 3.** A store from before has no owner anywhere
-    and reads as it is. A root's object made before has none either,
-    and is not opened through its table: its program's start ends,
-    `its object is not on this machine`, or makes a new one under a
-    development start. So a store image from before is deleted,
-    nothing being released. (Objects adopted at a start: a converter.)
+30. **3b kept version 3.** Objects created before 3b have no recorded
+    owner. A program can open an owned object through its table. A
+    pre-3b object lacking that relationship reports `its object is not
+    on this machine`; a development start can create a new one.
+
+    Step 3c reads version 3 and writes version 4. A 3b allocation already
+    has an owner and opens through it. Version 3 did not record who
+    created it, so its first rewrite retains the original allocation.
 31. **A commit gives birth to a new object only when its owner exists
     by then: born already, or new and born by the same commit.** Else
     the commit is `SYS_E_INVALID` before anything is written, and so is

@@ -218,9 +218,13 @@ $(LIB_TESTS_OK): %.ok: %
 	@touch $@
 
 # ---- the object store's test ---------------------------------------------
-# lib/ostore.c is the store of format version 3 (lib/ostore.h), which sv
+# lib/ostore.c is the store of format version 4 (lib/ostore.h), which sv
 # keeps its store with (sv/store.c embeds it). Its model test runs under
 # ASan and UBSan, and a core that fails it builds no sv.
+_build/storeverify: tools/verify-store.c lib/ostore.c lib/sha256.c lib/ostore.h lib/sha256.h Makefile
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+
 _build/ostoretest: lib/ostore.c lib/sha256.c lib/test/ostore_test.c lib/ostore.h lib/sha256.h Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)

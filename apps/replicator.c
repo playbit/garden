@@ -205,7 +205,7 @@ static void flush_engine(void) {
 
 static struct store* store_by_id(const uint64_t id[2]) {
     for (uint32_t i = 0; i < store_count; i++) {
-        if (stores[i].id[0] == id[0] && stores[i].id[1] == id[1]) {
+        if (stores[i].watch && stores[i].id[0] == id[0] && stores[i].id[1] == id[1]) {
             return &stores[i];
         }
     }
@@ -226,13 +226,12 @@ static struct store* store_by_watch(int64_t handle) {
 
 /* The store at its committed revision, opened for reading into kv: the
  * handle; a commit between the snapshot's maps is tried again. 0, or kv's
- * error for a space that is no store or not committed yet. Its open by id
- * finds it: a store of the table was born, and a born space is never
- * deleted in step 3b (docs/store_plan.md 13, decision 31). */
+ * error for an absent or uncommitted store. Retirement can race an open. */
 static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* kv) {
     for (uint32_t tries = 0; tries < 8; tries++) {
         *handle = cell_space_open(0, id); /* by the id alone: the replicator's (cell/sys.h) */
-        EXPECT(*handle > 0, "a store's space by id");
+        if (*handle < 0)
+            return *handle;
         int64_t r = cell_kv_open_snapshot(*handle, kv, NULL);
         if (r != KV_E_BUSY) {
             if (r < 0) {
@@ -253,10 +252,14 @@ static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* k
  * verify, which the store reports. */
 static int64_t watch_map(struct store* s) {
     int64_t handle = cell_space_open(0, s->id);
-    EXPECT(handle > 0, "the watch's handle"); /* born, as open_snapshot's */
+    if (handle < 0)
+        return handle;
     uint64_t page = cell_space_reserve(handle, 1);
     EXPECT(page != 0, "slots for the watch");
-    int64_t r = cell_space_snapshot_at(handle, 0, 1, page, NULL);
+    struct sys_space_info info;
+    int64_t               r = cell_space_snapshot_at(handle, 0, 1, page, &info);
+    if (r >= 0 && (info.flags & SYS_SPACE_DELETING))
+        r = SYS_E_INVALID;
     if (r < 0) {
         EXPECT(cell_space_close(handle) == 0, "the handle closes after a failed watch");
         return r;
@@ -281,13 +284,19 @@ static int tree_root(const struct store* s, uint8_t out[32]) {
  * none is lost between an INSPECT and the watch. A tree store, or a
  * space watched until it becomes one. */
 static void store_add(const uint64_t id[2]) {
-    if (store_count == KVR_STORES_MAX) { /* a fixed table: the space is not watched */
+    uint32_t i = 0;
+    while (i < store_count
+           && (stores[i].watch || (i == session_store && (phase == MY_TURN || serving))))
+        i++;
+    if (i == KVR_STORES_MAX) { /* a fixed table: the space is not watched */
         SAY("replicator: the table of stores is full; ");
         put_id(id);
         SAY(" is not watched\n");
         return;
     }
-    struct store* s = &stores[store_count++];
+    if (i == store_count)
+        store_count++;
+    struct store* s = &stores[i];
     memset(s, 0, sizeof *s);
     s->id[0] = id[0];
     s->id[1] = id[1];
@@ -295,7 +304,7 @@ static void store_add(const uint64_t id[2]) {
         SAY("replicator: store ");
         put_id(id);
         SAY(" cannot be watched now; the next scan tries again\n");
-        store_count--;
+        memset(s, 0, sizeof *s);
         return;
     }
     uint8_t root[32];
@@ -627,7 +636,13 @@ static void pull_end(void) {
         return;
     }
     if (applied >= 0) {
-        EXPECT(cell_commit(&session_handle, 1, 0) > 0, "the pull's commit");
+        int64_t generation = cell_commit(&session_handle, 1, 0);
+        if (generation == SYS_E_INVALID) {
+            EXPECT(cell_kv_close(&skv) == 0, "the retired pull closes");
+            turn_step();
+            return;
+        }
+        EXPECT(generation > 0, "the pull's commit");
         int64_t r = kv_begin_read(&skv, 0);
         EXPECT(r >= 0 && kvt_root_hash(&st, r, s->root) == 0, "the root after the pull");
         EXPECT(kv_end_read(&skv, r) == 0, "the reader ends");
@@ -722,8 +737,10 @@ static void pull_start(void) {
         return;
     }
     session_handle = cell_space_open(0, s->id);
-    EXPECT(
-        session_handle > 0, "the store's space by id for the pull"); /* born, as open_snapshot's */
+    if (session_handle < 0) {
+        pull_refused(s, session_handle, "the store was retired");
+        return;
+    }
     int64_t r = cell_kv_open(session_handle, &skv);
     if (r < 0) {
         EXPECT(cell_space_close(session_handle) == 0, "the handle closes after a refused open");
@@ -803,7 +820,7 @@ static void turn_step(void) {
     enum looked looked = LOOKED_NOWHERE;
     for (; turn_next < store_count; turn_next++) { /* Bound: the table */
         struct store* s = &stores[turn_next];
-        if (!s->want || s->none || (!s->tree && !s->has_remote)) {
+        if (!s->watch || !s->want || s->none || (!s->tree && !s->has_remote)) {
             continue; /* a space that is no tree pulls only what a hint names: it adopts */
         }
         int64_t holder = store_holder(s, &looked);
@@ -874,6 +891,7 @@ static void serve_start(const uint64_t id[2]) {
         send_frame(R_NONE, NULL, 0);
         return;
     }
+    session_store = (uint32_t)(s - stores);
     serving = 1;
     send_frame(R_HAVE, NULL, 0);
 }
@@ -967,6 +985,29 @@ static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
 static void frame(const uint8_t* f, uint32_t size) {
     uint16_t type = (uint16_t)(f[4] | f[5] << 8);
     if (type >= 1 && type <= 8) {
+        /* End on the next request/response boundary. A reply already in
+         * flight still belongs to this session until that boundary. */
+        if ((pulling || serving) && !stores[session_store].watch) {
+            /* ROOT(SNAPSHOT) and the first LEAVES answer one PULL. Abort
+             * on the LEAVES frame so it cannot escape into the next turn. */
+            int closed = type == KVTS_BYE || type == KVTS_ERROR;
+            if (pulling && type == KVTS_ROOT && size > KVTS_HEADER) {
+                if (f[KVTS_HEADER] == KVTS_SNAPSHOT)
+                    return;
+                closed = f[KVTS_HEADER] == KVTS_REFUSED; /* the server already ended */
+            }
+            const uint8_t error[] = { 10, 0, 0, 0, KVTS_ERROR, 0, 0, 0, 0, 0 };
+            if (!closed)
+                send_frame(KVTS_ERROR, error + KVTS_HEADER, 2);
+            if (pulling) {
+                kvts_pull_in(&pull, error, sizeof error);
+                pull_end();
+            } else {
+                kvts_serve_in(&serve, error, sizeof error);
+                serve_end();
+            }
+            return;
+        }
         if (pulling) {
             EXPECT(!waiting_ack, "an engine frame while an APPLY is out");
             kvts_pull_in(&pull, f, size);
@@ -1066,7 +1107,13 @@ static void revision(const struct sys_event* e) {
         return; /* a session's snapshot, or a space that is no store */
     }
     int64_t old = s->watch; /* the new revision's meta page, the old watch kept if it fails */
-    if (watch_map(s) < 0) {
+    int64_t mapped = watch_map(s);
+    if (mapped == SYS_E_INVALID) {
+        EXPECT(cell_space_close(old) == 0, "the retired watch closes");
+        memset(s, 0, sizeof *s);
+        return;
+    }
+    if (mapped < 0) {
         SAY("replicator: store ");
         put_id(s->id);
         SAY(": the watch cannot follow the revision now; the old one stays\n");

@@ -1,4 +1,4 @@
-/* sv/store.c: the store on a block device, format version 3
+/* sv/store.c: the store on a block device, format version 4
  * (docs/store.md): sv's embedding of the core, lib/ostore.c, which keeps
  * the format. Here: the device and the core's functions over it, sv's lock
  * around every change, the flush's three steps with the futex a flush
@@ -70,6 +70,11 @@ static uint64_t            tx_old_place[STORE_PAGES]; /* a block's places before
 static uint64_t            st_shadowed;               /* the run's blocks a shadow told apart */
 static uint64_t            st_steps;                  /* steps of the walk that did something */
 static uint64_t            st_births;                 /* new spaces a commit named */
+
+/* Time productive walk steps under the lock, and the last unlink through
+ * the flush that frees the last pages. Report once at shutdown. */
+static uint64_t step_ns, step_max_ns;
+static uint64_t unlink_start_ns, reclaimed_ns;
 
 static void require_store(void) {
     if (fd < 0) {
@@ -173,6 +178,12 @@ _Noreturn void ostore_host_fail(void* dev, const char* what) {
  * Once it has none, nothing of sv names the space's number: its units and
  * windows went with its last capability (space_discard). A walk of the
  * object table, for each record the step looks at that is not born. */
+void ostore_host_unlinked(void* dev, uint64_t rec) {
+    (void)dev;
+    if (sv_replicator_cell != NULL)
+        space_watch_unlinked((uint32_t)(rec - 2));
+}
+
 int ostore_host_held(void* dev, uint64_t rec) {
     (void)dev;
     if (rec < 2 || rec - 2 > UINT32_MAX) {
@@ -226,6 +237,10 @@ uint64_t store_flush_end(void) {
     }
     flushed = ostore_flush_end(&st);
     flush_state = FLUSH_IDLE;
+    if (unlink_start_ns && !st.dying_count && !st.changed) {
+        reclaimed_ns = sv_now_ns() - unlink_start_ns;
+        unlink_start_ns = 0;
+    }
     return flushed;
 }
 
@@ -291,14 +306,15 @@ static _Noreturn void refuse(void) {
     static uint64_t front[2][SYS_PAGE_SIZE / 8]; /* superblock A's and B's front pages */
     read_at(0, front, sizeof front);
     for (uint32_t c = 0; c < 2; c++) {
-        if (front[c][0] == SB_MAGIC && front[c][1] != OSTORE_VERSION) {
+        if (front[c][0] == SB_MAGIC && front[c][1] != 3 && front[c][1] != OSTORE_VERSION) {
             print_str(SV_STDERR, "sv: store: ");
             print_str(SV_STDERR, device);
             print_str(SV_STDERR, " is a format version ");
             print_u64(SV_STDERR, front[c][1]);
             print_str(
                 SV_STDERR,
-                " image; this sv keeps version 3 (docs/store.md): delete the image, which wipes "
+                " image; this sv reads versions 3 and 4 (docs/store.md): delete the image, which "
+                "wipes "
                 "the store, and the Makefile or garden boot makes a new one\n");
             sv_exit(SV_EXIT_SV_ERROR);
         }
@@ -405,19 +421,25 @@ static const struct ostore_record* space_record(uint32_t space, const char* what
 int64_t store_space_find(const uint64_t id[2]) {
     require_store();
     int64_t rec = ostore_find(&st, id);
-    return rec < 0 ? -1 : rec - 2;
+    if (rec < 0)
+        return -1;
+    const struct ostore_record* r = ostore_record(&st, (uint64_t)rec);
+    /* A run's anonymous fork is reachable only by a capability. */
+    return (r->flags & OSTORE_REC_NEW) && r->owner == 0 ? -1 : rec - 2;
 }
 
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
     locked();
     require_store();
     if ((id[0] == 0 && id[1] == 0) || blocks == 0 || blocks > SYS_SPACE_BLOCKS_MAX
-        || (flags & ~(uint64_t)SYS_SPACE_SYNCED) != 0 || owner < STORE_NO_OWNER
-        || owner > UINT32_MAX)
+        || (flags & ~(uint64_t)(SYS_SPACE_SYNCED | SYS_SPACE_DELETABLE)) != 0
+        || owner < STORE_NO_OWNER || owner > UINT32_MAX)
     {
         sv_die("store: space_create arguments not checked by the caller");
     }
     uint64_t oflags = (flags & SYS_SPACE_SYNCED) != 0 ? OSTORE_REC_SYNCED : 0;
+    if (flags & SYS_SPACE_DELETABLE)
+        oflags |= OSTORE_REC_CELL;
     uint64_t orec = 0;
     if (owner != STORE_NO_OWNER) { /* a cell's: new until a commit names it */
         (void)space_record((uint32_t)owner, "store: space_create under no space");
@@ -485,23 +507,34 @@ int64_t store_space_born(uint32_t space) {
     return 0;
 }
 
-int64_t store_space_end_new(uint32_t space) {
+int store_commit_room(uint32_t dirty, uint32_t births, uint32_t deletes) {
+    locked();
+    uint64_t marks = births * OSTORE_OWED(1) + deletes * OSTORE_OWED_DELETE;
+    if (marks == 0)
+        return 1;
+    /* A tx leaves the reserve in addition to its metadata debt. Account
+     * for its worst-case allocation only when that reserve cannot cover
+     * all the unlinks and births together. No unlink funds a write. */
+    if (dirty && OSTORE_FLOOR + marks <= st.reserve)
+        return 1;
+    uint64_t writes = dirty ? dirty * OSTORE_TX_BLOCK_PAGES + OSTORE_OWED(dirty) : 0;
+    return st.free_pages >= OSTORE_FLOOR + st.owed + marks + writes;
+}
+
+int64_t store_space_delete(uint32_t space) {
     locked();
     require_store();
-    if (tx_open) {
-        sv_die("store: a new space ended inside a transaction");
-    }
-    const struct ostore_record* r = space_record(space, "store: space_end_new of no space");
-    if ((r->flags & OSTORE_REC_NEW) == 0) {
-        sv_die("store: space_end_new of a space that is not new");
-    }
-    int64_t e = ostore_delete(&st, rec_of(space));
+    if (tx_open)
+        sv_die("store: a delete inside a transaction");
+    uint64_t start = sv_now_ns();
+    int64_t  e = ostore_delete(&st, rec_of(space));
     if (e == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
     if (e < 0) {
         sv_die("store: a delete the core refused");
     }
+    unlink_start_ns = start;
     return 0;
 }
 
@@ -511,7 +544,14 @@ int64_t store_step(void) {
     if (tx_open) {
         sv_die("store: a step inside a transaction");
     }
-    int r = ostore_step(&st);
+    uint64_t start = sv_now_ns();
+    int      r = ostore_step(&st);
+    if (r > 0) {
+        uint64_t ns = sv_now_ns() - start;
+        step_ns += ns;
+        if (ns > step_max_ns)
+            step_max_ns = ns;
+    }
     if (r == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -550,7 +590,7 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
     if (id[0] == 0 && id[1] == 0) {
         sv_die("store: space_fork arguments not checked by the caller");
     }
-    int64_t rec = ostore_clone(&st, rec_of(parent), id);
+    int64_t rec = ostore_clone(&st, rec_of(parent), id, 1);
     if (rec == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -590,6 +630,7 @@ void store_space_info(
     *blocks = r->size / STORE_PAGES;
     *generation = r->generation;
     *flags = ((r->flags & OSTORE_REC_SYNCED) != 0 ? SYS_SPACE_SYNCED : 0)
+           | ((r->flags & OSTORE_REC_CELL) != 0 ? SYS_SPACE_DELETABLE : 0)
            | ((r->flags & OSTORE_REC_NEW) != 0 ? SYS_SPACE_NEW : 0)
            | ((r->flags & OSTORE_REC_DELETING) != 0 ? SYS_SPACE_DELETING : 0);
 }
@@ -856,6 +897,19 @@ void store_report(void) {
     ostore_stats(&st, &s);
     if (s.commits == 0 && st_births == 0 && st_steps == 0 && s.dying == 0) {
         return;
+    }
+    if (st_steps) {
+        print_str(SV_STDERR, "sv: store walk: mean ");
+        print_u64(SV_STDERR, step_ns / st_steps);
+        print_str(SV_STDERR, " ns, longest ");
+        print_u64(SV_STDERR, step_max_ns);
+        print_str(SV_STDERR, " ns");
+        if (reclaimed_ns) {
+            print_str(SV_STDERR, ", last unlink to free pages ");
+            print_u64(SV_STDERR, reclaimed_ns / 1000);
+            print_str(SV_STDERR, " us");
+        }
+        print_str(SV_STDERR, "\n");
     }
     print_str(SV_STDERR, "sv: store: ");
     print_u64(SV_STDERR, s.commits);

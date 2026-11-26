@@ -629,7 +629,6 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
 static void           cell_finish(struct cell* c, int64_t code, uint32_t fault);
 static void           cap_leave(struct cell* c, struct cap* k);
 static void           revision_forget(struct cell* c, struct cap* k);
-static void           cap_close(struct cell* c, struct cap* k);
 static void           cap_table_release(struct cell* c);
 static void           cap_release(uint32_t object, uint32_t rights);
 static void           discard_run(void);
@@ -757,7 +756,7 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
         if (k->generation == 0) {
             continue;
         }
-        cap_close(c, k);
+        cell_cap_close(c, k);
     }
     /* No record of the cell's is in an endpoint's list from here. Before
      * the discards below, which free an endpoint nothing holds any more:
@@ -1370,7 +1369,7 @@ static void loan_return(const struct loan_claim* claim) {
     deliver_and_wake(c);
 }
 
-static void cap_close(struct cell* c, struct cap* k) {
+void cell_cap_close(struct cell* c, struct cap* k) {
     uint32_t          object = k->object;
     uint32_t          rights = k->rights;
     struct loan_claim claim = k->claim;
@@ -2604,7 +2603,7 @@ static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
     if (k == NULL) {
         return SYS_E_INVALID;
     }
-    cap_close(c, k);
+    cell_cap_close(c, k);
     discard_run();
     return 0;
 }

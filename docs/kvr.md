@@ -172,10 +172,11 @@ flowchart LR
   root hash, the root hash last pulled from the other side and the root
   hash last hinted to it. Block 0 stays mapped for the `REVISION`
   events; a `REVISION` remaps it and reads the new root from the page,
-  with no store opened. A store of the table was born, and in step 3b
-  no born space is deleted (docs/store_plan.md 13, decision 31), so a
-  watched store is never one being deleted; closing the watch of one is
-  3c's. The list is read again at every OWNER, since a
+  with no store opened. When the revision marks the store as retiring,
+  the replicator closes its watch. An active session ends at the next
+  request or reply boundary. A snapshot reply includes its first LEAVES
+  frame. A refused ROOT already ends the peer's session.
+  The list is read again at every OWNER, since a
   new cell may have a new store; an OWNER and a tree found after HELLO
   start a round when a store is wanted, since a holder is how a kept
   store pulls.

@@ -121,6 +121,7 @@ void space_discard(uint32_t space);
  * deleted, one step of the walk runs, which may let go of it; the rest
  * after the next flush's end (docs/store_plan.md 13, "The walk"). */
 void space_unheld(uint32_t space);
+void space_watch_unlinked(uint32_t space);
 
 /* The heap of the binary at path: the space whose id sv derives from the
  * path, created with one block the first time; with fork, a copy-on-write

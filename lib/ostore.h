@@ -1,4 +1,4 @@
-/* lib/ostore.h: the object store, format version 3: the core sv keeps its
+/* lib/ostore.h: the object store, format version 4: the core sv keeps its
  * store with (sv/store.c embeds it), and that lib/test/ostore_test.c tests
  * against a model on the Mac in every build. docs/store.md is the format's
  * contract. Freestanding and without I/O: the embedder owns the struct
@@ -67,7 +67,7 @@
 #define OSTORE_HASH_SIZE   32
 #define OSTORE_LEVELS      4            /* heights 1 to 4: 2 MiB, 1 GiB, 512 GiB, 256 TiB */
 #define OSTORE_SIZE_MAX    (1ull << 36) /* an object's size in pages: what height 4 covers */
-#define OSTORE_VERSION     3
+#define OSTORE_VERSION     4
 
 /* The device: whole extents, 256 MiB to 64 GiB. The format has no largest
  * device; this is the core's, which holds the bitmap in RAM whole, 2 MiB
@@ -250,6 +250,8 @@ _Noreturn void ostore_host_fail(void* dev, const char* what);
  * 0 for one it stays 0, and the embedder passes the record's number to
  * nothing until a create returns it again. */
 int ostore_host_held(void* dev, uint64_t rec);
+/* Wake a watcher when removal from the id index makes reopening impossible. */
+void ostore_host_unlinked(void* dev, uint64_t rec);
 
 struct ostore_ptr {
     uint8_t  hash[OSTORE_HASH_SIZE];
@@ -281,6 +283,7 @@ struct ostore_block {
 #define OSTORE_REC_SYNCED   2  /* the embedder's, kept as given */
 #define OSTORE_REC_DELETING 4  /* being deleted */
 #define OSTORE_REC_NEW      8  /* made and not yet born */
+#define OSTORE_REC_CELL     32 /* explicit cell create, eligible for deletion by a writer */
 #define OSTORE_REC_LISTED   16 /* on the dying list */
 struct ostore_record {
     uint64_t          id[2];      /* never zero */
@@ -467,6 +470,8 @@ struct ostore {
 
     /* The flush. */
     uint32_t flush_state;
+    uint32_t legacy;     /* 1 if v3 is current, 2 for a v4 generation beside a v3 copy */
+    uint32_t fl_upgrade; /* this flush replaces any remaining v3 superblocks */
     uint32_t fl_letter;
     uint64_t fl_gen;
     uint32_t fl_writes;
@@ -634,7 +639,7 @@ int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages);
  * its delete at the least: so at the limit a clone is refused until then,
  * and the caller waits for the walk or answers full (docs/store_plan.md
  * 13 leaves which to 3c). */
-int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]);
+int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2], int temporary);
 
 /* Block block of an object into dst (OSTORE_BLOCK_PAGES pages) and its
  * level-1 node into node, every page checked against its hash. 0, or

@@ -17,7 +17,7 @@
  * are its own: each sends the other the id of a space of its own and a
  * READ clone of it, and the id is refused through each of the receiver's
  * spaces and by the id alone, while the clone reads and does not commit.
- *   ./run.sh _build/tests/owner.bin                 twice: the first boot, then a later one
+ *   ./run.sh _build/tests/owner.bin                 three boots: create, retire, verify
  *   cp _build/tests/owner.bin _build/owner2.bin
  *   ./run.sh incognito=1 _build/tests/owner.bin _build/owner2.bin */
 #include "cell/cell.h"
@@ -176,6 +176,12 @@ static void first(int64_t heap, int64_t store, struct record* r) {
 
 /* A later boot: the committed space there, the other two gone. */
 static void later(int64_t heap, int64_t store, const struct record* r) {
+    if (r->boots > 2) {
+        EXPECT(open_id(store, r->kept) == SYS_E_INVALID, "retired child stayed retired");
+        EXPECT(open_id(store, r->outer) == SYS_E_INVALID, "retired parent stayed retired");
+        SAY("owner: restarted after retirement, old child and parent absent\n");
+        return;
+    }
     int64_t h = open_id(store, r->kept);
     EXPECT(h > 0, "the committed space through the store");
     const uint8_t* p = cell_space_map(h, 0, 1);
@@ -194,6 +200,32 @@ static void later(int64_t heap, int64_t store, const struct record* r) {
     EXPECT(open_id(store, r->inner) == SYS_E_INVALID, "the space under it through the store");
     SAY("owner: the space under a space opened through its owner, which opens through the "
         "store; refused through the store\n");
+    int64_t second = open_id(store, r->kept);
+    EXPECT(second > 0, "second handle");
+    int64_t twice[2] = { second, h };
+    EXPECT(cell_commit_delete(&h, 1, &second, 1, 0) == SYS_E_INVALID, "overlap by space");
+    EXPECT(cell_commit_delete(NULL, 0, twice, 2, 0) == SYS_E_INVALID, "duplicate retirement");
+    EXPECT(cell_commit_delete(NULL, 0, &store, 1, 0) == SYS_E_INVALID, "default table protected");
+    EXPECT(
+        cell_commit_delete(NULL, 0, &second, SYS_TX_DELETES_MAX + 1, 0) == SYS_E_INVALID,
+        "delete list too long");
+    int64_t ro = cell_cap_clone(h, SYS_RIGHT_READ);
+    EXPECT(ro > 0 && cell_commit_delete(NULL, 0, &ro, 1, 0) == SYS_E_RIGHTS, "delete needs WRITE");
+    struct sys_space_info info;
+    uint64_t              base;
+    int64_t               run = open_id(store, r->kept);
+    EXPECT(
+        run > 0 && cell_space_run(run, 1, 1, "owner run", 9, &base, &info) == 0,
+        "growable mapping installed");
+    EXPECT(cell_commit_delete(NULL, 0, &run, 1, 0) == SYS_E_INVALID, "cell-lifetime run retained");
+    EXPECT(open_id(store, r->kept) > 0, "refusals kept the old id live");
+    EXPECT(cell_commit_delete(&heap, 1, &second, 1, SYS_COMMIT_SYNC) > 0, "retire at commit");
+    EXPECT(cell_cap_drop(second) == SYS_E_INVALID, "delete consumed the handle");
+    EXPECT(open_id(store, r->kept) == SYS_E_INVALID, "retired id cannot open");
+    EXPECT(p[0] == BYTE, "second mapping remains readable");
+    EXPECT(cell_commit(&h, 1, 0) == SYS_E_INVALID, "retired space cannot publish");
+    EXPECT(cell_commit_delete(NULL, 0, &outer, 1, SYS_COMMIT_SYNC) > 0, "delete-only commit");
+    SAY("owner: write and unlink, delete-only commit, held mapping and refused lists passed\n");
 }
 
 /* Beside a second binary: a space of its own, committed, its id and a READ

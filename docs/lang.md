@@ -802,7 +802,7 @@ that change and preserves the entry.
 | Same schema | Open in place for an object or validate and load an entry. |
 | Entry lacks fields | Convert known fields by position and supply the zero value for appended fields. |
 | Entry has fields or variants absent from the program | Read the known fields and retain the union schema and unknown data in a runtime Memory object for the next commit. An active unknown variant, or a known link into an unknown field, cannot be represented. |
-| Object in an earlier compatible form | Measure and convert the entire value into a new object before mapping roots. Match growing tails to each other and fixed fields by position. Check source lengths and links, turn a dangling optional link into `None`, and reject a dangling bare link. Publish the new entry with the new object atomically. The old object remains in the store. The rewrite must fit the mapping and dirty limits before commit. |
+| Object in an earlier compatible form | Measure and convert the entire value into a new object before mapping roots. Match growing tails to each other and fixed fields by position. Check source lengths and links, turn a dangling optional link into `None`, and reject a dangling bare link. Publish the new entry with the new object atomically. The same commit retires the previous cell-created object. Pre-3c allocations remain on their first rewrite. The rewrite must fit the mapping and dirty limits before commit. |
 | Object in a later form, or any incompatible change | End startup with the root, path and reason. Leave the stored entry intact. |
 
 For an entry with unknown data, `commit` overlays known fields onto the
@@ -821,6 +821,10 @@ time, source location, type, root and reason. The entry changes only when
 the root commits. Corrupt data, unrecognized versions or kinds, an unreadable
 table, and failure to open a present equal-schema object still end startup.
 [Start options](running.md#choose-a-run)
+
+An explicit G commit accepts at most 16 retirements, including the old
+objects of discarded roots. Exceeding the limit ends the cell before
+publication. Every named root retains its preceding durable value.
 
 ## 4) Concurrency: coroutines in a cell, actors across cells
 

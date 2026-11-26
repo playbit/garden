@@ -307,6 +307,7 @@ static int64_t tick_fd;
 /* The flush thread's (docs/m3.md 3), all under the lock. */
 static int               flush_due;     /* a transaction without SYNC that no flush has taken */
 static int               flush_wanted;  /* the flush thread is to flush now */
+static int               walk_wanted;   /* a last close made a listed record eligible */
 static int               flush_running; /* it is between a flush's begin and its end */
 static volatile uint32_t flush_wake;    /* a futex: it sleeps here; a request moves it */
 static volatile uint32_t flush_count;   /* a futex: flushes ended; sv_flush_wait sleeps here */
@@ -2074,7 +2075,7 @@ static void on_tick(void) {
 
 /* The walk of the store's dying list (docs/store_plan.md 13, "The walk"):
  * steps, each under a hold of the lock of its own, until as many in a row
- * as look through the list did nothing, WALK_STEPS at the most, or one
+ * as look through the list did nothing, WALK_STEPS productive steps, or one
  * has no room, which the next flush's end cures. A step that did
  * something changed a record, which a flush makes durable: one is due, so
  * a long walk goes on flush by flush with no cell running. With the lock,
@@ -2082,7 +2083,12 @@ static void on_tick(void) {
 #define WALK_STEPS 64
 static void walk(void) {
     uint64_t idle = 0;
-    for (uint32_t k = 0; k < WALK_STEPS; k++) {
+    uint32_t work = 0;
+    /* Permit one whole pass even when the sole unheld record is behind
+     * more than WALK_STEPS batches of held records. Productive work
+     * schedules a flush, whose end continues any unfinished pass. */
+    uint32_t limit = WALK_STEPS + OSTORE_RECORDS_MAX / OSTORE_STEP_RECORDS + 1;
+    for (uint32_t k = 0; k < limit && work < WALK_STEPS; k++) {
         if (k != 0) {
             sv_unlock();
             sv_lock();
@@ -2098,6 +2104,7 @@ static void walk(void) {
             continue;
         }
         idle = 0;
+        work++;
         sv_flush_due();
     }
 }
@@ -2162,6 +2169,10 @@ static _Noreturn void flush_thread(void) {
             if (flush_due) {
                 sv_die("bug: a flush due and nothing to write");
             }
+            if (walk_wanted) {
+                walk_wanted = 0;
+                walk();
+            }
             continue;
         }
         flush_due = 0; /* every transaction so far is this flush's */
@@ -2176,6 +2187,7 @@ static _Noreturn void flush_thread(void) {
         if (store_flushed() < generation) {
             flush_ended(store_flush_end(), CELL_TX_FLUSH);
         }
+        walk_wanted = 0;
         walk();
         sv_cell_stopped(); /* no cell may be able to run: the events were what could wake one */
     }
@@ -2209,6 +2221,8 @@ uint64_t sv_flush(void) {
     }
     uint64_t generation = store_flush();
     flush_due = 0;
+    if (store_dying() != 0)
+        sv_walk_due(); /* continue the walk after this snapshot flush took its pending tick */
     flush_ended(generation, CELL_TX_NEXT | CELL_TX_FLUSH); /* a flush in flight's and the rest */
     return generation;
 }
@@ -2240,6 +2254,13 @@ void sv_flush_later(struct cell* c) {
         timer_arm(); /* the main thread asks for the flush at the tick */
     }
     flush_due = 1;
+}
+
+void sv_walk_due(void) {
+    if (!sv_locked())
+        sv_die("bug: a walk requested without the lock");
+    walk_wanted = 1;
+    flush_request(); /* a clean store also needs to rescan after this close */
 }
 
 void sv_flush_due(void) {

@@ -88,13 +88,10 @@ int store_space_listed(uint32_t space);
  * next flush is owed and the record's pages (ostore_born). A space that
  * is not new ends sv: the caller asks. */
 int64_t store_space_born(uint32_t space);
-/* A new space that sv holds nothing of any more ends now, as the walk
- * would end it (ostore_delete): found by no id from here on, off its
- * owner's list, what it owns shed and its record freed by the walk later.
- * 0, or SYS_E_FULL when the free pages do not cover the store's floor and
- * what its next flush is owed, the walk's to do then. A space that is not
- * new ends sv. */
-int64_t store_space_end_new(uint32_t space);
+/* Room for every metadata change in one COMMIT, including a blockless one. */
+int store_commit_room(uint32_t dirty, uint32_t births, uint32_t deletes);
+/* Unlink under the lock. The walk waits for the remaining capabilities. */
+int64_t store_space_delete(uint32_t space);
 /* One step of the walk (ostore_step), under the lock and outside a
  * transaction: 1 when it did something, which changed a record for the
  * next flush; 0 when it could do nothing to the records it looked at;

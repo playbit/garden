@@ -1,4 +1,4 @@
-/* lib/ostore.c: the object store, format version 3; lib/ostore.h says what
+/* lib/ostore.c: the object store, format version 4; lib/ostore.h says what
  * it is and the format in brief. Freestanding: memcpy, memset and memcmp
  * from whoever links it, SHA-256 from lib/sha256.c. */
 #include "lib/ostore.h"
@@ -1316,12 +1316,14 @@ static void record_doom(struct ostore* s, uint64_t rec) {
         dying_push(s, rec);
     }
     rec_dirty(s, rec);
+    ostore_host_unlinked(s->dev, rec);
 }
 
 int64_t ostore_create(
     struct ostore* s, const uint64_t id[2], uint64_t pages, uint64_t flags, uint64_t owner) {
     if (pages == 0 || pages > OSTORE_SIZE_MAX
-        || (flags & ~(uint64_t)(OSTORE_REC_SYNCED | OSTORE_REC_NEW)) != 0)
+        || (flags & ~(uint64_t)(OSTORE_REC_SYNCED | OSTORE_REC_NEW | OSTORE_REC_CELL)) != 0
+        || ((flags & OSTORE_REC_CELL) != 0 && owner == 0))
     {
         return OSTORE_E_INVALID;
     }
@@ -1399,7 +1401,7 @@ static uint32_t family_size(const struct ostore* s, uint64_t rec) {
     return n;
 }
 
-int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]) {
+int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2], int temporary) {
     if (object_at(s, rec) == NULL) {
         return OSTORE_E_INVALID;
     }
@@ -1420,6 +1422,10 @@ int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]) {
     r->top = o->top;
     r->relative = o->relative != 0 ? o->relative : rec;
     o->relative = (uint64_t)c;
+    if (temporary) {
+        r->flags |= OSTORE_REC_NEW;
+        dying_push(s, (uint64_t)c);
+    }
     rec_dirty(s, rec);
     op_done(s, limit, s->reserve);
     return c;
@@ -2887,9 +2893,11 @@ uint64_t ostore_flush_begin(struct ostore* s) {
         s,
         !s->tx_open && s->flush_state == FLUSH_IDLE,
         "store: a flush begun inside a transaction or before the last one ended");
-    if (!s->changed) {
+    if (!s->changed && s->legacy != 2) {
         return 0;
     }
+    s->fl_upgrade = s->legacy;
+    s->legacy = 0;
     if (s->generation == s->flush_gen) { /* records alone: a generation of their own */
         s->generation++;
     }
@@ -2950,6 +2958,14 @@ void ostore_flush_write(struct ostore* s) {
     dev_write(s, s->fl_letter, s->fl_super, 1);
     dev_write(s, s->pages - 2 + s->fl_letter, s->fl_super, 1);
     ostore_host_sync(s->dev);
+    if (s->fl_upgrade) {
+        /* The new pair is durable. Remove the old reader's remaining
+         * fallback before acknowledging the first version 4 revision. */
+        uint32_t other = 1u - s->fl_letter;
+        dev_write(s, other, s->fl_super, 1);
+        dev_write(s, s->pages - 2 + other, s->fl_super, 1);
+        ostore_host_sync(s->dev);
+    }
     s->flush_state = FLUSH_WRITTEN;
 }
 
@@ -2996,7 +3012,7 @@ void ostore_stats(const struct ostore* s, struct ostore_stats* out) {
      * changed the newest one a flush took, on the drive already or on its
      * way there (ostore_flush_begin). */
     out->target =
-        !s->changed ? s->flush_gen
+        !s->changed && s->legacy != 2 ? s->flush_gen
         : s->generation == s->flush_gen
             ? s->generation + 1
             : s->generation;
@@ -3079,9 +3095,9 @@ int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_
  * its own, and its hash. */
 static int super_ok(const struct ostore* s, const uint8_t* page, struct super* sb) {
     memcpy(sb, page, sizeof *sb);
-    if (sb->magic != SB_MAGIC || sb->version != OSTORE_VERSION || sb->generation == 0
-        || (sb->identity[0] == 0 && sb->identity[1] == 0) || sb->pages != s->pages
-        || sb->objects_size == 0 || sb->objects_size > OSTORE_TABLE_PAGES
+    if (sb->magic != SB_MAGIC || (sb->version != 3 && sb->version != OSTORE_VERSION)
+        || sb->generation == 0 || (sb->identity[0] == 0 && sb->identity[1] == 0)
+        || sb->pages != s->pages || sb->objects_size == 0 || sb->objects_size > OSTORE_TABLE_PAGES
         || sb->objects_height != own_height_for(sb->objects_size) || sb->free_home > 1
         || sb->free_pages > s->pages || !is_zero(sb->zero, sizeof sb->zero))
     {
@@ -3112,14 +3128,20 @@ static int64_t super_pick(struct ostore* s, struct super* out) {
         struct super t;
         if (!super_ok(s, s->run[c], &t)) {
             report(s, OSTORE_R_SUPER, at[c], "a superblock copy does not verify");
-        } else if (got < 0 || t.generation > out->generation) {
-            memcpy(out, &t, sizeof t);
-            got = (int)c;
+        } else {
+            if (t.version == 3)
+                s->legacy = 1;
+            if (got < 0 || t.generation > out->generation) {
+                memcpy(out, &t, sizeof t);
+                got = (int)c;
+            }
         }
     }
     if (got < 0) {
         return OSTORE_E_CORRUPT;
     }
+    if (s->legacy && out->version == OSTORE_VERSION)
+        s->legacy = 2;
     s->letter = (uint32_t)got / 2;
     return 0;
 }
@@ -3216,7 +3238,7 @@ static int record_ok(const struct ostore* s, uint64_t n, uint64_t generation) {
     const struct ostore_record* r = &s->table.rec[n];
     uint64_t                    f = r->flags;
     uint64_t all = OSTORE_REC_USED | OSTORE_REC_SYNCED | OSTORE_REC_DELETING | OSTORE_REC_NEW
-                 | OSTORE_REC_LISTED;
+                 | OSTORE_REC_LISTED | OSTORE_REC_CELL;
     if ((r->id[0] == 0 && r->id[1] == 0) || (f & ~all) != 0 || r->size == 0
         || r->size > OSTORE_SIZE_MAX || r->height != height_for(r->size)
         || r->generation > generation || !is_zero(r->zero, sizeof r->zero))
@@ -3227,8 +3249,9 @@ static int record_ok(const struct ostore* s, uint64_t n, uint64_t generation) {
     int      del = (f & OSTORE_REC_DELETING) != 0;
     int      fresh = (f & OSTORE_REC_NEW) != 0;
     int      listed = (f & OSTORE_REC_LISTED) != 0;
-    if ((del && fresh) || ((del || fresh) && !listed) || (!listed && r->dying != 0)
-        || (del && r->owner != 0) || (r->owner == 0 && (r->next != 0 || r->prev != 0))
+    if (((f & OSTORE_REC_CELL) && !del && r->owner == 0) || (del && fresh)
+        || ((del || fresh) && !listed) || (!listed && r->dying != 0) || (del && r->owner != 0)
+        || (r->owner == 0 && (r->next != 0 || r->prev != 0))
         || r->progress > (del ? block_at(1, h) : 0))
     {
         return 0;
@@ -3364,7 +3387,7 @@ static int rings_ok(struct ostore* s) {
 /* The table: its head, record 1 the index's, every record before count
  * an object's or free and every one after it in the table's last page
  * zero; then what the records name of each other, and the lists. */
-static int records_ok(struct ostore* s, uint64_t generation) {
+static int records_ok(struct ostore* s, uint64_t generation, uint64_t version) {
     const struct ostore_head*   h = &s->table.head;
     const struct ostore_record* i1 = &s->table.rec[1];
     if (h->count < 2 || h->count > OSTORE_RECORDS_MAX || (h->count + 15) / 16 != s->table_size
@@ -3391,7 +3414,9 @@ static int records_ok(struct ostore* s, uint64_t generation) {
             }
             continue;
         }
-        if (!record_ok(s, n, generation) || !links_ok(s, n)) {
+        if ((version == 3 && (r->flags & OSTORE_REC_CELL)) || !record_ok(s, n, generation)
+            || !links_ok(s, n))
+        {
             return 0;
         }
         used++;
@@ -3467,7 +3492,8 @@ int64_t ostore_open(struct ostore* s, void* dev, uint64_t pages) {
     s->table_top = sb.objects;
     s->table_size = sb.objects_size;
     s->dying = sb.deleting;
-    if (!own_load(s, 0, &s->table_top, s->table_size) || !records_ok(s, sb.generation)) {
+    if (!own_load(s, 0, &s->table_top, s->table_size) || !records_ok(s, sb.generation, sb.version))
+    {
         return OSTORE_E_CORRUPT;
     }
     const struct ostore_record* r1 = &s->table.rec[1];
@@ -3801,7 +3827,7 @@ uint64_t ostore_verify(struct ostore* s, struct ostore_reach* reach, int pages) 
     uint64_t before = s->problems;
     s->reach = reach;
     memset(reach, 0, s->pages * sizeof *reach);
-    if (!records_ok(s, s->flushed) || !index_ok(s)) {
+    if (!records_ok(s, s->flushed, OSTORE_VERSION) || !index_ok(s)) {
         report(s, OSTORE_R_CHECK, 0, "the records or the index break a rule");
     }
     verify_fixed(s);

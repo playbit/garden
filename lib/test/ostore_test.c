@@ -235,6 +235,11 @@ void ostore_host_report(void* dev, uint32_t kind, uint64_t place, const char* wh
     reports_n++;
 }
 
+void ostore_host_unlinked(void* dev, uint64_t rec) {
+    (void)dev;
+    (void)rec;
+}
+
 int ostore_host_held(void* dev, uint64_t rec) {
     const struct device* d = dev;
     check(!d->view, "a view asked what is held: nothing steps it");
@@ -751,7 +756,7 @@ static int64_t m_create(uint64_t size, uint64_t flags) {
 static int64_t m_clone(uint32_t k) {
     struct mobj* o = &live.o[k];
     uint64_t     id[2] = { rnd() | 1, rnd() };
-    int64_t      c = ostore_clone(&st, o->rec, id);
+    int64_t      c = ostore_clone(&st, o->rec, id, 0);
     if (c == OSTORE_E_FULL) {
         check(
             family_count(&live, o->family, 1) >= OSTORE_FAMILY_MAX,
@@ -2115,7 +2120,7 @@ static void room(void) {
         e == OSTORE_E_FULL && room_gap() < OSTORE_OWED(1),
         "a grow refused for what the flush would owe after it");
     uint64_t cid[2] = { 9000, 0x99 };
-    check(ostore_clone(&st, 3, cid) == OSTORE_E_FULL, "a clone refused with the grow");
+    check(ostore_clone(&st, 3, cid, 0) == OSTORE_E_FULL, "a clone refused with the grow");
     check(ostore_room(&st, id, 1, 0) == 0, "no room for a record");
     check(ostore_room(&st, id, 0, 0) == 1, "room for no record, whatever is free");
     uint64_t free = st.free_pages;
@@ -2445,7 +2450,7 @@ static void dense(void) {
     uint64_t b[2] = { 12, 1 };
     check(ostore_create(&st, a, DENSE_BLOCKS * BLOCK, 0, 0) == 2, "the dense object");
     dense_write(2, 0, DENSE_BLOCKS, 1);
-    check(ostore_clone(&st, 2, b) == 3, "its clone");
+    check(ostore_clone(&st, 2, b, 0) == 3, "its clone");
     dense_write(3, 0, DENSE_BLOCKS, 2);
     dense_second = 1;
     dense_write(2, 0, 10, 1);
@@ -2500,7 +2505,7 @@ static void limits(void) {
     check(ostore_create(&st, id, 0, 0, 0) == OSTORE_E_INVALID, "a size of 0 refused");
     check(
         ostore_create(&st, id, OSTORE_SIZE_MAX + 1, 0, 0) == OSTORE_E_INVALID, "too large refused");
-    check(ostore_create(&st, id, 1, 32, 0) == OSTORE_E_INVALID, "a flag of no meaning refused");
+    check(ostore_create(&st, id, 1, 64, 0) == OSTORE_E_INVALID, "a flag of no meaning refused");
     check(
         ostore_create(&st, id, 1, OSTORE_REC_DELETING, 0) == OSTORE_E_INVALID
             && ostore_create(&st, id, 1, OSTORE_REC_LISTED, 0) == OSTORE_E_INVALID,
@@ -3758,7 +3763,7 @@ static void walk_bounds(void) {
         check(write_fresh(2, b, 1) == 0, "a block written whole");
     }
     id[0] = 2;
-    check(ostore_clone(&st, 2, id) == 3, "its clone");
+    check(ostore_clone(&st, 2, id, 0) == 3, "its clone");
     check(write_fresh(3, 9, 3) == 0, "a block of the clone's own");
     flush_now();
     check(ostore_delete(&st, 3) == 0 && ostore_step(&st) == 1, "the clone deleted, a step");
@@ -3837,7 +3842,7 @@ static void marks(void) {
     made_to(112);
     flush_now();
     uint64_t id[2] = { 112, 72 };
-    check(ostore_clone(&st, original, id) == 112, "a clone");
+    check(ostore_clone(&st, original, id, 0) == 112, "a clone");
     flush_now();
     check(ostore_delete(&st, 112) == 0, "the clone deleted");
     flush_now();
@@ -4003,6 +4008,44 @@ static void forge_records(void) {
     free(forge_buf);
 }
 
+/* A v3 store acknowledged by v4 must no longer offer a stale v3
+ * generation. A cut after the first v4 pair needs a flush even on an
+ * otherwise clean restart. */
+static void upgrade_superblocks(void) {
+    fresh(251);
+    uint64_t at[4] = { 0, dev_pages - 2, 1, dev_pages - 1 };
+    uint8_t  old[PAGE], hash[HASH];
+    uint64_t version = 3;
+    memcpy(old, dmain.mem, PAGE);
+    memcpy(old + 8, &version, sizeof version);
+    memset(old + SB_HASH, 0, HASH);
+    sha256(old, PAGE, hash);
+    memcpy(old + SB_HASH, hash, HASH);
+    for (uint32_t i = 0; i < 4; i++)
+        memcpy(dmain.mem + at[i] * PAGE, old, PAGE);
+
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "version 3 opens");
+    uint64_t id[2] = { 21, 55 };
+    check(ostore_create(&st, id, 1, 0, 0) == 2, "a version 4 write");
+    flush_now();
+    for (uint32_t i = 0; i < 4; i++)
+        check(dmain.mem[at[i] * PAGE + 8] == OSTORE_VERSION, "every copy fences version 3");
+
+    uint32_t other = 1 - st.letter;
+    memcpy(dmain.mem + at[2 * other] * PAGE, old, PAGE);
+    memcpy(dmain.mem + at[2 * other + 1] * PAGE, old, PAGE);
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "the interrupted transition opens");
+    struct ostore_stats stats;
+    ostore_stats(&st, &stats);
+    check(stats.target > st.flushed, "a clean sync waits for the remaining copies");
+    flush_now();
+    for (uint32_t i = 0; i < 4; i++)
+        check(dmain.mem[at[i] * PAGE + 8] == OSTORE_VERSION, "the last version 3 pair retired");
+    check(
+        ostore_open(&st, &dmain, dev_pages) == 0 && ostore_record(&st, 2) != NULL,
+        "the acknowledged object opens after the format transition");
+}
+
 int main(void) {
     j_old = malloc((uint64_t)JOURNAL_MAX * PAGE);
     srcbuf = malloc(BLOCK_BYTES);
@@ -4024,6 +4067,7 @@ int main(void) {
         run_seed(seed, SMALL_PAGES, OPS);
     }
     run_seed(SEEDS + 1, BIG_PAGES, 40);
+    upgrade_superblocks();
     largest();
     smaller();
     fill();

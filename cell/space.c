@@ -148,6 +148,34 @@ static int release_slots(int64_t handle) {
     return mapped;
 }
 
+int64_t cell_commit_delete(
+    const int64_t* handles,
+    uint64_t       count,
+    const int64_t* deletes,
+    uint64_t       delete_count,
+    uint32_t       flags) {
+    if (delete_count > SYS_TX_DELETES_MAX)
+        return SYS_E_INVALID;
+    if (!deletes && delete_count)
+        return SYS_E_BOUNDS;
+    int64_t consumed[SYS_TX_DELETES_MAX];
+    for (uint32_t k = 0; k < delete_count; k++) {
+        consumed[k] = deletes[k];
+        for (uint32_t i = 0; i < run_count; i++) {
+            if (runs[i].handle == consumed[k])
+                return SYS_E_INVALID;
+        }
+    }
+    int64_t r = hcall_flags(
+        SYS_OP_COMMIT, flags, IPA(handles), count, IPA(consumed), delete_count, 0, 0);
+    if (r >= 0) {
+        for (uint64_t i = 0; i < delete_count; i++) {
+            release_slots(consumed[i]);
+        }
+    }
+    return r;
+}
+
 void cell_space_unmap(int64_t handle) {
     if (release_slots(handle)) {
         cell_assert(hcall(SYS_OP_SPACE_UNMAP, (uint64_t)handle, 0, 0, 0, 0, 0) == 0);

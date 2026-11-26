@@ -163,6 +163,8 @@ void     sv_flush_later(struct cell* c);
  * flush is due as sv_flush_later makes it, with no cell's event at its
  * end. Under the lock. */
 void sv_flush_due(void);
+/* A listed record lost its last holder. Wake the walk even on a clean store. */
+void sv_walk_due(void);
 /* The one lock (docs/m3.md 1): held by whichever thread serves a cell, by
  * a flush's begin and its end, and around every print. sv_locked is for
  * assertions. */

@@ -330,6 +330,8 @@ static inline int64_t cell_cap_reserve(struct cell* c, uint32_t n) {
  * the endpoint's counts of holders kept; its handle. The slot is reserved
  * (cell_cap_reserve). */
 int64_t cell_cap_give(struct cell* c, uint32_t object, uint32_t rights);
+/* Drop a validated capability and its mappings under the supervisor lock. */
+void cell_cap_close(struct cell* c, struct cap* k);
 /* The capability in from's slot k moves into to's table with its rights,
  * as a sent one does (docs/mailbox.md 5): its handle there. to has room:
  * a cell that is not running yet, whose first step is free. */

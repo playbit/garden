@@ -320,6 +320,8 @@ static void emit_roots_runtime(struct emitter* em) {
         "#define G_PAD8(n)      (((n) + 7u) & ~7u)\n"
         "static struct kvt g_table;\n"
         "static int64_t    g_tx[SYS_TX_SPACES_MAX];\n"
+        "static int64_t g_deletes[SYS_TX_DELETES_MAX];\n"
+        "static uint32_t g_delete_count;\n"
         "static uint32_t   g_tx_n;\n"
         "\n"
         "__attribute__((noreturn)) static void g_root_fail(\n"
@@ -448,6 +450,32 @@ static void emit_roots_runtime(struct emitter* em) {
         "    return 0;\n"
         "}\n"
         "\n"
+        "/* A prior object of this table. Version 3 records carry no provenance\n"
+        " * that distinguishes a cell's space from a named child's table. */\n"
+        "static __attribute__((unused)) int64_t g_previous(const uint64_t id[2]) {\n"
+        "    int64_t h = cell_space_open(cell_store_handle(), id);\n"
+        "    if (h == SYS_E_INVALID) return 0; /* a remote or missing object */\n"
+        "    if (h < 0) G_FAIL(\"persist: cannot open superseded object\\n\");\n"
+        "    struct sys_space_info info;\n"
+        "    uint64_t va = cell_space_reserve(h, 1);\n"
+        "    if (!va || cell_space_map_at(h, 0, 1, va, &info) < 0)\n"
+        "        G_FAIL(\"persist: cannot inspect superseded object\\n\");\n"
+        "    if (info.flags & SYS_SPACE_DELETABLE) {\n"
+        "        cell_space_unmap(h);\n"
+        "        return h;\n"
+        "    }\n"
+        "    cell_assert(cell_space_close(h) == 0);\n"
+        "    return 0;\n"
+        "}\n"
+        "\n"
+        "static __attribute__((unused)) void g_retire(int64_t* old) {\n"
+        "    if (!*old) return;\n"
+        "    if (g_delete_count == SYS_TX_DELETES_MAX)\n"
+        "        G_FAIL(\"commit: too many objects to retire in one commit\\n\");\n"
+        "    g_deletes[g_delete_count++] = *old;\n"
+        "    *old = 0;\n"
+        "}\n"
+        "\n"
         "/* An entry's header and schema at b; where its value goes. */\n"
         "static __attribute__((unused)) uint32_t g_entry_write(uint8_t* b, uint8_t kind,\n"
         "    uint32_t size, const uint8_t* type, const uint8_t* schema, uint32_t slen) {\n"
@@ -514,7 +542,8 @@ static void emit_roots_runtime(struct emitter* em) {
         "    if (kvt_commit(&g_table, w) <= 0) {\n"
         "        G_FAIL(\"commit: the table refused the transaction\\n\");\n"
         "    }\n"
-        "    int64_t r = cell_commit(g_tx, g_tx_n, flags);\n"
+        "    int64_t r = cell_commit_delete(g_tx, g_tx_n, g_deletes, g_delete_count, flags);\n"
+        "    g_delete_count = 0;\n"
         "    if (r == SYS_E_FULL) {\n"
         "        G_FAIL(\"commit: the store has no room for the transaction\\n\");\n"
         "    }\n"
@@ -539,6 +568,7 @@ static void emit_entries_runtime(struct emitter* em) {
         " * and the value in the union's shape (docs/lang.md 3, \"A type that\n"
         " * changed\"). The walk's three schemas and its line are the runtime's. */\n"
         "struct g_kept {\n"
+        "    int64_t old; /* retired by the first commit after discard */\n"
         "    uint8_t* p;    /* 0: the root keeps nothing */\n"
         "    uint32_t len;  /* the entry's bytes */\n"
         "    uint32_t slen; /* the union's schema's */\n"
@@ -670,6 +700,17 @@ static void emit_entries_runtime(struct emitter* em) {
         "    if (got < 0) {\n"
         "        return \"its entry cannot be read\";\n"
         "    }\n"
+        "    if (g_discard && g_table.s == cell_store() && e.value_len >= G_ROOT_HEAD\n"
+        "        && e.value[0] == G_ROOT_VERSION && e.value[1] == G_ROOT_OBJECT) {\n"
+        "        uint32_t size_field;\n"
+        "        uint64_t id[2];\n"
+        "        memcpy(&size_field, e.value + 4, 4);\n"
+        "        if (!g_entry_head(&e, G_ROOT_OBJECT, &s) && size_field == 16 &&\n"
+        "            e.value_len == G_ROOT_HEAD + G_PAD8(s) + 16) {\n"
+        "            memcpy(id, e.value + e.value_len - 16, sizeof id);\n"
+        "            kept->old = g_previous(id);\n"
+        "        }\n"
+        "    }\n"
         "    const char* why = g_entry_head(&e, G_ROOT_VALUE, &s);\n"
         "    if (why != 0) {\n"
         "        return why;\n"
@@ -746,7 +787,8 @@ static void emit_entries_runtime(struct emitter* em) {
         "static __attribute__((unused)) void g_commit_put(int64_t w, const char* key, uint32_t "
         "len,\n"
         "    const void* place, uint32_t size, const uint8_t* type, const uint8_t* schema,\n"
-        "    uint32_t slen, const struct g_kept* kept) {\n"
+        "    uint32_t slen, struct g_kept* kept) {\n"
+        "    g_retire(&kept->old);\n"
         "    const uint8_t* b = kept->p;\n"
         "    uint32_t       n = kept->len;\n"
         "    if (b == 0) {\n"
@@ -788,10 +830,12 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "_Static_assert(G_OBJECTS <= CELL_RUNS_MAX && G_OBJECTS < SYS_TX_SPACES_MAX,\n"
         "    \"every object a run, and one COMMIT holds them with the store\");\n"
         "struct g_obj {\n"
+        "    int64_t old; /* retired with the entry that supersedes it */\n"
         "    int64_t  handle;\n"
         "    uint64_t id[2];\n"
         "    uint8_t* base;     /* its run's first byte, the header's */\n"
         "    uint32_t off;      /* where its value begins */\n"
+        "    uint8_t  publish;  /* validated startup replacement or new root */\n"
         "    uint8_t  found;    /* the table names one */\n"
         "    uint8_t  other;    /* of another schema hash than the program's */\n"
         "    uint8_t  dropped;  /* a development start's: a new object, its entry put at a commit "
@@ -967,6 +1011,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "/* Object i's entry put in the writer w and its space among the commit's. */\n"
         "static void g_obj_put(int64_t w, uint32_t i, const char* key, uint32_t len,\n"
         "    const uint8_t* type, const uint8_t* schema, uint32_t slen) {\n"
+        "    g_retire(&g_objs[i].old);\n"
         "    uint32_t at = g_entry_write(g_obj_entry, G_ROOT_OBJECT, 16, type, schema, slen);\n"
         "    memcpy(g_obj_entry + at, g_objs[i].id, 16);\n"
         "    int64_t e = kvt_put(&g_table, w, (const uint8_t*)key, len, g_obj_entry, at + 16);\n"
@@ -984,7 +1029,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    g_tx[g_tx_n++] = g_objs[i].handle;\n"
         "}\n"
         "\n"
-        "/* The writer the start's objects are made in, or the end of the cell,\n"
+        "/* The writer that publishes the prepared roots, or the end of the cell,\n"
         " * naming the first root that needs one. */\n"
         "static int64_t g_obj_begin(const char* key, uint32_t len) {\n"
         "    int64_t w = g_table_begin();\n"
@@ -1016,7 +1061,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "}\n"
         "\n"
         "/* An object for a root the table names none for: made, mapped, its header\n"
-        " * written and its entry put in w, whose commit holds the object too, so\n"
+        " * written and its entry staged. The publishing commit holds the object, so\n"
         " * that the two reach the drive in one flush. Its value is zero bytes, its\n"
         " * type's empty value (docs/lang.md 3, \"Zero values\"). A root a development\n"
         " * start dropped gets its object with put 0: its old entry stays until the\n"
@@ -1024,7 +1069,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         " * new until a commit names it, so that one no commit names, a start's\n"
         " * that ends before its commit, is gone with the cell (docs/store_plan.md\n"
         " * 13). */\n"
-        "static void g_obj_make(int64_t w, uint32_t i, const char* key, uint32_t len, const char* "
+        "static void g_obj_make(uint32_t i, const char* key, uint32_t len, const char* "
         "name,\n"
         "    uint32_t name_len, const uint8_t* type, const uint8_t* schema, uint32_t slen,\n"
         "    uint64_t guard, _Bool put) {\n"
@@ -1033,9 +1078,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    g_obj_map(i, key, len, name, name_len, guard, &info);\n"
         "    g_obj_header(g_objs[i].base, type, schema, slen);\n"
         "    g_objs[i].off = G_OBJ_OFF(slen);\n"
-        "    if (put) {\n"
-        "        g_obj_put(w, i, key, len, type, schema, slen);\n"
-        "    }\n"
+        "    g_objs[i].publish = put;\n"
         "}\n"
         "\n"
         "/* Blocks [0, blocks) of the space of handle at slots of their own, which\n"
@@ -1111,16 +1154,16 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         " * slots: its source mapped at slots of its own, its schema compared\n"
         " * with the program's, the value measured in the program's shape, a new\n"
         " * object of as many blocks made and mapped the same way, its header written\n"
-        " * and the value converted into it, and its entry put in w, whose commit\n"
+        " * and the value converted into it. Its entry is staged and the publishing commit\n"
         " * holds the new space too, so that a start that ends before it finds the\n"
         " * old object whole. One of a later form, or one the comparison refuses,\n"
         " * ends the cell: it cannot be read in place, and a copy into the program's\n"
-        " * shape would drop what the program does not know. The old object stays in\n"
-        " * the store; nothing deletes one yet. The mappings go with their handles,\n"
+        " * shape would drop what the program does not know. The replacing commit\n"
+        " * retires an old object with provenance. The mappings go with their handles,\n"
         " * the new space's after a second handle of it is open, which keeps its\n"
         " * writes and which the run of the start maps. Where the old object cannot\n"
         " * be read as one of the program's form, why not, its handle closed. */\n"
-        "static const char* g_obj_rewrite(int64_t w, const uint64_t* source_id, "
+        "static const char* g_obj_rewrite(const uint64_t* source_id, "
         "uint32_t i, const "
         "char* key, uint32_t len,\n"
         "    const uint8_t* type, const uint8_t* schema, uint32_t slen) {\n"
@@ -1146,6 +1189,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    if (why != 0) {\n"
         "        return g_obj_give_up(key, len, old, why);\n"
         "    }\n"
+        "    _Bool retire = !source_id && (info.flags & SYS_SPACE_DELETABLE);\n"
         "    uint32_t ooff = G_OBJ_OFF(s);\n"
         "    sha256(ob + G_OBJ_HEAD, s, h);\n"
         "    if (memcmp(h, ob + 8, SHA256_SIZE) != 0) {\n"
@@ -1227,11 +1271,13 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "            \"or runs past its blocks\");\n"
         "    }\n"
         "    uint64_t nblocks = (noff + m.end + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;\n"
+        "    uint64_t prior_id[2] = {o->id[0], o->id[1]};\n"
         "    g_obj_create(i, key, len, nblocks);\n"
         "    uint8_t* nb = g_obj_window(o->handle, nblocks, &info, &why, 0);\n"
         "    if (nb == 0) {\n"
         "        g_obj_drop(key, len, o->handle); /* new and named by no commit: gone with it */\n"
         "        o->handle = 0;\n"
+        "        memcpy(o->id, prior_id, sizeof prior_id);\n"
         "        return g_obj_give_up(key, len, old, why);\n"
         "    }\n"
         "    g_obj_header(nb, type, schema, slen);\n"
@@ -1246,9 +1292,14 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "        G_ROOT_FAIL(key, len, \"its new object cannot be opened\");\n"
         "    }\n"
         "    g_obj_drop(key, len, writer);\n"
-        "    g_obj_drop(key, len, old);\n"
+        "    if (retire) {\n"
+        "        cell_space_unmap(old);\n"
+        "        o->old = old;\n"
+        "    } else {\n"
+        "        g_obj_drop(key, len, old);\n"
+        "    }\n"
         "    if (source_id) { o->other = 0; return NULL; } /* child's private working copy */\n"
-        "    g_obj_put(w, i, key, len, type, schema, slen);\n"
+        "    o->publish = 1;\n"
         "    o->other = 0;\n"
         "    uint64_t us = (cell_ticks() - t0) * 1000000 / cell_ticks_per_second();\n"
         "    g_write(\"persist \", 8);\n"
@@ -1297,20 +1348,22 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    why = b != 0 ? g_obj_head(b, &s, NULL) : (const char*)0;\n"
         "    g_obj_drop(key, len, h);\n"
         "    if (why != 0 && g_form) {\n"
+        "        g_objs[i].old = g_previous(g_objs[i].id);\n"
         "        g_obj_drop_root(i, key, len, why, tname, source);\n"
         "    }\n"
         "}\n"
         "\n"
         "/* g_obj_rewrite, and where it says why not, g_obj_drop_root. */\n"
-        "static void g_obj_rewrite_root(int64_t w, const uint64_t* source_id, "
+        "static void g_obj_rewrite_root(const uint64_t* source_id, "
         "uint32_t i, const "
         "char* key, uint32_t len,\n"
         "    const uint8_t* type, const uint8_t* schema, uint32_t slen, const char* tname,\n"
         "    const char* source) {\n"
         "    g_form = 0;\n"
-        "    const char* why = g_obj_rewrite(w, source_id, i, key, len, type, schema, "
+        "    const char* why = g_obj_rewrite(source_id, i, key, len, type, schema, "
         "slen);\n"
         "    if (why != 0) {\n"
+        "        if (!source_id && g_discard && g_form) g_objs[i].old = g_previous(g_objs[i].id);\n"
         "        g_obj_drop_root(i, key, len, why, tname, source);\n"
         "    }\n"
         "}\n");
@@ -1799,8 +1852,7 @@ static void load_entries(struct emitter* em) {
 }
 
 /* g_roots_load's second part: every object the table names opened, the
- * others made in one writer, whose commit holds them and their entries,
- * and each root's pointer set to its value. */
+ * others prepared, each root mapped, then the entries and objects published. */
 static void load_objects(struct emitter* em, uint32_t object_namespaces) {
     struct checker* ck = em->ck;
     char            sname[CX_MAX];
@@ -1830,7 +1882,7 @@ static void load_objects(struct emitter* em, uint32_t object_namespaces) {
             ebuf_printf(
                 &em->decls,
                 "    if ((bound & %uu) && g_objs[%u].found) {\n"
-                "        g_obj_rewrite_root(0, snapshot.id, %u, \"%s\", %u, %s, %s, "
+                "        g_obj_rewrite_root(snapshot.id, %u, \"%s\", %u, %s, %s, "
                 "sizeof %s, "
                 "\"%s\", \"%s\");\n"
                 "    }\n",
@@ -1849,11 +1901,7 @@ static void load_objects(struct emitter* em, uint32_t object_namespaces) {
         ebuf_printf(
             &em->decls,
             "    if (g_objs[%u].found && g_objs[%u].other) {\n"
-            "        if (!made) {\n"
-            "            w = g_obj_begin(\"%s\", %u);\n"
-            "            made = 1;\n"
-            "        }\n"
-            "        g_obj_rewrite_root(w, NULL, %u, \"%s\", %u, %s, %s, (uint32_t)sizeof "
+            "        g_obj_rewrite_root(NULL, %u, \"%s\", %u, %s, %s, (uint32_t)sizeof "
             "%s, "
             "\"%s\",\n"
             "            \"%s\");\n"
@@ -1862,8 +1910,6 @@ static void load_objects(struct emitter* em, uint32_t object_namespaces) {
             "    }\n",
             k,
             k,
-            key,
-            (uint32_t)strlen(key),
             k,
             key,
             (uint32_t)strlen(key),
@@ -1917,15 +1963,11 @@ static void load_objects(struct emitter* em, uint32_t object_namespaces) {
             "guard%u,\n"
             "            %s);\n"
             "    } else if (%u || g_objs[%u].dropped) { /* a private or discarded object */\n"
-            "        g_obj_make(0, %u, \"%s\", %u, \"persist %s\", %u, %s, %s, (uint32_t)sizeof "
+            "        g_obj_make(%u, \"%s\", %u, \"persist %s\", %u, %s, %s, (uint32_t)sizeof "
             "%s,\n"
             "            guard%u, 0);\n"
             "    } else {\n"
-            "        if (!made) {\n"
-            "            w = g_obj_begin(\"%s\", %u);\n"
-            "            made = 1;\n"
-            "        }\n"
-            "        g_obj_make(w, %u, \"%s\", %u, \"persist %s\", %u, %s, %s, (uint32_t)sizeof "
+            "        g_obj_make(%u, \"%s\", %u, \"persist %s\", %u, %s, %s, (uint32_t)sizeof "
             "%s,\n"
             "            guard%u, 1);\n"
             "    }\n"
@@ -1953,8 +1995,6 @@ static void load_objects(struct emitter* em, uint32_t object_namespaces) {
             sname,
             sname,
             k,
-            key,
-            len,
             k,
             key,
             len,
@@ -1971,22 +2011,38 @@ static void load_objects(struct emitter* em, uint32_t object_namespaces) {
         if (ns)
             ebuf_put(&em->decls, "    }\n");
     }
-    /* Decision: without SYNC. What the creation needs is that the object
-     * and its entry reach the drive in one flush, which one COMMIT gives;
-     * that they are on the drive before main runs would be a wait for
-     * nothing the program can see, since an object no commit filled is
-     * its type's empty value either way. A writer that put no entry, every
-     * root it was begun for dropped by a development start, is aborted: the
-     * table is as it was until the program commits, and the new object's
-     * space is new until then, gone with the cell when no commit names it
-     * (docs/store_plan.md 13). */
-    ebuf_put(
-        &em->decls,
-        "    if (made && g_tx_n > 1) { /* an entry put, its object among the commit's */\n"
-        "        g_commit_end(w, 0);\n"
-        "    } else if (made && kvt_abort(&g_table, w) != 0) {\n"
-        "        G_FAIL(\"persist: the table's writer does not end\\n\");\n"
-        "    }\n");
+    /* First prepare every conversion and map every root. A failure before
+     * this pass leaves the earlier program able to open the whole document.
+     * Each batch publishes its prepared roots and retires their predecessors. */
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t d = ck->prog[i];
+        if (!root_object(em, d))
+            continue;
+        uint32_t k = object_index(em, d);
+        root_cnames(em, d, place, hash);
+        root_key(ck, d, key);
+        schema_cname(em, d, sname);
+        ebuf_printf(
+            &em->decls,
+            "    if (g_objs[%u].publish) {\n"
+            "        if (made && g_delete_count == SYS_TX_DELETES_MAX) {\n"
+            "            g_commit_end(w, 0);\n"
+            "            made = 0;\n"
+            "        }\n"
+            "        if (!made) { w = g_obj_begin(\"%s\", %u); made = 1; }\n"
+            "        g_obj_put(w, %u, \"%s\", %u, %s, %s, sizeof %s);\n"
+            "    }\n",
+            k,
+            key,
+            (uint32_t)strlen(key),
+            k,
+            key,
+            (uint32_t)strlen(key),
+            hash,
+            sname,
+            sname);
+    }
+    ebuf_put(&em->decls, "    if (made) g_commit_end(w, 0);\n");
 }
 
 uint32_t emit_roots(struct emitter* em) {

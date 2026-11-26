@@ -204,6 +204,12 @@ int64_t cell_space_open(int64_t owner, const uint64_t id[2]);
 void*   cell_space_map(int64_t handle, uint64_t first, uint64_t count);
 int64_t cell_space_grow(int64_t handle, uint64_t blocks);
 int64_t cell_space_close(int64_t handle);
+int64_t cell_commit_delete(
+    const int64_t* handles,
+    uint64_t       count,
+    const int64_t* deletes,
+    uint64_t       delete_count,
+    uint32_t       flags);
 int64_t cell_commit(const int64_t* handles, uint64_t count, uint32_t flags);
 
 /* A mapping that grows in place (docs/kv.md 5): cell_space_reserve takes a

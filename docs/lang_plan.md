@@ -791,8 +791,8 @@ Done.
   at the start that finds none, with its entry in one `COMMIT` without
   `SYNC`. Publishing both at startup gives the root a stable address.
   Store step 3b now reclaims a newly created object if startup ends
-  before that transaction. A rewrite still leaves its previously
-  committed object for store step 3c. The runtime maps a block of the
+  before that transaction. Store step 3c retires a previously committed cell-created object with
+  the rewrite. Pre-3c allocations remain on their first rewrite. The runtime maps a block of the
   run on first touch, growing the space if the block is past its end (`cell/space.c`,
   `cell_space_run`); past the run, the space, the
   windows or the block pool the cell ends with a line naming the root.

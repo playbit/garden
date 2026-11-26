@@ -1297,12 +1297,15 @@ void space_discard(uint32_t space) {
  * the next flush's end (sv/main.c, walk). */
 void space_unheld(uint32_t space) {
     locked();
-    if ((space_flags(space) & SYS_SPACE_NEW) != 0 && store_space_end_new(space) == 0) {
+    if ((space_flags(space) & SYS_SPACE_NEW) != 0 && store_space_delete(space) == 0) {
         sv_flush_due(); /* the record it changed */
         return;
     }
-    if (store_space_listed(space) && store_step() > 0) {
-        sv_flush_due();
+    if (store_space_listed(space)) {
+        if (store_step() > 0)
+            sv_flush_due();
+        else
+            sv_walk_due(); /* the bounded step may have passed only held records */
     }
 }
 
@@ -1389,7 +1392,8 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     }
     uint64_t id[2];
     store_random_id(id);
-    int64_t space = store_space_create(id, s->a, s->b, under); /* new: born at a commit */
+    int64_t space = store_space_create(
+        id, s->a, s->b | SYS_SPACE_DELETABLE, under); /* new: born at a commit */
     if (space < 0) {
         return space;
     }
@@ -1723,35 +1727,52 @@ void space_cap_gone(uint32_t object) {
     space_discard_watched(o->space);
 }
 
-/* The spaces a COMMIT names, each once: their count in *n, or an error. */
-static int64_t commit_spaces(
-    struct cell* c, const struct sys_slot* s, uint32_t* spaces, uint32_t* n) {
-    uint64_t count = s->b;
-    if (count == 0 || count > SYS_TX_SPACES_MAX) {
-        return SYS_E_INVALID;
-    }
-    if (!cell_in_ram(c, s->a, count * sizeof(int64_t))) {
+/* Copy both bounded lists out of cell RAM. Saves the capabilities to
+ * consume so their numbers are never fetched from the cell after validation. */
+struct commit {
+    uint32_t    spaces[SYS_TX_SPACES_MAX + SYS_TX_DELETES_MAX];
+    struct cap* consume[SYS_TX_DELETES_MAX];
+    uint32_t    count;
+    uint32_t    deletes;
+    uint32_t    births;
+    uint32_t    dirty;
+};
+
+static int64_t commit_handles(
+    struct cell* c, struct commit* tx, uint64_t ipa, uint32_t count, int deleting) {
+    if (count && !cell_in_ram(c, ipa, count * sizeof(int64_t)))
         return SYS_E_BOUNDS;
-    }
-    *n = 0;
-    for (uint64_t i = 0; i < count; i++) {
-        int64_t h;
-        memcpy(&h, cell_ram_at(c, s->a + i * sizeof h), sizeof h);
-        struct cap* cap = cap_lookup(&c->caps, (uint64_t)h, SYS_OBJ_SPACE);
-        if (cap == NULL) {
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t h;
+        memcpy(&h, cell_ram_at(c, ipa + i * sizeof h), sizeof h);
+        struct cap* cap = cap_lookup(&c->caps, h, SYS_OBJ_SPACE);
+        if (!cap)
             return SYS_E_INVALID;
-        }
-        if ((cap->rights & SYS_RIGHT_WRITE) == 0) {
+        if (!(cap->rights & SYS_RIGHT_WRITE))
             return SYS_E_RIGHTS;
-        }
         uint32_t space = object_at(cap->object)->space;
-        uint32_t k = 0;
-        while (k < *n && spaces[k] != space) {
-            k++;
+        uint32_t end = tx->count + tx->deletes;
+        uint32_t j = 0;
+        while (j < end && tx->spaces[j] != space)
+            j++;
+        if (j < end) {
+            if (deleting)
+                return SYS_E_INVALID;
+            continue; /* publishing twice has always named the space once */
         }
-        if (k == *n) {
-            spaces[(*n)++] = space;
+        uint64_t flags = space_flags(space);
+        if (flags & SYS_SPACE_DELETING)
+            return SYS_E_INVALID;
+        if (deleting) {
+            if (!(flags & SYS_SPACE_DELETABLE))
+                return SYS_E_INVALID;
+            tx->consume[tx->deletes++] = cap;
+        } else {
+            tx->count++;
+            tx->dirty += space_held_units[space].dirty;
+            tx->births += (flags & SYS_SPACE_NEW) && store_space_owner(space) != STORE_NO_OWNER;
         }
+        tx->spaces[end] = space;
     }
     return 0;
 }
@@ -2170,159 +2191,108 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
     }
 }
 
-/* Each new space among the commit's is born with it, so its owner must
- * exist by then: born already, or new and born by the same commit, whose
- * own owner is held to the same rule. One under an owner that would never
- * be born would go with that owner (docs/store_plan.md 13, decision 31):
- * SYS_E_INVALID before anything is written. So is one whose owner is
- * being deleted, which sheds it, and a space being deleted itself, which
- * a cell holds in 3b only when it was shed so, still new: its commit
- * would return a generation for an object that is gone once let go of.
- * Bound: the commit's spaces, squared. */
-static int64_t commit_owners(const uint32_t* spaces, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) {
-        uint64_t own = space_flags(spaces[i]);
-        if ((own & SYS_SPACE_DELETING) != 0) {
-            return SYS_E_INVALID;
-        }
-        if ((own & SYS_SPACE_NEW) == 0) {
+/* The walk also unlinks descendants outside a cell commit. A watch has a
+ * snapshot window. REVISION makes its next open observe the unlink. */
+void space_watch_unlinked(uint32_t space) {
+    struct cell* c = sv_replicator_cell;
+    int          told = 0;
+    for (uint32_t w = 0; w < c->space_window_top; w++) {
+        struct window* win = &c->windows[w];
+        if (win->space == space && (win->flags & WINDOW_SNAPSHOT))
+            told |= cell_revision(c, win->cap, store_flush_target());
+    }
+    if (told)
+        cell_deliver(c);
+}
+
+/* A run's fork is anonymous and lives while held. It can publish writes
+ * and own spaces during that run, but its record is never born. */
+static int needs_birth(uint32_t space) {
+    return (space_flags(space) & SYS_SPACE_NEW) && store_space_owner(space) != STORE_NO_OWNER;
+}
+
+static int64_t commit_check(struct cell* c, const struct sys_slot* s, struct commit* tx) {
+    memset(tx, 0, sizeof *tx);
+    int64_t r = commit_handles(c, tx, s->a, (uint32_t)s->b, 0);
+    if (r < 0)
+        return r;
+    r = commit_handles(c, tx, s->c, (uint32_t)s->d, 1);
+    if (r < 0)
+        return r;
+    if (tx->dirty > OSTORE_TX_BLOCKS_MAX)
+        return SYS_E_FULL;
+    for (uint32_t i = 0; i < tx->count; i++) {
+        if (!needs_birth(tx->spaces[i]))
             continue;
-        }
-        int64_t owner = store_space_owner(spaces[i]);
-        if (owner < 0) {
-            sv_die("bug: a new space with no owner");
-        }
-        uint64_t flags = space_flags((uint32_t)owner);
-        if ((flags & SYS_SPACE_DELETING) != 0) {
+        uint32_t owner = (uint32_t)store_space_owner(tx->spaces[i]);
+        if (space_deleting(owner))
             return SYS_E_INVALID;
-        }
-        if ((flags & SYS_SPACE_NEW) == 0) {
-            continue;
-        }
-        uint32_t k = 0;
-        while (k < n && spaces[k] != (uint32_t)owner) {
-            k++;
-        }
-        if (k == n) {
+        uint32_t j = 0;
+        uint32_t end = tx->count + tx->deletes;
+        while (j < end && tx->spaces[j] != owner)
+            j++;
+        if (j >= tx->count && (j < end || needs_birth(owner)))
             return SYS_E_INVALID;
-        }
     }
     return 0;
 }
 
-/* Whether the space is new and its owner is born, which commit_owners
- * made true of every new space of a commit or of its owner among them. */
-static int birth_due(uint32_t space) {
-    if ((space_flags(space) & SYS_SPACE_NEW) == 0) {
-        return 0;
-    }
-    int64_t owner = store_space_owner(space);
-    return owner < 0 || (space_flags((uint32_t)owner) & SYS_SPACE_NEW) == 0;
-}
-
-/* Pass 3: each new space among the commit's exists from now on, under the
- * hold of the lock its transaction had, so that one flush makes both
- * durable (docs/store_plan.md 13), an owner before what it owns, in turns
- * of the commit's spaces until a turn births none: an owner chain among
- * them is at most n long. The births: their count, or SYS_E_FULL. A birth
- * is admitted against the store's floor, below the reserve a transaction
- * left free at its end, by more than the records of every space a commit
- * names can be owed (lib/ostore.c, "What the next flush owes"), so after a
- * transaction it has room. In a commit that wrote no block it may not, on
- * a device under 2 GiB filled to the floor: those that had room are born,
- * owners first, so that none is born under one that is not, and the
- * commit is refused as full, which the next flush's end cures; one made
- * again is born once. */
-static int64_t commit_births(const uint32_t* spaces, uint32_t n, int wrote) {
-    int64_t born = 0;
-    int     full = 0;
-    for (uint32_t turn = 0; turn < n && !full; turn++) {
-        int64_t before = born;
-        for (uint32_t i = 0; i < n && !full; i++) {
-            if (!birth_due(spaces[i])) {
+/* All metadata was admitted together. Birth owners first. Mark every
+ * retirement before closing any handle, since a last close steps the walk. */
+static void commit_metadata(struct cell* c, const struct commit* tx) {
+    uint32_t left = tx->births;
+    for (uint32_t turn = 0; turn < tx->count && left; turn++) {
+        for (uint32_t i = 0; i < tx->count; i++) {
+            uint32_t space = tx->spaces[i];
+            if (!needs_birth(space) || needs_birth((uint32_t)store_space_owner(space)))
                 continue;
-            }
-            if (store_space_born(spaces[i]) < 0) {
-                if (wrote) {
-                    sv_die(
-                        "bug: a birth after a transaction found no room above the store's floor");
-                }
-                full = 1;
-                continue;
-            }
-            born++;
-        }
-        if (born == before) {
-            break;
+            if (store_space_born(space) < 0)
+                sv_die("store: admitted birth failed");
+            left--;
         }
     }
-    for (uint32_t i = 0; i < n && !full; i++) {
-        if ((space_flags(spaces[i]) & SYS_SPACE_NEW) != 0) {
-            sv_die("bug: a new space of a commit left unborn"); /* commit_owners admitted it */
-        }
+    if (left)
+        sv_die("store: an admitted birth has no owner");
+    for (uint32_t i = 0; i < tx->deletes; i++) {
+        if (store_space_delete(tx->spaces[tx->count + i]) < 0)
+            sv_die("store: admitted unlink failed");
     }
-    if (full) {
-        if (born != 0) {
-            sv_flush_due(); /* the records that changed; the refused commit has no event */
-        }
-        return SYS_E_FULL;
-    }
-    return born;
+    for (uint32_t i = 0; i < tx->deletes; i++)
+        cell_cap_close(c, tx->consume[i]);
 }
 
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     locked();
-    if ((s->c | s->d | s->e | s->f) != 0 || (s->flags & ~(uint32_t)SYS_COMMIT_SYNC) != 0) {
+    if ((s->e | s->f) || (s->flags & ~(uint32_t)SYS_COMMIT_SYNC) || s->b > SYS_TX_SPACES_MAX
+        || s->d > SYS_TX_DELETES_MAX || !(s->b | s->d))
         return SYS_E_INVALID;
+    struct commit tx;
+    for (unsigned attempt = 0; attempt < 2; attempt++) {
+        int64_t r = commit_check(c, s, &tx);
+        if (r < 0)
+            return r;
+        if (store_commit_room(tx.dirty, tx.births, tx.deletes))
+            break;
+        if (attempt)
+            return SYS_E_FULL;
+        (void)sv_flush_wait(); /* releases the lock: validate both lists again */
     }
-    uint32_t spaces[SYS_TX_SPACES_MAX];
-    uint32_t n;
-    int64_t  r = commit_spaces(c, s, spaces, &n);
-    if (r == 0) {
-        r = commit_owners(spaces, n);
-    }
-    if (r < 0) {
-        return r;
-    }
-    /* What the transaction would write, by the spaces' counts: more than
-     * one COMMIT writes is refused before anything is closed or written,
-     * the dirt left with its units. Each space alone is within it
-     * (SPACE_DIRTY_MAX), so a COMMIT of fewer of them can succeed. */
-    uint64_t dirty = 0;
-    for (uint32_t i = 0; i < n; i++) { /* Bound: SYS_TX_SPACES_MAX */
-        dirty += space_held_units[spaces[i]].dirty;
-    }
-    if (dirty > OSTORE_TX_BLOCKS_MAX) {
+    commit_close(tx.spaces, tx.count);
+    uint32_t revisions = commit_list(tx.spaces, tx.count);
+    if (revisions != tx.dirty)
+        sv_die("bug: COMMIT dirty count changed under the lock");
+    if (revisions && store_tx_begin(revisions) < 0)
         return SYS_E_FULL;
-    }
-    commit_close(spaces, n); /* first: nothing writes the blocks from here on */
-    uint32_t revisions = commit_list(spaces, n);
-    if (revisions != dirty) {
-        sv_die("bug: a COMMIT's dirty blocks are not its spaces' counts");
-    }
-    if (revisions != 0 && store_tx_begin(revisions) < 0) {
-        return SYS_E_FULL; /* the dirt stays with the units; the next store opens again */
-    }
     commit_write(revisions);
     int64_t generation = store_tx_end();
-    int64_t born = commit_births(spaces, n, revisions != 0);
-    if (born < 0) {
-        return born; /* no block was written */
-    }
-    if (revisions == 0 && born != 0) {
-        /* No transaction: the births are durable with the next flush to
-         * begin, whose generation a COMMITTED at or past is what the cell
-         * goes by, where the current one may be a flush's already. */
+    commit_metadata(c, &tx);
+    if (!revisions && (tx.births || tx.deletes))
         generation = (int64_t)store_flush_target();
-    }
-    revision_notify(spaces, n, (uint64_t)generation);
-    if ((s->flags & SYS_COMMIT_SYNC) != 0) {
-        /* On the drive before the doorbell returns. Last: the wait lets
-         * go of the lock, and nothing of this commit is looked at after. */
+    revision_notify(tx.spaces, tx.count, (uint64_t)generation);
+    if (s->flags & SYS_COMMIT_SYNC)
         generation = (int64_t)sv_flush_wait();
-    } else if (revisions != 0 || born != 0) {
-        sv_flush_later(c); /* written; the flush and the event follow */
-    }
+    else if (revisions || tx.births || tx.deletes)
+        sv_flush_later(c);
     return generation;
 }
 
@@ -2449,13 +2419,7 @@ static int64_t boot_space_at(
         store_random_id(fid);
         int64_t f = store_space_fork((uint32_t)space, fid);
         if (f < 0) {
-            /* A space and its forks are one family, and nothing deletes a
-             * fork until docs/store_plan.md step 3. */
-            _Static_assert(OSTORE_FAMILY_MAX == 16, "the message names the family's limit");
-            sv_die(
-                "no room in the store for a fork of a cell's heap or default store: a space "
-                "and its forks are at most 16 and nothing deletes a fork yet, or the store "
-                "holds as many spaces as it can, or is full to its reserve");
+            sv_die("no room in the store or clone family for a temporary fork");
         }
         print_str(SV_STDERR, "sv: cell ");
         print_u64(SV_STDERR, c->index);

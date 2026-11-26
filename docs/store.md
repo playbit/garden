@@ -1,4 +1,4 @@
-# The store on disk: format version 3
+# The store on disk: format version 4
 
 This is the compatibility contract for `_build/store.img` and for any block
 device `sv` keeps a store on. AGENTS.md's rule that superseded unreleased
@@ -12,6 +12,17 @@ reads and counts the attempts of, the source graph's entries, which
 `lang/graph.c` writes, and a program's persistent roots, their entries,
 schemas and objects, which the code `lang/croot.c` emits into the
 program writes with `lib/schema.c`.
+
+Version 4 adds bit 5 to a cell-created object’s record. The reader accepts
+version 3 with this bit clear. The first version 4 flush syncs the new
+superblock pair, then syncs the same generation to both remaining slots
+before acknowledging durability. A version 3 supervisor cannot roll back
+that acknowledged write. After an interruption between pairs, the next
+version 4 flush finishes the transition.
+
+A version 3 allocation and a named child’s table can have identical
+ownership metadata. Both keep their allocation on explicit replacement. Newly created
+cell objects carry the bit and can be retired in the replacing commit.
 
 Version 3 replaced version 2 before anyone kept data in a store: a
 version 2 superblock is refused at open with a message naming the image,
@@ -64,7 +75,7 @@ I is the count of the free-space area's **items**, which follows from P
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNSTOR`, which is the integer `0x524F54534E445247` |
-| 8 | 8 | version | 3 |
+| 8 | 8 | version | 4 (the reader also accepts 3) |
 | 16 | 8 | generation | the store's generation: greater than the previous flush's whenever anything changed, at least 1 |
 | 24 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed, never zero |
 | 40 | 8 | pages | P, the device's size in pages |
@@ -278,7 +289,7 @@ are zero.
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 16 | id | the object's id, never zero |
-| 16 | 8 | flags | bit 0: in use; bit 1: synced, which the store keeps as given; bit 2: being deleted; bit 3: new; bit 4: on the dying list; other bits zero |
+| 16 | 8 | flags | bit 0: in use; bit 1: synced, which the store keeps as given; bit 2: being deleted; bit 3: new; bit 4: on the dying list; bit 5: created by a cell with explicit retirement authority (version 4); other bits zero |
 | 24 | 8 | size | the object's size in pages, 1 to 2^36 |
 | 32 | 8 | generation | the transaction that last changed any of its pages, 0 for none; a clone's is its original's when it was made |
 | 40 | 8 | height | 1 to 4: the lowest that covers size |
@@ -327,6 +338,23 @@ still until the walk passes it.
   stays in its family's ring until then; asked by a relative's commit,
   it has nothing that lies wholly below its `progress`. It is whole while
   something holds it.
+
+A temporary heap or store made by `fork=` is a new, ownerless clone. The
+run can use its handle and commit its contents. Its id cannot be opened.
+It stays on the dying list until the last capability closes or recovery
+runs. The walk also retires its children.
+
+A cell can submit up to 16 distinct WRITE handles of cell-created objects
+for retirement alongside the spaces to publish. Validation precedes changes.
+A successful commit unlinks their ids and consumes the submitted handles.
+Other open handles keep their mappings until closed. Reclamation can span
+later flushes.
+
+```mermaid
+flowchart LR
+  A[Old table and child] -->|one durable commit| B[New table and child, old id unlinked]
+  B -->|last handle closes| C[Walk releases blocks and record]
+```
 
 A **family** is an object and the objects cloned from a member of it.
 Its members' `relative` fields make one ring, of 2 to 16 records; an
@@ -863,9 +891,15 @@ schema written, every length of the old value checked against the old
 space's blocks, an `opt link` that lands on no value written as `None`
 and a bare one the end of the cell; the entry is put again naming the
 new space, and the two are committed in one transaction without `SYNC`
-with the start's other objects, so that a start that ends before it
-finds the old object whole. The old space stays in the store: no op
-deletes one yet.
+after all startup conversions and mappings succeed, with up to 16
+retirements per transaction.
+A refused schema leaves every entry in its previous form. A crash during
+publication leaves completed batches in the new form and the remaining
+roots in the old form for conversion. Each transaction retires its old
+spaces when their records have bit 5.
+The first rewrite of an older, unmarked space retains its allocation.
+A program reading a bound namespace takes a snapshot and leaves the
+source object under its original table.
 
 ## The source graph
 

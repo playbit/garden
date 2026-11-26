@@ -339,9 +339,10 @@
  * which SPACE_CREATE refuses: new, made by SPACE_CREATE and not yet named
  * by a COMMIT, and being deleted, found by no id and let go of once no
  * capability names it (docs/store_plan.md 13). */
-#define SYS_SPACE_SYNCED   0x1
-#define SYS_SPACE_NEW      0x2
-#define SYS_SPACE_DELETING 0x4
+#define SYS_SPACE_SYNCED    0x1
+#define SYS_SPACE_NEW       0x2
+#define SYS_SPACE_DELETING  0x4
+#define SYS_SPACE_DELETABLE 0x8 /* created by a cell with explicit retirement authority */
 /* SPACE_MAP's e (docs/kvr.md 2): the blocks at their committed revision,
  * read-only whatever the handle's rights and pinned there, each in a pool
  * unit of its own; 0 maps the live blocks. SYS_EVENT_REVISION says when
@@ -410,6 +411,8 @@
 #define SYS_SPACE_SLOTS 2048
 /* Spaces in one COMMIT: a 512-byte list of handles in the cell's RAM. */
 #define SYS_TX_SPACES_MAX 64
+/* Up to 16 unlinks fit above the smallest device's reclamation floor. */
+#define SYS_TX_DELETES_MAX 16
 /* COMMIT's slot flag: the doorbell returns after the flush, so the
  * revisions are on the drive. Without it, after the writes; the flush
  * follows (docs/m2.md 3). */
@@ -526,171 +529,145 @@
 
 /* ---- Operations ------------------------------------------------------- */
 
-#define SYS_OP_NOP   0            /* no args. result 0. The round-trip benchmark.       */
-#define SYS_OP_WRITE 1            /* a = IPA of bytes, b = length. result = bytes       */
-                                  /* written to sv's stdout, or a negative error. A     */
-                                  /* line goes out whole, at its newline.               */
-#define SYS_OP_EXIT  2            /* a = exit code. Does not return.                    */
-#define SYS_OP_CLOCK 3            /* no args. result = host CLOCK_MONOTONIC in ns.      */
-#define SYS_OP_PANIC 4            /* a = IPA of a struct sys_fault. sv prints the       */
-                                  /* record and terminates the cell. Does not return.   */
-#define SYS_OP_MEM_CREATE 5       /* a = size, a multiple of SYS_PAGE_SIZE, at     */
-                                  /* most SYS_MEMORY_SIZE_MAX. result = a Memory   */
-                                  /* handle with READ, WRITE, DUPLICATE and        */
-                                  /* TRANSFER to a zeroed object. SYS_E_FULL with  */
-                                  /* no free slot, no room in the table, past its  */
-                                  /* share of the table or of memory               */
-                                  /* (SYS_OBJECTS_SHARE, SYS_MEMORY_SIZE_MAX), or  */
-                                  /* with less memory left in the machine than the */
-                                  /* object (docs/m6.md 5, "How many cells").      */
-#define SYS_OP_MEM_MAP 6          /* a = Memory handle, b = IPA of a struct        */
-                                  /* sys_mem_info that sv fills. result = IPA of   */
-                                  /* the window the object is now visible at, with */
-                                  /* the handle's rights. Mapping a handle again   */
-                                  /* returns the same IPA.                         */
-#define SYS_OP_CHANNEL_CREATE 7   /* a = IPA of a uint64_t, b = the depth, 0 to */
-                                  /* SYS_CHANNEL_DEPTH, c = endpoint 0's rights,*/
-                                  /* d = endpoint 1's, each a nonzero subset of */
-                                  /* SEND, RECV and optional delegation rights. */
-                                  /* Returns endpoint 0 and writes 1 at a.     */
-#define SYS_OP_MSG_SEND 8         /* a = endpoint handle (SEND), b = payload   */
-                                  /* IPA, c = payload size (0..SYS_MSG_MAX),   */
-                                  /* d = IPA of sys_attachment[e] or 0, e  */
-                                  /* = their count, 0..SYS_MSG_CAPS; flags =   */
-                                  /* SYS_MSG_NOW or 0. The payload is copied   */
-                                  /* at once. Each attachment requires TRANSFER*/
-                                  /* and revokes the sender's mappings. The    */
-                                  /* receiver takes its delivered rights; the  */
-                                  /* message queues at the peer endpoint. The  */
-                                  /* handles must be distinct, valid, and      */
-                                  /* neither a nor its peer, where the message */
-                                  /* lands. result = 0 when the send completed at*/
-                                  /* once, the message's seq when it is pending*/
-                                  /* (docs/mailbox.md 3), or SYS_E_FULL,       */
-                                  /* SYS_E_CLOSED, SYS_E_RIGHTS, SYS_E_BOUNDS. */
-#define SYS_OP_WAIT 9             /* no args. result = the number of unread    */
-                                  /* events on the CQ, at least 1 but for the  */
-                                  /* one case below. The one op that does not  */
-                                  /* complete inside the doorbell: with the CQ */
-                                  /* empty the cell stops with its tail at     */
-                                  /* this slot, and when sv appends an event   */
-                                  /* it sets the result, serves the slots      */
-                                  /* after this one and resumes the cell.      */
-                                  /* SYS_E_INVALID, at once, when a MSG_RECV   */
-                                  /* of the same doorbell was refused with     */
-                                  /* other than SYS_E_CLOSED and the CQ is     */
-                                  /* empty: a pushed pull's refusal            */
-                                  /* (docs/mailbox.md 4). 0, at once, when the */
-                                  /* latest MSG_SEND before it in the same     */
-                                  /* doorbell was refused and the CQ is empty: */
-                                  /* nothing was sent, so the cell does not    */
-                                  /* wait for its answer (docs/mailbox.md 3).  */
-                                  /* The same doorbell, in both: the slots     */
-                                  /* pending at one store to it, whatever the  */
-                                  /* cell did between pushing them.            */
-#define SYS_OP_CAP_DROP 10        /* a = handle. result = 0; the slot's        */
-                                  /* generation is retired and the handle is   */
-                                  /* refused from now on, until the table goes */
-                                  /* round (SYS_HANDLE). Every mapping made    */
-                                  /* from it is removed: an access to it after */
-                                  /* that is a fault that ends the cell. An    */
-                                  /* object no capability names any more is    */
-                                  /* freed, its slot's share charged no longer. */
-#define SYS_OP_SPACE_CREATE 11    /* a = blocks, 1..SYS_SPACE_BLOCKS_MAX; b =   */
-                                  /* SYS_SPACE_SYNCED or 0; c = IPA of a       */
-                                  /* uint64_t id[2] that sv fills; d = a handle */
-                                  /* of the owner, a space, with WRITE         */
-                                  /* (docs/store_plan.md 13). result = a handle */
-                                  /* with READ and WRITE to a new space, every */
-                                  /* block zero, at generation 0, owned by the */
-                                  /* owner's and new: it exists from the first */
-                                  /* COMMIT that names it, and is deleted when */
-                                  /* no capability names it before, or at the  */
-                                  /* store's next open. SYS_E_INVALID for no   */
-                                  /* such handle, one that is no space's, or   */
-                                  /* an owner being deleted; SYS_E_RIGHTS      */
-                                  /* without WRITE.                            */
-#define SYS_OP_SPACE_OPEN 12      /* a = a handle of the owner, a space; b = id */
-                                  /* low, c = id high. result = a handle with  */
-                                  /* the owner handle's rights, or             */
-                                  /* SYS_E_INVALID when no space has that id   */
-                                  /* and when its owner is another, one answer */
-                                  /* for both, so that an id tells nothing. A  */
-                                  /* space sv made, a heap, a default store,   */
-                                  /* the boot space, has no owner and is       */
-                                  /* opened by nobody: its holders have it     */
-                                  /* from sv; a named spawn's table is owned   */
-                                  /* by its spawner's store (docs/mailbox.md   */
-                                  /* 6). a = 0 is the replicator's alone,      */
-                                  /* by id, READ and WRITE, the boot space     */
-                                  /* READ, since it watches every space        */
-                                  /* (docs/kvr.md 2); SYS_E_INVALID for anyone */
-                                  /* else.                                     */
-#define SYS_OP_SPACE_MAP 13       /* a = handle, b = first block, c = count,   */
-                                  /* d = IPA of a struct sys_space_info that   */
-                                  /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0; */
-                                  /* f = requested aligned VA in the heap or   */
-                                  /* the space slots. On success, result = f:   */
-                                  /* count consecutive blocks with the handle's */
-                                  /* rights, or read-only at the committed     */
-                                  /* revision with SNAPSHOT (docs/kvr.md 2);   */
-                                  /* SYS_E_INVALID when the handle already     */
-                                  /* maps one of the blocks or the range is    */
-                                  /* outside the space; SYS_E_BOUNDS when d is */
-                                  /* not in RAM; SYS_E_FULL when the cell has  */
-                                  /* no run of count free windows. A live map  */
-                                  /* loads nothing: a block is loaded at the   */
-                                  /* first access through its window, and the  */
-                                  /* cell ends there when the block pool has   */
-                                  /* no unit for it or the block cannot be     */
-                                  /* read: a page fails its hash, or both      */
-                                  /* copies of a node do. A SNAPSHOT map loads */
-                                  /* its blocks: SYS_E_FULL when the pool has  */
-                                  /* no unit, SYS_E_IO when a block cannot be  */
-                                  /* read.                                     */
-#define SYS_OP_SPACE_GROW 14      /* a = handle (WRITE), b = blocks to add, at */
-                                  /* least 1. result = the new block count, or */
-                                  /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX or   */
-                                  /* without room in the store for the nodes a */
-                                  /* taller tree needs.                        */
-#define SYS_OP_COMMIT 15          /* a = IPA of an int64_t handles[count],     */
-                                  /* b = count, 1..SYS_TX_SPACES_MAX; flags =  */
-                                  /* SYS_COMMIT_SYNC or 0. Every dirty block of */
-                                  /* each space becomes a revision, all in one */
-                                  /* transaction, and each new space among     */
-                                  /* them exists from now on, in the same      */
-                                  /* flush (SPACE_CREATE), its owner born      */
-                                  /* already or new among them: SYS_E_INVALID  */
-                                  /* for one whose owner is new and not among  */
-                                  /* them, or being deleted, and for a space   */
-                                  /* being deleted, before anything is written */
-                                  /* (docs/store_plan.md 13, decision 31).     */
-                                  /* result = the generation now current       */
-                                  /* (unchanged when nothing was dirty), or,   */
-                                  /* when it wrote no block and gave birth,    */
-                                  /* the generation of the flush to come that  */
-                                  /* makes the births durable, which a         */
-                                  /* COMMITTED at or past says;                */
-                                  /* SYS_E_RIGHTS when a                       */
-                                  /* handle lacks WRITE, before anything is    */
-                                  /* written; SYS_E_FULL when the store has no */
-                                  /* room for the transaction's pages and      */
-                                  /* nodes, or the spaces' dirty blocks are    */
-                                  /* more than one transaction writes, 1,024   */
-                                  /* (lib/ostore.h, OSTORE_TX_BLOCKS_MAX),     */
-                                  /* likewise before: a COMMIT of fewer of     */
-                                  /* them can succeed, since one space's are   */
-                                  /* at most that (SYS_DIRTY_SHARE); or, in a  */
-                                  /* commit that writes no block, for its new  */
-                                  /* spaces' records, those that had room made */
-                                  /* to exist (docs/store_plan.md 13). With    */
-                                  /* SYNC the transaction is on the drive when */
-                                  /* the doorbell returns; without, it is      */
-                                  /* written and the flush begins within       */
-                                  /* SYS_FLUSH_NS, after a flush being written */
-                                  /* then, or as soon as no cell can run, and  */
-                                  /* the cell gets SYS_EVENT_COMMITTED at its  */
-                                  /* end.                                      */
+#define SYS_OP_NOP   0          /* no args. result 0. The round-trip benchmark.       */
+#define SYS_OP_WRITE 1          /* a = IPA of bytes, b = length. result = bytes       */
+                                /* written to sv's stdout, or a negative error. A     */
+                                /* line goes out whole, at its newline.               */
+#define SYS_OP_EXIT  2          /* a = exit code. Does not return.                    */
+#define SYS_OP_CLOCK 3          /* no args. result = host CLOCK_MONOTONIC in ns.      */
+#define SYS_OP_PANIC 4          /* a = IPA of a struct sys_fault. sv prints the       */
+                                /* record and terminates the cell. Does not return.   */
+#define SYS_OP_MEM_CREATE 5     /* a = size, a multiple of SYS_PAGE_SIZE, at     */
+                                /* most SYS_MEMORY_SIZE_MAX. result = a Memory   */
+                                /* handle with READ, WRITE, DUPLICATE and        */
+                                /* TRANSFER to a zeroed object. SYS_E_FULL with  */
+                                /* no free slot, no room in the table, past its  */
+                                /* share of the table or of memory               */
+                                /* (SYS_OBJECTS_SHARE, SYS_MEMORY_SIZE_MAX), or  */
+                                /* with less memory left in the machine than the */
+                                /* object (docs/m6.md 5, "How many cells").      */
+#define SYS_OP_MEM_MAP 6        /* a = Memory handle, b = IPA of a struct        */
+                                /* sys_mem_info that sv fills. result = IPA of   */
+                                /* the window the object is now visible at, with */
+                                /* the handle's rights. Mapping a handle again   */
+                                /* returns the same IPA.                         */
+#define SYS_OP_CHANNEL_CREATE 7 /* a = IPA of a uint64_t, b = the depth, 0 to */
+                                /* SYS_CHANNEL_DEPTH, c = endpoint 0's rights,*/
+                                /* d = endpoint 1's, each a nonzero subset of */
+                                /* SEND, RECV and optional delegation rights. */
+                                /* Returns endpoint 0 and writes 1 at a.     */
+#define SYS_OP_MSG_SEND 8       /* a = endpoint handle (SEND), b = payload   */
+                                /* IPA, c = payload size (0..SYS_MSG_MAX),   */
+                                /* d = IPA of sys_attachment[e] or 0, e  */
+                                /* = their count, 0..SYS_MSG_CAPS; flags =   */
+                                /* SYS_MSG_NOW or 0. The payload is copied   */
+                                /* at once. Each attachment requires TRANSFER*/
+                                /* and revokes the sender's mappings. The    */
+                                /* receiver takes its delivered rights; the  */
+                                /* message queues at the peer endpoint. The  */
+                                /* handles must be distinct, valid, and      */
+                                /* neither a nor its peer, where the message */
+                                /* lands. result = 0 when the send completed at*/
+                                /* once, the message's seq when it is pending*/
+                                /* (docs/mailbox.md 3), or SYS_E_FULL,       */
+                                /* SYS_E_CLOSED, SYS_E_RIGHTS, SYS_E_BOUNDS. */
+#define SYS_OP_WAIT 9           /* no args. result = the number of unread    */
+                                /* events on the CQ, at least 1 but for the  */
+                                /* one case below. The one op that does not  */
+                                /* complete inside the doorbell: with the CQ */
+                                /* empty the cell stops with its tail at     */
+                                /* this slot, and when sv appends an event   */
+                                /* it sets the result, serves the slots      */
+                                /* after this one and resumes the cell.      */
+                                /* SYS_E_INVALID, at once, when a MSG_RECV   */
+                                /* of the same doorbell was refused with     */
+                                /* other than SYS_E_CLOSED and the CQ is     */
+                                /* empty: a pushed pull's refusal            */
+                                /* (docs/mailbox.md 4). 0, at once, when the */
+                                /* latest MSG_SEND before it in the same     */
+                                /* doorbell was refused and the CQ is empty: */
+                                /* nothing was sent, so the cell does not    */
+                                /* wait for its answer (docs/mailbox.md 3).  */
+                                /* The same doorbell, in both: the slots     */
+                                /* pending at one store to it, whatever the  */
+                                /* cell did between pushing them.            */
+#define SYS_OP_CAP_DROP 10      /* a = handle. result = 0; the slot's        */
+                                /* generation is retired and the handle is   */
+                                /* refused from now on, until the table goes */
+                                /* round (SYS_HANDLE). Every mapping made    */
+                                /* from it is removed: an access to it after */
+                                /* that is a fault that ends the cell. An    */
+                                /* object no capability names any more is    */
+                                /* freed, its slot's share charged no longer. */
+#define SYS_OP_SPACE_CREATE 11  /* a = blocks, 1..SYS_SPACE_BLOCKS_MAX; b =   */
+                                /* SYS_SPACE_SYNCED or 0; c = IPA of a       */
+                                /* uint64_t id[2] that sv fills; d = a handle */
+                                /* of the owner, a space, with WRITE         */
+                                /* (docs/store_plan.md 13). result = a handle */
+                                /* with READ and WRITE to a new space, every */
+                                /* block zero, at generation 0, owned by the */
+                                /* owner's and new: it exists from the first */
+                                /* COMMIT that names it, and is deleted when */
+                                /* no capability names it before, or at the  */
+                                /* store's next open. SYS_E_INVALID for no   */
+                                /* such handle, one that is no space's, or   */
+                                /* an owner being deleted; SYS_E_RIGHTS      */
+                                /* without WRITE.                            */
+#define SYS_OP_SPACE_OPEN 12    /* a = a handle of the owner, a space; b = id */
+                                /* low, c = id high. result = a handle with  */
+                                /* the owner handle's rights, or             */
+                                /* SYS_E_INVALID when no space has that id   */
+                                /* and when its owner is another, one answer */
+                                /* for both, so that an id tells nothing. A  */
+                                /* space sv made, a heap, a default store,   */
+                                /* the boot space, has no owner and is       */
+                                /* opened by nobody: its holders have it     */
+                                /* from sv; a named spawn's table is owned   */
+                                /* by its spawner's store (docs/mailbox.md   */
+                                /* 6). a = 0 is the replicator's alone,      */
+                                /* by id, READ and WRITE, the boot space     */
+                                /* READ, since it watches every space        */
+                                /* (docs/kvr.md 2); SYS_E_INVALID for anyone */
+                                /* else.                                     */
+#define SYS_OP_SPACE_MAP 13     /* a = handle, b = first block, c = count,   */
+                                /* d = IPA of a struct sys_space_info that   */
+                                /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0; */
+                                /* f = requested aligned VA in the heap or   */
+                                /* the space slots. On success, result = f:   */
+                                /* count consecutive blocks with the handle's */
+                                /* rights, or read-only at the committed     */
+                                /* revision with SNAPSHOT (docs/kvr.md 2);   */
+                                /* SYS_E_INVALID when the handle already     */
+                                /* maps one of the blocks or the range is    */
+                                /* outside the space; SYS_E_BOUNDS when d is */
+                                /* not in RAM; SYS_E_FULL when the cell has  */
+                                /* no run of count free windows. A live map  */
+                                /* loads nothing: a block is loaded at the   */
+                                /* first access through its window, and the  */
+                                /* cell ends there when the block pool has   */
+                                /* no unit for it or the block cannot be     */
+                                /* read: a page fails its hash, or both      */
+                                /* copies of a node do. A SNAPSHOT map loads */
+                                /* its blocks: SYS_E_FULL when the pool has  */
+                                /* no unit, SYS_E_IO when a block cannot be  */
+                                /* read.                                     */
+#define SYS_OP_SPACE_GROW 14    /* a = handle (WRITE), b = blocks to add, at */
+                                /* least 1. result = the new block count, or */
+                                /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX or   */
+                                /* without room in the store for the nodes a */
+                                /* taller tree needs.                        */
+/* COMMIT: a/b are the IPA/count of WRITE handles to publish (at most
+ * SYS_TX_SPACES_MAX), c/d those to retire (at most SYS_TX_DELETES_MAX).
+ * At least one list is nonempty. Only SYS_COMMIT_SYNC is a flag.
+ * Each retirement names a distinct SYS_SPACE_DELETABLE space outside the
+ * publish list. Success consumes those handles. Other handles keep their
+ * mappings but the retired id no longer opens. Births, dirty blocks and
+ * retirements publish in one generation. New owners must exist by then.
+ * SYS_E_INVALID for a bad handle, owner or list, SYS_E_RIGHTS without
+ * WRITE, SYS_E_BOUNDS for a list outside RAM, SYS_E_FULL for insufficient
+ * room. Refusal publishes nothing. SYNC waits for durability, otherwise
+ * COMMITTED announces it at or past the returned generation. */
+#define SYS_OP_COMMIT       15
 #define SYS_OP_DISPLAY_INFO 16    /* a = Display handle, b = IPA of a struct    */
                                   /* sys_display_info that sv fills. result = 0 */
 #define SYS_OP_DISPLAY_MAP 17     /* a = Display handle (WRITE), b = buffer, 0  */
@@ -1315,7 +1292,7 @@ struct sys_space_info {
     uint64_t blocks;     /* the space's size */
     uint64_t rights;     /* the SYS_RIGHT_* bits the mapping has */
     uint64_t generation; /* the transaction that last changed any of its blocks; 0 for none */
-    uint64_t flags;      /* SYS_SPACE_SYNCED or 0 */
+    uint64_t flags;      /* SYS_SPACE_* state at the map, including DELETING */
 };
 
 /* Written by sv at the IPA SYS_OP_TIME's a names: the time zone of the
