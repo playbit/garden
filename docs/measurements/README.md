@@ -192,7 +192,7 @@ remain measurements of the backend named in their entry.
 | a boot from the boot space, offscreen, to the gateway's pong; a restart, `ACTIVATE` to the restarted gateway's pong | 251 to 279 ms, mean 268.0; 102.5 to 122.2 ms, median 113.9 | 2026-11-13 | [boot-slot-v2](boot-slot-v2.md) |
 | init's map of the boot space and its read of a root's line, at a boot from it | 420 to 532 µs | 2026-11-13 | [boot-slot-v2](boot-slot-v2.md) |
 | the build of one app in C, `tools/build-app.sh tests/hello.c` | 129 to 139 ms | 2026-11-11 | [build-app](build-app.md) |
-| the build of one app in the app language, `tests.hello.main`; `tests.clicker.main`, 63 definitions | 143 to 155 ms; 260 to 278 ms | 2026-11-11 | [build-app](build-app.md) |
+| Mac one-app build of `tests.hello.main` and `tests.clicker.main` | Hello 263 ms median (258–275), Clicker 357 ms median (353–371), five builds each | 2026-11-26 | [G2 build port](g2-build-port.md) |
 | the compiler's tests, `lang/test.sh`, 433 runs of the compiler | 9.9 to 10.2 s | 2026-11-10 | [host-asan-start](host-asan-start.md) |
 | the source graph: `src/` imported into an empty session, `lang graph ... import`; a put of one definition, as `-O2` and with the build's compiler | 4.5 and 14.3 ms; 3.8 and 13.0 ms | 2026-11-12 | [l3c-source-graph](l3c-source-graph.md) |
 | the tree's check of `src/`, 803 definitions and 30 programs, `lang check src`; a commit of `src/` through the source graph, which is that check and its writes, as `-O2` and with the build's compiler | 56.5 and 163.5 ms; 57.7 and 172.9 ms | 2026-11-13 | [lang-frame-fields](lang-frame-fields.md) |

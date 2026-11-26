@@ -64,8 +64,10 @@ the goal's second statement, and is the last step.
 - **Before G1:** the freestanding compiler ran on `tests.clicker`'s
   source in a cell about as fast as on the Mac. G1 shipped the shim
   in `lang/cell/libc.c` and keeps the graph's work in the source cell.
-- **Before G2:** 200 KiB each way over a console port. Whether the port's
-  rate makes a build through it slower than a person will wait.
+- **Before G2:** 200 KiB each way over the raw virtio-console peer port
+  took 2.547 ms round trip (median of five boots). The existing one-app
+  builds took 263 ms for Hello and 357 ms for Clicker.
+  [Measurement and repeat command](measurements/g2-build-port.md)
 
 ## Sharing and boot from a source root
 
@@ -400,9 +402,11 @@ the result into init's cache and starts it by the SHA-256 of the binary
 bytes. Home's Run uses this same path through the agent service.
 [Mac build and run implementation](../host/macos/cli/mcp.swift)
 
-G2 gives the source cell a dedicated build port. Its note and 200 KiB
-port trial are still due. The new authority is the source cell's
-Channel to a compiler service on the Mac.
+G2 gives the source cell a dedicated build port. The new authority is
+the source cell's Channel to a compiler service on the Mac. The
+[design note](source-build.md) specifies the records, SDK inputs,
+cache lookup and the handoff to cross-binary spawn. The service and
+build on miss remain implementation work.
 
 - **Builds:** the build port in `vzrun` and its service, which runs the
   C compiler with what `make` wrote for it, `_build/app.env`, the record
