@@ -62,7 +62,7 @@ or for USB.
   the surface's `CAMetalLayer`, and one over it that takes the events.
 - **Out:** several displays, resizing `sv`'s Display with the window
   (the surface follows the window, section 2), a hardware cursor plane
-  (the compositor draws its cursor), the clipboard, audio, the Pi
+  (the compositor draws its cursor), audio, the Pi
   (whose display and USB are real), the framework's save and restore of
   the VM.
 
@@ -109,14 +109,15 @@ or for USB.
   `flagsChanged` give the Mac's virtual key codes, mapped by a table of
   the US layout's keys to `KEY_*`, the modifiers from `flagsChanged`,
   and from a press's own flags where they differ, then as the left key.
-  In a window with a Garden AP profile, Command-V follows the active Mac layout and sends
+  In a Garden window, Command-V follows the active Mac layout and sends
   the guest `KEY_V` with or without Caps Lock. Its key-up uses the code
   sent at key-down, even after a layout or modifier change. A named window
   offers both the account port (6) and the peer port (2). The supervisor
   opens the account port for the AP role in an explicit boot or a stored
   root. The development profile socket (`<name>.account`) connects only to port 6.
   The raw peer socket (`<name>.peer.sock`) connects only to port 2.
-  Only the account port handles requests for a native paste.
+  The window exposes its [clipboard](clipboard.md) on port 7. A native Paste carries
+  a one-use ticket to the focused Garden client.
   A key the table lacks is otherwise dropped and counted. The Mac's repeat of a
   held key, at the rate the person set, is sent as the record's repeat,
   value 2, for a key the guest has down; nothing in the guest repeats

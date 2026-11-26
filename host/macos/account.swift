@@ -30,50 +30,11 @@ private func profileKey() -> Data? {
     return Data(bytes)
 }
 
-// Serialize complete port records, including a paste explicitly made in the VM window.
 private let accountQueue = DispatchQueue(label: "Garden account profile")
-// The AppKit thread arms one physical Command-V. The clipboard is read only
-// when the focused Home field requests that gesture from inside the guest.
-private weak var pasteWindow: NSWindow?
-private var pasteUntil: TimeInterval = 0
-func armAccountPaste(in window: NSWindow) {
-    pasteWindow = window
-    pasteUntil = ProcessInfo.processInfo.systemUptime + 1
-}
-
-func disarmAccountPaste(in window: NSWindow?) {
-    if pasteWindow === window { pasteWindow = nil }
-}
-
-func listenForPaste(_ requests: FileHandle, write: @escaping (Data) -> Void) {
-    DispatchQueue(label: "Garden account paste requests").async {
-        while true {
-            var id = Data()
-            while id.count < 8 {
-                guard let bytes = try? requests.read(upToCount: 8 - id.count), !bytes.isEmpty else { return }
-                id.append(bytes)
-            }
-            let request = id
-            DispatchQueue.main.sync {
-                let window = pasteWindow
-                pasteWindow = nil
-                guard window?.isKeyWindow == true, ProcessInfo.processInfo.systemUptime <= pasteUntil else { return }
-                let text = NSPasteboard.general.string(forType: .string) ?? ""
-                let valid = text.utf8.count <= 254 &&
-                      text.unicodeScalars.allSatisfy({ $0.value >= 32 && !(127...159).contains($0.value) })
-                let bytes = valid ? Data(text.utf8) : Data()
-                let length = 9 + bytes.count
-                let record = Data([UInt8(length >> 8), UInt8(truncatingIfNeeded: length), 3]) + request + bytes
-                accountQueue.async { write(record) }
-            }
-        }
-    }
-}
 
 private let accountNetwork = NWPathMonitor()
 private let resolverQueue = DispatchQueue(label: "Garden relay DNS")
-func startAccountProfile(_ output: FileHandle, requests: FileHandle) {
-    listenForPaste(requests) { try? output.write(contentsOf: $0) }
+func startAccountProfile(_ output: FileHandle) {
     accountQueue.async {
         guard let key = profileKey(), let url = Bundle.main.url(forResource: "garden-ap", withExtension: "pem"),
               let pem = try? String(contentsOf: url, encoding: .ascii),

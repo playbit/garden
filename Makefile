@@ -479,6 +479,20 @@ build:
 else
 build: _build/initramfs.cpio _build/loader.cpio _build/Garden.app.ok _build/vzrun _build/garden _build/store.img _build/paste-shortcut.ok
 
+# Isolated AppKit pasteboard acceptance. The helper supplies and reads data
+# in separate processes while the production adapter serves port frames.
+.PHONY: test-clipboard-macos
+test-clipboard-macos: _build/test-clipboard-port _build/test-clipboard-native
+	@_build/test-clipboard-port _build/test-clipboard-native
+
+_build/test-clipboard-native: tests/macos/clipboard.swift
+	@mkdir -p _build
+	@swiftc -parse-as-library -warnings-as-errors $< -o $@
+
+_build/test-clipboard-port: host/macos/clipboard.swift tests/macos/clipboard-port.swift cell/clipboard.h
+	@mkdir -p _build
+	@swiftc -parse-as-library -warnings-as-errors -import-objc-header cell/clipboard.h $(filter %.swift,$^) -o $@
+
 _build/paste-shortcut.ok: host/macos/keyboard.swift tests/macos/paste-shortcut.swift
 	@mkdir -p _build
 	@swiftc -warnings-as-errors $^ -o _build/paste-shortcut
@@ -594,7 +608,7 @@ $(DAWN)/package.ok:
 # another package, one fetched before or not, vzrun is linked again against
 # that one, three seconds and no download; package.ok's time alone would
 # leave a vzrun of the other package standing.
-$(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.cc) $(wildcard host/macos/*.h) host/macos/gpuring.c cell/gpu.h deps/dawn/package $(DAWN)/package.ok Makefile
+$(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.cc) $(wildcard host/macos/*.h) host/macos/gpuring.c cell/gpu.h cell/clipboard.h deps/dawn/package $(DAWN)/package.ok Makefile
 	@echo "build $@"
 	@$(SWIFTC)
 	@mkdir -p $(GARDEN_BIN) _build/obj/vzrun
@@ -610,6 +624,19 @@ $(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.c
 	  newer=$$(grep -c "was built for newer 'macOS' version" _build/obj/vzrun/link.err); \
 	  [ "$$newer" = 0 ] || echo "Makefile: $$newer objects of the Dawn package are built for a newer macOS than $(MACOS_MIN), which the programs are built for (deps/dawn/build.sh)" >&2; \
 	  exit $$status
+
+# The clipboard VM fixture has the same window and device adapter. Only this
+# private bundle can receive test key events or see a named test pasteboard.
+_build/ClipboardTest.app.ok: _build/Garden.app.ok tests/macos/clipboard-window.swift
+	@ditto $(GARDEN_APP) _build/ClipboardTest.app
+	@swiftc -O -warnings-as-errors -target arm64-apple-macos$(MACOS_MIN) -D GARDEN_CLIPBOARD_TEST \
+	  host/macos/*.swift tests/macos/clipboard-window.swift -import-objc-header host/macos/bridge.h \
+	  _build/obj/vzrun/gpuring.o _build/obj/vzrun/dawn.o \
+	  $(DAWN)/lib/libdawn_wire.a $(DAWN)/lib/libwebgpu_dawn.a -lc++ $(DAWN_FRAMEWORKS) \
+	  -o _build/ClipboardTest.app/Contents/MacOS/GardenVM 2>_build/obj/vzrun/clipboard-test-link.err || \
+	  { cat _build/obj/vzrun/clipboard-test-link.err >&2; exit 1; }
+	@codesign --force --sign - --entitlements host/macos/Garden.entitlements _build/ClipboardTest.app
+	@touch $@
 
 # garden (docs/m6.md 7), host/macos/cli/: it needs no entitlement.
 $(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) Makefile

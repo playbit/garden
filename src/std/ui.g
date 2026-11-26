@@ -522,6 +522,7 @@ const KEYS int = 64
 
 global keycodes arr 64 u32 = arr 64 u32
 global keymods arr 64 u32 = arr 64 u32
+global keygestures arr 64 u32 = arr 64 u32
 global keyn int = 0
 
 -- The kernel's KEY_* codes a field reads, and the arrows up and down,
@@ -551,6 +552,7 @@ fn used n int = {
   for q in k..keyn {
     keycodes[q - k] = keycodes[q]
     keymods[q - k] = keymods[q]
+    keygestures[q - k] = keygestures[q]
   }
   keyn = keyn - k
 }
@@ -1406,6 +1408,7 @@ fn handle m scene.Msg = {
       if k.value != scene.KeyUp && keyn < KEYS then {
         keycodes[keyn] = k.code
         keymods[keyn] = k.modifiers
+        keygestures[keyn] = k.gesture
         keyn = keyn + 1
         changed = true
       }

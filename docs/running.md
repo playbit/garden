@@ -167,14 +167,19 @@ fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary
 ### Share a program between two Gardens
 
 The Home acceptance uses two named development profiles, an isolated AP and
-the repository SDK. It writes the published source hash to the Mac clipboard,
-replays Command-V in the focused field, and returns that clipboard value with
-the guest's paste request ID. It checks cancellation, sign-in, transfer,
-the clicked rectangle, publisher admission retry and offline replay.
+the repository SDK. By default the tests boot offscreen. A Garden cell
+publishes eager text to the session clipboard. A second cell reads back the
+author’s full base58 hash before the friend pastes it into Add by hash.
 
 ```sh
 python3 tools/sharing/test-home-share.py --host "$(ipconfig getifaddr en0)"
+python3 tools/sharing/test-home-signin.py --host "$(ipconfig getifaddr en0)"
 ```
+
+On an unlocked Mac, add `--native-clipboard` to either command to use a
+unique named AppKit pasteboard and the test Garden window’s native Paste
+responder. The real account profile and general pasteboard stay private.
+Both modes exercise the same Home fields, source service and account channel.
 
 Run the full Pong acceptance from a built checkout on an Apple silicon Mac.
 

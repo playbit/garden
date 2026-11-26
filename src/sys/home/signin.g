@@ -8,7 +8,6 @@ global committing bool = false
 global email std.ui.Field = std.ui.Field { }
 global key std.ui.Field = std.ui.Field { }
 global second bool = false
-global pasteid u64 = 0
 global pasting bool = false
 global name buffer 254 byte = buffer 254 byte
 
@@ -21,13 +20,6 @@ global command buffer 300 byte = buffer 300 byte
 fn request op byte, body str = {
   trim command
   for b in std.account.packet op generation body { push command b }
-}
-
-fn requestpaste = {
-  pasteid = u64 (clock ())
-  pasting = true
-  trim command
-  for b in std.account.packet std.account.PASTE pasteid "" { push command b }
 }
 
 fn close = {
@@ -69,15 +61,6 @@ fn reply packet str = {
     return
   }
   if packet.len < 9 then return
-  if packet[0] == std.account.PASTE then {
-    if pasting && std.account.serial packet == pasteid && dialog && !pending && name.len == 0 && packet.len <= 263 then {
-      pasting = false
-      if second then insert key packet[9..packet.len] true else insert email packet[9..packet.len] false
-      error = Clear
-      std.ui.again ()
-    }
-    return
-  }
   let serial = std.account.serial packet
   if serial != generation && serial != 0 then return
   if packet[0] == std.account.STATUS && packet.len <= 263 then {
@@ -198,7 +181,7 @@ fn view = {
     }
     if code == std.ui.KEY_ENTER then submit () else if !pending && name.len == 0 && error != Unconfirmed then {
       if available && code == 47 && std.ui.keymods[i] == std.scene.MOD_META then {
-        requestpaste ()
+        clip.requestpaste std.ui.keygestures[i]
       } else if code == 15 then {
         pasting = false
         second = !second

@@ -9,9 +9,9 @@ if [ "${1-}" = --help ]; then
   exit 0
 elif [ $# -eq 0 ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
-  exec _build/garden boot compositor=0 gateway=1 source=2 home=3 gpu=4 \
+  exec _build/garden boot compositor=0 gateway=1 source=2 home=3 gpu=4 clipboard=5 \
     _build/apps/compositor.g.bin _build/apps/gateway.bin _build/apps/source.bin \
-    _build/apps/home.g.bin _build/apps/gpu.bin
+    _build/apps/home.g.bin _build/apps/gpu.bin _build/apps/clipboard.g.bin
 fi
 
 # name=value words are sv's options (fork=<cell>, docs/m2.md 5) and go
@@ -52,7 +52,7 @@ for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
-  compositor=* | gateway=* | source=* | home=* | quic_client=*)
+  compositor=* | gateway=* | source=* | home=* | clipboard=* | quic_client=*)
     roles=1
     options="$options $arg" ;;
   peer=* | replicator=*)

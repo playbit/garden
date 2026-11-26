@@ -596,7 +596,7 @@ of the threads that name it and, when the source it shows was read
 there, for that source.
 
 A home calls `std.gateway.open` once, then selects between compositor,
-gateway and (when granted) account messages. Source requests return
+gateway and any granted account and clipboard channels. Source requests return
 `MsgSourceOut` and `MsgSourceErr` records followed by `MsgDone` with the
 status. Home pairs each reply with the oldest outstanding request.
 It handles thread requests (`std.gateway.asked`) and unsolicited events
@@ -609,8 +609,10 @@ and [the source protocol](../cell/source.h).
 ### Share a function and play a pin
 
 In Source, select a committed function and press **Share**. Home keeps the
-source hash of the displayed row. The Mac service asks the source owner to
-publish that hash, then copies its full base58 spelling to the Mac clipboard.
+source hash of the displayed row. Home asks the source owner to
+publish that hash. On success Home copies its full base58 spelling as an
+eager text item to the session clipboard. A copy failure leaves the published
+revision available and is reported separately.
 The source owner notifies Home when admission or transfer status changes.
 Share offers Retry if the connection fails while the dialog is open.
 Keep the author's Garden online while a friend fetches it.
@@ -632,10 +634,11 @@ sequenceDiagram
     participant H as Home
     participant M as Mac service
     participant S as Source owner
-    H->>M: Share selected source hash
-    M->>S: Publish exact hash
-    S-->>M: Published
-    M-->>H: Copied to Mac clipboard
+    participant C as Session clipboard
+    H->>S: Publish exact selected hash
+    S-->>H: Publication status
+    H->>C: Copy full base58 hash
+    C-->>H: Copy status
     H->>S: Check publisher admission
     H->>S: Preview pasted hash
     S-->>H: Verified local name or cache miss

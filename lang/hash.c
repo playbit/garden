@@ -94,12 +94,13 @@ static const uint8_t type_byte[TY_KIND_COUNT] = {
 /* A capability kind's byte, after cap's. */
 static uint8_t cap_byte(uint32_t kind) {
     switch (kind) {
-        case CAP_MEMORY:  return 1;
-        case CAP_CHANNEL: return 2;
-        case CAP_ANY:     return 3;
-        case CAP_DISPLAY: return 4;
-        case CAP_INPUT:   return 5;
-        default:          return 0;
+        case CAP_MEMORY:    return 1;
+        case CAP_CHANNEL:   return 2;
+        case CAP_ANY:       return 3;
+        case CAP_DISPLAY:   return 4;
+        case CAP_INPUT:     return 5;
+        case CAP_CLIPBOARD: return 8;
+        default:            return 0;
     }
 }
 

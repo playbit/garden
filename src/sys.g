@@ -12,5 +12,5 @@ type InputRecord = rec
   value i32,
   x i32,
   y i32,
-  reserved u32,
+  gesture u32,
   time u64

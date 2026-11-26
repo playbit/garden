@@ -211,14 +211,11 @@ struct agent_target {
 /* A run: the program as lang names it, "tests.clicker.main", and where,
  * a ref or a session of the source graph, each NUL-terminated. */
 struct agent_run {
-    uint32_t id;     /* the gateway's, from 1; 0 in the home's RUN */
-    uint32_t action; /* AGENT_BUILD_RUN or AGENT_SHARE_HASH */
+    uint32_t id; /* the gateway's, from 1; 0 in the home's RUN */
+    uint32_t reserved;
     char     program[128];
     char     where[72];
 };
-
-#define AGENT_BUILD_RUN  0 /* build program at where and start a compositor client */
-#define AGENT_SHARE_HASH 1 /* publish program (64 hex source hash) and copy it on the Mac */
 
 /* What became of a run, its text after it. */
 struct agent_ran {
@@ -227,7 +224,6 @@ struct agent_ran {
     uint32_t cell;     /* the cell started, for AGENT_RAN_STARTED */
     uint32_t reserved; /* 0 */
 };
-#define AGENT_RAN_SHARED  3 /* published and copied to the Mac clipboard */
 #define AGENT_RAN_STARTED 0 /* the cell runs; the text is the start's line */
 #define AGENT_RAN_FAILED \
     1 /* the text is why: the build's lines, or the push's or the start's refusal */
@@ -273,12 +269,12 @@ struct agent_rows {
 
 struct agent_start {
     uint8_t  hash[32];
-    uint32_t flags;                /* SYS_CELL_CLIENT, SYS_CELL_DISCARD, or 0 */
-    uint32_t ram_mib;              /* its slot's share of memory in MiB, for the cell and */
-                                   /* the cells spawned under it, their RAM, their Memory */
-                                   /* objects and their capability tables; 0 for the */
-                                   /* default, an eighth of the machine (cell/sys.h, */
-                                   /* struct sys_cell_start) */
+    uint32_t flags;   /* SYS_CELL_CLIENT, SYS_CELL_DISCARD, INIT_START_CLIPBOARD or 0 */
+    uint32_t ram_mib; /* its slot's share of memory in MiB, for the cell and */
+                      /* the cells spawned under it, their RAM, their Memory */
+                      /* objects and their capability tables; 0 for the */
+                      /* default, an eighth of the machine (cell/sys.h, */
+                      /* struct sys_cell_start) */
     char label[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's and default store's */
                                    /* too; NUL-terminated, no '#' */
 };

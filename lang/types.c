@@ -334,7 +334,8 @@ uint8_t type_counted(uint8_t kind) {
  * known by their words; lib.Memory is a definition of lib and no kind. */
 uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
     if (ck->u->toks[tok].qual) {
-        check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display or Input");
+        check_error(
+            ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display, Input or Clipboard");
         return TY_ERR;
     }
     if (tok_is(ck, tok, "Memory")) {
@@ -349,17 +350,21 @@ uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
     if (tok_is(ck, tok, "Display")) {
         return type_new(ck, TY_CAP, CAP_DISPLAY, 0);
     }
+    if (tok_is(ck, tok, "Clipboard"))
+        return type_new(ck, TY_CAP, CAP_CLIPBOARD, 0);
     if (tok_is(ck, tok, "Input")) {
         return type_new(ck, TY_CAP, CAP_INPUT, 0);
     }
-    check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display or Input");
+    check_error(
+        ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display, Input or Clipboard");
     return TY_ERR;
 }
 
 static uint32_t cap_of_name(struct checker* ck, uint32_t n) {
     const struct node* t = &ck->u->nodes[n];
     if (t->kind != N_TNAME) {
-        check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display or Input");
+        check_error(
+            ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display, Input or Clipboard");
         return TY_ERR;
     }
     return resolve_cap_name(ck, t->tok);
@@ -783,12 +788,13 @@ const char* type_word(uint8_t kind) {
 
 const char* cap_word(uint32_t kind) {
     switch (kind) {
-        case CAP_MEMORY:  return "Memory";
-        case CAP_CHANNEL: return "Channel";
-        case CAP_ANY:     return "Any";
-        case CAP_DISPLAY: return "Display";
-        case CAP_INPUT:   return "Input";
-        default:          return NULL;
+        case CAP_MEMORY:    return "Memory";
+        case CAP_CHANNEL:   return "Channel";
+        case CAP_ANY:       return "Any";
+        case CAP_DISPLAY:   return "Display";
+        case CAP_INPUT:     return "Input";
+        case CAP_CLIPBOARD: return "Clipboard";
+        default:            return NULL;
     }
 }
 
@@ -867,7 +873,7 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         [TY_PROG] = "prog ",     [TY_SLICE] = "slice ",
     };
     static const char* const cap_names[] = {
-        "cap Memory", "cap Channel", "cap Any", "cap Display", "cap Input"
+        "cap Memory", "cap Channel", "cap Any", "cap Display", "cap Input", "cap Clipboard"
     };
     const struct type* ty = &ck->types[t];
     if (depth > PARSE_DEPTH_MAX) {

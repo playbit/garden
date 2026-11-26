@@ -1066,7 +1066,7 @@ static int terminated(const char* field, uint32_t size) {
 static void run_pass(const uint8_t* payload) {
     struct agent_run r;
     memcpy(&r, payload, sizeof r);
-    if (port == 0 || r.action > AGENT_SHARE_HASH || !terminated(r.program, sizeof r.program)
+    if (port == 0 || r.reserved != 0 || !terminated(r.program, sizeof r.program)
         || !terminated(r.where, sizeof r.where))
     {
         done(AGENT_RUN, SYS_E_INVALID);

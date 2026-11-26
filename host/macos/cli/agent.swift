@@ -57,7 +57,6 @@
 // says its answer with garden thread say; one that does not exist is no
 // harness found; GARDEN_AGENT_LIMITS sets a run's limits shorter.
 // garden boot passes both on to vzrun, and vzrun to the service.
-import AppKit
 import Foundation
 
 let agentName = "Claude"
@@ -652,21 +651,6 @@ final class AgentService {
                 cell = r.start.cell
                 text = r.start.line
                 agentSay("run \(id): cell \(cell)")
-            case 1:
-                let hash = try parseHash(program)
-                guard at.isEmpty else { throw Failure("Share expects a source hash alone.") }
-                var diagnostics: [UInt8] = []
-                let result = try sourceRequest(c, SourceRequest(kind: SOURCE_PUBLISH, at: hashHex(hash[...])),
-                                               out: { _ in }, err: { diagnostics += $0 })
-                guard result == 0 else {
-                    throw Failure(diagnostics.isEmpty ? "Could not publish this source hash." : String(decoding: diagnostics, as: UTF8.self))
-                }
-                let board = NSPasteboard.general
-                board.clearContents()
-                guard board.setString(hashBase58(hash), forType: .string) else {
-                    throw Failure("Published, but the Mac clipboard could not be written.")
-                }
-                status = 3
             default:
                 throw Failure("Unknown Home request.")
             }

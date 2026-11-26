@@ -90,7 +90,7 @@ type Key = rec
   code u32,
   value KeyAction,
   modifiers u32,
-  reserved u32,
+  gesture u32,
   time u64
 
 -- The wheel moved a scroll group of the client's: where the compositor

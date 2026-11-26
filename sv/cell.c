@@ -5,6 +5,7 @@
 #include "sv/port.h"
 #include "sv/udp.h"
 #include "sv/cell.h"
+#include "sv/clipboard.h"
 
 #include "sv/display.h"
 #include "sv/input.h"
@@ -1124,6 +1125,9 @@ static void sends_forget(struct cell* c, uint64_t handle, uint32_t endpoint) {
  * a message or into another table, or the caller releases it. A slot's
  * two words of its kind's own are read by its kind (struct cap). */
 static void cap_detach(struct cell* c, struct cap* k) {
+    if (object_at(k->object)->kind == SYS_OBJ_CLIPBOARD) {
+        clipboard_grant_left(c, (uint64_t)cap_handle(&c->caps, k));
+    }
     holder_leave(c, k);
     cell_holder_leave(c, k);
     uint32_t kind = object_at(k->object)->kind;
@@ -1237,6 +1241,7 @@ static void cap_release(uint32_t object, uint32_t rights) {
     if ((closed & ENDPOINT_NO_RECEIVERS) != 0 && !o->discarded) {
         o->discarded = 1; /* closed for senders: nobody can ever take its queue */
         discard_list[discard_count++] = object;
+        clipboard_closed(object);
         udp_closed(object);
         port_closed(object); /* a port bound to it reads no further (sv/port.c); a send
                                 toward its end is SYS_E_CLOSED from now on, as toward
@@ -1383,6 +1388,7 @@ static void untakeable_discard(void) {
         }
         object_at(untakeable_list[i])->discarded = 1;
         discard_list[discard_count++] = untakeable_list[i];
+        clipboard_closed(untakeable_list[i]);
         udp_closed(untakeable_list[i]);
         port_closed(untakeable_list[i]);
     }
@@ -1516,6 +1522,18 @@ static void note_push(const struct message* m, uint32_t kind) {
     n->seq = m->seq;
     k->note_count++;
     deliver_and_wake(k);
+}
+
+/* A device accepted, or discarded on disconnect, the oldest pending
+ * message at its end of a channel. Device messages carry no capabilities. */
+void cell_device_complete(struct queue* q, uint32_t kind) {
+    struct message* m = queue_peek(q);
+    if (m == NULL || !m->pending || m->ncaps != 0) {
+        sv_die("bug: no pending device send to complete");
+    }
+    m->pending = 0;
+    queue_pop(q);
+    note_push(m, kind); /* queue_pop leaves the message bytes until the next push */
 }
 
 /* The oldest message at endpoint e leaves its queue into a taker, and the
@@ -1826,6 +1844,7 @@ static void deliver_one(struct cell* c) {
         "dmb ish" ::
             : "memory"); /* the entries are in memory before the head says so */
     ring->cq_head = c->cq_head;
+    clipboard_resume();
     udp_resume();
     port_resume(); /* a port's queue may have room again (docs/m6.md 2) */
 }
@@ -2115,6 +2134,9 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     uint32_t       peer = object_at(ep->object)->peer;
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     /* A port's end: the bytes go to the Mac (docs/m6.md 2). */
+    if (clipboard_peer(peer)) {
+        return n == 0 ? clipboard_send(c, s, peer, payload) : SYS_E_INVALID;
+    }
     if (udp_peer(peer)) {
         return n == 0 ? udp_send(payload, s->c) : SYS_E_INVALID;
     }
@@ -2221,7 +2243,8 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID;
     }
     if ((k->rights & SYS_RIGHT_DUPLICATE) == 0 || (s->b & ~(uint64_t)k->rights) != 0
-        || (s->b & SYS_RIGHT_WRITE) != 0 || (s->b & ~((uint64_t)SYS_RIGHT_DELEGATE)) == 0)
+        || ((s->b & SYS_RIGHT_WRITE) != 0 && object_at(k->object)->kind != SYS_OBJ_CLIPBOARD)
+        || (s->b & ~((uint64_t)SYS_RIGHT_DELEGATE)) == 0)
     {
         return SYS_E_RIGHTS;
     }
@@ -2600,7 +2623,7 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
     memcpy(records, cell_ram_at(c, s->b), s->c * sizeof records[0]); /* a copy: untrusted */
     for (uint64_t i = 0; i < s->c; i++) { /* Bound: SYS_INPUT_WRITE_MAX */
         const struct sys_input* r = &records[i];
-        if (r->reserved != 0 || r->time_ns != 0) {
+        if (r->paste_ticket != 0 || r->time_ns != 0) {
             return SYS_E_INVALID;
         }
         switch (r->kind) {
@@ -3113,6 +3136,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
             return op_panic(c, s);
         case SYS_OP_MEM_CREATE:      return op_mem_create(c, s);
         case SYS_OP_MEM_MAP:         return op_mem_map(c, s);
+        case SYS_OP_CLIPBOARD_OPEN:  return clipboard_open(c, s);
         case SYS_OP_CHANNEL_CREATE:  return op_channel_create(c, s);
         case SYS_OP_MSG_SEND:        return maps_large(c) ? op_leaving(c, s) : op_msg_send(c, s);
         case SYS_OP_MSG_RECV:        return op_msg_recv(c, s);

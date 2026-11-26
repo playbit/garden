@@ -1912,7 +1912,7 @@ fn oninput c ref Caps, r InputRecord = {
     if scalekey c r then return
     if focus.slot < 0 || home >= 0 && focus.slot != home && shownby[focus.slot] == 0 then return
     let action = if r.value == 0 then std.scene.KeyUp else if r.value == 1 then std.scene.KeyDown else std.scene.KeyRepeat
-    tellinput c focus.slot (encode std.scene.Key { kind = std.scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, time = r.time })
+    tellinput c focus.slot (encode std.scene.Key { kind = std.scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time })
     return
   }
   fail "an input record of no kind"

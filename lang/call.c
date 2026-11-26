@@ -89,7 +89,11 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
     if (tok_is(ck, tok, "cap")) {
         uint32_t k = *c;
         if (k == 0 || at(ck, k)->kind != N_NAME) {
-            check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display or Input");
+            check_error(
+                ck,
+                5,
+                "UnknownType",
+                "cap takes Memory, Channel, Any, Display, Input or Clipboard");
             return TY_ERR;
         }
         *c = at(ck, k)->next;

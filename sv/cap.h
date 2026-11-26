@@ -405,6 +405,7 @@ int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share)
 int64_t object_create_display(void);
 int64_t object_create_input(void);
 int64_t object_create_system(void);
+int64_t object_create_clipboard(void);
 /* The object for a spawned cell (docs/mailbox.md 6): its index, or SYS_E_FULL. */
 int64_t object_create_cell(
     uint32_t cell, uint64_t incarnation, uint32_t owner, struct share* share);

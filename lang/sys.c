@@ -38,6 +38,7 @@ static const struct builtin builtins[] = {
     { "displayinfo", "", SB_DISPLAYINFO }, /* displayinfo T d -> opt T: sys_display_info */
     { "displaymap", "cap Display, int -> opt view byte", SB_NONE },
     { "displaypresent", "cap Display, int -> opt int", SB_NONE }, /* the frame's number */
+    { "clipboardopen", "ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte", SB_NONE },
     { "frames", "", SB_FRAMES }, /* frames T -> rchan T: the cell's FRAME events, typed */
     { "inputs", "", SB_INPUTS }, /* inputs T -> rchan T: the cell's INPUT events, typed */
     /* bytes (lang.md 2, "The ABI, generated"; docs/lang_plan.md A6c) */
@@ -158,9 +159,10 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
     if (word_is(word, len, "cap")) {
         len = sig_word(s, &word);
         uint32_t kind =
-            word_is(word, len, "Memory")    ? CAP_MEMORY
-            : word_is(word, len, "Channel") ? CAP_CHANNEL
-            : word_is(word, len, "Display") ? CAP_DISPLAY
+            word_is(word, len, "Memory")      ? CAP_MEMORY
+            : word_is(word, len, "Channel")   ? CAP_CHANNEL
+            : word_is(word, len, "Clipboard") ? CAP_CLIPBOARD
+            : word_is(word, len, "Display")   ? CAP_DISPLAY
             : word_is(word, len, "Input")
                 ? CAP_INPUT
                 : CAP_ANY;

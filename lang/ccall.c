@@ -788,6 +788,29 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xmap(em, n, out);
         return;
     }
+    if (strcmp(bi->name, "clipboardopen") == 0) {
+        uint32_t bytes = type_new(em->ck, TY_ARR, TY_BYTE, 0);
+        uint32_t tag = msg_tag(em, bytes);
+        char     rx[CX_MAX], tx[CX_MAX], call[CX_MAX];
+        xemit(em, args, v);
+        temp_c(em, "uint64_t", "0", rx);
+        snprintf(
+            call,
+            sizeof call,
+            "hcall(SYS_OP_CLIPBOARD_OPEN, (uint64_t)*%s, (uint64_t)&%s, 0, 0, 0, 0)",
+            v,
+            rx);
+        temp_init(em, TY_INT, call, tx);
+        temp_new(em, ntype(em, n), out);
+        eline(em, "memset(&%s, 0, sizeof %s);", out, out);
+        eline(em, "if (%s > 0) {", tx);
+        em->indent++;
+        eline(em, "%s.r0.tag = %s.r1.tag = 1;", out, out);
+        eline(em, "%s.r0.v = g_chan_import((uint64_t)%s, 0, %u);", out, tx, tag);
+        eline(em, "%s.r1.v = g_chan_import(%s, 1, %u);", out, rx, tag);
+        eclose(em);
+        return;
+    }
     if (strcmp(bi->name, "displaymap") == 0) {
         xdisplaymap(em, n, out);
         return;

@@ -33,6 +33,7 @@
 #include "sv/boot.h"
 #include "sv/cap.h"
 #include "sv/cell.h"
+#include "sv/clipboard.h"
 #include "sv/display.h"
 #include "sv/gpu.h"
 #include "sv/input.h"
@@ -389,7 +390,8 @@ static void sv_holds(uint32_t endpoint) {
  * WORDS and a BINARY for each of SYS_BOOT_BINARIES_MAX cells), so a full
  * queue is a bug. */
 _Static_assert(
-    9 + SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "init's boot messages fit its boot queue");
+    10 <= SYS_CHANNEL_DEPTH && 10 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
+_Static_assert(SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "binary messages fit after the grants");
 static void sv_send_caps(
     uint32_t                       endpoint,
     const struct sys_boot_message* m,
@@ -450,10 +452,11 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=", "gateway=", "peer=", "replicator=", "gpu=",
-    "source=",     "home=",    "quic=", "quic_client="
+    "compositor=", "gateway=", "peer=", "replicator=",  "gpu=",
+    "source=",     "home=",    "quic=", "quic_client=", "clipboard="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
+_Static_assert(ROLE_WORDS * (12 + 6 + 1) < SYS_BOOT_PATH_MAX, "all role words fit");
 
 /* The boot space's object (docs/store.md, "The boot space"), which WORDS
  * carries to init with READ and WRITE. */
@@ -470,7 +473,7 @@ static uint32_t boot_space_object(void) {
 }
 
 /* WORDS: the role words of the line, each a key, a number and a space;
- * binaries, the BINARY messages after it. Bound: nine words of at most
+ * binaries, the BINARY messages after it. Bound: ten words of at most
  * 12 + 6 + 1 bytes fit SYS_BOOT_PATH_MAX. */
 static void give_words(const char** envp, uint32_t binaries) {
     struct sys_boot_message m;
@@ -483,7 +486,7 @@ static void give_words(const char** envp, uint32_t binaries) {
         if (v == NULL) {
             continue;
         }
-        (void)parse_u64(v, role_words[i]); /* a number, so that the words fit */
+        (void)parse_u64(v, role_words[i]);
         for (uint64_t k = 0; role_words[i][k] != 0; k++) {
             m.path[n++] = role_words[i][k];
         }
@@ -565,7 +568,7 @@ static void give_init(
     struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu) {
     int network =
         boot_root_slot() >= 0 ? boot_root_role("quic=", 5) : env_value(envp, "quic=") != NULL;
-    uint32_t objects = 10 + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u);
+    uint32_t objects = 11 + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u);
     if (objects_room(NULL) < objects || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
     }
@@ -595,6 +598,14 @@ static void give_init(
     sv_send(b1, &m, input_object(), SYS_RIGHT_WRITE);
     m.flags = 0;
     give_system(b1, (uint32_t)sys, network);
+    if (clipboard_probe()) {
+        int64_t clipboard = object_create_clipboard();
+        if (clipboard < 0) {
+            sv_die("no room for the clipboard");
+        }
+        m.kind = SYS_BOOT_CLIPBOARD;
+        sv_send(b1, &m, (uint32_t)clipboard, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    }
     if (agent) {
         give_port(PORT_AGENT, SYS_BOOT_AGENT);
     }
@@ -2286,7 +2297,7 @@ void sv_cell_stopped(void) {
     if (input_pending()) {
         return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
     }
-    if (port_pending() || udp_pending()) {
+    if (port_pending() || udp_pending() || clipboard_pending()) {
         return; /* a console port, a bound UDP socket or an armed timer can deliver input */
     }
     cells_count_check();
@@ -2461,6 +2472,7 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
         env_value(envp, "gateway=") != NULL,
         env_value(envp, "peer=") != NULL || env_value(envp, "replicator=") != NULL,
         env_value(envp, "gpu=") != NULL);
+    cell_offer(init_endpoint); /* grants to init's CQ before queuing binaries */
     give_binaries(argc, argv, first);
 }
 
@@ -2739,6 +2751,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
             } else if (
                 !input_readable((int64_t)events[i].data)
                 && !port_readable((int64_t)events[i].data, events[i].events)
+                && !clipboard_ready(events[i].data, events[i].events)
                 && !udp_readable(events[i].data) && !time_readable((int64_t)events[i].data))
             {
                 sv_die("bug: an event from a descriptor sv did not register");

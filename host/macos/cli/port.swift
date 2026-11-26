@@ -564,7 +564,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
     // No binary boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
-    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home=", "quic=", "quic_client="]
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home=", "quic=", "quic_client=", "clipboard="]
     if spec.binaries.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         throw Failure("a role names a cell of the line, and there is no binary: give the binaries, or none and no role")
     }
@@ -656,7 +656,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
 // The service's variables for tests, the harness's and its limits'
 // (agent.swift), as open passes them to vzrun.
 func harnessEnv() -> [String] {
-    [harnessVariable, limitsVariable].flatMap { v in ProcessInfo.processInfo.environment[v].map { ["--env", v + "=" + $0] } ?? [] }
+    [harnessVariable, limitsVariable, "GARDEN_TEST_PASTEBOARD"].flatMap { v in ProcessInfo.processInfo.environment[v].map { ["--env", v + "=" + $0] } ?? [] }
 }
 
 // open run, which launches the bundle, then the wait: for the pid file,
@@ -864,7 +864,7 @@ func cells(_ c: Connection) throws -> [CellInfo] {
     return out
 }
 
-let capKinds = ["?", "Memory", "Channel", "Space", "Display", "Input", "System", "Cell"]
+let capKinds = ["?", "Memory", "Channel", "Space", "Display", "Input", "System", "Cell", "virt clipboard"]
 
 struct CapInfo { // struct sys_inspect_cap
     let slot: UInt32
@@ -1341,13 +1341,13 @@ func ramShareValid(_ mib: UInt32) -> Bool { mib >= 2 && mib % 2 == 0 && mib <= 5
 // its default store; the cell's index comes back. A start pins nothing.
 // ramMiB is its slot's share of memory, 0 for the default (cell/agent.h,
 // struct agent_start).
-func start(_ c: Connection, hash: String, label: String, client: Bool, discard: Bool, ramMiB: UInt32 = 0) throws -> StartResult {
+func start(_ c: Connection, hash: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, ramMiB: UInt32 = 0) throws -> StartResult {
     let h = try parseHash(hash)
     let labelBytes = Array(label.utf8)
     if labelBytes.isEmpty || labelBytes.count >= BOOT_PATH_MAX || labelBytes.contains(0) {
         throw Failure("\(label): a label is 1 to \(BOOT_PATH_MAX - 1) bytes")
     }
-    let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0)
+    let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0) | (clipboard ? 8 : 0)
     let payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_START, payload)
@@ -1355,7 +1355,7 @@ func start(_ c: Connection, hash: String, label: String, client: Bool, discard: 
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
-    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
+    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot or requested clipboard port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("the binary cache's entry for \(hash) is not that binary, and was deleted: garden push it again")
     case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with a flag at byte 4 this sv does not know, is -1)")
@@ -1452,12 +1452,12 @@ struct LoadResult {
 // A push and a start under the name a boot would give the binary,
 // /garden/<path>, so that it finds the heap a boot-time run of the same
 // binary made; the cell's index comes back.
-func load(_ c: Connection, binary: String, client: Bool, discard: Bool, ramMiB: UInt32 = 0) throws -> LoadResult {
+func load(_ c: Connection, binary: String, client: Bool, discard: Bool, clipboard: Bool = false, ramMiB: UInt32 = 0) throws -> LoadResult {
     let cellName = "/garden/" + (try repoPath(binary))
     if Array(cellName.utf8).count >= BOOT_PATH_MAX { throw Failure("\(cellName): longer than a name may be") }
     let start0 = DispatchTime.now().uptimeNanoseconds
     let p = try push(c, binary: binary)
-    let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard, ramMiB: ramMiB)
+    let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard, clipboard: clipboard, ramMiB: ramMiB)
     return LoadResult(cell: s.cell, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
 }
 
@@ -1519,8 +1519,7 @@ func stop(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0) throws {
     try sendRecord(c, AGENT_STOP, target(cell, incarnation))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the stop within 5 s", lost: true) }
     if result == INIT_E_ROLE {
-        throw Failure("init refuses to stop cell \(cell): it holds a role of the root, the compositor, the gateway, the replicator, "
-            + "the GPU's cell, the source cell or the home, and what runs the system ends with the instance")
+        throw Failure("init refuses to stop cell \(cell): it holds a role of the root and ends with the instance")
     }
     if result < 0 {
         throw Failure("the stop was refused: \(result) (not a running cell, or init"
@@ -1548,8 +1547,7 @@ func pause(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0, resume: Bool)
     switch result {
     case 0, 1: return PauseResult(cell: cell, paused: !resume, changed: result == 0)
     case INIT_E_ROLE:
-        throw Failure("init refuses to \(verb) cell \(cell): it holds a role of the root, the compositor, the gateway, the replicator, "
-            + "the GPU's cell, the source cell or the home, or it is init, and what runs the system is not paused")
+        throw Failure("init refuses to \(verb) cell \(cell): it holds a role of the root")
     default:
         throw Failure("the \(verb) was refused: \(result) (not a running cell, or one being stopped"
             + (incarnation == 0 ? ")" : ", or the cell of incarnation \(incarnation) is not the one in slot \(cell) now)"))

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the Home dialog over a private guest Channel and a local QUIC relay."""
 import argparse
+from home_clipboard import Clipboard
 import importlib.util
 import os
 from pathlib import Path
@@ -16,10 +17,12 @@ adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 pong = adapter.pong
 
-def run(host):
+def run(host, native):
     os.umask(0o077)
     name = "homeauth" + secrets.token_hex(4)
     private = Path(tempfile.mkdtemp(prefix="garden-home-signin-"))
+    clipboard = Clipboard(pong.BUILD, native)
+    pong.CLI = clipboard.cli
     relay = None
     live = False
     alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -47,18 +50,17 @@ def run(host):
 
     staged = None
 
-    def boot(windowed=False):
+    def boot():
         nonlocal live
         if staged:
-            cli("boot", "background=1" if windowed else "offscreen=1", "service=0", "system=" + staged)
+            cli("boot", *clipboard.options, "service=0", "system=" + staged)
         else:
-            cli("boot", "offscreen=1", "service=0", "compositor=0", "gateway=1", "source=2", "home=3", "gpu=4",
-                "quic=5", "quic_client=6", "peer=6", *["_build/apps/" + f + ".bin" for f in
-                ("compositor.g", "gateway", "source", "home.g", "gpu", "quicprovider.g", "gardenap.g")])
+            cli("boot", *clipboard.options, "service=0", "compositor=0", "gateway=1", "source=2", "home=3", "gpu=4",
+                "quic=5", "quic_client=6", "peer=6", "clipboard=7", *["_build/apps/" + f + ".bin" for f in
+                ("compositor.g", "gateway", "source", "home.g", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g")])
         live = True
         with socket.socket(socket.AF_UNIX) as raw:
-            if windowed:
-                raw.connect(str(pong.BUILD / (name + ".peer.sock")))
+            raw.connect(str(pong.BUILD / (name + ".peer.sock")))
             subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
                             host, port, "garden.test", private / "tls.crt", unlock], check=True)
             adapter.wait_log(name, b"Garden AP profile unlocked")
@@ -81,7 +83,9 @@ def run(host):
             if matches:
                 return tuple(map(int, matches[-1 if last else 0]))
             time.sleep(.08)
-        raise RuntimeError("Home did not draw " + text)
+        failure = private / "last-tree.txt"
+        failure.write_text(tree())
+        raise RuntimeError(f"Home did not draw the expected label; tree in {failure}")
 
     def click(text, last=False):
         x, y = label(text, last)
@@ -92,19 +96,10 @@ def run(host):
         cli("input", f"key {code} down", f"key {code} up")
 
     def paste(text=None):
-        # Only the focused guest field can request this physical shortcut.
-        with socket.socket(socket.AF_UNIX) as s:
-            s.connect(str(pong.BUILD / (name + ".account")))
-            s.settimeout(2 if text is not None else .3)
+        if text is None:
             cli("input", "key 125 down", "key 47 down", "key 47 up", "key 125 up")
-            try:
-                request = s.recv(8, socket.MSG_WAITALL)
-            except socket.timeout:
-                if text is None: return
-                raise
-            assert text is not None and len(request) == 8
-            data = b'\x03' + request + text.encode()
-            s.sendall(len(data).to_bytes(2, "big") + data)
+        else:
+            clipboard.paste(name, text)
         time.sleep(.12)
 
     def form(actor, key_owner=None):
@@ -133,7 +128,7 @@ def run(host):
         staged = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "sv=_build/sv",
             "init=_build/apps/init.bin", "compositor=_build/apps/compositor.g.bin", "gateway=_build/apps/gateway.bin",
             "source=_build/apps/source.bin", "gpu=_build/apps/gpu.bin", "home=_build/apps/home.g.bin",
-            "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin")).group(1)
+            "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin")).group(1)
         cli("shot", "-f", str(private / "signed-out.png"))
         click("Sign in")
         label("Email")
@@ -246,16 +241,17 @@ def run(host):
         console = (pong.BUILD / (name + ".console")).read_bytes()
         assert not any(key.encode() in console for key in keys.values())
         halt()
-        boot(windowed=True)
+        boot()
         label("alice")
         click("Add by hash...")
         paste()  # an injected shortcut in the field cannot read the native clipboard
         console = (pong.BUILD / (name + ".console")).read_bytes()
         assert re.search(rb"vport[0-9]+p6: the peer port", console)
-        print("Windowed stored root received its profile on the dedicated account port", flush=True)
+        print("Stored root received its profile on the dedicated account port", flush=True)
         assert not any(key.encode() in console for key in keys.values())
         print("Synthetic screenshots:", private, flush=True)
     finally:
+        clipboard.close()
         if live: pong.garden("halt", name, check=False)
         if relay:
             relay.terminate()
@@ -264,4 +260,6 @@ def run(host):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
-    run(parser.parse_args().host)
+    parser.add_argument("--native-clipboard", action="store_true", help="use an unlocked Mac window and a named AppKit pasteboard")
+    args = parser.parse_args()
+    run(args.host, args.native_clipboard)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise Clicker sharing in two disposable Home profiles using the Mac SDK and test AP."""
 import argparse
+from home_clipboard import Clipboard
 import fcntl
 import importlib.util
 import os
@@ -8,7 +9,6 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import socket
 import struct
 import subprocess
 import tempfile
@@ -30,11 +30,13 @@ def base58(data):
     return "1" * (len(data) - len(data.lstrip(b"\0"))) + digits
 
 
-def run(host):
+def run(host, native):
     os.umask(0o077)
     tag = secrets.token_hex(3)
     author, friend = "shareauthor" + tag, "sharefriend" + tag
     private = Path(tempfile.mkdtemp(prefix="garden-home-share-"))
+    clipboard = Clipboard(pong.BUILD, native)
+    pong.CLI = clipboard.cli
     live = []
     relay = None
 
@@ -48,8 +50,10 @@ def run(host):
             mac = bytes.fromhex("024a" + tag + ("01" if instance == author else "02"))
             roles += ["quic=5", "quic_client=6", "peer=6", "mac=" + mac.hex(":")]
             cells += ["quicprovider.g", "gardenap.g"]
+        roles += [f"clipboard={len(cells)}"]
+        cells += ["clipboard.g"]
         live.append(instance)
-        cli(instance, "boot", "offscreen=1", *roles, *[f"_build/apps/{cell}.bin" for cell in cells])
+        cli(instance, "boot", *clipboard.options, *roles, *[f"_build/apps/{cell}.bin" for cell in cells])
 
     def halt(instance):
         cli(instance, "halt")
@@ -73,7 +77,9 @@ def run(host):
                 x, y, w, h = map(int, matches[-1])
                 return x + w // 2, y + h // 2
             time.sleep(.05)
-        raise RuntimeError(f"{instance}: no visible match for {pattern}")
+        failure = private / (instance + "-tree.txt")
+        failure.write_text(snapshot.stdout)
+        raise RuntimeError(f"{instance}: no visible match for {pattern}; tree in {failure}")
 
     visible = r' visible (\d+),(\d+) (\d+)x(\d+) color '
     def label(instance, text):
@@ -85,15 +91,7 @@ def run(host):
         time.sleep(.08)
 
     def paste(instance, value):
-        # Offscreen VMs use the same focused-field ticket as the Mac window.
-        with socket.socket(socket.AF_UNIX) as sock:
-            sock.connect(str(pong.BUILD / (instance + ".account")))
-            sock.settimeout(3)
-            cli(instance, "input", "key 125 down", "key 47 down", "key 47 up", "key 125 up")
-            request = sock.recv(8, socket.MSG_WAITALL)
-            assert len(request) == 8
-            body = b'\x03' + request + value.encode()
-            sock.sendall(len(body).to_bytes(2, "big") + body)
+        clipboard.paste(instance, value)
 
     def signin(instance, actor):
         label(instance, "Email")
@@ -156,7 +154,7 @@ def run(host):
         pong.src(author, "put", "later", "tests.clicker", text="const ON u64 = 0x3C00000000000000\n")
         pong.src(author, "commit", "later", "Change the author branch again")
         signin(author, "alice")
-        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied to the Mac clipboard\.')
+        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online')
         share_hash = base58(bytes.fromhex(root))
         short_hash = share_hash[:6] + "..."
         label(author, share_hash)
@@ -166,7 +164,7 @@ def run(host):
         assert frame.startswith("frame ") and cli(author, "tree").splitlines()[0] == frame
         print("Idle Share stayed on " + frame.split(":")[0], flush=True)
         cli(author, "shot", "-f", str(private / "author.png"))
-        raw = subprocess.check_output(["pbpaste"], text=True)
+        raw = clipboard.read_hash(author)
         assert raw == share_hash
         # A leading '1' represents a whole zero byte, including in the all-zero hash.
         for data in (bytes(32), bytes(range(32))):
@@ -229,7 +227,7 @@ def run(host):
         assert retired.read_text().splitlines() == ["denied"] * 3
         retired.unlink()
         click(author, "Retry")
-        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied to the Mac clipboard\.', timeout=30)
+        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online', timeout=30)
         print("Home reported publisher admission failure and recovered on Retry", flush=True)
         halt(author)
         halt(friend)
@@ -248,6 +246,7 @@ def run(host):
         assert pong.src(friend, "log", "main") == original
         print("Synthetic screenshots:", private)
     finally:
+        clipboard.close()
         for instance in live:
             pong.garden("halt", instance, check=False)
         if relay:
@@ -258,4 +257,6 @@ def run(host):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
-    run(parser.parse_args().host)
+    parser.add_argument("--native-clipboard", action="store_true", help="use an unlocked Mac window and a named AppKit pasteboard")
+    args = parser.parse_args()
+    run(args.host, args.native_clipboard)

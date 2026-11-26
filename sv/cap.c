@@ -713,6 +713,10 @@ int64_t object_create_display(void) {
     return object_create_own(SYS_OBJ_DISPLAY);
 }
 
+int64_t object_create_clipboard(void) {
+    return object_create_own(SYS_OBJ_CLIPBOARD);
+}
+
 int64_t object_create_system(void) {
     return object_create_own(SYS_OBJ_SYSTEM);
 }

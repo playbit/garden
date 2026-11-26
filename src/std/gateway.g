@@ -9,7 +9,8 @@ type Home = rec
   out wchan scene.Msg,
   inbox rchan scene.Msg,
   gateway opt Gateway,
-  account opt Gateway
+  account opt Gateway,
+  clipboard opt clipboard.Link
 
 -- The Channel to the gateway.
 type Gateway = rec out wchan scene.Msg, inbox rchan scene.Msg
@@ -38,13 +39,19 @@ fn open -> opt Home = {
       var first = m
       var second = try recv boot
       var home = try ends first second
-      select {
-        recv boot third => {
-          var owner = third
-          if owner.kind != u32 sys.BootClient then return None
-          if let tx = owner.send then if let rx = owner.recv then home.account = Some Gateway { out = tx, inbox = rx }
+      for i in 0..2 {
+        select {
+          recv boot next => {
+            var grant = next
+            if grant.kind != u32 sys.BootClient then return None
+            if grant.flags == 0x80000000 then {
+              if let tx = grant.gpusend then if let rx = grant.gpurecv then home.clipboard = Some clipboard.Link { out = tx, inbox = rx }
+            } else if let tx = grant.send then if let rx = grant.recv then {
+              home.account = Some Gateway { out = tx, inbox = rx }
+            }
+          }
+          default => { }
         }
-        default => { }
       }
       return Some home
     }
@@ -204,7 +211,7 @@ const TEXT_MAX int = 2616
 
 -- The source graph's operations, a request's kind, and its flags
 -- (cell/source.h), which say which fields each uses.
-type SourceOp = enum u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplace#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourceApps#21 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29
+type SourceOp = enum u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplace#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourceApps#21 | SourcePublish#22 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29
 
 const SOURCE_AFTER u32 = 1
 const SOURCE_SESSION u32 = 4
@@ -347,19 +354,16 @@ type AskRun = rec
   kind MessageKind,
   size u32,
   id u32,
-  action u32,
+  reserved u32,
   program arr 128 byte,
   where arr 72 byte
 
 -- SYS_E_FULL (cell/sys.h), as a MsgRun's MsgDone: a run is out already.
 const RUN_OUT int = -5
 
-fn run g ref Gateway, program str, where str -> bool = hostrequest g program where 0
-fn share g ref Gateway, hash str -> bool = hostrequest g hash "" 1
-
-fn hostrequest g ref Gateway, program str, where str, action u32 -> bool = {
+fn run g ref Gateway, program str, where str -> bool = {
   if program.len >= 128 || where.len >= 72 then return false
-  var a = AskRun { kind = MsgRun, size = 208, action = action }
+  var a = AskRun { kind = MsgRun, size = 208 }
   for i in 0..program.len { a.program[i] = program[i] }
   for i in 0..where.len { a.where[i] = where[i] }
   send g.out (encode a)
@@ -375,7 +379,7 @@ type Outcome = rec
   cell u32,
   reserved u32
 
-type RunStatus = enum u32 RunStarted#0 | RunFailed#1 | RunNoService#2 | RunShared#3
+type RunStatus = enum u32 RunStarted#0 | RunFailed#1 | RunNoService#2
 
 -- A Ran's text at most: one message, 4000 bytes, less a record's header and
 -- the struct (cell/agent.h, AGENT_RAN_TEXT_MAX).

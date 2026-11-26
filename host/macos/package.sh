@@ -30,7 +30,7 @@ garden=_build/garden
 bundle=_build/Garden.app
 for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/sv \
   _build/apps/init.bin _build/apps/compositor.g.bin _build/apps/gateway.bin \
-  _build/apps/source.bin _build/apps/gpu.bin _build/apps/home.g.bin \
+  _build/apps/source.bin _build/apps/gpu.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
   _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin \
   _build/app.env _build/tests/counter.g.bin; do
   [ -f "$f" ] || _err "$f: no such file (did you run make?)"
@@ -72,7 +72,7 @@ $garden src -n package import "$part/src" >/dev/null
 staged=$($garden stage -n package sv=_build/sv init=_build/apps/init.bin \
   compositor=$ref/apps/compositor.g.bin gateway=_build/apps/gateway.bin \
   source=_build/apps/source.bin gpu=_build/apps/gpu.bin home=$ref/apps/home.g.bin \
-  quic=$ref/apps/quicprovider.g.bin gardenap=$ref/apps/gardenap.g.bin)
+  quic=$ref/apps/quicprovider.g.bin gardenap=$ref/apps/gardenap.g.bin clipboard=$ref/apps/clipboard.g.bin)
 root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
 [ -n "$root" ] || _err "garden stage named no root: $staged"
 # The disk's version is its root's hash: what the app compares with the

@@ -8,9 +8,9 @@
 //   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<binary>...]
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
-//   garden load [-n <name>] [-w <seconds>] <binary> [client] [discard] [ram=<MiB>]
+//   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [discard] [ram=<MiB>]
 //   garden push [-n <name>] <binary>
-//   garden start [-n <name>] [-w <seconds>] <hash> <label> [client] [discard] [ram=<MiB>]
+//   garden start [-n <name>] [-w <seconds>] <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]
 //   garden binaries|collect [-n <name>]
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
@@ -188,23 +188,26 @@ func inputCommand(_ instance: Instance) throws {
 // cell's slot, for it and the cells spawned under it, their RAM, their
 // Memory objects and their capability tables together, where the default
 // is an eighth of the machine (cell/sys.h, struct sys_cell_start).
-func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: Bool, ramMiB: UInt32) {
+func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: Bool, clipboard: Bool, ramMiB: UInt32) {
     var client = false
     var discard = false
+    var clipboard = false
     var ramMiB: UInt32 = 0
     for a in words {
         if a == "client" {
             client = true
+        } else if a == "clipboard" {
+            clipboard = true
         } else if a == "discard" {
             discard = true
         } else if a.hasPrefix("ram=") {
             guard let n = UInt32(a.dropFirst(4)), ramShareValid(n) else { throw Failure("\(a): \(ramShareRule)") }
             ramMiB = n
         } else {
-            throw Failure("\(a): not client, discard or ram=<MiB>")
+            throw Failure("\(a): expected client, clipboard, discard or ram=<MiB>")
         }
     }
-    return (client, discard, ramMiB)
+    return (client, discard, clipboard, ramMiB)
 }
 
 // A started cell, for a client its first frame, and with -w its end if it
@@ -216,25 +219,25 @@ func followStart(_ c: Connection, cell: UInt32, client: Bool) throws {
     if watchSeconds > 0, let x = try watchExited(c, seconds: watchSeconds, cell: cell) { say("garden: " + x.line) }
 }
 
-// garden load <binary> [client] [discard] [ram=<MiB>]: a push and a start under
+// garden load <binary> [client] [clipboard] [discard] [ram=<MiB>]: a push and a start under
 // /garden/<path>: the cell's index and, for a client, its first frame.
 func loadCommand(_ instance: Instance) throws {
-    guard let path = rest.first else { throw Failure("garden load <binary> [client] [discard] [ram=<MiB>]") }
+    guard let path = rest.first else { throw Failure("garden load <binary> [client] [clipboard] [discard] [ram=<MiB>]") }
     let w = try startWords(rest.dropFirst())
     let c = try connect(instance)
     defer { close(c.fd) }
-    let r = try load(c, binary: path, client: w.client, discard: w.discard, ramMiB: w.ramMiB)
+    let r = try load(c, binary: path, client: w.client, discard: w.discard, clipboard: w.clipboard, ramMiB: w.ramMiB)
     say("garden: " + r.line)
     try followStart(c, cell: r.cell, client: w.client)
 }
 
-// garden start <hash> <label> [client] [discard] [ram=<MiB>]: a cell from the cache.
+// garden start <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]: a cell from the cache.
 func startCommand(_ instance: Instance) throws {
-    guard rest.count >= 2 else { throw Failure("garden start <hash> <label> [client] [discard] [ram=<MiB>]") }
+    guard rest.count >= 2 else { throw Failure("garden start <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]") }
     let w = try startWords(rest.dropFirst(2))
     let c = try connect(instance)
     defer { close(c.fd) }
-    let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard, ramMiB: w.ramMiB)
+    let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard, clipboard: w.clipboard, ramMiB: w.ramMiB)
     say("garden: " + r.line)
     try followStart(c, cell: r.cell, client: w.client)
 }
@@ -281,7 +284,7 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 // file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
-    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap"]
+    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard"]
     var parts: [String: String] = [:]
     for a in rest {
         guard let eq = a.firstIndex(of: "="), (["sv", "init"] + roleKeys).contains(String(a[..<eq])),

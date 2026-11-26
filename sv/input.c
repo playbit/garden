@@ -24,6 +24,7 @@
 #define WHEEL_NOTCH 40
 
 struct device {
+    uint32_t             paste_ticket; /* only a garden-input report can set it */
     int64_t              fd;
     int                  has_abs; /* a pointer: ABS_X and ABS_Y */
     int                  port; /* vzrun's input port: 8-byte records, no time (docs/vzrun.md 1) */
@@ -309,6 +310,14 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
     r.x = pointer_x;
     r.y = pointer_y;
     r.time_ns = now;
+    if (d->port && e->type == EV_MSC && e->code == MSC_SERIAL) {
+        d->paste_ticket = (uint32_t)e->value;
+        return;
+    }
+    if (d->port && e->type == EV_KEY && e->code == KEY_V && e->value == 1) {
+        r.paste_ticket = d->paste_ticket;
+    }
+    d->paste_ticket = 0; /* applies only to the immediately following V down */
     switch (e->type) {
         case EV_ABS:
             if (d->has_abs && e->code == ABS_X) {

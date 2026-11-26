@@ -3,6 +3,7 @@
 #ifndef VZRUN_BRIDGE_H
 #define VZRUN_BRIDGE_H
 
+#include "../../cell/clipboard.h"
 #include "dawn.h"
 #include "gpuring.h"
 

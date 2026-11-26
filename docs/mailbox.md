@@ -415,8 +415,9 @@ flowchart LR
 `DUPLICATE` authorizes `CAP_CLONE`. The caller chooses a subset of its
 rights including at least one object access right. A clone starts without
 mappings. Writable Memory can yield a READ clone. Memory, Space, Cell,
-Display and System keep exclusive WRITE on duplication. Channel handles
-use SEND and RECV for access. Either delegation right can be withheld
+Display and System keep exclusive WRITE on duplication. A [virtual
+clipboard](clipboard.md) permits writable clones. Channel handles use SEND
+and RECV for access. Either delegation right can be withheld
 from a clone. Separate boot grants to the same store still follow the
 single-writer convention in [M2](m2.md).
 

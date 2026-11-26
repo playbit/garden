@@ -1,14 +1,13 @@
 -- The hash belongs to this dialog. Neither a branch notification nor an
 -- account reply resolves the selected name again. A generation also keeps
 -- a late preview or transfer status out of a subsequently opened dialog.
-type Phase = enum u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Adding#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11
+type Phase = enum u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Adding#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12
 
 global phase Phase = Closed
 global hasaccount bool
 global author bool
 global localprogram bool
 global generation int
-global requestid int
 global statusowed bool
 global polling bool
 global field std.ui.Field = std.ui.Field { }
@@ -26,7 +25,6 @@ fn close = {
   signin.pasting = false
   generation = generation + 1
   phase = Closed
-  requestid = 0
   polling = false
   std.ui.letgo ()
   std.ui.again ()
@@ -90,10 +88,10 @@ fn confirmed = {
   std.ui.again ()
 }
 
-fn paste packet str = if phase == Entry && signin.pasting && std.account.serial packet == signin.pasteid then {
+fn paste text str = if phase == Entry && signin.pasting then {
   signin.pasting = false
   field = std.ui.Field { }
-  signin.insert (ref field) packet[9..packet.len] true
+  signin.insert (ref field) text true
   validate ()
 }
 
@@ -153,7 +151,10 @@ fn answer a real.Ask, result int, text str, err str = {
   }
   if !data.same a.where root then return
   if a.kind == real.AskShare && phase == Publishing then {
-    if result > 0 then requestid = result else fail "The Mac sharing service is busy or unavailable."
+    if result == 0 then {
+      phase = Copying
+      clip.copyhash = true
+    } else fail (if err.len > 0 then err else "Could not publish this revision.")
   } else if a.kind == real.AskPreview && phase == Checking then {
     if result != 0 then {
       phase = Entry
@@ -189,15 +190,7 @@ fn answer a real.Ask, result int, text str, err str = {
   }
 }
 
-fn outcome id int, status u32, text str = {
-  if phase == Publishing && id == requestid && requestid > 0 then {
-    if status == u32 std.gateway.RunShared then {
-      phase = Connecting
-      statusowed = true
-      note "Hash copied. Connecting to serve this version..."
-    } else fail (if text.len > 0 then text else "The Mac sharing service is unavailable.")
-    std.ui.again ()
-  }
+fn outcome id int, status u32 = {
   if phase == Building && id == data.runid && data.runstate == data.RunBuilding && status == u32 std.gateway.RunStarted then close ()
 }
 
@@ -243,7 +236,7 @@ fn view = {
       let code = std.ui.keycodes[i]
       let mods = std.ui.keymods[i]
       if code == 47 && mods == std.scene.MOD_META then {
-        if signin.available then signin.requestpaste () else note "Mac paste is unavailable. Type the source hash."
+        clip.requestpaste std.ui.keygestures[i]
       } else {
         signin.pasting = false
         std.ui.keycodes[0] = code
@@ -263,7 +256,8 @@ fn view = {
   if phase == Checking then std.ui.text "Checking local source..." look.BLACK
   if phase == Confirm then std.ui.para (if localprogram then "Add and play this local version?" else "Fetch and play this version from its author?") look.BLACK
   if phase == Publishing then std.ui.text "Publishing..." look.BLACK
-  if phase == Shared then std.ui.para "Hash copied to the Mac clipboard. Keep Garden online to serve this version." look.BLACK
+  if phase == Copying then std.ui.text "Published. Copying the hash..." look.BLACK
+  if phase == Shared then std.ui.para "Hash copied. Keep Garden online to serve this version." look.BLACK
   if phase == Adding then std.ui.text "Installing verified source..." look.BLACK
   if phase == Building then std.ui.text "Building and opening the installed program..." look.BLACK
   if message.len > 0 then std.ui.para message look.BLACK

@@ -8,8 +8,7 @@ messages. It speaks [garden-ap/1](protocol.md) over the
 
 ```mermaid
 flowchart LR
-  M[Mac runner] -->|Profile unlock key and requested paste| A[Garden AP cell]
-  A -->|Focused Home field paste request| M
+  M[Mac runner] -->|Profile unlock key| A[Garden AP cell]
   V[Encrypted record on guest disk] --> A
   S[Source owner and Pong codec] <-->|Local Channel| A
   A <-->|Authenticated stream| Q[QUIC cell]
@@ -128,13 +127,7 @@ sequenceDiagram
     Account-->>Home: Display identity
 ```
 
-The standalone runner delivers the unlock key on console port 6. With Home
-present, init also gives the AP cell send access to this port. Command-V
-follows keyboard focus through the compositor. An editable Home account
-field sends its 8-byte request ID back through the AP. The runner reads the
-clipboard once for a recent Command-V in the active window and returns
-the ID and up to 254 UTF-8 bytes. Home accepts the matching response while
-the original field is still editing. The key field accepts printable ASCII.
+The standalone runner delivers the unlock key on console port 6. Home reads Paste actions through the desktop clipboard service.
 A named VM keeps a network device across staged-root restarts, and init
 grants the UDP endpoint to a root that names a QUIC provider.
 In a named VM, the supervisor opens port 6 when the root names Garden AP

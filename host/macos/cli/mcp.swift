@@ -276,6 +276,7 @@ let tools: [Tool] = [
              + "runs under the same label is refused with -7, and the instance's console names that cell, which garden_stop ends "
              + "first.",
          properties: ["binary": prop("string", "the binary, " + pathsAre), "client": prop("boolean", "a client of the compositor; false by default"),
+                      "clipboard": prop("boolean", "give a program using std.clipboard.open its own session clipboard channel"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
                       "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
@@ -296,6 +297,7 @@ let tools: [Tool] = [
          properties: ["hash": prop("string", "64 hexadecimal digits, from garden_push or garden_binaries"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
                       "client": prop("boolean", "a client of the compositor; false by default"),
+                      "clipboard": prop("boolean", "give a program using std.clipboard.open its own session clipboard channel"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
                       "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
@@ -346,6 +348,7 @@ let tools: [Tool] = [
                       "replicator": prop("string", "the replicator's binary or hash"),
                       "quic": prop("string", "the QUIC provider binary or hash"),
                       "gardenap": prop("string", "the Garden AP client binary or hash"),
+                      "clipboard": prop("string", "the session clipboard binary or hash"),
                       "source": prop("string", "the source cell's binary or hash"),
                       "gpu": prop("string", "the GPU cell's binary or hash"),
                       "home": prop("string", "the home's binary or hash; it needs a compositor")],
@@ -644,7 +647,7 @@ func programBinary(_ program: String, systemMain: (String) throws -> Bool) throw
     let path = namespace.joined(separator: "/")
     if namespace.count > 1 {
         let leaf = namespace.dropFirst().joined(separator: "/")
-        let boot = ["home": "home", "compositor": "compositor", "ap": "gardenap", "quic": "quicprovider"]
+        let boot = ["home": "home", "compositor": "compositor", "ap": "gardenap", "quic": "quicprovider", "clipboard": "clipboard"]
         switch namespace.first {
         case "sys":
             if let installed = boot[leaf] { return "apps/" + installed + ".g.bin" }
@@ -840,8 +843,6 @@ func cellJSON(_ c: CellInfo) -> [String: Any] {
 
 func capJSON(_ c: CapInfo) -> [String: Any] {
     var out: [String: Any] = ["slot": Int(c.slot), "kind": c.kindName, "rights": rightsName(c.rights), "object": Int(c.object), "holds": Int(c.holds)]
-    if c.loan == 1 { out["loan"] = "lent" }
-    if c.loan == 2 { out["loan"] = "borrowed" }
     switch c.kind {
     case 1:
         out["bytes"] = Int(c.size)
@@ -1119,7 +1120,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let c = try connection(try a.instance)
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let client = try a.bool("client") ?? false
-        let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, ramMiB: try ramMiB(a))
+        let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
                                structured: started(c, r.cell, r.name, ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)]))
     case "garden_push":
@@ -1131,7 +1132,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let hash = try a.string("hash") else { throw RPCError(-32602, "hash: 64 hexadecimal digits") }
         guard let label = try a.string("label") else { throw RPCError(-32602, "label: the cell's name") }
         let client = try a.bool("client") ?? false
-        let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, ramMiB: try ramMiB(a))
+        let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
                                structured: started(c, r.cell, r.label, ["cell": Int(r.cell), "label": r.label, "us": Int(r.us)]))
     case "garden_binaries":
@@ -1169,7 +1170,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw RPCError(-32602, "sv, init and gateway")
         }
         var roles: [(key: String, binary: String)] = []
-        for k in ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
+        for k in ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
         let r = try stage(try connection(try a.instance), sv: sv, initBinary: initBinary, roles: roles)
         return ToolResult(lines: r.trial.lines + ["staged the root \(r.trial.root) in \(r.us) us"], structured: ["root": r.trial.root])
     case "garden_src":

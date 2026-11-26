@@ -64,7 +64,7 @@ fn save candidate ref Candidate = {
 }
 
 -- Acknowledge durable changes to Home before waiting for a sharing session to wake.
-fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, paste wchan arr byte = {
+fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte = {
   let out, results = channel Candidate 1
   var job = HomeWork { }
   var serial = u64 0
@@ -76,9 +76,7 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
         if command.len >= 9 then {
           let generation = std.account.serial command
           let op = command[0]
-          if op == std.account.PASTE && command.len == 9 then {
-            let sent = send paste (copy command[1..9])
-          } else if op == std.account.BEGIN && generation > serial then {
+          if op == std.account.BEGIN && generation > serial then {
             serial = generation
             pending = true
             job.worker = None

@@ -19,15 +19,21 @@ fn main = {
     data.machines[0] = data.Machine { here = true }
     data.add (ref data.machines[0].name) "This instance"
     data.nmachines = 1
+    let cliptx, cliprx = channel arr byte
+    var clipport = std.clipboard.Link { out = cliptx, inbox = cliprx }
+    if let endpoint = h.clipboard then {
+      clipport = endpoint
+      clip.available = true
+    }
     if let a = h.account then {
       var owner = a
       sharing.hasaccount = true
       let tx, rx = channel std.scene.Msg
       let watch = go accountreplies (clone owner.inbox) tx
-      serve (ref w) (ref g) (clone owner.out) rx
+      serve (ref w) (ref g) (clone owner.out) rx (ref clipport)
     }
     let idle, unused = channel std.scene.Msg
-    serve (ref w) (ref g) idle unused
+    serve (ref w) (ref g) idle unused (ref clipport)
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
   data.begin ()
@@ -53,7 +59,7 @@ fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
 -- The loop with a gateway: the requests that wait sent, then the window
 -- described when it is due, else the next message, the compositor's or
 -- the gateway's, whichever comes first.
-fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg = {
+fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, clipboard ref std.clipboard.Link = {
   var frames = 0
   loop {
     if signin.command.len > 0 then {
@@ -62,6 +68,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
       trim signin.command
       if !sent then signin.disconnected ()
     }
+    clip.pump clipboard
     sharing.advance ()
     real.pump g
     if std.ui.due () then {
@@ -73,9 +80,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
       select {
         recv w.inbox m => std.ui.handle m
         recv g.inbox a => real.take g a
-        recv inbox reply => {
-          if !signin.dialog && reply.len >= 9 && reply[0] == std.account.PASTE then sharing.paste reply else signin.reply reply
-        }
+        recv inbox reply => signin.reply reply
+        recv clipboard.inbox packet => clip.reply clipboard packet
       }
     }
   }

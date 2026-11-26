@@ -137,7 +137,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskMains then return std.gateway.find g where "main"
   if kind == AskDiff || kind == AskCompare then return std.gateway.diff g where other
   if kind == AskMerge then return std.gateway.source g std.gateway.SourceMerge 0 "" where "" other ""
-  if kind == AskShare then return std.gateway.share g where
+  if kind == AskShare then return std.gateway.source g std.gateway.SourcePublish 0 "" where "" "" ""
   if kind == AskAdd then return std.gateway.source g std.gateway.SourceAdd 0 "" where "" "" ""
   if kind == AskStatus then return std.gateway.source g std.gateway.SourceStatus 0 "" where "" "" ""
   if kind == AskPreview then return std.gateway.source g std.gateway.SourcePreview 0 "" where "" "" ""
@@ -209,7 +209,7 @@ fn told t std.gateway.Told = match t {
   std.gateway.ShareChanged => sharing.statusowed = true
   std.gateway.Source where => data.touched where
   std.gateway.Ran q text => {
-    sharing.outcome (int q.id) q.status text
+    sharing.outcome (int q.id) q.status
     data.ran (int q.id) q.status (int q.cell) text
   }
 }
@@ -463,7 +463,7 @@ fn capability c std.gateway.Cap = {
 }
 
 -- An object's kind in a word (cell/sys.h, SYS_OBJ_*).
-fn objectkind k u32 -> str = if k == 1 then "Memory" else if k == 2 then "Channel" else if k == 3 then "Space" else if k == 4 then "Display" else if k == 5 then "Input" else if k == 6 then "System" else if k == 7 then "Cell" else "?"
+fn objectkind k u32 -> str = if k == 1 then "Memory" else if k == 2 then "Channel" else if k == 3 then "Space" else if k == 4 then "Display" else if k == 5 then "Input" else if k == 6 then "System" else if k == 7 then "Cell" else if k == 8 then "virt clipboard" else "?"
 
 -- Rights in words (cell/sys.h, SYS_RIGHT_*): "Read + Write".
 fn rights t ref buffer 64 byte, r u32 = {

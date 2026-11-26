@@ -315,13 +315,13 @@ struct scene_msg_pointer { /* 40 bytes */
 #define SCENE_MOD_ALT   4
 #define SCENE_MOD_META  8
 
-struct scene_msg_key {  /* 32 bytes */
-    uint32_t kind;      /* SCENE_MSG_KEY */
-    uint32_t node;      /* the focus */
-    uint32_t code;      /* the kernel's KEY_* */
-    uint32_t value;     /* 1 down, 0 up, 2 repeat */
-    uint32_t modifiers; /* SCENE_MOD_* */
-    uint32_t reserved;
+struct scene_msg_key {     /* 32 bytes */
+    uint32_t kind;         /* SCENE_MSG_KEY */
+    uint32_t node;         /* the focus */
+    uint32_t code;         /* the kernel's KEY_* */
+    uint32_t value;        /* 1 down, 0 up, 2 repeat */
+    uint32_t modifiers;    /* SCENE_MOD_* */
+    uint32_t paste_ticket; /* native clipboard ticket, delivered to the focus with its key */
     uint64_t time_ns;
 };
 

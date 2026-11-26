@@ -161,7 +161,7 @@ var networkMAC: VZMACAddress?
 var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
 var accountPath: String? = nil // named development profile socket, physically separate from peer links
-var nativeAccountPaste = standalone != nil // updated on the AppKit thread for a named window
+var clipboard: ClipboardPort? // belongs to this window and instance
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
 var wgpuNull = false // wgpu=null: every stream of the ring on Dawn's Null backend (docs/m7.md 6)
 var pauseSeconds: Double? = nil // pause=<seconds>: the VM paused that long, three seconds in
@@ -361,21 +361,31 @@ do {
         consoleDevice.ports[1] = port
     }
     if let path = peerPath {
-        let bridge = PortBridge(label: "peer", path: path, accountPaste: false)
+        let bridge = PortBridge(label: "peer", path: path)
         peer = bridge
         consoleDevice.ports[2] = bridge.port("garden-peer")
     }
     if standalone != nil {
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-account"
-        let input = Pipe(), requests = Pipe()
+        let input = Pipe()
         port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: input.fileHandleForReading,
-                                                           fileHandleForWriting: requests.fileHandleForWriting)
+                                                           fileHandleForWriting: nil)
         consoleDevice.ports[6] = port
-        startAccountProfile(input.fileHandleForWriting, requests: requests.fileHandleForReading)
+        startAccountProfile(input.fileHandleForWriting)
     } else if let path = accountPath {
-        let bridge = PortBridge(label: "account", path: path, accountPaste: displaySize != nil)
+        let bridge = PortBridge(label: "account", path: path)
         consoleDevice.ports[6] = bridge.port("garden-account")
+    }
+    if displaySize != nil {
+        #if GARDEN_CLIPBOARD_TEST
+        let board = testClipboardBoard()
+        #else
+        let board = NSPasteboard.general
+        #endif
+        let bridge = ClipboardPort(pasteboard: board)
+        clipboard = bridge
+        consoleDevice.ports[7] = bridge.port()
     }
     if let g = gpuPort {
         consoleDevice.ports[3] = g.port() // /dev/vport<n>p3 (docs/m7.md 3)
@@ -393,6 +403,7 @@ do {
 // The input port's records: evdev's shape without its time, 8 bytes each
 // (docs/vzrun.md 1); a report is some of them and an EV_SYN.
 let EV_SYN: UInt16 = 0, EV_KEY: UInt16 = 1, EV_REL: UInt16 = 2, EV_ABS: UInt16 = 3
+let EV_MSC: UInt16 = 4, MSC_SERIAL: UInt16 = 0 // sv/input_abi.h
 let BTN_LEFT: UInt16 = 0x110, BTN_RIGHT: UInt16 = 0x111, BTN_MIDDLE: UInt16 = 0x112
 let REL_HWHEEL: UInt16 = 6, REL_WHEEL: UInt16 = 8
 let ABS_X: UInt16 = 0, ABS_Y: UInt16 = 1
@@ -423,7 +434,7 @@ final class PortBridge {
         return port
     }
 
-    init(label: String, path: String, accountPaste: Bool) {
+    init(label: String, path: String) {
         self.label = label
         signal(SIGPIPE, SIG_IGN) // a connection gone is a write error, not the end of vzrun
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -462,12 +473,6 @@ final class PortBridge {
                 close(c)
             }
         }.start()
-        if accountPaste {
-            listenForPaste(fromGuest.fileHandleForReading) { [self] record in
-                inputLock.withLock { try? toGuest.fileHandleForWriting.write(contentsOf: record) }
-            }
-            return
-        }
         Thread { [self] in
             var buf = [UInt8](repeating: 0, count: 65536)
             while true { // the guest's bytes to the connection, once there is one
@@ -490,12 +495,7 @@ final class PortBridge {
 
     // The connection's bytes to the guest as they come, until it closes:
     // the peer port's, whose framing is the cells' own (docs/kvts.md 5).
-    // A development profile and a window paste share one framed input stream.
-    // A connection can write its provisioning record in several chunks.
-    let inputLock = NSLock()
     func copy(_ c: Int32, to guest: Int32) {
-        inputLock.lock()
-        defer { inputLock.unlock() }
         var buf = [UInt8](repeating: 0, count: 65536)
         while true { // Bound: the connection's bytes
             let n = read(c, &buf, buf.count)
@@ -1036,18 +1036,19 @@ final class EventView: NSView {
         if hpixels != 0 { record(EV_REL, REL_HWHEEL, Int32(hpixels)) }
         syn()
     }
-    func key(_ event: NSEvent, paste: Bool = false) {
+    func key(_ event: NSEvent, paste: Bool = false, ticket: UInt32 = 0) {
         guard let (code, value) = keys.update(event, paste: paste) else { return }
         if event.type == .keyDown && !event.isARepeat {
             modifiers(event.modifierFlags, key: event.keyCode)
         }
+        if ticket != 0 { record(EV_MSC, MSC_SERIAL, Int32(bitPattern: ticket)) }
         record(EV_KEY, code, value)
         syn()
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if nativeAccountPaste, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
-            armAccountPaste(in: window)
-            key(event, paste: true) // the compositor delivers the logical shortcut to the focused guest
+        if let clipboard, let window, window.isKeyWindow, GuestKeys.isPaste(event) {
+            let ticket = event.isARepeat ? 0 : clipboard.arm(in: window)
+            key(event, paste: true, ticket: ticket) // the compositor delivers the logical shortcut to the focused guest
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -1102,7 +1103,7 @@ final class EventView: NSView {
     }
     @objc func released(_ notification: Notification) {
         hide(false) // the Mac's pointer is the person's again
-        disarmAccountPaste(in: window)
+        clipboard?.disarm()
         for code in keys.releaseAll().union(modifierKey.values).sorted() { // Bound: the keys of a keyboard
             record(EV_KEY, code, 0)
             syn()
@@ -1215,17 +1216,8 @@ let terminator = Terminator()
 // Virtualization delivers its delegate calls on the VM queue. Window state,
 // alerts and the end of a run belong to the main queue.
 final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceDelegate {
-    func consoleDevice(_ consoleDevice: VZVirtioConsoleDevice, didOpen port: VZVirtioConsolePort) {
-        if port.name == "garden-account" { DispatchQueue.main.async { nativeAccountPaste = true } }
-    }
-
     func consoleDevice(_ consoleDevice: VZVirtioConsoleDevice, didClose port: VZVirtioConsolePort) {
-        if port.name == "garden-account" {
-            DispatchQueue.main.async {
-                nativeAccountPaste = false
-                disarmAccountPaste(in: eventView?.window)
-            }
-        }
+        if port.name == "garden-clipboard" { clipboard?.reset() }
     }
 
     func guestDidStop(_ vm: VZVirtualMachine) {
@@ -1468,6 +1460,9 @@ if let size = displaySize {
         app.activate(ignoringOtherApps: true)
     }
     window.makeFirstResponder(events)
+    #if GARDEN_CLIPBOARD_TEST
+    testClipboardKeyboard(window)
+    #endif
     surface.startTicks(of: window, hz: screenHz)
     if fullscreen {
         // Asked for once the application's run loop turns, and the VM

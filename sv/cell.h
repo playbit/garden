@@ -436,4 +436,7 @@ void cell_deliver(struct cell* c);
  * the lock. */
 void cell_offer(uint32_t endpoint);
 
+/* Complete the oldest pending send on a device channel. */
+void cell_device_complete(struct queue* q, uint32_t kind);
+
 #endif /* SV_CELL_H */

@@ -225,6 +225,8 @@
 #define SYS_OBJ_CELL \
     7 /* a cell SPAWN started: WRITE and TRANSFER, whose drop ends the cell (docs/mailbox.md 6) */
 
+#define SYS_OBJ_CLIPBOARD 8 /* host clipboard bridge offered to the root */
+
 #define SYS_RIGHT_READ  0x1 /* Memory, space: the cell may read the pages */
 #define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write the pages */
 #define SYS_RIGHT_SEND  0x4 /* Channel endpoint: the cell may MSG_SEND on it */
@@ -885,6 +887,10 @@
  * backing unit boundary or when only part of it fits the available quota. */
 #define SYS_OP_STACK_MAP      32
 #define SYS_STACK_GRANT_PAGES 256 /* at most 1 MiB at a time */
+/* a = Clipboard, b = writable uint64_t in cell RAM. Open one session,
+ * returning its SEND handle and writing its RECV handle at b. Each handle
+ * inherits only the Clipboard's delegation rights. */
+#define SYS_OP_CLIPBOARD_OPEN 34
 /* Cryptographic entropy. a = the UDP Channel (SEND), b = output IPA, c =
  * 1..SYS_RANDOM_MAX bytes, d..f = 0. Returns 0 after filling every byte. */
 #define SYS_OP_RANDOM  33
@@ -1023,12 +1029,9 @@
  * its place on the line, code its size in bytes, path its path, and a
  * Memory object holding it, READ, for CELL_START. */
 #define SYS_BOOT_BINARY 12
-/* The most BINARY messages a line gives init, which is the most binaries a
- * line has beside init's: sv puts every boot message of init's into one
- * queue of SYS_CHANNEL_DEPTH, 16, before init runs, and at most nine are
- * of the other kinds (DISPLAY, INPUT twice, SYSTEM, AGENT, PEER, GPU_RING,
- * GPU and WORDS), which leaves seven. */
-#define SYS_BOOT_BINARIES_MAX 7
+/* Init takes its root grants into its CQ before sv queues the binary
+ * messages. Eight binary slots accommodate the desktop's clipboard and AP. */
+#define SYS_BOOT_BINARIES_MAX 8
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
  * records are cell/init.h's: the starts, stops and halts the agent asks for. */
 #define SYS_BOOT_INIT 13
@@ -1058,18 +1061,21 @@
  * GPU's cell holds the other end, from a CLIENT message that names the
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
-#define SYS_BOOT_GPU_CELL 17
-#define SYS_UDP_DATAGRAM  1
-#define SYS_UDP_TIMER     2
-#define SYS_UDP_MAX       1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
+#define SYS_BOOT_CLIPBOARD 18 /* untagged capability for init, when a host offers a clipboard */
+#define SYS_BOOT_GPU_CELL  17
+#define SYS_UDP_DATAGRAM   1
+#define SYS_UDP_TIMER      2
+#define SYS_UDP_MAX        1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
 #define SYS_BOOT_DISPLAY_GPU  2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
 #define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang STARTED */
-#define SYS_BOOT_INPUT_WRITE  1 /* INPUT: the capability has WRITE, not READ */
-#define SYS_BOOT_WORDS_ROOT   1 /* WORDS: a boot from the boot space; cell is the slot */
+#define SYS_BOOT_CLIENT_CLIPBOARD \
+    (1u << 31)                 /* CLIENT to Home: its private clipboard service channel */
+#define SYS_BOOT_INPUT_WRITE 1 /* INPUT: the capability has WRITE, not READ */
+#define SYS_BOOT_WORDS_ROOT  1 /* WORDS: a boot from the boot space; cell is the slot */
 
 /* ---- The boot space (docs/store.md, "The boot space") -------------------
  *
@@ -1384,7 +1390,8 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
         if (n != 2) {
             return -1;
         }
-        if (m->kind == SYS_BOOT_CLIENT) {
+        /* The byte-stream pair also carries the desktop clipboard channel. */
+        if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD) {
             m->send.tag = 1;
             m->recv.tag = 1;
         } else {
@@ -1455,9 +1462,9 @@ struct sys_input { /* 32 bytes */
     uint32_t kind;
     uint32_t code;
     int32_t  value;
-    int32_t  x, y; /* the pointer, in the display's pixels, with every record */
-    uint32_t reserved;
-    uint64_t time_ns; /* when sv read it, CLOCK_MONOTONIC */
+    int32_t  x, y;         /* the pointer, in the display's pixels, with every record */
+    uint32_t paste_ticket; /* one physical Paste, from the input port only; 0 otherwise */
+    uint64_t time_ns;      /* when sv read it, CLOCK_MONOTONIC */
 };
 
     /* What INSPECT writes (docs/m6.md 6). */

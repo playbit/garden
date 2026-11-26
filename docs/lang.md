@@ -509,6 +509,7 @@ are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-c
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
 | `displayinfo T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
+| `clipboardopen (ref device)` | `opt wchan arr byte, opt rchan arr byte` | Open one binary protocol session on a `cap Clipboard`. Both directional ends inherit the grant’s delegation rights. On refusal both are `None`. |
 | `displaymap d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
 | `displaypresent d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
@@ -667,7 +668,7 @@ cell may be variable-size. Crossing a cell boundary imposes further rules.
 |---|---|
 | Fixed-size message | Naturally aligned C layout. A handle is an eight-byte slot at a statically known offset. Handles may occur in records, counted arrays and optional slots. They cannot occur within a variant, uncounted array, buffer or packed payload. |
 | Variable-size cross-cell message | `arr T` with fixed-size, handle-free elements. The payload is the elements alone. Its byte length determines the count. A C byte payload is `arr byte`. Other variable-size types cannot cross (`E029`). |
-| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
+| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
 | Encoded or stored bytes | Flat and handle-free. `decode` and `store` require a fixed-size type. A byte sequence carries no capability rights. |
 
 The compiler describes each handle’s offset and kind. Sending moves present

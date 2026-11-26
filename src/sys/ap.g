@@ -8,8 +8,7 @@ type Boot = rec
   source opt rchan arr byte,
   profile opt rchan arr byte,
   tohome opt wchan arr byte,
-  home opt rchan arr byte,
-  paste opt wchan arr byte
+  home opt rchan arr byte
 
 type Profile = rec
   ip arr 4 byte,
@@ -362,22 +361,14 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
   }
 }
 
-fn unlock provision rchan arr byte, out wchan opt Profile, home opt wchan arr byte, recover bool = {
+fn unlock provision rchan arr byte, out wchan opt Profile, recover bool = {
   var closed = false
-  var paste = HomeWork { paste = home }
   var carry = buffer 8000 byte
   var ready = false
   while !closed {
     if let record = portrecord (clone provision) closed carry then {
       if ready then {
-        if record[2] == 2 && record.len == 7 then {
-          for i in 0..4 { active.ip[i] = record[3 + i] }
-        } else if record[2] == 3 && record.len >= 11 && record.len <= 265 then {
-          if let tx = paste.paste then {
-            let sent = send tx (std.account.packet std.account.PASTE (std.account.serial record[2..11]) record[11..record.len])
-            if sent then paste.paste = Some tx
-          }
-        }
+        if record[2] == 2 && record.len == 7 then { for i in 0..4 { active.ip[i] = record[3 + i] } }
       } else if let unlocked = profile record recover then {
         active = unlocked
         ready = send out (Some unlocked)
@@ -403,12 +394,11 @@ fn main = {
   var h = HomeWork { }
   var recover = false
   let notifyhome, records = channel arr byte
-  if let out = boot.tohome then if let commands = boot.home then if let pasteout = boot.paste then {
+  if let out = boot.tohome then if let commands = boot.home then {
     recover = true
-    h.paste = Some (clone notifyhome)
-    h.worker = Some (go homes channelin records std.quic.Service { clone q.out } commands out (clone queue) pasteout)
+    h.worker = Some (go homes channelin records std.quic.Service { clone q.out } commands out (clone queue))
   }
-  let unlocking = go unlock (try setup) offer h.paste recover
+  let unlocking = go unlock (try setup) offer recover
   var t = Transfer { }
   var ready = false
   while !ready {
@@ -454,8 +444,8 @@ fn main = {
   }
 }
 
-fn homeaccount q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, paste wchan arr byte -> int = {
-  account.serve q rx tx wake paste
+fn homeaccount q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte -> int = {
+  account.serve q rx tx wake
   0
 }
 
@@ -473,11 +463,11 @@ fn status -> arr byte = {
 
 -- The profile port and sharing session outlive the desktop. Dropping the
 -- old worker cancels pending account operations before accepting a new Home.
-fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, input rchan arr byte, output wchan arr byte, wake wchan arr byte, paste wchan arr byte -> int = {
+fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, input rchan arr byte, output wchan arr byte, wake wchan arr byte -> int = {
   var dest = output
   var job = HomeWork { }
   var ready = false
-  job.worker = Some (go homeaccount std.quic.Service { clone q.out } input (clone dest) (clone wake) (clone paste))
+  job.worker = Some (go homeaccount std.quic.Service { clone q.out } input (clone dest) (clone wake))
   loop {
     select {
       recv bindings grant => {
@@ -485,7 +475,7 @@ fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, input 
         if let tx = next.tohome then if let rx = next.home then {
           job.worker = None
           dest = tx
-          job.worker = Some (go homeaccount std.quic.Service { clone q.out } rx (clone dest) (clone wake) (clone paste))
+          job.worker = Some (go homeaccount std.quic.Service { clone q.out } rx (clone dest) (clone wake))
           if ready then { let sent = send dest (status ()) }
         }
       }
@@ -502,4 +492,4 @@ fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, input 
   0
 }
 
-type HomeWork = rec paste opt wchan arr byte, worker opt task int
+type HomeWork = rec worker opt task int

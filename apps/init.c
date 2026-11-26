@@ -42,8 +42,9 @@
 #include <stdbool.h>
 
 #include "cell/cell.h"
-#include "cell/gpu.h"
+#include "cell/clipboard.h"
 #include "cell/init.h"
+#include "cell/gpu.h"
 #include "cell/quic.h"
 #include "cell/source.h"
 
@@ -102,7 +103,9 @@ static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs
 static int64_t       compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
-static int64_t       home_account; /* Private Channel to the AP client. */
+static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
+static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
+static int64_t       home_account;                        /* Private Channel to the AP client. */
 static int64_t       quic = NONE, quic_client = NONE;
 static int           ap_client;
 static int64_t       ap_source;          /* local end of the codec channel for a Garden AP client */
@@ -110,24 +113,20 @@ static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) *
 static int64_t       home_cell = NONE;   /* the home, home=: the compositor's client that is on */
                                          /* screen when nothing else is (start_home) */
 static int64_t source_end;               /* the gateway's end of the source cell's Channel */
-static int64_t home_gateway;             /* the home's end of its Channel to the gateway,
-                                            until it is */
-                                         /* sent (start_gateway, start_home) */
-#define ROLES                                                                  \
-    8 /* compositor, gateway, peer, replicator, gpu, source, quic, quic_client \
-       */
+static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
+                             /* sent (start_gateway, start_home) */
+#define ROLES 9 /* compositor, gateway, peer, replicator, gpu, source, quic, quic_client */
 static int64_t to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                   /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
  * them, each until it is sent (gpu_clients, start_compositor, start_gpu). */
-static int64_t  compositor_gpu, gpu_compositor;
-static int64_t  requests; /* init's end of INIT, SEND and RECV */
-static int64_t  tree, tree_read;
-static int64_t  boot_space; /* with WORDS: the boot space, READ and WRITE */
-static int      root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
-static uint32_t root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
-static int64_t  client_boot[SYS_BOOT_BINARIES_MAX]; /* a boot client's end, until
-                                                       it starts */
+static int64_t     compositor_gpu, gpu_compositor;
+static int64_t     requests; /* init's end of INIT, SEND and RECV */
+static int64_t     tree, tree_read;
+static int64_t     boot_space; /* with WORDS: the boot space, READ and WRITE */
+static int         root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
+static uint32_t    root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
+static int64_t     client_boot[SYS_BOOT_BINARIES_MAX]; /* a boot client's end, until it starts */
 static struct cell cells[INIT_CELLS_MAX];
 /* Keep the failed compositor and its clients' launch records rooted until
  * each replacement starts. An unrelated incarnation can reuse any old slot. */
@@ -274,14 +273,29 @@ static int64_t tell(
         caps[0] = cell_cap_clone(cap, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         caps[1] = cell_cap_clone(cap, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         if (caps[0] < 0 || caps[1] < 0) {
-            fail("CAP_CLONE of a Channel's end");
+            if (caps[0] >= 0)
+                drop(caps[0]);
+            if (caps[1] >= 0)
+                drop(caps[1]);
+            return caps[0] < 0 ? caps[0] : caps[1];
         }
         n = 2;
     }
     if (sys_boot_slots(&m, n) < 0) {
         fail("a boot message with capabilities its kind's slots do not hold");
     }
-    int64_t r = cell_msg_send(endpoint, &m, sizeof m, n == 0 ? NULL : caps, n, 0);
+    int64_t r;
+    if (split && kind == SYS_BOOT_CLIENT && flags == SYS_BOOT_CLIENT_CLIPBOARD) {
+        /* A desktop session port belongs to this incarnation, so its exit
+         * always retires the port. Local G channel clones still share it. */
+        struct sys_attachment a[2] = {
+            { .handle = (uint64_t)caps[0], .rights = SYS_RIGHT_SEND, .disposition = SYS_CAP_MOVE },
+            { .handle = (uint64_t)caps[1], .rights = SYS_RIGHT_RECV, .disposition = SYS_CAP_MOVE }
+        };
+        r = cell_msg_send_attached(endpoint, &m, sizeof m, a, 2, 0);
+    } else {
+        r = cell_msg_send(endpoint, &m, sizeof m, n == 0 ? NULL : caps, n, 0);
+    }
     if (split) {
         drop(r >= 0 ? cap : caps[0]); /* the end went as its clones, or they go */
         if (r < 0) {
@@ -374,7 +388,7 @@ static int64_t cell_start(
     a.size = size;
     a.boot = (uint64_t)boot;
     a.sync = (uint64_t)sync;
-    a.flags = flags;
+    a.flags = flags & ~(uint32_t)INIT_START_CLIPBOARD;
     a.slot = slot;
     a.ram_share = ram_share;
     memcpy(a.name, name, length(name, sizeof a.name - 1));
@@ -504,10 +518,11 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             system_ = cap;
             udp = e->ncaps == 2 ? (int64_t)e->caps[1] : 0;
             return;
-        case SYS_BOOT_AGENT:    agent = cap; return;
-        case SYS_BOOT_PEER:     peer = cap; return;
-        case SYS_BOOT_GPU_RING: gpu_ring = cap; return;
-        case SYS_BOOT_GPU:      gpu = cap; return;
+        case SYS_BOOT_CLIPBOARD: clipboard_device = cap; return;
+        case SYS_BOOT_AGENT:     agent = cap; return;
+        case SYS_BOOT_PEER:      peer = cap; return;
+        case SYS_BOOT_GPU_RING:  gpu_ring = cap; return;
+        case SYS_BOOT_GPU:       gpu = cap; return;
         case SYS_BOOT_WORDS:
             memcpy(words, m->path, sizeof words);
             words[sizeof words - 1] = 0;
@@ -563,6 +578,7 @@ static int64_t role(const char* key) {
 }
 
 static void roles(void) {
+    clipboard = role("clipboard=");
     compositor = role("compositor=");
     gateway = role("gateway=");
     peer_cell = role("peer=");
@@ -583,7 +599,8 @@ static void roles(void) {
         fail("the Garden AP client needs a source owner");
     int64_t plain_peer = peer_cell == source_cell || ap_client ? NONE : peer_cell;
     int64_t r[ROLES] = {
-        compositor, gateway, plain_peer, replicator, gpu_cell, source_cell, quic, quic_client
+        compositor,  gateway, plain_peer,  replicator, gpu_cell,
+        source_cell, quic,    quic_client, clipboard
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
@@ -651,7 +668,8 @@ static void system_labels(void) {
         fail("bug: the system's names before init's own");
     }
     int64_t r[ROLES] = {
-        compositor, gateway, peer_cell, replicator, gpu_cell, source_cell, quic, quic_client
+        compositor,  gateway, peer_cell,   replicator, gpu_cell,
+        source_cell, quic,    quic_client, clipboard
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
@@ -733,7 +751,8 @@ static void start_replicator(void) {
 /* Is k a binary without a role? */
 static int plain(int64_t k) {
     return binaries[k].present && k != compositor && k != gateway && k != peer_cell
-        && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client;
+        && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client
+        && k != clipboard;
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
@@ -937,15 +956,112 @@ static void start_gpu(void) {
     gpu_compositor = 0;
 }
 
+/* Each grant becomes one private port of the session clipboard. Init alone
+ * can attach the host or register a client; a provider stays connected when
+ * the compositor is replaced. Payload layout is sys.clipboard.Grant. */
+struct clipboard_grants {
+    struct sys_cap_slot device, tx, rx;
+    int64_t             slot;
+};
+
+static int clipboard_slot(int home) {
+    if (home)
+        return clipboard_busy[1] ? -1 : 1;
+    for (int i = 2; i < CLIPBOARD_PEERS_MAX; i++) {
+        if (!clipboard_busy[i])
+            return i;
+    }
+    return -1;
+}
+
+static int64_t clipboard_grant(int64_t endpoint, int slot) {
+    struct clipboard_grants grant = { .tx.tag = 1, .rx.tag = 1, .slot = slot };
+    int64_t                 caps[2] = {
+        cell_cap_clone(endpoint, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(endpoint, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
+    };
+    int64_t result = caps[0] < 0 ? caps[0] : caps[1];
+    if (result >= 0)
+        result = cell_msg_send(clipboard_admin, &grant, sizeof grant, caps, 2, 0);
+    if (result < 0) {
+        if (caps[0] >= 0)
+            drop(caps[0]);
+        if (caps[1] >= 0)
+            drop(caps[1]);
+    }
+    drop(endpoint);
+    return result;
+}
+
+static int64_t offer_clipboard(int64_t boot, int home) {
+    int slot = clipboard_slot(home);
+    if (slot < 0)
+        return SYS_E_FULL;
+    int64_t client, server;
+    /* A producer parks on TAKEN beyond four buffered packets, before the queue fills. */
+    int64_t result = pair_of(4, &client, &server);
+    if (result < 0)
+        return result;
+    result = clipboard_grant(server, slot);
+    if (result >= 0) {
+        clipboard_busy[slot] = 1;
+        result = tell(boot, SYS_BOOT_CLIENT, clipboard, SYS_BOOT_CLIENT_CLIPBOARD, NULL, client);
+    }
+    if (result < 0)
+        drop(client);
+    return result;
+}
+
+/* Wrap a scene endpoint (or no endpoint for a headless provider) and a
+ * fresh private clipboard port. Both are queued before the cell starts. */
+static int64_t clipboard_boot(int64_t* scene) {
+    int64_t mine, child;
+    int64_t result = pair(&mine, &child);
+    if (result < 0)
+        return result;
+    result = tell(mine, SYS_BOOT_CLIENT, compositor, 0, NULL, *scene);
+    if (result >= 0) {
+        *scene = 0;
+        result = offer_clipboard(mine, 0);
+    }
+    drop(mine);
+    if (result < 0)
+        drop(child);
+    else
+        *scene = child;
+    return result < 0 ? result : 0;
+}
+
+static void start_clipboard(void) {
+    int64_t child;
+    clipboard_admin = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &child);
+    if (clipboard_admin < 0 || uncounted(child) < 0)
+        fail("clipboard administration Channel");
+    start_binary(clipboard, 0, child);
+    if (clipboard_device != 0) {
+        int64_t bridge = cell_cap_clone(
+            clipboard_device, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE);
+        if (bridge < 0)
+            fail("could not clone the clipboard device");
+        const struct clipboard_grants grant = { .device.tag = 1 };
+        if (cell_msg_send(clipboard_admin, &grant, sizeof grant, &bridge, 1, 0) < 0)
+            fail("could not grant the clipboard device to the session service");
+    }
+}
+
 /* The home, home= of a root's line or a test run's (src/std/gateway.g): a client of the compositor
  * whose boot capability is a boot Channel of init's, as a role's is, since a program in the
  * language takes capabilities only in a message typed to hold them and its boot endpoint has one
  * type (docs/lang.md 4). Each CLIENT message carries a Channel end as a clone with SEND
  * and one with RECV: the first names the compositor, the home's end of its Channel to it, which a
  * client of a test run holds as its boot capability; the second names the gateway, the home's end
- * of its Channel to it (start_gateway), or no cell and no capability when there is no gateway. An
- * optional third carries the private Channel to the Garden AP client. Init
- * then drops its end, which never takes: what the home sends on its boot endpoint is refused.
+ * of its Channel to it (start_gateway), or no cell and no capability when there is no gateway.
+ * Optional CLIENT grants carry the private session clipboard and the Garden AP account channel.
+ * Init then drops its end, which never takes: what the home sends on its boot endpoint is refused.
  * All are sent before the start, into the queue of the cell's end, on which init is counted with
  * no credit so that it never takes them, as sv gives init a port's end (sv/main.c, give_port):
  * the home finds them there at its first instruction, and a cell that finds none is no home
@@ -968,6 +1084,8 @@ static int64_t make_home_boot(int64_t compositor_end) {
         home_gateway != 0 ? binaries[gateway].path : NULL,
         home_gateway);
     home_gateway = 0;
+    if (clipboard_admin != 0 && offer_clipboard(mine, 1) < 0)
+        fail("could not grant Home a clipboard port");
     if (home_account != 0) {
         tell_or_fail(
             mine, SYS_BOOT_CLIENT, quic_client, 0, binaries[quic_client].path, home_account);
@@ -1018,13 +1136,12 @@ static void start_quic(void) {
         start_binary(quic_client, 0, client);
         return;
     }
-    /* The AP receives its profile and Channels to QUIC and source. With Home it
-     * can also request an explicit account-field paste on the profile port. */
+    /* Account provisioning is independent of desktop clipboard access. */
     int64_t inbox;
     boot = boot_channel(&inbox);
     start_binary(quic_client, 0, inbox);
-    struct sys_cap_slot slots[7] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
-    int64_t             grants[7] = {
+    struct sys_cap_slot slots[6] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
+    int64_t             grants[6] = {
         client,
         cell_cap_clone(ap_source, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
         cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
@@ -1034,12 +1151,11 @@ static void start_quic(void) {
     if (home_cell != NONE) {
         int64_t account;
         pair_or_fail(&home_account, &account);
-        slots[4].tag = slots[5].tag = slots[6].tag = 1;
+        slots[4].tag = slots[5].tag = 1;
         grants[4] = cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         grants[5] = cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-        grants[6] = cell_cap_clone(peer, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         drop(account);
-        count = 7;
+        count = 6;
     }
     for (uint32_t i = 0; i < count; i++) {
         if (grants[i] < 0)
@@ -1069,6 +1185,8 @@ static void wire(void) {
     if (gpu_cell != NONE) {
         gpu_clients();
     }
+    if (clipboard != NONE)
+        start_clipboard();
     if (replicator != NONE) {
         start_replicator();
     }
@@ -1207,12 +1325,11 @@ static void binary_key(uint8_t key[BINARY_KEY], const uint8_t hash[SHA256_SIZE])
  * commit meets sv's flush of the store under its one lock, which made a
  * load several times slower. The store's space is committed, without SYNC,
  * at two points only: at the end of a COLLECT (a push at the cap runs
- * one), and at a HALT when dirty, before sv is asked to halt. The cache is
- * derived from binaries that exist elsewhere, so a crash or a killed VM losing
- * what was pushed or pinned since the last halt or collection costs a push
- * again. STAGE, ACTIVATE and GOOD commit it with the boot space, with SYNC
- * (slots_commit): a root's binaries are the first thing that must not be lost.
- */
+ * one), and at a HALT when dirty, before sv is asked to halt. The cache is derived from
+ * binaries that exist elsewhere, so a crash or a killed VM losing what was pushed or
+ * pinned since the last halt or collection costs a push again. STAGE,
+ * ACTIVATE and GOOD commit it with the boot space, with SYNC (slots_commit):
+ * a root's binaries are the first thing that must not be lost. */
 static int dirty;
 /* Something may have become garbage since the last collection: a push that
  * stored, a pin moved or removed, a cell init started from the cache that
@@ -1904,12 +2021,13 @@ static int64_t pin_request(const struct init_request* q) {
  * binary that is on screen when nothing else is (src/sys/home.g), the
  * compositor's client as a plain binary is, with a Channel to the gateway
  * (start_home); a test run's line names it with the same word. */
-#define ROOT_ROLES 8
+#define ROOT_ROLES 9
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=", "replicator=", "source=", "gpu=", "home=", "quic=", "gardenap="
+    "compositor=", "gateway=", "replicator=", "source=",   "gpu=",
+    "home=",       "quic=",    "gardenap=",   "clipboard="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap"
+    "compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard"
 };
 #define ROLE_COMPOSITOR 0
 #define ROLE_GATEWAY    1
@@ -2008,8 +2126,8 @@ static int slot_root(uint32_t k) {
 /* An AP root uses the replicator's slot for its QUIC provider. The two
  * topologies are mutually exclusive and share one logical peer Channel.
  * Keep the six original role slots stable when booting older roots. */
-static const uint8_t root_slot_for_role[ROOT_ROLES] = { 0, 1, 2, 3, 4, 5, 2, 6 };
-_Static_assert(SYS_BOOT_BINARIES_MAX >= 7, "a desktop with the AP occupies seven slots");
+static const uint8_t root_slot_for_role[ROOT_ROLES] = { 0, 1, 2, 3, 4, 5, 2, 6, 7 };
+_Static_assert(SYS_BOOT_BINARIES_MAX >= 8, "the AP desktop and the clipboard occupy eight slots");
 static void root_binaries(void) {
     if (slots_map() == NULL || !slot_root(root_slot)) {
         fail("the slot sv booted is not a root in the boot space");
@@ -2374,18 +2492,18 @@ static void tell_or_say(
     }
 }
 
-/* An intentional compositor exit, or another role cell or a root's home:
- * an unhandled role fault ends the run. A compositor fault is handled in
- * retire_desktop before this point. The home is watched as a role is: a root
- * whose home ends badly has nothing on screen, which is a root that failed, to
- * fall back from as from any other (docs/store.md, "The boot space"). */
+/* A role cell ended, or a root's home: badly, and the run ends; else its
+ * role is gone. The home is watched as a role is: a root whose home ends
+ * badly has nothing on screen, which is a root that failed, to fall back
+ * from as from any other (docs/store.md, "The boot space"). */
 static void role_ended(int64_t k, int64_t code) {
     if (code < 0 && ap_client && (k == quic || k == quic_client)) {
         say_cell(k, "stopped serving Garden AP, local source stays available");
     } else if (code < 0) {
         say_cell(
             k,
-            k == compositor    ? "was the compositor: it ended badly, and the run ends"
+            k == clipboard     ? "was the clipboard: it ended badly, and the run ends"
+            : k == compositor  ? "was the compositor: it ended badly, and the run ends"
             : k == gateway     ? "was the gateway: it ended badly, and the run ends"
             : k == gpu_cell    ? "held the GPU: it ended badly, and the run ends"
             : k == home_cell   ? "was the home: it ended badly, and the run ends"
@@ -2417,6 +2535,10 @@ static void role_ended(int64_t k, int64_t code) {
         drop(to_ap);
         to_ap = 0;
         quic_client = NONE;
+    } else if (k == clipboard) {
+        drop(clipboard_admin);
+        clipboard_admin = 0;
+        clipboard = NONE;
     } else if (k == home_cell) {
         home_cell = NONE; /* the compositor heard GONE, as of any client */
     } else {
@@ -2612,7 +2734,7 @@ static void rebind_account(void) {
         return;
     int64_t account;
     pair_or_fail(&home_account, &account);
-    struct sys_cap_slot slots[7] = { [4].tag = 1, [5].tag = 1 };
+    struct sys_cap_slot slots[6] = { [4].tag = 1, [5].tag = 1 };
     int64_t             ends[] = { cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
                                    cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) };
     if (ends[0] < 0 || ends[1] < 0 || cell_msg_send(to_ap, slots, sizeof slots, ends, 2, 0) < 0)
@@ -2643,6 +2765,9 @@ static void prepare_restart(struct restart* r) {
                 fail("new Home gateway Channel");
             rebind_account();
             restarting.boot = make_home_boot(restarting.boot);
+        } else if ((r->launch.flags & INIT_START_CLIPBOARD) && clipboard_boot(&restarting.boot) < 0)
+        {
+            fail("could not restore a client clipboard port");
         }
     }
 }
@@ -2660,8 +2785,12 @@ static void restore_desktop(void) {
     }
     while (desktop_next < desktop_count) {
         struct restart* r = &desktop[desktop_next];
-        if (!restarting.boot)
+        if (!restarting.boot) {
+            if (((r->home && clipboard_admin) || (r->launch.flags & INIT_START_CLIPBOARD))
+                && clipboard_slot(r->home) < 0)
+                return;
             prepare_restart(r);
+        }
         if (restarting.retry_at && cell_ticks() < restarting.retry_at)
             return;
         int64_t k = restart_cell(r);
@@ -2753,7 +2882,7 @@ static void exited(const struct sys_boot_message* m) {
     }
     if (!recovering
         && (k == compositor || k == gateway || k == replicator || k == gpu_cell || k == source_cell
-            || k == home_cell || k == quic || k == quic_client))
+            || k == home_cell || k == quic || k == quic_client || k == clipboard))
     {
         role_ended(k, m->code);
     }
@@ -2824,10 +2953,16 @@ static int64_t start_prepare(const struct init_request* q) {
         hash_sign |= q->name[i] == '#';
     }
     if (n == 0 || n >= SYS_BOOT_PATH_MAX
-        || (q->flags & ~(uint32_t)(SYS_CELL_CLIENT | SYS_CELL_DISCARD)) != 0 || hash_sign
-        || system_label(q->name))
+        || (q->flags & ~(uint32_t)(SYS_CELL_CLIENT | SYS_CELL_DISCARD | INIT_START_CLIPBOARD)) != 0
+        || hash_sign || system_label(q->name))
     {
         return SYS_E_INVALID;
+    }
+    if (q->flags & INIT_START_CLIPBOARD) {
+        if (!clipboard_admin)
+            return SYS_E_INVALID;
+        if (clipboard_slot(0) < 0)
+            return SYS_E_FULL;
     }
     if ((q->flags & SYS_CELL_CLIENT) != 0 && to_compositor == 0) {
         return SYS_E_INVALID; /* a client of nobody would wait forever */
@@ -2851,6 +2986,8 @@ static int64_t start_request(const struct init_request* q, int* later) {
     int     is_client = (q->flags & SYS_CELL_CLIENT) != 0;
     int64_t e0 = 0, e1 = 0, o0 = 0, o1 = 0;
     int64_t r = is_client ? pair(&e0, &e1) : 0;
+    if (r == 0 && (q->flags & INIT_START_CLIPBOARD))
+        r = clipboard_boot(&e1);
     if (r == 0 && to_replicator != 0) {
         r = pair(&o0, &o1);
     }
@@ -2894,7 +3031,7 @@ static int holds_role(uint64_t cell) {
     int64_t c = (int64_t)cell;
     return c >= 0
         && (c == compositor || c == gateway || c == replicator || c == gpu_cell || c == source_cell
-            || c == home_cell || c == quic || c == quic_client);
+            || c == home_cell || c == quic || c == quic_client || c == clipboard);
 }
 
 /* Whether the fields the request's kind does not use are zero, and a used
@@ -3031,6 +3168,21 @@ void cell_main(const struct sys_boot_info* boot) {
                 fail("a boot message after boot that is not EXITED");
             }
             exited(&m);
+        } else if (
+            e->kind == SYS_EVENT_MESSAGE && clipboard_admin != 0
+            && e->endpoint == (uint64_t)clipboard_admin)
+        {
+            /* The private service returns a slot only after the reader and
+             * its channels have retired. Foreign attachments confer nothing. */
+            for (uint32_t i = 0; i < e->ncaps; i++)
+                drop((int64_t)e->caps[i]);
+            struct clipboard_grants g;
+            if (!e->ncaps && e->size == sizeof g) {
+                memcpy(&g, e->payload, sizeof g);
+                if (g.slot > 0 && g.slot < CLIPBOARD_PEERS_MAX && !g.device.tag && !g.tx.tag
+                    && !g.rx.tag)
+                    clipboard_busy[g.slot] = 0;
+            }
         } else if (
             e->kind == SYS_EVENT_MESSAGE && requests != 0 && e->endpoint == (uint64_t)requests)
         {
