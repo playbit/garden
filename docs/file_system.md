@@ -1,0 +1,700 @@
+# The Garden file system
+
+A file gives a stable identity and a name to a replaceable blob. It can also
+have children. A photo album can have its own contents and contain photos.
+Replacing the album's contents leaves those photos in place.
+
+This is the specification for a proposed G system cell, `sys.fs`. The
+acceptance case is two people editing one filesystem offline, reconnecting,
+and seeing the same files, bytes and names, including work that raced with
+a deletion. The blob service and filesystem are work to build. Garden already
+has mapped spaces, multi-space commits, ordered KV, tree sync, and a separate
+service for sharing source by hash. [Implementation plan](file_system_plan.md) ·
+[Local store](store.md) · [Blob background](blobs.md) · [Source sharing](sharing.md)
+
+## 1. Identities, sharing and authority
+
+| Identity | Meaning |
+| --- | --- |
+| Filesystem ID | One personal or shared namespace, with one permanent root file, a membership policy and an encryption policy. |
+| File ID | A positive 8-byte `int64`, stable and never reused within its filesystem. A move preserves it. A copy allocates a new identity in the destination. Zero is invalid. |
+| File reference | `FileRef = (fs_id, file_id)`. The pair identifies one file across Gardens. An alias stores this pair even when both entries belong to the same filesystem. A handle supplies the filesystem identity for local operations. |
+| Blob ID | SHA-256 of the canonical stored revision descriptor. It identifies immutable contents and their immutable metadata. Many files can refer to it. |
+| File handle | A capability issued by the filesystem cell. It binds the service session, file identity, scope, access rights and, where applicable, a pinned revision or private edit. |
+
+Every file belongs to exactly one filesystem and has one containment parent,
+except the root. Only the root lacks a parent and name. A person's desktop
+may present several roots together. Opening a root requires a grant.
+Filesystem membership is the unit of inter-account sharing and end-to-end
+encryption (E2EE). Moving a file inside it preserves the audience. A move
+between roots of different filesystems fails with `CrossFilesystem`.
+An authorized copy publishes a new identity into the destination audience.
+Different filesystems can issue the same numeric File ID. Offline writers
+of **one** filesystem must allocate disjoint IDs and survive restart
+without reuse. Reserving disjoint ranges for replicas is one possible
+allocator. Access to an identified file comes from a capability.
+
+Within an instance a holder can delegate a narrower file or subtree handle.
+The grant determines which identities can be reached and which operations
+are permitted. Resolving a name, alias, backlink or client-supplied ID
+uses only grants supplied to the caller's service session. Crossing a
+filesystem through an alias requires an independent grant covering the
+target and the requested operation. An app with a subtree grant receives
+neither the filesystem key nor an account-wide catalog. A grant to mutate a
+file's contents and a grant to change its binding in its parent are distinct.
+The latter is needed for move and delete.
+
+`sys.fs` serves both file and blob requests in the guest. Its file
+interface resolves names under a root grant. Its blob interface seals,
+retains and serves immutable data independently of any filename. Init can
+give a client access to one pinned payload without giving it a filesystem
+root. The remote provider supplies global storage and transport. One
+local cell owns the cached bytes and their retention across both interfaces.
+`sys.fs` serializes namespace publications on its instance. Init gives it
+storage and service endpoints and distributes scoped client endpoints.
+The G client library speaks the file protocol over Garden channels. The
+service owns handles, publication, snapshots, conflict resolution and
+indexes. It uses the underlying space and KV facilities for local storage.
+A cell crash drops uncommitted writers. After a service restart, clients
+reopen through a fresh session. Old session tokens cannot designate new
+handles. The supervisor supplies isolation, capabilities, memory, channels
+and durable commits. File operations are requests to the service. Passing
+a file capability to another cell can delegate at most the original
+rights and scope. Filename parsing and file policy live in G.
+[G service precedent](../src/sys/clipboard.g) · [Store boundary](store_plan.md#1-the-layers)
+
+```mermaid
+flowchart TB
+    A["G app with a file capability"] --> C["sys.fs · G filesystem cell"]
+    C --> N["Per-filesystem facts and derived indexes"]
+    C --> B["Immutable blob staging and local cache"]
+    N --> S["Garden spaces · atomic local commit"]
+    B --> S
+    N <-->|authorized namespace sync| P["Another member's fs cell"]
+    B <-->|put or fetch by hash| G["Global blob store"]
+```
+
+## 2. Bytes and metadata
+
+The blob store has one global address space. Any Garden with a Blob ID can
+request its stored bytes. A global put requires an authenticated, signed-in
+user account. Putting the same verified representation again is idempotent.
+Publishing a file additionally requires write authority in its filesystem.
+Local edits can be staged and committed offline. Upload resumes under an
+authorized account. A local close and a local durability barrier do not
+promise that a remote reader can already fetch a blob.
+
+A blob descriptor binds its format, logical payload length, a verifiable
+payload reference, creation time and modification time. A revision can
+reference shared immutable payload bytes. Equal payloads with different
+times have distinct descriptor IDs. A new file's first ordinary write sets
+both times at seal. A replacement carries forward its previous blob's
+creation time and records the new modification time. A copy within the same
+encoding domain can share the descriptor and both times. Names, moves,
+file type and alias edits leave blob timestamps alone. These are content
+timestamps. File identity and birth are namespace facts. Clock readings
+are never evidence that an offline edit observed another edit.
+
+An entry can have **no blob**. It reads as zero bytes and has absent blob
+times. A sealed empty blob has a Blob ID, timestamps and length zero.
+Readers can distinguish these states with `info`. Automatically created
+ancestors and ancestors restored solely for a surviving child have no blob.
+
+For E2EE, members encrypt and authenticate descriptors, payloads and
+namespace records before transmission. The public Blob ID hashes the stored
+ciphertext representation. Members verify the hash and authenticate
+decryption before serving plaintext. Names, types, alias targets, author
+labels and backlinks stay within the members' encrypted namespace or their
+local derived indexes. A reader of ciphertext without a key cannot open a
+file. An authorized cross-domain copy decrypts and reseals the revision for
+the destination, preserving its content times. Namespace edits must also be
+attributable to an authorized writer. Removing a member can protect future
+writes under fresh keys. A former member can retain bytes or keys already
+received. Traffic size and access timing can remain visible.
+
+The local store retains every blob needed by a live entry, a dormant alias
+body, a pinned reader or mapping, a retained G source asset, an outstanding
+upload, or a retained edit needed for merge or recovery. Deletion removes
+a namespace reference.
+Global retention has its own contract. Local eviction requires a verified
+way to reacquire the bytes and must honor active pins and offline writes.
+Failure to fetch gives `Unavailable`; corrupt bytes give `Integrity`.
+The published revision keeps its identity in both cases. Section 9 names
+the remaining encoding and service decisions.
+
+### G source assets and `embed`
+
+The proposed G declaration gives a program a read-only `slice byte` for
+the lifetime of the cell. For example, `embed GRADIENT "shaders/day.wgsl"`
+would supply the exact saved WGSL bytes to `createshadermodule`. A PNG
+supplies its encoded bytes too. Decoding and preparing GPU resources
+belong to consumers. The spelling here illustrates the proposed contextual
+top-level keyword. [G sequence types](lang.md#types) · [Gradient shader](../src/tests/gpugradient.g)
+
+| What is being named? | What to keep and who uses it |
+| --- | --- |
+| The author's file | The declaration keeps a logical asset name. In the editable workspace the source service binds it under an explicit root grant and records the stable `FileRef` and selected `BlobId`. Home can show the filename, type and preview within the editor's authority. |
+| The file revision | `fs` returns its immutable descriptor and a pin in a single snapshot lookup. An editor can retain that exact revision across a rename, replacement or deletion. A bodyless file has no revision to embed. A sealed zero-byte file yields an empty slice. |
+| The bytes the program uses | The checked source definition binds the logical name to the SHA-256 and length of the **raw payload bytes**. A different timestamp or encryption envelope can change the descriptor ID while leaving these bytes identical. The source and launch records retain a verified way to obtain those bytes. |
+
+Resolve the authoring path relative to the working tree's granted asset
+root using section 3, including alias authorization. From that one read
+view, `fs` supplies the selected revision, raw payload digest, byte length
+and corresponding pin. For encrypted files this requires authorized
+access to the plaintext. Computing or caching its digest must never make
+a private payload readable to anyone who merely knows that digest.
+A source mirror can
+round-trip a real `.wgsl` or `.png` file at that relative name. Compile
+and run a committed or installed revision using its recorded bindings.
+A recipient can build the same program without the author's filesystem;
+a local file of the same name cannot substitute for a missing payload.
+The logical name is visible in shared source. Keep private file references,
+filesystem keys and local provenance out of the public closure.
+[Source identity](source.md#sharing-source-by-hash) · [Source mirror](source.md#7-the-mirror)
+
+**Binding and launch.** The source cell discovers reachable declarations,
+includes their byte identities in the program's dependency closure and
+emits asset slots in the compiled program. Init verifies that the slot
+manifest belongs to the program being started. Before G initializers run,
+the loader obtains a read-only mapping and length for each reachable slot
+from `fs`. The application receives ordinary slices. Neither generated C
+nor the executable needs to carry the payload. A missing, corrupt or
+unauthorized asset fails the start before application code runs. A cache
+hit on machine code still requires the exact program's bindings. A direct
+binary start must also supply a verified slot manifest if it uses embeds. Early
+boot must be able to start `fs` itself. Initially keep `fs` and its
+prerequisites free of embeds that require the service.
+[Source and build responsibilities](source-build.md) · [G startup](lang.md#handles)
+
+```mermaid
+flowchart LR
+    E["Home or mirror import"] -->|logical name and root grant| S["source cell"]
+    S -->|bind file revision and pin bytes| F["fs cell"]
+    S -->|checked program and asset slots| I["init"]
+    I -->|obtain exact read-only payloads| F
+    I -->|start with populated slots| C["G cell"]
+```
+
+**Save and Used by.** `refs(scope, blob_id)` answers which files represent
+a blob. The source service separately derives which source nodes in an
+authorized working tree use a `FileRef`, and which use particular bytes.
+It can scan forward bindings initially. Other file formats can expose
+uses through explicit references understood by their owner. `fs` treats
+their payloads as bytes. If day and night shaders happen to be identical,
+an edit to day rebinds day's users by logical file identity. Renaming the
+file preserves that identity. Replacing its path with a fresh File ID
+requires an explicit rebind. Home and mirror import use the same source
+operation. Earlier commits and installed programs keep their exact bytes.
+
+#### Saving a file and rebinding its dependents
+
+An integrated editor save has **two publication points**. First `fs`
+publishes the file. Then source updates all selected dependents in one
+transaction on the chosen working tree. Between them, a file reader can
+see the new shader and a program can still run with its old, pinned bytes.
+If Anne changes the source head, the author's shader edit still deserves
+to be saved. A source conflict leaves the file save intact.
+
+Each cell owns its store and can use Garden's multi-space `COMMIT` inside
+that boundary. One call publishes all dirty blocks of the spaces for which
+its caller presents write handles. Sharing those handles would give one
+cell authority to publish unrelated edits in the other's store. Keeping
+both service views atomic would also require each cell to withhold its
+new in-memory root until the joint decision. The two-publication design
+needs only an immutable revision and a conditional source update.
+[Commit contract](../cell/sys.h) · [KV transactions](kv.md) ·
+[Garden engineering principles](../AGENTS.md#27-a-few-simple-composable-parts)
+
+1. **Remember the edit.** Before sending the publishing close, the editor
+   durably records a fresh save request ID, the intended working tree and
+   expected head, and the selected declarations with their prior bindings.
+   Home and mirror import follow the same protocol.
+2. **Save the file.** On a successful `SYNC` close, `fs` records a receipt
+   with the file publication and retains its revision for this request.
+   The receipt identifies the written `FileRef`, exact descriptor `BlobId`,
+   verified raw digest and byte length. The editor can recover the same
+   receipt under its grant by request ID after a lost reply or restart,
+   even if another writer has replaced or deleted the file. A definitive
+   close failure ends the edit without a source update. An unknown outcome
+   stays pending until `fs` confirms whether that request published.
+3. **Rebind the selection.** Source verifies the retained revision under
+   the caller's authority, acquires the pins needed by the new source
+   closure, and conditionally publishes all selected bindings against the
+   expected head. Record success for the save request in the same durable
+   source transaction. Replaying a successful request returns its outcome,
+   even if the head has since advanced. Request IDs, receipts and private
+   file references stay out of the public program identity.
+4. **Retry a pending rebind.** Show “File saved. Source update pending.”
+   Resume from the receipt. If the head moved, read the new head and check
+   the original selection by declaration and prior binding. If all still
+   match, retry against that head, preserving unrelated edits. If a selected
+   declaration was removed or retargeted, keep the update pending for the
+   editor to reconcile or discard. Every attempt uses the saved descriptor,
+   digest and length. Reopening the path or asking for the current blob of
+   the same File ID could silently pick up a later save. Recheck authority
+   on retry. Once completion or explicit abandonment is durable, release
+   the pending pin. A successful rebind leaves the source closure's pin in
+   place. Discarding the pending update never rolls back the file.
+
+For example, save shader B, then save C to the same File ID before B's
+source update can run. Retrying B can bind only B. If C has already
+rebound the same declaration, its changed binding requires reconciliation.
+
+#### Sharing and retention
+
+Include the reachable asset inventory with a
+shared program. A manifest supplies a blob locator for each byte identity
+under the applicable sharing policy. The raw digest alone grants no access
+to decrypted bytes. Publishing source with a private asset requires an
+authorized export of the bytes for the intended audience, or a recipient
+with independent access to the protected payload. Fail before promising
+a share or install that cannot be completed. Never publish a plaintext
+asset as a side effect of hashing private source dependencies. Publishing
+a binding also discloses its logical name, length and byte digest. The
+digest allows someone with a candidate file to test whether it matches.
+
+The source owner supplies durable pin roots for retained revisions and
+installed programs. `fs` supplies blob transfer, verification and
+collection. Acquire the pins before advancing the source head or marking
+an install ready for offline use; release obsolete pins after publication.
+On interruption, keep the old closure and reconcile surplus pins on
+restart. Live mappings independently retain their backing. Source pack v1
+limits an inventory to 4 MiB of object payloads. Adding
+assets needs a versioned inventory and a blob transfer path that can
+handle assets larger than a source record.
+[Source pack v1](source-pack.md) · [Sharing by hash](sharing.md)
+
+## 3. Names and client operations
+
+A path starts at the supplied parent handle. It is valid UTF-8, at most
+4,096 bytes including separators. Each component is 1–255 UTF-8 bytes.
+The separator is ASCII slash. Reject absolute paths, empty paths,
+leading/trailing/repeated separators, NUL, and the exact components `.` and
+`..`. Check original bytes at the service boundary. No normalization, case
+folding, percent decoding, or locale comparison occurs. Canonically
+equivalent Unicode spellings can designate different siblings. The limit
+applies to each input path. Walking by successive handles remains possible
+even if the resulting path from the root would exceed that limit.
+
+Logical interface, independent of the wire encoding:
+
+```text
+open(parent, path, mode, expected_revision?) -> File
+read(file, offset, length, destination) -> count
+write(file, offset, bytes) -> count
+info(file) -> FileInfo
+setinfo(file, patch)
+close(file, flags)
+map(parent, path) -> ImmutableMemoryMapping
+move(file, destination_parent, path, mode)
+copy(file, destination_parent, path, mode)
+delete(file)
+file_list.open(file) -> List
+file_list.next(list) -> Entry | End
+file_list.close(list)
+refs(scope, blob_id) -> snapshot iterator of file entries
+```
+
+Each operation can return an error. `FileInfo` contains the selected file
+reference, optional Blob ID, size, optional blob times, optional mutable file
+type, `alias: opt FileRef` and a revision token usable for conditional
+publication. The file type is an application-supplied UTF-8 identifier.
+Changing it preserves the blob and the filename. A filename extension has
+no authority over this field.
+A list entry identifies the *entry itself*, with its effective name and
+stored immediate alias reference if present. It supplies a scoped entry
+handle for operations such as `copy` on the named entry. Listing and using
+that handle to copy require no lookup of the final alias target.
+Lists pin one namespace generation, use unsigned bytewise name order, and
+return each direct child once. `End` is distinct from failure. Reads pin
+one revision. A read at or beyond EOF returns zero. An immutable mapping
+retains the selected revision for its lifetime. An implementation may fetch
+verified ranges on demand or materialize the verified mapping before return.
+Bounds and offset arithmetic must be checked before access.
+
+| Open mode | Effect |
+| --- | --- |
+| `READ` | Open an existing file at its current revision. |
+| `WRITE` | Stage empty contents. Create a new entry or replace the contents of the existing identity on close. |
+| `WRITE \| EXCLUSIVE` | Stage an empty new file. The requested binding must be absent at publication. |
+| `EDIT_INFO` | Stage metadata edits on an existing entry, preserving its body. Permits clearing a dangling alias. |
+
+These modes are exhaustive. Write modes stage any missing leading components
+as ordinary files without blobs in the same publication. Offset writes
+change only the private staging area. Gaps read as zeros in the sealed
+payload. On a short or failed write the caller may discard; only bytes
+acknowledged as written enter staging. A successful content close with no
+writes in `WRITE` mode publishes an empty blob. Section 4 also defines how
+to create an alias without first writing a body. A metadata patch distinguishes an
+omitted field, a supplied value and an explicit clear. Blob metadata is
+read-only through `setinfo`.
+
+### Publication
+
+1. Pin the opened identity, base revision and any alias bindings used to
+   reach the target. For a create, record the existing parent and expected
+   missing bindings. An optional `expected_revision` from a prior read
+   must match the selected revision at open and publication. It includes
+   sufficient identity to detect a change away and back.
+2. At publishing close, seal the complete payload, verify it and arrange
+   local retention. Recheck rights, scope and preconditions in the same
+   serialized edit that publishes the change. An edit to an existing file
+   follows its identity across a simple rename within scope. Reject stale
+   content, an intervening deletion, a retargeted alias or a competing
+   create. A new same-named file cannot inherit an old writer.
+3. Publish births, edited fields, blob reference, and derived indexes in
+   one local namespace generation. A crash may leave unreferenced staging
+   bytes for collection. A recovered generation never points at a partly
+   written local publication. Existing readers keep their pinned revision.
+4. `close(file, 0)` releases the handle and publishes a writer without
+   waiting for a durability barrier. `SYNC` on a publishing handle waits
+   until the required bytes and namespace survive a restart. `DISCARD`
+   releases staged changes and provisional ancestors. Reject unknown flags,
+   `SYNC | DISCARD`, or publishing flags on readers before consuming the
+   handle. A definitive publication conflict or prepublication failure
+   consumes the writer with no change. A lost reply requires checking the
+   publication's request identity on retry. For an integrated editor save,
+   recover the retained revision from that same close result as specified
+   in [Saving a file and rebinding its dependents](#saving-a-file-and-rebinding-its-dependents).
+   A failed durability barrier cannot be reported as a successful durable close.
+
+A logical append reads a pinned revision, stages its bytes plus the suffix,
+and publishes against that revision token. After a conflict the caller
+reopens the current revision before retrying. Storage may reuse immutable
+payload parts. Two offline publications have the concurrent-edit semantics
+in section 5.
+
+`move` changes the entry's parent and name atomically. Descendants keep
+their IDs and bindings. Reject moving the root or moving under oneself or
+a descendant. A move to the same binding is a no-op in default mode.
+`move` accepts only `0` or `EXCLUSIVE`. Both `move` and `delete` operate on
+the named entry itself. Deleting the permanent root is refused. Section 7
+defines recursive delete.
+
+For both `move` and `copy`, resolve destination prefixes from the supplied
+parent handle and require them to exist. At publication, `EXCLUSIVE`
+requires an absent destination. Default mode can atomically retire an
+occupied leaf, including an alias entry. Both modes refuse replacement of
+a destination with children. Validate the source binding, the destination
+and authority for both before publishing.
+
+### Copy
+
+`copy(file, destination_parent, path, mode)` publishes a new file at
+`path`. By default it also copies the entire visible containment subtree.
+`COPY_SHALLOW` copies only the named file, even when it has children. The
+valid modes are `0`, `COPY_SHALLOW`, `EXCLUSIVE`, and `COPY_SHALLOW | EXCLUSIVE`.
+The two flags independently select depth and destination policy.
+
+Pin one committed source namespace generation for the whole operation.
+Use the source handle's generation if it pins one, otherwise the current
+generation. Give **every copied entry a fresh File ID**, including the top
+file. Its name comes from the destination path. Bind each descendant to
+its copied parent's File ID using the effective name bytes from the
+snapshot. This preserves the visible tree, including conflict names.
+Copy each entry's own body, file type and stored alias field. For an alias
+this includes the body and type that clearing the alias would expose. A
+bodyless ancestor restored by deletion contributes only its minimal
+visible state. Prior revisions, tombstones and grants belong to the source.
+
+Reuse each selected Blob ID and its immutable metadata whenever the
+destination can read the same stored representation. A bodyless file
+stays bodyless, and a sealed empty file keeps its empty blob. When crossing
+encryption domains, reseal each distinct blob once for the destination
+under section 2's rules. Copies that shared a blob still share one.
+Subsequent writes to either tree replace only that file's blob reference.
+For example, copying `album` with children `cover` and `photo` creates
+three new File IDs. With `COPY_SHALLOW` it creates one, holding the album's
+own blob and type.
+
+Traverse only physical children. Once the selected entries have destination
+IDs, use the complete mapping from source `FileRef` to destination `FileRef`
+to copy each stored alias. If its **immediate** target is in the mapping,
+store the mapped pair. Otherwise store the original pair verbatim, including
+when crossing filesystems. This preserves chains, cycles, dangling targets
+and forward references independently of walk order. For `COPY_SHALLOW` the
+mapping contains just the named file. A copy retains a stored alias
+temporarily dormant under the child rule in section 4. A deep copy with
+the physical children keeps it dormant. A shallow copy activates it.
+
+For example, copy `Drafts` from Personal to Team. If `latest` points to
+`Drafts/report`, Team's `latest` points to Team's new report. If `budget`
+points to a file elsewhere in Personal, Team's `budget` keeps that
+Personal reference. Copy never probes the target or brings its name, blob,
+type, children or decryption key across the boundary through the alias.
+The copied entry's readers can see the stored reference. Following it is
+a separate operation under their own authority.
+
+Reading each selected entry's own data requires source authority. A
+recursive copy additionally requires authority to enumerate every included
+parent. A shallow copy needs only access to the selected entry. A copy to a
+fresh binding below the source is finite because staging is outside the
+snapshot. Copying onto the source's own binding is refused.
+
+Stage the births, parent bindings, blob retention, reverse-index additions
+and any destination replacement. Recheck authority and the captured
+destination binding at publication. Publish one destination generation.
+Readers, recovery and syncing peers see either the previous destination
+or the complete copy. A retry of the same request uses the original births.
+An interrupted or refused copy exposes no partial tree.
+
+## 4. Aliases and backlinks
+
+An alias stores an optional immediate target `(fs_id, file_id)`. Absence
+makes the entry ordinary. A present reference continues to designate its
+target even while the target is missing or inaccessible. Copy does not
+write a zero target as a missing marker. Explicitly installing or
+retargeting an alias requires edit authority on the entry and a target
+handle or equivalent proof of access. Copying an existing reference uses
+the copy rule in section 3 and needs no such proof.
+
+Reading, mapping, writing, listing children and ordinary type edits through
+an active alias follow it. At every hop, including an intermediate path
+component, check the caller's applicable grant and operation rights. The
+alias conveys no target capability or key. Someone who can read Team and
+Personal can follow Team's `budget` if their grant covers that file.
+Someone with authority only in Team can manage the alias according to
+their Team rights. Following it yields permission denied or `NotFound`
+when existence is concealed. A
+recognized missing target gives `DanglingAlias`. Gaining the necessary
+access makes the same stored alias usable without a namespace edit.
+
+`info` on an active alias returns the ultimate target's information with
+`alias` set to that destination's full `FileRef`. The handle retains the
+identity of the entry the caller named. A move of the target preserves
+the reference. Compare full pairs for cycle detection. Repeating a pair
+gives `AliasLoop`. A write through an alias publishes only in the target
+filesystem after checking write authority and the captured bindings.
+
+The alias field itself always edits the named entry. `setinfo(alias=None)`
+on an `EDIT_INFO` handle followed by normal close removes the binding.
+The entry then exposes its own saved body and type; a newly created
+bodyless alias becomes a bodyless ordinary file. `DISCARD` retains the
+alias. A patch changing the binding is a separate edit from a patch to
+target metadata. A target write never replaces the alias's own saved body.
+
+To create an alias in one publication, open a new name with
+`WRITE | EXCLUSIVE`, set its alias target, then close. This publishes the
+binding with no blob. Combining content writes with alias installation
+on that handle is invalid. To turn an existing file into an alias, use
+`EDIT_INFO` and retain its own body.
+
+Containment follows physical parent/child bindings. Recursive deletion
+never traverses an alias to its target. To keep every surviving child
+reachable, refuse installing an alias on an entry with children. If an
+offline child placement races with alias installation, expose the entry
+as an ordinary parent while it has physical children. Keep the requested
+alias in the entry facts, available to clear. It becomes active again when
+the last such child leaves. This rule concerns the alias entry's own
+children; an active alias can resolve to a target with children.
+
+Each filesystem maintains a derived multimap `BlobId → set<FileId>` of
+direct, visible file bodies and an inverse index from an immediate target
+`FileRef` to local alias IDs. Copy updates the destination's indexes
+without contacting an external target's filesystem. For `refs(scope, id)`,
+join these indexes over snapshots of the caller's granted filesystems,
+checking access along each chain. Return each accessible matching file
+or alias once by full reference. Omit dangling, looping and out-of-scope
+aliases. An entry's dormant body is retained privately. A move within
+scope changes a returned
+name or parent and preserves membership. Replacing a blob updates both
+memberships atomically with the forward entry. The index is rebuildable
+from the filesystem and can be searched across the caller's granted roots.
+The global blob service has no public index of filenames or accounts.
+
+## 5. Offline facts and the visible namespace
+
+Each replica makes local publications while disconnected. Sync exchanges
+authorized immutable edits. Each edit has a unique ID, its author and
+captured label, its filesystem, and a causal context identifying the
+edits it observed. Group all effects of one local publication together.
+A peer verifies authorization, identity, dependencies and the complete
+group before exposing its effects. Duplicate delivery is idempotent.
+Keep the previous consistent view while dependencies are in transit.
+An external alias reference is metadata. Receiving and publishing it
+requires no target record, payload, key or membership in the target filesystem.
+Fetching file payload bytes is independent of receiving a complete
+namespace edit.
+
+A reference model can identify an edit by a persistent replica ID and
+monotonic sequence number and encode its context as a causal frontier.
+Exact event sets with equivalent semantics also work. Reserve identities
+across restart. A total order for concurrent assignments uses a logical
+counter greater than those of the observed edits, then replica ID and
+sequence in unsigned order. An event's identity binds its canonical
+contents; reject incompatible records claiming the same identity.
+Only causal inclusion establishes observation. Replaying the same facts
+in any order gives the same view.
+
+Keep the following distinctions when implementing that model:
+
+- A birth, explicit content edit, metadata edit or placement edit is a
+  direct edit **of one File ID**. Keep its selected base state or sufficient
+  witnesses to reconstruct it, including the body selected by a move.
+  An unchanged assignment keeps its original version. Merely traversing
+  an ancestor, updating an index, or reaffirming a fallback path for a
+  move does not directly edit that ancestor for deletion purposes. A
+  metadata-only close that changes no field produces no liveness fact.
+- A content replacement assigns one complete descriptor. Type and alias
+  have their own assignments. Combine independent field changes. For
+  concurrent assignments to one field, select the maximum in the defined
+  total order. Two writes to one File ID select one whole blob. Retain
+  competing content heads with their Blob IDs for recovery until a writer
+  observes and supersedes them. An authorized reader can inspect these
+  alternatives in revision information. Ordinary reads select one head.
+- First resolve the physical parent graph from admitted placements, keeping
+  the fallback history of deleted identities. Apply observed deletion and
+  ancestor visibility (section 7), then resolve names among visible
+  siblings. Derive listing and the direct blob and inverse alias indexes
+  and publish them as one locally consistent generation. Resolve external
+  aliases when used under the caller's grants, as in section 4. A generated
+  name, restored ancestor or cycle fallback never emits a synthetic sync
+  edit. An ordinary KV last-writer-wins map on `(parent, name)` would lose
+  the other file at the first collision. [Garden KV merge](kvt.md#4-diff-and-merge)
+
+### Sibling name collisions
+
+For each effective parent, group visible children by their requested name
+bytes. The smallest numeric File ID keeps the exact name.
+Reserve the winners of **all** groups first. Process remaining children
+by ascending File ID. Insert ` [conflict: Anne]` before the extension in
+`report.pdf`, using the label captured by the placement that requested the
+name. On collision try ` [conflict: Anne 2]`, then 3 and so on. This
+handles two devices belonging to Anne and a literal user-created file
+called `report [conflict: Anne].pdf`.
+
+To make that rule byte-reproducible, split on the last ASCII dot only if
+it has bytes on both sides. Use the captured label with slash, NUL and
+ASCII controls replaced by underscore; use the author ID in lowercase hex
+for an empty label. Keep the fixed suffix punctuation and decimal counter.
+To fit 255 bytes trim the end of the stem first, then the extension, then
+the label, always at UTF-8 character boundaries. Omit an extension reduced
+to its dot. Test each resulting candidate against the reserved and already
+assigned names. The effective name is the real name for lookup and listing.
+If the winner leaves, the remaining sole claimant regains the requested
+name. A user rename changes the request and its captured label.
+
+### Parent cycles
+
+The parent resolver follows [Evan Wallace's mutable tree hierarchy](https://madebyevan.com/algos/crdt-mutable-tree-hierarchy/).
+For each child retain a candidate per distinct parent. A move records the
+new parent at one plus the child's highest observed placement counter.
+Store the requested basename with the placement so a fallback restores a
+consistent location. At equal counters on the same edge the edit order
+breaks ties. Keep the greatest `(counter, edit order)` for that edge.
+
+Initially choose each child's highest counter, breaking ties by ascending
+parent ID. Mark nodes whose chosen path reaches the permanent root. While
+others remain, take an edge from an unrooted child to a rooted parent,
+highest counter first, then ascending parent ID and child ID. Attach the
+child there and continue. Retain the skipped candidates. A user move also
+reaffirms fallback edges on the old and new ancestor paths in its publication,
+raising their counters while preserving their placement names and attribution.
+Bound the walk and wait for a complete rooted history before publication.
+
+For example, A and B start under the root. Offline, one writer puts A
+under B and another puts B under A. If A has the smaller ID, its edge back
+to the root wins the fallback tie. B then attaches under A. Moving B to D
+from this visible tree reaffirms A's root placement. A stays at the root.
+Alias pointers are outside this graph.
+
+## 6. Read views and errors
+
+All operations in a list, mapping or read view agree on the selected
+generation or blob. New opens observe the latest published local generation.
+After a delete an existing byte reader may finish its pinned revision.
+Fresh traversal follows the current namespace. Every use checks session
+and rights. A namespace mutation additionally checks current scope, even
+if the client originally obtained its handle before a move.
+
+Distinguish malformed input, denied authority, absent binding, occupied
+exclusive destination, failed revision precondition, containment cycle,
+alias loop, dangling alias, cross-filesystem move, capacity exhaustion,
+unavailable data and failed integrity verification. A capacity failure
+must never publish a prefix of a move, copy, delete or writer. Offset and size
+overflow are invalid input. Bound in-flight work and check depth, counts
+and lengths before allocation. Under a narrow grant an inaccessible name
+or ID may be indistinguishable from an absent one.
+
+## 7. Observed recursive deletion
+
+`delete(f)` requires authority to remove the binding and the physical subtree
+it contains. It records the **visible physical subtree in the deleting replica's
+snapshot**. For each member, including `f`, record its File ID and the edit
+history the deletion covered. An equivalent compact representation must
+expand to that exact observed set. Commit it atomically. Another replica
+must never rerun the recursive traversal against its own newer tree. That
+would erase children the deleting person never saw.
+
+1. A direct edit survives if no deletion covering that File ID observed
+   the edit. Evaluate against all admitted deletions. Old births and
+   revisions received again remain covered. An unseen, concurrent direct
+   edit preserves the identity in its own right.
+2. For each such identity, resolve its surviving state from its direct
+   edits and their base witnesses. A surviving content edit provides its
+   new blob. A surviving move can keep the body it moved. A direct edit
+   to one file supplies no liveness to its children. A write based on an
+   already restored, bodyless parent starts from that bodyless view.
+3. Keep the permanent root and the physical ancestor chain of each
+   survivor at its selected placement. A covered ancestor required solely
+   for this chain is visible with its **original File ID, no blob and no
+   active alias**. Use its placement and requested name, with ordinary
+   sibling conflict resolution. Its prior type is absent in this
+   minimal view. Its deletion evidence remains. When its last surviving
+   descendant leaves, the ancestor disappears unless it has since been
+   directly edited. A new file of the same name is a different identity.
+
+Suppose `Drafts` has its own blob and children `report` and `old-notes`.
+One person deletes the whole tree. Anne works offline.
+
+| What Anne did outside the delete's observed history | What both see after sync |
+| --- | --- |
+| Nothing | The whole observed tree disappears. |
+| Edited `report` | `Drafts` returns without a blob. `report` has Anne's blob. `old-notes` stays deleted. |
+| Moved a photo into `Drafts` | The same photo and blob are under the original, bodyless `Drafts`. Untouched observed children stay deleted. |
+| Moved `report` out | `report` keeps its ID and selected body at the new location. Nothing requires `Drafts` to return. |
+| Edited a grandchild | Restore only the needed ancestors without blobs and the edited grandchild with its contents. |
+| **Edited `Drafts` itself** | **The original `Drafts` returns with Anne's new blob. Both untouched children stay deleted. It survives with zero children.** |
+| Edited both `Drafts` and `report` | Both keep their new blobs. `old-notes` stays deleted. |
+
+If the deleter had already observed Anne's edit, the delete covers it.
+Removing a visible name updates the reverse index. A provisional ancestor
+never indexes the old blob. Keep enough history for replay, late arrivals,
+fallback selection, and any surviving move's base body. Reclamation needs
+a proven causal checkpoint or acknowledgment policy covering every replica
+that may still submit earlier edits.
+
+## 8. Acceptance
+
+On two instances of one shared filesystem, author offline creates, writes,
+moves, copies and deletes. Deliver the same edits in opposite orders, with
+duplicates, a dropped connection and a reboot. Compare File IDs, parent
+IDs, effective name bytes, selected blobs, type, aliases and reverse lookup.
+The results must agree. Every live physical file is reachable once from
+the root. Every sibling name resolves to the ID that listing reports.
+Pinned reads see whole revisions. No lookup grants extra authority.
+Section 7's directly edited parent and its bodyless counterpart must both
+be demonstrated. The plan adds crash, interoperability and E2EE cases.
+
+## 9. Decisions before freezing formats
+
+Two v1 choices deserve review with the first callers. Concurrent content
+writes to one identity select one readable head and retain the alternatives.
+Physical children keep a concurrently installed alias dormant until those
+children leave.
+These choices give `info` and path traversal defined results even
+when an instance has been offline.
+
+The external behavior above is the target. The first implementation must
+choose and document the canonical descriptor and event encodings, timestamp
+precision, filesystem and edit ID encodings, offline File ID allocation,
+integrity scheme for ranges, and resource limits for
+each request. Before operating a global service, specify who retains the
+only copy of an uploaded blob, how admission and quotas work, and what a
+remote availability acknowledgment promises. Before enabling E2EE, specify
+membership and key distribution, writer authentication, key recovery,
+rotation, and how a revoked writer's offline edits are admitted or refused
+at an epoch boundary. A signed-in upload credential alone cannot authorize
+such edits. Durable layouts used for a person's data acquire Garden's
+written compatibility contract. [Stored-data contract](store.md) ·
+[Implementation plan](file_system_plan.md)
