@@ -22,8 +22,8 @@
 
 /* A node's kind byte (docs/store.md, "A persistent root's schema"), named
  * in the words of docs/lang.md 2, "Types": ARRN is `arr n T`, BUFN
- * `buffer n T` and BUF `buffer T`. SLICE is reserved: no program writes one yet and this library
- * reads none. VARIANT is no byte: the parse's node for an enum's variant. */
+ * `buffer n T` and BUF `buffer T`. SLICE is a 16-byte header and an element node. VARIANT is no
+ * byte: the parse's node for an enum's variant. */
 enum {
     SCHEMA_INT = 1,
     SCHEMA_BYTE = 2,
@@ -53,8 +53,8 @@ enum {
     SCHEMA_VARIANT = 64,
 };
 
+#define SCHEMA_E_ORDER   (-2) /* retry a disordered holder with an extent bitmap */
 #define SCHEMA_E_FORM    (-1) /* the bytes are no schema */
-#define SCHEMA_E_SLICE   (-2) /* a slice, which this library does not read yet */
 #define SCHEMA_E_SHAPE   (-3) /* two schemas neither of which reads as the other */
 #define SCHEMA_E_VALUE   (-4) /* bytes that are no value of the schema */
 #define SCHEMA_E_UNKNOWN (-5) /* a value the other shape cannot hold */
@@ -75,6 +75,7 @@ struct schema_node {
     uint8_t  check;       /* it holds a bool, a tag, a length or a link */
     uint8_t  link : 1;    /* it holds a link */
     uint8_t  owns : 1;    /* a live value of this node can contain an owning field */
+    uint8_t  slices : 1;  /* its live value may own slice elements */
     uint8_t  tagged : 1;  /* a variant with an explicit u32 tag */
     uint8_t  no_zero : 1; /* all-zero bytes do not form a value of this type */
     uint8_t  depth;       /* the root's is 0 */
@@ -100,7 +101,7 @@ struct schema {
 
 /* The schema in len bytes, which may be another Garden's: every count,
  * name, depth, back reference and size checked. 0, or SCHEMA_E_FORM,
- * SCHEMA_E_SLICE or SCHEMA_E_LIMIT. s keeps the bytes' address. */
+ * or SCHEMA_E_LIMIT. s keeps the bytes' address. */
 int64_t schema_parse(struct schema* s, const uint8_t* bytes, uint32_t len);
 
 /* Bytes of a stored object to map. If its size needs a tag or length
@@ -137,6 +138,20 @@ int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* ou
  * link landing on a value of its type, not inside a variant, an element
  * past a length or an opt with none. 0 or SCHEMA_E_VALUE. */
 int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n);
+
+/* Validate a working holder. Long extents must lie in [first,n), but may
+ * be out of field order, with dead allocations between them. With marks NULL,
+ * disordered extents return SCHEMA_E_ORDER. Retry with one scratch byte per
+ * 64 bytes of tail, rounded up, to check for overlap. live counts the live
+ * out-of-line element bytes excluding alignment. */
+int64_t schema_check_holder(
+    const struct schema* s,
+    const uint8_t*       v,
+    uint64_t             n,
+    uint64_t             first,
+    uint8_t*             marks,
+    uint64_t             mark_bytes,
+    uint64_t*            live);
 
 /* The value of from in the n bytes at v written over out, cap bytes, as a
  * value of to, from and to comparing with 0: each field both have
@@ -175,5 +190,31 @@ int64_t schema_convert(
     const char*          key,
     char                 why[SCHEMA_WHY_MAX],
     struct schema_conv*  r);
+
+/* Start allocating destination slice elements at tail (relative to out). */
+int64_t schema_convert_tail(
+    const struct schema* from,
+    const uint8_t*       v,
+    uint64_t             n,
+    const struct schema* to,
+    uint8_t*             out,
+    uint64_t             cap,
+    uint64_t             tail,
+    uint32_t             flags,
+    const char*          key,
+    char                 why[SCHEMA_WHY_MAX],
+    struct schema_conv*  r);
+
+/* Exact packed size even when an overlay would exceed the allocation budget.
+ * fixed is scratch initialized with the retained entry's fixed part. The
+ * caller has validated the input holder and retained entry. */
+int64_t schema_overlay_size(
+    const struct schema* from,
+    const uint8_t*       v,
+    uint64_t             n,
+    const struct schema* to,
+    uint8_t*             fixed,
+    const char*          key,
+    char                 why[SCHEMA_WHY_MAX]);
 
 #endif /* LIB_SCHEMA_H */

@@ -1028,11 +1028,11 @@ static void hostile(void) {
     }
     k(&deep, SCHEMA_INT);
     CHECK(schema_parse(&sa, deep.b, deep.n) == SCHEMA_E_FORM);
-    /* a slice is not read yet */
+    /* A slice contributes its header to the fixed layout. */
     struct w slice = { .n = 0 };
     k(&slice, SCHEMA_SLICE);
     k(&slice, SCHEMA_BYTE);
-    CHECK(schema_parse(&sa, slice.b, slice.n) == SCHEMA_E_SLICE);
+    CHECK(schema_parse(&sa, slice.b, slice.n) == 0 && sa.nodes[1].size == 16);
     /* a back reference outside a link */
     struct w back = { .n = 0 };
     rec(&back, 1);
@@ -1472,7 +1472,87 @@ static void kept_owners(void) {
     }
 }
 
+/* Five i32s occupy 20 bytes. The second header's offset is relative to
+ * that header. An extended element can move an inline slice out of line. */
+static void slice_values(void) {
+    struct w w = { 0 };
+    rec(&w, 2);
+    nm(&w, "name");
+    k(&w, SCHEMA_SLICE);
+    k(&w, SCHEMA_BYTE);
+    nm(&w, "scores");
+    k(&w, SCHEMA_SLICE);
+    k(&w, SCHEMA_I32);
+    parse_ok(&sa, &w);
+    const uint64_t kept = UINT64_C(0x4000000000000000);
+    uint64_t       record[13] = { 32, kept | 17, 40, kept | 5 };
+    uint8_t*       v = (uint8_t*)record;
+    CHECK(schema_check(&sa, v, 76) == 0);
+    CHECK(schema_check(&sa, v, 75) == SCHEMA_E_VALUE);
+    CHECK(schema_check(&sa, v, 77) == SCHEMA_E_VALUE);
+    uint64_t live;
+    CHECK(schema_check_holder(&sa, v, 76, 32, NULL, 0, &live) == 0 && live == 37);
+    record[2] = 56;
+    CHECK(schema_check_holder(&sa, v, 76, 32, NULL, 0, &live) == SCHEMA_E_VALUE);
+    record[2] = UINT64_MAX;
+    CHECK(schema_check(&sa, v, 76) == SCHEMA_E_VALUE);
+    record[2] = 40;
+    record[3] = kept | UINT64_C(0x00ffffffffffffff);
+    CHECK(schema_check_holder(&sa, v, 76, 32, NULL, 0, &live) == SCHEMA_E_VALUE);
+    record[3] = kept | 5;
+    v[49] = 1;
+    CHECK(schema_check(&sa, v, 76) == SCHEMA_E_VALUE);
+    v[49] = 0;
+
+    /* Two extents traversed in reverse allocation order. An overlapping
+     * long slice is invalid even with enough dead space for both lengths. */
+    uint8_t marks[2];
+    record[0] = 56;
+    record[2] = 16;
+    CHECK(schema_check_holder(&sa, v, 96, 32, NULL, 0, &live) == SCHEMA_E_ORDER);
+    CHECK(schema_check_holder(&sa, v, 96, 32, marks, sizeof marks, &live) == 0 && live == 37);
+    record[0] = 32;
+    CHECK(schema_check_holder(&sa, v, 96, 32, marks, sizeof marks, &live) == SCHEMA_E_VALUE);
+    record[2] = 24;
+    CHECK(schema_check_holder(&sa, v, 96, 32, marks, sizeof marks, &live) == SCHEMA_E_VALUE);
+
+    struct w old = { 0 }, newer = { 0 };
+    for (unsigned i = 0; i < 2; i++) {
+        struct w* f = i ? &newer : &old;
+        k(f, SCHEMA_SLICE);
+        rec(f, i + 1);
+        nm(f, "value");
+        k(f, SCHEMA_BYTE);
+        if (i) {
+            nm(f, "flag");
+            k(f, SCHEMA_BOOL);
+        }
+    }
+    parse_ok(&sa, &old);
+    parse_ok(&sb, &newer);
+    uint8_t edit[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+    edit[15] = 9;
+    uint8_t prior[64] = { 0 };
+    uint8_t scratch[16] = { 0 };
+    char    why[SCHEMA_WHY_MAX];
+    prior[0] = 99;
+    prior[1] = 1;
+    prior[15] = 1;
+    memcpy(scratch, prior, 16);
+    CHECK(schema_overlay_size(&sa, edit, 16, &sb, scratch, "items", why) == 34);
+    struct schema_conv m;
+    CHECK(
+        schema_convert_tail(
+            &sa, edit, 16, &sb, prior, sizeof prior, 16, SCHEMA_KEEP_OWNERS, "items", why, &m)
+        == 0);
+    CHECK(m.end == 34 && schema_check(&sb, prior, 34) == 0);
+    CHECK(prior[16] == 1 && prior[17] == 1 && prior[32] == 9 && prior[33] == 0);
+    prior[33] = 2;
+    CHECK(schema_check(&sb, prior, 34) == SCHEMA_E_VALUE);
+}
+
 int main(void) {
+    slice_values();
     kept_owners();
     snapshot_prefix();
     int_tags();

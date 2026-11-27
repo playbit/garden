@@ -707,10 +707,9 @@ commit makes root 0 a tree when it is still an empty root. The key is
 the root's name relative to the namespace of the program's root
 function, or its full name when the root lies outside it: lower-case
 words of letters and digits joined by `.`, 1 to 510 bytes, `count` or
-`brush.size`. A key that is no such name is no root's. A root of a
-fixed-size type keeps its bytes in the entry; any other, one that grows
-or is sized at construction, keeps the id of its object (below). The
-value:
+`brush.size`. A key that is no such name is no root's. A root with fixed layout stores its fixed bytes and live slice elements
+in the entry. A root that grows or is sized at construction stores the id
+of its object. Each entry has the following fields.
 
 | offset | size | field | contents |
 |---|---|---|---|
@@ -722,6 +721,18 @@ value:
 | 40 | s | schema | the root's schema (below) |
 | 40 + s | | padding | zero bytes to a multiple of 8 |
 | 40 + s', `s'` that multiple | n | value | kind 0: the root's bytes, laid out as the schema's type is (below); a `link` in it is 4 bytes, the offset from the link's own field to its target, 0 for `None`, and lands on a value of its type in these bytes, which the read checks (docs/lang.md 3, "Messages are flat"). Kind 1: the object's space id, 16 bytes |
+
+For storage-kind selection, a `slice T` occupies 16 bytes aligned to 8.
+A kind-0 value containing slices starts with its fixed layout. Visit live
+fields in declaration order, array elements in index order and present
+option payloads. Inline slices have their element count in byte 15 and
+up to 15 bytes of elements followed by zero padding. A longer slice has
+an unsigned eight-byte offset **from its own header**, a seven-byte
+little-endian element count, and byte 15 equal to `0x40`. Its elements
+begin at the next eight-byte boundary of the value. Alignment gaps are
+zero and the value ends at the last live byte. This is the slice-message
+layout with the entry's size limit. Readers check canonical offsets,
+counts, element values and the exact end before exposing the value.
 
 A start reads every root's entry before the program runs. A root 0 that
 holds entries and is no tree, a store some other program wrote, ends the
@@ -739,7 +750,7 @@ preserving its owning fields.
 Version 1, which held no schema and the code hash of the root's type
 where the hash is, is not read: nothing was released (docs/lang_plan.md
 A8c). An entry whose schema hash is the program's is read as one of the
-program's own type: its size the type's and, of kind 0, its value one of
+program's own type: its size checked against the layout and, of kind 0, its value one of
 the type, every `bool` 0 or 1, every enum's tag one of its variants,
 every counted `buffer`'s length within its capacity, every link on a value of its
 type. Of kind 0 and another schema hash, the schema is checked to be
@@ -775,7 +786,7 @@ docs/lang.md 2, "Types":
 | 22 | `opt T` | `T`'s node |
 | 23 | `link T` | `T`'s node |
 | 24 | `packed T` | `T`'s node, an enum |
-| 25 | `slice T` | `T`'s node; reserved for docs/lang_plan.md A12b: no program writes one yet, and a start that finds one ends the cell |
+| 25 | `slice T` | the fixed-size element type's node. Elements exclude slices, links and owned fields. The header is 16 bytes aligned to 8 |
 | 26 | a back reference | `k`, 2 bytes: the `k`-th rec or enum around this node, 0 the nearest; only under a `link`, which is how a type that reaches itself is written |
 | 27 | `enum u32` | a nonzero variant count, 2 bytes, then the variants described below |
 | 28 | `obj T` | the payload type’s node. The value is a 16-byte space id, aligned to 8 bytes. Two zero words denote an empty field. |
@@ -847,15 +858,34 @@ that at the header's offset:
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 1 | version | 2 |
-| 1 | 1 | | zero |
+| 1 | 1 | object kind | 0 for an ordinary root, 2 for a buffer owning slices |
 | 2 | 2 | schema length | `s`, 1 to 4,096 |
-| 4 | 4 | offset | where the value begins: 64 + `s` rounded up to a multiple of 64 |
+| 4 | 4 | offset | where the value begins: 64 + `s` rounded up to a multiple of 64, plus 16 for kind 2 |
 | 8 | 32 | schema hash | SHA-256 of the schema, as its entry's |
 | 40 | 16 | table | the space id of the default store whose table names the object: the store the object belongs to |
-| 56 | 8 | | zero |
+| 56 | 8 | dead bytes | zero for kind 0. For kind 2, out-of-line element bytes allocated minus live element bytes |
 | 64 | s | schema | the root's schema, as its entry's |
-| 64 + s | | | zero to the offset |
+| 64 + s | | padding | zero up to the next 64-byte boundary |
 | offset | | value | the root's value, laid out as the schema's type is (above), a variable-size value as docs/lang.md 3, "What the emitter settled", says: an `arr` or `buffer` without a count its length, 8 bytes, then its elements; a rec its fixed fields, then its one variable-size field; a `packed` value the enum's layout cut at the end of the live variant. A `link` is 4 bytes, the offset from its own field to its target, 0 for `None` |
+
+Kind 2 has a 16-byte descriptor immediately before the value. All three
+fields are unsigned little-endian integers. The first four bytes give the
+offset from the value to its slice storage, the next four give the bytes
+used there, including eight-byte rounding after each allocation, and the
+last eight count allocated element bytes, excluding padding. The buffer
+length and contiguous element headers grow below that split. At creation
+the slice storage starts halfway through the usable run, measured from the
+start of the object. Its persisted offset determines the boundary on reopen. An empty tail can
+move into a smaller run before its first allocation.
+
+Long slices use the same header-relative offsets and element counts as
+entries. Replacing a long slice appends its new elements. The old extent
+stays allocated, including when a buffer is trimmed. Startup and commit
+check active headers and elements against the two regions and reject
+overlapping live allocations. Commit records
+the dead-byte count at offset 56. Startup checks it against allocated and
+live bytes. Rewriting a compatible schema copies the live elements into
+the new layout.
 
 Version 1, with no schema and the value at 64, is not read: nothing was
 released (docs/lang_plan.md A8c); a development start gives the root a
@@ -880,7 +910,7 @@ offset, schema or table is not as above, or the value's lengths and tags
 reach past the space's blocks, or past the root's run, the space slots
 its blocks may be mapped at: a space larger than the run, which two cells
 that hold the object growing the root at once can make, opens while the
-value fits the run, since the blocks past it are never mapped. Nothing else in
+value fits the run, since the blocks past it are never mapped. For kind 0 nothing else in
 the value is checked at the start (docs/lang.md 3, "What an object is
 trusted with").
 
@@ -911,8 +941,7 @@ source object under its original table.
 
 A document stores an `obj T` as two little-endian 64-bit id words. The
 space is created under the document's table with cell provenance. Its
-header uses the version 2 layout above with byte 1 equal to 1. Byte 1
-is zero for an existing object root. The schema and its hash describe
+header uses the version 2 layout above with byte 1 equal to 1. Root objects use kind 0 or 2 as described above. The schema and its hash describe
 the payload alone. The table id, reserved bytes, schema hash and payload
 extent are checked when opening the child. The document's table entry
 uses version 3 so that pre-A8f binaries reject it before inspecting the

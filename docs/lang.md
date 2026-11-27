@@ -630,7 +630,8 @@ writable view or array.
   a variable-size field, enums, `packed`, `arr T` and counted buffers
   cannot themselves contain slices (`E026`). An `opt R` can own the
   slices of a fixed-layout record `R`. Both `recv` and `decode` return
-  this option. Persistent roots containing slices are reserved for A12b.
+  this option. A persistent root can own a slice directly or use any of
+  these owning layouts.
 - **Header.** All slice headers occupy 16 bytes, aligned to 8. A last byte
   below 16 gives the element count when the elements fit in the preceding
   15 bytes, with unused bytes zero. Sixteen zero bytes denote empty. A
@@ -639,7 +640,7 @@ writable view or array.
   address for borrowed elements (`0x80`).
 - **Backing storage.** A data-stack holder starts eight bytes after the
   stack base. Those eight bytes track the end of its appended elements.
-  Long slice data follow fixed records and counted arrays. In a growable
+  Long slice data follow fixed records and counted arrays. In a volatile growable
   buffer, records occupy the first GiB and long slice data grow from the
   second GiB. Exceeding either region fails. Nested holders append to the
   outermost holder’s storage.
@@ -777,10 +778,11 @@ child's snapshot. [Binary declaration and snapshot protocol](lang-a8e.md)
 | Root type | Start and ordinary access | Commit |
 |---|---|---|
 | Fixed-size | Read and validate the table entry into static storage. Missing entry or tombstone gives the zero value. | Validate the entire value, including links, and write it with its schema. Replicas merge entries independently by clock. A running cell sees a remote update on its next start unless it commits a newer value first. |
+| Slice or fixed-layout holder of slices | Load the fixed headers and live elements onto a data stack. Missing entry or tombstone gives the zero value. | Pack the fixed layout and live out-of-line elements in the same order as a slice message. The whole entry replicates. |
 | Variable-size | The table entry names a locally owned space object. Open it through the table and map the value in place. If there is no entry, create an empty object and publish its entry and object together without `SYNC`. | Write the entry and commit its object in the same transaction as the table. The object’s blocks stay local. Its identifier can replicate. |
 
 `commit a b` is a statement taking one or more whole persistent roots by
-name, separated by spaces. It validates named fixed-size roots before
+name, separated by spaces. It validates entry values and object slice extents before
 writing, writes all named entries at one clock and commits the table and
 named spaces in one transaction with `SYNC`. Return means durable. Failure
 ends the cell. Uncommitted changes, including object growth, are lost at the
@@ -788,8 +790,10 @@ next start. `trim` of a persistent buffer sets its length to zero and retains
 its allocated blocks.
 
 An entry records its version, kind, padded schema and schema hash. Schemas
-are bounded to 4,096 bytes and 64 levels. A fixed value and its padded schema
-must fit together in 1,048,495 bytes. Object roots have a 64-byte object
+are bounded to 4,096 bytes and 64 levels. An entry value, including its
+packed slice elements and padding, must fit together with its padded schema
+in 1,048,495 bytes. An oversized commit reports the root and the combined
+byte count before opening the table writer. Object roots have a 64-byte object
 header identifying the schema and owning table, followed by schema and aligned
 value. A missing local object normally ends startup, including a forked
 table pointing at an object owned by the original. A fork without an entry
@@ -801,10 +805,20 @@ formats are the stored-data contract. [Root entries](store.md#a-persistent-roots
 space slots left by the default store, in separate runs with guard space.
 Touches fault in 2 MiB blocks. A write beyond the mapped part grows the
 space as needed. The start checks the entry, object header, owning table,
-schema and value extent against the object and its run. Equal-schema objects
-load on demand. Their inner tags and links are not rescanned on every start
-or commit. An invalid link left by trimming can therefore survive in an
+schema and value extent against the object and its run. For a buffer that
+owns slices, the first region holds rows and the second holds long slice
+elements. Reopen and commit validate that each live extent is disjoint and check its tag, count
+and element values. Commit records discarded element bytes, excluding alignment
+padding. Ordinary equal-schema objects load on demand. An invalid link left by trimming can therefore survive in an
 object. The store checks block integrity on load.
+
+```mermaid
+flowchart LR
+  H["Working slice headers"] --> E["Entry commit packs live elements"]
+  E --> R["Replicated table entry"]
+  B["Object buffer rows"] --> S["Long elements in the same run"]
+  S --> D["Commit counts allocated minus live element bytes"]
+```
 
 Growth beyond the run, the 2,048-block space limit, the cell’s 2,048 windows,
 the available block pool or the dirty-block limit ends the cell. The
@@ -840,7 +854,8 @@ that change and preserves the entry.
 | Object in a later form, or any incompatible change | End startup with the root, path and reason. Leave the stored entry intact. |
 
 For an entry with unknown data, `commit` overlays known fields onto the
-retained value. Counted-buffer elements retain unknown fields by position.
+retained value. Counted-buffer and slice elements retain unknown fields by position. An
+appended `str` or `slice T` starts empty.
 Removed elements and unknown payloads under a changed enum or option tag
 are zeroed. If a retained link would dangle, the commit fails before writing.
 A whole-record copy preserves deprecated fields. A new named construction

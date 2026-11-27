@@ -357,7 +357,7 @@ static void xconst(struct emitter* em, uint32_t d, char* out) {
     }
 }
 
-static void xname(struct emitter* em, uint32_t n, char* out) {
+static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
     uint32_t tok = at(em, n)->tok;
     char     name[40];
     if (tok_kind(em, tok) == T_UPPER) {
@@ -404,6 +404,16 @@ static void xname(struct emitter* em, uint32_t n, char* out) {
         em->indent++;
         fail_line(em, why);
         eclose(em);
+    }
+    if (em->ck->defs[d].kind == D_PERSIST && ty(em, ntype(em, n))->kind == TY_SLICE) {
+        if (!borrow) {
+            snprintf(out, CX_MAX, "(*gv_%s)", name);
+            return;
+        }
+        char init[CX_MAX];
+        snprintf(init, sizeof init, "g_slice_borrow(gv_%s)", name);
+        temp_init(em, ntype(em, n), init, out);
+        return;
     }
     snprintf(out, CX_MAX, "gv_%s", name);
 }
@@ -1254,7 +1264,7 @@ void xemit(struct emitter* em, uint32_t n, char* out) {
         case N_DEC:  xliteral(em, n, out); return;
         case N_STR:  xstr(em, n, out); return;
         case N_BOOL: snprintf(out, CX_MAX, "(uint8_t)%u", tok_kind(em, e->tok) == T_TRUE); return;
-        case N_NAME: xname(em, n, out); return;
+        case N_NAME: xname(em, n, out, 1); return;
         case N_FIELD:
             xfield(em, n, out);
             xtake(em, n, out);
@@ -1411,6 +1421,8 @@ static uint32_t place_decl(struct emitter* em, uint32_t n) {
 static void assign_place(struct emitter* em, uint32_t n, char* p, uint32_t* decl) {
     if (at(em, n)->kind == N_FIELD || at(em, n)->kind == N_INDEX) {
         xplace(em, n, p, decl);
+    } else if (at(em, n)->kind == N_NAME) {
+        xname(em, n, p, 0);
     } else {
         xemit(em, n, p);
     }

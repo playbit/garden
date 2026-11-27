@@ -256,7 +256,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
              * lang/roots.c roots as a view's; a field's or an element's
              * holds its elements behind its holder, so it is rooted in
              * nothing outside: has_root stays clear. A message record keeps
-             * only owned slices; persistent slices wait for A12b.
+             * only owned slices, as a persistent holder does.
              * Decision: an element is a value that a holder can keep, so
              * it holds no slice, reference, handle, link or owned object. */
             in = element_info(st, t, depth);
@@ -750,7 +750,7 @@ static void persist_check(struct stacks* st, uint32_t d) {
     uint32_t        t = ck->defs[d].type;
     char            x[TYPE_STR_MAX];
     char            y[TYPE_STR_MAX];
-    uint32_t        r = first_ref(st, t, 0);
+    uint32_t        r = first_part(st, t, 0, PART_ADDRESS);
     int             handle = r == 0;
     if (r == 0) {
         r = first_part(st, t, 0, PART_HANDLE);
@@ -787,7 +787,7 @@ static void persist_check(struct stacks* st, uint32_t d) {
             SCHEMA_DEPTH_MAX);
         return;
     }
-    if (is_varsize(st, t)) {
+    if (is_resized(st, t)) {
         if (++st->objects > ROOT_OBJECTS_MAX) {
             check_error(
                 ck,
@@ -799,6 +799,8 @@ static void persist_check(struct stacks* st, uint32_t d) {
         }
         return;
     }
+    if (tinfo_get(st, t, 0)->has_slice)
+        st->global_stack[d] = st->globals++;
     uint32_t size = tinfo_get(st, t, 0)->size;
     uint32_t room = ROOT_VALUE_MAX - (schema_len + 7) / 8 * 8;
     if (size > room) {

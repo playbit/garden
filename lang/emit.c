@@ -461,12 +461,15 @@ static void holder_fns(struct emitter* em, uint32_t t) {
             "    }\n"
             "    g_held_init(d, (uint64_t)(uintptr_t)d - 8 + G_HELD_SPLIT);\n"
             "    struct g_wire_tail* tail = 0;\n"
+            "    if ((uint64_t)s->len > g_rows_room(d) / sizeof(%s)) G_FAIL(\"buffer past its "
+            "region\\n\");\n"
             "    d->len = s->len;\n"
             "    memcpy(d + 1, s + 1, (size_t)s->len * sizeof(%s));\n"
             "    for (int64_t i = 0; i < s->len; i++) {\n",
             tn,
             cb,
             cb,
+            ec,
             ec);
         snprintf(d, sizeof d, "((%s*)(d + 1))[i]", ec);
         snprintf(s, sizeof s, "((const %s*)(s + 1))[i]", ec);
@@ -735,6 +738,17 @@ static void slice_decl(struct emitter* em) {
         return;
     }
     em->slice_decl = 1;
+    for (uint32_t i = 0; i < em->ck->prog_count; i++) {
+        const struct def* d = &em->ck->defs[em->ck->prog[i]];
+        if (d->kind != D_PERSIST || !is_resized(em->st, d->type) || !is_holder(em->st, d->type))
+            continue;
+        ebuf_put(
+            &em->types,
+            "#define G_SLICE_OBJECTS 1\n"
+            "static uintptr_t g_obj_slice_alloc(const void* field, uint64_t bytes);\n"
+            "static uint64_t g_obj_rows_room(const void* p);\n");
+        break;
+    }
     ebuf_put(
         &em->types,
         "struct __attribute__((may_alias)) g_slice {\n"
@@ -779,7 +793,18 @@ static void slice_decl(struct emitter* em) {
         "#define G_HELD(k, header) ((void*)((uint8_t*)g_stack(k, header) + 8))\n"
         "#define G_HELD_SPLIT (SYS_DATA_STACK_SIZE / 2)\n"
         "static inline __attribute__((unused)) void g_held_init(void* p, uint64_t top) {\n"
+        "#ifdef G_SLICE_OBJECTS\n"
+        "    if ((uintptr_t)p >= SYS_SPACE_VA) return; /* object allocations survive replacement "
+        "and trim */\n"
+        "#endif\n"
         "    ((uint64_t*)p)[-1] = (top + 7) & ~(uint64_t)7;\n"
+        "}\n"
+        "static inline __attribute__((unused)) uint64_t g_rows_room(const void* p) {\n"
+        "#ifdef G_SLICE_OBJECTS\n"
+        "    if ((uintptr_t)p >= SYS_SPACE_VA) return g_obj_rows_room(p);\n"
+        "#endif\n"
+        "    (void)p;\n"
+        "    return G_HELD_SPLIT - 16;\n"
         "}\n"
         "static inline __attribute__((unused)) uint64_t* g_held_top(const void* p) {\n"
         "    uint64_t a = (uint64_t)(uintptr_t)p;\n"
@@ -802,13 +827,19 @@ static void slice_decl(struct emitter* em) {
         "        *f = s;\n"
         "        return;\n"
         "    }\n"
-        "    uint64_t* top = g_held_top(f);\n"
-        "    uint64_t  at = *top;\n"
-        "    if (bytes > (uint64_t)(uintptr_t)top + SYS_DATA_STACK_SIZE - at) {\n"
-        "        G_FAIL(\"slices past their stack\\n\");\n"
+        "    uint64_t at;\n"
+        "#ifdef G_SLICE_OBJECTS\n"
+        "    if ((uintptr_t)f >= SYS_SPACE_VA) at = g_obj_slice_alloc(f, bytes);\n"
+        "    else\n"
+        "#endif\n"
+        "    {\n"
+        "        uint64_t* top = g_held_top(f);\n"
+        "        at = *top;\n"
+        "        if (bytes > (uintptr_t)top + SYS_DATA_STACK_SIZE - at)\n"
+        "            G_FAIL(\"slices past their stack\\n\");\n"
+        "        *top = (at + bytes + 7) & ~(uint64_t)7;\n"
         "    }\n"
         "    memcpy((void*)(uintptr_t)at, data, (size_t)bytes);\n"
-        "    *top = (at + bytes + 7) & ~(uint64_t)7;\n"
         "    f->lo = at - (uint64_t)(uintptr_t)f;\n"
         "    f->hi = (uint64_t)n | (uint64_t)G_SLICE_KEPT << 56;\n"
         "}\n"

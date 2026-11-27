@@ -128,8 +128,9 @@ static void node(struct shape* s, uint32_t t) {
             s->open_count--;
             break;
         }
+        case TY_SLICE:
         case TY_OBJ:
-            byte(s, SCHEMA_OBJ);
+            byte(s, x->kind == TY_OBJ ? SCHEMA_OBJ : SCHEMA_SLICE);
             node(s, x->a);
             break;
         case TY_FIX:

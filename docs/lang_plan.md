@@ -1,7 +1,7 @@
 # Implementing the Garden app language
 
-A1–A7, B1–B2, A8a–A8c, A8e–A8g, A11, volatile slices (A12) and slice
-records across cells (A12c) have shipped. The source graph superseded A10.
+A1–A7, B1–B2, A8a–A8c, A8e–A8g, A11, volatile slices (A12),
+persistent slices (A12b) and slice records across cells (A12c) are complete. The source graph superseded A10.
 Completed steps record the design and acceptance runs at the time, including
 spellings that later steps replaced. For current syntax and behavior, see the [G specification](lang.md).
 
@@ -14,7 +14,6 @@ storage it needs until copied or discarded. [Semicolons](lang.md#semicolons) · 
 | Open step | What remains to demonstrate |
 |---|---|
 | A9 · Raw code | Emit the raw forms and run the first rewritten runtime file. The parser accepts the forms and the emitter reports `E031`. [Raw code](lang.md#raw-code) |
-| A12b · Persistent slices | Store slice elements with a root, validate them on read, reopen them after a boot and exercise schema upgrades and commit limits. |
 
 ## 1) Decisions the plan rests on
 
@@ -866,8 +865,7 @@ and the development start.
 
 - **Shipped since A8c.** Home's stored thread states and message authors
   exercise the checked conversion from `int` to a fieldless `enum u32`.
-  Persistent `str` fields in the original acceptance example still need
-  A12b. [Home's stored data](home.md#3-threads) · [Schema upgrade rules](lang.md#a-type-that-changed)
+  A12b supports the persistent `str` fields in the original example. [Home's stored data](home.md#3-threads) · [Schema upgrade rules](lang.md#a-type-that-changed)
 
 #### A8e Roots in a namespace the starter gives
 
@@ -1056,34 +1054,27 @@ The design is docs/lang.md 3, "Slices". Three steps.
 
 #### A12b Slices in persistent roots
 
-- **Builds:** a slice counted as its 16 bytes where the compiler decides
-  whether a root is an entry or an object, so a record with slices is an
-  entry; the entry's value as the record and its live elements, each
-  slice's length and offset checked by the read at a start and by
-  `commit` before it writes (docs/store.md, "A persistent root's entry",
-  gains the form); `commit` of a value that exceeds 1,048,495 bytes
-  together with its padded schema ending the cell before it writes,
-  with a line that names the root and the size; in an object root,
-  the buffer's elements and the slices' growing in one run of slots,
-  and the count of
-  dead elements in the object's header (docs/store.md, "A persistent
-  root's object").
-- **Observable:** `persist user User` with `name str, age int, email
-  str` keeps a name longer than 15 bytes from boot to boot, takes a
-  longer one, and reaches another instance through `garden link` with a
-  replicator; a `str` field added at the record's end reads `""` under
-  A8c's schema rules; a commit past the limit ends
-  the cell with its line and leaves the entry as it was; an object
-  whose slices were replaced says how many bytes of it are dead.
-- **Measured:** the start and the commit of a root with slices against
-  the same bytes in counted `buffer`s, as docs/measurements/lang-link-check.md
-  did for links.
+**Complete.** Each slice contributes a 16-byte header when choosing the root's
+storage kind. Entry roots pack live elements in A12c order. A buffer of
+slice holders keeps rows and out-of-line elements in one object run. Its
+header counts dead element bytes. [Durable format](store.md#a-persistent-roots-entry)
+
+`tests/sliceroots.py` reboots a `User` with a long name, replaces the name
+and an integer slice, and reads both on a second Garden after `garden link`.
+It reads an appended `str` as empty, preserves its later value across an
+older writer's commit, rejects a malformed offset, and reopens the previous
+value after a 1,048,496-byte commit fails. Replacing a 20-byte name and
+five `i32` elements leaves 40 dead bytes. The same suite reopens an upgraded
+object and reads its bound snapshot in a child.
+
+Five paired boots compare startup and synchronous commit for 1,024 names
+held in slices or counted buffers. [A12b measurements](measurements/lang-a12b-persistent-slices.md)
 
 #### A12c Slices across cells
 
 A fixed-layout record containing `str` or `slice T` crosses local and
 mailbox channels. Its fixed bytes and live elements use the entry layout
-planned for A12b. Long slices carry offsets from their own headers. The
+used by A12b. Long slices carry offsets from their own headers. The
 complete payload fits `SYS_MSG_MAX`. The receiver validates the layout
 and copies it into a holder whose borrows survive queue reuse.
 [Wire layout and lifetime](lang.md#messages-are-flat)
@@ -1110,7 +1101,7 @@ hash, which waits for a blob (docs/blobs.md); `slice n T`; and a
 | A8e | Namespace declarations, SPAWN binding mask, snapshot-only Space in boot info | `cell/sys.h`, `sv/cell.c`, `sv/space.c` | ABI and cell authority require human review |
 | A8g · program spawn | `SPAWN_PROG` selects immutable catalog code, grants one boot Channel direction and supplies the admitted snapshot. The child charges to its parent’s share. | `cell/sys.h`, `sv/cell.c`, `sv/main.c`, `sv/space.c` | ABI and cell authority, human review |
 | A8c, A8f to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g's first change gives a spawned cell a name and a table of its own: a word in `SPAWN`'s `f`, a table whose id is chained from the spawner's and the word, the refusal of a table a live named cell holds | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
-| A11, A12 to A12c | nothing in `sv` or `cell/sys.h`; A12b gives an object's run a second part that grows and its header a count | `cell/space.c`, `cell/cell.h` for A12b, if the run's split is the runtime's | A12b: what a cell may map, flagged if `cell/` changes |
+| A11, A12 to A12c | A12b places element rows and slice storage in the object's existing run | generated root runtime and `lib/schema.c` | A12b entry and object formats require human review |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 
 Track A's other steps change nothing below `apps/`.

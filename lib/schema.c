@@ -372,6 +372,7 @@ static void put_kind(struct line* l, const struct schema* s, uint32_t x) {
             putu(l, a->n);
             return;
         case SCHEMA_ARR:    puts0(l, "arr"); return;
+        case SCHEMA_SLICE:  puts0(l, "slice"); return;
         case SCHEMA_BUF:    puts0(l, "buffer"); return;
         case SCHEMA_OPT:    puts0(l, "opt"); return;
         case SCHEMA_OBJ:    puts0(l, "obj"); return;
@@ -546,8 +547,10 @@ static int64_t close_node(struct parse* p, uint32_t i) {
     if (x->kind == SCHEMA_OBJ)
         x->owns = 1;
     else if (x->kind != SCHEMA_LINK)
-        for (uint32_t f = x->child; f; f = s->nodes[f].next)
+        for (uint32_t f = x->child; f; f = s->nodes[f].next) {
             x->owns |= s->nodes[f].owns;
+            x->slices |= s->nodes[f].slices;
+        }
     switch (x->kind) {
         case SCHEMA_REC:
         case SCHEMA_VARIANT:  return close_fields(s, x);
@@ -599,7 +602,17 @@ static int64_t close_node(struct parse* p, uint32_t i) {
             x->var = c->var;
             x->link = c->link;
             return 0;
+        case SCHEMA_SLICE:
+            if (c->var || !c->size || c->slices || c->owns || c->link)
+                return SCHEMA_E_FORM;
+            x->slices = 1;
+            x->check = 1;
+            x->size = 16;
+            x->align = 8;
+            return 0;
         case SCHEMA_OBJ:
+            if (c->slices)
+                return SCHEMA_E_FORM;
             x->size = 16;
             x->align = 8;
             return 0;
@@ -712,8 +725,8 @@ static int64_t read_node(struct parse* p, uint32_t name, uint8_t name_len) {
         case SCHEMA_OPT:
         case SCHEMA_LINK:
         case SCHEMA_OBJ:
+        case SCHEMA_SLICE:
         case SCHEMA_PACKED: return open_frame(p, (uint32_t)i, 1, PF_CHILD);
-        case SCHEMA_SLICE:  return SCHEMA_E_SLICE;
         case SCHEMA_BACK:   {
             if (left < 2) {
                 return SCHEMA_E_FORM;
@@ -1150,6 +1163,8 @@ static uint32_t covering(
         }
         case SCHEMA_ARRN:
             *k = rel / c->size;
+            if (*k >= n->n)
+                return 0;
             *off = *k * c->size;
             return n->child;
         case SCHEMA_BUFN:
@@ -1204,11 +1219,71 @@ static int link_ok(
     return 0;
 }
 
-int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n) {
-    struct walk w = { .top = 0 };
-    if (s->nodes[1].var || n != s->nodes[1].size) {
-        return SCHEMA_E_VALUE; /* a value that is not fixed-size: an object's (A8c, objects) */
+/* Decode offsets as integers, before forming any pointer to elements.
+ * at is inside the already checked fixed part. */
+static int slice_extent(
+    const uint8_t* v,
+    uint64_t       n,
+    uint64_t       at,
+    uint64_t       first,
+    uint32_t       size,
+    uint64_t*      data,
+    uint64_t*      count) {
+    if (at > n || n - at < 16)
+        return 0;
+    const uint8_t* h = v + at;
+    if (h[15] < 16) {
+        *count = h[15];
+        *data = at;
+        if (*count > 15 / size)
+            return 0;
+        for (uint32_t i = (uint32_t)*count * size; i < 15; i++)
+            if (h[i])
+                return 0;
+        return 1;
     }
+    uint64_t off = (uint64_t)rd64(h);
+    *count = (uint64_t)rd64(h + 8) & UINT64_C(0x00ffffffffffffff);
+    if (h[15] != 0x40 || *count <= 15 / size || off > n - at)
+        return 0;
+    *data = at + off;
+    return *data >= first && *data % 8 == 0 && *count <= (n - *data) / size;
+}
+
+/* Each long allocation begins on an eight-byte boundary. Occupying even
+ * part of a word prevents a second slice from starting within that word. */
+static int mark_slice(uint8_t* marks, uint64_t at, uint64_t bytes) {
+    uint64_t word = at / 8, end = word + (bytes + 7) / 8;
+    while (word < end) {
+        uint32_t bit = (uint32_t)(word % 8);
+        uint32_t take = 8 - bit;
+        if (take > end - word)
+            take = (uint32_t)(end - word);
+        uint8_t mask = (uint8_t)(((1u << take) - 1) << bit);
+        if (marks[word / 8] & mask)
+            return 0;
+        marks[word / 8] |= mask;
+        word += take;
+    }
+    return 1;
+}
+
+static int64_t check_value(
+    const struct schema* s,
+    const uint8_t*       v,
+    uint64_t             n,
+    uint64_t             first,
+    uint8_t*             marks,
+    uint64_t*            live) {
+    struct walk               w = { .top = 0 };
+    const struct schema_node* root = &s->nodes[1];
+    uint64_t                  tail = first;
+    if (root->var && (!live || root->kind != SCHEMA_BUF))
+        return SCHEMA_E_VALUE;
+    if (first < root->size || n < root->size)
+        return SCHEMA_E_VALUE;
+    if (live)
+        *live = 0;
     push(&w, 1, 0, 0, 0);
     /* Bound: WALK_TURNS, the frames of a value of n bytes. */
     for (uint64_t turn = 0; w.top > 0 && turn <= WALK_TURNS(n); turn++) {
@@ -1229,7 +1304,7 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n) {
                     w.top--;
                     continue;
                 case SCHEMA_LINK:
-                    if (!link_ok(s, v, n, at, resolve(s, x->child), 0)) {
+                    if (!root->var && !link_ok(s, v, first, at, resolve(s, x->child), 0)) {
                         return SCHEMA_E_VALUE;
                     }
                     w.top--;
@@ -1237,7 +1312,7 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n) {
                 case SCHEMA_OPT:
                     if (s->nodes[x->child].kind == SCHEMA_LINK) {
                         uint32_t t = resolve(s, s->nodes[x->child].child);
-                        if (!link_ok(s, v, n, at, t, 1)) {
+                        if (!root->var && !link_ok(s, v, first, at, t, 1)) {
                             return SCHEMA_E_VALUE;
                         }
                         w.top--;
@@ -1258,6 +1333,44 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n) {
                         return SCHEMA_E_VALUE;
                     }
                     f->ca = s->nodes[variant].child;
+                    continue;
+                }
+                case SCHEMA_SLICE: {
+                    uint32_t size = s->nodes[x->child].size;
+                    if (!slice_extent(v, n, at, first, size, &f->sb, &f->n))
+                        return SCHEMA_E_VALUE;
+                    if (f->sb != at) {
+                        uint64_t bytes = f->n * size;
+                        if (live) {
+                            if (bytes > n - first - *live)
+                                return SCHEMA_E_VALUE;
+                            if (marks) {
+                                if (!mark_slice(marks, f->sb - first, bytes))
+                                    return SCHEMA_E_VALUE;
+                            } else if (f->sb < tail) {
+                                return SCHEMA_E_ORDER;
+                            }
+                            tail = f->sb + bytes;
+                            *live += bytes;
+                        } else {
+                            if (f->sb != roundup(tail, 8))
+                                return SCHEMA_E_VALUE;
+                            for (; tail < f->sb; tail++)
+                                if (v[tail])
+                                    return SCHEMA_E_VALUE;
+                            tail += bytes;
+                        }
+                    }
+                    if (!s->nodes[x->child].check)
+                        f->n = 0;
+                    continue;
+                }
+                case SCHEMA_BUF: {
+                    int64_t len = rd64(v + at);
+                    if (len < 0
+                        || (uint64_t)len > ((first < n ? first : n) - 8) / s->nodes[x->child].size)
+                        return SCHEMA_E_VALUE;
+                    f->n = s->nodes[x->child].check ? (uint64_t)len : 0;
                     continue;
                 }
                 case SCHEMA_REC:  f->ca = x->child; continue;
@@ -1291,13 +1404,20 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n) {
                     continue;
                 }
                 break;
+            case SCHEMA_SLICE:
+            case SCHEMA_BUF:
             case SCHEMA_ARRN:
             case SCHEMA_BUFN:
                 if (f->i < f->n) {
                     uint32_t c = x->child;
-                    uint64_t o = (x->kind == SCHEMA_BUFN ? 8 : 0) + f->i * s->nodes[c].size;
+                    uint64_t base =
+                        x->kind == SCHEMA_SLICE ? f->sb
+                        : x->kind == SCHEMA_ARRN
+                            ? at
+                            : at + 8;
+                    uint64_t o = base + f->i * s->nodes[c].size;
                     f->i++;
-                    push(&w, c, 0, at + o, 0);
+                    push(&w, c, 0, o, 0);
                     continue;
                 }
                 break;
@@ -1305,7 +1425,28 @@ int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n) {
         }
         w.top--;
     }
-    return w.top == 0 ? 0 : SCHEMA_E_VALUE;
+    return w.top == 0 && (live || tail == n) ? 0 : SCHEMA_E_VALUE;
+}
+
+int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n) {
+    return check_value(s, v, n, s->nodes[1].size, NULL, NULL);
+}
+
+int64_t schema_check_holder(
+    const struct schema* s,
+    const uint8_t*       v,
+    uint64_t             n,
+    uint64_t             first,
+    uint8_t*             marks,
+    uint64_t             mark_bytes,
+    uint64_t*            live) {
+    if (marks && n > first) {
+        uint64_t need = (n - first - 1) / 64 + 1;
+        if (need > mark_bytes)
+            return SCHEMA_E_LIMIT;
+        memset(marks, 0, need);
+    }
+    return check_value(s, v, n, first, marks, live);
 }
 
 /* ---- convert ----------------------------------------------------------------- */
@@ -1317,6 +1458,7 @@ struct conv {
     uint64_t             n;
     uint8_t*             out;
     uint64_t             cap;
+    uint64_t             tail;
     uint32_t             flags;
     const char*          key;
     struct line          l;
@@ -1470,7 +1612,7 @@ static int alike(const struct conv* c, uint32_t x, uint32_t y) {
     const struct schema_node* b = &c->to->nodes[y];
     if (a->kind == SCHEMA_OBJ && b->kind == SCHEMA_OBJ)
         return 1; /* the id survives payload conversion */
-    return !a->link && a->end - a->start == b->end - b->start
+    return !a->link && !a->slices && a->end - a->start == b->end - b->start
         && memcmp(c->from->bytes + a->start, c->to->bytes + b->start, a->end - a->start) == 0;
 }
 
@@ -1496,6 +1638,87 @@ static uint64_t extent(const struct schema* s, const struct schema_node* x) {
         case SCHEMA_BUF:      return 8;
         default:              return 0;
     }
+}
+
+/* A size-only projection of an entry overlay first writes just the fixed
+ * part, recording slice counts after all option/tag changes. The second
+ * walk visits the resulting headers in wire order, including unknown
+ * fields. Neither pass needs space for the projected elements. */
+#define SCHEMA_COUNTS_ONLY 4u
+
+/* Convert the source elements into the destination element layout. On an
+ * overlay matching positions keep fields present only in the retained type. */
+static int64_t convert_slice(struct conv* c, struct frame* f) {
+    const struct schema_node* x = &c->from->nodes[f->a];
+    const struct schema_node* y = &c->to->nodes[f->b];
+    const uint8_t*            v = c->v;
+    uint8_t*                  out = c->out;
+
+    uint32_t xs = c->from->nodes[x->child].size, ys = c->to->nodes[y->child].size;
+    uint64_t src, count;
+    if (c->flags & SCHEMA_COUNTS_ONLY) {
+        const uint8_t* h = v + f->sa;
+        count = h[15] < 16 ? h[15] : (uint64_t)rd64(h + 8) & UINT64_C(0x00ffffffffffffff);
+        uint64_t next = roundup(c->tail, 8);
+        if (next > INT64_MAX || count > (INT64_MAX - next) / ys)
+            return SCHEMA_E_LIMIT;
+        if (out) {
+            uint64_t header[2] = {
+                0, count * ys <= 15 ? count << 56 : count | UINT64_C(0x4000000000000000)
+            };
+            memcpy(out + f->sb, header, 16);
+        } else if (count * ys > 15) {
+            c->tail = next + count * ys;
+            reach(c, c->tail);
+        }
+        return 1;
+    }
+    if (!slice_extent(v, c->n, f->sa, 0, xs, &src, &count))
+        return SCHEMA_E_VALUE;
+    if (count > INT64_MAX / ys)
+        return SCHEMA_E_LIMIT;
+    uint64_t bytes = count * ys, dst = f->sb;
+    if (bytes > 15) {
+        dst = roundup(c->tail, 8);
+        if (dst > c->cap || bytes > c->cap - dst)
+            return SCHEMA_E_LIMIT;
+        if (out)
+            memset(out + c->tail, 0, dst - c->tail);
+        c->tail = dst + bytes;
+        reach(c, c->tail);
+    }
+    int copy = alike(c, x->child, y->child);
+    if (out) {
+        /* When overlaying, keep trailing fields of matching elements. */
+        uint8_t  small[16] = { 0 };
+        uint8_t* d = bytes <= 15 ? small : out + dst;
+        if (!copy && (c->flags & SCHEMA_KEEP_OWNERS)) {
+            uint64_t old, len;
+            if (!slice_extent(out, c->cap, f->sb, 0, ys, &old, &len))
+                return SCHEMA_E_VALUE;
+            uint64_t keep = (len < count ? len : count) * ys;
+            memmove(d, out + old, keep);
+            memset(d + keep, 0, bytes - keep);
+        } else if (!copy) {
+            memset(d, 0, bytes);
+        }
+        if (bytes <= 15) {
+            memcpy(out + f->sb, small, 16);
+            out[f->sb + 15] = (uint8_t)count;
+        } else {
+            uint64_t header[2] = { dst - f->sb, count | UINT64_C(0x4000000000000000) };
+            memcpy(out + f->sb, header, 16);
+        }
+    }
+    if (copy) {
+        if (out)
+            memcpy(out + dst, v + src, bytes);
+        return 1;
+    }
+    f->sa = src;
+    f->sb = dst;
+    f->n = count;
+    return 0;
 }
 
 /* A node pair entered: a leaf converted, a container's walk set up; 1 when
@@ -1542,7 +1765,8 @@ static int64_t convert_enter(struct conv* c, struct frame* f) {
         return 1;
     }
     switch (x->kind) {
-        case SCHEMA_INT: {
+        case SCHEMA_SLICE: return convert_slice(c, f);
+        case SCHEMA_INT:   {
             SCHEMA_ASSERT(int_to_enum(x, y)); /* identical scalars took the copy above */
             int64_t value = rd64(v + f->sa);
             if (value < 0 || value > UINT32_MAX || variant_for(c->to, y, (uint32_t)value) == 0) {
@@ -1687,12 +1911,13 @@ static int convert_next(struct conv* c, struct frame* f) {
             }
             return 0;
         }
+        case SCHEMA_SLICE:
         case SCHEMA_ARRN:
         case SCHEMA_BUFN:
         case SCHEMA_ARR:
         case SCHEMA_BUF:
             if (f->i < f->n) {
-                uint64_t o = x->kind == SCHEMA_ARRN ? 0 : 8;
+                uint64_t o = x->kind == SCHEMA_ARRN || x->kind == SCHEMA_SLICE ? 0 : 8;
                 uint64_t xs = from->nodes[x->child].size;
                 uint64_t ys = to->nodes[y->child].size;
                 g = push(&c->w, x->child, y->child, f->sa + o + f->i * xs, f->sb + o + f->i * ys);
@@ -1705,13 +1930,14 @@ static int convert_next(struct conv* c, struct frame* f) {
     }
 }
 
-int64_t schema_convert(
+int64_t schema_convert_tail(
     const struct schema* from,
     const uint8_t*       v,
     uint64_t             n,
     const struct schema* to,
     uint8_t*             out,
     uint64_t             cap,
+    uint64_t             tail,
     uint32_t             flags,
     const char*          key,
     char                 why[SCHEMA_WHY_MAX],
@@ -1724,6 +1950,7 @@ int64_t schema_convert(
     c.n = n;
     c.out = out;
     c.cap = cap;
+    c.tail = tail;
     c.flags = flags;
     c.key = key;
     c.l = (struct line){ why, 0 };
@@ -1752,4 +1979,36 @@ int64_t schema_convert(
         return e;
     }
     return c.w.top == 0 ? 0 : SCHEMA_E_VALUE;
+}
+
+int64_t schema_convert(
+    const struct schema* from,
+    const uint8_t*       v,
+    uint64_t             n,
+    const struct schema* to,
+    uint8_t*             out,
+    uint64_t             cap,
+    uint32_t             flags,
+    const char*          key,
+    char                 why[SCHEMA_WHY_MAX],
+    struct schema_conv*  r) {
+    return schema_convert_tail(from, v, n, to, out, cap, to->nodes[1].size, flags, key, why, r);
+}
+
+int64_t schema_overlay_size(
+    const struct schema* from,
+    const uint8_t*       v,
+    uint64_t             n,
+    const struct schema* to,
+    uint8_t*             fixed,
+    const char*          key,
+    char                 why[SCHEMA_WHY_MAX]) {
+    uint32_t size = to->nodes[1].size;
+    int64_t  r = schema_convert(
+        from, v, n, to, fixed, size, SCHEMA_COUNTS_ONLY | SCHEMA_KEEP_OWNERS, key, why, NULL);
+    if (r < 0)
+        return r;
+    struct schema_conv m;
+    r = schema_convert(to, fixed, size, to, NULL, INT64_MAX, SCHEMA_COUNTS_ONLY, key, why, &m);
+    return r < 0 ? r : (int64_t)m.end;
 }

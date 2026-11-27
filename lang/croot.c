@@ -24,6 +24,8 @@
  *    commit puts, in the union of the two schemas (g_kept). Anything else
  *    ends the cell with a line naming the root and what differs: bytes
  *    written as another type are never read as this one.
+ *    A slice entry keeps its fixed headers and live elements in wire order.
+ *    Its working copy has a data stack so replacement preserves prior borrows.
  *  - Any other root, one that grows or is sized at construction, is an
  *    object of its own (A8b): a space whose id the entry keeps, mapped at
  *    a run of the space slots in the high half (cell/cell.h,
@@ -59,7 +61,8 @@
  *    the writer is opened: a link the program left on what is no value
  *    now, an element past a counted buffer's length, would otherwise end every
  *    later start of the program. An object is not checked, as its open
- *    does not check its links.
+ *    does not check its links. A sliced object also validates its row and
+ *    element regions and records abandoned element bytes before commit.
  *  - A spawned cell (A8g): a spawn that names its cell (roots_named) gives
  *    sv a word, and sv gives the cell the table of its name, which it
  *    reads as the program's own cell reads its own: every cell
@@ -492,6 +495,29 @@ static void emit_roots_runtime(struct emitter* em) {
         "    return G_ROOT_HEAD + G_PAD8(slen);\n"
         "}\n"
         "\n"
+        "static uint8_t* g_root_memory(uint64_t n, int64_t* handle) {\n"
+        "    *handle = cell_mem_create((n + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * SYS_PAGE_SIZE);\n"
+        "    return *handle < 0 ? NULL : cell_mem_map(*handle, NULL);\n"
+        "}\n"
+        "\n"
+        "/* Most holders have increasing, disjoint extents. For other orders use one\n"
+        " * bit per eight bytes of the used tail to reject overlapping allocations. */\n"
+        "static __attribute__((unused)) int64_t g_holder_check(const struct schema* s,\n"
+        "    const uint8_t* v, uint64_t n, uint64_t first, uint64_t* live) {\n"
+        "    int64_t r = schema_check_holder(s, v, n, first, NULL, 0, live);\n"
+        "    if (r != SCHEMA_E_ORDER) return r;\n"
+        "    uint64_t bytes = (n - first - 1) / 64 + 1;\n"
+        "    uint8_t local[128];\n"
+        "    if (bytes <= sizeof local) return schema_check_holder(s, v, n, first, local, sizeof "
+        "local, live);\n"
+        "    int64_t h;\n"
+        "    uint8_t* marks = g_root_memory(bytes, &h);\n"
+        "    if (!marks) G_FAIL(\"persist: no Memory to check disjoint slice extents\\n\");\n"
+        "    r = schema_check_holder(s, v, n, first, marks, bytes, live);\n"
+        "    cell_assert(cell_cap_drop(h) == 0);\n"
+        "    return r;\n"
+        "}\n"
+        "\n"
         "/* The table's writer, with the clock advanced from the wall clock\n"
         " * (docs/kvt.md 2), root 0 made a tree first when it is an empty root,\n"
         " * which the writer says now, not what the read before main found; or the\n"
@@ -572,6 +598,11 @@ static void emit_entries_runtime(struct emitter* em) {
         "struct g_kept {\n"
         "    int owns_fields;\n"
         "    int64_t old; /* retired by the first commit after discard */\n"
+        "    uint64_t* top; /* working entry holder's allocation cursor, or NULL */\n"
+        "    uint8_t* packed; /* current schema and live elements, prepared before opening the "
+        "writer */\n"
+        "    int64_t packed_handle;\n"
+        "    uint32_t packed_cap, packed_len;\n"
         "    uint8_t* p;    /* 0: the root keeps nothing */\n"
         "    uint32_t len;  /* the entry's bytes */\n"
         "    uint32_t slen; /* the union's schema's */\n"
@@ -583,12 +614,25 @@ static void emit_entries_runtime(struct emitter* em) {
         "static char          g_why[SCHEMA_WHY_MAX];\n"
         "static uint8_t       g_union[SCHEMA_BYTES_MAX];\n"
         "\n"
+        "static void g_entry_room(const char* key, uint32_t len, uint64_t size) {\n"
+        "    if (size <= KVT_VALUE_MAX - G_ROOT_HEAD) return;\n"
+        "    char text[80] = \"value and padded schema are \";\n"
+        "    uint32_t i = sizeof \"value and padded schema are \" - 1, end = i;\n"
+        "    do { text[end++] = '0' + size % 10; size /= 10; } while (size);\n"
+        "    for (uint32_t j = end; i < --j; i++) {\n"
+        "        char c = text[i]; text[i] = text[j]; text[j] = c;\n"
+        "    }\n"
+        "    memcpy(text + end, \" bytes: nothing committed\", sizeof \" bytes: nothing "
+        "committed\");\n"
+        "    g_root_fail_why(key, len, text);\n"
+        "}\n"
+        "\n"
         "/* The entry's value v, of from, which has what the program's to lacks:\n"
         " * the entry its next commit puts made in kept, of the union of the two\n"
         " * schemas, v converted into the union's shape; else why not. */\n"
         "static const char* g_kept_make(const char* key, const struct schema* from, const uint8_t* "
         "v,\n"
-        "    const struct schema* to, struct g_kept* kept) {\n"
+        "    uint32_t stored, const struct schema* to, struct g_kept* kept) {\n"
         "    uint8_t h[SHA256_SIZE];\n"
         "    int64_t ul = schema_union(from, to, g_union, sizeof g_union);\n"
         "    if (ul < 0) {\n"
@@ -598,13 +642,19 @@ static void emit_entries_runtime(struct emitter* em) {
         "    if (schema_parse(&g_sch_c, g_union, (uint32_t)ul) != 0 || g_sch_c.nodes[1].var) {\n"
         "        G_FAIL(\"persist: the union of two schemas is no schema\\n\");\n"
         "    }\n"
-        "    uint64_t size = g_sch_c.nodes[1].size;\n"
+        "    struct schema_conv msize;\n"
+        "    int64_t r = schema_convert(from, v, stored, &g_sch_c, NULL, INT64_MAX, 0, key, g_why, "
+        "&msize);\n"
+        "    if (r == SCHEMA_E_UNKNOWN) return g_other_form(g_why);\n"
+        "    if (r != 0) return \"its value cannot be retained\";\n"
+        "    uint64_t size = msize.end;\n"
         "    uint64_t total = G_ROOT_HEAD + G_PAD8((uint64_t)ul) + size;\n"
         "    if (total > KVT_VALUE_MAX) {\n"
         "        return g_other_form(\n"
         "            \"its entry's form and the program's together are larger than an entry\");\n"
         "    }\n"
-        "    int64_t  m = cell_mem_create((total + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * "
+        "    int64_t  m = cell_mem_create(((g_sch_c.nodes[1].slices ? KVT_VALUE_MAX : total) + "
+        "SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * "
         "SYS_PAGE_SIZE);\n"
         "    uint8_t* p = m < 0 ? (uint8_t*)0 : (uint8_t*)cell_mem_map(m, (void*)0);\n"
         "    if (p == 0) {\n"
@@ -617,7 +667,7 @@ static void emit_entries_runtime(struct emitter* em) {
         "    uint32_t at = g_entry_write(p, kept->owns_fields ? G_ROOT_OWNED : "
         "g_entry_versions[kept - g_kepts], G_ROOT_VALUE, (uint32_t)size, h, g_union, "
         "(uint32_t)ul);\n"
-        "    int64_t converted = schema_convert(from, v, from->nodes[1].size, &g_sch_c, p + at, "
+        "    int64_t converted = schema_convert(from, v, stored, &g_sch_c, p + at, "
         "size, 0, key, "
         "g_why,\n"
         "            (struct schema_conv*)0);\n"
@@ -651,10 +701,6 @@ static void emit_entries_runtime(struct emitter* em) {
         "        return \"its entry's schema hash is not its schema's\";\n"
         "    }\n"
         "    int64_t r = schema_parse(&g_sch_a, es, s);\n"
-        "    if (r == SCHEMA_E_SLICE) {\n"
-        "        return g_other_form(\"its entry holds a slice, which this program does not "
-        "read\");\n"
-        "    }\n"
         "    if (r != 0) {\n"
         "        return \"its entry's schema cannot be read\";\n"
         "    }\n"
@@ -665,8 +711,8 @@ static void emit_entries_runtime(struct emitter* em) {
         "        return g_other_form(g_why);\n"
         "    }\n"
         "    memcpy(&stored, e->value + 4, 4);\n"
-        "    if (g_sch_a.nodes[1].var || stored != g_sch_a.nodes[1].size\n"
-        "        || e->value_len != G_ROOT_HEAD + G_PAD8(s) + stored) {\n"
+        "    if (g_sch_a.nodes[1].var\n"
+        "        || stored != e->value_len - G_ROOT_HEAD - G_PAD8(s)) {\n"
         "        return \"its entry holds another size than its schema says\";\n"
         "    }\n"
         "    const uint8_t* v = es + G_PAD8(s);\n"
@@ -674,16 +720,21 @@ static void emit_entries_runtime(struct emitter* em) {
         "        return \"its entry is not a value of its type\";\n"
         "    }\n"
         "    memset(place, 0, size);\n"
-        "    r = schema_convert(&g_sch_a, v, stored, &g_sch_b, place, size, 0, key, g_why,\n"
-        "        (struct schema_conv*)0);\n"
+        "    struct schema_conv converted;\n"
+        "    uint64_t cap = kept->top ? KVT_VALUE_MAX - G_ROOT_HEAD - G_PAD8(slen) : size;\n"
+        "    r = schema_convert(&g_sch_a, v, stored, &g_sch_b, place, cap, 0, key, g_why, "
+        "&converted);\n"
         "    if (r == SCHEMA_E_UNKNOWN) {\n"
         "        return g_other_form(g_why);\n"
         "    }\n"
-        "    if (r != 0 || !check(place, size)) {\n"
+        "    if (r == SCHEMA_E_LIMIT) return g_other_form(\"its converted value exceeds its "
+        "holder\");\n"
+        "    if (r != 0 || !check(place, (int64_t)converted.end)) {\n"
         "        return \"its entry is not a value of its type\";\n"
         "    }\n"
+        "    if (kept->top) *kept->top = (uintptr_t)place + G_PAD8(converted.end);\n"
         "    if (more & SCHEMA_MORE_FROM) {\n"
-        "        return g_kept_make(key, &g_sch_a, v, &g_sch_b, kept);\n"
+        "        return g_kept_make(key, &g_sch_a, v, stored, &g_sch_b, kept);\n"
         "    }\n"
         "    return 0;\n"
         "}\n"
@@ -723,16 +774,21 @@ static void emit_entries_runtime(struct emitter* em) {
         "    if (memcmp(e.value + 8, type, 32) != 0) {\n"
         "        return g_root_walk(key, place, size, schema, slen, &e, s, check, kept);\n"
         "    }\n"
+        "    if (s != slen || memcmp(e.value + G_ROOT_HEAD, schema, slen) != 0)\n"
+        "        return \"its entry's schema hash is not its schema's\";\n"
         "    uint32_t       stored;\n"
         "    const uint8_t* v = e.value + G_ROOT_HEAD + G_PAD8(s);\n"
         "    memcpy(&stored, e.value + 4, 4);\n"
-        "    if (stored != size || e.value_len != G_ROOT_HEAD + G_PAD8(s) + size) {\n"
+        "    if ((!kept->top && stored != size) || stored != e.value_len - G_ROOT_HEAD - "
+        "G_PAD8(s)) {\n"
         "        return \"its entry holds another size\";\n"
         "    }\n"
-        "    if (!check(v, size)) {\n"
+        "    /* A table entry can begin at any byte. Check the aligned working copy. */\n"
+        "    memcpy(place, v, stored);\n"
+        "    if (!check(place, stored)) {\n"
         "        return \"its entry is not a value of its type\";\n"
         "    }\n"
-        "    memcpy(place, v, size);\n"
+        "    if (kept->top) *kept->top = (uintptr_t)place + G_PAD8(stored);\n"
         "    return 0;\n"
         "}\n"
         "\n"
@@ -756,6 +812,7 @@ static void emit_entries_runtime(struct emitter* em) {
         "        g_root_fail_why(key, len, why);\n"
         "    }\n"
         "    memset(place, 0, size);\n"
+        "    if (kept->top) *kept->top = (uintptr_t)place + G_PAD8(size);\n"
         "    kept->p = 0;\n"
         "    g_root_warn(key, len, tname, source, why);\n"
         "}\n"
@@ -767,9 +824,43 @@ static void emit_entries_runtime(struct emitter* em) {
         " * value ends it here too. */\n"
         "static __attribute__((unused)) void g_commit_check(\n"
         "    const char* key, uint32_t len, const void* place, uint32_t size,\n"
-        "    int (*check)(const uint8_t*, int64_t), const uint8_t* schema, uint32_t slen,\n"
+        "    int (*check)(const uint8_t*, int64_t), const uint8_t* type, const uint8_t* schema, "
+        "uint32_t slen,\n"
         "    struct g_kept* kept) {\n"
-        "    if (!check((const uint8_t*)place, size)) {\n"
+        "    if (kept->top) {\n"
+        "        uint64_t used = *kept->top - (uintptr_t)place, live;\n"
+        "        if (used > SYS_DATA_STACK_SIZE - 8 || schema_parse(&g_sch_a, schema, slen) ||\n"
+        "            g_holder_check(&g_sch_a, place, used, size, &live))\n"
+        "            G_ROOT_FAIL(key, len, \"invalid slice holder: nothing committed\");\n"
+        "        if (kept->p) {\n"
+        "            size = (uint32_t)used; /* the union below sets the durable size */\n"
+        "        } else {\n"
+        "            struct schema_conv m;\n"
+        "            if (schema_convert(&g_sch_a, place, used, &g_sch_a, NULL, INT64_MAX, 0, key, "
+        "g_why, &m))\n"
+        "                G_ROOT_FAIL(key, len, \"invalid entry: nothing committed\");\n"
+        "            g_entry_room(key, len, G_PAD8(slen) + m.end);\n"
+        "            size = (uint32_t)m.end;\n"
+        "            uint32_t at = G_ROOT_HEAD + G_PAD8(slen);\n"
+        "            if (kept->packed_cap < at + size) {\n"
+        "                if (kept->packed) cell_assert(cell_cap_drop(kept->packed_handle) == 0);\n"
+        "                kept->packed = g_root_memory(at + size, &kept->packed_handle);\n"
+        "                if (!kept->packed) G_ROOT_FAIL(key, len, \"no Memory for packed "
+        "entry\");\n"
+        "                kept->packed_cap = (at + size + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * "
+        "SYS_PAGE_SIZE;\n"
+        "            }\n"
+        "            g_entry_write(kept->packed, g_entry_versions[kept - g_kepts], G_ROOT_VALUE,\n"
+        "                          size, type, schema, slen);\n"
+        "            memset(kept->packed + at, 0, size);\n"
+        "            if (schema_convert(&g_sch_a, place, used, &g_sch_a, kept->packed + at, size,\n"
+        "                               0, key, g_why, NULL))\n"
+        "                G_ROOT_FAIL(key, len, \"cannot pack entry\");\n"
+        "            kept->packed_len = at + size;\n"
+        "            place = kept->packed + at;\n"
+        "        }\n"
+        "    }\n"
+        "    if (!(kept->top && kept->p) && !check((const uint8_t*)place, size)) {\n"
         "        G_ROOT_FAIL(key, len, \"a link in it lands on no value of its type: nothing "
         "committed\");\n"
         "    }\n"
@@ -780,6 +871,48 @@ static void emit_entries_runtime(struct emitter* em) {
         "    if (schema_parse(&g_sch_a, schema, slen) != 0\n"
         "        || schema_parse(&g_sch_b, kept->p + G_ROOT_HEAD, kept->slen) != 0) {\n"
         "        G_FAIL(\"persist: invalid retained schema\\n\");\n"
+        "    }\n"
+        "    if (g_sch_b.nodes[1].slices) {\n"
+        "        uint32_t head = G_ROOT_HEAD + G_PAD8(kept->slen);\n"
+        "        uint32_t old = kept->len - head;\n"
+        "        struct schema_conv m;\n"
+        "        /* The temporary holds the old value and the replacement elements. An\n"
+        "         * overlay that fits can append at most one entry of live elements. */\n"
+        "        uint64_t work = old + (uint64_t)KVT_VALUE_MAX;\n"
+        "        int64_t h;\n"
+        "        uint8_t* tmp = g_root_memory(work, &h);\n"
+        "        if (!tmp) G_ROOT_FAIL(key, len, \"no Memory for retained entry\");\n"
+        "        memcpy(tmp, kv, old);\n"
+        "        int64_t r = schema_overlay_size(&g_sch_a, place, size, &g_sch_b, kv, key, "
+        "g_why);\n"
+        "        if (r == SCHEMA_E_OWNER) G_ROOT_FAIL(key, len, \"edit would discard a kept object "
+        "field\");\n"
+        "        if (r < 0) G_ROOT_FAIL(key, len, \"cannot measure retained entry\");\n"
+        "        g_entry_room(key, len, (uint64_t)r + G_PAD8(kept->slen));\n"
+        "        uint32_t n = (uint32_t)r;\n"
+        "        r = schema_convert_tail(&g_sch_a, place, size, &g_sch_b, tmp, work, old,\n"
+        "                                SCHEMA_KEEP_OWNERS, key, g_why, &m);\n"
+        "        if (r == SCHEMA_E_OWNER) G_ROOT_FAIL(key, len, \"edit would discard a kept object "
+        "field\");\n"
+        "        if (r) G_ROOT_FAIL(key, len, \"cannot overlay retained entry\");\n"
+        "        memset(kv, 0, n);\n"
+        "        r = schema_convert(&g_sch_b, tmp, work, &g_sch_b, kv, n, 0, key, g_why, &m);\n"
+        "        if (r || m.end != n || schema_check(&g_sch_b, kv, n)) G_ROOT_FAIL(key, len, "
+        "\"invalid retained "
+        "value\");\n"
+        "        /* Structural schemas cannot distinguish nominal G link targets. Check\n"
+        "         * the program's own packed projection before committing the union. */\n"
+        "        if (kept->top && g_sch_a.nodes[1].link) {\n"
+        "            memset(tmp, 0, g_sch_a.nodes[1].size);\n"
+        "            r = schema_convert(&g_sch_a, place, size, &g_sch_a, tmp, work, 0, key, g_why, "
+        "&m);\n"
+        "            if (r || !check(tmp, m.end)) G_ROOT_FAIL(key, len, \"invalid link: nothing "
+        "committed\");\n"
+        "        }\n"
+        "        cell_assert(cell_cap_drop(h) == 0);\n"
+        "        memcpy(kept->p + 4, &n, 4);\n"
+        "        kept->len = head + n;\n"
+        "        return;\n"
         "    }\n"
         "    int64_t r = schema_convert(&g_sch_a, (const uint8_t*)place, size, &g_sch_b, kv,\n"
         "            g_sch_b.nodes[1].size, SCHEMA_KEEP_OWNERS, key, g_why, NULL);\n"
@@ -802,6 +935,7 @@ static void emit_entries_runtime(struct emitter* em) {
         "    g_retire(&kept->old);\n"
         "    const uint8_t* b = kept->p;\n"
         "    uint32_t       n = kept->len;\n"
+        "    if (!b && kept->packed) { b = kept->packed; n = kept->packed_len; }\n"
         "    if (b == 0) {\n"
         "        uint32_t at = g_entry_write(g_root_entry, g_entry_versions[kept - g_kepts], "
         "G_ROOT_VALUE, size, type, schema, "
@@ -847,7 +981,9 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    int64_t  handle;\n"
         "    uint64_t id[2];\n"
         "    uint8_t* base;     /* its run's first byte, the header's */\n"
+        "    uint32_t split;    /* writable row region of a slice buffer in this run */\n"
         "    uint32_t off;      /* where its value begins */\n"
+        "    uint64_t room;     /* mapped run capacity, excluding the guard */\n"
         "    uint8_t  publish;  /* validated startup replacement or new root */\n"
         "    uint8_t  found;    /* the table names one */\n"
         "    uint8_t  other;    /* of another schema hash than the program's */\n"
@@ -861,6 +997,71 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "static struct schema g_sch_o;\n"
         "static struct schema g_sch_p;\n"
         "static char          g_owhy[SCHEMA_WHY_MAX];\n"
+        "/* Object kind 2 adds this descriptor immediately before the value. Offsets\n"
+        " * are relative to the buffer, independent of the run's virtual address. */\n"
+        "struct g_arena { uint32_t split, used; uint64_t allocated; };\n"
+        "_Static_assert(sizeof(struct g_arena) == 16, \"stored slice arena\");\n"
+        "static struct g_arena* g_arena(uint8_t* value) { return (struct g_arena*)value - 1; }\n"
+        "#ifdef G_SLICE_OBJECTS\n"
+        "static struct g_obj* g_holder_object(const void* p) {\n"
+        "    uintptr_t addr = (uintptr_t)p;\n"
+        "    for (uint32_t i = 0; i < G_OBJECTS; i++) {\n"
+        "        struct g_obj* o = &g_objs[i];\n"
+        "        if (g_obj_sliced[i] && o->base && addr >= (uintptr_t)o->base + o->off\n"
+        "            && addr - (uintptr_t)o->base < o->room) return o;\n"
+        "    }\n"
+        "    G_FAIL(\"slice holder outside object run\\n\");\n"
+        "}\n"
+        "static uint64_t g_obj_rows_room(const void* p) {\n"
+        "    struct g_obj* o = g_holder_object(p);\n"
+        "    cell_assert(p == o->base + o->off);\n"
+        "    return o->split - 8;\n"
+        "}\n"
+        "static uintptr_t g_obj_slice_alloc(const void* field, uint64_t bytes) {\n"
+        "    struct g_obj* o = g_holder_object(field);\n"
+        "    uint8_t* value = o->base + o->off;\n"
+        "    struct g_arena* a = g_arena(value);\n"
+        "    if (!a->used) a->split = o->split;\n"
+        "    uint64_t at = (uint64_t)a->split + a->used, limit = o->room - o->off;\n"
+        "    cell_assert((uintptr_t)field - (uintptr_t)value < a->split);\n"
+        "    if (at > limit || bytes > limit - at) G_FAIL(\"slice data past object run\\n\");\n"
+        "    a->used += (uint32_t)((bytes + 7) & ~UINT64_C(7));\n"
+        "    a->allocated += bytes;\n"
+        "    return (uintptr_t)value + at;\n"
+        "}\n"
+        "#endif\n"
+        "static int g_arena_check(const struct schema* schema, const uint8_t* value,\n"
+        "                         uint64_t extent, uint64_t room, uint64_t* live) {\n"
+        "    const struct g_arena* a = (const struct g_arena*)value - 1;\n"
+        "    if (a->split < 8 || a->split % 8 || a->used % 8 || a->allocated > a->used\n"
+        "        || (a->used && (a->split > room || a->used > room - a->split))) return 0;\n"
+        "    uint64_t end = (uint64_t)a->split + a->used;\n"
+        "    if (a->used && end > extent) return 0;\n"
+        "    if (!a->used && end > extent) end = extent;\n"
+        "    if (end > room) end = room;\n"
+        "    return !g_holder_check(schema, value, end, a->split, live) && *live <= "
+        "a->allocated;\n"
+        "}\n"
+        "static int g_arena_valid(const struct schema* schema, const uint8_t* base, uint32_t off,\n"
+        "                         uint64_t extent, uint64_t room) {\n"
+        "    uint64_t live, dead;\n"
+        "    memcpy(&dead, base + 56, 8);\n"
+        "    const struct g_arena* a = (const struct g_arena*)(base + off) - 1;\n"
+        "    return g_arena_check(schema, base + off, extent - off, room - off, &live)\n"
+        "        && dead == a->allocated - live;\n"
+        "}\n"
+        "static __attribute__((unused)) void g_obj_check_slices(uint32_t i, const char* key, "
+        "uint32_t len,\n"
+        "                               const uint8_t* schema, uint32_t slen) {\n"
+        "    struct g_obj* o = &g_objs[i];\n"
+        "    uint64_t live;\n"
+        "    uint8_t* value = o->base + o->off;\n"
+        "    if (schema_parse(&g_sch_p, schema, slen) ||\n"
+        "        !g_arena_check(&g_sch_p, value, o->room - o->off, o->room - o->off, &live))\n"
+        "        G_ROOT_FAIL(key, len, \"invalid slice extent: nothing committed\");\n"
+        "    uint64_t dead = g_arena(value)->allocated - live;\n"
+        "    memcpy(o->base + 56, &dead, 8);\n"
+        "}\n"
         "\n"
         "/* Object i's entry, read before main: its id, when the table names one,\n"
         " * and whether its schema is another than the program's; else why not. */\n"
@@ -935,8 +1136,8 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    if (b[0] != G_OBJ_VERSION) {\n"
         "        return \"its object's version is none a program writes\";\n"
         "    }\n"
-        "    if (b[1] != 0 || zero != 0 || *s == 0 || *s > SCHEMA_BYTES_MAX || off != "
-        "G_OBJ_OFF(*s)) {\n"
+        "    if ((b[1] != 0 && b[1] != 2) || (b[1] == 0 && zero != 0) || *s == 0 || *s > "
+        "SCHEMA_BYTES_MAX || off != G_OBJ_OFF(*s) + (b[1] == 2 ? 16u : 0u)) {\n"
         "        return \"its object's header is not one of this version\";\n"
         "    }\n"
         "    if (owner == NULL) { cell_store_id(store); owner = store; }\n"
@@ -948,12 +1149,13 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "\n"
         "/* An object's header and schema at b, the root's own. */\n"
         "static void g_obj_header(uint8_t* b, const uint8_t* type, const uint8_t* schema, uint32_t "
-        "slen) {\n"
+        "slen, int sliced) {\n"
         "    uint64_t store[2];\n"
-        "    uint32_t off = G_OBJ_OFF(slen);\n"
+        "    uint32_t off = G_OBJ_OFF(slen) + (sliced ? 16u : 0u);\n"
         "    cell_store_id(store);\n"
         "    memset(b, 0, off);\n"
         "    b[0] = G_OBJ_VERSION;\n"
+        "    b[1] = sliced ? 2 : 0;\n"
         "    b[2] = (uint8_t)slen;\n"
         "    b[3] = (uint8_t)(slen >> 8);\n"
         "    memcpy(b + 4, &off, 4);\n"
@@ -980,6 +1182,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "        G_ROOT_FAIL(key, len, \"sv refused the map of its object\");\n"
         "    }\n"
         "    g_objs[i].base = (uint8_t*)(uintptr_t)va;\n"
+        "    g_objs[i].room = (G_OBJ_SLOTS - guard) * SYS_BLOCK_SIZE;\n"
         "}\n"
         "\n"
         "/* An object the table names, of the program's schema: opened by its id\n"
@@ -989,7 +1192,8 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         " * trusted with\"). */\n"
         "static void g_obj_open(\n"
         "    uint32_t i, const char* key, uint32_t len, const char* name, uint32_t name_len,\n"
-        "    const uint8_t* type, uint32_t slen, uint64_t guard, int (*fits)(const void*, "
+        "    const uint8_t* type, const uint8_t* schema, uint32_t slen, uint64_t guard, int "
+        "(*fits)(const void*, "
         "int64_t)) {\n"
         "    struct g_obj*         o = &g_objs[i];\n"
         "    struct sys_space_info info;\n"
@@ -1008,10 +1212,26 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    if (why != 0) {\n"
         "        g_root_fail_why(key, len, why);\n"
         "    }\n"
-        "    if (s != slen || memcmp(o->base + 8, type, 32) != 0) {\n"
+        "    if (s != slen || memcmp(o->base + 8, type, 32) != 0 || memcmp(o->base + G_OBJ_HEAD, "
+        "schema, s) || (o->base[1] == 2) != g_obj_sliced[i]) {\n"
         "        G_ROOT_FAIL(key, len, \"its object holds another type than its entry says\");\n"
         "    }\n"
-        "    o->off = G_OBJ_OFF(slen);\n"
+        "    o->off = G_OBJ_OFF(slen) + (g_obj_sliced[i] ? 16u : 0u);\n"
+        "    if (g_obj_sliced[i] && (schema_parse(&g_sch_p, schema, slen) ||\n"
+        "        !g_arena_valid(&g_sch_p, o->base, o->off, info.blocks * SYS_BLOCK_SIZE, "
+        "o->room)))\n"
+        "        G_ROOT_FAIL(key, len, \"invalid stored slice extent or dead-byte count\");\n"
+        "    if (g_obj_sliced[i]) {\n"
+        "        const uint8_t* value = o->base + o->off;\n"
+        "        o->split = ((const struct g_arena*)value - 1)->split;\n"
+        "        if (o->split > o->room - o->off) {\n"
+        "            /* An empty tail can move when other roots shrink the run. */\n"
+        "            uint64_t rows = 8 + *(const uint64_t*)value * "
+        "g_sch_p.nodes[g_sch_p.nodes[1].child].size;\n"
+        "            o->split = (uint32_t)(o->room / 2 - o->off);\n"
+        "            if (rows > o->split) o->split = (uint32_t)G_PAD8(rows);\n"
+        "        }\n"
+        "    }\n"
         "    if (!fits(o->base + o->off, (int64_t)(info.blocks * SYS_BLOCK_SIZE) - o->off)) {\n"
         "        G_ROOT_FAIL(key, len, \"its object's lengths run past its blocks\");\n"
         "    }\n"
@@ -1093,8 +1313,11 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    struct sys_space_info info;\n"
         "    g_obj_create(i, key, len, 1);\n"
         "    g_obj_map(i, key, len, name, name_len, guard, &info);\n"
-        "    g_obj_header(g_objs[i].base, type, schema, slen);\n"
-        "    g_objs[i].off = G_OBJ_OFF(slen);\n"
+        "    struct g_obj* o = &g_objs[i];\n"
+        "    g_obj_header(o->base, type, schema, slen, g_obj_sliced[i]);\n"
+        "    o->off = G_OBJ_OFF(slen) + (g_obj_sliced[i] ? 16u : 0u);\n"
+        "    if (g_obj_sliced[i])\n"
+        "        o->split = g_arena(o->base + o->off)->split = (uint32_t)(o->room / 2) - o->off;\n"
         "    g_objs[i].publish = put;\n"
         "}\n"
         "\n"
@@ -1158,12 +1381,19 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "\n"
         "/* A bound object of the same shape is a byte copy, including its links. */\n"
         "static int64_t g_obj_copy(int copy, const uint8_t* v, uint64_t n,\n"
-        "    uint8_t* out, uint64_t cap, const char* key, struct schema_conv* m) {\n"
-        "    if (!copy) return schema_convert(&g_sch_o, v, n, &g_sch_p, out, cap,\n"
+        "    uint8_t* out, uint64_t cap, uint64_t split, const char* key, struct schema_conv* m) "
+        "{\n"
+        "    if (!copy) return schema_convert_tail(&g_sch_o, v, n, &g_sch_p, out, cap, split,\n"
         "        SCHEMA_LOOSE, key, g_owhy, m);\n"
         "    if (n > cap) return SCHEMA_E_LIMIT;\n"
         "    m->end = n;\n"
-        "    if (out) memcpy(out, v, (size_t)n);\n"
+        "    if (out && g_sch_o.nodes[1].slices) {\n"
+        "        const struct g_arena* a = (const struct g_arena*)v - 1;\n"
+        "        int64_t rows = schema_value_prefix(&g_sch_o, v, n, 1);\n"
+        "        cell_assert(rows >= 8 && (uint64_t)rows <= n);\n"
+        "        memcpy(out, v, (size_t)rows);\n"
+        "        if (a->used) memcpy(out + a->split, v + a->split, a->used);\n"
+        "    } else if (out) memcpy(out, v, (size_t)n);\n"
         "    return 0;\n"
         "}\n"
         "/* An object of another schema than the program's (docs/lang.md 3, \"A root\n"
@@ -1186,7 +1416,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    const uint8_t* type, const uint8_t* schema, uint32_t slen) {\n"
         "    struct g_obj*         o = &g_objs[i];\n"
         "    struct sys_space_info info;\n"
-        "    struct schema_conv    m;\n"
+        "    struct schema_conv    m = {0};\n"
         "    uint8_t               h[SHA256_SIZE];\n"
         "    uint32_t              more;\n"
         "    uint64_t              t0 = cell_ticks();\n"
@@ -1207,7 +1437,7 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "        return g_obj_give_up(key, len, old, why);\n"
         "    }\n"
         "    _Bool retire = !source_id && (info.flags & SYS_SPACE_DELETABLE);\n"
-        "    uint32_t ooff = G_OBJ_OFF(s);\n"
+        "    uint32_t ooff = G_OBJ_OFF(s) + (ob[1] == 2 ? 16u : 0u);\n"
         "    sha256(ob + G_OBJ_HEAD, s, h);\n"
         "    if (memcmp(h, ob + 8, SHA256_SIZE) != 0) {\n"
         "        return g_obj_give_up(key, len, old, \"its object's schema hash is not its "
@@ -1218,11 +1448,6 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "schemas\");\n"
         "    }\n"
         "    int64_t r = schema_parse(&g_sch_o, ob + G_OBJ_HEAD, s);\n"
-        "    if (r == SCHEMA_E_SLICE) {\n"
-        "        return g_obj_give_up(key, len, old,\n"
-        "            g_other_form(\"its object holds a slice, which this program does not "
-        "read\"));\n"
-        "    }\n"
         "    if (r != 0) {\n"
         "        return g_obj_give_up(key, len, old, \"its object's schema cannot be read\");\n"
         "    }\n"
@@ -1240,6 +1465,11 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    /* the measure, bounded by the root's run, where the new object is\n"
         "     * mapped at the start: no value larger is read at all */\n"
         "    const uint64_t generation = info.generation;\n"
+        "    const int sliced_old = ob[1] == 2, sliced_new = g_obj_sliced[i];\n"
+        "    if (sliced_old != g_sch_o.nodes[1].slices || (sliced_old && g_sch_o.nodes[1].kind != "
+        "SCHEMA_BUF))\n"
+        "        return g_obj_give_up(key, len, old, \"its object kind does not match its "
+        "schema\");\n"
         "    const int copy = source_id && !o->other;\n"
         "    uint64_t n;\n"
         "    for (;;) { /* Each pass maps through the next tag, length or end, bounded by schema "
@@ -1252,6 +1482,14 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "                return g_obj_give_up(key, len, old, \"its object runs past its blocks or "
         "has an invalid value\");\n"
         "            n = (uint64_t)end;\n"
+        "            if (sliced_old) {\n"
+        "                const struct g_arena* a = (const struct g_arena*)(ob + ooff) - 1;\n"
+        "                uint64_t tail = (uint64_t)a->split + a->used;\n"
+        "                if (a->used && tail > n) n = tail;\n"
+        "                if (n > info.blocks * SYS_BLOCK_SIZE - ooff)\n"
+        "                    return g_obj_give_up(key, len, old, \"its slice data run past its "
+        "blocks\");\n"
+        "            }\n"
         "            need = (ooff + n + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;\n"
         "        }\n"
         "        if (need <= blocks) break;\n"
@@ -1264,9 +1502,33 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "startup\");\n"
         "        g_sch_o.bytes = ob + G_OBJ_HEAD;\n"
         "    }\n"
-        "    uint32_t noff = G_OBJ_OFF(slen);\n"
+        "    if (sliced_old && !g_arena_valid(&g_sch_o, ob, ooff, n + ooff,\n"
+        "                                    SYS_SPACE_SLOTS * SYS_BLOCK_SIZE))\n"
+        "        return g_obj_give_up(key, len, old, \"invalid stored slice extent or dead-byte "
+        "count\");\n"
+        "    uint32_t noff = G_OBJ_OFF(slen) + (sliced_new ? 16u : 0u);\n"
+        "    uint64_t room = (uint64_t)G_OBJ_SLOTS * SYS_BLOCK_SIZE;\n"
+        "    uint64_t split = 0;\n"
+        "    if (sliced_new) {\n"
+        "        uint32_t elem = g_sch_p.nodes[g_sch_p.nodes[1].child].size;\n"
+        "        uint64_t guard = 1 + elem / SYS_BLOCK_SIZE;\n"
+        "        if (guard >= G_OBJ_SLOTS)\n"
+        "            return g_obj_give_up(key, len, old, g_other_form(\"its converted elements "
+        "exceed the run\"));\n"
+        "        room -= guard * SYS_BLOCK_SIZE;\n"
+        "        split = copy ? ((const struct g_arena*)(ob + ooff) - 1)->split : room / 2 - "
+        "noff;\n"
+        "        if (copy && split > room - noff && !((const struct g_arena*)(ob + ooff) - "
+        "1)->used) {\n"
+        "            split = room / 2 - noff;\n"
+        "            if (n > split) split = G_PAD8(n);\n"
+        "        }\n"
+        "        if (split > room - noff)\n"
+        "            return g_obj_give_up(key, len, old, g_other_form(\"its slice arena exceeds "
+        "the run\"));\n"
+        "    }\n"
         "    r = g_obj_copy(copy, ob + ooff, n, NULL,\n"
-        "        (uint64_t)G_OBJ_SLOTS * SYS_BLOCK_SIZE - noff, key, &m);\n"
+        "        room - noff, split, key, &m);\n"
         "    /* Decision: a value the program's form cannot hold, a variant or a\n"
         "     * field it lacks or a bare link on no value, which an earlier program\n"
         "     * left after a trim and which no form can hold, is of another form to\n"
@@ -1287,6 +1549,13 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "none, \"\n"
         "            \"or runs past its blocks\");\n"
         "    }\n"
+        "    if (sliced_new) {\n"
+        "        uint64_t count;\n"
+        "        memcpy(&count, ob + ooff, sizeof count);\n"
+        "        if (count > (split - 8) / g_sch_p.nodes[g_sch_p.nodes[1].child].size)\n"
+        "            return g_obj_give_up(key, len, old, g_other_form(\"its converted rows exceed "
+        "the buffer region\"));\n"
+        "    }\n"
         "    uint64_t nblocks = (noff + m.end + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;\n"
         "    uint64_t prior_id[2] = {o->id[0], o->id[1]};\n"
         "    g_obj_create(i, key, len, nblocks);\n"
@@ -1297,11 +1566,24 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "        memcpy(o->id, prior_id, sizeof prior_id);\n"
         "        return g_obj_give_up(key, len, old, why);\n"
         "    }\n"
-        "    g_obj_header(nb, type, schema, slen);\n"
+        "    g_obj_header(nb, type, schema, slen, sliced_new);\n"
         "    r = g_obj_copy(copy, ob + ooff, n, nb + noff,\n"
-        "        nblocks * SYS_BLOCK_SIZE - noff, key, &m);\n"
+        "        nblocks * SYS_BLOCK_SIZE - noff, split, key, &m);\n"
         "    if (r != 0) {\n"
         "        G_FAIL(\"persist: a value that was measured does not convert\\n\");\n"
+        "    }\n"
+        "    if (sliced_new && copy) {\n"
+        "        memcpy(nb + 56, ob + 56, 8);\n"
+        "        *g_arena(nb + noff) = *((const struct g_arena*)(ob + ooff) - 1);\n"
+        "        g_arena(nb + noff)->split = (uint32_t)split;\n"
+        "    } else if (sliced_new) {\n"
+        "        struct g_arena* a = g_arena(nb + noff);\n"
+        "        a->split = (uint32_t)split;\n"
+        "        a->used = m.end > split ? (uint32_t)((m.end - split + 7) & ~UINT64_C(7)) : 0;\n"
+        "        uint64_t live = 0;\n"
+        "        cell_assert(!g_holder_check(&g_sch_p, nb + noff, nblocks * SYS_BLOCK_SIZE - "
+        "noff, split, &live));\n"
+        "        a->allocated = live;\n"
         "    }\n"
         "    int64_t writer = o->handle;\n"
         "    o->handle = g_obj_open_id(cell_store_handle(), o->id, &why);\n"
@@ -1398,12 +1680,12 @@ static void root_cnames(struct emitter* em, uint32_t d, char* place, char* hash)
  * of any other type, an object of its own. */
 static int root_entry(struct emitter* em, uint32_t d) {
     const struct def* def = &em->ck->defs[d];
-    return def->kind == D_PERSIST && !type_refused(em, def->type) && !varsize(em, def->type);
+    return def->kind == D_PERSIST && !type_refused(em, def->type) && !is_resized(em->st, def->type);
 }
 
 static int root_object(struct emitter* em, uint32_t d) {
     const struct def* def = &em->ck->defs[d];
-    return def->kind == D_PERSIST && !type_refused(em, def->type) && varsize(em, def->type);
+    return def->kind == D_PERSIST && !type_refused(em, def->type) && is_resized(em->st, def->type);
 }
 
 /* Root d's index among the program's objects, in the program's order. */
@@ -1539,6 +1821,7 @@ static void layout_holds(struct emitter* em, const struct schema* s, uint32_t x,
         case TY_BOUND:
         case TY_ARR:
         case TY_VEC:
+        case TY_SLICE:
         case TY_PACKED: layout_holds(em, s, n->child, y->a); return;
         default:        return;
     }
@@ -1564,7 +1847,7 @@ static int emit_root_data(struct emitter* em, uint32_t d, uint32_t* len) {
         return 1;
     }
     sha256(bytes, *len, h);
-    if (varsize(em, t)) {
+    if (varsize(em, t) || ck->types[t].kind == TY_SLICE) {
         ebuf_printf(
             &em->decls, "static %s* %s __attribute__((unused));\n", ctype(em, t, cb), place);
     } else {
@@ -1787,6 +2070,21 @@ static void elem_sizes(struct emitter* em, uint32_t t, char* out, size_t max) {
 /* g_roots_load's first part: the table's reader, every root's entry read
  * in it, a fixed-size root's into its static data, an object's id into
  * g_objs. */
+static const char* entry_check(struct emitter* em, uint32_t t, char* buf) {
+    char name[CX_MAX];
+    check_fn(em, t, buf);
+    if (tinfo_get(em->st, t, 0)->has_slice)
+        snprintf(buf, CX_MAX, "g_value_%s", tname(em, t, name));
+    return buf;
+}
+
+static void entry_place(struct emitter* em, uint32_t d, char* place) {
+    if (tinfo_get(em->st, em->ck->defs[d].type, 0)->has_slice) {
+        memmove(place + 1, place, strlen(place) + 1);
+        place[0] = '*';
+    }
+}
+
 static void load_entries(struct emitter* em) {
     struct checker* ck = em->ck;
     char            sname[CX_MAX];
@@ -1841,7 +2139,8 @@ static void load_entries(struct emitter* em) {
                 source);
             continue;
         }
-        check_fn(em, ck->defs[d].type, check);
+        entry_check(em, ck->defs[d].type, check);
+        entry_place(em, d, place);
         schema_cname(em, d, sname);
         ebuf_printf(
             &em->decls,
@@ -1976,7 +2275,7 @@ static void load_objects(struct emitter* em, uint32_t object_namespaces) {
             &em->decls,
             "    const uint64_t guard%u = 1 + (0%s) / SYS_BLOCK_SIZE;\n"
             "    if (g_objs[%u].found) {\n"
-            "        g_obj_open(%u, \"%s\", %u, \"persist %s\", %u, %s, (uint32_t)sizeof %s, "
+            "        g_obj_open(%u, \"%s\", %u, \"persist %s\", %u, %s, %s, (uint32_t)sizeof %s, "
             "guard%u,\n"
             "            %s);\n"
             "    } else if (%u || g_objs[%u].dropped) { /* a private or discarded object */\n"
@@ -1998,6 +2297,7 @@ static void load_objects(struct emitter* em, uint32_t object_namespaces) {
             key,
             len + 8,
             hash,
+            sname,
             sname,
             k,
             fits_fn(em, ck->defs[d].type, check),
@@ -2087,7 +2387,7 @@ uint32_t emit_roots(struct emitter* em) {
             continue;
         }
         schema_max = (len + 7) / 8 * 8 > schema_max ? (len + 7) / 8 * 8 : schema_max;
-        if (varsize(em, ck->defs[d].type)) {
+        if (root_object(em, d)) {
             objects++;
             uint32_t ns = at(em, ck->defs[d].node)->b;
             if (ns)
@@ -2107,6 +2407,15 @@ uint32_t emit_roots(struct emitter* em) {
         "#define G_CHILD_SLOTS %s\n",
         ck->object_types ? "((SYS_SPACE_SLOTS - KV_BLOCKS_MAX) / 2)" : "0");
     emit_roots_runtime(em);
+    if (objects) {
+        ebuf_put(&em->decls, "static const uint8_t g_obj_sliced[] = {");
+        for (uint32_t i = 0; i < ck->prog_count; i++) {
+            uint32_t d = ck->prog[i];
+            if (root_object(em, d))
+                ebuf_printf(&em->decls, "%u,", is_holder(em->st, ck->defs[d].type));
+        }
+        ebuf_put(&em->decls, "};\n");
+    }
     /* Keep documents without owners readable by earlier binaries. */
     for (unsigned object = 0; object <= 1; object++) {
         if (!(object ? objects : entries))
@@ -2160,8 +2469,26 @@ uint32_t emit_roots(struct emitter* em) {
     ebuf_put(
         &em->decls,
         "static void g_roots_load(void) {\n"
-        "    g_discard = (g_boot->flags & SYS_CELL_DISCARD) != 0;\n"
-        "    g_read_entries(cell_store(), 1);\n");
+        "    g_discard = (g_boot->flags & SYS_CELL_DISCARD) != 0;\n");
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t d = ck->prog[i];
+        if (!root_entry(em, d) || !tinfo_get(em->st, ck->defs[d].type, 0)->has_slice)
+            continue;
+        char hash[CX_MAX];
+        root_cnames(em, d, place, hash);
+        ebuf_printf(
+            &em->decls,
+            "    %s = G_HELD(%u, 1);\n"
+            "    g_held_init(%s, (uintptr_t)(%s + 1));\n"
+            "    g_kepts[%u].top = ((uint64_t*)%s) - 1;\n",
+            place,
+            em->st->global_stack[d],
+            place,
+            place,
+            entry_index(em, d),
+            place);
+    }
+    ebuf_put(&em->decls, "    g_read_entries(cell_store(), 1);\n");
     if (ck->storage_count > 1) {
         ebuf_put(
             &em->decls,
@@ -2315,20 +2642,34 @@ void xcommit(struct emitter* em, uint32_t n) {
     for (uint32_t a = args; a != 0; a = at(em, a)->next) {
         uint32_t d = names_lookup(ck, at(em, a)->tok);
         if (!root_entry(em, d)) {
+            if (is_holder(em->st, ck->defs[d].type)) {
+                root_key(ck, d, key);
+                schema_cname(em, d, sname);
+                eline(
+                    em,
+                    "g_obj_check_slices(%u, \"%s\", %u, %s, sizeof %s);",
+                    object_index(em, d),
+                    key,
+                    (uint32_t)strlen(key),
+                    sname,
+                    sname);
+            }
             continue;
         }
         root_cnames(em, d, place, hash);
         root_key(ck, d, key);
         schema_cname(em, d, sname);
+        entry_place(em, d, place);
         eline(
             em,
-            "g_commit_check(\"%s\", %u, &%s, (uint32_t)sizeof %s, %s, %s, (uint32_t)sizeof %s, "
+            "g_commit_check(\"%s\", %u, &%s, (uint32_t)sizeof %s, %s, %s, %s, (uint32_t)sizeof %s, "
             "&g_kepts[%u]);",
             key,
             (uint32_t)strlen(key),
             place,
             place,
-            check_fn(em, ck->defs[d].type, check),
+            entry_check(em, ck->defs[d].type, check),
+            hash,
             sname,
             sname,
             entry_index(em, d));
@@ -2352,7 +2693,8 @@ void xcommit(struct emitter* em, uint32_t n) {
                 sname);
             continue;
         }
-        xemit(em, a, v); /* the root's static data, gv_<name> */
+        strcpy(v, place);
+        entry_place(em, d, v);
         eline(
             em,
             "g_commit_put(%s, \"%s\", %u, &%s, (uint32_t)sizeof %s, %s, %s, (uint32_t)sizeof %s, "

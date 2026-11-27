@@ -798,16 +798,21 @@ const char* check_fn(struct emitter* em, uint32_t t, char* buf) {
         return buf;
     }
     ctype(em, t, cb);
-    if (slice_message(em->st, t)) {
+    if (x->kind == TY_SLICE || tinfo_get(em->st, t, 0)->shape == SH_HELD) {
         ebuf_printf(
             b,
-            "static int %s(const uint8_t* p, int64_t n) {\n"
+            "static int g_value_%s(const uint8_t* p, int64_t n) {\n"
             "    int64_t tail = sizeof(%s);\n"
-            "    return n >= tail && n <= SYS_MSG_MAX && %s(p, p, n, &tail) && tail == n;\n"
+            "    return n >= tail && %s(p, p, n, &tail) && tail == n;\n"
+            "}\n"
+            "static __attribute__((unused)) int %s(const uint8_t* p, int64_t n) {\n"
+            "    return n <= SYS_MSG_MAX && g_value_%s(p, n);\n"
             "}\n",
-            buf,
+            tn,
             cb,
-            ok);
+            ok,
+            buf,
+            tn);
         return buf;
     }
     ebuf_printf(

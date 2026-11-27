@@ -595,7 +595,7 @@ static void push_slot(struct emitter* em, uint32_t xs, char* out, char* p, char*
         if (is_holder(em->st, xt)) {
             /* the elements in the stack's first half, their slices' in the
              * second (lang/emit.c slice_decl) */
-            eline(em, "if (!((uint64_t)(%s->len + 1) * sizeof(%s) <= G_HELD_SPLIT - 16)) {", p, cb);
+            eline(em, "if ((uint64_t)%s->len >= g_rows_room(%s) / sizeof(%s)) {", p, p, cb);
             em->indent++;
             emit_fail(em, "buffer past half its stack");
             eclose(em);
