@@ -676,9 +676,10 @@ static void await_var(struct emitter* em, uint32_t a, uint32_t rt, uint32_t stac
     }
     await_var_park(em, a, r, p, h);
     ctype(em, rt, cb);
-    snprintf(init, sizeof init, "(%s*)g_stack(%s, 1)", cb, k); /* an opt, which holds no slice */
+    stack_ptr(em, rt, k, STACK_HEADER, init);
     strcat(cb, "*");
     temp_c(em, cb, init, out);
+    held_init(em, rt, out);
     eline(em, "memset(%s, 0, sizeof *%s);", out, out);
     eline(em, "%s->tag = (uint8_t)%s;", out, r);
     eline(em, "if (%s) {", r);
@@ -727,6 +728,34 @@ static void value_size(struct emitter* em, uint32_t elem, const char* v, char* o
         snprintf(init, sizeof init, "(int64_t)sizeof %s", v);
     }
     temp_init(em, TY_INT, init, out);
+}
+
+/* The channel owns this snapshot through a park or a retry of select. */
+static void send_slot(
+    struct emitter* em,
+    uint32_t        site,
+    uint32_t        elem,
+    const char*     val,
+    char*           slot,
+    char*           size,
+    const char*     why) {
+    if (!slice_message(em->st, elem)) {
+        snprintf(slot, CX_MAX, "%s", val);
+        value_size(em, elem, slot, size);
+        out_check(em, elem, slot, why);
+        return;
+    }
+    char k[CX_MAX], cb[CX_MAX], init[CX_MAX * 2 + 32];
+    if (!stack_expr(em, site, k)) {
+        check_error(em->ck, E_STACKS, "Stacks", "a slice message has no stack");
+        return;
+    }
+    snprintf(init, sizeof init, "g_stack(%s, 1)", k);
+    ctype(em, elem, cb);
+    strcat(cb, "*");
+    temp_c(em, cb, init, slot);
+    temp_new(em, TY_INT, size);
+    pack_message(em, elem, slot, val, size, why);
 }
 
 /* channel T, channel T n: a channel of the cell's table and its two
@@ -806,19 +835,19 @@ void xsend(struct emitter* em, uint32_t n, char* out) {
     }
     xoperand(em, ch, may_run(em, v), c);
     xemit(em, v, val);
+    const char* why = "send: a link in the value lands on no value of its type";
     if (varsize(em, elem)) {
-        snprintf(slot, sizeof slot, "%s", val); /* the pointer: its value stays put while parked */
-        value_size(em, elem, slot, sz);
+        send_slot(em, n, elem, val, slot, sz, why);
         snprintf(init, sizeof init, "g_send(%s, %s, %s)", c, slot, sz);
     } else {
         coerce(em, val, ntype(em, v), elem, val);
         temp_init(em, elem, val, slot);
         value_size(em, elem, slot, sz);
         snprintf(init, sizeof init, "g_send(%s, &%s, %s)", c, slot, sz);
+        char addr[CX_MAX + 1];
+        snprintf(addr, sizeof addr, "&%s", slot);
+        out_check(em, elem, addr, why);
     }
-    char addr[CX_MAX + 1];
-    snprintf(addr, sizeof addr, varsize(em, elem) ? "%s" : "&%s", slot);
-    out_check(em, elem, addr, "send: a link in the value lands on no value of its type");
     consume(em, v);
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_send_resume(co)");
@@ -1076,7 +1105,15 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     em->indent++;
     uint32_t body_mark = scope_mark(em);
     if (varsize(em, elem)) {
-        declare_stack_local(em, e->tok, NULL, elem, n, STACK_DEFERRED, slot);
+        declare_stack_local(
+            em,
+            e->tok,
+            NULL,
+            elem,
+            n,
+            is_holder(em->st, elem) ? STACK_HEADER : STACK_DEFERRED,
+            slot);
+        held_init(em, elem, slot);
         snprintf(init, sizeof init, "g_recv(%s, %s)", c, slot);
     } else {
         temp_new(em, elem, slot);
@@ -1156,15 +1193,15 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
                 return;
             }
             ctype(em, elem, cb);
-            snprintf(init, sizeof init, "(%s*)g_stack(%s, 0)", cb, k);
+            stack_ptr(em, elem, k, is_holder(em->st, elem) ? STACK_HEADER : STACK_DEFERRED, init);
             strcat(cb, "*");
             temp_c(em, cb, init, vals[count]);
+            held_init(em, elem, vals[count]);
         } else if (recv) {
             temp_new(em, elem, vals[count]);
         } else if (varsize(em, elem)) {
-            xemit(em, cs->b, vals[count]);
-            value_size(em, elem, vals[count], sizes[count]);
-            out_check(em, elem, vals[count], sel_link);
+            xemit(em, cs->b, v);
+            send_slot(em, c, elem, v, vals[count], sizes[count], sel_link);
             consume(em, cs->b);
         } else {
             char addr[CX_MAX + 1];

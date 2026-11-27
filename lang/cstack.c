@@ -488,6 +488,10 @@ static void vemit_call(struct emitter* em, uint32_t n, const char* dst, uint32_t
             vzero(em, want, dst);
             return;
         }
+        if (s != 0 && sys_at(s)->special == SB_DECODE) {
+            xdecode(em, n, NULL, dst);
+            return;
+        }
         if (s != 0 && strcmp(sys_at(s)->name, "encode") == 0) {
             xencode(em, n, dst); /* the bytes built where the arr goes (lang/cmsg.c) */
             return;
@@ -507,12 +511,12 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
     if (t == TY_ERR || want == TY_ERR) {
         return;
     }
-    if (vemit_co(em, n, dst, want)) {
-        return; /* a received or awaited value, straight into the binding */
-    }
     if (t != want && t != TY_NEVER && ty(em, want)->kind == TY_OPT) {
         vemit_some(em, n, dst, want); /* T where opt T is wanted */
         return;
+    }
+    if (vemit_co(em, n, dst, want)) {
+        return; /* a received or awaited value, straight into the binding */
     }
     if (t != want && ty(em, want)->kind == TY_PACKED) {
         /* an enum value as its packed form: the layout cut at the variant */
@@ -560,6 +564,7 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
         case N_IF:
         case N_IFLET:
         case N_MATCH:
+        case N_SELECT:
         case N_BLOCK:
             snprintf(lv, sizeof lv, "*%s", dst); /* built in each branch (semit) */
             semit(em, n, lv, want);

@@ -253,10 +253,10 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             /* 16 bytes (lang.md 3, "Slices"). A local's is a borrow, which
              * lang/roots.c roots as a view's; a field's or an element's
              * holds its elements behind its holder, so it is rooted in
-             * nothing outside: has_root stays clear. Not flat: a message
-             * and a persistent root that hold one wait for A12c and A12b.
+             * nothing outside: has_root stays clear. A message record keeps
+             * only owned slices; persistent slices wait for A12b.
              * Decision: an element is a value that a holder can keep, so
-             * it holds no slice, reference, handle or link. */
+             * it holds no slice, reference, handle, link or owned object. */
             in = element_info(st, t, depth);
             tinfo_scalar(info, 8);
             info->size = 16;
@@ -280,6 +280,8 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
                     in->has_handle ? "has elements that hold a handle"
                     : in->has_ref  ? "has elements that hold a reference"
                                    : "has elements that hold a link");
+            } else if (type_contains(st->ck, ty_->a, TY_OBJ)) {
+                tinfo_error(st, E_SCHEMA, "Schema", t, "has elements that hold an owned object");
             }
             break;
         case TY_LINK:
@@ -416,8 +418,8 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
  * behind it when its layout is fixed, a rec or an arr n T, which is so a
  * holder (SH_HELD) and lies on a data stack as a sized value does; in the
  * second part of its stack when it grows, a buffer, whose own elements
- * stay contiguous. Decision: those three hold slices, and nothing else
- * yet: an opt, an enum, a packed, an arr T and a counted buffer of them
+ * stay contiguous. An opt of a record keeps its present value the same
+ * way. An enum, a packed, an arr T and a counted buffer of slices
  * wait for a program that needs one, and so does a rec that holds a
  * slice and a variable-size field, whose elements would have no fixed
  * place behind it. A ref of a slice is none: a slice is a borrow, passed
@@ -432,7 +434,10 @@ static void holder_shape(struct stacks* st, struct tinfo* info, uint32_t t) {
     if (!info->has_slice || x->kind == TY_SLICE || x->kind == TY_VEC) {
         return;
     }
-    if ((x->kind == TY_REC || x->kind == TY_FIX) && info->shape <= SH_HELD) {
+    if ((x->kind == TY_REC || x->kind == TY_FIX
+         || (x->kind == TY_OPT && ty(st, x->a)->kind == TY_REC))
+        && info->shape <= SH_HELD)
+    {
         info->shape = SH_HELD;
         return;
     }
@@ -443,8 +448,7 @@ static void holder_shape(struct stacks* st, struct tinfo* info, uint32_t t) {
         t,
         x->kind == TY_REC
             ? "holds a slice and a variable-size field"
-            : "holds a slice, which a rec, an arr n T and a buffer hold, and "
-              "nothing else yet");
+            : "cannot hold slices; use a rec, an opt of a rec, an arr n T or a buffer");
     info->has_slice = 0; /* said once, here */
 }
 
@@ -490,6 +494,10 @@ int is_holder(struct stacks* st, uint32_t t) {
     return info->shape == SH_HELD || (ty(st, t)->kind == TY_VEC && info->has_slice);
 }
 
+int slice_message(struct stacks* st, uint32_t t) {
+    return ty(st, t)->kind == TY_REC && tinfo_get(st, t, 0)->shape == SH_HELD;
+}
+
 int is_resized(struct stacks* st, uint32_t t) {
     return tinfo_get(st, t, 0)->shape >= SH_SIZED;
 }
@@ -518,12 +526,13 @@ int has_handle(struct stacks* st, uint32_t t) {
 
 /* What first_part looks for: a ref or view, which a message may not hold; a
  * handle, which a persistent root may not. */
-enum part { PART_REF, PART_HANDLE };
+enum part { PART_REF, PART_ADDRESS, PART_HANDLE };
 
 static int has_part(struct stacks* st, uint32_t t, enum part what) {
     switch (what) {
-        case PART_REF:    return has_ref(st, t);
-        case PART_HANDLE: return has_handle(st, t);
+        case PART_ADDRESS:
+        case PART_REF:     return has_ref(st, t);
+        case PART_HANDLE:  return has_handle(st, t);
     }
     return 0;
 }
@@ -531,8 +540,9 @@ static int has_part(struct stacks* st, uint32_t t, enum part what) {
 static int is_part(struct stacks* st, uint32_t t, enum part what) {
     uint8_t k = ty(st, t)->kind;
     switch (what) {
-        case PART_REF:    return k == TY_REF || k == TY_VIEW || k == TY_SLICE;
-        case PART_HANDLE: return type_is_handle(st->ck, t);
+        case PART_ADDRESS: return k == TY_REF || k == TY_VIEW;
+        case PART_REF:     return k == TY_REF || k == TY_VIEW || k == TY_SLICE;
+        case PART_HANDLE:  return type_is_handle(st->ck, t);
     }
     return 0;
 }
@@ -668,7 +678,7 @@ void msg_check(struct stacks* st, uint32_t t) {
         return;
     }
     st->msg_seen[t] = 1;
-    uint32_t r = first_ref(st, t, 0);
+    uint32_t r = slice_message(st, t) ? first_part(st, t, 0, PART_ADDRESS) : first_ref(st, t, 0);
     if (r == t) {
         char x[TYPE_STR_MAX];
         check_error(st->ck, E_NOTFLAT, "NotFlat", "%s is a reference", type_str(st->ck, t, x));

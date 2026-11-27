@@ -420,13 +420,13 @@ static void hkeep_part(
     if (ty(em, t)->kind == TY_SLICE) {
         ebuf_printf(
             &em->types,
-            "%sg_slice_keep(&%s, &%s, (int64_t)sizeof(%s));\n",
+            "%sg_slice_keep(&%s, &%s, (int64_t)sizeof(%s), tail);\n",
             indent,
             d,
             s,
             ctype(em, ty(em, t)->a, cb));
     } else if (is_holder(em->st, t)) {
-        ebuf_printf(&em->types, "%sg_hkeep_%s(&%s, &%s);\n", indent, tname(em, t, tn), d, s);
+        ebuf_printf(&em->types, "%sg_hkeep_%s(&%s, &%s, tail);\n", indent, tname(em, t, tn), d, s);
     }
 }
 
@@ -437,7 +437,8 @@ static void hkeep_part(
  * is every copy of a holder, a let, a push, an assignment, an argument
  * and a result. A buffer's copy starts its second part over, since d is
  * a whole new buffer; any other holder's goes behind d's top, which its
- * maker set (held_init), or which an outer holder has. */
+ * maker set (held_init), or which an outer holder has. g_pack_T walks the
+ * same live fields into a compact wire tail with a SYS_MSG_MAX bound. */
 static void holder_fns(struct emitter* em, uint32_t t) {
     const struct type* x = ty(em, t);
     char               tn[CX_MAX];
@@ -459,6 +460,7 @@ static void holder_fns(struct emitter* em, uint32_t t) {
             "        return;\n"
             "    }\n"
             "    g_held_init(d, (uint64_t)(uintptr_t)d - 8 + G_HELD_SPLIT);\n"
+            "    struct g_wire_tail* tail = 0;\n"
             "    d->len = s->len;\n"
             "    memcpy(d + 1, s + 1, (size_t)s->len * sizeof(%s));\n"
             "    for (int64_t i = 0; i < s->len; i++) {\n",
@@ -474,7 +476,8 @@ static void holder_fns(struct emitter* em, uint32_t t) {
     }
     ebuf_printf(
         &em->types,
-        "static __attribute__((unused)) void g_hkeep_%s(%s* d, const %s* s) {\n",
+        "static __attribute__((unused)) void g_hkeep_%s(%s* d, const %s* s, struct g_wire_tail* "
+        "tail) {\n",
         tn,
         cb,
         cb);
@@ -482,6 +485,10 @@ static void holder_fns(struct emitter* em, uint32_t t) {
         ebuf_printf(&em->types, "    for (uint32_t i = 0; i < %uu; i++) {\n", x->b);
         hkeep_part(em, x->a, "d->a[i]", "s->a[i]", "        ");
         ebuf_printf(&em->types, "    }\n");
+    } else if (x->kind == TY_OPT) {
+        ebuf_put(&em->types, "    if (s->tag) {\n");
+        hkeep_part(em, x->a, "d->v", "s->v", "        ");
+        ebuf_put(&em->types, "    }\n");
     } else {
         uint32_t fields = at(em, at(em, em->ck->defs[x->a].node)->a)->a;
         for (uint32_t p = fields; p != 0; p = at(em, p)->next) {
@@ -495,17 +502,33 @@ static void holder_fns(struct emitter* em, uint32_t t) {
     ebuf_printf(
         &em->types,
         "}\n"
-        "static __attribute__((unused)) void g_hcopy_%s(%s* d, const %s* s) {\n"
+        "static __attribute__((unused)) void g_hcopy_%s(void* dst, const void* src) {\n"
+        "    %s* d = dst;\n"
+        "    const %s* s = src;\n"
         "    if (d == s) {\n"
         "        return;\n"
         "    }\n"
         "    memcpy(d, s, sizeof *d);\n"
-        "    g_hkeep_%s(d, s);\n"
+        "    g_hkeep_%s(d, s, 0);\n"
         "}\n",
         tn,
         cb,
         cb,
         tn);
+    if (slice_message(em->st, t)) {
+        ebuf_printf(
+            &em->types,
+            "static __attribute__((unused)) int64_t g_pack_%s(void* dst, const %s* src) {\n"
+            "    if (sizeof *src > SYS_MSG_MAX) G_FAIL(\"message larger than SYS_MSG_MAX\\n\");\n"
+            "    struct g_wire_tail tail = { dst, sizeof *src };\n"
+            "    memcpy(dst, src, sizeof *src);\n"
+            "    g_hkeep_%s(dst, src, &tail);\n"
+            "    return (int64_t)tail.used;\n"
+            "}\n",
+            tn,
+            cb,
+            tn);
+    }
 }
 
 /* A rec as a struct of its fields in declaration order, an enum as a byte
@@ -603,7 +626,9 @@ static void type_decl(struct emitter* em, uint32_t t) {
                 "typedef struct { uint8_t tag; %s v; } g_%s;\n",
                 ctype(em, x->a, cb),
                 name);
-            if (varsize(em, t)) {
+            if (is_holder(em->st, t)) {
+                holder_fns(em, t);
+            } else if (varsize(em, t)) {
                 char en[CX_MAX];
                 ebuf_printf(
                     &em->types,
@@ -795,14 +820,49 @@ static void slice_decl(struct emitter* em) {
         "    return g_slice_lend((const uint8_t*)f + (int64_t)f->lo, (int64_t)(f->hi & "
         "G_SLICE_COUNT));\n"
         "}\n"
+        "/* Validate this header before forming a pointer to its elements. tail walks\n"
+        " * live extents in field order, starting just past the fixed record. */\n"
+        "static inline __attribute__((unused)) const uint8_t* g_slice_wire(\n"
+        "    const struct g_slice* s, const uint8_t* base, int64_t n, int64_t* tail, size_t esize) "
+        "{\n"
+        "    const uint8_t* p = (const uint8_t*)s;\n"
+        "    uint32_t form = g_slice_head(s);\n"
+        "    uint64_t count = (uint64_t)g_slice_len(s);\n"
+        "    if (form < 16) {\n"
+        "        if (count > 15 / esize) return 0;\n"
+        "        for (size_t i = count * esize; i < 15; i++) if (p[i] != 0) return 0;\n"
+        "        return p;\n"
+        "    }\n"
+        "    int64_t at = (*tail + 7) & ~(int64_t)7;\n"
+        "    if (form != G_SLICE_KEPT || count <= 15 / esize || at > n\n"
+        "        || s->lo != (uint64_t)(at - (p - base))\n"
+        "        || count > (uint64_t)(n - at) / esize) return 0;\n"
+        "    for (int64_t i = *tail; i < at; i++) if (base[i] != 0) return 0;\n"
+        "    *tail = at + (int64_t)(count * esize);\n"
+        "    return base + at;\n"
+        "}\n"
+        "struct g_wire_tail { uint8_t* base; uint64_t used; };\n"
         "static inline __attribute__((unused)) void g_slice_keep(\n"
-        "    struct g_slice* d, const struct g_slice* s, int64_t esize) {\n"
+        "    struct g_slice* d, const struct g_slice* s, int64_t esize, struct g_wire_tail* tail) "
+        "{\n"
         "    if (g_slice_head(s) != G_SLICE_KEPT) {\n"
         "        *d = *s;\n"
         "        return;\n"
         "    }\n"
         "    struct g_slice b = g_slice_borrow(s);\n"
-        "    g_slice_put(d, g_slice_data(&b), g_slice_len(&b), esize);\n"
+        "    if (!tail) {\n"
+        "        g_slice_put(d, g_slice_data(&b), g_slice_len(&b), esize);\n"
+        "        return;\n"
+        "    }\n"
+        "    uint64_t at = (tail->used + 7) & ~(uint64_t)7;\n"
+        "    uint64_t n = (uint64_t)g_slice_len(&b);\n"
+        "    if (at > SYS_MSG_MAX || n > (SYS_MSG_MAX - at) / (uint64_t)esize) {\n"
+        "        G_FAIL(\"message larger than SYS_MSG_MAX\\n\");\n"
+        "    }\n"
+        "    memset(tail->base + tail->used, 0, (size_t)(at - tail->used));\n"
+        "    memcpy(tail->base + at, g_slice_data(&b), (size_t)n * (size_t)esize);\n"
+        "    d->lo = (uintptr_t)(tail->base + at) - (uintptr_t)d;\n"
+        "    tail->used = at + n * (uint64_t)esize;\n"
         "}\n");
 }
 
@@ -839,7 +899,8 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
             strcpy(buf, "struct g_prog");
             return buf;
         case TY_SLICE:
-            /* 16 bytes whatever the element, which only an access names */
+            /* Holder copies and wire checks use sizeof the element. */
+            ctype(em, x->a, buf);
             slice_decl(em);
             strcpy(buf, "struct g_slice");
             return buf;
@@ -1473,7 +1534,7 @@ static void emit_prologue(struct emitter* em) {
         " * Decision: the copy is the price of writing from a stack; a literal and an\n"
         " * arr with a count are in RAM's first GiB, where sv takes an op's buffer\n"
         " * from (cell/sys.h, SYS_BOOT_END), and go straight. */\n"
-        "static uint8_t g_bounce[SYS_PAGE_SIZE];\n"
+        "static _Alignas(8) uint8_t g_bounce[SYS_PAGE_SIZE];\n"
         "static inline __attribute__((unused)) void g_write(const void* p, int64_t n) {\n"
         "    uint64_t a = (uint64_t)(uintptr_t)p;\n"
         "    if (a >= SYS_CELL_RAM_IPA && a < SYS_BOOT_END) {\n"

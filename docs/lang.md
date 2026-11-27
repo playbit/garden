@@ -506,7 +506,7 @@ are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-c
 | `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
 | `randombytes udp dst` | `bool` | Fill a writable byte view of length 1 through 256 using the UDP device’s SEND capability. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None` or a Memory gift with READ, DUPLICATE and TRANSFER. The receiver gets a clone with those three rights. Failure to clone ends the sending cell. The gift binding moves and its original mapping stays valid. A closed direction, full peer queue, failed device write or empty message to a port returns `false`. |
-| `decode T bytes` | `opt T` | Copy and validate the bytes of a fixed-size, flat, handle-free `T`. Invalid size or contents gives `None`. |
+| `decode T bytes` | `opt T` | Copy and validate a fixed-size value or a record with a slice tail. Both must be flat and handle-free. Invalid size or contents gives `None`. |
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
@@ -611,22 +611,26 @@ two results retains its own restriction. [Link cases](../lang/test/err_link.g)
 ### Slices
 
 `slice T` is read-only. `T` must be fixed-size and contain no slice,
-reference, link or handle. Read `s.len`, `s[i]` and `s[a..b]`. An element
-cannot be written, referenced or passed to a `ref` parameter (`E014`).
+reference, link, handle or owned object field. Read `s.len`, `s[i]` and
+`s[a..b]`. An element cannot be written, referenced or passed to a `ref`
+parameter (`E014`).
 There is no `ref slice T`, slice equality or implicit conversion to a
 writable view or array.
 
 - **Borrow.** A slice local or parameter borrows its elements. An array,
   buffer or view coerces to a slice where one is expected. Reading a slice
-  field or element borrows from its holder. A range of a slice is another
-  slice. Short elements are copied as needed to avoid borrowing a temporary
-  header. `copy s` makes an independent `arr T`. A string literal borrows
-  static read-only bytes and needs no data stack.
+  field or element borrows from its holder. A borrow from a temporary such
+  as `(try recv rx).text` lasts through the enclosing statement. To keep
+  it longer, bind the record first, then borrow its field. A range of a
+  slice is another slice. Short elements are copied as needed to avoid
+  borrowing a temporary header. `copy s` makes an independent `arr T`. A
+  string literal borrows static read-only bytes and needs no data stack.
 - **Owner.** A fixed-size record, `arr n T` or uncounted `buffer T` may own
   slices. Several slice fields can coexist. Records containing slices and
-  a variable-size field, options, enums, `packed`, `arr T` and counted
-  buffers cannot themselves contain slices (`E026`). Neither persistent
-  roots nor channel messages may contain slices (`E024`).
+  a variable-size field, enums, `packed`, `arr T` and counted buffers
+  cannot themselves contain slices (`E026`). An `opt R` can own the
+  slices of a fixed-layout record `R`. Both `recv` and `decode` return
+  this option. Persistent roots containing slices are reserved for A12b.
 - **Header.** All slice headers occupy 16 bytes, aligned to 8. A last byte
   below 16 gives the element count when the elements fit in the preceding
   15 bytes, with unused bytes zero. Sixteen zero bytes denote empty. A
@@ -664,15 +668,42 @@ fn main = {
 ### Messages are flat
 
 A message type must be **flat**. It can contain relative links and permitted
-handles, but no `ref`, `view` or `slice` at any depth. Values sent inside a
+handles. A fixed-layout record can own slices. A bare slice, a `ref` or
+a `view` would carry a borrow outside its holder and is refused. Values sent inside a
 cell may be variable-size. Crossing a cell boundary imposes further rules.
 
 | Data being transferred | Permitted representation |
 |---|---|
 | Fixed-size message | Naturally aligned C layout. A handle is an eight-byte slot at a statically known offset. Handles may occur in records, counted arrays and optional slots. They cannot occur within a variant, uncounted array, buffer or packed payload. |
+| Record containing slices | Fixed record followed by its live out-of-line elements, as described below. |
 | Variable-size cross-cell message | `arr T` with fixed-size, handle-free elements. The payload is the elements alone. Its byte length determines the count. A C byte payload is `arr byte`. Other variable-size types cannot cross (`E029`). |
 | Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
-| Encoded or stored bytes | Flat and handle-free. `decode` and `store` require a fixed-size type. A byte sequence carries no capability rights. |
+| Encoded or stored bytes | Flat and handle-free. `encode` and `decode` support slice records. `store` requires a fixed-size type without a slice tail. A byte sequence carries no capability rights. |
+
+For a record containing slices, visit the fixed fields in declaration order,
+counted arrays in index order and present option payloads. Each slice of at
+most 15 **bytes** stays inline with its element count. Each longer slice has
+tag `0x40`, a seven-byte element count, and an eight-byte offset from its own
+header to the start of its elements. Append those elements to the payload
+at the next eight-byte boundary, with zero padding before them. The payload
+ends at the last live byte. The fixed record, padding and elements together
+must fit `SYS_MSG_MAX`, including for a local send or `encode`.
+
+The reader checks the form, count, offset, padding and element values before
+taking any borrow. `decode` returns `None` on malformed input. Typed receipt
+discards the bad message and continues waiting. A successful result owns the
+fixed record and its live elements on the receiver’s data stack. Reading a
+slice borrows from that holder for its G lifetime, across further receives
+and reuse of the sender’s storage, input bytes or queue slot.
+
+```mermaid
+flowchart LR
+  H["Sender's record"] --> P["Fixed record and live elements"]
+  P --> V{"Valid payload?"}
+  V -->|yes| R["Receiver's holder"]
+  R --> S["Slice borrowed from the holder"]
+  V -->|no| D["None on decode, discard on receipt"]
+```
 
 The compiler describes each handle’s offset and kind. Sending moves present
 handles into attachments in descriptor order and zeros their payload slots.

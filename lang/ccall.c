@@ -697,7 +697,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_ENDPOINT:    xendpoint(em, n, out); return;
         case SB_FRAMES:
         case SB_INPUTS:      xevents(em, n, out); return;
-        case SB_DECODE:      xdecode(em, n, out); return;
+        case SB_DECODE:      xdecode(em, n, out, NULL); return;
         case SB_DISPLAYINFO: xdisplayinfo(em, n, out); return;
         case SB_LOAD:        xload(em, n, out); return;
         case SB_CONV:        xconv(em, n, out); return;

@@ -293,6 +293,7 @@ int           stack_result_type(struct stacks* st, uint32_t t, int copy);
  * holder, a rec or an arr n T (SH_HELD), or a buffer of them or of slices.
  * Its value lies on a data stack, with the top of its elements in the 8
  * bytes before it (lang/cstack.c). */
+int slice_message(struct stacks* st, uint32_t t);
 int is_holder(struct stacks* st, uint32_t t);
 /* Whether a whole new value written over a place of t resets it, which
  * shrinks it: sized and growable values; a holder appends instead. */

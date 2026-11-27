@@ -524,7 +524,14 @@ void        out_check(struct emitter* em, uint32_t t, const char* p, const char*
 void emit_msg_table(struct emitter* em);
 /* The forms over bytes and the boot channel (lang.md 2, "The ABI, generated"). */
 void xendpoint(struct emitter* em, uint32_t n, char* out);
-void xdecode(struct emitter* em, uint32_t n, char* out);
+void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst);
+void pack_message(
+    struct emitter* em,
+    uint32_t        t,
+    const char*     dst,
+    const char*     src,
+    const char*     size,
+    const char*     what);
 void xevents(struct emitter* em, uint32_t n, char* out);
 void xdisplayinfo(struct emitter* em, uint32_t n, char* out);
 void xdisplaymap(struct emitter* em, uint32_t n, char* out);

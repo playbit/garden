@@ -6,8 +6,9 @@
  *
  *  - endpoint T: the cell's boot channel typed, as a wchan T and an rchan T
  *    of one record of the generated runtime (lang/crtsv.c g_boot_open). T is
- *    a message type that crosses cells: fixed-size and flat, its handles
- *    at the descriptor's offsets, or an arr of fixed-size elements with no
+ *    a message type that crosses cells: a flat value, including a record
+ *    with a slice tail, its handles at the descriptor's offsets, or an arr
+ *    of fixed-size elements with no
  *    handle. Decision: an arr crosses as its elements alone, its length the
  *    message's size, since sv carries the size and a C peer's payload has
  *    no length word: a C peer's message is an arr byte, and a glang peer's
@@ -23,9 +24,8 @@
  *    the size, every tag, every length, every link, by a function generated
  *    per type, which the runtime also runs on every message a recv takes
  *    (g_msg_ok, through the type's tag), each on a copy no other cell
- *    writes. A malformed one is None and counted. Decision: T is
- *    fixed-size and holds no handle, which bytes cannot carry; a
- *    variable-size T comes with the program that needs it.
+ *    writes. A malformed one is None and counted. T has a fixed layout,
+ *    optionally followed by its live slice elements, and holds no handle.
  *  - A link in checked bytes lands where the value the check began at, its
  *    root (the message, or for an arr the element the link lands in), has
  *    a value of the link's type that the check reads as one, and will have
@@ -172,7 +172,7 @@ static uint8_t cross_why(struct emitter* em, uint32_t t, uint32_t* bad) {
     uint8_t why = 0;
     if (x->kind == TY_ARR && !varsize(em, x->a) && !has_handle(em->st, x->a)) {
         why = 0; /* its elements alone are the message */
-    } else if (varsize(em, t)) {
+    } else if (is_resized(em->st, t)) {
         *bad = t;
         why = 4;
     } else {
@@ -229,14 +229,15 @@ int msg_sv_ok(struct emitter* em, uint32_t t, char* elem, int report) {
     return 1;
 }
 
-/* Whether a value of t has anything to verify beyond its size: a tag, a
- * length or a link anywhere in it. Bounded by the type depth. */
+/* Whether a value of t has anything to verify beyond its size: a tag,
+ * length, slice or link anywhere in it. Bounded by the type depth. */
 static int needs_ok(struct emitter* em, uint32_t t, uint32_t depth) {
     const struct type* x = ty(em, t);
     if (depth > TINFO_DEPTH_MAX) {
         return 0;
     }
     switch (x->kind) {
+        case TY_SLICE:
         case TY_BOOL:
         case TY_ENUM:
         case TY_LINK:
@@ -501,7 +502,14 @@ static void ok_part(
     }
     ok_fn(em, t, root, fn);
     ebuf_printf(
-        b, "%sif (!%s(%s, base, n)) {\n%s    return 0;\n%s}\n", indent, fn, at_, indent, indent);
+        b,
+        "%sif (!%s(%s, base, n%s)) {\n%s    return 0;\n%s}\n",
+        indent,
+        fn,
+        at_,
+        tinfo_get(em->st, t, 0)->has_slice ? ", tail" : "",
+        indent,
+        indent);
 }
 
 /* A link to u lands where root, the value the check began at, has a value
@@ -552,6 +560,27 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t, uint32_t roo
     char               fn[40];
     char               at_[CX_MAX];
     switch (x->kind) {
+        case TY_SLICE: {
+            ctype(em, x->a, cb);
+            ebuf_printf(
+                b,
+                "    const struct g_slice* s = (const struct g_slice*)(const void*)p;\n"
+                "    const uint8_t* data = g_slice_wire(s, base, n, tail, sizeof(%s));\n",
+                cb);
+            if (!needs_ok(em, x->a, 0)) {
+                ebuf_put(b, "    return data != 0;\n");
+                return;
+            }
+            ebuf_put(
+                b,
+                "    if (!data) return 0;\n"
+                "    for (int64_t i = 0; i < g_slice_len(s); i++) {\n");
+            snprintf(at_, sizeof at_, "data + i * sizeof(%s)", cb);
+            ok_part(em, b, "        ", x->a, at_, root);
+            ebuf_put(b, "    }\n");
+            ebuf_put(b, "    return 1;\n");
+            return;
+        }
         case TY_BOOL: ebuf_printf(b, "    return p[0] <= 1;\n"); return;
         case TY_LINK: ok_link(em, b, x->a, root, 0); return;
         case TY_OPT:
@@ -697,6 +726,7 @@ static const char* ok_fn(struct emitter* em, uint32_t t, uint32_t root, char* bu
                 ok_fn(em, x->a, root, inner);
             }
             break;
+        case TY_SLICE:
         case TY_FIX:
         case TY_BOUND:
             if (needs_ok(em, x->a, 0)) {
@@ -712,10 +742,11 @@ static const char* ok_fn(struct emitter* em, uint32_t t, uint32_t root, char* bu
     }
     ebuf_printf(
         b,
-        "static int %s(const uint8_t* p, const uint8_t* base, int64_t n) {\n"
+        "static int %s(const uint8_t* p, const uint8_t* base, int64_t n%s) {\n"
         "    (void)base;\n"
         "    (void)n;\n",
-        buf);
+        buf,
+        tinfo_get(em->st, t, 0)->has_slice ? ", int64_t* tail" : "");
     ok_body(em, b, t, root);
     ebuf_printf(b, "}\n");
     return buf;
@@ -767,6 +798,18 @@ const char* check_fn(struct emitter* em, uint32_t t, char* buf) {
         return buf;
     }
     ctype(em, t, cb);
+    if (slice_message(em->st, t)) {
+        ebuf_printf(
+            b,
+            "static int %s(const uint8_t* p, int64_t n) {\n"
+            "    int64_t tail = sizeof(%s);\n"
+            "    return n >= tail && n <= SYS_MSG_MAX && %s(p, p, n, &tail) && tail == n;\n"
+            "}\n",
+            buf,
+            cb,
+            ok);
+        return buf;
+    }
     ebuf_printf(
         b,
         "static int %s(const uint8_t* p, int64_t n) {\n"
@@ -885,7 +928,7 @@ static uint32_t caps_walk(
             const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
             for (uint32_t p = body->a; p != 0; p = at(em, p)->next) {
                 uint32_t ft = field_type(em->ck, p);
-                if (varsize(em, ft)) {
+                if (is_resized(em->st, ft)) {
                     break; /* the last field: no handle at a fixed offset from here */
                 }
                 snprintf(
@@ -906,7 +949,7 @@ static uint32_t caps_walk(
 /* The message table (lang/crt.c, lang/crtsv.c): g_caps, every type's
  * descriptor entries; g_msgs, by tag, a type's size or its element's and
  * where its entries are; g_msg_ok, the type's check by tag. A type that
- * crosses no Channel of sv is all zero and never ok. */
+ * crosses no Channel of sv has zero sizes and never passes g_msg_ok. */
 void emit_msg_table(struct emitter* em) {
     struct stacks*  st = em->st;
     struct ebuf*    b = &em->decls;
@@ -966,30 +1009,37 @@ void emit_msg_table(struct emitter* em) {
         "\n"
         "/* g_msgs, by tag: a fixed size, or an element size for an arr whose length\n"
         " * is the message's; the type's entries in g_caps. A type that crosses no\n"
-        " * Channel of sv is 0 and never ok. */\n"
+        " * Channel of sv has zero sizes and never passes g_msg_ok. */\n"
         "struct g_msgt {\n"
         "    int64_t  size;\n"
         "    int64_t  elem;\n"
         "    uint32_t caps;\n"
         "    uint32_t ncaps;\n"
+        "    void (*take)(void*, const void*); /* a slice record copied into a G holder */\n"
         "};\n"
         "\n"
         "static const struct g_msgt g_msgs[] = {\n"
-        "    { 0, 0, 0, 0 },\n");
+        "    { 0, 0, 0, 0, 0 },\n");
     for (uint32_t i = 0; i < st->msg_count; i++) {
         uint32_t t = st->msgs[i].type;
+        char     take[CX_MAX + 16] = "0";
+        if (slice_message(st, t)) {
+            ctype(em, t, cb); /* the holder's copy, even for a local-only channel */
+            snprintf(take, sizeof take, "g_hcopy_%s", tname(em, t, fn));
+        }
         type_str(em->ck, t, tn);
         if (!msg_sv_ok(em, t, elem, 0)) {
-            ebuf_printf(b, "    { 0, 0, 0, 0 }, /* %u: %s */\n", i + 1, tn);
+            ebuf_printf(b, "    { 0, 0, 0, 0, %s }, /* %u: %s */\n", take, i + 1, tn);
         } else if (elem[0] != 0) {
-            ebuf_printf(b, "    { 0, %s, 0, 0 }, /* %u: %s */\n", elem, i + 1, tn);
+            ebuf_printf(b, "    { 0, %s, 0, 0, 0 }, /* %u: %s */\n", elem, i + 1, tn);
         } else {
             ebuf_printf(
                 b,
-                "    { (int64_t)sizeof(%s), 0, %u, %u }, /* %u: %s */\n",
+                "    { (int64_t)sizeof(%s), 0, %u, %u, %s }, /* %u: %s */\n",
                 ctype(em, t, cb),
                 first[i],
                 count[i],
+                take,
                 i + 1,
                 tn);
         }
@@ -998,6 +1048,10 @@ void emit_msg_table(struct emitter* em) {
         b,
         "};\n"
         "\n"
+        "static inline void g_msg_take(uint32_t tag, void* dst, const void* src, int64_t n) {\n"
+        "    if (g_msgs[tag].take) g_msgs[tag].take(dst, src);\n"
+        "    else memcpy(dst, src, (size_t)n);\n"
+        "}\n\n"
         "static int g_msg_ok(uint32_t tag, const uint8_t* p, int64_t n) {\n"
         "    switch (tag) {\n");
     for (uint32_t i = 0; i < st->msg_count; i++) {
@@ -1076,13 +1130,15 @@ void xendpoint(struct emitter* em, uint32_t n, char* out) {
  * holds it with WRITE, which can change a tag between a check of the
  * bytes and a copy of them. A size that is not the type's is no value and
  * copies nothing. */
-void xdecode(struct emitter* em, uint32_t n, char* out) {
+void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst) {
     uint32_t t = ntype(em, n);
     uint32_t a = at(em, n)->b;
     char     v[CX_MAX];
     char     fn[CX_MAX];
     char     buf[TYPE_STR_MAX];
-    strcpy(out, "0");
+    if (out != NULL) {
+        strcpy(out, "0");
+    }
     if (t == TY_ERR || ty(em, t)->kind != TY_OPT) {
         return;
     }
@@ -1099,7 +1155,7 @@ void xdecode(struct emitter* em, uint32_t n, char* out) {
             type_str(em->ck, elem, buf));
         return;
     }
-    if (varsize(em, elem)) {
+    if (varsize(em, elem) && !slice_message(em->st, elem)) {
         refuse(
             em,
             E_ACTOR,
@@ -1116,6 +1172,21 @@ void xdecode(struct emitter* em, uint32_t n, char* out) {
     }
     view_arg(em, a, v);
     check_fn(em, elem, fn);
+    if (dst != NULL) {
+        char tn[CX_MAX];
+        eline(em, "memset(%s, 0, sizeof *%s);", dst, dst);
+        eline(em, "if (%s.len >= (int64_t)sizeof %s->v && %s.len <= SYS_MSG_MAX) {", v, dst, v);
+        em->indent++;
+        eline(em, "memcpy(g_bounce, %s.data, (size_t)%s.len);", v, v);
+        eline(em, "if (%s(g_bounce, %s.len)) {", fn, v);
+        em->indent++;
+        eline(em, "g_hcopy_%s(&%s->v, g_bounce);", tname(em, elem, tn), dst);
+        eline(em, "%s->tag = 1;", dst);
+        eclose(em);
+        eclose(em);
+        eline(em, "g_malformed += !%s->tag;", dst);
+        return;
+    }
     temp_new(em, t, out);
     eline(em, "memset(&%s, 0, sizeof %s);", out, out);
     eline(em, "if (%s.len == (int64_t)sizeof %s.v) {", v, out);
@@ -1267,6 +1338,24 @@ void xdisplayinfo(struct emitter* em, uint32_t n, char* out) {
     eclose(em);
 }
 
+/* Compact a holder into the sender's temporary or encode's byte array. */
+void pack_message(
+    struct emitter* em,
+    uint32_t        t,
+    const char*     dst,
+    const char*     src,
+    const char*     size,
+    const char*     what) {
+    char fn[CX_MAX], elem[CX_MAX];
+    eline(em, "%s = g_pack_%s(%s, %s);", size, tname(em, t, fn), dst, src);
+    if (has_link(em->st, t) && msg_sv_ok(em, t, elem, 0)) {
+        eline(em, "if (!%s((const uint8_t*)(%s), %s)) {", check_fn(em, t, fn), dst, size);
+        em->indent++;
+        emit_fail(em, what);
+        eclose(em);
+    }
+}
+
 /* encode v: the value's bytes into the arr byte at dst, which lang/cstack.c
  * placed where the value goes. */
 void xencode(struct emitter* em, uint32_t n, const char* dst) {
@@ -1282,6 +1371,13 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
         return;
     }
     xemit(em, a, v);
+    if (slice_message(em->st, t)) {
+        snprintf(src, sizeof src, "(%s + 1)", dst);
+        snprintf(sz, sizeof sz, "%s->len", dst);
+        pack_message(
+            em, t, src, v, sz, "encode: a link in the value lands on no value of its type");
+        return;
+    }
     if (varsize(em, t)) {
         snprintf(src, sizeof src, "%s", v);
         size_expr(em, t, v, sz);

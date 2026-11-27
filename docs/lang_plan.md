@@ -1,7 +1,7 @@
 # Implementing the Garden app language
 
-A1–A7, B1–B2, A8a–A8c, A8e, A8g, A11 and
-volatile slices (A12) have shipped. The source graph superseded A10.
+A1–A7, B1–B2, A8a–A8c, A8e–A8g, A11, volatile slices (A12) and slice
+records across cells (A12c) have shipped. The source graph superseded A10.
 Completed steps record the design and acceptance runs at the time, including
 spellings that later steps replaced. For current syntax and behavior, see the [G specification](lang.md).
 
@@ -15,7 +15,6 @@ storage it needs until copied or discarded. [Semicolons](lang.md#semicolons) · 
 |---|---|
 | A9 · Raw code | Emit the raw forms and run the first rewritten runtime file. The parser accepts the forms and the emitter reports `E031`. [Raw code](lang.md#raw-code) |
 | A12b · Persistent slices | Store slice elements with a root, validate them on read, reopen them after a boot and exercise schema upgrades and commit limits. |
-| A12c · Slices across cells | Send a record containing slices, reconstruct its borrows on receive and reject a malformed offset. The checker currently rejects slices in both roots and messages with `E024`. [Slices](lang.md#slices) |
 
 ## 1) Decisions the plan rests on
 
@@ -1082,14 +1081,17 @@ The design is docs/lang.md 3, "Slices". Three steps.
 
 #### A12c Slices across cells
 
-- **Builds:** a fixed-size record with slices as a message type: the
-  payload the entry's form, within `SYS_MSG_MAX`; `decode`'s check of
-  every length and offset; the received value's slices as borrows of
-  the message's bytes. This needs both the flatness check (`E024`) and
-  the cross-cell encoder and decoder to support the shape.
-- **Observable:** two cells that exchange such records, a string of
-  each length in them; a message whose slice points past its end
-  dropped as malformed.
+A fixed-layout record containing `str` or `slice T` crosses local and
+mailbox channels. Its fixed bytes and live elements use the entry layout
+planned for A12b. Long slices carry offsets from their own headers. The
+complete payload fits `SYS_MSG_MAX`. The receiver validates the layout
+and copies it into a holder whose borrows survive queue reuse.
+[Wire layout and lifetime](lang.md#messages-are-flat)
+
+`tests.slicemsg` sends short and long strings and a slice of integers,
+promotes a buffered channel during function spawn, and rereads a saved
+result after another receive. It checks the payload-size boundary and
+sends a malformed offset followed by a valid message.
 
 Not steps yet, each built when a program needs it: a slice of slices
 (`slice str`); an `==` of two slices, which A12 refuses (`E008`); the compaction of an object at a start, when its dead

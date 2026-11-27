@@ -1859,8 +1859,12 @@ static void part_read(
     out->pinned = base->pinned && holds_links(st, out->type);
     out->part = 1;
     out->place = base->place;
-    if (out->place.kind == R_NONE && is_ref_type(st, base->type)) {
-        out->place = base->root; /* in what a reference that is no place reaches */
+    if (is_ref_type(st, base->type)
+        && (out->place.kind == R_NONE || tinfo_get(st, decl, 0)->has_slice))
+    {
+        /* A slice or nested holder reached through a reference lives in
+         * its target, even if a temporary record supplied the reference. */
+        out->place = base->root;
     }
     if (is_link_type(st, decl) && base->pinned) {
         char buf[TYPE_STR_MAX];
@@ -1873,10 +1877,10 @@ static void part_read(
     out->pfar = base->far;
     out->lost = base->lost;
     if (is_ref_type(st, out->type) || has_root(st, out->type)) {
-        /* out of storage, rooted in it; out of a value that is none, a
-         * construction's, a call's result or a copy, where that value's
-         * references point, as an arm's (bind_arm) */
-        int stored = out->place.kind == R_BIND || out->place.kind == R_DEF;
+        /* A slice borrows its holder's storage, even a temporary's. Other
+         * references read from a temporary keep the root they point to. */
+        int stored =
+            ty(st, decl)->kind == TY_SLICE || out->place.kind == R_BIND || out->place.kind == R_DEF;
         out->root = stored ? out->place : base->root;
         if (out->root.kind == R_BIND) {
             out->root.field = 0; /* it may point into any part of the container */
@@ -2812,6 +2816,9 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         hold_end(st, &hs);
         place_text(st, at(st, args)->next, buf, 0);
         copied_check(st, &xa[1], 1, "the message");
+        if (slice_message(st, xa[1].type)) {
+            item_add(st, 0, n, stack_take(st, 1), 0); /* packed message while send waits */
+        }
         wait_check(st, 0, NULL, 0);
         return;
     }
@@ -3073,6 +3080,18 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
     struct xr          v;
     switch (st->ck->u->toks[e->tok].kind) {
         case T_TRY:
+            /* recv and await can fill the unwrapped destination directly.
+             * Other expressions produce an opt record with its own backing. */
+            if ((pos & P_SINK) && slice_message(st, ntype(st, n)) && at(st, e->a)->kind != N_AWAIT)
+            {
+                const struct node* v = at(st, e->a);
+                uint32_t           tok = v->kind == N_CALL ? at(st, v->a)->tok : 0;
+                if (!tok || !tok_is(st->ck, tok, "recv") || find_bind(st, tok)
+                    || names_lookup(st->ck, tok))
+                {
+                    pos &= ~P_SINK;
+                }
+            }
             xwalk(st, e->a, pos, out);
             out->type = ntype(st, n);
             return;
@@ -3463,6 +3482,8 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
 /* The channels and the values sent are evaluated before any case runs,
  * then one body; the sent values are taken by their send. */
 static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
+    uint32_t         holders[FN_PARAMS_MAX];
+    uint32_t         nheld = 0;
     int              first = 1;
     struct branches  paths;
     struct hold_save hs;
@@ -3478,9 +3499,24 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             struct xr ch;
             xwalk(st, cs->a, P_VALUE, &ch);
             hold_channel(st, cs->a, &ch);
-            if (!tok_is(st->ck, cs->tok, "recv")) {
+            if (tok_is(st->ck, cs->tok, "recv")) {
+                /* These tops are initialized before the choice, so two
+                 * parked cases with different headers cannot share one. */
+                uint32_t ct = ntype(st, cs->a);
+                if (ty(st, ct)->kind == TY_RCHAN && slice_message(st, ty(st, ct)->a)) {
+                    if (nheld == FN_PARAMS_MAX) {
+                        hold_end(st, &hs);
+                        check_error(st->ck, 4, "Limit", "more than %u cases", FN_PARAMS_MAX);
+                        return;
+                    }
+                    holders[nheld++] = stack_take(st, 1);
+                }
+            } else {
                 xwalk(st, cs->b, P_VALUE | P_MOVE, &v);
                 copied_check(st, &v, 1, "the message");
+                if (slice_message(st, v.type)) {
+                    item_add(st, 0, c, stack_take(st, 1), 0); /* each send case owns its bytes */
+                }
             }
         }
     }
@@ -3493,6 +3529,7 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
         wait_check(st, 0, NULL, 0);
     }
     branches_begin(st, &paths);
+    uint32_t held = 0;
     for (uint32_t c = at(st, n)->a; c != 0; c = at(st, c)->next) {
         const struct node* cs = at(st, c);
         uint32_t           mark = wscope_push(st);
@@ -3500,6 +3537,9 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
         if (cs->a != 0 && tok_is(st->ck, cs->tok, "recv")) {
             uint32_t ct = ntype(st, cs->a);
             uint32_t elem = ty(st, ct)->kind == TY_RCHAN ? ty(st, ct)->a : TY_ERR;
+            if (slice_message(st, elem)) {
+                st->bind_stack = holders[held++];
+            }
             bind_new(st, WB_LOCAL, at(st, cs->b)->tok, NULL, cs->b, elem, NULL);
         }
         xwalk(st, cs->c, pos, &v);
@@ -4127,6 +4167,12 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     if (!(pos & P_SINK) && is_varsize(st, out->type)) {
         uint32_t s = st->pre_node == n ? st->pre_stack : stack_take(st, 1);
         item_add(st, 0, n, s, 0);
+        if (st->pre_node == n && is_holder(st, out->type) && s != NO_STACK) {
+            /* xnew builds a fresh holder here. Even Some of a named record
+             * owns a copy, so a slice read from it borrows this temporary. */
+            out->place = root_of(R_TEMP, st->depth + 1);
+            out->stacks = 1ull << s;
+        }
         if (out->place.kind == R_TEMP && out->place.id == st->depth + 1) {
             out->place.field = 1; /* a data stack, held until the statement ends */
         }
