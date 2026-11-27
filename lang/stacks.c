@@ -98,6 +98,7 @@ static uint32_t tinfo_fields(
         info->has_cap |= fi->has_cap;
         info->has_chan |= fi->has_chan;
         info->has_handle |= fi->has_handle;
+        info->has_obj |= fi->has_obj;
         info->has_mapping |= fi->has_mapping;
         info->has_slice |= fi->has_slice;
         if (fi->tuple_storage) {
@@ -162,6 +163,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         info->has_cap |= vi.has_cap;
         info->has_chan |= vi.has_chan;
         info->has_handle |= vi.has_handle;
+        info->has_obj |= vi.has_obj;
         info->has_mapping |= vi.has_mapping;
         info->has_slice |= vi.has_slice;
         info->tuple_storage |= vi.tuple_storage;
@@ -280,7 +282,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
                     in->has_handle ? "has elements that hold a handle"
                     : in->has_ref  ? "has elements that hold a reference"
                                    : "has elements that hold a link");
-            } else if (type_contains(st->ck, ty_->a, TY_OBJ)) {
+            } else if (in->has_obj) {
                 tinfo_error(st, E_SCHEMA, "Schema", t, "has elements that hold an owned object");
             }
             break;
@@ -291,9 +293,10 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             break;
         case TY_OBJ:
             tinfo_scalar(info, 8);
+            info->has_obj = 1;
             info->size = 16;
             in = element_info(st, t, depth);
-            if (in->has_handle || in->has_ref || type_contains(st->ck, ty_->a, TY_OBJ)) {
+            if (in->has_handle || in->has_ref || in->has_obj) {
                 tinfo_error(
                     st,
                     E_SCHEMA,
@@ -321,6 +324,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
                 info->has_handle |= in->has_handle;
                 info->has_cap |= in->has_cap;
                 info->has_chan |= in->has_chan;
+                info->has_obj |= in->has_obj;
                 info->has_mapping |= in->has_mapping;
             }
             info->tuple_parts = parts > STACKS_MAX ? STACKS_MAX + 1 : (uint8_t)parts;
@@ -371,6 +375,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_cap = in->has_cap;
             info->has_chan = in->has_chan;
             info->has_handle = in->has_handle;
+            info->has_obj = in->has_obj;
             info->has_mapping = in->has_mapping;
             info->has_slice = in->has_slice;
             info->tuple_storage = in->tuple_storage;
@@ -669,7 +674,7 @@ void msg_check(struct stacks* st, uint32_t t) {
     if (t == TY_ERR || st->msg_seen[t]) {
         return;
     }
-    if (type_contains(st->ck, t, TY_OBJ) || type_contains(st->ck, t, TY_OPEN)) {
+    if (tinfo_get(st, t, 0)->has_obj || type_contains(st->ck, t, TY_OPEN)) {
         check_error(
             st->ck,
             E_NOTFLAT,

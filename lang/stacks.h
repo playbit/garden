@@ -66,6 +66,7 @@ struct tinfo {
     uint8_t  has_cap;       /* a cap, wchan or rchan at any depth: what sv moves in a message */
     uint8_t  has_chan;      /* a wchan or rchan at any depth: the channel runtime is needed */
     uint8_t  has_handle;    /* a handle at any depth (lang.md 4): moves, drops at scope exit */
+    uint8_t  has_obj;       /* owns an object field at any depth */
     uint8_t  has_mapping;   /* holds a capability or open child handle that lends a mapping */
     uint8_t  has_slice;     /* a slice at any depth: a holder keeps its elements (lang.md 3) */
     uint8_t  tuple_parts;   /* stacks owned by sized fields in a tuple or optional tuple */
