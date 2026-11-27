@@ -104,8 +104,9 @@ delta extents are in this file's history.
   they go with the space's last capability, or its last but the
   replicator's, half of each kind at most
   for the cells charged to one slot (docs/m6.md decision 5,
-  `SYS_DIRTY_SHARE`) and 1,024 for one space, every slot's, what one
-  `COMMIT` writes (sv/space.c, `SPACE_DIRTY_MAX`); a load that finds no unit of its
+  `SYS_DIRTY_SHARE`). One space can have up to 1,024 dirty units and staged
+  block discards combined, across all slots. A single slot can reach this
+  bound with discards. A load that finds no unit of its
   kind free takes a disposable shadow's (below), else evicts the clean
   block taken longest ago from every window onto it, which loads it
   again at its next access (docs/project.md 10; sv/space.c,
@@ -152,9 +153,10 @@ delta extents are in this file's history.
   zero page. What the diff finds goes to the core as a bit a page that
   may have changed (lib/ostore.h, `ostore_tx_write`), which hashes
   those alone and reads no page of zeros without one.
-- **The block's level 1 node** is in memory for every loaded unit, read
-  or computed when the unit was loaded, so that the unchanged pages'
-  hashes and places are at hand, 20 KiB a unit, of either kind.
+- **The block's level 1 node** holds its committed page hashes and places,
+  20 KiB per unit. A live unit loaded as working zeros for a pending discard
+  needs no node. Its first write loads the previous node for the diff, or
+  committing the discard sets its node to the zero node.
 - **The write.** The changed pages are hashed, the node is built from the
   old one with the changed pages' new hashes and places, the fold is
   applied, and the pages go in one run after the new node's first copy,

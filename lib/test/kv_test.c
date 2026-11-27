@@ -1213,19 +1213,20 @@ static void refusals(void) {
     check(n > 0 && n < 64, "the store fills");
     check(kv_commit(&store, w) == 3, "the commit after the store filled");
     check(kv_verify(&store) == 0, "the full store verifies");
-    for (uint32_t i = 0; i < n; i++) {
-        const uint8_t* v;
-        key[0] = (uint8_t)i;
-        check(
-            kv_get(&store, kv_begin_read(&store, 0), key, 4, &v) == KV_VALUE_MAX,
-            "every value before the full put");
-        check(kv_end_read(&store, 0) == 0, "its reader ends");
-    }
     struct kv_stat st;
     kv_stat(&store, &st);
     check(st.blocks == SMALL && st.free_blocks == 0, "a full store has every block and none free");
     check(kv_compact(&store) == KV_E_FULL, "a compaction with no room");
     check(kv_verify(&store) == 0, "the store is as it was after the refused compaction");
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t* v;
+        key[0] = (uint8_t)i;
+        check(
+            kv_get(&store, kv_begin_read(&store, 0), key, 4, &v) == KV_VALUE_MAX
+                && memcmp(v, vbuf, KV_VALUE_MAX) == 0,
+            "every value survives the refused compaction");
+        check(kv_end_read(&store, 0) == 0, "its reader ends");
+    }
 
     /* Savepoints: their limit, a rollback past the stack, the stack after a
      * rollback; the roots' refusals; a compaction refused while a
@@ -1286,6 +1287,17 @@ static void refusals(void) {
      * blocks; the four blocks before the frontier's are free. */
     check(st.blocks == 7 && st.free_blocks == 4, "two blocks grown into, four freed");
     check(kv_verify(&store) == 0, "the compacted store verifies");
+    memset(copy, 0, 4 * KV_BLOCK_SIZE);
+    check(
+        memcmp(buf + KV_PAGE_SIZE, copy, 4 * KV_BLOCK_SIZE - KV_PAGE_SIZE) == 0,
+        "every freed page is zero, including the data pages of block zero");
+    /* An older compactor left nonzero bytes even in blocks already free.
+     * The second copy needs at most the first two of those four blocks. */
+    buf[4 * KV_BLOCK_SIZE - 1] = 0xab;
+    check(kv_open(&store, buf, st.blocks, SMALL, 1, 0) == 0, "reopen with stale free data");
+    check(
+        kv_compact(&store) == 5 && buf[4 * KV_BLOCK_SIZE - 1] == 0,
+        "a block that stays free is cleared too");
     w = kv_begin_write(&store, 0);
     for (uint32_t i = 5; i < 10; i++) {
         key[0] = (uint8_t)i;
@@ -1293,7 +1305,7 @@ static void refusals(void) {
             kv_put(&store, w, key, 4, vbuf, KV_VALUE_MAX) == 0,
             "five more values into the freed blocks");
     }
-    check(kv_commit(&store, w) == 5, "the five more commit");
+    check(kv_commit(&store, w) == 6, "the five more commit");
     check(kv_verify(&store) == 0, "the refilled store verifies");
     for (uint32_t i = 3; i < 10; i++) {
         const uint8_t* v;
@@ -1318,6 +1330,7 @@ static void refusals(void) {
     /* A mapping without WRITE of the same bytes. */
     check(kv_open(&copy_store, buf, SMALL, SMALL, 0, 0) == 0, "a read-only open");
     check(kv_begin_write(&copy_store, 0) == KV_E_READONLY, "a writer on a read-only mapping");
+    check(kv_compact(&copy_store) == KV_E_READONLY, "a read-only compaction");
     check(kv_verify(&copy_store) == 0, "a read-only mapping verifies");
 
     /* The meta page: a wrong magic, a wrong version, a frontier out of range. */

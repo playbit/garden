@@ -428,6 +428,17 @@ all zero.
 
 ## Writing
 
+`SPACE_DISCARD` takes a writable Space handle and sorted, disjoint ranges
+of whole 2 MiB blocks. The supervisor checks the entire request before
+revoking live grants. It records each backed block in the space's working
+set and refunds the charge for any dirty unit it supersedes. Discarded
+blocks count toward the space's transaction limit and consume no dirty RAM
+units. A subsequent store charges the writing slot as usual. Snapshot
+windows continue to read their pinned revision. A commit of another space
+leaves the discard pending. The last live holder can abandon it just like
+other uncommitted writes. The replicator cannot stage a discard. The disk
+uses the existing zero subtree pointer.
+
 Formatting writes the bitmap with the fixed pages in use, object 0 with
 its head and record 1, and all four superblock pages at generation 1,
 with a fresh identity.
@@ -498,6 +509,14 @@ overflow run, or free. A page number is a `uint32_t` offset from the
 space's start; nothing in a store is an address. The constants are in
 `lib/kv.h`: `KV_BLOCKS_MAX` 256, `KV_KEY_MAX` 511, `KV_INLINE_MAX` 1,024,
 `KV_VALUE_MAX` 1,048,576, `KV_ROOTS_MAX` 16.
+
+Free data pages may contain arbitrary bytes. KV compaction submits whole
+free blocks for range discard, including blocks freed by older writers.
+Block 0 retains its meta page. A discard changes the working bytes to
+zeros. A commit naming the space publishes the zeros and the new meta
+page in one generation. The flush makes unshared backing pages available
+for reuse. The logical block count stays at its high-water mark.
+[Writing](#writing)
 
 ### The meta page, page 0
 

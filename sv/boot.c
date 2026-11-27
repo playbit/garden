@@ -349,7 +349,7 @@ static uint32_t choose_system(uint32_t space, const char* w) {
  * when the store has no room for the write. */
 static int count_attempt(uint32_t space, uint32_t k) {
     struct sys_boot_slot* s = (struct sys_boot_slot*)slot_buf;
-    if (store_tx_begin(1) < 0) {
+    if (store_tx_begin(ostore_tx_full(1)) < 0) {
         return 0;
     }
     s->attempts++;

@@ -58,6 +58,7 @@ void space_report(void);
 int64_t space_op_create(struct cell* c, const struct sys_slot* s);
 int64_t space_op_open(struct cell* c, const struct sys_slot* s);
 int64_t space_op_map(struct cell* c, const struct sys_slot* s);
+int64_t space_op_discard(struct cell* c, const struct sys_slot* s);
 int64_t space_op_grow(struct cell* c, const struct sys_slot* s);
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s);
 

@@ -203,6 +203,7 @@ int64_t cell_space_create(int64_t owner, uint64_t blocks, uint64_t flags, uint64
 int64_t cell_space_open(int64_t owner, const uint64_t id[2]);
 void*   cell_space_map(int64_t handle, uint64_t first, uint64_t count);
 int64_t cell_space_grow(int64_t handle, uint64_t blocks);
+int64_t cell_space_discard(int64_t handle, const struct sys_block_range* ranges, uint32_t count);
 int64_t cell_space_close(int64_t handle);
 int64_t cell_commit_delete(
     const int64_t* handles,

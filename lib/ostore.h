@@ -109,12 +109,18 @@
     (OSTORE_OWN_L1(pages) + OSTORE_OWN_UP(OSTORE_OWN_L1(pages)) \
      + OSTORE_OWN_UP(OSTORE_OWN_UP(OSTORE_OWN_L1(pages))))
 
-/* A transaction: its blocks, and per block the pages it may take: every
- * page, the first copy of its node in their run, and the ranges taken at
- * the begin for two copies of a node at each of four levels. */
-#define OSTORE_TX_BLOCKS_MAX  1024
-#define OSTORE_NODE_PAGES     7 /* the longest node, OSTORE_FORM_UPPER_DENSE */
-#define OSTORE_TX_BLOCK_PAGES (OSTORE_BLOCK_PAGES + 5 + 2 * 4 * OSTORE_NODE_PAGES)
+/* A single transaction can name at most this many blocks. */
+#define OSTORE_TX_BLOCKS_MAX 1024
+#define OSTORE_NODE_PAGES    7 /* the longest node, OSTORE_FORM_UPPER_DENSE */
+/* A commit's allocation bound. Each nonzero write can take a whole block
+ * and a level-1 node in its run. Each node needs a pair of reserved ranges.
+ * The last record and block locate the previous path when counting a sorted list. */
+struct ostore_tx_size {
+    uint32_t blocks, data, nodes, records;
+    uint64_t last_rec, last_block;
+};
+#define OSTORE_TX_PAGES(size) \
+    ((size).data * (OSTORE_BLOCK_PAGES + 5) + (size).nodes * (2 * OSTORE_NODE_PAGES))
 /* The pages a flush takes at the most: every page of objects 0 and 1 and
  * every node of theirs, each at two places, 3,136. */
 #define OSTORE_FLUSH_PAGES_MAX                                                         \
@@ -130,8 +136,8 @@
  * the new record's; the id's bucket and the two a split changes), one
  * under an owner by OSTORE_OWED_OWNED, 36 (its owner's record and the
  * record that was the owner's first), a clone by 32 (its original's
- * record too), a grow by OSTORE_OWED(1), 8, and a transaction of n blocks
- * by OSTORE_OWED(n), a record an object. A birth changes its record. A
+ * record too), a grow by OSTORE_OWED(1), 8, and a transaction changing r object
+ * records by OSTORE_OWED(r). A birth changes its record. A
  * delete, and a step that marks a record as one does, changes the record,
  * record 1 for the index's top, its owner's or the one before it among
  * its owner's, and the one after it, and its id's bucket:
@@ -461,7 +467,9 @@ struct ostore {
     uint64_t            tx_gen;
     uint64_t            tx_blocks; /* the begin's */
     uint64_t            tx_written;
-    uint64_t            tx_rec; /* the object being written, 0 for none yet */
+    uint64_t            tx_data_left; /* how many changed blocks may still write nonzero content */
+    uint32_t            tx_records_left; /* the record changes admitted for the flush */
+    uint64_t            tx_rec;          /* the object being written, 0 for none yet */
     uint64_t            tx_block;
     struct ostore_ptr   tx_top;                  /* its new top so far */
     struct ostore_ptr   tx_last;                 /* the level-1 pointer the last write stored */
@@ -657,16 +665,21 @@ int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from);
 int64_t ostore_block_pages(
     struct ostore* s, uint64_t rec, uint64_t block, uint64_t pages[OSTORE_BLOCK_PAGES / 64]);
 
-/* A transaction of up to blocks blocks: 0, or OSTORE_E_FULL when the
- * device has not the room for it, OSTORE_TX_BLOCK_PAGES a block, above
- * its reserve and what the next flush is owed, with OSTORE_OWED(blocks)
- * for the records it changes: checked here and taken for its nodes, so
- * that no write of it fails. */
-int64_t ostore_tx_begin(struct ostore* s, uint64_t blocks);
+/* The worst case for up to blocks writes, or a tighter bound made from
+ * zero by counting the writes in transaction order. A zero result needs
+ * no data or level-1 node. Shared ancestors and records count once. */
+struct ostore_tx_size ostore_tx_full(uint32_t blocks);
+void                  ostore_tx_count(
+    const struct ostore* s, struct ostore_tx_size* size, uint64_t rec, uint64_t block, int data);
+/* Reserve the transaction's nodes before any write. OSTORE_E_FULL if the
+ * ranges, data pages, disk reserve or flush debt cannot all be covered. */
+int64_t ostore_tx_begin(struct ostore* s, struct ostore_tx_size size);
 /* Block block of an object from src, against node, its level-1 node as
  * read: the pages that changed are written, as one run with the node's
  * first copy at its start, or the block whole; the replaced places that
  * no relative holds at the same position are released; node refilled.
+ * With src, changed and node all NULL, discard the complete leaf, including
+ * a known hash with no local pages. Its ancestor nodes must be readable.
  * changed, when not NULL, has a bit for each page that may differ from
  * the node's (bit i % 64 of word i / 64): a page without it is the node's
  * page, its hash taken from node, and where the node has zeros src is not

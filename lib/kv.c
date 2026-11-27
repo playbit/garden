@@ -522,10 +522,11 @@ static uint32_t alloc_pages(struct kv* s, struct kv_alloc* a, uint32_t count) {
 
 /* ---- The meta page ---------------------------------------------------------- */
 
-static int meta_is_zero(const struct meta* m) {
-    const uint64_t* w = (const uint64_t*)m;
-    for (uint32_t i = 0; i < KV_PAGE_SIZE / 8; i++) {
-        if (w[i] != 0) {
+static int pages_zero(const uint8_t* p, uint32_t pages) {
+    for (uint32_t i = 0; i < pages * KV_PAGE_SIZE; i += sizeof(uint64_t)) {
+        uint64_t word;
+        __builtin_memcpy(&word, p + i, sizeof word);
+        if (word != 0) {
             return 0;
         }
     }
@@ -619,7 +620,7 @@ int64_t kv_open(
     s->writable = writable;
     s->host = host;
     struct meta* m = meta_of(s);
-    if (meta_is_zero(m)) {
+    if (pages_zero(s->base, 1)) {
         if (!writable) {
             return KV_E_READONLY;
         }
@@ -1496,22 +1497,29 @@ int64_t kv_compact(struct kv* s) {
         }
         pages[r] = (uint32_t)np;
     }
+    if (alloc_left(&a) != 0)
+        free_set(written, block_of(a.frontier)); /* allocations continue in this block */
+    memset(a.free, 0, sizeof a.free);
+    for (uint32_t b = 0; b < s->blocks; b++) {
+        if (!free_test(written, b))
+            free_set(a.free, b);
+    }
+    /* Include stale free blocks from older writers. Submit the whole set
+     * before publishing roots: a refused discard leaves the old tree live. */
+    int64_t err = kv_host_discard(s, a.free);
+    if (err < 0) {
+        meta_adopt_blocks(m, s->blocks);
+        return err;
+    }
+    if (free_test(a.free, 0) && !pages_zero(page_at(s, 1), KV_PAGES_PER_BLOCK - 1))
+        memset(page_at(s, 1), 0, KV_BLOCK_SIZE - KV_PAGE_SIZE);
     m->txn++;
     for (uint32_t r = 0; r < KV_ROOTS_MAX; r++) {
-        if (m->roots[r].txn != 0) {
+        if (m->roots[r].txn != 0)
             m->roots[r].page = pages[r];
-        }
     }
     m->frontier = a.frontier;
-    if (alloc_left(&a) != 0) { /* the frontier's block takes the next pages: never free */
-        free_set(written, block_of(a.frontier));
-    }
-    memset(m->free, 0, sizeof m->free);
-    for (uint32_t b = 0; b < s->blocks; b++) {
-        if (!free_test(written, b)) {
-            free_set(m->free, b); /* nothing live is left in it */
-        }
-    }
+    memcpy(m->free, a.free, sizeof m->free);
     m->blocks = s->blocks;
     return (int64_t)m->txn;
 }

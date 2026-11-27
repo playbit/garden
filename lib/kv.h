@@ -4,7 +4,7 @@
  * I/O: the embedder maps the blocks and owns the struct kv. In a cell the
  * mapping is a space and the embedder is cell/kv.c; on the Mac the mapping
  * is a buffer and the embedder is lib/test/kv_test.c, whose model test runs
- * on every build. The embedder defines kv_host_grow and kv_host_fail.
+ * on every build. The embedder defines kv_host_grow, kv_host_discard and kv_host_fail.
  * Every table here is fixed, nothing allocates, every loop is bounded by a
  * constant below, and no function recurses. Tier A: what stands between an
  * app and its data. */
@@ -149,12 +149,15 @@ struct kv {
     uint64_t first; /* a branch's first node with the empty key, 8 bytes */
 };
 
-/* ---- The embedder's two functions --------------------------------------- */
+/* ---- The embedder's functions --------------------------------------- */
 
 /* Makes block s->blocks of the mapping available at s->base + s->blocks *
  * KV_BLOCK_SIZE: 0, or a negative error, which the library reports as
  * KV_E_FULL. Called only while s->blocks < s->capacity. */
 int64_t kv_host_grow(struct kv* s);
+/* Discard the whole free blocks above block zero as one working change.
+ * A refusal leaves all the named blocks intact. */
+int64_t kv_host_discard(struct kv* s, const uint64_t free_blocks[KV_BLOCKS_MAX / 64]);
 /* A broken invariant inside the library: does not return. */
 _Noreturn void kv_host_fail(const char* what);
 
@@ -261,12 +264,12 @@ int64_t kv_root_hash(const uint8_t* page, uint32_t root, uint32_t* flags, uint8_
 /* ---- Compaction (docs/kv.md 4) -------------------------------------------- */
 
 /* Every root's tree copied to fresh pages past the frontier, every other
- * block marked free: the transaction's number. KV_E_BUSY with a reader or
- * the writer open; KV_E_FULL, the store unchanged, when the free blocks and
- * the blocks the mapping may still grow by cannot hold every live page.
- * The move table and the copy's pages are RAM; the bytes written are the
- * copied pages, and the embedder's COMMIT after it writes every block the
- * copy touched. */
+ * reusable block cleared (except page zero) and marked free: the transaction's
+ * number. KV_E_READONLY on a read-only mapping, KV_E_BUSY with a reader or
+ * the writer open, KV_E_FULL when the live copies or their discards cannot
+ * fit, or the embedder's negative error on refusal. The old roots remain
+ * readable. Blocks grown during the attempt become free for later writes.
+ * The embedder commits the relocated roots and cleared blocks together. */
 int64_t kv_compact(struct kv* s);
 
 #endif /* LIB_KV_H */

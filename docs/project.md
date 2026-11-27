@@ -529,10 +529,10 @@ and global graph beyond today's linked instances.
     the machine holds at startup and never fewer than 512. What is not
     built is the rest of this item: a block with writes not yet
     committed stays in its unit, so what all cells have written and not
-    committed is bounded by the pool, and a space's by what one commit
-    writes, 1,024 blocks, and a first access that finds every unit dirty or
-    pinned ends its cell with a message. The pool keeps its size and
-    what it holds: a clean block read once stays in memory a cell wants
+    committed is bounded by the pool. A space's dirty blocks and staged
+    discards together must fit one commit of up to 1,024 blocks. A first
+    access that finds every unit dirty or pinned ends its cell with a
+    message. The pool keeps its size and what it holds: a clean block read once stays in memory a cell wants
     until a load evicts it, and a free huge unit keeps its pages for the
     next block, so the pool holds what it held at its fullest, up to
     half the machine. Giving that memory back to cells that find no
@@ -588,15 +588,15 @@ and global graph beyond today's linked instances.
 
     The store's format for all of this is version 4
     ([docs/store.md](store.md)), planned in
-    [docs/store_plan.md](store_plan.md), whose steps through 3c are built:
+    [docs/store_plan.md](store_plan.md), whose steps through 4 are built:
     `sv`'s store ends at objects, an object is a hash tree shaped like
     a page table whose top hash names its state, a small object takes
     its pages of the drive and no extent, the store's own records are
     written twice and there is no parent revision, and a clone copies
     one pointer. Cells create and open objects through an owner. A commit
-    gives a new object its persistent lifetime. The remaining store work
-    includes returning disk pages after
-    key-value compaction and scaling beyond 16,382 objects.
+    gives a new object its persistent lifetime. A durable commit after KV compaction
+    returns the backing pages of free table blocks. Scaling beyond 16,382
+    objects remains open.
 11. **EL0 process cells.** The Linux task backend runs every app. The
     [initial benchmark](measurements/el0-process-cells.md),
     [remote revocation experiment](measurements/el0-remote-revoke.md) and

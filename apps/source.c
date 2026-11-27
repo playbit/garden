@@ -588,6 +588,28 @@ static int send_peer(void* arg, const uint8_t* frame, uint32_t size) {
 
 /* ---- the store ---------------------------------------------------------- */
 
+/* Undo a refused settlement. Compaction can clear every page of an old
+ * tree, so recover its data and meta from the last committed revision.
+ * Pin one block at a time, and leave clean blocks clean. */
+static void store_restore(void) {
+    struct kv* s = graph.s;
+    int64_t    ro = cell_cap_clone(store, SYS_RIGHT_READ);
+    if (ro < 0)
+        fail("cannot read the committed source store");
+    for (uint32_t b = 0; b < s->blocks; b++) {
+        uint64_t va = cell_space_reserve(ro, 1);
+        if (!va || cell_space_snapshot_at(ro, b, 1, va, NULL) < 0)
+            fail("cannot map the committed source store");
+        uint8_t*    live = s->base + (uint64_t)b * KV_BLOCK_SIZE;
+        const void* old = (const void*)(uintptr_t)va;
+        if (memcmp(live, old, KV_BLOCK_SIZE))
+            memcpy(live, old, KV_BLOCK_SIZE);
+        cell_space_unmap(ro);
+    }
+    if (cell_cap_drop(ro) < 0 || kv_open(s, s->base, s->blocks, s->capacity, 1, store) < 0)
+        fail("cannot reopen the committed source store");
+}
+
 /* After an operation that changed the store: the compaction rule, then
  * the space committed with SYNC. 0, or 2 said. */
 static int store_settle(const struct kv_stat* before) {
@@ -601,12 +623,14 @@ static int store_settle(const struct kv_stat* before) {
     if (took && after.blocks >= COMPACT_AT) {
         int64_t r = kv_compact(graph.s);
         if (r < 0) {
+            store_restore();
             out_printf(&sink_err, "source: the store's compaction failed (%lld)\n", (long long)r);
             return 2;
         }
     }
     int64_t c = cell_commit(&store, 1, SYS_COMMIT_SYNC);
     if (c < 0) {
+        store_restore();
         out_printf(&sink_err, "source: the store's commit failed (%lld)\n", (long long)c);
         return 2;
     }
@@ -615,12 +639,7 @@ static int store_settle(const struct kv_stat* before) {
 
 static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     (void)arg;
-    struct kv* s = graph.s;
-    /* A frame appends KV pages, followed by at most one compaction into
-     * fresh pages. Nothing reuses the old roots' pages before settlement.
-     * Keep their meta page until that space commit succeeds (docs/kv.md 4). */
-    uint8_t meta[KV_PAGE_SIZE];
-    memcpy(meta, s->base, sizeof meta);
+    struct kv*     s = graph.s;
     struct kv_stat before;
     kv_stat(s, &before);
     uint64_t fetching = peer.fetching;
@@ -628,10 +647,6 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     uint32_t bytes = peer.bytes;
     int      ok = share_frame(&peer, frame, size);
     if (store_settle(&before) != 0) {
-        memcpy(s->base, meta, sizeof meta);
-        /* Reopen also makes any blocks grown during the frame free again. */
-        if (kv_open(s, s->base, s->blocks, s->capacity, s->writable, s->host) != 0)
-            fail("invalid saved store meta page");
         peer.fetching = 0;
         peer.objects = previous;
         peer.bytes = bytes;
@@ -990,8 +1005,10 @@ static int shared_source(const struct source_request* q) {
         out_put(g->err, "source: expected a full source hash\n");
         return 2;
     }
+    struct kv_stat before;
+    kv_stat(g->s, &before);
     if (q->kind == SOURCE_PUBLISH) {
-        if (share_pin(g, root, SHARE_PUBLISHED, &closure) != SHARE_OK)
+        if (share_pin(g, root, SHARE_PUBLISHED, &closure) != SHARE_OK || store_settle(&before) != 0)
             return 2;
         memcpy(publish_root, root, 32);
         publication = peer_port ? PUB_SERVING : PUB_FAILED;
@@ -1008,8 +1025,13 @@ static int shared_source(const struct source_request* q) {
         return 0;
     }
     if (q->kind == SOURCE_DROP) {
+        uint64_t fetching = peer.fetching;
         if (!share_drop(&peer, root))
             return 2;
+        if (store_settle(&before) != 0) {
+            peer.fetching = fetching;
+            return 2;
+        }
         if (!memcmp(root, publish_root, 32))
             publication = PUB_NONE;
         if (!memcmp(root, peer.root, 32))
@@ -1019,6 +1041,9 @@ static int shared_source(const struct source_request* q) {
         return 0;
     }
     if (q->kind == SOURCE_ADD) {
+        enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
+        if (result == SHARE_OK && store_settle(&before) != 0)
+            return 2;
         publication = PUB_NONE;
         ap_pending = 0;
         peer.fetching = 0;
@@ -1026,7 +1051,6 @@ static int shared_source(const struct source_request* q) {
         elapsed = 0;
         fetch_failed = 0;
         memcpy(peer.root, root, 32);
-        enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
         if (result == SHARE_OK) {
             if (ap_link && peer_port)
                 (void)send_ap(AP_IDLE, NULL, 0);

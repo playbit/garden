@@ -68,14 +68,16 @@ flowchart LR
     U["the block's unit<br/>live windows, writable or not"]
     S["its shadow: the committed content<br/>snapshot windows"]
   end
+  U -- "SPACE_DISCARD with snapshot readers" --> X
   U -- "a writable window made under snapshots,<br/>or a snapshot taken under a writable window:<br/>a copy, 60 µs" --> S
   U -- "the first store with no snapshot sharing:<br/>a copy, as K5" --> S
   S -- "COMMIT: the diff against it#59; then pinned by its windows<br/>as the old revision, or freed" --> X["an old revision in a unit of its own,<br/>until its last window goes"]
   D["the drive: a block not in the pool"] -- "one read, once" --> U
 ```
 
-- **A unit is the committed content while it is clean**: no store since
-  its commit, which `dirt` says. A snapshot window onto a clean unit with
+- **A clean live unit** holds the committed content unless a whole-block
+  discard is pending. In that case it holds working zeros, costs no dirty
+  unit and a snapshot reads the previous committed block separately. A snapshot window onto a clean unit with
   no writable window is the unit itself, shared with any read-only live
   window: nothing can change it before a writable window touches it,
   which splits first.
@@ -98,7 +100,9 @@ flowchart LR
   The shadow is detached: freed when no window maps it, else kept as the
   old revision, pinned, never found for a mapping, freed when its last
   window goes. The holders hear `REVISION` as before; one that remaps
-  gets the live unit, clean, or its new shadow.
+  gets the live unit, clean, or its new shadow. A discard also detaches
+  the block's own unit when snapshots map it. Those windows pin their
+  original bytes through commit and last close.
 - **The pool holds as many mappings as it did**: a shadow no window maps
   is disposable and evicted for a load, as since K5 step 3; one that
   windows map is a mapping's and stays. A snapshot pins a unit of its own
@@ -117,14 +121,17 @@ The meaning of the fields after K6:
 
 | unit | `shadow_of` | `snapshot` | found by `unit_find` | mapped by |
 |---|---|---|---|---|
-| the block's unit | NONE | 0 | yes | live windows; snapshot windows while clean with no writable window |
+| the block's unit | NONE | 0 | yes | live windows; snapshot windows while clean with no writable window, when the unit holds the committed bytes |
 | its shadow, the committed content | the block's unit | 0 | no | snapshot windows |
 | an old revision | NONE | 1 | no | snapshot windows, until the last goes |
 
 The operations, each under `sv`'s lock:
 
 - **`SPACE_MAP` with `SYS_SPACE_MAP_SNAPSHOT`** of block *b*: `U` is the
-  block's unit, loaded if absent (the only read). If `U` is dirty: its
+  block's unit, loaded if absent. With a pending discard, snapshot-only windows can share the original
+  unit until a live access or commit detaches it. If a live window maps
+  working zeros, the snapshot takes a shadow read from disk. For an
+  ordinary dirty block: its
   shadow `S`, or, when it has none, a unit read from the committed
   revision that becomes its shadow; the window maps `S`. If `U` is clean
   and a writable window maps it in any cell (one that has touched it: a
@@ -189,7 +196,7 @@ Invariants, asserted where they are cheap: a snapshot window is never
 writable; a unit a snapshot window maps that is not the block's unit is
 its shadow or an old revision; a dirty unit has no snapshot windows of
 its own, they are on its shadow; a unit with snapshot windows has no
-shadow; the shadow's content is what the unit's level 1 node describes
+shadow; the shadow holds the committed bytes and their level 1 node
 (docs/revisions.md 3), which holds because it is copied while the unit is
 clean or read from the revision, and never written, and is why a shadow
 can take the unit's place with its node.

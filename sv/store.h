@@ -12,6 +12,7 @@
 #ifndef SV_STORE_H
 #define SV_STORE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "lib/ostore.h"
@@ -89,7 +90,7 @@ int store_space_listed(uint32_t space);
  * is not new ends sv: the caller asks. */
 int64_t store_space_born(uint32_t space);
 /* Room for every metadata change in one COMMIT, including a blockless one. */
-int store_commit_room(uint32_t dirty, uint32_t births, uint32_t deletes);
+int store_commit_room(struct ostore_tx_size size, uint32_t births, uint32_t deletes);
 /* Unlink under the lock. The walk waits for the remaining capabilities. */
 int64_t store_space_delete(uint32_t space);
 /* One step of the walk (ostore_step), under the lock and outside a
@@ -110,6 +111,8 @@ uint64_t store_dying(void);
  * be read here, a page or a node on its path failing, which the store
  * reported (docs/store.md, "Reading"). */
 int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct ostore_block* node);
+/* Initialize the level-1 node for a committed zero block. */
+void store_zero_node(struct ostore_block* node);
 /* The pages of node's block that are not zeros, a bit each in pages (bit
  * i % 64 of word i / 64). */
 void store_node_pages(const struct ostore_block* node, uint64_t pages[STORE_PAGES / 64]);
@@ -117,14 +120,14 @@ void store_node_pages(const struct ostore_block* node, uint64_t pages[STORE_PAGE
  * count of what loading it will take: every page of a block written whole,
  * and every page when its node cannot be read, which the load will find
  * and refuse. */
-void store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64]);
+int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64]);
 
 /* ---- Transactions (docs/m2.md 3) -------------------------------------- */
 
-/* A transaction of up to blocks blocks, 1 to OSTORE_TX_BLOCKS_MAX: 0, or
- * SYS_E_FULL when the store has not the room for it, checked and taken
- * here so that it never stops halfway. */
-int64_t store_tx_begin(uint32_t blocks);
+/* Count one write in transaction order. A block cleared to zeros contributes
+ * only its ancestors and record. Begin takes room for the complete set. */
+void    store_tx_count(struct ostore_tx_size* size, uint32_t space, uint32_t index, bool data);
+int64_t store_tx_begin(struct ostore_tx_size size);
 /* Block index of a space from src (SYS_BLOCK_SIZE bytes), against node,
  * its level-1 node as store_block_read filled it, which is refilled: the
  * pages that changed are written. The transaction's blocks come space by
@@ -135,6 +138,7 @@ int64_t store_tx_begin(uint32_t blocks);
  * src or shadow may hold other than zeros; a page without it is zero in
  * both and neither is read there, which on memory the host backs a page
  * at a time spares a fault for each page it has none for. */
+void store_tx_discard(uint32_t space, uint32_t index);
 void store_tx_write(
     uint32_t             space,
     uint32_t             index,

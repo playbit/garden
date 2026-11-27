@@ -144,7 +144,7 @@ clean:
 # the source graph's store (lang/graph.c); lib/schema.c is a persistent
 # root's schema, whose layout the emitter holds to C's (lang/croot.c);
 # lib/civil.c is a day as a date, for the source graph's log.
-LANG_LIB := lib/sha256.c lib/kv.c lib/kvt.c lib/schema.c lib/civil.c
+LANG_LIB := lib/sha256.c lib/kv.c lib/kv_memory.c lib/kvt.c lib/schema.c lib/civil.c
 LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h lib/schema.h lib/civil.h
 LANG_SOURCES := $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H)
 _build/lang: $(LANG_SOURCES) Makefile
@@ -201,9 +201,9 @@ _build/numtest.ok: _build/numtest
 LIB_TESTS := _build/kvtest _build/kvttest _build/kvtstest _build/schematest
 LIB_TESTS_OK := $(LIB_TESTS:%=%.ok)
 
-_build/kvtest: lib/kv.c lib/test/kv_test.c
-_build/kvttest: lib/kv.c lib/kvt.c lib/sha256.c lib/test/kvt_test.c
-_build/kvtstest: lib/kv.c lib/kvt.c lib/kvts.c lib/sha256.c lib/test/kvts_test.c
+_build/kvtest: lib/kv.c lib/kv_memory.c lib/test/kv_test.c
+_build/kvttest: lib/kv.c lib/kv_memory.c lib/kvt.c lib/sha256.c lib/test/kvt_test.c
+_build/kvtstest: lib/kv.c lib/kv_memory.c lib/kvt.c lib/kvts.c lib/sha256.c lib/test/kvts_test.c
 _build/schematest: lib/schema.c lib/test/schema_test.c
 _build/kvttest _build/kvtstest: HOST_FLAGS += -march=armv8.2-a+crypto
 $(LIB_TESTS): $(wildcard lib/*.h) Makefile

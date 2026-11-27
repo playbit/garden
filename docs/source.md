@@ -490,7 +490,11 @@ flowchart LR
   compaction for every 2 MiB written. The source cell has the same rule
   after every operation that changed the store, and then commits the
   store's space alone with `SYNC` before its answer ends, since the
-  answer is the asker's word that the write is kept. A compaction moves
+  answer is the asker's word that the write is kept. If compaction or
+  the space commit fails, the source cell restores the committed revision
+  through a snapshot mapping, one block at a time. The source cell commits
+  a local pin change before it advertises a publication, stops serving
+  one, or reports a completed install. A compaction moves
   pages and no entry, so the tree's root hash, all the replicator
   compares, stays.
 

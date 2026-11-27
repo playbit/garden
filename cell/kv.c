@@ -351,6 +351,21 @@ int64_t kv_host_grow(struct kv* s) {
     return cell_space_map_at(s->host, s->blocks, 1, va, NULL);
 }
 
+int64_t kv_host_discard(struct kv* s, const uint64_t free_blocks[KV_BLOCKS_MAX / 64]) {
+    struct sys_block_range ranges[KV_BLOCKS_MAX / 2];
+    uint32_t               count = 0;
+    for (uint32_t b = 1; b < s->blocks; b++) {
+        if (!(free_blocks[b / 64] & (SYS_U64(1) << (b % 64))))
+            continue;
+        if (count && b == ranges[count - 1].first + ranges[count - 1].count)
+            ranges[count - 1].count++;
+        else
+            ranges[count++] = (struct sys_block_range){ b, 1 };
+    }
+    int64_t r = count ? cell_space_discard(s->host, ranges, count) : 0;
+    return r == SYS_E_FULL ? KV_E_FULL : r;
+}
+
 _Noreturn void kv_host_fail(const char* what) {
     uint64_t n = 0;
     while (what[n] != 0) {

@@ -1875,23 +1875,53 @@ static void release_upper(
 
 /* ---- Transactions ----------------------------------------------------- */
 
-int64_t ostore_tx_begin(struct ostore* s, uint64_t blocks) {
+struct ostore_tx_size ostore_tx_full(uint32_t blocks) {
+    return (struct ostore_tx_size){
+        .blocks = blocks, .data = blocks, .nodes = blocks * OSTORE_LEVELS, .records = blocks
+    };
+}
+
+/* path_move finishes each distinct upper node once. In sorted order an
+ * ancestor already counted can only be on the preceding block's path. */
+void ostore_tx_count(
+    const struct ostore* s, struct ostore_tx_size* size, uint64_t rec, uint64_t block, int data) {
+    const struct ostore_record* r = ostore_record(s, rec);
+    int                         first = rec != size->last_rec;
+    need(
+        s,
+        r != NULL && block < blocks_of(r) && (first || block > size->last_block)
+            && size->blocks < OSTORE_TX_BLOCKS_MAX,
+        "store: invalid block counted for a transaction");
+    size->blocks++;
+    size->data += data != 0;
+    size->nodes += data != 0;
+    size->records += first;
+    for (uint32_t l = 2; l <= r->height; l++) {
+        if (!first && pos_at(block, l) == pos_at(size->last_block, l))
+            break;
+        size->nodes++;
+    }
+    size->last_rec = rec;
+    size->last_block = block;
+}
+
+int64_t ostore_tx_begin(struct ostore* s, struct ostore_tx_size size) {
     need(s, !s->tx_open, "store: a transaction begun inside another");
-    if (blocks == 0 || blocks > OSTORE_TX_BLOCKS_MAX) {
+    if (!size.blocks || size.blocks > OSTORE_TX_BLOCKS_MAX || size.data > size.blocks
+        || !size.records || size.records > size.blocks || size.nodes < size.data
+        || size.nodes > size.blocks * OSTORE_LEVELS)
+    {
         return OSTORE_E_INVALID;
     }
-    /* Its blocks' pages and nodes; for the flush, a record an object, and
-     * its objects are no more than its blocks. */
-    if (!room_for(s, blocks * OSTORE_TX_BLOCK_PAGES, OSTORE_OWED(blocks))) {
+    uint64_t owed = OSTORE_OWED(size.records);
+    if (!room_for(s, OSTORE_TX_PAGES(size), owed) || !ranges_take(s, size.nodes, OSTORE_NODE_PAGES))
         return OSTORE_E_FULL;
-    }
-    if (!ranges_take(s, (uint32_t)blocks * 4, OSTORE_NODE_PAGES)) { /* a node a level, twice */
-        return OSTORE_E_FULL;
-    }
-    s->tx_owed = s->owed + OSTORE_OWED(blocks);
+    s->tx_owed = s->owed + owed;
     s->tx_open = 1;
     s->tx_gen = s->generation + 1;
-    s->tx_blocks = blocks;
+    s->tx_blocks = size.blocks;
+    s->tx_data_left = size.data;
+    s->tx_records_left = size.records;
     s->tx_written = 0;
     s->tx_rec = 0;
     return 0;
@@ -1985,6 +2015,8 @@ static void object_finish(struct ostore* s) {
         level_finish(s, l, h);
     }
     if (s->tx_obj) {
+        need(s, s->tx_records_left > 0, "store: more record changes than the begin admitted");
+        s->tx_records_left--;
         r->top = s->tx_top;
         r->generation = s->tx_gen;
         rec_dirty(s, s->tx_rec);
@@ -2242,15 +2274,67 @@ static void block_store(
     for (uint32_t i = 0; i < BLOCK; i++) {
         zeros += s->page_state[i] == PAGE_ZERO;
     }
-    uint64_t whole = own > OSTORE_WHOLE_PAGES ? find_whole(s) : NO_EXTENT;
     if (zeros == BLOCK) {
         memset(s->page_new, 0, sizeof s->page_new);
         set_zero(s, nw, 1);
-    } else if (whole != NO_EXTENT) {
+        return;
+    }
+    need(s, s->tx_data_left > 0, "store: more nonzero block writes than the begin admitted");
+    s->tx_data_left--;
+    uint64_t whole = own > OSTORE_WHOLE_PAGES ? find_whole(s) : NO_EXTENT;
+    if (whole != NO_EXTENT) {
         write_whole(s, whole, src, nw);
     } else {
         write_nodes(s, src, node, own, nw);
     }
+}
+
+/* Block b of a tree being let go of, old[1] its pointer: its pages' places
+ * into s->cand, from its node or its extent, and they and the node let go
+ * of unless a relative has them there. Of a node that cannot be read,
+ * which was reported, the node alone: its pages stay in use, lost with
+ * it. */
+static void release_leaf(struct ostore* s, uint64_t rec, uint64_t b, const struct ostore_ptr* old) {
+    const struct ostore_ptr* x = &old[1];
+    memset(s->cand, 0, sizeof s->cand);
+    if (form_of(x->place[0]) == OSTORE_FORM_WHOLE) {
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            s->cand[i] = pg(x->place[0]) + i;
+        }
+    } else if (node_read(s, x, 1, &s->walk[1])) {
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            s->cand[i] = s->walk[1].child[i].place[0];
+        }
+    }
+    release_block(s, rec, b, old);
+}
+
+/* Replace the leaf after path_move. An unchanged leaf keeps its ancestry. */
+static int tx_data(
+    struct ostore*           s,
+    uint64_t                 rec,
+    uint64_t                 block,
+    const uint8_t*           src,
+    struct ostore_block*     node,
+    const struct ostore_ptr* old) {
+    uint8_t h[HASH];
+    sha256(node->hash, sizeof node->hash, h);
+    need(s, hash_eq(h, old[1].hash), "store: a block written against a node it does not have");
+    uint32_t own = 0;
+    if (classify(s, node, &own) == 0) {
+        return 0;
+    }
+    struct ostore_ptr nw;
+    block_store(s, src, node, own, &nw);
+    s->tx_last = nw;
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        uint64_t was = node->place[i];
+        s->cand[i] = was != 0 && was != s->page_new[i] ? was : 0;
+        memcpy(node->hash[i], s->page_hash[i], HASH);
+        node->place[i] = s->page_new[i];
+    }
+    release_block(s, rec, block, old);
+    return 1;
 }
 
 int64_t ostore_tx_write(
@@ -2270,7 +2354,7 @@ int64_t ostore_tx_write(
         s,
         rec == s->tx_rec ? block > s->tx_block : r->generation != s->tx_gen,
         "store: an object's blocks out of order, or its writes apart");
-    if (!src_hash(s, r, block, src, changed, node)) {
+    if (src && !src_hash(s, r, block, src, changed, node)) {
         return OSTORE_E_INVALID; /* a page past the size: refused, the rest goes on */
     }
     set_zero(s, &s->tx_last, 1);
@@ -2283,27 +2367,20 @@ int64_t ostore_tx_write(
     path_move(s, block);
     struct ostore_ptr old[OSTORE_LEVELS + 1];
     path_old(s, block, old);
-    uint8_t h[HASH];
-    sha256(node->hash, sizeof node->hash, h);
-    need(s, hash_eq(h, old[1].hash), "store: a block written against a node it does not have");
-    uint32_t own = 0;
-    if (classify(s, node, &own) == 0) {
-        return 0;
-    }
-    struct ostore_ptr nw;
-    block_store(s, src, node, own, &nw);
-    s->tx_last = nw;
-    for (uint32_t i = 0; i < BLOCK; i++) {
-        uint64_t was = node->place[i];
-        s->cand[i] = was != 0 && was != s->page_new[i] ? was : 0;
-        memcpy(node->hash[i], s->page_hash[i], HASH);
-        node->place[i] = s->page_new[i];
-    }
-    release_block(s, rec, block, old);
-    if (r->height == 1) {
-        s->tx_top = nw;
+    if (src) {
+        if (!tx_data(s, rec, block, src, node, old))
+            return 0;
     } else {
-        s->path[2].node.child[block & (BLOCK - 1)] = nw;
+        if (zero_at(s, &old[1], 1))
+            return 0;
+        /* A nonresident leaf has a hash to replace and no local pages to release. */
+        if (old[1].place[0])
+            release_leaf(s, rec, block, old);
+    }
+    if (r->height == 1) {
+        s->tx_top = s->tx_last;
+    } else {
+        s->path[2].node.child[block & (BLOCK - 1)] = s->tx_last;
         s->path[2].dirty = 1;
     }
     s->tx_obj = 1;
@@ -2362,26 +2439,6 @@ static int walk_passes(
     return block % block_at(1, level) == 0 && held_whole(s, rec, block, level, old);
 }
 
-/* Block b of a tree being let go of, old[1] its pointer: its pages' places
- * into s->cand, from its node or its extent, and they and the node let go
- * of unless a relative has them there. Of a node that cannot be read,
- * which was reported, the node alone: its pages stay in use, lost with
- * it. */
-static void walk_block(struct ostore* s, uint64_t rec, uint64_t b, const struct ostore_ptr* old) {
-    const struct ostore_ptr* x = &old[1];
-    memset(s->cand, 0, sizeof s->cand);
-    if (form_of(x->place[0]) == OSTORE_FORM_WHOLE) {
-        for (uint32_t i = 0; i < BLOCK; i++) {
-            s->cand[i] = pg(x->place[0]) + i;
-        }
-    } else if (node_read(s, x, 1, &s->walk[1])) {
-        for (uint32_t i = 0; i < BLOCK; i++) {
-            s->cand[i] = s->walk[1].child[i].place[0];
-        }
-    }
-    release_block(s, rec, b, old);
-}
-
 /* The nodes of level from and above that end where the walk now stands,
  * old[l] each: let go of unless a relative has one at its position. */
 static void walk_ended(
@@ -2397,7 +2454,7 @@ static void walk_ended(
  * OSTORE_STEP_MOVES positions passed. From the top down the path to the
  * block the walk stands at, a child that is passed (walk_passes) is one
  * move whatever it covers, to its end and past the children of zeros
- * after it; else the block is let go of (walk_block). A node on the path
+ * after it; else the block is let go of (release_leaf). A node on the path
  * that cannot be read, reported, is passed with all it named, which stays
  * in use. The record's progress is further on when it returns. */
 static void tree_step(struct ostore* s, uint64_t rec) {
@@ -2453,7 +2510,7 @@ static void tree_step(struct ostore* s, uint64_t rec) {
             r->progress = block_at(pos_at(b, l), l) + k * block_at(1, l - 1);
             walk_ended(s, rec, l, old);
         } else {
-            walk_block(s, rec, b, old);
+            release_leaf(s, rec, b, old);
             r->progress = b + 1;
             walk_ended(s, rec, 2, old);
         }

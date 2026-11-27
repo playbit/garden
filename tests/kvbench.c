@@ -234,6 +234,15 @@ void cell_main(const struct sys_boot_info* boot) {
     report("half of them deleted and kv_commit", t1 - t0, "ms");
     EXPECT(commit_store(handle, SYS_COMMIT_SYNC) > 0, "the deletion's commit");
     kv_stat(&store, &before);
+    /* Keep 200 huge units charged to this slot throughout compaction.
+     * Commit the empty sibling first so it can be reopened by id. */
+    uint64_t other_id[2];
+    int64_t  other = cell_space_create(cell_store_handle(), 201, 0, other_id);
+    EXPECT(other > 0 && commit_store(other, SYS_COMMIT_SYNC) > 0, "empty sibling committed");
+    uint8_t* data = cell_space_map(other, 1, 200);
+    EXPECT(data != NULL, "sibling mapped");
+    for (uint32_t b = 0; b < 200; b++)
+        data[(uint64_t)b * SYS_BLOCK_SIZE] = (uint8_t)(b + 1);
     t0 = cell_ticks();
     EXPECT(kv_compact(&store) > 0, "the compaction");
     t1 = cell_ticks();
@@ -245,6 +254,18 @@ void cell_main(const struct sys_boot_info* boot) {
     t0 = cell_ticks();
     EXPECT(commit_store(handle, SYS_COMMIT_SYNC) > 0, "the compaction's commit");
     report("the compaction's cell_commit with SYNC", cell_ticks() - t0, "ms");
+
+    EXPECT(after.free_blocks > SYS_DIRTY_SHARE - 200, "reclaim more than the remaining share");
+    for (uint32_t b = 0; b < 200; b++)
+        EXPECT(data[(uint64_t)b * SYS_BLOCK_SIZE] == b + 1, "sibling retained its working bytes");
+    EXPECT(cell_space_close(other) == 0, "drop uncommitted sibling writes");
+    other = cell_space_open(cell_store_handle(), other_id);
+    data = cell_space_map(other, 1, 200);
+    EXPECT(data != NULL, "sibling reopened");
+    for (uint32_t b = 0; b < 200; b++)
+        EXPECT(!data[(uint64_t)b * SYS_BLOCK_SIZE], "table-only commit left the sibling empty");
+    EXPECT(cell_space_close(other) == 0, "close verified sibling");
+    SAY("kvbench: 200 unrelated dirty blocks stayed uncommitted\n");
 
     /* The store closed and opened again, and verified. */
     EXPECT(cell_kv_close(&store) == 0, "the store closes");

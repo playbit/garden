@@ -138,7 +138,8 @@ flowchart LR
   `SPACE_OPEN` by any other cell of a space the replicator maps with
   WRITE is refused with it too, and `sv_cell_start` refuses a cell whose
   heap or default store the replicator so maps, which `garden load`
-  reports. The replicator's direct pulls are short, a few ms, and a cell
+  reports. The replicator cannot stage whole-block discards.
+  The replicator's direct pulls are short, a few ms, and a cell
   that meets BUSY tries again; the rule is what makes "no live cell holds
   it" a fact rather than a race. Two cells of one binary sharing a store
   under the single-writer convention (docs/m2.md 1) are untouched: the

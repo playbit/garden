@@ -325,9 +325,9 @@ sequenceDiagram
   consecutive pages taken at once and never crosses a block: when the
   frontier's block cannot hold it, the rest of that block is left as
   garbage and the run begins the next block, which the room rule above
-  always has. A block taken from the bitmap holds stale pages from before
-  the compaction that freed it; they are overwritten as the frontier
-  passes and never read, since no root reaches them. The frontier entering
+  always has. A block taken from the bitmap can hold stale pages, for
+  example after an aborted write. The allocator overwrites them as the
+  frontier passes. The frontier entering
   block 0 starts at page 1: page 0 is the meta page, always.
 - **Values are read in place.** `kv_get` returns the value's length and a
   pointer into the mapping, valid until the transaction ends or, for the
@@ -349,9 +349,10 @@ flowchart LR
     C["every root's tree copied leaves first to fresh pages past the frontier#59; a move table so a page two roots share is copied once"]
   end
   subgraph after["after"]
-    N["the copied blocks hold every live page#59; every other block's free bit is set#59; the meta names the new roots and frontier"]
+    N["the copied blocks hold every live page#59; whole free blocks are staged for discard and block 0 keeps its meta page#59; the meta names the new roots, frontier and free blocks"]
   end
   before --> during --> after
+  after --> S["durable space commit releases unshared backing pages"]
 ```
 
 - `kv_compact(store)` runs with no reader and no writer open
@@ -382,16 +383,23 @@ flowchart LR
   refuses to run with one open rather than deferring the freeing with a
   reader epoch (decision 9). In a single-vCPU cell the app knows when
   nothing is open.
-- **What it costs.** The store transaction after a compaction is every
-  block the copy wrote plus block 0: for 400 MiB live, 200 blocks and about
-  300 ms of hashing and writing at the doorbell, measured by `tests/kvbench`.
-  The pages read are memory. The policy is the app's: the library never
-  compacts on its own; `kv_stat` reports the store's blocks, free blocks
-  and frontier, and `tests/kv` compacts once its writes are in and shows
-  the blocks it freed.
-- **The space never shrinks.** A freed block is the next frontier; the
-  store's size in blocks is its high-water mark until there is a
-  `SPACE_SHRINK`, which nothing needs yet.
+- **Reclamation.** After copying the roots, the cell submits the whole free
+  blocks above block 0 to `SPACE_DISCARD` as one batch of ranges. The set
+  includes stale blocks marked free by older writers. If block 0 is free,
+  the cell clears its data pages and keeps the meta page. A failed copy or
+  refused discard leaves the old roots usable. Blocks grown for the attempted
+  copies stay available to the allocator.
+- **Durability and cost.** Live mappings read zeros in the discarded ranges.
+  Garden records a bit per backed block. A later write starts from zeros and
+  takes the usual dirty-memory charge. The space commit publishes the new
+  roots, copied blocks and discards together. Snapshots keep their committed
+  bytes. The flush releases pages that no relative still uses. Dropping the
+  working changes before commit leaves the previous revision on disk.
+  [Compaction and durable commit measurements](measurements/store-range-discard.md)
+- **The space keeps its high-water size.** The KV allocator can take any
+  block with a set free bit for a later write. Its count of free 2 MiB
+  blocks and the device's count of free 4 KiB pages measure different
+  allocations.
 
 ## 5) The runtime and the embedders
 
@@ -401,10 +409,10 @@ flowchart LR
   rights, the reader table, the writer's state and savepoints, the move
   table. Every table is fixed, nothing allocates, every loop is bounded by
   a `KV_*` constant, no function recurses or is longer than about 70
-  lines, and the embedder's two functions are declared here and defined
-  by it: `kv_host_grow(struct kv*)` makes block `blocks` of the mapping
-  available at the base plus `blocks` × 2 MiB and returns 0 or a negative
-  error, and `kv_host_fail(const char*)` does not return. The library
+  lines. The embedder supplies three functions. `kv_host_grow` makes the
+  next block available at the base plus `blocks` × 2 MiB. `kv_host_discard`
+  clears the indicated whole blocks as a batch. Both return zero on success.
+  `kv_host_fail` ends the program on a broken invariant. The library
   uses `memcmp`, `memcpy` and `memset` and nothing else of a libc; it
   shifts slots with its own loop and rebuilds a fragmented page through a
   scratch page in `struct kv`, so it needs no `memmove`. `memcmp` is in
@@ -415,7 +423,8 @@ flowchart LR
   `KV_VALUE_MAX`, a root or transaction that does not exist, a stale
   cursor, dropping root 0), `KV_E_NOTFOUND`, `KV_E_FULL` (the store at its
   capacity, or the readers, roots or savepoints all in use), `KV_E_BUSY`,
-  `KV_E_READONLY`, `KV_E_FORMAT`, `KV_E_CORRUPT`.
+  `KV_E_READONLY`, `KV_E_FORMAT`, `KV_E_CORRUPT`. A compaction can also
+  return a backing-store error if the embedder cannot stage its discard.
 - **`cell/space.c`** has `cell_space_reserve(handle, count)`, a run
   of `count` slots marked as the handle's with no block in them yet, its
   address, and `cell_space_map_at(handle, first, count, va, info)`, which

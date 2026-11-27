@@ -324,7 +324,7 @@ One bit a page, 1 for in use, and no count on the drive (decision 4).
   unless the free pages cover the reserve, the operation's own pages,
   what is owed, and what the operation may add to that: 28 pages for a
   create, 32 for a clone, 8 for a grow, 4 n + 4 for a transaction of n
-  blocks beside the 573 n of its blocks. So a flush finds its pages
+  blocks beside up to 573 pages per block. So a flush finds its pages
   above the reserve, and since the reserve is more than an extent, a
   free page outside any one extent for each second copy. The count is
   what the flush takes but for a page that turns out unchanged and the
@@ -339,6 +339,16 @@ One bit a page, 1 for in use, and no count on the drive (decision 4).
   different extents. A count of free pages does not promise seven
   consecutive ones, and a transaction cannot stop halfway. What no
   node used is free again at the transaction's end, never written.
+  If the dirty blocks do not fit, the supervisor checks them against
+  their committed page hashes with their write windows closed. For the
+  retry it counts the changed blocks in transaction order. Each nonzero
+  block reserves its data and level-1 node. Every distinct ancestor takes
+  one pair of ranges. The preceding block in the same object tells which
+  ancestors were already counted. A cleared block has a zero level-1
+  pointer, so when its path was counted it needs no more ranges. Each
+  affected object's record counts once towards the next flush. The
+  reservation takes no credit for pages the flush will free. An entirely
+  unchanged dirty set still submits one block and advances the generation.
   This replaces version 2's `store_tx_room` and its transaction opened
   by the first write.
 
@@ -455,13 +465,11 @@ sequenceDiagram
 ## 8) What the rest of the system sees
 
 - **`cell/sys.h`.** Step 3b added the owner to create and open. A cell's
-  `COMMIT` takes a publish list and a delete list (section 13).
-- **`lib/kv.c`** does not change its pages. Its dead pages are live
-  bytes to `sv`, and a compaction does not zero the blocks it frees
-  (docs/kv.md 4), so a table holds on the drive every page it ever
-  wrote until step 4: the compaction zeroes what it frees, which the
-  store does not keep, or an op discards a range if zeroing measures
-  too slow.
+  `COMMIT` takes a publish list and a delete list (section 13). Step 4
+  stages whole-block ranges with `SPACE_DISCARD` on a writable Space.
+- **`lib/kv.c`** discards free blocks after copying all live roots, keeping
+  the meta page in block 0. A durable commit returns the unshared backing
+  pages to the object store (docs/kv.md 4).
 - **`tools/corrupt.sh`** breaks a page, a node's copy or both and a
   superblock's copy or both, and the tests that expected a block's
   previous value (docs/m2.md 7, acceptance 4; `tests/pages`) expect a
@@ -482,7 +490,7 @@ Changes to stored bytes follow the [compatibility contract](store.md).
 | 3b | `sv` and `cell/sys.h`: an object made under an owner, opened through it and born at a commit | done (section 13; docs/measurements/store-owner.md) |
 | 3c | `cell/sys.h`: a commit deletes; the rewrite of a root's object and `fork=` delete what they leave | implemented ([measurements](measurements/store-3c.md)) |
 | | a move to another owner | A8f keeps the same table owner across a field move |
-| 4 | return disk pages after KV compaction | open. `kv_compact` marks blocks free in the table's own bitmap. Their old contents still occupy the backing object. |
+| 4 | return disk pages after KV compaction | done ([measurements](measurements/store-range-discard.md)) |
 
 - **Step 1** is the superblock, the free-space area, nodes, objects 0
   and 1, create, grow, clone, a block's read, a transaction and a

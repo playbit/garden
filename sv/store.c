@@ -507,7 +507,7 @@ int64_t store_space_born(uint32_t space) {
     return 0;
 }
 
-int store_commit_room(uint32_t dirty, uint32_t births, uint32_t deletes) {
+int store_commit_room(struct ostore_tx_size size, uint32_t births, uint32_t deletes) {
     locked();
     uint64_t marks = births * OSTORE_OWED(1) + deletes * OSTORE_OWED_DELETE;
     if (marks == 0)
@@ -515,9 +515,9 @@ int store_commit_room(uint32_t dirty, uint32_t births, uint32_t deletes) {
     /* A tx leaves the reserve in addition to its metadata debt. Account
      * for its worst-case allocation only when that reserve cannot cover
      * all the unlinks and births together. No unlink funds a write. */
-    if (dirty && OSTORE_FLOOR + marks <= st.reserve)
+    if (size.blocks && OSTORE_FLOOR + marks <= st.reserve)
         return 1;
-    uint64_t writes = dirty ? dirty * OSTORE_TX_BLOCK_PAGES + OSTORE_OWED(dirty) : 0;
+    uint64_t writes = size.blocks ? OSTORE_TX_PAGES(size) + OSTORE_OWED(size.records) : 0;
     return st.free_pages >= OSTORE_FLOOR + st.owed + marks + writes;
 }
 
@@ -659,6 +659,13 @@ int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct os
     return -1;
 }
 
+void store_zero_node(struct ostore_block* node) {
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        memcpy(node->hash[i], zero_hash, SHA256_SIZE);
+        node->place[i] = 0;
+    }
+}
+
 void store_node_pages(const struct ostore_block* node, uint64_t pages[STORE_PAGES / 64]) {
     memset(pages, 0, STORE_PAGES / 8);
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
@@ -668,7 +675,7 @@ void store_node_pages(const struct ostore_block* node, uint64_t pages[STORE_PAGE
     }
 }
 
-void store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64]) {
+int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64]) {
     locked();
     require_store();
     int64_t e = ostore_block_pages(&st, rec_of(space), index, pages);
@@ -677,20 +684,22 @@ void store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_PAGE
     } else if (e < 0) {
         sv_die("store: block_pages arguments not checked by the caller");
     }
+    return e < 0 ? SYS_E_IO : 0;
 }
 
 /* ---- Transactions ----------------------------------------------------- */
 
-int64_t store_tx_begin(uint32_t blocks) {
+void store_tx_count(struct ostore_tx_size* size, uint32_t space, uint32_t index, bool data) {
+    locked();
+    ostore_tx_count(&st, size, rec_of(space), index, data);
+}
+
+int64_t store_tx_begin(struct ostore_tx_size size) {
     locked();
     require_store();
-    if (tx_open) {
+    if (tx_open)
         sv_die("store: a transaction begun inside another");
-    }
-    if (blocks == 0 || blocks > OSTORE_TX_BLOCKS_MAX) {
-        sv_die("store: tx_begin arguments not checked by the caller");
-    }
-    int64_t e = ostore_tx_begin(&st, blocks);
+    int64_t e = ostore_tx_begin(&st, size);
     if (e == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -759,6 +768,13 @@ static void tx_name_first(uint32_t space, uint32_t index, const struct ostore_bl
             tx_first_page = p;
         }
     }
+}
+
+void store_tx_discard(uint32_t space, uint32_t index) {
+    locked();
+    if (!tx_open || ostore_tx_write(&st, rec_of(space), index, NULL, NULL, NULL) < 0)
+        sv_die("store: discard outside its admitted transaction");
+    tx_blocks++;
 }
 
 void store_tx_write(

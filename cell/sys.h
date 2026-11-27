@@ -375,7 +375,8 @@
  * dirty past the share ends the storing cell instead, with a line that
  * names it, since a store has no result to return (docs/project.md 10).
  * A dirty unit is charged to the slot of the cell whose store found it
- * clean, as a Memory object is charged, until a commit writes it or its
+ * clean, as a Memory object is charged, until a commit or a range discard
+ * releases the dirty unit, or its
  * space's last live capability outside the replicator goes (sv/space.c,
  * space_cap_gone), which discards the writes, so that what
  * a cell leaves uncommitted at its end is charged on only while another
@@ -386,14 +387,12 @@
  * (lib/ostore.h, OSTORE_TX_BLOCKS_MAX, 1,024 blocks), and on the least
  * pool a program at its share leaves the other half to every other cell.
  * A quota and no reservation: two programs at theirs fill the least
- * pool. The dirty blocks of one space, every slot's together, are no
- * more than one COMMIT writes either, so that a COMMIT of the space alone
- * can always write them: a store past that ends the storing cell as one
- * past the share does, which only a space that cells of three slots or
- * more write can meet (sv/space.c, SPACE_DIRTY_MAX); and a COMMIT of
- * several spaces whose dirty blocks are more is SYS_E_FULL (SYS_OP_COMMIT).
- * Both go when a block's writes can leave RAM for the drive before their
- * commit (docs/project.md 10). */
+ * pool. A space's dirty blocks and staged discards together must fit one
+ * COMMIT (sv/space.c, SPACE_DIRTY_MAX). One slot can reach this bound
+ * with discards, which have no dirty-memory charge. A store that adds a
+ * block past it ends the cell. A commit naming more blocks across several
+ * spaces returns SYS_E_FULL. Evicting uncommitted writes is future work
+ * (docs/project.md 10). */
 #define SYS_DIRTY_SHARE (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE / 2)
 /* Where a cell sees its heap: the midpoint of the 48-bit TTBR0 range, block i at the base plus
  * i blocks, in every cell and every run, so that a pointer into the heap
@@ -655,6 +654,19 @@
                                 /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX or   */
                                 /* without room in the store for the nodes a */
                                 /* taller tree needs.                        */
+/* SPACE_DISCARD: WRITE handle a; b/c point to/count sorted disjoint block
+ * ranges in cell RAM. Atomically replace their live bytes with zeros. A
+ * snapshot keeps its committed bytes. A later COMMIT naming the space
+ * publishes the zeros with its writes. No dirty RAM is charged until a
+ * cell stores into a discarded block. Returns 0, SYS_E_INVALID for bad
+ * arguments, ranges or a deleting space, SYS_E_BOUNDS for an invalid RAM
+ * range, SYS_E_RIGHTS for the replicator or without WRITE, SYS_E_FULL if
+ * the space would exceed its transaction bound, or SYS_E_IO for a leaf
+ * that cannot be read. A refusal preserves every working block. */
+#define SYS_OP_SPACE_DISCARD 36
+/* At most this many disjoint runs are needed to name alternating blocks. */
+#define SYS_DISCARD_RANGES_MAX (SYS_SPACE_BLOCKS_MAX / 2)
+
 /* COMMIT: a/b are the IPA/count of WRITE handles to publish (at most
  * SYS_TX_SPACES_MAX), c/d those to retire (at most SYS_TX_DELETES_MAX).
  * At least one list is nonempty. Only SYS_COMMIT_SYNC is a flag.
@@ -1306,6 +1318,12 @@ struct sys_mem_info {
     uint64_t size;   /* bytes, a multiple of SYS_PAGE_SIZE */
     uint64_t rights; /* the SYS_RIGHT_* bits the mapping has */
 };
+
+/* One interval [first, first + count) for SYS_OP_SPACE_DISCARD. */
+struct sys_block_range {
+    uint32_t first, count;
+};
+_Static_assert(sizeof(struct sys_block_range) == 8, "block range ABI");
 
 /* Written by sv at the IPA SYS_OP_SPACE_MAP's d names. */
 struct sys_space_info {

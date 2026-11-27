@@ -39,6 +39,10 @@ int64_t cell_space_grow(int64_t handle, uint64_t blocks) {
     return hcall(SYS_OP_SPACE_GROW, (uint64_t)handle, blocks, 0, 0, 0, 0);
 }
 
+int64_t cell_space_discard(int64_t handle, const struct sys_block_range* ranges, uint32_t count) {
+    return hcall(SYS_OP_SPACE_DISCARD, (uint64_t)handle, IPA(ranges), count, 0, 0, 0);
+}
+
 int64_t cell_commit(const int64_t* handles, uint64_t count, uint32_t flags) {
     return hcall_flags(SYS_OP_COMMIT, flags, IPA(handles), count, 0, 0, 0, 0);
 }
