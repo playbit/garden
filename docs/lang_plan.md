@@ -1,6 +1,6 @@
 # Implementing the Garden app language
 
-A1–A7, B1–B2, A8a–A8c, A8e, named spawn (the first half of A8g), A11 and
+A1–A7, B1–B2, A8a–A8c, A8e, A8g, A11 and
 volatile slices (A12) have shipped. The source graph superseded A10.
 Completed steps record the design and acceptance runs at the time, including
 spellings that later steps replaced. For current syntax and behavior, see the [G specification](lang.md).
@@ -13,7 +13,6 @@ storage it needs until copied or discarded. [Semicolons](lang.md#semicolons) · 
 
 | Open step | What remains to demonstrate |
 |---|---|
-| A8g · Spawn by program hash | Spawn a separately built `prog T` with its bindings. Today `prog f` works in an app record and a spawn takes a function in the same binary. |
 | A9 · Raw code | Emit the raw forms and run the first rewritten runtime file. The parser accepts the forms and the emitter reports `E031`. [Raw code](lang.md#raw-code) |
 | A12b · Persistent slices | Store slice elements with a root, validate them on read, reopen them after a boot and exercise schema upgrades and commit limits. |
 | A12c · Slices across cells | Send a record containing slices, reconstruct its borrows on receive and reject a malformed offset. The checker currently rejects slices in both roots and messages with `E024`. [Slices](lang.md#slices) |
@@ -723,7 +722,7 @@ checker and the emitter.
 ### A8 Persistent roots
 
 G keeps roots in M2 spaces and a key-value tree. The root's name is
-its key, so renaming it creates a distinct root. Named spawn and namespace binding shipped. The remaining spawn work is starting a separate program (A8g). [Persistent roots](lang.md#persistent-roots)
+its key, so renaming it creates a distinct root. A8e and A8g bind committed snapshots at both function and program spawns. [Persistent roots](lang.md#persistent-roots)
 
 #### A8a Fixed-size roots, entries of the instance's table
 
@@ -923,13 +922,21 @@ The first, done:
   spawn to its cell's start against an unnamed one, `tests.spawnbench`;
   `tests/spawn`, `tests.actors` and `tests/cells` against main.
 
-The second, not built:
+The second change ships after A8e. A caller can spawn a separately built
+`prog T` with a `wchan T` or `rchan T` and namespace bindings. Its binary
+contains the target’s code hash. The boot catalog supplies the target binary
+and its checked main interface. The same start and lifetime events govern
+both kinds of spawn. [Lookup and admission](source.md#11-apps-what-a-person-or-an-agent-can-pick)
 
-- **Builds:** `spawn` of a `prog` with the namespaces its binary lists
-  bound as A8e binds a function's. L5 supplies the program value and
-  the app index. Today's `spawn` starts a function of the same binary.
-- **Observable:** a program that spawns another by its hash, and the
-  refusal `E036` gone for it.
+`tests.progspawn` decodes the pin, passes its committed table to
+`tests.progreader` as `shared`, and receives 41 after changing its own
+working copy to 99. It also passes a read end and exercises an unknown hash,
+a missing binding and a mismatched boot type. The compiler fixtures cover
+executable pins, including a self pin, a literal spawn missing a binding,
+and a boot endpoint declared only in an unused block. The raw
+`tests/proggrant` fixture grants SEND alone and opens the child heap
+through its named table.
+[Guest recipe](running.md#tests-by-subsystem)
 
 ### A9 The raw subset and the runtime in the language
 
@@ -1099,6 +1106,7 @@ hash, which waits for a blob (docs/blobs.md); `slice n T`; and a
 | A8a | nothing in `sv` or `cell/`; generated code over the default store's tree | `cell/kv.c`, `lib/kvt.c` used, not changed | none |
 | A8b | growable runs of space slots, mapped on first touch with a guard at each run’s end | `cell/space.c`, `cell/cell.h` | fault handling requires human review |
 | A8e | Namespace declarations, SPAWN binding mask, snapshot-only Space in boot info | `cell/sys.h`, `sv/cell.c`, `sv/space.c` | ABI and cell authority require human review |
+| A8g · program spawn | `SPAWN_PROG` selects immutable catalog code, grants one boot Channel direction and supplies the admitted snapshot. The child charges to its parent’s share. | `cell/sys.h`, `sv/cell.c`, `sv/main.c`, `sv/space.c` | ABI and cell authority, human review |
 | A8c, A8f to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g's first change gives a spawned cell a name and a table of its own: a word in `SPAWN`'s `f`, a table whose id is chained from the spawner's and the word, the refusal of a table a live named cell holds | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
 | A11, A12 to A12c | nothing in `sv` or `cell/sys.h`; A12b gives an object's run a second part that grows and its header a count | `cell/space.c`, `cell/cell.h` for A12b, if the run's split is the runtime's | A12b: what a cell may map, flagged if `cell/` changes |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |

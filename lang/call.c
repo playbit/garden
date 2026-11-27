@@ -616,10 +616,11 @@ struct boot {
     uint32_t f;
     uint32_t def; /* where the prog stands, for its messages */
     uint32_t stmt;
-    uint32_t type;   /* the first endpoint's T, names intact; 0 before one */
-    uint32_t in;     /* the definition that endpoint stands in */
-    uint32_t queued; /* the definitions in ck->boot_queue */
-    int      failed; /* said, or said where it is wrong */
+    uint32_t type;     /* the first endpoint's T, names intact; 0 before one */
+    uint32_t in;       /* the definition that endpoint stands in */
+    uint32_t queued;   /* the definitions in ck->boot_queue */
+    int      required; /* a prog expression requires a concrete, unique boot type */
+    int      failed;
 };
 
 /* d queued, when the walk has not met it. */
@@ -646,6 +647,9 @@ static void boot_endpoint(
     }
     uint32_t var = endpoint_var(ck, n, d);
     if (var != 0) {
+        b->failed = 1;
+        if (!b->required)
+            return;
         check_error(
             ck,
             11,
@@ -655,7 +659,6 @@ static void boot_endpoint(
             def_str(ck, d, in),
             tok_len(ck, var),
             tok_text(ck, var));
-        b->failed = 1;
         return;
     }
     uint32_t inst = ck->inst;
@@ -678,6 +681,9 @@ static void boot_endpoint(
         b->type = msg;
         b->in = d;
     } else if (msg != b->type) {
+        b->failed = 1;
+        if (!b->required)
+            return;
         char x[TYPE_STR_MAX];
         char y[TYPE_STR_MAX];
         char first[DEF_STR_MAX];
@@ -691,7 +697,6 @@ static void boot_endpoint(
             def_str(ck, b->in, first),
             type_str(ck, msg, y),
             def_str(ck, d, in));
-        b->failed = 1;
     }
 }
 
@@ -762,8 +767,8 @@ static void boot_def(struct checker* ck, struct boot* b, uint32_t d) {
  * arr byte, what a C binary is to the checker; two different types are
  * refused, as the emitter refuses them in one program (lang/cmsg.c
  * xendpoint), and so is one that names a type variable, which no program
- * has. Once per function, before any body is checked: a prog's type is
- * known where it stands.
+ * has. A prog expression requires this type where it stands. A separately
+ * built entry with no such type can still run, but cannot be enrolled.
  * Decision: read from the resolver's tables after program_reach, each
  * reference a node the resolver marked (unit.ref_ns), which a local does
  * not hide; a walk of the definitions reached, each once (struct def,
@@ -773,7 +778,7 @@ static void boot_def(struct checker* ck, struct boot* b, uint32_t d) {
  * they are the prelude's, and write to the console.
  * Messages are said where the prog stands, once, since the type is kept:
  * the endpoint's own in its function. */
-static uint32_t prog_boot(struct checker* ck, uint32_t f) {
+uint32_t prog_boot(struct checker* ck, uint32_t f, int required) {
     struct def* def = &ck->defs[f];
     struct boot b;
     if (def->boot != 0) {
@@ -781,6 +786,7 @@ static uint32_t prog_boot(struct checker* ck, uint32_t f) {
     }
     memset(&b, 0, sizeof b);
     b.f = f;
+    b.required = required;
     b.def = ck->def;
     b.stmt = ck->stmt;
     boot_visit(ck, &b, f);
@@ -881,8 +887,9 @@ static uint32_t check_prog(struct checker* ck, uint32_t n, uint32_t args) {
         return TY_ERR;
     }
     uint32_t none[FN_VARS_MAX] = { 0 };
-    uint32_t boot = prog_boot(ck, f);
-    ck->ninst[n] = instance_get(ck, f, none, NULL, 0);
+    uint32_t boot = prog_boot(ck, f, 1);
+    if (!ck->executable)
+        ck->ninst[n] = instance_get(ck, f, none, NULL, 0);
     if (boot == TY_ERR) {
         return TY_ERR;
     }
@@ -1341,16 +1348,43 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
     uint32_t           head = at(ck, e->a)->kind == N_CALL ? at(ck, e->a)->a : e->a;
     uint32_t           args = at(ck, e->a)->kind == N_CALL ? at(ck, e->a)->b : 0;
     uint32_t           d = at(ck, head)->kind == N_NAME ? names_lookup(ck, at(ck, head)->tok) : 0;
-    if (d == 0 || ck->defs[d].kind != D_FN) {
-        check_error(ck, 8, "Type", "%s starts a function of the program", spawn ? "spawn" : "go");
-        return TY_ERR;
-    }
-    uint32_t word = spawn ? spawn_name_node(ck, n) : 0;
+    uint32_t           word = spawn ? spawn_name_node(ck, n) : 0;
     if (word != 0) {
         if (!spawn_word_ok(ck, word)) {
             return TY_ERR;
         }
         args = at(ck, word)->next;
+    }
+    if (d == 0 || ck->defs[d].kind != D_FN || ck->u->tok_local[at(ck, head)->tok]) {
+        if (!spawn) {
+            check_error(ck, 8, "Type", "go starts a function of the program");
+            return TY_ERR;
+        }
+        uint32_t p = check_expr(ck, head, 0, 0, NULL);
+        if (ck->types[p].kind != TY_PROG) {
+            if (p != TY_ERR)
+                check_error(ck, 8, "Type", "spawn takes a function or a prog");
+            return TY_ERR;
+        }
+        if (!args || at(ck, args)->next) {
+            check_error(ck, 9, "Arity", "a program spawn takes one channel end");
+            return TY_ERR;
+        }
+        uint32_t ch = check_expr(ck, args, 0, 0, NULL);
+        if ((ck->types[ch].kind != TY_WCHAN && ck->types[ch].kind != TY_RCHAN)
+            || ck->types[ch].a != ck->types[p].a)
+        {
+            check_error(ck, 8, "Type", "the channel end must match the program's boot type");
+            return TY_ERR;
+        }
+        uint32_t builtin = at(ck, head)->kind == N_CALL ? builtin_of(ck, head) : 0;
+        if (ck->sites && !ck->sites[n].def && builtin && sys_at(builtin)->special == SB_PROG) {
+            uint32_t target = names_lookup(ck, at(ck, at(ck, head)->b)->tok);
+            ck->sites[n] = (struct program_site){ ck->def, ck->stmt, ck->first_site[target] };
+            ck->first_site[target] = n;
+        }
+        ck->gnodes[ck->gnode].spawns_program = 1;
+        return type_new(ck, TY_OPT, TY_CELL, 0);
     }
     uint32_t r = call_fn(ck, n, d, args, 0, spawn ? 2 : 1);
     if (r == TY_ERR) {

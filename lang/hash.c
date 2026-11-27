@@ -155,8 +155,10 @@ enum {
     X_CONTINUE = 40,
     X_ASSERT = 41,
     X_PANIC = 42,
-    X_BOUND_START = 44, /* a spawn with explicit namespace bindings */
-    X_PROG = 43,        /* prog f: a reference to f's instance */
+    X_BOOT_ENDPOINT = 46, /* the admitted message type, including phantom prog parameters */
+    X_PROGRAM_START = 45, /* a program value and its boot interface */
+    X_BOUND_START = 44,   /* a spawn with explicit namespace bindings */
+    X_PROG = 43,          /* prog f: a reference to f's instance */
 };
 
 /* ---- the hasher's tables ------------------------------------------------ */
@@ -174,6 +176,10 @@ static uint32_t def_node(uint32_t d) {
 
 static uint32_t inst_node(uint32_t g) {
     return DEFS_MAX + g;
+}
+
+static uint32_t boot_node(uint32_t t) {
+    return DEFS_MAX + GNODES_MAX + t;
 }
 
 static const struct node* at(const struct hasher* h, uint32_t n) {
@@ -226,6 +232,13 @@ static void put_tok(struct hasher* h, uint32_t tok) {
 /* A reference to node to: a slot in the body, and the node queued to be
  * written when it is new. */
 static void put_ref(struct hasher* h, uint32_t to) {
+    if (to >= boot_node(h->boot_ready)) {
+        /* Field types can be interned while writing a generic instance. */
+        uint32_t count = h->ck->type_count;
+        memset(
+            h->nodes + boot_node(h->boot_ready), 0, (count - h->boot_ready) * sizeof h->nodes[0]);
+        h->boot_ready = count;
+    }
     if (h->edge_count == HASH_EDGES_MAX) {
         h->overflow = 1;
         return;
@@ -260,7 +273,9 @@ static void put_type_list(struct hasher* h, uint32_t l, const uint32_t* bindings
     }
 }
 
-static void put_type(struct hasher* h, uint32_t t) {
+static void body_type(struct hasher* h, uint32_t d);
+
+static void type_body(struct hasher* h, uint32_t t) {
     const struct type* x = &h->ck->types[t];
     uint8_t            byte = x->kind < TY_KIND_COUNT ? type_byte[x->kind] : 0;
     if (byte == 0) {
@@ -269,7 +284,16 @@ static void put_type(struct hasher* h, uint32_t t) {
     put_u8(h, byte);
     switch (x->kind) {
         case TY_REC:
-        case TY_ENUM: put_ref(h, def_node(x->a)); break;
+        case TY_ENUM:
+            if (h->boot_fields)
+                body_type(h, x->a);
+            else
+                put_ref(h, def_node(x->a));
+            break;
+        case TY_PROG:
+            if (h->boot_fields)
+                put_type(h, x->a);
+            break;
         case TY_FIX:
         case TY_BOUND:
             put_u64(h, x->b);
@@ -297,6 +321,13 @@ static void put_type(struct hasher* h, uint32_t t) {
         case TY_VAR:   put_u32(h, x->a); break;
         default:       break; /* a scalar, and a prog, whose T no code depends on: its byte */
     }
+}
+
+static void put_type(struct hasher* h, uint32_t t) {
+    if (h->boot_fields)
+        put_ref(h, boot_node(t));
+    else
+        type_body(h, t);
 }
 
 /* ---- names -------------------------------------------------------------- */
@@ -522,6 +553,13 @@ static void put_call(struct hasher* h, uint32_t n) {
     }
     if (head->kind == N_NAME && d == 0 && ck->u->tok_local[head->tok] == 0) {
         uint32_t s = sys_lookup(tok_text(ck, head->tok), (uint32_t)tok_len(ck, head->tok));
+        if (s && sys_at(s)->special == SB_ENDPOINT) {
+            uint32_t pair = ck->ntype[n];
+            uint32_t writer = ck->types[ck->types[pair].a].a;
+            put_u8(h, X_BOOT_ENDPOINT);
+            put_ref(h, boot_node(ck->types[writer].a));
+            return;
+        }
         if (s != 0 && sys_at(s)->special == SB_PRINT) {
             put_u8(h, X_PRINT);
             put_list(h, e->b);
@@ -647,9 +685,16 @@ static void put_spawn_word(struct hasher* h, uint32_t n) {
 
 static void put_start(struct hasher* h, uint32_t n) {
     const struct node* e = at(h, n);
-    put_u8(h, e->b ? X_BOUND_START : X_START);
+    int                program = h->ck->ninst[n] == 0;
+    put_u8(h, program ? X_PROGRAM_START : e->b ? X_BOUND_START : X_START);
     put_tok(h, e->tok);
-    put_instance(h, n);
+    if (program) {
+        h->writing->contextual = 1;
+        uint32_t head = at(h, e->a)->a;
+        put_expr(h, head);
+        put_ref(h, boot_node(h->ck->types[h->ck->ntype[head]].a));
+    } else
+        put_instance(h, n);
     put_list(h, at(h, e->a)->kind == N_CALL ? at(h, e->a)->b : 0);
     if (e->b != 0) {
         put_u32(h, list_count(h, e->b));
@@ -657,7 +702,7 @@ static void put_start(struct hasher* h, uint32_t n) {
             put_tok(h, at(h, p)->tok);
         }
     }
-    if (h->ck->u->toks[e->tok].kind == T_SPAWN && spawn_name_node(h->ck, n) == 0) {
+    if (!program && h->ck->u->toks[e->tok].kind == T_SPAWN && spawn_name_node(h->ck, n) == 0) {
         put_spawn_word(h, n);
     }
 }
@@ -981,11 +1026,17 @@ static void write_bodies(struct hasher* h, uint32_t root) {
     while (h->work_head < h->work_tail && !h->overflow) {
         uint32_t      id = h->work[h->work_head++];
         struct hnode* node = &h->nodes[id];
+        h->writing = node;
         node->off = h->len;
         node->edge_first = h->edge_count;
-        if (id >= DEFS_MAX) {
+        if (id >= boot_node(0)) {
+            h->boot_fields = 1;
+            type_body(h, id - boot_node(0));
+            h->boot_fields = 0;
+        } else if (id >= DEFS_MAX) {
             body_instance(h, id - DEFS_MAX);
         } else {
+            node->contextual = h->ck->defs[id].kind == D_PERSIST;
             body_def(h, id);
         }
         node->len = h->len - node->off;
@@ -1008,7 +1059,21 @@ struct unit_view {
 static void feed_body(
     const struct hasher* h, struct sha256* sha, uint32_t id, const struct unit_view* view) {
     const struct hnode* node = &h->nodes[id];
-    uint32_t            from = node->off;
+    if (node->contextual && id >= DEFS_MAX && id < boot_node(0)) {
+        uint32_t           d = h->ck->gnodes[id - DEFS_MAX].def;
+        const struct node* fn = at(h, h->ck->defs[d].node);
+        if (!fn->a && !fn->b) {
+            /* A program's namespace determines its default word and relative root keys. */
+            char ns[DEF_STR_MAX];
+            ns_str(h->ck->u, h->ck->defs[d].ns, ns, sizeof ns);
+            uint8_t header[5] = { 0xf0 };
+            size_t  n = strlen(ns);
+            le32(header + 1, (uint32_t)n);
+            sha256_update(sha, header, sizeof header);
+            sha256_update(sha, ns, n);
+        }
+    }
+    uint32_t from = node->off;
     for (uint32_t i = 0; i < node->edge_count; i++) {
         const struct hedge* e = &h->edges[node->edge_first + i];
         const struct hnode* to = &h->nodes[e->to];
@@ -1122,8 +1187,17 @@ static int hash_component(void* arg, uint32_t* members, uint32_t k, uint32_t uni
     for (uint32_t i = 0; i < node->edge_count && !cyclic; i++) {
         cyclic = h->edges[node->edge_first + i].to == members[0];
     }
+    /* Dependencies outside the component already have their answer. */
+    int contextual = 0;
+    for (uint32_t i = 0; i < k && !contextual; i++) {
+        const struct hnode* member = &h->nodes[members[i]];
+        contextual = member->contextual;
+        for (uint32_t j = 0; j < member->edge_count && !contextual; j++)
+            contextual = h->nodes[h->edges[member->edge_first + j].to].contextual;
+    }
     for (uint32_t i = 0; i < k; i++) {
         h->nodes[members[i]].unit = unit;
+        h->nodes[members[i]].contextual = contextual;
     }
     if (cyclic) {
         return hash_unit(h, members, k, unit);
@@ -1212,6 +1286,40 @@ void hash_text(struct unit* u, uint32_t def, uint8_t out[SHA256_SIZE]) {
     sha256_final(&sha, out);
 }
 
+static int hash_graph(
+    struct hasher* h, struct checker* ck, uint32_t root, uint8_t out[SHA256_SIZE]) {
+    /* The arena is not zeroed: the counters, and the nodes there can be. */
+    h->ck = ck;
+    h->def = 0;
+    h->boot_fields = 0;
+    h->len = 0;
+    h->overflow = 0;
+    h->edge_count = 0;
+    h->work_head = 0;
+    h->work_tail = 0;
+    memset(h->nodes, 0, sizeof h->nodes[0] * ck->def_count);
+    memset(h->nodes + DEFS_MAX, 0, sizeof h->nodes[0] * ck->gnode_count);
+    h->boot_ready = root >= boot_node(0) ? ck->type_count : 0;
+    memset(h->nodes + boot_node(0), 0, sizeof h->nodes[0] * h->boot_ready);
+    write_bodies(h, root);
+    if (h->overflow) {
+        out_printf(
+            ck->u->err,
+            "lang: hash graph exceeds %u bytes or %u references\n",
+            HASH_BYTES_MAX,
+            HASH_EDGES_MAX);
+        return HASH_FAILED;
+    }
+    if (!hash_components(h->nodes, h->edges, h->path, h->stack, root, hash_component, h)) {
+        return HASH_FAILED;
+    }
+    memcpy(out, h->nodes[root].hash, SHA256_SIZE);
+    return HASH_OK;
+}
+int hash_boot_type(struct hasher* h, struct checker* ck, uint32_t t, uint8_t out[SHA256_SIZE]) {
+    return hash_graph(h, ck, boot_node(t), out);
+}
+
 int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA256_SIZE]) {
     const struct def* def = &ck->defs[d];
     uint32_t          none[FN_VARS_MAX] = { 0 };
@@ -1225,32 +1333,7 @@ int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA2
         }
         root = inst_node(instance_get(ck, d, none, NULL, 0));
     }
-    /* The arena is not zeroed: the counters, and the nodes there can be. */
-    h->ck = ck;
-    h->def = 0;
-    h->len = 0;
-    h->overflow = 0;
-    h->edge_count = 0;
-    h->work_head = 0;
-    h->work_tail = 0;
-    memset(h->nodes, 0, sizeof h->nodes[0] * ck->def_count);
-    memset(h->nodes + DEFS_MAX, 0, sizeof h->nodes[0] * ck->gnode_count);
-    write_bodies(h, root);
-    if (h->overflow) {
-        out_printf(
-            ck->u->err,
-            "lang: hash: what %.*s reaches does not fit %u bytes and %u references\n",
-            tok_len(ck, def->tok),
-            tok_text(ck, def->tok),
-            HASH_BYTES_MAX,
-            HASH_EDGES_MAX);
-        return HASH_FAILED;
-    }
-    if (!hash_components(h->nodes, h->edges, h->path, h->stack, root, hash_component, h)) {
-        return HASH_FAILED;
-    }
-    memcpy(out, h->nodes[root].hash, SHA256_SIZE);
-    return HASH_OK;
+    return hash_graph(h, ck, root, out);
 }
 
 uint32_t hash_print(

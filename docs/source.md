@@ -870,9 +870,7 @@ sequenceDiagram
     kind `binary`, giving the content hash. Because the hash is in the
     root's code, the root's own hash covers every program it names. Its
     type is `prog T`, `T` what the program speaks on its boot endpoint
-    (section 11). Built in L5 (docs/lang.md 2, "Types"), but that a
-    program may not hold one yet (`E036`): G4 settles how a starter's
-    binary holds another program's hash without its code.
+    (section 11). L5 defines the value. A8g emits its code hash in executable code.
   - `start`: a cell from a `prog T`, a label and a boot endpoint of
     `T`, over `CELL_START` and the cache. The hash is a `prog` the root
     names or a value that arrived as data, which is how an app the root
@@ -997,9 +995,9 @@ sequenceDiagram
   cell, flushes the store and executes itself, which boots as above.
   Cells come back from their committed heaps and stores. One mechanism
   serves a new root, a new `sv` and the way back. A restart gives the
-  new `sv` no binaries, so an instance booted from a line installs its
-  first root this way. A run that made a GPU ring (`gpu=`, or a root
-  whose line names a GPU cell) has `vzrun` give the ring back first,
+  new `sv` no binaries and drops the test line's program catalog, so an
+  instance booted from a line installs its first root this way. A run
+  that made a GPU ring (`gpu=`, or a root whose line names a GPU cell) has `vzrun` give the ring back first,
   and powers off instead, saying so, when it does not (docs/m7.md 4). A
   root older than good is staged again from its
   parts; keeping the last few activated waits for a use.
@@ -1253,12 +1251,38 @@ flowchart LR
   data, a launcher's, is checked when it runs, and that check is the
   guard in both cases: the binary lists the namespaces it needs, and a
   start that binds too few is refused with a message that names the
-  program and the namespace, `chess needs shared`. Until spawn of a
-  `prog` (lang_plan.md A8g) and `start` (G4) the emitter refuses `prog
-  f` in a program (`E036`): the checker checks `f` to hash it, so `f`
-  is in the starter's checked program, and everything checked is
-  emitted. How a starter holds another program's hash without its code
-  is the step's that first emits one.
+  program and the namespace, `chess needs shared`.
+- **Lookup for program spawn (A8g).** Three SHA-256 identities have
+  different inputs. `prog f` hashes the checked code graph rooted at
+  `f`. Home shares the source graph hash that identifies retrievable
+  source. Init’s PUSH and binary cache verify SHA-256 over the flat
+  binary bytes. A binary built from `f` carries its code hash, a
+  structural digest of the boot message type, and its implicit naming
+  information in its program trailer. The code hash covers the namespace
+  when it can affect the child name or relative persistent keys. A named
+  entry publishes this trailer when it has a checked `prog T` interface.
+  Its namespace declaration lists
+  access by main and the same-binary spawn entries.
+  A caller identifies the program by code hash. After resolving it to a
+  trusted binary, the supervisor checks its boot type and namespace
+  declaration before transferring the endpoint. A8g resolves the hash in
+  a private table. Only the boot operator can populate it, using
+  `run.sh prog=<binary>` to vouch for the compiler output. In G2, init
+  will look up the pair (code hash, toolchain ID), ask the source cell
+  to build on a miss, and supply the trusted binary to the same
+  admission checks during the run.
+
+  ```mermaid
+  flowchart LR
+    F["G target"] --> B["Separately built binary and interface"]
+    F --> P["Caller embeds code hash"]
+    B --> C["sv's A8g boot catalog"]
+    P --> S["SPAWN_PROG resolves the code hash"]
+    C --> S
+    S --> V["Check the selected binary's boot type, endpoint rights and namespace names"]
+    V --> K["Child main with endpoint and committed snapshot"]
+  ```
+
 - **A launcher in Garden** is not in this plan. It will be a
   compositor's client that reads the index through `apps` and asks
   init to start what was picked, with two fields beside the list, one

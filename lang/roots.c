@@ -3130,6 +3130,13 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                 args =
                     at(st, word)->next; /* a spawn's name is no argument; a go's literal is one */
             }
+            if (spawn && st->ck->ninst[n] == 0) {
+                xwalk(st, head, P_VALUE, &v);
+                xwalk(st, args, P_VALUE | P_MOVE, &v);
+                wait_check(st, 0, NULL, 0);
+                xr_none(out, ntype(st, n));
+                return;
+            }
             uint32_t  d = names_lookup(st->ck, at(st, head)->tok);
             uint32_t  sig = d != 0 ? fn_sig(st->ck, d) : TY_ERR;
             struct xr xa[FN_PARAMS_MAX];

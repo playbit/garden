@@ -312,6 +312,8 @@ uint32_t item_stack(struct emitter* em, uint32_t g, uint32_t node);
 const char* inst_name(struct emitter* em, uint32_t g, char* buf);
 /* Queues an instance for emission as a C function; its name. */
 const char* inst_need(struct emitter* em, uint32_t g, char* buf);
+void        hash_literal(const uint8_t hash[32], char out[161]);
+
 /* The instance of a non-generic function of the program, by definition. */
 uint32_t inst_of_def(struct emitter* em, uint32_t d);
 

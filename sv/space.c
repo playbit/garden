@@ -1313,9 +1313,9 @@ void space_unheld(uint32_t space) {
 
 /* A handle with rights to a space, through the one object for it, made
  * when the space has none: charged to the cell's share for a cell's own op,
- * to no slot (own 0) for the heap and the default store sv gives a cell
- * at its start. SYS_E_FULL with no slot in the table, before an object is
- * made that nothing would hold, or with no room for the object. */
+ * a spawn's table, or a separate program's heap or store; to sv otherwise. SYS_E_FULL with no slot
+ * in the table, before an object is made that nothing would hold, or with no room for the object.
+ */
 static int64_t new_handle(struct cell* c, uint32_t space, uint32_t rights, int own) {
     int64_t r = cell_cap_reserve(c, 1);
     if (r < 0) {
@@ -1471,8 +1471,8 @@ static int64_t replicator_open(struct cell* c, const uint64_t id[2]) {
 
 /* Through a handle of the owner, with its rights: no such space and
  * another's are one answer, so that an id tells nothing (docs/store_plan.md
- * 13, decision 23). A space sv made has no owner and is opened by nobody;
- * one under an owner being deleted is as if gone. */
+ * 13, decision 23). An ownerless space or a space under an owner being
+ * deleted cannot be opened through an owner handle. */
 int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
     locked();
     if ((s->d | s->e | s->f) != 0) {
@@ -2300,9 +2300,8 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
 
 /* An id the next boot derives again: the first 16 bytes of the SHA-256 of
  * salt (with its NUL), the binary path and extra_size bytes of extra.
- * Guessable, which gives nothing since the store's step 3: the space has
- * no owner, and no cell but the replicator opens it by its id
- * (docs/store_plan.md 13). */
+ * An id alone grants no access. Ordinary cells open an owned space through
+ * a handle to its owner (docs/store_plan.md 13). */
 static void derived_id(
     const char* salt,
     uint64_t    salt_size,
@@ -2387,8 +2386,7 @@ static int64_t boot_store_find(const char* path, const uint64_t table[2]) {
 
 /* A space a cell gets at its start under the id: the heap, the default
  * store or a spawned cell's table, created with one block when the store
- * does not have it, under owner, STORE_NO_OWNER for the heap and the
- * default store, and born at once, since sv makes it and no cell's commit
+ * does not have it, under owner, and born at once, since sv makes it and no cell's commit
  * names it (docs/store_plan.md 13): the room for both was asked
  * (space_boot_room), and a create leaves the reserve free, which is more
  * than a birth needs; with fork, a copy-on-write fork under a new id,
@@ -2411,7 +2409,7 @@ static int64_t boot_space_at(
             sv_die("no room in the store for a cell's heap, default store or table");
         }
         if (owner != STORE_NO_OWNER && store_space_born((uint32_t)space) < 0) {
-            sv_die("bug: no room for the birth of a table the store had room for");
+            sv_die("bug: no room for the birth of a space the store had room for");
         }
     }
     if (fork) {
@@ -2439,17 +2437,12 @@ static int64_t boot_space_at(
     return handle;
 }
 
-static int64_t boot_space(struct cell* c, const char* path, int kind, int fork) {
+static int64_t boot_space(
+    struct cell* c, const char* path, int kind, int fork, int64_t owner, uint32_t rights) {
     uint64_t id[2];
     boot_space_id(path, kind, id);
     return boot_space_at(
-        c,
-        id,
-        kind == BOOT_HEAP ? "heap" : "store",
-        fork,
-        0,
-        STORE_NO_OWNER,
-        SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+        c, id, kind == BOOT_HEAP ? "heap" : "store", fork, c->program_spaces, owner, rights);
 }
 
 /* Whether the space at index space, -1 for one not in the store yet,
@@ -2458,10 +2451,8 @@ static uint32_t space_objectless(int64_t space) {
     return space < 0 || object_find_space((uint32_t)space) < 0;
 }
 
-/* The objects sv makes for itself at a start, charged to no slot: the
- * heap of the binary at path and, when table is NULL, its default store,
- * each when it has none now, as under fork= where only the forks have
- * objects (docs/mailbox.md 6). */
+/* Missing live Space objects for the binary's heap and, without a named
+ * table, its default store. start_room accounts for these before a start. */
 uint32_t space_boot_objects(const char* path, const uint64_t table[2]) {
     locked();
     uint32_t n = space_objectless(boot_space_find(path, BOOT_HEAP));
@@ -2476,7 +2467,7 @@ uint32_t space_table_objects(const uint64_t table[2]) {
     return space_objectless(store_space_find(table));
 }
 
-int space_boot_room(const char* path, const uint64_t table[2]) {
+int space_boot_room(const char* path, const uint64_t table[2], bool program_spaces) {
     locked();
     uint64_t ids[4];
     uint32_t n = 0;
@@ -2490,7 +2481,7 @@ int space_boot_room(const char* path, const uint64_t table[2]) {
     }
     uint32_t last = store_space_find(ids + 2 * n) < 0;
     n += last;
-    return store_space_room(ids, n, table != NULL ? last : 0); /* a table is made under an owner */
+    return store_space_room(ids, n, program_spaces ? n : table != NULL ? last : 0);
 }
 
 /* start_memory includes a fresh heap's complete block-zero grant. Later
@@ -2585,26 +2576,38 @@ int64_t space_store_holder(const char* path) {
 }
 
 void space_heap(struct cell* c, const char* path, int fork) {
-    cell_set_heap(c, boot_space(c, path, BOOT_HEAP, fork));
+    cell_set_heap(
+        c, boot_space(c, path, BOOT_HEAP, fork, STORE_NO_OWNER, SYS_RIGHT_READ | SYS_RIGHT_WRITE));
 }
 
 void space_default_store(struct cell* c, const char* path, int fork) {
-    cell_set_store(c, boot_space(c, path, BOOT_STORE, fork));
-}
-
-void space_default_store_read(struct cell* c, const char* path) {
-    uint64_t id[2];
-    boot_space_id(path, BOOT_STORE, id);
-    cell_set_store(c, boot_space_at(c, id, "store", 0, 0, STORE_NO_OWNER, SYS_RIGHT_READ));
-}
-
-void space_table(struct cell* c, const struct cell* parent, const uint64_t table[2]) {
-    int64_t owner = boot_store_find(parent->heap_name, parent->named ? parent->table : NULL);
-    if (owner < 0) {
-        sv_die("bug: a spawner with no store for its spawn's table to be made under");
-    }
     cell_set_store(
-        c, boot_space_at(c, table, "table", 0, 1, owner, SYS_RIGHT_READ | SYS_RIGHT_WRITE));
+        c, boot_space(c, path, BOOT_STORE, fork, STORE_NO_OWNER, SYS_RIGHT_READ | SYS_RIGHT_WRITE));
+}
+
+/* A named table owns its program heaps across code changes. An unnamed
+ * program's heap belongs to the spawner's store. The program's default
+ * store, shared with its same-binary workers, belongs to that heap. */
+void space_spawn(struct cell* c, const struct cell* parent, const uint64_t table[2]) {
+    const uint32_t rw = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+    const char*    path = c->heap_name;
+    int64_t        owner = STORE_NO_OWNER;
+    if (table || c->program_spaces) {
+        owner = boot_store_find(parent->heap_name, parent->named ? parent->table : NULL);
+        if (owner < 0)
+            sv_die("bug: a spawner with no store for its child's spaces");
+    }
+    if (table) {
+        cell_set_store(c, boot_space_at(c, table, "table", 0, 1, owner, rw));
+        owner = store_space_find(table);
+    }
+    cell_set_heap(
+        c, boot_space(c, path, BOOT_HEAP, 0, c->program_spaces ? owner : STORE_NO_OWNER, rw));
+    if (!table) {
+        owner = c->program_spaces ? boot_space_find(path, BOOT_HEAP) : STORE_NO_OWNER;
+        cell_set_store(
+            c, boot_space(c, path, BOOT_STORE, 0, owner, c->one_writer ? SYS_RIGHT_READ : rw));
+    }
 }
 
 void space_report(void) {

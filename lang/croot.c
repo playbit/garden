@@ -134,7 +134,7 @@ void roots_named(struct emitter* em) {
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
         ck->gnodes[g].reads |= ck->init_reads;
         ck->gnodes[g].writes |= ck->init_writes;
-        em->named[g] = ck->gnodes[g].reads != 0;
+        em->named[g] = ck->gnodes[g].reads != 0 || ck->gnodes[g].spawns_program;
     }
     int changed = 1;
     for (uint32_t pass = 0; changed && pass < ck->gnode_count; pass++) { /* Bound: the nodes */

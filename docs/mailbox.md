@@ -545,10 +545,26 @@ sequenceDiagram
   name until it ends: `cell_finish` marks it done before it drops its
   capabilities, so a Channel it held closes after its name is free,
   which is how a spawner learns that it may spawn the name again.
+- **`SPAWN_PROG`** 35 selects main in a separately built G binary.
+  Slot word `a` points to the two 32-byte digests for code and boot message type.
+  Words `b` and `c` give the address and count of fixed-width namespace names.
+  Word `d` holds a Channel capability. Word `e` grants the child exactly one
+  of SEND and RECV and optionally DUPLICATE and TRANSFER. The caller must
+  hold TRANSFER and every right it grants. Word `f` optionally points to the
+  naming word. Flags are zero. Under the lock the supervisor resolves the
+  code hash to a trusted binary, checks the
+  expected boot message type against its trailer, matches the
+  supplied names against main's reads and writes, and checks the spawner's
+  snapshot and transfer rights. An accepted child runs at entry zero,
+  with the transferred capability in `boot_cap` and its directions in
+  `boot_rights`. Its heap key covers the parent chain, word and program
+  hash. A named table uses the existing parent-chain and word rule.
+  Its Cell object, startup notification and resource share follow the
+  function-spawn path. [Program lookup](source.md#11-apps-what-a-person-or-an-agent-can-pick)
 - **A pristine copy of the binary.** Every cell's binary lives in a Memory
   object of `sv`'s, kept in `struct cell` with its size: `cell_create`
   loads the file into one at boot, and `CELL_START` has one already (its
-  caller's). A spawned cell shares its parent's binary object and its RAM
+  caller's). A function-spawned cell shares its parent's binary object and its RAM
   is a copy of it, through `sv_cell_spawn` and `cell_prepare`: a
   free slot, its RAM dropped and zero, the binary copied in, the heap
   found by the binary's name and the default store by the binary's name
@@ -563,7 +579,7 @@ sequenceDiagram
 - **The boot info** has `uint64_t entry` after `sync`: 0 for a
   booted or loaded cell, the index `SPAWN` was given for a spawned one,
   which `cell_main` reads to choose what to run; `boot_cap` is 0 for a
-  spawned cell, and its `flags` its spawner's `SYS_CELL_DISCARD`, which
+  function-spawned cell, and its `flags` its spawner's `SYS_CELL_DISCARD`, which
   `sv` keeps in the spawner's slot (`struct cell`, `discard`), since the
   boot info is the cell's to write. Its first message is event 0 of its CQ before it runs, a
   `SYS_EVENT_MESSAGE` with endpoint 0, the payload and the capabilities,
@@ -694,9 +710,8 @@ flowchart TB
   H1 --> H2 --> H3 --> H4 --> H5 --> P
 ```
 
-- `struct sys_boot_info` has `uint64_t entry` after `sync`, and since
-  A8c `uint64_t flags` after it (docs/lang.md 3, "A type that changed"):
-  112 bytes, which the static assertion and `cell_init`'s checks hold to.
+- `struct sys_boot_info` is 120 bytes. Its final words are the entry,
+  startup flags, snapshot binding and granted boot Channel directions.
 - `SYS_RIGHT_RECV`'s comment: "messages sent to it reach the cell:
   standing, or by MSG_RECV".
 - `struct sys_inspect_cap`: a Cell's `size` is the cell's

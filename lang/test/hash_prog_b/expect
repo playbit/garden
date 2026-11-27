@@ -1,6 +1,6 @@
 $ check
-= 1
-E036 app.again:1 Prog prog app.again: a program's hash in another's binary waits for spawn of a prog (lang_plan.md A8g) and start (source_plan.md G4)
+= 0
+4 definitions, 3 programs
 $ hash app.starter
 = 0
 f7ff78c644ff48070acd75f4c4d626583b04870bf9e292e9a59a0ec3facf1a22 5731f671b801108198e9113705abd3e7a25add3daf0434cf93d00c1055cf923a app.starter

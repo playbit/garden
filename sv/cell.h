@@ -78,10 +78,11 @@ struct cell {
                                 /* and it names no child (docs/mailbox.md 6)        */
     bool named;                 /* SPAWN gave it a word: its store is its table,    */
                                 /* which no other live named cell holds             */
-    bool discard;               /* its start is a development start: SYS_CELL_DISCARD */
-    bool one_writer;            /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
-                                /* start, its spawner's for a spawned cell: a spawn  */
-                                /* without a word gets the store READ alone          */
+    bool program_spaces; /* this family creates its heap and default store on the spawner's share */
+    bool discard;        /* its start is a development start: SYS_CELL_DISCARD */
+    bool one_writer;     /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
+                         /* start, its spawner's for a spawned cell: a spawn  */
+                         /* without a word gets the store READ alone          */
     /* The cell is in a mapping call to the host that the thread serving the
      * cell's doorbell gave sv's lock up for (sv/cell.c, mappings_ahead):
      * no other thread changes its mappings, and a window of the cell's that
@@ -282,10 +283,17 @@ uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32
  * small pages (sv/cell.c, CELL_RAM_SMALL_HEAD). What a start asks
  * the machine's memory for differs with it (sv/main.c, start_memory). */
 #define CELL_HUGE_SLOTS (SYS_BOOT_BINARIES_MAX + 1)
+struct program_binary {
+    uint32_t           object, blocks;
+    uint64_t           size;
+    struct sys_program interface;
+};
+void cell_program_load(const char* path);
 struct cell_entry {
     uint64_t index;
     uint32_t bindings;
-    bool     one_writer; /* default-store reservation already admitted for main */
+    bool     one_writer;                  /* default-store reservation already admitted for main */
+    const struct program_binary* program; /* immutable catalog entry; NULL for a function */
 };
 /* Prepare a cell at run time using the same loader. A start refused for
  * RAM or for a task returns SYS_E_FULL. A private image that does not fit
@@ -308,6 +316,7 @@ void cell_set_entry(struct cell* c, uint64_t entry);
  * another form as its zero value and says so (docs/lang.md 3, "A type
  * that changed"). */
 void cell_set_discard(struct cell* c);
+void cell_program_endpoint(struct cell* c, const struct msg_cap* boot);
 void cell_first_message(
     struct cell*          c,
     const uint8_t*        payload,

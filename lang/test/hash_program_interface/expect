@@ -1,0 +1,9 @@
+$ check
+= 0
+22 definitions, 3 programs
+$ cc deep.main
+= 0
+$ cc deep.quiet
+= 0
+$ cc deep.standalone
+= 0

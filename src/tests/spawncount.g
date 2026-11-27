@@ -71,6 +71,7 @@ fn counter out wchan int, wait rchan int = {
   commit count
   try send out count
   for v in wait { }
+  exit 0
 }
 
 -- keeper: one element more in its log each start, the log's length sent.

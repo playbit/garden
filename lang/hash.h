@@ -11,11 +11,11 @@
 
 /* What is hashed for a code hash is a graph: a node per type, constant,
  * global and persistent root, numbered as its definition, and one per
- * function instance after them. HASH_BYTES_MAX holds every node's body:
- * twice what the tree's text may be, since an instance of a generic
- * function is a body of its own. HASH_UNIT_MAX bounds the definitions of
- * one cycle, whose hashing takes that many rounds over that many members. */
-#define HASH_NODES_MAX (DEFS_MAX + GNODES_MAX)
+ * function instance after them, followed by structural boot type nodes. HASH_BYTES_MAX holds every
+ * node's body: twice what the tree's text may be, since an instance of a generic function is a body
+ * of its own. HASH_UNIT_MAX bounds the definitions of one cycle, whose hashing takes that many
+ * rounds over that many members. */
+#define HASH_NODES_MAX (DEFS_MAX + GNODES_MAX + TYPES_MAX)
 #define HASH_BYTES_MAX (2u * SRC_MAX)
 #define HASH_EDGES_MAX (1u << 19)
 #define HASH_UNIT_MAX  256u
@@ -32,6 +32,7 @@ struct hnode {
     uint32_t member; /* its number among its unit's members */
     uint8_t  queued; /* its body is written, or waits to be */
     uint8_t  on_stack;
+    uint8_t  contextual; /* reaches persistence or program spawn, whose naming is observable */
     uint8_t  hash[SHA256_SIZE]; /* its code hash, once its component is hashed */
 };
 
@@ -57,6 +58,9 @@ struct hasher {
     uint32_t        def; /* the function whose instance is being written, for its variables */
     uint32_t        len; /* of bytes */
     int             overflow;
+    uint32_t        boot_ready;  /* initialized prefix of the boot type nodes */
+    int             boot_fields; /* encode a structural child type as a graph edge */
+    struct hnode*   writing;     /* body that owns an expression, including its block arguments */
     uint32_t        edge_count;
     uint32_t        work_head;
     uint32_t        work_tail;
@@ -81,6 +85,9 @@ void hash_text(struct unit* u, uint32_t def, uint8_t out[SHA256_SIZE]);
  * parameters, a template whose instances have code hashes and which has
  * none of its own, and for a declaration; HASH_FAILED, said, past a limit. */
 int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA256_SIZE]);
+
+/* Digest of the boot message shape, including nested program and channel types. */
+int hash_boot_type(struct hasher* h, struct checker* ck, uint32_t t, uint8_t out[SHA256_SIZE]);
 
 /* lang hash: one line on out, the text hash, the code hash or "-", and the
  * name. Returns 0, or UINT32_MAX, said, past a limit. */

@@ -681,6 +681,8 @@ static void walk(struct resolver* rs, uint32_t n) {
             int      types = types_follow(s);
             uint32_t a = e->b;
             walk(rs, e->a);
+            if (rs->ck->executable && s && sys_at(s)->special == SB_PROG)
+                break; /* already resolved, but its implementation runs in another cell */
             if (types != 0) {
                 a = type_run(rs, a, types == 2);
             }

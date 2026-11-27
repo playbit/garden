@@ -308,14 +308,17 @@ list is record 0's `free` and the `next` of each, and holds every
 record below `count` that is not in use. A create takes the first free
 record before a record past `count`.
 
-An object may have an **owner**, another object, named at its creation:
-what a cell makes is owned by an object it holds (`cell/sys.h`,
-`SPACE_CREATE`), a named spawn's table by its spawner's store
-(docs/mailbox.md 6), and what else `sv` makes, a heap, a default store,
-the boot space, a snapshot, has none. An owner's `first` and the `next` and `previous` of
-what it owns are a list both ways, in which each record whose `owner`
-names it appears once; no chain of owners comes back to where it
-began.
+An object may have an **owner**, another object named at creation. A cell
+creates a space under an object it holds (`SPACE_CREATE`). A spawned cell's
+named table belongs to its spawner's store. When a separate program is
+spawned, its heap belongs to its named table or, for an unnamed child, to
+its spawner's store. Its default store, when needed, belongs to that heap.
+Same-binary workers share the program heap. A development `fork=` applies
+to the started cell. Its children's durable spaces follow the original
+store identity. The heaps and default stores of started binaries, the boot
+space and snapshots have no owner. An owner's `first` and its children's
+`next` and `previous` form a doubly linked list. Each child appears once,
+and the chain of owners is acyclic.
 
 The **dying list** is the superblock's `deleting` and the `dying` of
 each record on it, a chain that ends: every record that is new or being
@@ -1136,14 +1139,16 @@ conflict entry's.
 
 | offset | size | field | contents |
 |---|---|---|---|
-| 0 | 4 | version | 1 |
+| 0 | 4 | version | 2 |
 | 4 | 4 | count | the ref's app entries, 0 to 4,096 |
 | 8 | 32 | commit | the ref's head the entries were folded from |
 
 The index is current when its header is of this version, names the
 ref's head and counts the entries in its range. Anything else, a store
 from before the index among it, is written again from a scan of the head
-when `apps` reads it. A write of a ref's index is one transaction: the
+when `apps` reads it. Version 2 refolds the program pins in a version 1
+index using the code hashes for separately spawnable programs.
+A write of a ref's index is one transaction: the
 entries of constants the head no longer holds deleted, those new or
 changed put, and the header put.
 

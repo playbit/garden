@@ -215,7 +215,7 @@ static void rt_tables(struct emitter* em) {
         "static uint64_t g_stack_used =\n"
         "    G_STATIC_STACKS >= 64 ? ~(uint64_t)0 : ((uint64_t)1 << G_STATIC_STACKS) - 1;\n"
         "static const struct { const char* name; size_t frame_size; } g_roots[] = {\n"
-        "    { \"?\", 0 },\n");
+        "    { \"program\", 0 },\n");
     for (uint32_t k = 1; k <= em->co_count; k++) {
         uint32_t g = em->co_roots[k];
         uint32_t d = em->ck->gnodes[g].def;

@@ -318,8 +318,8 @@ code sees as their structure; `std.scene.Msg` in `src/std/scene.g`, which
 `tests.clicker` names, its binary the same bytes. `prog T` and `prog f`
 (`lang/call.c`): `T` read from the endpoint calls of what `f` reaches
 before any body is checked, `arr byte` for none, a function a `prog`
-names a program of the tree's check, and `prog f` in a program refused
-with `E036` until spawn of a `prog` and `start`. Constants of a record
+names a program of the tree's check. A8g subsequently enabled executable
+`prog f` and spawn of that value. Constants of a record
 whose fields are scalars, `buffer n byte` and `prog T`, laid out by the
 front end (`lang/layout.c`) and held to the C compiler's layout by
 static assertions; `App` in `src/prelude.g` and `tests.clicker.APP`.

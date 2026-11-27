@@ -26,6 +26,7 @@ SECTIONS {
   }
   .got : { *(.got .got.plt) }
   .data : { *(.data .data.*) }
+  .program : { KEEP(*(.garden.program)) } /* optional G interface at the end of the flat bytes */
   __binary_end = .;
   /* In no binary and zeroed by no one: zero because sv's RAM is
    * (cell/sys.h, SYS_CELL_RAM_SIZE), and so not backed by the host until

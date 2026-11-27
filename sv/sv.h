@@ -86,7 +86,8 @@ void sv_thread_policy(struct cell* c);
  * SYS_BINARY_ONE_WRITER), SYS_E_INVALID for a named slot that is not
  * free, a second live replicator or a binary that does not fit; nothing
  * moved on an error. sv_cell_spawn (docs/mailbox.md 6): a cell in a free
- * slot from the parent's binary, with the payload and the capabilities as
+ * slot from a catalog program at main with a supplied boot endpoint, or
+ * from the parent's binary at a function with the payload and the capabilities as
  * its first message; without word (NULL), named by the parent's name and
  * the entry and on the binary's heap and store; with one, a word op_spawn
  * checked, named by the parent's name, "." and the word, on the binary's

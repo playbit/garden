@@ -75,10 +75,10 @@ static void walk_go(struct co* co, uint32_t n) {
     uint32_t           call = e->a;
     uint32_t           g = co->ck->ninst[n];
     walk_args(co, at(co, call)->kind == N_CALL ? at(co, call)->b : 0);
-    if (g == 0) {
-        return; /* reported by the checker */
-    }
-    co->root[g] = 1;
+    if (g != 0)
+        co->root[g] = 1;
+    else
+        xwalk(co, at(co, call)->a); /* the program value */
     co->conc = 1;
     if (tok_kind(co, e->tok) == T_SPAWN) {
         co->direct[co->gnode] = 1;

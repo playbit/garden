@@ -49,6 +49,37 @@ static const char* word(const char* key) {
     return NULL;
 }
 
+static int has_key(const char* e, const char* key) {
+    uint64_t k = 0;
+    while (key[k] != 0 && e[k] == key[k]) {
+        k++;
+    }
+    return key[k] == 0;
+}
+
+/* Path in a numbered progN= word of a test boot. */
+static const char* program_path(const char* e) {
+    if (!has_key(e, "prog"))
+        return NULL;
+    const char* p = e + sizeof("prog") - 1;
+    if (*p < '0' || *p > '9')
+        return NULL;
+    do {
+        p++;
+    } while (*p >= '0' && *p <= '9'); /* bounded by the kernel boot word */
+    return *p == '=' ? p + 1 : NULL;
+}
+
+/* Linux keeps one value per environment key. The runner gives each
+ * prog= path a numbered key. Only the catalog limits enrollment. */
+void boot_programs_load(void) {
+    for (uint32_t i = 0; i < ENV_MAX && env[i]; i++) {
+        const char* path = program_path(env[i]);
+        if (path)
+            cell_program_load(path);
+    }
+}
+
 void boot_start(const char** envp, const char* path) {
     env = envp;
     self = path;
@@ -526,14 +557,6 @@ static const char* const test_words[] = {
 };
 #define TEST_WORDS (sizeof test_words / sizeof test_words[0])
 
-static int has_key(const char* e, const char* key) {
-    uint64_t k = 0;
-    while (key[k] != 0 && e[k] == key[k]) {
-        k++;
-    }
-    return key[k] == 0;
-}
-
 /* "key" and the decimal v into out. */
 static void put_word(char* out, const char* key, uint64_t v) {
     char     digits[20];
@@ -562,7 +585,8 @@ static void next_env(const char** out, int64_t slot) {
     uint64_t    n = 0;
     uint64_t    i = 0;
     for (; i < ENV_MAX && env[i] != NULL; i++) {
-        int drop = has_key(env[i], "slot=") || has_key(env[i], "restart=");
+        int drop = has_key(env[i], "slot=") || has_key(env[i], "restart=")
+                || (slot < 0 && program_path(env[i]) != NULL);
         for (uint32_t t = 0; slot < 0 && t < TEST_WORDS; t++) {
             drop |= has_key(env[i], test_words[t]);
         }

@@ -28,6 +28,7 @@
 #include <stdbool.h>
 
 #include "cell/sys.h"
+#include "lib/sha256.h"
 #include "sv/port.h"
 #include "sv/udp.h"
 #include "sv/boot.h"
@@ -764,25 +765,30 @@ static int cell_live(const struct cell* c) {
  * die when they cannot make: own objects charged to the caller's share (a
  * spawn's Cell object, to the spawner's: cell_share), with a named spawn's
  * table's Space object where the table has none now, charged there too,
- * since a cell names as many tables as it has words; those sv makes for
- * the new cell and charges to no slot, a Space object for the heap and for
- * the binary's store where it has none now (a parent under fork= runs on
- * forks, and an object nothing holds is freed); and the store's records
+ * since a cell names as many tables as it has words; a Space object for
+ * each missing heap or default store, charged to the program's share for
+ * a separately spawned binary and its workers, to sv for a started binary
+ * and its same-binary workers; and the store's records
  * and index slots for the two spaces where the store has none, which it
  * gives only with their flush's pages free above its reserve
  * (store_space_room). What a start wires beyond that, a client's Channel
  * or an owner's, its starter made before it asked. */
 static int64_t start_room(
-    const char* path, const uint64_t table[2], const struct share* share, uint32_t own) {
-    if (!space_boot_room(path, table)) {
+    const char*         path,
+    const uint64_t      table[2],
+    const struct share* share,
+    uint32_t            own,
+    bool                program_spaces) {
+    if (!space_boot_room(path, table, program_spaces)) {
         return SYS_E_FULL; /* the store's records, index or free pages: boot_space dies where
                               it cannot create */
     }
     uint32_t charged = own + (table != NULL ? space_table_objects(table) : 0);
-    if (objects_room(share) < charged) {
+    uint32_t spaces = space_boot_objects(path, table);
+    if (objects_room(share) < charged + (program_spaces ? spaces : 0)) {
         return SYS_E_FULL; /* the caller's share of the table, or the table */
     }
-    return objects_room(NULL) < charged + space_boot_objects(path, table) ? SYS_E_FULL : 0;
+    return objects_room(NULL) < charged + spaces ? SYS_E_FULL : 0;
 }
 
 /* The chunk of the table that holds the slot index (sv/sv.h), made if it
@@ -1381,7 +1387,7 @@ int64_t sv_cell_start(
     if (one_writer_refuses(-1, a->name, flags)) {
         return SYS_E_BUSY;
     }
-    int64_t r = start_room(a->name, NULL, NULL, 0);
+    int64_t r = start_room(a->name, NULL, NULL, 0, false);
     if (r < 0) {
         return r;
     }
@@ -1525,17 +1531,18 @@ static bool table_live(const uint64_t table[2]) {
  * holds, its one writer, and where the replicator writes the binary's heap
  * or the store (docs/kvr.md 2); start_room's SYS_E_FULL. */
 static int64_t spawn_check(
-    struct cell*     parent,
-    uint64_t         entry,
-    const char*      word,
-    char*            name,
-    uint64_t         id[2],
-    const uint64_t** table) {
+    struct cell*      parent,
+    struct cell_entry entry,
+    const char*       heap,
+    const char*       word,
+    char*             name,
+    uint64_t          id[2],
+    const uint64_t**  table) {
     *table = NULL;
     if (word != NULL && parent->unnamed) {
         return SYS_E_INVALID;
     }
-    int64_t r = spawn_name(parent, entry, word, name);
+    int64_t r = spawn_name(parent, entry.index, word, name);
     if (r < 0) {
         return r;
     }
@@ -1546,10 +1553,15 @@ static int64_t spawn_check(
             return SYS_E_BUSY;
         }
     }
-    if (space_boot_busy(parent->heap_name, *table)) {
+    if (space_boot_busy(heap, *table)) {
         return SYS_E_BUSY;
     }
-    return start_room(parent->heap_name, *table, cell_share(parent), 1); /* and the Cell object */
+    return start_room(
+        heap,
+        *table,
+        cell_share(parent),
+        1,
+        parent->program_spaces || entry.program); /* and the Cell object */
 }
 
 /* A spawned cell's heap, its binary's, and its store, its table or its
@@ -1557,25 +1569,48 @@ static int64_t spawn_check(
  * boot info, with its entry and its spawner's development start. After the cell is charged to its
  * spawner's share, so that a table's object, which start_room counted there, is charged there. */
 static void spawn_spaces(
-    struct cell* c, const struct cell* parent, const uint64_t* table, uint64_t entry) {
-    memcpy(c->heap_name, parent->heap_name, sizeof c->heap_name); /* the binary's, shared */
+    struct cell*       c,
+    const struct cell* parent,
+    const uint64_t*    table,
+    struct cell_entry  entry,
+    const char*        heap) {
+    memcpy(c->heap_name, heap, sizeof c->heap_name);
+    c->program_spaces = parent->program_spaces || entry.program;
     c->unnamed = table == NULL;
     c->named = table != NULL;
-    c->one_writer = parent->one_writer; /* its binary's, read at the started cell's start */
-    space_heap(c, c->heap_name, 0);
-    if (table != NULL) {
-        c->table[0] = table[0];
-        c->table[1] = table[1];
-        space_table(c, parent, table);
-    } else if (c->one_writer) {
-        space_default_store_read(c, c->heap_name); /* the program's own cell is its writer */
-    } else {
-        space_default_store(c, c->heap_name, 0);
-    }
-    cell_set_entry(c, entry);
+    c->one_writer = entry.one_writer; /* its binary's, read at the started cell's start */
+    if (table)
+        memcpy(c->table, table, sizeof c->table);
+    space_spawn(c, parent, table);
+    cell_set_entry(c, entry.index);
     if (parent->discard) {
         cell_set_discard(c); /* the program's development start, its cells' too */
     }
+}
+
+static void program_heap_name(
+    const struct cell* parent,
+    const char*        word,
+    const uint8_t      code[32],
+    char               program_heap[SYS_BOOT_PATH_MAX]) {
+    /* A separate binary never inherits a writable parent heap or its
+     * default store. Derive an internal label from this parent, word
+     * and code hash. No user label from init contains '#'. */
+    uint64_t key[2];
+    space_table_id(parent->heap_name, parent->named ? parent->table : NULL, word ? word : "#", key);
+    struct sha256 digest;
+    uint8_t       hash[SHA256_SIZE];
+    sha256_init(&digest);
+    sha256_update(&digest, key, sizeof key);
+    sha256_update(&digest, code, 32);
+    sha256_final(&digest, hash);
+    program_heap[0] = '#';
+    for (uint32_t i = 0; i < sizeof hash; i++) {
+        static const char hex[] = "0123456789abcdef";
+        program_heap[1 + i * 2] = hex[hash[i] >> 4];
+        program_heap[2 + i * 2] = hex[hash[i] & 15];
+    }
+    program_heap[1 + 2 * sizeof hash] = 0;
 }
 
 int64_t sv_cell_spawn(
@@ -1593,7 +1628,13 @@ int64_t sv_cell_spawn(
     char            name[SYS_BOOT_PATH_MAX];
     uint64_t        id[2];
     const uint64_t* table;
-    int64_t         r = spawn_check(parent, entry.index, word, name, id, &table);
+    char            program_heap[SYS_BOOT_PATH_MAX] = { 0 };
+    const char*     heap = parent->heap_name;
+    if (entry.program) {
+        program_heap_name(parent, word, entry.program->interface.key.code, program_heap);
+        heap = program_heap;
+    }
+    int64_t r = spawn_check(parent, entry, heap, word, name, id, &table);
     if (r < 0) {
         return r;
     }
@@ -1603,11 +1644,13 @@ int64_t sv_cell_spawn(
     }
     /* The blocks the parent's start read of the binary's word, not the word
      * now, which a cell holding the binary with WRITE may have changed. */
-    uint32_t blocks = parent->ram_start;
+    uint32_t blocks = entry.program ? entry.program->blocks : parent->ram_start;
+    uint32_t binary = entry.program ? entry.program->object : parent->binary_object;
+    uint64_t size_bytes = entry.program ? entry.program->size : parent->binary_size;
     r = start_memory(
         (uint32_t)index,
-        parent->heap_name,
-        parent->binary_size,
+        heap,
+        size_bytes,
         blocks,
         cell_share(parent),
         cell_ram_limit(cell_share(parent)));
@@ -1627,8 +1670,7 @@ int64_t sv_cell_spawn(
     by_cell(by, "spawned by cell ", parent->index);
     /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the binary's
      * Memory object, kept per cell; no file is read twice. */
-    r = cell_prepare(
-        c, c->index, parent->binary_object, parent->binary_size, blocks, entry, name, by);
+    r = cell_prepare(c, c->index, binary, size_bytes, blocks, entry, name, by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
@@ -1643,10 +1685,13 @@ int64_t sv_cell_spawn(
     cell_ram_recharge(c, charged_share(c), cell_share(parent));
     c->charged = parent->charged;
     charged_share(c)->cells++;
-    spawn_spaces(c, parent, table, entry.index);
+    spawn_spaces(c, parent, table, entry, heap);
     if (binding != CELL_NO_OBJECT)
         cell_set_binding(c, binding);
-    cell_first_message(c, payload, size, caps, ncaps);
+    if (entry.program)
+        cell_program_endpoint(c, caps);
+    else
+        cell_first_message(c, payload, size, caps, ncaps);
     int64_t object = object_create_cell(
         c->index, c->incarnation, parent->charged, cell_share(parent));
     if (object < 0) {
@@ -2760,6 +2805,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     resources_init();
     devices_open(envp);
     walk_open();
+    boot_programs_load();
     boot(envp, argc, argv);
     sv_start_ns = sv_now_ns();
 

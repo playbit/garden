@@ -5,7 +5,7 @@ _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service"
-  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [quic=<cell> quic_client=<cell> [mac=<address>]] [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
+  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [quic=<cell> quic_client=<cell> [mac=<address>]] [prog=<G binary>]... [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
   exit 0
 elif [ $# -eq 0 ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
@@ -42,6 +42,7 @@ fi
 options=""
 binaries=""
 count=0
+programs=0
 roles=""
 display=""
 vzrun_opts=""
@@ -50,6 +51,12 @@ mem=2048
 for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
+  prog=*)
+    path=${arg#prog=}
+    [ -f "$path" ] || _err "$path: no such program binary"
+    options="$options prog$programs=/garden/$path"
+    programs=$((programs + 1))
+    ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
   compositor=* | gateway=* | source=* | home=* | clipboard=* | quic_client=*)
     roles=1

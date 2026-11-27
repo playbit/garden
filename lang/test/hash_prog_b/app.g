@@ -1,6 +1,4 @@
--- hash_prog_a with worker's body changed, and again, which names its own
--- program: the hash takes the cycle as one, and the tree's check refuses
--- it as a program that holds a prog.
+-- A changed worker and a program that holds its own hash.
 
 fn worker = exit 2
 

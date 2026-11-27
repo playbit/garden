@@ -15,6 +15,8 @@
  * earlier life executed (restart=1): the mounts are made already. */
 void boot_start(const char** envp, const char* self);
 int  boot_again(void);
+/* Enroll the operator's program binaries after Memory and the share are ready. */
+void boot_programs_load(void);
 /* The boot space's index in the store, created with SYS_BOOT_SLOTS blocks
  * when the store has none. Terminates sv when the store has no room. */
 uint32_t boot_space_index(void);

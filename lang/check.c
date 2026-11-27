@@ -760,8 +760,11 @@ static void check_cycles(struct checker* ck) {
 
 /* ---- the driver ------------------------------------------------------- */
 
-uint32_t check_begin(struct checker* ck, struct unit* u) {
+static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     ck->u = u;
+    ck->executable = executable;
+    ck->whole_text = 0;
+    ck->sites = NULL;
     ck->errors = 0;
     ck->def_count = 0;
     ck->storage_count = 1;
@@ -786,14 +789,49 @@ uint32_t check_begin(struct checker* ck, struct unit* u) {
     ck->cfield_count = 0;
     memset(ck->ntype, 0, sizeof(uint32_t) * u->node_count);
     memset(ck->ninst, 0, sizeof(uint32_t) * u->node_count);
-    memset(u->tok_def, 0xFF, sizeof(uint32_t) * u->tok_count);
-    memset(u->ref_ns, 0, sizeof(uint32_t) * u->node_count);
-    memset(u->ref_keep, 0, u->node_count);
-    memset(u->tok_local, 0, sizeof(uint32_t) * u->tok_count);
+    if (!executable) {
+        memset(u->tok_def, 0xFF, sizeof(uint32_t) * u->tok_count);
+        memset(u->ref_ns, 0, sizeof(uint32_t) * u->node_count);
+        memset(u->ref_keep, 0, u->node_count);
+        memset(u->tok_local, 0, sizeof(uint32_t) * u->tok_count);
+    }
     types_init(ck);
     sys_init(ck);
     names_build(ck);
     return ck->errors;
+}
+
+uint32_t check_begin(struct checker* ck, struct unit* u) {
+    return begin(ck, u, 0);
+}
+
+uint32_t check_program_types(struct checker* ck, int named_entry) {
+    if (check(ck))
+        return ck->errors;
+    if (named_entry && ck->root && ck->defs[ck->root].kind == D_FN) {
+        const struct node* f = &ck->u->nodes[ck->defs[ck->root].node];
+        if (!f->a && !f->b && f->c)
+            prog_boot(ck, ck->root, 0);
+    }
+    if (!ck->errors)
+        check_structural(ck);
+    return ck->errors;
+}
+
+uint32_t check_executable(struct checker* ck, uint32_t root, int whole_text) {
+    if (begin(ck, ck->u, 1))
+        return ck->errors;
+    ck->root = root;
+    if (whole_text) {
+        for (uint32_t d = 1; d < ck->def_count; d++)
+            if (ck->defs[d].kind != D_VARIANT && ck->defs[d].file == 0)
+                program_add(ck, d);
+    } else {
+        program_add(ck, root);
+    }
+    if (program_reach(ck))
+        return ck->errors;
+    return check_program_types(ck, !whole_text);
 }
 
 uint32_t check(struct checker* ck) {

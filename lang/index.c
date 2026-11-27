@@ -5,7 +5,7 @@
  *
  * A ref's index is the keys from "a", the ref's name and a zero byte on,
  * which no other ref's share since a name holds no zero byte. That key
- * itself holds the header: the version 1 (4 bytes), the count of the
+ * itself holds the header: the version (4 bytes), the count of the
  * ref's entries (4) and the commit they were folded from (32). Each entry
  * adds SHA-256 of its constant's full name to the key, since a full name
  * may be longer than a key; its value is what lang/apps.c folds.
@@ -23,7 +23,7 @@
 #include <string.h>
 #include "lang/graph_in.h"
 
-#define INDEX_VERSION    1u
+#define INDEX_VERSION    2u  /* refold program pins with the A8g code hash */
 #define INDEX_HEAD       40u /* version, count, commit */
 #define INDEX_PREFIX_MAX (1u + GRAPH_NAME_MAX + 1u)
 #define INDEX_KEY_MAX    (INDEX_PREFIX_MAX + 32u)

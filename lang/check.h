@@ -172,6 +172,7 @@ struct gnode {
     uint32_t edges;                 /* head of the edge list */
     uint32_t chain;                 /* the next gnode in the same hash bucket */
     uint32_t init;                  /* the global whose initializer calls it, the first, or 0 */
+    uint8_t  spawns_program;        /* its child may require a name at run time */
     uint32_t reads, writes;         /* storage namespaces reached in this cell */
     uint32_t spawns; /* head of the list of what its body spawns, edges of their own */
 };
@@ -198,6 +199,10 @@ struct frame {
 
 /* ---- the checker -------------------------------------------------------- */
 
+struct program_site {
+    uint32_t def, stmt, next; /* direct spawn sites, linked by their pinned target */
+};
+
 struct checker {
     struct unit* u;
     /* names */
@@ -212,9 +217,14 @@ struct checker {
      * (lang/resolve.c); what is checked and emitted */
     uint32_t prog[DEFS_MAX];
     uint32_t prog_count;
-    uint32_t bare[NAMES_MAX];      /* the last definition of the program by its bare name */
-    uint32_t root;                 /* the program's root function, for build; 0 for none */
-    uint32_t boot_queue[DEFS_MAX]; /* prog_boot's walk: the definitions a program reaches */
+    uint32_t bare[NAMES_MAX];            /* the last definition of the program by its bare name */
+    uint8_t  program_hash[DEFS_MAX][32]; /* folded before the executable closure is checked */
+    struct program_site* sites; /* scratch before stacks, only when checking pinned spawns */
+    uint32_t             first_site[DEFS_MAX];
+    int                  whole_text; /* all text definitions are roots, including initializers */
+    int                  executable; /* prog references have already been checked and hashed */
+    uint32_t             root;       /* the program's root function, for build; 0 for none */
+    uint32_t boot_queue[DEFS_MAX];   /* prog_boot's walk: the definitions a program reaches */
     /* types */
     struct type types[TYPES_MAX];
     uint8_t     object_types; /* an object or open handle occurs in this program */
@@ -265,6 +275,12 @@ struct checker {
  * (names_build). Returns the error count so far: a name defined twice, a
  * namespace and a definition of one name. The checks after it count on. */
 uint32_t check_begin(struct checker* ck, struct unit* u);
+/* The boot interface of f, computed before named types are erased. */
+uint32_t prog_boot(struct checker* ck, uint32_t f, int required);
+/* Check the closure and keep the boot type for a named program entry. */
+uint32_t check_program_types(struct checker* ck, int named_entry);
+/* Recheck one executable closure using the full graph's resolved names. */
+uint32_t check_executable(struct checker* ck, uint32_t root, int whole_text);
 /* Checks the program: every definition of checker.prog, in order. Returns
  * the error count, having printed one line per error in the format of
  * lang.md section 5. */

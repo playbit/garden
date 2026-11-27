@@ -399,6 +399,24 @@ same "prog: text of the holder" "$(text_of hash_prog_a app.starter)" "$(text_of 
 differ "prog: code of the program" "$(code_of hash_prog_a app.worker)" "$(code_of hash_prog_b app.worker)"
 same "prog: a program a prog names or none" "$(code_of hash_prog_a app.worker)" "$(code_of hash_prog_a lib.worker)"
 
+differ "prog: named mains in distinct namespaces" \
+  "$(code_of hash_program_interface alpha.main)" "$(code_of hash_program_interface beta.main)"
+differ "prog: named through a spawn in a block argument" \
+  "$(code_of hash_program_interface alpha.launch)" "$(code_of hash_program_interface beta.launch)"
+# deep.main executes its endpoint. deep.quiet declares the same type in an unused block.
+boot_digest() { sed -n 's/.*SYS_PROGRAM_MAGIC, {{[^}]*},{\([^}]*\)}}.*/\1/p' "$1"; }
+same "prog: the checked endpoint type survives an unused block" \
+  "$(boot_digest "$OUT/hash_program_interface.2.c")" "$(boot_digest "$OUT/hash_program_interface.3.c")"
+if grep -q 'struct sys_program g_program' "$OUT/hash_program_interface.4.c"; then
+  fail prog "a standalone entry with a generic endpoint has no checked prog interface"
+fi
+if grep -q 'struct sys_program g_program' "$OUT/build_prog_pin.c" ||
+   ! grep -q '= f_setup();' "$OUT/build_prog_pin.c"; then
+  fail prog "whole-text initialization and named-root catalog identity"
+else
+  passed=$((passed + 1))
+fi
+
 # A constant of a rec is its type and its folded fields (docs/source.md 11):
 # its code hash changes with a field's value and with what the program a
 # prog field names is, and not with how a value is written, where the

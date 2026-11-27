@@ -5,8 +5,7 @@
 -- prog f and prog T (docs/source.md 8, 11). client's program names
 -- endpoint Msg, a named type, and prog client is a prog Msg; silent's names
 -- none and prog silent is a prog arr byte, what a C binary is to the
--- checker. starter holds both, and no program reaches it, since a prog in
--- a program waits for a later step (build_prog_later.g). A prog T value is
+-- checker. starter holds both program values. A prog T value is
 -- the 32 bytes of a code hash: one comes out of bytes by decode, which is
 -- None unless they are 32, crosses in a rec, and is zero where a
 -- construction leaves it out.

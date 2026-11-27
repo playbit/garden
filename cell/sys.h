@@ -618,13 +618,12 @@
                                 /* the owner handle's rights, or             */
                                 /* SYS_E_INVALID when no space has that id   */
                                 /* and when its owner is another, one answer */
-                                /* for both, so that an id tells nothing. A  */
-                                /* space sv made, a heap, a default store,   */
-                                /* the boot space, has no owner and is       */
-                                /* opened by nobody: its holders have it     */
-                                /* from sv; a named spawn's table is owned   */
-                                /* by its spawner's store (docs/mailbox.md   */
-                                /* 6). a = 0 is the replicator's alone,      */
+                                /* for both, so that an id tells nothing.    */
+                                /* A named table and a separate program's    */
+                                /* heap and default store have owners        */
+                                /* (docs/store.md, Objects). The boot space  */
+                                /* and a started binary's heap and store do  */
+                                /* not. a = 0 is the replicator's alone,     */
                                 /* by id, READ and WRITE, the boot space     */
                                 /* READ, since it watches every space        */
                                 /* (docs/kvr.md 2); SYS_E_INVALID for anyone */
@@ -880,6 +879,13 @@
  * returning its SEND handle and writing its RECV handle at b. Each handle
  * inherits only the Clipboard's delegation rights. */
 #define SYS_OP_CLIPBOARD_OPEN 34
+/* Spawn main by code hash, checking the expected boot type. a = IPA of sys_program_key, b = IPA
+ * of c zero-padded SYS_NAMESPACE_NAME-byte names (zero for none), d = boot
+ * Channel to move (requires TRANSFER), e = granted rights: one of SEND or
+ * RECV plus any held delegation rights, f = optional spawn word as SPAWN.
+ * No first message. Successful admission returns the ordinary Cell handle. */
+#define SYS_OP_SPAWN_PROG 35
+#define SYS_PROGRAM_MAGIC "GRNPRG1" /* version of the G binary interface trailer */
 /* Cryptographic entropy. a = the UDP Channel (SEND), b = output IPA, c =
  * 1..SYS_RANDOM_MAX bytes, d..f = 0. Returns 0 after filling every byte. */
 #define SYS_OP_RANDOM  33
@@ -1192,6 +1198,19 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
          + (uint64_t)((unit - SYS_RAM_UNIT_BLOCKS) % SYS_RAM_UNIT_STEP) * (SYS_BLOCK_SIZE << n);
 }
 
+/* SPAWN_PROG identifies the target by code and checks boot against the
+ * trusted binary's trailer before moving the endpoint. */
+struct sys_program_key {
+    uint8_t code[32], boot[32]; /* semantic code hash and structural boot type hash */
+};
+struct sys_program { /* compiler-built binary trailer */
+    char                   magic[8];
+    struct sys_program_key key;
+    uint32_t               named;  /* needs a place in the parent's table chain */
+    char word[SYS_SPAWN_WORD_MAX]; /* implicit name, empty if an explicit one is needed */
+};
+_Static_assert(sizeof(struct sys_program) == 140, "flat binary program trailer");
+
 struct sys_namespace_header {
     uint32_t count, entries;
 };
@@ -1227,6 +1246,7 @@ struct sys_boot_info {
     uint64_t flags;       /* SYS_CELL_DISCARD or 0: how the starter started it; a   */
                           /* spawned cell's its spawner's                          */
     uint64_t binding;     /* snapshot-only Space for the bound namespaces, zero without a binding */
+    uint64_t boot_rights; /* SEND and/or RECV supplied by the starter */
 };
 
 /* Messages of the UDP Channel. The event size supplies the payload length.
@@ -1609,7 +1629,7 @@ struct sys_ended {
 
 _Static_assert(
     SYS_CAP_SLOTS <= SYS_U64(1) << SYS_HANDLE_INDEX_BITS, "a slot's index fits a handle's");
-_Static_assert(sizeof(struct sys_boot_info) == 112, "boot info is 112 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 120, "boot info is 120 bytes");
 _Static_assert(
     SYS_BOOT_INFO_IPA + sizeof(struct sys_boot_info) <= SYS_FAULT_SLOT_IPA
         && SYS_FAULT_SLOT_IPA % SYS_SLOT_SIZE == 0,

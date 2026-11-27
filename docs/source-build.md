@@ -246,34 +246,32 @@ identity, and teach collection to follow the new edges. [Store contract](store.m
 
 ## Where A8g and G2 meet
 
-At in-flight A8g head `86b829b7`, `prog=<binary>` is a publication by
-the boot operator. The supervisor loads up to eight catalog images into
-private Memory, validates the binary and its trailing `GRNPRG1`
-interface, and refuses duplicate code hashes. `SPAWN_PROG` compares
-both 32-byte fields of `sys_program_key` (code and structural boot-type
-digest), then checks namespace bindings, naming and endpoint rights
-before starting the child. Unknown pairs fail. A raw push or download
-has no catalog authority. [Catalog load](https://github.com/rsms/garden/blob/86b829b79e35e26769dbb5ca455ddf84dff312f8/sv/cell.c#L493)
-· [Lookup and admission](https://github.com/rsms/garden/blob/86b829b79e35e26769dbb5ca455ddf84dff312f8/sv/cell.c#L2450)
+A8g's `prog=<binary>` publishes a target on a test boot. The supervisor
+copies the binary into private Memory, validates its `GRNPRG1` trailer
+and refuses duplicate code hashes. `SPAWN_PROG` resolves the code hash,
+then checks the expected boot type, namespace bindings, name and requested
+endpoint rights against the selected binary and the caller's capabilities.
+Publishing a target requires the boot operator's authority.
+[Lookup and admission](source.md#11-apps-what-a-person-or-an-agent-can-pick)
 
-Proposed handoff: init alone may enroll a verified G2 result from the
-active T. Pass an immutable copy and the expected P, boot-type digest
-and B. The supervisor checks the copied bytes and interface against
-those values before making the entry visible. Apply the same checks
-to a cache hit after reboot. Enroll the statically named targets needed
-by a parent before launching it; a dynamically supplied `prog` still
-requires its target to have been admitted. Catalog lookup stays local
-to the supervisor.
+**Proposed handoff.** Init looks up (P, T) under the active toolchain
+and asks the source cell to build on a miss. Init alone may supply a
+verified result to the running supervisor. Pass an immutable copy and
+the expected P, boot-type digest and B. The supervisor checks the copy
+against these values before making it available to spawn. A preloaded
+dependency, a cache hit and a trusted build all use A8g's admission
+checks. For a dynamic pin, resolve a miss while the spawn is pending.
+The G caller drops the offered end upon final refusal.
 
-**Decision to share.** A8g looks up (code, boot type), without T. Choose
-one active toolchain per catalog lifetime and one immutable binding per
-code hash. Enrollment of the same interface and B is idempotent; a
-different interface or B for an occupied code hash is a conflict. Keep
-the first verified executable even when equivalent generated C could
-yield another B. Reject a full catalog explicitly, pin live enrollments
-through collection, and start a new catalog on toolchain change.
-Agree on the trusted publisher, identity and lifetime before adding a
-publication operation to either implementation.
+**Decision to share.** A caller supplies P and the expected boot type.
+G2 must identify the active T internally. The proposed policy uses one
+active toolchain and one immutable binding per code hash. Publishing the
+same interface and B is idempotent. A different interface or B under a
+bound P is a conflict. Keep the first verified executable even when
+equivalent generated C could yield another B. Report capacity exhaustion,
+pin live entries through collection and start a new catalog on toolchain
+change. The eight-entry table serves A8g test boots. Runtime publication,
+its capacity and its lifetime belong to G2.
 
 **First production change.** Implement one explicit build through the
 source-only port. Make the port worker and `tools/build-app.sh` call

@@ -416,6 +416,75 @@ static void spawn_result(
     eline(em, "%s.v = %s;", out, r);
 }
 
+/* The binding names are in the target's namespace. Only the target image
+ * can assign their bit positions when the hash arrived as data. */
+static void spawn_program(struct emitter* em, uint32_t n, char* out) {
+    struct checker* ck = em->ck;
+    uint32_t        call = at(em, n)->a, head = at(em, call)->a;
+    uint32_t        word = spawn_name_node(ck, n);
+    uint32_t        end = word ? at(em, word)->next : at(em, call)->b;
+    uint32_t        ch = ntype(em, end), elem = ty(em, ch)->a;
+    char            type[161], value[CX_MAX], program[CX_MAX], endpoint[CX_MAX], r[CX_MAX];
+    char            init[CX_MAX * 3 + 512], names[48], wc[SPAWN_WORD_MAX + 40];
+    uint8_t         bytes[32];
+    if (!msg_sv_ok(em, elem, value, 1))
+        return;
+    if (hash_boot_type(em->hs, ck, elem, bytes) != HASH_OK) {
+        refuse(em, E_SCHEMA, "Schema", "the boot channel type exceeds the hash graph limits");
+        return;
+    }
+    em->spawns = 1;
+    hash_literal(bytes, type);
+    uint32_t count = 0;
+    for (uint32_t p = at(em, n)->b; p; p = at(em, p)->next) {
+        uint32_t tok = at(em, p)->tok;
+        if (++count >= 32 || ck->u->toks[tok].len > NAME_MAX_BYTES) {
+            refuse(em, 4, "Limit", "a spawn takes at most 31 bindings of at most 64 bytes");
+            return;
+        }
+    }
+    if (count) {
+        /* Local to this generated instance, including an inlined call. */
+        snprintf(names, sizeof names, "g_bindings_%u", ++em->temps);
+        eline(em, "static const char %s[][SYS_NAMESPACE_NAME] = {", names);
+        for (uint32_t p = at(em, n)->b; p; p = at(em, p)->next) {
+            uint32_t tok = at(em, p)->tok;
+            eline(em, "    \"%.*s\",", (int)ck->u->toks[tok].len, tok_text(ck, tok));
+        }
+        eline(em, "};");
+    } else
+        strcpy(names, "0");
+    if (word) {
+        uint32_t tok = at(em, word)->tok;
+        snprintf(wc, sizeof wc, "g_word_%u", ++em->temps);
+        eline(
+            em,
+            "static const char %s[SYS_SPAWN_WORD_MAX] = %.*s;",
+            wc,
+            (int)ck->u->toks[tok].len,
+            tok_text(ck, tok));
+    } else
+        strcpy(wc, "0");
+    xemit(em, head, value);
+    temp_init(em, ntype(em, head), value, program);
+    xemit(em, end, value);
+    temp_init(em, ch, value, endpoint);
+    consume(em, end);
+    snprintf(
+        init,
+        sizeof init,
+        "g_spawn_program(%s.a,(const uint8_t[32]){%s},%s,%s,%u,%s,%s)",
+        program,
+        type,
+        wc,
+        names,
+        count,
+        endpoint,
+        ty(em, ch)->kind == TY_WCHAN ? "G_K_W" : "G_K_R");
+    temp_init(em, TY_CELL, init, r);
+    spawn_result(em, n, r, 0, NULL, NULL, 0, out);
+}
+
 /* spawn f a b -> opt cell: the arguments into the record that is the new
  * cell's first message, their handles prepared as its capabilities
  * (g_msg_out by each parameter's message type), then SPAWN of the entry,
@@ -445,7 +514,8 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     char               init[CX_MAX * 3 + 64];
     strcpy(out, "0");
     if (g == 0) {
-        return; /* reported by the checker */
+        spawn_program(em, n, out);
+        return;
     }
     uint32_t           d = ck->gnodes[g].def;
     const struct node* fn = at(em, ck->defs[d].node);
@@ -925,6 +995,12 @@ void try_fail(struct emitter* em, uint32_t v) {
         char     f[DEF_STR_MAX];
         char     what[DEF_STR_MAX + 96];
         uint32_t g = em->ck->ninst[v];
+        if (!g) {
+            emit_fail(
+                em,
+                "spawn failed: the program, its boot type, its name or its bindings were refused");
+            return;
+        }
         snprintf(
             what,
             sizeof what,

@@ -1685,6 +1685,11 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     return 0;
 }
 
+void hash_literal(const uint8_t hash[32], char out[161]) {
+    for (uint32_t i = 0; i < 32; i++)
+        snprintf(out + i * 5, 6, "0x%02x,", hash[i]);
+}
+
 uint32_t emit(
     struct emitter* em,
     struct checker* ck,
@@ -1760,13 +1765,46 @@ uint32_t emit(
             EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX);
         return UINT32_MAX;
     }
-    if (out == NULL) {
-        return 0; /* the refusals alone were asked for */
+    /* Whole-text builds can run extra initializers. A named root that has
+     * no single concrete prog type can still be run as a standalone binary. */
+    int     catalog = !ck->whole_text && ck->defs[d].boot != TY_ERR;
+    uint8_t boot[32];
+    if (catalog) {
+        uint32_t t = type_plain(ck, ck->defs[d].boot);
+        if (hash_boot_type(hs, ck, t, boot) != HASH_OK
+            || (!ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK))
+            return UINT32_MAX;
     }
+    if (!out)
+        return 0;
     out_bytes(out, em->types.s, em->types.len);
     out_char(out, '\n');
     out_bytes(out, em->decls.s, em->decls.len);
     out_bytes(out, em->code.s, em->code.len);
+    if (!catalog)
+        return 0;
+    char code[161], type[161], full[DEF_STR_MAX];
+    hash_literal(ck->program_hash[d], code);
+    hash_literal(boot, type);
+    def_str(ck, d, full);
+    char*       end = strrchr(full, '.');
+    const char* word = "";
+    if (end) {
+        *end = 0;
+        const char* parent = strrchr(full, '.');
+        word = parent ? parent + 1 : full;
+        if (strlen(word) > SPAWN_WORD_MAX)
+            word = "";
+    }
+    out_printf(
+        out,
+        "\nstatic const struct sys_program g_program "
+        "__attribute__((used, section(\".garden.program\"))) = "
+        "{SYS_PROGRAM_MAGIC, {{%s},{%s}}, %u, \"%s\"};\n",
+        code,
+        type,
+        em->named[inst_of_def(em, d)] || ck->storage_count > 1,
+        word);
     return 0;
 }
 

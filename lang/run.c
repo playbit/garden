@@ -115,11 +115,75 @@ int run_hash(
     if (!roots(ck, name)) {
         return 2;
     }
+    uint32_t root = ck->root;
+    ck->root = 0; /* hash dependencies do not share a slot declaration */
     if (program_reach(ck) != 0 || check(ck) != 0) {
         return 1;
     }
     check_structural(ck);
-    return hash_print((struct hasher*)(void*)after, ck, ck->root, name, source, out) != 0 ? 2 : 0;
+    ck->root = root;
+    return hash_print((struct hasher*)(void*)after, ck, root, name, source, out) != 0 ? 2 : 0;
+}
+
+/* The code hash includes prog edges. Storage slots and initializers belong
+ * to one executable. Resolve and hash the complete graph, then check the
+ * executable closure separately. During the first check, remember direct
+ * spawn sites in the arena which the later stack pass reuses. */
+static uint32_t program_check(
+    struct checker* ck, struct stacks* st, struct emitter* em, int whole_text) {
+    uint32_t root = ck->root;
+    uint32_t pins = 0;
+    for (uint32_t i = 0; i < ck->prog_count; i++)
+        pins += ck->defs[ck->prog[i]].named;
+    if (!pins || !root)
+        return check_program_types(ck, em && !whole_text);
+    struct program_site* sites = (struct program_site*)(void*)st;
+    _Static_assert(AST_NODES_MAX * sizeof *sites <= sizeof *st, "spawn sites fit before stacks");
+    if (em) {
+        memset(sites, 0, ck->u->node_count * sizeof *sites);
+        memset(ck->first_site, 0, ck->def_count * sizeof ck->first_site[0]);
+        ck->sites = sites;
+    }
+    ck->root = 0; /* no per-binary namespace limit on the union of hash dependencies */
+    if (check(ck))
+        return ck->errors;
+    ck->sites = NULL;
+    ck->root = root;
+    check_structural(ck);
+    if (!em)
+        return check_executable(ck, root, whole_text);
+    struct hasher* h = emit_hasher(em);
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t d = ck->prog[i];
+        if ((ck->defs[d].named || d == root) && hash_code(h, ck, d, ck->program_hash[d]) != HASH_OK)
+            return UINT32_MAX;
+    }
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (!ck->first_site[d])
+            continue;
+        if (check_executable(ck, d, 0))
+            return ck->errors;
+        em->ck = ck;
+        memset(em->reach_state, 0, ck->gnode_count * sizeof em->reach_state[0]);
+        memset(em->seen, 0, sizeof em->seen);
+        roots_named(em);
+        uint32_t g = inst_of_def(em, d);
+        /* Main opens all of this binary's own roots, including those only
+         * a function child later uses. */
+        for (uint32_t i = 0; i < ck->prog_count; i++)
+            if (ck->defs[ck->prog[i]].kind == D_PERSIST)
+                em->named[g] = 1;
+        for (uint32_t n = ck->first_site[d]; n; n = sites[n].next) {
+            char word[SPAWN_WORD_MAX + 1];
+            ck->def = sites[n].def;
+            ck->stmt = sites[n].stmt;
+            if (roots_spawn_word(em, n, g, word) >= 0)
+                roots_bindings(em, n, g, word);
+        }
+        if (ck->errors)
+            return ck->errors;
+    }
+    return check_executable(ck, root, whole_text);
 }
 
 /* The program's checks, then its reports or, with bld, its C. */
@@ -133,9 +197,9 @@ int run_program(struct checker* ck, char* after, const char* name, int bld, stru
     if (program_reach(ck) != 0) {
         return 1; /* a qualified name of nothing: the checker would misread it */
     }
-    uint32_t errors = check(ck);
+    uint32_t errors = program_check(
+        ck, st, bld ? (struct emitter*)(void*)(co + 1) : NULL, name == NULL);
     if (errors == 0) {
-        check_structural(ck);
         errors = co_mark(co, ck);
     }
     if (errors == 0) {
@@ -146,6 +210,7 @@ int run_program(struct checker* ck, char* after, const char* name, int bld, stru
     }
     if (errors == 0 && bld) {
         struct emitter* em = (struct emitter*)(void*)(co + 1);
+        ck->whole_text = name == NULL;
         errors = emit(
             em,
             ck,
@@ -177,11 +242,9 @@ static uint32_t root_checks(
     program_add(ck, d);
     ck->root = d;
     uint32_t errors = program_reach(ck);
+    if (!errors)
+        errors = program_check(ck, st, program ? em : NULL, 0);
     if (errors == 0) {
-        errors = check(ck);
-    }
-    if (errors == 0) {
-        check_structural(ck);
         errors = co_mark(co, ck);
     }
     if (errors == 0) {

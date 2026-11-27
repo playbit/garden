@@ -136,12 +136,6 @@ void space_heap(struct cell* c, const char* path, int fork);
  * READ and WRITE, goes into the cell's boot info; the runtime maps it when
  * the app first asks for it. */
 void space_default_store(struct cell* c, const char* path, int fork);
-/* The same with READ alone, never forked: what a cell spawned without a
- * word gets of the store of a binary whose store has one writer
- * (cell/sys.h, SYS_BINARY_ONE_WRITER), so that the program's own cell is
- * the store's one writer and its end is the store's release: such a cell
- * reaches no persistent root and writes no table (docs/lang.md 4). */
-void space_default_store_read(struct cell* c, const char* path);
 /* A cell spawned with a word (docs/mailbox.md 6): the id of its table,
  * chained from its spawner's key and the word, the spawner's key its own
  * table's id when it was spawned with a word, else derived from start,
@@ -153,7 +147,9 @@ void space_default_store_read(struct cell* c, const char* path);
  * default store's is (docs/kv.md 5), its Space object charged to the
  * cell's share, which is its spawner's, when the handle is its first. */
 void space_table_id(const char* start, const uint64_t parent[2], const char* word, uint64_t id[2]);
-void space_table(struct cell* c, const struct cell* parent, const uint64_t table[2]);
+/* Install the heap and table or default store. A separate program's heap
+ * belongs to its named table or, for an unnamed child, its spawner's store. */
+void space_spawn(struct cell* c, const struct cell* parent, const uint64_t table[2]);
 /* A fresh heap needs one full small-unit grant for block zero. A shared
  * heap whose block already has a unit is covered by that unit's promise. */
 uint64_t space_boot_fresh(const char* path);
@@ -176,19 +172,18 @@ int space_store_held(const char* path);
  * A walk of the slots, and of the tables of the cells started under the
  * name alone, for the line of a refused start. */
 int64_t space_store_holder(const char* path);
-/* How many objects space_heap and, when table is NULL, space_default_store
- * would create without fork, charged to no slot: one for each that has no
- * object yet (docs/mailbox.md 6: a spawn is refused up front). */
+/* Missing heap and default store objects. A separately spawned program
+ * and its workers charge these to their share (docs/mailbox.md 6). */
 uint32_t space_boot_objects(const char* path, const uint64_t table[2]);
-/* The same of space_table: 1 when the table has no Space object now. Its
+/* One when the named table has no Space object now. Its
  * object is charged to the share of the cell that gets it, its spawner's,
  * as a SPACE_CREATE's is, since a cell names as many tables as it has
  * words (cell/sys.h, SYS_OBJECTS_SHARE). */
 uint32_t space_table_objects(const uint64_t table[2]);
 /* Whether the store has room for the spaces they would create, those of
  * the two the store does not have yet: its records and its index's slots
- * (store_space_room), the table's under an owner. */
-int space_boot_room(const char* path, const uint64_t table[2]);
+ * (store_space_room). The named table and all program-derived spaces have owners. */
+int space_boot_room(const char* path, const uint64_t table[2], bool program_spaces);
 
 /* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32
  * blocks under an id derived from the binary path and the cell's index.

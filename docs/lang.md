@@ -274,10 +274,13 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
 `f` must take no parameters or blocks and have no type variables. Collect
 `endpoint T` in definitions reachable from `f`, excluding programs named by
 nested `prog` expressions. All endpoint types must agree and be concrete.
-If none occurs, `T` is `arr byte`. `decode prog T bytes` accepts exactly
-32 bytes. The hash carries no proof of the program’s existence or boot type.
-Programs may receive, store and encode these values. The emitter rejects a
-`prog f` expression in executable code (`E036`). `spawn` requires a function.
+If none occurs, `T` is `arr byte`. A named-entry build whose endpoint type
+depends on generic instantiation can run standalone. Only entries with a
+checked `prog T` interface carry a catalog trailer. `decode prog T bytes`
+accepts exactly 32 bytes. The hash carries no proof of the program’s existence or boot type.
+Programs may receive, store, encode and spawn these values. Compiling
+`prog f` embeds the 32-byte hash. Only a function call or same-binary
+spawn makes the target's implementation part of the caller's executable.
 
 ### Zero values
 
@@ -499,7 +502,7 @@ are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-c
 | `clock ()`, `ticks ()`, `hz ()` | `int` | Monotonic time in nanoseconds, architectural counter, counter frequency. `ticks` and `hz` read registers. |
 | `memcreate size` | `opt cap Memory` | Size is a positive whole number of pages up to `SYS_MEMORY_SIZE_MAX`. Invalid size or exhausted memory, share or slots yields `None`. |
 | `map m` | `opt view byte` | Ask the supervisor to map a Memory object. Window space or mapping-count exhaustion yields `None`. A page-table allocation beyond the cell’s RAM share ends the cell. Each call maps again. Keep the view to reuse it. |
-| `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. |
+| `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. A direction the starter did not grant is closed. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
 | `randombytes udp dst` | `bool` | Fill a writable byte view of length 1 through 256 using the UDP device’s SEND capability. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None` or a Memory gift with READ, DUPLICATE and TRANSFER. The receiver gets a clone with those three rights. Failure to clone ends the sending cell. The gift binding moves and its original mapping stays valid. A closed direction, full peer queue, failed device write or empty message to a port returns `false`. |
@@ -969,11 +972,12 @@ through the supervisor. A cell holds one capability per side regardless of
 its local holder count. Passing the last holder transfers its capability.
 If other holders remain, the runtime first tries to clone the capability.
 For an imported end with TRANSFER but no DUPLICATE, a successful send
-transfers the original and closes that side for the remaining local holders.
+transfers the original. Every local direction backed by that capability
+then closes, including both directions of a duplex boot endpoint.
 Dropping the last local handle drops that side’s capability. A promoted
 channel uses two of the program group’s 128 supervisor objects. The boot
-endpoint uses the capability given at startup and retains it for the cell’s
-lifetime.
+endpoint keeps one local channel record for the cell’s lifetime. A pending
+send still receives its completion after the capability moves.
 
 - **Delivery.** A cross-cell send completes when buffered or when the
   receiving **cell** takes the value. A sender waiting for the `TAKEN`
@@ -1015,6 +1019,28 @@ message and signals `STARTED` before executing `f`. Returning from `f` ends the 
 with status 0. Globals and ordinary memory are private to each cell.
 A passed Memory capability grants access to the same object with its rights.
 
+A program spawn takes one end of a channel. Given `p: prog T`, the forms
+are `spawn p writer` and `spawn p reader`, where the end has type
+`wchan T` or `rchan T`. The optional word follows `p` and bindings
+follow the endpoint, as in `spawn p "reader" writer in shared`. The
+separately built child enters its main function with that direction of
+`endpoint T`. Its bound namespaces read the spawner’s committed table.
+It signals startup after opening its roots and running its initializers.
+
+For a literal such as `spawn (prog reader.main) writer in shared`, the
+compiler checks the target’s naming and binding requirements while building
+the caller. At every program spawn the supervisor looks up the code hash,
+checks the boot message type by structure, and matches the supplied names
+against the target’s main entry. Each external read needs one binding.
+A repeated or unused binding, a commit to an external namespace, an unavailable program,
+a boot type mismatch or a refused name gives `None` and drops the moved
+end. A program spawn uses the target's namespace word when an implicit
+name is needed. Targets spawned by the same parent under the same word
+can successively write the same child table, including when the program value
+arrived as data and the caller supplied no bindings. A caller can give the
+target an explicit word to select its table. A function which can itself
+spawn a program needs a name so it can start a named descendant. [Program lookup](source.md#11-apps-what-a-person-or-an-agent-can-pick)
+
 | Naming rule | Consequence |
 |---|---|
 | The entry reaches a persistent root or spawns a named descendant | The spawn must name the child. A global initializer reaching a root makes every spawn in the program named. |
@@ -1031,7 +1057,7 @@ name until it has ended, which can be after its handle drops. Named spawns
 under a fork use their own real tables. `incognito=1` isolates the run’s
 store changes.
 
-`None` means `SYS_E_BUSY`, including a name held by a live cell or a store
+Either form can return `None` for `SYS_E_BUSY`, including a name held by a live cell or a store
 busy with replication. The moved argument handles are dropped. Slot or
 object-share exhaustion ends the spawner. A child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an
@@ -1124,7 +1150,7 @@ failures use the function’s bare name and statement index.
 | E033 | Persist | Persistent key, zero value, schema size/depth, entry size or object-root limit violated. |
 | E034 | Select | `select` has no cases. |
 | E035 | Timer | `sleep` is rejected. |
-| E036 | Prog | Program includes a `prog f` expression or reads a record constant as executable code. |
+| E036 | Prog | Program reads a record constant as executable code. |
 | E037 | Deprecated | Write, mutable borrow or construction sets a deprecated field. |
 
 For checkable examples, search by code in the [compiler fixtures](../lang/test).
@@ -1205,7 +1231,9 @@ prelude and sees no other namespace. `lang fmt file.g` renders its text.
 `lang check file.g [name]` checks every definition or the specified one and
 its reach. `lang build file.g` uses `main` as entry and includes all text
 definitions, even an unreferenced global’s initializer. `lang hash file.g main`
-covers only `main` and what it reaches.
+covers only `main` and what it reaches. To build an enrollable binary, use
+`lang build src name` with the named entry in a source directory. Whole-text
+binaries retain their extra initializers and carry no catalog interface.
 
 Source-unit limits include 2 MiB of text, 64 bytes per name, eight namespace
 levels, 4,096 definitions and free comments per file, and parser nesting
@@ -1250,8 +1278,11 @@ The program hash in `prog T` is its root function’s code hash. It excludes the
 and source locations. Equal hashes can produce different binary bytes through
 duplicate structurally identical definitions or embedded persistent-root
 source locations and type names. Different hashes can also compile to the
-same bytes. A root function’s namespace is absent from its own hash even
-though that namespace determines relative persistent keys.
+same bytes. A parameterless entry whose dependencies reach persistent state or program
+spawn includes its namespace in its code hash. This covers the implicit
+child name and relative persistent keys. The boot endpoint’s structural
+message type is a graph dependency, including the types carried by
+channel and program values.
 
 ### The source graph
 
