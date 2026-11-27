@@ -63,12 +63,13 @@ $(SDK_PROGRAMS:%=$(SDK_REF)/%.bin): %.bin: %.elf
 	@rm $@.raw
 
 # build-app.sh changes directory to the installed SDK before reading this.
-SDK_INSTALLED := $(SDK_ENV) ../../MacOS/garden-llvm
+SDK_INSTALLED := ../../MacOS/garden-llvm
 SDK_APP_LANG := ../../MacOS/lang
 SDK_APP_CC := $(SDK_INSTALLED) cc
 SDK_APP_FLAT_LD := $(SDK_INSTALLED) link
 SDK_APP_OBJS := $(CELL_OBJS)
-SDK_RECORD := APP_LANG APP_CC APP_FLAT_LD APP_OBJS
+SDK_APP_BACKEND := ../../MacOS/app-backend
+SDK_RECORD := APP_BACKEND APP_LANG APP_CC APP_FLAT_LD APP_OBJS
 
 .PHONY: release-sdk
 release-sdk: $(SDK_PROGRAMS:%=$(SDK_REF)/%.bin)

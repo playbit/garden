@@ -126,7 +126,8 @@ struct linux_pollfd { /* struct pollfd, <asm-generic/poll.h> */
     int16_t events; /* LINUX_POLLIN */
     int16_t revents;
 };
-#define LINUX_POLLIN 1 /* <asm-generic/poll.h> */
+#define LINUX_POLLIN  1 /* <asm-generic/poll.h> */
+#define LINUX_POLLOUT 4 /* <asm-generic/poll.h> */
 
 struct linux_itimerspec { /* struct __kernel_itimerspec, <linux/time_types.h> */
     struct linux_timespec interval;

@@ -57,6 +57,17 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 `sys.quic.main` build to `_build/apps/gardenap.g.bin` and
 `_build/apps/quicprovider.g.bin`.
 
+With a running instance whose source graph contains the program,
+`_build/garden src build tests.hello.main` writes the checked binary to
+`_build/source/<sha256>.bin` and prints its absolute path. An installed
+Garden writes under its profile's `source/` directory. An optional final
+argument selects the graph revision (default `main`). Run
+`python3 tests/source-build.py` after `gmake` to exercise backend errors,
+retry, the worker's filesystem boundary and boot without the port.
+To boot a root with another supervisor in the same profile, halt the
+instance and use `garden boot buildport=0`. This starts a fresh VM
+without the compiler device in both a checkout and an installed Garden.
+
 `garden run` names the cell `<program>@<ref>`. Both this label and the guest
 path used by `garden load` must fit in 231 bytes. A program with a longer
 name can run by its installed source hash, or with an explicit label using

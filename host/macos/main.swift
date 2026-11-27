@@ -243,20 +243,23 @@ for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPa
     fail("cannot read \(url.path)")
 }
 
-// Two words of sv's that are vzrun's to say, which the kernel passes to
-// sv's environment as it does every name=value word before "--". The
-// guest has no clock that knows the time: time=host has sv take the time
-// from the time port (docs/time.md). And with a window, window=1: its
-// keyboard and pointer are on the input port (docs/vzrun.md 1).
-let ourWords = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " ip=dhcp" : "")
-let commandLine: String
+// Put runner-owned words before the guest binary arguments. The build
+// marker is first, and the complete trusted line (including its NUL) must
+// fit the arm64 Linux UAPI's COMMAND_LINE_SIZE (asm/setup.h).
+let guestOptions = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " ip=dhcp" : "")
+let ordinaryLine: String
 if let dashes = args[3].range(of: " -- ") {
-    commandLine = args[3].replacingCharacters(in: dashes, with: " \(ourWords) -- ")
+    ordinaryLine = args[3].replacingCharacters(in: dashes, with: " \(guestOptions) -- ")
 } else {
-    commandLine = args[3] + " " + ourWords
+    ordinaryLine = args[3] + " " + guestOptions
 }
-let bootLoader = VZLinuxBootLoader(kernelURL: kernelURL)
-bootLoader.initialRamdiskURL = initrdURL
+let trustedLine = "buildport=1 " + ordinaryLine
+let allowBuild = agentPath != nil && trustedLine.utf8.count < 2048
+    && ProcessInfo.processInfo.environment["GARDEN_BUILD_PORT"] != "0"
+let buildPort = allowBuild ? BuildPort.prepare(kernel: kernelURL, initrd: initrdURL, line: args[3]) : nil
+let commandLine = buildPort == nil ? ordinaryLine : trustedLine
+let bootLoader = VZLinuxBootLoader(kernelURL: buildPort?.kernel ?? kernelURL)
+bootLoader.initialRamdiskURL = buildPort?.initrd ?? initrdURL
 bootLoader.commandLine = commandLine
 
 // The application sends its window the release of a key while Command
@@ -355,9 +358,7 @@ do {
         if agentService { AgentPort.startService(socket: path, incognito: incognito) }
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-agent"
-        port.attachment = VZFileHandleSerialPortAttachment(
-            fileHandleForReading: bridge.toGuest.fileHandleForReading,
-            fileHandleForWriting: bridge.fromGuest.fileHandleForWriting)
+        port.attachment = bridge.stream.attachment
         consoleDevice.ports[1] = port
     }
     if let path = peerPath {
@@ -390,6 +391,12 @@ do {
     if let g = gpuPort {
         consoleDevice.ports[3] = g.port() // /dev/vport<n>p3 (docs/m7.md 3)
         consoleDevice.ports[5] = g.ringPort() // /dev/vport<n>p5, sv's alone
+    }
+    if let buildPort {
+        let port = VZVirtioConsolePortConfiguration()
+        port.name = "garden-build"
+        port.attachment = buildPort.freshAttachment()
+        consoleDevice.ports[8] = port
     }
     consoleDevice.ports[4] = timePort.port()
     config.consoleDevices = [consoleDevice]
@@ -1216,7 +1223,18 @@ let terminator = Terminator()
 // Virtualization delivers its delegate calls on the VM queue. Window state,
 // alerts and the end of a run belong to the main queue.
 final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceDelegate {
+    func consoleDevice(_ consoleDevice: VZVirtioConsoleDevice, didOpen port: VZVirtioConsolePort) {
+        if port.name == "garden-agent" { agent?.guestPort(open: true) }
+        if port.name == "garden-build" { buildPort?.open(port) }
+    }
     func consoleDevice(_ consoleDevice: VZVirtioConsoleDevice, didClose port: VZVirtioConsolePort) {
+        if port.name == "garden-agent", let agent {
+            agent.guestPort(open: false)
+            port.attachment = agent.stream.attachment
+        }
+        if port.name == "garden-build" {
+            port.attachment = buildPort?.freshAttachment()
+        }
         if port.name == "garden-clipboard" { clipboard?.reset() }
     }
 
@@ -1267,7 +1285,7 @@ let delegate = Delegate()
 let vmQueue = DispatchQueue(label: "garden.vzrun.vm")
 let vm = vmQueue.sync {
     let machine = VZVirtualMachine(configuration: config, queue: vmQueue)
-    if accountPath != nil && displaySize != nil {
+    if agent != nil || (accountPath != nil && displaySize != nil) {
         (machine.consoleDevices.first as? VZVirtioConsoleDevice)?.delegate = delegate
     }
     machine.delegate = delegate

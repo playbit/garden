@@ -22,6 +22,7 @@
 
 #include "cell/cell.h"
 #include "cell/source.h"
+#include "cell/build.h"
 #include "lib/sha256.h"
 #include "lang/graph_in.h"
 #include "lang/share.h"
@@ -223,6 +224,277 @@ static void sink_write(void* arg, const char* bytes, uint32_t len) {
 
 static struct out sink_out = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_OUT };
 static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
+
+/* Only verified emitter output enters the backend. The graph reader remains
+ * open across the job. The gateway owns the request slot until DONE. */
+_Static_assert(BUILD_BINARY_MAX == INIT_BINARY_MAX, "wire and init agree on maximum binary");
+static int64_t  compiler;
+static uint64_t retired_compiler;
+static uint32_t build_id;
+/* The serialized build reuses the resolved tree's model for C, then its reply. */
+_Static_assert(
+    32 + INIT_BINARY_MAX <= BUILD_C_MAX && SRC_MAX <= BUILD_C_MAX,
+    "the build buffer holds canonical source or one complete binary reply");
+static uint8_t*            build_buffer;
+static uint32_t            unit_size, received;
+static struct build_header build_reply;
+static const char*         port_failure;
+static int                 info_ready, awaiting_binary, complete;
+
+static void emit_bytes(void* arg, const char* bytes, uint32_t n) {
+    (void)arg;
+    if (unit_size > BUILD_C_MAX || n > BUILD_C_MAX - unit_size) {
+        unit_size = BUILD_C_MAX + 1;
+        return;
+    }
+    memcpy(build_buffer + unit_size, bytes, n);
+    unit_size += n;
+}
+
+static void retire_compiler(void) {
+    if (!compiler)
+        return;
+    retired_compiler = (uint64_t)compiler;
+    if (cell_cap_drop(compiler) < 0)
+        fail("drop build port");
+    compiler = 0;
+}
+
+static int reply_header(void) {
+    if (build_reply.magic != BUILD_MAGIC)
+        return 0;
+    if (!info_ready)
+        return build_reply.kind == BUILD_INFO && !build_reply.id && build_reply.size == 32;
+    if (!awaiting_binary || build_reply.id != build_id)
+        return 0;
+    if (build_reply.kind == BUILD_BINARY)
+        return build_reply.size > 32 && build_reply.size <= 32 + INIT_BINARY_MAX;
+    return build_reply.kind == BUILD_ERROR && build_reply.size >= sizeof(struct build_error)
+        && build_reply.size <= sizeof(struct build_error) + BUILD_DIAG_MAX;
+}
+
+static int compiler_event(const struct sys_event* e) {
+    if (e->kind != SYS_EVENT_MESSAGE)
+        return 0;
+    if (retired_compiler && e->endpoint == retired_compiler)
+        return 1;
+    if (!compiler || e->endpoint != (uint64_t)compiler)
+        return 0;
+    const uint8_t* p = e->payload;
+    uint32_t       left = e->size;
+    if (!left || e->ncaps) {
+        port_failure = "build port closed";
+        retire_compiler();
+    }
+    while (compiler && left) {
+        if (complete || (info_ready && !awaiting_binary)) {
+            port_failure = "unsolicited compiler reply";
+            retire_compiler();
+            break;
+        }
+        int      header = received < sizeof build_reply;
+        uint32_t offset = header ? received : received - sizeof build_reply;
+        uint8_t* dst = header ? (uint8_t*)&build_reply : build_buffer;
+        uint32_t n = (header ? sizeof build_reply : build_reply.size) - offset;
+        if (n > left)
+            n = left;
+        /* INFO can arrive before any build. Its fingerprint is reserved for caching. */
+        if (header || info_ready)
+            memcpy(dst + offset, p, n);
+        p += n;
+        left -= n;
+        received += n;
+        if (received >= sizeof build_reply && !reply_header()) {
+            port_failure = "invalid compiler reply header";
+            retire_compiler();
+        } else if (
+            received == sizeof build_reply + build_reply.size && received >= sizeof build_reply)
+        {
+            if (info_ready)
+                complete = 1;
+            else
+                info_ready = 1;
+            received = 0;
+        }
+    }
+    return 1;
+}
+
+static uint64_t build_now(void) {
+    return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+}
+
+/* WAIT has no deadline. CLOCK returns consumed CQ slots to sv while polling.
+ * Leave unrelated messages for the ordinary loop. */
+static int wait_compiler(int info, uint64_t until) {
+    while (compiler && build_now() < until) {
+        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+            const struct sys_event* e = cell_event_peek(i);
+            if (!e)
+                break;
+            if (compiler_event(e)) {
+                cell_event_remove(i);
+                break;
+            }
+        }
+        if (info ? info_ready : complete)
+            return compiler != 0;
+    }
+    return 0;
+}
+
+static int send_unit(const void* data, uint32_t size, uint64_t until) {
+    const uint8_t* p = data;
+    for (uint32_t at = 0; at < size && build_now() < until;) {
+        uint32_t n = size - at;
+        if (n > SYS_MSG_MAX)
+            n = SYS_MSG_MAX;
+        int64_t r;
+        do {
+            r = cell_msg_send(compiler, p + at, n, NULL, 0, 0);
+        } while (r == SYS_E_FULL && build_now() < until);
+        if (r != 0)
+            return 0;
+        at += n;
+        if (at == size)
+            return 1;
+    }
+    return 0;
+}
+
+static int build_result(void) {
+    if (build_reply.kind == BUILD_BINARY) {
+        uint8_t  digest[32];
+        uint32_t n = build_reply.size - sizeof digest;
+        sha256(build_buffer + sizeof digest, n, digest);
+        if (!memcmp(digest, build_buffer, sizeof digest)) {
+            answer_bytes(AGENT_SOURCE_OUT, (char*)build_buffer + sizeof digest, n);
+            return 0;
+        }
+        out_put(&sink_err, "source: compiler returned a binary with the wrong digest\n");
+    } else {
+        struct build_error error;
+        memcpy(&error, build_buffer, sizeof error);
+        int valid =
+            error.stage == BUILD_SERVICE
+                ? error.status >= BUILD_SETUP && error.status <= BUILD_OUTPUT
+                : error.stage <= BUILD_FLATTEN && (error.status & 255)
+                      && !(error.status & 0x7fffff00u);
+        if (valid && error.truncated <= 1) {
+            out_printf(
+                &sink_err,
+                "source: backend stage %u status %u%s\n",
+                error.stage,
+                error.status,
+                error.truncated ? " (diagnostic truncated)" : "");
+            out_bytes(
+                &sink_err, (char*)build_buffer + sizeof error, build_reply.size - sizeof error);
+            if (error.stage == BUILD_SERVICE && error.status == BUILD_TIMEOUT)
+                retire_compiler();
+            return 2;
+        }
+        out_put(&sink_err, "source: invalid compiler diagnostic\n");
+    }
+    retire_compiler();
+    return 2;
+}
+
+/* Emitted fault locations name lines in the person's canonical files.
+ * Stored full forms have different line breaks. Render the same short
+ * forms as graph_export while the checked bindings and snapshot are live.
+ * The C buffer is free until the front end has parsed those files. */
+static int build_files(struct graph* g) {
+    struct unit* u = &g->u;
+    uint32_t     lengths[FILES_MAX];
+    uint32_t     size = 0;
+    for (uint32_t i = 0; i < u->file_count; i++) {
+        fmt_file(u, i, FMT_SHORT);
+        if (u->out_overflow || u->out_len > SRC_MAX - size) {
+            out_put(g->err, "source: canonical build files exceed the compiler's source limit\n");
+            return 2;
+        }
+        memcpy(build_buffer + size, u->out, u->out_len);
+        lengths[i] = u->out_len;
+        size += lengths[i];
+    }
+    memcpy(u->src, build_buffer, size);
+    u->src_len = size;
+    u->tok_count = 0;
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < u->file_count; i++) {
+        struct file* file = &u->files[i];
+        file->src_off = at;
+        file->src_len = lengths[i];
+        file->tok_first = u->tok_count;
+        uint32_t n = lex(
+            u->src + at, lengths[i], at, u->toks + u->tok_count, LEX_TOKENS_MAX - u->tok_count);
+        if (!n) {
+            out_put(g->err, "source: canonical build files exceed the compiler's token limit\n");
+            return 2;
+        }
+        u->tok_count += n;
+        at += lengths[i];
+    }
+    return parse(u) || check_begin(g->ck, u);
+}
+
+static int source_build(struct graph* g, const struct source_request* q) {
+    if (!compiler) {
+        out_put(g->err, "source: build port unavailable\n");
+        return 2;
+    }
+    struct where snapshot;
+    int          status =
+        graph_begin(g) && graph_where_get(g, q->where, &snapshot)
+            ? graph_tree_read(g, snapshot.root, 1)
+            : 2;
+    if (status)
+        return graph_end(g, status);
+    build_buffer = graph_emit_buffer(g, BUILD_C_MAX);
+    if (!build_buffer) {
+        out_put(g->err, "source: graph workspace is too small for emitted C\n");
+        return graph_end(g, 2);
+    }
+    status = build_files(g);
+    if (status)
+        return graph_end(g, status);
+    struct out sink = { emit_bytes, NULL };
+    unit_size = 0;
+    /* build-app.sh's Home size preference belongs to both emitters. */
+    int home = !strcmp(q->name, "sys.home.main");
+    if (home)
+        out_put(
+            &sink, "#pragma clang attribute push(__attribute__((minsize)), apply_to=function)\n");
+    status = run_program(g->ck, g->passes, q->name, 1, &sink);
+    if (home)
+        out_put(&sink, "#pragma clang attribute pop\n");
+    if (status)
+        return graph_end(g, status);
+    if (!unit_size || unit_size > BUILD_C_MAX) {
+        out_put(g->err, "source: emitted C exceeds build port bounds\n");
+        return graph_end(g, 2);
+    }
+    uint64_t            until = build_now() + BUILD_SECONDS * UINT64_C(1000000000);
+    struct build_header h = { BUILD_MAGIC, BUILD_C, ++build_id, unit_size };
+    complete = 0;
+    awaiting_binary = h.id && wait_compiler(1, until) && send_unit(&h, sizeof h, until)
+                   && send_unit(build_buffer, unit_size, until);
+    /* The Mac enforces the job deadline. Leave one second for its terminal
+     * timeout record to traverse the queues before retiring a silent peer. */
+    if (awaiting_binary && wait_compiler(0, until + UINT64_C(1000000000))) {
+        awaiting_binary = 0;
+        status = build_result();
+        complete = 0;
+    } else {
+        retire_compiler();
+        out_printf(
+            g->err,
+            "source: %s\n",
+            port_failure ? port_failure : "build port send failed or deadline expired");
+        status = 2;
+    }
+    return graph_end(g, status);
+}
 
 /* Each status read arms one wake. Changes before the next read coalesce.
  * No reply object or capability accompanies this standalone word. */
@@ -542,6 +814,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_LIST] = F_WHERE | F_NAME0,
     [SOURCE_FIND] = F_WHERE | F_NAME,
     [SOURCE_CHECK] = F_WHERE,
+    [SOURCE_BUILD] = F_WHERE | F_NAME,
     [SOURCE_HASH] = F_WHERE | F_NAME,
     [SOURCE_LOG] = F_WHERE,
     [SOURCE_DIFF] = F_WHERE | F_OTHER,
@@ -947,6 +1220,7 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_SHOW:      return graph_show(g, q->where, q->name, q->columns);
         case SOURCE_LIST:      return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
         case SOURCE_FIND:      return graph_find(g, q->where, q->name);
+        case SOURCE_BUILD:     return source_build(g, q);
         case SOURCE_CHECK:     return graph_check(g, q->where);
         case SOURCE_HASH:      return graph_hash(g, q->where, q->name);
         case SOURCE_LOG:       return graph_log(g, q->where);
@@ -1036,7 +1310,7 @@ static void wait_taken(void) {
             cell_event_done();
             continue;
         }
-        if (ap_event(e)) {
+        if (compiler_event(e) || ap_event(e)) {
             cell_event_done();
             continue;
         }
@@ -1116,7 +1390,7 @@ void cell_main(const struct sys_boot_info* boot) {
             }
             e = cell_event_wait();
         }
-        if (ap_event(e)) {
+        if (compiler_event(e) || ap_event(e)) {
             cell_event_done();
             continue;
         }
@@ -1130,6 +1404,17 @@ void cell_main(const struct sys_boot_info* boot) {
             defer_peer(e);
             cell_event_done();
             continue;
+        }
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway
+            && e->size == sizeof(struct sys_boot_message) && e->ncaps == 1)
+        {
+            struct sys_boot_message m;
+            memcpy(&m, e->payload, sizeof m);
+            if (m.kind == SYS_BOOT_BUILD && !compiler && !retired_compiler) {
+                compiler = (int64_t)e->caps[0];
+                cell_event_done();
+                continue;
+            }
         }
         if (!peer_port && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway
             && e->size == sizeof(struct sys_boot_message) && e->ncaps == 1)

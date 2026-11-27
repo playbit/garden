@@ -23,7 +23,7 @@ land and goes with the last step, G4.
 | L4 | merge | L3 | done |
 | L5 | programs as values and the app index | L3 | done |
 | G1 | the source cell | L3, S1 | done |
-| G2 | building through the host | G1, S2 | Mac SDK build works. Source-cell build, cache key and build on miss remain open. |
+| G2 | building through the host | G1, S2 | Explicit source-cell build works on trusted Mac boots. Cache keys, build on miss and runtime publication remain open. |
 | G3 | the loop, end to end | G2, S3, L4, L5 | Partial. App discovery, edits and runs work. Start by code hash or full name, replace the running build and verify the root and cache after edits. |
 | G4 | the root function in the language | G3, language A7 | Open. The shipped root still uses C init and a line of role hashes. |
 
@@ -405,8 +405,17 @@ bytes. Home's Run uses this same path through the agent service.
 G2 gives the source cell a dedicated build port. The new authority is
 the source cell's Channel to a compiler service on the Mac. The
 [design note](source-build.md) specifies the records, SDK inputs,
-cache lookup and the handoff to cross-binary spawn. The service and
-build on miss remain implementation work.
+cache lookup and the handoff to cross-binary spawn.
+
+- **Shipped in the first increment.** `garden src build <program> [<where>]`
+  holds a graph snapshot, checks and emits the named program in the source
+  cell, and returns the SDK-built flat binary to the Mac. The CLI prints
+  the path named by its SHA-256. The repository and installed SDKs share
+  their backend with the port worker. [Measured builds](measurements/g2-build-workspace.md)
+- **Still open.** Bind the source and SDK identities into the active
+  toolchain key, record checked start edges and authenticated cache entries,
+  build on init's cache miss, and publish verified targets for A8g.
+  The remaining criteria below cover that complete loop.
 
 - **Builds:** the build port in `vzrun` and its service, which runs the
   C compiler with what `make` wrote for it, `_build/app.env`, the record

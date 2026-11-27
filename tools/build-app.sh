@@ -161,6 +161,7 @@ if [ -z "$sdk" ]; then
   since=_build/app.since
   [ -f "$record" ] && [ -f "$since" ] || die "no $record, which the whole build writes: run make once"
   . "./$record"
+  [ -x "$APP_BACKEND" ] || die "no $APP_BACKEND: run make"
   tree=$APP_SRC
   work=_build
   for tool in "${APP_CC%% *}" "$APP_NM" "$APP_OBJCOPY"; do
@@ -176,7 +177,10 @@ if [ -z "$sdk" ]; then
   # renamed in it changes no file's time. Not the files of an editor or of
   # the Finder, whose names begin with a dot.
   cure="run make, or make $record, which builds the compiler, the runtime and their tests and no app"
-  newer="$(find "$APP_LANG" $APP_OBJS -newer "$record" 2> /dev/null | head -n 1)"
+  for input in $APP_WATCH; do
+    [ -e "$input" ] || die "$input is missing from the sources named by $record: $cure"
+  done
+  newer="$(find "$APP_BACKEND" "$APP_LANG" $APP_OBJS -newer "$record" 2> /dev/null | head -n 1)"
   [ -z "$newer" ] || die "$newer is newer than $record, as after a build that did not finish: $cure"
   newer="$(find $APP_WATCH -not -name '.*' -newer "$since" 2> /dev/null | head -n 1)"
   [ -z "$newer" ] || die "$newer changed since the whole build that wrote $record began: $cure"
@@ -214,17 +218,10 @@ if [ -n "$program" ]; then
   source=$tmp/$name.g.c
   emit "$APP_LANG" "$tree" "$program" > "$source"
 fi
-$APP_CC -c "$source" -o "$tmp/$name.o"
-if [ -n "$APP_FLAT_LD" ]; then
-  $APP_FLAT_LD $APP_OBJS "$tmp/$name.o" -o "$tmp/$name.bin"
-else
-  $APP_LD $APP_OBJS "$tmp/$name.o" -o "$tmp/$name.elf"
-  start="$($APP_NM "$tmp/$name.elf" | awk '$3 == "_start" { print $1 }')"
-  [ "$start" = "$APP_START" ] || die "$binary: _start is at 0x$start, not 0x$APP_START"
-  $APP_OBJCOPY -O binary "$tmp/$name.elf" "$tmp/$name.bin"
-fi
+if [ -n "$sdk" ]; then record=app.env; fi
+"$APP_BACKEND" --direct "$record" "$source" "$tmp"
 mkdir -p "${binary%/*}"
-mv -f "$tmp/$name.bin" "$binary"
+mv -f "$tmp/app.bin" "$binary"
 # The whole build made this binary from an executable it keeps, and takes
 # a binary newer than that for done. This binary is newer and may be of a
 # source that is put back later with the C it gives unchanged, which make

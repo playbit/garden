@@ -42,6 +42,7 @@ rm -f "$zip" "$log"
 # with the hardened runtime and a timestamp of Apple's.
 codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/garden"
 codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/garden-llvm"
+codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/app-backend"
 codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/lang"
 codesign --force --options runtime --timestamp --sign "$identity" \
   --entitlements host/macos/Garden.entitlements "$app"

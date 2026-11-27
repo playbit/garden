@@ -18,7 +18,8 @@
 #define PORT_AGENT 0 /* /dev/vport<n>p1: the agent's records (docs/m6.md 2) */
 #define PORT_PEER  1 /* /dev/vport<n>p2: the other Garden's bytes (docs/kvts.md 5) */
 #define PORT_GPU   2 /* /dev/vport<n>p3: the GPU ring's knocks (docs/m7.md 3) */
-#define PORT_COUNT 3
+#define PORT_BUILD 3 /* /dev/vport<n>p8: checked source to the host SDK */
+#define PORT_COUNT 4
 #define PORT_OUT_MAX                                                         \
     0x400000 /* bytes kept for a port while it is not writable: a whole tree \
               */

@@ -1056,6 +1056,7 @@
  * GPU's cell holds the other end, from a CLIENT message that names the
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
+#define SYS_BOOT_BUILD 19 /* build Channel; sv also supplies the approved source digest in path */
 #define SYS_BOOT_CLIPBOARD 18 /* untagged capability for init, when a host offers a clipboard */
 #define SYS_BOOT_GPU_CELL  17
 #define SYS_UDP_DATAGRAM   1

@@ -1561,6 +1561,11 @@ size_t graph_work_bytes(void) {
     return work_layout().end;
 }
 
+uint8_t* graph_emit_buffer(struct graph* g, size_t bytes) {
+    struct work_layout l = work_layout();
+    return bytes <= l.apps - l.m ? (uint8_t*)g->unit_mem + l.m : NULL;
+}
+
 void graph_attach(
     struct graph* g, struct kv* s, char* work, uint64_t now_ms, struct out* out, struct out* err) {
     struct work_layout l = work_layout();

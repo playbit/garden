@@ -337,6 +337,9 @@ struct agent_error {
  * time the bridge gives a turn (host/macos/agentport.swift), and it was
  * given up; the request's header has its type and size 0. */
 #define AGENT_E_LATE 5
+/* vzrun's: the guest closed its stream before the request's final reply.
+ * The header carries the request type and size 0, as for AGENT_E_LATE. */
+#define AGENT_E_CLOSED 6
 
 /* A thread of Home's (docs/home.md 3): its number is its index in Home's
  * table, 0 main and 1 stable, which are branches and not conversations.

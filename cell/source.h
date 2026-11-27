@@ -78,7 +78,8 @@ enum source_ap_op {
 #define SOURCE_PIN_TREE  27 /* where: installed hash; OUT logical name, FILE per namespace */
 #define SOURCE_PREVIEW   28 /* where: verified local function name, empty on a cache miss */
 #define SOURCE_INSTALLED 29 /* local installed pins: source hash and verified name per line */
-#define SOURCE_KINDS     29
+#define SOURCE_BUILD     30 /* where, name: checked flat binary bytes on OUT */
+#define SOURCE_KINDS     30
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's

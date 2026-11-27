@@ -1603,7 +1603,9 @@ static int home_may(const struct agent_header* h, const uint8_t* payload) {
             if (h->size >= sizeof kind) {
                 memcpy(&kind, payload, sizeof kind);
             }
-            return kind != SOURCE_EXPORT;
+            /* File exports and executable bytes are Mac transfers. Home's Run
+             * continues to use AGENT_RUN and its existing build service. */
+            return kind != SOURCE_EXPORT && kind != SOURCE_BUILD;
         }
         case AGENT_THREADS:     /* the home would be asking itself */
         case AGENT_THREAD_READ:

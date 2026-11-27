@@ -103,6 +103,8 @@ static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs
 static int64_t       display_owner = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
+static int64_t       build_port;
+static uint8_t       source_digest[32];
 static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
 static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
 static int64_t       home_account;                        /* Private Channel to the AP client. */
@@ -518,6 +520,10 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             system_ = cap;
             udp = e->ncaps == 2 ? (int64_t)e->caps[1] : 0;
             return;
+        case SYS_BOOT_BUILD:
+            build_port = cap;
+            memcpy(source_digest, m->path, sizeof source_digest);
+            return;
         case SYS_BOOT_CLIPBOARD: clipboard_device = cap; return;
         case SYS_BOOT_AGENT:     agent = cap; return;
         case SYS_BOOT_PEER:      peer = cap; return;
@@ -849,6 +855,30 @@ static void start_display(void) {
 static void start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
+    if (build_port) {
+        /* Direct boots and root_binaries both start from this private Memory.
+         * Send the sole grant before giving the gateway its channel. */
+        const struct binary* b = &binaries[source_cell];
+        struct sys_mem_info  info;
+        const void*          bytes = cell_mem_map(b->mem, &info);
+        uint8_t              digest[32];
+        if (bytes && b->size <= info.size) {
+            sha256(bytes, b->size, digest);
+            if (!memcmp(digest, source_digest, sizeof digest)) {
+                struct sys_boot_message m = { .kind = SYS_BOOT_BUILD };
+                struct sys_attachment   a = {
+                    .handle = (uint64_t)build_port,
+                    .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+                    .disposition = SYS_CAP_MOVE
+                };
+                if (cell_msg_send_attached(source_end, &m, sizeof m, &a, 1, 0) < 0)
+                    fail("could not grant the build port");
+                build_port = 0;
+            }
+        }
+        if (build_port)
+            SAY("init: build port withheld: source differs from boot manifest\n");
+    }
     start_binary(source_cell, 0, child); /* under source, which roles() made its path */
     if (peer_cell != NONE && peer_cell == quic_client) {
         int64_t source;
@@ -1252,6 +1282,8 @@ static void wire(void) {
         drop(input_read);
         display = input_read = 0;
     }
+    drop(build_port);
+    build_port = 0;
     drop(input_write);
     drop(agent);
     drop(peer);

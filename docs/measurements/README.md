@@ -57,8 +57,8 @@ remain measurements of the backend named in their entry.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 22.872 µs, one boot | 2026-11-26 | [A8g on A8f and store 3c](lang-a8g-programs.md) |
-| a batched op | 28 ns, one boot | 2026-11-26 | [A8g on A8f and store 3c](lang-a8g-programs.md) |
+| a synchronous round trip, `tests/hello` | 25.282 µs, one boot | 2026-11-27 | [Explicit builds](g2-build-workspace.md) |
+| a batched op | 30 ns, one boot | 2026-11-27 | [Explicit builds](g2-build-workspace.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |
 | a first store to a closed space window, per block, 32 after a commit | 82.71 µs median (77.76–86.46) | 2026-11-20 | [EL0 cells](el0-cells.md) |
@@ -192,7 +192,8 @@ remain measurements of the backend named in their entry.
 | a boot from the boot space, offscreen, to the gateway's pong; a restart, `ACTIVATE` to the restarted gateway's pong | 251 to 279 ms, mean 268.0; 102.5 to 122.2 ms, median 113.9 | 2026-11-13 | [boot-slot-v2](boot-slot-v2.md) |
 | init's map of the boot space and its read of a root's line, at a boot from it | 420 to 532 µs | 2026-11-13 | [boot-slot-v2](boot-slot-v2.md) |
 | the build of one app in C, `tools/build-app.sh tests/hello.c` | 129 to 139 ms | 2026-11-11 | [build-app](build-app.md) |
-| Mac one-app build of `tests.hello.main` and `tests.clicker.main` | Hello 263 ms median (258–275), Clicker 357 ms median (353–371), five builds each | 2026-11-26 | [G2 build port](g2-build-port.md) |
+| Mac one-app build of `tests.hello.main` and `tests.clicker.main` | Development 273.1 and 373.5 ms, packaged 208.0 and 435.7 ms, medians of five | 2026-11-27 | [Explicit builds](g2-build-workspace.md) |
+| Source-cell build of Hello and Clicker | Development 373.1 and 484.7 ms, packaged 336.1 and 569.0 ms, medians of five | 2026-11-27 | [Explicit builds](g2-build-workspace.md) |
 | the compiler's tests, `lang/test.sh`, 433 runs of the compiler | 9.9 to 10.2 s | 2026-11-10 | [host-asan-start](host-asan-start.md) |
 | the source graph: `src/` imported into an empty session, `lang graph ... import`; a put of one definition, as `-O2` and with the build's compiler | 4.5 and 14.3 ms; 3.8 and 13.0 ms | 2026-11-12 | [l3c-source-graph](l3c-source-graph.md) |
 | the tree's check of `src/`, 803 definitions and 30 programs, `lang check src`; a commit of `src/` through the source graph, which is that check and its writes, as `-O2` and with the build's compiler | 56.5 and 163.5 ms; 57.7 and 172.9 ms | 2026-11-13 | [lang-frame-fields](lang-frame-fields.md) |

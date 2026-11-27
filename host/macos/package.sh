@@ -53,6 +53,7 @@ ditto $bundle "$part/Garden.app"
 cp host/macos/amazon-root-ca-3.pem "$res/garden-ap.pem"
 cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
+shasum -a 256 "$res/Image" "$res/initramfs.cpio" | cut -d' ' -f1 | xxd -r -p > "$res/build-images"
 # The home's binary and the disk's source graph hold the glyphs of
 # Departure Mono (src/std/text/departure.g), whose licence, the OFL, asks that it go
 # with them.

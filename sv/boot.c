@@ -194,6 +194,25 @@ static void hash_self(void) {
     sha256_final(&h, self_hash);
 }
 
+uint8_t build_grants[3][SHA256_SIZE];
+
+int boot_build_port(void) {
+    const char* value = word("buildport=");
+    return value && value[0] == '1' && value[1] == 0;
+}
+
+void boot_build_check(void) {
+    if (!boot_build_port())
+        return;
+    int64_t fd = linux_openat(LINUX_AT_FDCWD, "/build-grants", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+    if (fd < 0 || linux_read(fd, build_grants, sizeof build_grants) != sizeof build_grants
+        || linux_close(fd) < 0)
+        sv_die("build port: cannot read boot manifest");
+    hash_self();
+    if (memcmp(self_hash, build_grants[0], SHA256_SIZE))
+        sv_die("build port: supervisor differs from boot manifest");
+}
+
 /* The root's hash of a slot's three parts (cell/sys.h). */
 static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
     uint64_t      magic = SYS_ROOT_MAGIC;
@@ -506,6 +525,8 @@ void boot_root_choose(void) {
         print_str(SV_STDERR, "sv: boot: this sv was executed for the slot, whose sv is another\n");
         power_off("an executed sv that is not the slot's");
     }
+    if (boot_build_port())
+        power_off("another supervisor requires a VM without the build port");
     execute_slot_sv(k);
 }
 

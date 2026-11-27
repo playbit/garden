@@ -13,8 +13,12 @@
 /* At sv's start as PID 1: the environment and the file sv was executed
  * from (AT_EXECFN), kept for the restart. Whether this life is one an
  * earlier life executed (restart=1): the mounts are made already. */
-void boot_start(const char** envp, const char* self);
-int  boot_again(void);
+/* Manifest inside the verified initramfs, enabled by the runner's boot word. */
+extern uint8_t build_grants[3][32]; /* sv, init, source */
+int            boot_build_port(void);
+void           boot_build_check(void);
+void           boot_start(const char** envp, const char* self);
+int            boot_again(void);
 /* Enroll the operator's program binaries after Memory and the share are ready. */
 void boot_programs_load(void);
 /* The boot space's index in the store, created with SYS_BOOT_SLOTS blocks

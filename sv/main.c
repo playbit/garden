@@ -387,12 +387,10 @@ static void sv_holds(uint32_t endpoint) {
 
 /* A boot message of sv's into an endpoint's queue, with one capability sv
  * makes for it, or none for object UINT32_MAX (docs/mailbox.md 5): no
- * sender, never pending. sv's Channels hold 16 and init's boot messages
- * are at most 16 (DISPLAY, INPUT twice, SYSTEM, AGENT, PEER, GPU_RING, GPU,
- * WORDS and a BINARY for each of SYS_BOOT_BINARIES_MAX cells), so a full
- * queue is a bug. */
+ * sender, never pending. The root grants through WORDS fit in one
+ * queue and CQ. Init takes these before the binary messages are queued. */
 _Static_assert(
-    10 <= SYS_CHANNEL_DEPTH && 10 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
+    11 <= SYS_CHANNEL_DEPTH && 11 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
 _Static_assert(SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "binary messages fit after the grants");
 static void sv_send_caps(
     uint32_t                       endpoint,
@@ -448,6 +446,8 @@ static void give_port(uint32_t which, uint32_t kind) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = kind;
+    if (which == PORT_BUILD)
+        memcpy(m.path, build_grants[2], 32);
     sv_send(init_endpoint, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     port_bind(which, p1, p0);
 }
@@ -570,7 +570,16 @@ static void give_init(
     struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu) {
     int network =
         boot_root_slot() >= 0 ? boot_root_role("quic=", 5) : env_value(envp, "quic=") != NULL;
-    uint32_t objects = 11 + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u);
+    int build = 0;
+    if (boot_build_port()) {
+        uint8_t digest[32];
+        sha256(object_at(c->binary_object)->host, c->binary_size, digest);
+        if (!memcmp(digest, build_grants[1], sizeof digest))
+            build = port_open(PORT_BUILD);
+        else
+            print_str(SV_STDERR, "sv: build port withheld: init differs from boot manifest\n");
+    }
+    uint32_t objects = (build ? 13u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u);
     if (objects_room(NULL) < objects || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
     }
@@ -608,6 +617,8 @@ static void give_init(
         m.kind = SYS_BOOT_CLIPBOARD;
         sv_send(b1, &m, (uint32_t)clipboard, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
     }
+    if (build)
+        give_port(PORT_BUILD, SYS_BOOT_BUILD);
     if (agent) {
         give_port(PORT_AGENT, SYS_BOOT_AGENT);
     }
@@ -2736,6 +2747,7 @@ static void init_start(uint64_t argc, const char** envp) {
     console_open();
     vm_reap_previous();
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
+    boot_build_check();
     boot_words_check(argc > 1);
     if (argc == 1) {
         boot_self(auxv_get(envp, LINUX_AT_HWCAP)); /* the life's first line */

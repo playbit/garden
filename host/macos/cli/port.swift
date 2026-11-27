@@ -24,6 +24,7 @@ let AGENT_SPACE: UInt32 = 109, AGENT_BINARY: UInt32 = 110, AGENT_PINNED: UInt32 
 let AGENT_RUN: UInt32 = 27, AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_RUN_ASKED: UInt32 = 123
 let AGENT_PAUSE: UInt32 = 30, AGENT_RESUME: UInt32 = 31
 let AGENT_E_LATE: UInt32 = 5
+let AGENT_E_CLOSED: UInt32 = 6
 let AGENT_RECORD_MAX = 0x100000
 
 // vzrun's bridge (host/macos/agentport.swift): the connections it holds at
@@ -197,9 +198,9 @@ func connectPath(_ path: String) throws -> Int32? {
     return fd
 }
 
-// A connection that answers: a new one is pinged before anything else is
-// sent over it, which also puts it in step.
-func connect(_ instance: Instance) throws -> Connection {
+// A new connection normally probes the gateway. A build must present its
+// request immediately so its caller can see BUSY while another build runs.
+func connect(_ instance: Instance, probe: Bool = true) throws -> Connection {
     guard let fd = try connectSocket(instance) else {
         if let pid = readPid(instance), alive(pid) {
             // By itself vzrun removes the last run's socket as it takes the
@@ -212,9 +213,9 @@ func connect(_ instance: Instance) throws -> Connection {
         throw Failure("\(instance.name) is not running: no socket at \(instance.socketPath)")
     }
     let c = Connection(instance: instance, fd: fd)
+    if !probe { return c }
     do {
         if try ping(c, timeoutMs: 2000 + othersMs) == nil {
-            close(fd)
             throw Failure("\(instance.name) does not answer: it is still booting, or its gateway is gone")
         }
     } catch let e as Failure {
@@ -333,12 +334,15 @@ func parseExited(_ p: [UInt8]) throws -> Exited {
                   code: Int64(bitPattern: u64(p[8..<16])), name: cstring(p[16...]))
 }
 
-// Where an EXITED goes: said on stdout by the subcommands, sent as a
-// notification by the server.
+// The default CLI exit notice. src build writes notices to stderr to keep
+// its path alone on stdout. The MCP server sends notifications.
 var exitedHandler: (Instance, Exited) -> Void = { _, x in say("garden: " + x.line) }
 
 func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
     let reason = payload.count == 16 ? u32(payload[8..<12]) : 0
+    if reason == AGENT_E_CLOSED {
+        return Failure("the guest port of \(c.instance.name) closed before the request completed")
+    }
     if reason == AGENT_E_LATE {
         return Failure("vzrun gave the request up: its answer did not come in its time, which for a thread request is the home's "
             + "ten seconds (host/macos/agentport.swift), so the home of \(c.instance.name) is busy or stuck")
@@ -352,7 +356,7 @@ func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
 
 // The reply to a request: its DONE, with any EXITED on the way handled; nil
 // when none comes in time.
-func recvDone(_ c: Connection, timeoutMs: Int) throws -> Int64? {
+func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int) throws -> Int64? {
     let deadline = portNow() + UInt64(timeoutMs + othersMs) * 1_000_000
     while true {
         let now = portNow()
@@ -362,6 +366,9 @@ func recvDone(_ c: Connection, timeoutMs: Int) throws -> Int64? {
         case AGENT_EXITED: exitedHandler(c.instance, try parseExited(r.payload))
         case AGENT_DONE:
             if r.payload.count != 16 { throw Failure("a DONE of \(r.payload.count) bytes", lost: true) }
+            if let request, u32(r.payload[0..<4]) != request {
+                throw Failure("a DONE for another request", lost: true)
+            }
             return Int64(bitPattern: u64(r.payload[8..<16]))
         case AGENT_ERROR: throw refused(c, r.payload)
         default: throw Failure("a reply that is not DONE: type \(r.type)", lost: true)
@@ -524,6 +531,7 @@ struct BootSpec {
     var offscreen = false
     var background = false
     var incognito = false // the store on a clone of the image that the run throws away
+    var buildPort = true
     var store: String? = nil // another store image than the instance's own: garden try's, with incognito
     var service = true // Garden.app's agent service beside the instance (garden agent); service=0 leaves it out
 }
@@ -546,6 +554,7 @@ let harnessVariable = "GARDEN_AGENT_HARNESS"
 // driver.
 func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if let pid = readPid(instance), alive(pid) { throw Failure("\(instance.name) is running as pid \(pid): garden halt first") }
+    let compilerEnv = spec.buildPort ? [] : ["--env", "GARDEN_BUILD_PORT=0"]
     if standalone {
         // Nothing to choose: the app opened as a double click opens it, with no
         // arguments, and vzrun boots the profile's disk, which it unpacks first
@@ -556,10 +565,10 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         if !spec.binaries.isEmpty || !spec.options.isEmpty || spec.size != nil || spec.offscreen || spec.background
             || spec.incognito || spec.store != nil
         {
-            throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary and no option")
+            throw Failure("this Garden.app runs by itself: garden boot opens it as a double click does, with no binary; buildport=0 can leave the compiler out")
         }
         try? FileManager.default.removeItem(atPath: instance.pidPath)
-        let env = (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv()
+        let env = (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv() + compilerEnv
         return try launch(instance, ["/usr/bin/open", "-n"] + env + ["-a", bundle], created: nil)
     }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
@@ -627,7 +636,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     // The kernel's words are run.sh's, which says what each is for.
     let cmdline = "console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci" + options + (binaries.isEmpty ? "" : " --" + binaries)
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
-    argv += harnessEnv()
+    argv += harnessEnv() + compilerEnv
     if spec.background { argv.append("-g") }
     argv += ["-a", bundle, "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
              "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
@@ -698,9 +707,10 @@ func launch(_ instance: Instance, _ argv: [String], created: String?) throws -> 
 func halt(_ c: Connection) throws {
     defer { close(c.fd) }
     try sendRecord(c, AGENT_HALT, [])
-    guard let r = try recvRecord(c, timeoutMs: 5000 + othersMs), r.type == AGENT_DONE else {
+    guard let result = try recvDone(c, for: AGENT_HALT, timeoutMs: 5000) else {
         throw Failure("no DONE from \(c.instance.name) for HALT within 5 s")
     }
+    if result != 0 { throw Failure("\(c.instance.name) refused HALT: \(result)") }
     if let pid = readPid(c.instance) {
         let start = DispatchTime.now().uptimeNanoseconds
         while alive(pid) && DispatchTime.now().uptimeNanoseconds - start < 10_000_000_000 { usleep(50_000) }
@@ -1134,7 +1144,11 @@ func rootsWithin(_ c: Connection, timeoutMs: Int) throws -> [RootInfo]? {
         switch r.type {
         case AGENT_EXITED: exitedHandler(c.instance, try parseExited(r.payload))
         case AGENT_ROOT: list.append(try parseRoot(r.payload))
-        case AGENT_DONE: return list.count == 3 ? list : nil
+        case AGENT_DONE:
+            let p = r.payload
+            guard p.count == 16, u32(p[0..<4]) == AGENT_ROOTS, u64(p[8..<16]) == 3, list.count == 3 else { return nil }
+            return list
+        case AGENT_ERROR: return nil
         default: break // a late answer to a request of the life before
         }
     }
@@ -1182,7 +1196,9 @@ func activate(_ c: Connection, root: String) throws -> ActivateResult {
         close(c.fd) // a lost one leaves none
         throw e
     }
-    if let result = try? recvDone(c, timeoutMs: 1000) { // the DONE, when the gateway sent it in time
+    // A restart can close the stream before DONE. The bridge's close error
+    // ends this wait immediately and the new gateway's ROOTS decide below.
+    if let result = try? recvDone(c, for: AGENT_ACTIVATE, timeoutMs: 1000) {
         if result == INIT_E_NOBINARY { throw Failure("no slot holds the root \(want): garden stage it first") }
         if result < 0 { throw Failure("the activation was refused: \(result)") }
     }
@@ -1564,6 +1580,7 @@ let SOURCE_DELETE: UInt32 = 6, SOURCE_MOVE: UInt32 = 7, SOURCE_PLACE: UInt32 = 8
 let SOURCE_MERGE: UInt32 = 11, SOURCE_CONFLICTS: UInt32 = 12, SOURCE_SHOW: UInt32 = 13, SOURCE_LIST: UInt32 = 14, SOURCE_FIND: UInt32 = 15
 let SOURCE_CHECK: UInt32 = 16, SOURCE_HASH: UInt32 = 17, SOURCE_LOG: UInt32 = 18, SOURCE_DIFF: UInt32 = 19, SOURCE_EXPORT: UInt32 = 20
 let SOURCE_APPS: UInt32 = 21, SOURCE_PUBLISH: UInt32 = 22, SOURCE_ADD: UInt32 = 23, SOURCE_STATUS: UInt32 = 24
+let SOURCE_BUILD: UInt32 = 30
 let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt32 = 27
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
 let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10
@@ -1696,7 +1713,7 @@ func sourceRefusal(_ c: Connection, _ status: Int64) -> String {
             + "source=<cell>, a root with garden stage source=), or the cell refused the request"
     }
     if status == -8 { // SYS_E_CLOSED
-        return "the source operation ended with the source cell of \(c.instance.name) (-8): its console says why"
+        return "the gateway or source cell of \(c.instance.name) is unavailable (-8)"
     }
     return "the source operation was refused: \(status)"
 }

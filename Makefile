@@ -294,8 +294,9 @@ APP_START := 0000000040000000
 # What the script refuses to run after a change of: this file, the sources
 # of the runtime and the compiler, and what the compiler's tests read
 # beside them (_build/lang.ok).
-APP_WATCH := Makefile cell lib lang src/prelude.g docs/lang.md docs/lang_research.md
-APP_RECORD := APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH
+APP_WATCH := Makefile tools/app-backend.c cell lib lang src/prelude.g docs/lang.md docs/lang_research.md
+APP_BACKEND := _build/app-backend
+APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH
 # When this make began, for the record to say: a source saved while the
 # build runs, after its object was made, is older than the record and
 # newer than this.
@@ -427,8 +428,12 @@ _build/lang-link.ok: _build/lang.ok $(APP_OBJS) cell/cell.ld
 # because what it says can change with no prerequisite's time, when a file
 # leaves cell/, and so that a make always cures the script's refusal. No
 # value holds a quote.
+_build/app-backend: tools/app-backend.c cell/build.h Makefile
+	@mkdir -p $(@D)
+	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(MACOS),-mmacosx-version-min=$(MACOS_MIN)) -I. $< -o $@
+
 .PHONY: _build/app.env
-_build/app.env: $(APP_LANG) _build/lang.ok _build/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS)
+_build/app.env: _build/app-backend $(APP_LANG) _build/lang.ok _build/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS)
 	@{ \
 	  echo "# $@: what tools/build-app.sh builds an app with. Written by make: the Makefile is the source."; \
 	  $(foreach v,$(APP_RECORD),echo "$(v)='$($(v))'";) \
@@ -524,7 +529,12 @@ _build/linux/gen_init_cpio: _build/linux/Image
 # (sv/main.c, console_open); every other node comes from the devtmpfs
 # sv mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
-_build/initramfs.cpio: _build/sv _build/cell-launcher _build/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
+_build/build-grants: _build/sv _build/apps/init.bin _build/apps/source.bin
+	@shasum -a 256 $^ | cut -d' ' -f1 | xxd -r -p > $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 96
+	@mv $@.tmp $@
+
+_build/initramfs.cpio: _build/build-grants _build/sv _build/cell-launcher _build/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -533,6 +543,7 @@ _build/initramfs.cpio: _build/sv _build/cell-launcher _build/src.ok $(APP_BINS) 
 	  echo "dir /proc 0755 0 0"; \
 	  printf '%s\n' $(sort $(APPS)) | awk -F/ '{ p=""; for (i=1; i<NF; i++) { p=p "/" $$i; if (!seen[p]++) print "dir " p " 0755 0 0" } }'; \
 	  echo "file /cell _build/cell-launcher 0755 0 0"; \
+	  echo "file /build-grants _build/build-grants 0400 0 0"; \
 	  echo "file /init _build/sv 0755 0 0"; \
 	  for bin in $(sort $(APP_BINS)); do \
 	    echo "file /$${bin#_build/} $$bin 0644 0 0"; \
@@ -544,13 +555,14 @@ _build/initramfs.cpio: _build/sv _build/cell-launcher _build/src.ok $(APP_BINS) 
 # host/macos/package.sh puts in the bundle (docs/vzrun.md 9). sv as /init
 # and nothing to run: with no image on the line sv boots the root the
 # disk's boot space holds, whose sv it executes when that is not itself.
-_build/loader.cpio: _build/sv _build/cell-launcher _build/linux/gen_init_cpio Makefile
+_build/loader.cpio: _build/build-grants _build/sv _build/cell-launcher _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
 	  echo "nod /dev/console 0600 0 0 c 5 1"; \
 	  echo "dir /proc 0755 0 0"; \
 	  echo "file /cell _build/cell-launcher 0755 0 0"; \
+	  echo "file /build-grants _build/build-grants 0400 0 0"; \
 	  echo "file /init _build/sv 0755 0 0"; \
 	} > _build/loader.list
 	@_build/linux/gen_init_cpio _build/loader.list > $@
@@ -612,7 +624,7 @@ $(DAWN)/package.ok:
 # another package, one fetched before or not, vzrun is linked again against
 # that one, three seconds and no download; package.ok's time alone would
 # leave a vzrun of the other package standing.
-$(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.cc) $(wildcard host/macos/*.h) host/macos/gpuring.c cell/gpu.h cell/clipboard.h deps/dawn/package $(DAWN)/package.ok Makefile
+$(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.cc) $(wildcard host/macos/*.h) host/macos/gpuring.c cell/gpu.h cell/clipboard.h cell/build.h deps/dawn/package $(DAWN)/package.ok Makefile
 	@echo "build $@"
 	@$(SWIFTC)
 	@mkdir -p $(GARDEN_BIN) _build/obj/vzrun
@@ -712,10 +724,34 @@ $(GARDEN_SKILL)/SKILL.md: $(wildcard host/macos/skill/*) Makefile
 # same date, is drawn with that build's icon, or with the placeholder
 # when that build had none (docs/vzrun.md 9). The date is no part of
 # what the signature seals.
-_build/Garden.app.ok: $(GARDEN_BIN)/GardenVM $(GARDEN_BIN)/garden $(GARDEN_BIN)/lang host/macos/Info.plist host/macos/Garden.entitlements $(GARDEN_ICON) $(GARDEN_SKILL)/SKILL.md
+# Only the runner's manifest can authorize a compiler port on a boot.
+BUILD_IMAGES := $(GARDEN_APP)/Contents/Resources/build-images
+$(BUILD_IMAGES): _build/linux/Image _build/initramfs.cpio
+	@mkdir -p $(@D)
+	@shasum -a 256 $^ | cut -d' ' -f1 | xxd -r -p > $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 64
+	@mv $@.tmp $@
+
+$(GARDEN_BIN)/app-backend: _build/app-backend
+	@mkdir -p $(@D)
+	@cp $< $@
+
+# app.env is written on every build. Refreeze for a changed record, tool,
+# library or emitted header without copying the toolchain on a no-op build.
+_build/build-sdk.record: _build/app.env host/macos/build-sdk.py
+	@python3 host/macos/build-sdk.py --record > $@.tmp
+	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
+
+-include _build/build-sdk.d
+_build/build-sdk/app.env: _build/build-sdk.record host/macos/build-sdk.py $(wildcard lang/*.c) Makefile
+	@python3 host/macos/build-sdk.py _build/build-sdk
+
+build: _build/build-sdk/app.env
+_build/Garden.app.ok: $(BUILD_IMAGES) $(GARDEN_BIN)/app-backend $(GARDEN_BIN)/GardenVM $(GARDEN_BIN)/garden $(GARDEN_BIN)/lang host/macos/Info.plist host/macos/Garden.entitlements $(GARDEN_ICON) $(GARDEN_SKILL)/SKILL.md
 	@echo "sign $(GARDEN_APP)$(if $(GARDEN_ICON),, (no actool, which is Xcode's: without its icon))"
 	@cp host/macos/Info.plist $(GARDEN_APP)/Contents/Info.plist
 	@codesign --force --sign - $(GARDEN_BIN)/garden
+	@codesign --force --sign - $(GARDEN_BIN)/app-backend
 	@codesign --force --sign - $(GARDEN_BIN)/lang
 	@codesign --force --sign - --entitlements host/macos/Garden.entitlements $(GARDEN_APP)
 	@touch $(GARDEN_APP)

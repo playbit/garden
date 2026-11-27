@@ -69,6 +69,7 @@
 // vzrun with the gateway's ERROR, AGENT_E_SIZE, its payload read and
 // dropped, so that it never reaches the guest.
 import Foundation
+import Virtualization
 
 fileprivate let AGENT_RECORD_MAX = 0x100000
 fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_ACTIVATE: UInt32 = 17, AGENT_SHOT: UInt32 = 20
@@ -81,8 +82,10 @@ fileprivate let AGENT_RUN_ASKED: UInt32 = 123
 // (host/macos/cli/port.swift has the same number).
 fileprivate let AGENT_WAITING: UInt32 = 200 // cell/agent.h keeps the number from the gateway
 fileprivate let AGENT_E_SIZE: UInt32 = 2, AGENT_E_LATE: UInt32 = 5
+fileprivate let AGENT_E_CLOSED: UInt32 = 6
 fileprivate let AGENT_RAN_FAILED: Int32 = 1, AGENT_RAN_NOSERVICE: Int32 = 2
 fileprivate let SYS_E_BUSY: Int64 = -7
+fileprivate let SYS_E_CLOSED: Int64 = -8
 
 fileprivate func le32(_ v: UInt32) -> [UInt8] { withUnsafeBytes(of: v.littleEndian) { Array($0) } }
 fileprivate func le64(_ v: UInt64) -> [UInt8] { withUnsafeBytes(of: v.littleEndian) { Array($0) } }
@@ -92,13 +95,22 @@ fileprivate func word(_ b: [UInt8], _ at: Int) -> UInt32 {
 }
 fileprivate func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
 
+private func isSourceBuild(_ bytes: [UInt8]) -> Bool {
+    bytes.count >= 12 && word(bytes, 0) == AGENT_SOURCE && word(bytes, 8) == 30 // SOURCE_BUILD
+}
+
+struct QueuedRequest {
+    let bytes: [UInt8]
+    var buildRefusal: Int64
+}
+
 // A connection: its records waiting for their turn, and what goes back to
 // it, written by a thread of its own so that a client that is slow to read
 // never stops the reading of the guest.
 final class AgentClient {
     let fd: Int32
     let number: Int
-    var inbox: [[UInt8]] = [] // whole records, under the port's lock
+    var inbox: [QueuedRequest] = [] // whole records, under the port's lock
     var gone = false // its end, or cut off: nothing more is sent to it (under the port's lock)
     var waitNoted: UInt64 = 0 // since when it waits for its turn untold, 0 while it does not (under the port's lock)
     let outLock = NSCondition()
@@ -173,12 +185,30 @@ struct AgentTurn {
     let extends: UInt64 // each record of the answer moves the deadline this far on; 0: it does not
     var marker: UInt64 = 0 // a resync PING's eight bytes
     var ping: [UInt8] = [] // a client's PING's eight bytes, which its PONG carries back
+    var building = false
     var rowsEnd: UInt64 = 0 // a ROWS's first row and its count, added
 }
 
+// One open of the guest's agent device. Shutdown wakes partial reads and
+// writes; their FileHandles live until the last user of this stream returns.
+final class AgentStream {
+    let host, guest: FileHandle
+    init() {
+        var fds = [Int32](repeating: -1, count: 2)
+        if socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) != 0 { fail("cannot create the agent port") }
+        for fd in fds {
+            if fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 { fail("cannot protect the agent port descriptor") }
+        }
+        host = FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)
+        guest = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
+    }
+    var attachment: VZSerialPortAttachment {
+        VZFileHandleSerialPortAttachment(fileHandleForReading: guest, fileHandleForWriting: guest)
+    }
+}
+
 final class AgentPort {
-    let toGuest = Pipe()
-    let fromGuest = Pipe()
+    private(set) var stream = AgentStream()
     let lock = NSCondition() // guards everything below; broadcast when a turn may begin
     var clients: [AgentClient] = []
     var numbered = 0
@@ -193,6 +223,8 @@ final class AgentPort {
     var runOut: [UInt8]? = nil // the id of the RUN_ASKED the runner was given and has sent no RAN for
     var own: [[UInt8]] = [] // vzrun's own records for the guest, a RAN, first in the round
     var markers: UInt64 = 0
+    var pendingMarker: UInt64 = 0 // only the latest resync PING needs sending
+    private var guestOpen = false
     var closing = false // halt or end: nothing more is taken or answered
     var dropped = 0 // bytes from the guest that no client was there for
     var lateCount = 0 // requests given up for their time
@@ -257,7 +289,7 @@ final class AgentPort {
             }
         }.start()
         Thread { [self] in scheduler() }.start()
-        Thread { [self] in guestReader() }.start()
+        Thread { [self, stream] in guestReader(stream) }.start()
         Thread { [self] in noter() }.start()
     }
 
@@ -313,7 +345,19 @@ final class AgentPort {
                 lock.unlock()
                 break
             }
-            c.inbox.append(header + payload)
+            let bytes = header + payload
+            var refusal: Int64 = 0
+            if isSourceBuild(bytes) {
+                if !guestOpen { refusal = SYS_E_CLOSED }
+                else if turn?.building == true || clients.contains(where: { client in
+                    client.inbox.contains { $0.buildRefusal == 0 && isSourceBuild($0.bytes) }
+                }) { refusal = SYS_E_BUSY }
+            }
+            if refusal != 0 && c.inbox.isEmpty && turn?.client !== c {
+                refuseSource(c, refusal)
+            } else {
+                c.inbox.append(QueuedRequest(bytes: bytes, buildRefusal: refusal))
+            }
             lock.broadcast()
             lock.unlock()
         }
@@ -331,6 +375,49 @@ final class AgentPort {
         lock.broadcast()
         lock.unlock()
         c.ended() // the writer writes what waits, and ends
+    }
+
+    func guestPort(open: Bool) {
+        lock.lock()
+        guestOpen = open
+        if !open {
+            let old = stream
+            stream = AgentStream()
+            shutdown(old.host.fileDescriptor, SHUT_RDWR)
+            Thread { [self, stream] in guestReader(stream) }.start()
+            for c in clients {
+                for i in c.inbox.indices where isSourceBuild(c.inbox[i].bytes) {
+                    c.inbox[i].buildRefusal = SYS_E_CLOSED
+                }
+            }
+            // A reply on the discarded stream can never finish its turn.
+            // A source request has its own closed status. Other clients
+            // get a bridge error: only the guest can attest the outcome.
+            holder = nil
+            shotOwner = nil
+            if !closing {
+                if let t = turn, let c = t.client, !c.gone {
+                    if t.type == AGENT_SOURCE {
+                        refuseSource(c, SYS_E_CLOSED)
+                    } else {
+                        let error = le32(t.type) + le32(0) + le32(AGENT_E_CLOSED) + le32(0)
+                        if !c.give(record(AGENT_ERROR, error)) { cutOff(c) }
+                    }
+                }
+                resync()
+            }
+        } else if let t = turn, t.marker != 0 {
+            // The closed port may have dropped the previous marker.
+            resync()
+        }
+        lock.broadcast()
+        lock.unlock()
+    }
+
+    private func refuseSource(_ c: AgentClient, _ status: Int64) {
+        if !c.give(record(AGENT_DONE, le32(AGENT_SOURCE) + le32(0) + le64(UInt64(bitPattern: status)))) {
+            cutOff(c)
+        }
     }
 
     // RUNNER, which vzrun answers and the gateway never sees: the client is
@@ -385,12 +472,13 @@ final class AgentPort {
     func scheduler() {
         while true { // Bound: the run
             lock.lock()
-            var next: (client: AgentClient?, bytes: [UInt8])? = nil
-            while next == nil { // Bound: each wait ends at a record, a deadline or a hold's end
+            var next: (client: AgentClient?, request: QueuedRequest)? = nil
+            while next == nil { // each wait ends at a request, a marker or a deadline
                 if closing {
                     lock.unlock()
                     return
                 }
+                if pendingMarker != 0 { break }
                 let n = now() // one sample: a second one past the deadline would make the difference wrap
                 if var t = turn {
                     let left = t.deadline > n ? t.deadline - n : 0
@@ -411,7 +499,22 @@ final class AgentPort {
                     }
                 }
             }
-            let bytes = next!.bytes
+            if pendingMarker != 0 {
+                let marker = pendingMarker
+                pendingMarker = 0
+                let current = stream
+                lock.unlock()
+                send(record(AGENT_PING, le64(marker)), current)
+                continue
+            }
+            let bytes = next!.request.bytes
+            let refusal = isSourceBuild(bytes) && !guestOpen ? SYS_E_CLOSED : next!.request.buildRefusal
+            if refusal != 0, let c = next!.client {
+                refuseSource(c, refusal)
+                lock.broadcast()
+                lock.unlock()
+                continue
+            }
             let type = word(bytes, 0)
             if type == AGENT_ROWS, let c = next!.client, c !== shotOwner {
                 // another client's SHOT replaced the picture this one took (above)
@@ -424,24 +527,26 @@ final class AgentPort {
             if type == AGENT_SHOT { shotOwner = next!.client }
             let l = AgentPort.limits(type)
             turn = AgentTurn(client: next!.client, type: type, deadline: now() + l.first, extends: l.extends)
+            turn!.building = isSourceBuild(bytes)
             if type == AGENT_PING { turn!.ping = Array(bytes[8...]) }
             if type == AGENT_ROWS && bytes.count == 16 { turn!.rowsEnd = UInt64(word(bytes, 8)) + UInt64(word(bytes, 12)) }
             if next!.client != nil && type == AGENT_HALT && bytes.count == 8 { haltPassed = true }
             if type == AGENT_RAN && bytes.count >= 12 && runOut == Array(bytes[8..<12]) { runOut = nil } // the run out is answered
             lock.broadcast() // a reader that waited for room in its queue
+            let current = stream
             lock.unlock()
-            send(bytes)
+            send(bytes, current)
         }
     }
 
     // The next request, taken from its queue, or nil; under the lock.
-    func pick() -> (client: AgentClient?, bytes: [UInt8])? {
-        if !own.isEmpty { return (nil, own.removeFirst()) }
+    func pick() -> (client: AgentClient?, request: QueuedRequest)? {
+        if !own.isEmpty { return (nil, QueuedRequest(bytes: own.removeFirst(), buildRefusal: 0)) }
         if let h = holder {
             if h.gone || now() >= holdEnd {
                 holder = nil
             } else if let first = h.inbox.first {
-                if word(first, 0) != AGENT_ROWS { holder = nil } // the hold ends; the record is served all the same
+                if word(first.bytes, 0) != AGENT_ROWS { holder = nil } // the hold ends; the record is served all the same
                 return (h, h.inbox.removeFirst())
             } else if now() < holdUntil {
                 return nil
@@ -482,51 +587,58 @@ final class AgentPort {
         resync()
     }
 
-    // A PING of vzrun's own, as the turn: under the lock, its bytes sent at
-    // once, which the scheduler never does while a turn is set.
+    // Reserve the next turn for a PING. The single scheduler writes it after
+    // the old request, even when the guest closes and reopens between them.
     func resync() {
         markers += 1
         let marker = 0x7a72_756e_0000_0000 | markers // "vzrun"'s bytes and a count
         turn = AgentTurn(client: nil, type: AGENT_PING, deadline: now() + AgentPort.resyncSeconds * 1_000_000_000, extends: 0, marker: marker)
-        let bytes = record(AGENT_PING, le64(marker))
-        DispatchQueue.global().async { [self] in send(bytes) }
+        pendingMarker = marker
+        lock.broadcast()
     }
 
-    func send(_ bytes: [UInt8]) {
+    func send(_ bytes: [UInt8], _ current: AgentStream) {
         writing.lock()
         defer { writing.unlock() }
-        if !PortBridge.writeAll(toGuest.fileHandleForWriting.fileDescriptor, bytes, bytes.count) {
-            fail("the agent port's pipe is closed")
+        if !PortBridge.writeAll(current.host.fileDescriptor, bytes, bytes.count) {
+            checkClosed(current)
         }
+    }
+
+    private func checkClosed(_ closed: AgentStream) {
+        lock.lock()
+        defer { lock.unlock() }
+        if closed === stream && !closing { fail("the agent port's stream is closed") }
     }
 
     // ---- The guest's records ----
 
     // The guest's bytes as records, each to whom it is for.
-    func guestReader() {
-        let fd = fromGuest.fileHandleForReading.fileDescriptor
+    func guestReader(_ current: AgentStream) {
+        let fd = current.host.fileDescriptor
         var header = [UInt8](repeating: 0, count: 8)
         while true { // Bound: the run
-            if !readAll(fd, &header, 8) { fail("the agent port's pipe is closed") }
+            if !readAll(fd, &header, 8) { break }
             let type = word(header, 0), size = Int(word(header, 4))
             if size > AGENT_RECORD_MAX { // the gateway sends none; its bytes are passed over
                 FileHandle.standardError.write("vzrun: agent: a record of \(size) bytes from the guest, passed over\n".data(using: .utf8)!)
-                if !skip(fd, size) { fail("the agent port's pipe is closed") }
+                if !skip(fd, size) { break }
                 lock.lock()
                 dropped += 8 + size
                 lock.unlock()
                 continue
             }
             var payload = [UInt8](repeating: 0, count: size)
-            if size > 0 && !readAll(fd, &payload, size) { fail("the agent port's pipe is closed") }
-            route(type, header + payload)
+            if size > 0 && !readAll(fd, &payload, size) { break }
+            route(type, header + payload, current)
         }
+        checkClosed(current)
     }
 
-    func route(_ type: UInt32, _ bytes: [UInt8]) {
+    func route(_ type: UInt32, _ bytes: [UInt8], _ current: AgentStream) {
         lock.lock()
         defer { lock.unlock() }
-        if closing {
+        if closing || current !== stream {
             dropped += bytes.count
             return
         }
@@ -641,10 +753,12 @@ final class AgentPort {
         lock.lock()
         closing = true
         for c in clients { shutdown(c.fd, SHUT_RDWR) }
+        pendingMarker = 0
         turn = AgentTurn(client: nil, type: AGENT_HALT, deadline: UInt64.max, extends: 0)
         lock.broadcast()
+        let current = stream
         lock.unlock()
-        send(record(AGENT_HALT, []))
+        send(record(AGENT_HALT, []), current)
     }
 
     // The run is over and nobody asked the guest for it (standaloneRelease):

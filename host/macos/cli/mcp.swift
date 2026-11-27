@@ -93,9 +93,9 @@ func noteExited(_ instance: Instance, _ x: Exited) {
 
 // ---- The connections ---------------------------------------------------------
 
-func connection(_ name: String) throws -> Connection {
+func connection(_ name: String, probe: Bool = true) throws -> Connection {
     if let c = held[name] { return c }
-    let c = try connect(try Instance(name))
+    let c = try connect(try Instance(name), probe: probe)
     held[name] = c
     return c
 }
@@ -156,7 +156,7 @@ let pathsAre = standalone ? "relative to the directory garden mcp was started in
 let tools: [Tool] = [
     Tool(name: "garden_boot",
          description: (standalone
-                 ? "This Garden.app runs by itself: call this with no arguments, and the app is opened as a double click opens it, on the disk of its profile; binaries and options are refused. What follows is a repository's. "
+                 ? "This Garden.app opens on its profile disk. Its only boot option is buildport, which defaults to true. The following binary and display options apply to a repository. "
                  : "")
              + "Boot an instance of Garden through vzrun and wait for its gateway's first pong. binaries are the cells, "
              + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make); gateway is "
@@ -173,6 +173,7 @@ let tools: [Tool] = [
              + "the instance boots the root that its boot space holds as current (garden_stage, garden_activate), or the one "
              + "system names; without gateway, compositor, gpu and home, which then come from the root.",
          properties: ["binaries": strings("the binaries, in cell order; none boots the boot space"),
+                      "buildport": prop("boolean", "false boots without the compiler device for a root using another supervisor"),
                       "system": prop("string", "with no binaries: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
@@ -428,6 +429,7 @@ let tools: [Tool] = [
              + "clone of the instance's store image, booted from the boot space with system set to the root. End it with "
              + "garden_halt of <instance>-try.",
          properties: ["root": prop("string", "the root's hash"), "offscreen": prop("boolean", "no window; false by default"),
+                      "buildport": prop("boolean", "false boots without the compiler device for a root using another supervisor"),
                       "background": prop("boolean", "the window without the keyboard; false by default")],
          required: ["root"], readOnly: false),
     Tool(name: "garden_activate",
@@ -1046,6 +1048,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let binaries = try a.strings("binaries") ?? []
         var spec = BootSpec()
         spec.binaries = binaries
+        spec.buildPort = try a.bool("buildport") ?? true
         let gateway = try a.int("gateway")
         if !binaries.isEmpty && gateway == nil { throw RPCError(-32602, "gateway: the cell that serves this port") }
         if let root = try a.string("system") { spec.options.append("system=" + root) }
@@ -1184,7 +1187,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let plan = try sourcePlan(op, try a.strings("args") ?? [], text: { Array((text ?? "").utf8) }) else {
             throw RPCError(-32602, "args: \(op)'s words, " + (sourceForms.first { $0.op == op }?.words ?? "none"))
         }
-        let c = try connection(try a.instance)
+        let c = try connection(try a.instance, probe: op != "build")
         var out: [UInt8] = []
         var err: [UInt8] = []
         let status = try sourceRun(c, plan, out: { out += $0 }, err: { err += $0 })
@@ -1240,6 +1243,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let trial = try Instance(instance.name + "-try")
         var spec = BootSpec()
         spec.options = ["system=" + hashHex(try parseHash(root)[0..<32])]
+        spec.buildPort = try a.bool("buildport") ?? true
         spec.incognito = true
         spec.store = instance.storePath
         spec.service = false // as garden try: the instance's service answers its threads

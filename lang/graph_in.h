@@ -268,6 +268,9 @@ int graph_model_load(struct graph* g, uint32_t n, const uint8_t hash[32]);
  * what every operation that reads does first. With resolve, resolved for
  * the renderers. 0, or the status said. */
 int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve);
+/* After graph_tree_read, a read-only build needs just the unit, checker and
+ * passes. It may overwrite the model and object buffers until graph_end. */
+uint8_t* graph_emit_buffer(struct graph* g, size_t bytes);
 /* g->m, edited, read as a tree: refused, with nothing changed, when its
  * text does not parse or its names are not a table, which the parser and
  * the checker said; then, with resolve, resolved for the renderers, which

@@ -1022,6 +1022,11 @@ sequenceDiagram
 
 ## 10) Building
 
+On a trusted Mac boot, `garden src build <program> [<where>]` builds from
+the instance's graph and prints a local binary path named by SHA-256.
+The default revision is `main`. The init-driven cache and start in the
+diagram below are the remaining G2 design. [Explicit build and wire format](source-build.md)
+
 ```mermaid
 sequenceDiagram
   participant I as init

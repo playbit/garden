@@ -129,8 +129,10 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
         case "incognito=1": spec.incognito = true
         case "display=1": break // the default
         case "service=0": spec.service = false
+        case "buildport=0": spec.buildPort = false
         default:
             for word in ["offscreen=", "background=", "incognito="] where a.hasPrefix(word) { throw Failure("\(a): \(word)1 or nothing") }
+            if a.hasPrefix("buildport=") { throw Failure("use buildport=0 to boot without the compiler") }
             if a.hasPrefix("service=") { throw Failure("\(a): service=0, which leaves the agent service out, or nothing") }
             // vzrun's word and run.sh's, which sv would take and ignore.
             if a.hasPrefix("fullscreen=") { throw Failure("\(a): garden boot has no fullscreen=; the window's green button makes it so") }
@@ -358,7 +360,10 @@ func srcCommand(_ instance: Instance) -> Never {
         guard let plan = try sourcePlan(op, Array(rest.dropFirst()), text: { [UInt8](FileHandle.standardInput.readDataToEndOfFile()) }) else {
             refuse("usage: " + sourceForm(op))
         }
-        let c = try connect(instance)
+        if op == "build" {
+            exitedHandler = { _, x in FileHandle.standardError.write(Data(("garden: " + x.line + "\n").utf8)) }
+        }
+        let c = try connect(instance, probe: op != "build")
         let status = try sourceRun(c, plan, out: { FileHandle.standardOutput.write(Data($0)) }, err: { FileHandle.standardError.write(Data($0)) })
         close(c.fd)
         if status < 0 { refuse(sourceRefusal(c, status)) }

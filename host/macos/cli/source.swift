@@ -18,7 +18,7 @@ let sourceForms: [(op: String, words: String)] = [
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
     ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
     ("hash", "<where> <name>"), ("log", "<where>"), ("diff", "<where> <where>"),
-    ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
+    ("build", "<program> [<where>]"), ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
     ("publish", "<source-hash>"), ("add", "<source-hash>"), ("status", "<source-hash>"),
     ("drop", "<source-hash>"), ("collect", ""),
 ]
@@ -68,6 +68,8 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
         let hash = try parseHash(w[0])
         let kinds = ["publish": SOURCE_PUBLISH, "add": SOURCE_ADD, "status": SOURCE_STATUS, "drop": SOURCE_DROP]
         return .request(SourceRequest(kind: kinds[op]!, at: hashHex(hash[...])))
+    case "build" where w.count == 1 || w.count == 2:
+        return .request(SourceRequest(kind: SOURCE_BUILD, at: w.count == 2 ? w[1] : "main", name: w[0]))
     case "collect" where w.isEmpty: return .request(SourceRequest(kind: SOURCE_COLLECT))
     case "open" where w.count == 2: return .request(SourceRequest(kind: SOURCE_OPEN, session: w[1], at: w[0]))
     case "sessions" where w.isEmpty: return .request(SourceRequest(kind: SOURCE_SESSIONS))
@@ -121,6 +123,23 @@ func sourceColumns(_ word: String) throws -> UInt32 {
 // the loop's own lines, each "garden: " and a line feed.
 func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     switch plan {
+    case .request(let q) where q.kind == SOURCE_BUILD:
+        var bytes = Data()
+        var overflow = false
+        let status = try sourceRequest(c, q, out: { part in
+            if part.count > BINARY_MAX - bytes.count { overflow = true }
+            else { bytes.append(contentsOf: part) }
+        }, err: err)
+        if status == SYS_E_BUSY { throw Failure("a source build is already in progress") }
+        guard status == 0 else { return status }
+        guard !overflow && !bytes.isEmpty else { throw Failure("invalid source build size") }
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let dir = URL(fileURLWithPath: home).appendingPathComponent("source", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent(hash + ".bin")
+        try bytes.write(to: file, options: .atomic)
+        out(Array((file.path + "\n").utf8))
+        return 0
     case .request(let q): return try sourceRequest(c, q, out: out, err: err)
     case .mirrorImport(let dir, let snapshot):
         return try mirrorImport(c, dir: dir, snapshot: snapshot, out: out, err: err)
