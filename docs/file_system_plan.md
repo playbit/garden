@@ -264,34 +264,14 @@ decoded atlas across cells is a separate graphics change.
 
 ## 4. Implement the offline resolver in G
 
-Use immutable, uniquely identified grouped edits with explicit causal
-context. Start with a complete reference projection so the acceptance
-cases can be read and reproduced. Derive parent placements and their
-fallback edges, direct survivors and necessary bodyless ancestors, then
-sibling names, aliases and backlinks. Bound loops and walk with explicit
-worklists. Exercise the same G resolver used by the service from a test
-program. Keep any host oracle independent of the optimized algorithm.
-Introduce incremental projection only where measurements justify it.
-[Offline facts](file_system.md#5-offline-facts-and-the-visible-namespace) ·
-[Observed deletion](file_system.md#7-observed-recursive-deletion)
-
-| Fixture | Required outcome |
-| --- | --- |
-| Offline creates of `report.pdf` | Preserve both IDs and blobs. One deterministic winner takes the requested name. Reserve literal conflict names before assigning suffixes. Two authors named Anne, long multibyte names, and a winner moving away converge byte for byte. |
-| A under B and B under A | Resolve to a rooted tree with the specified ID tie-break. Move B to D afterward. A stays where the user saw it. Repeat with three nodes and a move that also changes the basename. |
-| Deletion concurrent with child edit or move | Restore only the needed ancestors without blobs. A moved-in photo retains its body. A moved-out child survives at its new parent. Deleting or moving the last survivor away removes the provisional ancestor. |
-| Deletion concurrent with a direct write to the parent | Restore the same parent ID with the writer's new blob and zero untouched children. Edit both parent and child and recover both new blobs. A deletion observing both edits wins over both. |
-| Mixed conflicts | Recreate the deleted name under a fresh ID. The recovered children keep the original parent ID. Combine a parent cycle with a delete, an alias with a concurrent child, and two concurrent writes to one ID. |
-
-Generate small legal histories on two and three replicas. Deliver all
-small permutations, duplicates, delayed dependencies and batched edits.
-Assert one physical path per live identity, unique sibling names,
-agreement between lookup and listing, scope-limited backlink equivalence,
-and identical output from equal facts. Replica-local generation counters
-may differ. Include two independent observed deletes, a replayed old birth
-and a later edit to a restored bodyless parent. Projection alone must
-produce no outbound edits. Measure retained history and work per merge for
-repeated moves between the same parents and for many distinct parents.
+The in-memory [reference projection](file_system.md#5-offline-facts-and-the-visible-namespace)
+and [Garden fixtures](../src/tests/fsresolver.g) implement this step. Run the
+[namespace test](running.md#tests-by-subsystem) to reproduce observed deletes,
+fallback placements, conflict names, causal delivery, and backlink lookup.
+The next integration feeds complete local publications to this resolver
+and publishes rows, concurrent content heads and derived indexes together.
+Persistent encoding, authenticated peer admission and crash recovery belong
+to that integration.
 
 ## 5. Sync two Garden instances and recover
 
@@ -306,8 +286,11 @@ must fetch the verified bytes or return `Unavailable`.
 [Tree diff](kvt.md#4-diff-and-merge) · [Peer sessions](kvts.md) ·
 [Source transfer precedent](source-pack.md)
 
-**Accept** two isolated stores, a partition, edits from the fixture table,
-reconnection in both orders and a reboot of both instances. Compare the
+**Accept** two isolated stores, a partition, reconnection in both orders
+and a reboot of both instances. Replay the [observed deletion](../src/tests/fsresolver/deletion.g),
+[name collision and parent cycle](../src/tests/fsresolver/placement.g),
+[alias and backlink](../src/tests/fsresolver/aliases.g), and
+[mixed concurrent edit](../src/tests/fsresolver/histories.g) fixtures. Compare the
 complete visible namespaces, including indexes. Interrupt receipt midway
 through a subtree copy or recursive delete, after the group's final record,
 during projection, and after durable publication but before acknowledgment.

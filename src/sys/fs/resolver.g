@@ -1,0 +1,485 @@
+-- In-memory reference model of one filesystem. The caller supplies one complete
+-- authorized publication at a time. File and filesystem numbers are local to
+-- this model; blob strings are opaque descriptor identities.
+type Stamp = rec clock u64, replica u64, seq u64
+
+type File = rec fs int, id int
+type Value = rec stamp Stamp, bytes str
+type Alias = rec stamp Stamp, target File
+type Fields = rec body Value, kind Value, alias Alias
+type Op = enum u32 Birth#0 | Change#1 | Move#2 | Fallback#3 | Delete#4
+
+-- Direct facts carry their author's selected base with just changed fields
+-- restamped. A fallback only changes an edge's rank. Origin names the edit
+-- whose author and captured label requested its basename.
+type Fact = rec
+  op Op,
+  id int,
+  fields Fields,
+  parent int,
+  name str,
+  rank u64,
+  origin Stamp
+
+type Edit = rec
+  stamp Stamp,
+  fs int,
+  author u64,
+  label str,
+  context slice Stamp
+
+type Group = rec edit Edit, start int, count int
+
+type Edge = rec
+  child int,
+  parent int,
+  name str,
+  rank u64,
+  stamp Stamp,
+  origin Stamp
+
+type Row = rec
+  file File,
+  parent int,
+  name str,
+  fields Fields,
+  children bool,
+  active bool,
+  maxrank u64,
+  fallback bool,
+  requested str,
+  origin Stamp
+
+type Head = rec id int, body Value
+
+type Work = rec
+  facts int,
+  edges int,
+  comparisons int,
+  rejected int
+
+fn same a Stamp, b Stamp -> bool = a.clock == b.clock && a.replica == b.replica && a.seq == b.seq
+fn later a Stamp, b Stamp -> bool = a.clock > b.clock || a.clock == b.clock && (a.replica > b.replica || a.replica == b.replica && a.seq > b.seq)
+
+fn equal a str, b str -> bool = {
+  if a.len != b.len then return false
+  for i in 0..a.len { if a[i] != b[i] then return false }
+  true
+}
+
+fn samefile a File, b File -> bool = a.fs == b.fs && a.id == b.id
+fn validtarget target File -> bool = target.fs == 0 && target.id == 0 || target.fs > 0 && target.id > 0
+fn samevalue a Value, b Value -> bool = same a.stamp b.stamp && equal a.bytes b.bytes
+fn samealias a Alias, b Alias -> bool = same a.stamp b.stamp && samefile a.target b.target
+fn samefields a Fields, b Fields -> bool = samevalue a.body b.body && samevalue a.kind b.kind && samealias a.alias b.alias
+fn samefact a Fact, b Fact -> bool = a.op == b.op && a.id == b.id && samefields a.fields b.fields && a.parent == b.parent && equal a.name b.name && a.rank == b.rank && same a.origin b.origin
+
+fn includes ctx slice Stamp, stamp Stamp -> bool = {
+  for v in ctx { if same v stamp then return true }
+  false
+}
+
+fn observed edit Edit, stamp Stamp -> bool = same edit.stamp stamp || includes edit.context stamp
+
+-- This boundary takes already authorized facts. Reject a missing witness,
+-- an empty metadata edit, or two effects competing for the same identity
+-- inside one publication before extending either log.
+fn valid edit Edit, f Fact -> bool = {
+  if f.id <= 0 || f.id == 1 && f.op != Change then return false
+  let s = f.fields
+  if !validtarget s.alias.target || !names.utf8 s.kind.bytes then return false
+  if !observed edit s.body.stamp && !samevalue s.body Value { } then return false
+  if !observed edit s.kind.stamp && !samevalue s.kind Value { } then return false
+  if !observed edit s.alias.stamp && !samealias s.alias Alias { } then return false
+  let location = f.parent > 0 && f.parent != f.id && f.rank > 0 && names.component f.name
+  let unplaced = f.parent == 0 && f.name.len == 0 && f.rank == 0 && same f.origin Stamp { }
+  let body = same s.body.stamp edit.stamp
+  let kind = same s.kind.stamp edit.stamp
+  let alias = same s.alias.stamp edit.stamp
+  match f.op {
+    Birth => location && f.rank == 1 && same f.origin edit.stamp
+    Move => location && same f.origin edit.stamp && !body && !kind && !alias
+    Change => unplaced && (body || kind || alias) && (!body || s.body.bytes.len > 0) && (!alias || !body && !kind)
+    Fallback => location && includes edit.context f.origin && samefields s Fields { }
+    Delete => unplaced && samefields s Fields { }
+  }
+}
+
+-- Append once, or reject an incompatible identity without changing history.
+-- Context is an exact set, ordered by stamp. Clocks must exceed all inputs.
+fn receive groups ref buffer Group, facts ref buffer Fact, edit Edit, changes view Fact -> bool = {
+  if edit.fs <= 0 || edit.stamp.clock == 0 || edit.stamp.seq == 0 || changes.len == 0 || !names.utf8 edit.label then return false
+  var prior = Stamp { }
+  for dep in edit.context {
+    if dep.clock == 0 || dep.clock >= edit.stamp.clock || !later dep prior then return false
+    prior = dep
+  }
+  for g in groups {
+    if g.edit.fs != edit.fs then return false
+    if g.edit.stamp.replica != edit.stamp.replica || g.edit.stamp.seq != edit.stamp.seq then continue
+    if !same g.edit.stamp edit.stamp || g.edit.author != edit.author || !equal g.edit.label edit.label || g.count != changes.len || g.edit.context.len != edit.context.len then return false
+    for i in 0..g.count { if !samefact facts[g.start + i] changes[i] then return false }
+    for i in 0..edit.context.len { if !same g.edit.context[i] edit.context[i] then return false }
+    return true
+  }
+  for i in 0..changes.len {
+    if !valid edit changes[i] then return false
+    for j in 0..i { if changes[i].id == changes[j].id then return false }
+  }
+  let start = facts.len
+  for f in changes { push facts f }
+  push groups Group { edit, start, changes.len }
+  true
+}
+
+fn groupof groups view Group, stamp Stamp -> int = {
+  for i in 0..groups.len { if same groups[i].edit.stamp stamp then return i }
+  -1
+}
+
+-- Inherited values must match the author's selected fields, including a
+-- provisional ancestor's absent body. Only changed metadata gets a new stamp.
+fn witnesses base Fields, input Fields, stamp Stamp -> bool = {
+  if !same input.body.stamp stamp && !samevalue base.body input.body then return false
+  if same input.kind.stamp stamp then {
+    if equal base.kind.bytes input.kind.bytes then return false
+  } else if !samevalue base.kind input.kind then return false
+  if same input.alias.stamp stamp then return !samefile base.alias.target input.alias.target
+  samealias base.alias input.alias
+}
+
+-- Follow the group's proposed placements to their physical root, including
+-- births in the same publication. An unknown parent or an entirely new cycle
+-- rejects the group before it can poison an independent rooted snapshot.
+fn rootedchange rows view Row, changes view Fact, fs int, id int -> bool = {
+  var parent = id
+  for depth in 0..rows.len + changes.len {
+    if parent == 1 then return true
+    var placed = false
+    for f in changes {
+      if f.id != parent then continue
+      if f.op == Delete then return false
+      if f.op != Change then {
+        parent = f.parent
+        placed = true
+      }
+      break
+    }
+    if placed then continue
+    let i = rowof rows File { fs, parent }
+    if i < 0 then return false
+    parent = rows[i].parent
+  }
+  false
+}
+
+fn effect changes view Fact, id int -> int = {
+  for i in 0..changes.len { if changes[i].id == id then return i }
+  -1
+}
+
+-- A move may put a file under a chain born in the same group. Its old and
+-- new paths reaffirm only the fallback bindings the author traversed.
+fn fallbacks rows view Row, changes view Fact, fs int -> bool = {
+  for ancestor in rows {
+    if !ancestor.fallback then continue
+    var needed = false
+    for m in changes {
+      if m.op != Move then continue
+      let old = rows[rowof rows File { fs, m.id }].parent
+      var dest = m.parent
+      for depth in 0..changes.len {
+        let k = effect changes dest
+        if k < 0 || changes[k].op != Birth then break
+        dest = changes[k].parent
+      }
+      if index.below rows File { fs, old } ancestor.file || index.below rows File { fs, dest } ancestor.file then needed = true
+    }
+    let k = effect changes ancestor.file.id
+    if k >= 0 && changes[k].op == Move then continue
+    if needed != (k >= 0 && changes[k].op == Fallback) then return false
+  }
+  true
+}
+
+fn validbase rows view Row, changes view Fact, edit Edit -> bool = {
+  for f in changes {
+    let i = rowof rows File { edit.fs, f.id }
+    if f.op != Birth && i < 0 then return false
+    match f.op {
+      Birth => { if i >= 0 || !witnesses Fields { } f.fields edit.stamp then return false }
+      Change => {
+        let r = rows[i]
+        if !witnesses r.fields f.fields edit.stamp then return false
+        let aliaschanged = same f.fields.alias.stamp edit.stamp
+        if r.active && !aliaschanged then return false
+        if aliaschanged && f.fields.alias.target.id > 0 then {
+          if r.children then return false
+          for peer in changes { if peer.parent == f.id then return false }
+        }
+      }
+      Move => {
+        let r = rows[i]
+        if !samefields r.fields f.fields || f.parent == r.parent && equal f.name r.name then return false
+      }
+      Fallback => {
+        let r = rows[i]
+        if !r.fallback || f.parent != r.parent || !equal f.name r.requested || !same f.origin r.origin then return false
+      }
+      Delete => {
+        for child in rows {
+          if child.parent != f.id then continue
+          let k = effect changes child.file.id
+          if k < 0 || changes[k].op != Delete then return false
+        }
+      }
+    }
+    if f.op == Change || f.op == Delete then continue
+    if f.op != Birth && (rows[i].maxrank == 0xFFFFFFFFFFFFFFFF || f.rank != rows[i].maxrank + 1) then return false
+    let parent = rowof rows File { edit.fs, f.parent }
+    if parent >= 0 && rows[parent].active then {
+      let k = effect changes f.parent
+      if k < 0 || changes[k].op != Change || changes[k].fields.alias.target.id != 0 then return false
+    }
+    if !rootedchange rows changes edit.fs f.id then return false
+  }
+  fallbacks rows changes edit.fs
+}
+
+type Admission = enum u32 Pending#0 | Ready#1 | Rejected#2
+
+fn admission groups view Group, facts view Fact, status view Admission, g Group, work ref Work -> Admission = {
+  for dep in g.edit.context {
+    let j = groupof groups dep
+    if j < 0 || status[j] == Pending then return Pending
+    if status[j] == Rejected then return Rejected
+    for ancestor in groups[j].edit.context {
+      if !includes g.edit.context ancestor then return Rejected
+    }
+  }
+  var context = buffer Admission
+  for observed in groups {
+    push context (if includes g.edit.context observed.edit.stamp then Ready else Pending)
+  }
+  for k in g.start..g.start + g.count {
+    if facts[k].op != Birth then continue
+    for j in 0..groups.len {
+      if context[j] != Ready then continue
+      for n in groups[j].start..groups[j].start + groups[j].count {
+        if facts[n].op == Birth && facts[n].id == facts[k].id then return Rejected
+      }
+    }
+  }
+  var base = buffer Row
+  var heads = buffer Head
+  if !snapshot g.edit.fs groups facts context base heads work then return Rejected
+  if validbase base facts[g.start..g.start + g.count] g.edit then Ready else Rejected
+}
+
+-- A bad base witness rejects the whole group and any group that depends on
+-- it. Unrelated complete groups remain publishable. Delivery can leave
+-- either group or its prerequisites in transit across a projection.
+fn admitted groups view Group, facts view Fact, status view Admission, work ref Work = {
+  for pass in 0..groups.len {
+    var changed = false
+    for i in 0..groups.len {
+      if status[i] != Pending then continue
+      let next = admission groups facts status groups[i] work
+      if next != Pending then {
+        status[i] = next
+        changed = true
+        if next == Rejected then work.rejected = work.rejected + 1
+      }
+    }
+    if !changed then break
+  }
+}
+
+fn rowof rows view Row, file File -> int = {
+  for i in 0..rows.len { if samefile rows[i].file file then return i }
+  -1
+}
+
+fn mergefields into ref Fields, f Fields = {
+  if later f.body.stamp into.body.stamp then into.body = f.body
+  if later f.kind.stamp into.kind.stamp then into.kind = f.kind
+  if later f.alias.stamp into.alias.stamp then into.alias = f.alias
+}
+
+fn covered groups view Group, facts view Fact, status view Admission, id int, stamp Stamp -> bool = {
+  for j in 0..groups.len {
+    let g = groups[j]
+    if status[j] != Ready || !includes g.edit.context stamp then continue
+    for k in g.start..g.start + g.count {
+      if facts[k].op == Delete && facts[k].id == id then return true
+    }
+  }
+  false
+}
+
+-- One candidate per distinct parent; idempotent even when the best fallback
+-- and the direct request were learned on different replicas.
+fn addedge edges ref buffer Edge, e Edge, work ref Work = {
+  for i in 0..edges.len {
+    work.comparisons = work.comparisons + 1
+    let old = edges[i]
+    if old.child != e.child || old.parent != e.parent then continue
+    if e.rank > old.rank || e.rank == old.rank && later e.stamp old.stamp then edges[i] = e
+    return
+  }
+  push edges e
+}
+
+fn preferred a Edge, b Edge -> bool = a.rank > b.rank || a.rank == b.rank && (a.parent < b.parent || a.parent == b.parent && a.child < b.child)
+
+-- Grow the rooted component along preferred edges first. Only break a
+-- remaining cycle after exhausting every such path to the permanent root.
+fn parents rows view Row, edges view Edge, work ref Work -> bool = {
+  var choice = buffer int
+  var rooted = buffer bool
+  for r in rows {
+    push choice (-1)
+    push rooted false
+  }
+  rooted[0] = true
+  for i in 1..rows.len {
+    for k in 0..edges.len {
+      work.comparisons = work.comparisons + 1
+      if edges[k].child == rows[i].file.id && (choice[i] < 0 || preferred edges[k] edges[choice[i]]) then choice[i] = k
+    }
+    if choice[i] < 0 then return false
+  }
+  for pass in 1..rows.len {
+    var changed = false
+    for i in 1..rows.len {
+      if rooted[i] then continue
+      let p = rowof rows File { rows[0].file.fs, edges[choice[i]].parent }
+      if p >= 0 && rooted[p] then {
+        rooted[i] = true
+        changed = true
+      }
+    }
+    if !changed then break
+  }
+  for pass in 1..rows.len {
+    var best = -1
+    var child = -1
+    for k in 0..edges.len {
+      work.comparisons = work.comparisons + 1
+      let e = edges[k]
+      let i = rowof rows File { rows[0].file.fs, e.child }
+      let p = rowof rows File { rows[0].file.fs, e.parent }
+      if i > 0 && !rooted[i] && p >= 0 && rooted[p] && (best < 0 || preferred e edges[best]) then {
+        best = k
+        child = i
+      }
+    }
+    if best < 0 then break
+    rows[child].fallback = choice[child] != best
+    choice[child] = best
+    rooted[child] = true
+  }
+  for i in 1..rows.len {
+    if !rooted[i] then return false
+    let edge = edges[choice[i]]
+    rows[i].parent = edge.parent
+    rows[i].name = edge.name
+    rows[i].origin = edge.origin
+    rows[i].requested = edge.name
+  }
+  true
+}
+
+-- A selected move base may carry an earlier assignment; only an actual
+-- later body assignment can supersede a concurrent recovery head.
+fn candidate heads ref buffer Head, groups view Group, id int, body Value = {
+  if body.stamp.clock == 0 || body.bytes.len == 0 then return
+  let e = groupof groups body.stamp
+  assert e >= 0
+  for h in heads {
+    if h.id != id then continue
+    let g = groupof groups h.body.stamp
+    if same h.body.stamp body.stamp || includes groups[g].edit.context body.stamp then return
+  }
+  var keep = buffer Head
+  for h in heads { if h.id != id || !includes groups[e].edit.context h.body.stamp then push keep h }
+  push keep Head { id, body }
+  var j = keep.len - 1
+  while j > 0 && (keep[j - 1].id > id || keep[j - 1].id == id && later keep[j - 1].body.stamp body.stamp) {
+    keep[j] = keep[j - 1]
+    j = j - 1
+  }
+  keep[j] = Head { id, body }
+  heads = keep
+}
+
+-- Use the same projection for the author's selected base and for the merged
+-- generation. Admission precedes both; constructing a snapshot never admits
+-- a group recursively.
+fn snapshot fs int, groups view Group, facts view Fact, status view Admission, out ref buffer Row, revisions ref buffer Head, work ref Work -> bool = {
+  var rows = buffer Row
+  var heads = buffer Head
+  var edges = buffer Edge
+  var live = buffer bool
+  push rows Row { file = File { fs, 1 } }
+  push live true
+  for j in 0..groups.len {
+    let g = groups[j]
+    if g.edit.fs != fs then return false
+    if status[j] != Ready then continue
+    for k in g.start..g.start + g.count {
+      let f = facts[k]
+      work.facts = work.facts + 1
+      if f.op == Delete then continue
+      let file = File { fs, f.id }
+      var i = rowof rows file
+      if i < 0 then {
+        i = rows.len
+        push rows Row { file = file }
+        push live false
+      }
+      if f.op == Birth || f.op == Move || f.op == Fallback then {
+        if f.rank > rows[i].maxrank then rows[i].maxrank = f.rank
+        addedge edges Edge { f.id, f.parent, f.name, f.rank, g.edit.stamp, f.origin } work
+      }
+      if f.op == Fallback || covered groups facts status f.id g.edit.stamp then continue
+      live[i] = true
+      mergefields rows[i].fields f.fields
+      candidate heads groups f.id f.fields.body
+    }
+  }
+  work.edges = edges.len
+  if !parents rows edges work then return false
+  for j in 1..rows.len {
+    if !live[j] then continue
+    var i = j
+    for depth in 0..rows.len {
+      if rows[i].parent == 0 then break
+      i = rowof rows File { fs, rows[i].parent }
+      if live[i] then break
+      live[i] = true
+    }
+  }
+  for i in 1..rows.len {
+    if live[i] then rows[rowof rows File { fs, rows[i].parent }].children = true
+  }
+  var visible = buffer Row
+  for i in 0..rows.len {
+    if !live[i] then continue
+    var r = rows[i]
+    r.active = r.fields.alias.target.id > 0 && !r.children
+    push visible r
+  }
+  names.assign visible groups
+  out = visible
+  revisions = heads
+  true
+}
+
+fn project fs int, groups view Group, facts view Fact, out ref buffer Row, revisions ref buffer Head, work ref Work -> bool = {
+  var status = buffer Admission
+  for g in groups { push status Pending }
+  work = Work { }
+  admitted groups facts status work
+  snapshot fs groups facts status out revisions work
+}

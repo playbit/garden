@@ -552,6 +552,35 @@ Keep the following distinctions when implementing that model:
   edit. An ordinary KV last-writer-wins map on `(parent, name)` would lose
   the other file at the first collision. [Garden KV merge](kvt.md#4-diff-and-merge)
 
+The [G reference resolver](../src/sys/fs/resolver.g) projects in-memory
+histories. Supply a complete authorized group to `receive`, then call
+`project` with the retained groups and facts. It selects groups whose exact
+observed sets have arrived. It projects each author's observed history to
+check inherited field values, metadata changes and placement parents.
+Invalid groups and their dependents are excluded and counted in
+`Work.rejected`.
+Independent groups can still publish. The projection returns the visible rows
+and concurrent body heads and emits no edits. File ID 1
+is the model's permanent root. Filesystem numbers and opaque body strings
+stand for identities in the fixtures. These types have no on-disk contract.
+
+| Reference fact | Effect in the author's snapshot |
+|---|---|
+| Birth | Introduces a fresh ID and its initial placement and fields. A copied subtree can carry a stored alias alongside its physical children. |
+| Change | Replaces a body with a descriptor or assigns changed metadata. An inherited field keeps its exact value and stamp. Installing an alias requires a childless entry. |
+| Move | Changes the placement and carries all selected fields with their original stamps. |
+| Fallback | Reaffirms a selected fallback on a move's old or new ancestor path, with its original basename and attribution. It carries no field assignment. |
+| Delete | Covers the observed physical member by ID. The group covers each visible child of every deleted member. |
+
+Move and delete [fact builders](../src/sys/fs/resolver/edit.g) take the
+author's physical snapshot. A move captures selected field versions and
+reaffirms the fallback placements it traverses. A deletion captures
+physical IDs. Build the [backlink index](../src/sys/fs/resolver/index.g)
+from the visible rows of the granted filesystems. The [guest
+fixture](running.md#tests-by-subsystem) exercises this projection. Its
+[move measurements](measurements/fs-offline-resolver.md) count retained
+facts, candidate edges and comparisons.
+
 ### Sibling name collisions
 
 For each effective parent, group visible children by their requested name
