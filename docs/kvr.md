@@ -55,7 +55,7 @@ next boot.
 ```mermaid
 flowchart LR
   subgraph A["Garden a"]
-    O["owner cell: a program<br/>its store live, WRITE"] -- "APPLY batches in a Memory object#59; ACK<br/>(the sync Channel)" --- R["replicator cell<br/>a snapshot of every space's block 0<br/>kvts puller and server"]
+    O["owner cell: a program<br/>its store live, WRITE"] -- "APPLY batches in a Memory object#59; ACK<br/>(the sync Channel)" --- R["replicator cell<br/>a snapshot of each eligible space's block 0<br/>kvts puller and server"]
     O -. "COMMIT" .-> SV["sv: the store"]
     SV -. "REVISION to snapshot holders" .-> R
     R -- "peer Channel, rounds" --> P["console port 2"]
@@ -67,7 +67,7 @@ flowchart LR
   end
 ```
 
-- **Snapshots.** The replicator holds, for every space in the Garden, a
+- **Snapshots.** The replicator holds, for each committed, non-private space that is still live, a
   snapshot mapping of block 0, so that it gets `REVISION` when the space
   commits. For a store whose root 0 is a tree that block holds the
   committed meta page, whose root entry holds the tree's root hash
@@ -163,7 +163,7 @@ flowchart LR
   run ends by HALT or when `sv` has nothing else, as with the gateway.
 - **Finding the trees.** `INSPECT` with `SYS_INSPECT_SPACES` lists every
   space with its id, size and generation, a page at a time (docs/m6.md
-  6). For each that is not new or being deleted (docs/store_plan.md 13)
+  6). For each that is neither private nor new nor being deleted (docs/store_plan.md 13)
   the replicator opens the space by id, which `SPACE_OPEN` with no
   owner lets it alone do, maps block 0 as a snapshot and reads
   the meta page's root entry (`kv_root_hash`): a store with the magic of
@@ -413,7 +413,7 @@ by number.
    event's position; an APPLY while the program holds the writer it
    takes, applying at a later call with no notice, and `cell_event_wait`
    loops its WAIT, since the runtime may have taken the only event. The
-   replicator watches every space, not only trees, each watch a
+   replicator watches eligible spaces, including potential trees, each watch a
    capability, so that a store that becomes a tree under a running
    program is heard.
 5. The measurements, AGENTS.md, docs/concurrency.md 5.1 and 9.

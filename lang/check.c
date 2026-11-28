@@ -501,7 +501,7 @@ uint32_t storage_mask(struct checker* ck, uint32_t tok) {
 }
 
 void persist_named(struct checker* ck, uint32_t d, int write) {
-    uint32_t tok = ck->u->nodes[ck->defs[d].node].b;
+    uint32_t tok = d ? ck->u->nodes[ck->defs[d].node].b : 0;
     uint32_t mask = storage_mask(ck, tok);
     if (ck->gnode) {
         ck->gnodes[ck->gnode].reads |= mask;
@@ -768,6 +768,7 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     ck->errors = 0;
     ck->def_count = 0;
     ck->storage_count = 1;
+    ck->raw_store = 0;
     ck->init_reads = ck->init_writes = 0;
     ck->gnode_count = 1; /* index 0 is none */
     memset(&ck->gnodes[0], 0, sizeof ck->gnodes[0]);

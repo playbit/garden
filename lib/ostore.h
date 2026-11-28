@@ -1,4 +1,4 @@
-/* lib/ostore.h: the object store, format version 4: the core sv keeps its
+/* lib/ostore.h: the object store, format version 5: the core sv keeps its
  * store with (sv/store.c embeds it), and that lib/test/ostore_test.c tests
  * against a model on the Mac in every build. docs/store.md is the format's
  * contract. Freestanding and without I/O: the embedder owns the struct
@@ -67,7 +67,7 @@
 #define OSTORE_HASH_SIZE   32
 #define OSTORE_LEVELS      4            /* heights 1 to 4: 2 MiB, 1 GiB, 512 GiB, 256 TiB */
 #define OSTORE_SIZE_MAX    (1ull << 36) /* an object's size in pages: what height 4 covers */
-#define OSTORE_VERSION     4
+#define OSTORE_VERSION     5
 
 /* The device: whole extents, 256 MiB to 64 GiB. The format has no largest
  * device; this is the core's, which holds the bitmap in RAM whole, 2 MiB
@@ -289,6 +289,7 @@ struct ostore_block {
 #define OSTORE_REC_SYNCED   2  /* the embedder's, kept as given */
 #define OSTORE_REC_DELETING 4  /* being deleted */
 #define OSTORE_REC_NEW      8  /* made and not yet born */
+#define OSTORE_REC_PRIVATE  64 /* excluded from general replication, including clones */
 #define OSTORE_REC_CELL     32 /* explicit cell create, eligible for deletion by a writer */
 #define OSTORE_REC_LISTED   16 /* on the dying list */
 struct ostore_record {
@@ -478,8 +479,9 @@ struct ostore {
 
     /* The flush. */
     uint32_t flush_state;
-    uint32_t legacy;     /* 1 if v3 is current, 2 for a v4 generation beside a v3 copy */
-    uint32_t fl_upgrade; /* this flush replaces any remaining v3 superblocks */
+    uint32_t version;    /* smallest format needed by the opened image and new records */
+    uint32_t fence;      /* replace every older superblock pair on the next sync */
+    uint32_t fl_upgrade; /* this flush replaces every older-format superblock */
     uint32_t fl_letter;
     uint64_t fl_gen;
     uint32_t fl_writes;
@@ -581,7 +583,7 @@ const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec);
  * pages free than the reserve, what the next flush is owed already and
  * OSTORE_OWED_CREATE for this record, OSTORE_OWED_OWNED under an owner) or
  * OSTORE_E_INVALID (an owner that is no record in use, or being deleted).
- * flags: OSTORE_REC_SYNCED, OSTORE_REC_NEW, both or 0. With NEW the object
+ * flags: optional NEW and CELL, and at most one of SYNCED and PRIVATE. With NEW the object
  * exists from its birth (ostore_born) and is deleted when nothing holds
  * it before. Its record is written at the flush, a free one before a
  * fresh one. */

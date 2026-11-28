@@ -131,13 +131,14 @@ struct kv_reader {
  * grow to capacity blocks through kv_host_grow; host is the embedder's
  * word (the space handle in a cell). The rest is the library's. */
 struct kv {
-    uint8_t*         base;
-    uint32_t         blocks;
-    uint32_t         capacity;
-    uint32_t         writable;
-    uint32_t         readers_open;
-    int64_t          host;
-    const char*      reason; /* what the last kv_verify found, NULL for nothing */
+    uint8_t*    base;
+    uint32_t    blocks;
+    uint32_t    capacity;
+    uint32_t    writable;
+    uint32_t    readers_open;
+    int64_t     host;
+    const char* reason;                    /* what the last kv_verify found, NULL for nothing */
+    int64_t (*prepare)(const void* block); /* optional checked dirty backing for allocation */
     struct kv_reader readers[KV_READERS_MAX];
     struct kv_writer writer;
     uint32_t         move[KV_PAGES_MAX];           /* compaction: old page to new */
@@ -249,6 +250,18 @@ int64_t kv_root_set(struct kv* s, uint32_t dst, uint32_t src);
  * it, KV_E_INVALID, KV_E_READONLY. Its pages are garbage until a
  * compaction unless another root reaches them. */
 int64_t kv_root_drop(struct kv* s, uint32_t root);
+
+/* Read one fixed-size inline value from plain root 0. The callback maps
+ * a verified block of one committed generation and returns the space's
+ * block count. Its result pointer lasts until the next callback. */
+typedef int64_t (*kv_read_block_fn)(void* context, uint32_t block, uint8_t** data);
+int64_t kv_get_inline_snapshot(
+    kv_read_block_fn read,
+    void*            context,
+    const uint8_t*   key,
+    uint32_t         key_size,
+    void*            out,
+    uint32_t         size);
 
 /* ---- The root hash (docs/snapshots.md 3) --------------------------------- */
 

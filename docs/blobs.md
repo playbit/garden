@@ -1,10 +1,9 @@
 # Blobs: large bytes that never change
 
-Status: not designed and not built. Garden has no blobs for now. This
-document holds the questions a design has to answer, so that they are
-not found again from nothing. Nothing else waits on them: persistent
-roots (docs/lang.md 3) and persistent memory bounded by storage
-(docs/project.md, item 10) need no blob.
+Garden now has [local immutable blobs](file_system.md#local-seal-and-read)
+with a canonical descriptor, whole-body verification and permanent local
+retention. This document records the original design questions and the
+remaining questions for remote availability and large media.
 
 ## What a blob would be
 

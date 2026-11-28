@@ -7,7 +7,7 @@ Replacing the album's contents leaves those photos in place.
 This is the specification for a proposed G system cell, `sys.fs`. The
 acceptance case is two people editing one filesystem offline, reconnecting,
 and seeing the same files, bytes and names, including work that raced with
-a deletion. The blob service and filesystem are work to build. Garden already
+a deletion. The local blob archive implements seal, pin and read. The service and namespace are work to build. Garden already
 has mapped spaces, multi-space commits, ordered KV, tree sync, and a separate
 service for sharing source by hash. [Implementation plan](file_system_plan.md) ·
 [Local store](store.md) · [Blob background](blobs.md) · [Source sharing](sharing.md)
@@ -121,6 +121,30 @@ way to reacquire the bytes and must honor active pins and offline writes.
 Failure to fetch gives `Unavailable`; corrupt bytes give `Integrity`.
 The published revision keeps its identity in both cases. Section 9 names
 the remaining encoding and service decisions.
+
+### Local seal and read
+
+`sys.fs.blobs` accepts sequential chunks of at most 64 KiB in a private
+stage. A seal takes both content times, computes the raw payload digest
+directly over the mapped stage and checks the stored descriptor and payload
+before returning their durable reference. A pin locates a retained record
+by its descriptor ID and verifies its whole body before allowing range
+reads. The owner can then copy ranges of up to 64 KiB without rehashing
+the body. Pins stay inside the trusted owner and records remain immutable.
+A plain KV index locates the retained child by ID. Each record can hold
+up to 512 MiB including its 64-byte descriptor.
+Records are retained permanently. An unknown ID returns
+`Unavailable`; digest or length damage returns `Integrity`.
+[Descriptor bytes and local layout](store.md#private-records-and-local-blobs)
+
+```mermaid
+flowchart LR
+  B[Private stage] --> H[Hash raw bytes and canonical descriptor]
+  H --> V[Verify stored record]
+  V --> S[SYNC publishes child and KV entry]
+  S --> P[Pin by ID and verify body]
+  P --> R[Read bounded range]
+```
 
 ### G source assets and `embed`
 

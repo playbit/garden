@@ -28,11 +28,13 @@ static const char*         self; /* the file this sv was executed from */
 static uint8_t             self_hash[SHA256_SIZE];
 static uint8_t             slot_buf[SYS_BLOCK_SIZE] __attribute__((aligned(16)));
 static struct ostore_block slot_node;
-static int64_t             root_slot = -1; /* -1: a test run */
-static int                 root_by_system; /* system= chose it */
-static int                 root_on_trial;  /* current, and not the root good holds */
-static int                 root_fallback;  /* on trial, and good holds a root to fall back to */
-static const char* const   slot_names[SYS_BOOT_SLOTS] = { "current", "good", "trial" };
+static struct sys_boot_slot
+                         selected; /* header of the running root, independent of later slot reads */
+static int64_t           root_slot = -1; /* -1: a test run */
+static int               root_by_system; /* system= chose it */
+static int               root_on_trial;  /* current, and not the root good holds */
+static int               root_fallback;  /* on trial, and good holds a root to fall back to */
+static const char* const slot_names[SYS_BOOT_SLOTS] = { "current", "good", "trial" };
 
 /* The value of key=<value> in the environment, or NULL (sv/main.c's
  * env_value, here for the environment boot_start kept). */
@@ -229,6 +231,22 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
 }
 
 static const char slot_empty[] = "empty";
+static const char slot_incompatible[] = "its supervisor cannot open this store format";
+
+/* The static ELF's final 16 bytes advertise the store readers in the
+ * binary. Earlier supervisors have no trailer and cannot open version 5.
+ * The slot's hash covers the trailer along with the executable. */
+static int slot_supports(uint32_t version) {
+    _Static_assert(OSTORE_VERSION == 5, "update the Makefile's supervisor reader trailer");
+    const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
+    if (s->sv_size < 16)
+        return 0;
+    const uint8_t* trailer = slot_buf + SYS_BOOT_SLOT_SV + s->sv_size - 16;
+    uint32_t       first, last;
+    memcpy(&first, trailer + 8, sizeof first);
+    memcpy(&last, trailer + 12, sizeof last);
+    return !memcmp(trailer, "GRDNSV01", 8) && first <= version && version <= last;
+}
 _Static_assert(
     SYS_BOOT_SLOT_VERSION == 2 && SYS_BOOT_LINE_MAX == 1024,
     "slot_check's refusals say 2 and 1,024");
@@ -294,6 +312,8 @@ static const char* slot_load(uint32_t space, uint32_t k) {
         return "unreadable";
     }
     const char* why = slot_check();
+    if (!why && store_format_version() >= 5 && !slot_supports(store_format_version()))
+        why = slot_incompatible;
     if (why != NULL && why != slot_empty) {
         print_str(SV_STDERR, "sv: boot: slot ");
         print_str(SV_STDERR, slot_names[k]);
@@ -302,6 +322,31 @@ static const char* slot_load(uint32_t space, uint32_t k) {
         print_str(SV_STDERR, "\n");
     }
     return why;
+}
+
+/* Called under the supervisor lock before the one-way format change.
+ * The root has already started by the time a cell can create a space.
+ * The slot generation caches a refusal while an old fallback is staged. */
+int boot_allows_private(void) {
+    static uint64_t checked;
+    static int      allowed;
+    uint64_t        id[2], blocks, generation, flags;
+    boot_id(id);
+    int64_t space = store_space_find(id);
+    if (space < 0)
+        return 1; /* line-of-binaries store, with no saved root */
+    store_space_info((uint32_t)space, id, &blocks, &generation, &flags);
+    if (generation && generation == checked)
+        return allowed;
+    checked = generation;
+    allowed = 0;
+    for (uint32_t k = SYS_BOOT_SLOT_CURRENT; k <= SYS_BOOT_SLOT_GOOD; k++) {
+        const char* why = slot_load((uint32_t)space, k);
+        if (why != slot_empty && (why || !slot_supports(5)))
+            return 0;
+    }
+    allowed = 1;
+    return 1;
 }
 
 static _Noreturn void power_off(const char* why) {
@@ -381,11 +426,15 @@ static int good_root(uint32_t space, uint8_t out[SHA256_SIZE]) {
  * failing root then is that its init's end powers off
  * (boot_root_restarts): one boot for each time a person boots. */
 static uint32_t choose_current(uint32_t space) {
-    uint8_t good[SHA256_SIZE];
-    int     have_good = good_root(space, good);
-    if (slot_load(space, SYS_BOOT_SLOT_CURRENT) != NULL) {
-        power_off("no root in current to boot");
+    uint8_t     good[SHA256_SIZE];
+    int         have_good = good_root(space, good);
+    const char* why = slot_load(space, SYS_BOOT_SLOT_CURRENT);
+    if (why == slot_incompatible && have_good && !slot_load(space, SYS_BOOT_SLOT_GOOD)) {
+        print_str(SV_STDERR, "sv: boot: booting the compatible root in good\n");
+        return SYS_BOOT_SLOT_GOOD;
     }
+    if (why)
+        power_off("no root in current to boot");
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
     root_on_trial = !have_good || memcmp(s->root, good, SHA256_SIZE) != 0;
     root_fallback = root_on_trial && have_good;
@@ -470,7 +519,7 @@ void boot_self(uint64_t hwcap) {
 }
 
 void boot_root_say(void) {
-    const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
+    const struct sys_boot_slot* s = &selected;
     print_str(SV_STDERR, "the root ");
     print_hash(s->root);
     print_str(SV_STDERR, " in slot ");
@@ -515,6 +564,7 @@ void boot_root_choose(void) {
             ? choose_system(space, system)
             : choose_current(space);
     root_slot = k;
+    memcpy(&selected, slot_buf, sizeof selected);
     root_by_system = system != NULL;
     say_root();
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
@@ -539,7 +589,7 @@ int boot_root_restarts(void) {
 }
 
 int boot_root_role(const char* word, uint32_t len) {
-    const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
+    const struct sys_boot_slot* s = &selected;
     if (root_slot < 0 || s->line_len >= SYS_BOOT_LINE_MAX) {
         sv_die("bug: a root's line in a test run, or one slot_check let past");
     }

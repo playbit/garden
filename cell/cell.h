@@ -200,6 +200,7 @@ void* cell_palloc(uint64_t size);
  * transaction, with SYS_COMMIT_SYNC or 0; the generation now current. The
  * arrays cross to sv, so they are in RAM, not in the heap. */
 int64_t cell_space_create(int64_t owner, uint64_t blocks, uint64_t flags, uint64_t id[2]);
+int64_t cell_space_prepare(const void* block);
 int64_t cell_space_open(int64_t owner, const uint64_t id[2]);
 void*   cell_space_map(int64_t handle, uint64_t first, uint64_t count);
 int64_t cell_space_grow(int64_t handle, uint64_t blocks);
@@ -290,8 +291,20 @@ int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_inf
  * says that its store has one writer, which sv then holds every start of
  * it to (cell/sys.h, SYS_BINARY_ONE_WRITER; docs/kv.md 5). */
 struct kv* cell_store(void);
-int64_t    cell_store_handle(void);
-void       cell_store_id(uint64_t id[2]); /* its space's id, which names the store */
+int64_t    cell_store_prepared(
+    struct kv** result); /* checked writable meta page for private publication */
+int64_t cell_store_handle(void);
+/* A private, single-writer plain KV indexes immutable child spaces. An
+ * empty key selects the unpublished stage for reads, or discards it at
+ * finish. Read/hash return the record's logical length or an error. */
+int64_t cell_record_stage(int64_t size);
+int64_t cell_record_write(int64_t offset, const uint8_t* src, int64_t size);
+int64_t cell_record_read(
+    const uint8_t* key, int64_t key_size, int64_t offset, uint8_t* dst, int64_t size);
+int64_t cell_record_hash(
+    const uint8_t* key, int64_t key_size, int64_t offset, int64_t size, uint8_t out[32]);
+int64_t cell_record_finish(const uint8_t* key, int64_t key_size);
+void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store */
 /* The sync Channel (docs/kvr.md 5, cell/sync.h): with a replicator in the
  * Garden, batches of another Garden's entries arrive on it, and the
  * runtime applies each between the program's turns, in cell_event_next

@@ -1,4 +1,4 @@
-/* lib/ostore.c: the object store, format version 4; lib/ostore.h says what
+/* lib/ostore.c: the object store, format version 5; lib/ostore.h says what
  * it is and the format in brief. Freestanding: memcpy, memset and memcmp
  * from whoever links it, SHA-256 from lib/sha256.c. */
 #include "lib/ostore.h"
@@ -1322,7 +1322,11 @@ static void record_doom(struct ostore* s, uint64_t rec) {
 int64_t ostore_create(
     struct ostore* s, const uint64_t id[2], uint64_t pages, uint64_t flags, uint64_t owner) {
     if (pages == 0 || pages > OSTORE_SIZE_MAX
-        || (flags & ~(uint64_t)(OSTORE_REC_SYNCED | OSTORE_REC_NEW | OSTORE_REC_CELL)) != 0
+        || (flags
+            & ~(uint64_t)(OSTORE_REC_SYNCED | OSTORE_REC_NEW | OSTORE_REC_CELL
+                          | OSTORE_REC_PRIVATE))
+               != 0
+        || ((flags & OSTORE_REC_PRIVATE) && (flags & OSTORE_REC_SYNCED))
         || ((flags & OSTORE_REC_CELL) != 0 && owner == 0))
     {
         return OSTORE_E_INVALID;
@@ -1338,6 +1342,11 @@ int64_t ostore_create(
         return rec;
     }
     struct ostore_record* r = &s->table.rec[rec];
+    uint32_t version = (flags & OSTORE_REC_PRIVATE) ? 5 : (flags & OSTORE_REC_CELL) ? 4 : 3;
+    if (version > s->version) {
+        s->version = version;
+        s->fence = 1;
+    }
     r->flags = OSTORE_REC_USED | flags;
     r->size = pages;
     r->height = height_for(pages);
@@ -1415,7 +1424,7 @@ int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2], int t
     }
     struct ostore_record* o = &s->table.rec[rec];
     struct ostore_record* r = &s->table.rec[c];
-    r->flags = o->flags & (OSTORE_REC_USED | OSTORE_REC_SYNCED);
+    r->flags = o->flags & (OSTORE_REC_USED | OSTORE_REC_SYNCED | OSTORE_REC_PRIVATE);
     r->size = o->size;
     r->height = o->height;
     r->generation = o->generation;
@@ -2929,7 +2938,7 @@ static void super_build(struct ostore* s) {
     int           w = s->fl_item_written[top];
     memset(sb, 0, sizeof *sb);
     sb->magic = SB_MAGIC;
-    sb->version = OSTORE_VERSION;
+    sb->version = s->version;
     sb->generation = s->fl_gen;
     sb->identity[0] = s->identity[0];
     sb->identity[1] = s->identity[1];
@@ -2950,11 +2959,11 @@ uint64_t ostore_flush_begin(struct ostore* s) {
         s,
         !s->tx_open && s->flush_state == FLUSH_IDLE,
         "store: a flush begun inside a transaction or before the last one ended");
-    if (!s->changed && s->legacy != 2) {
+    if (!s->changed && !s->fence) {
         return 0;
     }
-    s->fl_upgrade = s->legacy;
-    s->legacy = 0;
+    s->fl_upgrade = s->fence;
+    s->fence = 0;
     if (s->generation == s->flush_gen) { /* records alone: a generation of their own */
         s->generation++;
     }
@@ -3017,7 +3026,7 @@ void ostore_flush_write(struct ostore* s) {
     ostore_host_sync(s->dev);
     if (s->fl_upgrade) {
         /* The new pair is durable. Remove the old reader's remaining
-         * fallback before acknowledging the first version 4 revision. */
+         * fallback before acknowledging the first current-format revision. */
         uint32_t other = 1u - s->fl_letter;
         dev_write(s, other, s->fl_super, 1);
         dev_write(s, s->pages - 2 + other, s->fl_super, 1);
@@ -3069,7 +3078,7 @@ void ostore_stats(const struct ostore* s, struct ostore_stats* out) {
      * changed the newest one a flush took, on the drive already or on its
      * way there (ostore_flush_begin). */
     out->target =
-        !s->changed && s->legacy != 2 ? s->flush_gen
+        !s->changed && !s->fence ? s->flush_gen
         : s->generation == s->flush_gen
             ? s->generation + 1
             : s->generation;
@@ -3114,6 +3123,7 @@ int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_
     if (!reset(s, dev, pages) || (identity[0] == 0 && identity[1] == 0)) {
         return OSTORE_E_INVALID;
     }
+    s->version = 4; /* ordinary new stores remain bootable by pre-private-space supervisors */
     s->identity[0] = identity[0];
     s->identity[1] = identity[1];
     memset(s->live, 0, (uint64_t)s->bitmap_pages * PAGE);
@@ -3152,7 +3162,7 @@ int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_
  * its own, and its hash. */
 static int super_ok(const struct ostore* s, const uint8_t* page, struct super* sb) {
     memcpy(sb, page, sizeof *sb);
-    if (sb->magic != SB_MAGIC || (sb->version != 3 && sb->version != OSTORE_VERSION)
+    if (sb->magic != SB_MAGIC || (sb->version < 3 || sb->version > OSTORE_VERSION)
         || sb->generation == 0 || (sb->identity[0] == 0 && sb->identity[1] == 0)
         || sb->pages != s->pages || sb->objects_size == 0 || sb->objects_size > OSTORE_TABLE_PAGES
         || sb->objects_height != own_height_for(sb->objects_size) || sb->free_home > 1
@@ -3174,6 +3184,7 @@ static int64_t super_pick(struct ostore* s, struct super* out) {
     uint64_t at[4] = { 0, s->pages - 2, 1, s->pages - 1 };
     int      zero = 1;
     int      got = -1;
+    uint64_t oldest = OSTORE_VERSION;
     for (uint32_t c = 0; c < 4; c++) {
         dev_read(s, at[c], s->run[c], 1);
         zero &= is_zero(s->run[c], PAGE);
@@ -3186,8 +3197,8 @@ static int64_t super_pick(struct ostore* s, struct super* out) {
         if (!super_ok(s, s->run[c], &t)) {
             report(s, OSTORE_R_SUPER, at[c], "a superblock copy does not verify");
         } else {
-            if (t.version == 3)
-                s->legacy = 1;
+            if (t.version < oldest)
+                oldest = t.version;
             if (got < 0 || t.generation > out->generation) {
                 memcpy(out, &t, sizeof t);
                 got = (int)c;
@@ -3197,8 +3208,8 @@ static int64_t super_pick(struct ostore* s, struct super* out) {
     if (got < 0) {
         return OSTORE_E_CORRUPT;
     }
-    if (s->legacy && out->version == OSTORE_VERSION)
-        s->legacy = 2;
+    s->version = (uint32_t)out->version;
+    s->fence = oldest < out->version;
     s->letter = (uint32_t)got / 2;
     return 0;
 }
@@ -3295,7 +3306,7 @@ static int record_ok(const struct ostore* s, uint64_t n, uint64_t generation) {
     const struct ostore_record* r = &s->table.rec[n];
     uint64_t                    f = r->flags;
     uint64_t all = OSTORE_REC_USED | OSTORE_REC_SYNCED | OSTORE_REC_DELETING | OSTORE_REC_NEW
-                 | OSTORE_REC_LISTED | OSTORE_REC_CELL;
+                 | OSTORE_REC_LISTED | OSTORE_REC_CELL | OSTORE_REC_PRIVATE;
     if ((r->id[0] == 0 && r->id[1] == 0) || (f & ~all) != 0 || r->size == 0
         || r->size > OSTORE_SIZE_MAX || r->height != height_for(r->size)
         || r->generation > generation || !is_zero(r->zero, sizeof r->zero))
@@ -3306,7 +3317,8 @@ static int record_ok(const struct ostore* s, uint64_t n, uint64_t generation) {
     int      del = (f & OSTORE_REC_DELETING) != 0;
     int      fresh = (f & OSTORE_REC_NEW) != 0;
     int      listed = (f & OSTORE_REC_LISTED) != 0;
-    if (((f & OSTORE_REC_CELL) && !del && r->owner == 0) || (del && fresh)
+    if (((f & OSTORE_REC_PRIVATE) && (f & OSTORE_REC_SYNCED))
+        || ((f & OSTORE_REC_CELL) && !del && r->owner == 0) || (del && fresh)
         || ((del || fresh) && !listed) || (!listed && r->dying != 0) || (del && r->owner != 0)
         || (r->owner == 0 && (r->next != 0 || r->prev != 0))
         || r->progress > (del ? block_at(1, h) : 0))
@@ -3471,7 +3483,8 @@ static int records_ok(struct ostore* s, uint64_t generation, uint64_t version) {
             }
             continue;
         }
-        if ((version == 3 && (r->flags & OSTORE_REC_CELL)) || !record_ok(s, n, generation)
+        if ((version == 3 && (r->flags & OSTORE_REC_CELL))
+            || (version < 5 && (r->flags & OSTORE_REC_PRIVATE)) || !record_ok(s, n, generation)
             || !links_ok(s, n))
         {
             return 0;

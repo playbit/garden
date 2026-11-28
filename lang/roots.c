@@ -2822,6 +2822,13 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         wait_check(st, 0, NULL, 0);
         return;
     }
+    if (!strcmp(bi->name, "recordread") || !strcmp(bi->name, "recordhash")) {
+        /* Native code retains the key view while evaluating the range. */
+        uint32_t held[FN_PARAMS_MAX], list = ty(st, sig)->a;
+        uint32_t na = walk_args(st, args, list, xa, 1, held);
+        call_shrinks(st, args, list, xa, na, 0, held);
+        return;
+    }
     uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0, NULL);
     if (strcmp(bi->name, "recv") == 0) {
         wait_check(st, 0, NULL, 0);

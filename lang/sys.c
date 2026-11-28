@@ -42,9 +42,14 @@ static const struct builtin builtins[] = {
     { "frames", "", SB_FRAMES }, /* frames T -> rchan T: the cell's FRAME events, typed */
     { "inputs", "", SB_INPUTS }, /* inputs T -> rchan T: the cell's INPUT events, typed */
     /* bytes (lang.md 2, "The ABI, generated"; docs/lang_plan.md A6c) */
-    { "encode", "T -> arr byte", SB_NONE },      /* a flat value's bytes: the inverse of decode */
-    { "store", "view byte, int, T", SB_NONE },   /* store bytes off v: v's bytes at off, checked */
-    { "load", "", SB_LOAD },                     /* load T bytes off -> T: a number at off */
+    { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
+    { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
+    { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
+    { "recordstage", "int -> int", SB_NONE },
+    { "recordwrite", "int, str -> int", SB_NONE },
+    { "recordread", "str, int, view byte -> int", SB_NONE },
+    { "recordhash", "str, int, int -> int, arr 32 byte", SB_NONE },
+    { "recordfinish", "str -> int", SB_NONE },
     { "sha256", "str -> arr 32 byte", SB_NONE }, /* lib/sha256.c: the content address */
     /* conversions (lang.md 2): a scalar's name is the checked conversion to it */
     { "int", "", SB_CONV },

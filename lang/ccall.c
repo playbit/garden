@@ -735,6 +735,51 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         temp_init(em, TY_INT, init, out);
         return;
     }
+    if (strncmp(bi->name, "record", 6) == 0) {
+        char     values[3][CX_MAX];
+        uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
+        uint32_t sig = ty(em, em->ck->sys_sig[s - 1])->a;
+        uint32_t i = 0;
+        for (uint32_t p = args; p; p = at(em, p)->next, sig = ty(em, sig)->b, i++) {
+            uint32_t t = ty(em, sig)->a;
+            xoperand(em, p, may_run_list(em, at(em, p)->next), v);
+            if (t != TY_INT)
+                t = view;
+            coerce(em, v, ntype(em, p), t, v);
+            temp_init(em, t, v, values[i]);
+        }
+        temp_new(em, ntype(em, n), out);
+        const char* a = values[0];
+        const char* b = values[1];
+        const char* c = values[2];
+        if (strcmp(bi->name, "recordstage") == 0)
+            eline(em, "%s = cell_record_stage(%s);", out, a);
+        else if (strcmp(bi->name, "recordwrite") == 0)
+            eline(em, "%s = cell_record_write(%s, %s.data, %s.len);", out, a, b, b);
+        else if (strcmp(bi->name, "recordread") == 0)
+            eline(
+                em,
+                "%s = cell_record_read(%s.data, %s.len, %s, %s.data, %s.len);",
+                out,
+                a,
+                a,
+                b,
+                c,
+                c);
+        else if (strcmp(bi->name, "recordhash") == 0)
+            eline(
+                em,
+                "%s.r0 = cell_record_hash(%s.data, %s.len, %s, %s, %s.r1.a);",
+                out,
+                a,
+                a,
+                b,
+                c,
+                out);
+        else
+            eline(em, "%s = cell_record_finish(%s.data, %s.len);", out, a, a);
+        return;
+    }
     if (strcmp(bi->name, "map") == 0) {
         xmap(em, n, out);
         return;

@@ -1460,7 +1460,7 @@ static struct cap* owner_cap(struct cell* c, uint64_t handle) {
 int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     locked();
     if ((s->e | s->f) != 0 || s->a == 0 || s->a > SYS_SPACE_BLOCKS_MAX
-        || (s->b & ~(uint64_t)SYS_SPACE_SYNCED) != 0)
+        || (s->b != 0 && s->b != SYS_SPACE_SYNCED && s->b != SYS_SPACE_PRIVATE))
     {
         return SYS_E_INVALID;
     }
@@ -1481,6 +1481,8 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (objects_room(cell_share(c)) == 0 || cell_cap_reserve(c, 1) < 0) {
         return SYS_E_FULL; /* before the store has an entry nobody holds */
     }
+    if (s->b == SYS_SPACE_PRIVATE && store_format_version() < 5 && !boot_allows_private())
+        return SYS_E_BUSY; /* preserve boot and rollback until their supervisors can open v5 */
     uint64_t id[2];
     store_random_id(id);
     int64_t space = store_space_create(
@@ -1544,7 +1546,7 @@ static int held_by_other(const struct cell* c, uint32_t space) {
     return object_at((uint32_t)obj)->holds > caps_to(c, (uint32_t)obj, 0, 0);
 }
 
-/* SPACE_OPEN by the id alone, the replicator's, which watches every space
+/* SPACE_OPEN by the id alone, the replicator's, which watches eligible spaces
  * and writes those no live cell holds (docs/kvr.md 2): READ and WRITE, the
  * boot space READ, since whoever writes it chooses PID 1's sv
  * (sv/boot.h). */
@@ -1553,7 +1555,7 @@ static int64_t replicator_open(struct cell* c, const uint64_t id[2]) {
         return SYS_E_INVALID;
     }
     int64_t space = store_space_find(id);
-    if (space < 0) {
+    if (space < 0 || (space_flags((uint32_t)space) & SYS_SPACE_PRIVATE)) {
         return SYS_E_INVALID;
     }
     uint32_t rights = boot_space_is(id) ? SYS_RIGHT_READ : SYS_RIGHT_READ | SYS_RIGHT_WRITE;
@@ -2084,6 +2086,19 @@ enum space_access space_store(struct cell* c, uint64_t ipa) {
         return window_fill(c, w, 1);
     }
     return window_open(c, w);
+}
+
+int64_t space_op_prepare(struct cell* c, const struct sys_slot* s) {
+    if ((s->b | s->c | s->d | s->e | s->f) || s->a % SYS_BLOCK_SIZE)
+        return SYS_E_INVALID;
+    switch (space_store(c, s->a)) {
+        case SPACE_ACCESS_AGAIN:      return 0;
+        case SPACE_ACCESS_DEAD:       return SYS_E_INVALID;
+        case SPACE_ACCESS_NO_UNIT:
+        case SPACE_ACCESS_LIMIT:      return SYS_E_FULL;
+        case SPACE_ACCESS_UNREADABLE: return SYS_E_IO;
+    }
+    sv_die("space: unknown window preparation outcome");
 }
 
 enum space_access space_load(struct cell* c, uint64_t ipa) {

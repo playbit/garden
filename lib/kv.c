@@ -490,14 +490,21 @@ static uint32_t alloc_left(const struct kv_alloc* a) {
  * so that the allocation takes it. 0, or KV_E_FULL before anything changed. */
 static int64_t alloc_room(struct kv* s, struct kv_alloc* a, uint32_t need) {
     require(need <= NEED_MAX, "kv: an operation that needs more pages than NEED_MAX");
-    if (alloc_left(a) >= need || free_lowest(a->free) >= 0) {
-        return 0;
+    uint32_t left = alloc_left(a);
+    int64_t  next = free_lowest(a->free);
+    if (left < need && next < 0) {
+        if (s->blocks >= s->capacity || kv_host_grow(s) < 0)
+            return KV_E_FULL;
+        next = s->blocks++;
+        free_set(a->free, (uint32_t)next);
     }
-    if (s->blocks >= s->capacity || kv_host_grow(s) < 0) {
-        return KV_E_FULL;
+    if (s->prepare && left) {
+        int64_t r = s->prepare(s->base + (uint64_t)block_of(a->frontier) * KV_BLOCK_SIZE);
+        if (r < 0)
+            return r;
     }
-    free_set(a->free, s->blocks);
-    s->blocks++;
+    if (s->prepare && left < need)
+        return s->prepare(s->base + (uint64_t)next * KV_BLOCK_SIZE);
     return 0;
 }
 
@@ -1583,6 +1590,11 @@ static const char* verify_layout(uint8_t* page) {
         if (off % 8 != 0 || off < h->upper || off + NODE_HEADER > KV_PAGE_SIZE) {
             return "a slot outside the node area";
         }
+        if (h->kind == PAGE_LEAF) {
+            const struct leaf_node* leaf = (const struct leaf_node*)(page + off);
+            if (!(leaf->flags & LEAF_OVERFLOW) && leaf->val_len > KV_INLINE_MAX)
+                return "an inline value's length";
+        }
         uint32_t size = node_size(h->kind, page + off);
         if (size < NODE_HEADER || off + size > KV_PAGE_SIZE) {
             return "a node past the page's end";
@@ -1630,6 +1642,55 @@ static const char* verify_keys(uint8_t* page, const struct vframe* f) {
         }
     }
     return NULL;
+}
+
+int64_t kv_get_inline_snapshot(
+    kv_read_block_fn read,
+    void*            context,
+    const uint8_t*   key,
+    uint32_t         key_size,
+    void*            out,
+    uint32_t         size) {
+    uint8_t* block;
+    if (!read || !out || !key_ok(key, key_size) || size > KV_INLINE_MAX)
+        return KV_E_INVALID;
+    int64_t blocks = read(context, 0, &block);
+    if (blocks < 0)
+        return blocks;
+    const struct meta* m = (const struct meta*)block;
+    if (pages_zero(block, 1))
+        return KV_E_NOTFOUND;
+    if (blocks > KV_BLOCKS_MAX || !meta_ok(m, (uint32_t)blocks) || m->roots[0].flags)
+        return KV_E_FORMAT;
+    uint32_t pg = m->roots[0].page, limit = m->blocks * KV_PAGES_PER_BLOCK;
+    if (!pg)
+        return KV_E_NOTFOUND;
+    const struct vframe unbounded = { 0 };
+    for (uint32_t depth = 0; depth < KV_DEPTH_MAX; depth++) {
+        if (!pg || pg >= limit)
+            return KV_E_CORRUPT;
+        int64_t n = read(context, block_of(pg), &block);
+        if (n < 0)
+            return n;
+        uint8_t* page = block + (pg % KV_PAGES_PER_BLOCK) * KV_PAGE_SIZE;
+        if (verify_layout(page) || verify_keys(page, &unbounded))
+            return KV_E_CORRUPT;
+        if (header_of(page)->kind == PAGE_BRANCH) {
+            pg = branch_child(node_at(page, branch_index(page, key, key_size)));
+            continue;
+        }
+        int      found;
+        uint32_t i = page_lower_bound(page, key, key_size, &found);
+        if (!found)
+            return KV_E_NOTFOUND;
+        const uint8_t*          node = node_at(page, i);
+        const struct leaf_node* leaf = (const struct leaf_node*)node;
+        if (leaf->flags || leaf->val_len != size)
+            return KV_E_FORMAT;
+        memcpy(out, node_key(node) + leaf->key_len, size);
+        return 0;
+    }
+    return KV_E_CORRUPT;
 }
 
 /* The values of a leaf: flags known, lengths in their class, every page of

@@ -218,7 +218,7 @@ $(LIB_TESTS_OK): %.ok: %
 	@touch $@
 
 # ---- the object store's test ---------------------------------------------
-# lib/ostore.c is the store of format version 4 (lib/ostore.h), which sv
+# lib/ostore.c is the store of format version 5 (lib/ostore.h), which sv
 # keeps its store with (sv/store.c embeds it). Its model test runs under
 # ASan and UBSan, and a core that fails it builds no sv.
 _build/storeverify: tools/verify-store.c lib/ostore.c lib/sha256.c lib/ostore.h lib/sha256.h Makefile
@@ -460,6 +460,7 @@ $(SV_S_OBJS): _build/obj/%.o: %.S Makefile
 _build/sv: $(SV_OBJS) _build/ostoretest.ok
 	@echo "link $@"
 	@$(CC) $(SV_TARGET) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $(SV_OBJS) -o $@
+	@printf 'GRDNSV01\003\000\000\000\005\000\000\000' >> $@
 	@if $(READELF) -l $@ | grep -q -E 'INTERP|DYNAMIC'; then \
 	  echo "Makefile: sv has an interpreter or dynamic section" >&2; \
 	  exit 1; \

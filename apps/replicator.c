@@ -360,7 +360,8 @@ static void scan(void) {
         for (int64_t i = 0; i < n; i++) { /* Bound: the page */
             struct sys_inspect_space r;
             memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
-            if ((r.flags & (SYS_SPACE_NEW | SYS_SPACE_DELETING)) == 0 && store_by_id(r.id) == NULL)
+            if ((r.flags & (SYS_SPACE_NEW | SYS_SPACE_DELETING | SYS_SPACE_PRIVATE)) == 0
+                && store_by_id(r.id) == NULL)
             {
                 store_add(r.id);
             }

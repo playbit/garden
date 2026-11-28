@@ -1365,6 +1365,10 @@ static void refusals(void) {
     memcpy(page + 16, &s0, 2);
     memcpy(page + 18, &s1, 2);
     check(kv_verify(&copy_store) == 0, "the slots restored");
+    /* A malicious inline size must not wrap the layout walk's addition. */
+    memset(page + s0 + 2, 0, 2);
+    memset(page + s0 + 4, 0xff, 4);
+    check(kv_verify(&copy_store) == KV_E_CORRUPT, "an overflowing inline size");
     printf("kvtest: the refusals and the corruption checks pass\n");
 }
 

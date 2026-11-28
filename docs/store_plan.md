@@ -1,6 +1,6 @@
 # The store, version 3: objects as hash trees
 
-Garden reads versions 3 and 4 and writes version 4. Steps 0–2, the limits
+Garden reads versions 3, 4 and 5 and writes version 5. Steps 0–2, the limits
 increase, and steps 3a–3c are implemented. The core can delete objects and reclaim their trees.
 Cells create and open objects through an owner. A commit gives a new
 object its persistent lifetime, and `sv` reclaims it if its last

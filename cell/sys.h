@@ -334,15 +334,16 @@
 #define SYS_BLOCK_SIZE SYS_U64(0x200000)
 
 /* A space is an array of blocks with an id sv assigns (docs/m2.md 1). The
- * one flag at SPACE_CREATE: stored for sync (docs/store.md); nothing reads
- * it in M2. An inspection says two more of a space (SYS_INSPECT_SPACES),
- * which SPACE_CREATE refuses: new, made by SPACE_CREATE and not yet named
- * by a COMMIT, and being deleted, found by no id and let go of once no
- * capability names it (docs/store_plan.md 13). */
+ * SYNCED flag at SPACE_CREATE is reserved for sync. PRIVATE excludes a
+ * space from general replication by id. The two flags are exclusive. An inspection says two more of
+ * a space (SYS_INSPECT_SPACES), which SPACE_CREATE refuses: new, made by SPACE_CREATE and not yet
+ * named by a COMMIT, and being deleted, found by no id and let go of once no capability names it
+ * (docs/store_plan.md 13). */
 #define SYS_SPACE_SYNCED    0x1
 #define SYS_SPACE_NEW       0x2
 #define SYS_SPACE_DELETING  0x4
-#define SYS_SPACE_DELETABLE 0x8 /* created by a cell with explicit retirement authority */
+#define SYS_SPACE_PRIVATE   0x10 /* exclude from general tree discovery and id-only open */
+#define SYS_SPACE_DELETABLE 0x8  /* created by a cell with explicit retirement authority */
 /* SPACE_MAP's e (docs/kvr.md 2): the blocks at their committed revision,
  * read-only whatever the handle's rights and pinned there, each in a pool
  * unit of its own; 0 maps the live blocks. SYS_EVENT_REVISION says when
@@ -599,7 +600,7 @@
                                 /* object no capability names any more is    */
                                 /* freed, its slot's share charged no longer. */
 #define SYS_OP_SPACE_CREATE 11  /* a = blocks, 1..SYS_SPACE_BLOCKS_MAX; b =   */
-                                /* SYS_SPACE_SYNCED or 0; c = IPA of a       */
+                                /* SYNCED, PRIVATE or 0; c = IPA of a        */
                                 /* uint64_t id[2] that sv fills; d = a handle */
                                 /* of the owner, a space, with WRITE         */
                                 /* (docs/store_plan.md 13). result = a handle */
@@ -622,7 +623,8 @@
                                 /* heap and default store have owners        */
                                 /* (docs/store.md, Objects). The boot space  */
                                 /* and a started binary's heap and store do  */
-                                /* not. a = 0 is the replicator's alone,     */
+                                /* not. Private ids refuse a = 0. Otherwise  */
+                                /* a = 0 is the replicator's alone,           */
                                 /* by id, READ and WRITE, the boot space     */
                                 /* READ, since it watches every space        */
                                 /* (docs/kvr.md 2); SYS_E_INVALID for anyone */
@@ -902,6 +904,11 @@
  * 1..SYS_RANDOM_MAX bytes, d..f = 0. Returns 0 after filling every byte. */
 #define SYS_OP_RANDOM  33
 #define SYS_RANDOM_MAX 256 /* Linux getrandom(2) guarantees a small read once seeded. */
+
+/* Prepare the live writable window at the block-aligned VA in a. A
+ * successful call holds the block dirty under the caller's normal quota
+ * until commit or last close; FULL or IO is recoverable without a fault. */
+#define SYS_OP_SPACE_PREPARE 37
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
@@ -1572,7 +1579,7 @@ struct sys_inspect_space { /* 64 bytes */
     uint64_t id[2];
     uint64_t blocks;
     uint64_t generation; /* the transaction that last changed it; 0 for none */
-    uint32_t flags;      /* SYS_SPACE_*: SYNCED, NEW, DELETING */
+    uint32_t flags;      /* SYS_SPACE_* state including PRIVATE */
     uint32_t index;      /* the store's number of the space, which sv's lines name it by */
     uint32_t object;     /* sv's index of its object, which a capability to the space has as */
                          /* its object; SYS_INSPECT_NO_OBJECT while no capability names it */

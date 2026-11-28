@@ -2583,7 +2583,7 @@ static void limits(void) {
     check(ostore_create(&st, id, 0, 0, 0) == OSTORE_E_INVALID, "a size of 0 refused");
     check(
         ostore_create(&st, id, OSTORE_SIZE_MAX + 1, 0, 0) == OSTORE_E_INVALID, "too large refused");
-    check(ostore_create(&st, id, 1, 64, 0) == OSTORE_E_INVALID, "a flag of no meaning refused");
+    check(ostore_create(&st, id, 1, 128, 0) == OSTORE_E_INVALID, "a flag of no meaning refused");
     check(
         ostore_create(&st, id, 1, OSTORE_REC_DELETING, 0) == OSTORE_E_INVALID
             && ostore_create(&st, id, 1, OSTORE_REC_LISTED, 0) == OSTORE_E_INVALID,
@@ -4034,7 +4034,7 @@ static void forge_records(void) {
     forge_clear();
     forge_rec(3, R_NEXT, 0);
     forged(1, "the control, a field written as it is");
-    forge_rec(9, R_FLAGS, OSTORE_REC_USED | 32);
+    forge_rec(9, R_FLAGS, OSTORE_REC_USED | 128);
     forged(0, "a flag of no meaning");
     forge_rec(9, R_FLAGS, OSTORE_REC_USED | OSTORE_REC_NEW);
     forged(0, "new and not on the dying list");
@@ -4097,15 +4097,21 @@ static void forge_records(void) {
     free(forge_buf);
 }
 
-/* A v3 store acknowledged by v4 must no longer offer a stale v3
- * generation. A cut after the first v4 pair needs a flush even on an
- * otherwise clean restart. */
-static void upgrade_superblocks(void) {
+/* An acknowledged format upgrade fences old readers. A cut after the
+ * first upgraded pair needs a flush even on an otherwise clean restart. */
+static void upgrade_superblocks(uint64_t version) {
     fresh(251);
+    uint64_t existing[2] = { 7, 23 };
+    check(ostore_create(&st, existing, 1, 0, 0) == 2, "existing ordinary object");
+    check(ostore_block_read(&st, 2, 0, srcbuf, &nodes[0]) == 0, "existing block");
+    srcbuf[0] = 47;
+    check(ostore_tx_begin(&st, ostore_tx_full(1)) == 0, "existing write begins");
+    check(ostore_tx_write(&st, 2, 0, srcbuf, NULL, &nodes[0]) >= 0, "existing payload");
+    check(ostore_tx_end(&st) > 0, "existing write commits");
+    flush_now();
     uint64_t at[4] = { 0, dev_pages - 2, 1, dev_pages - 1 };
     uint8_t  old[PAGE], hash[HASH];
-    uint64_t version = 3;
-    memcpy(old, dmain.mem, PAGE);
+    memcpy(old, dmain.mem + st.letter * PAGE, PAGE);
     memcpy(old + 8, &version, sizeof version);
     memset(old + SB_HASH, 0, HASH);
     sha256(old, PAGE, hash);
@@ -4113,12 +4119,35 @@ static void upgrade_superblocks(void) {
     for (uint32_t i = 0; i < 4; i++)
         memcpy(dmain.mem + at[i] * PAGE, old, PAGE);
 
-    check(ostore_open(&st, &dmain, dev_pages) == 0, "version 3 opens");
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "older format opens");
+    uint64_t next = 3;
+    if (version == 3) {
+        uint64_t cell[2] = { 20, 51 };
+        check(ostore_create(&st, cell, 1, OSTORE_REC_CELL, 2) == 3, "an ordinary v4 child");
+        flush_now();
+        uint32_t other = 1 - st.letter;
+        memcpy(dmain.mem + at[2 * other] * PAGE, old, PAGE);
+        memcpy(dmain.mem + at[2 * other + 1] * PAGE, old, PAGE);
+        check(
+            ostore_open(&st, &dmain, dev_pages) == 0 && st.version == 4 && st.fence,
+            "a v5 reader sees the interrupted v3 to v4 transition");
+        flush_now();
+        for (uint32_t i = 0; i < 4; i++)
+            check(
+                dmain.mem[at[i] * PAGE + 8] == 4, "a clean sync completes the earlier fence as v4");
+        check(ostore_find(&st, cell) == 3, "the repaired v4 generation retains its child");
+        next++;
+    }
     uint64_t id[2] = { 21, 55 };
-    check(ostore_create(&st, id, 1, 0, 0) == 2, "a version 4 write");
+    check(
+        ostore_block_read(&st, 2, 0, srcbuf, &nodes[0]) == 0 && srcbuf[0] == 47,
+        "existing bytes survive the older-format open");
+    check(
+        ostore_create(&st, id, 1, OSTORE_REC_PRIVATE | OSTORE_REC_CELL, 2) == (int64_t)next,
+        "a private child of an existing object");
     flush_now();
     for (uint32_t i = 0; i < 4; i++)
-        check(dmain.mem[at[i] * PAGE + 8] == OSTORE_VERSION, "every copy fences version 3");
+        check(dmain.mem[at[i] * PAGE + 8] == OSTORE_VERSION, "every copy fences the older format");
 
     uint32_t other = 1 - st.letter;
     memcpy(dmain.mem + at[2 * other] * PAGE, old, PAGE);
@@ -4129,10 +4158,19 @@ static void upgrade_superblocks(void) {
     check(stats.target > st.flushed, "a clean sync waits for the remaining copies");
     flush_now();
     for (uint32_t i = 0; i < 4; i++)
-        check(dmain.mem[at[i] * PAGE + 8] == OSTORE_VERSION, "the last version 3 pair retired");
+        check(dmain.mem[at[i] * PAGE + 8] == OSTORE_VERSION, "the last older pair retired");
     check(
         ostore_open(&st, &dmain, dev_pages) == 0 && ostore_record(&st, 2) != NULL,
         "the acknowledged object opens after the format transition");
+    check(
+        ostore_block_read(&st, 2, 0, srcbuf, &nodes[0]) == 0 && srcbuf[0] == 47,
+        "existing bytes survive the format transition");
+    check(ostore_record(&st, next)->flags & OSTORE_REC_PRIVATE, "private status survives reopen");
+    uint64_t clone[2] = { 19, 83 };
+    check(
+        ostore_clone(&st, next, clone, 0) == (int64_t)(next + 1)
+            && (ostore_record(&st, next + 1)->flags & OSTORE_REC_PRIVATE),
+        "a private space clone remains private");
 }
 
 int main(void) {
@@ -4156,7 +4194,8 @@ int main(void) {
         run_seed(seed, SMALL_PAGES, OPS);
     }
     run_seed(SEEDS + 1, BIG_PAGES, 40);
-    upgrade_superblocks();
+    upgrade_superblocks(3);
+    upgrade_superblocks(4);
     largest();
     smaller();
     fill();

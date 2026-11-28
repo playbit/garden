@@ -1,4 +1,4 @@
-/* sv/store.c: the store on a block device, format version 4
+/* sv/store.c: the store on a block device, format version 5
  * (docs/store.md): sv's embedding of the core, lib/ostore.c, which keeps
  * the format. Here: the device and the core's functions over it, sv's lock
  * around every change, the flush's three steps with the futex a flush
@@ -271,6 +271,10 @@ uint64_t store_flushed(void) {
     return flushed;
 }
 
+uint32_t store_format_version(void) {
+    return st.version;
+}
+
 uint64_t store_flush_target(void) {
     locked();
     struct ostore_stats s;
@@ -306,14 +310,15 @@ static _Noreturn void refuse(void) {
     static uint64_t front[2][SYS_PAGE_SIZE / 8]; /* superblock A's and B's front pages */
     read_at(0, front, sizeof front);
     for (uint32_t c = 0; c < 2; c++) {
-        if (front[c][0] == SB_MAGIC && front[c][1] != 3 && front[c][1] != OSTORE_VERSION) {
+        if (front[c][0] == SB_MAGIC && (front[c][1] < 3 || front[c][1] > OSTORE_VERSION)) {
             print_str(SV_STDERR, "sv: store: ");
             print_str(SV_STDERR, device);
             print_str(SV_STDERR, " is a format version ");
             print_u64(SV_STDERR, front[c][1]);
             print_str(
                 SV_STDERR,
-                " image; this sv reads versions 3 and 4 (docs/store.md): delete the image, which "
+                " image; this sv reads versions 3, 4 and 5 (docs/store.md): delete the image, "
+                "which "
                 "wipes "
                 "the store, and the Makefile or garden boot makes a new one\n");
             sv_exit(SV_EXIT_SV_ERROR);
@@ -432,12 +437,14 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
     locked();
     require_store();
     if ((id[0] == 0 && id[1] == 0) || blocks == 0 || blocks > SYS_SPACE_BLOCKS_MAX
-        || (flags & ~(uint64_t)(SYS_SPACE_SYNCED | SYS_SPACE_DELETABLE)) != 0
+        || (flags & ~(uint64_t)(SYS_SPACE_SYNCED | SYS_SPACE_DELETABLE | SYS_SPACE_PRIVATE)) != 0
         || owner < STORE_NO_OWNER || owner > UINT32_MAX)
     {
         sv_die("store: space_create arguments not checked by the caller");
     }
     uint64_t oflags = (flags & SYS_SPACE_SYNCED) != 0 ? OSTORE_REC_SYNCED : 0;
+    if (flags & SYS_SPACE_PRIVATE)
+        oflags |= OSTORE_REC_PRIVATE;
     if (flags & SYS_SPACE_DELETABLE)
         oflags |= OSTORE_REC_CELL;
     uint64_t orec = 0;
@@ -630,6 +637,7 @@ void store_space_info(
     *blocks = r->size / STORE_PAGES;
     *generation = r->generation;
     *flags = ((r->flags & OSTORE_REC_SYNCED) != 0 ? SYS_SPACE_SYNCED : 0)
+           | ((r->flags & OSTORE_REC_PRIVATE) != 0 ? SYS_SPACE_PRIVATE : 0)
            | ((r->flags & OSTORE_REC_CELL) != 0 ? SYS_SPACE_DELETABLE : 0)
            | ((r->flags & OSTORE_REC_NEW) != 0 ? SYS_SPACE_NEW : 0)
            | ((r->flags & OSTORE_REC_DELETING) != 0 ? SYS_SPACE_DELETING : 0);

@@ -3407,6 +3407,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_SPACE_UNMAP:     return space_unmap_handle(c, s);
         case SYS_OP_SPACE_MAP:       return space_op_map(c, s);
         case SYS_OP_SPACE_DISCARD:   return space_op_discard(c, s);
+        case SYS_OP_SPACE_PREPARE:   return space_op_prepare(c, s);
         case SYS_OP_SPACE_GROW:      return space_op_grow(c, s);
         case SYS_OP_COMMIT:          return space_op_commit(c, s);
         case SYS_OP_DISPLAY_INFO:    return op_display_info(c, s);

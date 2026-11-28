@@ -419,7 +419,7 @@ The design:
   copy-on-write fork of one, which content-addressed revisions give for
   nothing. Other spaces a child may open are capabilities granted at spawn.
 - Spaces live in `sv`'s own layout on a block device (a virtio-blk image
-  now, NVMe later), format version 4 ([docs/store.md](store.md)): a space
+  now, NVMe later), format version 5 ([docs/store.md](store.md)): a space
   is an object, a hash tree of its pages shaped like a page table whose
   top hash names its state; the table of objects and the index of their
   ids are objects too, written twice, and free space is a bit a page. A
@@ -586,7 +586,7 @@ and global graph beyond today's linked instances.
     `sv`'s walk of every window at every commit, which has to become a
     count of the open ones.
 
-    The store's format for all of this is version 4
+    The store's format for all of this is version 5
     ([docs/store.md](store.md)), planned in
     [docs/store_plan.md](store_plan.md), whose steps through 4 are built:
     `sv`'s store ends at objects, an object is a hash tree shaped like

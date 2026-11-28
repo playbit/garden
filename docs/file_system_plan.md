@@ -5,8 +5,8 @@ Build `fs` as a G system cell (`sys.fs`) with a G client library
 publishes a replacement on close, reads both revisions through pinned views
 and reopens the new one after a reboot. The shared-filesystem acceptance
 case adds two offline writers and observed recursive deletion. These steps
-are proposed work. Persistent spaces and KV already exist. General blobs,
-the file service and its account-sharing protocol are new.
+are proposed work. Persistent spaces and KV already exist. Step 1 supplies local sealing and verified reads. The file service and its
+account-sharing protocol are new.
 [Filesystem specification](file_system.md) · [Existing storage](store.md) ·
 [Project milestones 10 and 13](project.md#6-milestones-after-m0)
 
@@ -102,6 +102,18 @@ an overflowing offset and storage exhaustion each fail explicitly. Cut
 power before and after seal. A later file publication must only be able
 to refer to a verified, retained body. Measure the bytes read and written
 for one small file and one multi-block file.
+
+The first local stage holds one dirty record, with a maximum payload of
+536,870,848 bytes. Longer writes return `Full` before creating a stage.
+To support multi-GiB media, checkpoint bounded owned extents as data arrives,
+publish a single verified manifest at close, and reclaim interrupted stages
+after reboot. Exercise a 3 GiB and a 20 GiB body with range reads across
+extent boundaries. The v1 descriptor already encodes their lengths.
+
+The local handoff is `sys.fs.blobs.begin`, `append`, `seal`, `pin` and
+`read`. The test procedure is in [Running Garden](running.md#tests-by-subsystem).
+Providers and source consumers can verify their implementations with the
+[canonical bytes and digest fixtures](../tests/blob-v1.json).
 
 ## 2. Run a local G client against the fs cell
 

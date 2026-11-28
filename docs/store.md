@@ -1,4 +1,4 @@
-# The store on disk: format version 4
+# The store on disk: format version 5
 
 This is the compatibility contract for `_build/store.img` and for any block
 device `sv` keeps a store on. AGENTS.md's rule that superseded unreleased
@@ -12,6 +12,24 @@ reads and counts the attempts of, the source graph's entries, which
 `lang/graph.c` writes, and a program's persistent roots, their entries,
 schemas and objects, which the code `lang/croot.c` emits into the
 program writes with `lib/schema.c`.
+
+Version 5 adds bit 6 to spaces excluded from general replication. Versions
+3 and 4 have this bit clear. An ordinary new store starts as version 4.
+An existing store retains its format for ordinary writes, including a boot
+attempt. Creating a child with explicit retirement authority requires at
+least v4. Creating the first private child requires v5. A format upgrade
+writes and syncs both superblock pairs before acknowledging durability.
+When a restart finds an older valid pair, the next sync completes the
+fence at the selected version, including a mixed v3/v4 disk opened by v5.
+
+A supervisor that supports v5 carries a 16-byte trailer: ASCII `GRDNSV01`,
+then the lowest and highest readable store versions as four-byte little-endian
+integers. Saved root hashes include the trailer. Before the first private
+child, a saved current and good root must each be empty or contain a
+supervisor that can read v5. Otherwise stage creation returns `Busy` until
+the boot and fallback roots support the transition. On an upgraded disk,
+a current that cannot read its format falls back to compatible good. An
+explicitly selected older supervisor is refused before execution.
 
 Version 4 adds bit 5 to a cell-created object’s record. The reader accepts
 version 3 with this bit clear. The first version 4 flush syncs the new
@@ -75,7 +93,7 @@ I is the count of the free-space area's **items**, which follows from P
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNSTOR`, which is the integer `0x524F54534E445247` |
-| 8 | 8 | version | 4 (the reader also accepts 3) |
+| 8 | 8 | version | 5 (the reader also accepts 3 and 4) |
 | 16 | 8 | generation | the store's generation: greater than the previous flush's whenever anything changed, at least 1 |
 | 24 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed, never zero |
 | 40 | 8 | pages | P, the device's size in pages |
@@ -289,7 +307,7 @@ are zero.
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 16 | id | the object's id, never zero |
-| 16 | 8 | flags | bit 0: in use; bit 1: synced, which the store keeps as given; bit 2: being deleted; bit 3: new; bit 4: on the dying list; bit 5: created by a cell with explicit retirement authority (version 4); other bits zero |
+| 16 | 8 | flags | bit 0: in use; bit 1: synced, which the store keeps as given; bit 2: being deleted; bit 3: new; bit 4: on the dying list; bit 5: created by a cell with explicit retirement authority (version 4); bit 6: private, excluded from general replication (version 5); other bits zero |
 | 24 | 8 | size | the object's size in pages, 1 to 2^36 |
 | 32 | 8 | generation | the transaction that last changed any of its pages, 0 for none; a clone's is its original's when it was made |
 | 40 | 8 | height | 1 to 4: the lowest that covers size |
@@ -644,6 +662,47 @@ first byte occurs in a tree root.
 2026-01-01T00:00:00 UTC, which is 1,767,225,600,000 milliseconds since
 1970; the low 16 a counter. A clock whose counter is 65,535 has no
 successor. The rules that advance it are docs/kvt.md 2.
+
+## Private records and local blobs
+
+A G program using private records holds its default store with one writer.
+In plain KV root 0, keys consisting of NUL followed by a 32-byte record
+key are reserved for retained children. A value is the child's 16-byte
+space id followed by its positive 8-byte logical length, little-endian.
+A stage starts in a fresh owned space. A single synchronous commit
+publishes the new KV entry and child. Discard, duplicate seal or refusal
+drops the unpublished child and releases its dirty blocks. Other KV keys
+remain available to the owner. Private children carry the PRIVATE space
+flag. General tree discovery skips them from inspection metadata before
+opening any bytes, whatever the payload.
+
+For local blobs the record key is the Blob ID. The child contains the
+64-byte canonical descriptor followed immediately by exactly the raw
+payload. The record length includes both and is at most 512 MiB. Each
+new ID stays retained. A lookup maps the committed index blocks on the
+selected key path and the requested child blocks through read-only
+snapshots. On-disk verification failures reach the caller. A reader
+holds at most one 2 MiB child block at a time. A development fork
+copies the index but cannot open children owned by the original store.
+It reports those records as unavailable. Sealing the same canonical bytes
+in the fork atomically replaces its inherited entry with a child the
+fork owns. The original retains its own child. The development fork and
+its children are retired together at last close.
+
+The unencrypted **descriptor v1** is exactly 64 bytes.
+
+| Offset | Size | Value |
+| --- | --- | --- |
+| 0 | 8 | ASCII `GRDNBLB1`, including the version digit |
+| 8 | 8 | Logical payload length, unsigned little-endian |
+| 16 | 8 | Creation time, signed little-endian Unix nanoseconds |
+| 24 | 8 | Modification time, signed little-endian Unix nanoseconds |
+| 32 | 32 | SHA-256 of precisely the raw payload, in digest byte order |
+
+The Blob ID is SHA-256 of these 64 bytes. The local representation can
+change independently of this canonical descriptor in a later version.
+The empty, three-byte, timestamp-only change and multi-block
+[fixtures](../tests/blob-v1.json) give the complete descriptors and IDs.
 
 ## The binary cache
 
@@ -1247,7 +1306,7 @@ and its NUL: a heap's derivation with an empty path. `sv` creates it with
 three blocks when the store has none, at a boot from it and at a test
 run with an init, gives init a capability to it with READ and WRITE
 (the capability of `SYS_BOOT_WORDS`, cell/sys.h), and refuses `SPACE_OPEN` of its id to
-every cell but the replicator, which watches every space and gets READ
+every cell but the replicator, which watches the boot space and gets READ
 alone, since whoever writes it chooses the `sv` that runs as PID 1.
 Block *k* is slot *k*: 0 **current**, the root a boot with no binary
 boots; 1 **good**, the one it falls back to; 2 **trial**, the one a

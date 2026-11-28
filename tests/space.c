@@ -218,6 +218,10 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(
         hcall(SYS_OP_SPACE_CREATE, 1, 2, IPA(id), store, 0, 0) == SYS_E_INVALID, "an unknown flag");
     EXPECT(
+        hcall(SYS_OP_SPACE_CREATE, 1, SYS_SPACE_SYNCED | SYS_SPACE_PRIVATE, IPA(id), store, 0, 0)
+            == SYS_E_INVALID,
+        "private and synced are exclusive");
+    EXPECT(
         hcall(SYS_OP_SPACE_CREATE, 1, 0, 0, store, 0, 0) == SYS_E_BOUNDS,
         "an id pointer outside RAM");
     EXPECT(

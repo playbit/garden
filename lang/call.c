@@ -914,6 +914,10 @@ static uint32_t call_builtin(
             if (ok && strcmp(bi->name, "sendraw") == 0) {
                 check_gift(ck, args);
             }
+            if (strncmp(bi->name, "record", 6) == 0) {
+                ck->raw_store = 1;
+                persist_named(ck, 0, 1);
+            }
             return r;
         }
         case SB_LOAD: return check_load(ck, args);

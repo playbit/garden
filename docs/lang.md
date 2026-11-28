@@ -510,6 +510,11 @@ are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-c
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
+| `recordstage size` | `int` | Create one unpublished, zero-filled child of the cell's plain KV. Positive sizes up to 512 MiB. All record operations require a named single-writer store. Persistent roots use a separate program. |
+| `recordwrite off bytes` | `int` | Copy bytes into the unpublished stage at a checked offset. Returns zero or a negative error. |
+| `recordread key off dst` | `int` | Copy a checked range from the stage (empty key) or a retained record (32-byte key). Returns the logical record length or a negative space/KV error. |
+| `recordhash key off size` | `int, arr 32 byte` | SHA-256 of a checked range, with the same length/error result as `recordread`. Reads retained bytes through bounded committed snapshots. |
+| `recordfinish key` | `int` | Empty key discards the stage. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
 | `displayinfo T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
 | `clipboardopen (ref device)` | `opt wchan arr byte, opt rchan arr byte` | Open one binary protocol session on a `cap Clipboard`. Both directional ends inherit the grant’s delegation rights. On refusal both are `None`. |

@@ -1,5 +1,5 @@
 /* sv/store.h: the store, sv's own layout on a block device: format
- * version 3 (docs/store.md), kept by the core, lib/ostore.c, which
+ * version 5 (docs/store.md), kept by the core, lib/ostore.c, which
  * sv/store.c embeds with the device, sv's lock and sv's lines.
  * docs/store_plan.md and docs/revisions.md are the reasons. A space is an
  * object of the store, named here by its index, its record's number less
@@ -36,7 +36,7 @@ void store_random_id(uint64_t id[2]);
 /* The space with this id: its index, or -1. */
 int64_t store_space_find(const uint64_t id[2]);
 /* A new space of blocks blocks with this id (nonzero, the caller's) and
- * flags (SYS_SPACE_SYNCED or 0), owned by the space owner, or by none for
+ * flags (SYNCED, PRIVATE or 0 with optional DELETABLE), owned by the space owner, or by none for
  * STORE_NO_OWNER: its index, or SYS_E_FULL: the store's records or the
  * id's bucket of the index full, or fewer pages free than the store's
  * reserve and what its next flush is owed, this record's pages among them
@@ -74,7 +74,7 @@ uint64_t store_space_count(void);
 uint32_t store_space_end(void);
 int      store_space_used(uint32_t space);
 /* A space's record: id, size in blocks, generation and flags
- * (SYS_SPACE_SYNCED, NEW, DELETING). */
+ * (SYS_SPACE_* state, including PRIVATE). */
 void store_space_info(
     uint32_t space, uint64_t id[2], uint64_t* blocks, uint64_t* generation, uint64_t* flags);
 
@@ -177,6 +177,7 @@ uint64_t store_flushed(void);
  * caller that waits for the drive waits for store_flushed to reach. Under
  * the lock. */
 uint64_t store_flush_target(void);
+uint32_t store_format_version(void); /* required by the current records, including staged spaces */
 /* At the end of a run: the commits, the blocks written whole, the nodes,
  * the pages written, the folds, the blocks a shadow told apart, the new
  * spaces born, the steps of the walk and the records on its list. */

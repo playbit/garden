@@ -57,8 +57,8 @@ remain measurements of the backend named in their entry.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 25.282 µs, one boot | 2026-11-27 | [Explicit builds](g2-build-workspace.md) |
-| a batched op | 30 ns, one boot | 2026-11-27 | [Explicit builds](g2-build-workspace.md) |
+| a synchronous round trip, `tests/hello` | 24.702 µs, one boot | 2026-11-27 | [Local blobs](local-blobs.md) |
+| a batched op | 29 ns, one boot | 2026-11-27 | [Local blobs](local-blobs.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |
 | a first store to a closed space window, per block, 32 after a commit | 82.71 µs median (77.76–86.46) | 2026-11-20 | [EL0 cells](el0-cells.md) |

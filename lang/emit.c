@@ -1731,7 +1731,15 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     if (roots == UINT32_MAX) {
         return UINT32_MAX;
     }
-    if (roots != 0 && em->ck->storage_count == 1) {
+    if (roots && em->ck->raw_store) {
+        refuse(
+            em,
+            E_PERSISTENT,
+            "Persistent",
+            "private records and persistent roots need separate stores");
+        return UINT32_MAX;
+    }
+    if ((roots != 0 || em->ck->raw_store) && em->ck->storage_count == 1) {
         /* The program's own cell writes its table at its start and at its
          * commits, so the binary says that its store has one writer, which
          * sv holds every start of it to (docs/kv.md 5): an absolute symbol,

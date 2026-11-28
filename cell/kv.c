@@ -30,22 +30,36 @@ void cell_store_init(int64_t handle, const uint64_t store_identity[2]) {
     identity[1] = store_identity[1];
 }
 
-struct kv* cell_store(void) {
-    if (!default_store_open) {
-        cell_assert(store_handle > 0); /* sv gives every cell one */
-        int64_t r = cell_kv_open(store_handle, &default_store);
-        if (r == KV_E_FORMAT) { /* a page from another version of the format: say so */
-            kv_host_fail(
-                "the default store's meta page is not this runtime's (docs/store.md, "
-                "version 2): a store from before K6, or a page that is no store's; delete "
-                "the store image (_build/store.img, or an instance's _build/<name>.store.img), "
-                "which wipes it");
-        }
-        cell_assert(r == 0);                 /* refused otherwise: a bug on one side */
-        default_store_id[0] = kv_info.id[0]; /* block 0's report, of this open */
-        default_store_id[1] = kv_info.id[1];
+static int64_t open_live(int64_t handle, struct kv* s, int prepare);
+
+static int64_t default_open(int prepare) {
+    cell_assert(store_handle > 0);
+    if (default_store_open)
+        return prepare ? cell_space_prepare(default_store.base) : 0;
+    int64_t r = open_live(store_handle, &default_store, prepare);
+    if (r == 0) {
+        memcpy(default_store_id, kv_info.id, sizeof default_store_id);
         default_store_open = 1;
     }
+    return r;
+}
+
+int64_t cell_store_prepared(struct kv** result) {
+    int64_t r = default_open(1);
+    if (r == 0)
+        *result = &default_store;
+    return r;
+}
+
+struct kv* cell_store(void) {
+    int64_t r = default_open(0);
+    if (r == KV_E_FORMAT)
+        kv_host_fail(
+            "the default store's meta page is not this runtime's (docs/store.md, "
+            "version 2): a store from before K6, or a page that is no store's; delete "
+            "the store image (_build/store.img, or an instance's _build/<name>.store.img), "
+            "which wipes it");
+    cell_assert(r == 0);
     return &default_store;
 }
 
@@ -283,6 +297,10 @@ void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
 }
 
 int64_t cell_kv_open(int64_t handle, struct kv* s) {
+    return open_live(handle, s, 0);
+}
+
+static int64_t open_live(int64_t handle, struct kv* s, int prepare) {
     uint64_t va = cell_space_reserve(handle, KV_BLOCKS_MAX);
     if (va == 0) {
         return SYS_E_FULL;
@@ -294,6 +312,8 @@ int64_t cell_kv_open(int64_t handle, struct kv* s) {
     if (r == 0 && kv_info.blocks > 1) {
         r = cell_space_map_at(handle, 1, kv_info.blocks - 1, va + SYS_BLOCK_SIZE, NULL);
     }
+    if (r == 0 && prepare)
+        r = cell_space_prepare((void*)(uintptr_t)va);
     if (r == 0) {
         uint32_t writable = (kv_info.rights & SYS_RIGHT_WRITE) != 0;
         r = kv_open(

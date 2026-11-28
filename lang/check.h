@@ -209,6 +209,7 @@ struct checker {
     struct def defs[DEFS_MAX];
     uint32_t   storage_names[32]; /* slot zero is the cell's own table */
     uint32_t   storage_count;
+    int        raw_store; /* the program uses its plain store to index private records */
     uint32_t   init_reads, init_writes;
     uint32_t   def_count;
     uint32_t   names[NAMES_MAX]; /* open addressing: a definition index by its namespace and
