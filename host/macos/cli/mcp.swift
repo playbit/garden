@@ -350,6 +350,8 @@ let tools: [Tool] = [
                       "quic": prop("string", "the QUIC provider binary or hash"),
                       "gardenap": prop("string", "the Garden AP client binary or hash"),
                       "clipboard": prop("string", "the session clipboard binary or hash"),
+                      "fs": prop("string", "the local file service binary or hash"),
+                      "fsclient": prop("string", "binary or hash granted the filesystem root"),
                       "source": prop("string", "the source cell's binary or hash"),
                       "gpu": prop("string", "the GPU cell's binary or hash"),
                       "home": prop("string", "the home's binary or hash; it can own the display directly")],
@@ -649,7 +651,7 @@ func programBinary(_ program: String, systemMain: (String) throws -> Bool) throw
     let path = namespace.joined(separator: "/")
     if namespace.count > 1 {
         let leaf = namespace.dropFirst().joined(separator: "/")
-        let boot = ["home": "home", "compositor": "compositor", "ap": "gardenap", "quic": "quicprovider", "clipboard": "clipboard"]
+        let boot = ["home": "home", "compositor": "compositor", "ap": "gardenap", "quic": "quicprovider", "clipboard": "clipboard", "fs": "fs"]
         switch namespace.first {
         case "sys":
             if let installed = boot[leaf] { return "apps/" + installed + ".g.bin" }
@@ -1173,7 +1175,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw RPCError(-32602, "sv, init and gateway")
         }
         var roles: [(key: String, binary: String)] = []
-        for k in ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
+        for k in ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
         let r = try stage(try connection(try a.instance), sv: sv, initBinary: initBinary, roles: roles)
         return ToolResult(lines: r.trial.lines + ["staged the root \(r.trial.root) in \(r.us) us"], structured: ["root": r.trial.root])
     case "garden_src":

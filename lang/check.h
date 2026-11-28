@@ -85,7 +85,15 @@ enum type_kind {
     TY_KIND_COUNT
 };
 
-enum cap_kind { CAP_MEMORY, CAP_CHANNEL, CAP_ANY, CAP_DISPLAY, CAP_INPUT, CAP_CLIPBOARD };
+enum cap_kind {
+    CAP_MEMORY,
+    CAP_CHANNEL,
+    CAP_ANY,
+    CAP_DISPLAY,
+    CAP_INPUT,
+    CAP_CLIPBOARD,
+    CAP_SPACE
+};
 
 /* A named type, "type Msg = arr byte;" (lang.md 2, "Definitions"), is
  * interned as its structure's kind, a and b with its definition as name,

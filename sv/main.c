@@ -390,7 +390,7 @@ static void sv_holds(uint32_t endpoint) {
  * sender, never pending. The root grants through WORDS fit in one
  * queue and CQ. Init takes these before the binary messages are queued. */
 _Static_assert(
-    11 <= SYS_CHANNEL_DEPTH && 11 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
+    13 <= SYS_CHANNEL_DEPTH && 13 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
 _Static_assert(SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "binary messages fit after the grants");
 static void sv_send_caps(
     uint32_t                       endpoint,
@@ -454,8 +454,8 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=", "gateway=", "peer=", "replicator=",  "gpu=",
-    "source=",     "home=",    "quic=", "quic_client=", "clipboard="
+    "compositor=", "gateway=", "peer=",        "replicator=", "gpu=", "source=",
+    "home=",       "quic=",    "quic_client=", "clipboard=",  "fs=",  "fsclient="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 _Static_assert(ROLE_WORDS * (12 + 6 + 1) < SYS_BOOT_PATH_MAX, "all role words fit");
@@ -558,6 +558,25 @@ static void give_system(uint32_t ep, uint32_t object, int network) {
     sv_send_caps(ep, &msg, caps, network ? 2 : 1);
 }
 
+/* Init interprets this root authority. Only the boot configuration supplies it. */
+static void give_fs_option(uint32_t endpoint, const char* value, uint32_t kind) {
+    struct sys_boot_message m = { .kind = kind };
+    uint32_t                n = 0;
+    if (kind == SYS_BOOT_FS_MOUNT) {
+        uint64_t nonce[2];
+        store_random_id(nonce);
+        memcpy(m.path, nonce, sizeof nonce);
+        n = sizeof nonce;
+    }
+    if (!value)
+        value = "";
+    for (; n < sizeof m.path - 1 && *value; n++)
+        m.path[n] = *value++;
+    if (*value)
+        sv_die("filesystem grant too long");
+    sv_send(endpoint, &m, UINT32_MAX, 0);
+}
+
 /* Init (docs/source.md 8): a boot endpoint whose other end sv keeps, and on
  * it every root capability: the Display, READ and WRITE; the Input, READ,
  * then WRITE; the System, READ and WRITE; the ports' Channels that are
@@ -634,6 +653,12 @@ static void give_init(
         give_port(PORT_GPU, SYS_BOOT_GPU);
         gpu_ring_announce();
     }
+    bool root = boot_root_slot() >= 0;
+    if (root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL)
+        give_fs_option(b1, env_value(envp, "fsids="), SYS_BOOT_FS_MOUNT);
+    const char* payload = env_value(envp, "fspayload=");
+    if (payload && (root ? boot_root_role("fsclient=", 9) : env_value(envp, "fsclient=") != NULL))
+        give_fs_option(b1, payload, SYS_BOOT_FS_PAYLOAD);
     if (boot_root_slot() < 0) {
         give_words(envp, binaries);
     } else {

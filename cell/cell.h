@@ -271,6 +271,7 @@ uint64_t cell_space_run_unmap(int64_t handle);
  * open: the mapping removed and the handle dropped. The store's
  * durability is cell_commit of its handle, with whatever belongs in the
  * same transaction. */
+int64_t cell_kv_open_prepared(int64_t handle, struct kv* s);
 int64_t cell_kv_open(int64_t handle, struct kv* s);
 int64_t cell_kv_close(struct kv* s);
 /* The store at its committed revision, for reading (docs/kvr.md 2): the
@@ -297,13 +298,14 @@ int64_t cell_store_handle(void);
 /* A private, single-writer plain KV indexes immutable child spaces. An
  * empty key selects the unpublished stage for reads, or discards it at
  * finish. Read/hash return the record's logical length or an error. */
+int64_t cell_record_mount(int64_t handle);
 int64_t cell_record_stage(int64_t size);
 int64_t cell_record_write(int64_t offset, const uint8_t* src, int64_t size);
 int64_t cell_record_read(
     const uint8_t* key, int64_t key_size, int64_t offset, uint8_t* dst, int64_t size);
 int64_t cell_record_hash(
     const uint8_t* key, int64_t key_size, int64_t offset, int64_t size, uint8_t out[32]);
-int64_t cell_record_finish(const uint8_t* key, int64_t key_size);
+int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags);
 void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store */
 /* The sync Channel (docs/kvr.md 5, cell/sync.h): with a replicator in the
  * Garden, batches of another Garden's entries arrive on it, and the

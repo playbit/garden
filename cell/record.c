@@ -27,6 +27,33 @@ static struct {
     uint8_t*     data;
 } reader;
 
+/* Mount a granted archive before its first use. Other users of private
+ * records use their one-writer default store. The mount owns its handle. */
+static int64_t   mounted;
+static struct kv mounted_index;
+static int       used;
+
+static int64_t owner(void) {
+    used = 1;
+    return mounted ? mounted : cell_store_handle();
+}
+
+int64_t cell_record_mount(int64_t handle) {
+    /* Lookup clones a read snapshot of the index. Check that grant before
+     * opening or formatting the archive, so a refused mount can be retried. */
+    int64_t r = used || mounted ? KV_E_BUSY : cell_cap_clone(handle, SYS_RIGHT_READ);
+    if (r >= 0) {
+        cell_assert(cell_space_close(r) == 0);
+        r = cell_kv_open_prepared(handle, &mounted_index);
+    }
+    if (r < 0 || !mounted_index.writable) {
+        cell_assert(cell_space_close(handle) == 0);
+        return r < 0 ? r : SYS_E_RIGHTS;
+    }
+    mounted = handle;
+    return 0;
+}
+
 struct index_reader {
     int64_t  handle;
     uint64_t va, generation, blocks;
@@ -62,7 +89,7 @@ static int64_t index_block(void* ctx, uint32_t block, uint8_t** bytes) {
 static int64_t lookup(const uint8_t key[32], struct entry* result) {
     uint8_t index[33] = { 0 }; /* key prefix zero belongs to immutable records */
     memcpy(index + 1, key, 32);
-    int64_t h = cell_cap_clone(cell_store_handle(), SYS_RIGHT_READ);
+    int64_t h = cell_cap_clone(owner(), SYS_RIGHT_READ);
     if (h < 0)
         return h;
     struct index_reader reader = { .handle = h };
@@ -80,7 +107,7 @@ int64_t cell_record_stage(int64_t size) {
     if (size <= 0 || size > RECORD_MAX)
         return SYS_E_BOUNDS;
     uint64_t blocks = ((uint64_t)size - 1) / SYS_BLOCK_SIZE + 1;
-    int64_t  h = cell_space_create(cell_store_handle(), blocks, SYS_SPACE_PRIVATE, stage.entry.id);
+    int64_t  h = cell_space_create(owner(), blocks, SYS_SPACE_PRIVATE, stage.entry.id);
     if (h < 0)
         return h;
     stage.base = cell_space_map(h, 0, blocks);
@@ -126,7 +153,7 @@ static int64_t open_reader(const uint8_t key[32]) {
     int64_t r = lookup(key, &reader.entry);
     if (r < 0)
         return r;
-    r = cell_space_open(cell_store_handle(), reader.entry.id);
+    r = cell_space_open(owner(), reader.entry.id);
     if (r == SYS_E_INVALID)
         return KV_E_NOTFOUND; /* a development fork cannot open the original store's children */
     if (r < 0)
@@ -213,14 +240,14 @@ int64_t cell_record_hash(const uint8_t* key, int64_t k, int64_t off, int64_t n, 
     return r;
 }
 
-static int64_t publish(const uint8_t key[32]) {
+static int64_t publish(const uint8_t key[32], uint32_t flags) {
     /* Only a reachable record precludes publication. A fork inherits
      * the parent's index entries, but may bind its own verified bytes. */
     int64_t r = open_reader(key);
     if (r != KV_E_NOTFOUND)
         return r < 0 ? r : KV_E_BUSY;
-    struct kv* s;
-    r = cell_store_prepared(&s);
+    struct kv* s = &mounted_index;
+    r = mounted ? cell_space_prepare(s->base) : cell_store_prepared(&s);
     if (r < 0)
         return r;
     int64_t w = kv_begin_write(s, 0);
@@ -240,8 +267,8 @@ static int64_t publish(const uint8_t key[32]) {
     uint8_t before[KV_PAGE_SIZE];
     memcpy(before, s->base, sizeof before);
     cell_assert(kv_commit(s, w) >= 0);
-    int64_t both[2] = { cell_store_handle(), stage.handle };
-    r = cell_commit(both, 2, SYS_COMMIT_SYNC);
+    int64_t both[2] = { owner(), stage.handle };
+    r = cell_commit(both, 2, flags);
     if (r < 0) {
         memcpy(s->base, before, sizeof before);
         w = kv_begin_write(s, 0);
@@ -250,10 +277,10 @@ static int64_t publish(const uint8_t key[32]) {
     return r;
 }
 
-int64_t cell_record_finish(const uint8_t* key, int64_t size) {
-    if (!stage.handle || (size != 0 && size != 32))
+int64_t cell_record_finish(const uint8_t* key, int64_t size, uint32_t flags) {
+    if (!stage.handle || (size != 0 && size != 32) || (flags & ~SYS_COMMIT_SYNC))
         return SYS_E_INVALID;
-    int64_t r = size ? publish(key) : 0;
+    int64_t r = size ? publish(key, flags) : 0;
     cell_assert(cell_space_close(stage.handle) == 0);
     memset(&stage, 0, sizeof stage);
     return r;

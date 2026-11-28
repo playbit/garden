@@ -296,6 +296,10 @@ void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
     cell_space_tree_key(default_store_id, hash_key, replica_id);
 }
 
+int64_t cell_kv_open_prepared(int64_t handle, struct kv* s) {
+    return open_live(handle, s, 1);
+}
+
 int64_t cell_kv_open(int64_t handle, struct kv* s) {
     return open_live(handle, s, 0);
 }

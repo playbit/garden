@@ -665,12 +665,15 @@ successor. The rules that advance it are docs/kvt.md 2.
 
 ## Private records and local blobs
 
-A G program using private records holds its default store with one writer.
+A G program using private records holds its selected archive with one writer.
+Programs use their default store unless they consume a Space grant with READ,
+WRITE and DUPLICATE through `recordmount` before first use.
 In plain KV root 0, keys consisting of NUL followed by a 32-byte record
 key are reserved for retained children. A value is the child's 16-byte
 space id followed by its positive 8-byte logical length, little-endian.
-A stage starts in a fresh owned space. A single synchronous commit
-publishes the new KV entry and child. Discard, duplicate seal or refusal
+A stage starts in a fresh owned space. A single commit publishes the new KV
+entry and child atomically. `recordpublish` queues the commit in order.
+`recordfinish` waits for durability. Discard, duplicate seal or refusal
 drops the unpublished child and releases its dirty blocks. Other KV keys
 remain available to the owner. Private children carry the PRIVATE space
 flag. General tree discovery skips them from inspection metadata before
@@ -703,6 +706,61 @@ The Blob ID is SHA-256 of these 64 bytes. The local representation can
 change independently of this canonical descriptor in a later version.
 The empty, three-byte, timestamp-only change and multi-block
 [fixtures](../tests/blob-v1.json) give the complete descriptors and IDs.
+
+## Local file publications
+
+In init's plain KV root 0 the ten ASCII bytes `fs.mount.1` name a 16-byte
+value, the ID of an init-owned PRIVATE archive space. Init commits the space
+and its ID synchronously on creation. The archive ID is the filesystem ID.
+Each boot receives 16 fresh random bytes from the supervisor. Init derives
+each mount's epoch from the first 16 bytes of SHA-256 over the boot nonce and
+the little-endian uint64 mount count starting at 1. Tokens pair this epoch
+with a serial. New publications and handles on writable clones and restored
+disks remain distinguishable even when their local counters coincide.
+
+The archive uses the private record index above for blobs and publications.
+Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
+of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
+Each publication child contains the following fixed fields and one name.
+
+| Offset | Bytes | Contents |
+| --- | --- | --- |
+| 0 | 8 | ASCII `GRDNFIL1` |
+| 8 | 16 | Request ID, two nonzero little-endian uint64 values (client, sequence) |
+| 24 | 16 | Filesystem ID |
+| 40 | 8 | Positive filesystem-local File ID, little-endian int64 |
+| 48 | 16 | Publishing mount epoch |
+| 64 | 8 | Publication generation, little-endian uint64. Together with the epoch this is the conditional revision token. |
+| 72 | 32 | Blob ID |
+| 104 | 64 | Canonical blob descriptor v1 |
+| 168 | 1–255 | One UTF-8 name component, length implied by the child length |
+
+The service recovers consecutive generations to the first missing key. The
+last publication for a name supplies its binding. Every publication also
+retains the exact reply to its request ID, including earlier replacements.
+A close checks the opening revision, streams the complete private edit into
+one sequential blob stage and verifies its seal before committing this record.
+Ordinary close queues both commits in order. SYNC close waits for durability. A recovered publication includes all preceding commits. A crash between them can retain an unreferenced blob.
+Only a committed publication changes the name. Readers and mappings continue
+to refer to the selected immutable revision.
+
+```mermaid
+flowchart LR
+    W[Writer's private offset buffer] --> C{Base still current?}
+    C -->|yes| B[Seal and verify immutable blob]
+    B --> P[Commit binding and request ID in one record]
+    P --> R[Reply with saved FileInfo]
+    C -->|no| F[Conflict]
+```
+
+File ID 1 is reserved for the root. For disconnected births the operator
+provisions each replica with a disjoint inclusive interval. A host-side
+ledger outside the restorable disk consumes a fresh subrange per writable
+boot. A restored disk or writable clone needs a fresh subrange from a live
+ledger. Copying or rolling back an allocator would reuse its authority.
+Within one boot a restarted service skips IDs already published in its
+granted range. Replacements retain the original ID even after range
+exhaustion. See [allocating and testing File IDs](running.md#local-file-service).
 
 ## The binary cache
 
@@ -1341,7 +1399,7 @@ digits: `compositor=`, `gateway=`, `replicator=`, `source=`, `gpu=`,
 hashes are 435 bytes. An AP desktop additionally names `quic=` and
 `gardenap=` together, with `source=` present. The QUIC provider occupies the
 replicator slot and Garden AP takes slot 6. The optional `clipboard=`
-role names the session clipboard service in slot 7. Its offers live in RAM.
+role names the session clipboard service in slot 7. Its offers live in RAM. Optional `fs=` and `fsclient=` roles take free slots after the fixed roles. A root with `fsclient=` also names `fs=`. A root can omit both.
 A root may use either the AP profile port or the replicator peer port. Earlier roots keep their slot
 numbers and hashes. The binaries the line names live in the binary cache, above, whose
 collection keeps every hash a slot names, and deletes nothing when it

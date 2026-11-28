@@ -50,6 +50,7 @@ program_paths() {
   printf '%s\n' "$mains" | awk '
     BEGIN {
       boot["sys.home"] = "home"
+      boot["sys.fs"] = "fs"
       boot["sys.clipboard"] = "clipboard"
       boot["sys.compositor"] = "compositor"
       boot["sys.ap"] = "gardenap"

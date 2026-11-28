@@ -222,7 +222,8 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_cap = 1;
             info->has_handle = 1;
             info->has_mapping =
-                ty_->a != CAP_CHANNEL && ty_->a != CAP_INPUT && ty_->a != CAP_CLIPBOARD;
+                ty_->a != CAP_CHANNEL && ty_->a != CAP_INPUT && ty_->a != CAP_CLIPBOARD
+                && ty_->a != CAP_SPACE;
             break;
         case TY_WCHAN:
         case TY_RCHAN:

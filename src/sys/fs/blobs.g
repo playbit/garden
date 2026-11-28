@@ -60,7 +60,9 @@ fn discard = {
   stage = Stage { }
 }
 
-fn seal created int, modified int -> Result = {
+fn seal created int, modified int -> Result = finish created modified true
+
+fn finish created int, modified int, sync bool -> Result = {
   if !stage.active || stage.written != stage.length then return Result { status = Bounds }
   let code, payload = recordhash "" HEADER stage.length
   if code < 0 then return Result { status = failure code }
@@ -81,7 +83,7 @@ fn seal created int, modified int -> Result = {
     discard ()
     return checked
   }
-  let committed = recordfinish id
+  let committed = if sync then recordfinish id else recordpublish id
   stage = Stage { }
   if committed == -4 then return Result { status = Io }
   if committed < 0 then return Result { status = failure committed }

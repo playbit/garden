@@ -397,3 +397,58 @@ seconds. Both peers must pass and the console log stays under `_build/`.
 `gmake` also runs the host-side compiler, graph, numeric, schema and store
 tests. [Compiler test inputs](../lang/test.sh) · [Store model tests](../lib/test/) ·
 [Current measurements and their methods](measurements/README.md)
+
+## Local file service
+
+On an Apple silicon Garden build host run the acceptance test from the repository root.
+
+```sh
+gmake
+gmake _build/storeverify
+python3 tests/fs-local.py
+```
+
+The harness creates disposable disks and starts G clients on Garden. It
+stops the running filesystem cell through the gateway, cuts VM power after
+a synchronous close, boots stored roots with and without the service, boots a payload-only client, forks a stopped disk and
+checks births on disconnected writable copies. A separate 256 MiB disk
+fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
+
+The optional boot role `fs=` selects the service binary. Init grants it
+the private archive. With `fsclient=`, init hands just that cell a root
+endpoint. Adding `fspayload=<64 hexadecimal digits>` selects a retained
+Blob ID and grants the client a map-only session. A root holder can also
+delegate such a session with `std.fs.pin`. Both `session` and `pin` return an
+admission status and an optional session. A pin verifies its selected body
+before admission. A session has one owner. Lend the same session by reference
+or move it to the next owner. Obtain a fresh session for an independent
+caller. An overlapping call returns `Busy`. A send or receive with uncertain
+delivery retires that session and releases its handles. Reconnect through the
+root and use `recover` for a close whose reply was lost. A payload-only caller
+can obtain a fresh grant from its issuer.
+
+Provision disjoint File ID ranges for each writable replica of one filesystem.
+Keep its allocation ledger on the host outside guest disks, backups used for
+restore and writable clones. For example, provision the first replica once
+and consume a fresh range for a boot with 32 available births.
+
+```sh
+python3 tools/fs-ids.py init replica-a.sqlite 1000 1999
+python3 tools/fs-ids.py take replica-a.sqlite 32
+```
+
+Pass the printed `fsids=first-last` word to that boot. Another replica can
+use its own ledger provisioned with 2000–2999 while disconnected. Every
+restored or cloned disk consumes another grant. With no range, existing
+files can still be opened and replaced. An exhausted birth returns `Full`.
+
+The current service accepts one name component per open, eight concurrent
+sessions, sixteen live handles and 1,024 publications per filesystem. Each
+writer has a 512 KiB limit. Reads and writes transfer at most 256 bytes per
+request and return a count. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
+zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
+and pass its revision at open. A competing publication makes close return
+`Conflict`. Use distinct nonzero (client, sequence) pairs for successful
+mutations. After reconnecting, `std.fs.recover` returns the exact saved
+revision for that pair. A read-only mapping contains zero padding to a page
+boundary. Its descriptor supplies the logical byte length.

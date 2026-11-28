@@ -105,6 +105,14 @@ static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
 static int64_t       build_port;
 static uint8_t       source_digest[32];
+static int64_t       fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
+static uint64_t      fs_nonce[2], fs_started;
+static int           fs_retried;
+static int64_t       fs_boot(void);
+static int           hex_digit(char c);
+static uint8_t       fs_payload[32];
+static int           fs_pinned;
+static int64_t       fs_number(const char** cursor);
 static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
 static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
 static int64_t       home_account;                        /* Private Channel to the AP client. */
@@ -118,8 +126,9 @@ static int64_t source_end;               /* the gateway's end of the source cell
 static int64_t gateway_home; /* gateway's end, delivered after all desktop clients have started */
 static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
                              /* sent (start_gateway, start_home) */
-#define ROLES \
-    9 /* display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, clipboard */
+#define ROLES                                                                                      \
+    11 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
+          clipboard */
 static int64_t to_display, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
@@ -140,7 +149,12 @@ struct restart {
     int           waiting, home;
 };
 static struct restart desktop[INIT_CELLS_MAX];
-static uint32_t       desktop_count, desktop_next;
+static struct {
+    struct restart previous;
+    int64_t        boot, sync, owner;
+    uint64_t       next, deadline;
+} fs_restarting;
+static uint32_t desktop_count, desktop_next;
 /* One prepared start survives a busy reply: boot and sync have not moved,
  * and no duplicate grant is sent to Home, the gateway or the AP on retry. */
 static struct {
@@ -361,12 +375,16 @@ static void pair_or_fail(int64_t* e0, int64_t* e1) {
 
 /* A cell's boot Channel: init's end SEND only, so that what the cell sends
  * on it is refused, as on an end sv keeps; the cell's in *child. At boot. */
-static int64_t boot_channel(int64_t* child) {
-    int64_t mine = cell_channel_create(
+static int64_t try_boot_channel(int64_t* child) {
+    return cell_channel_create(
         SYS_CHANNEL_DEPTH,
         SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
         SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         child);
+}
+
+static int64_t boot_channel(int64_t* child) {
+    int64_t mine = try_boot_channel(child);
     if (mine < 0) {
         fail("CHANNEL_CREATE");
     }
@@ -524,6 +542,32 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             build_port = cap;
             memcpy(source_digest, m->path, sizeof source_digest);
             return;
+        case SYS_BOOT_FS_PAYLOAD:
+            if (cap || fs_pinned || length(m->path, sizeof m->path) != 64)
+                fail("fspayload=: expected descriptor ID");
+            for (uint32_t i = 0; i < sizeof fs_payload; i++) {
+                int hi = hex_digit(m->path[2 * i]), lo = hex_digit(m->path[2 * i + 1]);
+                if (hi < 0 || lo < 0)
+                    fail("fspayload=: invalid hex");
+                fs_payload[i] = (uint8_t)(hi * 16 + lo);
+            }
+            fs_pinned = 1;
+            return;
+        case SYS_BOOT_FS_MOUNT: {
+            const char* p = m->path + sizeof fs_nonce;
+            if (cap || fs_first || m->path[sizeof m->path - 1])
+                fail("invalid fsids grant");
+            memcpy(fs_nonce, m->path, sizeof fs_nonce);
+            if (!*p)
+                return;
+            fs_first = fs_number(&p);
+            if (*p++ != '-')
+                fail("fsids=: expected first-last");
+            fs_last = fs_number(&p);
+            if (*p || fs_first < 2 || fs_last < fs_first || fs_last == INT64_MAX)
+                fail("fsids=: invalid allocation interval");
+            return;
+        }
         case SYS_BOOT_CLIPBOARD: clipboard_device = cap; return;
         case SYS_BOOT_AGENT:     agent = cap; return;
         case SYS_BOOT_PEER:      peer = cap; return;
@@ -561,6 +605,21 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
 }
 
 /* The number after key= in the words, or NONE. */
+static int64_t fs_number(const char** cursor) {
+    const char* p = *cursor;
+    int64_t     n = 0;
+    if (*p < '0' || *p > '9')
+        fail("fsids=: expected a positive File ID");
+    while (*p >= '0' && *p <= '9') {
+        int d = *p++ - '0';
+        if (n > (INT64_MAX - d) / 10)
+            fail("fsids=: File ID overflow");
+        n = n * 10 + d;
+    }
+    *cursor = p;
+    return n;
+}
+
 static int64_t role(const char* key) {
     uint64_t klen = length(key, 32);
     for (uint64_t i = 0; words[i] != 0; i++) {
@@ -584,6 +643,14 @@ static int64_t role(const char* key) {
 }
 
 static void roles(void) {
+    fs = role("fs=");
+    fs_client = role("fsclient=");
+    if (fs != NONE && !(fs_nonce[0] | fs_nonce[1]))
+        fail("fs needs a supervisor mount nonce");
+    if (fs_pinned && fs_client == NONE)
+        fail("fspayload= needs fsclient=");
+    if (fs_client != NONE && fs == NONE)
+        fail("fsclient= needs fs=");
     clipboard = role("clipboard=");
     display_owner = role("compositor=");
     gateway = role("gateway=");
@@ -605,8 +672,8 @@ static void roles(void) {
         fail("the Garden AP client needs a source owner");
     int64_t plain_peer = peer_cell == source_cell || ap_client ? NONE : peer_cell;
     int64_t r[ROLES] = {
-        display_owner, gateway, plain_peer,  replicator, gpu_cell,
-        source_cell,   quic,    quic_client, clipboard
+        display_owner, gateway,     plain_peer, replicator, gpu_cell, source_cell,
+        quic,          quic_client, clipboard,  fs,         fs_client
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
@@ -676,8 +743,8 @@ static void system_labels(void) {
         fail("bug: the system's names before init's own");
     }
     int64_t r[ROLES] = {
-        display_owner, gateway, peer_cell,   replicator, gpu_cell,
-        source_cell,   quic,    quic_client, clipboard
+        display_owner, gateway,     peer_cell, replicator, gpu_cell, source_cell,
+        quic,          quic_client, clipboard, fs,         fs_client
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
@@ -760,7 +827,7 @@ static void start_replicator(void) {
 static int plain(int64_t k) {
     return binaries[k].present && k != display_owner && k != gateway && k != peer_cell
         && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client
-        && k != clipboard;
+        && k != clipboard && k != fs && k != fs_client;
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
@@ -1220,6 +1287,39 @@ static void connect_home(void) {
     }
 }
 
+/* Introduce an already scoped std.fs.Session. The service receives the
+ * Attach on the root. The loader receives just the two session directions. */
+static int64_t fs_payload_boot(int64_t root) {
+    int64_t server, client, child;
+    pair_or_fail(&server, &client);
+    struct {
+        int64_t rx, tx;
+        uint8_t pinned, blob[32], pad[7];
+    } attach = { .pinned = 1 };
+    memcpy(attach.blob, fs_payload, sizeof fs_payload);
+    int64_t caps[2] = {
+        cell_cap_clone(server, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(server, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+    };
+    if (caps[0] < 0 || caps[1] < 0 || cell_msg_send(root, &attach, sizeof attach, caps, 2, 0) < 0)
+        fail("fs payload session");
+    drop(server);
+    caps[0] = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+    caps[1] = cell_cap_clone(client, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+    int64_t boot = boot_channel(&child);
+    /* std.fs.Session holds both optional channel ends and starts idle. */
+    const struct {
+        struct sys_cap_slot tx, rx;
+        uint64_t            busy;
+    } session = { .tx.tag = 1, .rx.tag = 1 };
+    if (caps[0] < 0 || caps[1] < 0 || uncounted(child) < 0
+        || cell_msg_send(boot, &session, sizeof session, caps, 2, 0) < 0)
+        fail("fs payload grant");
+    drop(boot);
+    drop(client);
+    return child;
+}
+
 static void wire(void) {
     if (display_owner != NONE && gateway != NONE) {
         tree = cell_mem_create(SYS_TREE_SIZE);
@@ -1236,6 +1336,25 @@ static void wire(void) {
         start_clipboard();
     if (replicator != NONE) {
         start_replicator();
+    }
+    if (fs != NONE) {
+        int64_t root;
+        pair_or_fail(&root, &fs_accept);
+        int64_t boot = fs_boot();
+        if (boot < 0)
+            fail("prepare filesystem boot");
+        start_binary(fs, 0, boot);
+        fs_started = cell_ticks();
+        if (fs_client != NONE) {
+            int64_t grant =
+                fs_pinned
+                    ? fs_payload_boot(root)
+                    : cell_cap_clone(root, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+            if (grant < 0)
+                fail("fs root grant");
+            start_binary(fs_client, 0, grant);
+        }
+        /* Init retains the root, including when no boot client requested it. */
     }
     if (display_owner != NONE && display_owner != home_cell) {
         start_display();
@@ -1510,6 +1629,111 @@ static int64_t room(void) {
     return r < 0 ? r : cache_full(s) ? SYS_E_FULL : 0;
 }
 
+/* The archive is an init-owned PRIVATE space. Publish its birth and ID together.
+ * Reopening an existing archive leaves the filesystem and init's store clean. */
+static int64_t fs_archive(uint64_t id[2]) {
+    static const uint8_t key[] = "fs.mount.1";
+    struct kv*           db = cell_store();
+    int64_t              owner = cell_store_handle(), t = kv_begin_read(db, 0);
+    if (t < 0)
+        return t;
+    const uint8_t* bytes;
+    int64_t        n = kv_get(db, t, key, sizeof key - 1, &bytes);
+    if (n == 16)
+        memcpy(id, bytes, 16);
+    cell_assert(kv_end_read(db, t) == 0);
+    if (n == 16)
+        return cell_space_open(owner, id);
+    if (n != KV_E_NOTFOUND)
+        return n < 0 ? n : KV_E_FORMAT;
+    int64_t archive = cell_space_create(owner, 1, SYS_SPACE_PRIVATE, id);
+    if (archive < 0)
+        return archive;
+    int64_t r = cell_space_prepare(db->base);
+    if (r == 0)
+        r = kv_begin_write(db, 0);
+    if (r >= 0) {
+        int64_t w = r;
+        db->prepare = cell_space_prepare;
+        r = kv_put(db, w, key, sizeof key - 1, (const uint8_t*)id, 16);
+        db->prepare = NULL;
+        if (r < 0) {
+            cell_assert(kv_abort(db, w) == 0);
+        } else {
+            uint8_t before[KV_PAGE_SIZE];
+            memcpy(before, db->base, sizeof before);
+            cell_assert(kv_commit(db, w) >= 0);
+            int64_t both[2] = { owner, archive };
+            r = cell_commit(both, 2, SYS_COMMIT_SYNC);
+            if (r < 0) {
+                memcpy(db->base, before, sizeof before);
+                w = kv_begin_write(db, 0);
+                cell_assert(w >= 0 && kv_abort(db, w) == 0);
+            }
+        }
+    }
+    if (r < 0) {
+        drop(archive);
+        return r;
+    }
+    return archive;
+}
+
+static int64_t fs_boot(void) {
+    static uint64_t mounts;
+    uint64_t        id[2] = { 0 };
+    int64_t         child, admin = try_boot_channel(&child);
+    if (admin < 0)
+        return admin;
+    int64_t r = uncounted(child);
+    if (r >= 0)
+        r = cell_cap_clone(fs_accept, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+    if (r < 0) {
+        drop(admin);
+        drop(child);
+        return r;
+    }
+    int64_t archive = fs_archive(id);
+    /* A mounted filesystem is already known to exist. Retry a temporary
+     * refusal before launching a replacement with a failed mount. */
+    if (fs_restarting.deadline
+        && (archive == SYS_E_FULL || archive == KV_E_FULL || archive == SYS_E_BUSY
+            || archive == KV_E_BUSY))
+    {
+        drop(r);
+        drop(child);
+        drop(admin);
+        return archive == KV_E_BUSY ? SYS_E_BUSY : store_error(archive);
+    }
+    cell_assert(mounts < UINT64_MAX);
+    uint64_t seed[3] = { fs_nonce[0], fs_nonce[1], ++mounts };
+    uint8_t  digest[SHA256_SIZE];
+    sha256(seed, sizeof seed, digest);
+    struct {
+        struct sys_cap_slot archive;
+        uint64_t            root, id[2], epoch[2];
+        int64_t             first, last, error;
+    } m = {
+        .archive.tag = archive > 0,
+        .id = { id[0], id[1] },
+        .first = fs_first,
+        .last = fs_last,
+        .error = archive < 0 ? archive : 0
+    };
+    memcpy(m.epoch, digest, sizeof m.epoch);
+    int64_t caps[2] = { archive, r };
+    r = cell_msg_send(admin, &m, sizeof m, archive > 0 ? caps : caps + 1, archive > 0 ? 2 : 1, 0);
+    drop(admin);
+    if (r < 0) {
+        if (archive > 0)
+            drop(archive);
+        drop(caps[1]);
+        drop(child);
+        return r;
+    }
+    return child;
+}
+
 /* One put (value not NULL), after room, or delete of key, which the cap
  * never refuses, in its own transaction: 0, KV_E_NOTFOUND for a delete of
  * nothing, or the error with the store as it was. */
@@ -1579,6 +1803,7 @@ static uint32_t object_users(uint32_t o) {
     for (uint32_t i = 0; i < desktop_count; i++) {
         n += desktop[i].launch.object == o + 1;
     }
+    n += fs_restarting.deadline && fs_restarting.previous.launch.object == o + 1;
     return n;
 }
 
@@ -2073,13 +2298,14 @@ static int64_t pin_request(const struct init_request* q) {
  * binary that is on screen when nothing else is (src/sys/home.g), the
  * compositor's client as a plain binary is, with a Channel to the gateway
  * (start_home); a test run's line names it with the same word. */
-#define ROOT_ROLES 9
+#define ROOT_ROLES 11
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=", "replicator=", "source=",   "gpu=",
-    "home=",       "quic=",    "gardenap=",   "clipboard="
+    "compositor=", "gateway=",  "replicator=", "source=", "gpu=",     "home=",
+    "quic=",       "gardenap=", "clipboard=",  "fs=",     "fsclient="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard"
+    "compositor", "gateway",  "replicator", "source", "gpu",     "home",
+    "quic",       "gardenap", "clipboard",  "fs",     "fsclient"
 };
 #define ROLE_COMPOSITOR 0
 #define ROLE_GATEWAY    1
@@ -2089,6 +2315,8 @@ static const char* const root_labels[ROOT_ROLES] = {
 #define ROLE_HOME       5
 #define ROLE_QUIC       6
 #define ROLE_GARDENAP   7
+#define ROLE_FS         9
+#define ROLE_FS_CLIENT  10
 
 struct root_line {
     uint8_t has[ROOT_ROLES];
@@ -2136,6 +2364,11 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
         i += 2 * SHA256_SIZE;
         r->has[k] = 1;
     }
+    uint32_t count = 0;
+    for (uint32_t k = 0; k < ROOT_ROLES; k++)
+        count += r->has[k];
+    if (count > SYS_BOOT_BINARIES_MAX || (r->has[ROLE_FS_CLIENT] && !r->has[ROLE_FS]))
+        return SYS_E_INVALID;
     if (i != len || !r->has[ROLE_GATEWAY] || r->has[ROLE_QUIC] != r->has[ROLE_GARDENAP]
         || (r->has[ROLE_GARDENAP] && (r->has[ROLE_REPLICATOR] || !r->has[ROLE_SOURCE])))
         return SYS_E_INVALID;
@@ -2203,6 +2436,11 @@ static void root_binaries(void) {
             cell_exit(1);
         }
         uint32_t slot = root_slot_for_role[k];
+        if (k >= ROLE_FS) {
+            for (slot = 0; slot < SYS_BOOT_BINARIES_MAX && binaries[slot].present; slot++) {}
+            if (slot == SYS_BOOT_BINARIES_MAX)
+                fail("no binary slot for fs role");
+        }
         binaries[slot].present = 1;
         binaries[slot].mem = objects[o].mem;
         binaries[slot].size = objects[o].size;
@@ -2748,6 +2986,72 @@ static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint
     }
 }
 
+static int record_restart(struct restart* r, int64_t k, uint32_t inc, int64_t owner) {
+    struct cell* c = cell_add(k, inc);
+    if (c == NULL)
+        fail("no record for a restarted cell");
+    c->launch = r->launch;
+    c->from = c->launch.object;
+    return finish(c, c->launch.flags, inc, 0, owner, c->launch.name) == k;
+}
+
+/* Init handles one event at a time. Check tracking room immediately before
+ * starting; a gateway request may have used the last record since a retry. */
+static int64_t try_restart_fs(uint32_t* inc) {
+    if (desktop_count || !cell_room())
+        return SYS_E_FULL;
+    if (!fs_restarting.boot) {
+        int64_t boot = fs_boot();
+        if (boot < 0)
+            return boot;
+        if (to_replicator) {
+            int64_t r = pair(&fs_restarting.sync, &fs_restarting.owner);
+            if (r < 0) {
+                drop(boot);
+                return r;
+            }
+        }
+        fs_restarting.boot = boot;
+    }
+    return restart_slot(&fs_restarting.previous, fs_restarting.boot, fs_restarting.sync, inc);
+}
+
+/* A mapping can hold the old slot after the service exits. Give a client time
+ * to release it. Exhaustion of all slots leaves the other boot roles running. */
+static void restore_fs(void) {
+    if (!fs_restarting.deadline || cell_ticks() < fs_restarting.next)
+        return;
+    uint32_t inc;
+    int64_t  k = try_restart_fs(&inc);
+    if ((k == SYS_E_FULL || k == SYS_E_BUSY) && cell_ticks() < fs_restarting.deadline) {
+        if (!fs_restarting.next)
+            SAY("init: waiting for a filesystem restart slot\n");
+        fs_restarting.next = cell_ticks() + cell_ticks_per_second() / 20;
+        return;
+    }
+    if (k >= 0) {
+        if (record_restart(&fs_restarting.previous, k, inc, fs_restarting.owner)) {
+            fs = k;
+            fs_started = cell_ticks();
+        } else {
+            /* finish stopped the unwired cell and consumed the owner grant. */
+            SAY("init: filesystem unavailable after wiring refusal\n");
+            drop(fs_accept);
+            fs_accept = 0;
+        }
+    } else {
+        SAY("init: filesystem unavailable after restart refusal -");
+        put_u64((uint64_t)-k);
+        SAY("\n");
+        drop(fs_restarting.boot);
+        drop(fs_restarting.sync);
+        drop(fs_restarting.owner);
+        drop(fs_accept);
+        fs_accept = 0;
+    }
+    memset(&fs_restarting, 0, sizeof fs_restarting);
+}
+
 static int64_t restart_cell(struct restart* r) {
     uint32_t inc;
     int64_t  k = restart_slot(r, restarting.boot, restarting.sync, &inc);
@@ -2770,12 +3074,7 @@ static int64_t restart_cell(struct restart* r) {
         say_cell(r->index, "could not be restarted");
         leave(1);
     }
-    struct cell* c = cell_add(k, inc);
-    if (c == NULL)
-        fail("no record for a restarted cell");
-    c->launch = r->launch;
-    c->from = c->launch.object;
-    if (finish(c, c->launch.flags, inc, 0, restarting.owner, c->launch.name) != k)
+    if (!record_restart(r, k, inc, restarting.owner))
         leave(1);
     return k;
 }
@@ -2905,6 +3204,22 @@ static void exited(const struct sys_boot_message* m) {
     garbage |= c->from != 0; /* its binary may be no root now */
     c->from = 0;
     live_count--;
+    int            replace_fs = k == fs;
+    struct restart previous_fs;
+    if (replace_fs) {
+        int early =
+            m->code != SYS_EXIT_STOPPED && cell_ticks() - fs_started < cell_ticks_per_second();
+        if (early && fs_retried) {
+            SAY("init: filesystem replacement failed during startup\n");
+            drop(fs_accept);
+            fs_accept = 0;
+            replace_fs = 0;
+        }
+        fs = NONE;
+        fs_retried = early;
+        previous_fs = (struct restart){ .index = c->index, .launch = c->launch };
+        recovering = 1;
+    }
     if (!recovering && m->code != 0 && first_code == 0) {
         first_code = m->code < 0 ? 1 : m->code;
     }
@@ -2940,14 +3255,19 @@ static void exited(const struct sys_boot_message* m) {
     struct pending* p = pending_behind(k, m->incarnation);
     if (p == NULL) {
         cell_forget(c);
-        return;
+    } else {
+        p->used = 0; /* the record is the next cell's, its latest as it was */
+        reply(
+            INIT_START,
+            finish_start(
+                c, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1, p->ram_share),
+            NULL);
     }
-    p->used = 0; /* the record is the next cell's, its latest as it was */
-    reply(
-        INIT_START,
-        finish_start(
-            c, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1, p->ram_share),
-        NULL);
+    if (replace_fs) {
+        fs_restarting.previous = previous_fs;
+        fs_restarting.deadline = cell_ticks() + 5 * cell_ticks_per_second();
+        restore_fs();
+    }
 }
 
 /* The start of object o in the slot of record c, whose cell init has not
@@ -3203,13 +3523,19 @@ void cell_main(const struct sys_boot_info* boot) {
     system_labels();
     wire();
     for (;;) { /* Bound: every cell's end, or a HALT */
-        if (live_count == 0 && gateway == NONE && !desktop_count) {
+        if ((live_count == 0
+             || (live_count == 1 && fs != NONE && fs_client != NONE && cell_of(fs)
+                 && cell_of(fs)->live))
+            && gateway == NONE && !desktop_count)
+        {
             leave(first_code);
         }
         /* WAIT has no deadline. Only while a restart is contended, poll the CQ
          * between timed retries so close, exit, control and HALT stay responsive. */
-        const struct sys_event* e = restarting.retry_at ? cell_event_next() : cell_event_wait();
+        const struct sys_event* e =
+            restarting.retry_at || fs_restarting.deadline ? cell_event_next() : cell_event_wait();
         if (e == NULL) {
+            restore_fs();
             restore_desktop();
             continue;
         }
@@ -3273,6 +3599,7 @@ void cell_main(const struct sys_boot_info* boot) {
             }
         }
         cell_event_done();
+        restore_fs();
         restore_desktop();
     }
 }

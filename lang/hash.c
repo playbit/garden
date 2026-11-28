@@ -102,6 +102,7 @@ static uint8_t cap_byte(uint32_t kind) {
         case CAP_DISPLAY:   return 4;
         case CAP_INPUT:     return 5;
         case CAP_CLIPBOARD: return 8;
+        case CAP_SPACE:     return 9;
         default:            return 0;
     }
 }

@@ -45,11 +45,13 @@ static const struct builtin builtins[] = {
     { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
     { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
+    { "recordmount", "cap Space -> int", SB_NONE },
     { "recordstage", "int -> int", SB_NONE },
     { "recordwrite", "int, str -> int", SB_NONE },
     { "recordread", "str, int, view byte -> int", SB_NONE },
     { "recordhash", "str, int, int -> int, arr 32 byte", SB_NONE },
     { "recordfinish", "str -> int", SB_NONE },
+    { "recordpublish", "str -> int", SB_NONE },
     { "sha256", "str -> arr 32 byte", SB_NONE }, /* lib/sha256.c: the content address */
     /* conversions (lang.md 2): a scalar's name is the checked conversion to it */
     { "int", "", SB_CONV },
@@ -170,6 +172,7 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
         uint32_t kind =
             word_is(word, len, "Memory")      ? CAP_MEMORY
             : word_is(word, len, "Channel")   ? CAP_CHANNEL
+            : word_is(word, len, "Space")     ? CAP_SPACE
             : word_is(word, len, "Clipboard") ? CAP_CLIPBOARD
             : word_is(word, len, "Display")   ? CAP_DISPLAY
             : word_is(word, len, "Input")

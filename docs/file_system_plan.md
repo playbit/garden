@@ -4,15 +4,13 @@ Build `fs` as a G system cell (`sys.fs`) with a G client library
 (`std.fs`). The first usable result is a G program that creates a file,
 publishes a replacement on close, reads both revisions through pinned views
 and reopens the new one after a reboot. The shared-filesystem acceptance
-case adds two offline writers and observed recursive deletion. These steps
-are proposed work. Persistent spaces and KV already exist. Step 1 supplies local sealing and verified reads. The file service and its
-account-sharing protocol are new.
+case adds two offline writers and observed recursive deletion. Steps 1 and 2 implement local sealing, verified reads and publication under a root capability. Later steps add the shared namespace and account protocol.
 [Filesystem specification](file_system.md) · [Existing storage](store.md) ·
 [Project milestones 10 and 13](project.md#6-milestones-after-m0)
 
 ## Boundaries and sequence
 
-`src/sys/fs.g` is the proposed entry point. Put implementation definitions
+`src/sys/fs.g` is the service entry point. Put implementation definitions
 under `src/sys/fs/` as they acquire callers. `src/std/fs.g` supplies the
 logical API and protocol types; client programs hold granted endpoints.
 `sys.fs` owns both the file namespace and immutable blob access in the
@@ -116,6 +114,8 @@ Providers and source consumers can verify their implementations with the
 [canonical bytes and digest fixtures](../tests/blob-v1.json).
 
 ## 2. Run a local G client against the fs cell
+
+Implemented by [sys.fs](../src/sys/fs.g) and [std.fs](../src/std/fs.g). See the [guest acceptance recipe](running.md#local-file-service) and [publication layout](store.md#local-file-publications).
 
 Give a test program one root file capability. Expose immutable blob
 pinning and read-only mapping through the same `sys.fs` cell so a loader

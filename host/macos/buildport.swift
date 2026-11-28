@@ -22,7 +22,7 @@ private func privateDir(_ parent: URL) throws -> URL {
 private func buildLine(_ line: String) -> Bool {
     let words = line.components(separatedBy: " ")
     let fixed = ["console=hvc0", "share=garden", "thp_anon=2M:always", "driver_async_probe=virtio-pci"]
-    let numeric = ["first","gateway","source","compositor","gpu","home","peer","replicator","quic","quic_client","clipboard","cells"]
+    let numeric = ["first","gateway","source","compositor","gpu","home","peer","replicator","quic","quic_client","clipboard","fs","fsclient","cells"]
     var paths = false
     var seen = Set<String>()
     for word in words {
@@ -30,9 +30,20 @@ private func buildLine(_ line: String) -> Bool {
             guard word.hasPrefix("/"), word.utf8.allSatisfy({ ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || [45,46,47,95].contains($0) }) else { return false }
         } else if word == "--" { paths = true }
         else if !fixed.contains(word) {
-            if word.hasPrefix("system="), word.utf8.count == 71,
-               word.dropFirst(7).utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-               seen.insert("system").inserted { continue }
+            if let eq = word.firstIndex(of: "="), ["system", "fspayload"].contains(String(word[..<eq])) {
+                let hex = word[word.index(after: eq)...]
+                guard hex.utf8.count == 64,
+                      hex.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                      seen.insert(String(word[..<eq])).inserted else { return false }
+                continue
+            }
+            if word.hasPrefix("fsids=") {
+                let ends = word.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+                guard ends.count == 2, ends.allSatisfy({ !$0.isEmpty && $0.count <= 19 && $0.utf8.allSatisfy({ (48...57).contains($0) }) }),
+                      let first = Int64(ends[0]), let last = Int64(ends[1]), first >= 2,
+                      last >= first, last < Int64.max, seen.insert("fsids").inserted else { return false }
+                continue
+            }
             let pair = word.split(separator: "=", maxSplits: 1)
             guard pair.count == 2, numeric.contains(String(pair[0])), seen.insert(String(pair[0])).inserted,
                   pair[1].count <= 6, pair[1].utf8.allSatisfy({ (48...57).contains($0) }) else { return false }

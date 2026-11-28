@@ -64,7 +64,7 @@ void cell_main(const struct sys_boot_info* boot) {
     make_tree(space, owned, key);
     cell_assert(cell_record_stage(SYS_BLOCK_SIZE) == 0);
     cell_assert(cell_record_write(0, db.base, SYS_BLOCK_SIZE) == 0);
-    cell_assert(cell_record_finish(key, sizeof key) >= 0);
+    cell_assert(cell_record_finish(key, sizeof key, SYS_COMMIT_SYNC) >= 0);
     struct kv*     index = cell_store();
     int64_t        r = kv_begin_read(index, 0);
     uint8_t        index_key[33] = { 0 };

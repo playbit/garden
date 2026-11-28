@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Run the local file protocol in Garden, stop its service, cut power, and fork its disk."""
+from pathlib import Path
+import mmap
+import re
+import struct
+import shutil
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+
+
+def reserve(ledger, *args):
+    return subprocess.check_output(["python3", ROOT / "tools/fs-ids.py", args[0], ledger, *map(str, args[1:])],
+                                   text=True).strip()
+
+
+def boot(disk, grant, restart=False, program="fsclient"):
+    with tempfile.NamedTemporaryFile(dir=BUILD, prefix="fst", suffix=".console") as console:
+        name = Path(console.name).stem
+        sock = BUILD / (name + ".sock")
+        words = f"fs=0 fsclient=1 {grant} first={3 if restart else 2}"
+        programs = f"/apps/fs.g.bin /tests/{program}.g.bin"
+        if restart:
+            words += " gateway=2 cells=9"
+            programs += " /apps/gateway.bin"
+        command = [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                   f"console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci {words} -- {programs} /apps/init.bin",
+                   "2048", "4", f"disk={disk}"]
+        if restart:
+            command.append(f"agent={sock}")
+        vm = subprocess.Popen(command, cwd=ROOT, stdout=console, stderr=subprocess.STDOUT)
+        stopped = False
+        released = False
+        try:
+            until = time.monotonic() + 90
+            while time.monotonic() < until:
+                log = Path(console.name).read_text(errors="replace")
+                if restart and not stopped and "fs: waiting for service restart" in log:
+                    # Gateway, fs, its client and init own four of nine slots.
+                    for slot in range(3, 8):
+                        loaded = subprocess.check_output([BUILD / "garden", "load", "-n", name,
+                                                         "_build/tests/wait.bin"], cwd=ROOT, text=True)
+                        assert f"cell {slot}" in loaded, loaded
+                    subprocess.run([BUILD / "garden", "stop", "-n", name, "-w", "3", "0"], cwd=ROOT, check=True)
+                    stopped = True
+                if stopped and not released and "waiting for a filesystem restart slot" in log:
+                    subprocess.run([BUILD / "garden", "stop", "-n", name, "7"], cwd=ROOT, check=True)
+                    released = True
+                if released and "power cut ready" in log:
+                    vm.kill()
+                    vm.wait(10)
+                    return log
+                if vm.poll() is not None:
+                    if vm.returncode or "sv: cell 1: exit 0:" not in log:
+                        raise RuntimeError(log[-6000:])
+                    return log
+                if "panic:" in log or "init: FAILED" in log or "sv: cell 1: fault:" in log:
+                    raise RuntimeError(log[-6000:])
+                time.sleep(.05)
+            raise TimeoutError(log[-6000:])
+        finally:
+            if vm.poll() is None:
+                vm.kill()
+                vm.wait()
+            sock.unlink(missing_ok=True)
+
+
+def staged_roots(disk):
+    """Boot the stored gateway root, then a stored root with an unassigned fs."""
+    with tempfile.NamedTemporaryFile(dir=BUILD, prefix="fsroot", suffix=".console") as console:
+        name = Path(console.name).stem
+        sock = BUILD / (name + ".sock")
+        root = None
+        for phase in range(3):
+            offset = console.tell()
+            options = ("system=" + root + " fsids=4010-4020 fspayload=" + "0" * 64 if root else "gateway=0 first=1 -- /apps/gateway.bin /garden/_build/apps/init.bin")
+            vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                                   "console=hvc0 share=garden thp_anon=2M:always " + options,
+                                   "2048", "4", f"share={ROOT}", f"disk={disk}", f"agent={sock}"],
+                                  cwd=ROOT, stdout=console, stderr=subprocess.STDOUT)
+            def cli(op, *args):
+                return subprocess.check_output([BUILD / "garden", op, "-n", name, "-w", "12", *args],
+                                               cwd=ROOT, text=True, stderr=subprocess.STDOUT, timeout=30)
+            try:
+                until = time.monotonic() + 12
+                while not sock.exists() and vm.poll() is None and time.monotonic() < until:
+                    time.sleep(.05)
+                roots = cli("roots")
+                if root:
+                    assert root in roots and "(booted from it)" in roots, roots
+                    phase_log = Path(console.name).read_bytes()[offset:]
+                    assert b"the build port" in phase_log, phase_log[-4000:]
+                if phase < 2:
+                    roles = ["sv=_build/sv", "init=_build/apps/init.bin", "gateway=_build/apps/gateway.bin"]
+                    if phase == 1:
+                        roles.append("fs=_build/apps/fs.g.bin")
+                    root = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", *roles))[1]
+                else:
+                    assert "fs" in cli("cells"), roots
+            except subprocess.CalledProcessError as error:
+                raise RuntimeError(f"phase {phase}: {error.output}\n{Path(console.name).read_text(errors='replace')[-4000:]}") from error
+            finally:
+                vm.kill()
+                vm.wait()
+                sock.unlink(missing_ok=True)
+    print("Garden fs: staged roots booted with and without fs")
+
+
+def main():
+    with tempfile.TemporaryDirectory(dir=BUILD) as path:
+        tmp = Path(path)
+        a, b = tmp / "replica-a", tmp / "replica-b"
+        reserve(a, "init", 1000, 1099)
+        reserve(b, "init", 2000, 2099)
+        disk, clone = tmp / "garden.img", tmp / "clone.img"
+        with disk.open("wb") as file:
+            file.truncate(256 << 20)
+        log = boot(disk, reserve(a, "take", 8), restart=True)
+        for marker in ("pinned readers", "exclusive creation", "waiting for a filesystem restart slot", "replacement service reopened"):
+            assert marker in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", disk], check=True)
+        descriptor = re.search(r"fs: old descriptor ([0-9a-f]{64})", log)[1]
+        only = boot(disk, "fspayload=" + descriptor, program="fspayload")
+        assert "mapped old through init payload grant" in only, only[-6000:]
+        damaged = tmp / "damaged.img"
+        shutil.copyfile(disk, damaged)
+        with damaged.open("r+b") as file, mmap.mmap(file.fileno(), 0) as pages:
+            match = pages.find(b"GRDNFIL1" + struct.pack("<QQ", 17, 1))
+            assert match >= 0
+            pages[match] ^= 1
+        error = boot(damaged, "")
+        assert "damaged archive refused admission" in error, error[-5000:]
+        shutil.copyfile(disk, clone)
+        files = []
+        revisions = []
+        for image, allocator in [(disk, a), (clone, b), (disk, a), (clone, b)]:
+            log = boot(image, reserve(allocator, "take", 1))
+            assert "SYNC reopened, historical receipt and exhausted birth interval verified" in log, log[-5000:]
+            match = re.search(r"offline File ID (\d+) original (\d+)", log)
+            assert match and match[2] == "1000", log
+            files.append(int(match[1]))
+            stamp = re.search(r"branch revision (\d+) (\d+) (\d+)", log)
+            assert stamp, log
+            revisions.append(stamp.groups())
+            subprocess.run([BUILD / "storeverify", image], check=True)
+        for left, right in (revisions[:2], revisions[2:]):
+            assert left[:2] != right[:2] and left[2] == right[2], revisions
+        assert files == [1008, 2000, 1009, 2001], files
+        full = tmp / "full.img"
+        with full.open("wb") as file:
+            file.truncate(256 << 20)
+        pressure = boot(full, reserve(a, "take", 1), program="fsfull")
+        revision = re.search(r"capacity refusal preserved revision (\d+)", pressure)
+        assert revision, pressure[-6000:]
+        again = boot(full, "", program="fsfull")
+        assert "complete full-disk generation reopened " + revision[1] in again, again[-6000:]
+        subprocess.run([BUILD / "storeverify", full], check=True)
+        root_disk = tmp / "roots.img"
+        with root_disk.open("wb") as file:
+            file.truncate(256 << 20)
+        staged_roots(root_disk)
+        print("Garden fs: disk exhaustion preserved revision", revision[1])
+        print(f"Garden fs: old/new pins, SYNC power cut, restart, replay, session isolation and disjoint File IDs {files}")
+
+
+if __name__ == "__main__":
+    main()

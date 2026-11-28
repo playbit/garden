@@ -12,7 +12,7 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_write("old boot fallback kept\n", sizeof "old boot fallback kept\n" - 1);
         return;
     }
-    cell_assert(first == 0 && cell_record_finish(NULL, 0) == 0);
+    cell_assert(first == 0 && cell_record_finish(NULL, 0, 0) == 0);
     uint64_t id[2];
     uint8_t  byte = 123, key[32] = { 7 };
     int64_t  pressure = cell_space_create(cell_store_handle(), 3, 0, id);
@@ -25,7 +25,7 @@ void cell_main(const struct sys_boot_info* boot) {
     for (uint32_t i = 1; i < KV_BLOCKS_MAX && !r; i++)
         r = cell_record_write((int64_t)(i * SYS_BLOCK_SIZE), &byte, 1);
     cell_assert(r == SYS_E_FULL);
-    cell_assert(cell_record_finish(NULL, 0) == 0 && cell_space_close(pressure) == 0);
+    cell_assert(cell_record_finish(NULL, 0, 0) == 0 && cell_space_close(pressure) == 0);
 
     /* Move the index's COW allocator past block zero, then hold every
      * huge dirty unit before inserting another small inline index entry. */
@@ -44,10 +44,10 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(raw != NULL);
     for (uint32_t i = 1; i <= SYS_DIRTY_SHARE; i++)
         cell_assert(cell_space_prepare(raw + i * SYS_BLOCK_SIZE) == 0);
-    cell_assert(cell_record_finish(key, sizeof key) == SYS_E_FULL);
+    cell_assert(cell_record_finish(key, sizeof key, SYS_COMMIT_SYNC) == SYS_E_FULL);
     cell_assert(cell_space_close(pressure) == 0);
     cell_assert(cell_record_stage(1) == 0 && cell_record_write(0, &byte, 1) == 0);
-    cell_assert(cell_record_finish(key, sizeof key) >= 0);
+    cell_assert(cell_record_finish(key, sizeof key, SYS_COMMIT_SYNC) >= 0);
     byte = 0;
     cell_assert(cell_record_read(key, sizeof key, 0, &byte, 1) == 1 && byte == 123);
     cell_write(

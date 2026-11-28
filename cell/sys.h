@@ -1076,11 +1076,16 @@
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
 #define SYS_BOOT_BUILD 19 /* build Channel; sv also supplies the approved source digest in path */
-#define SYS_BOOT_CLIPBOARD 18 /* untagged capability for init, when a host offers a clipboard */
-#define SYS_BOOT_GPU_CELL  17
-#define SYS_UDP_DATAGRAM   1
-#define SYS_UDP_TIMER      2
-#define SYS_UDP_MAX        1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
+/* Optional grants for init's filesystem mount, in path. */
+#define SYS_BOOT_FS_MOUNT                                                   \
+    20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
+        */
+#define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
+#define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
+#define SYS_BOOT_GPU_CELL   17
+#define SYS_UDP_DATAGRAM    1
+#define SYS_UDP_TIMER       2
+#define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */

@@ -153,7 +153,7 @@ head of an ordinary call a local hides a builtin.
 | `link T` | Signed 32-bit offset from its field to a `T` in the same pool or array. |
 | `opt T` | `Some v` or `None`. A value option has a tag and payload. `opt ref T` uses null and `opt link T` uses offset zero. |
 | `packed E` | Enum `E` sized to the end of its active variant. |
-| `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Display`, `Input`, `Clipboard`, `Any`. |
+| `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Display`, `Input`, `Clipboard`, `Space`, `Any`. |
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
 | `task T`, `cell` | Coroutine result handle and spawned-cell handle. |
 | `prog T` | Program code hash, 32 bytes. `T` is its boot endpoint’s message type. |
@@ -510,10 +510,12 @@ are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-c
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
-| `recordstage size` | `int` | Create one unpublished, zero-filled child of the cell's plain KV. Positive sizes up to 512 MiB. All record operations require a named single-writer store. Persistent roots use a separate program. |
+| `recordmount space` | `int` | Consume a `cap Space` with READ, WRITE and DUPLICATE, and select its plain KV as the private record index before first use. Return zero on success or a negative error. A refused grant leaves the selected archive unchanged. |
+| `recordstage size` | `int` | Create one unpublished, zero-filled child of the selected archive. Positive sizes up to 512 MiB. The default archive is the cell's named single-writer store. Persistent roots use a separate program. |
 | `recordwrite off bytes` | `int` | Copy bytes into the unpublished stage at a checked offset. Returns zero or a negative error. |
 | `recordread key off dst` | `int` | Copy a checked range from the stage (empty key) or a retained record (32-byte key). Returns the logical record length or a negative space/KV error. |
 | `recordhash key off size` | `int, arr 32 byte` | SHA-256 of a checked range, with the same length/error result as `recordread`. Reads retained bytes through bounded committed snapshots. |
+| `recordpublish key` | `int` | Publish the private stage and its index entry with an ordinary local commit. A 32-byte key selects the record. |
 | `recordfinish key` | `int` | Empty key discards the stage. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
 | `displayinfo T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
@@ -683,7 +685,7 @@ cell may be variable-size. Crossing a cell boundary imposes further rules.
 | Fixed-size message | Naturally aligned C layout. A handle is an eight-byte slot at a statically known offset. Handles may occur in records, counted arrays and optional slots. They cannot occur within a variant, uncounted array, buffer or packed payload. |
 | Record containing slices | Fixed record followed by its live out-of-line elements, as described below. |
 | Variable-size cross-cell message | `arr T` with fixed-size, handle-free elements. The payload is the elements alone. Its byte length determines the count. A C byte payload is `arr byte`. Other variable-size types cannot cross (`E029`). |
-| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
+| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, `cap Space`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
 | Encoded or stored bytes | Flat and handle-free. `encode` and `decode` support slice records. `store` requires a fixed-size type without a slice tail. A byte sequence carries no capability rights. |
 
 For a record containing slices, visit the fixed fields in declaration order,

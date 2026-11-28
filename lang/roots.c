@@ -2822,6 +2822,10 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         wait_check(st, 0, NULL, 0);
         return;
     }
+    if (!strcmp(bi->name, "recordmount")) {
+        xwalk(st, args, P_VALUE | P_MOVE, &xa[0]);
+        return;
+    }
     if (!strcmp(bi->name, "recordread") || !strcmp(bi->name, "recordhash")) {
         /* Native code retains the key view while evaluating the range. */
         uint32_t held[FN_PARAMS_MAX], list = ty(st, sig)->a;

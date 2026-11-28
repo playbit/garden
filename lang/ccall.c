@@ -735,6 +735,13 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         temp_init(em, TY_INT, init, out);
         return;
     }
+    if (strcmp(bi->name, "recordmount") == 0) {
+        xoperand(em, args, 0, v);
+        temp_new(em, TY_INT, out);
+        eline(em, "%s = cell_record_mount(%s);", out, v);
+        consume(em, args);
+        return;
+    }
     if (strncmp(bi->name, "record", 6) == 0) {
         char     values[3][CX_MAX];
         uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
@@ -777,7 +784,13 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 c,
                 out);
         else
-            eline(em, "%s = cell_record_finish(%s.data, %s.len);", out, a, a);
+            eline(
+                em,
+                "%s = cell_record_finish(%s.data, %s.len, %s);",
+                out,
+                a,
+                a,
+                !strcmp(bi->name, "recordpublish") ? "0" : "SYS_COMMIT_SYNC");
         return;
     }
     if (strcmp(bi->name, "map") == 0) {

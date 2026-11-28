@@ -58,7 +58,7 @@ for arg; do
     programs=$((programs + 1))
     ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
-  compositor=* | gateway=* | source=* | home=* | clipboard=* | quic_client=*)
+  compositor=* | gateway=* | source=* | home=* | clipboard=* | fs=* | fsclient=* | quic_client=*)
     roles=1
     options="$options $arg" ;;
   peer=* | replicator=*)
