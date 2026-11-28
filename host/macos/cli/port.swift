@@ -970,7 +970,7 @@ struct TreeHeader { // struct scene_tree_header (cell/scene.h); all zero before 
     }
 }
 
-let nodeKinds = ["?", "group", "rect", "image", "text", "cell"]
+let nodeKinds = ["?", "group", "rect", "image", "text", "cell", "outline"]
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
@@ -1000,7 +1000,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         var line = String(repeating: "  ", count: Int(depth)) + "cell/\(cell)/node/\(id) \(kindName) at \(x),\(y)"
         if w != 0 || h != 0 { line += " \(w)x\(h)" }
         line += visW != 0 && visH != 0 ? " visible \(visX),\(visY) \(visW)x\(visH)" : shown ? " not visible" : " not shown"
-        if kind == 2 || kind == 4 { line += " color \(String(format: "%016llx", color))" }
+        if kind == 2 || kind == 4 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
         if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(scrollX),\(scrollY)" }
         if kind == 4 { line += " \"" + text + "\"" }
         if kind == 5 { line += " shows cell \(shows)" }

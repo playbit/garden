@@ -348,10 +348,17 @@ Walk through the opening to finish. R resets the room and Escape exits.
 The second command plays through the door. The third reads the game's
 own color texture at fixed camera and door positions. It checks projected
 ink bounds and door parallax, reads exposed ink, covered ink and clear
-glyph texels, and compares the entire image with the draw order reversed.
+parts of the glyph quad, and compares the entire image with the draw order reversed.
 The two display frames in `_build/frames/` show the sign exposed and
-partly covered. Layout and mask generation use `std.text`. The game owns
-the mesh, camera, shader, depth attachment and surface.
+partly covered. The sign uses nominal advances and default quadratic outlines
+from Inter Variable. The game owns the mesh, camera, depth attachment and
+surface. Both the game and the UI kit use `std.outline` for curve preparation
+and fragment coverage.
+
+Run `./run.sh _build/tests/text.g.bin` for the console-only font cases and
+`./run.sh gpu=0 _build/apps/gpu.bin _build/tests/canvas.g.bin` for the
+transparent-target icon samples. For the displayed 11-unit label and both
+icon sizes, follow the compositor client recipe in `src/tests/uiassets.g`.
 
 The QUIC harness needs Go 1.26 on the host and downloads the versions in
 its module lockfile. It starts quic-go on an ephemeral IPv4 port, builds

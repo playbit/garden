@@ -464,8 +464,8 @@ let tools: [Tool] = [
          description: "What is on screen, as the compositor's scene of its last frame: the first thing to read, since it says what "
              + "is there and exactly where, a line a node, and a picture does not. A header line (the frame, the display's "
              + "size, tiles, clients, the pointer and the node under it, the focus, the grab, buttons, modifiers), then a line per "
-             + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, rect, image, text), its origin on "
-             + "the display, its size, the part the clip leaves visible, a rect's or text's color as 16 hex digits (AAAABBBBGGGGRRRR, binary16 linear Display P3), a text's string, "
+             + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, rect, image, text, cell, outline), its origin on "
+             + "the display, its size, the part the clip leaves visible, the color of a rect, text or outline node as 16 hex digits (AAAABBBBGGGGRRRR, binary16 linear Display P3), a text's string, "
              + "and its flags (animate, input, scroll). A node is as its client put it; the positions are the compositor's.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_screenshot",

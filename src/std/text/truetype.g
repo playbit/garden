@@ -1,0 +1,372 @@
+-- Read the default outlines and nominal advances of a TrueType sfnt.
+-- Offsets stay relative to their owning table or individual glyph.
+type Span = rec off int, len int
+
+type Face = rec
+  cmap Span,
+  loca Span,
+  glyf Span,
+  metrics Span,
+  glyphs int,
+  nh int,
+  long bool,
+  units int
+
+fn be data str, off int, n int -> int = {
+  if off < 0 || off > data.len - n then return -1
+  var value = 0
+  for i in 0..n { value = value * 256 + int data[off + i] }
+  value
+}
+
+fn signed n int, bytes int -> int = {
+  let range = if bytes == 1 then 256 else 65536
+  if n >= range / 2 then n - range else n
+}
+
+-- Check every sfnt record once, including layout or variation tables that
+-- this reader does not interpret. A span may not escape the font or name
+-- part of its own directory as table data.
+fn directory data str -> bool = {
+  let n = be data 4 2
+  let end = 12 + 16 * n
+  if n <= 0 || end > data.len then return false
+  for i in 0..n {
+    let p = 12 + 16 * i
+    let off = be data (p + 8) 4
+    let size = be data (p + 12) 4
+    if off > data.len - size || size > 0 && off < end then return false
+  }
+  true
+}
+
+fn table data str, tag int -> opt Span = {
+  let n = be data 4 2
+  for i in 0..n {
+    let p = 12 + 16 * i
+    if be data p 4 == tag then return Some Span { be data (p + 8) 4, be data (p + 12) 4 }
+  }
+  None
+}
+
+-- The bundled Latin repertoire uses Unicode cmap format 4.
+fn cmap4 bytes str, cm Span -> opt Span = {
+  let data = bytes[cm.off..cm.off + cm.len]
+  let n = be data 2 2
+  if be data 0 2 != 0 || n < 0 || 4 + 8 * n > data.len then return None
+  for i in 0..n {
+    let p = 4 + i * 8
+    let platform = be data p 2
+    let encoding = be data (p + 2) 2
+    if platform != 0 && !(platform == 3 && encoding == 1) then continue
+    let off = be data (p + 4) 4
+    if be data off 2 != 4 then continue
+    let size = be data (off + 2) 2
+    let seg2 = be data (off + 6) 2
+    if seg2 < 2 || seg2 % 2 != 0 || size < 16 + 4 * seg2 || off > data.len - size then return None
+    let sub = data[off..off + size]
+    let array = 16 + 4 * seg2
+    var previous = -1
+    for j in 0..seg2 / 2 {
+      let hi = be sub (14 + 2 * j) 2
+      let lo = be sub (16 + seg2 + 2 * j) 2
+      if lo <= previous || lo > hi then return None
+      previous = hi
+      let entry = 16 + 3 * seg2 + 2 * j
+      let offset = be sub entry 2
+      if offset == 0 then continue
+      let first = entry + offset
+      if offset % 2 != 0 || first < array || first + 2 * (hi - lo + 1) > size then return None
+    }
+    if previous != 65535 then return None
+    return Some Span { cm.off + off, size }
+  }
+  None
+}
+
+fn open bytes str -> opt Face = {
+  if be bytes 0 4 != 65536 || !directory bytes then return None
+  var f = Face { }
+  if let head = table bytes 0x68656164 then {
+    if head.len < 54 then return None
+    f.units = be bytes (head.off + 18) 2
+    let format = be bytes (head.off + 50) 2
+    if f.units < 16 || f.units > 16384 || format > 1 then return None
+    f.long = format == 1
+  } else return None
+  if let maxp = table bytes 0x6D617870 then {
+    if maxp.len < 6 then return None
+    f.glyphs = be bytes (maxp.off + 4) 2
+  } else return None
+  if let hhea = table bytes 0x68686561 then {
+    if hhea.len < 36 then return None
+    f.nh = be bytes (hhea.off + 34) 2
+  } else return None
+  if f.nh <= 0 || f.nh > f.glyphs then return None
+  if let m = table bytes 0x686D7478 then f.metrics = m else return None
+  if f.metrics.len < 4 * f.nh + 2 * (f.glyphs - f.nh) then return None
+  if let l = table bytes 0x6C6F6361 then f.loca = l else return None
+  if let g = table bytes 0x676C7966 then f.glyf = g else return None
+  let width = if f.long then 4 else 2
+  if f.loca.len < (f.glyphs + 1) * width then return None
+  var prev = 0
+  for i in 0..f.glyphs + 1 {
+    let off = be bytes (f.loca.off + i * width) width * (if f.long then 1 else 2)
+    if off < prev || off > f.glyf.len then return None
+    prev = off
+  }
+  if let cm = table bytes 0x636D6170 then {
+    if let sub = cmap4 bytes cm then f.cmap = sub else return None
+  } else return None
+  Some f
+}
+
+fn glyph bytes str, f Face, cp u32 -> opt int = {
+  if cp > 65535 then return Some 0
+  let s = bytes[f.cmap.off..f.cmap.off + f.cmap.len]
+  let seg2 = be s 6 2
+  for i in 0..seg2 / 2 {
+    let hi = be s (14 + 2 * i) 2
+    if hi < int cp then continue
+    let lo = be s (16 + seg2 + 2 * i) 2
+    if lo > int cp then return Some 0
+    let delta = be s (16 + 2 * seg2 + 2 * i) 2
+    let entry = 16 + 3 * seg2 + 2 * i
+    let off = be s entry 2
+    var code = int cp
+    if off != 0 then {
+      code = be s (entry + off + 2 * (int cp - lo)) 2
+      if code < 0 then return None
+      if code == 0 then return Some 0
+    }
+    let id = (code + delta) % 65536
+    if id >= f.glyphs then return None
+    return Some id
+  }
+  Some 0
+}
+
+fn advance bytes str, f Face, id int -> int = {
+  assert id >= 0 && id < f.glyphs
+  let metric = if id < f.nh then id else f.nh - 1
+  be bytes (f.metrics.off + 4 * metric) 2
+}
+
+type Vertex = rec p outline.Point, on bool, last bool
+type Vertices = rec points buffer 512 Vertex
+
+fn coord data str, pos ref int, flag byte, short byte, same byte -> int = {
+  if flag & short == 0 && flag & same != 0 then return 0
+  let n = if flag & short != 0 then 1 else 2
+  let v = be data (copy pos) n
+  if v < 0 then {
+    pos = -1
+    return 0
+  }
+  pos = copy pos + n
+  if n == 2 then signed v 2 else if flag & same != 0 then v else -v
+}
+
+fn simple data str, contours int, vertices ref Vertices -> bool = {
+  if contours == 0 then return true
+  let base = vertices.points.len
+  if contours > 512 - base || 12 + contours * 2 > data.len then return false
+  let count = be data (8 + 2 * contours) 2 + 1
+  if count > 512 - base then return false
+  var pos = 12 + 2 * contours + be data (10 + 2 * contours) 2
+  if pos > data.len then return false
+  var flags = buffer 512 byte
+  while flags.len < count {
+    if pos >= data.len then return false
+    let flag = data[pos]
+    pos = pos + 1
+    var n = 1
+    if flag & 8 != 0 then {
+      if pos >= data.len then return false
+      n = 1 + int data[pos]
+      pos = pos + 1
+    }
+    if n > count - flags.len then return false
+    for j in 0..n { push flags flag }
+  }
+  var x = 0
+  for flag in flags {
+    x = x + coord data pos flag 2 16
+    if pos < 0 || x < -32768 || x > 32767 then return false
+    push vertices.points Vertex { p = outline.Point { x = f32 x }, on = flag & 1 != 0 }
+  }
+  var y = 0
+  for i in 0..count {
+    y = y + coord data pos flags[i] 4 32
+    if pos < 0 || y < -32768 || y > 32767 then return false
+    vertices.points[base + i].p.y = f32 y
+  }
+  var prev = -1
+  for i in 0..contours {
+    let end = be data (10 + 2 * i) 2
+    if end <= prev || end >= count then return false
+    vertices.points[base + end].last = true
+    prev = end
+  }
+  true
+}
+
+type Component = rec
+  id int,
+  pos int,
+  base int,
+  flags u32,
+  a int,
+  b int,
+  xx f32,
+  xy f32,
+  yx f32,
+  yy f32
+
+-- Decode one child transform and its XY offset or pair of point indices.
+fn component data str, pos ref int -> opt Component = {
+  var p = copy pos
+  if p > data.len - 4 then return None
+  var c = Component { id = be data (p + 2) 2, flags = u32 (be data p 2), xx = 1, yy = 1 }
+  p = p + 4
+  let flags = c.flags
+  let n = if flags & 1 != 0 then 2 else 1
+  if p > data.len - 2 * n || flags & 0x1800 == 0x1800 then return None
+  c.a = be data p n
+  c.b = be data (p + n) n
+  if flags & 2 != 0 then {
+    c.a = signed c.a n
+    c.b = signed c.b n
+  }
+  p = p + 2 * n
+  let mode = flags & 0xC8
+  if mode != 0 then {
+    let count = if mode == 8 then 1 else if mode == 64 then 2 else if mode == 128 then 4 else 0
+    if count == 0 || p > data.len - count * 2 then return None
+    c.xx = f32 (signed (be data p 2) 2) / 16384.0
+    c.yy = if count == 1 then c.xx else f32 (signed (be data (p + 2 * count - 2) 2) 2) / 16384.0
+    if count == 4 then {
+      c.xy = f32 (signed (be data (p + 2) 2) 2) / 16384.0
+      c.yx = f32 (signed (be data (p + 4) 2) 2) / 16384.0
+    }
+    p = p + count * 2
+  }
+  pos = p
+  Some c
+}
+
+fn transform c Component, p outline.Point -> outline.Point = outline.Point { c.xx * p.x + c.yx * p.y, c.xy * p.x + c.yy * p.y }
+
+fn attach vertices ref Vertices, parent int, c Component -> bool = {
+  var offset = outline.Point { f32 c.a, f32 c.b }
+  if c.flags & 2 == 0 then {
+    if parent + c.a >= c.base || c.base + c.b >= vertices.points.len then return false
+    let a = vertices.points[parent + c.a].p
+    let b = transform c vertices.points[c.base + c.b].p
+    offset = outline.Point { a.x - b.x, a.y - b.y }
+  } else if c.flags & 0x800 != 0 then offset = transform c offset
+  for j in c.base..vertices.points.len {
+    let p = transform c vertices.points[j].p
+    vertices.points[j].p = outline.Point { p.x + offset.x, p.y + offset.y }
+  }
+  true
+}
+
+fn flatten bytes str, f Face, id int, out ref Vertices -> bool = {
+  var stack = arr 16 Component
+  var depth = 1
+  var visits = 1
+  stack[0] = Component { id = id }
+  let width = if f.long then 4 else 2
+  let scale = if f.long then 1 else 2
+  while depth > 0 {
+    let top = ref stack[depth - 1]
+    if top.id < 0 || top.id >= f.glyphs then return false
+    let p = f.loca.off + top.id * width
+    let lo = f.glyf.off + be bytes p width * scale
+    let hi = f.glyf.off + be bytes (p + width) width * scale
+    let data = bytes[lo..hi]
+    if data.len != 0 then {
+      if data.len < 10 then return false
+      let contours = signed (be data 0 2) 2
+      if contours >= 0 then {
+        if !simple data contours out then return false
+      } else {
+        if contours != -1 then return false
+        if top.pos == 0 then top.pos = 10
+        if top.pos > 0 then {
+          var pos = top.pos
+          if let child = component data pos then {
+            if depth == 16 || visits == 128 then return false
+            for i in 0..depth { if stack[i].id == child.id then return false }
+            top.pos = if child.flags & 32 != 0 then pos else -1
+            if top.pos == -1 && child.flags & 256 != 0 then {
+              let n = be data pos 2
+              if n < 0 || pos + 2 + n > data.len then return false
+            }
+            stack[depth] = child
+            stack[depth].base = out.points.len
+            visits = visits + 1
+            depth = depth + 1
+            continue
+          } else return false
+        }
+      }
+    }
+    depth = depth - 1
+    if depth > 0 && !attach out stack[depth - 1].base stack[depth] then return false
+  }
+  true
+}
+
+fn contour points slice Vertex, path ref outline.Path -> bool = {
+  let n = points.len
+  let first = points[0]
+  let last = points[n - 1]
+  var start = first.p
+  var i = 1
+  var end = n
+  if !first.on then {
+    i = 0
+    if last.on then {
+      start = last.p
+      end = end - 1
+    } else start = outline.midpoint last.p first.p
+  }
+  if !outline.move path start then return false
+  while i < end {
+    let v = points[i]
+    i = i + 1
+    if v.on then {
+      if !outline.line path v.p then return false
+    } else {
+      var target = start
+      if i < end then {
+        let next = points[i]
+        if next.on then {
+          target = next.p
+          i = i + 1
+        } else target = outline.midpoint v.p next.p
+      }
+      if !outline.quad path v.p target then return false
+    }
+  }
+  outline.close path
+}
+
+-- Expand all components before emitting any contours. The caller receives
+-- either a complete path or None, including when expansion exceeds a limit.
+fn path bytes str, f Face, id int -> opt outline.Path = {
+  var vertices = Vertices { }
+  if !flatten bytes f id vertices then return None
+  var path = outline.Path { }
+  var begin = 0
+  for i in 0..vertices.points.len {
+    vertices.points[i].p.y = -vertices.points[i].p.y
+    if vertices.points[i].last then {
+      if !contour vertices.points[begin..i + 1] path then return None
+      begin = i + 1
+    }
+  }
+  Some path
+}

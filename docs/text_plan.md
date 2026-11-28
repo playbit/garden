@@ -32,8 +32,9 @@ flowchart LR
 
 ## 1. Draw a scalable glyph and a UI icon
 
-Pick one redistributable variable OpenType face for projects 1 through 3.
-Start with its default TrueType outlines and nominal horizontal advances.
+Use upright Inter Variable 4.1, the intended default face for Garden and Home,
+for projects 1 through 3. The [bundled test subset](../tools/ui-assets/README.md#inter-variable)
+preserves its default TrueType outlines and nominal horizontal advances.
 Read the character map, horizontal metrics and `loca`/`glyf` tables in G.
 Resolve composite glyphs and implied on-curve points in the font reader.
 Bound table reads, component expansion and curve counts before preparing

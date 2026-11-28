@@ -720,7 +720,19 @@ screens; with no gateway on the line Home shows the sample, which
 at 2560 by 1600 logical units at half scale and at scales 3 and 4 on
 the 1280-wide display, where the sides collapse. [Home implementation and acceptance runs](https://github.com/rsms/garden/pull/248)
 
-`tests.uiassets` draws the glyphs and icons. `tests.uidemo` exercises
+`tests.uiassets` draws the glyphs and icons, an unhinted 11-unit “Open”
+label, and the scalable magnifier in two sizes and inks. A kit client can
+prepare a closed line/quadratic path with `std.ui.vector.send`, then pass
+its resource name, width, height and ink to `std.ui.vector.draw` inside
+a UI frame. The outline is a child of the open box and participates in
+layout, clipping, scrolling and reconciliation. The compositor validates
+the band entries on a private copy and uploads the resource once. Preparation
+records the interior crossings of monotone curves so intersecting contours
+use the nonzero fill rule. An outline holds up to 256 monotone segments and
+255 distinct interior crossing points. The
+node supplies the rectangle and ink for each draw.
+
+`tests.uidemo` exercises
 the kit, including the 2,000-element frame. [Kit measurements](measurements/home-kit.md)
 
 `./run.sh` with no arguments opens Home with the agent service, which

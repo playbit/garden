@@ -35,3 +35,25 @@ which is committed. Run `_build/lang check src` after it.
   pixel's alpha is `(245 - luminance) / 245`, clamped and kept in 16
   levels, and an icon is written as runs of a level. The tool refuses
   when an icon has ink in the eight units around its cell.
+
+## Inter Variable
+
+`inter.py` embeds an unhinted variable TrueType subset of the upright
+`InterVariable.ttf` from the [Inter 4.1 release](https://github.com/rsms/inter/releases/tag/v4.1).
+Inter is the intended default face for Garden and Home. The full input is
+879,708 bytes, version `4.001;git-9221beed3`, SHA-256
+`4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf`.
+The subset covers the space, “EXIT”, “Open”, and “é”, along with glyph
+dependencies. Its default coordinates are optical size 14 and weight 400.
+To reproduce the checked-in bytes in `src/std/text/inter.g`, use the pinned
+subsetter in a Python virtual environment.
+
+```sh
+python3 -m venv /tmp/garden-font
+/tmp/garden-font/bin/pip install fonttools==4.58.5
+/tmp/garden-font/bin/python tools/ui-assets/inter.py /path/to/InterVariable.ttf
+```
+
+The generated sfnt SHA-256 is
+`d3257da6d6d4255e1b91eb51f698723e2e9b5c5f598fb5bf16c89bec404bf1d9`. The release's
+[SIL OFL 1.1 license](Inter-LICENSE.txt) applies to the embedded font.

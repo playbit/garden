@@ -135,7 +135,7 @@ type Record = rec size u32, kind RecordKind, seq u64
 
 -- The node kinds of cell/scene.h. Cell embeds the named client's tree
 -- at the node's size and is available only to the home.
-type NodeKind = enum u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5
+type NodeKind = enum u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5 | Outline#6
 
 -- A node's flags: ANIMATE moves x, y and the scroll to the record's over
 -- duration by easing; INPUT has the node and its subtree take the pointer
@@ -245,10 +245,14 @@ fn publish ring view byte, pos int, body int = {
 }
 
 -- The resources: an image, straight RGBA8 Display P3 or linear RGBA16Float, rows
--- top down, or a font, an atlas of cells in a row; and the runtime's glyphs
--- drawn into such an atlas and sent, whose hash text nodes name.
+-- top down, a font atlas of cells in a row, or a prepared quadratic outline.
 
-type ResourceKind = enum u32 NoResource#0 | ImageResource#1 | FontResource#2
+fn samename a arr 32 byte, b arr 32 byte -> bool = {
+  for i in 0..32 { if a[i] != b[i] then return false }
+  true
+}
+
+type ResourceKind = enum u32 NoResource#0 | ImageResource#1 | FontResource#2 | OutlineResource#3
 
 const FORMAT_RGBA8 u32 = 1
 const FORMAT_RGBA16F u32 = 2

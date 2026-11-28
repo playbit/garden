@@ -198,8 +198,8 @@ fn sync g ref std.wgpu.Gpu, c ref std.scene.host.PeerCaps, next int = {
     }
     if sent && !images[p].made then {
       if let o = c.res[p] then {
-        images[p] = Image { made = true, image = std.canvas.picture g scene.renderer std.scene.host.resources[i].r.w std.scene.host.resources[i].r.h (if std.scene.host.resources[i].r.format == std.scene.FORMAT_RGBA16F then std.wgpu.FORMAT_RGBA16FLOAT else std.wgpu.FORMAT_RGBA8UNORM_SRGB) o.bytes[0..int std.scene.host.resources[i].r.size] }
-        if std.scene.host.resources[i].r.format != std.scene.FORMAT_RGBA16F then c.res[p] = Some o
+        images[p] = Image { made = true, image = std.canvas.picture g scene.renderer std.scene.host.resources[i].r.w std.scene.host.resources[i].r.h (if std.scene.host.resources[i].r.format == std.scene.FORMAT_RGBA16F then std.wgpu.FORMAT_RGBA16FLOAT else if std.scene.host.resources[i].r.kind == u32 std.scene.OutlineResource then std.wgpu.FORMAT_RGBA8UNORM else std.wgpu.FORMAT_RGBA8UNORM_SRGB) o.bytes[0..int std.scene.host.resources[i].r.size] }
+        if std.scene.host.resources[i].r.format != std.scene.FORMAT_RGBA16F && std.scene.host.resources[i].r.kind != u32 std.scene.OutlineResource then c.res[p] = Some o
       }
       if !images[p].made then std.scene.host.fail "a resource with no object to make its texture of"
       images[p].serial = std.scene.host.resources[i].serial
@@ -237,6 +237,8 @@ fn frame g ref std.wgpu.Gpu, f ref std.scene.host.Snapshot, onto TargetKind = {
     if n.kind == std.scene.Rect then std.canvas.rect batch r.clip r.x r.y (int n.w) (int n.h) (std.scene.host.clampalpha n.color) dim else if n.kind == std.scene.Image then {
       let source = std.canvas.Clip { int n.srcx, int n.srcy, int (n.srcx + n.srcw), int (n.srcy + n.srch) }
       std.canvas.image batch r.clip r.x r.y (int n.w) (int n.h) source groups[f.id % 2][r.resource * std.scene.host.CLIENTS + r.slot] dim
+    } else if n.kind == std.scene.Outline && r.tree.vish != 0 then {
+      std.canvas.contour batch r.clip r.x r.y (int n.w) (int n.h) (std.scene.host.clampalpha n.color) groups[f.id % 2][r.resource * std.scene.host.CLIENTS + r.slot] dim
     } else if n.kind == std.scene.Text && r.tree.vish != 0 then {
       let face = f.faces[r.resource]
       let bytes = r.tree.text[0..int n.textsize]

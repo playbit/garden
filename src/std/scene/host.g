@@ -775,14 +775,9 @@ fn freesubtree k int, id u32 = {
 -- The resource this client named by that hash, or -1.
 fn resourceof k int, hash arr 32 byte -> int = {
   for i in 0..resourcecount {
-    if resources[i].sent[k] && same resources[i].r.hash hash then return i
+    if resources[i].sent[k] && samename resources[i].r.hash hash then return i
   }
   -1
-}
-
-fn same a arr 32 byte, b arr 32 byte -> bool = {
-  for i in 0..32 { if a[i] != b[i] then return false }
-  true
 }
 
 -- A put, with the record's text at textat in v: NoReason or the reason it is
@@ -802,6 +797,11 @@ fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
     let rw = resources[ri].r.w
     let rh = resources[ri].r.h
     if r.srcw == 0 || r.srch == 0 || r.srcw > rw || r.srch > rh || r.srcx > rw - r.srcw || r.srcy > rh - r.srch then return BadSource
+    resource = ri + 1
+  }
+  if r.kind == Outline then {
+    let ri = resourceof k r.resource
+    if ri < 0 || resources[ri].r.kind != u32 OutlineResource then return BadResource
     resource = ri + 1
   }
   if r.kind == Text then {
@@ -895,7 +895,8 @@ fn resourcecheck r Resource -> RefusalReason = {
   if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w == 0 || r.h == 0 || r.w > IMAGE_SIDE_MAX || r.h > IMAGE_SIDE_MAX then return BadKind
   let bytes = if r.format == FORMAT_RGBA8 then 4 else if r.format == FORMAT_RGBA16F then 8 else 0
   if r.size != u64 r.w * u64 r.h * u64 bytes then return BadKind
-  if r.kind == u32 ImageResource then {
+  if r.kind == u32 ImageResource || r.kind == u32 OutlineResource then {
+    if r.kind == u32 OutlineResource && (r.format != FORMAT_RGBA8 || r.w != u32 outline.WIDTH || r.h > u32 outline.MAX_ROWS) then return BadKind
     if r.cellw != 0 || r.cellh != 0 || r.first != 0 || r.count != 0 then return BadKind
     return NoReason
   }
@@ -919,7 +920,7 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
     }
     if let v = map h then {
       if u64 v.len >= r.size then {
-        if r.format == FORMAT_RGBA16F then {
+        if r.format == FORMAT_RGBA16F || r.kind == u32 OutlineResource then {
           let n = int r.size
           if let snapshot = memcreate ((n + 4095) / 4096 * 4096) then {
             if let bytes = map snapshot then {
@@ -949,14 +950,14 @@ fn hold c ref PeerCaps, k int, r Resource, o Mapped = {
   let hash = sha256 o.bytes[0..int r.size]
   let took = us (ticks () - t0)
   print "compositor: cell " clients[k].cell " resource " (hex16 r.hash)
-  if !same hash r.hash then {
+  if !samename hash r.hash then {
     print ": the bytes do not hash to the name, refused\n"
     refuse c k RefusedResource 0 BadHash
     return
   }
   var held = -1
   for i in 0..resourcecount {
-    if !resources[i].used || !same resources[i].r.hash hash then continue
+    if !resources[i].used || !samename resources[i].r.hash hash then continue
     let other = resources[i].r
     let matches = other.kind == r.kind && other.format == r.format && other.w == r.w && other.h == r.h && other.cellw == r.cellw && other.cellh == r.cellh && other.first == r.first && other.count == r.count
     if resources[i].sent[k] then {
@@ -971,6 +972,11 @@ fn hold c ref PeerCaps, k int, r Resource, o Mapped = {
   if resourcecaps == RESOURCES || clients[k].held + r.size > RESOURCE_SIZE_MAX then {
     print ": no room, refused\n"
     refuse c k RefusedResource 0 BadFull
+    return
+  }
+  if r.kind == u32 OutlineResource && !outline.valid o.bytes[0..int r.size] then {
+    print ": invalid curve bands, refused\n"
+    refuse c k RefusedResource 0 BadResource
     return
   }
   if r.format == FORMAT_RGBA16F then {
@@ -1002,7 +1008,7 @@ fn hold c ref PeerCaps, k int, r Resource, o Mapped = {
     resourcecaps = resourcecaps + 1
     resourcesheld = resourcesheld + 1
     clients[k].held = clients[k].held + r.size
-    if r.kind == u32 ImageResource then print ": an image " else print ": a font "
+    if r.kind == u32 ImageResource then print ": an image " else if r.kind == u32 OutlineResource then print ": an outline " else print ": a font "
     print r.w "x" r.h ", hashed in " took " us\n"
   }
 }

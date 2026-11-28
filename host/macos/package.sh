@@ -54,11 +54,9 @@ cp host/macos/amazon-root-ca-3.pem "$res/garden-ap.pem"
 cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
 shasum -a 256 "$res/Image" "$res/initramfs.cpio" | cut -d' ' -f1 | xxd -r -p > "$res/build-images"
-# The home's binary and the disk's source graph hold the glyphs of
-# Departure Mono (src/std/text/departure.g), whose licence, the OFL, asks that it go
-# with them.
+# Ship the OFL notices for both fonts embedded in the disk's source graph.
 mkdir -p "$res/licenses"
-cp tools/ui-assets/DepartureMono-LICENSE.txt "$res/licenses/DepartureMono-LICENSE.txt"
+cp tools/ui-assets/DepartureMono-LICENSE.txt tools/ui-assets/Inter-LICENSE.txt "$res/licenses/"
 
 # The disk. src/ is imported from a copy, since an import writes the
 # commit it made into the directory, .base, which is the repository's own

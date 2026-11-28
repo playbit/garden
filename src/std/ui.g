@@ -198,7 +198,7 @@ type Ring = rec ring cap Memory, bytes view byte in ring
 const ELEMENTS int = 4096
 const POOL int = 262144
 
-type ElementKind = enum u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3
+type ElementKind = enum u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the
@@ -219,6 +219,7 @@ type El = rec
   color u64,
   icon icons.Icon,
   white bool,
+  resource arr 32 byte,
   hw int,
   hh int,
   w int,
@@ -916,7 +917,7 @@ fn update id u32, n scene.Node, off int, len int -> bool = {
   true
 }
 
-fn same a scene.Node, b scene.Node -> bool = a.kind == b.kind && a.parent == b.parent && a.order == b.order && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.color == b.color && a.flags == b.flags && a.scrollx == b.scrollx && a.scrolly == b.scrolly && a.srcx == b.srcx && a.srcy == b.srcy && a.srcw == b.srcw && a.srch == b.srch && a.textsize == b.textsize && a.cell == b.cell
+fn same a scene.Node, b scene.Node -> bool = a.kind == b.kind && a.parent == b.parent && a.order == b.order && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.color == b.color && a.flags == b.flags && a.scrollx == b.scrollx && a.scrolly == b.scrolly && a.srcx == b.srcx && a.srcy == b.srcy && a.srcw == b.srcw && a.srch == b.srch && a.textsize == b.textsize && a.cell == b.cell && (a.kind != scene.Outline || scene.samename a.resource b.resource)
 
 fn sametext i int, off int, len int -> bool = {
   for k in 0..len { if senttext[(i - 1) * 256 + k] != pool[off + k] then return false }
@@ -1021,6 +1022,11 @@ fn emit i int = {
   if els[i].hidden then return
   if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip and scroll boxes nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
   let kind = els[i].kind
+  if kind == OutlineElement then {
+    let n = scene.Node { kind = scene.Outline, parent = parent, x = x, y = y, w = u32 els[i].w, h = u32 els[i].h, color = els[i].color, resource = els[i].resource }
+    queue (claim (mix me 1) me) n 0 0
+    return
+  }
   if kind == IconElement then {
     let icon = int (u32 els[i].icon)
     let n = scene.Node { kind = scene.Image, parent = parent, x = x, y = y, w = u32 icons.SIZE, h = u32 icons.SIZE, srcx = u32 (icons.srcx icon), srcy = u32 (icons.srcy icon els[i].white), srcw = u32 icons.PX, srch = u32 icons.PX, resource = iconname }

@@ -14,97 +14,123 @@
 -- What a list of apps shows of this program, and the program.
 const APP App = App { name = "UI assets", about = "The kit's font and icons on screen", main = prog main }
 
+-- Exercise an outline's complete lifetime through the kit and compositor.
 fn main = {
-  let ring = try memcreate std.scene.RING_SIZE
-  let bytes = try map ring
-  store bytes 0 std.scene.Ring { magic = std.scene.RING_MAGIC, size = u32 std.scene.RING_SIZE }
-  let out, inbox = endpoint std.scene.Msg
-  try sendraw out (encode std.scene.Up { kind = std.scene.MsgRing, tag = 1 }) (Some ring)
-  try send out (encode std.scene.Up { kind = std.scene.MsgInfo })
-  let reply = try recv inbox
-  let info = try decode std.scene.Info reply
-  if info.kind != std.scene.MsgInfo then panic "uiassets: FAILED: opening the scene: run it as a client of the compositor\n"
-  font = std.ui.font.send (clone out)
-  icons = std.ui.icons.send (clone out)
-  background bytes info.w info.h
-  text bytes DARK LIGHT
-  text bytes LIGHT_PANEL INK
-  grid bytes false BLACK_ICONS
-  grid bytes true WHITE_ICONS
-  try send out (encode std.scene.Up { kind = std.scene.MsgPresent })
-  print "uiassets: on screen\n"
-  loop {
-    let m = try recv inbox
-    if let kind = std.scene.kind m then {
-      if kind == std.scene.MsgFrame then std.scene.tail = int (try decode std.scene.Frame m).tail else if kind == std.scene.MsgInfo then {
-        let size = try decode std.scene.Info m
-        background bytes size.w size.h
-        try send out (encode std.scene.Up { kind = std.scene.MsgPresent })
-      } else if kind == std.scene.MsgRefused then panic "uiassets: FAILED: the compositor refused something\n"
+  var w = std.ui.window ()
+  assets (clone w.out)
+  for stage in 0..4 {
+    std.ui.frame (ref w) {
+      std.ui.open std.ui.Box { w = 8, h = 16, clip = true }
+      if stage != 3 then std.ui.vector.draw (if stage == 2 then labelname else glassname) 16 16 LIGHT
+      std.ui.close ()
     }
+    while std.ui.inflight { std.ui.handle (try recv w.inbox) }
+    if stage == 0 then {
+      assert std.ui.puts == 3 && std.ui.outs[2].n.parent == std.ui.outs[1].id
+      assert std.ui.outs[1].n.w == 8 && std.ui.outs[2].n.w == 16
+    }
+    if stage == 1 then assert std.ui.records == 0
+    if stage == 2 then assert std.ui.puts == 1 && std.ui.deletes == 0
+    if stage == 3 then assert std.ui.puts == 0 && std.ui.deletes == 1
+  }
+  print "uiassets: clipped outline, unchanged frame, replaced resource and omitted child passed\n"
+  std.ui.again ()
+  loop {
+    if std.ui.due () then {
+      std.ui.frame (ref w) { screen () }
+      print "uiassets: on screen\n"
+    } else std.ui.handle (try recv w.inbox)
   }
 }
-
--- The screen: three lines of text on the dark background and the same on
--- a light panel, then the icons in a grid on another light panel and the
--- same on the dark background.
 
 const BACKGROUND u64 = 0x3C002556247D23B0
 const PANEL u64 = 0x3C003B4E3B4E3B4E
 const LIGHT u64 = 0x3C003A753A753A75
 const INK u64 = 0x3C002556247D23B0
-const LEFT int = 24
-const ROW int = 18
-const PITCH int = 24
 const COLUMNS int = 17
 const SENTENCE str = "The quick brown fox jumps over the lazy dog: 0123456789."
 
--- Where each block of the screen begins.
+global glassname arr 32 byte
+global labelname arr 32 byte
+global labelw int
+global labelh int
 
-const DARK int = 24
-const LIGHT_PANEL int = 88
-const ICONS int = 184
-const BLACK_ICONS int = 24
-const WHITE_ICONS int = 464
-
--- The names of the two resources, once sent: what text and image nodes
--- name.
-
-global font arr 32 byte
-global icons arr 32 byte
-
--- The background, node 1, and the two light panels, nodes 2 and 3, under
--- the text and under the black icons.
-fn background ring view byte, w u32, h u32 = {
-  std.scene.put ring std.scene.Node { id = 1, kind = std.scene.Rect, w = w, h = h, color = BACKGROUND } ""
-  panel ring 2 (LIGHT_PANEL - 8) (SENTENCE.len * std.text.departure.CELLW + 16) (3 * ROW + 12)
-  panel ring 3 (ICONS - 8) (COLUMNS * PITCH + 8) ((std.ui.icons.COUNT + COLUMNS - 1) / COLUMNS * PITCH + 8)
+fn screen = {
+  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, pad = 16, color = BACKGROUND }
+  std.ui.box std.ui.Box { h = 8 }
+  lines 0 LIGHT
+  std.ui.box std.ui.Box { h = 6 }
+  lines PANEL INK
+  std.ui.box std.ui.Box { h = 30 }
+  std.ui.open std.ui.Box { row = true, gap = 24 }
+  grid false
+  grid true
+  std.ui.close ()
+  std.ui.open std.ui.Box { row = true, padx = 8, pady = 10, across = std.ui.Center, gap = 4 }
+  std.ui.vector.draw glassname 16 16 LIGHT
+  std.ui.vector.draw labelname labelw labelh LIGHT
+  std.ui.box std.ui.Box { w = 36 }
+  std.ui.vector.draw glassname 64 64 0x3C003A0039003400
+  std.ui.close ()
+  std.ui.close ()
 }
 
-fn panel ring view byte, id u32, y int, w int, h int = {
-  std.scene.put ring std.scene.Node { id = id, kind = std.scene.Rect, x = i32 (LEFT - 8), y = i32 y, w = u32 w, h = u32 h, color = PANEL } ""
+fn lines panel u64, ink u64 = {
+  std.ui.open std.ui.Box { padx = 8, pady = (if panel == 0 then 0 else 8), gap = 4, color = panel }
+  line 32 80 ink
+  line 80 127 ink
+  std.ui.text SENTENCE ink
+  std.ui.close ()
 }
 
--- Three lines at y in a colour, nodes from 10 + y: the code points 32 to
--- 79, then 80 to 126, then a sentence.
-fn text ring view byte, y int, color u64 = {
-  line ring y 0 color 32 80
-  line ring y 1 color 80 127
-  std.scene.put ring std.scene.Node { id = u32 (10 + y + 2), kind = std.scene.Text, x = i32 LEFT, y = i32 (y + 2 * ROW), color = color, textsize = u32 SENTENCE.len, resource = font } SENTENCE
-}
-
-fn line ring view byte, y int, row int, color u64, lo int, hi int = {
+fn line lo int, hi int, ink u64 = {
   var t = buffer 64 byte
   for c in lo..hi { push t (byte c) }
-  std.scene.put ring std.scene.Node { id = u32 (10 + y + row), kind = std.scene.Text, x = i32 LEFT, y = i32 (y + row * ROW), color = color, textsize = u32 t.len, resource = font } t[0..t.len]
+  std.ui.text t[0..t.len] ink
 }
 
--- Every icon in rows of COLUMNS from x, in black or in white, at its size
--- in units, its source the atlas's cell of PX pixels; nodes from 200 + x.
-fn grid ring view byte, white bool, x int = {
-  for i in 0..std.ui.icons.COUNT {
-    let n = std.ui.icons.SIZE
-    let px = std.ui.icons.PX
-    std.scene.put ring std.scene.Node { id = u32 (200 + x + i), kind = std.scene.Image, x = i32 (x + i % COLUMNS * PITCH), y = i32 (ICONS + i / COLUMNS * PITCH), w = u32 n, h = u32 n, srcx = u32 (std.ui.icons.srcx i), srcy = u32 (std.ui.icons.srcy i white), srcw = u32 px, srch = u32 px, resource = icons } ""
+fn grid white bool = {
+  std.ui.open std.ui.Box { pad = 8, gap = 8, color = (if white then 0 else PANEL) }
+  for row in 0..(std.ui.icons.COUNT + COLUMNS - 1) / COLUMNS {
+    std.ui.open std.ui.Box { row = true, gap = 8 }
+    for col in 0..COLUMNS {
+      let id = row * COLUMNS + col
+      if id == std.ui.icons.COUNT then break
+      std.ui.icon (try decode std.ui.icons.Icon (encode (u32 id))) white
+    }
+    std.ui.close ()
   }
+  std.ui.close ()
+}
+
+-- The icon has one resource at two sizes and in two inks. The label uses
+-- the default face's nominal advances at Home's 11-unit design size.
+fn assets ch wchan std.scene.Msg = {
+  var glass = std.ui.vector.magnifier ()
+  let icon, box = std.ui.vector.send (clone ch) glass
+  glassname = icon
+  var font = arr std.text.inter.SIZE byte
+  std.text.inter.bytes font
+  let face = try std.text.truetype.open font
+  var label = std.outline.Path { }
+  var pen = 0
+  for cp in "Open" {
+    let id = try std.text.truetype.glyph font face (u32 cp)
+    let glyph = try std.text.truetype.path font face id
+    for c in glyph.curves {
+      var placed = c
+      placed.a.x = placed.a.x + f32 pen
+      placed.b.x = placed.b.x + f32 pen
+      placed.c.x = placed.c.x + f32 pen
+      push label.curves placed
+    }
+    pen = pen + std.text.truetype.advance font face id
+  }
+  let name, b = std.ui.vector.send ch label
+  let scale = 11.0 / f32 face.units
+  let w = trunc (float (b.w * scale + 0.5))
+  let h = trunc (float (b.h * scale + 0.5))
+  labelname = name
+  labelw = w
+  labelh = h
 }

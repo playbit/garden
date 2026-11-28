@@ -93,15 +93,16 @@ fn make g ref std.wgpu.Gpu -> Room = {
   let adapter = try std.wgpu.requestadapter g
   let dev = try std.wgpu.adapter.requestdevice g adapter
   let q = std.wgpu.device.getqueue g dev
-  let module = std.wgpu.device.createshadermodule g dev SHADER
+  let module = std.outline.gpu.module g dev SHADER
   var buffers = arr 1 std.wgpu.VertexBufferLayout
   buffers[0] = std.wgpu.VertexBufferLayout { 32, std.wgpu.STEP_INSTANCE, 4 }
   var attrs = arr 4 std.wgpu.VertexAttribute
   for i in 0..4 {
     attrs[i] = std.wgpu.VertexAttribute { std.wgpu.VERTEX_FLOAT32X2, u64 (i * 8), u32 i }
   }
+  let over = std.wgpu.BlendComponent { std.wgpu.BLENDOP_ADD, std.wgpu.BLEND_ONE, std.wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var colors = arr 1 std.wgpu.ColorTargetState
-  colors[0] = std.wgpu.ColorTargetState { format = std.wgpu.FORMAT_BGRA8UNORM, writemask = std.wgpu.COLOR_WRITE_ALL }
+  colors[0] = std.wgpu.ColorTargetState { format = std.wgpu.FORMAT_BGRA8UNORM, writemask = std.wgpu.COLOR_WRITE_ALL, blend = std.wgpu.BlendState { over, over } }
   let pipe = std.wgpu.device.createrenderpipeline g dev std.wgpu.RenderPipelineDescriptor { vertex = module, fragment = module, topology = std.wgpu.TOPOLOGY_TRIANGLE_LIST, depth = Some std.wgpu.DepthState { std.wgpu.FORMAT_DEPTH24PLUS, true, std.wgpu.COMPARE_LESS } } "vs" buffers attrs "fs" colors
   var panels = arr 14 Panel
   panels[0] = Panel { x = -4, y = 3, z = 0, w = 2, h = 3 }
@@ -114,28 +115,26 @@ fn make g ref std.wgpu.Gpu -> Room = {
   panels[7] = Panel { x = 4, y = 3, z = -4, w = 12, h = 3, material = 3 }
   panels[8] = Panel { x = 0.11, y = 1.99, z = 0.02, w = 1.62, h = 0.97, material = 4 }
   panels[int DOOR] = Panel { x = -2, y = 2.8, z = 0.45, w = 2, h = 2.8, material = 5 }
-  let face = std.text.bundled ()
-  var atlas = arr 37240 byte
-  std.text.departure.atlas atlas
-  var glyphs = arr 4 std.text.Glyph
-  let line = std.text.layout face atlas "EXIT" glyphs
-  assert line.count == 4
-  var masks = arr 1568 byte
-  var mask = arr 98 byte
-  let unit = f32 0.05
-  for i in 0..line.count {
-    let glyph = glyphs[i]
-    std.text.mask face atlas glyph.id mask
-    for y in 0..face.cellh {
-      for x in 0..face.cellw {
-        masks[4 * ((y * line.count + i) * face.cellw + x) + 3] = mask[y * face.cellw + x]
-      }
-    }
-    panels[int GLYPHS + i] = Panel { x = 0.22 + f32 glyph.x * unit, y = 1.33 - f32 glyph.y * unit, z = 0.04, w = f32 face.cellw * unit, h = f32 face.cellh * unit, material = 6, glyph = f32 i }
+  var font = arr std.text.inter.SIZE byte
+  std.text.inter.bytes font
+  let face = try std.text.truetype.open font
+  var atlas = arr 16384 byte
+  var end = 0
+  var pen = 0
+  let unit = f32 0.00032
+  for i in 0..4 {
+    let id = try std.text.truetype.glyph font face (u32 "EXIT"[i])
+    var path = try std.text.truetype.path font face id
+    let prepared = try std.outline.prepare path atlas end
+    let b = prepared.bounds
+    panels[int GLYPHS + i] = Panel { x = 0.18 + (f32 pen + b.x) * unit, y = 1.25 - b.y * unit, z = 0.04, w = b.w * unit, h = b.h * unit, material = 6, glyph = f32 prepared.first }
+    end = prepared.end
+    pen = pen + std.text.truetype.advance font face id
   }
-  let extent = std.wgpu.Extent3D { u32 line.advance, u32 face.cellh, 1 }
+  let height = (end + std.outline.WIDTH - 1) / std.outline.WIDTH
+  let extent = std.wgpu.Extent3D { u32 std.outline.WIDTH, u32 height, 1 }
   let tex = std.wgpu.device.createtexture g dev std.wgpu.TextureDescriptor { extent, std.wgpu.FORMAT_RGBA8UNORM, std.wgpu.TEXTURE_COPY_DST + std.wgpu.TEXTURE_TEXTURE_BINDING }
-  std.wgpu.queue.writetexture g q std.wgpu.TexelCopyTextureInfo { texture = tex } masks std.wgpu.TexelCopyBufferLayout { 0, extent.width * 4 } extent
+  std.wgpu.queue.writetexture g q std.wgpu.TexelCopyTextureInfo { texture = tex } atlas[0..height * std.outline.WIDTH * 4] std.wgpu.TexelCopyBufferLayout { 0, extent.width * 4 } extent
   let uniform = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { 32, std.wgpu.BUFFER_UNIFORM + std.wgpu.BUFFER_COPY_DST }
   let mesh = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { u64 COUNT * 32, std.wgpu.BUFFER_VERTEX + std.wgpu.BUFFER_COPY_DST }
   std.wgpu.queue.writebuffer g q mesh 0 (encode panels)
@@ -350,4 +349,4 @@ fn proof g ref std.wgpu.Gpu, r Room, owner ref Owner = {
   print "worldtext: depth in both draw orders, mask, occlusion and perspective passed in frames " first.frame " and " second.frame "\n"
 }
 
-const SHADER str = "struct Camera {\n    eye: vec4f,      // x, z, yaw, aspect\n    door: vec4f,     // fraction open\n};\n@group(0) @binding(0) var<uniform> camera: Camera;\n@group(0) @binding(1) var masks: texture_2d<f32>;\nstruct Out {\n    @builtin(position) p: vec4f,\n    @location(0) uv: vec2f,\n    @location(1) @interpolate(flat) kind: u32,\n    @location(2) @interpolate(flat) glyph: u32,\n};\n@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) xy: vec2f,\n              @location(1) zw: vec2f, @location(2) hk: vec2f,\n              @location(3) glyph: vec2f) -> Out {\n    let uv = vec2f(select(0.,1.,i==1u || i==4u || i==5u),\n                   select(0.,1.,i==2u || i==3u || i==5u));\n    let k = u32(hk.y);\n    var world = vec3f(xy.x + uv.x*zw.y, xy.y - uv.y*hk.x, zw.x);\n    if k == 1u || k == 2u {\n        world = vec3f(xy.x + uv.x*zw.y, xy.y, zw.x + uv.y*hk.x);\n    }\n    if k == 3u {\n        world = vec3f(xy.x, xy.y - uv.y*hk.x, zw.x + uv.x*zw.y);\n    }\n    if k == 5u { world.x += camera.door.x * 2.; }\n    let d = world - vec3f(camera.eye.x, 1.5, camera.eye.y);\n    let s = sin(camera.eye.z);\n    let c = cos(camera.eye.z);\n    let z = d.x*s - d.z*c;\n    var o: Out;\n    o.p = vec4f((d.x*c+d.z*s)*1.5/camera.eye.w, d.y*1.5, z*1.001 - .10, z);\n    o.uv = uv;\n    o.kind = k;\n    o.glyph = u32(glyph.x);\n    return o;\n}\n@fragment fn fs(f: Out) -> @location(0) vec4f {\n    if f.kind == 6u {\n        let size = textureDimensions(masks);\n        let cell = vec2i(i32(size.x)/4,i32(size.y));\n        let p = vec2i(i32(f.glyph)*cell.x,0) + min(vec2i(f.uv*vec2f(cell)),cell-1);\n        if textureLoad(masks,p,0).a == 0. { discard; }\n        return vec4f(1.,.8,.4,1.);\n    }\n    if f.kind == 5u {\n        let u = f.uv;\n        if u.x > .83 && u.x < .94 && u.y > .48 && u.y < .51 { return vec4f(.83,.81,.64,1.); }\n        if (u.y > .19 && u.y < .23) || (u.y > .25 && u.y < .26) { return vec4f(.45,.72,.65,1.); }\n        return vec4f(.125,.375,.375,1.);\n    }\n    if f.kind == 1u || f.kind == 2u {\n        let tile = fract(f.uv * vec2f(8.,12.));\n        let grout = select(1.,.67,tile.x < .02 || tile.y < .02);\n        return vec4f(vec3f(.24,.29,.29)*grout,1.);\n    }\n    if f.kind == 3u { return vec4f(.23,.28,.27,1.); }\n    if f.kind == 4u { return vec4f(.08,.15,.17,1.); }\n    return vec4f(.30,.35,.34,1.);\n}\n"
+const SHADER str = "struct Camera {\n    eye: vec4f,      // x, z, yaw, aspect\n    door: vec4f,     // fraction open\n};\n@group(0) @binding(0) var<uniform> camera: Camera;\n@group(0) @binding(1) var image: texture_2d<f32>;\nstruct Out {\n    @builtin(position) p: vec4f,\n    @location(0) uv: vec2f,\n    @location(1) @interpolate(flat) kind: u32,\n    @location(2) @interpolate(flat) glyph: u32,\n};\n@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) xy: vec2f,\n              @location(1) zw: vec2f, @location(2) hk: vec2f,\n              @location(3) glyph: vec2f) -> Out {\n    let uv = vec2f(select(0.,1.,i==1u || i==4u || i==5u),\n                   select(0.,1.,i==2u || i==3u || i==5u));\n    let k = u32(hk.y);\n    var world = vec3f(xy.x + uv.x*zw.y, xy.y - uv.y*hk.x, zw.x);\n    if k == 1u || k == 2u {\n        world = vec3f(xy.x + uv.x*zw.y, xy.y, zw.x + uv.y*hk.x);\n    }\n    if k == 3u {\n        world = vec3f(xy.x, xy.y - uv.y*hk.x, zw.x + uv.x*zw.y);\n    }\n    if k == 5u { world.x += camera.door.x * 2.; }\n    let d = world - vec3f(camera.eye.x, 1.5, camera.eye.y);\n    let s = sin(camera.eye.z);\n    let c = cos(camera.eye.z);\n    let z = d.x*s - d.z*c;\n    var o: Out;\n    o.p = vec4f((d.x*c+d.z*s)*1.5/camera.eye.w, d.y*1.5, z*1.001 - .10, z);\n    o.uv = uv;\n    o.kind = k;\n    o.glyph = u32(glyph.x);\n    return o;\n}\n@fragment fn fs(f: Out) -> @location(0) vec4f {\n    let dx = dpdx(f.uv);\n    let dy = dpdy(f.uv);\n    if f.kind == 6u {\n        let a = coverage(f.glyph, f.uv, dx, dy);\n        if a == 0. { discard; }\n        return vec4f(1.,.8,.4,1.) * a;\n    }\n    if f.kind == 5u {\n        let u = f.uv;\n        if u.x > .83 && u.x < .94 && u.y > .48 && u.y < .51 { return vec4f(.83,.81,.64,1.); }\n        if (u.y > .19 && u.y < .23) || (u.y > .25 && u.y < .26) { return vec4f(.45,.72,.65,1.); }\n        return vec4f(.125,.375,.375,1.);\n    }\n    if f.kind == 1u || f.kind == 2u {\n        let tile = fract(f.uv * vec2f(8.,12.));\n        let grout = select(1.,.67,tile.x < .02 || tile.y < .02);\n        return vec4f(vec3f(.24,.29,.29)*grout,1.);\n    }\n    if f.kind == 3u { return vec4f(.23,.28,.27,1.); }\n    if f.kind == 4u { return vec4f(.08,.15,.17,1.); }\n    return vec4f(.30,.35,.34,1.);\n}\n"
