@@ -24,7 +24,8 @@ type Reader = rec
   pending arr 2048 byte,
   begin int,
   end int,
-  deadline int
+  deadline int,
+  malformed bool
 
 fn header op byte, size int -> arr 5 byte = {
   var bytes = arr 5 byte
@@ -40,23 +41,27 @@ fn identify account arr 16 byte -> buffer 21 byte = {
   data
 }
 
-fn writebytes s ref quic.Stream, data str -> bool = {
+fn writebytes s ref quic.Stream, data str -> bool = writebytesuntil s data (clock () + 10000000000)
+
+fn writebytesuntil s ref quic.Stream, data str, deadline int -> bool = {
   var pos = 0
-  let deadline = clock () + 10000000000
   while pos < data.len {
+    if clock () >= deadline then return false
     let end = if data.len < pos + 2048 then data.len else pos + 2048
     let status = quic.write s data[pos..end]
-    if status == quic.Ok then pos = end else if status != quic.Again || clock () >= deadline then return false
+    if status == quic.Ok then pos = end else if status != quic.Again then return false
   }
   true
 }
 
-fn writeframe s ref quic.Stream, op byte, body str -> bool = {
+fn writeframe s ref quic.Stream, op byte, body str -> bool = writeframeuntil s op body (clock () + 10000000000)
+
+fn writeframeuntil s ref quic.Stream, op byte, body str, deadline int -> bool = {
   if body.len > 16440 then return false
   var data = buffer 16445 byte
   for b in header op body.len { push data b }
   for b in body { push data b }
-  writebytes s data
+  writebytesuntil s data deadline
 }
 
 -- Returns false on a stream gap. readframe discards the reader on any error.
@@ -87,7 +92,10 @@ fn readframe r ref Reader, s ref quic.Stream -> arr byte = {
   if !take r s header then return copy ""
   var n = 0
   for b in header { n = n * 256 + int b }
-  if n < 1 || n > 16441 then return copy ""
+  if n < 1 || n > 16441 then {
+    r.malformed = true
+    return copy ""
+  }
   var data = arr 16441 byte
   if !take r s data[0..n] then return copy ""
   copy data[0..n]
@@ -152,27 +160,28 @@ fn challenge r ref Reader, s ref quic.Stream -> arr byte = {
   copy frame[1..33]
 }
 
+type Login = enum u32 RelayLogin#0 | EmailLogin#1 | BlobLogin#2
+
 -- The caller can check that it still owns the account after reading the
 -- challenge and before offering this signed request to the transport.
-fn proof name str, identity str, seed str, room str, nonce str -> buffer 106 byte = {
+fn proof name str, identity str, seed str, login Login, nonce str -> buffer 69 byte = {
   assert nonce.len == 32
   var message = buffer 576 byte
-  let domain = if room.len == 0 then "garden.ap.email.v1\0" else "garden.ap.login.v1\0"
+  let domain = match login {
+    RelayLogin => "garden.ap.login.v1\0"
+    EmailLogin => "garden.ap.email.v1\0"
+    BlobLogin => "garden.blob.login.v1\0"
+  }
   for b in domain { push message b }
   for b in name { push message b }
   push message 0
   for b in identity { push message b }
-  if room.len == 0 then push message 0
+  if login == EmailLogin then push message 0
   for b in nonce { push message b }
   let signature = sign.signature seed message
-  var request = buffer 106 byte
+  var request = buffer 69 byte
   for b in header PROOF 64 { push request b }
   for b in signature { push request b }
-  if room.len != 0 then {
-    assert room.len == 32
-    for b in header JOIN 32 { push request b }
-    for b in room { push request b }
-  }
   request
 }
 
@@ -189,7 +198,7 @@ fn loginemail r ref Reader, s ref quic.Stream, name str, email str, seed str, st
   if !writeframe s EMAIL email then return Unreachable
   let nonce = challenge r s
   if nonce.len == 32 then {
-    let request = proof name email seed "" nonce
+    let request = proof name email seed EmailLogin nonce
     if writebytes s request then return welcome r s state
   }
   Unreachable

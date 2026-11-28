@@ -322,7 +322,12 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
   var state = std.ap.Session { root = t.root, room = std.ap.topic t.root }
   let nonce = std.ap.challenge r s
   if nonce.len != 32 || epoch != version then return
-  let request = std.ap.proof p.name[0..p.namesize] p.account p.seed state.room nonce
+  var request = buffer 106 byte
+  for b in std.ap.proof p.name[0..p.namesize] p.account p.seed std.ap.RelayLogin nonce {
+    push request b
+  }
+  for b in std.ap.header std.ap.JOIN 32 { push request b }
+  for b in state.room { push request b }
   loop {
     if epoch != version then return
     let written = std.quic.write s request

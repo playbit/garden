@@ -190,3 +190,79 @@ before both success frames leaves the profile untouched. No topic is joined.
 The AP verifies the signed challenge against the current account key. It closes
 active sessions with code 5 if the key is revoked, changes, or can no longer be
 verified. Reconnecting requires proof of a fresh challenge.
+
+
+## Retained blobs over `garden-blob/1`
+
+A dedicated listener negotiates `garden-blob/1` over fully handshaken,
+server-authenticated QUIC. One bidirectional stream 0 carries one operation.
+It uses the same frame prefix and TLS name checks as the relay. The first frame is GET or an ordinary AP
+Identify by account ID. For PUT the client uses its existing account key to
+sign `"garden.blob.login.v1" || 00 || verified DNS name || 00 || account ID || nonce`.
+The provider verifies this blob-specific transcript before sending Welcome.
+Email sign-in belongs to the relay. Account expiry and rechecks cover this connection.
+A first-frame PUT receives Denied. A reader supplies only the 32-byte Blob ID.
+
+| Opcode | Direction | Body |
+| --- | --- | --- |
+| 30 GET | C → P | Blob ID |
+| 31 PUT | C → P after Welcome | Blob ID, canonical 64-byte descriptor |
+| 32 OFFSET | P → C | next payload byte offset, unsigned 64-bit big-endian |
+| 33 DATA | either | next 16,384 bytes, or exactly the shorter final chunk |
+| 34 COMMIT | C → P | empty |
+| 35 RETAINED | P → C | verified and durably retained Blob ID |
+| 36 DESCRIPTOR | P → C | canonical descriptor |
+| 37 END | P → C | Blob ID |
+| 38 MISSING, 39 INTEGRITY, 3a FULL, 3b BUSY | P → C | empty, terminal |
+
+Opcodes are hexadecimal. The descriptor retains its canonical little-endian
+fields. V1 verifies a whole object. OFFSET resumes a PUT on a new connection.
+GET has no range operation. The provider knows the ID, descriptor, cleartext
+bytes and upload account. Namespace information stays with the filesystem.
+[Descriptor layout and vectors](../docs/store.md#private-records-and-local-blobs)
+
+```mermaid
+sequenceDiagram
+    participant U as Signed-in Garden
+    participant P as Provider
+    participant D as Local disk
+    participant R as Signed-out Garden
+    U->>U: Seal local copy and sync pending job
+    U->>P: Identify, fresh proof, then PUT(id, descriptor)
+    P-->>U: OFFSET from account's partial record
+    loop Until descriptor length
+        U->>P: DATA
+        P-->>U: OFFSET
+    end
+    U->>P: COMMIT
+    P->>D: Verify and durably publish the complete record
+    P-->>U: RETAINED(id)
+    U->>U: Sync receipt and release upload pin
+    Note over U,P: Publisher stops and provider restarts
+    R->>P: GET(id)
+    P->>D: Open and verify whole retained record
+    P-->>R: DESCRIPTOR, DATA frames, END(id)
+    R->>R: Verify ID, length and digest before local seal
+```
+
+**Publication.** A matching PUT may resume at a complete chunk boundary or at
+the end of the body. OFFSET reports progress. After a restart the client must
+accept a smaller offset, including zero. COMMIT is valid at the declared length.
+The provider verifies the canonical descriptor, Blob ID, payload length and
+digest and makes the object durable before replying RETAINED. Retrying a
+completed PUT is safe. GET serves only verified, committed objects.
+
+**Limits.** Each payload is at most 4 MiB. A busy writer can return BUSY and a
+provider at capacity can return FULL. The guest applies one two-minute deadline
+across the transfer, including the final receipt. A gap or failure before
+RETAINED leaves the upload obligation pending.
+
+The Garden fixture tracks one job, bound to the ID, account, provider TLS
+name, port and trust anchor. It seals the bytes first and synchronously
+commits the pending job before connecting. Unlocking the same account on
+reboot reopens the local pin and retries. Only a matching RETAINED over
+that authenticated stream permits the uploader to commit the receipt and
+release its upload pin. Other local obligations still hold. Step 1 retains
+sealed records permanently, so this fixture releases the logical pin and
+leaves physical reclamation to the local filesystem owner. The remote copy
+remains independently fetchable while the publisher is offline.

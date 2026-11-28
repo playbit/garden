@@ -332,6 +332,10 @@ content cannot be served. After an acknowledged retained upload, shut
 down the original publisher and fetch from a fresh Garden. Crash with
 one outstanding local upload and recover without evicting the only copy.
 
+The local provider and dedicated G fixture implement this acceptance case.
+[Run the two-store acceptance](../ap/README.md#run-the-retained-blob-provider) ·
+[Wire format and retention contract](../ap/protocol.md#retained-blobs-over-garden-blob1)
+
 ## 7. Share an encrypted filesystem between accounts
 
 Use the existing account admission work to establish principals. Specify

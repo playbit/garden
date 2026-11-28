@@ -146,6 +146,16 @@ flowchart LR
   P --> R[Read bounded range]
 ```
 
+### Remote retention
+
+The local `garden-blob/1` provider accepts signed-in uploads up to 4 MiB.
+Its retention receipt covers a verified descriptor and payload synced to its
+volume. An outstanding upload pins the local bytes across restart. After the
+receipt is committed, the upload pin can be released. Local namespace, reader
+and offline-use pins have their own lifetimes. A fresh signed-out Garden can
+fetch by ID and verify the whole body after the publisher stops.
+[Protocol, limits and durability](../ap/protocol.md#retained-blobs-over-garden-blob1)
+
 ### G source assets and `embed`
 
 The proposed G declaration gives a program a read-only `slice byte` for
