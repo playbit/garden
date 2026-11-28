@@ -26,7 +26,8 @@ fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
   } else {
     var h = try std.gateway.remote boot first
     var w = std.ui.windowon (clone h.out) (clone h.inbox)
-    desktop h w
+    let app = go desktop h w
+    assert await app
   }
 }
 
@@ -45,10 +46,15 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   try send out (encode std.scene.Up { kind = std.scene.MsgInfo })
   std.ui.start (try decode std.scene.Info (try recv inbox)) fontname iconname
   var w = std.ui.Window { out = out, inbox = inbox }
-  desktop h w
+  let app = go desktop h w
+  assert await app
 }
 
-fn desktop h ref std.gateway.Home, w ref std.ui.Window = {
+-- Both boot paths run the same UI coroutine. Its parent holds the local
+-- display task for the lifetime of the window.
+fn desktop connection std.gateway.Home, window std.ui.Window = {
+  var h = connection
+  var w = window
   toggle SOURCEROW
   toggle DATAROW
   if let held = h.gateway then {
@@ -64,15 +70,18 @@ fn desktop h ref std.gateway.Home, w ref std.ui.Window = {
       clipport = endpoint
       clip.available = true
     }
+    let idle, unused = channel std.scene.Msg
+    var accountout = idle
+    var accountin = unused
     if let a = h.account then {
       var owner = a
       sharing.hasaccount = true
-      let tx, rx = channel std.scene.Msg
-      let watch = go accountreplies (clone owner.inbox) tx
-      serve w (ref g) (clone owner.out) rx (ref clipport)
+      accountout = clone owner.out
+      accountin = clone owner.inbox
     }
-    let idle, unused = channel std.scene.Msg
-    serve w (ref g) idle unused (ref clipport)
+    let tx, rx = channel std.scene.Msg
+    let watch = go accountreplies accountin tx
+    serve w (ref g) accountout rx (ref clipport)
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
   data.begin ()
@@ -543,7 +552,7 @@ global menu bool = false
 
 -- The composer's text, and whether the chip of what is selected was
 -- taken off it.
-global draft std.ui.Field = std.ui.Field { }
+global draft std.ui.latin.Field = std.ui.latin.Field { }
 
 global nochip bool = false
 

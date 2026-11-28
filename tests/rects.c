@@ -242,6 +242,17 @@ static void refusals(const struct scene_resource* disc) {
         fail("text one byte too long was not refused by the library");
     }
     SAY("rects: refused by the library: text one byte too long\n");
+    struct {
+        struct scene_node      node;
+        struct scene_placement glyph;
+    } run = { 0 };
+    node(&run.node, 9, 0, SCENE_NODE_GLYPH_RUN);
+    run.node.text_size = sizeof run.glyph - 1;
+    if (cell_node_put(&run.node) != SYS_E_INVALID) {
+        fail("partial glyph placement was not refused by the library");
+    }
+    run.node.text_size = sizeof run.glyph;
+    expect_refusal("a glyph run naming an unknown face", &run.node, SCENE_REASON_RESOURCE);
     /* A font where an image is wanted: the font is taken, the node is not. */
     struct scene_resource font;
     memset(&font, 0, sizeof font);

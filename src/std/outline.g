@@ -62,6 +62,8 @@ const WIDTH int = 256
 -- curve, and one horizontal list entry per interior crossing point.
 const MAX_ROWS int = (16 + 19 * CURVES + EVENTS + WIDTH - 1) / WIDTH
 
+const MAX_ROWS_BYTES int = MAX_ROWS * WIDTH * 4
+
 fn low a f32, b f32 -> f32 = if a < b then a else b
 fn high a f32, b f32 -> f32 = if a > b then a else b
 fn lerp a Point, b Point, t f32 -> Point = Point { a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t }

@@ -231,7 +231,7 @@ fn frame g ref std.wgpu.Gpu, f ref std.scene.host.Snapshot, onto TargetKind = {
   for i in 0..f.drawn {
     let r = ref f.rows[i]
     let n = ref r.tree.node
-    let most = if n.kind == std.scene.Text then int n.textsize else 1
+    let most = if n.kind == std.scene.Text then int n.textsize else if n.kind == std.scene.GlyphRun then int n.textsize / std.scene.PLACEMENT else 1
     if batch.count + most > std.canvas.INSTANCES then std.canvas.part g scene.renderer batch scene.cursor.group view
     let dim = if r.dim then std.canvas.FLAG_DIM else u32 0
     if n.kind == std.scene.Rect then std.canvas.rect batch r.clip r.x r.y (int n.w) (int n.h) (std.scene.host.clampalpha n.color) dim else if n.kind == std.scene.Image then {
@@ -239,6 +239,8 @@ fn frame g ref std.wgpu.Gpu, f ref std.scene.host.Snapshot, onto TargetKind = {
       std.canvas.image batch r.clip r.x r.y (int n.w) (int n.h) source groups[f.id % 2][r.resource * std.scene.host.CLIENTS + r.slot] dim
     } else if n.kind == std.scene.Outline && r.tree.vish != 0 then {
       std.canvas.contour batch r.clip r.x r.y (int n.w) (int n.h) (std.scene.host.clampalpha n.color) groups[f.id % 2][r.resource * std.scene.host.CLIENTS + r.slot] dim
+    } else if n.kind == std.scene.GlyphRun && r.tree.vish != 0 then {
+      glyphs.draw g r dim
     } else if n.kind == std.scene.Text && r.tree.vish != 0 then {
       let face = f.faces[r.resource]
       let bytes = r.tree.text[0..int n.textsize]

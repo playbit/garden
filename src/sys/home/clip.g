@@ -4,6 +4,9 @@ global available bool
 
 global copyhash bool
 global wantpaste bool
+global composer u64
+global thread int
+global requested std.ui.latin.Field
 global gesture u32
 global sequence u32
 global pasteid u32
@@ -12,12 +15,20 @@ global offer u64
 global chosen bool
 global item u16
 global format u16
-global received buffer 254 byte
+global received buffer 256 byte
 
 fn requestpaste ticket u32 = {
+  composer = 0
   wantpaste = true
   signin.pasting = true
   gesture = ticket
+}
+
+fn draftpaste ticket u32 = {
+  requestpaste ticket
+  composer = std.ui.focus
+  thread = current
+  requested = draft
 }
 
 fn next -> u32 = {
@@ -82,11 +93,16 @@ fn reply out ref std.clipboard.Link, packet str = {
     pasteid = next ()
     signin.pasting = chosen && std.clipboard.emit out std.clipboard.Head { op = std.clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
   } else if h.item == item && h.format == format && h.op == std.clipboard.DATA then {
-    if body.len > 254 - received.len then signin.pasting = false else for b in body {
+    let limit = if composer != 0 then draft.text.len else 254
+    if body.len > limit - received.len then signin.pasting = false else for b in body {
       push received b
     }
   } else if h.item == item && h.format == format && h.op == std.clipboard.END_DATA then {
-    if signin.dialog && !signin.pending && signin.name.len == 0 then {
+    if composer != 0 then {
+      if composer == std.ui.focus && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current && requested.caret == draft.caret && requested.anchor == draft.anchor && data.same requested.text[0..requested.len] draft.text[0..draft.len] then {
+        let added = std.ui.latin.insert (ref draft) received
+      }
+    } else if signin.dialog && !signin.pending && signin.name.len == 0 then {
       if signin.second then signin.insert (ref signin.key) received true else signin.insert (ref signin.email) received false
       signin.error = signin.Clear
     } else sharing.paste received

@@ -1,7 +1,43 @@
 -- CPU layout and mask readback in a cell with only its boot console.
 -- Overlong A, a surrogate and a value past U+10FFFF each fall back byte by byte.
 fn main = {
+  shaped "AV" "AV"
+  shaped "office" "office"
+  shaped "arrow" "->"
+  shaped "accent" "x́"
+  shaped "stack" "x́́"
+  shaped "context" "I->"
+  shaped "compose" "í"
+  shaped "arrowmark" "->́"
+  shaped "shy" "a­V"
+  shaped "shylig" "-­>"
+  shaped "shymark" "x­́"
+  shaped "diaeresis" "Ä"
+  shaped "missingcmap" "Ć"
+  shaped "aringacute" "Ǻ"
+  shaped "reordered" "ḉ"
+  shaped "ordered" "ḉ"
+  shaped "reorderedcomposite" "ḉ"
+  shaped "unblocked" "ȩ́"
+  shaped "blocked" "a̅́"
+  shaped "aliasmark" "x́"
+  shaped "joiner" "ć͏̧"
+  shaped "joinerlig" "-͏>"
+  shaped "joinedtail" "->͏"
+  shaped "vector" "x⃗"
+  shaped "zwspace" "x​x"
+  shaped "wordjoin" "x⁠x"
+  shaped "bom" "x﻿x"
+  shaped "zwlig" "-​>"
+  shaped "nonjoin" "-‌>"
+  shaped "zwjoin" "-‍>"
+  shaped "zwmark" "x‍́"
+  shaped "nonjoinmark" "x‌́"
+  shaped "variant" "x︎"
+  shaped "controlmark" "x⁠́"
+  shaped "empty" ""
   outlines ()
+  fontoutlines ()
   maxoutline ()
   var pixels = arr 37240 byte
   pixels[3] = 73
@@ -38,6 +74,8 @@ fn main = {
   bad[7] = 0x80
   bad[8] = 0x80
   bad[9] = 65
+  shaped "malformed" bad
+  shaped "truncated" encoded
   let invalid = std.text.layout face pixels bad glyphs
   assert invalid.count == 10 && invalid.advance == 70
   for i in 0..9 { assert glyphs[i].offset == i && glyphs[i].id == face.count - 1 }
@@ -57,8 +95,6 @@ fn main = {
 
 -- The reference coordinates come directly from Inter's default glyf table.
 -- Change the first child of eacute to eacute, keeping the sfnt valid.
--- The subset's format 4 cmap has no glyph-ID array. Pointing into
--- a later range-offset word must fail while the font is opened.
 fn outlines = {
   var font = arr std.text.inter.SIZE byte
   std.text.inter.bytes font
@@ -66,14 +102,6 @@ fn outlines = {
   let space = try std.text.truetype.glyph font f 32
   let empty = try std.text.truetype.path font f space
   assert empty.curves.len == 0 && std.text.truetype.advance font f space == 576
-  let seg2 = std.text.truetype.be font (f.cmap.off + 6) 2
-  assert f.cmap.len == 16 + 4 * seg2
-  let entry = f.cmap.off + 16 + 3 * seg2
-  for bad in 1..4 {
-    font[entry + 1] = byte bad
-    if let invalid = std.text.truetype.open font then panic "text: indirect cmap offset"
-  }
-  font[entry + 1] = 0
   indirectmap ()
   let oid = try std.text.truetype.glyph font f 79
   let o = try std.text.truetype.path font f oid
@@ -113,14 +141,30 @@ fn outlines = {
 -- word leaves the first character in bounds but cuts off the second.
 fn indirectmap = {
   var table = arr 48 byte
-  std.text.inter.unpack table 0 "00000001000000000000000c"
-  std.text.inter.unpack table 12 "0004002400000004000400010000"
-  std.text.inter.unpack table 26 "0042ffff00000041ffff000000010004000000030004"
+  table[3] = 1
+  table[11] = 12
+  table[13] = 4
+  table[15] = 36
+  table[19] = 4
+  table[21] = 4
+  table[23] = 1
+  table[27] = 66
+  table[28] = 255
+  table[29] = 255
+  table[33] = 65
+  table[34] = 255
+  table[35] = 255
+  table[39] = 1
+  table[41] = 4
+  table[45] = 3
+  table[47] = 4
   let cm = std.text.truetype.Span { 0, table.len }
   let mapped = try std.text.truetype.cmap4 table cm
   let indirect = std.text.truetype.Face { cmap = mapped, glyphs = 5 }
   assert try std.text.truetype.glyph table indirect 65 == 3
   assert try std.text.truetype.glyph table indirect 66 == 4
+  table[41] = 2
+  if let invalid = std.text.truetype.cmap4 table cm then panic "text: cmap overlapped range offsets"
   table[41] = 6
   if let invalid = std.text.truetype.cmap4 table cm then panic "text: truncated indirect cmap segment"
 }
@@ -150,4 +194,26 @@ fn maxoutline = {
   desc.size = desc.size + u64 (std.outline.WIDTH * 4)
   assert std.scene.host.resourcecheck desc == std.scene.BadKind
   print "text: maximal outline " prepared.end " words, " rows " rows admitted; one row larger refused\n"
+}
+
+-- Machine-readable output for tests/text-shape.py; design units, y upwards.
+fn shaped name str, s str = {
+  let r = std.text.shape s
+  print "shape " name
+  for g in r.glyphs { print " " g.id "," g.cluster "," g.advance "," g.dx "," g.dy }
+  print "\n"
+}
+
+-- Every glyph ID admitted on the wire must fit the outline preparer.
+fn fontoutlines = {
+  std.text.fontinit ()
+  var scratch = arr std.outline.MAX_ROWS_BYTES byte
+  var count = 0
+  for id in 0..std.text.face.glyphs {
+    var path = try std.text.truetype.path std.text.fontbytes std.text.face id
+    if path.curves.len == 0 then continue
+    let p = try std.outline.prepare path scratch 0
+    count = count + 1
+  }
+  print "text: " count " ink-bearing outlines in the bundled face prepared\n"
 }

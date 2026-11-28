@@ -88,3 +88,132 @@ fn layout face Face, atlas slice byte, text str, out view Glyph -> Line = {
   }
   line
 }
+
+-- Positioned in font units (1/2048 em for the bundled default instance).
+-- dy is positive upwards, as in OpenType. Pen and advances stay fractional
+-- in scene units until rasterization. Clusters index the original UTF-8.
+type Positioned = rec
+  id int,
+  cluster int,
+  invisible u32,
+  pen int,
+  advance int,
+  dx int,
+  dy int
+
+type Run = rec source str, glyphs slice Positioned, advance int
+
+global fontbytes arr inter.SIZE byte
+global fontname arr 32 byte
+global face truetype.Face
+global definitions truetype.Span
+global substitutions truetype.Span
+global positioning truetype.Span
+global subplan opentype.Plan
+global posplan opentype.Plan
+
+fn fontinit = {
+  if face.units != 0 then return
+  inter.bytes fontbytes
+  fontname = sha256 fontbytes
+  face = try truetype.open fontbytes
+  assert face.glyphs == inter.GLYPHS
+  definitions = try truetype.table fontbytes 0x47444546
+  substitutions = try truetype.table fontbytes 0x47535542
+  positioning = try truetype.table fontbytes 0x47504F53
+  var sub = arr 4 int
+  sub[0] = 0x63636D70
+  sub[1] = 0x6C6F636C
+  sub[2] = 0x63616C74
+  sub[3] = 0x6C696761
+  var pos = arr 3 int
+  pos[0] = 0x6B65726E
+  pos[1] = 0x6D61726B
+  pos[2] = 0x6D6B6D6B
+  subplan = opentype.plan fontbytes[substitutions.off..substitutions.off + substitutions.len] 0x454E4720 sub
+  posplan = opentype.plan fontbytes[positioning.off..positioning.off + positioning.len] 0x454E4720 pos
+}
+
+-- UAX #29 GB3–GB5, GB9 and GB9a for Latin text. A missing glyph has
+-- the same editing boundaries as a glyph the font can draw.
+fn nextstop s str, index int -> int = {
+  if index >= s.len then return s.len
+  let cp, first = codepoint s index
+  var b = index + first
+  if cp == 13 && b < s.len && s[b] == 10 then return b + 1
+  if unicode.properties cp & unicode.CONTROL != 0 then return b
+  while b < s.len {
+    let mark, n = codepoint s b
+    if unicode.properties mark & unicode.EXTEND == 0 then break
+    b = b + n
+  }
+  b
+}
+
+fn prevstop s str, index int -> int = {
+  var b = 0
+  while b < index {
+    let next = nextstop s b
+    if next >= index then return b
+    b = next
+  }
+  b
+}
+
+fn shape s str -> Run = {
+  fontinit ()
+  var glyphs = buffer Positioned
+  latin.nominal s glyphs
+  let count = substitute.apply fontbytes[substitutions.off..substitutions.off + substitutions.len] subplan glyphs
+  for i in 0..count {
+    if glyphs[i].invisible == 0 then glyphs[i].advance = truetype.advance fontbytes face glyphs[i].id
+  }
+  position.apply fontbytes[definitions.off..definitions.off + definitions.len] fontbytes[positioning.off..positioning.off + positioning.len] posplan glyphs[0..count]
+  var pen = 0
+  for i in 0..count {
+    glyphs[i].pen = pen
+    pen = pen + glyphs[i].advance
+  }
+  Run { s, glyphs[0..count], pen }
+}
+
+-- Inter has no LigCaretList. Divide its advance between the graphemes
+-- that contributed to a substitution. Attached marks share the base stop.
+fn caretx r ref Run, index int -> int = {
+  var i = 0
+  while i < r.glyphs.len {
+    let g = r.glyphs[i]
+    var j = i + 1
+    while j < r.glyphs.len && r.glyphs[j].cluster == g.cluster { j = j + 1 }
+    let end = if j == r.glyphs.len then r.source.len else r.glyphs[j].cluster
+    if index <= g.cluster then return g.pen
+    if index < end then {
+      var b = g.cluster
+      var stops = 0
+      var before = 0
+      while b < end {
+        let cp, n = codepoint r.source b
+        b = nextstop r.source b
+        if unicode.properties cp & unicode.IGNORABLE == 0 then {
+          stops = stops + 1
+          if b <= index then before = before + 1
+        }
+      }
+      let right = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
+      if stops == 0 then return g.pen
+      return g.pen + (right - g.pen) * before / stops
+    }
+    i = j
+  }
+  r.advance
+}
+
+fn hitbyte r ref Run, x int -> int = {
+  var b = 0
+  while b < r.source.len {
+    let next = nextstop r.source b
+    if 2 * x < caretx r b + caretx r next then return b
+    b = next
+  }
+  b
+}

@@ -1,0 +1,80 @@
+-- Both pair formats in the face adjust xAdvance of the first glyph.
+-- ValueFormat 0x44 adds a VariationIndex, whose delta is zero at default.
+fn pair d str, p int, cov int, gs view Positioned, index int, next int -> bool = {
+  let format = opentype.word d (p + 4)
+  assert (format == 4 || format == 68) && opentype.word d (p + 6) == 0
+  let size = if format == 4 then 2 else 4
+  var value = 0
+  if opentype.word d p == 1 then {
+    let set = opentype.rel d p (10 + 2 * cov)
+    let q = opentype.rangeindex d (set + 2) (opentype.word d set) (size + 2) gs[next].id 0
+    if q < 0 || opentype.word d q != gs[next].id then return false
+    value = q + 2
+  } else {
+    assert opentype.word d p == 2
+    let c1 = opentype.classof d (opentype.rel d p 8) gs[index].id
+    let c2 = opentype.classof d (opentype.rel d p 10) gs[next].id
+    assert c1 < opentype.word d (p + 12) && c2 < opentype.word d (p + 14)
+    value = p + 16 + size * (c1 * opentype.word d (p + 14) + c2)
+  }
+  gs[index].advance = gs[index].advance + truetype.signed (opentype.word d value) 2
+  true
+}
+
+fn anchor d str, p int -> int, int = {
+  let format = opentype.word d p
+  assert format == 1 || format == 3
+  truetype.signed (opentype.word d (p + 2)) 2, truetype.signed (opentype.word d (p + 4)) 2
+}
+
+fn attach defs str, d str, p int, lookup int, cov int, gs view Positioned, index int, kind int -> bool = {
+  var base = index - 1
+  while base >= 0 {
+    if gs[base].invisible == 0x200D then return false
+    if gs[base].invisible == 0 && opentype.eligible defs d lookup gs[base].id && (kind == 6 || opentype.classof defs (opentype.word defs 4) gs[base].id != 3) then break
+    base = base - 1
+  }
+  if base < 0 then return false
+  let idx = opentype.coverage d (opentype.rel d p 4) gs[base].id
+  if idx < 0 then return false
+  let marks = opentype.rel d p 8
+  let cls = opentype.word d (marks + 2 + 4 * cov)
+  let bases = opentype.rel d p 10
+  let offset = opentype.word d (bases + 2 + 2 * (idx * opentype.word d (p + 6) + cls))
+  if offset == 0 then return false
+  let bx, by = anchor d (bases + offset)
+  let mx, my = anchor d (opentype.rel d marks (4 + 4 * cov))
+  var delta = 0
+  for j in base..index { delta = delta + gs[j].advance }
+  gs[index].dx = gs[base].dx + bx - mx - delta
+  gs[index].dy = gs[base].dy + by - my
+  true
+}
+
+fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned = {
+  for lookup in plan.lookups {
+    for index in 0..gs.len {
+      if gs[index].invisible != 0 || !opentype.eligible defs d lookup gs[index].id then continue
+      for j in 0..opentype.word d (lookup + 4) {
+        var p = opentype.rel d lookup (6 + 2 * j)
+        var kind = opentype.word d lookup
+        if kind == 9 then {
+          kind = opentype.word d (p + 2)
+          p = p + opentype.longword d (p + 4)
+        }
+        let cov = opentype.coverage d (opentype.rel d p 2) gs[index].id
+        if cov < 0 then continue
+        if kind == 2 then {
+          var next = index + 1
+          while next < gs.len && (gs[next].invisible != 0 || !opentype.eligible defs d lookup gs[next].id) {
+            next = next + 1
+          }
+          if next < gs.len && pair d p cov gs index next then break
+        } else {
+          assert (kind == 4 || kind == 6) && opentype.word d p == 1
+          if attach defs d p lookup cov gs index kind then break
+        }
+      }
+    }
+  }
+}

@@ -272,20 +272,34 @@ fn attach vertices ref Vertices, parent int, c Component -> bool = {
   true
 }
 
+-- open validated the loca intervals against the glyf table.
+fn glyphdata bytes str, f Face, id int -> str = {
+  assert id >= 0 && id < f.glyphs
+  let width = if f.long then 4 else 2
+  let scale = if f.long then 1 else 2
+  let p = f.loca.off + id * width
+  let lo = f.glyf.off + be bytes p width * scale
+  let hi = f.glyf.off + be bytes (p + width) width * scale
+  bytes[lo..hi]
+}
+
+-- Default-instance control bounds in font units, including composite ink.
+fn bounds bytes str, f Face, id int -> int, int, int, int = {
+  let d = glyphdata bytes f id
+  if d.len == 0 then return 0, 0, 0, 0
+  assert d.len >= 10
+  signed (be d 2 2) 2, signed (be d 4 2) 2, signed (be d 6 2) 2, signed (be d 8 2) 2
+}
+
 fn flatten bytes str, f Face, id int, out ref Vertices -> bool = {
   var stack = arr 16 Component
   var depth = 1
   var visits = 1
   stack[0] = Component { id = id }
-  let width = if f.long then 4 else 2
-  let scale = if f.long then 1 else 2
   while depth > 0 {
     let top = ref stack[depth - 1]
     if top.id < 0 || top.id >= f.glyphs then return false
-    let p = f.loca.off + top.id * width
-    let lo = f.glyf.off + be bytes p width * scale
-    let hi = f.glyf.off + be bytes (p + width) width * scale
-    let data = bytes[lo..hi]
+    let data = glyphdata bytes f top.id
     if data.len != 0 then {
       if data.len < 10 then return false
       let contours = signed (be data 0 2) 2

@@ -135,7 +135,14 @@ type Record = rec size u32, kind RecordKind, seq u64
 
 -- The node kinds of cell/scene.h. Cell embeds the named client's tree
 -- at the node's size and is available only to the home.
-type NodeKind = enum u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5 | Outline#6
+type NodeKind = enum u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5 | Outline#6 | GlyphRun#7
+
+-- One glyph of the bundled face. The node's resource is the sfnt hash,
+-- srcw its em size. x/y are signed 26.6 origins relative to the node,
+-- baseline downwards. Its rectangle encloses logical advance and ink.
+type Placement = rec id u32, x i32, y i32
+
+const PLACEMENT int = 12
 
 -- A node's flags: ANIMATE moves x, y and the scroll to the record's over
 -- duration by easing; INPUT has the node and its subtree take the pointer

@@ -129,14 +129,8 @@ fn darkbutton k int, s str, filled bool -> bool = {
 -- grey with white text.
 fn bubble s str, mine bool, widest int = {
   std.ui.open std.ui.Box { row = true, w = std.ui.FILL, along = (if mine then std.ui.End else std.ui.Start) }
-  var longest = 0
-  var line = 0
-  for c in s {
-    if c == 10 then line = 0 else if c < 128 || c >= 192 then line = line + 1
-    longest = max longest line
-  }
-  std.ui.open std.ui.Box { w = min widest (longest * std.text.departure.CELLW + 24), padx = 12, pady = 8, color = (if mine then LIGHTGREY else DARKGREY) }
-  std.ui.para s (if mine then BLACK else WHITE)
+  std.ui.open std.ui.Box { padx = 12, pady = 8, color = (if mine then LIGHTGREY else DARKGREY) }
+  std.ui.latin.paragraph s (if mine then BLACK else WHITE) (max 1 (widest - 24))
   std.ui.close ()
   std.ui.close ()
 }

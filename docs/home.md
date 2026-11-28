@@ -522,16 +522,31 @@ shown no more, the main area gone elsewhere or the cell paused or
 ended, and when the cell given them is gone, since the compositor then
 gives them to no one, or to the next client in that cell's slot.
 
-**Text.** One font, Departure Mono at its design size, 11 units, drawn
-once into an atlas of one-bit cells and sent as a FONT resource. Every
-character is one cell wide, so a text's width is its length times the
-cell's. The font has the characters 32 to 126, and a text is taken a
-byte a character: another character of UTF-8 as the one of the font
-that stands for it, a curly quote as a straight one, a dash as "-", the
-rest as "?". The compositor magnifies by whole pixels, which suits a pixel
-font. This stands in for proportional text: no repository of ours has a
-font rasterizer of its own, and one is a piece of work for later. Text
-goes through `std.text.departure`, the one place that knows the cell's size.
+**Text.** The composer and thread messages use upright Inter at 14 units.
+Home shapes each Latin line left-to-right at the default optical size and
+weight. The bundled face covers printable ASCII, printable Latin-1 and the
+combining acute. Canonically equivalent scalars can use those glyphs.
+Zero-width formatting characters keep their source bytes and occupy no
+space. Other missing glyphs use Inter’s missing-character outline. The run
+keeps glyph IDs, advances and offsets in font units, and UTF-8 byte clusters.
+The kit reuses the run while its source and element key match. Resizing a paragraph rewraps that run at spaces or cluster boundaries.
+The composer accepts a single line. A paste containing a line or paragraph
+separator leaves the field and its selection intact. Arrow keys and deletion
+step over combining marks with their base, including marks the font cannot
+draw. The two characters of an arrow ligature have separate caret stops. Shift extends
+the selection. A pointer press chooses the nearest stop.
+
+```mermaid
+flowchart LR
+    source["UTF-8 in Home"] --> run["Cached Inter run in font units"]
+    run --> edit["Pointer, caret and selection"]
+    run --> wrap["Wrap by advance"]
+    wrap --> packet["GlyphRun nodes with 26.6 origins"]
+    packet --> draw["Desktop draws cached quadratic outlines"]
+```
+
+Labels and fixed-column controls use the 11-unit Departure Mono atlas.
+Their widths and fallback characters come from `std.text.departure`.
 
 **Icons.** The 16-unit icons of the design in one atlas image, drawn 4
 pixels to a unit (`tools/ui-assets/`), each an IMAGE node of 16 units
@@ -547,7 +562,10 @@ description never ends the program for its length. What is described
 last in Home is the thread panel, so Home's lists of any length, the
 columns' rows and a page's lines, stop while the panel has room, by the
 count of elements so far (`sys.home.source`, ROWSTOP and PAGESTOP),
-and say what they left out. The largest namespace of `src/` today, 366
+and say what they left out. The thread panel counts message lines against
+the remaining elements, reserving room for the composer. It shows the
+newest messages that fit and reports how many earlier messages it omitted.
+The largest namespace of `src/` today, 366
 entries, is shown whole.
 
 **What the compositor does not draw**, and so Home does without: round
@@ -704,7 +722,7 @@ shows what the system answers and leaves the rest out:
 | a merge that conflicts, resolved | a note in the thread that it needs a person: Home opens no merge session |
 
 Further design work includes Data's pages,
-proportional text and its rasterizer, an agent inside Garden, and
+an agent inside Garden and
 Ctrl-Alt-Space to switch display holders. Representing a thread and
 its ref as one graph object also remains open. Home currently derives
 the ref name from the thread number (section 3).
@@ -758,7 +776,7 @@ By Rasmus unless said.
 6. Share shows and copies the complete base58 source hash. Add by hash
    shows that same value before confirmation and beside each installed pin.
 7. Home reaches the system through the gateway, by a Channel from init.
-8. Departure Mono from an atlas now; text rendering later.
+8. Departure Mono labels use an atlas. The composer and messages use Inter outlines.
 9. The conversation is Garden's data and an existing harness answers
    it; Garden builds no model loop (Claude's proposal, agreed).
 10. Home describes its window by calls each time it changes, and the

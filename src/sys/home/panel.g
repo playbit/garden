@@ -126,8 +126,12 @@ fn doing t int, room int = {
 
 -- The first message of thread t's that the conversation shows: the last
 -- SHOWN_MAX of them at most, and no more of their texts than SHOWN_BYTES,
--- so that a long conversation stays within the kit's text and nodes.
+-- and only as many whole messages as the remaining kit elements can show.
+-- Leave 32 for the history notice, status, refusal, chip and composer.
+-- A note takes up to two elements and a card takes nine. A bubble uses
+-- two containers and one element per physical line, including empty lines.
 fn shownfrom t int -> int = {
+  var room = std.ui.ELEMENTS - std.ui.count - 32
   var bytes = 0
   var n = 0
   var m = data.messages.len
@@ -135,6 +139,14 @@ fn shownfrom t int -> int = {
     let k = m - 1
     if data.messages[k].thread == t then {
       if n == SHOWN_MAX || bytes + data.messages[k].len > SHOWN_BYTES then return m
+      let who = data.messages[k].who
+      var elements = 2
+      if who == data.Card then elements = 9 else if who == data.Person || who == data.Agent then {
+        elements = 3
+        for c in data.text k { if c == 10 then elements = elements + 1 }
+      }
+      if elements > room then return m
+      room = room - elements
       bytes = bytes + data.messages[k].len
       n = n + 1
     }
@@ -266,7 +278,10 @@ fn composer = {
   std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16 }
   std.ui.open std.ui.Box { w = std.ui.FILL, pad = 4, color = look.LIGHTGREY }
   if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
-  if std.ui.hinted 1 (ref draft) std.ui.Box { w = std.ui.FILL, h = 40, padx = 8, pady = 13 } look.BLACK "Let's make something" look.GREY then {
+  let submit = std.ui.latin.field 1 (ref draft) std.ui.Box { w = std.ui.FILL, h = 40, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY ({ ticket =>
+    clip.draftpaste ticket
+  })
+  if submit then {
     if draft.len > 0 then {
       var about = buffer 512 byte
       if !nochip && selected == PageNode then {
@@ -284,7 +299,7 @@ fn composer = {
       let q = data.say current draft.text[0..draft.len] about
       if q >= 0 then {
         current = q
-        draft = std.ui.Field { }
+        draft = std.ui.latin.Field { }
         nochip = true
         menu = false
       }

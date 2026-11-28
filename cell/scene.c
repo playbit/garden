@@ -103,7 +103,14 @@ static int64_t ring_put(uint32_t type, const void* body, uint64_t body_size) {
 }
 
 int64_t cell_node_put(const struct scene_node* n) {
-    if (n->text_size > SCENE_TEXT_MAX || (n->kind != SCENE_NODE_TEXT && n->text_size != 0)) {
+    if (n->text_size > SCENE_TEXT_MAX) {
+        return SYS_E_INVALID;
+    }
+    if (n->kind == SCENE_NODE_GLYPH_RUN) {
+        if (n->text_size == 0 || n->text_size % sizeof(struct scene_placement) != 0) {
+            return SYS_E_INVALID;
+        }
+    } else if (n->kind != SCENE_NODE_TEXT && n->text_size != 0) {
         return SYS_E_INVALID;
     }
     return ring_put(SCENE_RECORD_NODE_PUT, n, sizeof *n + n->text_size);

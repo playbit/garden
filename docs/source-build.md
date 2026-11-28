@@ -95,7 +95,7 @@ ends the request.
 | Kind | Sender | Body and bounds |
 |---|---|---|
 | 1 · INFO | Host, once on a fresh port | ID 0, exactly 32 bytes of host SDK fingerprint. |
-| 2 · BUILD | Source | One translation unit, 1 to 16 MiB of emitted C, sized in bytes. The ceiling accommodates Home's 13,581,710 bytes on this main. |
+| 2 · BUILD | Source | One translation unit, 1 to 16 MiB of emitted C, sized in bytes. |
 | 3 · BINARY | Host | SHA-256 (32 bytes), then 1 to `INIT_BINARY_MAX` flat binary bytes (currently 1,048,560). ID echoes BUILD. |
 | 4 · ERROR | Host | Three LE u32 fields in order (`stage`, `status`, `truncated`), then 0–8,192 diagnostic bytes. ID echoes BUILD. Set `truncated` to 1 if bytes were discarded, otherwise 0. |
 

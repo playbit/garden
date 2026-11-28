@@ -72,8 +72,14 @@
  * tree kept: its PRESENT is taken and draws nothing, and its FRAME comes
  * with the next frame drawn for another reason. A cell that is no client,
  * or one that ended, draws nothing. */
-#define SCENE_NODE_CELL    5
-#define SCENE_NODE_OUTLINE 6 /* a prepared quadratic outline at w x h in color */
+#define SCENE_NODE_CELL      5
+#define SCENE_NODE_OUTLINE   6 /* a prepared quadratic outline at w x h in color */
+#define SCENE_NODE_GLYPH_RUN 7 /* resource: bundled sfnt SHA-256; src_w: em size in scene units */
+struct scene_placement {
+    uint32_t id;
+    int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
+};
+_Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 
 #define SCENE_NODE_ANIMATE 0x1 /* x, y and scroll move to these values over duration_ms */
 #define SCENE_NODE_INPUT \
@@ -94,13 +100,14 @@
  * RGB must be finite. 1.0 is SDR white, values above it use EDR headroom,
  * and negative values extend the gamut. Alpha clamps to [0, 1], with NaN
  * treated as transparent. The same rules apply to RGBA16Float images. */
-struct scene_node {  /* 120 bytes, then text_size bytes of UTF-8 for TEXT */
+struct scene_node {  /* 120 bytes, then text_size bytes of UTF-8 or glyph placements */
     uint32_t id;     /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
     uint32_t parent; /* 0 the root, or a node of this client */
     uint32_t kind;   /* SCENE_NODE_* */
     uint32_t order;  /* among siblings, lowest first; ties by id */
     int32_t  x, y;   /* from the parent's origin and scroll */
-    uint32_t w, h;   /* group: the clip when nonzero; rect, image, outline: the size; text: 0 */
+    uint32_t w, h;   /* group: the clip when nonzero; rect, image, outline: size; glyph run: bounds;
+                        text: 0 */
     uint64_t color;  /* rect fill or glyph/outline ink, in the wire color format above */
     uint32_t flags;  /* SCENE_NODE_*, or 0 */
     uint32_t duration_ms;        /* with ANIMATE: how long the motion takes */
@@ -108,7 +115,7 @@ struct scene_node {  /* 120 bytes, then text_size bytes of UTF-8 for TEXT */
     int32_t  scroll_x, scroll_y; /* group: added to every child's position */
     uint32_t src_x, src_y;       /* image: the part of the resource drawn */
     uint32_t src_w, src_h;
-    uint32_t text_size;    /* text: the bytes after the record, 0..SCENE_TEXT_MAX */
+    uint32_t text_size;    /* TEXT or GLYPH_RUN payload bytes, 0..SCENE_TEXT_MAX */
     uint32_t cell;         /* CELL: the cell whose client it shows; else zero */
     uint8_t  resource[32]; /* image, text font or outline hash; else zero */
     uint32_t reserved;     /* zero */
@@ -155,7 +162,7 @@ struct scene_tree_node {   /* 424 bytes */
     int32_t  scroll_x,
         scroll_y; /* GROUP: its scroll as the frame drew it, the wheel's and the motion's */
     uint32_t          reserved;
-    struct scene_node node; /* as the client put it; TEXT: text_size bytes in text */
+    struct scene_node node; /* as the client put it; payload: text_size bytes in text */
     uint8_t           text[SCENE_TEXT_MAX];
 };
 
@@ -378,7 +385,7 @@ union scene_reply {
 /* cell_scene_open, once, with the boot info: the ring made and sent, the
  * root's size and the period asked and put in info; 0, or SYS_E_INVALID
  * when the cell has no Channel to a compositor. cell_node_put: the record,
- * with text_size bytes of text following it in RAM for a TEXT node, into
+ * with text_size payload bytes following it in RAM for TEXT or GLYPH_RUN, into
  * the ring; its sequence number, or SYS_E_FULL when the ring is full,
  * which a present and a wait for its frame cure. cell_node_delete: the
  * same for a delete. cell_present: the doorbell. cell_resource_put: the

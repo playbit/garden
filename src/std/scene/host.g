@@ -782,6 +782,8 @@ fn resourceof k int, hash arr 32 byte -> int = {
 
 -- A put, with the record's text at textat in v: NoReason or the reason it is
 -- refused for, the tree untouched.
+-- The submission ring belongs to the client. Check and retain the same
+-- private bytes, leaving the previous node intact on any refusal.
 fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
   if r.id == 0 || int r.id > NODES then return BadId
   if r.reserved != 0 then return BadKind
@@ -812,7 +814,23 @@ fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
   if !finitecolor r.color then return BadColor
   if r.flags & (0xFFFFFFFF ^ (NODE_ANIMATE | NODE_INPUT | NODE_SCROLL | NODE_DIM)) != 0 then return BadKind
   if r.flags & NODE_DIM != 0 && r.kind != Cell then return BadKind
-  if int r.textsize > TEXT_MAX || r.kind != Text && r.textsize != 0 then return BadText
+  if int r.textsize > TEXT_MAX || r.kind != Text && r.kind != GlyphRun && r.textsize != 0 then return BadText
+  var payload = arr TEXT_MAX byte
+  if r.textsize != 0 then {
+    if textat < 0 || textat > v.len - int r.textsize then return BadText
+    for t in 0..int r.textsize { payload[t] = v[textat + t] }
+  }
+  if r.kind == GlyphRun then {
+    text.fontinit ()
+    if !samename r.resource text.fontname then return BadResource
+    if r.srcw < 1 || r.srcw > 256 then return BadSource
+    if r.textsize == 0 || int r.textsize % PLACEMENT != 0 then return BadText
+    for j in 0..int r.textsize / PLACEMENT {
+      let p = j * PLACEMENT
+      let glyph = try decode Placement payload[p..p + PLACEMENT]
+      if glyph.id >= u32 text.inter.GLYPHS then return BadSource
+    }
+  }
   if r.flags & NODE_SCROLL != 0 && (r.kind != Group || r.w == 0 || r.h == 0) then return BadKind
   if r.parent == r.id || r.parent != 0 && nodeof k r.parent < 0 then return BadParent
   if r.parent != 0 && nodes[node k r.parent].n.kind == Cell then return BadParent
@@ -849,7 +867,7 @@ fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
   }
   nodes[i].n = r
   nodes[i].resource = u16 resource
-  for t in 0..int r.textsize { nodes[i].text[t] = v[textat + t] }
+  if r.textsize != 0 then nodes[i].text = payload
   nodes[i].used = true
   link k r.id
   NoReason

@@ -62,11 +62,11 @@ class Clipboard:
         else:
             # Use numeric bytes for synthetic credentials, Unicode and empty text.
             data = text.encode()
-            assert len(data) <= 254
+            assert len(data) <= 256
             adds = "\n".join(f"push value {b}" for b in data)
             self.run_client(instance, """fn main = {
                 var client = try std.clipboard.open ()
-                var value = buffer 254 byte
+                var value = buffer 256 byte
             """ + adds + """
                 assert std.clipboard.publishtext (ref client.clipboard) 1 value
                 let packet = try recv client.clipboard.inbox

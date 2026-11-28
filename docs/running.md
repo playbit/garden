@@ -361,6 +361,18 @@ Run `./run.sh _build/tests/text.g.bin` for the console-only font cases and
 transparent-target icon samples. For the displayed 11-unit label and both
 icon sizes, follow the compositor client recipe in `src/tests/uiassets.g`.
 
+For the Latin shaper and Home composer, use HarfBuzz's host `hb-shape` and
+the same subset embedded in Garden. The Home check boots its own incognito
+instance, exercises the real clipboard and input path, checks the presented
+placements and pixels at two widths, and writes PNGs to the output directory.
+
+```sh
+./run.sh incognito=1 _build/tests/text.g.bin > /tmp/garden-text.log
+python3 tests/text_shape.py /tmp/garden-text.log
+./run.sh incognito=1 _build/tests/latinfield.g.bin
+python3 tests/home-latin.py /tmp/garden-latin
+```
+
 The QUIC harness needs Go 1.26 on the host and downloads the versions in
 its module lockfile. It starts quic-go on an ephemeral IPv4 port, builds
 the test caller with the address and a fresh test CA, and boots the two

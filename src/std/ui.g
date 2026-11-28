@@ -198,7 +198,7 @@ type Ring = rec ring cap Memory, bytes view byte in ring
 const ELEMENTS int = 4096
 const POOL int = 262144
 
-type ElementKind = enum u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4
+type ElementKind = enum u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | LatinElement#5
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the
@@ -216,6 +216,7 @@ type El = rec
   lineheight int,
   cut bool,
   caret int,
+  anchor int,
   color u64,
   icon icons.Icon,
   white bool,
@@ -701,7 +702,7 @@ fn widthof i int = {
 
 fn hugh i int = {
   let kind = els[i].kind
-  if kind == TextElement then els[i].hh = textlines i * els[i].lineheight else if kind == IconElement then els[i].hh = icons.SIZE else {
+  if kind == LatinElement then els[i].hh = latin.height i else if kind == TextElement then els[i].hh = textlines i * els[i].lineheight else if kind == IconElement then els[i].hh = icons.SIZE else {
     let inner = if els[i].b.row then els[i].ch else els[i].ch + gaps i
     els[i].hh = base els[i].b.h (inner + 2 * padh i)
   }
@@ -903,24 +904,25 @@ fn claim k u64, owner u64 -> u32 = {
 
 -- Node id as n, its text the pool's len bytes from off: a record when it
 -- differs from what was last sent.
-fn update id u32, n scene.Node, off int, len int -> bool = {
+fn update id u32, n scene.Node, bytes str -> bool = {
+  let len = bytes.len
   if id == 0 then return false
   var m = n
   m.id = id
   m.textsize = u32 len
   let i = int id
-  if sent[i].shown && same sent[i].n m && sametext i off len then return false
+  if sent[i].shown && same sent[i].n m && sametext i bytes then return false
   sent[i].n = m
   sent[i].shown = true
-  for k in 0..len { senttext[(i - 1) * 256 + k] = pool[off + k] }
+  for k in 0..len { senttext[(i - 1) * 256 + k] = bytes[k] }
   puts = puts + 1
   true
 }
 
-fn same a scene.Node, b scene.Node -> bool = a.kind == b.kind && a.parent == b.parent && a.order == b.order && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.color == b.color && a.flags == b.flags && a.scrollx == b.scrollx && a.scrolly == b.scrolly && a.srcx == b.srcx && a.srcy == b.srcy && a.srcw == b.srcw && a.srch == b.srch && a.textsize == b.textsize && a.cell == b.cell && (a.kind != scene.Outline || scene.samename a.resource b.resource)
+fn same a scene.Node, b scene.Node -> bool = a.kind == b.kind && a.parent == b.parent && a.order == b.order && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.color == b.color && a.flags == b.flags && a.scrollx == b.scrollx && a.scrolly == b.scrolly && a.srcx == b.srcx && a.srcy == b.srcy && a.srcw == b.srcw && a.srch == b.srch && a.textsize == b.textsize && a.cell == b.cell && (a.kind != scene.Outline && a.kind != scene.GlyphRun || scene.samename a.resource b.resource)
 
-fn sametext i int, off int, len int -> bool = {
-  for k in 0..len { if senttext[(i - 1) * 256 + k] != pool[off + k] then return false }
+fn sametext i int, bytes str -> bool = {
+  for k in 0..bytes.len { if senttext[(i - 1) * 256 + k] != bytes[k] then return false }
   true
 }
 
@@ -1022,6 +1024,10 @@ fn emit i int = {
   if els[i].hidden then return
   if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip and scroll boxes nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
   let kind = els[i].kind
+  if kind == LatinElement then {
+    latin.emit i parent x y
+    return
+  }
   if kind == OutlineElement then {
     let n = scene.Node { kind = scene.Outline, parent = parent, x = x, y = y, w = u32 els[i].w, h = u32 els[i].h, color = els[i].color, resource = els[i].resource }
     queue (claim (mix me 1) me) n 0 0
@@ -1319,6 +1325,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   dropped = 0
   revealing = -1
   if revealkey != 0 then { for i in 0..count { if els[i].key == revealkey then revealing = i } }
+  latin.placed = 0
   for i in 0..count { emit i }
   if dropped > 0 then {
     for id in 1..sent.len {
@@ -1328,6 +1335,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     stamp = stamp + 1
     nout = 0
     dropped = 0
+    latin.placed = 0
     for i in 0..count { emit i }
   }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
@@ -1337,7 +1345,8 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   orders ()
   for j in 0..nout {
     let o = ref outs[j]
-    if update o.id o.n o.off o.len then write false o.id sent[int o.id].n pool[o.off..o.off + o.len]
+    let bytes = payload o
+    if update o.id o.n bytes then write false o.id sent[int o.id].n bytes
   }
   sweep { id => write true id sent[int id].n "" }
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
@@ -1346,9 +1355,12 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   reconcileticks = ticks () - started
 }
 
+fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placements[o.off..o.off + o.len] else pool[o.off..o.off + o.len]
+
 -- A new description: the root, the window's size, open; the click that
 -- came since the last one made current.
 fn begin = {
+  latin.begin ()
   redo = false
   count = 1
   sunk = 0
@@ -1478,6 +1490,8 @@ fn pointer p scene.Pointer = {
     if hover == owner then hover = 0
     changed = true
   } else if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT then {
+    latin.pressed = owner
+    latin.pressx = int p.x
     held = owner
     changed = true
   } else if p.what == scene.PointerUp && p.button == scene.BUTTON_LEFT then {
