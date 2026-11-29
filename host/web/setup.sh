@@ -4,7 +4,7 @@
 # commit the web host is written against. Fedora 44 has clang 22.1.8, the
 # version unkernel tests with, and Zig 0.16.
 set -euo pipefail
-UNKERNEL_COMMIT=30d35d0a80373e6aa81782ad14eb9b99a6348aa4
+UNKERNEL_COMMIT=df6d726178d9f37b141a8f3af5f355cc36590f67 # v0.2.0-261128-df6d726
 
 sudo dnf install -y -q clang lld llvm zig nodejs24 cmake ninja-build gcc gcc-c++ make flex bison bc m4 \
 	python3 git curl tar gzip bzip2 xz zstd coreutils e2fsprogs patch perl diffutils findutils \
