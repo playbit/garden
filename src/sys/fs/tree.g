@@ -1,38 +1,71 @@
--- Append-only bindings. Slot zero is the permanent root. Child and sibling
--- links use zero for end and are ordered by the original UTF-8 name bytes.
+-- A node has a stable slot and ID. A binding keeps its name and parent for
+-- its whole lifetime, including after retirement. Sorted sibling chains
+-- contain all versions so a list cursor can finish at its pinned generation.
 const NODES int = 4096
 
 type Node = rec
   id int,
+  binding int,
+  born int,
+  head int,
+  content int,
+  child int
+
+type Binding = rec
+  node int,
   parent int,
   name buffer 255 byte,
   born int,
-  head int,
-  child int,
+  retired int,
   sibling int
 
 global nodes buffer NODES Node
+
+-- One initial binding per non-root node and at most one more per move.
+const BINDINGS int = NODES + GENERATIONS
+
+global bindings buffer BINDINGS Binding
 
 fn byid id int -> int = {
   for i in 0..nodes.len { if nodes[i].id == id then return i }
   -1
 }
 
-fn covers scope int, node int -> bool = {
+-- Reaching the permanent root proves both the grant and node are live.
+-- Retiring a subtree root hides the entire observed containment chain.
+fn access scope int, node int -> std.fs.Status = {
   var i = node
-  while i > scope { i = nodes[i].parent }
-  i == scope
+  var within = false
+  while i >= 0 {
+    if i == scope then within = true
+    if i == 0 then return if within then std.fs.Ok else std.fs.Denied
+    let b = ref bindings[nodes[i].binding]
+    if b.retired != 0 then return std.fs.Missing
+    i = b.parent
+  }
+  std.fs.Missing
 }
 
 fn child parent int, name str -> int = {
   var i = nodes[parent].child
   while i != 0 {
-    let order = resolver.names.compare nodes[i].name name
-    if order == 0 then return i
+    let b = ref bindings[i]
+    let order = resolver.names.compare b.name name
     if order > 0 then break
-    i = nodes[i].sibling
+    if order == 0 && b.retired == 0 then return b.node
+    i = b.sibling
   }
   -1
+}
+
+fn visible start int, generation int -> int = {
+  var i = start
+  while i != 0 {
+    let b = ref bindings[i]
+    if b.born <= generation && (b.retired == 0 || generation < b.retired) then break
+    i = b.sibling
+  }
+  i
 }
 
 fn endof path str, start int -> int = {
@@ -81,19 +114,19 @@ fn infoat node int, generation int -> std.fs.FileInfo = {
   info
 }
 
-fn birth parent int, name str, id int -> int = {
-  let index = nodes.len
+fn bind node int, parent int, name str = {
   var prev = 0
   var next = nodes[parent].child
-  while next != 0 && resolver.names.compare nodes[next].name name < 0 {
+  while next != 0 && resolver.names.compare bindings[next].name name < 0 {
     prev = next
-    next = nodes[next].sibling
+    next = bindings[next].sibling
   }
-  var n = Node { id = id, parent = parent, born = history.len + 1, sibling = next }
-  for b in name { push n.name b }
-  push nodes n
-  if prev == 0 then nodes[parent].child = index else nodes[prev].sibling = index
-  index
+  let index = bindings.len
+  var b = Binding { node = node, parent = parent, born = history.len + 1, sibling = next }
+  for c in name { push b.name c }
+  push bindings b
+  nodes[node].binding = index
+  if prev == 0 then nodes[parent].child = index else bindings[prev].sibling = index
 }
 
 -- Every name and ID was checked before the commit. Replay reconstructs
@@ -105,15 +138,50 @@ fn apply parent int, path str, first int, saved ref Saved = {
     var id = first
     loop {
       let end = endof path start
-      node = birth node path[start..end] id
+      let p = node
+      node = nodes.len
+      push nodes Node { id = id, born = history.len + 1 }
+      bind node p path[start..end]
       if end == path.len then break
       start = end + 1
       id = id + 1
     }
     if id >= nextid && first <= lastid then nextid = (if id < lastid then id else lastid) + 1
   }
-  saved.node = node
   saved.previous = nodes[node].head
+  nodes[node].content = history.len + 1
   nodes[node].head = history.len + 1
+  push history (copy saved)
+}
+
+-- parent == -1 denotes recursive deletion. The caller resolved all
+-- destination prefixes from a live handle before supplying the final leaf.
+fn bindingcheck scope int, node int, parent int, occupied int, mode int -> std.fs.Status = {
+  if node < 0 then return std.fs.Missing
+  if node == 0 then return std.fs.Denied
+  let binding = ref bindings[nodes[node].binding]
+  if binding.retired != 0 then return std.fs.Missing
+  let source = access scope binding.parent
+  if source != std.fs.Ok then return source
+  if parent < 0 then return std.fs.Ok
+  let destination = access scope parent
+  if destination != std.fs.Ok then return destination
+  if access node parent == std.fs.Ok then return std.fs.Cycle
+  if occupied >= 0 && (mode == std.fs.EXCLUSIVE || occupied != node && visible nodes[occupied].child history.len != 0) then return std.fs.Occupied
+  std.fs.Ok
+}
+
+fn mutate saved ref Saved, stamp std.fs.Token, node int, parent int, name str, occupied int = {
+  saved.info = infoat node history.len
+  if parent < 0 then {
+    bindings[nodes[node].binding].retired = history.len + 1
+  } else if occupied != node then {
+    if occupied >= 0 then bindings[nodes[occupied].binding].retired = history.len + 1
+    bindings[nodes[node].binding].retired = history.len + 1
+    bind node parent name
+    saved.info.revision = stamp
+    saved.previous = nodes[node].head
+    nodes[node].head = history.len + 1
+  }
   push history (copy saved)
 }

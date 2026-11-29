@@ -502,7 +502,7 @@ before admission. A session has one owner. Lend the same session by reference
 or move it to the next owner. Obtain a fresh session for an independent
 caller. An overlapping call returns `Busy`. A send or receive with uncertain
 delivery retires that session and releases its handles. Reconnect through the
-root and use `recover` for a close whose reply was lost. A payload-only caller
+root and use `recover` for a close, move or delete whose reply was lost. A payload-only caller
 can obtain a fresh grant from its issuer.
 
 Provision disjoint File ID ranges for each writable replica of one filesystem.
@@ -525,8 +525,18 @@ discards and retries it, and reopens the published file by path and ID after
 reboot. It exercises subtree delegation, snapshot listing, bytewise ordering,
 path limits and a birth interval too small for a whole path. Two writable
 subtrees reuse a request ID and recover their own receipts after reboot.
+The move guests remount a leaf replacement and a scoped write published
+after a rename. They exercise pinned listings, readers and mappings, a second
+mount, a delegated writer whose file moves outside its grant, and deletion
+followed by name reuse. Five disposable disks cut power before and after
+move and delete and after the old names have been reused. Each remount
+checks the complete tree and the two grants' receipt namespaces. The
+capacity guest also checks refused move and delete on remount.
 A separate disk starts with a fixed v1 publication. The guest replaces its
 contents through the root grant and verifies both receipts on remount.
+The v4 admission fixture appends a raw edit to copies of a known generation.
+It checks a valid move, source and destination scope, a cycle, a duplicate
+receipt and a generation mismatch.
 
 Use `std.fs.open` relative to a session's root, or `openat` relative to
 one of its read handles. A root holder can move a session from `subtree`
@@ -538,10 +548,30 @@ for the session's root. Each successful `next` returns the name bytes and
 a pinned entry handle. Close each entry and the iterator with flags zero.
 `End` marks the end of iteration. A full handle table leaves the cursor in place.
 
+Pass read results for the source and destination parent, a relative path,
+mode and request ID to `std.fs.move`. Both handles must belong to the
+session. A different filesystem at either end returns `CrossFilesystem`.
+Use `lookup` to obtain a read result for the granted root. Each destination
+prefix must exist.
+Default mode may replace a leaf. `EXCLUSIVE` requires an absent name.
+Moving under oneself or a descendant returns `Cycle`.
+Pass the entry token and a request ID to `std.fs.delete`. Both operations
+require a grant over the entry's current parent binding. The same grant
+can recover the saved result after moving the entry or deleting it.
+An unconditional writer follows its File ID across a rename within scope.
+A writer opened with an explicit revision returns `Conflict` at close if
+the rename changed that revision. Traversal and mutation through a handle
+whose binding has disappeared return `Missing`. A live binding outside the
+grant returns `Denied`. Publishing close returns `Conflict` if the file or
+the parent of a staged creation has disappeared.
+
 The service supports eight concurrent sessions, sixteen live handles including
-list iterators, 4,096 files including the root and 1,024 publications per filesystem. Each
-writer has a 512 KiB limit. Reads and writes transfer at most 256 bytes per
-request and return a count. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
+list iterators, 4,096 lifetime File IDs including the root and 1,024 publications
+per filesystem. Each successful publishing close, move or delete consumes one
+publication, including a default-mode move to the same binding. A retry that
+returns its saved receipt uses the original publication. Each writer has a
+512 KiB limit. Reads and writes transfer at most 256 bytes per request and
+return a count. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
 and pass its revision at open. A competing publication makes close return
 `Conflict`. Use distinct nonzero (client, sequence) pairs for successful

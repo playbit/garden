@@ -17,11 +17,13 @@ const LOOKUP int = 8
 const LIST int = 9
 const NEXT int = 10
 const PATH_PREFIX int = 11
+const MOVE int = 12
+const DELETE int = 13
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
 
-type Status = enum u32 Ok#0 | Missing#1 | Invalid#2 | Conflict#3 | Full#4 | Stale#5 | Denied#6 | Damaged#7 | Offline#8 | Occupied#9 | Unavailable#10 | Busy#11 | End#12
+type Status = enum u32 Ok#0 | Missing#1 | Invalid#2 | Conflict#3 | Full#4 | Stale#5 | Denied#6 | Damaged#7 | Offline#8 | Occupied#9 | Unavailable#10 | Busy#11 | End#12 | Cycle#13 | CrossFilesystem#14
 type RequestId = rec client u64, number u64
 type Epoch = arr 2 u64
 type Token = rec epoch Epoch, serial u64
@@ -43,6 +45,8 @@ type Request = rec
   offset int,
   count int,
   expected Token,
+  destination Token,
+  filesystem arr 16 byte,
   request RequestId,
   data arr CHUNK byte,
   path str
@@ -90,7 +94,7 @@ fn pin root ref Root, blob Digest -> Status, opt Session = connect root true blo
 -- A path over PART bytes takes two frames because Garden messages hold
 -- 4000 bytes. Keep both channel ends for the whole exchange.
 fn exchange s ref Session, q Request, prefix str -> Reply = {
-  if q.op == PATH_PREFIX || prefix.len != 0 && (prefix.len != PART || q.op != OPEN) then return Reply { status = Invalid }
+  if q.op == PATH_PREFIX || prefix.len != 0 && (prefix.len != PART || q.op != OPEN && q.op != MOVE) then return Reply { status = Invalid }
   if let tx = s.tx then if let rx = s.rx then {
     s.busy = true
     if (prefix.len == 0 || send tx Request { op = PATH_PREFIX, path = prefix }) && send tx q then if let reply = recv rx then {
@@ -118,6 +122,20 @@ fn openat s ref Session, parent Token, path str, mode int, expected Token -> Res
   result (exchange s q path[0..split])
 }
 
+-- Both read results must belong to the mount named in the request.
+-- A request ID belongs to the session's grant and can be recovered on reconnect.
+fn move s ref Session, source Result, parent Result, path str, mode int, request RequestId -> Result = {
+  if source.status != Ok || parent.status != Ok || source.info.file < 1 || parent.info.file < 1 then return Result { status = Invalid }
+  if path.len < 1 || path.len > PATH_MAX then return Result { status = Invalid }
+  let split = if path.len > PART then PART else 0
+  for i in 0..source.info.filesystem.len {
+    if source.info.filesystem[i] != parent.info.filesystem[i] then return Result { status = CrossFilesystem }
+  }
+  let q = Request { op = MOVE, file = source.file, destination = parent.file, filesystem = parent.info.filesystem, mode = mode, request = request, path = path[split..path.len] }
+  result (exchange s q path[0..split])
+}
+
+fn delete s ref Session, file Token, request RequestId -> Result = result (call s Request { op = DELETE, file = file, request = request })
 fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
 fn lookup s ref Session, id int -> Result = result (call s Request { op = LOOKUP, offset = id })
 fn list s ref Session, parent Token -> Result = result (call s Request { op = LIST, file = parent })

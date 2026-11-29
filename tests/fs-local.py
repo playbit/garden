@@ -18,7 +18,7 @@ def reserve(ledger, *args):
                                    text=True).strip()
 
 
-def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin"):
+def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin", cut=None):
     with tempfile.NamedTemporaryFile(dir=BUILD, prefix="fst", suffix=".console") as console:
         name = Path(console.name).stem
         sock = BUILD / (name + ".sock")
@@ -50,7 +50,7 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
                 if stopped and not released and "waiting for a filesystem restart slot" in log:
                     subprocess.run([BUILD / "garden", "stop", "-n", name, "7"], cwd=ROOT, check=True)
                     released = True
-                if released and "power cut ready" in log:
+                if (released and "power cut ready" in log) or (cut is not None and cut in log):
                     vm.kill()
                     vm.wait(10)
                     return log
@@ -158,6 +158,8 @@ def main():
         assert revision, pressure[-6000:]
         again = boot(full, "", program="fsfull")
         assert "complete full-disk generation reopened " + revision[1] in again, again[-6000:]
+        receipts = re.search(r"full archive receipts through request (\d+)", pressure)
+        assert receipts and receipts[0] in again, again[-6000:]
         subprocess.run([BUILD / "storeverify", full], check=True)
         namespace = tmp / "namespace.img"
         with namespace.open("wb") as file:
@@ -168,6 +170,30 @@ def main():
         assert "exhausted range left no prefix" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", namespace], check=True)
         print("Garden fs: scoped paths, ID lookup and snapshot listing survived reboot")
+        moves = tmp / "moves.img"
+        with moves.open("wb") as file:
+            file.truncate(256 << 20)
+        for program, marker, grant in [
+            ("fsmoves", "move rules, observed delete and pinned entries verified", "fsids=5000-5050"),
+            ("fscross", "cross-filesystem refusal preserved both bindings", ""),
+            ("fsscope", "scoped writers verified", "fsids=5100-5150"),
+            ("fsscope", "leaf replacement and scoped close receipts reopened", ""),
+        ]:
+            log = boot(moves, grant, program=program)
+            assert marker in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", moves], check=True)
+        print("Garden fs: move, replacement, scope and observed delete verified")
+        for point in range(5):
+            image = tmp / f"cut-{point}.img"
+            with image.open("wb") as file:
+                file.truncate(256 << 20)
+            marker = f"fs: mutation power cut {point}"
+            log = boot(image, f"fsids={6000 + point}-6099", program="fsatomic", cut=marker)
+            assert marker in log, log[-5000:]
+            log = boot(image, "", program="fsatomic")
+            assert f"complete tree and receipts after cut {point}" in log, log[-5000:]
+            subprocess.run([BUILD / "storeverify", image], check=True)
+        print("Garden fs: full tree and grant receipts verified at five power cuts")
         legacy = tmp / "legacy.img"
         with legacy.open("wb") as file:
             file.truncate(256 << 20)
@@ -177,6 +203,20 @@ def main():
         assert "v1 receipt and v2 replacement reopened" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", legacy], check=True)
         print("Garden fs: v1 receipt and v2 replacement survived remount")
+        prefix = tmp / "edit-prefix.img"
+        with prefix.open("wb") as file:
+            file.truncate(256 << 20)
+        log = boot(prefix, "fsids=7000-7001", program="fseditmount")
+        assert "v4 fixture prefix committed" in log, log[-5000:]
+        for variant in range(6):
+            image = tmp / "edit-admission.img"
+            shutil.copyfile(prefix, image)
+            selector = 7100 + variant
+            log = boot(image, f"fsids={selector}-{selector}", program="fseditmount",
+                       service="/tests/fseditarchive.g.bin")
+            marker = "valid v4 edit admitted" if variant == 0 else "invalid v4 edit refused at admission"
+            assert f"fs: {marker}" in log, log[-5000:]
+        print("Garden fs: v4 replay admitted the control and refused five invalid edits")
         root_disk = tmp / "roots.img"
         with root_disk.open("wb") as file:
             file.truncate(256 << 20)

@@ -721,7 +721,7 @@ disks remain distinguishable even when their local counters coincide.
 The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
 of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
-Publications made through the permanent root grant use the following v2 layout.
+Births and content replacements through the permanent root grant use the following v2 layout.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
@@ -737,7 +737,7 @@ Publications made through the permanent root grant use the following v2 layout.
 | 176 | 8 | First new File ID, little-endian int64, or zero for replacement |
 | 184 | 1–4096 | UTF-8 path suffix, length implied by the child length |
 
-Publications made through a proper subtree grant use `GRDNFIL3`. Bytes 8–183
+Births and content replacements through a proper subtree grant use `GRDNFIL3`. Bytes 8–183
 match v2. Offset 184 holds the granted subtree root's positive File ID as an
 eight-byte little-endian integer. The path starts at offset 192. On replay
 the grant must already cover the existing parent. V1 and v2 records carry
@@ -755,6 +755,39 @@ layout. The remainder is a single 1–255-byte name under root ID 1. Its first
 publication creates the recorded ID and later publications keep it. The service
 can replay mixed versions in publication order. An older service refuses a record version
 it cannot read.
+
+Local moves and recursive deletes use `GRDNFIL4` under the same generation
+key. Integers are little-endian.
+
+| Offset | Bytes | Contents |
+| --- | --- | --- |
+| 0 | 8 | ASCII `GRDNFIL4` |
+| 8 | 16 | Nonzero client and sequence, as in v2 |
+| 24 | 16 | Filesystem ID |
+| 40 | 8 | Source File ID |
+| 48 | 16 | Publishing mount epoch |
+| 64 | 8 | Publication generation |
+| 72 | 8 | Granted subtree's File ID, including 1 for the permanent root |
+| 80 | 8 | Destination parent File ID for move, zero for delete |
+| 88 | 8 | Move mode, 0 or 4 (`EXCLUSIVE`), zero for delete |
+| 96 | 0–255 | One complete new name for move, empty for delete |
+
+Generation *g* observes the immutable prefix 1 through *g − 1* of **this
+archive**. Replay that prefix, select the source by ID, and take its physical
+subtree in that generation. This gives every covered ID and its observed
+edits, including the births of bodyless path components. A file moved out
+before *g* lies outside the set. Reconstructing the observation requires
+retaining that prefix with the record. A receiver with a different history
+would have to expand the observation against the originating archive.
+
+A delete retires the source binding. For a move, resolve the recorded leaf
+in its recorded parent at *g − 1*. A real move retires the source binding
+and any displaced leaf, and installs the new binding under the same source ID.
+A same-binding move in default mode has only a receipt. The receipt of a real
+move contains the source's selected FileInfo with the publication's revision.
+A delete or same-binding move returns the FileInfo selected before publication.
+These rules reconstruct the complete reply, including for a source with no
+blob. One synchronous record commit makes the edit and its receipt durable.
 
 The service recovers consecutive generations to the first missing key. The
 parent and exact component bytes select each binding. Its latest publication
@@ -775,6 +808,10 @@ flowchart LR
     B --> P[Commit path births, leaf revision and request ID in one record]
     P --> R[Reply with saved FileInfo]
     C -->|no| F[Conflict]
+    M[Move or delete by ID] --> A{Grant covers affected parent bindings?}
+    A -->|yes| E[Commit v4 at the next generation]
+    E --> V[Apply to its observed prefix and retain the receipt]
+    A -->|no| D[Denied]
 ```
 
 File ID 1 is reserved for the root. For disconnected births the operator

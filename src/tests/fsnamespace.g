@@ -51,6 +51,17 @@ fn boundaries s ref std.fs.Session = {
   assert deep.status == std.fs.Ok
   let deeper = fsclient.closeok s deep.file std.fs.SYNC 8
   assert deeper.file != leaf.file
+  let parent = std.fs.lookup s 1
+  let source = std.fs.lookup s deeper.file
+  path[4095] = 99
+  let moved = std.fs.move s source parent path[0..4096] std.fs.EXCLUSIVE (fsclient.id 10)
+  assert moved.status == std.fs.Ok && moved.info.file == deeper.file
+  let newpath = std.fs.open s path[0..4096] std.fs.READ (std.fs.any ())
+  assert newpath.status == std.fs.Ok && newpath.info.file == deeper.file
+  assert (std.fs.openat s found.file "child" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+  release s newpath.file
+  release s parent.file
+  release s source.file
   release s found.file
   for i in 0..256 { path[i] = 98 }
   invalid s path[0..256]
