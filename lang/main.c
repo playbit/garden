@@ -26,6 +26,12 @@
  *   lang full src src/tests/hello.g   the file with every definition in its
  *                                    full form: what reads back as the same
  *                                    tree whatever else is added to it
+ *   lang fmt src src/tests/           the canonical form of every file under
+ *                                    that directory of the tree, src/ for
+ *                                    all of it, in one run: before each
+ *                                    file's, a line of how many lines it is
+ *                                    and the file's path
+ *   lang full src src/               the same of their full forms
  *   lang list src tests.clicker       the namespace's listing (lang/fmt.c,
  *                                    fmt_list): a line a definition, the
  *                                    headings, the namespaces under it; the
@@ -75,7 +81,8 @@
  * the current directory is taken as the repository. That file is the
  * prelude, which every program has. A test of qualified names is a tree.
  * Decision: a file of the tree is told from a definition's name by its
- * "/", which the list's paths have and no name has.
+ * "/", which the list's paths have and no name has, and a directory from a
+ * file by the "/" at its end.
  * A syntax or check error is one line on stderr in the format of lang.md
  * section 5 and the exit status is 1; a problem with a file, the tree or
  * the command is a message on stderr and status 2. Everything a compile
@@ -93,8 +100,9 @@ enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND, 
 
 static int usage(void) {
     fputs(
-        "usage: lang build dir program | lang check dir [program] | lang fmt dir [file | name] | "
-        "lang full dir file | lang full dir name | lang hash dir name\n"
+        "usage: lang build dir program | lang check dir [program] | "
+        "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
+        "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name | "
         "lang mains dir | lang apps dir\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
@@ -161,10 +169,49 @@ static int list_unformatted(struct unit* u) {
     return 0;
 }
 
-/* fmt and full of one file of a tree, named by its path, and of one
- * definition, named by its full name. */
+/* fmt and full of every file under a directory of a tree, named as the
+ * list names its files, to the "/" at its end: the tree's own directory for
+ * every file. Before each file's form is a line of the form's count of
+ * lines and the file's path, which is what tells the files apart in the one
+ * text: a form ends every line it has (lang/fmt.c, fmt_file), so the next
+ * file's line follows the count's last. */
+static int render_under(struct unit* u, enum fmt_form form, const char* dir) {
+    size_t   dir_len = strlen(dir);
+    uint32_t found = 0;
+    for (uint32_t f = 0; f < u->file_count; f++) {
+        const char* path = u->paths + u->files[f].path;
+        if (strncmp(path, dir, dir_len) != 0) {
+            continue;
+        }
+        fmt_file(u, f, form);
+        if (!u->out_overflow) { /* write_out says the one that did not fit */
+            uint32_t lines = 0;
+            for (uint32_t i = 0; i < u->out_len; i++) { /* Bound: the bytes rendered */
+                lines += u->out[i] == '\n';
+            }
+            printf("%u %s\n", lines, path);
+        }
+        int status = write_out(u, path);
+        if (status != 0) {
+            return status;
+        }
+        found++;
+    }
+    if (found == 0) {
+        fprintf(stderr, "lang: no file under %s in the tree\n", dir);
+        return 2;
+    }
+    return 0;
+}
+
+/* fmt and full of one file of a tree, named by its path, of the files
+ * under a directory of it, and of one definition, named by its full name. */
 static int render(struct checker* ck, struct unit* u, enum command cmd, const char* name) {
     enum fmt_form form = cmd == C_FULL ? FMT_FULL : FMT_SHORT;
+    size_t        len = strlen(name);
+    if (len != 0 && name[len - 1] == '/') {
+        return render_under(u, form, name);
+    }
     if (strchr(name, '/') != NULL) {
         for (uint32_t f = 0; f < u->file_count; f++) {
             if (strcmp(u->paths + u->files[f].path, name) == 0) {

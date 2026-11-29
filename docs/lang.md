@@ -1246,6 +1246,7 @@ the leading `@`.
 | `lang find src name` | Definitions matching a full name or dotted suffix, then referring definitions and statement indices. Matches resolved references. A variant reference also counts for its enum. |
 | `lang fmt src` | Paths of files differing from canonical short form. |
 | `lang fmt src file-or-name`, `lang full src file-or-name` | Print a file (using the listed path) or a definition in short or full form. |
+| `lang fmt src directory/`, `lang full src directory/` | Print every file under a directory of the tree in short or full form, in one run. The directory is a listed path up to a `/`, `src/` for the whole tree. Each file follows a line with its line count, a space and its listed path. |
 | `lang check src name` | Type, memory and suspension checks on one definition and its dependencies. Print reports on success. |
 | `lang build src name` | Check the named function as an entry and emit its reachable program as C on stdout. |
 | `lang check src` | Check the whole tree, including unused definitions and emit-time restrictions on each program. Print definition and program counts. |

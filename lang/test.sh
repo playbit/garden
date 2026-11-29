@@ -38,7 +38,8 @@
 #     $ <command> [name] `lang <command> lang/test/<name> [name]` for fmt,
 #                        full, check, build, hash, list, show, find and
 #                        apps, the name a definition's or, for fmt and
-#                        full, a file's path and, for list, a namespace's,
+#                        full, a file's path or a directory's to its "/"
+#                        and, for list, a namespace's,
 #                        and for show a width in columns after it; or
 #                        "cc <program>": its C compiles with the cell flags
 #                        and -Werror; the Makefile then links it with the
@@ -72,9 +73,9 @@
 # so that a change of the runtime relinks them without running these again.
 #
 # Each part prints a line as it starts. The programs, the trees and the
-# files that read back are run by as many shells at once as there are CPUs
-# (spread, below): the compiler runs some 2,300 times here, a third of them
-# a parse of all of src/ (docs/measurements/lang-test-spread.md).
+# trees that read back are run by as many shells at once as there are CPUs
+# (spread, below): the compiler runs some 1,200 times here
+# (docs/measurements/lang-test-full-form.md).
 set -eu
 cd "$(dirname "$0")/.."
 lang=_build/lang
@@ -428,8 +429,8 @@ set -- lang/test/*/expect
 say "$# trees, lang/test/*/"
 spread tree "$@"
 
-# The full form reads back (docs/lang.md 2, "A full name is the
-# language's"): a tree with every file in its full form is the same tree.
+# The full form reads back (docs/lang.md 2, "Namespaces and files", the
+# canonical form): a tree with every file in its full form is the same tree.
 # Each file of the copy renders in full as itself and in short as the
 # canonical form of the file it was made from, so the short form is a
 # function of the definitions alone. A full name that names nothing is
@@ -439,50 +440,124 @@ spread tree "$@"
 # whose files parse and whose names are a table; a path with a space is
 # split, and the Makefile's list of these files has none.
 #
-# Three spreads, each over every tree: the files into the copies, each
-# copy's file read back once its tree's copy is whole, then the trees'
-# checks. A spread that fails ends them. They are most of the compiler's
-# runs here, four a file and each a parse of the file's tree, so they are
-# started in a shell beside the parts below, which go one command after
-# another, and collected at the end. What a file's reading back writes
-# beside the copy is under _build/lang-test/back/, a tree as the copies'.
-full_copy() { # <dir>:<file>: the file in its full form, into the copy of its tree
-  dir="${1%%:*}"
-  f="${1#*:}"
-  c="${dir##*/}/${f#"$dir"/}"
-  mkdir -p "$OUT/full/${c%/*}" "$OUT/back/${c%/*}"
-  if ! "$lang" full "$dir" "$f" > "$OUT/full/$c" 2> "$OUT/back/$c.err"; then
-    cat "$OUT/back/$c.err" >&2
-    fail "${dir##*/}" "lang full of $f"
+# A tree is six runs of the compiler however many files it has, each a
+# parse of the tree: its files in their full form, which are the copy; the
+# copy's in their full form and in their short; the tree's in their short;
+# and the two checks. Each of the first four is every file of a tree in one
+# text, which files_of deals out to files. The trees are spread, and src/ is
+# most of their time, so they are started in a shell beside the parts
+# below, which go one command after another, and collected at the end. The
+# copies are under _build/lang-test/full/ and what is read back from them
+# under _build/lang-test/back/, a directory a tree.
+
+# files_of <tree> <command> <dir> <to> <list> <what>: every file of the tree
+# at dir in the command's form, fmt or full, one run of the compiler
+# (docs/lang.md 6, "Reading and checking"), each under <to> at its path in
+# the tree, whose directories <to> has. What the compiler printed is
+# <to>.all: before each file, a line of its count of lines and its path.
+# Status 1, a failure said that begins with <what>, when the compiler
+# fails, when it printed another text than that, and when the files are not
+# the ones <list> names, each once: a path a line, as find prints them
+# under the tree.
+files_of() {
+  fo_status=0
+  "$lang" "$2" "$3" "$3/" > "$4.all" 2> "$4.err" || fo_status=$?
+  if [ "$fo_status" != 0 ]; then
+    cat "$4.err" >&2
+    fail "$1" "$6: lang $2 $3 $3/ ended with status $fo_status"
+    return 1
+  fi
+  if ! LC_ALL=C awk -v from="$3/" -v to="$4/" -v list="$5" '
+      FILENAME == list { want[substr($0, 3)] = 1; wants++; next }
+      left == 0 {
+        path = substr($0, length($1) + 2)
+        if ($1 !~ /^[0-9]+$/ || substr(path, 1, length(from)) != from) {
+          print "line " FNR " is no count of lines and path of a file: " $0 > "/dev/stderr"
+          bad = 1
+          exit
+        }
+        name = substr(path, length(from) + 1)
+        if (!(name in want) || (name in seen)) {
+          print "line " FNR " is " (name in seen ? "a file a second time" : "no file of the tree") ": " $0 > "/dev/stderr"
+          bad = 1
+          exit
+        }
+        seen[name] = 1
+        files++
+        if (file != "") close(file)
+        file = to name
+        printf "" > file
+        left = $1 + 0
+        next
+      }
+      { print > file; left-- }
+      END {
+        if (!bad && left != 0) print "the last file is " left " lines short" > "/dev/stderr"
+        else if (!bad && files != wants) print files + 0 " of the " wants " files of the tree" > "/dev/stderr"
+        exit (bad || left != 0 || files != wants)
+      }' "$5" "$4.all" 2>> "$4.err"; then
+    cat "$4.err" >&2
+    fail "$1" "$6: lang $2 $3 $3/ did not print the files of the tree, each once"
+    return 1
   fi
 }
-full_back() { # <dir>:<file>: the copy's file is its own full form and shortens to the file's
-  dir="${1%%:*}"
-  f="${1#*:}"
-  copy="$OUT/full/${dir##*/}"
-  c="$copy/${f#"$dir"/}"
-  short="$OUT/back/${dir##*/}/${f#"$dir"/}.short"
-  if ! "$lang" full "$copy" "$c" 2>&1 | cmp -s - "$c"; then
-    "$lang" full "$copy" "$c" 2>&1 | diff "$c" - >&2 || true
-    fail "${dir##*/}" "the full form of $f does not read back as itself"
+
+# alike <tree> <dir> <a> <b> <what>: the files under a are the files under
+# b. Status 1 when they are not, a failure said for each file of the tree
+# at dir whose two differ: its full form, and what it does not do.
+alike() {
+  if diff -r "$3" "$4" > /dev/null 2>&1; then
     return 0
   fi
-  "$lang" fmt "$dir" "$f" > "$short" 2>&1 || true
-  if ! "$lang" fmt "$copy" "$c" 2>&1 | cmp -s - "$short"; then
-    "$lang" fmt "$copy" "$c" 2>&1 | diff "$short" - >&2 || true
-    fail "${dir##*/}" "the full form of $f does not shorten to the file's canonical form"
-  fi
+  al_failed="$failed"
+  # Bound: the files of the two.
+  for al_f in $({ (cd "$3" && find . -name '*.g') && (cd "$4" && find . -name '*.g'); } | sort -u); do
+    al_f="${al_f#./}"
+    if ! cmp -s "$3/$al_f" "$4/$al_f"; then
+      diff "$3/$al_f" "$4/$al_f" >&2 || true
+      fail "$1" "the full form of $2/$al_f $5"
+    fi
+  done
+  [ "$failed" != "$al_failed" ] || fail "$1" "$3 and $4 differ in what is no file of $2"
+  return 1
 }
-full_tree() { # <dir>: the copy checks as the tree does
-  name="${1##*/}"
-  "$lang" check "$1" > "$OUT/$name.tree" 2>&1 || echo "status $?" >> "$OUT/$name.tree"
-  "$lang" check "$OUT/full/$name" > "$OUT/$name.tree.full" 2>&1 || echo "status $?" >> "$OUT/$name.tree.full"
-  if ! cmp -s "$OUT/$name.tree" "$OUT/$name.tree.full"; then
-    diff "$OUT/$name.tree" "$OUT/$name.tree.full" >&2 || true
-    fail "$name" "the tree in its full form does not check as the tree does"
+
+# checks_alike <tree> <dir> <copy>: the copy checks as the tree does
+checks_alike() {
+  "$lang" check "$2" > "$OUT/$1.tree" 2>&1 || echo "status $?" >> "$OUT/$1.tree"
+  "$lang" check "$3" > "$OUT/$1.tree.full" 2>&1 || echo "status $?" >> "$OUT/$1.tree.full"
+  if ! cmp -s "$OUT/$1.tree" "$OUT/$1.tree.full"; then
+    diff "$OUT/$1.tree" "$OUT/$1.tree.full" >&2 || true
+    fail "$1" "the tree in its full form does not check as the tree does"
   else
     passed=$((passed + 1))
   fi
+}
+
+# full_tree <dir>: the tree's copy in its full form reads back as itself,
+# shortens to the tree's canonical form and checks as the tree does; the
+# first that fails is the one said.
+full_tree() {
+  name="${1##*/}"
+  copy="$OUT/full/$name"
+  back="$OUT/back/$name"
+  # The directories the compiler reads (lang/dir.c): a link's too, and none
+  # whose name begins with ".". Bound: one turn a directory.
+  for d in $(cd "$1" && find -L . -name '.?*' -prune -o -type d -print); do
+    mkdir -p "$copy/$d" "$back/full/$d" "$back/short/$d" "$back/canon/$d"
+  done
+  # The files the compiler reads, which each of the four texts is to hold.
+  # What find could not read is not in the list, and the text that has it
+  # is refused: find's own status ends nothing.
+  list="$back/files"
+  (cd "$1" && find -L . -name '.?*' -prune -o -name '*.g' -print) > "$list" || true
+  files_of "$name" full "$1" "$copy" "$list" "the tree is not rendered in full" &&
+    files_of "$name" full "$copy" "$back/full" "$list" "the tree in its full form does not read back" &&
+    alike "$name" "$1" "$copy" "$back/full" "does not read back as itself" &&
+    files_of "$name" fmt "$1" "$back/canon" "$list" "the tree is not rendered in short" &&
+    files_of "$name" fmt "$copy" "$back/short" "$list" "the tree in its full form does not shorten" &&
+    alike "$name" "$1" "$back/canon" "$back/short" "does not shorten to the file's canonical form" &&
+    checks_alike "$name" "$1" "$copy" || true
 }
 reads_back() {
   dirs=src
@@ -491,20 +566,11 @@ reads_back() {
     "$lang" fmt "$dir" > /dev/null 2>&1 || continue # a syntax error, a name defined twice
     dirs="$dirs $dir"
   done
-  files=""
-  for dir in $dirs; do
-    files="$files $(find "$dir" -name '*.g' | sort | sed "s|^|$dir:|")"
-  done
   rm -rf "$OUT/full" "$OUT/back"
   # shellcheck disable=SC2086
-  set -- $files
-  say "the full form of $# files reads back, beside the other parts"
-  spread full_copy "$@"
-  [ "$failed" = 0 ] || return 0
-  spread full_back "$@"
-  [ "$failed" = 0 ] || return 0
-  # shellcheck disable=SC2086
-  spread full_tree $dirs
+  set -- $dirs
+  say "the full form of $# trees reads back, beside the other parts"
+  spread full_tree "$@"
 }
 start reads_back reads_back
 reads_back_pid=$!
