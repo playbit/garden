@@ -153,8 +153,10 @@ staging. Keep operation identities for mutation retries across a lost reply.
 
 The [local service acceptance](running.md#local-file-service) covers scoped
 paths, File ID lookup, snapshot listing, local move and observed recursive
-delete. Rename, leaf replacement and delete retain their grant-scoped
-results across reboot. Aliases, backlink indexes and subtree copy remain.
+delete. Local aliases and metadata edits preserve the physical entry
+and check each followed reference against the session grant. Their
+receipts, like those for move and delete, survive reboot. Backlink indexes
+and subtree copy remain.
 
 Keep the authoritative edits in private filesystem storage. Give the
 general tree replicator no plaintext filesystem records to export.

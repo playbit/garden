@@ -536,7 +536,30 @@ A separate disk starts with a fixed v1 publication. The guest replaces its
 contents through the root grant and verifies both receipts on remount.
 The v4 admission fixture appends a raw edit to copies of a known generation.
 It checks a valid move, source and destination scope, a cycle, a duplicate
-receipt and a generation mismatch.
+receipt and a generation mismatch. A raw v5 control changes only the type.
+Malformed copies replace the inherited body, edit a parent through its
+child grant or install an alias targeting that parent. Each leaves the
+prefix intact and refuses admission again on remount. A root revision
+guest compares the initial and edited revisions over three boots.
+
+The alias guest stages `Kind` and `Alias` patches with `std.fs.setinfo`.
+Open an existing entry with `EDIT_INFO`, or use `WRITE | EXCLUSIVE` to
+create a bodyless alias. `Kind` accepts a UTF-8 identifier up to 255 bytes.
+An empty type clears it. `Alias` accepts an optional immediate
+`FileRef`. The service checks access to that physical target on stage and
+close. Use `None` to detach even a dangling or looping alias. The guest
+pins a listing and reads, edits through a chain, retargets a link while a
+writer is staged, checks a narrower grant and reopens the edits after reboot.
+
+```mermaid
+flowchart LR
+    N[Named entry] -->|EDIT_INFO alias patch| P[Physical binding]
+    N -->|Read, type or content| G{Each target in grant?}
+    G -->|Yes| T[Selected revision]
+    G -->|No| E[Denied]
+    P --> C[Close publishes entry and receipt]
+    T -->|Edit| C
+```
 
 Use `std.fs.open` relative to a session's root, or `openat` relative to
 one of its read handles. A root holder can move a session from `subtree`

@@ -4,6 +4,7 @@ const READ int = 1
 
 const WRITE int = 2
 const EXCLUSIVE int = 4
+const EDIT_INFO int = 8
 const SYNC int = 1
 const DISCARD int = 2
 const OPEN int = 1
@@ -19,11 +20,12 @@ const NEXT int = 10
 const PATH_PREFIX int = 11
 const MOVE int = 12
 const DELETE int = 13
+const SETINFO int = 14
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
 
-type Status = enum u32 Ok#0 | Missing#1 | Invalid#2 | Conflict#3 | Full#4 | Stale#5 | Denied#6 | Damaged#7 | Offline#8 | Occupied#9 | Unavailable#10 | Busy#11 | End#12 | Cycle#13 | CrossFilesystem#14
+type Status = enum u32 Ok#0 | Missing#1 | Invalid#2 | Conflict#3 | Full#4 | Stale#5 | Denied#6 | Damaged#7 | Offline#8 | Occupied#9 | Unavailable#10 | Busy#11 | End#12 | Cycle#13 | CrossFilesystem#14 | AliasLoop#15 | DanglingAlias#16
 type RequestId = rec client u64, number u64
 type Epoch = arr 2 u64
 type Token = rec epoch Epoch, serial u64
@@ -31,12 +33,19 @@ type Token = rec epoch Epoch, serial u64
 fn any -> Token = Token { }
 fn same a Token, b Token -> bool = a.serial == b.serial && a.epoch[0] == b.epoch[0] && a.epoch[1] == b.epoch[1]
 
+type FileRef = rec filesystem arr 16 byte, file int
+
+-- An empty kind clears the UTF-8 type. None clears the immediate alias.
+type Patch = enum Kind value buffer 255 byte | Alias target opt FileRef
+
 type FileInfo = rec
   filesystem arr 16 byte,
   file int,
   revision Token,
   blob Digest,
-  descriptor BlobInfo
+  descriptor BlobInfo,
+  kind buffer 255 byte,
+  alias opt FileRef
 
 type Request = rec
   op int,
@@ -133,6 +142,21 @@ fn move s ref Session, source Result, parent Result, path str, mode int, request
   }
   let q = Request { op = MOVE, file = source.file, destination = parent.file, filesystem = parent.info.filesystem, mode = mode, request = request, path = path[split..path.len] }
   result (exchange s q path[0..split])
+}
+
+fn setinfo s ref Session, file Token, patch Patch -> Result = {
+  match patch {
+    Kind kind => result (call s Request { op = SETINFO, file = file, path = kind })
+    Alias target => {
+      var q = Request { op = SETINFO, file = file, mode = 1 }
+      if let to = target then {
+        if to.file <= 0 then return Result { status = Invalid }
+        q.offset = to.file
+        q.filesystem = to.filesystem
+      }
+      result (call s q)
+    }
+  }
 }
 
 fn delete s ref Session, file Token, request RequestId -> Result = result (call s Request { op = DELETE, file = file, request = request })

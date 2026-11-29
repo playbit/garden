@@ -9,6 +9,7 @@ type Node = rec
   born int,
   head int,
   content int,
+  aliasversion int,
   child int
 
 type Binding = rec
@@ -17,6 +18,7 @@ type Binding = rec
   name buffer 255 byte,
   born int,
   retired int,
+  previous int,
   sibling int
 
 global nodes buffer NODES Node
@@ -105,13 +107,18 @@ fn locate root int, path str -> int, int, int = {
   return -1, -1, 0
 }
 
+-- The permanent root predates generation one. Its initial revision
+-- survives remount and cannot equal a publication or the wildcard.
 fn infoat node int, generation int -> std.fs.FileInfo = {
   let n = ref nodes[node]
   var head = n.head
   while head > generation { head = history[head - 1].previous }
   if head != 0 then return history[head - 1].info
   var info = std.fs.FileInfo { filesystem = filesystem, file = n.id }
-  if n.born != 0 then info.revision = history[n.born - 1].info.revision
+  if n.born != 0 then info.revision = history[n.born - 1].info.revision else {
+    info.revision.epoch = try decode std.fs.Epoch filesystem
+    info.revision.serial = 18446744073709551615
+  }
   info
 }
 
@@ -123,7 +130,7 @@ fn bind node int, parent int, name str = {
     next = bindings[next].sibling
   }
   let index = bindings.len
-  var b = Binding { node = node, parent = parent, born = history.len + 1, sibling = next }
+  var b = Binding { node = node, parent = parent, born = history.len + 1, previous = nodes[node].binding, sibling = next }
   for c in name { push b.name c }
   push bindings b
   nodes[node].binding = index
@@ -149,6 +156,13 @@ fn apply parent int, path str, first int, saved ref Saved = {
     }
     if id >= nextid && first <= lastid then nextid = (if id < lastid then id else lastid) + 1
   }
+  update node saved
+}
+
+fn update node int, saved ref Saved = {
+  var prior = std.fs.FileInfo { }.alias
+  if nodes[node].born != history.len + 1 then prior = (infoat node history.len).alias
+  if !sametarget prior saved.info.alias then nodes[node].aliasversion = history.len + 1
   saved.previous = nodes[node].head
   nodes[node].content = history.len + 1
   nodes[node].head = history.len + 1
@@ -168,6 +182,7 @@ fn bindingcheck scope int, node int, parent int, occupied int, mode int -> std.f
   if parent < 0 then return fs.Ok
   let destination = access scope parent
   if destination != fs.Ok then return destination
+  if let to = (infoat parent history.len).alias then if visible nodes[parent].child history.len == 0 then return fs.Invalid
   if access node parent == fs.Ok then return fs.Cycle
   if occupied >= 0 && (mode == fs.EXCLUSIVE || occupied != node && visible nodes[occupied].child history.len != 0) then return fs.Occupied
   fs.Ok
@@ -187,3 +202,101 @@ fn mutate saved ref Saved, stamp std.fs.Token, node int, parent int, name str, o
   }
   push history (copy saved)
 }
+
+fn sametarget a opt std.fs.FileRef, b opt std.fs.FileRef -> bool = {
+  if let x = a then {
+    if let y = b then return x.file == y.file && blobs.same x.filesystem y.filesystem
+    return false
+  }
+  if let y = b then return false
+  true
+}
+
+-- Check both end points of a snapshot grant against their physical bindings
+-- at that generation. Binding versions can be older than the node's parent.
+fn accessat scope int, node int, gen int -> std.fs.Status = {
+  use std.fs
+  if gen == history.len then return access scope node
+  var n = node
+  var within = false
+  while n >= 0 {
+    if n == scope then within = true
+    if n == 0 then return if within then fs.Ok else fs.Denied
+    var b = nodes[n].binding
+    while b != 0 && bindings[b].born > gen { b = bindings[b].previous }
+    if b == 0 || bindings[b].retired != 0 && bindings[b].retired <= gen then return fs.Missing
+    n = bindings[b].parent
+  }
+  fs.Missing
+}
+
+-- Each observed alias occupies one bit. Rechecking its assignment stamp
+-- also catches a target changed away and back before a staged close.
+const WORDS int = (NODES + 63) / 64
+
+type Trace = arr WORDS u64
+
+fn checktrace scope int, trace ref Trace, gen int -> std.fs.Status = {
+  use std.fs
+  for word in 0..WORDS {
+    if trace[word] == 0 then continue
+    for bit in 0..64 {
+      if trace[word] & u64 1 << u64 bit == 0 then continue
+      let node = word * 64 + bit
+      let allowed = access scope node
+      if allowed != fs.Ok then return allowed
+      if nodes[node].aliasversion > gen then return fs.Conflict
+      if let to = (infoat node history.len).alias then {
+        if !blobs.same to.filesystem filesystem then return fs.Denied
+        let target = byid to.file
+        let access = access scope target
+        if access != fs.Ok then return access
+        if nodes[target].aliasversion > gen then return fs.Conflict
+      }
+    }
+  }
+  fs.Ok
+}
+
+-- An alias with physical children is dormant.
+fn follow scope int, start int, gen int, trace ref Trace -> std.fs.Status, int = {
+  use std.fs
+  var node = start
+  var seen = arr WORDS u64
+  loop {
+    let info = infoat node gen
+    if let to = info.alias then {
+      if visible nodes[node].child gen != 0 then return fs.Ok, node
+      let word = node / 64
+      let mask = u64 1 << u64 (node % 64)
+      if seen[word] & mask != 0 then return fs.AliasLoop, -1
+      seen[word] = seen[word] | mask
+      trace[word] = trace[word] | mask
+      if !blobs.same to.filesystem filesystem then return fs.Denied, -1
+      node = byid to.file
+      let allowed = accessat scope node gen
+      if allowed == fs.Missing then return fs.DanglingAlias, -1
+      if allowed != fs.Ok then return allowed, -1
+    } else return fs.Ok, node
+  }
+  return fs.AliasLoop, -1
+}
+
+-- Resolve only prefixes here. The final named entry can be moved, deleted,
+-- copied or detached even when its immediate alias does not resolve.
+fn walk scope int, base int, path str, trace ref Trace -> std.fs.Status, int, int, int = {
+  var parent = base
+  var start = 0
+  loop {
+    let end = endof path start
+    let node = child parent path[start..end]
+    if node < 0 || end == path.len then return std.fs.Ok, parent, node, start
+    let status, target = follow scope node history.len trace
+    if status != std.fs.Ok then return status, -1, -1, 0
+    parent = target
+    start = end + 1
+  }
+  return std.fs.Invalid, -1, -1, 0
+}
+
+fn emptytrace -> Trace = arr WORDS u64

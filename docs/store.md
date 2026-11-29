@@ -717,6 +717,10 @@ each mount's epoch from the first 16 bytes of SHA-256 over the boot nonce and
 the little-endian uint64 mount count starting at 1. Tokens pair this epoch
 with a serial. New publications and handles on writable clones and restored
 disks remain distinguishable even when their local counters coincide.
+Before its first edit, the permanent root’s revision token uses the
+filesystem ID as its 16 epoch bytes and uint64 maximum as its serial.
+This token is stable across remounts. All-zero bytes select the wildcard,
+and an ordinary published revision uses its generation as the serial.
 
 The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
@@ -788,6 +792,31 @@ move contains the source's selected FileInfo with the publication's revision.
 A delete or same-binding move returns the FileInfo selected before publication.
 These rules reconstruct the complete reply, including for a source with no
 blob. One synchronous record commit makes the edit and its receipt durable.
+
+Local metadata edits use `GRDNFIL5`. Bytes 8–167 have the v2 layout and
+carry the new generation token and the physical entry’s selected body.
+Both blob fields are zero on a bodyless entry. Integer fields are
+little-endian. The remaining fields are as follows.
+
+| Offset | Bytes | Contents |
+| --- | --- | --- |
+| 168 | 8 | Existing physical parent ID for a birth, zero for an update by File ID |
+| 176 | 8 | First fresh ID of a birth suffix, zero for an update |
+| 184 | 8 | Grant root’s File ID |
+| 192 | 8 | Edited fields. Bit 0 selects body, bit 1 selects type, bit 2 selects alias. An alias edit stands alone. Zero records an unchanged metadata close. |
+| 200 | 16 | Immediate target filesystem ID |
+| 216 | 8 | Immediate target File ID. Both target fields are zero for an ordinary file. |
+| 224 | 8 | UTF-8 type length, 0–255. Zero clears the type. |
+| 232 | variable | Type bytes, followed by the fresh path suffix on birth |
+
+The record holds the complete physical body, type and immediate target.
+Replay checks inherited fields against the preceding generation and
+validates edit and target authority under the recorded grant. A birth sets
+a body or an explicit alias. Updating an existing ID has no path suffix.
+A metadata edit that changes no field produces a receipt selecting the
+previous revision. A content close that addresses a grant root by ID also
+uses v5. Versions 1–3 retain their original content layout and inherit
+the entry’s file type on replacement.
 
 The service recovers consecutive generations to the first missing key. The
 parent and exact component bytes select each binding. Its latest publication

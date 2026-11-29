@@ -21,7 +21,14 @@ type Handle = rec
   node int,
   parent int,
   generation int,
-  conditional bool,
+  expected std.fs.Token,
+  target int,
+  targetstatus std.fs.Status,
+  prefix tree.Trace,
+  chain tree.Trace,
+  fields u64,
+  alias opt std.fs.FileRef,
+  kind buffer 255 byte,
   mode int,
   path buffer std.fs.PATH_MAX byte,
   size int,
@@ -86,100 +93,199 @@ fn issue owner int, node int, mode int, generation int -> int = {
     if files[i].owner != 0 then continue
     if serial == 18446744073709551615 then break
     serial = serial + 1
-    files[i] = Handle { owner = owner, token = std.fs.Token { epoch, serial }, node = node, mode = mode, generation = generation }
+    files[i] = Handle { owner = owner, token = std.fs.Token { epoch, serial }, node = node, target = node, mode = mode, generation = generation }
     return i
   }
   -1
 }
 
-fn opened owner int, node int, mode int, expected std.fs.Token -> std.fs.Reply = {
+-- Read results select the target's pinned body; the token also retains the
+-- named physical entry for binding operations. EDIT_INFO may open a dangling
+-- or inaccessible final reference so the caller can detach its own alias.
+fn selected f ref Handle -> std.fs.Reply = {
   use std.fs
+  if f.targetstatus != fs.Ok then return fs.Reply { status = f.targetstatus }
   var info = fs.FileInfo { }
-  if node >= 0 then info = tree.infoat node history.len
-  if node < 0 && mode == fs.READ then return fs.Reply { status = fs.Missing }
+  if f.target >= 0 then info = tree.infoat f.target f.generation
+  if f.target != f.node then info.alias = Some fs.FileRef { info.filesystem, info.file }
+  fs.Reply { info = info }
+}
+
+fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefix ref tree.Trace -> std.fs.Reply = {
+  use std.fs
+  if node < 0 && (mode == fs.READ || mode == fs.EDIT_INFO) then return fs.Reply { status = fs.Missing }
   if node >= 0 && mode == fs.WRITE + fs.EXCLUSIVE then return fs.Reply { status = fs.Occupied }
-  if !fs.same expected (fs.any ()) && (node < 0 || !fs.same expected info.revision) then return fs.Reply { status = fs.Conflict }
-  if fs.hasblob info then {
-    let checked = blobs.pin info.blob
-    if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
+  var chain = copy prefix
+  var target = node
+  var targetstatus = fs.Ok
+  if node >= 0 then {
+    let followed, end = tree.follow scope node history.len chain
+    targetstatus = followed
+    target = end
+    if followed != fs.Ok && mode != fs.EDIT_INFO then return fs.Reply { status = followed }
   }
   let i = issue owner node mode history.len
   if i < 0 then return fs.Reply { status = fs.Full }
-  files[i].verified = true
-  fs.Reply { file = files[i].token, info = info }
+  let f = ref files[i]
+  f.prefix = copy prefix
+  f.chain = chain
+  f.target = target
+  f.targetstatus = targetstatus
+  f.expected = expected
+  var reply = selected f
+  if mode == fs.EDIT_INFO then {
+    reply.status = fs.Ok
+    reply.info = tree.infoat node history.len
+  }
+  if !fs.same expected (fs.any ()) && (node < 0 || !fs.same expected reply.info.revision && (mode != fs.EDIT_INFO || target < 0 || !fs.same expected (tree.infoat target history.len).revision)) then reply.status = fs.Conflict
+  if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then {
+    reply.status = status (blobs.pin reply.info.blob).status
+    f.verified = reply.status == fs.Ok
+  }
+  if reply.status != fs.Ok then f.owner = 0 else reply.file = f.token
+  reply
 }
 
-fn openfile owner int, parent int, q ref std.fs.Request, path str -> std.fs.Reply = {
+fn openfile owner int, scope int, parent int, q ref std.fs.Request, path str, trace ref tree.Trace -> std.fs.Reply = {
   use std.fs
-  if q.mode != fs.READ && q.mode != fs.WRITE && q.mode != fs.WRITE + fs.EXCLUSIVE then return fs.Reply { status = fs.Invalid }
-  let anchor, node, start = tree.locate parent path
-  var r = opened owner node q.mode q.expected
+  if q.mode != fs.READ && q.mode != fs.WRITE && q.mode != fs.WRITE + fs.EXCLUSIVE && q.mode != fs.EDIT_INFO then return fs.Reply { status = fs.Invalid }
+  let access, anchor, node, start = tree.walk scope parent path trace
+  if access != fs.Ok then return fs.Reply { status = access }
+  var r = opened owner scope node q.mode q.expected trace
   if r.status == fs.Ok && q.mode != fs.READ then {
     let f = ref files[slot owner r.file]
-    f.conditional = !fs.same q.expected (fs.any ())
     f.parent = anchor
     for b in path[start..path.len] { push f.path b }
+    if q.mode != fs.EDIT_INFO then f.fields = archive.BODY
   }
   r
+}
+
+-- At every mutation recheck the original grant along the path and alias
+-- chain. Binding edits (including clearing a broken alias) stop at its name.
+fn current scope int, f ref Handle, physical bool -> std.fs.Status = {
+  use std.fs
+  let prefix = tree.checktrace scope f.prefix f.generation
+  if prefix != fs.Ok then return prefix
+  let named = tree.access scope (if f.node < 0 then f.parent else f.node)
+  if named != fs.Ok || physical then return named
+  if f.targetstatus != fs.Ok then return f.targetstatus
+  let chain = tree.checktrace scope f.chain f.generation
+  if chain != fs.Ok || f.target < 0 then return chain
+  if tree.nodes[f.target].aliasversion > f.generation then return fs.Conflict
+  tree.access scope f.target
+}
+
+fn setmetadata scope int, f ref Handle, q ref std.fs.Request -> std.fs.Reply = {
+  use std.fs
+  if f.mode == fs.READ then return fs.Reply { status = fs.Denied }
+  if q.mode != 0 && q.mode != 1 then return fs.Reply { status = fs.Invalid }
+  let binding = q.mode == 1
+  let allowed = current scope f binding
+  if allowed != fs.Ok then return fs.Reply { status = allowed }
+  if binding then {
+    if q.path.len != 0 || q.offset < 0 || f.mode != fs.EDIT_INFO && (f.mode != fs.WRITE + fs.EXCLUSIVE || q.offset == 0) || f.size != 0 || f.fields & archive.KIND != 0 then return fs.Reply { status = fs.Invalid }
+    if f.node >= 0 && q.offset != 0 && tree.visible tree.nodes[f.node].child history.len != 0 then return fs.Reply { status = fs.Occupied }
+    var to = fs.FileInfo { }.alias
+    if q.offset != 0 then to = Some fs.FileRef { q.filesystem, q.offset } else {
+      let zero = arr 16 byte
+      if !blobs.same zero q.filesystem then return fs.Reply { status = fs.Invalid }
+    }
+    let status = archive.targetaccess scope to
+    if status != fs.Ok then return fs.Reply { status = status }
+    f.fields = archive.ALIAS
+    f.alias = to
+  } else {
+    if f.fields == archive.ALIAS || q.path.len > 255 || !resolver.names.utf8 q.path then return fs.Reply { status = fs.Invalid }
+    f.fields = f.fields | archive.KIND
+    trim f.kind
+    for b in q.path { push f.kind b }
+  }
+  fs.Reply { }
+}
+
+fn sealstage i int, size int, info ref std.fs.FileInfo, sync bool -> std.fs.Status = {
+  let start = blobs.begin size
+  if start != blobs.Ok then return status start
+  var pos = 0
+  while pos < size {
+    let end = if size - pos > blobs.CHUNK then pos + blobs.CHUNK else size
+    let wrote = blobs.append stages[i][pos..end]
+    if wrote != blobs.Ok then {
+      blobs.discard ()
+      return status wrote
+    }
+    pos = end
+  }
+  let now = walltime ()
+  let created = if std.fs.hasblob (copy info) then load int info.descriptor 16 else now
+  let sealed = blobs.finish created now sync
+  if sealed.status != blobs.Ok then {
+    blobs.discard ()
+    return status sealed.status
+  }
+  info.blob = sealed.pin.id
+  info.descriptor = sealed.pin.descriptor
+  std.fs.Ok
 }
 
 fn publish i int, owner int, scope int, id std.fs.RequestId, sync bool -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
-  let access = tree.access scope (if f.node >= 0 then f.node else f.parent)
+  let physical = f.fields == archive.ALIAS || f.fields == 0
+  let access = current scope f physical
   if access == fs.Missing then return fs.Reply { status = fs.Conflict }
   if access != fs.Ok then return fs.Reply { status = access }
-  if f.node >= 0 then {
-    let node = ref tree.nodes[f.node]
-    let changed = if f.conditional then node.head else node.content
-    if changed > f.generation then return fs.Reply { status = fs.Conflict }
-    let binding = ref tree.bindings[node.binding]
-    f.parent = binding.parent
-    trim f.path
-    for c in binding.name { push f.path c }
-  } else {
-    let anchor, node, offset = tree.locate f.parent f.path
-    if f.mode == fs.WRITE + fs.EXCLUSIVE && node >= 0 then return fs.Reply { status = fs.Occupied }
-    if anchor != f.parent || node >= 0 then return fs.Reply { status = fs.Conflict }
-  }
-  if history.len == GENERATIONS then return fs.Reply { status = fs.Full }
-  let now = walltime ()
-  var created = now
+  let node = if physical then f.node else f.target
+  var info = fs.FileInfo { filesystem = filesystem }
   var first = 0
-  var file = 0
-  if f.node >= 0 then {
-    let prev = tree.infoat f.node f.generation
-    if fs.hasblob prev then created = load int prev.descriptor 16
-    file = prev.file
+  if node >= 0 then {
+    let n = ref tree.nodes[node]
+    let conditional = !fs.same f.expected (fs.any ())
+    info = tree.infoat node history.len
+    if conditional && !fs.same f.expected info.revision || n.content > f.generation then return fs.Reply { status = fs.Conflict }
+    if f.fields == archive.ALIAS then if let to = f.alias then {
+      if tree.visible n.child history.len != 0 then return fs.Reply { status = fs.Occupied }
+    }
+    if node != 0 then {
+      let binding = ref tree.bindings[n.binding]
+      f.parent = binding.parent
+      trim f.path
+      for c in binding.name { push f.path c }
+    }
   } else {
+    if tree.nodes[f.parent].aliasversion > f.generation then return fs.Reply { status = fs.Conflict }
+    let anchor, child, offset = tree.locate f.parent f.path
+    if f.mode == fs.WRITE + fs.EXCLUSIVE && child >= 0 then return fs.Reply { status = fs.Occupied }
+    if anchor != f.parent || child >= 0 then return fs.Reply { status = fs.Conflict }
     let count = tree.components f.path
     if count > tree.NODES - tree.nodes.len || nextid < 2 || nextid > lastid || count - 1 > lastid - nextid then return fs.Reply { status = fs.Full }
     first = nextid
-    file = first + (count - 1)
+    info.file = first + (count - 1)
   }
-  let start = blobs.begin f.size
-  if start != blobs.Ok then return fs.Reply { status = status start }
-  var pos = 0
-  while pos < f.size {
-    let end = if f.size - pos > blobs.CHUNK then pos + blobs.CHUNK else f.size
-    let wrote = blobs.append stages[i][pos..end]
-    if wrote != blobs.Ok then {
-      blobs.discard ()
-      return fs.Reply { status = status wrote }
-    }
-    pos = end
+  if history.len == GENERATIONS then return fs.Reply { status = fs.Full }
+  if f.fields == archive.ALIAS then {
+    let allowed = archive.targetaccess scope f.alias
+    if allowed != fs.Ok then return fs.Reply { status = allowed }
+    info.alias = f.alias
   }
-  let sealed = blobs.finish created now sync
-  if sealed.status != blobs.Ok then {
-    blobs.discard ()
-    return fs.Reply { status = status sealed.status }
+  if f.fields & archive.KIND != 0 then info.kind = f.kind
+  if f.fields & archive.BODY != 0 then {
+    let sealed = sealstage i f.size info sync
+    if sealed != fs.Ok then return fs.Reply { status = sealed }
   }
-  let info = fs.FileInfo { filesystem, file, fs.Token { epoch, u64 (history.len + 1) }, sealed.pin.id, sealed.pin.descriptor }
+  info.revision = fs.Token { epoch, u64 (history.len + 1) }
   var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync }
-  let result = archive.install saved f.parent f.path first sync
-  if result != fs.Ok then return fs.Reply { status = result }
-  tree.apply f.parent f.path first saved
-  fs.Reply { info = info }
+  if f.fields == archive.BODY && node != 0 && tree.access scope f.parent == fs.Ok then {
+    let result = archive.install saved f.parent f.path first sync
+    if result != fs.Ok then return fs.Reply { status = result }
+    tree.apply f.parent f.path first saved
+  } else {
+    let result = archive.installmeta saved f.parent f.path first f.fields sync
+    if result != fs.Ok then return fs.Reply { status = result }
+    archive.applymeta node f.parent f.path first f.fields saved
+  }
+  fs.Reply { info = saved.info }
 }
 
 fn mapped info std.fs.FileInfo -> std.fs.Reply = {
@@ -201,7 +307,7 @@ fn mapped info std.fs.FileInfo -> std.fs.Reply = {
   fs.Reply { status = fs.Full }
 }
 
-fn nextentry owner int, iterator ref Handle -> std.fs.Reply = {
+fn nextentry owner int, scope int, iterator ref Handle -> std.fs.Reply = {
   use std.fs
   let binding = tree.visible iterator.cursor iterator.generation
   if binding == 0 then return fs.Reply { status = fs.End }
@@ -209,22 +315,36 @@ fn nextentry owner int, iterator ref Handle -> std.fs.Reply = {
   let node = entry.node
   let i = issue owner node fs.READ iterator.generation
   if i < 0 then return fs.Reply { status = fs.Full }
-  var reply = fs.Reply { file = files[i].token, info = tree.infoat node iterator.generation, count = entry.name.len }
+  let f = ref files[i]
+  f.prefix = iterator.chain
+  f.chain = iterator.chain
+  let allowed, target = tree.follow scope node iterator.generation (ref f.chain)
+  f.target = target
+  f.targetstatus = allowed
+  var info = tree.infoat node iterator.generation
+  if let to = info.alias then info = fs.FileInfo { filesystem = filesystem, file = info.file, revision = info.revision, alias = Some to }
+  var reply = fs.Reply { file = f.token, info = info, count = entry.name.len }
   for j in 0..entry.name.len { reply.data[j] = entry.name[j] }
   iterator.cursor = entry.sibling
   reply
 }
 
-fn parentnode owner int, scope int, token std.fs.Token -> std.fs.Status, int = {
+fn parentnode owner int, scope int, token std.fs.Token, trace ref tree.Trace -> std.fs.Status, int = {
   use std.fs
   var node = scope
   if !fs.same token (fs.any ()) then {
     let i = slot owner token
     if i < 0 then return fs.Stale, -1
     if files[i].mode != fs.READ then return fs.Invalid, -1
-    node = files[i].node
+    let f = ref files[i]
+    let allowed = current scope f true
+    if allowed != fs.Ok then return allowed, -1
+    trace = f.prefix
+    node = f.node
   }
-  return tree.access scope node, node
+  let allowed = tree.access scope node
+  if allowed != fs.Ok then return allowed, -1
+  return tree.follow scope node history.len trace
 }
 
 fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply = {
@@ -242,15 +362,19 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
   let i = slot owner q.file
   if i < 0 then return fs.Reply { status = fs.Stale }
   if files[i].mode != fs.READ then return fs.Reply { status = fs.Invalid }
+  let source = current scope (ref files[i]) true
+  if source != fs.Ok then return fs.Reply { status = source }
   let node = files[i].node
   var parent = -1
   var occupied = -1
   var start = 0
   if q.op == fs.MOVE then {
     if fs.same q.destination (fs.any ()) then return fs.Reply { status = fs.Invalid }
-    let access, base = parentnode owner scope q.destination
+    var trace = tree.emptytrace ()
+    let access, base = parentnode owner scope q.destination trace
     if access != fs.Ok then return fs.Reply { status = access }
-    let p, child, pos = tree.locate base path
+    let followed, p, child, pos = tree.walk scope base path trace
+    if followed != fs.Ok then return fs.Reply { status = followed }
     if tree.endof path pos != path.len then return fs.Reply { status = fs.Missing }
     parent = p
     occupied = child
@@ -279,11 +403,13 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   }
   if q.op == fs.MOVE || q.op == fs.DELETE then return mutate owner scope q path
   if q.op == fs.OPEN || q.op == fs.LIST then {
-    let access, parent = parentnode owner scope q.file
+    var trace = tree.emptytrace ()
+    let access, parent = parentnode owner scope q.file trace
     if access != fs.Ok then return fs.Reply { status = access }
-    if q.op == fs.OPEN then return openfile owner parent q path
+    if q.op == fs.OPEN then return openfile owner scope parent q path trace
     let i = issue owner parent fs.LIST history.len
     if i < 0 then return fs.Reply { status = fs.Full }
+    files[i].chain = trace
     files[i].cursor = tree.nodes[parent].child
     return fs.Reply { file = files[i].token }
   }
@@ -291,7 +417,8 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
     if q.offset <= 0 then return fs.Reply { status = fs.Invalid }
     let node = tree.byid q.offset
     if tree.access scope node != fs.Ok then return fs.Reply { status = fs.Missing }
-    return opened owner node fs.READ (fs.any ())
+    var trace = tree.emptytrace ()
+    return opened owner scope node fs.READ (fs.any ()) trace
   }
   let grant = tree.nodes[scope].id
   let closing = q.op == fs.CLOSE
@@ -317,14 +444,15 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   }
   let f = ref files[i]
   if f.mode == fs.LIST then {
-    if q.op == fs.NEXT then return nextentry owner f
+    if q.op == fs.NEXT then return nextentry owner scope f
     if !closing || q.mode != 0 then return fs.Reply { status = fs.Invalid }
     f.owner = 0
     return fs.Reply { }
   }
-  var info = fs.FileInfo { }
-  if f.node >= 0 then info = tree.infoat f.node f.generation
-  if q.op == fs.INFO then return fs.Reply { info = info }
+  if q.op == fs.SETINFO then return setmetadata scope f q
+  let selection = selected f
+  let info = selection.info
+  if q.op == fs.INFO then return fs.Reply { status = selection.status, info = info }
   if closing then {
     if f.mode == fs.READ && q.mode != 0 then return fs.Reply { status = fs.Invalid }
     if f.mode == fs.READ || q.mode == fs.DISCARD then {
@@ -337,6 +465,7 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
     return publish i owner scope q.request (q.mode == fs.SYNC)
   }
   if (q.op == fs.GET || q.op == fs.MAP) && f.mode == fs.READ then {
+    if selection.status != fs.Ok then return fs.Reply { status = selection.status }
     if q.op == fs.MAP && !fs.hasblob info then return fs.Reply { status = fs.Missing }
     if !f.verified && fs.hasblob info then {
       let checked = blobs.pin info.blob
@@ -348,9 +477,9 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   if q.op != fs.GET && q.op != fs.PUT then return fs.Reply { status = fs.Invalid }
   if q.offset < 0 || q.count < 0 || q.count > fs.CHUNK then return fs.Reply { status = fs.Invalid }
   if q.op == fs.PUT then {
-    if f.mode == fs.READ then return fs.Reply { status = fs.Denied }
-    let target = if f.node < 0 then f.parent else f.node
-    let access = tree.access scope target
+    if f.mode == fs.READ || f.mode == fs.EDIT_INFO then return fs.Reply { status = fs.Denied }
+    if f.fields == archive.ALIAS then return fs.Reply { status = fs.Invalid }
+    let access = current scope f false
     if access != fs.Ok then return fs.Reply { status = access }
     if q.offset > 9223372036854775807 - q.count then return fs.Reply { status = fs.Invalid }
     if q.count == 0 then return fs.Reply { }

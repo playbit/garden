@@ -170,6 +170,26 @@ def main():
         assert "exhausted range left no prefix" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", namespace], check=True)
         print("Garden fs: scoped paths, ID lookup and snapshot listing survived reboot")
+        aliases = tmp / "aliases.img"
+        with aliases.open("wb") as file:
+            file.truncate(256 << 20)
+        log = boot(aliases, "fsids=8100-8199", program="fsaliases")
+        for marker in ("alias chains, target writes, pinned views and physical deletes verified",
+                       "scoped, dangling and looping aliases verified"):
+            assert marker in log, log[-5000:]
+        log = boot(aliases, "", program="fsaliases")
+        assert "alias fields, old descriptors and metadata receipts reopened" in log, log[-5000:]
+        log = boot(aliases, "fsids=8200-8299", program="fsaliasgrant")
+        assert "writer rechecked the moved alias prefix target" in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", aliases], check=True)
+        print("Garden fs: physical alias edits and checked traversal survived reboot")
+        for grant, marker in [
+            ("fsids=8300-8300", "retained the root's initial revision"),
+            ("", "competing edit invalidated the root writer"),
+            ("", "initial and edited root receipts reopened"),
+        ]:
+            log = boot(aliases, grant, program="fsrootrevision")
+            assert marker in log, log[-5000:]
         moves = tmp / "moves.img"
         with moves.open("wb") as file:
             file.truncate(256 << 20)
@@ -214,9 +234,22 @@ def main():
             selector = 7100 + variant
             log = boot(image, f"fsids={selector}-{selector}", program="fseditmount",
                        service="/tests/fseditarchive.g.bin")
-            marker = "valid v4 edit admitted" if variant == 0 else "invalid v4 edit refused at admission"
+            marker = "valid v4 edit admitted" if variant == 0 else "invalid edit refused at admission"
             assert f"fs: {marker}" in log, log[-5000:]
         print("Garden fs: v4 replay admitted the control and refused five invalid edits")
+        for variant in range(4):
+            image = tmp / "metadata-admission.img"
+            shutil.copyfile(prefix, image)
+            selector = 7200 + variant
+            log = boot(image, f"fsids={selector}-{selector}", program="fseditmount",
+                       service="/tests/fsmetaarchive.g.bin")
+            marker = "valid v5 type edit admitted" if variant == 0 else "invalid edit refused at admission"
+            assert marker in log, log[-5000:]
+            if variant:
+                assert "rejected v5 record left the original generation intact" in log, log[-5000:]
+            reopened = boot(image, "", program="fseditmount")
+            assert marker in reopened, reopened[-5000:]
+        print("Garden fs: v5 replay checked inherited fields and grant authority")
         root_disk = tmp / "roots.img"
         with root_disk.open("wb") as file:
             file.truncate(256 << 20)
