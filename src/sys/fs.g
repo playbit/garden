@@ -18,17 +18,23 @@ type Mount = rec
 type Handle = rec
   owner int,
   token std.fs.Token,
-  base int,
+  node int,
+  parent int,
+  generation int,
   mode int,
-  name buffer 255 byte,
-  size int
+  path buffer std.fs.PATH_MAX byte,
+  size int,
+  cursor int,
+  verified bool
 
--- The originating session and consumed token live only until restart.
--- A reattached root holder recovers the durable outcome by request ID.
+-- The receipt belongs to the File ID of the admitted grant. Replay rebuilds
+-- node and previous from the publication.
 type Saved = rec
   info std.fs.FileInfo,
   request std.fs.RequestId,
-  name buffer 255 byte,
+  grant int,
+  node int,
+  previous int,
   session int,
   closed std.fs.Token,
   sync bool
@@ -59,113 +65,85 @@ fn key generation int -> std.fs.Digest = {
   sha256 b
 }
 
--- One small immutable record is the commit point for both the binding
--- and its receipt. Its sequence is contiguous, starting at 1.
-fn restore -> std.fs.Status = {
-  for i in 0..GENERATIONS {
-    let k = key (i + 1)
-    var wire = arr 423 byte
-    let n = recordread k 0 wire[0..0]
-    if n == -66 then return std.fs.Ok
-    if n < 0 then return status (blobs.failure n)
-    if !(n > 168 && n <= wire.len) then return std.fs.Damaged
-    let read = recordread k 0 wire[0..n]
-    if read < 0 then return status (blobs.failure read)
-    if read != n then return std.fs.Damaged
-    if !blobs.same wire[0..8] "GRDNFIL1" then return std.fs.Damaged
-    var saved = Saved { }
-    saved.request = try decode std.fs.RequestId wire[8..24]
-    saved.info = try decode std.fs.FileInfo wire[24..168]
-    if !(saved.info.revision.serial == u64 (i + 1) && saved.info.file > 1) then return std.fs.Damaged
-    if !blobs.same saved.info.filesystem filesystem then return std.fs.Damaged
-    if !blobs.same saved.info.blob (sha256 saved.info.descriptor) then return std.fs.Damaged
-    if !resolver.names.component wire[168..n] then return std.fs.Damaged
-    for b in wire[168..n] { push saved.name b }
-    push history saved
-    if saved.info.file >= nextid && saved.info.file <= lastid then nextid = saved.info.file + 1
-  }
-  std.fs.Ok
-}
-
-fn install saved ref Saved, sync bool -> std.fs.Status = {
-  let n = 168 + saved.name.len
-  var wire = arr 423 byte
-  store wire 0 (load u64 "GRDNFIL1" 0)
-  store wire 8 saved.request
-  store wire 24 saved.info
-  for i in 0..saved.name.len { wire[168 + i] = saved.name[i] }
-  let start = recordstage n
-  if start < 0 then return status (blobs.failure start)
-  let wrote = recordwrite 0 wire[0..n]
-  if wrote < 0 then {
-    assert recordfinish "" == 0
-    return status (blobs.failure wrote)
-  }
-  let k = key (int saved.info.revision.serial)
-  let committed = if sync then recordfinish k else recordpublish k
-  if committed < 0 then return status (blobs.failure committed)
-  std.fs.Ok
-}
-
-fn latest name str -> int = {
-  var i = history.len
-  while i > 0 {
-    if blobs.same history[i - 1].name name then return i
-    i = i - 1
-  }
-  0
-}
-
-fn receipt id std.fs.RequestId -> int = {
+fn receipt grant int, id std.fs.RequestId -> int = {
   for i in 0..history.len {
-    if history[i].request.client == id.client && history[i].request.number == id.number then return i + 1
+    if history[i].grant == grant && history[i].request.client == id.client && history[i].request.number == id.number then return i + 1
   }
   0
 }
 
-fn openfile owner int, q ref std.fs.Request -> std.fs.Reply = {
-  if q.count < 1 || q.count > 255 then return std.fs.Reply { status = std.fs.Invalid }
-  if q.mode != std.fs.READ && q.mode != std.fs.WRITE && q.mode != std.fs.WRITE + std.fs.EXCLUSIVE then return std.fs.Reply { status = std.fs.Invalid }
-  let name = q.data[0..q.count]
-  if !resolver.names.component name then return std.fs.Reply { status = std.fs.Invalid }
-  let base = latest name
-  if base == 0 && q.mode == std.fs.READ then return std.fs.Reply { status = std.fs.Missing }
-  if base != 0 && q.mode == std.fs.WRITE + std.fs.EXCLUSIVE then return std.fs.Reply { status = std.fs.Occupied }
-  if !std.fs.same q.expected (std.fs.any ()) then {
-    if base == 0 || !std.fs.same q.expected history[base - 1].info.revision then return std.fs.Reply { status = std.fs.Conflict }
+fn slot owner int, token std.fs.Token -> int = {
+  for i in 0..HANDLES {
+    if files[i].owner == owner && std.fs.same files[i].token token then return i
   }
-  var info = std.fs.FileInfo { }
-  if base != 0 then {
-    info = history[base - 1].info
-    let checked = blobs.pin info.blob
-    if checked.status != blobs.Ok then return std.fs.Reply { status = status checked.status }
-  }
+  -1
+}
+
+fn issue owner int, node int, mode int, generation int -> int = {
   for i in 0..HANDLES {
     if files[i].owner != 0 then continue
     if serial == 18446744073709551615 then break
     serial = serial + 1
-    let token = std.fs.Token { epoch, serial }
-    files[i] = Handle { owner = owner, token = token, base = base, mode = q.mode }
-    for b in name { push files[i].name b }
-    return std.fs.Reply { file = token, info = info }
+    files[i] = Handle { owner = owner, token = std.fs.Token { epoch, serial }, node = node, mode = mode, generation = generation }
+    return i
   }
-  std.fs.Reply { status = std.fs.Full }
+  -1
 }
 
-fn publish i int, owner int, id std.fs.RequestId, sync bool -> std.fs.Reply = {
-  let f = files[i]
-  if latest f.name != f.base then {
-    if f.mode == std.fs.WRITE + std.fs.EXCLUSIVE then return std.fs.Reply { status = std.fs.Occupied }
+fn opened owner int, node int, mode int, expected std.fs.Token -> std.fs.Reply = {
+  var info = std.fs.FileInfo { }
+  if node >= 0 then info = tree.infoat node history.len
+  if node < 0 && mode == std.fs.READ then return std.fs.Reply { status = std.fs.Missing }
+  if node >= 0 && mode == std.fs.WRITE + std.fs.EXCLUSIVE then return std.fs.Reply { status = std.fs.Occupied }
+  if !std.fs.same expected (std.fs.any ()) && (node < 0 || !std.fs.same expected info.revision) then return std.fs.Reply { status = std.fs.Conflict }
+  if std.fs.hasblob info then {
+    let checked = blobs.pin info.blob
+    if checked.status != blobs.Ok then return std.fs.Reply { status = status checked.status }
+  }
+  let i = issue owner node mode history.len
+  if i < 0 then return std.fs.Reply { status = std.fs.Full }
+  files[i].verified = true
+  std.fs.Reply { file = files[i].token, info = info }
+}
+
+fn openfile owner int, parent int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
+  if q.path.len < 1 || q.path.len > std.fs.PART then return std.fs.Reply { status = std.fs.Invalid }
+  if q.mode != std.fs.READ && q.mode != std.fs.WRITE && q.mode != std.fs.WRITE + std.fs.EXCLUSIVE then return std.fs.Reply { status = std.fs.Invalid }
+  var path = buffer std.fs.PATH_MAX byte
+  for b in prefix { push path b }
+  for b in q.path { push path b }
+  if tree.components path == 0 then return std.fs.Reply { status = std.fs.Invalid }
+  let anchor, node, start = tree.locate parent path
+  var r = opened owner node q.mode q.expected
+  if r.status == std.fs.Ok && q.mode != std.fs.READ then {
+    let f = ref files[slot owner r.file]
+    f.parent = anchor
+    for b in path[start..path.len] { push f.path b }
+  }
+  r
+}
+
+fn publish i int, owner int, grant int, id std.fs.RequestId, sync bool -> std.fs.Reply = {
+  let f = ref files[i]
+  let anchor, node, offset = tree.locate f.parent f.path
+  if anchor != f.parent || node != f.node || node >= 0 && tree.nodes[node].head > f.generation then {
+    if f.mode == std.fs.WRITE + std.fs.EXCLUSIVE && node >= 0 then return std.fs.Reply { status = std.fs.Occupied }
     return std.fs.Reply { status = std.fs.Conflict }
   }
-  if history.len == GENERATIONS || f.base == 0 && (nextid < 2 || nextid > lastid) then return std.fs.Reply { status = std.fs.Full }
+  if history.len == GENERATIONS then return std.fs.Reply { status = std.fs.Full }
   let now = walltime ()
   var created = now
-  var file = nextid
-  if f.base != 0 then {
-    let prev = history[f.base - 1].info
-    created = load int prev.descriptor 16
+  var first = 0
+  var file = 0
+  if f.node >= 0 then {
+    let prev = tree.infoat f.node f.generation
+    if std.fs.hasblob prev then created = load int prev.descriptor 16
     file = prev.file
+  } else {
+    let count = tree.components f.path
+    if count > tree.NODES - tree.nodes.len || nextid < 2 || nextid > lastid || count - 1 > lastid - nextid then return std.fs.Reply { status = std.fs.Full }
+    first = nextid
+    file = first + (count - 1)
   }
   let start = blobs.begin f.size
   if start != blobs.Ok then return std.fs.Reply { status = status start }
@@ -185,11 +163,10 @@ fn publish i int, owner int, id std.fs.RequestId, sync bool -> std.fs.Reply = {
     return std.fs.Reply { status = status sealed.status }
   }
   let info = std.fs.FileInfo { filesystem, file, std.fs.Token { epoch, u64 (history.len + 1) }, sealed.pin.id, sealed.pin.descriptor }
-  var saved = Saved { info, id, f.name, owner, f.token, sync }
-  let result = install saved sync
+  var saved = Saved { info = info, request = id, grant = grant, session = owner, closed = f.token, sync = sync }
+  let result = archive.install saved f.parent f.path first sync
   if result != std.fs.Ok then return std.fs.Reply { status = result }
-  push history saved
-  if f.base == 0 then nextid = nextid + 1
+  tree.apply f.parent f.path first saved
   std.fs.Reply { info = info }
 }
 
@@ -211,23 +188,52 @@ fn mapped info std.fs.FileInfo -> std.fs.Reply = {
   std.fs.Reply { status = std.fs.Full }
 }
 
-fn handle owner int, q ref std.fs.Request -> std.fs.Reply = {
-  if q.op == std.fs.OPEN then return openfile owner q
+fn nextentry owner int, iterator ref Handle -> std.fs.Reply = {
+  var node = iterator.cursor
+  while node != 0 && tree.nodes[node].born > iterator.generation { node = tree.nodes[node].sibling }
+  if node == 0 then return std.fs.Reply { status = std.fs.End }
+  let i = issue owner node std.fs.READ iterator.generation
+  if i < 0 then return std.fs.Reply { status = std.fs.Full }
+  let entry = ref tree.nodes[node]
+  var reply = std.fs.Reply { file = files[i].token, info = tree.infoat node iterator.generation, count = entry.name.len }
+  for j in 0..entry.name.len { reply.data[j] = entry.name[j] }
+  iterator.cursor = entry.sibling
+  reply
+}
+
+fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
+  if q.op == std.fs.OPEN || q.op == std.fs.LIST then {
+    var parent = scope
+    if !std.fs.same q.file (std.fs.any ()) then {
+      let i = slot owner q.file
+      if i < 0 then return std.fs.Reply { status = std.fs.Stale }
+      if files[i].mode != std.fs.READ then return std.fs.Reply { status = std.fs.Invalid }
+      parent = files[i].node
+    }
+    if q.op == std.fs.OPEN then return openfile owner parent q prefix
+    let i = issue owner parent std.fs.LIST history.len
+    if i < 0 then return std.fs.Reply { status = std.fs.Full }
+    files[i].cursor = tree.nodes[parent].child
+    return std.fs.Reply { file = files[i].token }
+  }
+  if q.op == std.fs.LOOKUP then {
+    if q.offset <= 0 then return std.fs.Reply { status = std.fs.Invalid }
+    let node = tree.byid q.offset
+    if !tree.covers scope node then return std.fs.Reply { status = std.fs.Missing }
+    return opened owner node std.fs.READ (std.fs.any ())
+  }
+  let grant = tree.nodes[scope].id
   let closing = q.op == std.fs.CLOSE
   if closing && q.mode != 0 && q.mode != std.fs.SYNC && q.mode != std.fs.DISCARD then return std.fs.Reply { status = std.fs.Invalid }
   if q.op == std.fs.RECOVER then {
-    let saved = receipt q.request
-    if saved == 0 then return std.fs.Reply { status = std.fs.Missing }
+    let saved = receipt grant q.request
+    if saved == 0 || !tree.covers scope history[saved - 1].node then return std.fs.Reply { status = std.fs.Missing }
     return std.fs.Reply { info = history[saved - 1].info }
   }
-  var i = 0
-  while i < HANDLES {
-    if files[i].owner == owner && std.fs.same q.file files[i].token then break
-    i = i + 1
-  }
-  if i == HANDLES then {
+  let i = slot owner q.file
+  if i < 0 then {
     if closing && q.mode != std.fs.DISCARD then {
-      let saved = receipt q.request
+      let saved = receipt grant q.request
       if saved != 0 then {
         let past = history[saved - 1]
         if past.session == owner && std.fs.same q.file past.closed then {
@@ -239,8 +245,14 @@ fn handle owner int, q ref std.fs.Request -> std.fs.Reply = {
     return std.fs.Reply { status = std.fs.Stale }
   }
   let f = ref files[i]
+  if f.mode == std.fs.LIST then {
+    if q.op == std.fs.NEXT then return nextentry owner f
+    if !closing || q.mode != 0 then return std.fs.Reply { status = std.fs.Invalid }
+    f.owner = 0
+    return std.fs.Reply { }
+  }
   var info = std.fs.FileInfo { }
-  if f.base != 0 then info = history[f.base - 1].info
+  if f.node >= 0 then info = tree.infoat f.node f.generation
   if q.op == std.fs.INFO then return std.fs.Reply { info = info }
   if closing then {
     if f.mode == std.fs.READ && q.mode != 0 then return std.fs.Reply { status = std.fs.Invalid }
@@ -250,10 +262,18 @@ fn handle owner int, q ref std.fs.Request -> std.fs.Reply = {
     }
     if q.request.client == 0 || q.request.number == 0 then return std.fs.Reply { status = std.fs.Invalid }
     f.owner = 0
-    if receipt q.request != 0 then return std.fs.Reply { status = std.fs.Conflict }
-    return publish i owner q.request (q.mode == std.fs.SYNC)
+    if receipt grant q.request != 0 then return std.fs.Reply { status = std.fs.Conflict }
+    return publish i owner grant q.request (q.mode == std.fs.SYNC)
   }
-  if q.op == std.fs.MAP && f.mode == std.fs.READ then return mapped info
+  if (q.op == std.fs.GET || q.op == std.fs.MAP) && f.mode == std.fs.READ then {
+    if q.op == std.fs.MAP && !std.fs.hasblob info then return std.fs.Reply { status = std.fs.Missing }
+    if !f.verified && std.fs.hasblob info then {
+      let checked = blobs.pin info.blob
+      if checked.status != blobs.Ok then return std.fs.Reply { status = status checked.status }
+      f.verified = true
+    }
+    if q.op == std.fs.MAP then return mapped info
+  }
   if q.op != std.fs.GET && q.op != std.fs.PUT then return std.fs.Reply { status = std.fs.Invalid }
   if q.offset < 0 || q.count < 0 || q.count > std.fs.CHUNK then return std.fs.Reply { status = std.fs.Invalid }
   if q.op == std.fs.PUT then {
@@ -280,6 +300,11 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, done wchan
   var port = a
   var ready = mounted
   var info = std.fs.FileInfo { }
+  var scope = -1
+  if ready == std.fs.Ok && !port.payload then {
+    scope = tree.byid port.scope
+    if scope < 0 then ready = std.fs.Missing
+  }
   if ready == std.fs.Ok && port.payload then {
     let verified = blobs.pin port.blob
     ready = status verified.status
@@ -288,8 +313,15 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, done wchan
   if !port.acknowledge || send port.tx std.fs.Reply { status = ready } && ready == std.fs.Ok then for message in port.rx {
     var request = message
     var reply = std.fs.Reply { status = ready }
+    var prefix = buffer std.fs.PART byte
+    if request.op == std.fs.PATH_PREFIX then {
+      if request.path.len != std.fs.PART then break
+      for b in request.path { push prefix b }
+      if let tail = recv port.rx then request = tail else break
+      if request.op != std.fs.OPEN then break
+    }
     if port.payload && request.op != std.fs.MAP then reply.status = std.fs.Denied else if ready == std.fs.Ok then {
-      if port.payload then reply = mapped info else reply = handle owner request
+      if port.payload then reply = mapped info else reply = handle owner scope request prefix
     }
     if !send port.tx reply then break
   }
@@ -298,18 +330,14 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, done wchan
   0
 }
 
-fn main = {
-  let admin, boot = endpoint Mount
-  var m = try recv boot
-  var mounted = status (blobs.failure m.error)
+fn run m ref Mount, admission std.fs.Status = {
+  var mounted = admission
   filesystem = m.filesystem
   nextid = m.first
   lastid = m.last
   epoch = m.epoch
-  if let archive = m.archive then {
-    let r = recordmount archive
-    if r == 0 then mounted = restore () else mounted = status (blobs.failure r)
-  }
+  push tree.nodes tree.Node { id = 1 }
+  if mounted == std.fs.Ok then mounted = archive.restore ()
   if mounted != std.fs.Ok then print "fs: archive unavailable\n"
   var session = 0
   var workers = arr SESSIONS opt task int
@@ -339,4 +367,15 @@ fn main = {
       recv retired i => { workers[i] = None }
     }
   }
+}
+
+fn main = {
+  let admin, boot = endpoint Mount
+  var m = try recv boot
+  var mounted = status (blobs.failure m.error)
+  if let storage = m.archive then {
+    let r = recordmount storage
+    mounted = if r == 0 then std.fs.Ok else status (blobs.failure r)
+  }
+  run m mounted
 }

@@ -13,9 +13,15 @@ const INFO int = 4
 const CLOSE int = 5
 const MAP int = 6
 const RECOVER int = 7
+const LOOKUP int = 8
+const LIST int = 9
+const NEXT int = 10
+const PATH_PREFIX int = 11
+const PATH_MAX int = 4096
+const PART int = 2048
 const CHUNK int = 256
 
-type Status = enum u32 Ok#0 | Missing#1 | Invalid#2 | Conflict#3 | Full#4 | Stale#5 | Denied#6 | Damaged#7 | Offline#8 | Occupied#9 | Unavailable#10 | Busy#11
+type Status = enum u32 Ok#0 | Missing#1 | Invalid#2 | Conflict#3 | Full#4 | Stale#5 | Denied#6 | Damaged#7 | Offline#8 | Occupied#9 | Unavailable#10 | Busy#11 | End#12
 type RequestId = rec client u64, number u64
 type Epoch = arr 2 u64
 type Token = rec epoch Epoch, serial u64
@@ -38,7 +44,8 @@ type Request = rec
   count int,
   expected Token,
   request RequestId,
-  data arr CHUNK byte
+  data arr CHUNK byte,
+  path str
 
 type Reply = rec
   status Status,
@@ -56,29 +63,37 @@ type Attach = rec
   tx wchan Reply,
   payload bool,
   blob Digest,
-  acknowledge bool
+  acknowledge bool,
+  scope int
 
 type Root = rec tx wchan Attach
 
-fn connect root ref Root, payload bool, blob Digest -> Status, opt Session = {
+fn connect root ref Root, payload bool, blob Digest, scope int -> Status, opt Session = {
   let sendreq, requests = channel Request 1
   let answer, replies = channel Reply 1
-  if send root.tx Attach { requests, answer, payload, blob, true } then if let ready = recv replies then {
+  if send root.tx Attach { requests, answer, payload, blob, true, scope } then if let ready = recv replies then {
     if ready.status != Ok then return ready.status, None
     return Ok, Some Session { Some sendreq, Some replies, false }
   }
   return Offline, None
 }
 
-fn session root ref Root -> Status, opt Session = connect root false (arr 32 byte)
-fn pin root ref Root, blob Digest -> Status, opt Session = connect root true blob
+fn session root ref Root -> Status, opt Session = connect root false (arr 32 byte) 1
+
+-- Move the resulting private session to a client to grant just this subtree.
+fn subtree root ref Root, file int -> Status, opt Session = connect root false (arr 32 byte) file
+
+fn pin root ref Root, blob Digest -> Status, opt Session = connect root true blob 0
 
 -- Only one caller takes the endpoints. An ambiguous send or receive drops
 -- them and retires all handles, including any open whose reply was lost.
-fn call s ref Session, q Request -> Reply = {
+-- A path over PART bytes takes two frames because Garden messages hold
+-- 4000 bytes. Keep both channel ends for the whole exchange.
+fn exchange s ref Session, q Request, prefix str -> Reply = {
+  if q.op == PATH_PREFIX || prefix.len != 0 && (prefix.len != PART || q.op != OPEN) then return Reply { status = Invalid }
   if let tx = s.tx then if let rx = s.rx then {
     s.busy = true
-    if send tx q then if let reply = recv rx then {
+    if (prefix.len == 0 || send tx Request { op = PATH_PREFIX, path = prefix }) && send tx q then if let reply = recv rx then {
       s.tx = Some tx
       s.rx = Some rx
       s.busy = false
@@ -89,16 +104,30 @@ fn call s ref Session, q Request -> Reply = {
   Reply { status = (if s.busy then Busy else Offline) }
 }
 
+fn call s ref Session, q Request -> Reply = exchange s q ""
+
 type Result = rec status Status, file Token, info FileInfo
 
 fn result r Reply -> Result = Result { r.status, r.file, r.info }
 
-fn open s ref Session, name str, mode int, expected Token -> Result = {
-  if name.len > 255 then return Result { status = Invalid }
-  var q = Request { op = OPEN, mode = mode, expected = expected, count = name.len }
-  for i in 0..name.len { q.data[i] = name[i] }
-  result (call s q)
+-- A zero parent token selects this session's granted root.
+fn openat s ref Session, parent Token, path str, mode int, expected Token -> Result = {
+  if path.len < 1 || path.len > PATH_MAX then return Result { status = Invalid }
+  let split = if path.len > PART then PART else 0
+  let q = Request { op = OPEN, file = parent, mode = mode, expected = expected, path = path[split..path.len] }
+  result (exchange s q path[0..split])
 }
+
+fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
+fn lookup s ref Session, id int -> Result = result (call s Request { op = LOOKUP, offset = id })
+fn list s ref Session, parent Token -> Result = result (call s Request { op = LIST, file = parent })
+
+-- NEXT returns End or an entry's pinned read handle, FileInfo and exact name
+-- in data[0..count]. Close each entry and the iterator with close(..., 0).
+fn next s ref Session, iterator Token -> Reply = call s Request { op = NEXT, file = iterator }
+
+-- Bodyless ancestors have no descriptor. A sealed empty blob has a v1 descriptor.
+fn hasblob info FileInfo -> bool = info.descriptor[0] != 0
 
 fn read s ref Session, file Token, offset int, dest view byte -> Status, int = {
   let n = if dest.len < CHUNK then dest.len else CHUNK

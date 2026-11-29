@@ -469,13 +469,32 @@ use its own ledger provisioned with 2000–2999 while disconnected. Every
 restored or cloned disk consumes another grant. With no range, existing
 files can still be opened and replaced. An exhausted birth returns `Full`.
 
-The current service accepts one name component per open, eight concurrent
-sessions, sixteen live handles and 1,024 publications per filesystem. Each
+The namespace guest stages `art/shaders/gradient.wgsl` under a parent grant,
+discards and retries it, and reopens the published file by path and ID after
+reboot. It exercises subtree delegation, snapshot listing, bytewise ordering,
+path limits and a birth interval too small for a whole path. Two writable
+subtrees reuse a request ID and recover their own receipts after reboot.
+A separate disk starts with a fixed v1 publication. The guest replaces its
+contents through the root grant and verifies both receipts on remount.
+
+Use `std.fs.open` relative to a session's root, or `openat` relative to
+one of its read handles. A root holder can move a session from `subtree`
+to a client. Both path traversal and `lookup` by File ID stay within its
+grant. A write stages any absent ancestors. Close installs all their names
+together with the leaf. `hasblob` distinguishes a bodyless ancestor from
+a sealed empty file. `list` pins the current generation. Pass a zero token
+for the session's root. Each successful `next` returns the name bytes and
+a pinned entry handle. Close each entry and the iterator with flags zero.
+`End` marks the end of iteration. A full handle table leaves the cursor in place.
+
+The service supports eight concurrent sessions, sixteen live handles including
+list iterators, 4,096 files including the root and 1,024 publications per filesystem. Each
 writer has a 512 KiB limit. Reads and writes transfer at most 256 bytes per
 request and return a count. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
 and pass its revision at open. A competing publication makes close return
 `Conflict`. Use distinct nonzero (client, sequence) pairs for successful
-mutations. After reconnecting, `std.fs.recover` returns the exact saved
-revision for that pair. A read-only mapping contains zero padding to a page
-boundary. Its descriptor supplies the logical byte length.
+mutations under the same grant root. Reconnect under that root to recover
+the exact saved revision. The service selects the receipt namespace from
+the granted File ID when admitting the session. A read-only mapping contains
+zero padding to a page boundary. Its descriptor supplies the logical byte length.

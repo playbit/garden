@@ -18,12 +18,12 @@ def reserve(ledger, *args):
                                    text=True).strip()
 
 
-def boot(disk, grant, restart=False, program="fsclient"):
+def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin"):
     with tempfile.NamedTemporaryFile(dir=BUILD, prefix="fst", suffix=".console") as console:
         name = Path(console.name).stem
         sock = BUILD / (name + ".sock")
         words = f"fs=0 fsclient=1 {grant} first={3 if restart else 2}"
-        programs = f"/apps/fs.g.bin /tests/{program}.g.bin"
+        programs = f"{service} /tests/{program}.g.bin"
         if restart:
             words += " gateway=2 cells=9"
             programs += " /apps/gateway.bin"
@@ -129,7 +129,7 @@ def main():
         damaged = tmp / "damaged.img"
         shutil.copyfile(disk, damaged)
         with damaged.open("r+b") as file, mmap.mmap(file.fileno(), 0) as pages:
-            match = pages.find(b"GRDNFIL1" + struct.pack("<QQ", 17, 1))
+            match = pages.find(b"GRDNFIL2" + struct.pack("<QQ", 17, 1))
             assert match >= 0
             pages[match] ^= 1
         error = boot(damaged, "")
@@ -159,6 +159,24 @@ def main():
         again = boot(full, "", program="fsfull")
         assert "complete full-disk generation reopened " + revision[1] in again, again[-6000:]
         subprocess.run([BUILD / "storeverify", full], check=True)
+        namespace = tmp / "namespace.img"
+        with namespace.open("wb") as file:
+            file.truncate(256 << 20)
+        log = boot(namespace, reserve(a, "take", 40), program="fsnamespace")
+        assert "pinned sorted listing and path bounds verified" in log, log[-5000:]
+        log = boot(namespace, reserve(a, "take", 1), program="fsnamespace")
+        assert "exhausted range left no prefix" in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", namespace], check=True)
+        print("Garden fs: scoped paths, ID lookup and snapshot listing survived reboot")
+        legacy = tmp / "legacy.img"
+        with legacy.open("wb") as file:
+            file.truncate(256 << 20)
+        log = boot(legacy, "", program="fsupgrade", service="/tests/fslegacy.g.bin")
+        assert "v2 replaced v1" in log, log[-5000:]
+        log = boot(legacy, "", program="fsupgrade")
+        assert "v1 receipt and v2 replacement reopened" in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", legacy], check=True)
+        print("Garden fs: v1 receipt and v2 replacement survived remount")
         root_disk = tmp / "roots.img"
         with root_disk.open("wb") as file:
             file.truncate(256 << 20)

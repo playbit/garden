@@ -721,11 +721,11 @@ disks remain distinguishable even when their local counters coincide.
 The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
 of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
-Each publication child contains the following fixed fields and one name.
+Publications made through the permanent root grant use the following v2 layout.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
-| 0 | 8 | ASCII `GRDNFIL1` |
+| 0 | 8 | ASCII `GRDNFIL2` |
 | 8 | 16 | Request ID, two nonzero little-endian uint64 values (client, sequence) |
 | 24 | 16 | Filesystem ID |
 | 40 | 8 | Positive filesystem-local File ID, little-endian int64 |
@@ -733,11 +733,35 @@ Each publication child contains the following fixed fields and one name.
 | 64 | 8 | Publication generation, little-endian uint64. Together with the epoch this is the conditional revision token. |
 | 72 | 32 | Blob ID |
 | 104 | 64 | Canonical blob descriptor v1 |
-| 168 | 1–255 | One UTF-8 name component, length implied by the child length |
+| 168 | 8 | File ID of the existing parent, little-endian int64 |
+| 176 | 8 | First new File ID, little-endian int64, or zero for replacement |
+| 184 | 1–4096 | UTF-8 path suffix, length implied by the child length |
+
+Publications made through a proper subtree grant use `GRDNFIL3`. Bytes 8–183
+match v2. Offset 184 holds the granted subtree root's positive File ID as an
+eight-byte little-endian integer. The path starts at offset 192. On replay
+the grant must already cover the existing parent. V1 and v2 records carry
+no grant field and belong to the permanent root's receipt namespace.
+
+For a birth, every suffix component is new. Assign consecutive IDs from
+the first new ID through the leaf ID at offset 40. The intermediate files
+start without blobs. For a replacement, the suffix is the existing leaf's
+single name and its ID must match. Each child's binding and initial revision
+become visible with the whole publication. Admission checks component validity,
+parentage, ID counts, collisions and capacity before installing the group.
+
+The service also reads `GRDNFIL1` children. Bytes 8–167 have the same
+layout. The remainder is a single 1–255-byte name under root ID 1. Its first
+publication creates the recorded ID and later publications keep it. The service
+can replay mixed versions in publication order. An older service refuses a record version
+it cannot read.
 
 The service recovers consecutive generations to the first missing key. The
-last publication for a name supplies its binding. Every publication also
-retains the exact reply to its request ID, including earlier replacements.
+parent and exact component bytes select each binding. Its latest publication
+supplies its body. Every publication retains the exact reply keyed by the
+admitted grant's File ID and the caller's (client, sequence) pair. Distinct
+subtrees can publish the same pair and each recover their own revision
+after remount. Sessions attached to the same subtree share that namespace.
 A close checks the opening revision, streams the complete private edit into
 one sequential blob stage and verifies its seal before committing this record.
 Ordinary close queues both commits in order. SYNC close waits for durability. A recovered publication includes all preceding commits. A crash between them can retain an unreferenced blob.
@@ -748,7 +772,7 @@ to refer to the selected immutable revision.
 flowchart LR
     W[Writer's private offset buffer] --> C{Base still current?}
     C -->|yes| B[Seal and verify immutable blob]
-    B --> P[Commit binding and request ID in one record]
+    B --> P[Commit path births, leaf revision and request ID in one record]
     P --> R[Reply with saved FileInfo]
     C -->|no| F[Conflict]
 ```

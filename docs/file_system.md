@@ -7,7 +7,9 @@ Replacing the album's contents leaves those photos in place.
 This specification describes the G system cell `sys.fs`. The
 acceptance case is two people editing one filesystem offline, reconnecting,
 and seeing the same files, bytes and names, including work that raced with
-a deletion. The local service implements named files directly under one root, private offset writes, conditional publication, durable close receipts and immutable payload grants. Nested names and peer namespace integration are later steps. Garden already
+a deletion. The local service implements scoped paths and File ID lookup, listing at a
+pinned generation, private offset writes, conditional publication, durable
+close receipts and immutable payload grants. Garden already
 has mapped spaces, multi-space commits, ordered KV, tree sync, and a separate
 service for sharing source by hash. [Implementation plan](file_system_plan.md) ·
 [Local store](store.md) · [Blob background](blobs.md) · [Source sharing](sharing.md)

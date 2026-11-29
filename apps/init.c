@@ -1295,6 +1295,7 @@ static int64_t fs_payload_boot(int64_t root) {
     struct {
         int64_t rx, tx;
         uint8_t pinned, blob[32], pad[7];
+        int64_t scope;
     } attach = { .pinned = 1 };
     memcpy(attach.blob, fs_payload, sizeof fs_payload);
     int64_t caps[2] = {

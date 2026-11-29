@@ -63,7 +63,7 @@ the spec. Settle their byte encodings with the first persistence caller.
 | Next assignment (one owner per row) | Start when | Handoff to the next agent |
 | --- | --- | --- |
 | Local file service and G client (step 2) | Local seal, pin and read work | A G client can publish by close, recover the result of a lost reply and reopen the file after reboot. This owner integrates init, boot grants and the shared file protocol. |
-| Local namespace (step 3) | Atomic close works | Land scoped paths, File ID lookup and snapshot listing first. Then land move/delete, aliases and indexes with a rebuild check. A separate copy change can now exercise atomic deep and shallow copies and alias remapping. |
+| Local namespace (step 3) | Scoped lookup and listing work | Land move/delete, aliases and indexes with a rebuild check. A separate copy change can now exercise atomic deep and shallow copies and alias remapping. |
 | Source bindings and editor retry | Scoped file lookup and immutable pinning work | Land a reachable shader binding and a canonical digest/length fixture. Follow with conditional bulk rebind and the interrupted-save cases below. Own the source representation and working-tree publication. |
 | Asset slots and launch | The source owner supplies a checked shader and slot manifest fixture | Implement read-only startup slots and run the fixture through the SDK and in-instance paths. This can overlap editor retry. Coordinate init changes with the local service owner. |
 | Offline namespace integration and peer sync (steps 4–5) | Local grouped edits and the tested resolver both exist | Feed real local publications through the same resolver, then ship two-instance delivery, replay and crash recovery. Compare the complete visible trees and indexes after a partition. |
@@ -150,10 +150,12 @@ staging. Keep operation identities for mutation retries across a lost reply.
 
 ## 3. Implement the local namespace
 
+The [local service acceptance](running.md#local-file-service) covers scoped
+paths, File ID lookup and snapshot listing. Move and delete are next.
+
 Keep the authoritative edits in private filesystem storage. Give the
 general tree replicator no plaintext filesystem records to export.
-Add byte-preserving path parsing, parent/name and File ID lookup, snapshot
-listing, move, subtree copy and delete. Add `EDIT_INFO`, aliases, direct
+Add move, subtree copy and delete. Add `EDIT_INFO`, aliases, direct
 backlinks and inverse alias lookup keyed by the full `(fs_id, file_id)`.
 Expose the immediate reference when listing a named entry and the resolved
 reference on successful `info`. Keep derived keys local and publish
