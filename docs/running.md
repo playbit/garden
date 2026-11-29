@@ -10,6 +10,7 @@ milestone. [Development environment](project.md#9-dev-environment)
 |---|---|
 | Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make gnu-sed` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. |
 | Linux kernel | GNU make and sed, flex, bison, curl, shasum, hdiutil. The [kernel build script](../linux/build.sh) checks them, makes a case-sensitive volume and applies Garden's configuration and mapping interface. |
+| Garden in a browser tab | `gmake TARGET=web`, after one `gmake`. Node, and a Chromium with WebGPU and JSPI. unkernel itself is built once in a Lima VM (`brew install lima`) by [host/web/vm.sh](../host/web/vm.sh): its build is Linux only and outside the Makefile. [Web host](web.md) |
 | Host compiler and model tests | Apple's `xcrun clang` with ASan and UBSan. Homebrew LLVM cross-compiles the guest. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |

@@ -1,13 +1,13 @@
 # quic-go is only a host test peer. Each VM gets a caller with the host
 # socket and the public half of a fresh trust anchor compiled into it.
 QUIC_CASE ?= all
-QUIC_PROVIDER ?= _build/apps/quic.bin
+QUIC_PROVIDER ?= $(B)/apps/quic.bin
 QUIC_MAC ?=
 QUIC_HOST ?= $(shell ipconfig getifaddr en0)
 .PHONY: quic-echo quic-echo-client
 quic-echo:
-	go -C tests/quic/peer build -mod=readonly -o ../../../_build/quic-peer .
-	_build/quic-peer -host "$(QUIC_HOST)" -provider "$(QUIC_PROVIDER)" -case "$(QUIC_CASE)" -mac "$(QUIC_MAC)"
+	go -C tests/quic/peer build -mod=readonly -o ../../../$(B)/quic-peer .
+	$(B)/quic-peer -host "$(QUIC_HOST)" -provider "$(QUIC_PROVIDER)" -case "$(QUIC_CASE)" -mac "$(QUIC_MAC)"
 
 quic-echo-client: $(APP_OBJS) cell/cell.ld $(APP_LANG)
 	@if test -f "$(QUIC_TEST_DIR)/fixture.g"; then \

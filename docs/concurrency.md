@@ -250,14 +250,19 @@ device the account is signed in to.
 ## 7) Portability constraints
 
 - **ISA baseline.** aarch64 everywhere (Pi 5, Apple silicon VMs, Graviton or
-  Ampere hosted VMs) but feature sets differ: SVE, PAC, BTI, MTE. (LSE
-  atomics are ARMv8.1 and present on every target named.) Cells are
-  compiled for the Cortex-A76 feature set, ARMv8.2-A plus FP16, dot
-  product, RCpc, CRC32, LSE and the AES/SHA1/SHA2 extensions, the most
-  generous baseline that still includes the Pi 5 (docs/m1.md section 2.6),
-  as a compiler target. Linux exposes native CPU features to EL0. Code
-  using host-specific instructions cannot assume it will run on another
-  machine.
+  Ampere hosted VMs, a browser tab) but feature sets differ: SVE, PAC, BTI,
+  MTE. (LSE atomics are ARMv8.1 and present on every target named.) Cells
+  are compiled for their build target's feature set (Makefile, `TARGET`;
+  docs/m1.md section 2.6). The default target's is the Cortex-A76's,
+  ARMv8.2-A plus FP16, dot product, RCpc, CRC32, LSE and the AES/SHA1/SHA2
+  extensions, the most generous that still includes the Pi 5. The web
+  target's is less, ARMv8.0 with CRC32, LSE and AES/SHA1/SHA2, which is
+  what its emulated CPU has. Linux exposes native CPU features to EL0. A
+  binary says what it was compiled for in a word of its header
+  (cell/sys.h, `SYS_BINARY_ISA`), and `sv` refuses to start one on a host
+  that lacks any of it. So a binary moves between hosts that have its
+  target's feature set, and one that is to run on every host is built for
+  the least target.
 - **Page size.** Dirt is per 2 MiB block on every host (docs/m2.md 3), so
   the snapshot format is independent of Linux page size. The current
   cell backend uses 4 KiB pages for data stack grants.
@@ -271,7 +276,7 @@ device the account is signed in to.
 | Milestone | Obligation |
 |---|---|
 | M0 | None. Reading `CNTVCT_EL0` in the benchmark is fine. |
-| M1 | Compile for the common instruction baseline. Resource capabilities name Garden objects. |
+| M1 | Compile for the build target's instruction baseline, and say it in the binary. Resource capabilities name Garden objects. |
 | M2 | A cell's RAM is a space. Snapshot and commit are one code path. Spaces are raw bytes; the structured flag comes with the schema. Open since a cell's RAM may pass 1 GiB (cell/sys.h, `SYS_CELL_RAM_SIZE`): the snapshot is of RAM's first GiB and does not take a cell that went past it, and a space holds 4 GiB at the most, so a larger cell is not a space until a space can be as large ([m2.md](m2.md) 5). |
 | M3 | One execution thread per cell. The completion queue is written while a cell can be running, with release/acquire ordering. Supervisor scheduling state belongs to the backend. |
 | M4 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. The compositor is a cell. |

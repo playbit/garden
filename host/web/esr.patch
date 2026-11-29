@@ -1,0 +1,107 @@
+diff --git a/arch/wasm/include/asm/processor.h b/arch/wasm/include/asm/processor.h
+index 7898bac74..8d1bf4eaf 100644
+--- a/arch/wasm/include/asm/processor.h
++++ b/arch/wasm/include/asm/processor.h
+@@ -54,6 +54,11 @@ struct thread_struct {
+ 	int (*park_fn)(void *);	/* kernel thread: re-enters its loop */
+ 	void *park_arg;
+ 	int park_state;		/* KW_PARK_* (asm/park.h) */
++	/*
++	 * The syndrome of the last user fault, as arm64's thread.fault_code:
++	 * what a signal frame's ESR record reports (signal.c). 0: no record.
++	 */
++	unsigned long fault_code;
+ #ifdef CONFIG_SMP
+ 	/* The CPU whose host thread holds the task's wasm stack (process.c). */
+ 	int stack_cpu;
+diff --git a/arch/wasm/kernel/signal.c b/arch/wasm/kernel/signal.c
+index 040dd1c65..76ec64a2e 100644
+--- a/arch/wasm/kernel/signal.c
++++ b/arch/wasm/kernel/signal.c
+@@ -204,6 +204,16 @@ static int setup_sigframe(struct rt_sigframe __user *sf, struct pt_regs *regs,
+ 	err |= __put_user(regs->user.fpcr, &fpsimd->fpcr);
+ 	err |= __copy_to_user(fpsimd->vregs, regs->user.v, sizeof(regs->user.v));
+ 
++	/* As arm64's setup_sigframe(): an ESR record after a fault (fault.c). */
++	if (current->thread.fault_code) {
++		struct esr_context __user *esr = (struct esr_context __user *)end;
++
++		err |= __put_user(ESR_MAGIC, &esr->head.magic);
++		err |= __put_user(sizeof(*esr), &esr->head.size);
++		err |= __put_user(current->thread.fault_code, &esr->esr);
++		end = (struct _aarch64_ctx __user *)(esr + 1);
++	}
++
+ 	err |= __put_user(0, &end->magic);
+ 	err |= __put_user(0, &end->size);
+ 
+diff --git a/arch/wasm/kernel/traps.c b/arch/wasm/kernel/traps.c
+index 525dacb6d..be480f923 100644
+--- a/arch/wasm/kernel/traps.c
++++ b/arch/wasm/kernel/traps.c
+@@ -95,6 +95,20 @@ static void do_user_trap(struct pt_regs *regs, int signo, int code,
+ 				    current->comm, task_pid_nr(current), signo,
+ 				    regs->user.pc, addr,
+ 				    (unsigned long long)wasm_kw_cpu->ev.insn);
++	/*
++	 * As arm64_notify_die(). kwemu has one event for a misaligned PC and
++	 * a misaligned access (kw_emu.h, KW_EV_MISALIGNED), and the PC says
++	 * which: one that is no multiple of four is a PC alignment fault
++	 * (Arm ARM, ESR_ELx: EC 0x22), any other a data abort with the status
++	 * code 0x21. An undefined instruction has no syndrome, and a
++	 * breakpoint keeps the last one (arch/arm64/kernel/debug-monitors.c).
++	 */
++	if (signo == SIGBUS && (regs->user.pc & 3))
++		current->thread.fault_code = 0x22UL << 26 | 1UL << 25;
++	else if (signo == SIGBUS)
++		current->thread.fault_code = 0x24UL << 26 | 1UL << 25 | 0x21;
++	else if (signo == SIGILL)
++		current->thread.fault_code = 0;
+ 	force_sig_fault(signo, code, (void __user *)addr);
+ 	local_irq_disable();
+ 	irqentry_exit_to_user_mode(regs);
+diff --git a/arch/wasm/mm/fault.c b/arch/wasm/mm/fault.c
+index 50f9d5498..074631184 100644
+--- a/arch/wasm/mm/fault.c
++++ b/arch/wasm/mm/fault.c
+@@ -170,6 +170,24 @@ static vm_fault_t kw_handle_fault(struct pt_regs *regs, unsigned long addr,
+ 	return fault & VM_FAULT_ERROR;
+ }
+ 
++/*
++ * kwemu reports a fault's access, not a syndrome. Give the signal the one
++ * arm64 would (Arm ARM, ESR_ELx): EC 0x24, a data abort from a lower EL, or
++ * 0x20, an instruction abort; IL; WnR for a write; and the status code of a
++ * translation (0x07) or a permission (0x0f) fault at level 3. A handler
++ * reads it in the frame's ESR record (signal.c), as on arm64.
++ */
++static void kw_set_fault_code(unsigned int access, int code)
++{
++	unsigned long esr = (access == KW_ACCESS_EXEC ? 0x20UL : 0x24UL) << 26;
++
++	esr |= 1UL << 25;
++	if (access == KW_ACCESS_WRITE)
++		esr |= 1UL << 6;
++	esr |= code == SEGV_ACCERR ? 0x0f : 0x07;
++	current->thread.fault_code = esr;
++}
++
+ void do_user_page_fault(struct pt_regs *regs, unsigned long addr,
+ 			unsigned int access)
+ {
+@@ -181,6 +199,7 @@ void do_user_page_fault(struct pt_regs *regs, unsigned long addr,
+ 		return;
+ 
+ 	if (addr >= TASK_SIZE) {
++		kw_set_fault_code(access, SEGV_MAPERR);
+ 		force_sig_fault(SIGSEGV, SEGV_MAPERR, (void __user *)addr);
+ 		return;
+ 	}
+@@ -189,6 +208,7 @@ void do_user_page_fault(struct pt_regs *regs, unsigned long addr,
+ 	if (likely(!fault))
+ 		return;
+ 
++	kw_set_fault_code(access, code);
+ 	if (fault & VM_FAULT_OOM)
+ 		pagefault_out_of_memory();
+ 	else if (fault & (VM_FAULT_SIGBUS | VM_FAULT_HWPOISON |

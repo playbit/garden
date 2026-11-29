@@ -1,7 +1,7 @@
 # The two upstream source archives are inputs to the temporary transport cell.
 # Stamps include the digest so changing the pin always verifies a new tree.
 QUIC_DEPS := _build/deps/quic
-QUIC_OBJ := _build/obj/quic
+QUIC_OBJ := $(B)/obj/quic
 NGTCP2_VERSION := 1.26.0
 NGTCP2 := $(QUIC_DEPS)/ngtcp2-$(NGTCP2_VERSION)
 NGTCP2_SHA := bbaa61613f9e79619075f1ce5347f7aa008fd4ee4ffd6964afba4a48ec1dd689
@@ -67,9 +67,9 @@ $(QUIC_OBJ)/port.o: deps/quic/port.c $(WOLFSSL_READY) deps/quic/build.mk Makefil
 
 # lang's freestanding string and formatting functions already serve the
 # source cell. Section GC links only those the transport uses.
-QUIC_OBJS := $(NGTCP2_OBJS) $(WOLFSSL_OBJS) $(QUIC_OBJ)/port.o _build/obj/cell-lang/libc.o
-_build/obj/apps/quic.o: private CELL_FLAGS += $(QUIC_INCLUDE) -I$(NGTCP2)/lib
-_build/obj/apps/quic.o: $(NGTCP2_READY) $(WOLFSSL_READY) $(QUIC_VERSION_H) deps/quic/build.mk
-_build/elf_app/apps/quic.elf: $(QUIC_OBJS)
-_build/elf_app/apps/quic.elf: private APP_MORE := $(QUIC_OBJS)
+QUIC_OBJS := $(NGTCP2_OBJS) $(WOLFSSL_OBJS) $(QUIC_OBJ)/port.o $(B)/obj/cell-lang/libc.o
+$(B)/obj/apps/quic.o: private CELL_FLAGS += $(QUIC_INCLUDE) -I$(NGTCP2)/lib
+$(B)/obj/apps/quic.o: $(NGTCP2_READY) $(WOLFSSL_READY) $(QUIC_VERSION_H) deps/quic/build.mk
+$(B)/elf_app/apps/quic.elf: $(QUIC_OBJS)
+$(B)/elf_app/apps/quic.elf: private APP_MORE := $(QUIC_OBJS)
 -include $(QUIC_OBJS:.o=.d)

@@ -21,6 +21,13 @@ _start:
   .error "binary fault entry offset"
   .endif
   b cell_handle_fault
+  .if (. - _start) != SYS_BINARY_ISA
+  .error "binary ISA word offset"
+  .endif
+#ifndef CELL_ISA
+#error "CELL_ISA: the AT_HWCAP bits of the target's -march (Makefile)"
+#endif
+  .word CELL_ISA
 1:
   mov x19, x0
   mov x1, #SYS_STACK_TOP

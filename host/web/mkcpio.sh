@@ -1,0 +1,42 @@
+#!/bin/sh
+# host/web/mkcpio.sh, on the Mac: _build/web/garden.cpio, the initramfs the
+# web host boots, from what `gmake TARGET=web` built in _build/web (the
+# Makefile runs this). sv as /init, the launcher, and every cell at the path
+# a run from the share gives it under vzrun, /garden/_build/..., so a cell's
+# name and with it its heap and store are the same on both hosts.
+set -eu
+cd "$(dirname "$0")/../.."
+b=${GARDEN_BUILD:-_build/web}
+gen=_build/linux/gen_init_cpio
+for f in "$b/sv" "$b/cell-launcher"; do
+  [ -x "$f" ] || { echo "$0: no $f (gmake TARGET=web)" >&2; exit 1; }
+done
+[ -x "$gen" ] || { echo "$0: no $gen, the kernel build's (gmake once, for the macos target)" >&2; exit 1; }
+# Every binary of the build: the tests, the system's cells, and the programs
+# tools/build-app.sh builds by name, programs/<namespace>/..., each under
+# the directories of its path. A directory the build has not made is none.
+roots=
+for d in tests apps programs; do
+  if [ -d "$b/$d" ]; then roots="$roots $d"; fi
+done
+bins=$(cd "$b" && find $roots -name '*.bin' -type f | LC_ALL=C sort)
+dirs=$(for bin in $bins; do
+  d=${bin%/*}
+  while :; do
+    echo "$d"
+    case $d in (*/*) d=${d%/*} ;; (*) break ;; esac
+  done
+done | LC_ALL=C sort -u)
+{
+  echo "dir /dev 0755 0 0"
+  echo "nod /dev/console 0600 0 0 c 5 1"
+  echo "dir /garden 0755 0 0"
+  echo "dir /garden/_build 0755 0 0"
+  echo "dir /proc 0755 0 0"
+  echo "file /cell $b/cell-launcher 0755 0 0"
+  echo "file /init $b/sv 0755 0 0"
+  for d in $dirs; do echo "dir /garden/_build/$d 0755 0 0"; done
+  for bin in $bins; do echo "file /garden/_build/$bin $b/$bin 0644 0 0"; done
+} > "$b/garden.list"
+"$gen" "$b/garden.list" > "$b/garden.cpio"
+ls -l "$b/garden.cpio"

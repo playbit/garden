@@ -2607,8 +2607,9 @@ static void boot_root_cells(const char** envp) {
     uint32_t blocks = cell_binary_blocks(binary, size, &flags);
     if (blocks == 0) {
         sv_die(
-            "the root's init has an invalid RAM word (SYS_BINARY_RAM) or a namespace declaration "
-            "invalid for a direct start (SYS_BINARY_FLAGS); stage a root from a build that fits");
+            "the root's init has an invalid RAM word (SYS_BINARY_RAM), a namespace declaration "
+            "invalid for a direct start (SYS_BINARY_FLAGS) or an ISA word this host does not "
+            "meet (SYS_BINARY_ISA); stage a root from a build that fits");
     }
     boot_memory(root_init_name, size, blocks);
     int64_t r = cell_prepare(
@@ -2762,7 +2763,10 @@ static void init_start(uint64_t argc, const char** envp) {
     mount_share(envp);
     mount_dev();
     mount_proc();
-    store_open("/dev/vda", auxv_get(envp, LINUX_AT_HWCAP)); /* the disk vzrun attaches */
+    /* The disk vzrun attaches, or the one store=<path> names on a host
+     * whose disk is another device (unkernel's kwblk, /dev/wda). */
+    const char* disk = env_value(envp, "store=");
+    store_open(disk != NULL ? disk : "/dev/vda", auxv_get(envp, LINUX_AT_HWCAP));
     if (argc == 1) {
         boot_root_choose(); /* a root of the boot space, or the power off */
     }
@@ -2792,6 +2796,10 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     const char** envp = argv + argc + 1; /* after argv's NULL */
     is_init = linux_getpid() == 1;
     sv_lock(); /* through the setup: the store and the tables are made under it */
+    /* What a binary's machine code needs of the CPU is its own word, held
+     * to the host's at every start (cell/sys.h, SYS_BINARY_ISA): a build
+     * target compiles its cells for its host, and one sv serves them all. */
+    cell_host_isa(auxv_get(envp, LINUX_AT_HWCAP));
     if (is_init) {
         init_start(argc, envp);
     }
@@ -2805,14 +2813,6 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         sv_die(
             "more binaries than a line has: SYS_BOOT_BINARIES_MAX and init, or one more without");
     }
-    /* Linux arm64 UAPI asm/hwcap.h. Garden binaries target armv8.2-a
-     * with FP16, dot product, RCpc and crypto (Makefile, CELL_TARGET). */
-    const uint64_t hwcap = auxv_get(envp, LINUX_AT_HWCAP);
-    const uint64_t required =
-        (1u << 0) | (1u << 1) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) | (1u << 7)
-        | (1u << 8) | (1u << 9) | (1u << 10) | (1u << 15) | (1u << 20);
-    if ((hwcap & required) != required)
-        sv_die("host lacks the Garden arm64 ISA baseline");
     if (vm_init() < 0 || objects_init() < 0 || cap_tables_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }

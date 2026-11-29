@@ -78,7 +78,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 lang=_build/lang
-OUT=_build/lang-test
+OUT=${GARDEN_BUILD:-_build}/lang-test
 : "${CELL_CC:?lang/test.sh: CELL_CC is the cell compiler and its flags (run make)}"
 mkdir -p "$OUT"
 : > "$OUT/objects"

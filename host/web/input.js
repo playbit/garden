@@ -1,0 +1,204 @@
+// host/web/input.js: the window's keyboard and pointer, for sv
+// (docs/vzrun.md 1; sv/input.c). What vzrun's view sends on the input
+// port the page sends on the same port, a vsock stream here (sv/port.c):
+// records of evdev's shape without its time, 8 bytes each, type, code and
+// value as <linux/input.h> numbers them, a report ended by EV_SYN. sv
+// looks for the port when its line has window=1.
+import { PORT_VSOCK } from "./gpu.js";
+
+const PORT_INPUT = 0;
+const [EV_SYN, EV_KEY, EV_REL, EV_ABS] = [0, 1, 2, 3];
+const [ABS_X, ABS_Y] = [0, 1];
+const [REL_HWHEEL, REL_WHEEL] = [6, 8];
+const BTN = [0x110, 0x111, 0x112]; // bits 0, 1, 2 of a pointer event's `buttons`: BTN_LEFT, BTN_RIGHT, BTN_MIDDLE
+const KEY_META = [125, 126]; // KEY_LEFTMETA, KEY_RIGHTMETA
+// Control, Shift, Alt and Meta, left and right, and Caps Lock.
+const KEY_MODIFIERS = [29, 97, 42, 54, 56, 100, 125, 126, 58];
+const AXIS_MAX = 32767;
+
+// KeyboardEvent.code, a key's place whatever the layout, to KEY_*
+// (linux/input-event-codes.h), as vzrun's table has the US layout's keys.
+const KEYS = {
+	Escape: 1, Digit1: 2, Digit2: 3, Digit3: 4, Digit4: 5, Digit5: 6, Digit6: 7, Digit7: 8,
+	Digit8: 9, Digit9: 10, Digit0: 11, Minus: 12, Equal: 13, Backspace: 14, Tab: 15,
+	KeyQ: 16, KeyW: 17, KeyE: 18, KeyR: 19, KeyT: 20, KeyY: 21, KeyU: 22, KeyI: 23, KeyO: 24,
+	KeyP: 25, BracketLeft: 26, BracketRight: 27, Enter: 28, ControlLeft: 29,
+	KeyA: 30, KeyS: 31, KeyD: 32, KeyF: 33, KeyG: 34, KeyH: 35, KeyJ: 36, KeyK: 37, KeyL: 38,
+	Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42, Backslash: 43,
+	KeyZ: 44, KeyX: 45, KeyC: 46, KeyV: 47, KeyB: 48, KeyN: 49, KeyM: 50,
+	Comma: 51, Period: 52, Slash: 53, ShiftRight: 54, AltLeft: 56, Space: 57, CapsLock: 58,
+	F1: 59, F2: 60, F3: 61, F4: 62, F5: 63, F6: 64, F7: 65, F8: 66, F9: 67, F10: 68,
+	F11: 87, F12: 88, ControlRight: 97, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104,
+	ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110,
+	Delete: 111, MetaLeft: 125, MetaRight: 126,
+};
+
+export class InputHost {
+	#canvas;
+	#writer = null;
+	#down = new Set(); // the keys the guest has down
+	#chord = new Set(); // those of them pressed while a Meta key was held
+	#buttons = 0; // the buttons the guest has down, as a pointer event's `buttons`
+	#pressed = false; // a press began on the canvas and a button, any one, is still down
+	#presser = 0; // the pointerId of that press: sv has one pointer
+	#wheel = [0, 0]; // what is less than a pixel, kept for the next event
+
+	constructor({ vm, canvas }) {
+		this.#canvas = canvas;
+		vm.vsock.listen(PORT_VSOCK + PORT_INPUT, (conn) => {
+			this.#writer = conn.writable.getWriter();
+		});
+		canvas.tabIndex = 0;
+		canvas.style.outline = "none";
+		canvas.style.touchAction = "none";
+		canvas.addEventListener("pointermove", (e) => this.#pointer(e, e.buttons));
+		canvas.addEventListener("pointerdown", (e) => {
+			this.#pointer(e, e.buttons);
+			canvas.focus({ preventScroll: true }); // a scroll would move the canvas under the press
+			canvas.setPointerCapture(e.pointerId);
+		});
+		canvas.addEventListener("pointerup", (e) => this.#pointer(e, e.buttons));
+		canvas.addEventListener("pointercancel", (e) => this.#pointer(e, 0));
+		canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+		canvas.addEventListener("wheel", (e) => this.#scroll(e), { passive: false });
+		canvas.addEventListener("keydown", (e) => this.#key(e, e.repeat ? 2 : 1));
+		canvas.addEventListener("keyup", (e) => this.#key(e, 0));
+		// What is held goes up for the guest when the canvas loses the
+		// keyboard: the releases go elsewhere.
+		canvas.addEventListener("blur", () => {
+			const up = [...this.#down].map((code) => [EV_KEY, code, 0]);
+			this.#down.clear();
+			this.#chord.clear();
+			for (let bit = 0; bit < BTN.length; bit++) {
+				if (this.#buttons & (1 << bit)) {
+					up.push([EV_KEY, BTN[bit], 0]);
+				}
+			}
+			this.#buttons = 0;
+			this.#pressed = false;
+			if (up.length !== 0) {
+				this.#report(up);
+			}
+		});
+	}
+
+	// The pointer on the axis, 0 to 32767 across the canvas.
+	#at(e) {
+		const box = this.#canvas.getBoundingClientRect();
+		const axis = (v, size) => Math.max(0, Math.min(AXIS_MAX, Math.round((v / Math.max(1, size - 1)) * AXIS_MAX)));
+		return [
+			[EV_ABS, ABS_X, axis(e.clientX - box.left, box.width)],
+			[EV_ABS, ABS_Y, axis(e.clientY - box.top, box.height)],
+		];
+	}
+
+	// Where the pointer is, and each button whose state is not the guest's.
+	// A pointer event says every button's state, and that is what is read:
+	// a second button pressed while one is held comes as a move, with no
+	// down or up of its own. A press counts when it is the canvas's: from
+	// a pointerdown on it until no button is down, whichever buttons those
+	// are. A button that went down elsewhere and is dragged across the
+	// canvas is not, and nor is one pressed on the canvas while that one is
+	// still held: it comes as a move, and no pointerdown says it began here.
+	// The input port has one pointer, so while a press lasts it is the
+	// pointer that pressed and no other: a second finger put down and
+	// lifted during a drag would otherwise say the button up and end it.
+	#pointer(e, buttons) {
+		if (this.#pressed && e.pointerId !== this.#presser) {
+			return;
+		}
+		const records = this.#at(e);
+		if (e.type === "pointerdown") {
+			this.#pressed = true;
+			this.#presser = e.pointerId;
+		}
+		for (let bit = 0; bit < BTN.length; bit++) {
+			const mask = 1 << bit;
+			if (buttons & mask & ~this.#buttons && this.#pressed) {
+				records.push([EV_KEY, BTN[bit], 1]);
+				this.#buttons |= mask;
+			} else if (this.#buttons & mask & ~buttons) {
+				records.push([EV_KEY, BTN[bit], 0]);
+				this.#buttons &= ~mask;
+			}
+		}
+		if (buttons === 0) {
+			this.#pressed = false;
+		}
+		this.#report(records);
+	}
+
+	// The distance the content is to move, in the screen's pixels, on both
+	// axes as vzrun's view sends it (host/macos/main.swift): the opposite of
+	// the browser's delta, which is how far the view is to move over the
+	// content. A delta in lines is 40 CSS pixels a line, sv's notch
+	// (sv/input.c), and one in pages the canvas's height; the screen's
+	// pixels to a CSS pixel are the surface's (host/web/gpu.js, Surface.now).
+	#scroll(e) {
+		e.preventDefault();
+		const scale = globalThis.devicePixelRatio || 1;
+		const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? this.#canvas.clientHeight : 1;
+		const records = [];
+		[-e.deltaX, -e.deltaY].forEach((delta, i) => {
+			this.#wheel[i] += delta * unit * scale;
+			const whole = Math.trunc(this.#wheel[i]);
+			this.#wheel[i] -= whole;
+			if (whole !== 0) {
+				records.push([EV_REL, i === 0 ? REL_HWHEEL : REL_WHEEL, whole]);
+			}
+		});
+		if (records.length !== 0) {
+			this.#report(records);
+		}
+	}
+
+	#key(e, value) {
+		const code = KEYS[e.code];
+		if (code === undefined) {
+			return; // a key the table lacks is dropped
+		}
+		e.preventDefault();
+		if (value === 0 && !this.#down.has(code)) {
+			return; // a release only of what the guest has down
+		}
+		if (value === 2 && !this.#down.has(code)) {
+			value = 1; // a repeat of a key the guest has up, as after its chord's release: a press
+		}
+		const records = [[EV_KEY, code, value]];
+		if (value === 0) {
+			this.#down.delete(code);
+			this.#chord.delete(code);
+		} else {
+			this.#down.add(code);
+			// A modifier's own release does come while Command is held.
+			if (e.metaKey && !KEY_MODIFIERS.includes(code)) {
+				this.#chord.add(code);
+			}
+		}
+		// A browser on a Mac sends no keyup for a key released while Command
+		// is held, as AppKit sends a window none (docs/vzrun.md 1): when the
+		// last Command goes up, the keys of its chords go up for the guest.
+		if (value === 0 && KEY_META.includes(code) && !KEY_META.some((k) => this.#down.has(k))) {
+			for (const held of this.#chord) {
+				this.#down.delete(held);
+				records.push([EV_KEY, held, 0]);
+			}
+			this.#chord.clear();
+		}
+		this.#report(records);
+	}
+
+	#report(records) {
+		if (this.#writer === null) {
+			return;
+		}
+		const bytes = new DataView(new ArrayBuffer(8 * (records.length + 1)));
+		records.forEach(([type, code, value], i) => {
+			bytes.setUint16(8 * i, type, true);
+			bytes.setUint16(8 * i + 2, code, true);
+			bytes.setInt32(8 * i + 4, value, true);
+		});
+		bytes.setUint16(8 * records.length, EV_SYN, true); // SYN_REPORT, 0
+		this.#writer.write(new Uint8Array(bytes.buffer)).catch(() => {});
+	}
+}

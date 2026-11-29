@@ -66,6 +66,54 @@ static void interest(struct port* p) {
         sv_watch_set(p->fd, events);
 }
 
+/* Linux UAPI asm-generic/unistd.h, linux/socket.h and linux/vm_sockets.h.
+ * A host without the console device serves the ports as vsock streams:
+ * port k is its port PORT_VSOCK + k (host/web, on unkernel in a browser).
+ * Garden's own kernel has no vsock, and the socket is refused there. */
+#define NR_SOCKET       198
+#define NR_CONNECT      203
+#define NR_SHUTDOWN     210
+#define NR_FCNTL        25
+#define AF_VSOCK        40
+#define SOCK_STREAM     1
+#define VMADDR_CID_HOST 2
+#define PORT_VSOCK      7000
+struct sockaddr_vm {
+    uint16_t family;
+    uint16_t reserved;
+    uint32_t port;
+    uint32_t cid;
+    uint8_t  flags;
+    uint8_t  zero[3];
+};
+_Static_assert(sizeof(struct sockaddr_vm) == 16, "Linux sockaddr_vm");
+
+/* Port k as a stream to the host: the descriptor, nonblocking as a node's
+ * is, or -1 when the kernel has no vsock or the host does not listen. A
+ * port opened to read only is a stream whose sending side is shut. */
+static int64_t vsock_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]) {
+    int64_t fd = linux_call6(NR_SOCKET, AF_VSOCK, SOCK_STREAM | LINUX_O_CLOEXEC, 0, 0, 0, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    const struct sockaddr_vm to = {
+        .family = AF_VSOCK, .port = PORT_VSOCK + k, .cid = VMADDR_CID_HOST
+    };
+    if (linux_call6(NR_CONNECT, fd, (intptr_t)&to, sizeof to, 0, 0, 0) < 0
+        || linux_call6(NR_FCNTL, fd, 4 /* F_SETFL */, LINUX_O_NONBLOCK, 0, 0, 0) < 0
+        || (access == LINUX_O_RDONLY
+            && linux_call6(NR_SHUTDOWN, fd, 1 /* SHUT_WR */, 0, 0, 0, 0) < 0))
+    {
+        if (linux_close(fd) < 0) {
+            sv_die("port: cannot close a vsock socket");
+        }
+        return -1;
+    }
+    memcpy(path, "/dev/vsock0p0", PORT_NODE_SIZE);
+    path[PORT_NODE_SIZE - 2] = (char)('0' + k);
+    return fd;
+}
+
 int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]) {
     if (k > 9) {
         sv_die("bug: a console port past 9");
@@ -83,7 +131,7 @@ int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]) {
         }
         return r;
     }
-    return -1;
+    return vsock_open(k, access, path);
 }
 
 /* The runner declared this device. Linux announces its node and connects the

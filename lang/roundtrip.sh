@@ -11,7 +11,7 @@ set -eu
 cd "$(dirname "$0")/.."
 lang=_build/lang
 TREE=${1:?lang/roundtrip.sh: the tree, src}
-OUT=_build/roundtrip
+OUT=${GARDEN_BUILD:-_build}/roundtrip
 rm -rf "$OUT"
 mkdir -p "$OUT"
 

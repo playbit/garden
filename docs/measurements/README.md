@@ -59,6 +59,7 @@ remain measurements of the backend named in their entry.
 | **The ring** | | | |
 | a synchronous round trip, `tests/hello` | 22.04 µs, median of 82 boots (21.50 to 23.37) | 2026-11-27 | [huge-pages-off](huge-pages-off.md) |
 | a batched op | 26 ns, median of 82 boots (25 to 30) | 2026-11-27 | [huge-pages-off](huge-pages-off.md) |
+| the same two in a browser tab (docs/web.md), by the browser host's clock | 8.82 to 9.53 µs and 108 to 121 ns, three runs in headless Chromium 149 | 2026-11-28 | [web-host](web-host.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |
 | a first store to a closed space window, per block, 32 after a commit | 82.71 µs median (77.76–86.46) | 2026-11-20 | [EL0 cells](el0-cells.md) |

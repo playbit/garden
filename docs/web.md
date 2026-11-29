@@ -1,0 +1,106 @@
+# The web host
+
+Garden runs in a browser tab. The host is [unkernel](https://github.com/pithings/unkernel):
+Linux compiled to WebAssembly, with a CPU emulator that runs aarch64
+user space. `sv`, the launcher and the cells are the same sources as
+under vzrun, built for the `web` target. The page is the host's other
+half, as vzrun is on the Mac: it serves the GPU ring with the browser's
+WebGPU, gives the canvas as the surface, and sends the keyboard and the
+pointer.
+
+```mermaid
+flowchart LR
+  subgraph tab["a browser tab"]
+    subgraph wasm["unkernel: Linux as WebAssembly"]
+      sv["sv (PID 1)"] --- cells["cells, emulated aarch64 EL0"]
+    end
+    page["the page: host/web<br/>gpu.js, wire.js, input.js"]
+    cells -- "GPU ring, shared pages (kwshm)" --- page
+    sv -- "ports, vsock streams" --- page
+    page --> gpu["WebGPU, the canvas"]
+  end
+```
+
+## Building and running
+
+The kernel and the emulator are built once, in a Linux VM, by the
+scripts under `host/web` ([vm.sh](../host/web/vm.sh) has the steps and
+what each needs). Garden's side is the Makefile's:
+
+```sh
+gmake                # once: the kernel build's cpio writer
+gmake TARGET=web     # sv, the launcher, the cells, _build/web/garden.cpio
+node host/web/serve.mjs 8099 host/web _build/web/site _build/web
+```
+
+Then, in a browser with WebGPU and JSPI:
+
+```
+http://localhost:8099/?run=hello
+http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu,apps/clipboard.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4&display=1280x800
+```
+
+`run` names the binaries of the line, `words` are `sv`'s, and `display`
+makes the canvas. [cdp-run.mjs](../host/web/cdp-run.mjs) drives a
+headless Chromium through the same URLs and prints the console.
+
+One app for the web target is `GARDEN_BUILD=_build/web tools/build-app.sh <app>`,
+then `host/web/mkcpio.sh`, which packs every binary under `_build/web`'s
+`tests`, `apps` and `programs`. A program of a namespace of one's own is
+then `run=programs/<namespace>/<name>.g`.
+
+## The target
+
+`TARGET=web` builds in `_build/web`, beside the default target's
+`_build`, so one checkout holds both. Its cells are compiled for
+ARMv8.0 with crypto, CRC32 and LSE, which is what unkernel's CPU runs;
+the Mac's are compiled for more (docs/m1.md 2.6), and `sv` here refuses
+to start one of those: a binary says what it needs of the CPU
+(cell/sys.h, `SYS_BINARY_ISA`). A binary is named by
+the hash of its bytes, so the two targets' binaries of one program are
+two binaries. A build's identity for the build port is the hash of the
+SDK it was made with, the compiler's flags among it
+(host/macos/buildport.swift), and that is the key a cache of compiled
+code has to carry beside the program's hash: none is kept yet.
+
+## What sv does on this host
+
+`sv` is one program for every host and finds what a host offers when it
+runs.
+
+- **Ports.** Where no console port of a number exists, the port is a
+  vsock stream to the host's port 7000 plus that number (sv/port.c).
+- **The GPU ring.** Where the kernel has `/dev/kwshm`, `sv` exports the
+  ring's pages through it and names the export on the ring port
+  (`GPU_RING_EXPORT`, cell/gpu.h); the kernel pins them. Under vzrun the
+  ring is three huge pages named by address (docs/m7.md 3).
+- **The store.** `store=<path>` on `sv`'s line names the disk; the page
+  gives an empty one in memory.
+
+unkernel's kernel is built with Garden's shmem hook as it is
+(linux/task-map.inc) and one patch, [esr.patch](../host/web/esr.patch):
+the fault's syndrome in the signal frame, which the launcher reads.
+
+## What the page does
+
+- [gpu.js](../host/web/gpu.js) holds the ring's other end: frames in and
+  out, streams, the canvas as a surface, a tick per animation frame. A
+  knock on the GPU port arrives on a stream, and the page looks at the
+  ring in the job after it. The surface's size is the canvas's in the
+  screen's pixels; its period is measured from the page's first frames,
+  and no ring is served before it is known; the browser's pointer is
+  hidden over the canvas while a stream has the surface. A canvas shows
+  its frames at the screen's refresh, so the present mode is Fifo and any
+  other is refused.
+- [wire.js](../host/web/wire.js) is a dawn_wire server for the commands
+  `std.wgpu` sends, on the browser's WebGPU.
+- [input.js](../host/web/input.js) sends the canvas's keyboard and
+  pointer on the input port, as vzrun's view does.
+
+## Not there
+
+No agent, peer, clipboard or time port, so no `garden` CLI, no sharing
+and no Mac clipboard. The store is not kept between loads. One CPU. The
+guest's counter counts instructions, not time, so a cell's own timings
+are wrong there. Chromium only: Safari and Firefox have not been tried.
+A released GPU object waits for the browser's collector.

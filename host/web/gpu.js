@@ -1,0 +1,841 @@
+// host/web/gpu.js: the page's side of the GPU ring (docs/m7.md 3 and 6;
+// cell/gpu.h), what host/macos/gpuring.c and the streams of
+// host/macos/dawn.cc are to vzrun. The ring's memory is the guest's: sv
+// exports its pages through unkernel's kwshm (sv/gpu.c, GPU_RING_EXPORT)
+// and the page reads and writes them in place. The two ports are vsock
+// streams (sv/port.c): the ring port, on which sv names the export, and
+// the GPU port, whose bytes are knocks. A stream's wire server is
+// host/web/wire.js over the page's WebGPU, and the window's surface is a
+// canvas.
+//
+// One thread: the kernel runs on this one and suspends to let the page
+// run, so nothing here races the cell. The page is asleep, in the ring's
+// sense, whenever it is not inside service(): every batch of the cell's
+// costs it a knock.
+import { WireServer } from "./wire.js";
+
+export const PORT_VSOCK = 7000; // sv/port.c: port k is the host's vsock port PORT_VSOCK + k
+const PORT_GPU = 3;
+const PORT_RING = 5;
+
+// cell/gpu.h
+const GPU_MAGIC = 0x55504747;
+const GPU_VERSION = 9;
+const GPU_DAWN = 7895;
+const PIECE = 0x200000;
+const QUEUE = PIECE;
+const FRAME_MAX = 0x100000;
+const STREAMS_MAX = 8;
+const [GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_VSYNC, GPU_GONE, GPU_SURFACE] = [1, 2, 3, 4, 5, 6];
+const [GONE_NO_SERVICE, GONE_PROTOCOL, GONE_WIRE, GONE_NO_STREAM] = [1, 2, 3, 4];
+const [RING_RELEASE, RING_RELEASED, RING_EXPORT] = [2, 3, 4];
+const GPU_SURFACE_ASLEEP = 1;
+const GPU_MODE_SDR_SRGB = 1;
+const GPU_MODE_EDR_LINEAR_P3 = 2;
+const GPU_VSYNC_DRAWABLE = 1;
+// struct gpu_ring: the hello, then each queue's head, tail and asleep, a cache line each.
+const [HELLO_MAGIC, HELLO_VERSION, HELLO_CLOSED, HELLO_DAWN] = [0, 4, 8, 12];
+const [TO_HOST, TO_CELL] = [64, 256];
+const [Q_HEAD, Q_TAIL, Q_ASLEEP] = [0, 64, 128];
+const RING_HEADER = 448;
+const CONTROL = 32; // struct gpu_control
+const BAD = -1;
+// The bytes of a stream's answers kept while the cell's queue has no room,
+// four queues' worth. vzrun's thread waits for room, and its server's
+// answers wait with it; here an answer is whole before the cell has taken
+// any of it, and those of work under way keep coming. So the bound is two
+// of the largest answer a device gives, a mapped buffer of 256 MiB
+// (WebGPU's default maxBufferSize, and std.wgpu asks for no other limits),
+// for all the streams together: past it the stream with the most kept is
+// ended. That is the page's memory bounded, not blame: the gpu cell takes
+// nothing from the ring while one client of its has no room (apps/gpu.c),
+// so the stream that holds the most need not be the one that stalls. What
+// would be right is what vzrun has, a server that waits for room.
+const OUT_MAX = 2 * 256 * 1024 * 1024;
+// The look for room again, as vzrun's (host/macos/gpuring.c): a cell that
+// never takes its frames costs the page a hundred wake-ups a second.
+const PAUSE_MIN_MS = 1;
+const PAUSE_MAX_MS = 10;
+const SETTLE_MS = 100; // a size that has not changed for this long has settled
+const MEASURE_MS = 500; // the wait for the screen's period, which a page with no frames never gives
+
+const frameBytes = (size) => 8 + ((size + 7) & ~7);
+
+// The window's surface: a canvas. A stream draws on a texture of the
+// page's, and a present copies it to the canvas, so that a frame whose
+// commands arrive in two tasks of the page does not lose the canvas's
+// own texture, which the browser takes back after each of its frames.
+class Surface {
+	presents = 0;
+	#canvas;
+	#context;
+	#device = null;
+	#texture = null;
+	#size = null;
+	#encode = null; // the pipeline of a present in the linear mode
+	constructor(canvas) {
+		this.#canvas = canvas;
+		this.#context = canvas.getContext("webgpu");
+	}
+	// The canvas's box in the screen's pixels, and those to a CSS pixel.
+	// The ratio need not be whole, 1.5 on some screens: the size is by the
+	// ratio as it is, so that a client's texture of that size is shown
+	// pixel for pixel, and the record's scale, a whole number
+	// (cell/gpu.h, struct gpu_surface), is the nearest.
+	now() {
+		const ratio = globalThis.devicePixelRatio || 1;
+		const box = this.#canvas.getBoundingClientRect();
+		return {
+			width: Math.max(1, Math.round(box.width * ratio)),
+			height: Math.max(1, Math.round(box.height * ratio)),
+			scale: Math.max(1, Math.round(ratio)),
+			asleep: document.visibilityState !== "visible",
+		};
+	}
+	get configured() {
+		return this.#texture !== null;
+	}
+	// The format says the presentation mode (cell/gpu.h, GPU_MODE_*):
+	// BGRA8Unorm is display-encoded sRGB, which a canvas shows as it is;
+	// RGBA16Float is extended linear Display P3, and a canvas takes Display
+	// P3 encoded, so a present of that mode encodes on its way.
+	// A configuration the page refuses throws. The caller has unconfigured
+	// the surface first (host/web/wire.js, surfaceConfigure), so a refused
+	// one leaves no drawable, as on the Mac.
+	configure(device, { format, usage, width, height, alphaMode, viewFormats }) {
+		const linear = format === "rgba16float";
+		const texture = device.createTexture({
+			size: [width, height],
+			format,
+			usage: usage | GPUTextureUsage.COPY_SRC | GPUTextureUsage.TEXTURE_BINDING,
+			viewFormats,
+		});
+		try {
+			this.#context.configure({
+				device,
+				format,
+				alphaMode,
+				colorSpace: linear ? "display-p3" : "srgb",
+				toneMapping: { mode: linear ? "extended" : "standard" },
+				usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
+			});
+		} catch (e) {
+			texture.destroy();
+			throw e;
+		}
+		this.unconfigure();
+		this.#canvas.width = width;
+		this.#canvas.height = height;
+		this.#texture = texture;
+		this.#device = device;
+		this.#size = [width, height];
+		if (linear) {
+			const module = device.createShaderModule({ code: ENCODE_WGSL });
+			const pipeline = device.createRenderPipeline({
+				layout: "auto",
+				vertex: { module },
+				fragment: { module, targets: [{ format }] },
+			});
+			this.#encode = {
+				pipeline,
+				bind: device.createBindGroup({
+					layout: pipeline.getBindGroupLayout(0),
+					entries: [{ binding: 0, resource: this.#texture.createView() }],
+				}),
+			};
+		}
+	}
+	// The canvas keeps its context's configuration, and with it the picture
+	// it last showed: what a stream that ended drew last stays on the glass.
+	unconfigure() {
+		this.#texture?.destroy();
+		this.#texture = null;
+		this.#device = null;
+		this.#encode = null;
+	}
+	// While a stream has the surface the browser's pointer is hidden over
+	// the canvas, as the Mac's is over vzrun's view (host/macos/main.swift,
+	// pointerHidden): the cell that draws there draws its own.
+	taken(by) {
+		this.#canvas.style.cursor = by ? "none" : "";
+	}
+	// webgpu.h, WGPUSurfaceGetCurrentTextureStatus: 1 SuccessOptimal, 6 Error.
+	getCurrentTexture() {
+		return this.#texture !== null ? { texture: this.#texture, status: 1 } : { texture: null, status: 6 };
+	}
+	present() {
+		this.presents = (this.presents + 1) >>> 0;
+		if (this.#texture === null) {
+			return;
+		}
+		const encoder = this.#device.createCommandEncoder();
+		const shown = this.#context.getCurrentTexture();
+		if (this.#encode === null) {
+			encoder.copyTextureToTexture({ texture: this.#texture }, { texture: shown }, this.#size);
+		} else {
+			const pass = encoder.beginRenderPass({
+				colorAttachments: [{ view: shown.createView(), loadOp: "clear", storeOp: "store" }],
+			});
+			pass.setPipeline(this.#encode.pipeline);
+			pass.setBindGroup(0, this.#encode.bind);
+			pass.draw(3);
+			pass.end();
+		}
+		this.#device.queue.submit([encoder.finish()]);
+	}
+}
+
+// Linear to display-encoded, by the sRGB curve that Display P3 shares,
+// mirrored for values below zero and carried on past one: the extended range.
+const ENCODE_WGSL = `
+@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+	return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
+}
+@group(0) @binding(0) var linear: texture_2d<f32>;
+@fragment fn fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
+	let c = textureLoad(linear, vec2u(at.xy), 0);
+	let a = abs(c.rgb);
+	let encoded = select(1.055 * pow(a, vec3f(1.0 / 2.4)) - 0.055, a * 12.92, a <= vec3f(0.0031308));
+	return vec4f(sign(c.rgb) * encoded, c.a);
+}`;
+
+export class GpuHost {
+	#vm;
+	#log;
+	#surface;
+	#file = null; // the ring's export
+	#knock = null; // the GPU port's writer
+	#control = null; // the ring port's writer
+	#closed = false;
+	#out = []; // { kind, stream, frame }: frames the queue toward the cell had no room for
+	#kept = new Map(); // stream -> the bytes of its answers among them
+	#retry = 0; // the timer of the next look for room
+	#pause = PAUSE_MIN_MS; // before that look: doubles while the cell takes nothing
+	#streams = new Map(); // stream -> { server, tickAfter: the tick it asked after, or null }
+	#surfaceStream = 0;
+	#frames = 0;
+	#period = 1000 / 60; // ms from tick to tick, measured from the first frames
+	#measured; // resolves when it has been, or cannot be
+	#settle = 0; // the timer after which a changed surface is said
+	#said = ""; // the surface as its stream was last told it
+	#ticking = false;
+	#lastTick = 0;
+
+	// vm: unkernel's instance, made with shm and vsock. canvas: the window's
+	// surface, or null for none. log: a line for the page.
+	constructor({ vm, canvas, log }) {
+		this.#vm = vm;
+		this.#log = log;
+		this.#surface = canvas ? new Surface(canvas) : null;
+		vm.vsock.listen(PORT_VSOCK + PORT_GPU, (conn) => this.#port(conn));
+		vm.vsock.listen(PORT_VSOCK + PORT_RING, (conn) => this.#ring(conn));
+		if (canvas) {
+			new ResizeObserver(() => this.#changed()).observe(canvas);
+			document.addEventListener("visibilitychange", () => this.#changed());
+		}
+		this.#measured = canvas ? this.#measure() : Promise.resolve();
+	}
+
+	// ---- the ports ----------------------------------------------------------
+
+	// A port's next bytes, or null at its end: the guest closed it, or the
+	// kernel exited, which the stream says with an error.
+	static async #next(reader) {
+		try {
+			const { done, value } = await reader.read();
+			return done ? null : value;
+		} catch {
+			return null;
+		}
+	}
+
+	// The GPU port: a byte is a knock, whatever it is. One await stands
+	// between a knock and the look at the ring, and no more: the kernel goes
+	// on a microtask after it handed the byte over, and a look that comes
+	// later than that waits until the guest next idles or its 20 ms are up.
+	// A cell that spins for its answer then gets it 20 ms later, as measured
+	// with a second await here (tests/gpuring: 17 us a round trip, or 20 ms).
+	async #port(conn) {
+		this.#knock = conn.writable.getWriter();
+		const reader = conn.readable.getReader();
+		for (;;) {
+			let done;
+			try {
+				({ done } = await reader.read());
+			} catch {
+				break; // the kernel exited: the stream says so with an error
+			}
+			if (done) {
+				break;
+			}
+			this.#service();
+		}
+		this.#end();
+	}
+
+	// The run is over: the streams' devices go with it.
+	#end() {
+		this.#reset();
+		this.#file = null;
+	}
+
+	// Nothing of a ring is left: its streams, the frames kept for it, the
+	// look for room. Before a ring is served and after one is given back.
+	#reset() {
+		for (const stream of [...this.#streams.keys()]) {
+			this.#close(stream);
+		}
+		this.#out = [];
+		this.#kept.clear();
+		clearTimeout(this.#retry);
+		this.#retry = 0;
+		this.#pause = PAUSE_MIN_MS;
+		this.#frames = 0;
+	}
+
+	// The ring port: sv's records, struct gpu_control.
+	async #ring(conn) {
+		this.#control = conn.writable.getWriter();
+		const reader = conn.readable.getReader();
+		let have = new Uint8Array(0);
+		for (;;) {
+			const value = await GpuHost.#next(reader);
+			if (value === null) {
+				return;
+			}
+			const joined = new Uint8Array(have.length + value.length);
+			joined.set(have);
+			joined.set(value, have.length);
+			have = joined;
+			while (have.length >= CONTROL) {
+				const record = new DataView(have.buffer, have.byteOffset, CONTROL);
+				have = have.subarray(CONTROL);
+				if (record.getUint32(0, true) !== GPU_MAGIC) {
+					this.#log("gpu: a record on the ring port that is not sv's");
+					return;
+				}
+				const kind = record.getUint32(4, true);
+				try {
+					if (kind === RING_EXPORT) {
+						await this.#setup(Number(record.getBigUint64(8, true)));
+					} else if (kind === RING_RELEASE) {
+						this.#release();
+					} else {
+						this.#log(`gpu: a ring record of kind ${kind}, which this host does not serve`);
+					}
+				} catch (e) {
+					this.#log(`gpu: the ring is not served: ${e?.message ?? e}`);
+					this.#file = null;
+				}
+			}
+		}
+	}
+
+	// A ring to serve: one at a time, so whatever an earlier one left goes
+	// first, as when sv sends a second setup without a release between.
+	async #setup(id) {
+		this.#reset();
+		this.#file = null; // no knock serves the earlier ring while the new one's pages are asked for
+		// A stream is told the screen's period at its open and counts by it
+		// from then on, so no ring is served before the period is known:
+		// the cell waits for the hello a moment longer on a page just loaded.
+		await this.#measured;
+		const file = await this.#vm.shm.openId(id);
+		if (file.size !== 3 * PIECE || !file.writable) {
+			this.#log(`gpu: export ${id} is not a ring: ${file.size} bytes`);
+			return;
+		}
+		this.#file = file;
+		this.#closed = false;
+		const h = this.#header();
+		h.setUint32(HELLO_VERSION, GPU_VERSION, true);
+		h.setUint32(HELLO_DAWN, GPU_DAWN, true);
+		h.setUint32(HELLO_CLOSED, 0, true);
+		h.setUint32(HELLO_MAGIC, GPU_MAGIC, true); // last: the cell waits for it
+		h.setUint32(TO_HOST + Q_ASLEEP, 1, true);
+		this.#knockCell();
+		this.#log(`gpu: serving the ring, export ${id}`);
+	}
+
+	// sv takes the ring back before it executes itself.
+	#release() {
+		this.#reset();
+		this.#file = null;
+		const answer = new DataView(new ArrayBuffer(CONTROL));
+		answer.setUint32(0, GPU_MAGIC, true);
+		answer.setUint32(4, RING_RELEASED, true);
+		this.#control.write(new Uint8Array(answer.buffer)).catch(() => {});
+	}
+
+	#knockCell() {
+		this.#knock?.write(new Uint8Array([1])).catch(() => {});
+	}
+
+	// ---- the ring's memory --------------------------------------------------
+
+	// Views are good until the page returns to its event loop: taken anew
+	// by every call that touches the ring.
+	#header() {
+		const [v] = this.#file.views(0, RING_HEADER);
+		return new DataView(v.buffer, v.byteOffset, v.byteLength);
+	}
+
+	// n bytes of the queue in piece `piece`, from index `at`, into or out of bytes.
+	#copy(piece, at, bytes, write) {
+		let done = 0;
+		while (done < bytes.length) {
+			const o = (at + done) & (QUEUE - 1);
+			const n = Math.min(QUEUE - o, bytes.length - done);
+			const before = done;
+			for (const run of this.#file.views(piece * PIECE + o, n)) {
+				if (write) {
+					run.set(bytes.subarray(done, done + run.length));
+				} else {
+					bytes.set(run, done);
+				}
+				done += run.length;
+			}
+			if (done === before) {
+				throw new Error("the ring's export has no pages there");
+			}
+		}
+	}
+
+	// A frame into the queue toward the cell, as gpu_put has it (cell/gpu.h):
+	// 1, 0 when the queue has no room for it now, BAD when the cell's index
+	// is not one.
+	#put(frame) {
+		const h = this.#header();
+		const head = h.getUint32(TO_CELL + Q_HEAD, true);
+		const used = (head - h.getUint32(TO_CELL + Q_TAIL, true)) >>> 0;
+		if (used > QUEUE || used % 8 !== 0) {
+			return BAD;
+		}
+		if (QUEUE - used < frame.length) {
+			return 0;
+		}
+		this.#copy(2, head, frame, true);
+		this.#header().setUint32(TO_CELL + Q_HEAD, (head + frame.length) >>> 0, true);
+		return 1;
+	}
+
+	// After a put: a cell that sleeps is knocked (gpu_knock).
+	#wake() {
+		const h = this.#header();
+		if (h.getUint32(TO_CELL + Q_ASLEEP, true) !== 0) {
+			h.setUint32(TO_CELL + Q_ASLEEP, 0, true);
+			this.#knockCell();
+		}
+	}
+
+	static #frame(kind, stream, payload) {
+		const frame = new Uint8Array(frameBytes(payload.length));
+		const f = new DataView(frame.buffer);
+		f.setUint32(0, payload.length, true);
+		f.setUint16(4, kind, true);
+		f.setUint16(6, stream, true);
+		frame.set(payload, 8);
+		return frame;
+	}
+
+	// A frame toward the cell: kept in order behind those that wait for room.
+	// Called by a stream's server too, whenever an answer of its is ready.
+	#emit(kind, stream, payload) {
+		if (this.#file === null || this.#closed) {
+			return;
+		}
+		try {
+			if (payload.length > FRAME_MAX) {
+				throw new Error(`a frame of ${payload.length} bytes, which is not one`);
+			}
+			const frame = GpuHost.#frame(kind, stream, payload);
+			// The bound is on what is kept for every stream together, and the
+			// stream that ends for it is the one with the most kept, whichever
+			// stream's answer crossed the bound (OUT_MAX has what that misses).
+			if (kind === GPU_WIRE) {
+				this.#kept.set(stream, (this.#kept.get(stream) ?? 0) + frame.length);
+				let total = 0;
+				let most = stream;
+				for (const [s, bytes] of this.#kept) {
+					total += bytes;
+					if (bytes > this.#kept.get(most)) {
+						most = s;
+					}
+				}
+				if (total > OUT_MAX) {
+					this.#overrun(most);
+					if (most === stream) {
+						return;
+					}
+				}
+			}
+			this.#out.push({ kind, stream, frame });
+			this.#flush();
+		} catch (e) {
+			this.#closeRing(`the page failed at a frame toward the cell: ${e?.message ?? e}`);
+		}
+	}
+
+	// A stream whose client does not take its answers: it ends, what was
+	// kept for it goes, and it is told so in the frames' order.
+	#overrun(stream) {
+		this.#log(`gpu: stream ${stream} is over: its client does not take its answers, ${this.#kept.get(stream)} bytes kept for it`);
+		this.#out = this.#out.filter((f) => !(f.kind === GPU_WIRE && f.stream === stream));
+		this.#kept.delete(stream);
+		this.#close(stream);
+		const gone = new DataView(new ArrayBuffer(8));
+		gone.setUint32(0, GONE_WIRE, true);
+		this.#emit(GPU_GONE, stream, new Uint8Array(gone.buffer));
+	}
+
+	// Puts what waits, as far as the cell's queue has room, and knocks a cell
+	// that sleeps. With frames left it looks again by itself, after a pause
+	// that doubles: the cell takes its frames without telling.
+	#flush() {
+		if (this.#file === null || this.#closed || this.#out.length === 0) {
+			return;
+		}
+		let put = false;
+		while (this.#out.length !== 0) {
+			const r = this.#put(this.#out[0].frame);
+			if (r === BAD) {
+				this.#closeRing("an index of the cell's that is not one");
+				return;
+			}
+			if (r === 0) {
+				break;
+			}
+			const { kind, stream, frame } = this.#out.shift();
+			if (kind === GPU_WIRE) {
+				this.#kept.set(stream, (this.#kept.get(stream) ?? frame.length) - frame.length);
+			}
+			put = true;
+		}
+		if (put) {
+			this.#pause = PAUSE_MIN_MS;
+			this.#wake();
+		}
+		if (this.#out.length !== 0 && this.#retry === 0) {
+			this.#retry = setTimeout(() => {
+				this.#retry = 0;
+				this.#pause = Math.min(this.#pause * 2, PAUSE_MAX_MS);
+				this.#service();
+			}, this.#pause);
+		}
+	}
+
+	// The ring's use ends (cell/gpu.h): the reason into the hello's closed,
+	// then a last GPU_GONE for stream 0 if the queue has room for one now,
+	// and a knock for a cell that sleeps, which looks at closed when it wakes.
+	#closeRing(why) {
+		if (this.#closed) {
+			return;
+		}
+		this.#closed = true;
+		this.#log(`gpu: ${why}, after ${this.#frames} frames: the ring is closed`);
+		this.#reset();
+		try {
+			this.#header().setUint32(HELLO_CLOSED, GONE_PROTOCOL, true);
+			const gone = new DataView(new ArrayBuffer(8));
+			gone.setUint32(0, GONE_PROTOCOL, true);
+			if (this.#put(GpuHost.#frame(GPU_GONE, 0, new Uint8Array(gone.buffer))) === 1) {
+				this.#wake();
+			}
+		} catch (e) {
+			this.#log(`gpu: the ring's memory could not be written: ${e?.message ?? e}`);
+		}
+	}
+
+	// ---- the frames ---------------------------------------------------------
+
+	// A look at the ring: what waits toward the cell first, then the cell's
+	// frames. Whatever fails in it ends the ring's use and says so, as
+	// vzrun's thread does: a ring left as it was would have the cell wait
+	// for a page that no longer looks.
+	#service() {
+		if (this.#file === null || this.#closed) {
+			return;
+		}
+		try {
+			this.#flush();
+			this.#take();
+		} catch (e) {
+			this.#closeRing(`the page failed while it served the ring: ${e?.message ?? e}`);
+		}
+	}
+
+	// Takes every frame the cell has put and serves it. Not while frames
+	// toward the cell wait for room: the cell's next are then its to wait with.
+	#take() {
+		if (this.#file === null || this.#closed) {
+			return;
+		}
+		this.#header().setUint32(TO_HOST + Q_ASLEEP, 0, true);
+		while (this.#out.length === 0 && !this.#closed && this.#file !== null) {
+			const h = this.#header();
+			const tail = h.getUint32(TO_HOST + Q_TAIL, true);
+			const used = (h.getUint32(TO_HOST + Q_HEAD, true) - tail) >>> 0;
+			if (used > QUEUE || used % 8 !== 0) {
+				this.#closeRing("an index of the cell's that is not one");
+				return;
+			}
+			if (used === 0) {
+				break;
+			}
+			const head8 = new Uint8Array(8);
+			this.#copy(1, tail, head8, false);
+			const f = new DataView(head8.buffer);
+			const size = f.getUint32(0, true);
+			const kind = f.getUint16(4, true);
+			const stream = f.getUint16(6, true);
+			if (size > FRAME_MAX || frameBytes(size) > used) {
+				this.#closeRing("a frame of the cell's that is not one");
+				return;
+			}
+			const payload = new Uint8Array(size);
+			this.#copy(1, tail + 8, payload, false);
+			this.#header().setUint32(TO_HOST + Q_TAIL, (tail + frameBytes(size)) >>> 0, true);
+			this.#frames++;
+			const r = this.#serve(kind, stream, payload);
+			if (r === BAD) {
+				this.#closeRing("a frame of the cell's that is not one");
+				return;
+			}
+			if (r > 0) {
+				this.#gone(stream, r, kind);
+			}
+		}
+		// Asleep until the cell's next knock, as gpu_sleep has it: the flag,
+		// then one more look, for a frame put as the flag was set.
+		if (this.#file !== null && !this.#closed) {
+			const h = this.#header();
+			h.setUint32(TO_HOST + Q_ASLEEP, 1, true);
+			if (this.#out.length === 0 && h.getUint32(TO_HOST + Q_HEAD, true) !== h.getUint32(TO_HOST + Q_TAIL, true)) {
+				this.#take();
+			}
+		}
+	}
+
+	// 0, a GPU_GONE reason for the stream, or BAD for the ring.
+	#serve(kind, stream, payload) {
+		if (stream === 0) {
+			return BAD;
+		}
+		switch (kind) {
+			case GPU_OPEN:
+				return payload.length === 16 ? this.#open(stream, new DataView(payload.buffer)) : BAD;
+			case GPU_WIRE: {
+				const s = this.#streams.get(stream);
+				if (s === undefined) {
+					return GONE_NO_STREAM;
+				}
+				s.server.handle(payload);
+				return 0;
+			}
+			case GPU_CLOSE:
+				if (payload.length !== 0 || stream > STREAMS_MAX) {
+					return BAD;
+				}
+				this.#close(stream);
+				this.#emit(GPU_CLOSE, stream, new Uint8Array(0));
+				return 0;
+			case GPU_VSYNC: {
+				if (payload.length !== 0) {
+					return BAD;
+				}
+				const s = this.#streams.get(stream);
+				if (s === undefined) {
+					return GONE_NO_STREAM;
+				}
+				if (this.#surface === null) {
+					this.#close(stream);
+					return GONE_NO_SERVICE; // it asked for a tick, and there is no screen
+				}
+				if (s.tickAfter === null) {
+					s.tickAfter = this.#lastTick;
+					this.#tick();
+				}
+				return 0;
+			}
+			default:
+				return BAD;
+		}
+	}
+
+	#gone(stream, reason, kind) {
+		if (reason !== GONE_NO_STREAM) {
+			const why =
+				reason === GONE_WIRE
+					? "its wire server refused the client's bytes"
+					: reason === GONE_PROTOCOL
+						? "opened while open"
+						: kind === GPU_VSYNC
+							? "it asked for a tick, and there is no screen"
+							: "no wire server or no surface to be had";
+			this.#log(`gpu: stream ${stream} is over: ${why}`);
+		}
+		const gone = new DataView(new ArrayBuffer(8));
+		gone.setUint32(0, reason, true);
+		this.#emit(GPU_GONE, stream, new Uint8Array(gone.buffer));
+	}
+
+	// ---- the streams --------------------------------------------------------
+
+	#open(stream, open) {
+		if (stream > STREAMS_MAX || !navigator.gpu) {
+			return GONE_NO_SERVICE;
+		}
+		if (this.#streams.has(stream)) {
+			this.#close(stream);
+			return GONE_PROTOCOL;
+		}
+		const server = new WireServer({
+			gpu: navigator.gpu,
+			emit: (bytes) => this.#emit(GPU_WIRE, stream, bytes),
+			fail: (what) => {
+				if (this.#streams.get(stream)?.server === server) {
+					this.#log(`gpu: stream ${stream}: ${what}`);
+					this.#close(stream);
+					this.#gone(stream, GONE_WIRE, GPU_WIRE);
+				}
+			},
+			log: (line) => this.#log(`gpu: stream ${stream}: ${line}`),
+		});
+		if (!server.injectInstance(open.getUint32(0, true), open.getUint32(4, true))) {
+			server.destroy();
+			return GONE_WIRE;
+		}
+		const answer = new DataView(new ArrayBuffer(28)); // struct gpu_surface, zeros for none
+		const surfaceId = open.getUint32(8, true);
+		if (surfaceId !== 0 && this.#surface !== null && this.#surfaceStream === 0) {
+			if (!server.injectSurface(surfaceId, open.getUint32(12, true), this.#surface)) {
+				server.destroy();
+				return GONE_WIRE;
+			}
+			this.#surfaceStream = stream;
+			this.#surface.taken(true);
+			this.#surface.presents = 0;
+			this.#surfaceNow(answer);
+		}
+		this.#streams.set(stream, { server, tickAfter: null });
+		this.#emit(GPU_OPEN, stream, new Uint8Array(answer.buffer));
+		return 0;
+	}
+
+	#close(stream) {
+		const s = this.#streams.get(stream);
+		if (s === undefined) {
+			return;
+		}
+		this.#streams.delete(stream);
+		try {
+			s.server.destroy();
+		} catch (e) {
+			this.#log(`gpu: stream ${stream}: its server failed as it ended: ${e?.message ?? e}`);
+		}
+		if (this.#surfaceStream === stream) {
+			this.#surface.unconfigure();
+			this.#surface.taken(false);
+			this.#surfaceStream = 0;
+		}
+	}
+
+	// ---- the surface and its ticks ------------------------------------------
+
+	// The surface as it is now into a struct gpu_surface, and what was said.
+	#surfaceNow(into) {
+		const now = this.#surface.now();
+		into.setUint32(0, now.width, true);
+		into.setUint32(4, now.height, true);
+		into.setUint32(8, Math.round(this.#period * 1e6), true);
+		into.setUint32(12, now.asleep ? GPU_SURFACE_ASLEEP : 0, true);
+		into.setUint32(16, now.scale, true);
+		into.setUint32(20, GPU_MODE_SDR_SRGB | GPU_MODE_EDR_LINEAR_P3, true);
+		into.setFloat32(24, 1, true);
+		this.#said = `${now.width}x${now.height}@${now.scale} ${now.asleep}`;
+	}
+
+	// The canvas's size, the screen's scale or the page's visibility may
+	// have changed: said once it has settled, as vzrun says a window's size
+	// when a resize is over and not at each step of it.
+	#changed() {
+		clearTimeout(this.#settle);
+		this.#settle = setTimeout(() => this.#news(), SETTLE_MS);
+	}
+
+	// The stream that has the surface is told what it is now, if that is
+	// not what it was told last.
+	#news() {
+		if (this.#surfaceStream === 0 || this.#file === null) {
+			return;
+		}
+		const now = this.#surface.now();
+		if (this.#said === `${now.width}x${now.height}@${now.scale} ${now.asleep}`) {
+			return;
+		}
+		const surface = new DataView(new ArrayBuffer(28));
+		this.#surfaceNow(surface);
+		this.#emit(GPU_SURFACE, this.#surfaceStream, new Uint8Array(surface.buffer));
+		this.#tick();
+	}
+
+	// The screen's period, from the gaps between the page's first frames. A
+	// hidden page has no frames, as a display that sleeps has no tick: after
+	// MEASURE_MS the period stays 60 Hz's, and frames that come later do
+	// not change what a stream may have been told by then.
+	#measure() {
+		return new Promise((done) => {
+			const times = [];
+			let over = false;
+			const giveUp = setTimeout(() => {
+				over = true;
+				done();
+			}, MEASURE_MS);
+			const frame = (t) => {
+				if (over) {
+					return;
+				}
+				times.push(t);
+				if (times.length < 12) {
+					requestAnimationFrame(frame);
+					return;
+				}
+				// A frame's time is given to a tenth of a millisecond, so the
+				// median says which gaps are one period, and their mean says it.
+				const gaps = times.slice(1).map((v, i) => v - times[i]).sort((a, b) => a - b);
+				const median = gaps[gaps.length >> 1];
+				const whole = gaps.filter((g) => Math.abs(g - median) < median / 4);
+				this.#period = whole.reduce((sum, g) => sum + g, 0) / whole.length;
+				clearTimeout(giveUp);
+				done();
+			};
+			requestAnimationFrame(frame);
+		});
+	}
+
+	// A tick for the streams that asked: at the page's next frame, which a
+	// hidden page has none of, as a display that sleeps has no tick.
+	#tick() {
+		if (this.#ticking || ![...this.#streams.values()].some((s) => s.tickAfter !== null)) {
+			return;
+		}
+		this.#ticking = true;
+		requestAnimationFrame((t) => {
+			this.#ticking = false;
+			this.#lastTick = Math.max(this.#lastTick + 1, Math.round(t / this.#period));
+			for (const [stream, s] of this.#streams) {
+				if (s.tickAfter === null || this.#lastTick <= s.tickAfter) {
+					continue;
+				}
+				s.tickAfter = null;
+				const owns = stream === this.#surfaceStream;
+				const v = new DataView(new ArrayBuffer(16)); // struct gpu_vsync
+				v.setBigUint64(0, BigInt(this.#lastTick), true);
+				v.setUint32(8, owns && this.#surface.configured ? GPU_VSYNC_DRAWABLE : 0, true);
+				v.setUint32(12, owns ? this.#surface.presents : 0, true);
+				this.#emit(GPU_VSYNC, stream, new Uint8Array(v.buffer));
+			}
+			this.#tick();
+		});
+	}
+}

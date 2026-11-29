@@ -10,6 +10,9 @@
 #   tools/build-app.sh tests/hello.c      writes _build/tests/hello.bin
 #   tools/build-app.sh tests.hello.main   writes _build/tests/hello.g.bin
 #
+# With GARDEN_BUILD=_build/web it builds for make's web target, from that
+# directory's record and into it (Makefile, TARGET).
+#
 # It runs what the whole build runs for that binary: for a program the app
 # language's compiler, then the C compiler, the link with the cell runtime
 # and llvm-objcopy; and prints the binary's path. With what, it reads from
@@ -37,6 +40,9 @@
 # Safe to run several at once, for one app too: the steps write to a
 # directory of the run's own and the binary is renamed into place.
 set -eu
+
+# The build directory: _build, or the one of make's TARGET (Makefile, B).
+b=${GARDEN_BUILD:-_build}
 
 die() {
   echo "$0: $*" >&2
@@ -132,7 +138,7 @@ else
     esac
     program=
     source=$1
-    binary=_build/$dir/$name.bin
+    binary=$b/$dir/$name.bin
     ;;
   *.main)
     program=$1
@@ -158,13 +164,13 @@ if [ -z "$sdk" ]; then
   # _build/app.since when it began, so that no source it built from is newer
   # than that: a source saved while the build ran, after its object was
   # made, is newer than the build's beginning and older than its end.
-  record=_build/app.env
-  since=_build/app.since
+  record=$b/app.env
+  since=$b/app.since
   [ -f "$record" ] && [ -f "$since" ] || die "no $record, which the whole build writes: run make once"
   . "./$record"
   [ -x "$APP_BACKEND" ] || die "no $APP_BACKEND: run make"
   tree=$APP_SRC
-  work=_build
+  work=$b
   for tool in "${APP_CC%% *}" "$APP_NM" "$APP_OBJCOPY"; do
     command -v "$tool" > /dev/null || die "$tool not found (AGENTS.md section 5: brew install llvm lld)"
   done
@@ -207,7 +213,7 @@ if [ -n "$program" ] && [ -z "$pinned" ]; then
   paths=$(program_paths "$APP_LANG" "$tree")
   path=$(printf '%s\n' "$paths" | awk -v prog="$program" '$1 == prog { print $2 }')
   [ -n "$path" ] || die "$program: no such namespace main"
-  binary=_build/$path
+  binary=$b/$path
 fi
 if [ -n "$sdk" ]; then binary=$work/${binary##*/}; fi
 
@@ -228,7 +234,7 @@ mv -f "$tmp/app.bin" "$binary"
 # source that is put back later with the C it gives unchanged, which make
 # would not see: without the executable make links and copies again.
 if [ -z "$sdk" ]; then
-  elf=_build/elf_app/${binary#_build/}
+  elf=$b/elf_app/${binary#"$b"/}
   rm -f "${elf%.bin}.elf"
 fi
 echo "$binary"

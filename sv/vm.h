@@ -43,6 +43,10 @@ void    vm_extent_free(uint8_t* mapping, uint64_t size);
 int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why);
 
 int64_t task_memory_init(void);
+/* The file of every cell's pages, in which a byte's offset is its address
+ * in sv: for sv/gpu.c, which exports the ring's range of it to a host
+ * that cannot map guest memory by address. */
+int64_t task_memory_fd(void);
 /* MAP returns 0 for a new grant and 1 if the task has exited. UNMAP
  * returns the number of mapped host pages removed. Both return <0 on error. */
 int64_t task_map(int pidfd, uint64_t va, uint64_t size, const uint8_t* host, int prot);

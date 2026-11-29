@@ -265,13 +265,18 @@ void cell_create(
 /* The blocks of RAM from its base a start of the binary commits: its word
  * at SYS_BINARY_RAM, and at least SYS_RAM_START_LEAST; 0 for a binary that
  * does not fit a cell: not within the Memory object, a word that does not
- * hold the binary or is past SYS_RAM_BLOCKS_MAX, or a namespace declaration
- * invalid for a direct start. The default WRITE bit into *flags, unless it
+ * hold the binary or is past SYS_RAM_BLOCKS_MAX, a namespace declaration
+ * invalid for a direct start, or an ISA word the host does not meet
+ * (cell_host_isa). The default WRITE bit into *flags, unless it
  * is NULL. A start reads them once and passes them on to what it asks,
  * checks and commits (sv/main.c, start_memory; cell_prepare), since a cell
  * that holds the object with WRITE may change the word between two reads;
  * a spawn takes its parent's ram_start, read at the parent's start. */
 uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32_t* flags);
+/* The host's AT_HWCAP, once at sv's start, before any binary is read: a
+ * binary whose ISA word names a bit it lacks is no binary for this host
+ * (cell/sys.h, SYS_BINARY_ISA), and cell_binary_blocks says so and gives 0. */
+void cell_host_isa(uint64_t hwcap);
 struct program_binary {
     uint32_t           object, blocks;
     uint64_t           size;

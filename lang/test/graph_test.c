@@ -39,7 +39,9 @@
  * checks must be one commit both ways. Then the directed cases of
  * acceptance 3 and the note's worked examples. The graph's own lines and
  * its refusals, its two sinks, go to stdout and stderr, which are
- * _build/graphtest.log. */
+ * graphtest.log in the build's directory. What the test writes it writes
+ * there: the directory GARDEN_BUILD names, which make sets to its
+ * target's, or _build. */
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -60,8 +62,26 @@
 #define COMMITS_N 128u
 #define SERIAL    (1u << 18)
 #define IMAGE_MAX (1u << 20) /* an app index's image: entries of some 450 bytes, at most DEFS_N */
-#define DIR       "_build/graphtest.dir"
-#define LOG       "_build/graphtest.log"
+/* The test's files, each in the build's directory (paths_set). */
+static char DIR[256];     /* graphtest.dir: a session's export */
+static char LOG[256];     /* graphtest.log */
+static char PACK[256];    /* source-pack-v1.hex: the wire fixture as written */
+static char PONG[2][256]; /* pong-old.c, pong-new.c: the offline builds */
+
+static void paths_set(void) {
+    const char* build = getenv("GARDEN_BUILD");
+    if (build == NULL || build[0] == 0)
+        build = "_build";
+    int n = snprintf(PACK, sizeof PACK, "%s/source-pack-v1.hex", build); /* the longest */
+    if (n < 0 || (size_t)n >= sizeof PACK) {
+        dprintf(2, "graphtest: GARDEN_BUILD is too long a path\n");
+        exit(1);
+    }
+    snprintf(DIR, sizeof DIR, "%s/graphtest.dir", build);
+    snprintf(LOG, sizeof LOG, "%s/graphtest.log", build);
+    snprintf(PONG[0], sizeof PONG[0], "%s/pong-old.c", build);
+    snprintf(PONG[1], sizeof PONG[1], "%s/pong-new.c", build);
+}
 
 static const char* const ns_path[NS_N] = { "", "a", "a.b", "c", "d" };
 static const int         ns_parent[NS_N] = { -1, 0, 1, 0, 0 };
@@ -164,7 +184,7 @@ static void need(int ok, const char* fmt, ...) {
     dprintf(err_fd, "graphtest: FAILED: ");
     vdprintf(err_fd, fmt, ap);
     dprintf(
-        err_fd, " (seed %" PRIu64 ", op %u; the graph's lines are in " LOG ")\n", seed_now, op_now);
+        err_fd, " (seed %" PRIu64 ", op %u; the graph's lines are in %s)\n", seed_now, op_now, LOG);
     va_end(ap);
     exit(1);
 }
@@ -2086,7 +2106,7 @@ static void pong_transfer(uint64_t id, uint8_t root[32], int cut) {
         recipient.bytes);
 }
 
-static void pong_build(const uint8_t hash[32], const char* session, uint8_t result[32]) {
+static void pong_build(const uint8_t hash[32], const char* path, uint8_t result[32]) {
     char name[DEF_STR_MAX];
     need(
         graph_begin(&gb) && share_pinned(&gb, hash, SHARE_INSTALLED)
@@ -2098,8 +2118,6 @@ static void pong_build(const uint8_t hash[32], const char* session, uint8_t resu
     expect(run_program(gb.ck, gb.passes, name, 1, &sink), 0, "build offline Pong");
     need(buf.len > 0, "compiler emitted Pong");
     sha256(serial_b, buf.len, result);
-    char path[80];
-    snprintf(path, sizeof path, "_build/pong-%s.c", session);
     FILE* file = fopen(path, "w");
     need(
         file && fwrite(serial_b, 1, buf.len, file) == buf.len && fclose(file) == 0,
@@ -2181,7 +2199,7 @@ static void pong_case(void) {
                 share_drop(&recipient, main[v]) && share_collect(&gb, &closure, &removed)
                     && removed == 10,
                 "cold cache");
-            transcript = fopen("_build/source-pack-v1.hex", "w");
+            transcript = fopen(PACK, "w");
             need(transcript != NULL, "open wire fixture");
         }
         pong_transfer(3 + v, main[v], 0);
@@ -2198,7 +2216,7 @@ static void pong_case(void) {
     source_hash(first, "app.pong.main", original);
     need(!memcmp(original, main[0], 32), "old namespace still pins original main");
     need(fclose(transcript) == 0, "write codec fixture");
-    FILE* actual = fopen("_build/source-pack-v1.hex", "r");
+    FILE* actual = fopen(PACK, "r");
     FILE* expected = fopen("lang/test/source-pack-v1.hex", "r");
     need(actual && expected, "read public codec fixture");
     int ch;
@@ -2210,8 +2228,8 @@ static void pong_case(void) {
         !ferror(expected) && !ferror(actual) && !fclose(expected) && !fclose(actual),
         "fixture read");
     transcript = NULL;
-    pong_build(main[1], "new", compiled[1]);
-    pong_build(main[0], "old", compiled[0]);
+    pong_build(main[1], PONG[1], compiled[1]);
+    pong_build(main[0], PONG[0], compiled[0]);
     /* Failed attempts leave previously installed pins intact. */
     uint8_t bogus[32] = { 1 }, bad[64] = { 1, SHARE_OFFER };
     need(share_fetch(&recipient, 5, bogus), "request absent root");
@@ -2304,7 +2322,7 @@ static void pong_case(void) {
     need(
         share_drop(&recipient, main[0]) && share_collect(&gb, &closure, &removed) && removed == 3,
         "remove only the old objects");
-    pong_build(main[1], "new", compiled[1]);
+    pong_build(main[1], PONG[1], compiled[1]);
     need(memcmp(compiled[0], compiled[1], 32), "two offline builds emit different programs");
     need(
         graph_begin(&gb) && kvt_root_hash(&gb.t, gb.r0, after) == 0 && !memcmp(authored, after, 32),
@@ -2497,6 +2515,7 @@ static void import_base_case(void) {
 
 int main(void) {
     err_fd = dup(2);
+    paths_set();
     need(freopen(LOG, "w", stdout) != NULL && dup2(fileno(stdout), 2) == 2, "the log opens");
     log_out = (struct out){ log_write, stdout };
     log_err = (struct out){ log_write, stderr };

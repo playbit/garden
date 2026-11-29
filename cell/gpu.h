@@ -1,15 +1,16 @@
 /* cell/gpu.h: the way from a cell to the GPU service.
  *
  * The GPU service is Dawn behind its wire, outside sv and every cell
- * (docs/project.md decision 6). On the Mac it is in vzrun, the only one
- * built. What this file says of the service is the protocol and holds
- * for whoever serves the ring; where it says vzrun, it says what vzrun
- * does on the Mac.
+ * (docs/project.md decision 6). On the Mac it is in vzrun; in a browser
+ * tab it is the page, on the browser's WebGPU (host/web; docs/web.md).
+ * What this file says of the service is the protocol and holds for
+ * whoever serves the ring; where it says vzrun, it says what vzrun does
+ * on the Mac.
  *
  * First the GPU ring (docs/m7.md 3): the memory through which the cell
  * that holds the GPU and the service pass frames to each other without sv
- * in between, and the frames. Then the records with which sv tells vzrun
- * where that memory is and when to let go of it. At the end, what that
+ * in between, and the frames. Then the records with which sv tells the
+ * service where that memory is and when to let go of it. At the end, what that
  * cell and a client of it say to each other (docs/m7.md 4). Included by
  * the cell that holds the ring, by its clients, by sv/gpu.c and by
  * host/macos/gpuring.c: plain C, nothing of a host or of a cell.
@@ -306,9 +307,10 @@ struct gpu_gone {
 #define GPU_BOOT_DESKTOP 1u
 #define GPU_GONE_FINAL   1u
 
-/* The part that is vzrun's alone: it serves the ring from outside the
- * virtual machine that the ring's memory is in, so sv has to tell it where
- * that memory is.
+/* The part that is the host's: its service is outside the kernel that the
+ * ring's memory is in, vzrun outside the virtual machine and the page
+ * outside the kernel in its tab, so sv has to tell it where that memory
+ * is, each in the way it can take it.
  *
  * What sv and vzrun say to each other about the ring, on the ring port,
  * which sv holds and no cell does (docs/m7.md 3): the GPU port's bytes
@@ -321,10 +323,15 @@ struct gpu_gone {
 #define GPU_RING_SETUP    1u
 #define GPU_RING_RELEASE  2u
 #define GPU_RING_RELEASED 3u
+/* sv's in place of GPU_RING_SETUP on a host that takes the ring as an
+ * export of a file's pages (unkernel's kwshm; host/web): the
+ * ring is the export address[0] names, its pieces one after another. */
+#define GPU_RING_EXPORT 4u
 struct gpu_control {
     uint32_t magic;               /* GPU_MAGIC */
-    uint32_t kind;                /* GPU_RING_SETUP, GPU_RING_RELEASE, GPU_RING_RELEASED */
-    uint64_t address[GPU_PIECES]; /* GPU_RING_SETUP's: each piece's, guest-physical; else 0 */
+    uint32_t kind;                /* GPU_RING_SETUP, _EXPORT, _RELEASE, _RELEASED */
+    uint64_t address[GPU_PIECES]; /* GPU_RING_SETUP's: each piece's, guest-physical; */
+                                  /* GPU_RING_EXPORT's: [0] the export's id; else 0  */
 };
 
 #define GPU_BAD (-1)

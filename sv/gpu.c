@@ -34,7 +34,12 @@
  * the cell's to write too, and vzrun parses none of them: a setup record
  * a cell could write would have vzrun map memory of the cell's choosing
  * and write into it. The port is read only here, by the thread that
- * restarts, and is in no wait of the main thread's. */
+ * restarts, and is in no wait of the main thread's.
+ *
+ * A host that cannot map guest memory by address has the ring another
+ * way: where the kernel offers /dev/kwshm (unkernel, in a browser), sv
+ * exports the ring's pages to it and names the export on the ring port
+ * in place of the three addresses (ring_export; docs/m7.md 3). */
 #include "sv/gpu.h"
 
 #include <stdbool.h>
@@ -48,6 +53,7 @@
 #include "sv/port.h"
 #include "sv/print.h"
 #include "sv/sv.h"
+#include "sv/vm.h"
 
 _Static_assert(GPU_PIECE == SYS_BLOCK_SIZE, "a piece of the ring is a block of the pool");
 
@@ -71,6 +77,23 @@ _Static_assert(GPU_PIECE == SYS_BLOCK_SIZE, "a piece of the ring is a block of t
 static uint64_t address[GPU_PIECES]; /* guest-physical, of each piece */
 static int      created;
 static int64_t  ring_port = -1;
+static uint32_t export_id; /* the ring's export, on a host with /dev/kwshm; else 0 */
+
+/* unkernel's UAPI linux/kwshm.h: /dev/kwshm hands the pages of a range of
+ * a shmem file to the JavaScript host, which reads and writes them in
+ * place. The kernel pins them for as long as the export lives, which is
+ * until the device's descriptor closes: with the run. */
+struct kwshm_export {
+    int32_t  fd;
+    uint32_t flags;
+    uint64_t offset;
+    uint64_t length;
+    uint64_t size;  /* out */
+    uint32_t id;    /* out */
+    uint32_t pages; /* out */
+};
+_Static_assert(sizeof(struct kwshm_export) == 40, "unkernel's kwshm_export");
+#define KWSHM_IOC_EXPORT 0xC028BB00u /* _IOWR(0xBB, 0, struct kwshm_export) */
 
 /* Sleeps a millisecond, or less when fd, unless it is -1, is readable. */
 static void pause_ms(int64_t fd) {
@@ -164,6 +187,36 @@ static uint64_t piece_address(
     return first * host_page;
 }
 
+/* How a host reaches the ring's memory is the host's. One that has
+ * /dev/kwshm (unkernel, in a browser)
+ * takes the pages by an export of the cell pages file's range that is the
+ * ring, in which a byte's offset is its address here (sv/task_mem.c):
+ * small and scattered, so no three addresses would say where it is.
+ * Whether the host is one: 1 with the ring exported, 0 for a host without
+ * the device, which maps the ring by its pieces' addresses. */
+static int ring_export(const uint8_t* ring) {
+    int64_t dev = linux_openat(LINUX_AT_FDCWD, "/dev/kwshm", LINUX_O_RDWR | LINUX_O_CLOEXEC);
+    if (dev == -LINUX_ENOENT) {
+        return 0;
+    }
+    if (dev < 0) {
+        sv_die("gpu: /dev/kwshm is there and cannot be opened");
+    }
+    struct kwshm_export e = {
+        .fd = (int32_t)task_memory_fd(), .offset = (uintptr_t)ring, .length = GPU_RING_SIZE
+    };
+    if (linux_ioctl(dev, KWSHM_IOC_EXPORT, &e) < 0 || e.size != GPU_RING_SIZE || e.id == 0) {
+        sv_die("gpu: the kernel did not export the ring's pages");
+    }
+    export_id = e.id; /* dev stays open: its close would release the export */
+    print_str(SV_STDERR, "sv: gpu: the ring, export ");
+    print_u64(SV_STDERR, e.id);
+    print_str(SV_STDERR, " of ");
+    print_u64(SV_STDERR, e.pages);
+    print_str(SV_STDERR, " pages\n");
+    return 1;
+}
+
 uint32_t gpu_ring_create(uint64_t host_page) {
     if (created) {
         sv_die("bug: the GPU ring made twice");
@@ -187,6 +240,10 @@ uint32_t gpu_ring_create(uint64_t host_page) {
         sv_die("bug: an object of blocks that does not start on one");
     }
     memset(ring, 0, GPU_RING_SIZE); /* the touch that makes the pages present */
+    if (ring_export(ring)) {
+        created = 1;
+        return (uint32_t)object;
+    }
     /* Linux madvise(2), MADV_COLLAPSE. The GPU wire needs contiguous
      * guest frames. Ask for huge pages only on these three shmem blocks:
      * the advice asks no policy, and the kernel's is never
@@ -226,8 +283,9 @@ void gpu_ring_announce(void) {
     struct gpu_control c;
     memset(&c, 0, sizeof c);
     c.magic = GPU_MAGIC;
-    c.kind = GPU_RING_SETUP;
-    for (uint32_t i = 0; i < GPU_PIECES; i++) {
+    c.kind = export_id != 0 ? GPU_RING_EXPORT : GPU_RING_SETUP;
+    c.address[0] = export_id;
+    for (uint32_t i = 0; export_id == 0 && i < GPU_PIECES; i++) {
         c.address[i] = address[i];
     }
     if (!control_write(&c, sv_now_ns() + RING_PORT_WAIT_NS)) {

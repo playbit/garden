@@ -131,7 +131,7 @@ static uint32_t binary_load(const char* path, uint64_t* size) {
 uint32_t cell_binary_load(const char* path, uint64_t* size) {
     uint32_t object = binary_load(path, size);
     if (!cell_binary_blocks(object, *size, NULL))
-        binary_dead(path, "invalid binary size or direct-start namespace requirements");
+        binary_dead(path, "invalid binary size, ISA word or direct-start namespace requirements");
     return object;
 }
 
@@ -438,12 +438,39 @@ static bool namespace_access(
     return !(access->reads & ~allowed) && !(access->writes & ~access->reads);
 }
 
+/* The host's AT_HWCAP, the low 32 bits a binary's ISA word is held to. */
+static uint32_t host_isa;
+
+void cell_host_isa(uint64_t hwcap) {
+    host_isa = (uint32_t)hwcap;
+}
+
+/* The binary's ISA word against the host (cell/sys.h, SYS_BINARY_ISA): a
+ * binary compiled for instructions this CPU lacks is refused, and said,
+ * since the caller's own line knows only that the binary is not one. */
+static bool binary_isa_fits(const uint8_t* binary) {
+    uint32_t needs;
+    memcpy(&needs, binary + SYS_BINARY_ISA, sizeof needs);
+    if ((needs & ~host_isa) == 0) {
+        return true;
+    }
+    print_str(SV_STDERR, "sv: a binary is built for a CPU this host is not: it needs HWCAP ");
+    print_hex(SV_STDERR, needs);
+    print_str(SV_STDERR, ", the host has ");
+    print_hex(SV_STDERR, host_isa);
+    print_str(SV_STDERR, " (cell/sys.h, SYS_BINARY_ISA): build it for this host's target\n");
+    return false;
+}
+
 static uint32_t binary_blocks(
     uint32_t binary_object, uint64_t binary_size, uint32_t* flags, bool direct) {
     const struct object* binary = object_at(binary_object);
-    if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_RAM + sizeof(uint64_t)
+    if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_ISA + sizeof(uint32_t)
         || binary_size > binary->size)
     {
+        return 0;
+    }
+    if (!binary_isa_fits(binary->host)) {
         return 0;
     }
     /* Read the backing object's RAM word once to size the start. */

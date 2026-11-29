@@ -108,7 +108,16 @@
  * SYS_RAM_BLOCKS_MAX, and commits at least two blocks before the cell runs. */
 #define SYS_BINARY_RAM 8
 /* Executable branch to the EL0 signal handler, called with the saved sys_fault. */
-#define SYS_BINARY_FAULT    16
+#define SYS_BINARY_FAULT 16
+/* What the binary's machine code needs of the CPU, 32 bits at this byte,
+ * after the fault branch: the bits of the host's AT_HWCAP (Linux arm64
+ * UAPI, asm/hwcap.h) for the instruction sets its build's target lets the
+ * compiler use (Makefile, CELL_MARCH and CELL_ISA; cell/start.S). A build
+ * target compiles for its host, the Mac's for more than the web's, so a
+ * binary may meet a host that lacks what it was compiled for: sv reads
+ * the word with the others at every start and refuses a binary that names
+ * a bit its host's AT_HWCAP has not, before any instruction of it runs. */
+#define SYS_BINARY_ISA      20
 #define SYS_RAM_START_LEAST 2
 
 /* The binary's flags, 32 bits at this byte, before its word, which
@@ -1721,6 +1730,8 @@ _Static_assert(SYS_BINARY_RAM % 8 == 0, "the binary's word is aligned");
 _Static_assert(
     SYS_BINARY_FLAGS % 4 == 0 && SYS_BINARY_FLAGS + 4 == SYS_BINARY_RAM,
     "the binary's flags are aligned, between its branch and its word");
+_Static_assert(
+    SYS_BINARY_ISA == SYS_BINARY_FAULT + 4, "the binary's ISA word follows its fault branch");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
 _Static_assert(sizeof(struct sys_zone) == 48, "a zone is 48 bytes");
 _Static_assert(sizeof(struct sys_space_info) == 48, "space info is 48 bytes");

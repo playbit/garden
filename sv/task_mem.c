@@ -49,6 +49,10 @@ int64_t task_memory_init(void) {
     return 0;
 }
 
+int64_t task_memory_fd(void) {
+    return pages_fd;
+}
+
 void vm_refuse_arm(uint64_t n) {
     refuse_left = n;
 }

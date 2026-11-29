@@ -37,6 +37,7 @@ $(addprefix $(SDK_REF)/,$(CELL_C_OBJS)): $(SDK_REF)/_build/obj/cell/%.o: cell/%.
 $(addprefix $(SDK_REF)/,$(CELL_S_OBJS)): $(SDK_REF)/_build/obj/cell/%.o: cell/%.S
 $(addprefix $(SDK_REF)/,$(CELL_LIB_OBJS)): $(SDK_REF)/_build/obj/cell-lib/%.o: lib/%.c
 $(addprefix $(SDK_REF)/,$(CELL_C_OBJS) $(CELL_S_OBJS)): private SDK_REGS := -mgeneral-regs-only
+$(SDK_REF)/_build/obj/cell/start.o: private SDK_REGS := -mgeneral-regs-only $(CELL_ISA_FLAG)
 $(SDK_PROGRAM_OBJS): $(SDK_REF)/%.o: _build/obj/%.c
 $(SDK_OBJS) $(SDK_PROGRAM_OBJS): $(SDK_HELPER) $(SDK_REF)/clang.ok Makefile host/macos/package.mk
 	@mkdir -p $(@D)
