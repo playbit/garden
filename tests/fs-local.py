@@ -203,6 +203,17 @@ def main():
             assert marker in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", moves], check=True)
         print("Garden fs: move, replacement, scope and observed delete verified")
+        backlinks = tmp / "backlinks.img"
+        with backlinks.open("wb") as file:
+            file.truncate(256 << 20)
+        for grant, marker in [
+            ("fsids=8000-8099", "scoped backlink chains, detach and pinned names verified"),
+            ("", "incremental backlink maps rebuilt and verified after reboot"),
+        ]:
+            log = boot(backlinks, grant, program="fsrefs")
+            assert marker in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", backlinks], check=True)
+        print("Garden fs: scoped backlink queries and full index rebuild verified")
         for point in range(5):
             image = tmp / f"cut-{point}.img"
             with image.open("wb") as file:

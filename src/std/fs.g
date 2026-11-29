@@ -21,6 +21,7 @@ const PATH_PREFIX int = 11
 const MOVE int = 12
 const DELETE int = 13
 const SETINFO int = 14
+const REFS int = 15
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
@@ -64,6 +65,7 @@ type Reply = rec
   status Status,
   file Token,
   info FileInfo,
+  parent int,
   count int,
   data arr CHUNK byte,
   memory opt cap Memory
@@ -164,8 +166,17 @@ fn open s ref Session, path str, mode int, expected Token -> Result = openat s (
 fn lookup s ref Session, id int -> Result = result (call s Request { op = LOOKUP, offset = id })
 fn list s ref Session, parent Token -> Result = result (call s Request { op = LIST, file = parent })
 
+-- Reverse lookup pins the physical entries representing this blob within the
+-- session grant. Use next and close just as for a directory listing.
+fn refs s ref Session, blob Digest -> Result = {
+  var q = Request { op = REFS, count = blob.len }
+  for i in 0..blob.len { q.data[i] = blob[i] }
+  result (call s q)
+}
+
 -- NEXT returns End or an entry's pinned read handle, FileInfo and exact name
--- in data[0..count]. Close each entry and the iterator with close(..., 0).
+-- in data[0..count]. The grant root has parent ID zero and an empty name.
+-- Close each entry and the iterator with close(..., 0).
 fn next s ref Session, iterator Token -> Reply = call s Request { op = NEXT, file = iterator }
 
 -- Bodyless ancestors have no descriptor. A sealed empty blob has a v1 descriptor.

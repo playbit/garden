@@ -532,6 +532,10 @@ followed by name reuse. Five disposable disks cut power before and after
 move and delete and after the old names have been reused. Each remount
 checks the complete tree and the two grants' receipt namespaces. The
 capacity guest also checks refused move and delete on remount.
+The backlink guest compares a root query with queries from two subtree
+sessions. It keeps a reverse iterator open across rename, content replacement
+and alias detach, removes an alias through recursive deletion, and checks
+the same visible memberships on a second boot of the disk.
 A separate disk starts with a fixed v1 publication. The guest replaces its
 contents through the root grant and verifies both receipts on remount.
 The v4 admission fixture appends a raw edit to copies of a known generation.

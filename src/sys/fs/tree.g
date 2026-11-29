@@ -167,6 +167,7 @@ fn update node int, saved ref Saved = {
   nodes[node].content = history.len + 1
   nodes[node].head = history.len + 1
   push history (copy saved)
+  backlinks.refresh node
 }
 
 -- parent == -1 denotes recursive deletion. The caller resolved all
@@ -190,7 +191,9 @@ fn bindingcheck scope int, node int, parent int, occupied int, mode int -> std.f
 
 fn mutate saved ref Saved, stamp std.fs.Token, node int, parent int, name str, occupied int = {
   saved.info = infoat node history.len
+  let oldparent = bindings[nodes[node].binding].parent
   if parent < 0 then {
+    backlinks.forget node
     bindings[nodes[node].binding].retired = history.len + 1
   } else if occupied != node then {
     if occupied >= 0 then bindings[nodes[occupied].binding].retired = history.len + 1
@@ -201,6 +204,11 @@ fn mutate saved ref Saved, stamp std.fs.Token, node int, parent int, name str, o
     nodes[node].head = history.len + 1
   }
   push history (copy saved)
+  if parent < 0 || occupied != node then {
+    backlinks.refresh oldparent
+    if parent >= 0 then backlinks.refresh parent
+    if occupied >= 0 then backlinks.refresh occupied
+  }
 }
 
 fn sametarget a opt std.fs.FileRef, b opt std.fs.FileRef -> bool = {

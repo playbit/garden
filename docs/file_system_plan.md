@@ -155,8 +155,10 @@ The [local service acceptance](running.md#local-file-service) covers scoped
 paths, File ID lookup, snapshot listing, local move and observed recursive
 delete. Local aliases and metadata edits preserve the physical entry
 and check each followed reference against the session grant. Their
-receipts, like those for move and delete, survive reboot. Backlink indexes
-and subtree copy remain.
+receipts, like those for move and delete, survive reboot. Local `refs`
+returns a snapshot of the accessible files and aliases for a Blob ID.
+Mount replay compares the incremental maps with a full index rebuild.
+Subtree copy remains.
 
 Keep the authoritative edits in private filesystem storage. Give the
 general tree replicator no plaintext filesystem records to export.

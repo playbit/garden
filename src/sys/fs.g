@@ -307,10 +307,16 @@ fn mapped info std.fs.FileInfo -> std.fs.Reply = {
   fs.Reply { status = fs.Full }
 }
 
-fn nextentry owner int, scope int, iterator ref Handle -> std.fs.Reply = {
+fn nextentry owner int, scope int, slot int, iterator ref Handle -> std.fs.Reply = {
   use std.fs
-  let binding = tree.visible iterator.cursor iterator.generation
-  if binding == 0 then return fs.Reply { status = fs.End }
+  var binding = 0
+  if iterator.mode == fs.REFS then {
+    if iterator.cursor == backlinks.snapshots[slot].len then return fs.Reply { status = fs.End }
+    binding = backlinks.snapshots[slot][iterator.cursor]
+  } else {
+    binding = tree.visible iterator.cursor iterator.generation
+    if binding == 0 then return fs.Reply { status = fs.End }
+  }
   let entry = ref tree.bindings[binding]
   let node = entry.node
   let i = issue owner node fs.READ iterator.generation
@@ -323,9 +329,13 @@ fn nextentry owner int, scope int, iterator ref Handle -> std.fs.Reply = {
   f.targetstatus = allowed
   var info = tree.infoat node iterator.generation
   if let to = info.alias then info = fs.FileInfo { filesystem = filesystem, file = info.file, revision = info.revision, alias = Some to }
-  var reply = fs.Reply { file = f.token, info = info, count = entry.name.len }
-  for j in 0..entry.name.len { reply.data[j] = entry.name[j] }
-  iterator.cursor = entry.sibling
+  var reply = fs.Reply { file = f.token, info = info }
+  if iterator.mode != fs.REFS || node != iterator.node then {
+    reply.parent = tree.nodes[entry.parent].id
+    reply.count = entry.name.len
+    for j in 0..entry.name.len { reply.data[j] = entry.name[j] }
+  }
+  iterator.cursor = if iterator.mode == fs.REFS then iterator.cursor + 1 else entry.sibling
   reply
 }
 
@@ -413,6 +423,16 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
     files[i].cursor = tree.nodes[parent].child
     return fs.Reply { file = files[i].token }
   }
+  if q.op == fs.REFS then {
+    if q.mode != 0 || q.count != 32 then return fs.Reply { status = fs.Invalid }
+    let access = tree.access 0 scope
+    if access != fs.Ok then return fs.Reply { status = access }
+    let i = issue owner scope fs.REFS history.len
+    if i < 0 then return fs.Reply { status = fs.Full }
+    let blob = try decode fs.Digest q.data[0..32]
+    backlinks.collect i scope blob
+    return fs.Reply { file = files[i].token }
+  }
   if q.op == fs.LOOKUP then {
     if q.offset <= 0 then return fs.Reply { status = fs.Invalid }
     let node = tree.byid q.offset
@@ -443,8 +463,8 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
     return fs.Reply { status = fs.Stale }
   }
   let f = ref files[i]
-  if f.mode == fs.LIST then {
-    if q.op == fs.NEXT then return nextentry owner scope f
+  if f.mode == fs.LIST || f.mode == fs.REFS then {
+    if q.op == fs.NEXT then return nextentry owner scope i f
     if !closing || q.mode != 0 then return fs.Reply { status = fs.Invalid }
     f.owner = 0
     return fs.Reply { }
@@ -544,6 +564,7 @@ fn run m ref Mount, admission std.fs.Status = {
   push tree.nodes tree.Node { id = 1 }
   push tree.bindings tree.Binding { }
   if mounted == fs.Ok then mounted = archive.restore ()
+  if mounted == fs.Ok && !backlinks.check () then mounted = fs.Damaged
   if mounted != fs.Ok then print "fs: archive unavailable\n"
   var session = 0
   var workers = arr SESSIONS opt task int

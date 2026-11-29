@@ -541,6 +541,22 @@ memberships atomically with the forward entry. The index is rebuildable
 from the filesystem and can be searched across the caller's granted roots.
 The global blob service has no public index of filenames or accounts.
 
+On the local mount, `std.fs.refs(session, blob)` returns an iterator for
+that session's grant. Use `next` and `close` as for a listing. Each result
+identifies the physical entry with its immediate alias, revision, parent
+ID and name at the query generation. A match at the grant root has an
+empty name and parent ID zero. Query order is unspecified.
+
+```mermaid
+flowchart LR
+    B["Exact Blob ID"] --> D["Direct body matches in grant"]
+    D --> I["Find active aliases targeting each full FileRef"]
+    I --> G["Admit each alias visible under the grant once"]
+    G --> I
+    D --> P["Pin physical bindings and their generation"]
+    G --> P
+```
+
 ## 5. Offline facts and the visible namespace
 
 Each replica makes local publications while disconnected. Sync exchanges

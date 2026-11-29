@@ -818,6 +818,14 @@ previous revision. A content close that addresses a grant root by ID also
 uses v5. Versions 1–3 retain their original content layout and inherit
 the entry’s file type on replacement.
 
+Direct body and inverse alias indexes live in the filesystem cell. A
+successful publication updates them alongside the visible tree before the
+cell serves the next request. Mount replay maintains the same indexes from
+the immutable publication records. Before admitting sessions, the cell
+walks every visible physical file and compares all rebuilt memberships,
+including full Blob IDs and immediate target FileRefs, to the replayed maps.
+This gives the index the durability of the source generation.
+
 The service recovers consecutive generations to the first missing key. The
 parent and exact component bytes select each binding. Its latest publication
 supplies its body. Every publication retains the exact reply keyed by the
