@@ -1,7 +1,15 @@
-/* cell/gpu.h: the GPU ring (docs/m7.md 3): the memory through which the
- * cell that holds the GPU and vzrun, on the Mac, pass frames to each other
- * without sv in between, and the records with which sv tells vzrun where
- * that memory is and when to let go of it; and, at the end, what that
+/* cell/gpu.h: the way from a cell to the GPU service.
+ *
+ * The GPU service is Dawn behind its wire, outside sv and every cell
+ * (docs/project.md decision 6). On the Mac it is in vzrun, the only one
+ * built. What this file says of the service is the protocol and holds
+ * for whoever serves the ring; where it says vzrun, it says what vzrun
+ * does on the Mac.
+ *
+ * First the GPU ring (docs/m7.md 3): the memory through which the cell
+ * that holds the GPU and the service pass frames to each other without sv
+ * in between, and the frames. Then the records with which sv tells vzrun
+ * where that memory is and when to let go of it. At the end, what that
  * cell and a client of it say to each other (docs/m7.md 4). Included by
  * the cell that holds the ring, by its clients, by sv/gpu.c and by
  * host/macos/gpuring.c: plain C, nothing of a host or of a cell.
@@ -10,20 +18,21 @@
  * page of the guest, which is why a piece is contiguous on the Mac's side
  * too and why it stays where it is (the kernel's compaction skips a page
  * of that size; docs/m7.md 3). Piece 0 starts with struct gpu_ring; piece
- * 1 is the queue toward vzrun, piece 2 the queue toward the cell, so that
- * no queue crosses from one piece to the next.
+ * 1 is the queue toward the service, piece 2 the queue toward the cell,
+ * so that no queue crosses from one piece to the next.
  *
  * A queue is GPU_QUEUE bytes with one writer and one reader and
  * free-running 32-bit indices: head counts the bytes ever put, tail the
  * bytes ever taken, both multiples of 8. Each side holds the other for
  * untrusted: an index that is not one a writer or a reader makes, or a
- * frame whose size is not one, is GPU_BAD, and ends the ring's use: vzrun
- * writes the reason into the hello's closed, where it stays, and puts a
- * last GPU_GONE with stream 0 if there is room for one. A holder looks at
- * closed whenever it finds its queue empty, and while it waits for room.
- * That is enough: vzrun stores closed before it puts that last frame, so
- * a reader that goes to sleep found the queue empty with closed clear,
- * and a close after that has room for the frame and knocks for it.
+ * frame whose size is not one, is GPU_BAD, and ends the ring's use: the
+ * service writes the reason into the hello's closed, where it stays, and
+ * puts a last GPU_GONE with stream 0 if there is room for one. A holder
+ * looks at closed whenever it finds its queue empty, and while it waits
+ * for room. That is enough: the service stores closed before it puts that
+ * last frame, so a reader that goes to sleep found the queue empty with
+ * closed clear, and a close after that has room for the frame and knocks
+ * for it.
  *
  * A reader that finds its queue empty spins for a while, then sets asleep
  * and looks once more before it sleeps; a writer that has put a frame
@@ -44,7 +53,7 @@
 
 #define GPU_MAGIC   0x55504747u /* "GGPU" */
 #define GPU_VERSION 9u          /* of this file's layout and frames */
-/* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
+/* The Dawn behind the ring, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
  * host/macos/dawn.cc asserts that the package linked is it. */
@@ -72,13 +81,13 @@ struct gpu_queue {
     uint32_t pad2[15];
 };
 
-/* What vzrun writes at the ring's start once it has mapped it, the magic
- * last, and then knocks. */
+/* What the service writes at the ring's start once it has mapped it, the
+ * magic last, and then knocks. */
 struct gpu_hello {
     uint32_t magic;   /* GPU_MAGIC */
     uint32_t version; /* GPU_VERSION */
-    uint32_t closed;  /* 0, or the GPU_GONE_* reason for which vzrun ended the */
-                      /* ring's use: it takes and puts no further frame        */
+    uint32_t closed;  /* 0, or the GPU_GONE_* reason for which the service ended */
+                      /* the ring's use: it takes and puts no further frame      */
     uint32_t dawn;    /* GPU_DAWN: the Dawn behind the ring */
     uint32_t pad[12];
 };
@@ -97,11 +106,11 @@ struct gpu_frame {
                      /* 0 for the ring itself                                    */
 };
 /* Either way: whole dawn_wire commands of the stream, as a serializer
- * flushed them. Toward vzrun they go to the stream's wire server, which
+ * flushed them. Toward the service they go to the stream's wire server, which
  * judges them: Dawn's, written for a client it does not trust. For a
  * stream that is not open the answer is GPU_GONE with GPU_GONE_NO_STREAM. */
 #define GPU_WIRE 1
-/* To vzrun: a stream begins, and a wire server is made for it. The
+/* To the service: a stream begins, and a wire server is made for it. The
  * payload is a struct gpu_open. To the cell, in answer when it worked,
  * with a struct gpu_surface: what the stream has to draw on. When it did
  * not: GPU_GONE with GPU_GONE_NO_SERVICE when there is no server to be
@@ -109,19 +118,19 @@ struct gpu_frame {
  * GPU_GONE_WIRE for handles the server refused, and with
  * GPU_GONE_PROTOCOL for a stream that is open, which ends it. */
 #define GPU_OPEN 2
-/* To vzrun: the stream's client is gone. The server and every object it
- * held go. The host echoes the empty CLOSE after all earlier replies,
+/* To the service: the stream's client is gone. The server and every object it
+ * held go. The service echoes the empty CLOSE after all earlier replies,
  * including when it already ended the stream. The number can then be reused. */
 #define GPU_CLOSE 3
-/* To vzrun, no payload: tell this stream at the screen's next tick. To
+/* To the service, no payload: tell this stream at the screen's next tick. To
  * the cell, at that tick, with a struct gpu_vsync: the tick's count,
  * whether a drawable is there for the frame the stream draws next, and
- * how many presents of the stream's vzrun had served by then. One
+ * how many presents of the stream's the service had served by then. One
  * answer however often it was asked before the tick, so that a screen
  * nobody draws on wakes nobody. Without a screen there is no tick: the
  * stream ends, GPU_GONE with GPU_GONE_NO_SERVICE. */
 #define GPU_VSYNC 4
-/* To the cell: vzrun ended the stream, or with stream 0 the ring's use.
+/* To the cell: the service ended the stream, or with stream 0 the ring's use.
  * The payload is a struct gpu_gone. */
 #define GPU_GONE 5
 /* To the cell, for the stream that has the surface: its size, scale,
@@ -143,8 +152,8 @@ struct gpu_frame {
 
 /* The handles the stream's client reserved for the objects both sides
  * have to agree on before any command names them: its instance, under
- * which vzrun injects its own into the stream's server, and the surface,
- * or id 0 for a stream that asks for none. */
+ * which the service injects its own into the stream's server, and the
+ * surface, or id 0 for a stream that asks for none. */
 struct gpu_open {
     uint32_t instance_id;
     uint32_t instance_generation;
@@ -184,7 +193,7 @@ struct gpu_open {
  * out or wholly covered, or, by macOS's word for that state, on another
  * desktop or under a screen that is off or locked (docs/m7.md 6 has
  * which of these were tried). What is drawn then is seen by nobody, and
- * vzrun says no tick for the stream until a GPU_SURFACE says that the
+ * the service says no tick for the stream until a GPU_SURFACE says that the
  * display is awake. A client stops drawing when it is told and draws its
  * picture anew when the display wakes; one that draws on is not refused.
  *
@@ -192,11 +201,11 @@ struct gpu_open {
  * awake. A tick it asked for before the sleep and that has not come
  * stays asked for and comes at the first tick after the wake, so that
  * asking again is then the same ask. But a tick may still arrive after
- * the frame that says the sleep, when vzrun had said it before: that one
- * has answered the ask, the client draws nothing for it, and without a
- * new ask no further tick comes. A frame that says the sleep and a new
- * size says the size for the wake: the client configures the surface
- * when the display is awake, since the tick it waits for after a
+ * the frame that says the sleep, when the service had said it before:
+ * that one has answered the ask, the client draws nothing for it, and
+ * without a new ask no further tick comes. A frame that says the sleep
+ * and a new size says the size for the wake: the client configures the
+ * surface when the display is awake, since the tick it waits for after a
  * configure does not come before. The other bits of flags are 0, and a
  * client ignores them. */
 #define GPU_SURFACE_ASLEEP 1u /* the display sleeps */
@@ -215,7 +224,7 @@ struct gpu_surface {
     float headroom; /* current screen maximum relative to SDR white (1.0), zero without a surface */
 };
 
-/* A tick of the screen. tick is the screen's refreshes since vzrun
+/* A tick of the screen. tick is the screen's refreshes since the service
  * started counting, so that a client sees how many went by between two
  * ticks it asked for: the number never goes back and grows by one or
  * more from a tick to the next.
@@ -228,17 +237,17 @@ struct gpu_surface {
  * command buffer and the present. So a client that draws on the surface
  * draws when a tick has the flag, and at a tick without it draws nothing
  * and asks for a tick again. For the stream that has the surface,
- * configured, vzrun says a tick when the drawable is there. It says one
+ * configured, the service says a tick when the drawable is there. It says one
  * without in two cases: when no drawable has come by the second refresh
  * after, so that a host that hands out none leaves no client waiting (a
  * window that is being resized is such a host for a moment); and at
  * once, when the drawable that came is of a configuration the surface
  * no longer has, as one asked for before a configure and handed over
- * after it, which vzrun lets go as it says the tick. A stream that has
+ * after it, which the service lets go as it says the tick. A stream that has
  * no surface, or has not configured it, is told the screen's refreshes
  * and never the flag.
  *
- * The flag says what is so as vzrun says the tick, having served every
+ * The flag says what is so as the service says the tick, having served every
  * frame of the client's that had reached it. It holds for the client's
  * next frame, unless the client configures the surface before it, which
  * takes the drawable away with the configuration it was of. So after a
@@ -247,7 +256,7 @@ struct gpu_surface {
  * the surface as it is configured now. The other bits of flags are 0,
  * and a client ignores them.
  *
- * presents is how many presents of the surface vzrun had served for the
+ * presents is how many presents of the surface the service had served for the
  * stream as it said the tick, counted from the stream's open, modulo
  * 2^32, and 0 for a stream that has no surface. Every present command
  * the stream sent counts, whatever became of its frame: one drawn on no
@@ -255,16 +264,16 @@ struct gpu_surface {
  * may draw a
  * frame after it asked for a tick and before the tick has come, as one
  * that draws when input comes does. The tick may then have been said
- * before vzrun had that frame, or between its texture and its present,
+ * before the service had that frame, or between its texture and its present,
  * and the flag is of the drawable that frame is drawn on: nothing says
  * that another is there for the frame after it. So a client counts the
  * presents it sends, every one, and a tick whose presents is not that
  * count says
  * nothing of a drawable: the client draws nothing at it and asks for a
  * tick again, which is said after the frame. A tick asked for after a
- * present is said after vzrun served that present, so it says the
- * client's count: a client told another then does not count what vzrun
- * counts, and has no tick to wait for. */
+ * present is said after the service served that present, so it says the
+ * client's count: a client told another then does not count what the
+ * service counts, and has no tick to wait for. */
 #define GPU_VSYNC_DRAWABLE 1u /* a drawable is there for the stream's next frame */
 struct gpu_vsync {
     uint64_t tick;
@@ -283,10 +292,10 @@ struct gpu_gone {
                               /* stream is over, and the others go on                  */
 #define GPU_GONE_NO_STREAM 4  /* a GPU_WIRE for a stream that is not open              */
 
-/* The streams vzrun serves at once, and the clients a gpu cell has over a
+/* The streams the service serves at once, and the clients a gpu cell has over a
  * desktop: a client has a place in the gpu cell's table, whatever its cell's
  * index is, its stream is the place plus one, and a close echo frees the place
- * (apps/gpu.c). 8: a stream is a wire server of Dawn's in vzrun and two
+ * (apps/gpu.c). 8: a stream is a wire server of Dawn's in the service and two
  * queues of GPU_QUEUE that the gpu cell makes, so eight are 32 MiB, a
  * seventh of its slot's share of memory on a machine of 2 GiB (cell/sys.h,
  * SYS_MEMORY_SIZE_MAX). */
@@ -297,7 +306,11 @@ struct gpu_gone {
 #define GPU_BOOT_DESKTOP 1u
 #define GPU_GONE_FINAL   1u
 
-/* What sv and vzrun say to each other about the ring, on the ring port,
+/* The part that is vzrun's alone: it serves the ring from outside the
+ * virtual machine that the ring's memory is in, so sv has to tell it where
+ * that memory is.
+ *
+ * What sv and vzrun say to each other about the ring, on the ring port,
  * which sv holds and no cell does (docs/m7.md 3): the GPU port's bytes
  * are the cell's to write too, so vzrun parses none of them. sv's
  * GPU_RING_SETUP, once it has made the ring: where the ring's pieces are
