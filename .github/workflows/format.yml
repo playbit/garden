@@ -24,9 +24,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Install GNU Make and LLVM
+        run: brew install make llvm
       - name: Build lang
-        run: |
-          command -v gmake >/dev/null || brew install make
-          gmake _build/lang
+        run: gmake _build/lang
       - name: Check formatting
         run: ./tools/format.sh --dry-run
