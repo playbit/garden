@@ -43,9 +43,9 @@ export class InputHost {
 	#presser = 0; // the pointerId of that press: sv has one pointer
 	#wheel = [0, 0]; // what is less than a pixel, kept for the next event
 
-	constructor({ vm, canvas }) {
+	constructor({ vsock, canvas }) {
 		this.#canvas = canvas;
-		vm.vsock.listen(PORT_VSOCK + PORT_INPUT, (conn) => {
+		vsock.listen(PORT_VSOCK + PORT_INPUT, (conn) => {
 			this.#writer = conn.writable.getWriter();
 		});
 		canvas.tabIndex = 0;

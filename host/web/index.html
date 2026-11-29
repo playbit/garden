@@ -35,8 +35,8 @@
 //                  keyboard and pointer are sv's (host/web/input.js);
 //                  window=1 goes on sv's line, as vzrun puts it
 //   ?mem=<MiB>     the guest's memory, 2048 without it
-import { createKernel, checkSupport } from "./sdk/web.js";
-import { GpuHost, PORT_VSOCK } from "./gpu.js";
+import { createKernel, checkSupport, VsockHost, decodeVsockHeader, VSOCK_HEADER_SIZE } from "./sdk/web.js";
+import { GpuHost, PORT_VSOCK, PORT_GPU } from "./gpu.js";
 import { InputHost } from "./input.js";
 
 const params = new URLSearchParams(location.search);
@@ -115,21 +115,47 @@ try {
 	status.textContent = `${navigator.userAgent}\nsupport: ${JSON.stringify(support)}`;
 	const cmdline = `console=hvc0 rdinit=/init store=/dev/wda${words ? " " + words : ""} --`
 		+ binaries.map((b) => ` ${b}`).join("");
-	const vm = await createKernel({
+	// The guest's vsock packets come here inside the kernel's own call out
+	// (the SDK's vsock.raw), not on a stream: the SDK's protocol end takes
+	// each one, and a knock on the GPU port is served before the call
+	// returns. The kernel then finds the ring's answer where it goes on,
+	// whatever the order of the page's jobs and its own (host/web/gpu.js,
+	// knocked). 5 is VIRTIO_VSOCK_OP_RW, a packet of data. The protocol
+	// end is the page's to keep as the SDK keeps its own: a violation of
+	// the protocol by the guest, for which the end resets the connection,
+	// is said on the console, and the end ends with the kernel.
+	let vm = null;
+	let gpu = null;
+	const vsock = new VsockHost({
+		send: (pkt) => vm?.kernel.vsock.deliver(pkt),
+		log: (text) => console.error(text),
+	});
+	const packet = (pkt) => {
+		vsock.receive(pkt);
+		if (gpu !== null && pkt.length >= VSOCK_HEADER_SIZE) {
+			const h = decodeVsockHeader(pkt);
+			if (h.op === 5 && h.dstPort === PORT_VSOCK + PORT_GPU) {
+				gpu.knocked();
+			}
+		}
+	};
+	vm = await createKernel({
 		kernel: new URL("./vmlinux32.wasm", location.href),
 		initrd: new URL("./garden.cpio", location.href),
 		cmdline,
 		memoryMiB,
 		disks: [new MemDisk()],
 		shm: true,
+		vsock: { raw: { onPacket: packet, onInit: (cid, rxMax) => vsock.deviceReady(cid, rxMax) } },
 		onOutput: show,
 	});
-	new GpuHost({ vm, canvas, log: (text) => line(`page: ${text}`, false) });
-	if (canvas) new InputHost({ vm, canvas });
+	gpu = new GpuHost({ vm, vsock, canvas, log: (text) => line(`page: ${text}`, false) });
+	if (canvas) new InputHost({ vsock, canvas });
 	// The agent port, port 1 (docs/m6.md 2): no agent speaks to this page,
 	// and sv starts no gateway without the port. What the gateway says is dropped.
-	vm.vsock.listen(PORT_VSOCK + 1, (conn) => conn.readable.pipeTo(new WritableStream()).catch(() => {}));
+	vsock.listen(PORT_VSOCK + 1, (conn) => conn.readable.pipeTo(new WritableStream()).catch(() => {}));
 	const { code, kind } = await vm.exited;
+	vsock.shutdown(); // every stream ends with an error, which is how the hosts hear of the exit (gpu.js, #port)
 	status.textContent += `\ncmdline: ${cmdline}\nexited: ${kind} (code ${code}); first sv line at ${first?.toFixed(0)} ms, the end at ${ms().trim()} ms`;
 	document.title = `done: ${kind} ${code}`;
 } catch (e) {

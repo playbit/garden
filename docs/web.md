@@ -85,8 +85,10 @@ the fault's syndrome in the signal frame, which the launcher reads.
 
 - [gpu.js](../host/web/gpu.js) holds the ring's other end: frames in and
   out, streams, the canvas as a surface, a tick per animation frame. A
-  knock on the GPU port arrives on a stream, and the page looks at the
-  ring in the job after it. The surface's size is the canvas's in the
+  knock on the GPU port reaches the page inside the kernel's own call
+  out (the SDK's `vsock.raw`, in [index.html](../host/web/index.html)),
+  and the page looks at the ring before that call returns, so a cell
+  that spins for its answer finds it. The surface's size is the canvas's in the
   screen's pixels; its period is measured from the page's first frames,
   and no ring is served before it is known; the browser's pointer is
   hidden over the canvas while a stream has the surface. A canvas shows

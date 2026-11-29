@@ -15,7 +15,7 @@
 import { WireServer } from "./wire.js";
 
 export const PORT_VSOCK = 7000; // sv/port.c: port k is the host's vsock port PORT_VSOCK + k
-const PORT_GPU = 3;
+export const PORT_GPU = 3;
 const PORT_RING = 5;
 
 // cell/gpu.h
@@ -221,14 +221,15 @@ export class GpuHost {
 	#ticking = false;
 	#lastTick = 0;
 
-	// vm: unkernel's instance, made with shm and vsock. canvas: the window's
-	// surface, or null for none. log: a line for the page.
-	constructor({ vm, canvas, log }) {
+	// vm: unkernel's instance, made with shm. vsock: the page's end of the
+	// guest's vsock (index.html). canvas: the window's surface, or null for
+	// none. log: a line for the page.
+	constructor({ vm, vsock, canvas, log }) {
 		this.#vm = vm;
 		this.#log = log;
 		this.#surface = canvas ? new Surface(canvas) : null;
-		vm.vsock.listen(PORT_VSOCK + PORT_GPU, (conn) => this.#port(conn));
-		vm.vsock.listen(PORT_VSOCK + PORT_RING, (conn) => this.#ring(conn));
+		vsock.listen(PORT_VSOCK + PORT_GPU, (conn) => this.#port(conn));
+		vsock.listen(PORT_VSOCK + PORT_RING, (conn) => this.#ring(conn));
 		if (canvas) {
 			new ResizeObserver(() => this.#changed()).observe(canvas);
 			document.addEventListener("visibilitychange", () => this.#changed());
@@ -249,12 +250,22 @@ export class GpuHost {
 		}
 	}
 
-	// The GPU port: a byte is a knock, whatever it is. One await stands
-	// between a knock and the look at the ring, and no more: the kernel goes
-	// on a microtask after it handed the byte over, and a look that comes
-	// later than that waits until the guest next idles or its 20 ms are up.
-	// A cell that spins for its answer then gets it 20 ms later, as measured
-	// with a second await here (tests/gpuring: 17 us a round trip, or 20 ms).
+	// A knock on the GPU port, said by the page inside the kernel's call
+	// that sent it (index.html): the ring is looked at before the kernel
+	// goes on, so a cell that spins for its answer finds it. A look left to
+	// a job of the page's has to run before the kernel's next job, which
+	// nothing promises: where it comes second, a round trip of
+	// tests/gpuring is 20 ms and not 17 us.
+	knocked() {
+		if (this.#knock !== null) {
+			this.#service();
+		}
+	}
+
+	// The GPU port's stream: its bytes are the knocks knocked() has served
+	// already, read so that the guest's credit comes back, and its end is
+	// the run's. The look here is for a knock that came before the port's
+	// writer was there.
 	async #port(conn) {
 		this.#knock = conn.writable.getWriter();
 		const reader = conn.readable.getReader();
