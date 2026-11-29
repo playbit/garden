@@ -121,24 +121,62 @@ normalized weight and glyph ID. Point size is applied at draw time.
 
 ## 4. Shape and paint color emoji
 
-Bundle one emoji face with TrueType outlines, COLRv0 solid layers and a CPAL
-palette. Select the face for a supported emoji sequence as a unit, shape it
-to a base glyph, then draw its layers in font order using project 1's
-outline coverage and premultiplied blending. A layered glyph has one text
-advance. COLRv1 gradients and paint graphs can be considered when a chosen
-face needs them. [OpenType COLR](https://learn.microsoft.com/en-us/typography/opentype/spec/colr) · [Unicode emoji sequences](https://unicode.org/reports/tr51/)
+Target the full 2D Noto Color Emoji COLRv1 face, including flags. Pin version
+2.057 of `Noto-COLRv1.ttf` (4,012 color glyphs). Its single CPAL palette
+supplies solid fills and linear and radial gradients with clamped ends. Its graphs also
+use transformed outlines, ordered layers, clip boxes, source-in masks and
+soft-light shading. Keep a reproducible inventory of the paints and bounds
+when updating the font.
+[Pinned face and license](https://github.com/googlefonts/noto-emoji/tree/99701e07d3d1fe1bdbcdb14964547f0fd592966f/2D/fonts) · [OpenType COLR](https://learn.microsoft.com/en-us/typography/opentype/spec/colr)
 
-**Acceptance criteria**
+Select Inter or Noto for a supported emoji sequence as a unit. Keep the
+original UTF-8 clusters for editing and one advance for a shaped emoji.
+Lay out each run with its face's metrics. Prepare and share the color
+glyph's vector data across sizes. Evaluate gradients in paint coordinates,
+interpolate premultiplied linear-light color, and composite source and
+backdrop in isolation before drawing onto the desktop's linear P3 target.
+[CPAL interpolation](https://learn.microsoft.com/en-us/typography/opentype/spec/cpal#interpolation-of-colors) · [Unicode emoji sequences](https://unicode.org/reports/tr51/)
 
-- In mixed Latin and emoji text, exercise text and emoji presentation
-  selectors, a skin-tone modifier and a zero-width joiner sequence covered
-  by the face. Check the selected faces, glyph IDs, cluster ranges and the
-  position of the following Latin glyph. Caret movement and deletion treat
-  each tested emoji sequence as one grapheme.
-- Render a glyph with overlapping colors at UI size and enlarged. Check
-  palette colors, layer order and transparent coverage against the chosen
-  glyph. Its layer count affects painting only. The glyph-only batch from
-  project 1 still uses the same monochrome shader and instance data.
+```mermaid
+flowchart LR
+    S["Sequence and selected face"] --> G["Shaped base glyph and advance"]
+    G --> L["Layout and caret"]
+    G --> P["Cached COLRv1 paint graph"]
+    O["Quadratic outline coverage"] --> P
+    C["CPAL colors and gradient stops"] --> P
+    P --> I["Isolated composite"]
+    I --> D["Desktop"]
+```
+
+**Rendering prototype acceptance**
+
+- Render 🔮, 🇸🇪 and 🇪🇨 from the pinned face in a Garden GPU cell at 24
+  and 128 pixels per em from the same uploaded geometry. Compare each
+  glyph on black and white and compare its alpha with an independent
+  renderer. Check the crystal ball's linear and radial gradients, the
+  Swedish flag's mask and soft-light shading, and the detail and outer
+  bounds of Ecuador's flag. Oversized outlines must preserve winding across
+  work splits and the complete paint sequence must fit.
+- Record the fixture, render recipe, prepared geometry and paint storage.
+  Keep the prototype isolated from the monochrome text pipeline.
+  [Prototype and reference check](../tests/colrv1/README.md)
+
+**Full-face acceptance**
+
+- Account for every base glyph and reachable paint in the pinned font.
+  Exercise the entire repertoire through preparation and rendering. Check
+  clip boxes, palette alpha, transforms and composites against reference
+  images, including the largest graphs. Document font packaging, cache
+  limits and the handling of unsupported sequences.
+- In mixed Latin and emoji text, check text and emoji presentation selectors,
+  skin tones, a joiner sequence, a keycap and regional-indicator flags.
+  Compare face selection, glyph IDs, advances and UTF-8 clusters against
+  reference shaping. In a Home field check the following Latin glyph's
+  position and move the caret past or delete each emoji as one grapheme.
+- Measure many changing GUI lines in a few font instances, first reusing
+  emoji and then introducing new ones. Record preparation and upload,
+  warm frame cost, peak cache and temporary storage, alongside an Inter-only
+  control. The monochrome batch keeps its shader and instance representation.
 
 ## Experiment. When does GPU shaping pay for itself?
 

@@ -845,3 +845,28 @@ clangd:
 	@sed -e 's@$${REPO}@$(CURDIR)@g' -e 's@$${CC}@$(CC)@g' tools/clangd.yaml > $(B)/clangd.yaml
 	@cmp --silent .clangd $(B)/clangd.yaml || { mv $(B)/clangd.yaml .clangd; echo "Updated .clangd"; }
 endif
+
+# Optional Noto COLRv1 rendering prototype. Keep its generated vector data
+# out of the live source graph and the release image.
+COLRV1_DIR := $(B)/colrv1
+COLRV1_TREE := $(COLRV1_DIR)/src
+COLRV1_PYTHON ?= python3
+
+.PHONY: colrv1
+colrv1: $(B)/tests/colrv1.g.bin
+
+$(COLRV1_TREE)/tests/colrv1/fixture.g: tests/colrv1/prepare.py tests/colrv1/paint.wgsl tests/colrv1/Noto-subset.ttf
+	@mkdir -p $(@D)
+	@$(COLRV1_PYTHON) tests/colrv1/prepare.py $@.tmp
+	@mv $@.tmp $@
+
+$(B)/tests/colrv1.g.bin: $(COLRV1_TREE)/tests/colrv1/fixture.g tests/colrv1/cell.g $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
+	@ln -sfn $(abspath src/prelude.g) $(COLRV1_TREE)/prelude.g
+	@ln -sfn $(abspath src/std) $(COLRV1_TREE)/std
+	@ln -sfn $(abspath src/sys.g) $(COLRV1_TREE)/sys.g
+	@ln -sfn $(abspath src/sys) $(COLRV1_TREE)/sys
+	@ln -sfn $(abspath tests/colrv1/cell.g) $(COLRV1_TREE)/tests/colrv1.g
+	@tools/build-app.sh --emit _build/lang $(COLRV1_TREE) tests.colrv1.main > $(COLRV1_DIR)/cell.c
+	@$(B)/app-backend --direct $(B)/app.env $(COLRV1_DIR)/cell.c $(COLRV1_DIR)
+	@mkdir -p $(@D)
+	@mv $(COLRV1_DIR)/app.bin $@
