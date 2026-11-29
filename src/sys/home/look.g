@@ -130,7 +130,7 @@ fn darkbutton k int, s str, filled bool -> bool = {
 fn bubble s str, mine bool, widest int = {
   std.ui.open std.ui.Box { row = true, w = std.ui.FILL, along = (if mine then std.ui.End else std.ui.Start) }
   std.ui.open std.ui.Box { padx = 12, pady = 8, color = (if mine then LIGHTGREY else DARKGREY) }
-  std.ui.latin.paragraph s (if mine then BLACK else WHITE) (max 1 (widest - 24))
+  std.ui.latin.paragraph s (if mine then BLACK else WHITE) (max 1 (widest - 24)) panel.coord
   std.ui.close ()
   std.ui.close ()
 }

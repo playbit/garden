@@ -100,16 +100,16 @@ fn outlines = {
   std.text.inter.bytes font
   let f = try std.text.truetype.open font
   let space = try std.text.truetype.glyph font f 32
-  let empty = try std.text.truetype.path font f space
+  let empty = try std.text.truetype.path font f space 0
   assert empty.curves.len == 0 && std.text.truetype.advance font f space == 576
   indirectmap ()
   let oid = try std.text.truetype.glyph font f 79
-  let o = try std.text.truetype.path font f oid
+  let o = try std.text.truetype.path font f oid 0
   let c = o.curves[0]
   assert c.a.x == 784 && c.a.y == 20 && c.b.x == 593 && c.b.y == 20
   assert c.c.x == 443.5 && c.c.y == -72.5
   let accent = try std.text.truetype.glyph font f 233
-  let composite = try std.text.truetype.path font f accent
+  let composite = try std.text.truetype.path font f accent 0
   assert std.text.truetype.advance font f accent == 1194
   var top = f32 0
   for curve in composite.curves {
@@ -119,7 +119,7 @@ fn outlines = {
   let off = f.glyf.off + std.text.truetype.be font (f.loca.off + 2 * accent) 2 * 2
   font[off + 12] = 0
   font[off + 13] = byte accent
-  if let invalid = std.text.truetype.path font f accent then panic "text: accepted cyclic glyph"
+  if let invalid = std.text.truetype.path font f accent 0 then panic "text: accepted cyclic glyph"
   font[f.loca.off + 2] = 255
   if let invalid = std.text.truetype.open font then panic "text: accepted invalid table"
   std.text.inter.bytes font
@@ -198,7 +198,7 @@ fn maxoutline = {
 
 -- Machine-readable output for tests/text-shape.py; design units, y upwards.
 fn shaped name str, s str = {
-  let r = std.text.shape s
+  let r = std.text.shape s 0
   print "shape " name
   for g in r.glyphs { print " " g.id "," g.cluster "," g.advance "," g.dx "," g.dy }
   print "\n"
@@ -210,7 +210,7 @@ fn fontoutlines = {
   var scratch = arr std.outline.MAX_ROWS_BYTES byte
   var count = 0
   for id in 0..std.text.face.glyphs {
-    var path = try std.text.truetype.path std.text.fontbytes std.text.face id
+    var path = try std.text.truetype.path std.text.fontbytes std.text.face id 0
     if path.curves.len == 0 then continue
     let p = try std.outline.prepare path scratch 0
     count = count + 1

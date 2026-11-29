@@ -1,15 +1,17 @@
 -- Both pair formats in the face adjust xAdvance of the first glyph.
--- ValueFormat 0x44 adds a VariationIndex, whose delta is zero at default.
-fn pair d str, p int, cov int, gs view Positioned, index int, next int -> bool = {
+-- ValueFormat 0x44 adds a VariationIndex relative to its parent table.
+fn pair defs str, d str, p int, cov int, gs view Positioned, index int, next int, coord int -> bool = {
   let format = opentype.word d (p + 4)
   assert (format == 4 || format == 68) && opentype.word d (p + 6) == 0
   let size = if format == 4 then 2 else 4
   var value = 0
+  var parent = p
   if opentype.word d p == 1 then {
     let set = opentype.rel d p (10 + 2 * cov)
     let q = opentype.rangeindex d (set + 2) (opentype.word d set) (size + 2) gs[next].id 0
     if q < 0 || opentype.word d q != gs[next].id then return false
     value = q + 2
+    parent = set
   } else {
     assert opentype.word d p == 2
     let c1 = opentype.classof d (opentype.rel d p 8) gs[index].id
@@ -18,16 +20,24 @@ fn pair d str, p int, cov int, gs view Positioned, index int, next int -> bool =
     value = p + 16 + size * (c1 * opentype.word d (p + 14) + c2)
   }
   gs[index].advance = gs[index].advance + truetype.signed (opentype.word d value) 2
+  if format == 68 then gs[index].advance = gs[index].advance + variation.round (variation.adjustment defs d parent (value + 2) coord)
   true
 }
 
-fn anchor d str, p int -> int, int = {
+-- HarfBuzz scales each anchor to single-precision font units before
+-- subtracting the mark anchor from its base.
+fn anchor defs str, d str, p int, coord int -> f32, f32 = {
   let format = opentype.word d p
   assert format == 1 || format == 3
-  truetype.signed (opentype.word d (p + 2)) 2, truetype.signed (opentype.word d (p + 4)) 2
+  let x = f32 (variation.sword d (p + 2))
+  let y = f32 (variation.sword d (p + 4))
+  if format == 1 then return x, y
+  let dx = f32 (variation.adjustment defs d p (p + 6) coord) / f32 variation.ONE
+  let dy = f32 (variation.adjustment defs d p (p + 8) coord) / f32 variation.ONE
+  x + dx, y + dy
 }
 
-fn attach defs str, d str, p int, lookup int, cov int, gs view Positioned, index int, kind int -> bool = {
+fn attach defs str, d str, p int, lookup int, cov int, gs view Positioned, index int, kind int, coord int -> bool = {
   var base = index - 1
   while base >= 0 {
     if gs[base].invisible == 0x200D then return false
@@ -42,16 +52,16 @@ fn attach defs str, d str, p int, lookup int, cov int, gs view Positioned, index
   let bases = opentype.rel d p 10
   let offset = opentype.word d (bases + 2 + 2 * (idx * opentype.word d (p + 6) + cls))
   if offset == 0 then return false
-  let bx, by = anchor d (bases + offset)
-  let mx, my = anchor d (opentype.rel d marks (4 + 4 * cov))
+  let bx, by = anchor defs d (bases + offset) coord
+  let mx, my = anchor defs d (opentype.rel d marks (4 + 4 * cov)) coord
   var delta = 0
   for j in base..index { delta = delta + gs[j].advance }
-  gs[index].dx = gs[base].dx + bx - mx - delta
-  gs[index].dy = gs[base].dy + by - my
+  gs[index].dx = gs[base].dx + floorunit (bx - mx + 0.5) - delta
+  gs[index].dy = gs[base].dy + floorunit (by - my + 0.5)
   true
 }
 
-fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned = {
+fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned, coord int = {
   for lookup in plan.lookups {
     for index in 0..gs.len {
       if gs[index].invisible != 0 || !opentype.eligible defs d lookup gs[index].id then continue
@@ -69,10 +79,10 @@ fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned = {
           while next < gs.len && (gs[next].invisible != 0 || !opentype.eligible defs d lookup gs[next].id) {
             next = next + 1
           }
-          if next < gs.len && pair d p cov gs index next then break
+          if next < gs.len && pair defs d p cov gs index next coord then break
         } else {
           assert (kind == 4 || kind == 6) && opentype.word d p == 1
-          if attach defs d p lookup cov gs index kind then break
+          if attach defs d p lookup cov gs index kind coord then break
         }
       }
     }

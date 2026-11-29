@@ -373,6 +373,21 @@ python3 tests/text_shape.py /tmp/garden-text.log
 python3 tests/home-latin.py /tmp/garden-latin
 ```
 
+For the weight axis, compare the guest’s outline points and placements at
+100, 122, 175, 250, 310, 400, 550 and 900 with FontTools 4.58.5 and HarfBuzz.
+The canvas test draws one instance at two sizes, checks its GPU bind group
+and reads back both sizes across cache eviction. It also checks that changing
+the whole alphabet's weight takes one submission. The panel test opens the
+sign-in dialog over a history with thousands of lines. The Home check above
+steps the weight beside a focused draft and verifies reflow and caret ink.
+
+```sh
+./run.sh incognito=1 _build/tests/weight.g.bin > /tmp/garden-weight.log
+python3 tests/text_weight.py /tmp/garden-weight.log
+./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/canvas.g.bin
+./run.sh incognito=1 _build/tests/homepanel.g.bin
+```
+
 The QUIC harness needs Go 1.26 on the host and downloads the versions in
 its module lockfile. It starts quic-go on an ephemeral IPv4 port, builds
 the test caller with the address and a fresh test CA, and boots the two

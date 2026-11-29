@@ -101,7 +101,11 @@ type Positioned = rec
   dx int,
   dy int
 
-type Run = rec source str, glyphs slice Positioned, advance int
+type Run = rec
+  source str,
+  glyphs slice Positioned,
+  advance int,
+  coord int
 
 global fontbytes arr inter.SIZE byte
 global fontname arr 32 byte
@@ -118,6 +122,7 @@ fn fontinit = {
   fontname = sha256 fontbytes
   face = try truetype.open fontbytes
   assert face.glyphs == inter.GLYPHS
+  variation.init ()
   definitions = try truetype.table fontbytes 0x47444546
   substitutions = try truetype.table fontbytes 0x47535542
   positioning = try truetype.table fontbytes 0x47504F53
@@ -160,21 +165,22 @@ fn prevstop s str, index int -> int = {
   b
 }
 
-fn shape s str -> Run = {
+fn shape s str, coord int -> Run = {
+  assert coord >= -variation.ONE && coord <= variation.ONE
   fontinit ()
   var glyphs = buffer Positioned
   latin.nominal s glyphs
   let count = substitute.apply fontbytes[substitutions.off..substitutions.off + substitutions.len] subplan glyphs
   for i in 0..count {
-    if glyphs[i].invisible == 0 then glyphs[i].advance = truetype.advance fontbytes face glyphs[i].id
+    if glyphs[i].invisible == 0 then glyphs[i].advance = variation.advance glyphs[i].id coord
   }
-  position.apply fontbytes[definitions.off..definitions.off + definitions.len] fontbytes[positioning.off..positioning.off + positioning.len] posplan glyphs[0..count]
+  position.apply fontbytes[definitions.off..definitions.off + definitions.len] fontbytes[positioning.off..positioning.off + positioning.len] posplan glyphs[0..count] coord
   var pen = 0
   for i in 0..count {
     glyphs[i].pen = pen
     pen = pen + glyphs[i].advance
   }
-  Run { s, glyphs[0..count], pen }
+  Run { s, glyphs[0..count], pen, coord }
 }
 
 -- Inter has no LigCaretList. Divide its advance between the graphemes
@@ -216,4 +222,41 @@ fn hitbyte r ref Run, x int -> int = {
     b = next
   }
   b
+}
+
+-- The glyf header gives default control bounds. Cache the varied control
+-- bounds too, so an unchanged line can be repainted without flattening it.
+type GlyphBounds = rec
+  coord int,
+  xmin int,
+  ymin int,
+  xmax int,
+  ymax int
+
+global boundsbyid arr inter.GLYPHS GlyphBounds
+
+fn floorunit x f32 -> int = {
+  let i = trunc (float x)
+  if f32 i > x then i - 1 else i
+}
+
+fn bounds id int, coord int -> int, int, int, int = {
+  if coord == 0 then return truetype.bounds fontbytes face id
+  let b = ref boundsbyid[id]
+  if b.coord != coord then {
+    var vs = truetype.Vertices { }
+    assert truetype.flatten fontbytes face id coord vs
+    var lo = outline.Point { }
+    var hi = outline.Point { }
+    if vs.points.len > 0 then {
+      lo = vs.points[0].p
+      hi = lo
+      for v in vs.points {
+        lo = outline.Point { outline.low lo.x v.p.x, outline.low lo.y v.p.y }
+        hi = outline.Point { outline.high hi.x v.p.x, outline.high hi.y v.p.y }
+      }
+    }
+    b = GlyphBounds { coord, floorunit lo.x, floorunit lo.y, -floorunit (-hi.x), -floorunit (-hi.y) }
+  }
+  b.xmin, b.ymin, b.xmax, b.ymax
 }

@@ -3,11 +3,15 @@
 -- thread is pressed; the current thread's conversation; and the composer,
 -- with the chip of what is selected above the field.
 
+global weight int = std.text.variation.DEFAULT
+global coord int
+
 -- The panel, w wide: what is in it is laid out for any w of 280 or more.
 -- Its parts are keyed, since the menu's list and the refusal's line come
 -- and go before the others: the conversation keeps where it was scrolled
 -- to, and the composer's field the keys, whichever of them are there.
 fn view w int = {
+  coord = std.text.variation.coord weight
   data.wantthreads ()
   std.ui.open std.ui.Box { w = w, h = std.ui.FILL, color = look.CHROME }
   if menu then {
@@ -127,11 +131,22 @@ fn doing t int, room int = {
 -- The first message of thread t's that the conversation shows: the last
 -- SHOWN_MAX of them at most, and no more of their texts than SHOWN_BYTES,
 -- and only as many whole messages as the remaining kit elements can show.
--- Leave 32 for the history notice, status, refusal, chip and composer.
+-- The history notice, activity and refusal take two elements each. The
+-- composer needs up to 18 with its weight row and selection chip. Keep
+-- another 18 for the sign-in dialog, including its error and both buttons,
+-- so opening it doesn't change which messages are shown.
 -- A note takes up to two elements and a card takes nine. A bubble uses
 -- two containers and one element per physical line, including empty lines.
+-- The sharing dialog's installed list needs three elements per pin line.
 fn shownfrom t int -> int = {
-  var room = std.ui.ELEMENTS - std.ui.count - 32
+  var room = std.ui.ELEMENTS - std.ui.count - (6 + 18 + 18)
+  if sharing.phase == sharing.Entry then {
+    var i = 0
+    while i < sharing.pins.len {
+      i = real.lineend sharing.pins i + 1
+      room = room - 3
+    }
+  }
   var bytes = 0
   var n = 0
   var m = data.messages.len
@@ -277,10 +292,21 @@ fn composer = {
   }
   std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16 }
   std.ui.open std.ui.Box { w = std.ui.FILL, pad = 4, color = look.LIGHTGREY }
+  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = look.ROW, padx = 8, gap = 6, across = std.ui.Center }
+  std.ui.text (look.num "Weight " weight) look.BLACK
+  if look.darkbutton 1 "-" false && weight > std.text.variation.MIN then {
+    weight = weight - 100
+    std.ui.again ()
+  }
+  if look.darkbutton 2 "+" false && weight < std.text.variation.MAX then {
+    weight = weight + 100
+    std.ui.again ()
+  }
+  std.ui.close ()
   if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
-  let submit = std.ui.latin.field 1 (ref draft) std.ui.Box { w = std.ui.FILL, h = 40, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY ({ ticket =>
+  let submit = std.ui.latin.field 1 (ref draft) std.ui.Box { w = std.ui.FILL, h = 40, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { ticket =>
     clip.draftpaste ticket
-  })
+  }
   if submit then {
     if draft.len > 0 then {
       var about = buffer 512 byte

@@ -40,14 +40,14 @@ fn identical s str, t str -> bool = {
   true
 }
 
-fn line s str, ink u64, limit int -> int = {
+fn line s str, ink u64, limit int, coord int -> int = {
   let i = add LatinElement
   if i < 0 then return i
   let k = els[i].key
   var slot = -1
-  if usedlines < lines.len && lines[usedlines].key == k && identical s lines[usedlines].run.source then slot = usedlines else {
+  if usedlines < lines.len && lines[usedlines].key == k && lines[usedlines].run.coord == coord && identical s lines[usedlines].run.source then slot = usedlines else {
     for j in 0..lines.len {
-      if lines[j].key == k && identical s lines[j].run.source then {
+      if lines[j].key == k && lines[j].run.coord == coord && identical s lines[j].run.source then {
         slot = j
         break
       }
@@ -55,7 +55,7 @@ fn line s str, ink u64, limit int -> int = {
   }
   if slot < 0 then {
     slot = lines.len
-    let run = std.text.shape s
+    let run = std.text.shape s coord
     push lines Cached { key = k, run = run }
     shapes = shapes + 1
   }
@@ -69,11 +69,11 @@ fn line s str, ink u64, limit int -> int = {
   i
 }
 
-fn paragraph s str, ink u64, limit int = {
+fn paragraph s str, ink u64, limit int, coord int = {
   var start = 0
   for j in 0..s.len + 1 {
     if j == s.len || s[j] == 10 then {
-      if j == start then box Box { h = HEIGHT } else { let i = line s[start..j] ink limit }
+      if j == start then box Box { h = HEIGHT } else { let i = line s[start..j] ink limit coord }
       start = j + 1
     }
   }
@@ -135,7 +135,7 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   var bottom = HEIGHT * 64
   for j in start..end {
     let g = r.glyphs[j]
-    let xmin, ymin, xmax, ymax = std.text.truetype.bounds std.text.fontbytes std.text.face g.id
+    let xmin, ymin, xmax, ymax = std.text.bounds g.id r.coord
     let origin = g.pen + g.dx - pen
     left = min left (fixed (origin + xmin))
     right = max right (fixed (origin + xmax))
@@ -151,7 +151,7 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
     store placements placed p
     placed = placed + scene.PLACEMENT
   }
-  let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = x + i32 l, y = y + i32 t, w = u32 (-floor64 (-right) - l), h = u32 (-floor64 (-bottom) - t), srcw = u32 SIZE, color = els[i].color, resource = std.text.fontname }
+  let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = x + i32 l, y = y + i32 t, w = u32 (-floor64 (-right) - l), h = u32 (-floor64 (-bottom) - t), srcw = u32 SIZE, srch = u32 (r.coord + std.text.variation.ONE), color = els[i].color, resource = std.text.fontname }
   queue id node off (placed - off)
 }
 
@@ -270,7 +270,7 @@ global pressx int
 
 -- Hit-test the last displayed run, including the horizontal scroll
 -- used to reveal its caret. All pointer coordinates are box-local.
-fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, paste (fn u32) -> bool = {
+fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, coord int, paste (fn u32) -> bool = {
   var bb = boxstyle
   bb.clip = true
   let p = press k bb
@@ -286,7 +286,7 @@ fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, p
   if pressed == owner then {
     for j in 0..lines.len {
       let old = ref lines[j]
-      if old.key != mix owner 1 || !identical old.run.source f.text[0..f.len] then continue
+      if old.stamp != generation - 1 || old.key != mix owner 1 || !identical old.run.source f.text[0..f.len] then continue
       f.caret = std.text.hitbyte old.run ((pressx - padw current + old.scroll) * std.text.face.units / SIZE)
       f.anchor = f.caret
       break
@@ -296,7 +296,7 @@ fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, p
   let mine = focus == owner
   var submitted = false
   if mine then submitted = edit f { ticket => paste ticket }
-  let i = if f.len == 0 then line hint hintcolor NOWRAP else line f.text[0..f.len] color NOWRAP
+  let i = if f.len == 0 then line hint hintcolor NOWRAP coord else line f.text[0..f.len] color NOWRAP coord
   if mine && i >= 0 then {
     els[i].caret = f.caret + 1
     els[i].anchor = f.anchor

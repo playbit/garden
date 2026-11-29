@@ -138,7 +138,7 @@ type Record = rec size u32, kind RecordKind, seq u64
 type NodeKind = enum u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5 | Outline#6 | GlyphRun#7
 
 -- One glyph of the bundled face. The node's resource is the sfnt hash,
--- srcw its em size. x/y are signed 26.6 origins relative to the node,
+-- srcw its em size and srch its normalized weight plus 16384. x/y are signed 26.6 origins relative to the node,
 -- baseline downwards. Its rectangle encloses logical advance and ink.
 type Placement = rec id u32, x i32, y i32
 

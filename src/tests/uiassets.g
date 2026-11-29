@@ -116,7 +116,7 @@ fn assets ch wchan std.scene.Msg = {
   var pen = 0
   for cp in "Open" {
     let id = try std.text.truetype.glyph font face (u32 cp)
-    let glyph = try std.text.truetype.path font face id
+    let glyph = try std.text.truetype.path font face id 0
     for c in glyph.curves {
       var placed = c
       placed.a.x = placed.a.x + f32 pen

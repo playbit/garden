@@ -124,7 +124,7 @@ fn make g ref std.wgpu.Gpu -> Room = {
   let unit = f32 0.00032
   for i in 0..4 {
     let id = try std.text.truetype.glyph font face (u32 "EXIT"[i])
-    var path = try std.text.truetype.path font face id
+    var path = try std.text.truetype.path font face id 0
     let prepared = try std.outline.prepare path atlas end
     let b = prepared.bounds
     panels[int GLYPHS + i] = Panel { x = 0.18 + (f32 pen + b.x) * unit, y = 1.25 - b.y * unit, z = 0.04, w = b.w * unit, h = b.h * unit, material = 6, glyph = f32 prepared.first }

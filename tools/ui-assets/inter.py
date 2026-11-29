@@ -14,6 +14,7 @@ from pathlib import Path
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
 
 source = Path(sys.argv[1]).read_bytes()
 release = "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf"
@@ -28,11 +29,13 @@ options.layout_features = ["ccmp", "locl", "calt", "liga", "kern", "mark", "mkmk
 subsetter = subset.Subsetter(options=options)
 subsetter.populate(unicodes=[*range(32, 127), *range(160, 256), 0x0301, 0xFFFD])
 subsetter.subset(font)
+# Garden exposes weight. Remove the optical-size regions at its default.
+instantiateVariableFont(font, {"opsz": 14}, inplace=True)
 out = io.BytesIO()
 font.save(out)
 data = out.getvalue()
 digest = hashlib.sha256(data).hexdigest()
-assert digest == "d7b71dc5cb4b9149e3593eebb43f05897bdbbf9b175c1cf7ad2299cf05bec693"
+assert digest == "dc044af5e52fb511d42e7e07407a70b9aab288f090595655dab87617893b5f71"
 print(f"{len(data)} bytes, {len(font.getGlyphOrder())} glyphs, SHA-256 {digest}")
 target = Path(__file__).resolve().parents[2] / "src/std/text/inter.g"
 with target.open("w") as f:

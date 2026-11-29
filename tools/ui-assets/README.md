@@ -46,8 +46,9 @@ Inter is the intended default face for Garden and Home. The full input is
 The subset covers printable ASCII, printable Latin-1 and U+0301,
 with their component and substitution dependencies (284 glyphs). It retains
 the Latin default language system, its GSUB, GPOS and GDEF tables, and
-the variable outlines and metrics. Inter has no U+FFFD mapping, so malformed
-UTF-8 uses glyph zero. Its default coordinates are optical size 14 and weight 400.
+the weight variations for outlines, advances, kerning and marks. Inter has no U+FFFD mapping, so malformed
+UTF-8 uses glyph zero. The generator pins optical size at 14. Weight ranges from 100 to 900, with
+a default of 400.
 To reproduce the checked-in bytes in `src/std/text/inter.g`, use the pinned
 subsetter in a Python virtual environment.
 
@@ -58,5 +59,5 @@ python3 -m venv /tmp/garden-font
 ```
 
 The generated sfnt SHA-256 is
-`d7b71dc5cb4b9149e3593eebb43f05897bdbbf9b175c1cf7ad2299cf05bec693`. The release's
+`dc044af5e52fb511d42e7e07407a70b9aab288f090595655dab87617893b5f71`. The release's
 [SIL OFL 1.1 license](Inter-LICENSE.txt) applies to the embedded font.

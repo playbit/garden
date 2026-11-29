@@ -240,7 +240,7 @@ fn frame g ref std.wgpu.Gpu, f ref std.scene.host.Snapshot, onto TargetKind = {
     } else if n.kind == std.scene.Outline && r.tree.vish != 0 then {
       std.canvas.contour batch r.clip r.x r.y (int n.w) (int n.h) (std.scene.host.clampalpha n.color) groups[f.id % 2][r.resource * std.scene.host.CLIENTS + r.slot] dim
     } else if n.kind == std.scene.GlyphRun && r.tree.vish != 0 then {
-      glyphs.draw g r dim
+      glyphs.draw g r dim view
     } else if n.kind == std.scene.Text && r.tree.vish != 0 then {
       let face = f.faces[r.resource]
       let bytes = r.tree.text[0..int n.textsize]

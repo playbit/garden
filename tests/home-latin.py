@@ -53,8 +53,8 @@ def runs(tree):
             yield x, y, w, h, m[5], glyphs
 
 
-def verify_row(font, text, nodes):
-    ref = shape(font, text.encode())
+def verify_row(font, text, nodes, weight=400):
+    ref = shape(font, text.encode(), weight=weight)
     origins = [(gid, (x - nodes[0][0]) * 64 + dx, dy) for x, y, w, h, ink, gs in nodes
                for gid, dx, dy in gs]
     pen = 0
@@ -124,6 +124,60 @@ def exercise(home, name, out):
     key(28)
     wait(lambda: cli("thread", "read", "2"), lambda t: "Person: " + SAMPLE + "\n" in t)
     print("Home: caret 1117 → 1109 → 1105 → 1099; selection [1099,1105); one backspace removed 78 cc 81")
+
+    # Vary a focused field and a wrapped message together. Compare each
+    # presented step with the independent host shape at the displayed weight.
+    focus()
+    home.paste(name, SAMPLE)
+    cli("thread", "say", "2", "W" * 30)
+    coverage = {}
+    breaks = {}
+    for weight in [400, *range(500, 901, 100), *range(800, 99, -100), 200, 300, 400]:
+        if coverage:
+            button = "+" if weight > previous else "-"
+            label = re.search(r'text at (\d+),(\d+) [^\n]*"' + re.escape(button) + '"$', tree(), re.M)
+            assert label, button
+            cli("input", f"move {int(label[1]) + 3} {int(label[2]) + 4}",
+                "down left", "up left", "move 800 600")
+        previous = weight
+        ref = shape(font, SAMPLE.encode(), weight=weight)
+        advance = sum(g["ax"] for g in ref)
+        cx = 1028 + ((advance * 14 * 64 + 1024) // 2048 + 32) // 64
+        shown = wait(tree, lambda t: f'"Weight {weight}"' in t and f"rect at {cx},755 1x18" in t
+                     and any(n[4] == WHITE for n in runs(t)))
+        verify_row(font, SAMPLE, [n for n in runs(shown) if n[1] == 755], weight)
+        ws = shape(font, b"W" * 30, weight=weight)
+        rows = {}
+        for n in runs(shown):
+            if n[4] == WHITE and all(g[0] == ws[0]["g"] for g in n[-1]):
+                rows.setdefault(n[1], []).append(n)
+        expected = []
+        width = count = 0
+        for g in ws:
+            if (width + g["ax"]) * 14 > 196 * 2048:
+                expected.append(count)
+                width = count = 0
+            width += g["ax"]
+            count += 1
+        expected.append(count)
+        assert [sum(len(n[-1]) for n in row) for row in rows.values()] == expected
+        breaks[weight] = expected
+        for count, row in zip(expected, rows.values()):
+            verify_row(font, "W" * count, row, weight)
+        shot(f"weight-{weight}")
+        px = png(out / f"weight-{weight}.png")
+        assert px(cx, 755) == (0, 0, 0)
+        coverage[weight] = sum(167 - px(x, y)[0] for x in range(1028, cx) for y in range(755, 773))
+    assert coverage[100] < coverage[400] < coverage[900]
+    assert breaks[100] != breaks[900]
+    print("Home weight 100/400/900 ink and row lengths:",
+          [(w, coverage[w], breaks[w]) for w in (100, 400, 900)])
+    key(102)
+    cli("input", "key 42 down")
+    key(107)
+    cli("input", "key 42 up")
+    key(14)
+    caret(1028)
 
     focus()
     split = "i" * 20 + "x́->"

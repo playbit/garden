@@ -6,7 +6,7 @@ global width int = 600
 global index int
 
 fn describe = {
-  std.ui.describe { index = std.ui.latin.line field.text[0..field.len] 0x3C00000000000000 width }
+  std.ui.describe { index = std.ui.latin.line field.text[0..field.len] 0x3C00000000000000 width 0 }
   std.ui.changes { remove id n bytes => }
 }
 
@@ -19,7 +19,7 @@ fn main = {
   describe ()
   assert std.ui.latin.shapes == 1
   var packets = 0
-  var run = std.text.shape field.text[0..field.len]
+  var run = std.text.shape field.text[0..field.len] 0
   var j = 0
   for i in 0..std.ui.nout {
     let o = ref std.ui.outs[i]
@@ -53,10 +53,10 @@ fn main = {
   print "latinfield: reflow " std.ui.els[index].w "x" std.ui.els[index].h " reused the edited run\n"
   hitbounds ()
   editboundaries ()
-  var marked = std.text.shape "->́"
+  var marked = std.text.shape "->́" 0
   assert std.text.caretx marked 1 == marked.advance / 2
   assert std.text.hitbyte marked (marked.advance / 2) == 1
-  var spaced = std.text.shape "A ́W"
+  var spaced = std.text.shape "A ́W" 0
   let end, next = std.ui.latin.wrap spaced 0 14
   let rowend, rownext = std.ui.latin.wrap spaced next 14
   assert end == 3 && next == 3 && rowend == 4 && rownext == 4
@@ -103,6 +103,9 @@ fn hitbounds = {
   assert std.scene.host.put 0 n supplied 0 == std.scene.BadSource
   let stored = ref std.scene.host.nodes[std.scene.host.node 0 n.id]
   for j in 0..bytes.len { assert stored.text[j] == bytes[j] }
+  n.srch = u32 (2 * std.text.variation.ONE + 1)
+  assert std.scene.host.put 0 n bytes 0 == std.scene.BadSource
+  n.srch = o.n.srch
   n.resource[0] = n.resource[0] ^ 1
   assert std.scene.host.put 0 n bytes 0 == std.scene.BadResource
   print "latinfield: final row " n.w "x" n.h ", four hit edges and malformed placement refusals passed\n"
@@ -128,15 +131,15 @@ fn editboundaries = {
 -- keeps it and the arrow mark on the preceding base, including when
 -- that base is the last character of a ligature.
 fn wrapgrapheme = {
-  var empty = std.text.shape ""
+  var empty = std.text.shape "" 0
   let emptyend, emptynext = std.ui.latin.wrap empty 0 12
   assert emptyend == 0 && emptynext == 0
   let s = "x‌⃗W"
-  var r = std.text.shape s
+  var r = std.text.shape s 0
   assert r.glyphs[1].cluster == 1 && std.text.nextstop s 0 == 7
   let end, next = std.ui.latin.wrap r 0 12
   assert end == 3 && next == 3 && r.glyphs[next].cluster == 7
-  var arrow = std.text.shape "->‌⃗W"
+  var arrow = std.text.shape "->‌⃗W" 0
   let last, after = std.ui.latin.wrap arrow 0 14
   assert last == 3 && after == 3 && arrow.glyphs[after].cluster == 8
 }

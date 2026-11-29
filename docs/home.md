@@ -523,13 +523,15 @@ ended, and when the cell given them is gone, since the compositor then
 gives them to no one, or to the next client in that cell's slot.
 
 **Text.** The composer and thread messages use upright Inter at 14 units.
-Home shapes each Latin line left-to-right at the default optical size and
-weight. The bundled face covers printable ASCII, printable Latin-1 and the
-combining acute. Canonically equivalent scalars can use those glyphs.
+The controls above the composer change its weight and the conversation’s
+weight from 100 to 900 in steps of 100. Home starts at 400 and shapes
+each Latin line left-to-right at optical size 14. The bundled face covers printable
+ASCII, printable Latin-1 and the combining acute. Canonically equivalent scalars can use those glyphs.
 Zero-width formatting characters keep their source bytes and occupy no
 space. Other missing glyphs use Inter’s missing-character outline. The run
 keeps glyph IDs, advances and offsets in font units, and UTF-8 byte clusters.
-The kit reuses the run while its source and element key match. Resizing a paragraph rewraps that run at spaces or cluster boundaries.
+The kit reuses the run while its source, element key and normalized weight
+match. Resizing a paragraph rewraps that run at spaces or cluster boundaries.
 The composer accepts a single line. A paste containing a line or paragraph
 separator leaves the field and its selection intact. Arrow keys and deletion
 step over combining marks with their base, including marks the font cannot
@@ -538,11 +540,14 @@ the selection. A pointer press chooses the nearest stop.
 
 ```mermaid
 flowchart LR
+    weight["Weight → normalized Inter coordinate"] --> run
     source["UTF-8 in Home"] --> run["Cached Inter run in font units"]
     run --> edit["Pointer, caret and selection"]
     run --> wrap["Wrap by advance"]
     wrap --> packet["GlyphRun nodes with 26.6 origins"]
-    packet --> draw["Desktop draws cached quadratic outlines"]
+    packet --> draw["Desktop draws glyph at that coordinate"]
+    weight --> geometry["Glyph outlines cached by face, coordinate and ID"]
+    geometry --> draw
 ```
 
 Labels and fixed-column controls use the 11-unit Departure Mono atlas.
@@ -569,8 +574,7 @@ The largest namespace of `src/` today, 366
 entries, is shown whole.
 
 **What the compositor does not draw**, and so Home does without: round
-corners, strokes (a rule is a thin RECT), opacity of a group, more than
-one weight of text.
+corners, strokes (a rule is a thin RECT), and opacity of a group.
 
 ## 6) Home's reach
 

@@ -823,7 +823,7 @@ fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
   if r.kind == GlyphRun then {
     text.fontinit ()
     if !samename r.resource text.fontname then return BadResource
-    if r.srcw < 1 || r.srcw > 256 then return BadSource
+    if r.srcw < 1 || r.srcw > 256 || r.srch > u32 (2 * text.variation.ONE) then return BadSource
     if r.textsize == 0 || int r.textsize % PLACEMENT != 0 then return BadText
     for j in 0..int r.textsize / PLACEMENT {
       let p = j * PLACEMENT

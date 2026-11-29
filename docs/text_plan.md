@@ -103,10 +103,10 @@ cannot break a ligature or a mark attachment.
 
 ## 3. Vary one font axis
 
-Choose one axis of the project 1 face. Normalize its design
-coordinate and apply the face's variation data to outlines, advances and
-positioning. Key prepared glyph geometry by face, normalized instance
-coordinates and glyph ID. Point size is applied at draw time.
+Garden varies Inter’s weight from 100 to 900, with optical size fixed at
+14. The shaper and desktop use the same normalized coordinate for outlines,
+advances and positioning. The desktop keys prepared geometry by face,
+normalized weight and glyph ID. Point size is applied at draw time.
 [OpenType font variations](https://learn.microsoft.com/en-us/typography/opentype/spec/otvaroverview)
 
 **Acceptance criteria**

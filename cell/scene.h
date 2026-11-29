@@ -72,9 +72,10 @@
  * tree kept: its PRESENT is taken and draws nothing, and its FRAME comes
  * with the next frame drawn for another reason. A cell that is no client,
  * or one that ended, draws nothing. */
-#define SCENE_NODE_CELL      5
-#define SCENE_NODE_OUTLINE   6 /* a prepared quadratic outline at w x h in color */
-#define SCENE_NODE_GLYPH_RUN 7 /* resource: bundled sfnt SHA-256; src_w: em size in scene units */
+#define SCENE_NODE_CELL    5
+#define SCENE_NODE_OUTLINE 6 /* a prepared quadratic outline at w x h in color */
+#define SCENE_NODE_GLYPH_RUN \
+    7 /* bundled sfnt SHA-256; src_w: em size; src_h: F2DOT14 weight + 16384 */
 struct scene_placement {
     uint32_t id;
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */

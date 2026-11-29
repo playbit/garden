@@ -54,9 +54,9 @@ def font_bytes():
     return data
 
 
-def shape(font, text, features="ccmp,locl,calt,liga,kern,mark,mkmk"):
+def shape(font, text, features="ccmp,locl,calt,liga,kern,mark,mkmk", weight=400):
     cmd = ["hb-shape", "--shapers=ot", "--script=latn", "--language=en", "--direction=ltr",
-           "--font-size=2048", "--variations=opsz=14,wght=400", "--utf8-clusters",
+           "--font-size=2048", f"--variations=wght={weight}", "--utf8-clusters",
            "--no-glyph-names", "--features=" + features, "--output-format=json", str(font)]
     result = subprocess.check_output(cmd, input=text + b"\n").strip()
     return json.loads(result or b"[]")

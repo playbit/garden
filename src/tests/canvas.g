@@ -8,6 +8,7 @@ fn main = std.wgpu.runsurface { g surface =>
   let queue = std.wgpu.device.getqueue g device
   var renderer = std.canvas.start g device queue std.wgpu.FORMAT_RGBA16FLOAT
   magnifier g renderer
+  weights g renderer
   var pixel = arr 8 byte
   store pixel 0 (u64 0x3C00000000004000)
   let red = std.canvas.picture g renderer 1 1 std.wgpu.FORMAT_RGBA16FLOAT pixel
@@ -388,4 +389,68 @@ fn markformat data view byte = {
     }
   }
   assert found == 1 && vertical
+}
+
+-- Use the desktop's actual draw path. The first two quads name one
+-- uploaded A at two em sizes. A third instance evicts the first after
+-- submitting its queued quads. All four must survive in the target.
+-- Three frames replace every letter's older instance. Each frame's
+-- quads use only its current weight and can all be submitted together.
+fn weights g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
+  sys.desktop.gpu.scene.renderer = copy renderer
+  let extent = std.wgpu.Extent3D { 96, 64, 1 }
+  let target = std.wgpu.device.createtexture g renderer.device std.wgpu.TextureDescriptor { extent, std.wgpu.FORMAT_RGBA16FLOAT, std.wgpu.TEXTURE_RENDER_ATTACHMENT + std.wgpu.TEXTURE_COPY_SRC }
+  let view = std.wgpu.texture.createview g target
+  let batch = ref sys.desktop.gpu.batch
+  std.canvas.begin g sys.desktop.gpu.scene.renderer batch std.canvas.Screen { 96, 64, 2, 0 }
+  var row = std.scene.host.Placed { tree = std.scene.host.TreeNode { node = std.scene.Node { kind = std.scene.GlyphRun } }, clip = std.canvas.Clip { 0, 0, 96, 64 } }
+  row.tree.node = std.scene.Node { kind = std.scene.GlyphRun, w = 32, h = 64, textsize = u32 std.scene.PLACEMENT, srcw = 14, srch = u32 (std.text.variation.coord 550 + std.text.variation.ONE), color = 0x3C003C003C003C00 }
+  let id = try std.text.truetype.glyph std.text.fontbytes std.text.face 65
+  store row.tree.text 0 std.scene.Placement { u32 id, 0, 32 * 64 }
+  sys.desktop.glyphs.draw g row 0 view
+  row.x = 16
+  row.tree.node.srcw = 28
+  sys.desktop.glyphs.draw g row 0 view
+  assert batch.count == 2 && batch.groups[0].id != 0 && batch.groups[0].id == batch.groups[1].id
+  let first = batch.groups[0].id
+  row.x = 96
+  sys.desktop.glyphs.draw g row 0 view
+  assert batch.count == 2
+  row.x = 44
+  row.tree.node.srch = 0
+  sys.desktop.glyphs.draw g row 0 view
+  assert batch.count == 3 && batch.groups[2].id != first
+  row.x = 68
+  row.tree.node.srch = u32 (std.text.variation.ONE * 2)
+  sys.desktop.glyphs.draw g row 0 view
+  assert batch.cleared && batch.count == 1
+  std.canvas.part g sys.desktop.gpu.scene.renderer batch batch.groups[0] view
+  let buf = std.wgpu.device.createbuffer g renderer.device std.wgpu.BufferDescriptor { 49152, std.wgpu.BUFFER_COPY_DST + std.wgpu.BUFFER_MAP_READ }
+  var px = arr 49152 byte
+  snapshot g renderer target buf px
+  var counts = arr 4 int
+  for y in 0..64 {
+    for x in 0..96 {
+      if load u16 px ((96 * y + x) * 8 + 6) != 0 then {
+        let i = if x < 16 then 0 else if x < 44 then 1 else if x < 68 then 2 else 3
+        counts[i] = counts[i] + 1
+      }
+    }
+  }
+  assert counts[0] > 0 && counts[1] > 2 * counts[0] && counts[2] > 0 && counts[3] > counts[2]
+  print "canvas: weight 550 at 14 and 28 reused group " first ", covered pixels " counts[0] " " counts[1] "; weights 100 and 900: " counts[2] " " counts[3] "\n"
+  row.tree.node.srcw = 14
+  for frame in 0..3 {
+    std.canvas.begin g sys.desktop.gpu.scene.renderer batch std.canvas.Screen { 96, 64, 2, 0 }
+    row.tree.node.srch = u32 (std.text.variation.coord (400 + frame * 100) + std.text.variation.ONE)
+    for j in 0..26 {
+      let letter = try std.text.truetype.glyph std.text.fontbytes std.text.face (u32 (65 + j))
+      row.x = 3 * j
+      store row.tree.text 0 std.scene.Placement { u32 letter, 0, 32 * 64 }
+      sys.desktop.glyphs.draw g row 0 view
+    }
+    assert !batch.cleared && batch.count == 26
+    std.canvas.part g sys.desktop.gpu.scene.renderer batch batch.groups[0] view
+  }
+  print "canvas: A-Z at weights 400, 500 and 600 each fit in one submission\n"
 }

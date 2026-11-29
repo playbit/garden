@@ -1,4 +1,4 @@
--- Read the default outlines and nominal advances of a TrueType sfnt.
+-- Read the outlines and nominal advances of a TrueType sfnt.
 -- Offsets stay relative to their owning table or individual glyph.
 type Span = rec off int, len int
 
@@ -6,6 +6,7 @@ type Face = rec
   cmap Span,
   loca Span,
   glyf Span,
+  variations Span,
   metrics Span,
   glyphs int,
   nh int,
@@ -118,6 +119,7 @@ fn open bytes str -> opt Face = {
   if let cm = table bytes 0x636D6170 then {
     if let sub = cmap4 bytes cm then f.cmap = sub else return None
   } else return None
+  if let v = table bytes 0x67766172 then f.variations = v
   Some f
 }
 
@@ -216,6 +218,8 @@ type Component = rec
   pos int,
   base int,
   flags u32,
+  shift int,
+  delta outline.Point,
   a int,
   b int,
   xx f32,
@@ -264,7 +268,10 @@ fn attach vertices ref Vertices, parent int, c Component -> bool = {
     let a = vertices.points[parent + c.a].p
     let b = transform c vertices.points[c.base + c.b].p
     offset = outline.Point { a.x - b.x, a.y - b.y }
-  } else if c.flags & 0x800 != 0 then offset = transform c offset
+  } else {
+    offset = outline.Point { offset.x + c.delta.x, offset.y + c.delta.y }
+    if c.flags & 0x800 != 0 then offset = transform c offset
+  }
   for j in c.base..vertices.points.len {
     let p = transform c vertices.points[j].p
     vertices.points[j].p = outline.Point { p.x + offset.x, p.y + offset.y }
@@ -291,7 +298,12 @@ fn bounds bytes str, f Face, id int -> int, int, int, int = {
   signed (be d 2 2) 2, signed (be d 4 2) 2, signed (be d 6 2) 2, signed (be d 8 2) 2
 }
 
-fn flatten bytes str, f Face, id int, out ref Vertices -> bool = {
+-- A composite tuple shifts component origins. Missing component
+-- deltas are zero, so each origin is a one-point contour.
+fn flatten bytes str, f Face, id int, coord int, out ref Vertices -> bool = {
+  if coord < -variation.ONE || coord > variation.ONE then return false
+  let variations = bytes[f.variations.off..f.variations.off + f.variations.len]
+  var shifts = buffer 128 Vertex
   var stack = arr 16 Component
   var depth = 1
   var visits = 1
@@ -305,9 +317,24 @@ fn flatten bytes str, f Face, id int, out ref Vertices -> bool = {
       let contours = signed (be data 0 2) 2
       if contours >= 0 then {
         if !simple data contours out then return false
+        if coord != 0 && !gvar.apply variations top.id coord out.points[top.base..out.points.len] then return false
       } else {
         if contours != -1 then return false
-        if top.pos == 0 then top.pos = 10
+        if top.pos == 0 then {
+          top.pos = 10
+          if coord != 0 then {
+            top.shift = shifts.len
+            var scan = 10
+            loop {
+              if let c = component data scan then {
+                if shifts.len == 128 then return false
+                push shifts Vertex { last = true }
+                if c.flags & 32 == 0 then break
+              } else return false
+            }
+            if !gvar.apply variations top.id coord shifts[top.shift..shifts.len] then return false
+          }
+        }
         if top.pos > 0 then {
           var pos = top.pos
           if let child = component data pos then {
@@ -319,6 +346,10 @@ fn flatten bytes str, f Face, id int, out ref Vertices -> bool = {
               if n < 0 || pos + 2 + n > data.len then return false
             }
             stack[depth] = child
+            if coord != 0 then {
+              stack[depth].delta = shifts[top.shift].p
+              top.shift = top.shift + 1
+            }
             stack[depth].base = out.points.len
             visits = visits + 1
             depth = depth + 1
@@ -370,9 +401,9 @@ fn contour points slice Vertex, path ref outline.Path -> bool = {
 
 -- Expand all components before emitting any contours. The caller receives
 -- either a complete path or None, including when expansion exceeds a limit.
-fn path bytes str, f Face, id int -> opt outline.Path = {
+fn path bytes str, f Face, id int, coord int -> opt outline.Path = {
   var vertices = Vertices { }
-  if !flatten bytes f id vertices then return None
+  if !flatten bytes f id coord vertices then return None
   var path = outline.Path { }
   var begin = 0
   for i in 0..vertices.points.len {
