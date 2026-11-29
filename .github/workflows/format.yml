@@ -24,9 +24,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Install GNU Make and clang-format
-        run: brew install make clang-format
       - name: Build lang
-        run: gmake LLVM_BIN=/usr/bin _build/lang
+        run: |
+          command -v gmake >/dev/null || brew install make
+          gmake _build/lang
       - name: Check formatting
-        run: LLVM="$(brew --prefix clang-format)" ./tools/format.sh --dry-run
+        run: ./tools/format.sh --dry-run
