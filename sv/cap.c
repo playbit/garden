@@ -31,7 +31,7 @@ static uint64_t      message_seq; /* the last sequence number handed out */
  * of 2,048, fill with objects under a block. Wider than a small machine,
  * so mapped as the host does not count (sv/vm.h, vm_alloc_host_wide).
  *
- * A block whose last object went keeps its page of the host's, cleared
+ * A block whose last object went keeps its pages of the host's, cleared
  * in place, for the next object there, and the pool would keep the most
  * it ever held, which at this width is whatever the shares let cells
  * take at once. So the blocks that hold no object go back to the host
@@ -113,13 +113,6 @@ int64_t cap_tables_init(void) {
         -1);
     if (p < 0) {
         host_refused("mmap of the capability tables", p);
-        return -1;
-    }
-    /* With transparent huge pages always (thp_anon=2M:always), the first
-     * touch of a 2 MiB range would take a huge page for a step of 14 KiB. */
-    int64_t r = linux_madvise((uint8_t*)(uintptr_t)p, size, LINUX_MADV_NOHUGEPAGE);
-    if (r < 0) {
-        host_refused("madvise of the capability tables", r);
         return -1;
     }
     tables = (uint8_t*)(uintptr_t)p;
@@ -366,9 +359,10 @@ static int block_held(uint64_t b) {
 /* What an object in the free run would add to what sv has promised of
  * the host's memory: the bytes the host has no page for in the blocks of
  * the run that no object holds a unit of yet, one block or two. By the
- * block, the host's 2 MiB page (thp_anon=2M:always): the touch of one
- * byte of a block takes the whole of it when the host has such a page to
- * give. A block that holds an object already is promised already
+ * block, as when a block was one huge page of the host's and the touch of
+ * one byte took the whole of it: on small pages that is more than an
+ * object smaller than a block takes, and it is counted once a block. A
+ * block that holds an object already is promised already
  * (memory_owed), and one whose last object was cleared in place
  * (pool_give) is in memory still, until pool_trim gives it back: neither
  * adds. Bound: the run's blocks. */
@@ -406,7 +400,7 @@ uint64_t memory_owed(void) {
 /* The blocks of the pool that hold no object go back to the host, which
  * gives zero pages at the next touch (LINUX_MADV_DONTNEED on private
  * anonymous memory, madvise(2)), so a free unit is zero still. Whole
- * blocks, the host's 2 MiB pages, of which it then splits none. Nothing
+ * blocks, as when a block was one huge page of the host's. Nothing
  * where no block lost its last object since the last time; else a call
  * to the host for each run of such blocks, one for a pool that holds
  * nothing. On the Mac the first call is 17 to 36 us, each further run
@@ -474,8 +468,8 @@ uint64_t memory_recount(void) {
     return pool_owed + large_owed;
 }
 
-/* The units back, zero: cleared here, so that the host's 2 MiB page under
- * them, which other objects may share, stays whole, and stays for the
+/* The units back, zero: cleared here, so that the block under them,
+ * which other objects may share, keeps its pages, and keeps them for the
  * next object when none does (pool_trim says until when). Nothing maps
  * the units: a mapping goes with its capability, and none is left. */
 static void pool_give(uint64_t first, uint64_t units) {
@@ -502,7 +496,7 @@ static void pool_give(uint64_t first, uint64_t units) {
         }
         pool_owed -= absent;
         pool_whole[b / 64] &= ~((uint64_t)1 << (b % 64));
-        pool_kept = true; /* the clearing below leaves it its page */
+        pool_kept = true; /* the clearing below leaves it its pages */
     }
     memset(pool + first * SYS_MAP_ALIGN, 0, units * SYS_MAP_ALIGN);
 }
@@ -598,9 +592,8 @@ static int64_t pool_object(uint64_t units) {
         /* The room counted again, and the count began by giving the
          * pool's blocks that hold no object back to the host
          * (pool_trim): this run's too, the units not being taken yet,
-         * and a block of them that the host had backed in part, with
-         * small pages where it had no 2 MiB page to give, lacks more now
-         * than was read. Read again and asked for again, once: nothing
+         * and a block of them that the host had backed in part lacks
+         * more now than was read. Read again and asked for again, once: nothing
          * is left to give back, so the second asking gives nothing back. */
         trims = pool_trims;
         fresh = pool_fresh((uint64_t)first, units);
@@ -636,8 +629,7 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share,
     uint8_t* host;
     uint8_t* mapping = NULL;
     if (span >= SYS_BLOCK_SIZE) {
-        /* A mapping of its own, new from the host: every block of it one
-         * of the host's 2 MiB pages, where available. */
+        /* A mapping of its own, new from the host. */
         if (!room_has(taken, ROOM_MEMORY)) {
             return SYS_E_FULL;
         }

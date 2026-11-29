@@ -308,8 +308,8 @@ static inline struct receiver* cap_records_next(struct cap_table* t, const struc
 }
 
 /* The region of every cell slot's table, mapped at sv's start: address
- * space the host backs a page at a time where tables grow, never with a
- * huge page. -1 after printing why, if the host refuses. */
+ * space the host backs a page at a time where tables grow. -1 after
+ * printing why, if the host refuses. */
 int64_t cap_tables_init(void);
 /* The table of cell slot index: its span of the region, where the slot is
  * made (sv/main.c, slot_make). Nothing made yet: top 0. */

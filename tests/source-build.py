@@ -10,7 +10,7 @@ from pathlib import Path
 def exercise(directory, runner, case):
     name = f"g2test{os.getpid()}"
     socket = Path("_build", name + ".sock").resolve()
-    line = "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci "
+    line = "console=hvc0 driver_async_probe=virtio-pci "
     if case == "unavailable":
         line += "loglevel=4 "  # outside the runner's trusted boot profile
     line += "gateway=0 source=1 first=2 -- /apps/gateway.bin /apps/source.bin /apps/init.bin"

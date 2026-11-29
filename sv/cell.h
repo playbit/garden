@@ -19,10 +19,6 @@
 /* The extents of sv's memory for a cell's RAM (sv/cell.c, ram_extent_of):
  * the first GiB, and nine doublings to RAM's end at 511 GiB. */
 #define CELL_RAM_EXTENTS 10
-/* The least a start commits from RAM's base, two blocks, the first 4 MiB:
- * the part a start is counted as (sv/main.c, start_memory) and the part
- * a slot after the eighth keeps on small pages (sv/cell.c,
- * CELL_RAM_SMALL_HEAD). */
 
 /* The stack of a slot's thread, 64 KiB: sv keeps its big buffers static,
  * and its deepest path, a commit through the store, uses a few KiB of
@@ -144,9 +140,7 @@ struct cell {
      * its slot's share and promised to the machine's room (sv/room.h), 0
      * once its end gave them back; and a bit a unit for those a recount
      * found whole, which lose no page while the cell lives: sv drops none
-     * before its end, there is no swap, and the host splits no huge page
-     * to free its zero pages at the default max_ptes_none (Linux 7.3.3,
-     * mm/huge_memory.c, thp_underused). */
+     * before its end, and there is no swap. */
     uint32_t ram_blocks;
     uint32_t stack_pages; /* live stack aliases charged to this cell's share */
     uint64_t ram_whole[(SYS_RAM_UNITS + 63) / 64];
@@ -278,11 +272,6 @@ void cell_create(
  * that holds the object with WRITE may change the word between two reads;
  * a spawn takes its parent's ram_start, read at the parent's start. */
 uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32_t* flags);
-/* The slots whose RAM the host backs with huge pages throughout, the
- * first eight, those a line may boot; a later slot's has its two ends on
- * small pages (sv/cell.c, CELL_RAM_SMALL_HEAD). What a start asks
- * the machine's memory for differs with it (sv/main.c, start_memory). */
-#define CELL_HUGE_SLOTS (SYS_BOOT_BINARIES_MAX + 1)
 struct program_binary {
     uint32_t           object, blocks;
     uint64_t           size;

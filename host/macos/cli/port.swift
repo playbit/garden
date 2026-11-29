@@ -634,7 +634,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         created = instance.storePath
     }
     // The kernel's words are run.sh's, which says what each is for.
-    let cmdline = "console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci" + options + (binaries.isEmpty ? "" : " --" + binaries)
+    let cmdline = "console=hvc0 share=garden driver_async_probe=virtio-pci" + options + (binaries.isEmpty ? "" : " --" + binaries)
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
     argv += harnessEnv() + compilerEnv
     if spec.background { argv.append("-g") }

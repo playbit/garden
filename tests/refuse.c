@@ -12,14 +12,14 @@
  * cover a reused slot, which keeps its supervisor thread and RAM backing.
  *
  * Then entry 0 fills slots 1..63 with waiting cells and spawns into slot
- * 64. Calls 80 and 81 advise the two small-page ranges of slot 8; 694
- * creates the next 64-slot chunk of the supervisor table. A refused
- * spawn retries with the same capability and must succeed. On machines
- * with room for fewer than 65 cells, the test reports the skipped part.
+ * 64. Call 582 creates the next 64-slot chunk of the supervisor table:
+ * 16 above, 7 for slot 1 used again, and 9 for each of the slots 2 to 63.
+ * A refused spawn retries with the same capability and must succeed. On
+ * machines with room for fewer than 65 cells, the test reports the skipped
+ * part.
  *   ./run.sh _build/tests/refuse.bin
  *   ./run.sh refuse=4 _build/tests/refuse.bin
- *   ./run.sh refuse=80 _build/tests/refuse.bin
- *   ./run.sh refuse=694 _build/tests/refuse.bin
+ *   ./run.sh refuse=582 _build/tests/refuse.bin
  *   ./run.sh cells=64 _build/tests/refuse.bin */
 #include "cell/cell.h"
 

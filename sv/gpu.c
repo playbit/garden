@@ -188,7 +188,9 @@ uint32_t gpu_ring_create(uint64_t host_page) {
     }
     memset(ring, 0, GPU_RING_SIZE); /* the touch that makes the pages present */
     /* Linux madvise(2), MADV_COLLAPSE. The GPU wire needs contiguous
-     * guest frames. Ask for huge pages only on these three shmem blocks. */
+     * guest frames. Ask for huge pages only on these three shmem blocks:
+     * the advice asks no policy, and the kernel's is never
+     * (linux/garden.config; mm/shmem.c, shmem_huge_global_enabled). */
     if (linux_madvise(ring, GPU_RING_SIZE, 25 /* MADV_COLLAPSE */) < 0) {
         sv_die("gpu: could not obtain huge pages for the ring");
     }

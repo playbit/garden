@@ -89,7 +89,6 @@
 #define LINUX_ENXIO           6 /* <asm-generic/errno-base.h>: a console port that is the console */
 #define LINUX_EAGAIN          11 /* <asm-generic/errno-base.h> */
 #define LINUX_MADV_DONTNEED   4  /* <asm-generic/mman-common.h>: the pages go, zero next time */
-#define LINUX_MADV_NOHUGEPAGE 15 /* <asm-generic/mman-common.h>: no huge page backs the range */
 #define LINUX_SA_RESTORER     0x04000000 /* <asm-generic/signal.h>: sa_restorer is set */
 #define LINUX_EINTR           4          /* <asm-generic/errno-base.h> */
 #define LINUX_ENOEXEC         8          /* <asm-generic/errno-base.h> */
@@ -372,7 +371,7 @@ static inline int64_t linux_mincore(const void* addr, uint64_t len, uint8_t* res
     return linux_call6(LINUX_NR_mincore, (intptr_t)addr, (int64_t)len, (intptr_t)resident, 0, 0, 0);
 }
 
-/* Linux madvise(2). NOHUGEPAGE keeps sparse ranges on small pages.
+/* Linux madvise(2). DONTNEED gives a private range's pages back.
  * COLLAPSE requests a contiguous transparent huge page for the GPU ring. */
 static inline int64_t linux_madvise(void* addr, uint64_t len, int64_t advice) {
     return linux_call6(LINUX_NR_madvise, (int64_t)(uintptr_t)addr, (int64_t)len, advice, 0, 0, 0);

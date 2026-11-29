@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     snapshots = []
     for index, (program, expected) in enumerate(zip(programs, messages)):
         shutil.copyfile(build / f"tests/{program}.g.bin", guest)
-        cmdline = ("console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci"
+        cmdline = ("console=hvc0 share=garden driver_async_probe=virtio-pci"
                    f" -- /garden/{guest.relative_to(root)}")
         boot([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
               cmdline, "2048", "4", f"share={root}", f"disk={disk}"], expected, index in (1, 2),

@@ -232,18 +232,6 @@ static enum start_cause cause_of(enum vm_part part) {
     sv_die("bug: unknown cell start refusal");
 }
 
-/* The first eight slots use the host's huge-page policy. Later slots keep
- * the first 4 MiB (binary, .bss and initial stack pages) and the last
- * 2 MiB (native stack and ring) on small pages in sv. */
-#define CELL_RAM_SMALL_HEAD (2 * SYS_BLOCK_SIZE)
-#define CELL_RAM_SMALL_TAIL SYS_BLOCK_SIZE
-_Static_assert(
-    SYS_STACK_BOTTOM >= SYS_BOOT_END - CELL_RAM_SMALL_TAIL,
-    "the native stack and the boot state are in the last block of RAM's first GiB");
-_Static_assert(
-    CELL_RAM_SMALL_HEAD + CELL_RAM_SMALL_TAIL < CELL_RAM_OWN,
-    "a cell's RAM has blocks between its small-page ends");
-
 /* A fresh sealed task uses the slot's backing. The previous cell's end
  * reaped its task and discarded the backing pages. A failed start leaves
  * an empty slot and never exposes pages of the previous cell. */
@@ -251,13 +239,8 @@ static int64_t slot_ram(struct cell* c, struct vm_refusal* why) {
     if (c->vm_made) {
         sv_die("a free slot still has a running task");
     }
-    if (c->ram == NULL) {
-        int      huge = c->index < CELL_HUGE_SLOTS; /* a line's slot: the host's policy */
-        uint64_t head = huge ? 0 : CELL_RAM_SMALL_HEAD;
-        uint64_t tail = huge ? 0 : CELL_RAM_SMALL_TAIL;
-        if (vm_ram_alloc(CELL_RAM_OWN, head, tail, &c->ram, why) < 0) {
-            return -1;
-        }
+    if (c->ram == NULL && vm_ram_alloc(CELL_RAM_OWN, &c->ram, why) < 0) {
+        return -1;
     }
     return 0;
 }

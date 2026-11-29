@@ -156,10 +156,10 @@
  * 64 slots, is 16 KiB of sv. Not more, since nothing could use it, and a
  * larger number is this line and nothing else. What a host reaches first
  * on the way there is the kernel's count of a process's mappings, 65,530
- * by default (vm.max_map_count): a slot from the eighth on is five of
- * them, its RAM's two small-page ends, the blocks between, the mapping's
- * slack and its vCPU's exit record, so some 13,000 slots, and the start
- * past them is one the host refuses (docs/m6.md 5). A cell that ends
+ * by default (vm.max_map_count): a slot was five of them when that was
+ * counted, some 13,000 slots, two of the five the small-page ends its
+ * RAM no longer has, and the count has not been taken again; the start
+ * past it is one the host refuses (docs/m6.md 5). A cell that ends
  * leaves its slot to the next start (docs/m6.md 5). */
 #define SYS_CELL_INDEX_LIMIT 131072
 
@@ -292,8 +292,8 @@
 /* A Memory object is as large as its maker asks, to SYS_MEMORY_SIZE_MAX,
  * the window region a cell maps it in (SYS_WINDOW_SIZE, below): what
  * bounds it is the machine's room and its slot's share, and no pool. sv
- * keeps one of a block or more in a mapping of its own, whose blocks are
- * the host's huge pages, and gives that back to the host when the
+ * keeps one of a block or more in a mapping of its own, and gives that
+ * back to the host when the
  * object's last capability is destroyed; the smaller ones it cuts from a
  * pool of its own in units of SYS_MAP_ALIGN, so that each can be a
  * separately mapped range, and clears when they are freed. The
@@ -353,8 +353,8 @@
 #define SYS_SPACE_BLOCKS_MAX 2048
 /* Per-cell block grants, shared by the fixed heap and the space slots. */
 #define SYS_SPACE_WINDOWS 2048
-/* Host memory for blocks, the least of it: 1 GiB in units of one block on
- * the host's huge pages, a cache of what cells touch (docs/project.md 10).
+/* Host memory for blocks, the least of it: 1 GiB in units of one block,
+ * a cache of what cells touch (docs/project.md 10).
  * sv sizes it at startup, half of what the machine holds then and never
  * less than this, and keeps that size for the run: a machine of
  * 2,048 MiB has this, one of 128 GiB caches 64 GiB of blocks

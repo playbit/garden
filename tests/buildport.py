@@ -43,7 +43,7 @@ def trial():
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, tempfile.TemporaryFile() as log:
         path = tmp + "/peer"
         cmd = ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio",
-               "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci "
+               "console=hvc0 driver_async_probe=virtio-pci "
                "peer=0 first=1 -- /tests/buildport.bin /apps/init.bin",
                "2048", "4", "disk=_build/store.img", "incognito=1", "peer=" + path]
         vm = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)

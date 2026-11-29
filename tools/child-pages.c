@@ -41,10 +41,8 @@ _Noreturn void sv_main(uint64_t* sp) {
     }
     room_init(page);
     uint8_t* block;
-    if (vm_alloc_host(SYS_BLOCK_SIZE, &block) < 0
-        || linux_madvise(block, SYS_BLOCK_SIZE, LINUX_MADV_NOHUGEPAGE) < 0)
-    {
-        sv_die("map one small-page pool unit");
+    if (vm_alloc_host(SYS_BLOCK_SIZE, &block) < 0) {
+        sv_die("map one pool unit");
     }
     int64_t pid = linux_call6(LINUX_NR_clone, 17 /* SIGCHLD, a separate mm */, 0, 0, 0, 0, 0);
     if (pid == 0) {

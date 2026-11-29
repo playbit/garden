@@ -15,7 +15,7 @@ def boot(program, disk, memory=2048, replicator=False, share=root):
     role = " first=1 replicator=0" if replicator else ""
     init = " /garden/_build/apps/init.bin" if replicator else ""
     peer = [f"peer={disk.parent}/peer.sock"] if replicator else []
-    cmdline = ("console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci"
+    cmdline = ("console=hvc0 share=garden driver_async_probe=virtio-pci"
                f"{role} -- /garden/_build/tests/{program}.bin{init}")
     run = subprocess.run([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
                           cmdline, str(memory), "4", f"share={share}", f"disk={disk}", *peer],

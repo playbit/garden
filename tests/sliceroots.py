@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     with disk.open("wb") as f:
         f.truncate(2 << 30)
     guest = Path(tmp) / "user.bin"
-    cmdline = ("console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci"
+    cmdline = ("console=hvc0 share=garden driver_async_probe=virtio-pci"
                f" -- /garden/{guest.relative_to(root)}")
     command = [build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
                cmdline, "2048", "4", f"share={root}", f"disk={disk}"]

@@ -40,12 +40,7 @@ void    vm_refusal_print(const struct vm_refusal* why);
 int64_t vm_alloc_host(uint64_t size, uint8_t** host);
 int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping);
 void    vm_extent_free(uint8_t* mapping, uint64_t size);
-int64_t vm_ram_alloc(
-    uint64_t           size,
-    uint64_t           small_head,
-    uint64_t           small_tail,
-    uint8_t**          host,
-    struct vm_refusal* why);
+int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why);
 
 int64_t task_memory_init(void);
 /* MAP returns 0 for a new grant and 1 if the task has exited. UNMAP

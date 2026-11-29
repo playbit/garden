@@ -914,15 +914,12 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * cell_ended), so a cell that has ended costs the machine what is left:
  * 0.6 to 0.7 MiB measured when a cell that waits cost 6.4
  * (docs/measurements/memory-room.md), and about 0.5 MiB now, nearly all
- * of what a cell that waits costs from the eighth slot on
+ * of what a cell that waits costs
  * (docs/measurements/cell-ram-small-pages.md).
  *
  * What a cell that does little costs is what a start asks the machine
- * for, and it is one of two numbers, by what backs the slot's RAM
- * (sv/cell.c, CELL_HUGE_SLOTS; docs/measurements/cell-ram-small-pages.md).
- *
- * SV_CELL_RAM, 1 MiB, in a slot from the eighth on, where the two ends of
- * the RAM are on the host's small pages: 0.40 to 0.44 MiB measured for
+ * for, SV_CELL_RAM, 1 MiB, in every slot, whose RAM is on the host's
+ * small pages (linux/garden.config): 0.40 to 0.44 MiB measured for
  * each of 200 cells that wait, tests/cells' leaves
  * (docs/measurements/gc-sections.md), and 1.2 for a small program in the
  * app language that ran, its binary linked whole then. Of a cell that
@@ -930,17 +927,12 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * in that KVM measurement for the VM, vCPU and tables, and the pages
  * of its RAM that it touched, its binary among them. The megabyte stands
  * between the cell that waits and the small program, and SV_CELL_BINARY of
- * a binary, half of it, is in it.
+ * a binary, half of it, is in it. The first nine slots, a line's eight and
+ * init's, were
+ * counted as 7 MiB while the host backed their RAM with huge pages
+ * throughout (docs/measurements/cell-ram-small-pages.md).
  *
- * SV_CELL_RAM_HUGE, 7 MiB, in the first eight slots, on huge pages
- * throughout, where a touch is a whole 2 MiB: two huge pages for a cell
- * that waits, the binary with .bss and the last block, which holds the
- * stack, the completion queue, the boot info and the ring, 4.0 MiB
- * measured; and a third, the block the page pool begins in, for a program
- * that takes a page for a data stack, 6.4 with the slot's part and the
- * kernel's. A binary's first block is in it.
- *
- * With either a start asks for what a binary has past the part that is in
+ * With it a start asks for what a binary has past the part that is in
  * the number, by the block, which sv itself writes into the RAM, and for
  * the pages of the heap's block 0 the block pool will hold, which the
  * cell's runtime reads before its main and takes no refusal of
@@ -957,7 +949,7 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * is refused to the cell, which ends with its stack's line and its fault
  * record, and the run goes on. What a cell touches of its first two
  * blocks and its boot state past its count is not asked: up to about
- * 4.2 MiB a cell from the eighth slot on, and what sv keeps free
+ * 4.2 MiB a cell, and what sv keeps free
  * (sv/room.c, ROOM_KEPT) is what there is for it.
  *
  * Beside the memory, a limit of slots, decided once, at startup
@@ -974,11 +966,10 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * line boots (its binaries, or init's and the seven below it) to SYS_CELL_INDEX_LIMIT: for a test
  * that wants a tree to stop at a number. It is a cap and nothing else: the memory is asked at every
  * start whatever the limit says. */
-#define SV_CELL_RAM      (SYS_U64(1) << 20)
-#define SV_CELL_BINARY   (SYS_U64(512) << 10)
-#define SV_CELL_RAM_HUGE (SYS_U64(7) << 20)
-#define SV_FDS_OWN       64
-#define SV_FDS_CELL      4
+#define SV_CELL_RAM    (SYS_U64(1) << 20)
+#define SV_CELL_BINARY (SYS_U64(512) << 10)
+#define SV_FDS_OWN     64
+#define SV_FDS_CELL    4
 
 static uint32_t cells_limit;         /* the slots the table may have */
 static uint64_t cells_limit_refused; /* the starts that needed one more */
@@ -1098,8 +1089,8 @@ static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
  * cell; at most 131072 at once, every index there is; a slot's share of
  * RAM past its cells' first 4 MiB and of Memory objects 220 MiB". About:
  * the number
- * is the room there is now over SV_CELL_RAM, what a start past the first
- * eight slots asks for, and each start asks again.
+ * is the room there is now over SV_CELL_RAM, what a start asks for, and
+ * each start asks again.
  * line_slots are the slots the boot makes whatever the limit. */
 static void cells_limit_set(const char** envp, uint32_t line_slots) {
     const char* word = env_value(envp, "cells=");
@@ -1143,13 +1134,12 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
 }
 
 /* Does the machine hold one more cell of the binary named, binary_size
- * bytes, in slot index, now, and does share, the slot's that will be
+ * bytes, now, and does share, the slot's that will be
  * charged for it (NULL: one that holds none yet), hold the binary's blocks
  * of RAM past the first two? 0, or SYS_E_FULL, counted (sv/room.h): asked
  * at every start once its slot is chosen, before anything is made for it.
- * What a cell that does little costs there, SV_CELL_RAM_HUGE in a slot on
- * huge pages, with a binary's first block in it, and SV_CELL_RAM in the
- * others, with SV_CELL_BINARY of a binary. What a larger binary has past
+ * What a cell that does little costs, SV_CELL_RAM, with SV_CELL_BINARY of
+ * a binary in it. What a larger binary has past
  * that in its first two blocks is asked for with it, by the block, since
  * sv writes the whole binary into the cell's RAM right after (sv/cell.c,
  * cell_prepare). The blocks past those two that the binary's word names,
@@ -1158,27 +1148,25 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
  * cell_ram_start_room). And the heap's block 0, which the runtime reads
  * before the cell's main (sv/space.h, space_boot_fresh). */
 static int64_t start_memory(
-    uint32_t            index,
     const char*         name,
     uint64_t            binary_size,
     uint32_t            blocks,
     const struct share* share,
     uint32_t            limit) {
-    int      huge = index < CELL_HUGE_SLOTS;
-    uint64_t cell = huge ? SV_CELL_RAM_HUGE : SV_CELL_RAM;
-    uint64_t held = huge ? SYS_BLOCK_SIZE : SV_CELL_BINARY; /* of the binary, in cell */
     uint64_t head = (uint64_t)SYS_RAM_START_LEAST * SYS_BLOCK_SIZE;
     uint64_t in_head = binary_size < head ? binary_size : head; /* past it, promised below */
     uint64_t more = 0;
-    if (in_head > held) {
-        more = (in_head - held + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
+    if (in_head > SV_CELL_BINARY) {
+        more = (in_head - SV_CELL_BINARY + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
     }
     uint64_t promised;
     int64_t  r = cell_ram_start_room(blocks, share, limit, &promised);
     if (r < 0) {
         return r;
     }
-    return room_has(cell + more + promised + space_boot_fresh(name), ROOM_CELL) ? 0 : SYS_E_FULL;
+    return room_has(SV_CELL_RAM + more + promised + space_boot_fresh(name), ROOM_CELL)
+             ? 0
+             : SYS_E_FULL;
 }
 
 /* Among the reports at the end of a run, when it says something: more
@@ -1438,8 +1426,7 @@ int64_t sv_cell_start(
     /* Its share of RAM: what the start names, for the cell and every cell
      * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
     uint32_t named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
-    r = start_memory(
-        (uint32_t)index, a->name, a->size, blocks, held, named != 0 ? named : cell_ram_share);
+    r = start_memory(a->name, a->size, blocks, held, named != 0 ? named : cell_ram_share);
     if (r < 0) {
         return r;
     }
@@ -1684,12 +1671,7 @@ int64_t sv_cell_spawn(
     uint32_t binary = entry.program ? entry.program->object : parent->binary_object;
     uint64_t size_bytes = entry.program ? entry.program->size : parent->binary_size;
     r = start_memory(
-        (uint32_t)index,
-        heap,
-        size_bytes,
-        blocks,
-        cell_share(parent),
-        cell_ram_limit(cell_share(parent)));
+        heap, size_bytes, blocks, cell_share(parent), cell_ram_limit(cell_share(parent)));
     if (r < 0) {
         return r;
     }
@@ -2481,8 +2463,8 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
  * boot, said as which: a boot's cell holds no share yet, so only a binary
  * whose blocks past the first two are more than a share is refused by it
  * (sv/cell.c, cell_ram_start_room). */
-static void boot_memory(uint32_t index, const char* path, uint64_t binary_size, uint32_t blocks) {
-    if (start_memory(index, path, binary_size, blocks, NULL, cell_ram_share) == 0) {
+static void boot_memory(const char* path, uint64_t binary_size, uint32_t blocks) {
+    if (start_memory(path, binary_size, blocks, NULL, cell_ram_share) == 0) {
         return;
     }
     uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;
@@ -2524,7 +2506,7 @@ static void boot_bare(
             object_free(binary, NULL); /* sv's, and nothing holds it */
             continue;
         }
-        boot_memory(i, argv[1 + i], size, blocks);
+        boot_memory(argv[1 + i], size, blocks);
         cell_create(c, i, argv[1 + i], binary, size, blocks);
         c->one_writer = (flags & SYS_BINARY_ONE_WRITER) != 0;
         space_heap(c, argv[1 + i], fork_cell == i);
@@ -2575,7 +2557,7 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
     uint32_t     binary = cell_binary_load(argv[1 + first], &size);
     uint32_t     flags;
     uint32_t     blocks = cell_binary_blocks(binary, size, &flags); /* checked by the load */
-    boot_memory(SV_INIT_SLOT, argv[1 + first], size, blocks);
+    boot_memory(argv[1 + first], size, blocks);
     cell_create(init, SV_INIT_SLOT, argv[1 + first], binary, size, blocks);
     init->one_writer = !!(flags & SYS_BINARY_ONE_WRITER);
     space_heap(init, argv[1 + first], 0);
@@ -2628,7 +2610,7 @@ static void boot_root_cells(const char** envp) {
             "the root's init has an invalid RAM word (SYS_BINARY_RAM) or a namespace declaration "
             "invalid for a direct start (SYS_BINARY_FLAGS); stage a root from a build that fits");
     }
-    boot_memory(SV_INIT_SLOT, root_init_name, size, blocks);
+    boot_memory(root_init_name, size, blocks);
     int64_t r = cell_prepare(
         init,
         SV_INIT_SLOT,

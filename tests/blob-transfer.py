@@ -77,7 +77,7 @@ def acceptance(private, host):
         log = private / (actor + ".console")
         mac = bytearray(hashlib.sha256(f"blob test {ROOT} {actor}".encode()).digest()[:6])
         mac[0] = (mac[0] & 0xfc) | 2
-        words = ("console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci first=4 "
+        words = ("console=hvc0 driver_async_probe=virtio-pci first=4 "
                  "gateway=0 source=1 quic=2 quic_client=3 peer=3 prog0=/tests/blobworker.g.bin "
                  "-- /apps/gateway.bin /apps/source.bin /apps/quic.bin /tests/blobtransfer.g.bin /apps/init.bin")
         with log.open("wb") as out, process(

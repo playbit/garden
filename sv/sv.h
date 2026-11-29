@@ -34,9 +34,9 @@ extern uint64_t sv_start_ns;
  * stack for the run. The table is read and written through sv_cell and
  * sv_cell_slot alone, under the lock, so that what it is made of is theirs
  * and slot_make's to know. 64 slots a chunk: 8.7 MiB of address space, of
- * which the host backs what the slots in use touch, 2 MiB at a time with
- * huge pages, so a run of a few cells pays for one such page and not for a
- * table; and a directory of 2,048 pointers for every index there is. */
+ * which the host backs what the slots in use touch, a page at a time, so
+ * a run of a few cells pays for their slots and not for a table; and a
+ * directory of 2,048 pointers for every index there is. */
 #define SV_CHUNK_SLOTS 64
 #define SV_CHUNKS_MAX  (SYS_CELL_INDEX_LIMIT / SV_CHUNK_SLOTS)
 _Static_assert(

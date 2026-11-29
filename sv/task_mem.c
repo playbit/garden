@@ -134,35 +134,11 @@ void vm_extent_free(uint8_t* mapping, uint64_t size) {
     release(mapping, size);
 }
 
-int64_t vm_ram_alloc(
-    uint64_t           size,
-    uint64_t           small_head,
-    uint64_t           small_tail,
-    uint8_t**          host,
-    struct vm_refusal* why) {
-    if ((small_head == 0) != (small_tail == 0) || small_head % SYS_BLOCK_SIZE
-        || small_tail % SYS_BLOCK_SIZE || small_head > size || small_tail > size - small_head)
-    {
-        sv_die("invalid small-page cell RAM regions");
-    }
-    uint8_t*    base = NULL;
-    const char* call = "mmap of a cell's RAM";
-    int64_t     r = vm_refuse() ? -LINUX_ENOMEM : allocate(size, &base);
-    if (r == 0 && small_head) {
-        call = "small pages at the start of a cell's RAM";
-        r = vm_refuse() ? -LINUX_ENOMEM : linux_madvise(base, small_head, LINUX_MADV_NOHUGEPAGE);
-        if (r == 0) {
-            call = "small pages at the end of a cell's RAM";
-            r = vm_refuse()
-                  ? -LINUX_ENOMEM
-                  : linux_madvise(base + size - small_tail, small_tail, LINUX_MADV_NOHUGEPAGE);
-        }
-    }
+int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why) {
+    uint8_t* base = NULL;
+    int64_t  r = vm_refuse() ? -LINUX_ENOMEM : allocate(size, &base);
     if (r < 0) {
-        if (base) {
-            release(base, size); /* No page of the fresh slot has been touched. */
-        }
-        *why = (struct vm_refusal){ .part = VM_PART_RAM, .call = call, .err = r };
+        *why = (struct vm_refusal){ .part = VM_PART_RAM, .call = "mmap of a cell's RAM", .err = r };
         return -1;
     }
     *host = base;

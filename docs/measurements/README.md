@@ -57,8 +57,8 @@ remain measurements of the backend named in their entry.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 24.702 µs, one boot | 2026-11-27 | [Local blobs](local-blobs.md) |
-| a batched op | 29 ns, one boot | 2026-11-27 | [Local blobs](local-blobs.md) |
+| a synchronous round trip, `tests/hello` | 22.04 µs, median of 82 boots (21.50 to 23.37) | 2026-11-27 | [huge-pages-off](huge-pages-off.md) |
+| a batched op | 26 ns, median of 82 boots (25 to 30) | 2026-11-27 | [huge-pages-off](huge-pages-off.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |
 | a first store to a closed space window, per block, 32 after a commit | 82.71 µs median (77.76–86.46) | 2026-11-20 | [EL0 cells](el0-cells.md) |
@@ -74,13 +74,13 @@ remain measurements of the backend named in their entry.
 | **Cells** | | | |
 | Additional time through STARTED for a named child reading one bound integer | 259 µs median paired difference (249–294), five boots of 20 pairs | 2026-11-26 | [Reviewed A8e startup](lang-a8e-review.md) |
 | native G QUIC cell through a second cell | 202,808-byte binary, 405,440 payload bytes/s median on a 256 KiB echo, provider VmHWM 1,656 KiB on bulk and 3,096 KiB with four connections | 2026-11-21 | [Native QUIC](quic-native.md) |
-| a cell that waits, of the host's memory, in a slot after the eighth, `tests/cells` | 442 to 496 KiB, median 452, ten boots | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
-| the same in the first eight slots | 4.0 MiB | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
+| a cell that waits, of the host's memory, `tests/cells`, under nested KVM, in slots after the eighth; not measured since cells are tasks | 442 to 496 KiB, median 452, ten boots | 2026-11-16 | [cap-table-growth](cap-table-growth.md) |
+| `sv`'s own anonymous memory at the end of a run of `tests/hello` | 7.4 MiB, none of it on a huge page | 2026-11-27 | [huge-pages-off](huge-pages-off.md) |
 | the source cell, of the guest's memory, in a line's slot: idle, and after an import of `src/`, five puts and checks and a commit | 4 to 9 MiB, and 71 to 87 | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |
-| cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | 1,783, the block pool's nodes no longer promised | 2026-11-17 | [block-cache](block-cache.md) |
+| cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | 1,768 to 1,776, six boots | 2026-11-27 | [huge-pages-off](huge-pages-off.md) |
 | the most a line's eight trees of `tests/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
-| Slot memory share on a 2,048 MiB guest and first refused byte of a growing data stack | 224 MiB and byte 47,579,136 | 2026-11-20 | [Stack range grants](stack-range-grants.md) |
+| Slot memory share on a 2,048 MiB guest and first refused byte of a growing data stack | 220 to 222 MiB, six boots ([huge-pages-off](huge-pages-off.md), 2026-11-27); the byte, 47,579,136, measured when the share was 224 | 2026-11-20 | [Stack range grants](stack-range-grants.md) |
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
 | the same beside two other trees of `tests/cells` growing, at a tree's 10th cell and its 100th, the median of 30 boots | 2.86 and 3.48 ms | 2026-11-12 | [sched-mc](sched-mc.md) |
 | a memslot call under `sv`'s lock while three trees of `tests/cells` grow, about three to a start: the step up to real time and the ioctl | 18.6 µs at the median, 106 at the 99th of a hundred; 0.5 ms or more in 2 of 4,438 calls; the step back to the default policy, after the lock, 3 µs at the median, 0.3 ms or more in one hold of 34, at most 5.5 ms | 2026-11-12 | [hold-realtime](hold-realtime.md) |

@@ -81,7 +81,7 @@ The runner can also boot hello from the initramfs, with the share detached.
 
 ```sh
 _build/vzrun _build/linux/Image _build/initramfs.cpio \
-  "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci -- /tests/hello.bin" \
+  "console=hvc0 driver_async_probe=virtio-pci -- /tests/hello.bin" \
   2048 4 disk=_build/store.img
 ```
 

@@ -40,7 +40,7 @@ import Foundation
 
 // The kernel's words: run.sh's, which says what each is for. No share and
 // no binary: sv boots the root the disk's boot space holds as current.
-let standaloneLine = "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci"
+let standaloneLine = "console=hvc0 driver_async_probe=virtio-pci"
 
 // What cannot go on, said where a person who double-clicked sees it: they
 // have no terminal, and the console is a file they have not been told of.

@@ -13,11 +13,12 @@
 #include "sv/sv.h"
 
 /* Two kinds of unit (docs/revisions.md 3, "The pool"): block 0 of every
- * space, and its shadows and old revisions, on the host's small pages,
- * where a unit holds the pages its block holds and no more; every later
- * block on a huge page, 2 MiB at once, where a large object is 10 to 40
- * times faster to write than on small pages
- * (docs/measurements/pool-small-block-zero.md). The huge units are
+ * space, and its shadows and old revisions, in a small unit, which holds
+ * the pages its block holds and no more; every later block in a huge
+ * unit, 2 MiB whole, which keeps its pages when it is freed. The names
+ * are from when the host backed a huge unit with one huge page
+ * (docs/measurements/pool-small-block-zero.md); the host's pages are
+ * small in both kinds now (linux/garden.config). The huge units are
  * units_huge, half of what the machine holds at startup and never fewer
  * than the least pool cell/sys.h names, SYS_BLOCK_POOL_LEAST
  * (space_init). The small ones are 512 whatever the machine, as many as
@@ -198,7 +199,7 @@ static void locked(void) {
     }
 }
 
-/* Whether unit u is on small pages, and whether block index takes one. */
+/* Whether unit u is a small unit, and whether block index takes one. */
 static int unit_small(uint32_t u) {
     return u >= units_huge;
 }
@@ -249,8 +250,8 @@ static uint8_t* map_zero(uint64_t size) {
 
 /* The pool's tables mapped, for units_all units, every unit free and on
  * no list: the records, the table, the free map and the dirty units in one
- * mapping, promised whole (sv/room.h); the nodes in another, on small
- * pages, promised by the unit (unit_room). */
+ * mapping, promised whole (sv/room.h); the nodes in another, promised by
+ * the unit (unit_room). */
 static void tables_init(void) {
     table_bits = 1;
     while ((SYS_U64(1) << table_bits) < 2 * (uint64_t)units_all) { /* Bound: 31 doublings */
@@ -267,10 +268,8 @@ static void tables_init(void) {
     uint64_t nodes_size = align_up((uint64_t)units_all * sizeof(struct ostore_block), room_page());
     uint8_t* base = map_zero(size);
     nodes = (struct ostore_block*)(void*)map_zero(nodes_size);
-    if (base == NULL || nodes == NULL
-        || linux_madvise((uint8_t*)nodes, nodes_size, LINUX_MADV_NOHUGEPAGE) < 0)
-    {
-        sv_die("cannot map the block pool's tables, or put its nodes on small pages");
+    if (base == NULL || nodes == NULL) {
+        sv_die("cannot map the block pool's tables");
     }
     units = (struct unit*)(void*)base;
     table = (uint32_t*)(void*)(base + at_table);
@@ -314,11 +313,6 @@ void space_init(void) {
     tables_init();
     pool_huge = pool_map(units_huge);
     pool_small = pool_map(UNITS_SMALL);
-    if (linux_madvise(pool_small, (uint64_t)UNITS_SMALL * SYS_BLOCK_SIZE, LINUX_MADV_NOHUGEPAGE)
-        < 0)
-    {
-        sv_die("cannot put the block pool's small units on small pages");
-    }
 }
 
 _Static_assert(NONE == UINT32_MAX, "a free window's space and unit are what sv/space.h says");

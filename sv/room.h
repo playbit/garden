@@ -27,7 +27,7 @@
  *
  * A start is counted as what a cell that does little takes (sv/main.c,
  * SV_CELL_RAM). Its first two blocks and boot state can take up to about
- * 4.2 MiB beyond that estimate in later slots. ROOM_KEPT reserves room
+ * 4.2 MiB beyond that estimate. ROOM_KEPT reserves room
  * for this and starts in flight. */
 #ifndef SV_ROOM_H
 #define SV_ROOM_H

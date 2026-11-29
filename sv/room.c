@@ -15,16 +15,20 @@
  * (docs/measurements/memory-room.md): the starts in flight, cells whose
  * start was granted and whose first pages are not touched yet, 3.2 MiB
  * with eight trees spawning at once; a start that takes more than
- * SV_CELL_RAM, 8.5 MiB for a cell of tests/swell, whose binary is laid out
- * over four huge pages; and cells that touch more of their RAM as they
+ * SV_CELL_RAM, 8.5 MiB for a cell of tests/swell, whose binary was laid
+ * out over four huge pages then; and cells that touch more of their RAM as they
  * run, of which the tree's largest are the compositor, 16 MiB at its
  * end, and tests/stack, 22: 9 and 15 more than their starts were counted
- * as. 29 MiB together, and 32 kept. Under it the kernel has 11 MiB of
- * its own on a machine of 2 GiB: MemAvailable is 0 where the free pages
- * are the zone's high watermark, 33 MiB, and an allocation finds none at
- * its min, 22 MiB. Those were measured when every start was counted as
+ * as. 29 MiB together, and 32 kept. Under it the kernel has some 4 MiB
+ * of its own on a machine of 2 GiB: MemAvailable is 0 where the free
+ * pages are the zone's high watermark, 9.5 MiB, and an allocation finds
+ * none at its min, 5.6 MiB (mm/page_alloc.c, calculate_min_free_kbytes).
+ * It had 11, between 33 and 22, while the huge-page policy was on, which
+ * raises the min for the sake of whole pageblocks (mm/khugepaged.c,
+ * set_recommended_min_free_kbytes; docs/measurements/huge-pages-off.md).
+ * The 29 were measured when every start was counted as
  * 7 MiB, a cell zeroed its .bss and nothing it touched past its count was
- * asked. A start from the eighth slot on is counted as 1 MiB now and takes
+ * asked. A start is counted as 1 MiB now and takes
  * half of it (sv/main.c, SV_CELL_RAM), and a cell's .bss and stacks past
  * its first two blocks are promised (sv/room.h), so less is in flight;
  * what is left unasked is sv/room.h's to say. */
@@ -115,11 +119,12 @@ static uint64_t own_owed(void) {
 
 /* A page the host has given sv is present and exclusively mapped. Present
  * alone is not it, and so mincore(2) is not the question: memory that was
- * only read is the kernel's zero page, 2 MiB of it at once under
- * thp_anon=2M:always, which is present, shared, and no memory of the
- * machine's until the first write takes a page for it. One read of an
- * untouched block had mincore say 2 MiB in memory and this say none
- * (docs/measurements/memory-room.md). 1.2 us a block of 2 MiB on the Mac.
+ * only read is the kernel's zero page, which is present, shared, and no
+ * memory of the machine's until the first write takes a page for it.
+ * One read of an untouched block, 2 MiB of that page at once when the
+ * host's huge pages were on, had mincore say 2 MiB in memory and this say
+ * none (docs/measurements/memory-room.md). 1.2 us a block of 2 MiB on the
+ * Mac.
  * A page the host is moving, by compaction (CONFIG_MIGRATION), reads as a
  * swap entry and not present while it moves, and is given all the same:
  * on this kernel nothing else reads so in sv's memory, which has no swap

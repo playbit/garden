@@ -6,22 +6,27 @@
  * until a SPAWN is refused. Each cell's 10 MiB of .bss is promised at its
  * SPAWN and charged to the tree's share of memory, which holds the 64 MiB
  * of objects too (cell/sys.h, SYS_MEMORY_SIZE_MAX), and with three of
- * this binary on a line it is the share that refuses first, at 14 cells
- * a tree; the machine's room would, with eight trees. Then the
+ * this binary on a line, or eight, it is the share that refuses first,
+ * at 14 cells a tree. With nine it is the machine's room, on 2,048 MiB:
+ * sv's "memory" line then says "no room for a cell's start", where a
+ * share's refusal is on its "RAM refused" line. The root hears
+ * SYS_E_FULL for either. Then the
  * root maps every object and writes and reads back every page of it,
  * with the machine as full as sv lets it be. Before sv counted what it
  * had promised, that was the kernel's panic; now every byte is there,
  * the root says so and exits, which ends its cells.
  *   ./run.sh incognito=1 _build/tests/promise.bin _build/tests/promise.bin \
- *       _build/tests/promise.bin */
+ *       _build/tests/promise.bin
+ * and the same with nine of it for the machine's refusal. */
 #include "cell/cell.h"
 
 #define PIECE  (4 * 1024 * 1024)
 #define PIECES 16
 
 /* What a leaf takes of its RAM before it waits, a byte in each of three
- * blocks: 6 MiB, since past the first 4 MiB of a cell's RAM a huge page
- * backs a block in every slot (sv/cell.c, "What backs a slot's RAM"). A
+ * blocks: three pages of the host's, and 6 MiB by sv's count, which
+ * promises a block past the first 4 MiB of a cell's RAM whole (sv/main.c,
+ * start_memory; sv/room.h). A
  * cell that only waits is half a megabyte, and three trees of those end
  * at their shares of the object table with the machine far from full. */
 #define BLOCK     (2 * 1024 * 1024)

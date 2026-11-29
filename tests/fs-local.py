@@ -28,7 +28,7 @@ def boot(disk, grant, restart=False, program="fsclient"):
             words += " gateway=2 cells=9"
             programs += " /apps/gateway.bin"
         command = [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                   f"console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci {words} -- {programs} /apps/init.bin",
+                   f"console=hvc0 driver_async_probe=virtio-pci {words} -- {programs} /apps/init.bin",
                    "2048", "4", f"disk={disk}"]
         if restart:
             command.append(f"agent={sock}")
@@ -79,7 +79,7 @@ def staged_roots(disk):
             offset = console.tell()
             options = ("system=" + root + " fsids=4010-4020 fspayload=" + "0" * 64 if root else "gateway=0 first=1 -- /apps/gateway.bin /garden/_build/apps/init.bin")
             vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                                   "console=hvc0 share=garden thp_anon=2M:always " + options,
+                                   "console=hvc0 share=garden " + options,
                                    "2048", "4", f"share={ROOT}", f"disk={disk}", f"agent={sock}"],
                                   cwd=ROOT, stdout=console, stderr=subprocess.STDOUT)
             def cli(op, *args):

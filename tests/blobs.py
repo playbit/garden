@@ -23,13 +23,13 @@ FIXTURE = Path(__file__).with_name("blob-v1.json")
 def run_boot(disk, marker, cut, program="blobs.g", peer=None, fork=False):
     command = [
         BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-        f"console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci -- /tests/{program}.bin",
+        f"console=hvc0 driver_async_probe=virtio-pci -- /tests/{program}.bin",
         "2048", "4", f"disk={disk}"
     ]
     if fork:
         command[3] = command[3].replace(" -- ", " fork=0 -- ")
     if peer:
-        command[3] = ("console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci"
+        command[3] = ("console=hvc0 driver_async_probe=virtio-pci"
                       f" replicator=0 first=2 -- /apps/replicator.bin /tests/{program}.bin /apps/init.bin")
         command.append(f"peer={peer}")
     log = bytearray()

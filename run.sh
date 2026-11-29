@@ -104,7 +104,7 @@ fi
 # (docs/measurements/virtio-probe.md); init
 # then has no console from the kernel, and sv opens its own (sv/main.c,
 # console_open).
-cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci$options --$binaries"
+cmdline="console=hvc0 share=garden driver_async_probe=virtio-pci$options --$binaries"
 
 args="_build/vzrun _build/linux/Image _build/initramfs.cpio"
 for f in $args _build/store.img; do
