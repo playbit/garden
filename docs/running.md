@@ -332,6 +332,33 @@ from node 12 at (−107,20) and from node 11 at (180,60).
   _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.bin
 ```
 
+### Animated variable text
+
+`tests.textwave.main` runs a six-second loop. Each letter in “Waveform”
+has its own Inter weight. The smaller lines shape `AV -> x́́ ½` as
+single-weight spans so the pair, arrow ligature and stacked marks keep
+their OpenType positioning. Space toggles between one specimen and a
+four-by-four sheet with a different wave phase in every tile. Escape exits.
+
+```sh
+./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
+  _build/tests/textwave.g.bin _build/apps/gpu.bin
+./run.sh incognito=1 compositor=0 gpu=1 frames=74 \
+  _build/tests/textwave.g.bin _build/apps/gpu.bin
+```
+
+The second command uses the real GPU offscreen. After preparing the outline
+atlas it warms up each workload, times 120 fixed phases, then reads back the
+one-specimen loop. The first 72 frames in `_build/frames/` play at 12 fps.
+Frame 73 repeats the opening and frame 74 shows the dense sheet at the
+same phase. Omit `frames=74` to skip saving PNGs. The cell checks for
+visible ink at both densities and identical loop endpoints. At one quarter
+and three quarters of the cycle, it also checks the first two letters’
+placed outlines. The W reaches opposite weight extremes while the next
+letter is at a different weight.
+Compare the mean shaping and placement time and the mean frame time through
+GPU queue completion at each load. [Benchmark measurements](measurements/textwave.md)
+
 ### World-space text and depth
 
 The EXIT room takes the display-owner slot and connects directly to WebGPU.
