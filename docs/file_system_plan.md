@@ -16,7 +16,7 @@ logical API and protocol types; client programs hold granted endpoints.
 `sys.fs` owns both the file namespace and immutable blob access in the
 guest. Source owns G dependencies. Init owns executable and asset setup at
 start. The first consumer that needs blob access independent of names is
-the proposed G `embed` feature.
+the proposed G `resource` declaration.
 Use init's existing service pattern to give the cell one private storage
 grant and to connect clients to it. Introduce the `fs` boot role when the
 first G client uses it. A root that omits the role can still boot.
@@ -40,7 +40,7 @@ flowchart LR
     F --> N["3 · Scoped paths, snapshots and lookup"]
     N --> D["3 · Local move and observed delete"]
     D --> C["3 · Aliases, indexes and subtree copy"]
-    N --> A["G embed · bind and run a local shader"]
+    N --> A["G resource · bind and run a local shader"]
     M["4 · Offline resolver on in-memory histories"] --> I["Integrate grouped edits and projection in fs"]
     C --> I
     I --> S["5 · Two instances and crash recovery"]
@@ -212,23 +212,24 @@ and another file has no blob. Exercise all four copy modes:
   reply. Check both the destination binding and the reverse index for
   partial or duplicate births.
 
-### G embed integration
+### G resource integration
 
 Start with `tests.gpugradient` after local namespace lookup and immutable
 mapping work. The local shader can run before global blob hosting.
-[Embed contract](file_system.md#g-source-assets-and-embed) ·
+[Resource declaration](file_system.md#g-source-assets-and-resource) ·
 [Current WGSL fixture](../src/tests/gpugradient.g) · [G build path](source-build.md)
 
-1. **Bind and edit.** In the frontend, parse `embed` in declaration
-   position and type reachable declarations as `slice byte`. Preserve
-   existing identifier uses, including the `tests.embed` namespace.
+1. **Bind and edit.** Parse `resource NAME "path"` as a top-level
+   declaration and type reachable declarations as `slice byte`. Check
+   that `resource` still works as a local name in
+   [the canvas test](../src/tests/canvas.g) and as a field name in
+   [the scene protocol](../src/std/scene.g).
    Have the source cell resolve a relative asset name against the supplied
    working-tree grant, pin the selected blob, and bind the raw digest and
    length into the canonical definition. Version the source representation
    before persisting it. Teach the Mac mirror to import and export the
    actual asset bytes and preserve unrelated files. Keep host paths out
-   of the compiler worker. [Mirror contract](source.md#7-the-mirror) ·
-   [Existing embed namespace](../src/tests/embed.g)
+   of the compiler worker. [Mirror contract](source.md#7-the-mirror)
 2. **Build and start.** Emit a bounded, deterministic slot layout for
    reachable assets. Specify how the verified program binding covers slot
    order, digest and length on SDK and in-instance builds, binary cache
@@ -237,7 +238,7 @@ mapping work. The local shader can run before global blob hosting.
    read-only bytes through `sys.fs` before any G initializer can read a
    slot. Reject a mismatched manifest or missing grant. Exercise cold
    boot and service recovery with a bootstrap closure that can start
-   without `fs` serving its own embeds.
+   without `fs` serving its own resources.
 3. **Exercise editing.** Give two differently named files identical WGSL.
    Check that a query by byte digest finds both sets of users and a query
    by logical file finds only its users. Edit one file to produce a

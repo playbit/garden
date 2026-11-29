@@ -158,19 +158,21 @@ and offline-use pins have their own lifetimes. A fresh signed-out Garden can
 fetch by ID and verify the whole body after the publisher stops.
 [Protocol, limits and durability](../ap/protocol.md#retained-blobs-over-garden-blob1)
 
-### G source assets and `embed`
+### G source assets and `resource`
 
-The proposed G declaration gives a program a read-only `slice byte` for
-the lifetime of the cell. For example, `embed GRADIENT "shaders/day.wgsl"`
-would supply the exact saved WGSL bytes to `createshadermodule`. A PNG
-supplies its encoded bytes too. Decoding and preparing GPU resources
-belong to consumers. The spelling here illustrates the proposed contextual
-top-level keyword. [G sequence types](lang.md#types) · [Gradient shader](../src/tests/gpugradient.g)
+The proposed G declaration `resource GRADIENT "shaders/day.wgsl"` binds
+`GRADIENT` to the exact saved WGSL bytes. At launch the loader maps those
+bytes as a read-only `slice byte` for the lifetime of the cell. The program
+can pass that slice to `createshadermodule`. A PNG supplies its encoded
+bytes too. Decoding and preparing GPU resources belong to consumers.
+G treats `resource` as a keyword only when it introduces a top-level
+resource declaration. Elsewhere it is an ordinary identifier.
+[G sequence types](lang.md#types) · [Gradient shader](../src/tests/gpugradient.g)
 
 | What is being named? | What to keep and who uses it |
 | --- | --- |
 | The author's file | The declaration keeps a logical asset name. In the editable workspace the source service binds it under an explicit root grant and records the stable `FileRef` and selected `BlobId`. Home can show the filename, type and preview within the editor's authority. |
-| The file revision | `fs` returns its immutable descriptor and a pin in a single snapshot lookup. An editor can retain that exact revision across a rename, replacement or deletion. A bodyless file has no revision to embed. A sealed zero-byte file yields an empty slice. |
+| The file revision | `fs` returns its immutable descriptor and a pin in a single snapshot lookup. An editor can retain that exact revision across a rename, replacement or deletion. A bodyless file has no revision to bind. A sealed zero-byte file yields an empty slice. |
 | The bytes the program uses | The checked source definition binds the logical name to the SHA-256 and length of the **raw payload bytes**. A different timestamp or encryption envelope can change the descriptor ID while leaving these bytes identical. The source and launch records retain a verified way to obtain those bytes. |
 
 Resolve the authoring path relative to the working tree's granted asset
@@ -197,9 +199,10 @@ from `fs`. The application receives ordinary slices. Neither generated C
 nor the executable needs to carry the payload. A missing, corrupt or
 unauthorized asset fails the start before application code runs. A cache
 hit on machine code still requires the exact program's bindings. A direct
-binary start must also supply a verified slot manifest if it uses embeds. Early
-boot must be able to start `fs` itself. Initially keep `fs` and its
-prerequisites free of embeds that require the service.
+binary start must also supply a verified slot manifest if the binary has
+asset slots. Early boot must be able to start `fs` itself. Initially keep
+`fs` and its prerequisites free of resource declarations that require the
+service.
 [Source and build responsibilities](source-build.md) · [G startup](lang.md#handles)
 
 ```mermaid
