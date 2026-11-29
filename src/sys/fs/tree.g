@@ -7,6 +7,7 @@ type Node = rec
   id int,
   binding int,
   born int,
+  copybirth int,
   head int,
   content int,
   aliasversion int,
@@ -114,6 +115,7 @@ fn infoat node int, generation int -> std.fs.FileInfo = {
   var head = n.head
   while head > generation { head = history[head - 1].previous }
   if head != 0 then return history[head - 1].info
+  if n.copybirth != 0 then return copies.births[n.copybirth - 1]
   var info = std.fs.FileInfo { filesystem = filesystem, file = n.id }
   if n.born != 0 then info.revision = history[n.born - 1].info.revision else {
     info.revision.epoch = try decode std.fs.Epoch filesystem
@@ -205,6 +207,9 @@ fn mutate saved ref Saved, stamp std.fs.Token, node int, parent int, name str, o
   }
   push history (copy saved)
   if parent < 0 || occupied != node then {
+    if let dormant = (infoat oldparent history.len).alias then {
+      if visible nodes[oldparent].child history.len == 0 then nodes[oldparent].aliasversion = history.len
+    }
     backlinks.refresh oldparent
     if parent >= 0 then backlinks.refresh parent
     if occupied >= 0 then backlinks.refresh occupied
@@ -254,6 +259,7 @@ fn checktrace scope int, trace ref Trace, gen int -> std.fs.Status = {
       let allowed = access scope node
       if allowed != fs.Ok then return allowed
       if nodes[node].aliasversion > gen then return fs.Conflict
+      if visible nodes[node].child history.len != 0 then continue
       if let to = (infoat node history.len).alias then {
         if !blobs.same to.filesystem filesystem then return fs.Denied
         let target = byid to.file
@@ -274,12 +280,12 @@ fn follow scope int, start int, gen int, trace ref Trace -> std.fs.Status, int =
   loop {
     let info = infoat node gen
     if let to = info.alias then {
-      if visible nodes[node].child gen != 0 then return fs.Ok, node
       let word = node / 64
       let mask = u64 1 << u64 (node % 64)
       if seen[word] & mask != 0 then return fs.AliasLoop, -1
       seen[word] = seen[word] | mask
       trace[word] = trace[word] | mask
+      if visible nodes[node].child gen != 0 then return fs.Ok, node
       if !blobs.same to.filesystem filesystem then return fs.Denied, -1
       node = byid to.file
       let allowed = accessat scope node gen

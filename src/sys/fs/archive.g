@@ -89,11 +89,11 @@ fn replaymeta wire str, saved ref Saved -> std.fs.Status = {
     if dest != 0 || path.len != 0 || tree.access scope node != fs.Ok then return fs.Damaged
     prev = tree.infoat node history.len
     if flags == ALIAS && target.file > 0 && tree.visible tree.nodes[node].child history.len != 0 then return fs.Damaged
-    if flags != ALIAS && flags != 0 then if let active = prev.alias then return fs.Damaged
+    if flags != ALIAS && flags != 0 && tree.visible tree.nodes[node].child history.len == 0 then if let active = prev.alias then return fs.Damaged
   } else {
     if flags & BODY == 0 && (flags != ALIAS || target.file == 0) then return fs.Damaged
     if tree.access scope parent != fs.Ok || !newids first saved.info.file (tree.components path) then return fs.Damaged
-    if let active = (tree.infoat parent history.len).alias then return fs.Damaged
+    if tree.visible tree.nodes[parent].child history.len == 0 then if let active = (tree.infoat parent history.len).alias then return fs.Damaged
     if tree.child parent path[0..tree.endof path 0] >= 0 then return fs.Damaged
   }
   if flags & BODY != 0 then {
@@ -168,7 +168,12 @@ fn restore -> std.fs.Status = {
     let n = recordread k 0 wire[0..0]
     if n == -66 then return fs.Ok
     if n < 0 then return status (blobs.failure n)
-    if n < 24 || n > wire.len then return fs.Damaged
+    if n < 24 || recordread k 0 wire[0..8] != n then return fs.Damaged
+    if blobs.same wire[0..8] "GRDNFIL6" then {
+      if copywire.replay k n != fs.Ok then return fs.Damaged
+      continue
+    }
+    if n > wire.len then return fs.Damaged
     let read = recordread k 0 wire[0..n]
     if read < 0 then return status (blobs.failure read)
     if read != n then return fs.Damaged
@@ -213,11 +218,12 @@ fn restore -> std.fs.Status = {
     let count = tree.components path
     if count == 0 then return fs.Damaged
     let existing = tree.child parent path[0..tree.endof path 0]
-    if let active = (tree.infoat parent history.len).alias then return fs.Damaged
+    if tree.visible tree.nodes[parent].child history.len == 0 then if let active = (tree.infoat parent history.len).alias then return fs.Damaged
     if first == 0 then {
       if count != 1 || existing < 0 || tree.nodes[existing].id != info.file then return fs.Damaged
       let prev = tree.infoat existing history.len
-      if let active = prev.alias then return fs.Damaged
+      if tree.visible tree.nodes[existing].child history.len == 0 then if let active = prev.alias then return fs.Damaged
+      saved.info.alias = prev.alias
       saved.info.kind = prev.kind
     } else {
       if !newids first info.file count || existing >= 0 then return fs.Damaged

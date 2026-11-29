@@ -477,6 +477,38 @@ Readers, recovery and syncing peers see either the previous destination
 or the complete copy. A retry of the same request uses the original births.
 An interrupted or refused copy exposes no partial tree.
 
+The G API spells the operation `std.fs.copyat` because `copy` is a G
+keyword. Within one session it pins the source handle's generation, walks
+physical children, checks each member's current scope and assigns a fresh
+consecutive ID interval. A second pass remaps immediate targets by full
+reference. New bindings and the grant-scoped receipt share one synchronous
+destination publication. As with move, the caller supplies a request ID.
+
+`std.fs.copybetween` takes separate source and destination sessions.
+The destination first reserves a handle identifying its grant, observed
+binding, mode and request. Under current authority the source exports its
+physical rows and one payload per distinct Blob ID into a read-only Memory
+gift. Its HMAC-SHA256 tag covers the SHA-256 digest of the packet, including
+the destination handle and mode. Init supplies trusted local mounts with a
+boot-private copy key derived from the supervisor's mount nonce using mount
+counter zero. Public mount epochs start at one. A fresh boot generates a
+fresh key. A receiver takes a private copy, verifies the tag and token,
+rechecks its grant, alias path and leaf, and retains verified blobs before
+publishing. Recover a completed result through the destination grant.
+
+The two-session packet limit is 16 MiB including metadata, tag and distinct
+payloads. Exceeding it returns `Full`. The local walk admits up to the
+remaining File IDs, binding slots and node slots in the mount. Same-session
+copy reuses retained bodies directly and does not need a transfer packet.
+
+```mermaid
+flowchart LR
+    S[Pinned physical subtree] --> M[Collect own fields and source IDs]
+    M --> B[Allocate destination IDs and remap immediate aliases]
+    B --> C[Commit GRDNFIL6 births and retry receipt]
+    C --> I[Install bindings and both indexes]
+```
+
 ## 4. Aliases and backlinks
 
 An alias stores an optional immediate target `(fs_id, file_id)`. Absence

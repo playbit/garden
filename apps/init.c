@@ -1714,6 +1714,7 @@ static int64_t fs_boot(void) {
         struct sys_cap_slot archive;
         uint64_t            root, id[2], epoch[2];
         int64_t             first, last, error;
+        uint8_t             copy_domain[SHA256_SIZE];
     } m = {
         .archive.tag = archive > 0,
         .id = { id[0], id[1] },
@@ -1722,6 +1723,10 @@ static int64_t fs_boot(void) {
         .error = archive < 0 ? archive : 0
     };
     memcpy(m.epoch, digest, sizeof m.epoch);
+    /* Mount counters start at one. Counter zero gives this boot's trusted
+     * fs cells a private key for authenticating physical copy snapshots. */
+    seed[2] = 0;
+    sha256(seed, sizeof seed, m.copy_domain);
     int64_t caps[2] = { archive, r };
     r = cell_msg_send(admin, &m, sizeof m, archive > 0 ? caps : caps + 1, archive > 0 ? 2 : 1, 0);
     drop(admin);

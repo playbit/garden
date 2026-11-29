@@ -492,6 +492,17 @@ a synchronous close, boots stored roots with and without the service, boots a pa
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
 
+The copy guests use pinned source handles, fresh and occupied destination
+bindings, deep and shallow modes, scoped aliases and verified backlinks.
+Two filesystem cells with colliding numeric File IDs also exchange a subtree
+through separate sessions. A boot fixture provisions both with init's local
+copy key. The cancellation guest repeatedly stops a copy during export
+and checks that the destination reservation was released. Three power
+cuts cover staging, a committed import with its reply
+lost, and a reused destination name. Remount compares the complete subtree,
+its backlinks and the destination grant's saved reply. A byte-layout fixture
+replays a dormant alias with children and rejects invalid copy groups.
+
 The optional boot role `fs=` selects the service binary. Init grants it
 the private archive. With `fsclient=`, init hands just that cell a root
 endpoint. Adding `fspayload=<64 hexadecimal digits>` selects a retained
@@ -502,7 +513,7 @@ before admission. A session has one owner. Lend the same session by reference
 or move it to the next owner. Obtain a fresh session for an independent
 caller. An overlapping call returns `Busy`. A send or receive with uncertain
 delivery retires that session and releases its handles. Reconnect through the
-root and use `recover` for a close, move or delete whose reply was lost. A payload-only caller
+root and use `recover` for a close, move, copy or delete whose reply was lost. A payload-only caller
 can obtain a fresh grant from its issuer.
 
 Provision disjoint File ID ranges for each writable replica of one filesystem.

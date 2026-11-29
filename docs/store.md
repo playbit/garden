@@ -826,6 +826,39 @@ walks every visible physical file and compares all rebuilt memberships,
 including full Blob IDs and immediate target FileRefs, to the replayed maps.
 This gives the index the durability of the source generation.
 
+Subtree copy uses a single `GRDNFIL6` record. The header carries the
+destination and its retry receipt. All integers are little-endian.
+
+| Offset | Bytes | Contents |
+| --- | --- | --- |
+| 0 | 8 | ASCII `GRDNFIL6` |
+| 8 | 16 | Nonzero client and sequence |
+| 24 | 16 | Destination filesystem ID |
+| 40 | 24 | Publishing mount epoch and generation |
+| 64 | 8 | Granted subtree's File ID |
+| 72 | 8 | Existing physical destination parent ID |
+| 80 | 8 | Number of copied entries, including the top entry |
+| 88 | 8 | First fresh File ID |
+| 96 | 8 | Copy mode, with bit 2 for exclusive creation and bit 4 for a shallow copy |
+| 104 | variable | Birth rows in parent-before-child order |
+
+A row stores its signed parent ordinal at offset 0 (−1 for the first row)
+and its fresh File ID at 8. The immediate alias target occupies 16–39 as a
+filesystem ID and a File ID. Both are zero when absent. The Blob ID occupies
+40–71 and the descriptor occupies 72–135. Both are zero for a bodyless
+file. The two uint16 lengths at 136 and 138 give the name and type lengths
+in bytes. At 140 come the exact name bytes followed by the UTF-8 type.
+The first row carries the destination leaf name. Each later row's ID equals
+the first ID plus its ordinal. Admission checks row bounds, parent order,
+name validity and uniqueness, ID range and collisions, descriptor digests,
+the destination grant, and leaf replacement eligibility.
+
+All births share the recorded revision. The first birth is the grant's
+saved reply. Replay uses these destination rows even if the source has
+changed, has been deleted, or belongs to an offline mount. The namespace
+and both derived indexes expose the complete group together. A failed or
+interrupted cross-mount import can leave previously sealed immutable blobs.
+
 The service recovers consecutive generations to the first missing key. The
 parent and exact component bytes select each binding. Its latest publication
 supplies its body. Every publication retains the exact reply keyed by the

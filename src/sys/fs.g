@@ -13,7 +13,8 @@ type Mount = rec
   epoch std.fs.Epoch,
   first int,
   last int,
-  error int
+  error int,
+  copydomain std.fs.Digest
 
 type Handle = rec
   owner int,
@@ -33,7 +34,8 @@ type Handle = rec
   path buffer std.fs.PATH_MAX byte,
   size int,
   cursor int,
-  verified bool
+  verified bool,
+  reservation copies.Reservation
 
 -- The receipt belongs to the File ID of the admitted grant. Replay rebuilds
 -- the revision chain from the publication.
@@ -328,7 +330,7 @@ fn nextentry owner int, scope int, slot int, iterator ref Handle -> std.fs.Reply
   f.target = target
   f.targetstatus = allowed
   var info = tree.infoat node iterator.generation
-  if let to = info.alias then info = fs.FileInfo { filesystem = filesystem, file = info.file, revision = info.revision, alias = Some to }
+  if tree.visible tree.nodes[node].child iterator.generation == 0 then if let to = info.alias then info = fs.FileInfo { filesystem = filesystem, file = info.file, revision = info.revision, alias = Some to }
   var reply = fs.Reply { file = f.token, info = info }
   if iterator.mode != fs.REFS || node != iterator.node then {
     reply.parent = tree.nodes[entry.parent].id
@@ -405,12 +407,15 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
 fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
   use std.fs
   var path = buffer fs.PATH_MAX byte
-  if q.op == fs.OPEN || q.op == fs.MOVE then {
+  if q.op == fs.OPEN || q.op == fs.MOVE || q.op == fs.COPY || q.op == fs.COPY_PREPARE then {
     if q.path.len < 1 || q.path.len > fs.PART then return fs.Reply { status = fs.Invalid }
     for b in prefix { push path b }
     for b in q.path { push path b }
     if tree.components path == 0 then return fs.Reply { status = fs.Invalid }
   }
+  if q.op == fs.COPY || q.op == fs.COPY_PREPARE then return copies.start owner scope q path
+  if q.op == fs.COPY_EXPORT then return copytransfer.snapshot owner scope q
+  if q.op == fs.COPY_IMPORT then return copytransfer.receive owner scope q
   if q.op == fs.MOVE || q.op == fs.DELETE then return mutate owner scope q path
   if q.op == fs.OPEN || q.op == fs.LIST then {
     var trace = tree.emptytrace ()
@@ -463,6 +468,11 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
     return fs.Reply { status = fs.Stale }
   }
   let f = ref files[i]
+  if f.mode == fs.COPY_PREPARE then {
+    if !closing || q.mode != fs.DISCARD then return fs.Reply { status = fs.Invalid }
+    f.owner = 0
+    return fs.Reply { }
+  }
   if f.mode == fs.LIST || f.mode == fs.REFS then {
     if q.op == fs.NEXT then return nextentry owner scope i f
     if !closing || q.mode != 0 then return fs.Reply { status = fs.Invalid }
@@ -542,7 +552,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, done wchan
       if request.path.len != fs.PART then break
       for b in request.path { push prefix b }
       if let tail = recv port.rx then request = tail else break
-      if request.op != fs.OPEN && request.op != fs.MOVE then break
+      if request.op != fs.OPEN && request.op != fs.MOVE && request.op != fs.COPY && request.op != fs.COPY_PREPARE then break
     }
     if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
       if port.payload then reply = mapped info else reply = handle owner scope request prefix
@@ -561,6 +571,7 @@ fn run m ref Mount, admission std.fs.Status = {
   nextid = m.first
   lastid = m.last
   epoch = m.epoch
+  copytransfer.domain = m.copydomain
   push tree.nodes tree.Node { id = 1 }
   push tree.bindings tree.Binding { }
   if mounted == fs.Ok then mounted = archive.restore ()

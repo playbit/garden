@@ -22,6 +22,11 @@ const MOVE int = 12
 const DELETE int = 13
 const SETINFO int = 14
 const REFS int = 15
+const COPY int = 18
+const COPY_EXPORT int = 19
+const COPY_PREPARE int = 20
+const COPY_IMPORT int = 21
+const COPY_SHALLOW int = 16
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
@@ -59,6 +64,7 @@ type Request = rec
   filesystem arr 16 byte,
   request RequestId,
   data arr CHUNK byte,
+  memory opt cap Memory,
   path str
 
 type Reply = rec
@@ -105,7 +111,7 @@ fn pin root ref Root, blob Digest -> Status, opt Session = connect root true blo
 -- A path over PART bytes takes two frames because Garden messages hold
 -- 4000 bytes. Keep both channel ends for the whole exchange.
 fn exchange s ref Session, q Request, prefix str -> Reply = {
-  if q.op == PATH_PREFIX || prefix.len != 0 && (prefix.len != PART || q.op != OPEN && q.op != MOVE) then return Reply { status = Invalid }
+  if q.op == PATH_PREFIX || prefix.len != 0 && (prefix.len != PART || q.op != OPEN && q.op != MOVE && q.op != COPY && q.op != COPY_PREPARE) then return Reply { status = Invalid }
   if let tx = s.tx then if let rx = s.rx then {
     s.busy = true
     if (prefix.len == 0 || send tx Request { op = PATH_PREFIX, path = prefix }) && send tx q then if let reply = recv rx then {
@@ -159,6 +165,49 @@ fn setinfo s ref Session, file Token, patch Patch -> Result = {
       result (call s q)
     }
   }
+}
+
+-- G reserves the word copy. copyat takes two results from this session.
+fn copyat s ref Session, source Result, parent Result, path str, mode int, request RequestId -> Result = {
+  if source.status != Ok || parent.status != Ok || source.info.file < 1 || parent.info.file < 1 || path.len < 1 || path.len > PATH_MAX then return Result { status = Invalid }
+  for i in 0..source.info.filesystem.len {
+    if source.info.filesystem[i] != parent.info.filesystem[i] then return Result { status = CrossFilesystem }
+  }
+  let split = if path.len > PART then PART else 0
+  let q = Request { op = COPY, file = source.file, destination = parent.file, filesystem = parent.info.filesystem, mode = mode, request = request, path = path[split..path.len] }
+  result (exchange s q path[0..split])
+}
+
+-- A transfer uses a read grant on the exporting service and a separate
+-- destination session. Preparing the destination captures the binding and
+-- checks its receipt before asking the source for any data.
+fn copybetween readsession ref Session, source Result, writesession ref Session, parent Result, path str, mode int, request RequestId -> Result = {
+  if source.status != Ok || parent.status != Ok || source.info.file < 1 || parent.info.file < 1 || path.len < 1 || path.len > PATH_MAX then return Result { status = Invalid }
+  if let tx = writesession.tx then if let rx = writesession.rx then {
+    writesession.busy = true
+    var destination = Session { Some tx, Some rx, false }
+    let reply = transfer readsession source (ref destination) parent path mode request
+    writesession.tx = destination.tx
+    writesession.rx = destination.rx
+    writesession.busy = false
+    return reply
+  }
+  Result { status = (if writesession.busy then Busy else Offline) }
+}
+
+-- The task owns the destination endpoints throughout prepare, export and
+-- import. Dropping it releases the prepared handle with the private session.
+fn transfer readsession ref Session, source Result, writesession ref Session, parent Result, path str, mode int, request RequestId -> Result = {
+  let split = if path.len > PART then PART else 0
+  let prepare = Request { op = COPY_PREPARE, destination = parent.file, filesystem = parent.info.filesystem, mode = mode, request = request, path = path[split..path.len] }
+  let ready = result (exchange writesession prepare path[0..split])
+  if ready.status != Ok || ready.info.file != 0 then return ready
+  var snapshot = call readsession Request { op = COPY_EXPORT, file = source.file, mode = mode, filesystem = source.info.filesystem, expected = ready.file }
+  if snapshot.status != Ok then {
+    let released = close writesession ready.file DISCARD RequestId { }
+    return Result { status = snapshot.status }
+  }
+  result (call writesession Request { op = COPY_IMPORT, file = ready.file, request = request, memory = snapshot.memory, count = snapshot.count })
 }
 
 fn delete s ref Session, file Token, request RequestId -> Result = result (call s Request { op = DELETE, file = file, request = request })

@@ -158,7 +158,10 @@ and check each followed reference against the session grant. Their
 receipts, like those for move and delete, survive reboot. Local `refs`
 returns a snapshot of the accessible files and aliases for a Blob ID.
 Mount replay compares the incremental maps with a full index rebuild.
-Subtree copy remains.
+Local deep and shallow copies now preserve one physical snapshot, remap
+immediate internal aliases and install grouped births with their indexes
+and retry receipt. The two-session guest also transfers between local
+mounts sharing init's boot domain.
 
 Keep the authoritative edits in private filesystem storage. Give the
 general tree replicator no plaintext filesystem records to export.

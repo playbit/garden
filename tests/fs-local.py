@@ -261,6 +261,50 @@ def main():
             reopened = boot(image, "", program="fseditmount")
             assert marker in reopened, reopened[-5000:]
         print("Garden fs: v5 replay checked inherited fields and grant authority")
+        copied = tmp / "copy.img"
+        with copied.open("wb") as file:
+            file.truncate(256 << 20)
+        for grant, marker in (
+            ("fsids=9000-9199", "deep and shallow copies, snapshot, grants, aliases and backlinks verified"),
+            ("fsids=9300-9300", "complete copied generation, receipts and capacity refusal verified"),
+        ):
+            log = boot(copied, grant, program="fscopy")
+            assert marker in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", copied], check=True)
+        across = tmp / "cross-copy.img"
+        with across.open("wb") as file:
+            file.truncate(256 << 20)
+        log = boot(across, "fsids=9400-9499", program="fscopycross", service="/tests/fscopymounts.g.bin")
+        assert "independent mounts preserved immediate references, shared bytes and destination authority" in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", across], check=True)
+        canceled = tmp / "copy-cancel.img"
+        with canceled.open("wb") as file:
+            file.truncate(256 << 20)
+        log = boot(canceled, "fsids=9450-9499", program="fscopycancel")
+        assert "canceling 17 pending exports released destination reservations" in log, log[-5000:]
+        for point in range(3):
+            image = tmp / f"copy-cut-{point}.img"
+            with image.open("wb") as file:
+                file.truncate(256 << 20)
+            marker = f"fs: mutation power cut {point}"
+            log = boot(image, f"fsids={9500 + point}-9599", program="fscopycut", cut=marker)
+            assert marker in log, log[-5000:]
+            log = boot(image, "", program="fscopycut")
+            assert f"copy tree, indexes and receipt after power cut {point}" in log, log[-5000:]
+            subprocess.run([BUILD / "storeverify", image], check=True)
+        for variant in range(3):
+            image = tmp / f"copy-admission-{variant}.img"
+            with image.open("wb") as file:
+                file.truncate(256 << 20)
+            log = boot(image, f"fsids={9800 + variant}-9899", program="fscopydormant",
+                       service="/tests/fscopyarchive.g.bin")
+            if variant == 0:
+                assert "shallow copy activated its alias" in log, log[-5000:]
+                again = boot(image, "", program="fscopydormant")
+                assert "dormant alias edits reopened at their original IDs" in again, again[-5000:]
+            else:
+                assert "malformed v6 copy group refused at admission" in log, log[-5000:]
+        print("Garden fs: pinned subtree copy, cross-mount alias remap and three power cuts verified")
         root_disk = tmp / "roots.img"
         with root_disk.open("wb") as file:
             file.truncate(256 << 20)
