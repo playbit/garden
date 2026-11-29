@@ -96,11 +96,12 @@ fn profile record str, home bool -> opt Profile = {
 }
 
 fn decryptcredential record str, unlock str, p ref Profile -> bool = {
+  use std.ap.crypto
   if record.len < 80 || record.len > 334 || unlock.len != 32 then return false
   let secret = std.quic.crypto.hmac unlock record[0..32]
-  var keys = std.ap.crypto.Keys { std.ap.crypto.schedule secret }
+  var keys = crypto.Keys { crypto.schedule secret }
   var body = copy record[32..record.len]
-  if !std.ap.crypto.open keys 1 "garden.ap.profile.v1" body then return false
+  if !crypto.open keys 1 "garden.ap.profile.v1" body then return false
   for i in 0..16 {
     p.account[i] = body[i]
     p.seed[i] = body[16 + i]
@@ -225,17 +226,18 @@ fn choose t ref Transfer, source ref Source, data str -> bool = {
 }
 
 fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, data str -> bool = {
+  use std.ap
   let zero = arr 16 byte
   if data.len == 33 && data[0] == DROP then return true
   if data.len < 11 || data[0] != RECORD || data[1] != 1 then return false
-  if std.ap.equal t.peer zero then return true
+  if ap.equal t.peer zero then return true
   let id = data[3..11]
   let op = data[2]
   if t.mode == FETCH && op == GET then {
-    if data.len != 43 || !std.ap.equal t.root data[11..43] then return true
+    if data.len != 43 || !ap.equal t.root data[11..43] then return true
     for i in 0..8 { t.request[i] = id[i] }
-  } else if !std.ap.equal id t.request then return true
-  if !std.ap.transmit state s t.peer data[1..data.len] then return false
+  } else if !ap.equal id t.request then return true
+  if !ap.transmit state s t.peer data[1..data.len] then return false
   if t.mode == PUBLISH && (op == END || op == REFUSED) then {
     t.peer = zero
     t.request = arr 8 byte
@@ -246,10 +248,11 @@ fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, dat
 -- One published root offers itself to seekers with a single encrypted
 -- byte. Every source-pack frame, including GET, is directed.
 fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, source ref Source, event ref std.ap.Delivery -> bool = {
+  use std.ap
   let empty = arr 16 byte
   if event.data.len == 1 then {
-    if t.mode == PUBLISH && std.ap.equal event.data "?" && !event.direct then return std.ap.transmit state s event.sender "H"
-    if t.mode == FETCH && std.ap.equal event.data "H" && event.direct && std.ap.equal t.peer empty then {
+    if t.mode == PUBLISH && ap.equal event.data "?" && !event.direct then return ap.transmit state s event.sender "H"
+    if t.mode == FETCH && ap.equal event.data "H" && event.direct && ap.equal t.peer empty then {
       t.peer = event.sender
       return notify source READY t.attempt
     }
@@ -259,45 +262,44 @@ fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, so
   let op = event.data[1]
   if t.mode == PUBLISH && op == GET then {
     let zeroid = arr 8 byte
-    if event.data.len != 42 || std.ap.equal event.data[2..10] zeroid || !std.ap.equal event.data[10..42] t.root then return true
-    if !std.ap.equal t.peer empty && (!std.ap.equal t.peer event.sender || !std.ap.equal t.request event.data[2..10]) then {
+    if event.data.len != 42 || ap.equal event.data[2..10] zeroid || !ap.equal event.data[10..42] t.root then return true
+    if !ap.equal t.peer empty && (!ap.equal t.peer event.sender || !ap.equal t.request event.data[2..10]) then {
       var refused = arr 10 byte
       for i in 0..10 { refused[i] = event.data[i] }
       refused[1] = REFUSED
-      return std.ap.transmit state s event.sender refused
+      return ap.transmit state s event.sender refused
     }
     t.peer = event.sender
     for i in 0..8 { t.request[i] = event.data[2 + i] }
   }
-  if !std.ap.equal event.sender t.peer || !std.ap.equal event.data[2..10] t.request then return true
+  if !ap.equal event.sender t.peer || !ap.equal event.data[2..10] t.request then return true
   if t.mode == PUBLISH && op != GET && op != WANT then return true
   if t.mode == FETCH && op != OFFER && op != PACK && op != END && op != REFUSED then return true
   notify source RECORD event.data
 }
 
 fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, source ref Source, frame view byte -> bool = {
+  use std.ap
   let op = frame[0]
   let empty = arr 16 byte
-  if op == std.ap.PRESENT && frame.len == 33 then {
-    if !std.ap.present state frame[1..17] then return false
-    if t.mode == FETCH && std.ap.equal t.peer empty then {
-      return std.ap.transmit state s empty "?"
-    }
+  if op == ap.PRESENT && frame.len == 33 then {
+    if !ap.present state frame[1..17] then return false
+    if t.mode == FETCH && ap.equal t.peer empty then { return ap.transmit state s empty "?" }
     return true
   }
-  if op == std.ap.GONE && frame.len == 17 then {
-    let index = std.ap.locate state frame[1..17]
-    if index < 0 || std.ap.equal empty frame[1..17] then return false
-    state.peers[index] = std.ap.Member { }
-    return !std.ap.equal t.peer frame[1..17]
+  if op == ap.GONE && frame.len == 17 then {
+    let index = ap.locate state frame[1..17]
+    if index < 0 || ap.equal empty frame[1..17] then return false
+    state.peers[index] = ap.Member { }
+    return !ap.equal t.peer frame[1..17]
   }
-  if (op == std.ap.ACCEPTED || op == std.ap.UNAVAILABLE) && frame.len == 9 then {
+  if (op == ap.ACCEPTED || op == ap.UNAVAILABLE) && frame.len == 9 then {
     let seq = std.quic.crypto.paddedword frame 1
     if seq == 0 || seq > state.seq || seq != state.ack + 1 then return false
     state.ack = seq
-    return op == std.ap.ACCEPTED
+    return op == ap.ACCEPTED
   }
-  if op == std.ap.DELIVERY then if let event = std.ap.delivery state frame then {
+  if op == ap.DELIVERY then if let event = ap.delivery state frame then {
     var e = event
     return delivered t state s source e
   }
@@ -305,43 +307,42 @@ fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, sour
 }
 
 fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source, joined ref bool = {
+  use std.ap std.quic
   let version = epoch
-  let prefix = std.ap.identify p.account
+  let prefix = ap.identify p.account
   var binding = buffer 64 byte
   for b in "garden.ap.resumption.v1" { push binding b }
   for b in p.account { push binding b }
   var generation = arr 8 byte
-  std.quic.crypto.putbe generation (u64 version)
+  quic.crypto.putbe generation (u64 version)
   for b in generation { push binding b }
-  let scope = std.quic.crypto.hmac p.seed binding
-  let status, conn, stream = std.quic.connectopen q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize] scope prefix
-  if status != std.quic.Ok || epoch != version then return
+  let scope = quic.crypto.hmac p.seed binding
+  let status, conn, stream = quic.connectopen q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize] scope prefix
+  if status != quic.Ok || epoch != version then return
   var connection = try conn
   var s = try stream
-  var r = std.ap.Reader { }
-  var state = std.ap.Session { root = t.root, room = std.ap.topic t.root }
-  let nonce = std.ap.challenge r s
+  var r = ap.Reader { }
+  var state = ap.Session { root = t.root, room = ap.topic t.root }
+  let nonce = ap.challenge r s
   if nonce.len != 32 || epoch != version then return
   var request = buffer 106 byte
-  for b in std.ap.proof p.name[0..p.namesize] p.account p.seed std.ap.RelayLogin nonce {
-    push request b
-  }
-  for b in std.ap.header std.ap.JOIN 32 { push request b }
+  for b in ap.proof p.name[0..p.namesize] p.account p.seed ap.RelayLogin nonce { push request b }
+  for b in ap.header ap.JOIN 32 { push request b }
   for b in state.room { push request b }
   loop {
     if epoch != version then return
-    let written = std.quic.write s request
-    if written == std.quic.Ok then break
-    if written != std.quic.Again || clock () >= r.deadline then return
+    let written = quic.write s request
+    if written == quic.Ok then break
+    if written != quic.Again || clock () >= r.deadline then return
   }
-  if std.ap.welcome r s state != std.ap.Admitted || epoch != version then return
-  if !std.ap.snapshot r s state || epoch != version then return
+  if ap.welcome r s state != ap.Admitted || epoch != version then return
+  if !ap.snapshot r s state || epoch != version then return
   if t.mode == PUBLISH && !notify source READY t.attempt then return
   joined = true
   print "Garden AP joined\n"
   if t.mode == FETCH then {
     let empty = arr 16 byte
-    if !std.ap.transmit state s empty "?" then return
+    if !ap.transmit state s empty "?" then return
   }
   while epoch == version {
     let local = incoming source false
@@ -351,16 +352,16 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
       if !outbound t state s local then return
     }
     if r.begin == r.end then {
-      let piece = if local.len == 0 then std.quic.waitread s else std.quic.read s
-      if piece.status == std.quic.Ok then {
+      let piece = if local.len == 0 then quic.waitread s else quic.read s
+      if piece.status == quic.Ok then {
         for i in 0..piece.bytes.len { r.pending[i] = piece.bytes[i] }
         r.begin = 0
         r.end = piece.bytes.len
-      } else if piece.status != std.quic.Again then return
+      } else if piece.status != quic.Again then return
     }
     if r.begin != r.end && epoch == version then {
       r.deadline = clock () + 10000000000
-      var frame = std.ap.readframe r s
+      var frame = ap.readframe r s
       if epoch != version || frame.len == 0 || !network t state s source frame then return
     }
   }

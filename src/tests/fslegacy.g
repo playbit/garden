@@ -1,15 +1,16 @@
 -- Seed the init-granted archive with one publication in the original wire
 -- layout. Only its filesystem ID varies with the disposable disk.
 fn main = {
-  let admin, boot = endpoint sys.fs.Mount
+  use sys.fs.blobs sys.fs
+  let admin, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then {
     assert recordmount archive == 0
   } else panic "missing fixture archive"
-  assert sys.fs.blobs.begin 3 == sys.fs.blobs.Ok
-  assert sys.fs.blobs.append "abc" == sys.fs.blobs.Ok
-  let sealed = sys.fs.blobs.seal 1 2
-  assert sealed.status == sys.fs.blobs.Ok
+  assert blobs.begin 3 == blobs.Ok
+  assert blobs.append "abc" == blobs.Ok
+  let sealed = blobs.seal 1 2
+  assert sealed.status == blobs.Ok
   var wire = arr 174 byte
   store wire 0 (load u64 "GRDNFIL1" 0)
   store wire 8 (u64 17)
@@ -28,5 +29,5 @@ fn main = {
   assert recordstage wire.len == 0
   assert recordwrite 0 wire == 0
   assert recordfinish (sha256 key) > 0
-  sys.fs.run m std.fs.Ok
+  fs.run m std.fs.Ok
 }

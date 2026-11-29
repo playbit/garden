@@ -23,15 +23,16 @@ fn request op byte, body str = {
 }
 
 fn close = {
-  email = std.ui.Field { }
-  key = std.ui.Field { }
+  use std.ui
+  email = ui.Field { }
+  key = ui.Field { }
   pending = false
   committing = false
   pasting = false
   dialog = false
   error = Clear
-  std.ui.letgo ()
-  std.ui.again ()
+  ui.letgo ()
+  ui.again ()
 }
 
 fn unavailable = {
@@ -56,33 +57,35 @@ fn cancel = {
 }
 
 fn reply packet str = {
+  use std.account std.ui
   if packet.len == 0 then {
     disconnected ()
     return
   }
   if packet.len < 9 then return
-  let serial = std.account.serial packet
+  let serial = account.serial packet
   if serial != generation && serial != 0 then return
-  if packet[0] == std.account.STATUS && packet.len <= 263 then {
+  if packet[0] == account.STATUS && packet.len <= 263 then {
     if serial == 0 then available = true
     trim name
     for b in packet[9..packet.len] { push name b }
     if serial != 0 then close ()
-    std.ui.again ()
+    ui.again ()
   } else if dialog && pending && serial == generation then {
-    if packet[0] == std.account.OFFER then {
+    if packet[0] == account.OFFER then {
       committing = true
-      request std.account.CONFIRM ""
-    } else if packet[0] == std.account.REFUSED then {
+      request account.CONFIRM ""
+    } else if packet[0] == account.REFUSED then {
       pending = false
       error = Refused
       second = true
     } else unavailable ()
-    std.ui.again ()
+    ui.again ()
   }
 }
 
 fn submit = {
+  use std.ui
   if pending || error == Unconfirmed then return
   pasting = false
   if !available then {
@@ -94,13 +97,13 @@ fn submit = {
     request std.account.SIGNOUT ""
     committing = true
     pending = true
-    std.ui.again ()
+    ui.again ()
     return
   }
   var body = buffer 277 byte
   if key.len != 23 || email.len == 0 || email.len > 254 then {
     error = Missing
-    std.ui.again ()
+    ui.again ()
     return
   }
   var start = 0
@@ -117,7 +120,7 @@ fn submit = {
   }
   if !hasat then {
     error = Missing
-    std.ui.again ()
+    ui.again ()
     return
   }
   for i in 0..key.len { push body key.text[i] }
@@ -127,95 +130,98 @@ fn submit = {
   }
   generation = generation + 1
   request std.account.BEGIN body
-  key = std.ui.Field { }
+  key = ui.Field { }
   error = Clear
   pending = true
-  std.ui.again ()
+  ui.again ()
 }
 
 fn width -> int = if name.len == 0 then 16 + 7 * std.text.departure.CELLW else look.min 96 (std.ui.textcells name * std.text.departure.CELLW)
 
 fn control = {
+  use std.ui
   var pressed = false
   if name.len == 0 then pressed = look.darkbutton 740 "Sign in" false else {
-    let p = std.ui.press 740 std.ui.Box { w = width (), h = look.ROW, along = std.ui.Center }
-    std.ui.cut name look.WHITE std.ui.Start
-    std.ui.close ()
+    let p = ui.press 740 ui.Box { w = width (), h = look.ROW, along = ui.Center }
+    ui.cut name look.WHITE ui.Start
+    ui.close ()
     pressed = p.clicked
   }
   if pressed then {
     dialog = true
     second = false
-    std.ui.letgo ()
-    std.ui.again ()
+    ui.letgo ()
+    ui.again ()
   }
 }
 
 fn entry id int, f ref std.ui.Field, hint str, secret bool = {
+  use std.ui
   let focus = second == secret
-  let p = std.ui.press id std.ui.Box { w = std.ui.FILL, h = 28, pad = 1, color = (if focus then look.BLACK else look.LIGHTGREY) }
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, padx = 7, along = std.ui.Center, color = look.WHITE, clip = true }
-  if f.len == 0 then std.ui.text hint look.GREY else if secret then {
+  let p = ui.press id ui.Box { w = ui.FILL, h = 28, pad = 1, color = (if focus then look.BLACK else look.LIGHTGREY) }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 7, along = ui.Center, color = look.WHITE, clip = true }
+  if f.len == 0 then ui.text hint look.GREY else if secret then {
     var mask = buffer 256 byte
     for i in 0..f.len { push mask 42 }
-    std.ui.text mask look.BLACK
-  } else std.ui.text f.text[0..f.len] look.BLACK
-  if focus && !pending && std.ui.sunk == 0 then std.ui.els[std.ui.count - 1].caret = std.ui.textcells f.text[0..f.caret] + 1
-  std.ui.close ()
-  std.ui.close ()
+    ui.text mask look.BLACK
+  } else ui.text f.text[0..f.len] look.BLACK
+  if focus && !pending && ui.sunk == 0 then ui.els[ui.count - 1].caret = ui.textcells f.text[0..f.caret] + 1
+  ui.close ()
+  ui.close ()
   if !pending && p.clicked && !focus then {
     pasting = false
     second = secret
-    std.ui.again ()
+    ui.again ()
   }
 }
 
 fn view = {
-  let n = std.ui.keyn
-  std.ui.keyn = 0
+  use std.ui
+  let n = ui.keyn
+  ui.keyn = 0
   for i in 0..n {
-    let code = std.ui.keycodes[i]
-    if code == std.ui.KEY_ESC then {
+    let code = ui.keycodes[i]
+    if code == ui.KEY_ESC then {
       cancel ()
       return
     }
-    if code == std.ui.KEY_ENTER then submit () else if !pending && name.len == 0 && error != Unconfirmed then {
-      if available && code == 47 && std.ui.keymods[i] == std.scene.MOD_META then {
-        clip.requestpaste std.ui.keygestures[i]
+    if code == ui.KEY_ENTER then submit () else if !pending && name.len == 0 && error != Unconfirmed then {
+      if available && code == 47 && ui.keymods[i] == std.scene.MOD_META then {
+        clip.requestpaste ui.keygestures[i]
       } else if code == 15 then {
         pasting = false
         second = !second
       } else {
         pasting = false
-        std.ui.keycodes[0] = code
-        std.ui.keymods[0] = std.ui.keymods[i]
-        std.ui.keyn = 1
-        if second then { let edited = std.ui.edit key } else { let edited = std.ui.edit email }
+        ui.keycodes[0] = code
+        ui.keymods[0] = ui.keymods[i]
+        ui.keyn = 1
+        if second then { let edited = ui.edit key } else { let edited = ui.edit email }
         error = Clear
       }
     }
   }
-  let shade = std.ui.press 741 std.ui.Box { overlay = true, w = std.ui.FILL, across = std.ui.Center, along = std.ui.Center, color = 0x38CD000000000000 }
-  std.ui.open std.ui.Box { w = look.min 312 std.ui.winw, pad = 32, gap = 8, color = look.WHITE }
-  if name.len > 0 then std.ui.para name look.BLACK else if error != Unconfirmed then {
-    std.ui.text "Sign in to your Playbit account" look.BLACK
-    std.ui.box std.ui.Box { h = 18 }
+  let shade = ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
+  ui.open ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE }
+  if name.len > 0 then ui.para name look.BLACK else if error != Unconfirmed then {
+    ui.text "Sign in to your Playbit account" look.BLACK
+    ui.box ui.Box { h = 18 }
     entry 1 (ref email) "Email" false
     entry 2 (ref key) "Account key" true
   }
   match error {
     Clear => { }
-    Missing => std.ui.para "Enter your email and account key." look.BLACK
-    Refused => std.ui.para "Email or account key was refused." look.BLACK
-    Offline => std.ui.para "Sign-in service is unreachable." look.BLACK
-    Unconfirmed => std.ui.para "Reopen Garden to check your sign-in." look.BLACK
+    Missing => ui.para "Enter your email and account key." look.BLACK
+    Refused => ui.para "Email or account key was refused." look.BLACK
+    Offline => ui.para "Sign-in service is unreachable." look.BLACK
+    Unconfirmed => ui.para "Reopen Garden to check your sign-in." look.BLACK
   }
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, gap = 8, along = std.ui.End }
+  ui.open ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End }
   if !committing && look.button 3 "Cancel" true then cancel ()
-  if pending then std.ui.text (if name.len == 0 then "Signing in…" else "Signing out…") look.BLACK else if error != Unconfirmed && look.button 4 (if name.len == 0 then "Sign in" else "Sign out") true then submit ()
-  std.ui.close ()
-  std.ui.close ()
-  std.ui.close ()
+  if pending then ui.text (if name.len == 0 then "Signing in…" else "Signing out…") look.BLACK else if error != Unconfirmed && look.button 4 (if name.len == 0 then "Sign in" else "Sign out") true then submit ()
+  ui.close ()
+  ui.close ()
+  ui.close ()
 }
 
 fn insert f ref std.ui.Field, text str, ascii bool = {

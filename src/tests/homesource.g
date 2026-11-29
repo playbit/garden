@@ -3,59 +3,75 @@
 -- The AP header straddles two records after both ordinary Home buffers would fill.
 -- An older reply can still be in flight when the head of the same ref changes.
 fn main = {
+  use sys.home.real sys.home sys.home.data
   var ap = std.gateway.Cell { state = std.gateway.Runnable }
   let binary = "/garden/_build/apps/gardenap.g.bin"
   for i in 0..binary.len { ap.name[i] = binary[i] }
-  sys.home.real.cell ap
-  sys.home.real.cells 0
-  assert sys.home.data.ncells == 1
-  assert sys.home.data.cells[0].program.len == 0
-  sys.home.data.live = true
+  real.cell ap
+  real.cells 0
+  assert data.ncells == 1
+  assert data.cells[0].program.len == 0
+  data.live = true
   let tx, rx = channel std.scene.Msg 16
   var gateway = std.gateway.Gateway { out = tx, inbox = rx }
-  sys.home.data.sourceagain "main"
-  sys.home.real.pump (ref gateway)
-  assert sys.home.real.nasks == 1 && sys.home.real.nsent == 1
-  assert sys.home.real.asks[0].kind == sys.home.real.AskMains
+  data.sourceagain "main"
+  real.pump (ref gateway)
+  assert real.nasks == 1 && real.nsent == 1
+  assert real.asks[0].kind == real.AskMains
   let prefix = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefgh"
   for i in 100..228 {
-    sys.home.real.mainbytes "fn "
-    sys.home.real.mainbytes (sys.home.look.num prefix i)
-    sys.home.real.mainbytes ".main\n"
-    for n in 0..10 {
-      sys.home.real.mainbytes "  user.functionthathappenstoreferenceanotherprogram:1\n"
-    }
+    real.mainbytes "fn "
+    real.mainbytes (home.look.num prefix i)
+    real.mainbytes ".main\n"
+    for n in 0..10 { real.mainbytes "  user.functionthathappenstoreferenceanotherprogram:1\n" }
   }
-  sys.home.real.mainbytes "fn apps.gard"
-  sys.home.real.mainbytes "enap.main\n"
-  sys.home.real.finish 0
-  assert sys.home.data.isprogram (sys.home.look.num prefix 227)
-  assert sys.home.data.isprogram "apps.gardenap"
-  assert sys.home.real.nasks == 1 && sys.home.real.asks[0].kind == sys.home.real.AskCells
-  sys.home.real.pump (ref gateway)
-  sys.home.real.cell ap
-  sys.home.real.finish 0
-  assert sys.home.data.same sys.home.data.cells[0].program "apps.gardenap.main"
-  sys.home.data.sourceagain "main"
-  sys.home.real.pump (ref gateway)
-  sys.home.real.mainbytes "fn apps.gardenap.main\n"
-  sys.home.data.sourceagain "main"
-  sys.home.real.pump (ref gateway)
-  assert sys.home.real.nasks == 2
-  sys.home.real.finish 0
-  assert !sys.home.data.isprogram "apps.gardenap"
-  sys.home.real.mainbytes "fn apps.gardenap.main\nfn sys.ap.main\n"
-  sys.home.real.finish 0
-  sys.home.real.pump (ref gateway)
-  sys.home.real.cell ap
-  sys.home.real.finish 0
-  assert sys.home.data.same sys.home.data.cells[0].program "sys.ap.main"
-  sys.home.data.sourceagain "empty"
-  sys.home.real.pump (ref gateway)
-  sys.home.real.finish 2
-  sys.home.real.pump (ref gateway)
-  sys.home.real.cell ap
-  sys.home.real.finish 0
-  assert sys.home.data.cells[0].program.len == 0
+  real.mainbytes "fn apps.gard"
+  real.mainbytes "enap.main\n"
+  real.finish 0
+  assert data.isprogram (home.look.num prefix 227)
+  assert data.isprogram "apps.gardenap"
+  assert real.nasks == 1 && real.asks[0].kind == real.AskCells
+  real.pump (ref gateway)
+  real.cell ap
+  real.finish 0
+  assert data.same data.cells[0].program "apps.gardenap.main"
+  data.sourceagain "main"
+  real.pump (ref gateway)
+  real.mainbytes "fn apps.gardenap.main\n"
+  data.sourceagain "main"
+  real.pump (ref gateway)
+  assert real.nasks == 2
+  real.finish 0
+  assert !data.isprogram "apps.gardenap"
+  real.mainbytes "fn apps.gardenap.main\nfn sys.ap.main\n"
+  real.finish 0
+  real.pump (ref gateway)
+  real.cell ap
+  real.finish 0
+  assert data.same data.cells[0].program "sys.ap.main"
+  data.sourceagain "empty"
+  real.pump (ref gateway)
+  real.finish 2
+  real.pump (ref gateway)
+  real.cell ap
+  real.finish 0
+  assert data.cells[0].program.len == 0
+  aliaslinks ()
   print "homesource: old and current AP source links resolved\n"
+}
+
+-- The same linked word in two sibling blocks can name different definitions.
+fn aliaslinks = {
+  use sys.home.source
+  sys.home.data.nrefs = 0
+  sys.home.real.readshow "fn example = { }\n\nfn firstplace.fs.scale\nfn secondplace.fs.scale\nfn app.firstplace.fs.scale\n"
+  var lines = arr 4 str
+  var n = source.usescope lines 0 "    use firstplace.fs lib.math" 4
+  assert source.linked "fs.scale" lines[0..n] "app" == 2
+  assert source.linked "fs.scale" lines[0..n] "" == 0
+  n = source.usescope lines n "  }" 2
+  assert source.linked "fs.scale" lines[0..n] "" == -1
+  n = source.usescope lines n "    use @secondplace.fs" 4
+  assert source.linked "fs.scale" lines[0..n] "" == 1
+  assert source.linked "@firstplace.fs.scale" lines[0..n] "app" == 0
 }

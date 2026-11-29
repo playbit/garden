@@ -16,30 +16,31 @@ const APP App = App { name = "UI assets", about = "The kit's font and icons on s
 
 -- Exercise an outline's complete lifetime through the kit and compositor.
 fn main = {
-  var w = std.ui.window ()
+  use std.ui
+  var w = ui.window ()
   assets (clone w.out)
   for stage in 0..4 {
-    std.ui.frame (ref w) {
-      std.ui.open std.ui.Box { w = 8, h = 16, clip = true }
-      if stage != 3 then std.ui.vector.draw (if stage == 2 then labelname else glassname) 16 16 LIGHT
-      std.ui.close ()
+    ui.frame (ref w) {
+      ui.open ui.Box { w = 8, h = 16, clip = true }
+      if stage != 3 then ui.vector.draw (if stage == 2 then labelname else glassname) 16 16 LIGHT
+      ui.close ()
     }
-    while std.ui.inflight { std.ui.handle (try recv w.inbox) }
+    while ui.inflight { ui.handle (try recv w.inbox) }
     if stage == 0 then {
-      assert std.ui.puts == 3 && std.ui.outs[2].n.parent == std.ui.outs[1].id
-      assert std.ui.outs[1].n.w == 8 && std.ui.outs[2].n.w == 16
+      assert ui.puts == 3 && ui.outs[2].n.parent == ui.outs[1].id
+      assert ui.outs[1].n.w == 8 && ui.outs[2].n.w == 16
     }
-    if stage == 1 then assert std.ui.records == 0
-    if stage == 2 then assert std.ui.puts == 1 && std.ui.deletes == 0
-    if stage == 3 then assert std.ui.puts == 0 && std.ui.deletes == 1
+    if stage == 1 then assert ui.records == 0
+    if stage == 2 then assert ui.puts == 1 && ui.deletes == 0
+    if stage == 3 then assert ui.puts == 0 && ui.deletes == 1
   }
   print "uiassets: clipped outline, unchanged frame, replaced resource and omitted child passed\n"
-  std.ui.again ()
+  ui.again ()
   loop {
-    if std.ui.due () then {
-      std.ui.frame (ref w) { screen () }
+    if ui.due () then {
+      ui.frame (ref w) { screen () }
       print "uiassets: on screen\n"
-    } else std.ui.handle (try recv w.inbox)
+    } else ui.handle (try recv w.inbox)
   }
 }
 
@@ -56,31 +57,33 @@ global labelw int
 global labelh int
 
 fn screen = {
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, pad = 16, color = BACKGROUND }
-  std.ui.box std.ui.Box { h = 8 }
+  use std.ui
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, color = BACKGROUND }
+  ui.box ui.Box { h = 8 }
   lines 0 LIGHT
-  std.ui.box std.ui.Box { h = 6 }
+  ui.box ui.Box { h = 6 }
   lines PANEL INK
-  std.ui.box std.ui.Box { h = 30 }
-  std.ui.open std.ui.Box { row = true, gap = 24 }
+  ui.box ui.Box { h = 30 }
+  ui.open ui.Box { row = true, gap = 24 }
   grid false
   grid true
-  std.ui.close ()
-  std.ui.open std.ui.Box { row = true, padx = 8, pady = 10, across = std.ui.Center, gap = 4 }
-  std.ui.vector.draw glassname 16 16 LIGHT
-  std.ui.vector.draw labelname labelw labelh LIGHT
-  std.ui.box std.ui.Box { w = 36 }
-  std.ui.vector.draw glassname 64 64 0x3C003A0039003400
-  std.ui.close ()
-  std.ui.close ()
+  ui.close ()
+  ui.open ui.Box { row = true, padx = 8, pady = 10, across = ui.Center, gap = 4 }
+  ui.vector.draw glassname 16 16 LIGHT
+  ui.vector.draw labelname labelw labelh LIGHT
+  ui.box ui.Box { w = 36 }
+  ui.vector.draw glassname 64 64 0x3C003A0039003400
+  ui.close ()
+  ui.close ()
 }
 
 fn lines panel u64, ink u64 = {
-  std.ui.open std.ui.Box { padx = 8, pady = (if panel == 0 then 0 else 8), gap = 4, color = panel }
+  use std.ui
+  ui.open ui.Box { padx = 8, pady = (if panel == 0 then 0 else 8), gap = 4, color = panel }
   line 32 80 ink
   line 80 127 ink
-  std.ui.text SENTENCE ink
-  std.ui.close ()
+  ui.text SENTENCE ink
+  ui.close ()
 }
 
 fn line lo int, hi int, ink u64 = {
@@ -90,33 +93,35 @@ fn line lo int, hi int, ink u64 = {
 }
 
 fn grid white bool = {
-  std.ui.open std.ui.Box { pad = 8, gap = 8, color = (if white then 0 else PANEL) }
-  for row in 0..(std.ui.icons.COUNT + COLUMNS - 1) / COLUMNS {
-    std.ui.open std.ui.Box { row = true, gap = 8 }
+  use std.ui
+  ui.open ui.Box { pad = 8, gap = 8, color = (if white then 0 else PANEL) }
+  for row in 0..(ui.icons.COUNT + COLUMNS - 1) / COLUMNS {
+    ui.open ui.Box { row = true, gap = 8 }
     for col in 0..COLUMNS {
       let id = row * COLUMNS + col
-      if id == std.ui.icons.COUNT then break
-      std.ui.icon (try decode std.ui.icons.Icon (encode (u32 id))) white
+      if id == ui.icons.COUNT then break
+      ui.icon (try decode ui.icons.Icon (encode (u32 id))) white
     }
-    std.ui.close ()
+    ui.close ()
   }
-  std.ui.close ()
+  ui.close ()
 }
 
 -- The icon has one resource at two sizes and in two inks. The label uses
 -- the default face's nominal advances at Home's 11-unit design size.
 fn assets ch wchan std.scene.Msg = {
-  var glass = std.ui.vector.magnifier ()
-  let icon, box = std.ui.vector.send (clone ch) glass
+  use std.text.truetype std.ui.vector std.text.inter
+  var glass = vector.magnifier ()
+  let icon, box = vector.send (clone ch) glass
   glassname = icon
-  var font = arr std.text.inter.SIZE byte
-  std.text.inter.bytes font
-  let face = try std.text.truetype.open font
+  var font = arr inter.SIZE byte
+  inter.bytes font
+  let face = try truetype.open font
   var label = std.outline.Path { }
   var pen = 0
   for cp in "Open" {
-    let id = try std.text.truetype.glyph font face (u32 cp)
-    let glyph = try std.text.truetype.path font face id 0
+    let id = try truetype.glyph font face (u32 cp)
+    let glyph = try truetype.path font face id 0
     for c in glyph.curves {
       var placed = c
       placed.a.x = placed.a.x + f32 pen
@@ -124,9 +129,9 @@ fn assets ch wchan std.scene.Msg = {
       placed.c.x = placed.c.x + f32 pen
       push label.curves placed
     }
-    pen = pen + std.text.truetype.advance font face id
+    pen = pen + truetype.advance font face id
   }
-  let name, b = std.ui.vector.send ch label
+  let name, b = vector.send ch label
   let scale = 11.0 / f32 face.units
   let w = trunc (float (b.w * scale + 0.5))
   let h = trunc (float (b.h * scale + 0.5))

@@ -34,7 +34,7 @@ static struct layout layout(void) {
     l.tok_local = (l.ref_keep + AST_NODES_MAX + 3) & ~(size_t)3;
     l.out = l.tok_local + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
     l.src = l.out + OUT_MAX;
-    l.paths = l.src + SRC_MAX + 1;
+    l.paths = l.src + EDIT_BYTES_MAX + 1;
     l.end = (l.paths + PATHS_MAX + 15) & ~(size_t)15;
     return l;
 }

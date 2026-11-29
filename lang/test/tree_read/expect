@@ -42,7 +42,7 @@ fn scale x int -> int  -- Its own scale, which a find of scale tells from lib's.
 
 --
 
-fn use -> int  -- Indented in its comment.
+fn sample -> int  -- Indented in its comment.
 $ list app
 = 0
 -- An app.
@@ -123,11 +123,11 @@ fn lib.scale x int -> int
   lib.widen:1
   lib.deep.twice:1
 fn only.leaf.scale x int -> int
-  only.leaf.use:1
+  only.leaf.sample:1
 $ find leaf.scale
 = 0
 fn only.leaf.scale x int -> int
-  only.leaf.use:1
+  only.leaf.sample:1
 $ find lib.Shape
 = 0
 type lib.Shape = enum Circle r int | Dot

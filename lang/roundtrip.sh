@@ -69,3 +69,123 @@ echo 'fn main = exit (foo.empty.leaf.inner ())' >"$OUT/shadow/outer.g"
 graph a.store import shadow "$OUT/shadow" >/dev/null
 "$lang" check "$OUT/shadow" outer.main >/dev/null
 graph a.store check shadow >/dev/null
+
+# Two surface spellings of the same definition have one text, code and bound
+# source identity. Compare complete trees and exercise an edit in the graph.
+uses=$OUT/uses
+mkdir -p "$uses/lib"
+cp lang/test/tree_use/lib/fs.g "$uses/lib/fs.g"
+cp lang/test/tree_use/plain.g "$uses/app.g"
+mkdir -p "$uses/lib/fs"
+cp lang/test/tree_use/lib/fs/extra.g "$uses/lib/fs/extra.g"
+graph a.store open main uses >/dev/null
+root=$(graph a.store import uses "$uses")
+hash=$(graph a.store hash uses app.calc)
+directory_hash=$("$lang" hash "$uses" app.calc)
+"$lang" fmt "$uses" app.calc >"$OUT/projected"
+grep -qx '  use lib.fs' "$OUT/projected" || fail "fmt missed the repeated namespace"
+graph a.store export uses "$OUT/short"
+cmp "$OUT/projected" "$OUT/short/app.g"
+for columns in 20 100 400; do
+  graph a.store show uses app.calc "$columns" >"$OUT/show"
+  "$lang" show "$uses" app.calc "$columns" | cmp - "$OUT/show"
+  grep -qx '  use lib.fs' "$OUT/show" || fail "show changed aliases at $columns columns"
+done
+cp "$OUT/projected" "$uses/app.g"
+[ "$("$lang" hash "$uses" app.calc)" = "$directory_hash" ] || fail "short spelling changed text or code hash"
+[ "$(graph a.store import uses "$uses")" = "$root" ] || fail "short spelling changed the root"
+[ "$(graph a.store hash uses app.calc)" = "$hash" ] || fail "short spelling changed the source or code hash"
+echo 'fn calc -> int = { use lib.fs; fs.scale 2 }' | graph a.store put uses app >/dev/null
+graph a.store export uses "$OUT/short"
+grep -qx 'fn calc -> int = { lib.fs.scale 2 }' "$OUT/short/app.g" || fail "single reference kept its alias"
+
+# Losing a directive must leave an unresolved aliased path editable, even if a
+# namespace with the same short name is introduced later.
+echo 'fn calc = { use lib.fs; fs.absent.value (); fs.deep.Missing }' | graph a.store put uses app >/dev/null
+echo 'fn value -> int = 1' | graph a.store put uses app.fs.absent >/dev/null
+graph a.store export uses "$OUT/short"
+grep -Fqx '  @lib.fs.absent.value ()' "$OUT/short/app.g" || fail "lost missing lower path"
+grep -Fqx '  @lib.fs.deep.Missing' "$OUT/short/app.g" || fail "lost missing upper path"
+before=$(graph a.store list uses app)
+if echo 'fn calc = { use unknown.ns; ns.work () }' | "$lang" graph "$OUT/a.store" put uses app 2>"$OUT/error"; then
+  fail "accepted an unknown alias target"
+fi
+grep -q 'Unresolved unknown.ns' "$OUT/error" || fail "missing namespace diagnostic"
+[ "$(graph a.store list uses app)" = "$before" ] || fail "failed edit changed the draft"
+
+# An unresolved suffix may extend beyond the deepest existing namespace.
+echo 'const HERE int = 1' | graph a.store put uses a.b.c.d.e.f.g.h >/dev/null
+echo 'fn deep = { use a.b.c.d.e.f.g.h; h.unknown.Missing }' | graph a.store put uses app >/dev/null
+graph a.store export uses "$OUT/short"
+grep -Fq '@a.b.c.d.e.f.g.h.unknown.Missing' "$OUT/short/app.g" || fail "lost deep missing path"
+deep=$(graph a.store list uses app)
+graph a.store import uses "$OUT/short" >/dev/null
+[ "$(graph a.store list uses app)" = "$deep" ] || fail "deep draft changed on reimport"
+
+# A local introduced by an unbraced else reaches the following block.
+"$lang" full lang/test/tree_use app.branch | graph a.store put uses app >/dev/null
+before=$(graph a.store hash uses app.branch)
+graph a.store export uses "$OUT/short"
+graph a.store import uses "$OUT/short" >/dev/null
+[ "$(graph a.store hash uses app.branch)" = "$before" ] || fail "branch binding captured on reimport"
+
+# The full spelling of a pre-keyword identifier survives a stored read and a
+# mixed edit in its namespace. The export is legal input with the same root.
+echo 'fn `use` `use` int -> int = `use`' | graph a.store put uses old >/dev/null
+echo 'fn call -> int = { use lib.fs; fs.scale (`use` 2) }' | graph a.store put uses old >/dev/null
+graph a.store export uses "$OUT/short"
+grep -Fqx 'fn `use` `use` int -> int = `use`' "$OUT/short/old.g" || fail "lost historical identifier"
+"$lang" full "$OUT/short" old.use | grep -Fqx 'fn `use` `use` int -> int = `use`' || fail "historical full projection"
+listed=$(graph a.store list uses old | awk '$2 == "fn" && $3 == "use" {print $3}')
+[ "$listed" = use ] || fail "graph list quoted its lookup key"
+graph a.store show uses "old.$listed" | grep -Fqx 'fn `use` `use` int -> int = `use`' || fail "cannot show the listed name"
+original=$(printf '\001fn use use int -> int = use\n' | shasum -a 256 | cut -d ' ' -f 1)
+[ "$("$lang" hash "$OUT/short" old.use | cut -d ' ' -f 1)" = "$original" ] || fail "changed historical text hash"
+oldhash=$(graph a.store hash uses old.call)
+graph a.store import uses "$OUT/short" >/dev/null
+[ "$(graph a.store hash uses old.call)" = "$oldhash" ] || fail "changed historical binding on export"
+
+# At 2 MiB of stored text, editable backticks must neither exhaust the byte
+# budget nor wrap a 99-column line and insert another semicolon token.
+limit=$OUT/legacy-limit
+mkdir -p "$limit/use"
+for ns in a b use/yy d; do
+  awk -v ns="$ns" 'BEGIN {
+    fn = "fn `use` `use` int -> int = `use`"
+    if (ns == "a") fn = "fn f `use` int -> int = { @`use`.yy.n () + @`use`.yy.n () + @`use`.yy.n () }"
+    if (ns == "use/yy") fn = "fn n -> int = 1"
+    if (ns == "d") fn = sprintf("fn `use` -> str = { \"%077d\" }", 0)
+    pad = 524288 + gsub(/`/, "`", fn) - length(fn) - 5
+    printf "-- "
+    while (pad >= 1024) { printf "%01024d", 0; pad -= 1024 }
+    printf "%0*d\n%s\n", pad, 0, fn
+  }' >"$limit/$ns.g"
+done
+graph a.store open main limit >/dev/null
+root=$(graph a.store import limit "$limit")
+graph a.store export limit "$OUT/legacy-export"
+cmp "$limit/d.g" "$OUT/legacy-export/d.g" || fail "quoting a legacy name changed its line breaks"
+[ "$(graph a.store import limit "$OUT/legacy-export")" = "$root" ] || fail "legacy limit changed the root"
+printf ' ' >>"$limit/a.g"
+if "$lang" graph "$OUT/a.store" import limit "$limit" >"$OUT/over" 2>&1; then
+  fail "ordinary bytes exceeded the 2 MiB source limit"
+fi
+grep -q 'larger than 2097152 bytes' "$OUT/over" || fail "expected the source limit"
+
+# The shorter directive for two absolute calls would cost one extra token.
+# Fill the rest of the historical token budget with two ordinary functions.
+dense=$OUT/token-limit
+mkdir -p "$dense/longnamespace"
+echo 'fn `use` longnamespace int -> int = { @longnamespace.fs.n () + @longnamespace.fs.n () }' >"$dense/app.g"
+echo 'fn n -> int = 1' >"$dense/longnamespace/fs.g"
+for ns in b c; do
+  awk -v ns="$ns" 'BEGIN {
+    print "fn f -> int = {"
+    n = ns == "b" ? 131040 : 131077
+    for (i = 0; i < n; i++) print "  0"
+    print "}"
+  }' >"$dense/$ns.g"
+done
+root=$(graph a.store import limit "$dense")
+graph a.store export limit "$OUT/dense-export"
+[ "$(graph a.store import limit "$OUT/dense-export")" = "$root" ] || fail "projection exceeded the token limit"

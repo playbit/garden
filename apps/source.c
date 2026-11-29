@@ -233,7 +233,7 @@ static uint64_t retired_compiler;
 static uint32_t build_id;
 /* The serialized build reuses the resolved tree's model for C, then its reply. */
 _Static_assert(
-    32 + INIT_BINARY_MAX <= BUILD_C_MAX && SRC_MAX <= BUILD_C_MAX,
+    32 + INIT_BINARY_MAX <= BUILD_C_MAX && EDIT_BYTES_MAX <= BUILD_C_MAX,
     "the build buffer holds canonical source or one complete binary reply");
 static uint8_t*            build_buffer;
 static uint32_t            unit_size, received;
@@ -409,7 +409,7 @@ static int build_files(struct graph* g) {
     uint32_t     size = 0;
     for (uint32_t i = 0; i < u->file_count; i++) {
         fmt_file(u, i, FMT_SHORT);
-        if (u->out_overflow || u->out_len > SRC_MAX - size) {
+        if (u->out_overflow || u->out_len > EDIT_BYTES_MAX - size) {
             out_put(g->err, "source: canonical build files exceed the compiler's source limit\n");
             return 2;
         }
@@ -418,22 +418,12 @@ static int build_files(struct graph* g) {
         size += lengths[i];
     }
     memcpy(u->src, build_buffer, size);
-    u->src_len = size;
+    u->src_len = 0;
+    u->quote_bytes = 0;
     u->tok_count = 0;
-    uint32_t at = 0;
     for (uint32_t i = 0; i < u->file_count; i++) {
-        struct file* file = &u->files[i];
-        file->src_off = at;
-        file->src_len = lengths[i];
-        file->tok_first = u->tok_count;
-        uint32_t n = lex(
-            u->src + at, lengths[i], at, u->toks + u->tok_count, LEX_TOKENS_MAX - u->tok_count);
-        if (!n) {
-            out_put(g->err, "source: canonical build files exceed the compiler's token limit\n");
+        if (!tree_lex(u, &u->files[i], lengths[i]))
             return 2;
-        }
-        u->tok_count += n;
-        at += lengths[i];
     }
     return parse(u) || check_begin(g->ck, u);
 }
@@ -1141,7 +1131,9 @@ static int shared_source(const struct source_request* q) {
  * mirror in a private Memory object. Its digest and offset prevent an
  * interleaved or retried request from consuming another stream's data. */
 _Static_assert(
-    SRC_MAX + FILES_MAX * (sizeof(struct source_file) + SOURCE_PATH_MAX + 7) <= SOURCE_IMPORT_MAX,
+    EDIT_BYTES_MAX
+            + FILES_MAX * (sizeof(struct source_file) + NS_DEPTH_MAX * (NAME_MAX_BYTES + 1) + 2 + 7)
+        <= SOURCE_IMPORT_MAX,
     "the framed files of a full language tree fit an import");
 static struct {
     int64_t  mem;

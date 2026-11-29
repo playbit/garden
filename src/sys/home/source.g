@@ -12,19 +12,20 @@ const COLUMNW int = 272
 
 -- mw is the main area's width.
 fn view mw int = {
+  use std.ui
   data.wantcolumn data.ROOT
   data.wantchanges current
   data.wantchanges data.STABLE
   keys ()
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, color = look.WHITE }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, color = look.WHITE }
   columns mw
-  std.ui.box std.ui.Box { w = std.ui.FILL, h = 1, color = look.RULE }
+  ui.box ui.Box { w = ui.FILL, h = 1, color = look.RULE }
   if selected == PageNode then nodeview path[depth - 1] mw else {
-    std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, scroll = true }
+    ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true }
     if onconcluded then concludedpage () else threadpage current
-    std.ui.close ()
+    ui.close ()
   }
-  std.ui.close ()
+  ui.close ()
 }
 
 -- How many threads are concluded: landed or discarded.
@@ -47,11 +48,12 @@ fn isconcluded t int -> bool = data.threads[t].state == data.Landed || data.thre
 -- selected brings the last column into view, what a key or a link
 -- selected its row (sys.home, bringcolumn and bringrow).
 fn columns mw int = {
+  use std.ui
   var levels = depth
   if depth > 0 && isns path[depth - 1] then levels = depth + 1
   if levels == 0 then levels = 1
   let names = !onconcluded
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = COLUMNS, scroll = true, tail = true }
+  ui.open ui.Box { row = true, w = ui.FILL, h = COLUMNS, scroll = true, tail = true }
   opencolumn 0 false
   threadcolumn ()
   closecolumn ()
@@ -67,32 +69,35 @@ fn columns mw int = {
       closecolumn ()
     }
   }
-  std.ui.close ()
+  ui.close ()
 }
 
 -- A column keyed k, open, its rows inset 8; the last one brought into
 -- view when a press asked for that. closecolumn closes it with the rule
 -- at its right.
 fn opencolumn k int, last bool = {
-  std.ui.key k
-  std.ui.open std.ui.Box { row = true, w = COLUMNW, h = std.ui.FILL }
-  std.ui.open std.ui.Box { w = COLUMNW - 1, h = std.ui.FILL, padx = 8, pady = 8, scroll = true }
+  use std.ui
+  ui.key k
+  ui.open ui.Box { row = true, w = COLUMNW, h = ui.FILL }
+  ui.open ui.Box { w = COLUMNW - 1, h = ui.FILL, padx = 8, pady = 8, scroll = true }
   if last && bringcolumn then {
-    std.ui.reveal ()
+    ui.reveal ()
     bringcolumn = false
   }
 }
 
 fn closecolumn = {
-  std.ui.close ()
-  std.ui.box std.ui.Box { w = 1, h = std.ui.FILL, color = look.RULE }
-  std.ui.close ()
+  use std.ui
+  ui.close ()
+  ui.box ui.Box { w = 1, h = ui.FILL, color = look.RULE }
+  ui.close ()
 }
 
 -- The first column: main and stable, the open threads, Concluded Threads
 -- with their count when there are any, and New thread, which makes main
 -- current and gives the composer the keys.
 fn threadcolumn = {
+  use std.ui
   for t in 0..data.threads.len {
     if data.threads[t].state == data.Branch then threadrow t (!concluded)
   }
@@ -103,24 +108,24 @@ fn threadcolumn = {
   if n > 0 then {
     let focused = onconcluded
     let p = look.row 9000 0 focused (concluded && !onconcluded)
-    if p.held || p.clicked then std.ui.letgo ()
+    if p.held || p.clicked then ui.letgo ()
     if p.clicked then pickconcluded ()
     if focused && bringrow then {
-      std.ui.reveal ()
+      ui.reveal ()
       bringrow = false
     }
-    std.ui.icon std.ui.icons.Checkmark focused
-    std.ui.text "Concluded Threads" (look.ink focused)
-    std.ui.cut (look.num "" n) (if focused then look.WHITE else look.GREY) std.ui.End
-    std.ui.icon std.ui.icons.ChevronRight focused
-    std.ui.close ()
+    ui.icon ui.icons.Checkmark focused
+    ui.text "Concluded Threads" (look.ink focused)
+    ui.cut (look.num "" n) (if focused then look.WHITE else look.GREY) ui.End
+    ui.icon ui.icons.ChevronRight focused
+    ui.close ()
   }
-  std.ui.box std.ui.Box { h = 8 }
+  ui.box ui.Box { h = 8 }
   if look.button 9999 "New thread" false then {
     pickthread data.MAIN
     if panelfits then {
       panelopen = true
-      std.ui.grab ()
+      ui.grab ()
     }
   }
 }
@@ -135,24 +140,25 @@ fn concludedcolumn = for t in 0..data.threads.len {
 -- a node under it is; the dot when it has changes, and the chevron.
 -- Pressed, it is made current and its page shown.
 fn threadrow t int, here bool = {
+  use std.ui
   let th = data.threads[t]
   let mine = here && current == t
   let focused = mine && depth == 0
   let p = look.row (t + 1) 0 focused (mine && depth > 0)
-  if p.held || p.clicked then std.ui.letgo ()
+  if p.held || p.clicked then ui.letgo ()
   if p.clicked then {
     pickthread t
     choose PageSource
   }
   if focused && bringrow then {
-    std.ui.reveal ()
+    ui.reveal ()
     bringrow = false
   }
-  std.ui.icon (if th.state == data.Branch then std.ui.icons.Branch else std.ui.icons.Things) focused
-  std.ui.cut th.name (look.ink focused) std.ui.Start
+  ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.Things) focused
+  ui.cut th.name (look.ink focused) ui.Start
   if th.state == data.Open && data.changecount t > 0 then look.dot focused
-  std.ui.icon std.ui.icons.ChevronRight focused
-  std.ui.close ()
+  ui.icon ui.icons.ChevronRight focused
+  ui.close ()
 }
 
 -- ---- The keys ----
@@ -169,21 +175,22 @@ fn threadrow t int, here bool = {
 -- namespace entered whose entries are not in the table yet is entered
 -- once they are.
 fn keys = {
+  use std.ui
   enter ()
-  let n = std.ui.keys ()
+  let n = ui.keys ()
   for q in 0..n {
-    let code = std.ui.keycodes[q]
-    if std.ui.character code std.ui.keymods[q] != 0 then {
+    let code = ui.keycodes[q]
+    if ui.character code ui.keymods[q] != 0 then {
       if panelfits && !data.concluded current then {
-        std.ui.used q
-        if !panelopen then std.ui.again ()
+        ui.used q
+        if !panelopen then ui.again ()
         panelopen = true
-        std.ui.grab ()
+        ui.grab ()
         return
       }
-    } else if code == std.ui.KEY_UP then step false else if code == std.ui.KEY_DOWN then step true else if code == std.ui.KEY_LEFT then left () else if code == std.ui.KEY_RIGHT then right ()
+    } else if code == ui.KEY_UP then step false else if code == ui.KEY_DOWN then step true else if code == ui.KEY_LEFT then left () else if code == ui.KEY_RIGHT then right ()
   }
-  std.ui.used n
+  ui.used n
 }
 
 fn left = {
@@ -330,16 +337,17 @@ fn pick level int, e int = {
 -- listed, w wide: an empty graph, whose main has no commit, says how to
 -- fill it; otherwise what the source cell or the gateway said.
 fn empty w int = {
-  std.ui.open std.ui.Box { w = w, h = std.ui.FILL, padx = 16, pady = 24, gap = 8, along = std.ui.Center }
+  use std.ui
+  ui.open ui.Box { w = w, h = ui.FILL, padx = 16, pady = 24, gap = 8, along = ui.Center }
   if contains data.rootproblem "no session, ref or commit is named main" then {
     look.note "The source graph is empty: nothing was imported into it."
     look.note "garden src import src fills it from a repository's src/."
   } else {
     look.note "The source graph could not be read."
-    std.ui.para (if data.rootproblem.len > 0 then data.rootproblem else "The gateway refused: is there a source cell on the line?") look.GREY
+    ui.para (if data.rootproblem.len > 0 then data.rootproblem else "The gateway refused: is there a source cell on the line?") look.GREY
   }
   sharing.addbutton ()
-  std.ui.close ()
+  ui.close ()
 }
 
 fn contains s str, part str -> bool = {
@@ -367,19 +375,20 @@ const PAGESTOP int = 2900
 -- The entries of the namespace at level of the path, the root's at 0, a
 -- row each; under the root's the button that adds a namespace by hash.
 fn column level int = {
+  use std.ui
   let parent = if level == 0 then data.ROOT else path[level - 1]
   data.wantcolumn parent
   if level == 0 && data.live then {
     sharing.addbutton ()
-    std.ui.box std.ui.Box { h = 8 }
+    ui.box ui.Box { h = 8 }
   }
   var more = 0
   for e in 0..data.nentries {
     if data.entries[e].parent == parent then {
-      if std.ui.count < ROWSTOP then entryrow level e else more = more + 1
+      if ui.count < ROWSTOP then entryrow level e else more = more + 1
     }
   }
-  if more > 0 then std.ui.text (look.num2 more " more, not shown") look.GREY
+  if more > 0 then ui.text (look.num2 more " more, not shown") look.GREY
 }
 
 -- Entry e in the column of level: its kind's icon, its name and what
@@ -387,21 +396,22 @@ fn column level int = {
 -- chevron of a namespace. Black when selected, grey when on its path.
 -- A press on it gives the browser the keys.
 fn entryrow level int, e int = {
+  use std.ui
   let focused = level == depth - 1 && path[level] == e
   let onpath = level < depth - 1 && path[level] == e
   let p = look.row (e + 1) 0 focused onpath
-  if p.held || p.clicked then std.ui.letgo ()
+  if p.held || p.clicked then ui.letgo ()
   if p.clicked then selectnode level e
   if focused && bringrow then {
-    std.ui.reveal ()
+    ui.reveal ()
     bringrow = false
   }
-  std.ui.icon (look.kindicon data.entries[e].kind) focused
-  std.ui.text data.entries[e].name (look.ink focused)
-  std.ui.cut data.entries[e].sig (if focused then look.WHITE else look.GREY) std.ui.Start
+  ui.icon (look.kindicon data.entries[e].kind) focused
+  ui.text data.entries[e].name (look.ink focused)
+  ui.cut data.entries[e].sig (if focused then look.WHITE else look.GREY) ui.Start
   if data.threads[current].state == data.Open && data.changed current e then look.dot focused
-  if isns e then std.ui.icon std.ui.icons.ChevronRight focused
-  std.ui.close ()
+  if isns e then ui.icon ui.icons.ChevronRight focused
+  ui.close ()
 }
 
 -- ---- The thread's page ----
@@ -414,27 +424,28 @@ fn entryrow level int, e int = {
 -- hash and its checks are not known yet, and whether stable is behind is
 -- whether it differs from main.
 fn threadpage t int = {
+  use std.ui
   let th = data.threads[t]
   let sh = data.shown[t]
   let n = data.changecount t
   look.pane 8
-  std.ui.text th.name look.BLACK
-  std.ui.para (if th.state == data.Open && n == 0 then if data.live && data.diffs[t] == data.Refused then "This thread's changes could not be read." else "No changes yet." else th.summary) look.BLACK
-  std.ui.open std.ui.Box { w = std.ui.FILL }
+  ui.text th.name look.BLACK
+  ui.para (if th.state == data.Open && n == 0 then if data.live && data.diffs[t] == data.Refused then "This thread's changes could not be read." else "No changes yet." else th.summary) look.BLACK
+  ui.open ui.Box { w = ui.FILL }
   if sh.source.len > 0 then look.kv "Source" (look.short sh.source) 63 look.GREY
   if t == data.MAIN then look.kv "Stable" (stable ()) 63 look.GREY else if th.state != data.Branch then look.kv "From" th.origin 63 look.GREY
   if sh.checks.len > 0 then look.kv "Checks" sh.checks 63 look.GREY
-  std.ui.close ()
-  std.ui.close ()
-  std.ui.box std.ui.Box { w = std.ui.FILL, h = 1, color = look.RULE }
+  ui.close ()
+  ui.close ()
+  ui.box ui.Box { w = ui.FILL, h = 1, color = look.RULE }
   look.pane 0
   if t == data.MAIN then landed () else if th.state != data.Branch then changelist t n
-  std.ui.box std.ui.Box { h = 16 }
+  ui.box ui.Box { h = 16 }
   var k = 0
   for c in 0..data.ncells { if data.runs c t then k = k + 1 }
   look.title "Running" k
   for c in 0..data.ncells { if data.runs c t then runrow c false }
-  std.ui.close ()
+  ui.close ()
 }
 
 -- In place of a thread's page while Concluded Threads is the deepest
@@ -449,27 +460,28 @@ fn concludedpage = {
 -- main's log: each thread that landed, newest first, its date, and its
 -- summary under it; then Promote to stable.
 fn landed = {
+  use std.ui
   let n = data.landed.len
   look.title "Landed" n
   for k in 0..n {
     let t = data.landed[n - 1 - k]
     if t < 0 || t >= data.threads.len then continue
-    std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = look.ROW, gap = look.GAP, across = std.ui.Center }
-    std.ui.icon std.ui.icons.Things false
+    ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.Center }
+    ui.icon ui.icons.Things false
     if look.link (t + 1) data.threads[t].name look.BLACK then pickthread t
-    std.ui.cut data.shown[t].time look.GREY std.ui.End
-    std.ui.close ()
-    std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = look.ROW, gap = look.GAP, across = std.ui.Center }
+    ui.cut data.shown[t].time look.GREY ui.End
+    ui.close ()
+    ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.Center }
     look.blank ()
-    std.ui.cut data.threads[t].summary look.GREY std.ui.Start
-    std.ui.close ()
+    ui.cut data.threads[t].summary look.GREY ui.Start
+    ui.close ()
   }
-  std.ui.box std.ui.Box { h = 12 }
+  ui.box ui.Box { h = 12 }
   if look.button 1000 "Promote to stable" true then {
     data.promote ()
-    std.ui.again ()
+    ui.again ()
   }
-  if data.mergenote.len > 0 then std.ui.para data.mergenote look.GREY
+  if data.mergenote.len > 0 then ui.para data.mergenote look.GREY
 }
 
 -- Thread t's changes, each a link to its node with the lines it added
@@ -488,50 +500,52 @@ fn landed = {
 -- state from the moment its ref is branched until the agent's first
 -- edit, and landed then it would strand the work that follows.
 fn changelist t int, n int = {
+  use std.ui
   data.wantcompared t
   look.title "Changes" n
   for c in 0..data.nchanges {
     if data.changes[c].thread == t then {
-      std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = look.ROW, gap = look.GAP, across = std.ui.Center }
-      std.ui.icon (look.kindicon (data.changekind c)) false
-      if data.same data.changes[c].name data.ROOTNAME then std.ui.text data.ROOTNAME look.BLACK else if look.link (c + 1) (look.path data.changes[c].name) look.BLACK then gonode data.changes[c].name
-      std.ui.cut (lines c) look.GREY std.ui.End
-      std.ui.close ()
+      ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.Center }
+      ui.icon (look.kindicon (data.changekind c)) false
+      if data.same data.changes[c].name data.ROOTNAME then ui.text data.ROOTNAME look.BLACK else if look.link (c + 1) (look.path data.changes[c].name) look.BLACK then gonode data.changes[c].name
+      ui.cut (lines c) look.GREY ui.End
+      ui.close ()
     }
   }
-  std.ui.box std.ui.Box { h = 12 }
+  ui.box ui.Box { h = 12 }
   let state = data.threads[t].state
   if state == data.Open then {
     let lands = data.landable t
     let even = n == 0 && lands && (data.hasref[t] || data.hassession[t]) && data.waiting t == 0 && data.activity[t].len == 0
-    std.ui.open std.ui.Box { row = true, gap = look.GAP }
+    ui.open ui.Box { row = true, gap = look.GAP }
     if n > 0 && lands && look.button 1000 "Merge into main" true then {
       data.merge t
-      std.ui.again ()
+      ui.again ()
     }
     if even && look.button 1002 "Mark as landed" false then {
       data.merge t
-      std.ui.again ()
+      ui.again ()
     }
     if look.button 1001 "Discard" false then {
       data.discard t
-      std.ui.again ()
+      ui.again ()
     }
-    std.ui.close ()
+    ui.close ()
     if n > 0 && !lands then unmerged t
     if even then {
-      std.ui.box std.ui.Box { h = 8 }
-      std.ui.para "Nothing in this thread differs from main." look.GREY
+      ui.box ui.Box { h = 8 }
+      ui.para "Nothing in this thread differs from main." look.GREY
     }
-  } else std.ui.text (if state == data.Landed then "Landed on main." else "Discarded.") look.GREY
+  } else ui.text (if state == data.Landed then "Landed on main." else "Discarded.") look.GREY
 }
 
 -- Under Discard, why thread t's page offers no Merge: its session holds
 -- edits not committed, or whether it does could not be read; nothing
 -- while that is being asked.
 fn unmerged t int = {
-  std.ui.box std.ui.Box { h = 8 }
-  if data.compared[t] == data.Filled then std.ui.para "Uncommitted edits in this thread's session: Merge lands what is committed, so it waits until the agent commits them." look.GREY else if data.compared[t] == data.Refused then std.ui.para "Whether this thread's session holds uncommitted edits could not be read." look.GREY
+  use std.ui
+  ui.box ui.Box { h = 8 }
+  if data.compared[t] == data.Filled then ui.para "Uncommitted edits in this thread's session: Merge lands what is committed, so it waits until the agent commits them." look.GREY else if data.compared[t] == data.Refused then ui.para "Whether this thread's session holds uncommitted edits could not be read." look.GREY
 }
 
 -- What change c did to its node's lines: "+1 -1", or "new", or
@@ -559,17 +573,18 @@ fn stable -> buffer 64 byte = {
 -- Cell c as a row of a Running list: its label and its machine, or with
 -- bymachine its machine and what it follows. Pressed, it selects the cell.
 fn runrow c int, bymachine bool = {
+  use std.ui
   let cell = data.cells[c]
   let p = look.row (100000 + cell.id) 0 false false
   if p.clicked then selectcell cell.id
-  std.ui.icon std.ui.icons.Circle false
-  std.ui.open std.ui.Box { w = std.ui.fill 3 }
-  std.ui.cut (if bymachine then data.machines[cell.machine].name else cell.label) look.BLACK std.ui.Start
-  std.ui.close ()
-  std.ui.open std.ui.Box { w = std.ui.fill 2 }
-  std.ui.cut (if bymachine then cell.follows else data.machines[cell.machine].name) look.GREY (if bymachine then std.ui.End else std.ui.Start)
-  std.ui.close ()
-  std.ui.close ()
+  ui.icon ui.icons.Circle false
+  ui.open ui.Box { w = ui.fill 3 }
+  ui.cut (if bymachine then data.machines[cell.machine].name else cell.label) look.BLACK ui.Start
+  ui.close ()
+  ui.open ui.Box { w = ui.fill 2 }
+  ui.cut (if bymachine then cell.follows else data.machines[cell.machine].name) look.GREY (if bymachine then ui.End else ui.Start)
+  ui.close ()
+  ui.close ()
 }
 
 -- ---- A node's page ----
@@ -577,23 +592,24 @@ fn runrow c int, bymachine bool = {
 -- Node e's page and its inspector, INSPECTW wide at its right, or under
 -- it where the main area mw is narrower than 640.
 fn nodeview e int, mw int = {
+  use std.ui
   data.wantnode e
   if mw >= 640 then {
-    std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = std.ui.FILL }
-    std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, scroll = true }
+    ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
+    ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true }
     nodepage e (mw - INSPECTW)
-    std.ui.close ()
-    std.ui.box std.ui.Box { w = 1, h = std.ui.FILL, color = look.RULE }
-    std.ui.open std.ui.Box { w = INSPECTW - 1, h = std.ui.FILL, scroll = true }
+    ui.close ()
+    ui.box ui.Box { w = 1, h = ui.FILL, color = look.RULE }
+    ui.open ui.Box { w = INSPECTW - 1, h = ui.FILL, scroll = true }
     inspector e
-    std.ui.close ()
-    std.ui.close ()
+    ui.close ()
+    ui.close ()
   } else {
-    std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, scroll = true }
+    ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true }
     nodepage e mw
-    std.ui.box std.ui.Box { w = std.ui.FILL, h = 1, color = look.RULE }
+    ui.box ui.Box { w = ui.FILL, h = 1, color = look.RULE }
     inspector e
-    std.ui.close ()
+    ui.close ()
   }
 }
 
@@ -605,9 +621,10 @@ const INSPECTW int = 320
 -- table's 512 bytes was cut there (sys.home.real): it is shown to its
 -- last whole word, and three dots after it.
 fn nodepage e int, w int = {
+  use std.ui
   let comment = if !isns e && data.nodecomment.len > 0 then data.nodecomment else data.entries[e].comment
   if comment.len > 0 then {
-    std.ui.open std.ui.Box { w = std.ui.FILL, padx = PADX, pady = 16, gap = 8 }
+    ui.open ui.Box { w = ui.FILL, padx = PADX, pady = 16, gap = 8 }
     if comment.len < 512 then prose comment else {
       var n = comment.len
       while n > 0 && comment[n - 1] != 32 && comment[n - 1] != 10 { n = n - 1 }
@@ -616,30 +633,31 @@ fn nodepage e int, w int = {
       for c in "..." { push shown c }
       prose shown
     }
-    std.ui.close ()
-    std.ui.box std.ui.Box { w = std.ui.FILL, h = 1, color = look.RULE }
+    ui.close ()
+    ui.box ui.Box { w = ui.FILL, h = 1, color = look.RULE }
   }
-  std.ui.open std.ui.Box { w = std.ui.FILL, padx = PADX, pady = 16 }
+  ui.open ui.Box { w = ui.FILL, padx = PADX, pady = 16 }
   if isns e then {
     var more = 0
     for d in 0..data.nentries {
-      if data.entries[d].parent == e && std.ui.count >= PAGESTOP then more = more + 1
-      if data.entries[d].parent == e && std.ui.count < PAGESTOP then {
+      if data.entries[d].parent == e && ui.count >= PAGESTOP then more = more + 1
+      if data.entries[d].parent == e && ui.count < PAGESTOP then {
         let p = look.row (d + 1) 0 false false
         if p.clicked then selectnode depth d
-        std.ui.icon (look.kindicon data.entries[d].kind) false
-        std.ui.text data.entries[d].name look.BLACK
-        std.ui.cut data.entries[d].sig look.GREY std.ui.Start
-        std.ui.close ()
+        ui.icon (look.kindicon data.entries[d].kind) false
+        ui.text data.entries[d].name look.BLACK
+        ui.cut data.entries[d].sig look.GREY ui.Start
+        ui.close ()
       }
     }
-    if more > 0 then std.ui.text (look.num2 more " more, not shown") look.GREY
+    if more > 0 then ui.text (look.num2 more " more, not shown") look.GREY
   } else {
     let cols = look.max 1 ((w - 2 * PADX) / std.text.departure.CELLW)
     real.fitto cols
-    code data.nodetext cols
+    let full = data.fullname e
+    code data.nodetext cols (space full)
   }
-  std.ui.close ()
+  ui.close ()
 }
 
 -- A comment as paragraphs: its lines were joined, and an empty line of
@@ -669,10 +687,11 @@ global committed data.LoadState = data.Unasked
 global shareable bool = false
 
 fn inspector e int = {
+  use std.ui
   let entry = data.entries[e]
   let isfn = entry.kind == data.Function && entry.program.len > 0
   if entry.source.len > 0 || isfn then {
-    std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16, pady = 16 }
+    ui.open ui.Box { w = ui.FILL, padx = 16, pady = 16 }
     if data.live && look.ishex entry.source then {
       look.kv "Source" (look.short (look.sourcehash entry.source)) 72 look.BLACK
     } else if entry.source.len > 0 then look.kv "Source" (look.short entry.source) 72 look.BLACK
@@ -683,13 +702,13 @@ fn inspector e int = {
       if look.button 7100 "Share" false then sharing.publish entry.source (data.fullname e)
     }
     if isfn then look.kv "Program" (look.short entry.program) 72 look.BLACK
-    std.ui.close ()
+    ui.close ()
   }
-  std.ui.open std.ui.Box { w = std.ui.FILL, padx = 8, pady = 8, gap = 12 }
+  ui.open ui.Box { w = ui.FILL, padx = 8, pady = 8, gap = 12 }
   if !isns e then edgelist e data.RefersTo "Refers to"
   if !data.live || !isns e then edgelist e data.ReferredBy "Referred to by"
   if programof e >= 0 then running e
-  std.ui.close ()
+  ui.close ()
 }
 
 -- Inside the inspector, for a program, a namespace with a main, or its
@@ -701,36 +720,37 @@ fn inspector e int = {
 -- time; the Mac's lines under it when that failed, or a line when no
 -- service runs programs.
 fn running e int = {
+  use std.ui
   var full = data.fullname (programof e)
   data.add128 (ref full) ".main"
   let state = data.runof full
   var n = 0
   for c in 0..data.ncells { if data.same data.cells[c].program full then n = n + 1 }
-  std.ui.open std.ui.Box { w = std.ui.FILL }
+  ui.open ui.Box { w = ui.FILL }
   heading "Running" n
   for c in 0..data.ncells {
     if data.same data.cells[c].program full then {
-      std.ui.open std.ui.Box { row = true, w = std.ui.FILL, gap = look.GAP, across = std.ui.Center }
-      std.ui.open std.ui.Box { w = std.ui.FILL }
+      ui.open ui.Box { row = true, w = ui.FILL, gap = look.GAP, across = ui.Center }
+      ui.open ui.Box { w = ui.FILL }
       runrow c true
-      std.ui.close ()
+      ui.close ()
       if look.button (72000 + data.cells[c].id) "Stop" false then {
         data.stop data.cells[c].id
-        std.ui.again ()
+        ui.again ()
       }
-      std.ui.close ()
+      ui.close ()
     }
   }
-  std.ui.open std.ui.Box { w = std.ui.FILL, padx = 8, pady = 8, gap = 4 }
-  if state == data.RunAsked || state == data.RunBuilding then std.ui.text "Building..." look.GREY else if data.runout () then std.ui.text "Another program is being built..." look.GREY else if look.button 7001 "Run" true then {
+  ui.open ui.Box { w = ui.FILL, padx = 8, pady = 8, gap = 4 }
+  if state == data.RunAsked || state == data.RunBuilding then ui.text "Building..." look.GREY else if data.runout () then ui.text "Another program is being built..." look.GREY else if look.button 7001 "Run" true then {
     data.run full data.listedat
-    std.ui.again ()
+    ui.again ()
   }
-  if state == data.RunFailed then std.ui.para data.runtext look.GREY
-  if state == data.RunBusy then std.ui.para "A run asked for earlier is still being built: press Run again once it has started or failed." look.GREY
-  if state == data.RunNoService then std.ui.para "Running needs Garden.app's agent service, which runs beside an instance that garden boot or Garden.app started: this one has none." look.GREY
-  std.ui.close ()
-  std.ui.close ()
+  if state == data.RunFailed then ui.para data.runtext look.GREY
+  if state == data.RunBusy then ui.para "A run asked for earlier is still being built: press Run again once it has started or failed." look.GREY
+  if state == data.RunNoService then ui.para "Running needs Garden.app's agent service, which runs beside an instance that garden boot or Garden.app started: this one has none." look.GREY
+  ui.close ()
+  ui.close ()
 }
 
 -- A section's title and its count, in line with the rows' content.
@@ -754,7 +774,9 @@ const PADX int = 16
 -- A definition's text, a line at a time in cols columns, each name that
 -- one of the node's Refers to names a link to it; at most LINES of them
 -- and while the page has room (PAGESTOP), then how many more there are.
-fn code text str, cols int = {
+fn code text str, cols int, home str = {
+  var uses = arr LINES str
+  var count = 0
   var s = 0
   var line = 0
   var shown = 0
@@ -762,7 +784,10 @@ fn code text str, cols int = {
     var e = s
     while e < text.len && text[e] != 10 { e = e + 1 }
     if line < LINES && std.ui.count < PAGESTOP then {
-      codeline text[s..e] (line * 1000) cols
+      let row = text[s..e]
+      let lead = indent row
+      count = usescope uses count row lead
+      codeline row (line * 1000) cols lead uses[0..count] home
       shown = shown + 1
     }
     line = line + 1
@@ -783,18 +808,17 @@ const HANG int = 4
 -- leading spaces dropped. lang laid the text out at cols already
 -- (real.fitto), so a line that fits is one row, and only what lang cannot
 -- break, a long string or name, a call's arguments, comes here longer.
-fn codeline s str, base int, cols int = {
-  var lead = 0
-  while lead < s.len && s[lead] == 32 { lead = lead + 1 }
+fn codeline s str, base int, cols int, lead int, uses view str, home str = {
   let hang = look.min (lead + HANG) (cols / 2)
   var a = 0
   loop {
+    use std.ui
     let room = if a == 0 then cols else cols - hang
     let b = if s.len - a <= room then s.len else breakat s a room (if a == 0 then lead else 0)
-    std.ui.open std.ui.Box { row = true, h = LINEHEIGHT, across = std.ui.Center }
-    if a > 0 then std.ui.box std.ui.Box { w = hang * std.text.departure.CELLW }
-    codepiece s a b base
-    std.ui.close ()
+    ui.open ui.Box { row = true, h = LINEHEIGHT, across = ui.Center }
+    if a > 0 then ui.box ui.Box { w = hang * std.text.departure.CELLW }
+    codepiece s a b base uses home
+    ui.close ()
     a = b
     while a < s.len && s[a] == 32 { a = a + 1 }
     if a >= s.len then break
@@ -815,7 +839,7 @@ fn breakat s str, a int, room int, skip int -> int = {
 -- The bytes a to b of line s as runs of plain text and links, the links
 -- keyed from base by their place in the line. A name is looked up whole
 -- when the row breaks inside it. Nothing in a string is a link.
-fn codepiece s str, a int, b int, base int = {
+fn codepiece s str, a int, b int, base int, uses view str, home str = {
   var quoted = false
   var i = 0
   while i < a {
@@ -828,12 +852,12 @@ fn codepiece s str, a int, b int, base int = {
     if c == 34 then {
       quoted = !quoted
       i = i + 1
-    } else if quoted && c == 92 then i = i + 2 else if !quoted && letter c then {
+    } else if quoted && c == 92 then i = i + 2 else if !quoted && (letter c || c == 64 || c == 96) then {
       var w = i
       while w > 0 && inword s (w - 1) { w = w - 1 }
       var e = i
       while e < s.len && inword s e { e = e + 1 }
-      let r = linked s[w..e]
+      let r = linked s[w..e] uses home
       let end = look.min e b
       if r >= 0 then {
         if i > plain then std.ui.text s[plain..i] look.BLACK
@@ -852,25 +876,84 @@ fn codepiece s str, a int, b int, base int = {
 -- before it and begins none: in "0..ncells" the name is ncells.
 fn inword s str, k int -> bool = {
   let c = s[k]
-  if c != 46 then return letter c || digitish c
+  if c != 46 then return letter c || digitish c || c == 64 || c == 96
   !(k > 0 && s[k - 1] == 46) && !(k + 1 < s.len && s[k + 1] == 46)
 }
 
 fn letter c byte -> bool = c >= 97 && c <= 122 || c >= 65 && c <= 90 || c == 95
 fn digitish c byte -> bool = c >= 48 && c <= 57
 
--- The edge of the node's Refers to that word names as it is written: a
--- name, or one qualified, "std.wgpu.texture.release", whose full name ends
--- in the whole word at a dot, so that a namespace written is one the
--- edge is in. -1 when no edge matches, when edges of two names do, and
--- for a word after a dot, a field.
-fn linked word str -> int = {
+fn indent line str -> int = {
+  var n = 0
+  while n < line.len && line[n] == 32 { n = n + 1 }
+  n
+}
+
+-- Show writes each use on its own line. Leaving its indentation leaves
+-- the block. At most one directive line enters per displayed line.
+fn usescope uses view str, count int, line str, lead int -> int = {
+  var n = count
+  while n > 0 && indent uses[n - 1] > lead { n = n - 1 }
+  if real.starts line[lead..line.len] "use " then {
+    uses[n] = line
+    n = n + 1
+  }
+  n
+}
+
+fn usepath uses view str, head str -> str = {
+  for line in uses {
+    var i = indent line + 4
+    while i < line.len {
+      let e = real.wordend line i
+      let path = line[i..e]
+      let start = if path[0] == 64 then 1 else 0
+      if data.same (last path[start..path.len]) head then return path
+      i = e + 1
+    }
+  }
+  ""
+}
+
+-- Copy a part of an editable path into Home's logical lookup name.
+fn namepart name ref buffer 128 byte, part str -> bool = {
+  for c in part {
+    if c != 96 && c != 64 then {
+      if name.len == 128 then return false
+      push name c
+    }
+  }
+  true
+}
+
+-- The outgoing edge named at this occurrence. A projected alias expands
+-- in its block, and a relative directive starts in the nearest enclosing
+-- namespace that contains its path. Other short names need a unique suffix.
+fn linked word str, uses view str, home str -> int = {
   if word.len == 0 || word[0] == 46 then return -1
+  var dot = 0
+  while dot < word.len && word[dot] != 46 { dot = dot + 1 }
+  let path = if dot < word.len && word[0] != 64 then usepath uses word[0..dot] else ""
+  let head = if path.len > 0 then path else word[0..dot]
+  let absolute = head.len > 0 && head[0] == 64
+  var name = buffer 128 byte
+  if !namepart (ref name) head || !namepart (ref name) word[dot..word.len] then return -1
   var found = -1
+  var best = -1
   for r in 0..data.nrefs {
-    if data.refs[r].dir == data.RefersTo && endsat data.refs[r].name word then {
-      if found >= 0 && !data.same data.refs[found].name data.refs[r].name then return -1
-      if found < 0 then found = r
+    let full = data.refs[r].name
+    if data.refs[r].dir == data.RefersTo && endsat full name then {
+      let prefix = full.len - name.len
+      if absolute && prefix > 0 then continue
+      if path.len > 0 && prefix > 0 then {
+        let parent = full[0..prefix - 1]
+        if !data.same home parent && !(home.len > parent.len && home[parent.len] == 46 && real.starts home parent) then continue
+      }
+      let rank = if path.len > 0 then prefix else 0
+      if rank > best then {
+        best = rank
+        found = r
+      } else if rank == best && found >= 0 && !data.same data.refs[found].name full then found = -1
     }
   }
   found
@@ -901,28 +984,29 @@ fn space full str -> str = {
 -- at most WHEREW wide, the name taking the rest; each cut with "..."
 -- where it is longer. Pressed, a row goes to that node.
 fn edgelist e int, dir data.Direction, title str = {
+  use std.ui
   var n = 0
   for r in 0..data.nrefs { if data.refs[r].dir == dir then n = n + 1 }
-  std.ui.open std.ui.Box { w = std.ui.FILL }
+  ui.open ui.Box { w = ui.FILL }
   heading title n
   let home = data.fullname (if data.entries[e].parent >= 0 then data.entries[e].parent else e)
   for r in 0..data.nrefs {
     if data.refs[r].dir == dir then {
       let p = look.row (int (u32 dir) * 100 + r + 1) 0 false false
       if p.clicked then gonode data.refs[r].name
-      std.ui.icon (look.kindicon data.refs[r].kind) false
+      ui.icon (look.kindicon data.refs[r].kind) false
       let ns = space data.refs[r].name
-      std.ui.cut (last data.refs[r].name) look.BLACK std.ui.Start
+      ui.cut (last data.refs[r].name) look.BLACK ui.Start
       if !data.same ns home then {
         let where = look.path ns
-        std.ui.open std.ui.Box { w = look.min (where.len * std.text.departure.CELLW) WHEREW }
-        std.ui.cut where look.GREY std.ui.End
-        std.ui.close ()
+        ui.open ui.Box { w = look.min (where.len * std.text.departure.CELLW) WHEREW }
+        ui.cut where look.GREY ui.End
+        ui.close ()
       }
-      std.ui.close ()
+      ui.close ()
     }
   }
-  std.ui.close ()
+  ui.close ()
 }
 
 const WHEREW int = 84

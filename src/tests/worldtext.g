@@ -90,20 +90,19 @@ fn main = {
 }
 
 fn make g ref std.wgpu.Gpu -> Room = {
-  let adapter = try std.wgpu.requestadapter g
-  let dev = try std.wgpu.adapter.requestdevice g adapter
-  let q = std.wgpu.device.getqueue g dev
-  let module = std.outline.gpu.module g dev SHADER
-  var buffers = arr 1 std.wgpu.VertexBufferLayout
-  buffers[0] = std.wgpu.VertexBufferLayout { 32, std.wgpu.STEP_INSTANCE, 4 }
-  var attrs = arr 4 std.wgpu.VertexAttribute
-  for i in 0..4 {
-    attrs[i] = std.wgpu.VertexAttribute { std.wgpu.VERTEX_FLOAT32X2, u64 (i * 8), u32 i }
-  }
-  let over = std.wgpu.BlendComponent { std.wgpu.BLENDOP_ADD, std.wgpu.BLEND_ONE, std.wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
-  var colors = arr 1 std.wgpu.ColorTargetState
-  colors[0] = std.wgpu.ColorTargetState { format = std.wgpu.FORMAT_BGRA8UNORM, writemask = std.wgpu.COLOR_WRITE_ALL, blend = std.wgpu.BlendState { over, over } }
-  let pipe = std.wgpu.device.createrenderpipeline g dev std.wgpu.RenderPipelineDescriptor { vertex = module, fragment = module, topology = std.wgpu.TOPOLOGY_TRIANGLE_LIST, depth = Some std.wgpu.DepthState { std.wgpu.FORMAT_DEPTH24PLUS, true, std.wgpu.COMPARE_LESS } } "vs" buffers attrs "fs" colors
+  use std.wgpu std.wgpu.device std.text.truetype std.outline std.text.inter
+  let adapter = try wgpu.requestadapter g
+  let dev = try wgpu.adapter.requestdevice g adapter
+  let q = device.getqueue g dev
+  let module = outline.gpu.module g dev SHADER
+  var buffers = arr 1 wgpu.VertexBufferLayout
+  buffers[0] = wgpu.VertexBufferLayout { 32, wgpu.STEP_INSTANCE, 4 }
+  var attrs = arr 4 wgpu.VertexAttribute
+  for i in 0..4 { attrs[i] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X2, u64 (i * 8), u32 i } }
+  let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
+  var colors = arr 1 wgpu.ColorTargetState
+  colors[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_BGRA8UNORM, writemask = wgpu.COLOR_WRITE_ALL, blend = wgpu.BlendState { over, over } }
+  let pipe = device.createrenderpipeline g dev wgpu.RenderPipelineDescriptor { vertex = module, fragment = module, topology = wgpu.TOPOLOGY_TRIANGLE_LIST, depth = Some wgpu.DepthState { wgpu.FORMAT_DEPTH24PLUS, true, wgpu.COMPARE_LESS } } "vs" buffers attrs "fs" colors
   var panels = arr 14 Panel
   panels[0] = Panel { x = -4, y = 3, z = 0, w = 2, h = 3 }
   panels[1] = Panel { x = 0, y = 3, z = 0, w = 4, h = 3 }
@@ -115,62 +114,64 @@ fn make g ref std.wgpu.Gpu -> Room = {
   panels[7] = Panel { x = 4, y = 3, z = -4, w = 12, h = 3, material = 3 }
   panels[8] = Panel { x = 0.11, y = 1.99, z = 0.02, w = 1.62, h = 0.97, material = 4 }
   panels[int DOOR] = Panel { x = -2, y = 2.8, z = 0.45, w = 2, h = 2.8, material = 5 }
-  var font = arr std.text.inter.SIZE byte
-  std.text.inter.bytes font
-  let face = try std.text.truetype.open font
+  var font = arr inter.SIZE byte
+  inter.bytes font
+  let face = try truetype.open font
   var atlas = arr 16384 byte
   var end = 0
   var pen = 0
   let unit = f32 0.00032
   for i in 0..4 {
-    let id = try std.text.truetype.glyph font face (u32 "EXIT"[i])
-    var path = try std.text.truetype.path font face id 0
-    let prepared = try std.outline.prepare path atlas end
+    let id = try truetype.glyph font face (u32 "EXIT"[i])
+    var path = try truetype.path font face id 0
+    let prepared = try outline.prepare path atlas end
     let b = prepared.bounds
     panels[int GLYPHS + i] = Panel { x = 0.18 + (f32 pen + b.x) * unit, y = 1.25 - b.y * unit, z = 0.04, w = b.w * unit, h = b.h * unit, material = 6, glyph = f32 prepared.first }
     end = prepared.end
-    pen = pen + std.text.truetype.advance font face id
+    pen = pen + truetype.advance font face id
   }
-  let height = (end + std.outline.WIDTH - 1) / std.outline.WIDTH
-  let extent = std.wgpu.Extent3D { u32 std.outline.WIDTH, u32 height, 1 }
-  let tex = std.wgpu.device.createtexture g dev std.wgpu.TextureDescriptor { extent, std.wgpu.FORMAT_RGBA8UNORM, std.wgpu.TEXTURE_COPY_DST + std.wgpu.TEXTURE_TEXTURE_BINDING }
-  std.wgpu.queue.writetexture g q std.wgpu.TexelCopyTextureInfo { texture = tex } atlas[0..height * std.outline.WIDTH * 4] std.wgpu.TexelCopyBufferLayout { 0, extent.width * 4 } extent
-  let uniform = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { 32, std.wgpu.BUFFER_UNIFORM + std.wgpu.BUFFER_COPY_DST }
-  let mesh = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { u64 COUNT * 32, std.wgpu.BUFFER_VERTEX + std.wgpu.BUFFER_COPY_DST }
-  std.wgpu.queue.writebuffer g q mesh 0 (encode panels)
-  var entries = arr 2 std.wgpu.BindGroupEntry
-  entries[0] = std.wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 32 }
-  entries[1] = std.wgpu.BindGroupEntry { binding = 1, textureview = std.wgpu.texture.createview g tex }
-  let layout = std.wgpu.renderpipeline.getbindgrouplayout g pipe 0
-  Room { dev, q, pipe, uniform, mesh, std.wgpu.device.createbindgroup g dev layout entries }
+  let height = (end + outline.WIDTH - 1) / outline.WIDTH
+  let extent = wgpu.Extent3D { u32 outline.WIDTH, u32 height, 1 }
+  let tex = device.createtexture g dev wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_COPY_DST + wgpu.TEXTURE_TEXTURE_BINDING }
+  wgpu.queue.writetexture g q wgpu.TexelCopyTextureInfo { texture = tex } atlas[0..height * outline.WIDTH * 4] wgpu.TexelCopyBufferLayout { 0, extent.width * 4 } extent
+  let uniform = device.createbuffer g dev wgpu.BufferDescriptor { 32, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
+  let mesh = device.createbuffer g dev wgpu.BufferDescriptor { u64 COUNT * 32, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST }
+  wgpu.queue.writebuffer g q mesh 0 (encode panels)
+  var entries = arr 2 wgpu.BindGroupEntry
+  entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 32 }
+  entries[1] = wgpu.BindGroupEntry { binding = 1, textureview = wgpu.texture.createview g tex }
+  let layout = wgpu.renderpipeline.getbindgrouplayout g pipe 0
+  Room { dev, q, pipe, uniform, mesh, device.createbindgroup g dev layout entries }
 }
 
 fn depth g ref std.wgpu.Gpu, room Room, w u32, h u32 -> Depth = {
-  let tex = std.wgpu.device.createtexture g room.device std.wgpu.TextureDescriptor { std.wgpu.Extent3D { w, h, 1 }, std.wgpu.FORMAT_DEPTH24PLUS, std.wgpu.TEXTURE_RENDER_ATTACHMENT }
-  Depth { tex, std.wgpu.texture.createview g tex }
+  use std.wgpu
+  let tex = wgpu.device.createtexture g room.device wgpu.TextureDescriptor { wgpu.Extent3D { w, h, 1 }, wgpu.FORMAT_DEPTH24PLUS, wgpu.TEXTURE_RENDER_ATTACHMENT }
+  Depth { tex, wgpu.texture.createview g tex }
 }
 
 fn draw g ref std.wgpu.Gpu, r Room, color std.wgpu.Texture, d Depth, reverse bool = {
-  std.wgpu.queue.writebuffer g r.queue r.uniform 0 (encode eye)
-  let view = std.wgpu.texture.createview g color
-  let enc = std.wgpu.device.createcommandencoder g r.device
-  var colors = arr 1 std.wgpu.RenderPassColorAttachment
-  colors[0] = std.wgpu.RenderPassColorAttachment { view, std.wgpu.Color { 0.06, 0.10, 0.10, 1 }, std.wgpu.LOAD_CLEAR, std.wgpu.STORE_STORE }
-  let pass = std.wgpu.commandencoder.renderpass g enc colors (Some std.wgpu.DepthAttachment { d.view, std.wgpu.LOAD_CLEAR, std.wgpu.STORE_STORE, 1 })
-  std.wgpu.renderpass.setpipeline g pass r.pipeline
-  std.wgpu.renderpass.setbindgroup g pass 0 r.group
-  std.wgpu.renderpass.setvertexbuffer g pass 0 r.mesh 0 (u64 COUNT * 32)
-  std.wgpu.renderpass.draw g pass 6 DOOR 0 0
-  if reverse then std.wgpu.renderpass.draw g pass 6 1 0 DOOR
-  std.wgpu.renderpass.draw g pass 6 4 0 GLYPHS
-  if !reverse then std.wgpu.renderpass.draw g pass 6 1 0 DOOR
-  std.wgpu.renderpass.end g pass
-  let cmd = std.wgpu.commandencoder.finish g enc
-  std.wgpu.queue.submit g r.queue cmd
-  std.wgpu.commandbuffer.release g cmd
-  std.wgpu.renderpass.release g pass
-  std.wgpu.commandencoder.release g enc
-  std.wgpu.textureview.release g view
+  use std.wgpu std.wgpu.renderpass
+  wgpu.queue.writebuffer g r.queue r.uniform 0 (encode eye)
+  let view = wgpu.texture.createview g color
+  let enc = wgpu.device.createcommandencoder g r.device
+  var colors = arr 1 wgpu.RenderPassColorAttachment
+  colors[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.06, 0.10, 0.10, 1 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
+  let pass = wgpu.commandencoder.renderpass g enc colors (Some wgpu.DepthAttachment { d.view, wgpu.LOAD_CLEAR, wgpu.STORE_STORE, 1 })
+  renderpass.setpipeline g pass r.pipeline
+  renderpass.setbindgroup g pass 0 r.group
+  renderpass.setvertexbuffer g pass 0 r.mesh 0 (u64 COUNT * 32)
+  renderpass.draw g pass 6 DOOR 0 0
+  if reverse then renderpass.draw g pass 6 1 0 DOOR
+  renderpass.draw g pass 6 4 0 GLYPHS
+  if !reverse then renderpass.draw g pass 6 1 0 DOOR
+  renderpass.end g pass
+  let cmd = wgpu.commandencoder.finish g enc
+  wgpu.queue.submit g r.queue cmd
+  wgpu.commandbuffer.release g cmd
+  renderpass.release g pass
+  wgpu.commandencoder.release g enc
+  wgpu.textureview.release g view
 }
 
 fn play g ref std.wgpu.Gpu, r Room, surface std.wgpu.Surface, input rchan sys.InputRecord = {
@@ -179,16 +180,17 @@ fn play g ref std.wgpu.Gpu, r Room, surface std.wgpu.Surface, input rchan sys.In
   var d = Depth { }
   print "worldtext: find EXIT. W/S A/D move, Q/E turn, Space opens the door.\n"
   loop {
+    use std.wgpu
     if w != g.window.width || h != g.window.height then {
       if w != 0 then {
-        std.wgpu.textureview.release g d.view
-        std.wgpu.texture.release g d.texture
+        wgpu.textureview.release g d.view
+        wgpu.texture.release g d.texture
       }
       w = g.window.width
       h = g.window.height
       eye.aspect = f32 w / f32 h
       d = depth g r w h
-      std.wgpu.surface.configure g surface std.wgpu.SurfaceConfiguration { device = r.device, mode = std.wgpu.SdrSrgb, width = w, height = h, usage = std.wgpu.TEXTURE_RENDER_ATTACHMENT }
+      wgpu.surface.configure g surface wgpu.SurfaceConfiguration { device = r.device, mode = wgpu.SdrSrgb, width = w, height = h, usage = wgpu.TEXTURE_RENDER_ATTACHMENT }
     }
     var more = true
     while more {
@@ -203,15 +205,15 @@ fn play g ref std.wgpu.Gpu, r Room, surface std.wgpu.Surface, input rchan sys.In
         default => more = false
       }
     }
-    if let t = std.wgpu.tick g then {
+    if let t = wgpu.tick g then {
       if t.drawable && w == g.window.width && h == g.window.height then {
         if open then eye.opening = clamp (eye.opening + 0.025) 0 1 else eye.opening = clamp (eye.opening - 0.025) 0 1
-        let tex = std.wgpu.surface.getcurrenttexture g surface
+        let tex = wgpu.surface.getcurrenttexture g surface
         draw g r tex d false
-        std.wgpu.surface.present g surface
-        std.wgpu.texture.release g tex
+        wgpu.surface.present g surface
+        wgpu.texture.release g tex
       }
-    } else std.wgpu.wake g
+    } else wgpu.wake g
   }
 }
 
@@ -257,15 +259,16 @@ type Bounds = rec
   ink int
 
 fn read g ref std.wgpu.Gpu, r Room, tex std.wgpu.Texture, m Mode, d Depth, reverse bool, buf std.wgpu.Buffer, bytes view byte -> Bounds = {
+  use std.wgpu
   draw g r tex d reverse
-  let enc = std.wgpu.device.createcommandencoder g r.device
-  std.wgpu.commandencoder.copytexturetobuffer g enc std.wgpu.TexelCopyTextureInfo { texture = tex } std.wgpu.TexelCopyBufferInfo { buf, 0, m.pitch, m.h } std.wgpu.Extent3D { m.w, m.h, 1 }
-  let cmd = std.wgpu.commandencoder.finish g enc
-  std.wgpu.queue.submit g r.queue cmd
-  assert std.wgpu.buffer.mapasync g buf std.wgpu.MAP_READ 0 (u64 m.pitch * u64 m.h) bytes
-  std.wgpu.buffer.unmap g buf
-  std.wgpu.commandbuffer.release g cmd
-  std.wgpu.commandencoder.release g enc
+  let enc = wgpu.device.createcommandencoder g r.device
+  wgpu.commandencoder.copytexturetobuffer g enc wgpu.TexelCopyTextureInfo { texture = tex } wgpu.TexelCopyBufferInfo { buf, 0, m.pitch, m.h } wgpu.Extent3D { m.w, m.h, 1 }
+  let cmd = wgpu.commandencoder.finish g enc
+  wgpu.queue.submit g r.queue cmd
+  assert wgpu.buffer.mapasync g buf wgpu.MAP_READ 0 (u64 m.pitch * u64 m.h) bytes
+  wgpu.buffer.unmap g buf
+  wgpu.commandbuffer.release g cmd
+  wgpu.commandencoder.release g enc
   var b = Bounds { left = int m.w, top = int m.h }
   for y in 0..int m.h {
     for x in 0..int m.w {
@@ -286,14 +289,15 @@ fn read g ref std.wgpu.Gpu, r Room, tex std.wgpu.Texture, m Mode, d Depth, rever
 }
 
 fn proof g ref std.wgpu.Gpu, r Room, owner ref Owner = {
+  use std.wgpu
   let m = try displayinfo Mode owner.display
   assert m.pitch == 4 * m.w && m.pitch % 256 == 0
   let a = try displaymap owner.display 0
   let b = try displaymap owner.display 1
   let shown = frames Shown
-  let extent = std.wgpu.Extent3D { m.w, m.h, 1 }
-  let tex = std.wgpu.device.createtexture g r.device std.wgpu.TextureDescriptor { extent, std.wgpu.FORMAT_BGRA8UNORM, std.wgpu.TEXTURE_COPY_SRC + std.wgpu.TEXTURE_RENDER_ATTACHMENT }
-  let buf = std.wgpu.device.createbuffer g r.device std.wgpu.BufferDescriptor { u64 m.pitch * u64 m.h, std.wgpu.BUFFER_COPY_DST + std.wgpu.BUFFER_MAP_READ }
+  let extent = wgpu.Extent3D { m.w, m.h, 1 }
+  let tex = wgpu.device.createtexture g r.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_COPY_SRC + wgpu.TEXTURE_RENDER_ATTACHMENT }
+  let buf = wgpu.device.createbuffer g r.device wgpu.BufferDescriptor { u64 m.pitch * u64 m.h, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   let d = depth g r m.w m.h
   eye.aspect = f32 m.w / f32 m.h
   eye.z = 6

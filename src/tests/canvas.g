@@ -3,56 +3,58 @@
 global batch std.canvas.Batch
 
 fn main = std.wgpu.runsurface { g surface =>
-  let adapter = try std.wgpu.requestadapter g
-  let device = try std.wgpu.adapter.requestdevice g adapter
-  let queue = std.wgpu.device.getqueue g device
-  var renderer = std.canvas.start g device queue std.wgpu.FORMAT_RGBA16FLOAT
+  use std.wgpu std.canvas
+  let adapter = try wgpu.requestadapter g
+  let device = try wgpu.adapter.requestdevice g adapter
+  let queue = wgpu.device.getqueue g device
+  var renderer = canvas.start g device queue wgpu.FORMAT_RGBA16FLOAT
   magnifier g renderer
   weights g renderer
   var pixel = arr 8 byte
   store pixel 0 (u64 0x3C00000000004000)
-  let red = std.canvas.picture g renderer 1 1 std.wgpu.FORMAT_RGBA16FLOAT pixel
+  let red = canvas.picture g renderer 1 1 wgpu.FORMAT_RGBA16FLOAT pixel
   store pixel 0 (u64 0x3C003C0000000000)
-  let blue = std.canvas.picture g renderer 1 1 std.wgpu.FORMAT_RGBA16FLOAT pixel
-  let target = std.wgpu.device.createtexture g device std.wgpu.TextureDescriptor { std.wgpu.Extent3D { 8, 1, 1 }, std.wgpu.FORMAT_RGBA16FLOAT, std.wgpu.TEXTURE_RENDER_ATTACHMENT + std.wgpu.TEXTURE_COPY_SRC }
+  let blue = canvas.picture g renderer 1 1 wgpu.FORMAT_RGBA16FLOAT pixel
+  let target = wgpu.device.createtexture g device wgpu.TextureDescriptor { wgpu.Extent3D { 8, 1, 1 }, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
   draw g renderer target 8 1 red.group blue.group
   if let s = surface then {
-    std.wgpu.surface.configure g s std.wgpu.SurfaceConfiguration { device = device, mode = std.wgpu.EdrLinearP3, width = g.window.width, height = g.window.height, usage = std.wgpu.TEXTURE_RENDER_ATTACHMENT + std.wgpu.TEXTURE_COPY_SRC }
-    loop { if let tick = std.wgpu.tick g then { if tick.drawable then break } else std.wgpu.wake g }
-    let drawable = std.wgpu.surface.getcurrenttexture g s
+    wgpu.surface.configure g s wgpu.SurfaceConfiguration { device = device, mode = wgpu.EdrLinearP3, width = g.window.width, height = g.window.height, usage = wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+    loop { if let tick = wgpu.tick g then { if tick.drawable then break } else wgpu.wake g }
+    let drawable = wgpu.surface.getcurrenttexture g s
     draw g renderer drawable g.window.width g.window.height red.group blue.group
-    std.wgpu.surface.present g s
+    wgpu.surface.present g s
   }
   print "canvas: samples across two submissions passed\n"
 }
 
 fn draw g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.Texture, w u32, h u32, red std.wgpu.BindGroup, blue std.wgpu.BindGroup = {
-  let view = std.wgpu.texture.createview g target
-  std.canvas.begin g renderer batch std.canvas.Screen { w, h, 2, 0 }
-  let clip = std.canvas.clipto (std.canvas.clipto std.canvas.Clip { 0, 0, int w, int h } 1 0 6 1) 2 0 4 1
-  let texel = std.canvas.Clip { 0, 0, 1, 1 }
-  for i in 0..std.canvas.INSTANCES - 2 { std.canvas.rect batch clip 2 0 1 1 0x3C003C0000000000 0 }
-  std.canvas.image batch clip 1 0 3 1 texel red 0
-  std.canvas.image batch clip 4 0 1 1 texel blue 0
-  std.canvas.part g renderer batch red view
-  std.canvas.rect batch clip 3 0 1 1 0x380000003C000000 0
-  std.canvas.image batch clip 5 0 3 1 texel red 0
-  std.canvas.part g renderer batch red view
-  let buf = std.wgpu.device.createbuffer g renderer.device std.wgpu.BufferDescriptor { 64, std.wgpu.BUFFER_COPY_DST + std.wgpu.BUFFER_MAP_READ }
-  let enc = std.wgpu.device.createcommandencoder g renderer.device
-  std.wgpu.commandencoder.copytexturetobuffer g enc std.wgpu.TexelCopyTextureInfo { texture = target } std.wgpu.TexelCopyBufferInfo { buf, 0, 256, 1 } std.wgpu.Extent3D { 8, 1, 1 }
-  let cmd = std.wgpu.commandencoder.finish g enc
-  std.wgpu.queue.submit g renderer.queue cmd
+  use std.wgpu std.canvas
+  let view = wgpu.texture.createview g target
+  canvas.begin g renderer batch canvas.Screen { w, h, 2, 0 }
+  let clip = canvas.clipto (canvas.clipto canvas.Clip { 0, 0, int w, int h } 1 0 6 1) 2 0 4 1
+  let texel = canvas.Clip { 0, 0, 1, 1 }
+  for i in 0..canvas.INSTANCES - 2 { canvas.rect batch clip 2 0 1 1 0x3C003C0000000000 0 }
+  canvas.image batch clip 1 0 3 1 texel red 0
+  canvas.image batch clip 4 0 1 1 texel blue 0
+  canvas.part g renderer batch red view
+  canvas.rect batch clip 3 0 1 1 0x380000003C000000 0
+  canvas.image batch clip 5 0 3 1 texel red 0
+  canvas.part g renderer batch red view
+  let buf = wgpu.device.createbuffer g renderer.device wgpu.BufferDescriptor { 64, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
+  let enc = wgpu.device.createcommandencoder g renderer.device
+  wgpu.commandencoder.copytexturetobuffer g enc wgpu.TexelCopyTextureInfo { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 256, 1 } wgpu.Extent3D { 8, 1, 1 }
+  let cmd = wgpu.commandencoder.finish g enc
+  wgpu.queue.submit g renderer.queue cmd
   var px = arr 64 byte
-  assert std.wgpu.buffer.mapasync g buf std.wgpu.MAP_READ 0 64 px
+  assert wgpu.buffer.mapasync g buf wgpu.MAP_READ 0 64 px
   assert load u64 px 8 == 0 && load u64 px 16 == 0x3C00000000004000
   assert load u64 px 24 == 0x3C00000038003C00 && load u64 px 32 == 0x3C003C0000000000
   assert load u64 px 40 == 0x3C00000000004000 && load u64 px 48 == 0
-  std.wgpu.buffer.unmap g buf
-  std.wgpu.buffer.release g buf
-  std.wgpu.commandbuffer.release g cmd
-  std.wgpu.commandencoder.release g enc
-  std.wgpu.textureview.release g view
+  wgpu.buffer.unmap g buf
+  wgpu.buffer.release g buf
+  wgpu.commandbuffer.release g cmd
+  wgpu.commandencoder.release g enc
+  wgpu.textureview.release g view
 }
 
 -- Sample alpha on a transparent target. Both instances use the same texture
@@ -61,45 +63,46 @@ fn draw g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.Te
 -- At 1x, ink covers (.5,22.5)..(4.5,26.5). At 1.5x it covers
 -- (17.25,33.75)..(23.25,39.75). Alpha equals overlap width times height.
 fn magnifier g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
+  use std.wgpu std.outline std.canvas std.wgpu.texture
   var path = std.ui.vector.magnifier ()
   var bytes = arr 4096 byte
-  let prepared = try std.outline.prepare path bytes 0
-  let rows = (prepared.end + std.outline.WIDTH - 1) / std.outline.WIDTH
-  let size = rows * std.outline.WIDTH * 4
-  assert std.outline.valid bytes[0..size]
-  let resource = std.canvas.picture g renderer (u32 std.outline.WIDTH) (u32 rows) std.wgpu.FORMAT_RGBA8UNORM bytes[0..size]
+  let prepared = try outline.prepare path bytes 0
+  let rows = (prepared.end + outline.WIDTH - 1) / outline.WIDTH
+  let size = rows * outline.WIDTH * 4
+  assert outline.valid bytes[0..size]
+  let resource = canvas.picture g renderer (u32 outline.WIDTH) (u32 rows) wgpu.FORMAT_RGBA8UNORM bytes[0..size]
   var duplicate = path
   for c in path.curves { push duplicate.curves c }
-  let twice = try std.outline.prepare duplicate bytes 0
-  let twiceh = (twice.end + std.outline.WIDTH - 1) / std.outline.WIDTH
-  let second = std.canvas.picture g renderer (u32 std.outline.WIDTH) (u32 twiceh) std.wgpu.FORMAT_RGBA8UNORM bytes[0..twiceh * std.outline.WIDTH * 4]
-  var square = std.outline.Path { }
-  assert std.outline.move square std.outline.Point { 0, 0 }
-  assert std.outline.line square std.outline.Point { 4, 0 }
-  assert std.outline.line square std.outline.Point { 4, 4 }
-  assert std.outline.line square std.outline.Point { 0, 4 }
-  assert std.outline.close square
-  let rect = try std.outline.prepare square bytes 0
+  let twice = try outline.prepare duplicate bytes 0
+  let twiceh = (twice.end + outline.WIDTH - 1) / outline.WIDTH
+  let second = canvas.picture g renderer (u32 outline.WIDTH) (u32 twiceh) wgpu.FORMAT_RGBA8UNORM bytes[0..twiceh * outline.WIDTH * 4]
+  var square = outline.Path { }
+  assert outline.move square outline.Point { 0, 0 }
+  assert outline.line square outline.Point { 4, 0 }
+  assert outline.line square outline.Point { 4, 4 }
+  assert outline.line square outline.Point { 0, 4 }
+  assert outline.close square
+  let rect = try outline.prepare square bytes 0
   assert rect.bounds.w == 5 && rect.bounds.h == 5
-  let shape = std.canvas.picture g renderer (u32 std.outline.WIDTH) 1 std.wgpu.FORMAT_RGBA8UNORM bytes[0..1024]
-  let extent = std.wgpu.Extent3D { 96, 64, 1 }
-  let target = std.wgpu.device.createtexture g renderer.device std.wgpu.TextureDescriptor { extent, std.wgpu.FORMAT_RGBA16FLOAT, std.wgpu.TEXTURE_RENDER_ATTACHMENT + std.wgpu.TEXTURE_COPY_SRC }
-  let view = std.wgpu.texture.createview g target
-  let clip = std.canvas.Clip { 0, 0, 96, 64 }
-  std.canvas.begin g renderer batch std.canvas.Screen { 96, 64, 2, 0 }
-  std.canvas.contour batch clip 0 0 16 16 0x3C00000000003C00 resource.group 0
-  std.canvas.contour batch clip 32 0 64 64 0x3C0000003C000000 resource.group 0
-  std.canvas.contour batch clip 16 0 16 16 0x3C00000000003C00 second.group 0
-  std.canvas.contour batch clip 0 22 5 5 0x3C003C003C003C00 shape.group 0
-  let strip = std.canvas.Clip { 0, 44, 8, 49 }
+  let shape = canvas.picture g renderer (u32 outline.WIDTH) 1 wgpu.FORMAT_RGBA8UNORM bytes[0..1024]
+  let extent = wgpu.Extent3D { 96, 64, 1 }
+  let target = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  let view = texture.createview g target
+  let clip = canvas.Clip { 0, 0, 96, 64 }
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 2, 0 }
+  canvas.contour batch clip 0 0 16 16 0x3C00000000003C00 resource.group 0
+  canvas.contour batch clip 32 0 64 64 0x3C0000003C000000 resource.group 0
+  canvas.contour batch clip 16 0 16 16 0x3C00000000003C00 second.group 0
+  canvas.contour batch clip 0 22 5 5 0x3C003C003C003C00 shape.group 0
+  let strip = canvas.Clip { 0, 44, 8, 49 }
   let origin = 0 - 3000000000
-  std.canvas.contour batch strip origin 44 4000000000 5 0x3C003C003C003C00 shape.group 0
-  std.canvas.part g renderer batch resource.group view
-  std.canvas.begin g renderer batch std.canvas.Screen { 96, 64, 3, 0 }
+  canvas.contour batch strip origin 44 4000000000 5 0x3C003C003C003C00 shape.group 0
+  canvas.part g renderer batch resource.group view
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 3, 0 }
   batch.cleared = true
-  std.canvas.contour batch clip 11 22 5 5 0x3C003C003C003C00 shape.group 0
-  std.canvas.part g renderer batch shape.group view
-  let buf = std.wgpu.device.createbuffer g renderer.device std.wgpu.BufferDescriptor { 49152, std.wgpu.BUFFER_COPY_DST + std.wgpu.BUFFER_MAP_READ }
+  canvas.contour batch clip 11 22 5 5 0x3C003C003C003C00 shape.group 0
+  canvas.part g renderer batch shape.group view
+  let buf = wgpu.device.createbuffer g renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   var pixels = arr 49152 byte
   snapshot g renderer target buf pixels
   for y in 0..2 { for x in 0..2 { alpha pixels (4 * x) (22 + 4 * y) 0x3400 } }
@@ -136,18 +139,18 @@ fn magnifier g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
   bows g renderer view
   snapshot g renderer target buf pixels
   checkbows pixels
-  std.wgpu.buffer.release g buf
-  std.wgpu.textureview.release g view
-  std.wgpu.texture.release g target
-  std.wgpu.bindgroup.release g shape.group
-  std.wgpu.textureview.release g shape.view
-  std.wgpu.texture.release g shape.texture
-  std.wgpu.bindgroup.release g second.group
-  std.wgpu.textureview.release g second.view
-  std.wgpu.texture.release g second.texture
-  std.wgpu.bindgroup.release g resource.group
-  std.wgpu.textureview.release g resource.view
-  std.wgpu.texture.release g resource.texture
+  wgpu.buffer.release g buf
+  wgpu.textureview.release g view
+  texture.release g target
+  wgpu.bindgroup.release g shape.group
+  wgpu.textureview.release g shape.view
+  texture.release g shape.texture
+  wgpu.bindgroup.release g second.group
+  wgpu.textureview.release g second.view
+  texture.release g second.texture
+  wgpu.bindgroup.release g resource.group
+  wgpu.textureview.release g resource.view
+  texture.release g resource.texture
 }
 
 -- Allow quantization of normalized points and half-float conversion.
@@ -191,55 +194,58 @@ fn sample pixels str, start int, size int, channel u64 = {
 -- offsets d=1/4,1/2,3/4 the area on one row is d*d/2; on the next it is
 -- 1-(1-d)*(1-d)/2. Each row compares whole, split, and densely split edges and their mirrors.
 fn diagonals g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, view std.wgpu.TextureView = {
-  let clip = std.canvas.Clip { 0, 0, 96, 64 }
-  var shapes = arr 18 std.canvas.Texture
-  std.canvas.begin g renderer batch std.canvas.Screen { 96, 64, 2, 0 }
+  use std.canvas std.wgpu
+  let clip = canvas.Clip { 0, 0, 96, 64 }
+  var shapes = arr 18 canvas.Texture
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 2, 0 }
   for row in 0..3 {
     let d = f32 (row + 1) * 0.25
     let mid = (8 + d) * 0.5
     for col in 0..6 {
+      use std.outline
       let flipped = col >= 3
       let left = if flipped then f32 8 else f32 0
       let right = 8 - left
-      var p = std.outline.Path { }
-      assert std.outline.move p std.outline.Point { left, 0 }
-      assert std.outline.line p std.outline.Point { right, 0 }
-      assert std.outline.line p std.outline.Point { right, d }
-      if col % 3 == 1 then assert std.outline.line p std.outline.Point { (if flipped then 8 - mid else mid), mid }
+      var p = outline.Path { }
+      assert outline.move p outline.Point { left, 0 }
+      assert outline.line p outline.Point { right, 0 }
+      assert outline.line p outline.Point { right, d }
+      if col % 3 == 1 then assert outline.line p outline.Point { (if flipped then 8 - mid else mid), mid }
       if col % 3 == 2 then {
         for i in 0..17 {
           let x = mid + 0.125 - f32 i * 0.015625
-          assert std.outline.line p std.outline.Point { (if flipped then 8 - x else x), 2 * mid - x }
+          assert outline.line p outline.Point { (if flipped then 8 - x else x), 2 * mid - x }
         }
       }
-      assert std.outline.line p std.outline.Point { (if flipped then 8 - d else d), 8 }
-      assert std.outline.line p std.outline.Point { left, 8 }
-      assert std.outline.close p
+      assert outline.line p outline.Point { (if flipped then 8 - d else d), 8 }
+      assert outline.line p outline.Point { left, 8 }
+      assert outline.close p
       var data = arr 1024 byte
-      let prepared = try std.outline.prepare p data 0
+      let prepared = try outline.prepare p data 0
       assert prepared.bounds.w == 10 && prepared.bounds.h == 10
       let i = 6 * row + col
-      shapes[i] = std.canvas.picture g renderer 256 1 std.wgpu.FORMAT_RGBA8UNORM data
-      std.canvas.contour batch clip (10 * col) (10 * row) 10 10 0x3C003C003C003C00 shapes[i].group 0
+      shapes[i] = canvas.picture g renderer 256 1 wgpu.FORMAT_RGBA8UNORM data
+      canvas.contour batch clip (10 * col) (10 * row) 10 10 0x3C003C003C003C00 shapes[i].group 0
     }
   }
-  std.canvas.part g renderer batch shapes[0].group view
+  canvas.part g renderer batch shapes[0].group view
   for t in shapes {
-    std.wgpu.bindgroup.release g t.group
-    std.wgpu.textureview.release g t.view
-    std.wgpu.texture.release g t.texture
+    wgpu.bindgroup.release g t.group
+    wgpu.textureview.release g t.view
+    wgpu.texture.release g t.texture
   }
 }
 
 fn snapshot g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.Texture, buf std.wgpu.Buffer, pixels view byte = {
-  let enc = std.wgpu.device.createcommandencoder g renderer.device
-  std.wgpu.commandencoder.copytexturetobuffer g enc std.wgpu.TexelCopyTextureInfo { texture = target } std.wgpu.TexelCopyBufferInfo { buf, 0, 768, 64 } std.wgpu.Extent3D { 96, 64, 1 }
-  let cmd = std.wgpu.commandencoder.finish g enc
-  std.wgpu.queue.submit g renderer.queue cmd
-  assert std.wgpu.buffer.mapasync g buf std.wgpu.MAP_READ 0 49152 pixels
-  std.wgpu.buffer.unmap g buf
-  std.wgpu.commandbuffer.release g cmd
-  std.wgpu.commandencoder.release g enc
+  use std.wgpu
+  let enc = wgpu.device.createcommandencoder g renderer.device
+  wgpu.commandencoder.copytexturetobuffer g enc wgpu.TexelCopyTextureInfo { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 768, 64 } wgpu.Extent3D { 96, 64, 1 }
+  let cmd = wgpu.commandencoder.finish g enc
+  wgpu.queue.submit g renderer.queue cmd
+  assert wgpu.buffer.mapasync g buf wgpu.MAP_READ 0 49152 pixels
+  wgpu.buffer.unmap g buf
+  wgpu.commandbuffer.release g cmd
+  wgpu.commandencoder.release g enc
 }
 
 -- Opposing bow-tie edges, both parameterized in ascending y. The last
@@ -248,8 +254,9 @@ fn snapshot g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgp
 type Bow = rec a std.outline.Curve, b std.outline.Curve
 
 fn bow row int -> Bow = {
-  var a = std.outline.Curve { std.outline.Point { 0, 0 }, std.outline.Point { 2, 2 }, std.outline.Point { 4, 4 } }
-  var b = std.outline.Curve { std.outline.Point { 4, 0 }, std.outline.Point { 2, 2 }, std.outline.Point { 0, 4 } }
+  use std.outline
+  var a = outline.Curve { outline.Point { 0, 0 }, outline.Point { 2, 2 }, outline.Point { 4, 4 } }
+  var b = outline.Curve { outline.Point { 4, 0 }, outline.Point { 2, 2 }, outline.Point { 0, 4 } }
   if row == 1 then {
     a.b.x = 1.5
     b.b.x = 1.5
@@ -263,58 +270,61 @@ fn bow row int -> Bow = {
     b.b.x = 1.25
   }
   if row == 4 then {
-    a.b = std.outline.Point { 0.875, 3.5 }
-    b.b = std.outline.Point { 3.25, 1.25 }
+    a.b = outline.Point { 0.875, 3.5 }
+    b.b = outline.Point { 3.25, 1.25 }
   }
   if row == 5 then {
-    a.b = std.outline.Point { 3.5, 1.25 }
+    a.b = outline.Point { 3.5, 1.25 }
     a.c.x = 3.75
     b.a.x = 0.25
-    b.b = std.outline.Point { 0.5, 2.75 }
+    b.b = outline.Point { 0.5, 2.75 }
     b.c.x = 4
   }
   if row == 6 then {
-    a.b = std.outline.Point { 3, 0 }
-    b.b = std.outline.Point { 3, 4 }
+    a.b = outline.Point { 3, 0 }
+    b.b = outline.Point { 3, 4 }
   }
   Bow { a, b }
 }
 
 fn arc path ref std.outline.Path, b std.outline.Point, c std.outline.Point, subdivide bool = {
+  use std.outline
   if subdivide then {
-    let left, right = std.outline.split std.outline.Curve { path.pen, b, c } 0.5
-    assert std.outline.quad path left.b left.c
-    assert std.outline.quad path right.b right.c
-  } else assert std.outline.quad path b c
+    let left, right = outline.split outline.Curve { path.pen, b, c } 0.5
+    assert outline.quad path left.b left.c
+    assert outline.quad path right.b right.c
+  } else assert outline.quad path b c
 }
 
 fn bows g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, view std.wgpu.TextureView = {
-  let clip = std.canvas.Clip { 0, 0, 96, 64 }
-  var shapes = arr 14 std.canvas.Texture
-  std.canvas.begin g renderer batch std.canvas.Screen { 96, 64, 2, 0 }
+  use std.canvas std.wgpu
+  let clip = canvas.Clip { 0, 0, 96, 64 }
+  var shapes = arr 14 canvas.Texture
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 2, 0 }
   for row in 0..7 {
     let edges = bow row
     for col in 0..2 {
-      var p = std.outline.Path { }
-      assert std.outline.move p edges.a.a
+      use std.outline
+      var p = outline.Path { }
+      assert outline.move p edges.a.a
       arc (ref p) edges.a.b edges.a.c (col == 1)
-      assert std.outline.line p edges.b.c
+      assert outline.line p edges.b.c
       arc (ref p) edges.b.b edges.b.a (col == 1)
-      assert std.outline.close p
+      assert outline.close p
       var data = arr 1024 byte
-      let prepared = try std.outline.prepare p data 0
-      assert prepared.bounds.w == 5 && std.outline.valid data
+      let prepared = try outline.prepare p data 0
+      assert prepared.bounds.w == 5 && outline.valid data
       if row == 0 && col == 0 then markformat data
       let i = 2 * row + col
-      shapes[i] = std.canvas.picture g renderer 256 1 std.wgpu.FORMAT_RGBA8UNORM data
-      std.canvas.contour batch clip (5 * col) (5 * row) 5 5 0x3C003C003C003C00 shapes[i].group 0
+      shapes[i] = canvas.picture g renderer 256 1 wgpu.FORMAT_RGBA8UNORM data
+      canvas.contour batch clip (5 * col) (5 * row) 5 5 0x3C003C003C003C00 shapes[i].group 0
     }
   }
-  std.canvas.part g renderer batch shapes[0].group view
+  canvas.part g renderer batch shapes[0].group view
   for t in shapes {
-    std.wgpu.bindgroup.release g t.group
-    std.wgpu.textureview.release g t.view
-    std.wgpu.texture.release g t.texture
+    wgpu.bindgroup.release g t.group
+    wgpu.textureview.release g t.view
+    wgpu.texture.release g t.texture
   }
 }
 
@@ -397,35 +407,36 @@ fn markformat data view byte = {
 -- Three frames replace every letter's older instance. Each frame's
 -- quads use only its current weight and can all be submitted together.
 fn weights g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
-  sys.desktop.gpu.scene.renderer = copy renderer
-  let extent = std.wgpu.Extent3D { 96, 64, 1 }
-  let target = std.wgpu.device.createtexture g renderer.device std.wgpu.TextureDescriptor { extent, std.wgpu.FORMAT_RGBA16FLOAT, std.wgpu.TEXTURE_RENDER_ATTACHMENT + std.wgpu.TEXTURE_COPY_SRC }
-  let view = std.wgpu.texture.createview g target
-  let batch = ref sys.desktop.gpu.batch
-  std.canvas.begin g sys.desktop.gpu.scene.renderer batch std.canvas.Screen { 96, 64, 2, 0 }
-  var row = std.scene.host.Placed { tree = std.scene.host.TreeNode { node = std.scene.Node { kind = std.scene.GlyphRun } }, clip = std.canvas.Clip { 0, 0, 96, 64 } }
-  row.tree.node = std.scene.Node { kind = std.scene.GlyphRun, w = 32, h = 64, textsize = u32 std.scene.PLACEMENT, srcw = 14, srch = u32 (std.text.variation.coord 550 + std.text.variation.ONE), color = 0x3C003C003C003C00 }
-  let id = try std.text.truetype.glyph std.text.fontbytes std.text.face 65
-  store row.tree.text 0 std.scene.Placement { u32 id, 0, 32 * 64 }
-  sys.desktop.glyphs.draw g row 0 view
+  use sys.desktop.gpu sys.desktop.glyphs std.text.variation std.wgpu std.text std.scene std.canvas
+  gpu.scene.renderer = copy renderer
+  let extent = wgpu.Extent3D { 96, 64, 1 }
+  let target = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  let view = wgpu.texture.createview g target
+  let batch = ref gpu.batch
+  canvas.begin g gpu.scene.renderer batch canvas.Screen { 96, 64, 2, 0 }
+  var row = scene.host.Placed { tree = scene.host.TreeNode { node = scene.Node { kind = scene.GlyphRun } }, clip = canvas.Clip { 0, 0, 96, 64 } }
+  row.tree.node = scene.Node { kind = scene.GlyphRun, w = 32, h = 64, textsize = u32 scene.PLACEMENT, srcw = 14, srch = u32 (variation.coord 550 + variation.ONE), color = 0x3C003C003C003C00 }
+  let id = try text.truetype.glyph text.fontbytes text.face 65
+  store row.tree.text 0 scene.Placement { u32 id, 0, 32 * 64 }
+  glyphs.draw g row 0 view
   row.x = 16
   row.tree.node.srcw = 28
-  sys.desktop.glyphs.draw g row 0 view
+  glyphs.draw g row 0 view
   assert batch.count == 2 && batch.groups[0].id != 0 && batch.groups[0].id == batch.groups[1].id
   let first = batch.groups[0].id
   row.x = 96
-  sys.desktop.glyphs.draw g row 0 view
+  glyphs.draw g row 0 view
   assert batch.count == 2
   row.x = 44
   row.tree.node.srch = 0
-  sys.desktop.glyphs.draw g row 0 view
+  glyphs.draw g row 0 view
   assert batch.count == 3 && batch.groups[2].id != first
   row.x = 68
-  row.tree.node.srch = u32 (std.text.variation.ONE * 2)
-  sys.desktop.glyphs.draw g row 0 view
+  row.tree.node.srch = u32 (variation.ONE * 2)
+  glyphs.draw g row 0 view
   assert batch.cleared && batch.count == 1
-  std.canvas.part g sys.desktop.gpu.scene.renderer batch batch.groups[0] view
-  let buf = std.wgpu.device.createbuffer g renderer.device std.wgpu.BufferDescriptor { 49152, std.wgpu.BUFFER_COPY_DST + std.wgpu.BUFFER_MAP_READ }
+  canvas.part g gpu.scene.renderer batch batch.groups[0] view
+  let buf = wgpu.device.createbuffer g renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   var px = arr 49152 byte
   snapshot g renderer target buf px
   var counts = arr 4 int
@@ -441,16 +452,16 @@ fn weights g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
   print "canvas: weight 550 at 14 and 28 reused group " first ", covered pixels " counts[0] " " counts[1] "; weights 100 and 900: " counts[2] " " counts[3] "\n"
   row.tree.node.srcw = 14
   for frame in 0..3 {
-    std.canvas.begin g sys.desktop.gpu.scene.renderer batch std.canvas.Screen { 96, 64, 2, 0 }
-    row.tree.node.srch = u32 (std.text.variation.coord (400 + frame * 100) + std.text.variation.ONE)
+    canvas.begin g gpu.scene.renderer batch canvas.Screen { 96, 64, 2, 0 }
+    row.tree.node.srch = u32 (variation.coord (400 + frame * 100) + variation.ONE)
     for j in 0..26 {
-      let letter = try std.text.truetype.glyph std.text.fontbytes std.text.face (u32 (65 + j))
+      let letter = try text.truetype.glyph text.fontbytes text.face (u32 (65 + j))
       row.x = 3 * j
-      store row.tree.text 0 std.scene.Placement { u32 letter, 0, 32 * 64 }
-      sys.desktop.glyphs.draw g row 0 view
+      store row.tree.text 0 scene.Placement { u32 letter, 0, 32 * 64 }
+      glyphs.draw g row 0 view
     }
     assert !batch.cleared && batch.count == 26
-    std.canvas.part g sys.desktop.gpu.scene.renderer batch batch.groups[0] view
+    canvas.part g gpu.scene.renderer batch batch.groups[0] view
   }
   print "canvas: A-Z at weights 400, 500 and 600 each fit in one submission\n"
 }

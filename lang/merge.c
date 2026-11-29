@@ -783,7 +783,7 @@ static int rebound(struct graph* g, const uint8_t roots[3][32]) {
             if (me->kind != GE_DEF) {
                 continue;
             }
-            fmt_one(u, e, FMT_FULL);
+            fmt_one(u, e, FMT_STORED);
             if (u->out_overflow) {
                 out_printf(
                     g->err, "lang: a definition's rendering is more than %u bytes\n", OUT_MAX);

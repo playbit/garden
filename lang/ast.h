@@ -58,7 +58,7 @@ enum node_kind {
     N_DEC,
     N_STR,
     N_BOOL,
-    N_NAME,   /* tok = a lower or upper word, a = its qualifier */
+    N_NAME,   /* tok = name, a = qualifier; d on its head expands an unresolved alias */
     N_MULTI,  /* a = values: "a, b", the two results of a fn, where a statement
                  is (lang.md 2, "Definitions") */
     N_FIELD,  /* a = base, tok = field name */
@@ -67,7 +67,7 @@ enum node_kind {
     N_CALL,   /* a = head, b = arguments; no arguments is the call "f ()" */
     N_CONS,   /* tok = type name, a = fields: expressions or N_NAMED, b = its qualifier */
     N_NAMED,  /* tok = field name, a = value */
-    N_BLOCK,  /* a = parameters (N_NAME) of a function value, b = statements */
+    N_BLOCK,  /* a = parameters (N_NAME), b = statements, c = use declarations */
     N_UNARY,  /* tok = - or !, a = operand */
     N_BINARY, /* tok = operator, a = left, b = right */
     N_PREFIX, /* tok = try ref copy go spawn, a = operand, b = spawn binding names */
@@ -90,11 +90,14 @@ enum node_kind {
     N_RETURN, /* a = value or 0, b = the N_NAME after from, or 0 */
     N_BREAK,
     N_CONTINUE,
-    N_ASSERT, /* a = condition */
-    N_PANIC,  /* a = message */
+    N_ASSERT,  /* a = condition */
+    N_PANIC,   /* a = message */
+    N_USE,     /* a = namespace paths, in binding order */
+    N_NS_PATH, /* tok = last word, a = qualifier */
     N_KIND_COUNT
 };
 
+#define NF_BLOCK_IT   4u /* N_BLOCK: a unary callback binds the implicit parameter */
 #define NF_RAW        1u /* N_FN: a raw fn */
 #define NF_DEPRECATED 2u /* N_PARAM of a rec or variant: a field read and never written */
 
@@ -105,7 +108,8 @@ struct node {
     uint32_t a;
     uint32_t b;
     uint32_t c;
-    uint32_t d;
+    uint32_t d; /* on a block or local binding, the previous visible binding node;
+                   other node kinds use it as described above */
     uint32_t next;
 };
 
@@ -113,6 +117,7 @@ struct node {
  * fewer nodes than it has tokens. Decision: a source tree is one unit for
  * now, so these bound the tree; they were one file's. */
 #define SRC_MAX         (2u << 20)
+#define EDIT_BYTES_MAX  (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
 #define AST_NODES_MAX   LEX_TOKENS_MAX
 #define OUT_MAX         (4u * SRC_MAX) /* the rendering adds spaces, never much */
 #define PARSE_DEPTH_MAX 64u            /* nested expressions, blocks and types */
@@ -172,6 +177,7 @@ struct unit {
     struct out*  err;
     char*        src;
     uint32_t     src_len;
+    uint32_t     quote_bytes; /* editable identifier delimiters, outside SRC_MAX */
     struct tok*  toks;
     uint32_t     tok_count;
     struct node* nodes;
@@ -216,9 +222,12 @@ struct unit {
 uint32_t parse(struct unit* u);
 int      tok_u64(const struct unit* u, uint32_t tok, uint64_t* v);
 
+/* Advance the statement or use list, whichever comes first in the source.
+ * Only resolution and formatting need both. The executable passes use N_BLOCK.b. */
+uint32_t block_next_item(const struct unit* u, uint32_t* statements, uint32_t* uses);
+
 /* A chain of lower names, "a" or "a.b.c" as an N_NAME under N_FIELDs, turned
- * in place into a qualifier: a list of N_NAME. 0 when chain is not one, or
- * names more than NS_DEPTH_MAX namespaces. */
+ * in place into a qualifier: a list of N_NAME. 0 when chain is not one. */
 uint32_t chain_qualifier(struct unit* u, uint32_t chain);
 
 /* How a reference to a definition is written: as the text has it, in the
@@ -226,7 +235,12 @@ uint32_t chain_qualifier(struct unit* u, uint32_t chain);
  * shorter does, or as "@" and the full name (docs/lang.md 2). The last two
  * need lang/resolve.c's tables. A full name of nothing is written as the
  * text has it in every form. */
-enum fmt_form { FMT_WRITTEN, FMT_SHORT, FMT_FULL };
+enum fmt_form {
+    FMT_WRITTEN,
+    FMT_SHORT,
+    FMT_FULL,
+    FMT_STORED, /* full, with pre-keyword identifiers in their original hash spelling */
+};
 
 /* Renders one file canonically into u->out, from its start (lang.md 2,
  * "Syntax"), its entries in the order written: a text's definitions one
@@ -307,6 +321,8 @@ char* tree_room(struct unit* u, uint32_t* room);
  * appended to the unit's. path names it in the unit's list of files and in
  * messages. Returns its files[] entry, or NULL, said. */
 struct file* tree_file(struct unit* u, uint32_t ns, const char* path, uint32_t len);
+/* Lex the next file's bytes in unit.src, including when rebuilding canonical build files. */
+int tree_lex(struct unit* u, struct file* file, uint32_t len);
 /* The child of ns named s, 0 for none. */
 uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len);
 /* "tests.clicker" for a namespace, "" for the root; returns buf. */

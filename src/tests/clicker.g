@@ -18,31 +18,32 @@
 const APP App = App { name = "Clicker", about = "Twelve rects that turn on and off at a click", main = prog main }
 
 fn main = {
-  let ring = try memcreate std.scene.RING_SIZE
+  use std.scene
+  let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
-  store bytes 0 std.scene.Ring { magic = std.scene.RING_MAGIC, size = u32 std.scene.RING_SIZE }
-  let out, inbox = endpoint std.scene.Msg
-  try sendraw out (encode std.scene.Up { kind = std.scene.MsgRing, tag = 1 }) (Some ring)
-  try send out (encode std.scene.Up { kind = std.scene.MsgInfo })
+  store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
+  let out, inbox = endpoint scene.Msg
+  try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
+  try send out (encode scene.Up { kind = scene.MsgInfo })
   let reply = try recv inbox
-  let info = try decode std.scene.Info reply
-  if info.kind != std.scene.MsgInfo then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n"
-  font = std.scene.sendfont (clone out)
-  std.scene.put bytes std.scene.Node { id = BACKGROUND_ID, kind = std.scene.Rect, w = info.w, h = info.h, color = BACKGROUND } ""
+  let info = try decode scene.Info reply
+  if info.kind != scene.MsgInfo then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n"
+  font = scene.sendfont (clone out)
+  scene.put bytes scene.Node { id = BACKGROUND_ID, kind = scene.Rect, w = info.w, h = info.h, color = BACKGROUND } ""
   for i in 0..RECTS { rect bytes i }
   line bytes 0 0
   if info.period == 0 then panic "clicker: FAILED: a period of zero\n"
   let frames = int ((4000000000 + info.period / 2) / info.period)
   for f in 0..frames {
-    try send out (encode std.scene.Up { kind = std.scene.MsgPresent })
+    try send out (encode scene.Up { kind = scene.MsgPresent })
     loop {
       let m = try recv inbox
-      if let kind = std.scene.kind m then {
-        if kind == std.scene.MsgFrame then {
-          std.scene.tail = int (try decode std.scene.Frame m).tail
+      if let kind = scene.kind m then {
+        if kind == scene.MsgFrame then {
+          scene.tail = int (try decode scene.Frame m).tail
           break
         }
-        if kind == std.scene.MsgPointer then pointer bytes (try decode std.scene.Pointer m) else if kind == std.scene.MsgKey then key (try decode std.scene.Key m) else if kind == std.scene.MsgRefused then panic "clicker: FAILED: the compositor refused something\n"
+        if kind == scene.MsgPointer then pointer bytes (try decode scene.Pointer m) else if kind == scene.MsgKey then key (try decode scene.Key m) else if kind == scene.MsgRefused then panic "clicker: FAILED: the compositor refused something\n"
       }
     }
   }
@@ -72,13 +73,14 @@ global keys int
 global first u64
 
 fn pointer ring view byte, p std.scene.Pointer = {
+  use std.scene
   if pointers == 0 then first = p.time
   pointers = pointers + 1
   print CLICKER "pointer " (what p.what) " node " p.node " at " p.x "," p.y
-  if p.what == std.scene.PointerDown || p.what == std.scene.PointerUp then print " button " p.button
-  if p.what == std.scene.PointerWheel then print " units " p.value
+  if p.what == scene.PointerDown || p.what == scene.PointerUp then print " button " p.button
+  if p.what == scene.PointerWheel then print " units " p.value
   print ", t " (p.time / 1000000) " ms\n"
-  if p.what == std.scene.PointerDown && p.button == std.scene.BUTTON_LEFT && p.node >= FIRST_RECT && p.node < FIRST_RECT + u32 RECTS then {
+  if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT && p.node >= FIRST_RECT && p.node < FIRST_RECT + u32 RECTS then {
     let i = int (p.node - FIRST_RECT)
     on[i] = !on[i]
     rect ring i

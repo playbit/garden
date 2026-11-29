@@ -73,138 +73,141 @@ type Rgba = rec
 fn main = std.wgpu.run { g => test g }
 
 fn test g ref std.wgpu.Gpu = {
+  use std.wgpu std.wgpu.device
   let freq = hz ()
   if freq == 0 then fail "CNTFRQ_EL0 is zero"
   let t0 = ticks ()
-  let adapter = try std.wgpu.requestadapter g
-  let dev = try std.wgpu.adapter.requestdevice g adapter
+  let adapter = try wgpu.requestadapter g
+  let dev = try wgpu.adapter.requestdevice g adapter
   print "wgputest: an adapter and a device over the wire in " (ms (ticks () - t0) freq) " ms\n"
-  let nothing = adapter.backend == std.wgpu.BACKEND_NULL
+  let nothing = adapter.backend == wgpu.BACKEND_NULL
   if nothing then print "wgputest: on Dawn's Null backend, which runs nothing and keeps no contents: what comes back is not checked\n"
-  let queue = std.wgpu.device.getqueue g dev
+  let queue = device.getqueue g dev
   squares g dev queue nothing freq
   triangle g dev queue nothing freq
   quads g dev queue nothing freq
   broken g dev queue
-  std.wgpu.queue.release g queue
-  std.wgpu.device.destroy g dev
-  std.wgpu.device.lost g dev
+  wgpu.queue.release g queue
+  device.destroy g dev
+  device.lost g dev
   var lost = false
   var more = true
   while more {
     select {
       recv g.events e => match e {
-        std.wgpu.Lost d r m => {
-          if lost || d.id != dev.id || r != std.wgpu.LOST_DESTROYED then unexpected e
+        wgpu.Lost d r m => {
+          if lost || d.id != dev.id || r != wgpu.LOST_DESTROYED then unexpected e
           print "wgputest: the device destroyed and lost: " m "\n"
           lost = true
         }
-        std.wgpu.Error d k m => unexpected e
+        wgpu.Error d k m => unexpected e
       }
       default => { more = false }
     }
   }
   if !lost then fail "the device's loss is not on its events"
-  std.wgpu.device.release g dev
-  std.wgpu.adapter.release g adapter
+  device.release g dev
+  wgpu.adapter.release g adapter
   print "wgputest: ok\n"
 }
 
 -- The compute job.
 fn squares g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothing bool, freq int = {
+  use std.wgpu std.wgpu.device std.wgpu.computepass std.wgpu.buffer
   let t = ticks ()
   let bytes = u64 (COUNT * 4)
-  let module = std.wgpu.device.createshadermodule g dev SQUARE
-  let pipeline = std.wgpu.device.createcomputepipeline g dev module "main"
-  let storage = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { bytes, std.wgpu.BUFFER_STORAGE + std.wgpu.BUFFER_COPY_SRC + std.wgpu.BUFFER_COPY_DST }
-  let readback = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { bytes, std.wgpu.BUFFER_MAP_READ + std.wgpu.BUFFER_COPY_DST }
+  let module = device.createshadermodule g dev SQUARE
+  let pipeline = device.createcomputepipeline g dev module "main"
+  let storage = device.createbuffer g dev wgpu.BufferDescriptor { bytes, wgpu.BUFFER_STORAGE + wgpu.BUFFER_COPY_SRC + wgpu.BUFFER_COPY_DST }
+  let readback = device.createbuffer g dev wgpu.BufferDescriptor { bytes, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST }
   let inmem = try memcreate (COUNT * 4)
   let numbers = try map inmem
   for i in 0..COUNT { store numbers (i * 4) (u32 i) }
-  std.wgpu.queue.writebuffer g queue storage 0 numbers[0..12]
-  std.wgpu.queue.writebuffer g queue storage 12 numbers[12..COUNT * 4]
-  let layout = std.wgpu.computepipeline.getbindgrouplayout g pipeline 0
-  var entries = arr 1 std.wgpu.BindGroupEntry
-  entries[0] = std.wgpu.BindGroupEntry { binding = 0, buffer = storage, size = bytes }
-  let group = std.wgpu.device.createbindgroup g dev layout entries[0..1]
-  let encoder = std.wgpu.device.createcommandencoder g dev
-  let pass = std.wgpu.commandencoder.begincomputepass g encoder
-  std.wgpu.computepass.setpipeline g pass pipeline
-  std.wgpu.computepass.setbindgroup g pass 0 group
-  std.wgpu.computepass.dispatchworkgroups g pass (u32 (COUNT / 64)) 1 1
-  std.wgpu.computepass.end g pass
-  std.wgpu.commandencoder.copybuffertobuffer g encoder storage 0 readback 0 bytes
-  let commands = std.wgpu.commandencoder.finish g encoder
-  std.wgpu.queue.submit g queue commands
+  wgpu.queue.writebuffer g queue storage 0 numbers[0..12]
+  wgpu.queue.writebuffer g queue storage 12 numbers[12..COUNT * 4]
+  let layout = wgpu.computepipeline.getbindgrouplayout g pipeline 0
+  var entries = arr 1 wgpu.BindGroupEntry
+  entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = storage, size = bytes }
+  let group = device.createbindgroup g dev layout entries[0..1]
+  let encoder = device.createcommandencoder g dev
+  let pass = wgpu.commandencoder.begincomputepass g encoder
+  computepass.setpipeline g pass pipeline
+  computepass.setbindgroup g pass 0 group
+  computepass.dispatchworkgroups g pass (u32 (COUNT / 64)) 1 1
+  computepass.end g pass
+  wgpu.commandencoder.copybuffertobuffer g encoder storage 0 readback 0 bytes
+  let commands = wgpu.commandencoder.finish g encoder
+  wgpu.queue.submit g queue commands
   let outmem = try memcreate (COUNT * 4)
   let out = try map outmem
-  if !std.wgpu.buffer.mapasync g readback std.wgpu.MAP_READ 0 bytes out then fail "the readback buffer was not mapped"
+  if !buffer.mapasync g readback wgpu.MAP_READ 0 bytes out then fail "the readback buffer was not mapped"
   var wrong = 0
   for i in 0..COUNT { if int (load u32 out (i * 4)) != i * i % 4294967296 then wrong = wrong + 1 }
-  std.wgpu.buffer.unmap g readback
+  buffer.unmap g readback
   print "wgputest: " COUNT " numbers written, squared by a compute shader compiled now, and read back in " (ms (ticks () - t) freq) " ms: "
   if nothing then print "not checked\n" else if wrong == 0 then print "every one right\n" else print wrong " WRONG\n"
-  std.wgpu.commandbuffer.release g commands
-  std.wgpu.computepass.release g pass
-  std.wgpu.commandencoder.release g encoder
-  std.wgpu.bindgroup.release g group
-  std.wgpu.bindgrouplayout.release g layout
-  std.wgpu.buffer.release g readback
-  std.wgpu.buffer.release g storage
-  std.wgpu.computepipeline.release g pipeline
-  std.wgpu.shadermodule.release g module
-  if !std.wgpu.queue.onsubmittedworkdone g queue then fail "the work done after the compute job"
+  wgpu.commandbuffer.release g commands
+  computepass.release g pass
+  wgpu.commandencoder.release g encoder
+  wgpu.bindgroup.release g group
+  wgpu.bindgrouplayout.release g layout
+  buffer.release g readback
+  buffer.release g storage
+  wgpu.computepipeline.release g pipeline
+  wgpu.shadermodule.release g module
+  if !wgpu.queue.onsubmittedworkdone g queue then fail "the work done after the compute job"
   quiet g
   if !nothing && wrong != 0 then exit 1
 }
 
 -- The render job.
 fn triangle g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothing bool, freq int = {
+  use std.wgpu std.wgpu.device std.wgpu.renderpass std.wgpu.buffer
   let t = ticks ()
-  let module = std.wgpu.device.createshadermodule g dev TRIANGLE
-  var entries = arr 1 std.wgpu.BindGroupLayoutEntry
-  entries[0] = std.wgpu.BindGroupLayoutEntry { 0, std.wgpu.STAGE_FRAGMENT, std.wgpu.BINDING_UNIFORM }
-  let layout = std.wgpu.device.createbindgrouplayout g dev entries[0..1]
-  var layouts = arr 1 std.wgpu.BindGroupLayout
+  let module = device.createshadermodule g dev TRIANGLE
+  var entries = arr 1 wgpu.BindGroupLayoutEntry
+  entries[0] = wgpu.BindGroupLayoutEntry { 0, wgpu.STAGE_FRAGMENT, wgpu.BINDING_UNIFORM }
+  let layout = device.createbindgrouplayout g dev entries[0..1]
+  var layouts = arr 1 wgpu.BindGroupLayout
   layouts[0] = layout
-  let plan = std.wgpu.device.createpipelinelayout g dev layouts[0..1]
-  var buffers = arr 1 std.wgpu.VertexBufferLayout
-  buffers[0] = std.wgpu.VertexBufferLayout { 8, std.wgpu.STEP_VERTEX, 1 }
-  var attributes = arr 1 std.wgpu.VertexAttribute
-  attributes[0] = std.wgpu.VertexAttribute { std.wgpu.VERTEX_FLOAT32X2, 0, 0 }
-  var targets = arr 1 std.wgpu.ColorTargetState
-  targets[0] = std.wgpu.ColorTargetState { format = std.wgpu.FORMAT_RGBA8UNORM, writemask = std.wgpu.COLOR_WRITE_ALL }
-  let desc = std.wgpu.RenderPipelineDescriptor { layout = plan, vertex = module, fragment = module, topology = std.wgpu.TOPOLOGY_TRIANGLE_LIST }
-  let pipeline = std.wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..1] attributes[0..1] "fs" targets[0..1]
-  let same = std.wgpu.renderpipeline.getbindgrouplayout g pipeline 0
-  let size = std.wgpu.Extent3D { u32 SIDE, u32 SIDE, 1 }
-  let texture = std.wgpu.device.createtexture g dev std.wgpu.TextureDescriptor { size, std.wgpu.FORMAT_RGBA8UNORM, std.wgpu.TEXTURE_RENDER_ATTACHMENT + std.wgpu.TEXTURE_COPY_SRC }
-  let view = std.wgpu.texture.createview g texture
-  let vertices = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { 24, std.wgpu.BUFFER_VERTEX + std.wgpu.BUFFER_COPY_DST }
-  let color = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { 16, std.wgpu.BUFFER_UNIFORM + std.wgpu.BUFFER_COPY_DST }
-  let readback = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { u64 PIXELS, std.wgpu.BUFFER_MAP_READ + std.wgpu.BUFFER_COPY_DST }
-  std.wgpu.queue.writebuffer g queue vertices 0 (encode Corners { -0.5, -0.5, 0.5, -0.5, 0.0, 0.5 })
-  std.wgpu.queue.writebuffer g queue color 0 (encode Rgba { 1.0, 0.4, 0.2, 1.0 })
-  var groupentries = arr 1 std.wgpu.BindGroupEntry
-  groupentries[0] = std.wgpu.BindGroupEntry { binding = 0, buffer = color, size = 16 }
-  let group = std.wgpu.device.createbindgroup g dev layout groupentries[0..1]
-  let encoder = std.wgpu.device.createcommandencoder g dev
-  var attachments = arr 1 std.wgpu.RenderPassColorAttachment
-  attachments[0] = std.wgpu.RenderPassColorAttachment { view, std.wgpu.Color { 0.0, 0.0, 0.0, 1.0 }, std.wgpu.LOAD_CLEAR, std.wgpu.STORE_STORE }
-  let pass = std.wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  std.wgpu.renderpass.setpipeline g pass pipeline
-  std.wgpu.renderpass.setbindgroup g pass 0 group
-  std.wgpu.renderpass.setvertexbuffer g pass 0 vertices 0 std.wgpu.WHOLE_SIZE
-  std.wgpu.renderpass.draw g pass 3 1 0 0
-  std.wgpu.renderpass.end g pass
-  let source = std.wgpu.TexelCopyTextureInfo { texture, 0, std.wgpu.Origin3D { 0, 0, 0 } }
-  let destination = std.wgpu.TexelCopyBufferInfo { readback, 0, u32 (SIDE * 4), u32 SIDE }
-  std.wgpu.commandencoder.copytexturetobuffer g encoder source destination size
-  let commands = std.wgpu.commandencoder.finish g encoder
-  std.wgpu.queue.submit g queue commands
+  let plan = device.createpipelinelayout g dev layouts[0..1]
+  var buffers = arr 1 wgpu.VertexBufferLayout
+  buffers[0] = wgpu.VertexBufferLayout { 8, wgpu.STEP_VERTEX, 1 }
+  var attributes = arr 1 wgpu.VertexAttribute
+  attributes[0] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X2, 0, 0 }
+  var targets = arr 1 wgpu.ColorTargetState
+  targets[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_RGBA8UNORM, writemask = wgpu.COLOR_WRITE_ALL }
+  let desc = wgpu.RenderPipelineDescriptor { layout = plan, vertex = module, fragment = module, topology = wgpu.TOPOLOGY_TRIANGLE_LIST }
+  let pipeline = device.createrenderpipeline g dev desc "vs" buffers[0..1] attributes[0..1] "fs" targets[0..1]
+  let same = wgpu.renderpipeline.getbindgrouplayout g pipeline 0
+  let size = wgpu.Extent3D { u32 SIDE, u32 SIDE, 1 }
+  let texture = device.createtexture g dev wgpu.TextureDescriptor { size, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  let view = wgpu.texture.createview g texture
+  let vertices = device.createbuffer g dev wgpu.BufferDescriptor { 24, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST }
+  let color = device.createbuffer g dev wgpu.BufferDescriptor { 16, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
+  let readback = device.createbuffer g dev wgpu.BufferDescriptor { u64 PIXELS, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST }
+  wgpu.queue.writebuffer g queue vertices 0 (encode Corners { -0.5, -0.5, 0.5, -0.5, 0.0, 0.5 })
+  wgpu.queue.writebuffer g queue color 0 (encode Rgba { 1.0, 0.4, 0.2, 1.0 })
+  var groupentries = arr 1 wgpu.BindGroupEntry
+  groupentries[0] = wgpu.BindGroupEntry { binding = 0, buffer = color, size = 16 }
+  let group = device.createbindgroup g dev layout groupentries[0..1]
+  let encoder = device.createcommandencoder g dev
+  var attachments = arr 1 wgpu.RenderPassColorAttachment
+  attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 1.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
+  let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
+  renderpass.setpipeline g pass pipeline
+  renderpass.setbindgroup g pass 0 group
+  renderpass.setvertexbuffer g pass 0 vertices 0 wgpu.WHOLE_SIZE
+  renderpass.draw g pass 3 1 0 0
+  renderpass.end g pass
+  let source = wgpu.TexelCopyTextureInfo { texture, 0, wgpu.Origin3D { 0, 0, 0 } }
+  let destination = wgpu.TexelCopyBufferInfo { readback, 0, u32 (SIDE * 4), u32 SIDE }
+  wgpu.commandencoder.copytexturetobuffer g encoder source destination size
+  let commands = wgpu.commandencoder.finish g encoder
+  wgpu.queue.submit g queue commands
   var pixels = arr PIXELS byte
-  if !std.wgpu.buffer.mapasync g readback std.wgpu.MAP_READ 0 (u64 PIXELS) pixels[0..PIXELS] then fail "the triangle's readback buffer was not mapped"
-  std.wgpu.buffer.unmap g readback
+  if !buffer.mapasync g readback wgpu.MAP_READ 0 (u64 PIXELS) pixels[0..PIXELS] then fail "the triangle's readback buffer was not mapped"
+  buffer.unmap g readback
   var drawn = 0
   var other = 0
   for i in 0..PIXELS / 4 {
@@ -214,21 +217,21 @@ fn triangle g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothi
   let hash = sha256 pixels[0..PIXELS]
   print "wgputest: a triangle drawn into a texture of " SIDE " by " SIDE ", copied and read back in " (ms (ticks () - t) freq) " ms: "
   if nothing then print "not checked\n" else print drawn " pixels the triangle's and " (if other == 0 then "the rest cleared" else "SOME NEITHER") ", SHA-256 " (hex hash) "\n"
-  std.wgpu.commandbuffer.release g commands
-  std.wgpu.renderpass.release g pass
-  std.wgpu.commandencoder.release g encoder
-  std.wgpu.bindgroup.release g group
-  std.wgpu.buffer.release g readback
-  std.wgpu.buffer.release g color
-  std.wgpu.buffer.release g vertices
-  std.wgpu.textureview.release g view
-  std.wgpu.texture.release g texture
-  std.wgpu.bindgrouplayout.release g same
-  std.wgpu.renderpipeline.release g pipeline
-  std.wgpu.pipelinelayout.release g plan
-  std.wgpu.bindgrouplayout.release g layout
-  std.wgpu.shadermodule.release g module
-  if !std.wgpu.queue.onsubmittedworkdone g queue then fail "the work done after the render job"
+  wgpu.commandbuffer.release g commands
+  renderpass.release g pass
+  wgpu.commandencoder.release g encoder
+  wgpu.bindgroup.release g group
+  buffer.release g readback
+  buffer.release g color
+  buffer.release g vertices
+  wgpu.textureview.release g view
+  wgpu.texture.release g texture
+  wgpu.bindgrouplayout.release g same
+  wgpu.renderpipeline.release g pipeline
+  wgpu.pipelinelayout.release g plan
+  wgpu.bindgrouplayout.release g layout
+  wgpu.shadermodule.release g module
+  if !wgpu.queue.onsubmittedworkdone g queue then fail "the work done after the render job"
   quiet g
   if !nothing && (drawn == 0 || other != 0) then exit 1
 }
@@ -259,54 +262,55 @@ type Quad = rec
 -- the red, the blue over the red or the blue over the black the target
 -- was cleared to, by the quarter it is in.
 fn quads g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothing bool, freq int = {
+  use std.wgpu std.wgpu.device std.wgpu.renderpass std.wgpu.buffer
   let t = ticks ()
-  let module = std.wgpu.device.createshadermodule g dev QUADS
-  var buffers = arr 1 std.wgpu.VertexBufferLayout
-  buffers[0] = std.wgpu.VertexBufferLayout { 24, std.wgpu.STEP_INSTANCE, 2 }
-  var attributes = arr 2 std.wgpu.VertexAttribute
-  attributes[0] = std.wgpu.VertexAttribute { std.wgpu.VERTEX_SINT32X4, 0, 0 }
-  attributes[1] = std.wgpu.VertexAttribute { std.wgpu.VERTEX_UINT32X2, 16, 1 }
-  let over = std.wgpu.BlendComponent { std.wgpu.BLENDOP_ADD, std.wgpu.BLEND_ONE, std.wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
-  var targets = arr 1 std.wgpu.ColorTargetState
-  targets[0] = std.wgpu.ColorTargetState { std.wgpu.FORMAT_RGBA8UNORM, std.wgpu.COLOR_WRITE_ALL, std.wgpu.BlendState { over, over } }
-  let desc = std.wgpu.RenderPipelineDescriptor { vertex = module, fragment = module }
-  let pipeline = std.wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..1] attributes[0..2] "fs" targets[0..1]
-  let layout = std.wgpu.renderpipeline.getbindgrouplayout g pipeline 0
-  let image = std.wgpu.device.createtexture g dev std.wgpu.TextureDescriptor { std.wgpu.Extent3D { 2, 1, 1 }, std.wgpu.FORMAT_RGBA8UINT, std.wgpu.TEXTURE_TEXTURE_BINDING + std.wgpu.TEXTURE_COPY_DST }
+  let module = device.createshadermodule g dev QUADS
+  var buffers = arr 1 wgpu.VertexBufferLayout
+  buffers[0] = wgpu.VertexBufferLayout { 24, wgpu.STEP_INSTANCE, 2 }
+  var attributes = arr 2 wgpu.VertexAttribute
+  attributes[0] = wgpu.VertexAttribute { wgpu.VERTEX_SINT32X4, 0, 0 }
+  attributes[1] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X2, 16, 1 }
+  let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
+  var targets = arr 1 wgpu.ColorTargetState
+  targets[0] = wgpu.ColorTargetState { wgpu.FORMAT_RGBA8UNORM, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } }
+  let desc = wgpu.RenderPipelineDescriptor { vertex = module, fragment = module }
+  let pipeline = device.createrenderpipeline g dev desc "vs" buffers[0..1] attributes[0..2] "fs" targets[0..1]
+  let layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0
+  let image = device.createtexture g dev wgpu.TextureDescriptor { wgpu.Extent3D { 2, 1, 1 }, wgpu.FORMAT_RGBA8UINT, wgpu.TEXTURE_TEXTURE_BINDING + wgpu.TEXTURE_COPY_DST }
   var texels = arr 8 byte
   texels[0] = 255
   texels[3] = 255
   texels[6] = 128
   texels[7] = 128
-  std.wgpu.queue.writetexture g queue std.wgpu.TexelCopyTextureInfo { texture = image } texels[0..8] std.wgpu.TexelCopyBufferLayout { 0, 8 } std.wgpu.Extent3D { 2, 1, 1 }
-  let imageview = std.wgpu.texture.createview g image
-  var entries = arr 1 std.wgpu.BindGroupEntry
-  entries[0] = std.wgpu.BindGroupEntry { binding = 0, textureview = imageview }
-  let group = std.wgpu.device.createbindgroup g dev layout entries[0..1]
-  let size = std.wgpu.Extent3D { u32 SIDE, u32 SIDE, 1 }
-  let texture = std.wgpu.device.createtexture g dev std.wgpu.TextureDescriptor { size, std.wgpu.FORMAT_RGBA8UNORM, std.wgpu.TEXTURE_RENDER_ATTACHMENT + std.wgpu.TEXTURE_COPY_SRC }
-  let view = std.wgpu.texture.createview g texture
-  let instances = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { 48, std.wgpu.BUFFER_VERTEX + std.wgpu.BUFFER_COPY_DST }
-  let readback = std.wgpu.device.createbuffer g dev std.wgpu.BufferDescriptor { u64 PIXELS, std.wgpu.BUFFER_MAP_READ + std.wgpu.BUFFER_COPY_DST }
-  std.wgpu.queue.writebuffer g queue instances 0 (encode Quad { 0, 0, 48, 64, 0, 0 })
-  std.wgpu.queue.writebuffer g queue instances 24 (encode Quad { 16, 0, 64, 64, 1, 0 })
-  let encoder = std.wgpu.device.createcommandencoder g dev
-  var attachments = arr 1 std.wgpu.RenderPassColorAttachment
-  attachments[0] = std.wgpu.RenderPassColorAttachment { view, std.wgpu.Color { 0.0, 0.0, 0.0, 1.0 }, std.wgpu.LOAD_CLEAR, std.wgpu.STORE_STORE }
-  let pass = std.wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  std.wgpu.renderpass.setpipeline g pass pipeline
-  std.wgpu.renderpass.setbindgroup g pass 0 group
-  std.wgpu.renderpass.setvertexbuffer g pass 0 instances 0 std.wgpu.WHOLE_SIZE
-  std.wgpu.renderpass.draw g pass 6 2 0 0
-  std.wgpu.renderpass.end g pass
-  let source = std.wgpu.TexelCopyTextureInfo { texture, 0, std.wgpu.Origin3D { 0, 0, 0 } }
-  let destination = std.wgpu.TexelCopyBufferInfo { readback, 0, u32 (SIDE * 4), u32 SIDE }
-  std.wgpu.commandencoder.copytexturetobuffer g encoder source destination size
-  let commands = std.wgpu.commandencoder.finish g encoder
-  std.wgpu.queue.submit g queue commands
+  wgpu.queue.writetexture g queue wgpu.TexelCopyTextureInfo { texture = image } texels[0..8] wgpu.TexelCopyBufferLayout { 0, 8 } wgpu.Extent3D { 2, 1, 1 }
+  let imageview = wgpu.texture.createview g image
+  var entries = arr 1 wgpu.BindGroupEntry
+  entries[0] = wgpu.BindGroupEntry { binding = 0, textureview = imageview }
+  let group = device.createbindgroup g dev layout entries[0..1]
+  let size = wgpu.Extent3D { u32 SIDE, u32 SIDE, 1 }
+  let texture = device.createtexture g dev wgpu.TextureDescriptor { size, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  let view = wgpu.texture.createview g texture
+  let instances = device.createbuffer g dev wgpu.BufferDescriptor { 48, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST }
+  let readback = device.createbuffer g dev wgpu.BufferDescriptor { u64 PIXELS, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST }
+  wgpu.queue.writebuffer g queue instances 0 (encode Quad { 0, 0, 48, 64, 0, 0 })
+  wgpu.queue.writebuffer g queue instances 24 (encode Quad { 16, 0, 64, 64, 1, 0 })
+  let encoder = device.createcommandencoder g dev
+  var attachments = arr 1 wgpu.RenderPassColorAttachment
+  attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 1.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
+  let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
+  renderpass.setpipeline g pass pipeline
+  renderpass.setbindgroup g pass 0 group
+  renderpass.setvertexbuffer g pass 0 instances 0 wgpu.WHOLE_SIZE
+  renderpass.draw g pass 6 2 0 0
+  renderpass.end g pass
+  let source = wgpu.TexelCopyTextureInfo { texture, 0, wgpu.Origin3D { 0, 0, 0 } }
+  let destination = wgpu.TexelCopyBufferInfo { readback, 0, u32 (SIDE * 4), u32 SIDE }
+  wgpu.commandencoder.copytexturetobuffer g encoder source destination size
+  let commands = wgpu.commandencoder.finish g encoder
+  wgpu.queue.submit g queue commands
   var pixels = arr PIXELS byte
-  if !std.wgpu.buffer.mapasync g readback std.wgpu.MAP_READ 0 (u64 PIXELS) pixels[0..PIXELS] then fail "the quads' readback buffer was not mapped"
-  std.wgpu.buffer.unmap g readback
+  if !buffer.mapasync g readback wgpu.MAP_READ 0 (u64 PIXELS) pixels[0..PIXELS] then fail "the quads' readback buffer was not mapped"
+  buffer.unmap g readback
   var wrong = 0
   for i in 0..PIXELS / 4 {
     let x = i % SIDE
@@ -315,20 +319,20 @@ fn quads g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothing 
   }
   print "wgputest: two quads in the colors of a texture written here, one blended over the other, read back in " (ms (ticks () - t) freq) " ms: "
   if nothing then print "not checked\n" else if wrong == 0 then print "every pixel right\n" else print wrong " WRONG\n"
-  std.wgpu.commandbuffer.release g commands
-  std.wgpu.renderpass.release g pass
-  std.wgpu.commandencoder.release g encoder
-  std.wgpu.buffer.release g readback
-  std.wgpu.buffer.release g instances
-  std.wgpu.textureview.release g view
-  std.wgpu.texture.release g texture
-  std.wgpu.bindgroup.release g group
-  std.wgpu.textureview.release g imageview
-  std.wgpu.texture.release g image
-  std.wgpu.bindgrouplayout.release g layout
-  std.wgpu.renderpipeline.release g pipeline
-  std.wgpu.shadermodule.release g module
-  if !std.wgpu.queue.onsubmittedworkdone g queue then fail "the work done after the texture job"
+  wgpu.commandbuffer.release g commands
+  renderpass.release g pass
+  wgpu.commandencoder.release g encoder
+  buffer.release g readback
+  buffer.release g instances
+  wgpu.textureview.release g view
+  wgpu.texture.release g texture
+  wgpu.bindgroup.release g group
+  wgpu.textureview.release g imageview
+  wgpu.texture.release g image
+  wgpu.bindgrouplayout.release g layout
+  wgpu.renderpipeline.release g pipeline
+  wgpu.shadermodule.release g module
+  if !wgpu.queue.onsubmittedworkdone g queue then fail "the work done after the texture job"
   quiet g
   if !nothing && wrong != 0 then exit 1
 }
@@ -345,25 +349,26 @@ const BLUE_OVER_BLACK_RGBA u32 = 0xFF800000
 -- the kind ERROR_VALIDATION on g.events once a call that waits has had
 -- the server's answers.
 fn broken g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue = {
-  let module = std.wgpu.device.createshadermodule g dev BROKEN
-  if !std.wgpu.queue.onsubmittedworkdone g queue then fail "the work done after the broken shader"
+  use std.wgpu
+  let module = wgpu.device.createshadermodule g dev BROKEN
+  if !wgpu.queue.onsubmittedworkdone g queue then fail "the work done after the broken shader"
   var said = false
   var more = true
   while more {
     select {
       recv g.events e => match e {
-        std.wgpu.Error d k m => {
-          if said || d.id != dev.id || k != std.wgpu.ERROR_VALIDATION then unexpected e
+        wgpu.Error d k m => {
+          if said || d.id != dev.id || k != wgpu.ERROR_VALIDATION then unexpected e
           print "wgputest: a WGSL compile error: " m "\n"
           said = true
         }
-        std.wgpu.Lost d r m => unexpected e
+        wgpu.Lost d r m => unexpected e
       }
       default => { more = false }
     }
   }
   if !said then fail "no error for a shader that does not compile"
-  std.wgpu.shadermodule.release g module
+  wgpu.shadermodule.release g module
 }
 
 -- Nothing on the device's events.

@@ -6,9 +6,9 @@
  * it is written qualified, "scene.put": the first word is looked for by the
  * same rule, as a namespace, each word after it is a child of the one
  * before, and the name is a definition of exactly the namespace reached.
- * There are no imports. A local hides a definition of its name, and a
- * dotted name whose first word is a local, or a definition found before a
- * namespace of that name, is a field of a value, as it always was.
+ * A block can bind a namespace by its last word with use. A local hides a definition of its name,
+ * and a dotted name whose first word is a local, or a definition found before a namespace of that
+ * name, is a field of a value, as it always was.
  *
  * A full name, "@scene.put", is read from the root and by nothing
  * else: its words are namespaces until one is a definition of the
@@ -54,7 +54,8 @@
  * checker knows.
  *
  * Decision: "it" is taken as bound in every block written as an argument
- * without names of its own. The checker binds it only when the block
+ * without names of its own for ordinary lookup. Only a unary callback binds
+ * the name for namespace alias collisions. The checker binds it when the block
  * takes one parameter, which only types tell. So that the two never read
  * an "it" differently, no definition may be named it (lang/names.c); a
  * namespace named "it" referred to from a block of no parameters is the
@@ -65,7 +66,7 @@
 #include <string.h>
 #include "lang/check.h"
 
-#define LOCAL_IT UINT32_MAX /* the implicit parameter of a block */
+enum block_parameter { BLOCK_NONE, BLOCK_SLOT, BLOCK_IT };
 
 struct resolver {
     struct checker* ck;
@@ -74,8 +75,10 @@ struct resolver {
     void*           edge_arg;
     int             report;            /* a qualified name of nothing is an error, said */
     uint32_t        ns;                /* the namespace of the definition being walked */
-    uint32_t        locals[SCOPE_MAX]; /* the name token of each binding in scope */
+    uint32_t        locals[SCOPE_MAX]; /* each visible binding node, in order */
     uint32_t        local_count;
+    uint32_t        aliases[NS_MAX]; /* visible namespaces, each bound by its last word */
+    uint32_t        alias_count;
 };
 
 static const struct node* at(const struct resolver* rs, uint32_t n) {
@@ -136,24 +139,47 @@ void program_add(struct checker* ck, uint32_t d) {
 
 /* ---- scopes ------------------------------------------------------------- */
 
-/* Binds the name at tok, which is no reference. */
-static void bind(struct resolver* rs, uint32_t tok) {
-    if (tok != LOCAL_IT) {
-        rs->u->tok_def[tok] = 0;
+static uint32_t alias_ns(const struct resolver* rs, const char* s, uint32_t len) {
+    for (uint32_t i = rs->alias_count; i; i--) {
+        uint32_t    ns = rs->aliases[i - 1];
+        const char* name = rs->u->paths + rs->u->nss[ns].name;
+        if (strlen(name) == len && !memcmp(name, s, len))
+            return ns;
     }
-    if (rs->local_count < SCOPE_MAX) { /* past it the checker reports the limit */
-        rs->locals[rs->local_count++] = tok;
-    }
+    return 0;
 }
 
-/* The local named s: the position of its binding among the bindings in
- * scope here, from 1, the innermost of that name; 0 when s is no local. */
-static uint32_t is_local(const struct resolver* rs, const char* s, uint32_t len) {
+/* Record the exact local scope on its syntax nodes. Projection can ask
+ * which bindings reach a block without repeating the resolver's scope rules. */
+static uint32_t scope_head(const struct resolver* rs) {
+    return rs->local_count ? rs->locals[rs->local_count - 1] : 0;
+}
+
+static void bind(struct resolver* rs, uint32_t n) {
+    struct node* e = &rs->u->nodes[n];
+    e->d = scope_head(rs);
+    int implicit = e->kind == N_BLOCK;
+    if (rs->alias_count && (!implicit || (e->flags & NF_BLOCK_IT))) {
+        const char* name = implicit ? "it" : text(rs, e->tok);
+        uint32_t    len = implicit ? 2 : length(rs, e->tok);
+        if (alias_ns(rs, name, len))
+            check_error(rs->ck, 6, "Duplicate", "%.*s is already bound", (int)len, name);
+    }
+    if (!implicit)
+        rs->u->tok_def[e->tok] = 0;
+    if (rs->local_count < SCOPE_MAX)
+        rs->locals[rs->local_count++] = n;
+}
+
+/* An implicit slot preserves historical local positions. A unary callback
+ * also binds its name, so an explicit namespace alias can collide with it. */
+static uint32_t local_index(const struct resolver* rs, const char* s, uint32_t len, int alias) {
     for (uint32_t i = rs->local_count; i > 0; i--) {
-        uint32_t tok = rs->locals[i - 1];
-        if (tok == LOCAL_IT ? len == 2 && memcmp(s, "it", 2) == 0
-                            : length(rs, tok) == len && memcmp(text(rs, tok), s, len) == 0)
-        {
+        const struct node* e = at(rs, rs->locals[i - 1]);
+        if (e->kind == N_BLOCK) {
+            if ((!alias || (e->flags & NF_BLOCK_IT)) && len == 2 && !memcmp(s, "it", 2))
+                return i;
+        } else if (length(rs, e->tok) == len && !memcmp(text(rs, e->tok), s, len)) {
             return i;
         }
     }
@@ -161,6 +187,12 @@ static uint32_t is_local(const struct resolver* rs, const char* s, uint32_t len)
 }
 
 /* ---- the rule ----------------------------------------------------------- */
+
+/* Ordinary lookup preserves the historical binding positions and full names
+ * of nameless callbacks. Explicit aliases only collide with a unary callback parameter. */
+static uint32_t is_local(const struct resolver* rs, const char* s, uint32_t len) {
+    return local_index(rs, s, len, 0);
+}
 
 /* The definition named s, from the namespace being walked outward. */
 static uint32_t lookup_up(struct resolver* rs, const char* s, uint32_t len) {
@@ -175,9 +207,8 @@ static uint32_t lookup_up(struct resolver* rs, const char* s, uint32_t len) {
 
 enum head { HEAD_NONE, HEAD_DEF, HEAD_NS };
 
-/* What the first word of a dotted name is: the first namespace outward
- * that has a definition or a child namespace named s decides. */
-static enum head head_lookup(struct resolver* rs, const char* s, uint32_t len, uint32_t* ns_out) {
+/* Lookup without input aliases, also the baseline for short projection. */
+static enum head ordinary_head(struct resolver* rs, const char* s, uint32_t len, uint32_t* ns_out) {
     for (uint32_t ns = rs->ns; ns != 0; ns = rs->u->nss[ns].parent) {
         if (names_find(rs->ck, ns, s, len) != 0) {
             return HEAD_DEF;
@@ -191,6 +222,28 @@ static enum head head_lookup(struct resolver* rs, const char* s, uint32_t len, u
     return HEAD_NONE;
 }
 
+static enum head head_lookup(struct resolver* rs, const char* s, uint32_t len, uint32_t* ns_out) {
+    *ns_out = alias_ns(rs, s, len);
+    return *ns_out ? HEAD_NS : ordinary_head(rs, s, len, ns_out);
+}
+
+/* The shortest namespace suffix that resolves back to ns. */
+static uint8_t keep_prefix(struct resolver* rs, uint32_t ns, int lower) {
+    uint8_t count = 0;
+    for (; ns > NS_ROOT; ns = rs->u->nss[ns].parent) {
+        count++;
+        const char* head = rs->u->paths + rs->u->nss[ns].name;
+        uint32_t    len = (uint32_t)strlen(head);
+        uint32_t    found = 0;
+        if (!(lower && is_local(rs, head, len)) && ordinary_head(rs, head, len, &found) == HEAD_NS
+            && found == ns)
+        {
+            return count;
+        }
+    }
+    return REF_KEEP_FULL;
+}
+
 /* How many words of d's namespace the short form writes before the name
  * here: none when the plain rule finds d, else the fewest trailing words
  * whose first resolves, by the rule, to the namespace it is; REF_KEEP_FULL
@@ -202,32 +255,14 @@ static enum head head_lookup(struct resolver* rs, const char* s, uint32_t len, u
  * as the first word of a dotted name, where a namespace named count
  * nearer than the definition would win. The full form writes every word. */
 static uint8_t keep_of(struct resolver* rs, uint32_t d, uint32_t tok, int lower, int fields) {
-    uint32_t chain[NS_DEPTH_MAX];
-    uint32_t count = 0;
-    for (uint32_t ns = rs->ck->defs[d].ns; ns > NS_ROOT && count < NS_DEPTH_MAX;
-         ns = rs->u->nss[ns].parent)
-    {
-        chain[count++] = ns; /* innermost first */
-    }
     uint32_t other = 0;
     if (lookup_up(rs, text(rs, tok), length(rs, tok)) == d
         && !(lower && is_local(rs, text(rs, tok), length(rs, tok)))
-        && !(fields && head_lookup(rs, text(rs, tok), length(rs, tok), &other) != HEAD_DEF))
+        && !(fields && ordinary_head(rs, text(rs, tok), length(rs, tok), &other) != HEAD_DEF))
     {
         return 0;
     }
-    for (uint32_t k = 1; k <= count; k++) {
-        const char* head = rs->u->paths + rs->u->nss[chain[k - 1]].name;
-        uint32_t    len = (uint32_t)strlen(head);
-        uint32_t    found = 0;
-        if (lower && is_local(rs, head, len)) {
-            continue;
-        }
-        if (head_lookup(rs, head, len, &found) == HEAD_NS && found == chain[k - 1]) {
-            return (uint8_t)k;
-        }
-    }
-    return REF_KEEP_FULL;
+    return keep_prefix(rs, rs->ck->defs[d].ns, lower);
 }
 
 /* Both an explicit name and the implicit printers are program dependencies. */
@@ -284,20 +319,22 @@ static void plain_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields
     }
 }
 
+static uint32_t namespace_head(struct resolver* rs, uint32_t tok) {
+    if (rs->u->toks[tok].full) {
+        return ns_child(rs->u, NS_ROOT, text(rs, tok), length(rs, tok));
+    }
+    uint32_t ns = 0;
+    return head_lookup(rs, text(rs, tok), length(rs, tok), &ns) == HEAD_NS ? ns : 0;
+}
+
 /* The namespace a qualifier names: its first word by the rule, or for a
  * full name a child of the root, and each word after it a child. 0 when
  * it names none. Its words are no references. */
 static uint32_t qualifier_ns(struct resolver* rs, uint32_t qual) {
-    uint32_t ns = 0;
     for (uint32_t q = qual; q != 0; q = at(rs, q)->next) {
         rs->u->tok_def[at(rs, q)->tok] = 0;
     }
-    uint32_t first = at(rs, qual)->tok;
-    if (rs->u->toks[first].full) {
-        ns = ns_child(rs->u, NS_ROOT, text(rs, first), length(rs, first));
-    } else if (head_lookup(rs, text(rs, first), length(rs, first), &ns) != HEAD_NS) {
-        return 0;
-    }
+    uint32_t ns = namespace_head(rs, at(rs, qual)->tok);
     for (uint32_t q = at(rs, qual)->next; q != 0 && ns != 0; q = at(rs, q)->next) {
         ns = ns_child(rs->u, ns, text(rs, at(rs, q)->tok), length(rs, at(rs, q)->tok));
     }
@@ -305,14 +342,27 @@ static uint32_t qualifier_ns(struct resolver* rs, uint32_t qual) {
 }
 
 /* E007 for the qualified or full name at tok, which names no definition. */
-static void unresolved(struct resolver* rs, uint32_t qual, uint32_t tok) {
+static void unresolved(struct resolver* rs, uint32_t qual, uint32_t tok, int required) {
+    uint32_t prefix = 0;
+    if (qual && !rs->u->toks[at(rs, qual)->tok].full) {
+        uint32_t head = at(rs, qual)->tok;
+        prefix = alias_ns(rs, text(rs, head), length(rs, head));
+        rs->u->nodes[qual].d = prefix; /* preserve a missing member when erasing its input alias */
+    }
     char     name[DEF_STR_MAX + 1];
     uint32_t len = 0;
-    if (!rs->report) {
+    if (!rs->report && !required) {
         return;
     }
     name[0] = 0;
-    if (rs->u->toks[qual != 0 ? at(rs, qual)->tok : tok].full) {
+    if (prefix) {
+        name[0] = '@';
+        ns_str(rs->u, prefix, name + 1, sizeof name - 2);
+        len = (uint32_t)strlen(name);
+        name[len++] = '.';
+        name[len] = 0;
+        qual = at(rs, qual)->next;
+    } else if (rs->u->toks[qual != 0 ? at(rs, qual)->tok : tok].full) {
         name[len++] = '@';
         name[len] = 0;
     }
@@ -331,6 +381,33 @@ static void unresolved(struct resolver* rs, uint32_t qual, uint32_t tok) {
     check_error(rs->ck, 7, "Unresolved", "%s%.*s", name, tok_len(rs->ck, tok), text(rs, tok));
 }
 
+/* Bind paths left to right, resolving each target before its own binding
+ * becomes visible. A directive adds no definition to the program. */
+static void bind_use(struct resolver* rs, uint32_t decl) {
+    for (uint32_t p = at(rs, decl)->a; p; p = at(rs, p)->next) {
+        struct node* path = &rs->u->nodes[p];
+        uint32_t     tok = path->tok;
+        const char*  name = text(rs, tok);
+        uint32_t     len = length(rs, tok);
+        uint32_t     first = path->a ? at(rs, path->a)->tok : tok;
+        uint32_t     ns = 0;
+        if (rs->u->toks[first].full || !local_index(rs, text(rs, first), length(rs, first), 1)) {
+            ns = path->a ? ns_child(rs->u, qualifier_ns(rs, path->a), name, len)
+                         : namespace_head(rs, tok);
+        }
+        if (!ns) {
+            unresolved(rs, path->a, tok, 1);
+            continue;
+        }
+        if (local_index(rs, name, len, 1) || alias_ns(rs, name, len)) {
+            check_error(rs->ck, 6, "Duplicate", "%.*s is already bound", (int)len, name);
+            continue;
+        }
+        /* At most one visible binding for each namespace's leaf. */
+        rs->aliases[rs->alias_count++] = ns;
+    }
+}
+
 /* A full name of one word, "@print": the root's definition of that name,
  * whatever is nearer, and never a local. fields: a field of its value
  * follows it. */
@@ -339,7 +416,7 @@ static void root_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields)
     rs->u->toks[tok].qual = 1;
     refer(rs, n, tok, d, 0, rs->u->toks[tok].kind == T_LOWER, fields);
     if (d == 0) {
-        unresolved(rs, 0, tok);
+        unresolved(rs, 0, tok, 0);
     }
 }
 
@@ -357,7 +434,7 @@ static void name_ref(struct resolver* rs, uint32_t n, uint32_t tok, uint32_t qua
     uint32_t d = ns != 0 ? names_find(rs->ck, ns, text(rs, tok), length(rs, tok)) : 0;
     refer(rs, n, tok, d, 0, rs->u->toks[tok].kind == T_LOWER, 0);
     if (d == 0) {
-        unresolved(rs, qual, tok);
+        unresolved(rs, qual, tok, 0);
     }
 }
 
@@ -376,7 +453,7 @@ static void kind_word(struct resolver* rs, uint32_t n) {
      * "cap buffer T", is the checker's to refuse. */
     int name = at(rs, n)->kind == N_TNAME || at(rs, n)->kind == N_NAME;
     if (name && rs->u->toks[at(rs, n)->a != 0 ? at(rs, at(rs, n)->a)->tok : at(rs, n)->tok].full) {
-        unresolved(rs, at(rs, n)->a, at(rs, n)->tok);
+        unresolved(rs, at(rs, n)->a, at(rs, n)->tok, 0);
     }
 }
 
@@ -598,12 +675,16 @@ static void walk_chain(struct resolver* rs, uint32_t n) {
             root_name(rs, head, h->tok, 1);
             return;
         }
-    } else if (
-        is_local(rs, text(rs, h->tok), length(rs, h->tok))
-        || head_lookup(rs, text(rs, h->tok), length(rs, h->tok), &ns) != HEAD_NS)
-    {
-        plain_name(rs, head, h->tok, 1); /* fields of a local, a global or nothing known */
-        return;
+    } else {
+        const char* name = text(rs, h->tok);
+        uint32_t    len = length(rs, h->tok);
+        ns = alias_ns(rs, name, len);
+        if (local_index(rs, name, len, ns != 0)
+            || (!ns && ordinary_head(rs, name, len, &ns) != HEAD_NS))
+        {
+            plain_name(rs, head, h->tok, 1); /* fields of a local, a global or nothing known */
+            return;
+        }
     }
     /* Bound: one turn per field of the chain, innermost first. */
     for (uint32_t i = 1; i <= depth; i++) {
@@ -618,9 +699,6 @@ static void walk_chain(struct resolver* rs, uint32_t n) {
             continue;
         }
         uint32_t qual = chain_qualifier(rs->u, at(rs, f)->a);
-        if (qual == 0) {
-            break; /* deeper than namespaces nest: not a name */
-        }
         for (uint32_t q = qual; q != 0; q = at(rs, q)->next) {
             rs->u->tok_def[at(rs, q)->tok] = 0;
         }
@@ -630,34 +708,76 @@ static void walk_chain(struct resolver* rs, uint32_t n) {
         rs->u->toks[tok].qual = 1;
         refer(rs, f, tok, d, 0, 1, i < depth);
         if (d == 0) {
-            unresolved(rs, qual, tok);
+            unresolved(rs, qual, tok, 0);
         }
         return;
     }
     rs->u->tok_def[h->tok] = 0;
 }
 
-/* A block's statements in a scope of their own. value: the block is a
- * function value, an argument of a call, so it binds its parameters, or
- * "it" when it names none. */
-static void walk_block(struct resolver* rs, uint32_t n, int value) {
+/* A block's statements in a scope of their own. A nameless call argument
+ * reserves a local slot, with an implicit parameter for a unary callback. */
+static void walk_block(struct resolver* rs, uint32_t n, enum block_parameter implicit, int top) {
     const struct node* b = at(rs, n);
     uint32_t           mark = rs->local_count;
+    uint32_t           alias = rs->alias_count;
+    rs->u->nodes[n].d = scope_head(rs);
     for (uint32_t p = b->a; p != 0; p = at(rs, p)->next) {
-        bind(rs, at(rs, p)->tok);
+        bind(rs, p);
     }
-    if (value && b->a == 0) {
-        bind(rs, LOCAL_IT);
+    if (implicit && b->a == 0) {
+        if (implicit == BLOCK_IT)
+            rs->u->nodes[n].flags |= NF_BLOCK_IT;
+        bind(rs, n);
     }
-    walk_list(rs, b->b);
+    uint32_t statements = b->b;
+    uint32_t uses = b->c;
+    while (statements || uses) {
+        uint32_t item = block_next_item(rs->u, &statements, &uses);
+        if (at(rs, item)->kind == N_USE) {
+            bind_use(rs, item);
+        } else {
+            walk(rs, item);
+            if (top) {
+                rs->ck->stmt++;
+            }
+        }
+    }
+    rs->alias_count = alias;
     rs->local_count = mark;
 }
 
 /* The names a let, an arm or a recv binds: no references. */
 static void bind_names(struct resolver* rs, uint32_t names) {
     for (uint32_t p = names; p != 0; p = at(rs, p)->next) {
-        bind(rs, at(rs, p)->tok);
+        bind(rs, p);
     }
+}
+
+/* Decide whether a nameless callback binds it from the declared signature.
+ * Named types resolve in their owner's namespace, regardless of the caller's
+ * local imports. Stop at a missing type or a cycle in an unchecked draft. */
+static int unary_callback(struct resolver* rs, uint32_t callee, uint32_t param) {
+    const struct node* type = at(rs, at(rs, param)->a);
+    uint32_t           saved_ns = rs->ns, saved_alias = rs->alias_count;
+    rs->ns = rs->ck->defs[callee].ns;
+    rs->alias_count = 0;
+    for (uint32_t i = 0; type->kind == N_TNAME && i < rs->ck->def_count; i++) {
+        uint32_t tok = type->tok;
+        int      absolute = rs->u->toks[tok].full;
+        uint32_t ns = type->a ? qualifier_ns(rs, type->a) : NS_ROOT;
+        uint32_t d =
+            type->a || absolute
+                ? names_find(rs->ck, ns, text(rs, tok), length(rs, tok))
+                : lookup_up(rs, text(rs, tok), length(rs, tok));
+        if (!d || rs->ck->defs[d].kind != D_TYPE)
+            break;
+        rs->ns = rs->ck->defs[d].ns;
+        type = at(rs, at(rs, rs->ck->defs[d].node)->a);
+    }
+    rs->ns = saved_ns;
+    rs->alias_count = saved_alias;
+    return type->kind == N_TFN && type->a && !at(rs, type->a)->next;
 }
 
 static void walk(struct resolver* rs, uint32_t n) {
@@ -686,19 +806,25 @@ static void walk(struct resolver* rs, uint32_t n) {
             if (types != 0) {
                 a = type_run(rs, a, types == 2);
             }
+            const struct node* head = at(rs, e->a);
+            uint32_t           d = rs->u->ref_ns[e->a] ? rs->u->tok_def[head->tok] : 0;
+            uint32_t           param =
+                d && rs->ck->defs[d].kind == D_FN ? at(rs, rs->ck->defs[d].node)->a : 0;
             for (; a != 0; a = at(rs, a)->next) {
                 if (at(rs, a)->kind == N_BLOCK) {
-                    walk_block(rs, a, 1);
+                    int unary = unary_callback(rs, d, param);
+                    walk_block(rs, a, unary ? BLOCK_IT : BLOCK_SLOT, 0);
                 } else {
                     walk(rs, a);
                 }
+                param = at(rs, param)->next;
             }
             if (s != 0 && sys_at(s)->special == SB_PROG) {
                 prog_named(rs, e->b);
             }
             break;
         }
-        case N_BLOCK: walk_block(rs, n, 0); break;
+        case N_BLOCK: walk_block(rs, n, BLOCK_NONE, 0); break;
         case N_LET:
             walk(rs, e->b);
             bind_names(rs, e->a); /* to the end of the block it is written in */
@@ -711,7 +837,7 @@ static void walk(struct resolver* rs, uint32_t n) {
             break;
         case N_IFLET:
             walk(rs, e->a);
-            bind(rs, e->tok);
+            bind(rs, n);
             walk(rs, e->b);
             rs->local_count = mark;
             walk(rs, e->c);
@@ -748,7 +874,7 @@ static void walk(struct resolver* rs, uint32_t n) {
             break;
         case N_FOR:
             walk(rs, e->a);
-            bind(rs, e->tok);
+            bind(rs, n);
             walk(rs, e->b);
             rs->local_count = mark;
             break;
@@ -810,6 +936,7 @@ static void resolve_def(
     rs.edge_arg = arg;
     rs.ns = def->ns;
     rs.local_count = 0;
+    rs.alias_count = 0;
     ck->def = d;
     ck->stmt = 0;
     const struct node* n = at(&rs, def->node);
@@ -832,16 +959,12 @@ static void resolve_def(
         case N_FN:
             for (uint32_t p = n->a; p != 0; p = at(&rs, p)->next) {
                 walk(&rs, p);
-                bind(&rs, at(&rs, p)->tok);
+                bind(&rs, p);
             }
             walk_list(&rs, n->b);
             ck->stmt = 1;
             if (n->c != 0 && at(&rs, n->c)->kind == N_BLOCK) {
-                /* the outermost block: no scope of its own to close, and its
-                 * statements are the ones messages count */
-                for (uint32_t s = at(&rs, n->c)->b; s != 0; s = at(&rs, s)->next, ck->stmt++) {
-                    walk(&rs, s);
-                }
+                walk_block(&rs, n->c, BLOCK_NONE, 1);
             } else {
                 walk(&rs, n->c);
             }

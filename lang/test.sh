@@ -598,6 +598,10 @@ differ() { # <what> <a> <b>
   fi
 }
 
+# Namespace aliases expand before either hash is computed.
+same "use: text" "$(text_of tree_use app.calc)" "$(text_of tree_use plain.calc)"
+same "use: code" "$(code_of tree_use app.calc)" "$(code_of tree_use plain.calc)"
+
 # A type renamed across the tree, with a field and a variant: every text
 # that names them changes, no code hash does.
 for n in app.main lib.area lib.Shape; do

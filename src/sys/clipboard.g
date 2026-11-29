@@ -188,8 +188,9 @@ fn appendcontrol slot int, c Control = {
 -- consume a queued record or mark its writer idle.
 fn writecontrols slot int, gen u32, out wchan arr byte -> int = {
   while outboxes[slot].generation == gen && outboxes[slot].count > 0 {
+    use std.clipboard
     let c = outboxes[slot].records[outboxes[slot].head]
-    let packet = if c.h.op == std.clipboard.IMPORT then std.clipboard.packet c.h (encode c.value) else if c.h.op == std.clipboard.DONE then std.clipboard.packet c.h (encode (byte c.value)) else std.clipboard.packet c.h ""
+    let packet = if c.h.op == clipboard.IMPORT then clipboard.packet c.h (encode c.value) else if c.h.op == clipboard.DONE then clipboard.packet c.h (encode (byte c.value)) else clipboard.packet c.h ""
     let sent = send out packet
     if outboxes[slot].generation != gen then return 0
     outboxes[slot].head = (outboxes[slot].head + 1) % CONTROLS
@@ -199,7 +200,7 @@ fn writecontrols slot int, gen u32, out wchan arr byte -> int = {
       break
     }
     if outboxes[slot].releaseowed != 0 && room slot then {
-      appendcontrol slot Control { h = std.clipboard.Head { op = std.clipboard.RELEASE, offer = outboxes[slot].releaseowed } }
+      appendcontrol slot Control { h = clipboard.Head { op = clipboard.RELEASE, offer = outboxes[slot].releaseowed } }
       outboxes[slot].releaseowed = 0
     }
   }
@@ -284,39 +285,41 @@ fn typename s str -> bool = {
 }
 
 fn addformat offer ref Offer, h std.clipboard.Head, body str -> byte = {
-  if body.len < 2 || body[0] > 1 || !typename body[1..body.len] || int h.item >= offer.items then return std.clipboard.INVALID
+  use std.clipboard
+  if body.len < 2 || body[0] > 1 || !typename body[1..body.len] || int h.item >= offer.items then return clipboard.INVALID
   var next = 0
   for i in 0..offer.formats.len {
-    if offer.formats[i].item > h.item then return std.clipboard.INVALID
+    if offer.formats[i].item > h.item then return clipboard.INVALID
     if offer.formats[i].item == h.item then {
       next = next + 1
-      if std.ap.equal offer.formats[i].name body[1..body.len] then return std.clipboard.INVALID
+      if std.ap.equal offer.formats[i].name body[1..body.len] then return clipboard.INVALID
     }
   }
-  if int h.format != next then return std.clipboard.INVALID
-  if next >= 32 || body.len - 1 > 255 then return std.clipboard.LIMIT
+  if int h.format != next then return clipboard.INVALID
+  if next >= 32 || body.len - 1 > 255 then return clipboard.LIMIT
   var f = Format { item = h.item, index = h.format, promised = body[0] == 1, offset = offer.bytes.len }
   for b in body[1..body.len] { push f.name b }
   push offer.formats f
-  std.clipboard.OK
+  clipboard.OK
 }
 
 -- A publication can replace either bank while a reader is parked on
 -- TAKEN. Validate the identity before each slice. sendto copies its packet
 -- before suspending, so in-flight bytes always belong to that offer.
 fn bytes ports ref arr PEERS Port, dest int, h std.clipboard.Head, bank int, f Format -> bool = {
+  use std.clipboard
   var pos = 0
   while pos < f.size {
     if offers[bank].id != h.offer then {
-      if h.op == std.clipboard.READ then done ports dest h std.clipboard.STALE
+      if h.op == clipboard.READ then done ports dest h clipboard.STALE
       return false
     }
-    let end = if f.size - pos > std.clipboard.CHUNK then pos + std.clipboard.CHUNK else f.size
-    if !message ports dest h std.clipboard.DATA offers[bank].bytes[f.offset + pos..f.offset + end] then return false
+    let end = if f.size - pos > clipboard.CHUNK then pos + clipboard.CHUNK else f.size
+    if !message ports dest h clipboard.DATA offers[bank].bytes[f.offset + pos..f.offset + end] then return false
     pos = end
   }
-  if h.op != std.clipboard.READ && offers[bank].id != h.offer then return false
-  message ports dest h std.clipboard.END_DATA ""
+  if h.op != clipboard.READ && offers[bank].id != h.offer then return false
+  message ports dest h clipboard.END_DATA ""
 }
 
 -- Native PUBLISH changes the pasteboard. Its caller queues that record
@@ -439,18 +442,19 @@ fn commit ports ref arr PEERS Port, peer int, h std.clipboard.Head = {
 }
 
 fn stage ports ref arr PEERS Port, peer int, h std.clipboard.Head, body str = {
+  use std.clipboard
   let k = 1 - current
-  if h.op == std.clipboard.BEGIN then {
+  if h.op == clipboard.BEGIN then {
     if h.offer == 0 || h.item != 0 || h.format != 0 || body.len != 2 then {
-      done ports peer h std.clipboard.INVALID
+      done ports peer h clipboard.INVALID
       return
     }
     if load u16 body 0 > 32 || staging && offers[k].owner != peer then {
-      done ports peer h std.clipboard.LIMIT
+      done ports peer h clipboard.LIMIT
       return
     }
     if pending != 0 then {
-      done ports peer h std.clipboard.LIMIT
+      done ports peer h clipboard.LIMIT
       return
     }
     staging = true
@@ -466,12 +470,12 @@ fn stage ports ref arr PEERS Port, peer int, h std.clipboard.Head, body str = {
     return
   }
   if !staging || h.request != stageid || h.offer != offers[k].original || peer != offers[k].owner then {
-    done ports peer h std.clipboard.STALE
+    done ports peer h clipboard.STALE
     return
   }
-  if h.op == std.clipboard.FORMAT && !eager then {
+  if h.op == clipboard.FORMAT && !eager then {
     let status = addformat (ref offers[k]) h body
-    if status != std.clipboard.OK then {
+    if status != clipboard.OK then {
       staging = false
       done ports peer h status
       return
@@ -482,23 +486,23 @@ fn stage ports ref arr PEERS Port, peer int, h std.clipboard.Head, body str = {
   if eager then {
     let f = offers[k].formats.len - 1
     if h.item == offers[k].formats[f].item && h.format == offers[k].formats[f].index then {
-      if h.op == std.clipboard.DATA && body.len != 0 then {
+      if h.op == clipboard.DATA && body.len != 0 then {
         if MAX_BYTES - offers[k].bytes.len < body.len then {
           staging = false
-          done ports peer h std.clipboard.LIMIT
+          done ports peer h clipboard.LIMIT
           return
         }
         for b in body { push offers[k].bytes b }
         offers[k].formats[f].size = offers[k].formats[f].size + body.len
         return
       }
-      if h.op == std.clipboard.END_DATA && body.len == 0 then {
+      if h.op == clipboard.END_DATA && body.len == 0 then {
         eager = false
         return
       }
     }
   }
-  if !eager && h.op == std.clipboard.PUBLISH && h.item == 0 && h.format == 0 && body.len == 0 then {
+  if !eager && h.op == clipboard.PUBLISH && h.item == 0 && h.format == 0 && body.len == 0 then {
     var complete = 0
     for i in 0..offers[k].formats.len {
       if offers[k].formats[i].index == 0 then complete = complete + 1
@@ -509,16 +513,17 @@ fn stage ports ref arr PEERS Port, peer int, h std.clipboard.Head, body str = {
     }
   }
   staging = false
-  done ports peer h std.clipboard.INVALID
+  done ports peer h clipboard.INVALID
 }
 
 fn pull ports ref arr PEERS Port, peer int, h std.clipboard.Head = {
+  use std.clipboard
   var dest = HOST
   var offer = u64 0
   if h.offer == offers[current].id && h.offer != 0 && (peer == HOST && h.offer == exported || peer != HOST && ports[peer].local == h.offer) then {
     let i = lookup (ref offers[current]) h.item h.format
     if i < 0 then {
-      done ports peer h std.clipboard.INVALID
+      done ports peer h clipboard.INVALID
       return
     }
     let f = offers[current].formats[i]
@@ -530,26 +535,26 @@ fn pull ports ref arr PEERS Port, peer int, h std.clipboard.Head = {
     dest = offers[current].owner
     offer = offers[current].original
     if ports[dest].gen != offers[current].generation || !ready ports dest then {
-      done ports peer h std.clipboard.GONE
+      done ports peer h clipboard.GONE
       return
     }
   } else {
     let i = snapshot peer ports[peer].gen h.offer
     if peer == HOST || i < 0 || !ready ports HOST then {
-      done ports peer h std.clipboard.STALE
+      done ports peer h clipboard.STALE
       return
     }
     offer = snapshots[i].native
   }
   let k = route ports peer dest h offer
   if k < 0 then {
-    done ports peer h std.clipboard.LIMIT
+    done ports peer h clipboard.LIMIT
     return
   }
   let forwarded = routes[k].forwarded
   if !post ports dest forwarded 0 && routes[k].used && forwarded.request == routes[k].forwarded.request then {
     routes[k].used = false
-    let status = if ready ports dest then std.clipboard.LIMIT else std.clipboard.GONE
+    let status = if ready ports dest then clipboard.LIMIT else clipboard.GONE
     receipt ports peer h status
   }
 }
@@ -557,38 +562,39 @@ fn pull ports ref arr PEERS Port, peer int, h std.clipboard.Head = {
 -- The refused native snapshot has no Garden readers.
 fn relay ports ref arr PEERS Port, peer int, h std.clipboard.Head, body str -> bool = {
   for i in 0..MAX_READS {
+    use std.clipboard
     if !routes[i].used || routes[i].destination != peer || routes[i].forwarded.request != h.request then continue
     let dest = routes[i].source
     var reply = routes[i].original
     let op = routes[i].operation
-    if peer == HOST && op == std.clipboard.PUBLISH then {
+    if peer == HOST && op == clipboard.PUBLISH then {
       let id = routes[i].forwarded.offer
-      if h.op == std.clipboard.DONE && h.offer == id && id == pending && body.len == 1 && body[0] <= std.clipboard.INVALID && (body[0] != std.clipboard.OK || routes[i].submitted && h.item == 0 && h.format == 0) then {
+      if h.op == clipboard.DONE && h.offer == id && id == pending && body.len == 1 && body[0] <= clipboard.INVALID && (body[0] != clipboard.OK || routes[i].submitted && h.item == 0 && h.format == 0) then {
         let caller = routes[i].caller
         routes[i].used = false
-        if body[0] == std.clipboard.OK then accept ports true else reject id
+        if body[0] == clipboard.OK then accept ports true else reject id
         if ports[dest].gen == caller then receipt ports dest reply body[0]
       }
       return true
     }
-    if h.op == std.clipboard.DONE && body.len == 1 && body[0] <= std.clipboard.INVALID && (op == std.clipboard.IMPORT || h.offer == routes[i].forwarded.offer && h.item == reply.item && h.format == reply.format) then {
+    if h.op == clipboard.DONE && body.len == 1 && body[0] <= clipboard.INVALID && (op == clipboard.IMPORT || h.offer == routes[i].forwarded.offer && h.item == reply.item && h.format == reply.format) then {
       routes[i].used = false
       let incarnation = routes[i].caller
-      if peer == HOST && op == std.clipboard.READ && body[0] == std.clipboard.STALE then {
+      if peer == HOST && op == clipboard.READ && body[0] == clipboard.STALE then {
         let index = snapshot dest incarnation reply.offer
         if index >= 0 then release ports index
       }
       if ports[dest].gen == incarnation then receipt ports dest reply body[0]
       return true
     }
-    if op == std.clipboard.IMPORT then {
-      if h.op == std.clipboard.BEGIN && body.len == 2 && h.offer != 0 && routes[i].snapshot == 0 then {
+    if op == clipboard.IMPORT then {
+      if h.op == clipboard.BEGIN && body.len == 2 && h.offer != 0 && routes[i].snapshot == 0 then {
         if room HOST then routes[i].snapshot = remember dest routes[i].caller h.offer
         routes[i].forwarded.offer = h.offer
         if routes[i].snapshot == 0 then {
           routes[i].used = false
-          receipt ports dest reply std.clipboard.LIMIT
-          let notice = std.clipboard.Head { op = std.clipboard.RELEASE, offer = h.offer }
+          receipt ports dest reply clipboard.LIMIT
+          let notice = clipboard.Head { op = clipboard.RELEASE, offer = h.offer }
           if !post ports HOST notice 0 then { let sent = sendto ports HOST notice "" }
           return true
         }
@@ -597,28 +603,28 @@ fn relay ports ref arr PEERS Port, peer int, h std.clipboard.Head, body str -> b
       reply.offer = routes[i].snapshot
       reply.item = h.item
       reply.format = h.format
-      if h.op == std.clipboard.PUBLISH then {
+      if h.op == clipboard.PUBLISH then {
         routes[i].used = false
         reply.op = h.op
         enqueue ports dest reply 0
-      } else if h.op == std.clipboard.BEGIN || h.op == std.clipboard.FORMAT then {
+      } else if h.op == clipboard.BEGIN || h.op == clipboard.FORMAT then {
         let sent = message ports dest reply h.op body
         if !sent && routes[i].forwarded.request == h.request then routes[i].used = false
       }
       return true
     }
-    if op == std.clipboard.READ && h.offer == routes[i].forwarded.offer && h.item == reply.item && h.format == reply.format then {
-      if h.op == std.clipboard.DATA && body.len > 0 && routes[i].received <= MAX_BYTES - body.len then {
+    if op == clipboard.READ && h.offer == routes[i].forwarded.offer && h.item == reply.item && h.format == reply.format then {
+      if h.op == clipboard.DATA && body.len > 0 && routes[i].received <= MAX_BYTES - body.len then {
         routes[i].received = routes[i].received + body.len
         let sent = message ports dest reply h.op body
         if !sent && routes[i].forwarded.request == h.request then routes[i].used = false
-      } else if h.op == std.clipboard.END_DATA && body.len == 0 then {
+      } else if h.op == clipboard.END_DATA && body.len == 0 then {
         routes[i].used = false
         reply.op = h.op
         enqueue ports dest reply 0
       } else {
         routes[i].used = false
-        receipt ports dest reply (if h.op == std.clipboard.DATA && routes[i].received > MAX_BYTES - body.len then std.clipboard.LIMIT else std.clipboard.INVALID)
+        receipt ports dest reply (if h.op == clipboard.DATA && routes[i].received > MAX_BYTES - body.len then clipboard.LIMIT else clipboard.INVALID)
       }
     }
     return true
@@ -639,16 +645,17 @@ fn cancelnative h std.clipboard.Head = {
 -- native import IDs that happen to be live in this same session.
 -- The requester can exit after IMPORT was forwarded but before BEGIN arrives.
 fn handle ports ref arr PEERS Port, peer int, packet str = {
-  if packet.len < std.clipboard.HEADER then return
-  let h = std.clipboard.header packet
-  let body = packet[std.clipboard.HEADER..packet.len]
+  use std.clipboard
+  if packet.len < clipboard.HEADER then return
+  let h = clipboard.header packet
+  let body = packet[clipboard.HEADER..packet.len]
   if outboxes[peer].releaseowed != 0 then flushrelease ports peer
-  if peer == HOST && h.op == std.clipboard.CANCEL && body.len == 0 && h.request >= 0x80000000 then {
+  if peer == HOST && h.op == clipboard.CANCEL && body.len == 0 && h.request >= 0x80000000 then {
     cancelnative h
     return
   }
   if relay ports peer h body then return
-  if h.op == std.clipboard.RELEASE && h.request == 0 && body.len == 0 then {
+  if h.op == clipboard.RELEASE && h.request == 0 && body.len == 0 then {
     if peer == HOST then {
       cancelnative h
       if h.offer == exported then exported = 0
@@ -659,32 +666,32 @@ fn handle ports ref arr PEERS Port, peer int, packet str = {
     if i >= 0 then release ports i
     return
   }
-  if peer == HOST && h.op != std.clipboard.READ then {
-    if h.op == std.clipboard.BEGIN && h.offer != 0 then {
-      let notice = std.clipboard.Head { op = std.clipboard.RELEASE, offer = h.offer }
+  if peer == HOST && h.op != clipboard.READ then {
+    if h.op == clipboard.BEGIN && h.offer != 0 then {
+      let notice = clipboard.Head { op = clipboard.RELEASE, offer = h.offer }
       if !post ports HOST notice 0 then { let sent = sendto ports HOST notice "" }
     }
     return
   }
   if h.request == 0 || peer != HOST && h.request >= 0x80000000 then return
-  if h.op == std.clipboard.IMPORT && body.len == 8 && h.offer == 0 then {
+  if h.op == clipboard.IMPORT && body.len == 8 && h.offer == 0 then {
     if ready ports HOST then {
       let k = route ports peer HOST h 0
       if k < 0 then {
-        done ports peer h std.clipboard.LIMIT
+        done ports peer h clipboard.LIMIT
         return
       }
       let forwarded = routes[k].forwarded
       if !post ports HOST forwarded (load u64 body 0) then {
         routes[k].used = false
-        receipt ports peer h std.clipboard.LIMIT
+        receipt ports peer h clipboard.LIMIT
       }
     } else if offers[current].id != 0 then {
       ports[peer].local = offers[current].id
       let bank = current
       let sent = manifest ports peer h.request bank false
-    } else done ports peer h std.clipboard.GONE
-  } else if h.op == std.clipboard.READ && body.len == 0 then pull ports peer h else if peer != HOST then stage ports peer h body
+    } else done ports peer h clipboard.GONE
+  } else if h.op == clipboard.READ && body.len == 0 then pull ports peer h else if peer != HOST then stage ports peer h body
 }
 
 -- A submitted native publication may still commit after its owner exits.

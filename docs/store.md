@@ -1260,7 +1260,9 @@ disagrees with its namespace is invalid. Earlier objects and commits
 retain their original bytes.
 
 **Definition text**, kind 1: its full form, as `lang full` prints it, the
-comment lines with it and the line feed at its end. So the object's
+comment lines with it and the line feed at its end. The identifier `use`
+keeps its original spelling in stored text. Editable G quotes that identifier
+with backticks after the word became a projection directive. So the object's
 hash is the definition's text hash (docs/lang.md 2, "The two hashes").
 In a text-only tree this object is read back as one definition of the name its
 namespace gives it, and refused otherwise. One that is that definition

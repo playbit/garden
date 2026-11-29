@@ -708,6 +708,8 @@ static void boot_list(struct checker* ck, struct boot* b, uint32_t n, uint32_t d
  * parser bounded. */
 static void boot_node(struct checker* ck, struct boot* b, uint32_t n, uint32_t d, uint32_t stmt) {
     const struct node* e = at(ck, n);
+    if (e->kind == N_USE)
+        return;
     if (ck->u->ref_ns[n] != 0) {
         boot_visit(ck, b, ck->u->tok_def[e->tok]);
     }

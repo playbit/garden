@@ -323,13 +323,9 @@ static void leave(struct parser* p) {
  * Called at a lower word that a "." follows. */
 static int parse_qualifier(struct parser* p, uint32_t* head) {
     uint32_t tail = 0;
-    uint32_t count = 0;
     *head = 0;
+    /* A draft can retain missing words beyond the deepest real namespace. */
     while (kind(p) == T_LOWER) {
-        if (++count > NS_DEPTH_MAX) {
-            report(p, 4, "Limit", "a name of more than %u namespaces", NS_DEPTH_MAX);
-            return 0;
-        }
         append(p, head, &tail, leaf(p, N_NAME));
         if (expect(p, T_DOT, "\".\"") == 0) {
             return 0;
@@ -366,29 +362,27 @@ static int accept_full(struct parser* p) {
 }
 
 uint32_t chain_qualifier(struct unit* u, uint32_t chain) {
-    uint32_t fields[NS_DEPTH_MAX];
-    uint32_t count = 0;
     uint32_t n = chain;
-    while (u->nodes[n].kind == N_FIELD) {
-        if (count == NS_DEPTH_MAX - 1) {
-            return 0;
-        }
-        fields[count++] = n;
+    while (u->nodes[n].kind == N_FIELD)
         n = u->nodes[n].a;
-    }
     if (u->nodes[n].kind != N_NAME || u->nodes[n].a != 0
         || u->toks[u->nodes[n].tok].kind != T_LOWER)
     {
         return 0;
     }
-    uint32_t tail = n;
-    for (uint32_t i = count; i > 0; i--) {
-        struct node* f = &u->nodes[fields[i - 1]];
-        f->kind = N_NAME;
-        f->a = 0;
-        u->nodes[tail].next = fields[i - 1];
-        tail = fields[i - 1];
+    /* Reverse the field links in place after validating the base. Each word
+     * already owns a node, including unresolved words in a stored draft. */
+    uint32_t next = 0;
+    while (chain != n) {
+        struct node* field = &u->nodes[chain];
+        uint32_t     inner = field->a;
+        field->kind = N_NAME;
+        field->a = 0;
+        field->next = next;
+        next = chain;
+        chain = inner;
     }
+    u->nodes[n].next = next;
     return n;
 }
 
@@ -1589,6 +1583,46 @@ static uint32_t parse_stmt(struct parser* p) {
     }
 }
 
+/* One or more namespace paths. Each path has the same qualifier list as a
+ * reference, with its last word naming the binding. */
+static uint32_t parse_use(struct parser* p) {
+    uint32_t n = leaf(p, N_USE);
+    uint32_t tail = 0;
+    do {
+        accept_full(p);
+        uint32_t qual = 0;
+        uint32_t last = 0;
+        for (uint32_t depth = 1;; depth++) {
+            uint32_t tok = expect(p, T_LOWER, "a namespace name");
+            if (tok == 0) {
+                return 0;
+            }
+            if (depth > NS_DEPTH_MAX) {
+                report(p, 4, "Limit", "a name of more than %u namespaces", NS_DEPTH_MAX);
+                return 0;
+            }
+            if (!accept(p, T_DOT)) {
+                uint32_t path = node(p, N_NS_PATH, tok);
+                p->u->nodes[path].a = qual;
+                append(p, &p->u->nodes[n].a, &tail, path);
+                break;
+            }
+            append(p, &qual, &last, node(p, N_NAME, tok));
+        }
+    } while (kind(p) == T_LOWER || kind(p) == T_FULL);
+    return n;
+}
+
+uint32_t block_next_item(const struct unit* u, uint32_t* statements, uint32_t* uses) {
+    uint32_t* list = statements;
+    if (*uses && (!*statements || u->nodes[*uses].tok < u->nodes[*statements].tok)) {
+        list = uses;
+    }
+    uint32_t item = *list;
+    *list = u->nodes[item].next;
+    return item;
+}
+
 /* { stmt; stmt } or { a b => stmt }: the parameters are the lower words
  * before a "=>" right after the "{". */
 static uint32_t parse_block(struct parser* p) {
@@ -1614,12 +1648,21 @@ static uint32_t parse_block(struct parser* p) {
     p->top = 0;
     uint32_t stmts = 0;
     uint32_t tail = 0;
-    uint32_t i = 0;
+    uint32_t use_tail = 0;
+    uint32_t i = 1;
     while (kind(p) != T_RBRACE && kind(p) != T_EOF) {
-        i++;
         if (top) {
             p->stmt = i;
         }
+        if (kind(p) == T_USE) {
+            uint32_t decl = parse_use(p);
+            if (decl == 0 || !end_item(p)) {
+                return 0;
+            }
+            append(p, &p->u->nodes[n].c, &use_tail, decl);
+            continue;
+        }
+        i++;
         uint32_t s = parse_stmt(p);
         if (s == 0 || !end_item(p)) {
             return 0;

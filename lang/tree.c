@@ -170,12 +170,12 @@ char* tree_room(struct unit* u, uint32_t* room) {
         out_printf(u->err, "lang: more than %u files\n", FILES_MAX);
         return NULL;
     }
-    *room = SRC_MAX - u->src_len;
+    *room = EDIT_BYTES_MAX - u->src_len;
     return u->src + u->src_len;
 }
 
 struct file* tree_file(struct unit* u, uint32_t ns, const char* path, uint32_t len) {
-    if (u->file_count == FILES_MAX || len > SRC_MAX - u->src_len) {
+    if (u->file_count == FILES_MAX || len > EDIT_BYTES_MAX - u->src_len) {
         out_printf(u->err, "lang: internal: %s: a file with no room asked for it\n", path);
         return NULL;
     }
@@ -186,6 +186,14 @@ struct file* tree_file(struct unit* u, uint32_t ns, const char* path, uint32_t l
         return NULL;
     }
     file->ns = ns;
+    if (!tree_lex(u, file, len))
+        return NULL;
+    u->file_count++;
+    return file;
+}
+
+int tree_lex(struct unit* u, struct file* file, uint32_t len) {
+    uint32_t quotes = u->quote_bytes;
     file->src_off = u->src_len;
     file->src_len = len;
     file->tok_first = u->tok_count;
@@ -194,13 +202,26 @@ struct file* tree_file(struct unit* u, uint32_t ns, const char* path, uint32_t l
         file->src_len,
         file->src_off,
         u->toks + u->tok_count,
-        LEX_TOKENS_MAX - u->tok_count);
+        LEX_TOKENS_MAX - u->tok_count,
+        &quotes);
     if (count == 0) {
-        out_printf(u->err, "lang: %s: the source has more than %u tokens\n", path, LEX_TOKENS_MAX);
-        return NULL;
+        out_printf(
+            u->err,
+            "lang: %s: the source has more than %u tokens\n",
+            u->paths + file->path,
+            LEX_TOKENS_MAX);
+        return 0;
+    }
+    if (u->src_len + len - quotes > SRC_MAX) {
+        out_printf(
+            u->err,
+            "lang: %s: the source is larger than %u bytes excluding identifier quotes\n",
+            u->paths + file->path,
+            SRC_MAX);
+        return 0;
     }
     u->src_len += file->src_len;
     u->tok_count += count;
-    u->file_count++;
-    return file;
+    u->quote_bytes = quotes;
+    return 1;
 }

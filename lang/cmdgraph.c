@@ -82,7 +82,7 @@ static uint32_t read_stdin(char* buf, uint32_t max) {
 
 /* One operation on the graph, its words at argv[0..argc): a status. */
 static int operation(struct graph* g, int argc, char** argv) {
-    static char text[SRC_MAX + 1];
+    static char text[EDIT_BYTES_MAX + 1];
     const char* op = argv[0];
     int         after = argc >= 4 && strcmp(argv[argc - 2], "after") == 0;
     if (strcmp(op, "open") == 0 && argc == 3) {
@@ -95,7 +95,7 @@ static int operation(struct graph* g, int argc, char** argv) {
         (strcmp(op, "put") == 0 && (argc == 3 || (argc == 5 && after)))
         || (strcmp(op, "replace") == 0 && argc == 3))
     {
-        uint32_t len = read_stdin(text, SRC_MAX);
+        uint32_t len = read_stdin(text, EDIT_BYTES_MAX);
         if (len == UINT32_MAX) {
             return 2;
         }

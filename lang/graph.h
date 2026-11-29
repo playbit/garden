@@ -44,6 +44,7 @@ enum graph_entry_kind { GE_DEF = 1, GE_FREE = 2 };
 struct graph_entry {
     uint8_t  kind;
     uint8_t  name_len; /* a definition's */
+    uint8_t  written;  /* new edit text may contain projection directives */
     uint32_t name;     /* offsets into the pool */
     uint32_t text;
     uint8_t  source[32]; /* identity from the stored namespace */

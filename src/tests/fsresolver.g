@@ -9,10 +9,11 @@ global heads buffer sys.fs.resolver.Head
 global work sys.fs.resolver.Work
 
 fn reset = {
-  log = buffer sys.fs.resolver.Group
-  facts = buffer sys.fs.resolver.Fact
-  rows = buffer sys.fs.resolver.Row
-  heads = buffer sys.fs.resolver.Head
+  use sys.fs.resolver
+  log = buffer resolver.Group
+  facts = buffer resolver.Fact
+  rows = buffer resolver.Row
+  heads = buffer resolver.Head
 }
 
 fn file id int -> sys.fs.resolver.File = sys.fs.resolver.File { 1, id }
@@ -20,7 +21,8 @@ fn all -> u64 = (u64 1 << u64 log.len) - 1
 fn selected mask u64, i int -> bool = mask & u64 1 << u64 i != 0
 
 fn edit mask u64, replica u64, label str -> sys.fs.resolver.Edit = {
-  var ctx = buffer sys.fs.resolver.Stamp
+  use sys.fs.resolver
+  var ctx = buffer resolver.Stamp
   var seq = u64 1
   var clock = u64 1
   for i in 0..log.len {
@@ -30,13 +32,13 @@ fn edit mask u64, replica u64, label str -> sys.fs.resolver.Edit = {
     if d.clock >= clock then clock = d.clock + 1
     push ctx d
     var j = ctx.len - 1
-    while j > 0 && sys.fs.resolver.later ctx[j - 1] d {
+    while j > 0 && resolver.later ctx[j - 1] d {
       ctx[j] = ctx[j - 1]
       j = j - 1
     }
     ctx[j] = d
   }
-  sys.fs.resolver.Edit { sys.fs.resolver.Stamp { clock, replica, seq }, 1, replica, label, ctx }
+  resolver.Edit { resolver.Stamp { clock, replica, seq }, 1, replica, label, ctx }
 }
 
 fn birth e sys.fs.resolver.Edit, id int, parent int, name str, body str -> sys.fs.resolver.Fact = sys.fs.resolver.Fact { op = sys.fs.resolver.Birth, id = id, fields = sys.fs.resolver.Fields { body = sys.fs.resolver.Value { e.stamp, body } }, parent = parent, name = name, rank = 1, origin = e.stamp }
@@ -103,50 +105,52 @@ fn remove e sys.fs.resolver.Edit, id int = {
 -- Check the forward view independently of the indexes and for every
 -- delivery prefix. Following aliases here is a separate, forward-only oracle.
 fn invariants tree view sys.fs.resolver.Row = {
-  let bindings = sys.fs.resolver.index.rebuild tree
-  var scopes = arr 1 sys.fs.resolver.File
+  use sys.fs.resolver
+  let bindings = resolver.index.rebuild tree
+  var scopes = arr 1 resolver.File
   scopes[0] = file 1
   for r in tree {
-    assert sys.fs.resolver.index.below tree r.file (file 1)
-    if r.parent > 0 then assert sys.fs.resolver.index.lookup tree (file r.parent) r.name == r.file.id
-    var listed = sys.fs.resolver.index.listing tree r.file
+    assert resolver.index.below tree r.file (file 1)
+    if r.parent > 0 then assert resolver.index.lookup tree (file r.parent) r.name == r.file.id
+    var listed = resolver.index.listing tree r.file
     var count = 0
     for child in tree { if child.parent == r.file.id then count = count + 1 }
     assert listed.len == count && r.children == (count > 0)
     for i in 0..listed.len {
-      assert sys.fs.resolver.index.lookup tree r.file listed[i].name == listed[i].file.id
-      if i > 0 then assert sys.fs.resolver.names.compare listed[i - 1].name listed[i].name < 0
+      assert resolver.index.lookup tree r.file listed[i].name == listed[i].file.id
+      if i > 0 then assert resolver.names.compare listed[i - 1].name listed[i].name < 0
     }
     if r.fields.body.bytes.len == 0 then continue
     var index = bindings
-    var hits = sys.fs.resolver.index.refs tree index scopes r.fields.body.bytes
+    var hits = resolver.index.refs tree index scopes r.fields.body.bytes
     for entry in tree {
-      var i = sys.fs.resolver.rowof tree entry.file
+      var i = resolver.rowof tree entry.file
       var found = false
       for hop in 0..tree.len {
         if i < 0 then break
         if !tree[i].active then {
-          found = sys.fs.resolver.equal tree[i].fields.body.bytes r.fields.body.bytes
+          found = resolver.equal tree[i].fields.body.bytes r.fields.body.bytes
           break
         }
-        i = sys.fs.resolver.rowof tree tree[i].fields.alias.target
+        i = resolver.rowof tree tree[i].fields.alias.target
       }
-      assert sys.fs.resolver.index.contains hits entry.file == found
+      assert resolver.index.contains hits entry.file == found
     }
   }
 }
 
 fn agree tree view sys.fs.resolver.Row, revisions view sys.fs.resolver.Head = {
+  use sys.fs.resolver
   assert rows.len == tree.len && heads.len == revisions.len
   for i in 0..rows.len {
     let a = rows[i]
     let b = tree[i]
-    assert sys.fs.resolver.samefile a.file b.file && a.parent == b.parent && sys.fs.resolver.equal a.name b.name && sys.fs.resolver.samefields a.fields b.fields && a.children == b.children && a.active == b.active && sys.fs.resolver.equal a.requested b.requested && a.fallback == b.fallback && a.maxrank == b.maxrank && sys.fs.resolver.same a.origin b.origin
+    assert resolver.samefile a.file b.file && a.parent == b.parent && resolver.equal a.name b.name && resolver.samefields a.fields b.fields && a.children == b.children && a.active == b.active && resolver.equal a.requested b.requested && a.fallback == b.fallback && a.maxrank == b.maxrank && resolver.same a.origin b.origin
   }
   for h in heads {
     var found = false
     for other in revisions {
-      if h.id == other.id && sys.fs.resolver.same h.body.stamp other.body.stamp && sys.fs.resolver.equal h.body.bytes other.body.bytes then found = true
+      if h.id == other.id && resolver.same h.body.stamp other.body.stamp && resolver.equal h.body.bytes other.body.bytes then found = true
     }
     assert found
   }
@@ -159,11 +163,12 @@ fn permutations -> int = {
   var total = 1
   for n in 1..log.len + 1 { total = total * n }
   for run in 0..total {
-    var groups = buffer sys.fs.resolver.Group
-    var changes = buffer sys.fs.resolver.Fact
-    var result = buffer sys.fs.resolver.Row
-    var revisions = buffer sys.fs.resolver.Head
-    var counters = sys.fs.resolver.Work { }
+    use sys.fs.resolver
+    var groups = buffer resolver.Group
+    var changes = buffer resolver.Fact
+    var result = buffer resolver.Row
+    var revisions = buffer resolver.Head
+    var counters = resolver.Work { }
     var bag = buffer int
     for i in 0..log.len { push bag i }
     var code = run
@@ -174,7 +179,7 @@ fn permutations -> int = {
       let i = bag[j]
       bag[j] = bag[n - 1]
       deliver i groups changes
-      assert sys.fs.resolver.project 1 groups changes result revisions counters
+      assert resolver.project 1 groups changes result revisions counters
       invariants result
       let size = changes.len
       deliver i groups changes

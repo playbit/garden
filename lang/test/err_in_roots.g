@@ -24,7 +24,7 @@
 -- is E027 (c2). A whole record written through a ref, a parameter's
 -- or a binding's, drops the handle under a view read out of it (g1, g2).
 -- keep, put,
--- use and wrap are fine: the record's view is its own, so the record is
+-- update and wrap are fine: the record's view is its own, so the record is
 -- returned and stored through a ref, and a view rooted elsewhere beside
 -- it bounds it as any reference does.
 type Mapped = rec mem cap Memory, bytes view byte in mem
@@ -40,7 +40,7 @@ fn p c ref Caps = { if let r = c.rings[0] then { let v = r.bytes; c.rings[0] = S
 fn q c ref Caps = { let m = try memcreate 4096; let v = try map m; let w = v[0..8]; c.rings[0] = Some Mapped { bytes = v, mem = m }; store w 0 (u32 1); }
 fn keep m cap Memory -> opt Mapped = if let v = map m then Some Mapped { mem = m, bytes = v } else None
 fn put c ref Caps, k int, m cap Memory = { if let v = map m then c.rings[k] = Some Mapped { bytes = v, mem = m }; }
-fn use c ref Caps, k int = { if let r = c.rings[k] then { store r.bytes 0 (u32 1); c.rings[k] = Some r; }; }
+fn update c ref Caps, k int = { if let r = c.rings[k] then { store r.bytes 0 (u32 1); c.rings[k] = Some r; }; }
 fn wrap m cap Memory, name view byte -> Mixed = { let v = try map m; Mixed { m, v, name }; }
 fn mk -> Mapped = { let m = try memcreate 4096; let v = try map m; Mapped { m, v }; }
 fn takes x view byte, r Mapped -> u32 = { drop r; load u32 x 0; }

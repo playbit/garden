@@ -1,0 +1,16 @@
+$ check
+= 1
+E007 app.missing:1 Unresolved lib.fs.scale
+E006 app.param:1 Duplicate fs is already bound
+E006 app.local:1 Duplicate fs is already bound
+E006 app.duplicate:1 Duplicate fs is already bound
+E006 app.callback:1 Duplicate it is already bound
+E006 app.namedcallback:1 Duplicate it is already bound
+$ fmt
+= 1
+E007 app.missing:1 Unresolved lib.fs.scale
+E006 app.param:1 Duplicate fs is already bound
+E006 app.local:1 Duplicate fs is already bound
+E006 app.duplicate:1 Duplicate fs is already bound
+E006 app.callback:1 Duplicate it is already bound
+E006 app.namedcallback:1 Duplicate it is already bound

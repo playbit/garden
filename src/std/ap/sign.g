@@ -1,23 +1,24 @@
 -- Ed25519 account proofs. Field operations and SHA-512 are shared with
 -- Garden's TLS verifier. Signing always visits every bit and table index.
 fn basepoint scalar str -> arr 32 byte = {
+  use quic.x25519 quic.ed25519
   assert scalar.len == 32
-  var q = quic.ed25519.identity ()
+  var q = ed25519.identity ()
   for i in 0..256 {
     let j = 255 - i
     let bit = u64 (scalar[j / 8] >> byte (j % 8) & 1)
-    q = quic.ed25519.sum q q
-    var sum = quic.ed25519.sum q quic.ed25519.base
-    quic.x25519.swap q.x sum.x bit
-    quic.x25519.swap q.y sum.y bit
-    quic.x25519.swap q.z sum.z bit
-    quic.x25519.swap q.t sum.t bit
+    q = ed25519.sum q q
+    var sum = ed25519.sum q ed25519.base
+    x25519.swap q.x sum.x bit
+    x25519.swap q.y sum.y bit
+    x25519.swap q.z sum.z bit
+    x25519.swap q.t sum.t bit
   }
-  var inverse = quic.x25519.inverse q.z
-  var x = quic.x25519.multiply q.x inverse
-  var y = quic.x25519.multiply q.y inverse
-  let parity = quic.x25519.pack x
-  var encoded = quic.x25519.pack y
+  var inverse = x25519.inverse q.z
+  var x = x25519.multiply q.x inverse
+  var y = x25519.multiply q.y inverse
+  let parity = x25519.pack x
+  var encoded = x25519.pack y
   encoded[31] = encoded[31] | (parity[0] & 1) << 7
   encoded
 }
@@ -46,28 +47,29 @@ fn reduce wide str -> arr 32 byte = {
 }
 
 fn signature seed str, message str -> arr 64 byte = {
+  use quic.sha512
   assert seed.len == 16
   let prk = quic.crypto.hmac "app.playbit.account-key.v1" seed
   var info = buffer 64 byte
   for b in "app.playbit.account.signing.v1" { push info b }
   push info 1
   let signingseed = quic.crypto.hmac prk info
-  var hash = quic.sha512.start ()
-  quic.sha512.update hash signingseed
-  var expanded = quic.sha512.finish hash
+  var hash = sha512.start ()
+  sha512.update hash signingseed
+  var expanded = sha512.finish hash
   expanded[0] = expanded[0] & 248
   expanded[31] = expanded[31] & 63 | 64
   let public = basepoint expanded[0..32]
-  hash = quic.sha512.start ()
-  quic.sha512.update hash expanded[32..64]
-  quic.sha512.update hash message
-  let nonce = reduce (quic.sha512.finish hash)
+  hash = sha512.start ()
+  sha512.update hash expanded[32..64]
+  sha512.update hash message
+  let nonce = reduce (sha512.finish hash)
   let point = basepoint nonce
-  hash = quic.sha512.start ()
-  quic.sha512.update hash point
-  quic.sha512.update hash public
-  quic.sha512.update hash message
-  let challenge = reduce (quic.sha512.finish hash)
+  hash = sha512.start ()
+  sha512.update hash point
+  sha512.update hash public
+  sha512.update hash message
+  let challenge = reduce (sha512.finish hash)
   var product = arr 64 int
   for i in 0..32 {
     product[i] = product[i] + int nonce[i]

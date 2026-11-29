@@ -88,15 +88,15 @@ fn twovalue -> arr byte, int = {
   let a = copy "copied out"
   a, 1
 }
-fn use f (fn -> str) -> int = {
+fn lengthof f (fn -> str) -> int = {
   let s = f ()
   s.len
 }
 fn outside -> int = {
   let a = copy "the function's local"
-  use { return a; }
+  lengthof { return a; }
 }
-fn own -> int = use { let b = copy "the block's own"; return b; }
+fn own -> int = lengthof { let b = copy "the block's own"; return b; }
 fn inlet c bool -> int = {
   let s = if c then { let a = copy "past fifteen bytes, in a block"; a; } else "lit"
   s.len

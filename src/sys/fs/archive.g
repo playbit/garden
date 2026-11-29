@@ -9,92 +9,94 @@ const EDIT_HEADER int = 96
 -- Replay only against that prefix. The source ID selects its physical subtree
 -- for delete, or its placement and selected contents for move.
 fn replayedit wire str, saved ref Saved -> std.fs.Status = {
-  if wire.len < EDIT_HEADER || !blobs.same wire[24..40] filesystem then return std.fs.Damaged
+  use std.fs
+  if wire.len < EDIT_HEADER || !blobs.same wire[24..40] filesystem then return fs.Damaged
   let node = tree.byid (load int wire 40)
-  let stamp = try decode std.fs.Token wire[48..72]
-  if stamp.serial != u64 (history.len + 1) then return std.fs.Damaged
+  let stamp = try decode fs.Token wire[48..72]
+  if stamp.serial != u64 (history.len + 1) then return fs.Damaged
   saved.grant = load int wire 72
   let scope = tree.byid saved.grant
-  if scope < 0 || receipt saved.grant saved.request != 0 then return std.fs.Damaged
+  if scope < 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
   let dest = load int wire 80
   let mode = load int wire 88
   let name = wire[EDIT_HEADER..wire.len]
   var parent = -1
   var occupied = -1
   if dest == 0 then {
-    if mode != 0 || name.len != 0 then return std.fs.Damaged
-    saved.op = std.fs.DELETE
+    if mode != 0 || name.len != 0 then return fs.Damaged
+    saved.op = fs.DELETE
   } else {
     parent = tree.byid dest
-    if parent < 0 || mode != 0 && mode != std.fs.EXCLUSIVE || !resolver.names.component name then return std.fs.Damaged
+    if parent < 0 || mode != 0 && mode != fs.EXCLUSIVE || !resolver.names.component name then return fs.Damaged
     occupied = tree.child parent name
-    saved.op = std.fs.MOVE
+    saved.op = fs.MOVE
   }
-  if tree.bindingcheck scope node parent occupied mode != std.fs.Ok then return std.fs.Damaged
+  if tree.bindingcheck scope node parent occupied mode != fs.Ok then return fs.Damaged
   tree.mutate saved stamp node parent name occupied
-  std.fs.Ok
+  fs.Ok
 }
 
 fn restore -> std.fs.Status = {
+  use std.fs
   for i in 0..GENERATIONS {
     let k = key (i + 1)
     var wire = arr RECORD_MAX byte
     let n = recordread k 0 wire[0..0]
-    if n == -66 then return std.fs.Ok
+    if n == -66 then return fs.Ok
     if n < 0 then return status (blobs.failure n)
-    if n < 24 || n > wire.len then return std.fs.Damaged
+    if n < 24 || n > wire.len then return fs.Damaged
     let read = recordread k 0 wire[0..n]
     if read < 0 then return status (blobs.failure read)
-    if read != n then return std.fs.Damaged
+    if read != n then return fs.Damaged
     var saved = Saved { grant = 1 }
-    saved.request = try decode std.fs.RequestId wire[8..24]
-    if saved.request.client == 0 || saved.request.number == 0 then return std.fs.Damaged
+    saved.request = try decode fs.RequestId wire[8..24]
+    if saved.request.client == 0 || saved.request.number == 0 then return fs.Damaged
     if blobs.same wire[0..8] "GRDNFIL4" then {
-      if replayedit wire[0..n] saved != std.fs.Ok then return std.fs.Damaged
+      if replayedit wire[0..n] saved != fs.Ok then return fs.Damaged
       continue
     }
-    if n <= 168 then return std.fs.Damaged
-    saved.info = try decode std.fs.FileInfo wire[24..168]
+    if n <= 168 then return fs.Damaged
+    saved.info = try decode fs.FileInfo wire[24..168]
     let info = saved.info
-    if info.revision.serial != u64 (i + 1) || info.file <= 1 then return std.fs.Damaged
-    if !blobs.same info.filesystem filesystem || !blobs.same info.blob (sha256 info.descriptor) then return std.fs.Damaged
-    if !blobs.same info.descriptor[0..8] "GRDNBLB1" then return std.fs.Damaged
+    if info.revision.serial != u64 (i + 1) || info.file <= 1 then return fs.Damaged
+    if !blobs.same info.filesystem filesystem || !blobs.same info.blob (sha256 info.descriptor) then return fs.Damaged
+    if !blobs.same info.descriptor[0..8] "GRDNBLB1" then return fs.Damaged
     var start = HEADER
     var parent = 0
     var first = 0
     if blobs.same wire[0..8] "GRDNFIL1" then {
       start = 168
-      if !resolver.names.component wire[start..n] then return std.fs.Damaged
+      if !resolver.names.component wire[start..n] then return fs.Damaged
       if tree.child parent wire[start..n] < 0 then first = info.file
     } else {
       if blobs.same wire[0..8] "GRDNFIL3" then {
         start = GRANT_HEADER
-        if n <= start then return std.fs.Damaged
+        if n <= start then return fs.Damaged
         saved.grant = load int wire HEADER
-        if saved.grant <= 1 then return std.fs.Damaged
-      } else if !blobs.same wire[0..8] "GRDNFIL2" || n <= HEADER then return std.fs.Damaged
+        if saved.grant <= 1 then return fs.Damaged
+      } else if !blobs.same wire[0..8] "GRDNFIL2" || n <= HEADER then return fs.Damaged
       parent = tree.byid (load int wire 168)
       let scope = tree.byid saved.grant
-      if scope < 0 || tree.access scope parent != std.fs.Ok then return std.fs.Damaged
+      if scope < 0 || tree.access scope parent != fs.Ok then return fs.Damaged
       first = load int wire 176
     }
-    if receipt saved.grant saved.request != 0 then return std.fs.Damaged
+    if receipt saved.grant saved.request != 0 then return fs.Damaged
     let path = wire[start..n]
     let count = tree.components path
-    if count == 0 then return std.fs.Damaged
+    if count == 0 then return fs.Damaged
     let existing = tree.child parent path[0..tree.endof path 0]
     if first == 0 then {
-      if count != 1 || existing < 0 || tree.nodes[existing].id != info.file then return std.fs.Damaged
+      if count != 1 || existing < 0 || tree.nodes[existing].id != info.file then return fs.Damaged
     } else {
-      if first < 2 || first > info.file || count - 1 != info.file - first || existing >= 0 then return std.fs.Damaged
-      if count > tree.NODES - tree.nodes.len then return std.fs.Damaged
+      if first < 2 || first > info.file || count - 1 != info.file - first || existing >= 0 then return fs.Damaged
+      if count > tree.NODES - tree.nodes.len then return fs.Damaged
       for entry in tree.nodes {
-        if entry.id >= first && entry.id <= info.file then return std.fs.Damaged
+        if entry.id >= first && entry.id <= info.file then return fs.Damaged
       }
     }
     tree.apply parent path first saved
   }
-  std.fs.Ok
+  fs.Ok
 }
 
 fn install saved ref Saved, parent int, path str, first int, sync bool -> std.fs.Status = {

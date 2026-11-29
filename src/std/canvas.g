@@ -175,30 +175,31 @@ fn quad batch ref Batch, b Clip, q Instance, group wgpu.BindGroup = {
 }
 
 fn part g ref wgpu.Gpu, renderer ref Renderer, batch ref Batch, fallback wgpu.BindGroup, view wgpu.TextureView = {
+  use wgpu.renderpass
   if batch.count != 0 then wgpu.queue.writebuffer g renderer.queue renderer.instances 0 batch.staged[0..batch.count * INSTANCE]
   let encoder = wgpu.device.createcommandencoder g renderer.device
   var attachments = arr 1 wgpu.RenderPassColorAttachment
   attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, (if batch.cleared then wgpu.LOAD_LOAD else wgpu.LOAD_CLEAR), wgpu.STORE_STORE }
   let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  wgpu.renderpass.setpipeline g pass renderer.pipeline
-  wgpu.renderpass.setvertexbuffer g pass 0 renderer.instances 0 wgpu.WHOLE_SIZE
+  renderpass.setpipeline g pass renderer.pipeline
+  renderpass.setvertexbuffer g pass 0 renderer.instances 0 wgpu.WHOLE_SIZE
   var i = 0
   while i < batch.count {
-    var use = batch.groups[i].id
+    var groupid = batch.groups[i].id
     var j = i + 1
-    while j < batch.count && (batch.groups[j].id == 0 || use == 0 || batch.groups[j].id == use) {
-      if use == 0 then use = batch.groups[j].id
+    while j < batch.count && (batch.groups[j].id == 0 || groupid == 0 || batch.groups[j].id == groupid) {
+      if groupid == 0 then groupid = batch.groups[j].id
       j = j + 1
     }
-    wgpu.renderpass.setbindgroup g pass 0 (if use == 0 then fallback else wgpu.BindGroup { use })
-    wgpu.renderpass.draw g pass 6 (u32 (j - i)) 0 (u32 i)
+    renderpass.setbindgroup g pass 0 (if groupid == 0 then fallback else wgpu.BindGroup { groupid })
+    renderpass.draw g pass 6 (u32 (j - i)) 0 (u32 i)
     i = j
   }
-  wgpu.renderpass.end g pass
+  renderpass.end g pass
   let commands = wgpu.commandencoder.finish g encoder
   wgpu.queue.submit g renderer.queue commands
   wgpu.commandbuffer.release g commands
-  wgpu.renderpass.release g pass
+  renderpass.release g pass
   wgpu.commandencoder.release g encoder
   batch.cleared = true
   batch.count = 0

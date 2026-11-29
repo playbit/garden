@@ -9,7 +9,8 @@ const PAPER u64 = 0x3C003B303BC03BC0
 
 -- Count through the scene acknowledgement separately from work in the client.
 fn main = {
-  var w = std.ui.window ()
+  use std.ui
+  var w = ui.window ()
   let regular = std.text.variation.coord 400
   let bold = std.text.variation.coord 650
   var build = 0
@@ -21,36 +22,36 @@ fn main = {
   let warm = 8
   for f in 0..warm + FRAMES {
     let start = ticks ()
-    std.ui.frame (ref w) {
-      std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, pad = 16, gap = 24, row = true, color = PAPER }
+    ui.frame (ref w) {
+      ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, row = true, color = PAPER }
       for col in 0..2 {
-        std.ui.open std.ui.Box { w = std.ui.FILL, gap = 4, clip = true }
-        let title = std.ui.latin.line (if col == 0 then "Build activity" else "Test results") INK std.ui.NOWRAP bold
-        std.ui.box std.ui.Box { h = 6 }
+        ui.open ui.Box { w = ui.FILL, gap = 4, clip = true }
+        let title = ui.latin.line (if col == 0 then "Build activity" else "Test results") INK ui.NOWRAP bold
+        ui.box ui.Box { h = 6 }
         for row in 0..ROWS {
           let n = col * ROWS + row
           let message = entry f n
           let strong = (n + f / 24) % 5 == 0
-          let line = std.ui.latin.line message[0..message.len] (if strong then EMPHASIS else INK) std.ui.NOWRAP (if strong then bold else regular)
+          let line = ui.latin.line message[0..message.len] (if strong then EMPHASIS else INK) ui.NOWRAP (if strong then bold else regular)
         }
-        std.ui.close ()
+        ui.close ()
       }
-      std.ui.close ()
+      ui.close ()
     }
     let sent = ticks ()
-    while std.ui.inflight { std.ui.handle (try recv w.inbox) }
+    while ui.inflight { ui.handle (try recv w.inbox) }
     let shown = ticks ()
     if f < warm then continue
-    build = build + std.ui.buildticks
-    reconcile = reconcile + std.ui.layoutticks + std.ui.reconcileticks
+    build = build + ui.buildticks
+    reconcile = reconcile + ui.layoutticks + ui.reconcileticks
     preparation = preparation + sent - start
     elapsed = elapsed + shown - start
-    nodes = nodes + std.ui.puts
-    for i in 0..std.ui.nout {
-      if std.ui.outs[i].n.kind == std.scene.GlyphRun then glyphs = glyphs + std.ui.outs[i].len / std.scene.PLACEMENT
+    nodes = nodes + ui.puts
+    for i in 0..ui.nout {
+      if ui.outs[i].n.kind == std.scene.GlyphRun then glyphs = glyphs + ui.outs[i].len / std.scene.PLACEMENT
     }
   }
-  assert std.ui.latin.shapes == (warm + FRAMES) * ROWS * 2 + 2
+  assert ui.latin.shapes == (warm + FRAMES) * ROWS * 2 + 2
   print "textfeed: " FRAMES " presented frames, " (ROWS * 2) " changed lines/frame, " glyphs " positioned glyphs, " nodes " puts\n"
   print "textfeed: mean build including shaping " (build * 1000000 / hz () / FRAMES) " us, layout+reconcile " (reconcile * 1000000 / hz () / FRAMES) " us, client frame " (preparation * 1000000 / hz () / FRAMES) " us, frame through display acknowledgement " (elapsed * 1000000 / hz () / FRAMES) " us\n"
 }

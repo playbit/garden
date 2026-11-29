@@ -12,7 +12,7 @@ file_extensions:
   - g
 
 variables:
-  lower: '[a-z][a-z0-9]*'
+  lower: '(?:[a-z][a-z0-9]*|`use`)'
   upper: '[A-Z][A-Za-z0-9_]*'
   wordend: '(?![A-Za-z0-9])'
   # A string whose line ends before its closing quote, as lang/lex.c reads
@@ -24,7 +24,7 @@ variables:
   # ends after a "," or an operator goes on. The keywords that end no line
   # (rec, enum, ref) are not told apart here: the contexts a line may end
   # in after one of them have no such rule.
-  lineend: '(?<=[A-Za-z0-9_"\)\]\}])(?=[ \t]*(?:--|$))'
+  lineend: '(?<=[A-Za-z0-9_`"\)\]\}])(?=[ \t]*(?:--|$))'
   primitive: '(?:int|byte|float|bool|i8|i16|i32|u16|u32|u64|f32|cell|str)'
   typector: '(?:arr|buffer|view|slice|link|opt|packed|cap|wchan|rchan|task)'
   builtin: >-
@@ -297,6 +297,8 @@ contexts:
       pop: 1
 
   keywords:
+    - match: '\buse{{wordend}}'
+      scope: keyword.declaration.namespace.glang
     - match: '\b(?:if|then|else|for|in|loop|while|match|select|default){{wordend}}'
       scope: keyword.control.conditional.glang
     - match: '\b(?:break|continue|return|from){{wordend}}'
@@ -345,6 +347,8 @@ contexts:
       scope: variable.language.glang
 
   words:
+    - match: '`use`'
+      scope: variable.other.glang
     - include: invalid-words
     - match: '\b{{builtin}}{{wordend}}'
       scope: support.function.builtin.glang

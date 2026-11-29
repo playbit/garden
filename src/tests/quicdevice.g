@@ -2,7 +2,8 @@
 -- Exercise the private G provider grant on a freshly booted device.
 -- Linux refuses this destination because the socket has no SO_BROADCAST.
 fn main = {
-  let bootout, boot = endpoint std.quic.device.Grants
+  use std.quic.device
+  let bootout, boot = endpoint device.Grants
   var grants = try recv boot
   let local, reader = channel arr byte
   var bytes = arr 257 byte
@@ -15,13 +16,13 @@ fn main = {
   var distinct = false
   for i in 0..32 { distinct = distinct || bytes[i] != other[i] }
   assert distinct && bytes[256] == 0
-  var broadcast = std.quic.device.Address { port = 443 }
+  var broadcast = device.Address { port = 443 }
   for i in 0..4 { broadcast.ip[i] = 255 }
-  assert !std.quic.device.sendpacket grants broadcast "x"
+  assert !device.sendpacket grants broadcast "x"
   let due = clock () + 5000000
-  try std.quic.device.timer grants due
+  try device.timer grants due
   let record = try recv grants.packets
-  let timer = try decode std.quic.device.Timer record
+  let timer = try decode device.Timer record
   assert timer.kind == 2 && timer.reserved == 0 && timer.zero == 0 && int timer.deadline == due
   assert clock () >= due && walltime () > 0
   print "quicdevice: bounded entropy, refused broadcast and monotonic expiry\n"

@@ -1065,6 +1065,7 @@ static int unit_file(struct graph* g, uint32_t n, uint32_t in, const char* path)
     } else if (ok && ns->first != 0 && m->e[ns->first].kind == GE_FREE) {
         ok = text_add(at, room, &len, "--\n\n", 4);
     }
+    uint32_t entries_off = len;
     /* Bound: the namespace's entries. */
     for (uint32_t e = ns->first; ok && e != 0; e = m->e[e].next) {
         ok = text_add(at, room, &len, m->text + m->e[e].text, m->e[e].len)
@@ -1077,6 +1078,19 @@ static int unit_file(struct graph* g, uint32_t n, uint32_t in, const char* path)
     struct file* f = ok ? tree_file(&g->u, in, path, len) : NULL;
     if (f == NULL) {
         return 0;
+    }
+    /* Stored full forms have no directives. Their ordinary identifier "use"
+     * keeps its spelling and identity, including in mixed old and edited files. */
+    uint32_t tok = f->tok_first;
+    uint32_t start = f->src_off + entries_off;
+    for (uint32_t e = ns->first; e; e = m->e[e].next) {
+        uint32_t end = start + m->e[e].len;
+        while (g->u.toks[tok].kind != T_EOF && g->u.toks[tok].off < end) {
+            if (!m->e[e].written && g->u.toks[tok].kind == T_USE)
+                g->u.toks[tok].kind = T_LOWER;
+            tok++;
+        }
+        start = end + 1;
     }
     ns->file = (uint32_t)(f - g->u.files) + 1;
     return 1;
@@ -1405,7 +1419,7 @@ int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32
     memcpy(root, g->ns_hash[NS_ROOT], 32);
     /* Expanded references may take more text or tokens than the edited
      * input. Admit only a canonical tree the next operation can read. */
-    return model_from_unit(g, g->m, FMT_FULL) && unit_make(g) && parse(&g->u) == 0;
+    return model_from_unit(g, g->m, FMT_STORED) && unit_make(g) && parse(&g->u) == 0;
 }
 
 /* ---- reading a tree ------------------------------------------------------------ */
@@ -1479,7 +1493,7 @@ int graph_edit_read(struct graph* g, int resolve) {
         return 1;
     }
     if (resolve && !graph_source_resolve(g)) {
-        return 2;
+        return g->ck->errors ? 1 : 2;
     }
     return 0;
 }
@@ -1816,7 +1830,7 @@ static int text_read(struct graph* g, const char* text, uint32_t len) {
     tree_begin(u);
     char* at = tree_room(u, &room);
     if (at == NULL || len > room) {
-        out_printf(g->err, "lang: the text is more than %u bytes\n", SRC_MAX);
+        out_printf(g->err, "lang: the text is more than %u bytes\n", EDIT_BYTES_MAX);
         return 2;
     }
     memcpy(at, text, len);
@@ -1852,8 +1866,11 @@ static int text_twice(struct graph* g, const struct graph_model* t) {
 /* Entry x of the text, copied into the tree's model: its index, or 0. */
 static uint32_t text_copy(struct graph* g, uint32_t x) {
     const struct graph_entry* e = &g->text->e[x];
-    return graph_model_entry_new(
+    uint32_t                  copy = graph_model_entry_new(
         g, g->m, e->kind, g->text->text + e->name, e->name_len, g->text->text + e->text, e->len);
+    if (copy)
+        g->m->e[copy].written = 1;
+    return copy;
 }
 
 /* The session and its tree into g->m: 0, or the status said. */
@@ -2177,7 +2194,7 @@ static int move(struct graph* g, const char* session, const char* from, const ch
     u->rename_count = count;
     u->rename_node = g->ck->defs[d].node;
     u->rename_name = to_name;
-    if (!model_from_unit(g, g->m, FMT_FULL)) {
+    if (!model_from_unit(g, g->m, FMT_STORED)) {
         return 2;
     }
     uint32_t prev = 0;
@@ -2251,7 +2268,7 @@ static int import(
         return 1;
     }
     if (!graph_source_resolve(g)) {
-        return 2;
+        return g->ck->errors ? 1 : 2;
     }
     int status = session_store(g, &s, base_changed);
     if (status != 0) {

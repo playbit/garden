@@ -40,18 +40,19 @@ fn crypt keys ref Keys, pn u64, body view byte = {
 }
 
 fn tag keys ref Keys, pn u64, header str, body str -> arr 16 byte = {
+  use quic.crypto
   let zero = arr 16 byte
-  let hash = quic.crypto.aes keys.cipher zero
-  let h = quic.crypto.Field { quic.crypto.paddedword hash 0, quic.crypto.paddedword hash 8 }
-  var y = quic.crypto.absorb (quic.crypto.absorb quic.crypto.Field { } h header) h body
+  let hash = crypto.aes keys.cipher zero
+  let h = crypto.Field { crypto.paddedword hash 0, crypto.paddedword hash 8 }
+  var y = crypto.absorb (crypto.absorb crypto.Field { } h header) h body
   y.hi = y.hi ^ u64 header.len << 3
   y.lo = y.lo ^ u64 body.len << 3
-  y = quic.crypto.multiply y h
+  y = crypto.multiply y h
   var out = arr 16 byte
-  quic.crypto.putbe out[0..8] y.hi
-  quic.crypto.putbe out[8..16] y.lo
+  crypto.putbe out[0..8] y.hi
+  crypto.putbe out[8..16] y.lo
   let ctr = counter pn 1
-  let mask = quic.crypto.aes keys.cipher ctr
+  let mask = crypto.aes keys.cipher ctr
   for i in 0..16 { out[i] = out[i] ^ mask[i] }
   out
 }

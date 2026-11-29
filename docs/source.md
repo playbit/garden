@@ -172,18 +172,31 @@ flowchart TB
   `scene` and a definition in a namespace named `scene`.
 - **Resolution.** A name resolves in the definition's own namespace,
   then in each enclosing namespace out to the root. Otherwise it is
-  written qualified, `scene.put`, and the first name of a qualified name
-  resolves as a namespace by the same rule. There are no imports. The
+  written qualified, `scene.put`. Its first word can name a block-local
+  `use` alias, then lookup follows the same outward rule. The
   prelude's definitions are in the root namespace, so they resolve
   everywhere.
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
   resolves to its definition. The **full form** writes every reference
   to a definition as `@` and its full name, `@scene.put`, and is
-  what the graph stores and hashes, so that what a stored definition
+  what the graph stores and hashes. Import expands block-local aliases and
+  drops their directives. A missing member under a known alias keeps its
+  absolute path, so exporting and reimporting a draft preserves that name.
+  Short renderings derive their directives from repeated references in the
+  block. What a stored definition
   means does not depend on what else exists: the `@` tells a definition
   from a field of a local that has its namespace's name, and a root
   definition from a builtin of its name (docs/lang.md 2).
+
+```mermaid
+flowchart LR
+    Text["G text, with or without use"] -->|resolve and expand| Full["Full definition"]
+    Full -->|hash and bind| Graph["Source graph"]
+    Graph -->|project repeated prefixes| Short["Short G text"]
+    Short -->|import| Full
+```
+
 - **`@` is the language's.** A reference written `@scene.put` names the definition of that
   full name from anywhere: no local hides it and no nearer definition
   takes its place. After the `@` the words are namespaces from the

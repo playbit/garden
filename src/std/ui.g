@@ -1155,17 +1155,18 @@ fn shown pos int, size int, off int, view int -> int = {
 -- A cut text's nodes: as many of its bytes as its width holds, or fewer
 -- and "...", which cut put after them in the pool.
 fn emitcut i int, parent u32, x i32, y i32 = {
+  use std.text.departure
   let me = els[i].key
-  let room = max 0 (els[i].w / std.text.departure.CELLW)
+  let room = max 0 (els[i].w / departure.CELLW)
   let len = els[i].len
   let fits = len <= room
   let n = min 256 (if fits then len else max 0 (room - 3))
-  let shift = if fits then (els[i].w - len * std.text.departure.CELLW) * int (u32 els[i].b.along) / 2 else 0
+  let shift = if fits then (els[i].w - len * departure.CELLW) * int (u32 els[i].b.along) / 2 else 0
   let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 shift, y = y, color = els[i].color, resource = fontname }
   if n > 0 then queue (claim (mix me 16) me) node els[i].off n
   if fits || room < 3 || els[i].off + len + 3 > pooltop then return
   var dots = node
-  dots.x = x + i32 (n * std.text.departure.CELLW)
+  dots.x = x + i32 (n * departure.CELLW)
   queue (claim (mix me 17) me) dots (els[i].off + len) 3
 }
 
@@ -1174,17 +1175,18 @@ fn emitcut i int, parent u32, x i32, y i32 = {
 -- many cells to the left, so that the caret, and what is typed, stay in
 -- view.
 fn emittext i int, parent u32, x0 i32, y i32 = {
+  use std.text.departure
   let me = els[i].key
   var x = x0
   if els[i].caret > 0 then {
     let p = els[i].parent
     let room = els[p].w - 2 * padw p
-    let past = (els[i].caret - 1) * std.text.departure.CELLW + 1 - room
-    if past > 0 then x = x0 - i32 ((past + std.text.departure.CELLW - 1) / std.text.departure.CELLW * std.text.departure.CELLW)
+    let past = (els[i].caret - 1) * departure.CELLW + 1 - room
+    if past > 0 then x = x0 - i32 ((past + departure.CELLW - 1) / departure.CELLW * departure.CELLW)
   }
   let cols = columns i
   let lineheight = els[i].lineheight
-  let top = y + i32 ((lineheight - std.text.departure.CELLH) / 2)
+  let top = y + i32 ((lineheight - departure.CELLH) / 2)
   var s = els[i].off
   let e = s + els[i].len
   var line = 0
@@ -1194,7 +1196,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     var piece = 0
     while c < end {
       let n = min 256 (end - c)
-      let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 ((c - s) * std.text.departure.CELLW), y = top + i32 (line * lineheight), color = els[i].color, resource = fontname }
+      let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 ((c - s) * departure.CELLW), y = top + i32 (line * lineheight), color = els[i].color, resource = fontname }
       queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n
       c = c + n
       piece = piece + 1
@@ -1203,7 +1205,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     s = next
   }
   if els[i].caret > 0 then {
-    let n = scene.Node { kind = scene.Rect, parent = parent, x = x + i32 ((els[i].caret - 1) * std.text.departure.CELLW), y = y, w = 1, h = u32 std.text.departure.CELLH, color = els[i].color }
+    let n = scene.Node { kind = scene.Rect, parent = parent, x = x + i32 ((els[i].caret - 1) * departure.CELLW), y = y, w = 1, h = u32 departure.CELLH, color = els[i].color }
     queue (claim (mix me 3) me) n 0 0
   }
 }

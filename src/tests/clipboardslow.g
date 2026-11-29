@@ -5,41 +5,42 @@ fn delay ms int = {
 }
 
 fn main = {
-  var client = try std.clipboard.open ()
-  assert std.clipboard.paste (ref client.clipboard) 1 0
+  use std.clipboard
+  var client = try clipboard.open ()
+  assert clipboard.paste (ref client.clipboard) 1 0
   print "clipboard-slow: waiting before enumeration\n"
   delay 700
   var id = u64 0
   var count = 0
   loop {
     let packet = try recv client.clipboard.inbox
-    let h = std.clipboard.header packet
+    let h = clipboard.header packet
     assert h.request == 1
-    if h.op == std.clipboard.BEGIN then {
+    if h.op == clipboard.BEGIN then {
       id = h.offer
-      assert id != 0 && load u16 packet std.clipboard.HEADER == 1
-    } else if h.op == std.clipboard.FORMAT then {
+      assert id != 0 && load u16 packet clipboard.HEADER == 1
+    } else if h.op == clipboard.FORMAT then {
       assert h.item == 0 && h.format == u16 count && h.offer == id
-      assert packet.len == std.clipboard.HEADER + 3 && packet[std.clipboard.HEADER + 2] == byte (65 + count)
+      assert packet.len == clipboard.HEADER + 3 && packet[clipboard.HEADER + 2] == byte (65 + count)
       count = count + 1
     } else {
-      assert h.op == std.clipboard.PUBLISH && count == 32 && h.offer == id
+      assert h.op == clipboard.PUBLISH && count == 32 && h.offer == id
       break
     }
   }
   for n in 0..2 {
     let fmt = u16 (n * 31)
-    let read = std.clipboard.Head { op = std.clipboard.READ, request = u32 (n + 2), offer = id, format = fmt }
-    assert std.clipboard.emit (ref client.clipboard) read ""
+    let read = clipboard.Head { op = clipboard.READ, request = u32 (n + 2), offer = id, format = fmt }
+    assert clipboard.emit (ref client.clipboard) read ""
     delay 120
     var offset = 0
     loop {
       let packet = try recv client.clipboard.inbox
-      let h = std.clipboard.header packet
+      let h = clipboard.header packet
       assert h.offer == id && h.request == read.request && h.item == 0 && h.format == fmt
-      if h.op == std.clipboard.END_DATA then break
-      assert h.op == std.clipboard.DATA
-      for b in packet[std.clipboard.HEADER..packet.len] {
+      if h.op == clipboard.END_DATA then break
+      assert h.op == clipboard.DATA
+      for b in packet[clipboard.HEADER..packet.len] {
         assert b == clipboardbulk.value offset fmt
         offset = offset + 1
       }

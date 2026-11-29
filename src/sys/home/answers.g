@@ -95,30 +95,31 @@ fn read g ref std.gateway.Gateway, q std.gateway.ThreadRead = {
 -- An author's name is at most 31 bytes, what a THREAD_MESSAGE's field
 -- holds before its zero (std.gateway.threadmessage).
 fn say g ref std.gateway.Gateway, q std.gateway.ThreadSay, text str = {
+  use std.gateway std.ui
   let t = int q.thread
-  if t >= data.threads.len || data.threads[t].state == data.Branch || q.who != u32 std.gateway.AuthorAgent && q.who != u32 std.gateway.AuthorNote then {
-    done g std.gateway.MsgThreadSay (-1)
+  if t >= data.threads.len || data.threads[t].state == data.Branch || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote then {
+    done g gateway.MsgThreadSay (-1)
     return
   }
   let n = data.count t
-  let w = if q.who == u32 std.gateway.AuthorAgent then data.Agent else data.Note
+  let w = if q.who == u32 gateway.AuthorAgent then data.Agent else data.Note
   var author = buffer 32 byte
-  for c in std.gateway.authorname q { push author c }
+  for c in gateway.authorname q { push author c }
   if !oneline author[0..author.len] || author.len > 31 then {
-    done g std.gateway.MsgThreadSay (-1)
+    done g gateway.MsgThreadSay (-1)
     return
   }
   if author.len == 0 then for c in if w == data.Agent then "Agent" else "Home" { push author c }
   if !data.post t w 0 author text then {
     print "home: a message of thread " t " was refused: the store is full\n"
-    done g std.gateway.MsgThreadSay (-1)
-    std.ui.again ()
+    done g gateway.MsgThreadSay (-1)
+    ui.again ()
     return
   }
   data.save ()
   if w == data.Agent then data.rediff t
-  std.ui.again ()
-  done g std.gateway.MsgThreadSay n
+  ui.again ()
+  done g gateway.MsgThreadSay n
 }
 
 -- Whether s is one line: no control character in it. A thread's name,
@@ -131,15 +132,16 @@ fn oneline s str -> bool = {
 
 -- A thread's name or summary set, or the agent or a thread's activity.
 fn set g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
+  use std.gateway
   let t = int q.thread
-  if q.which == u32 std.gateway.ThreadAgent || q.which == u32 std.gateway.ThreadActivity then {
+  if q.which == u32 gateway.ThreadAgent || q.which == u32 gateway.ThreadActivity then {
     told g q text
     return
   }
-  let name = q.which == u32 std.gateway.ThreadName
-  let ok = t < data.threads.len && data.threads[t].state != data.Branch && text.len > 0 && oneline text && (name && text.len < 64 || q.which == u32 std.gateway.ThreadSummary && text.len < 256)
+  let name = q.which == u32 gateway.ThreadName
+  let ok = t < data.threads.len && data.threads[t].state != data.Branch && text.len > 0 && oneline text && (name && text.len < 64 || q.which == u32 gateway.ThreadSummary && text.len < 256)
   if !ok then {
-    done g std.gateway.MsgThreadSet (-1)
+    done g gateway.MsgThreadSet (-1)
     return
   }
   if name then {
@@ -151,7 +153,7 @@ fn set g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
   }
   data.save ()
   std.ui.again ()
-  done g std.gateway.MsgThreadSet 0
+  done g gateway.MsgThreadSet 0
 }
 
 -- The agent named, on thread 0, or an open thread's activity, each one

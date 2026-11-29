@@ -1280,7 +1280,7 @@ static void print_hex(const uint8_t* hash, struct out* out) {
 void hash_text(struct unit* u, uint32_t def, uint8_t out[SHA256_SIZE]) {
     struct sha256 sha;
     uint8_t       pre = PRE_TEXT;
-    fmt_one(u, def, FMT_FULL);
+    fmt_one(u, def, FMT_STORED);
     sha256_init(&sha);
     sha256_update(&sha, &pre, 1);
     sha256_update(&sha, u->out, u->out_len);

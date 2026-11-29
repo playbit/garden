@@ -22,18 +22,19 @@
 const APP App = App { name = "UI demo", about = "The kit's rows, scrolling, wrapped text and a field", main = prog main }
 
 fn main = {
-  var w = std.ui.window ()
+  use std.ui
+  var w = ui.window ()
   bench (ref w)
-  std.ui.again ()
+  ui.again ()
   var frame = 0
   loop {
-    if std.ui.due () then {
-      std.ui.frame (ref w) { screen () }
+    if ui.due () then {
+      ui.frame (ref w) { screen () }
       frame = frame + 1
       if frame == 1 then print "uidemo: on screen\n"
-      print "uidemo: frame " frame ": " std.ui.records " records, " std.ui.puts " puts, " std.ui.deletes " deletes\n"
-      last = std.ui.records
-    } else std.ui.handle (try recv w.inbox)
+      print "uidemo: frame " frame ": " ui.records " records, " ui.puts " puts, " ui.deletes " deletes\n"
+      last = ui.records
+    } else ui.handle (try recv w.inbox)
   }
 }
 
@@ -60,58 +61,61 @@ global said std.ui.Field = std.ui.Field { }
 global last int = 0
 
 fn screen = {
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = std.ui.FILL, color = PAPER }
+  use std.ui
+  ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER }
   sidebar ()
-  std.ui.rule LINE
+  ui.rule LINE
   page ()
-  std.ui.close ()
+  ui.close ()
 }
 
 -- Twenty rows, indented by depth: the selected one grey, the one held
 -- down black with its icon and text white.
 fn sidebar = {
-  std.ui.open std.ui.Box { w = 240, h = std.ui.FILL, color = SIDEBAR, pad = 8, gap = 2 }
-  std.ui.text "Garden" QUIET
+  use std.ui
+  ui.open ui.Box { w = 240, h = ui.FILL, color = SIDEBAR, pad = 8, gap = 2 }
+  ui.text "Garden" QUIET
   for i in 0..ROWS {
-    let p = std.ui.press i std.ui.Box { row = true, w = std.ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = std.ui.Center }
+    let p = ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center }
     if p.clicked && selected != i then {
       selected = i
-      std.ui.again ()
+      ui.again ()
     }
-    if p.held then std.ui.paint BLACK else if selected == i then std.ui.paint SELECTED else if p.hovered then std.ui.paint HOVER
-    std.ui.icon (glyph i) p.held
-    std.ui.text (label i) (if p.held then WHITE else INK)
-    std.ui.close ()
+    if p.held then ui.paint BLACK else if selected == i then ui.paint SELECTED else if p.hovered then ui.paint HOVER
+    ui.icon (glyph i) p.held
+    ui.text (label i) (if p.held then WHITE else INK)
+    ui.close ()
   }
-  std.ui.close ()
+  ui.close ()
 }
 
 -- The main area: a heading, a paragraph, the field, the records line and
 -- the scrolling column.
 fn page = {
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, pad = 16, gap = 12 }
-  std.ui.text (label selected) INK
-  std.ui.para "Garden Home describes its window anew whenever something changed, by calling the kit: there is no tree of widgets that Home keeps and patches. The kit lays the description out, compares it with what the compositor holds, and sends the node records that differ. A word longer than a line, Supercalifragilisticexpialidociousandthensomemoretomakeitlonger, is broken where the line ends." QUIET
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, gap = 8, across = std.ui.Center }
-  std.ui.text "Name" INK
-  if std.ui.field 1 (ref name) std.ui.Box { w = std.ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
+  use std.ui
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12 }
+  ui.text (label selected) INK
+  ui.para "Garden Home describes its window anew whenever something changed, by calling the kit: there is no tree of widgets that Home keeps and patches. The kit lays the description out, compares it with what the compositor holds, and sends the node records that differ. A word longer than a line, Supercalifragilisticexpialidociousandthensomemoretomakeitlonger, is broken where the line ends." QUIET
+  ui.open ui.Box { row = true, w = ui.FILL, gap = 8, across = ui.Center }
+  ui.text "Name" INK
+  if ui.field 1 (ref name) ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
     said = name
-    std.ui.again ()
+    ui.again ()
   }
-  std.ui.close ()
-  std.ui.text (if said.len == 0 then "Enter puts what the field holds here" else said.text[0..said.len]) QUIET
-  std.ui.text (records ()) QUIET
-  std.ui.rule LINE
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, scroll = true, color = WHITE }
+  ui.close ()
+  ui.text (if said.len == 0 then "Enter puts what the field holds here" else said.text[0..said.len]) QUIET
+  ui.text (records ()) QUIET
+  ui.rule LINE
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true, color = WHITE }
   for i in 0..100 {
-    std.ui.key i
-    std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = 24, padx = 8, gap = 8, across = std.ui.Center, color = (if i % 2 == 0 then WHITE else STRIPE) }
-    std.ui.icon std.ui.icons.File false
-    std.ui.text (number "Row " i) INK
-    std.ui.close ()
+    ui.key i
+    ui.open ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if i % 2 == 0 then WHITE else STRIPE) }
+    ui.icon ui.icons.File false
+    ui.text (number "Row " i) INK
+    ui.close ()
   }
-  std.ui.close ()
-  std.ui.close ()
+  ui.close ()
+  ui.close ()
 }
 
 -- The line of the records the last frame sent.
@@ -153,12 +157,13 @@ fn bench w ref std.ui.Window = {
   var sums = arr 6 int
   var worst = arr 2 int
   for round in 0..21 {
-    std.ui.frame w { many round }
-    while std.ui.inflight { std.ui.handle (try recv w.inbox) }
-    let b = us std.ui.buildticks
-    let l = us std.ui.layoutticks
-    let r = us std.ui.reconcileticks
-    if round == 0 then print "uidemo: " std.ui.count " elements, new: build " b " us, layout " l " us, reconcile " r " us, " std.ui.records " records\n" else {
+    use std.ui
+    ui.frame w { many round }
+    while ui.inflight { ui.handle (try recv w.inbox) }
+    let b = us ui.buildticks
+    let l = us ui.layoutticks
+    let r = us ui.reconcileticks
+    if round == 0 then print "uidemo: " ui.count " elements, new: build " b " us, layout " l " us, reconcile " r " us, " ui.records " records\n" else {
       let k = if round <= 10 then 0 else 1
       sums[k * 3] = sums[k * 3] + b
       sums[k * 3 + 1] = sums[k * 3 + 1] + l
@@ -166,7 +171,7 @@ fn bench w ref std.ui.Window = {
       if b + l + r > worst[k] then worst[k] = b + l + r
       if round == 10 || round == 20 then {
         let what = if k == 0 then "the same" else "one changed"
-        print "uidemo: " std.ui.count " elements, " what ", mean of 10: build " (sums[k * 3] / 10) " us, layout " (sums[k * 3 + 1] / 10) " us, reconcile " (sums[k * 3 + 2] / 10) " us, " std.ui.records " records; slowest " worst[k] " us\n"
+        print "uidemo: " ui.count " elements, " what ", mean of 10: build " (sums[k * 3] / 10) " us, layout " (sums[k * 3 + 1] / 10) " us, reconcile " (sums[k * 3 + 2] / 10) " us, " ui.records " records; slowest " worst[k] " us\n"
       }
     }
   }
@@ -178,12 +183,13 @@ fn us t int -> int = t * 1000000 / hz ()
 -- elements with the root. From round 11 on, row 7's text changes every
 -- round.
 fn many round int = {
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL }
+  use std.ui
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL }
   for i in 0..666 {
-    std.ui.press i std.ui.Box { row = true, w = std.ui.FILL, h = 20, gap = 4 }
-    std.ui.icon std.ui.icons.File false
-    std.ui.text (number (if round > 10 && i == 7 && round % 2 == 1 then "Changed " else "Element ") i) INK
-    std.ui.close ()
+    ui.press i ui.Box { row = true, w = ui.FILL, h = 20, gap = 4 }
+    ui.icon ui.icons.File false
+    ui.text (number (if round > 10 && i == 7 && round % 2 == 1 then "Changed " else "Element ") i) INK
+    ui.close ()
   }
-  std.ui.close ()
+  ui.close ()
 }

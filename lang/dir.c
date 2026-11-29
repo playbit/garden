@@ -51,7 +51,7 @@ static struct file* file_read(struct unit* u, uint32_t ns, const char* path) {
         return NULL;
     }
     if (n > room) {
-        out_printf(u->err, "lang: %s: the source is larger than %u bytes\n", path, SRC_MAX);
+        out_printf(u->err, "lang: %s: the source is larger than %u bytes\n", path, EDIT_BYTES_MAX);
         return NULL;
     }
     return tree_file(u, ns, path, (uint32_t)n);

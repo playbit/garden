@@ -35,16 +35,17 @@
 
 fn main = {
   if let h = std.gateway.open () then {
-    var w = std.ui.windowon (clone h.out) (clone h.inbox)
+    use std.ui
+    var w = ui.windowon (clone h.out) (clone h.inbox)
     step (ref w)
     loop {
-      if std.ui.due () then {
-        std.ui.frame (ref w) { screen () }
+      if ui.due () then {
+        ui.frame (ref w) { screen () }
         frames = frames + 1
         if frames == 1 then print "embed: on screen\n"
         if next then step (ref w)
         if state == 1 && !taken && ticks () - since >= hz () * 16 / 10 then {
-          std.ui.takekeys (ref w)
+          ui.takekeys (ref w)
           taken = true
           print "embed: the keys back to the home\n"
         }
@@ -52,8 +53,8 @@ fn main = {
           print "embed: done\n"
           exit 0
         }
-        std.ui.again ()
-      } else std.ui.handle (try recv w.inbox)
+        ui.again ()
+      } else ui.handle (try recv w.inbox)
     }
   } else panic "embed: FAILED: no home: run with home=<this cell>\n"
 }
@@ -93,22 +94,23 @@ fn step w ref std.ui.Window = {
 
 -- A row: the sidebar with Next and what is shown, and the box.
 fn screen = {
-  let n = std.ui.keys ()
-  for i in 0..n { print "embed: key " std.ui.keycodes[i] "\n" }
-  std.ui.used n
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = std.ui.FILL, color = PAPER }
-  std.ui.open std.ui.Box { w = 240, h = std.ui.FILL, pad = 16, gap = 8 }
-  let p = std.ui.press 1 std.ui.Box { w = std.ui.FILL, h = 24, padx = 8, across = std.ui.Center, color = BUTTON }
-  std.ui.text "Next" INK
-  std.ui.close ()
+  use std.ui
+  let n = ui.keys ()
+  for i in 0..n { print "embed: key " ui.keycodes[i] "\n" }
+  ui.used n
+  ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER }
+  ui.open ui.Box { w = 240, h = ui.FILL, pad = 16, gap = 8 }
+  let p = ui.press 1 ui.Box { w = ui.FILL, h = 24, padx = 8, across = ui.Center, color = BUTTON }
+  ui.text "Next" INK
+  ui.close ()
   if p.clicked && state < 2 then {
     next = true
-    std.ui.again ()
+    ui.again ()
   }
-  std.ui.text (if state == 0 then "cell 2" else if state == 1 then "cell 3, dimmed" else "nothing") INK
-  std.ui.close ()
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, pad = 40 }
-  if state == 0 then std.ui.show CLICKER false std.ui.Box { w = 680, h = 480 } else if state == 1 then std.ui.show GCLICKER true std.ui.Box { w = 680, h = 480 }
-  std.ui.close ()
-  std.ui.close ()
+  ui.text (if state == 0 then "cell 2" else if state == 1 then "cell 3, dimmed" else "nothing") INK
+  ui.close ()
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 40 }
+  if state == 0 then ui.show CLICKER false ui.Box { w = 680, h = 480 } else if state == 1 then ui.show GCLICKER true ui.Box { w = 680, h = 480 }
+  ui.close ()
+  ui.close ()
 }

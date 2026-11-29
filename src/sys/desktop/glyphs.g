@@ -14,6 +14,7 @@ global glyphs arr std.text.inter.GLYPHS Glyph
 -- quad is the index of the last quad emitted with this group. Across
 -- batch boundaries the index can be reused, so check the group there.
 fn prepare g ref std.wgpu.Gpu, id int, coord int, target std.wgpu.TextureView -> int = {
+  use std.wgpu std.text
   let glyph = ref glyphs[id]
   for i in 0..2 { if glyph.entries[i].ready && glyph.entries[i].coord == coord then return i }
   let i = glyph.oldest
@@ -23,30 +24,32 @@ fn prepare g ref std.wgpu.Gpu, id int, coord int, target std.wgpu.TextureView ->
     if e.quad < gpu.batch.count && gpu.batch.groups[e.quad].id == e.texture.group.id then {
       std.canvas.part g gpu.scene.renderer gpu.batch gpu.scene.cursor.group target
     }
-    std.wgpu.bindgroup.release g e.texture.group
-    std.wgpu.textureview.release g e.texture.view
-    std.wgpu.texture.release g e.texture.texture
+    wgpu.bindgroup.release g e.texture.group
+    wgpu.textureview.release g e.texture.view
+    wgpu.texture.release g e.texture.texture
   }
   e = Entry { ready = true, coord = coord }
-  var path = try std.text.truetype.path std.text.fontbytes std.text.face id coord
+  var path = try text.truetype.path text.fontbytes text.face id coord
   if path.curves.len != 0 then {
-    var words = arr std.outline.MAX_ROWS_BYTES byte
-    let p = try std.outline.prepare path words 0
-    let rows = (p.end + std.outline.WIDTH - 1) / std.outline.WIDTH
+    use std.outline
+    var words = arr outline.MAX_ROWS_BYTES byte
+    let p = try outline.prepare path words 0
+    let rows = (p.end + outline.WIDTH - 1) / outline.WIDTH
     e.bounds = p.bounds
-    e.texture = std.canvas.picture g gpu.scene.renderer (u32 std.outline.WIDTH) (u32 rows) std.wgpu.FORMAT_RGBA8UNORM words[0..rows * std.outline.WIDTH * 4]
+    e.texture = std.canvas.picture g gpu.scene.renderer (u32 outline.WIDTH) (u32 rows) wgpu.FORMAT_RGBA8UNORM words[0..rows * outline.WIDTH * 4]
   }
   i
 }
 
 fn draw g ref std.wgpu.Gpu, r ref std.scene.host.Placed, dim u32, target std.wgpu.TextureView = {
+  use std.scene
   let n = ref r.tree.node
   let clip = std.canvas.clipto r.clip r.x r.y (int n.w) (int n.h)
   let scale = f32 n.srcw / f32 std.text.face.units
   let coord = int n.srch - std.text.variation.ONE
-  for i in 0..int n.textsize / std.scene.PLACEMENT {
-    let s = i * std.scene.PLACEMENT
-    let p = try decode std.scene.Placement r.tree.text[s..s + std.scene.PLACEMENT]
+  for i in 0..int n.textsize / scene.PLACEMENT {
+    let s = i * scene.PLACEMENT
+    let p = try decode scene.Placement r.tree.text[s..s + scene.PLACEMENT]
     let id = int p.id
     let slot = prepare g id coord target
     let e = ref glyphs[id].entries[slot]
@@ -54,7 +57,7 @@ fn draw g ref std.wgpu.Gpu, r ref std.scene.host.Placed, dim u32, target std.wgp
     if b.w == 0 then continue
     let box = std.outline.Bounds { f32 p.x / 64.0 + b.x * scale, f32 p.y / 64.0 + b.y * scale, b.w * scale, b.h * scale }
     let next = gpu.batch.count
-    std.canvas.placedcontour gpu.batch clip r.x r.y box (std.scene.host.clampalpha n.color) e.texture.group dim
+    std.canvas.placedcontour gpu.batch clip r.x r.y box (scene.host.clampalpha n.color) e.texture.group dim
     if gpu.batch.count > next then e.quad = next
   }
 }

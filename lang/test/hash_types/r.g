@@ -7,4 +7,4 @@ fn peek a int, x T -> T = {
   copy r
 }
 
-fn use -> int = peek 4096 1
+fn read -> int = peek 4096 1

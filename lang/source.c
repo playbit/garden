@@ -70,6 +70,8 @@ int graph_source_resolve(struct graph* g) {
     memset(w->nodes, 0, g->ck->def_count * sizeof w->nodes[0]);
     w->edge_count = 0;
     resolve_all(g->ck, source_edge, w);
+    if (g->ck->errors)
+        return 0; /* an input alias cannot be erased unambiguously */
     if (w->edge_count > HASH_EDGES_MAX) {
         out_put(g->err, "lang: too many direct source references\n");
         return 0;
@@ -112,7 +114,7 @@ static int source_object(struct graph* g, uint8_t* obj, uint32_t size, uint8_t h
 }
 
 static int source_text(struct graph* g, uint32_t d, uint8_t hash[32]) {
-    fmt_one(&g->u, g->ck->defs[d].node, FMT_FULL);
+    fmt_one(&g->u, g->ck->defs[d].node, FMT_STORED);
     if (g->u.out_overflow || g->u.out_len > GRAPH_OBJECT_MAX) {
         out_put(g->err, "lang: a definition's full form is larger than a graph object\n");
         return 0;

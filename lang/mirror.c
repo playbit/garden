@@ -54,7 +54,7 @@ static int parents(struct out* err, char* path) {
 
 /* Whether the file at path holds exactly the len bytes at bytes. */
 static int same(const char* path, const char* bytes, uint32_t len) {
-    static char buf[SRC_MAX + 1];
+    static char buf[EDIT_BYTES_MAX + 1];
     FILE*       fp = fopen(path, "rb");
     if (fp == NULL) {
         return 0;

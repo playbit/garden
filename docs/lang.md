@@ -36,7 +36,7 @@ on one thread. For a first program and build commands, see the [G primer](lang-p
 |---|---|
 | Values, functions, fields, namespaces, primitive type words | `[a-z][a-z0-9]*` |
 | User types, variants, constants | `[A-Z][a-zA-Z0-9_]*`. Constants conventionally use `UPPER_CASE`. |
-| Absolute name | `@` immediately followed by a letter, as in `@std.scene.put`. A detached `@` is `E002`. |
+| Absolute name | `@` immediately followed by a name, as in `@std.scene.put`. A detached `@` is `E002`. |
 | Integer | Decimal digits or `0x` followed by hexadecimal digits. No suffix. |
 | Decimal | Digits, `.`, digits. Numeric literals take their type from context. Without a numeric context, integer literals default to `int` and decimals to `float`. An integer literal can supply a floating-point value. |
 | Boolean | `true`, `false` |
@@ -46,7 +46,7 @@ on one thread. For a first program and build commands, see the [G primer](lang-p
 The lexer reserves the following words.
 
 ```text
-fn type rec enum global persist const let var ref copy if then else for in
+fn type rec enum global persist const use let var ref copy if then else for in
 loop while break continue return from match assert panic try go await spawn
 select default raw asm at align section true false
 ```
@@ -59,7 +59,7 @@ are ordinary lower-case words in name positions.
 
 A semicolon terminates a definition, statement, `match` arm or `select` case.
 The lexer supplies one at a newline or end of input after a name, literal,
-`true`, `false`, `break`, `continue`, `return`, `)`, `]` or `}`. A trailing
+`true`, `false`, `break`, `continue`, `return`, `use`, `)`, `]` or `}`. A trailing
 comment preserves this rule. Other tokens continue the line. The final
 terminator before `}` is optional.
 
@@ -87,7 +87,7 @@ This is a naming convention. Lookup and access follow the usual rules.
 
 1. Resolve an unqualified name among locals, then in the current namespace,
    then in successive parents through the prelude, then among builtins.
-   There are no imports. A local hides a definition of the same name. A new
+   A local hides a definition of the same name. A new
    binding cannot reuse a visible local name.
 2. For `a.b`, the first `a` found decides the interpretation. A local or
    value selects a field. A namespace selects a member in that namespace.
@@ -98,6 +98,30 @@ This is a naming convention. Lookup and access follow the usual rules.
    definition. An absolute type name ends in an upper-case word. `@` cannot
    mark a declaration, binding or field label. The kind in `cap Memory` is
    literal. It does not resolve to a definition.
+
+**Block-scoped namespace names.** In a block, `use std.fs` binds the last
+word of a namespace path as a qualifier. Write `fs.open` or `fs.FileInfo`
+from that point through the end of the block, including nested blocks.
+Function signatures and earlier statements use the names visible there.
+A declaration can occur anywhere in the block, including after its last
+executable statement. It has no runtime effect or statement number.
+
+`use foo.bar foo.cat lol.mouse` binds the paths from left to right, just as
+three successive declarations would. A path resolves like a namespace
+qualifier, starting at the root for `@foo.bar`. Its target must be an
+existing namespace. A visible local or alias of the same binding name is
+a duplicate (`E006`), in either declaration order. A `use` in a nested
+block ends with that block, so sibling blocks can reuse the name. Import
+expands every aliased reference, including an unresolved member. For
+example, `use std.fs` followed by `fs.typo` stores `@std.fs.typo`.
+A draft keeps the entire missing suffix even at the maximum namespace depth.
+An unknown target of the directive itself is an import error (`E007`).
+
+Stored definitions written before `use` became a keyword can contain an
+identifier named `use`. Editable text spells that identifier as `` `use` ``. The stored full form
+uses the original three bytes so existing hashes remain valid. Canonical layout
+counts the identifier’s three columns to preserve its line breaks and implicit
+semicolons. An explicit display width counts the backticks too.
 
 **Comments and order.** A namespace stores its definitions and free comments
 in author order. A comment immediately preceding, inside or beside the end of
@@ -118,7 +142,17 @@ following definition and trailing comments belong to the text.
 **Canonical form.** The short form uses the shortest name that resolves to
 the same definition with the same locals in scope, including `@` when needed.
 The full form qualifies every reference to a definition with `@` and its full
-name. Both leave declaration names, bindings, fields, builtins, type variables,
+name and omits the directives. The short renderer considers repeated
+namespace prefixes in the smallest block containing their references.
+It tries the largest potential saving first and keeps a directive when
+it reduces the definition's rendered byte count at 100 columns. The result
+must fit the stored definition's source-byte and token counts, so the same
+projection remains editable in a tree at either limit.
+A binding or reference that would be captured keeps its original meaning.
+`fmt` of a tree, `show` at every width and graph export choose the same
+aliases. At a narrow width a group can wrap into successive directives.
+Formatting standalone text preserves written directives because
+the namespace tree is unavailable. Both forms leave declaration names, bindings, fields, builtins, type variables,
 capability kinds and `asm` operands bare. An unresolved absolute name keeps
 its spelling. An input may mix short and full references.
 
@@ -1289,7 +1323,8 @@ covers only `main` and what it reaches. To build an enrollable binary, use
 `lang build src name` with the named entry in a source directory. Whole-text
 binaries retain their extra initializers and carry no catalog interface.
 
-Source-unit limits include 2 MiB of text, 64 bytes per name, eight namespace
+A source unit holds 2 MiB of text, excluding the two backticks around each
+quoted identifier. Other limits include 64 bytes per name, eight namespace
 levels, 4,096 definitions and free comments per file, and parser nesting
 depth 64. The bounded compiler tables define other enforced limits.
 [Source limits](../lang/ast.h) · [Type-checker limits](../lang/check.h)
@@ -1298,11 +1333,14 @@ depth 64. The bounded compiler tables define other enforced limits.
 
 For a source directory, `lang hash` reports a text hash and a code hash.
 The text hash is SHA-256 of byte `0x01` followed by the canonical full
-definition, including its comment. Changing a referenced full name can
+definition, including its comment, with historical identifiers in their stored spelling.
+Changing a referenced full name can
 change this hash. File order, namespace headings and free comments are
 outside all definition hashes.
 
-The code hash describes checked structure and dependencies.
+The code hash describes checked structure and dependencies. Adding a `use`
+and shortening references to the same definitions preserves both hashes.
+In the graph it also preserves the bound source hash and tree root.
 
 | Source component | Code-hash input |
 |---|---|

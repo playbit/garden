@@ -26,6 +26,8 @@ static void refs_list(const struct unit* u, uint32_t n, ref_fn* fn, void* arg);
  * nothing. */
 static void refs_node(const struct unit* u, uint32_t n, ref_fn* fn, void* arg) {
     const struct node* e = &u->nodes[n];
+    if (e->kind == N_USE)
+        return; /* input directives are outside the graph */
     if (u->ref_ns[n] != 0) {
         fn(arg, u->tok_def[e->tok]);
     }

@@ -55,67 +55,68 @@ fn main = {
 }
 
 fn serve g ref std.gateway.Gateway = {
+  use std.gateway
   var threads = buffer Thread
-  push threads Thread { state = std.gateway.ThreadBranch, name = "main", summary = "where threads land", branch = "main" }
-  push threads Thread { state = std.gateway.ThreadBranch, name = "stable", summary = "what Promote moved", branch = "stable" }
-  push threads Thread { state = std.gateway.ThreadOpen, name = "A darker title bar", summary = "the person wants the title bar darker", branch = "thread-2", origin = "stable" }
+  push threads Thread { state = gateway.ThreadBranch, name = "main", summary = "where threads land", branch = "main" }
+  push threads Thread { state = gateway.ThreadBranch, name = "stable", summary = "what Promote moved", branch = "stable" }
+  push threads Thread { state = gateway.ThreadOpen, name = "A darker title bar", summary = "the person wants the title bar darker", branch = "thread-2", origin = "stable" }
   var messages = buffer Message
-  push messages Message { thread = 2, who = std.gateway.AuthorNote, author = "Home", text = "Started from stable." }
-  push messages Message { thread = 2, who = std.gateway.AuthorPerson, author = "Rasmus", text = "Make the title bar a little darker." }
+  push messages Message { thread = 2, who = gateway.AuthorNote, author = "Home", text = "Started from stable." }
+  push messages Message { thread = 2, who = gateway.AuthorPerson, author = "Rasmus", text = "Make the title bar a little darker." }
   print "threadhome: a home, with three threads\n"
   var cells = 0
   var asked = 0
   var answered = 0
   while true {
     let m = try recv g.inbox
-    if let a = std.gateway.asked m then {
-      try std.gateway.cells g
+    if let a = gateway.asked m then {
+      try gateway.cells g
       asked = asked + 1
       match a {
-        std.gateway.Threads => list g threads[0..threads.len] messages[0..messages.len]
-        std.gateway.Read q => read g q threads.len messages[0..messages.len]
-        std.gateway.Say q text => {
-          if q.thread < 2 || int q.thread >= threads.len || q.who != u32 std.gateway.AuthorAgent && q.who != u32 std.gateway.AuthorNote then refuse g std.gateway.MsgThreadSay "say" q.thread else {
-            let role = if q.who == u32 std.gateway.AuthorAgent then std.gateway.AuthorAgent else std.gateway.AuthorNote
+        gateway.Threads => list g threads[0..threads.len] messages[0..messages.len]
+        gateway.Read q => read g q threads.len messages[0..messages.len]
+        gateway.Say q text => {
+          if q.thread < 2 || int q.thread >= threads.len || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote then refuse g gateway.MsgThreadSay "say" q.thread else {
+            let role = if q.who == u32 gateway.AuthorAgent then gateway.AuthorAgent else gateway.AuthorNote
             let n = count messages[0..messages.len] q.thread
-            let author = std.gateway.authorname q
+            let author = gateway.authorname q
             push messages Message { thread = q.thread, who = role, author = author, text = text }
             print "threadhome: say thread " q.thread ", " (who role) " "
             printbytes author
             print ": message " n "\n"
-            try std.gateway.finish g std.gateway.MsgThreadSay n
+            try gateway.finish g gateway.MsgThreadSay n
           }
         }
-        std.gateway.Set q text => {
+        gateway.Set q text => {
           let i = int q.thread
-          if q.which == u32 std.gateway.ThreadAgent then {
+          if q.which == u32 gateway.ThreadAgent then {
             print "threadhome: the agent is "
             printbytes text
             print " (" text.len " bytes)\n"
-            try std.gateway.finish g std.gateway.MsgThreadSet 0
-          } else if q.which == u32 std.gateway.ThreadActivity && i < threads.len then {
+            try gateway.finish g gateway.MsgThreadSet 0
+          } else if q.which == u32 gateway.ThreadActivity && i < threads.len then {
             print "threadhome: the activity of thread " i " is "
             printbytes text
             print " (" text.len " bytes)\n"
-            try std.gateway.finish g std.gateway.MsgThreadSet 0
+            try gateway.finish g gateway.MsgThreadSet 0
           } else {
-            let ok = i < threads.len && (q.which == u32 std.gateway.ThreadName && text.len < 64 || q.which == u32 std.gateway.ThreadSummary && text.len < 256)
-            if !ok then refuse g std.gateway.MsgThreadSet "set" q.thread else {
-              if q.which == u32 std.gateway.ThreadName then threads[i].name = text else threads[i].summary = text
-              print "threadhome: set the " (if q.which == u32 std.gateway.ThreadName then "name" else "summary") " of thread " i "\n"
-              try std.gateway.finish g std.gateway.MsgThreadSet 0
+            let ok = i < threads.len && (q.which == u32 gateway.ThreadName && text.len < 64 || q.which == u32 gateway.ThreadSummary && text.len < 256)
+            if !ok then refuse g gateway.MsgThreadSet "set" q.thread else {
+              if q.which == u32 gateway.ThreadName then threads[i].name = text else threads[i].summary = text
+              print "threadhome: set the " (if q.which == u32 gateway.ThreadName then "name" else "summary") " of thread " i "\n"
+              try gateway.finish g gateway.MsgThreadSet 0
             }
           }
         }
       }
     } else {
-      if let c = std.gateway.cell m then cells = cells + 1
-      if let d = std.gateway.done m then {
+      if let c = gateway.cell m then cells = cells + 1
+      if let d = gateway.done m then {
         answered = answered + 1
         print "threadhome: cells: " cells ", asked beside request " answered " of " asked "\n"
         cells = 0
       }
-      if let e = std.gateway.fault m then {
+      if let e = gateway.fault m then {
         print "threadhome: FAILED: the gateway refused a request of type " e.kind ", reason " (u32 e.reason) "\n"
         exit 1
       }

@@ -43,21 +43,22 @@ fn sendchunk stream ref std.quic.Stream, pin ref blobs.Pin, pos int, n int, dead
 fn readfailure r ref std.ap.Reader -> blobs.Status = if r.malformed then blobs.Integrity else blobs.Unavailable
 
 fn fetch stream ref std.quic.Stream, id std.fs.Digest -> blobs.Status = {
-  var r = std.ap.Reader { deadline = clock () + TIMEOUT }
-  if !std.ap.writeframeuntil stream GET id r.deadline then return blobs.Unavailable
-  let header = std.ap.readframe r stream
+  use std.ap
+  var r = ap.Reader { deadline = clock () + TIMEOUT }
+  if !ap.writeframeuntil stream GET id r.deadline then return blobs.Unavailable
+  let header = ap.readframe r stream
   if header.len == 0 then return readfailure r
   if header.len == 1 && header[0] == MISSING then return blobs.Unavailable
   if header.len != 65 || header[0] != DESCRIPTOR then return blobs.Integrity
   let d = header[1..65]
-  if !std.ap.equal (sha256 d) id || !std.ap.equal d[0..8] "GRDNBLB1" then return blobs.Integrity
+  if !ap.equal (sha256 d) id || !ap.equal d[0..8] "GRDNBLB1" then return blobs.Integrity
   let size = load int d 8
   if size < 0 || size > MAX then return blobs.Bounds
   let status = blobs.begin size
   if status != blobs.Ok then return status
   var pos = 0
   while pos < size {
-    let data = std.ap.readframe r stream
+    let data = ap.readframe r stream
     if data.len == 0 then {
       blobs.discard ()
       return readfailure r
@@ -74,13 +75,13 @@ fn fetch stream ref std.quic.Stream, id std.fs.Digest -> blobs.Status = {
     }
     pos = pos + n
   }
-  let end = std.ap.readframe r stream
+  let end = ap.readframe r stream
   if end.len == 0 then {
     blobs.discard ()
     return readfailure r
   }
   let extent, digest = recordhash "" blobs.HEADER size
-  if end.len != 33 || end[0] != END || !std.ap.equal end[1..33] id || extent != blobs.HEADER + size || !std.ap.equal digest d[32..64] then {
+  if end.len != 33 || end[0] != END || !ap.equal end[1..33] id || extent != blobs.HEADER + size || !ap.equal digest d[32..64] then {
     blobs.discard ()
     return blobs.Integrity
   }
@@ -89,7 +90,7 @@ fn fetch stream ref std.quic.Stream, id std.fs.Digest -> blobs.Status = {
     blobs.discard ()
     return sealed.status
   }
-  if !std.ap.equal sealed.pin.id id then return blobs.Integrity
+  if !ap.equal sealed.pin.id id then return blobs.Integrity
   blobs.Ok
 }
 

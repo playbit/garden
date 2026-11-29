@@ -8,4 +8,4 @@ fn scale x int -> int = x + 1
 --
 
 --   Indented in its comment. And more.
-fn use -> int = scale 2
+fn sample -> int = scale 2

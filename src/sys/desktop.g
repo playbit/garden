@@ -9,21 +9,20 @@ fn run = {
 type Local = rec replies wchan std.scene.Msg, font std.ui.Asset, icons std.ui.Asset
 
 fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands rchan std.scene.Msg = {
+  use std.scene.host std.scene
   var first = try recv boot
-  if first.kind != u32 BootDisplay then std.scene.host.fail "the first boot message is not the Display: run with compositor=<this cell>"
+  if first.kind != u32 BootDisplay then host.fail "the first boot message is not the Display: run with compositor=<this cell>"
   stay = first.flags & BOOT_DISPLAY_STAY != 0
-  let fwdtx, fwdrx = channel std.scene.host.Fwd
+  let fwdtx, fwdrx = channel host.Fwd
   if let d = first.display then {
-    var caps = Caps { display = d, boot = boot, ready = ready, shown = frames std.scene.host.Shown, records = inputs InputRecord, fwd = fwdrx, peers = std.scene.host.PeerCaps { fwdtx = fwdtx }, commands = commands }
-    if first.flags & BOOT_DISPLAY_GPU == 0 then std.scene.host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.bin"
+    var caps = Caps { display = d, boot = boot, ready = ready, shown = frames host.Shown, records = inputs InputRecord, fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
+    if first.flags & BOOT_DISPLAY_GPU == 0 then host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.bin"
     if let grants = local then {
       var ui = grants
-      std.scene.host.home = 0
-      std.scene.host.seen = 1
-      std.scene.host.clients[0] = std.scene.host.Client { used = true, cell = first.cell, gen = 1 }
-      for i in 0..std.scene.host.NODES {
-        push std.scene.host.nodes std.scene.host.Node { n = std.scene.Node { kind = std.scene.Group } }
-      }
+      host.home = 0
+      host.seen = 1
+      host.clients[0] = host.Client { used = true, cell = first.cell, gen = 1 }
+      for i in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
       caps.peers.txs[0] = Some (clone ui.replies)
       install caps.peers ui.font
       install caps.peers ui.icons
@@ -36,9 +35,9 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
     if let tx = second.gpusend then {
       if let rx = second.gpurecv then std.wgpu.runsurfaceon tx rx { g s =>
         rungpu caps g s
-      } else std.scene.host.fail "the Channel to the GPU's cell"
-    } else std.scene.host.fail "the Channel to the GPU's cell"
-  } else std.scene.host.fail "the Display"
+      } else host.fail "the Channel to the GPU's cell"
+    } else host.fail "the Channel to the GPU's cell"
+  } else host.fail "the Display"
 }
 
 -- What the compositor does once it holds the Display and g, the
@@ -100,16 +99,17 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
 -- Without a window each frame is drawn into a linear P3 texture. The
 -- final pass converts it to the SDR Display, whose frame event is the clock.
 fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
-  std.scene.host.mode = try displayinfo std.scene.host.Mode c.display
-  displayw = int std.scene.host.mode.w
-  displayh = int std.scene.host.mode.h
+  use std.scene.host
+  host.mode = try displayinfo host.Mode c.display
+  displayw = int host.mode.w
+  displayh = int host.mode.h
   pixelw = displayw
   pixelh = displayh
   let b0 = try displaymap c.display 0
   let b1 = try displaymap c.display 1
-  print "compositor: the display is " std.scene.host.mode.w "x" std.scene.host.mode.h "\n"
+  print "compositor: the display is " host.mode.w "x" host.mode.h "\n"
   let window = g.window.width != 0
-  if !window && (int std.scene.host.mode.pitch != int std.scene.host.mode.w * 4 || std.scene.host.mode.pitch % 256 != 0) then std.scene.host.fail "a Display whose rows are not a multiple of 256 bytes, which a copy of a texture to a buffer wants"
+  if !window && (int host.mode.pitch != int host.mode.w * 4 || host.mode.pitch % 256 != 0) then host.fail "a Display whose rows are not a multiple of 256 bytes, which a copy of a texture to a buffer wants"
   gpu.start g s
   if window then {
     print "compositor: drawing with the GPU, on the window's surface\n"
@@ -120,17 +120,17 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
   loop {
     if gpu.fit g && window then {
       onwindow g
-      std.scene.host.dirty = true
+      host.dirty = true
       ready = false
-      print "compositor: the surface is " g.window.width "x" g.window.height " pixels, " g.window.scale " to a point, a tick every " g.window.periodns " ns: at a scale of " (halves / 2) "." (halves % 2 * 5) " the display is " std.scene.host.mode.w "x" std.scene.host.mode.h "\n"
-      std.scene.host.retile c.peers
+      print "compositor: the surface is " g.window.width "x" g.window.height " pixels, " g.window.scale " to a point, a tick every " g.window.periodns " ns: at a scale of " (halves / 2) "." (halves % 2 * 5) " the display is " host.mode.w "x" host.mode.h "\n"
+      host.retile c.peers
       if treeheld && !fits () then {
-        print "compositor: a display of " std.scene.host.mode.w "x" std.scene.host.mode.h " is more than a picture holds: no picture of it\n"
+        print "compositor: a display of " host.mode.w "x" host.mode.h " is more than a picture holds: no picture of it\n"
         nopicture c
       }
     }
-    let owed = window && treeheld && captured != std.scene.host.snapshots[std.scene.host.visible].id && fits ()
-    if window && (inflight || std.scene.host.dirty && (!ready || waits ()) || owed) then std.wgpu.asktick g
+    let owed = window && treeheld && captured != host.snapshots[host.visible].id && fits ()
+    if window && (inflight || host.dirty && (!ready || waits ()) || owed) then std.wgpu.asktick g
     let slept = g.window.asleep
     waitgpu c g
     turn c
@@ -138,63 +138,63 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
     if window && slept != g.window.asleep then {
       ready = false
       if slept then {
-        std.scene.host.dirty = true
+        host.dirty = true
         print "compositor: the display is awake\n"
       } else {
         print "compositor: the display sleeps\n"
         rest = true
       }
     }
-    var draw = !window && std.scene.host.dirty && !inflight
+    var draw = !window && host.dirty && !inflight
     if window then {
       if let t = std.wgpu.ticked g then {
-        quiet = if std.scene.host.dirty || inflight then 0 else quiet + 1
-        for k in 0..std.scene.host.CLIENTS { std.scene.host.clients[k].heard = false }
-        if inflight then onframe c std.scene.host.Shown { u64 std.scene.host.composited, u64 (clock ()), std.scene.host.mode.period }
+        quiet = if host.dirty || inflight then 0 else quiet + 1
+        for k in 0..host.CLIENTS { host.clients[k].heard = false }
+        if inflight then onframe c host.Shown { u64 host.composited, u64 (clock ()), host.mode.period }
         ready = t.drawable
-        if u64 quiet * std.scene.host.mode.period >= REST then rest = true
+        if u64 quiet * host.mode.period >= REST then rest = true
       }
-      draw = std.scene.host.dirty && ready && !inflight && !g.window.asleep && !waits ()
+      draw = host.dirty && ready && !inflight && !g.window.asleep && !waits ()
     }
-    let visible = ref std.scene.host.snapshots[std.scene.host.visible]
-    let capturing = window && treeheld && rest && !draw && captured != visible.id && int (gpu.pitchof visible.w) * int visible.h <= PICTURE_MAX && (g.window.asleep || !inflight && !std.scene.host.dirty)
+    let visible = ref host.snapshots[host.visible]
+    let capturing = window && treeheld && rest && !draw && captured != visible.id && int (gpu.pitchof visible.w) * int visible.h <= PICTURE_MAX && (g.window.asleep || !inflight && !host.dirty)
     if draw || capturing then {
-      let k = std.scene.host.composited % BUFFERS
+      let k = host.composited % BUFFERS
       let offscreenpicture = !window && treeheld && fits ()
-      if capturing then beginpicture c visible.w visible.h else if offscreenpicture then beginpicture c std.scene.host.mode.w std.scene.host.mode.h
+      if capturing then beginpicture c visible.w visible.h else if offscreenpicture then beginpicture c host.mode.w host.mode.h
       let t0 = ticks ()
       if draw then {
-        gpu.sync g c.peers ((std.scene.host.composited + 1) % 2)
-        std.scene.host.compose (std.scene.host.composited + 1) (rawx * int std.scene.host.mode.w / displayw) (rawy * int std.scene.host.mode.h / displayh) cursorshown (u32 halves) treeheld
+        gpu.sync g c.peers ((host.composited + 1) % 2)
+        host.compose (host.composited + 1) (rawx * int host.mode.w / displayw) (rawy * int host.mode.h / displayh) cursorshown (u32 halves) treeheld
         if treeheld then {
-          let next = (std.scene.host.composited + 1) % 2
-          headers[next] = routingheader std.scene.host.snapshots[next]
+          let next = (host.composited + 1) % 2
+          headers[next] = routingheader host.snapshots[next]
         }
       }
       if capturing then gpu.maketarget g gpu.PictureTarget visible.w visible.h
-      gpu.frame g std.scene.host.snapshots[if capturing then std.scene.host.visible else (std.scene.host.composited + 1) % 2] (if capturing then gpu.PictureTarget else if window then gpu.SurfaceTarget else gpu.DisplayTarget)
+      gpu.frame g host.snapshots[if capturing then host.visible else (host.composited + 1) % 2] (if capturing then gpu.PictureTarget else if window then gpu.SurfaceTarget else gpu.DisplayTarget)
       if capturing then takepicture c g gpu.PictureTarget visible.id else if !window then gpu.display g (if k == 0 then b0 else b1)
       let t1 = ticks ()
       if capturing then pictured visible.id t0 t1 else {
         if !window then { let presented = try displaypresent c.display k }
-        std.scene.host.composited = std.scene.host.composited + 1
-        if std.scene.host.composited == 1 then { let sent = send c.ready std.scene.host.Boot { } }
+        host.composited = host.composited + 1
+        if host.composited == 1 then { let sent = send c.ready host.Boot { } }
         ready = false
         composite c t0 t1
-        if window && std.scene.host.composited == 1 then print "compositor: frame 1 presented " (std.scene.host.us t1) " us after the cell's start\n"
+        if window && host.composited == 1 then print "compositor: frame 1 presented " (host.us t1) " us after the cell's start\n"
         if offscreenpicture then {
           let t2 = ticks ()
-          if halves == 2 then takepicture c g gpu.DisplayTarget std.scene.host.composited else {
-            gpu.maketarget g gpu.PictureTarget std.scene.host.mode.w std.scene.host.mode.h
-            gpu.frame g std.scene.host.snapshots[std.scene.host.composited % 2] gpu.PictureTarget
-            takepicture c g gpu.PictureTarget std.scene.host.composited
+          if halves == 2 then takepicture c g gpu.DisplayTarget host.composited else {
+            gpu.maketarget g gpu.PictureTarget host.mode.w host.mode.h
+            gpu.frame g host.snapshots[host.composited % 2] gpu.PictureTarget
+            takepicture c g gpu.PictureTarget host.composited
           }
-          pictured std.scene.host.composited t2 (ticks ())
+          pictured host.composited t2 (ticks ())
         }
       }
     }
     gpu.said g
-    if std.scene.host.seen != 0 && std.scene.host.live () == 0 && !stay && (!std.scene.host.dirty && !inflight || window && g.window.asleep) then {
+    if host.seen != 0 && host.live () == 0 && !stay && (!host.dirty && !inflight || window && g.window.asleep) then {
       summary ()
       return
     }
@@ -217,8 +217,9 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
 -- there is, so a client that heard of its last frame delays the rest a
 -- refresh once.
 fn waits -> bool = {
-  for k in 0..std.scene.host.CLIENTS {
-    if std.scene.host.clients[k].heard && !std.scene.host.clients[k].gone && !std.scene.host.clients[k].dropped && !std.scene.host.clients[k].leaving && !std.scene.host.hidden k then return true
+  use std.scene.host
+  for k in 0..host.CLIENTS {
+    if host.clients[k].heard && !host.clients[k].gone && !host.clients[k].dropped && !host.clients[k].leaving && !host.hidden k then return true
   }
   false
 }
@@ -252,12 +253,13 @@ fn layout = {
 -- home; to a client that is not there yet when it comes (keysto), unless a
 -- press gave them elsewhere first.
 fn givekeys cell u32 = {
-  if treeheld then std.scene.host.dirty = true
+  use std.scene.host
+  if treeheld then host.dirty = true
   keyswanted = false
-  let s = if cell == std.scene.KEYS_HOME || cell == std.scene.host.clients[std.scene.host.home].cell then std.scene.host.home else std.scene.host.clientof cell
+  let s = if cell == std.scene.KEYS_HOME || cell == host.clients[host.home].cell then host.home else host.clientof cell
   if s >= 0 then {
-    focus = std.scene.host.Hit { slot = s }
-    grantafter = std.scene.host.composited
+    focus = host.Hit { slot = s }
+    grantafter = host.composited
   } else {
     keysto = cell
     keyswanted = true
@@ -475,24 +477,25 @@ fn tellinput c ref Caps, k int, bytes arr byte = {
 -- Nothing waits for the end, and the forwarder's drain is bounded
 -- (forward).
 fn bootmsg c ref Caps, m ref std.scene.host.Boot = {
+  use std.scene.host
   if m.kind == u32 BootInput then {
-    if let i = m.input then c.input = Some i else std.scene.host.fail "the Input"
+    if let i = m.input then c.input = Some i else host.fail "the Input"
     return
   }
   if m.kind == u32 BootTree then {
     if let t = m.memory then {
       if let v = map t then {
         if v.len >= TREE_SIZE then {
-          c.tree = Some std.scene.host.Mapped { mem = t, bytes = v }
+          c.tree = Some host.Mapped { mem = t, bytes = v }
           treeheld = true
-          std.scene.host.dirty = true
+          host.dirty = true
           return
         }
       }
     }
-    std.scene.host.fail "the tree object"
+    host.fail "the tree object"
   }
-  std.scene.host.attach c.peers m
+  host.attach c.peers m
   routes ()
 }
 
@@ -515,9 +518,10 @@ const PICTURE_MAX int = TREE_SIZE - PICTURE_ROWS
 -- A disconnect revokes every route immediately. A shown hide revokes only
 -- grants that preceded that frame.
 fn forget k int, hiddenframe int = {
-  if target.slot == k then target = std.scene.host.Hit { slot = -1 }
-  if grab.slot == k then grab = std.scene.host.Hit { slot = -1 }
-  if focus.slot == k && (hiddenframe == 0 || grantafter < hiddenframe) then focus = std.scene.host.Hit { slot = -1 }
+  use std.scene.host
+  if target.slot == k then target = host.Hit { slot = -1 }
+  if grab.slot == k then grab = host.Hit { slot = -1 }
+  if focus.slot == k && (hiddenframe == 0 || grantafter < hiddenframe) then focus = host.Hit { slot = -1 }
 }
 
 -- A client's message: its ring, a resource, a present, an info request;
@@ -531,17 +535,18 @@ fn clientmsg c ref Caps, w ref std.scene.host.Fwd = {
 }
 
 fn routes = {
-  for k in 0..std.scene.host.CLIENTS {
-    if std.scene.host.revoked[k] then {
+  use std.scene.host
+  for k in 0..host.CLIENTS {
+    if host.revoked[k] then {
       forget k 0
-      std.scene.host.revoked[k] = false
+      host.revoked[k] = false
     }
   }
-  if let wanted = std.scene.host.keyrequest then {
+  if let wanted = host.keyrequest then {
     givekeys wanted
-    std.scene.host.keyrequest = None
+    host.keyrequest = None
   }
-  if keyswanted && std.scene.host.clientof keysto >= 0 then givekeys keysto
+  if keyswanted && host.clientof keysto >= 0 then givekeys keysto
 }
 
 -- The cursor: an arrow of 11 x 19, '#' black, '.' white, drawn last over
@@ -553,17 +558,18 @@ const CURSOR str = "#          ##         #.#        #..#       #...#      #....
 -- clip's, and its client told when it moved. What it cannot take goes
 -- nowhere: a group at its end moves no other.
 fn wheel c ref Caps, h std.scene.host.Hit, axis u32, delta int = {
-  let i = std.scene.host.scrollnode h
+  use std.scene.host
+  let i = host.scrollnode h
   if i < 0 then return
-  let cur = if axis == 0 then int std.scene.host.nodes[i].cursy else int std.scene.host.nodes[i].cursx
-  let clip = if axis == 0 then int std.scene.host.nodes[i].n.h else int std.scene.host.nodes[i].n.w
-  let content = if axis == 0 then int std.scene.host.nodes[i].n.srch else int std.scene.host.nodes[i].n.srcw
-  let got = std.scene.host.min (std.scene.host.max (cur + delta) (clip - content)) 0
+  let cur = if axis == 0 then int host.nodes[i].cursy else int host.nodes[i].cursx
+  let clip = if axis == 0 then int host.nodes[i].n.h else int host.nodes[i].n.w
+  let content = if axis == 0 then int host.nodes[i].n.srch else int host.nodes[i].n.srcw
+  let got = host.min (host.max (cur + delta) (clip - content)) 0
   if got == cur then return
-  if axis == 0 then std.scene.host.nodes[i].cursy = std.scene.host.wrap got else std.scene.host.nodes[i].cursx = std.scene.host.wrap got
-  std.scene.host.nodes[i].moving = false
-  std.scene.host.dirty = true
-  tellinput c h.slot (encode std.scene.Scrolled { kind = std.scene.MsgScrolled, node = h.node, scrollx = std.scene.host.nodes[i].cursx, scrolly = std.scene.host.nodes[i].cursy })
+  if axis == 0 then host.nodes[i].cursy = host.wrap got else host.nodes[i].cursx = host.wrap got
+  host.nodes[i].moving = false
+  host.dirty = true
+  tellinput c h.slot (encode std.scene.Scrolled { kind = std.scene.MsgScrolled, node = h.node, scrollx = host.nodes[i].cursx, scrolly = host.nodes[i].cursy })
 }
 
 -- A wheel record's pixels of the screen as units of the display, at
@@ -639,15 +645,16 @@ global lastinput u64 = 0
 -- screen, in units, and the frame drawn again. On both paths the tree's
 -- picture always has one pixel per unit.
 fn rescale c ref Caps, to int = {
+  use std.scene.host
   halves = to
   layout ()
   wheelrest[0] = 0
   wheelrest[1] = 0
-  print "compositor: the scale is " (halves / 2) "." (halves % 2 * 5) ": the display is " std.scene.host.mode.w "x" std.scene.host.mode.h "\n"
-  std.scene.host.dirty = true
-  std.scene.host.retile c.peers
+  print "compositor: the scale is " (halves / 2) "." (halves % 2 * 5) ": the display is " host.mode.w "x" host.mode.h "\n"
+  host.dirty = true
+  host.retile c.peers
   if treeheld && !fits () then {
-    print "compositor: a display of " std.scene.host.mode.w "x" std.scene.host.mode.h " is more than a picture holds: no picture of it\n"
+    print "compositor: a display of " host.mode.w "x" host.mode.h " is more than a picture holds: no picture of it\n"
     nopicture c
   }
 }
@@ -677,26 +684,27 @@ fn modifier code u32, down bool = {
 -- target follow; a button makes the target the grab and the focus; a key
 -- goes to the focus; the wheel to the target.
 fn oninput c ref Caps, r InputRecord = {
+  use std.scene.host std.scene
   lastinput = r.time
   inputrecords = inputrecords + 1
-  if !cursorshown || rawx != int r.x || rawy != int r.y then std.scene.host.dirty = true
+  if !cursorshown || rawx != int r.x || rawy != int r.y then host.dirty = true
   cursorshown = true
   rawx = int r.x
   rawy = int r.y
   mapinput ()
   if r.kind == Move then {
-    std.scene.host.dirty = true
+    host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
     repoint c (pointerhit ()) r.time true
     return
   }
   if r.kind == Button then {
-    if treeheld then std.scene.host.dirty = true
-    if r.code < std.scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then std.scene.host.fail "a button that is not one"
+    if treeheld then host.dirty = true
+    if r.code < scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then host.fail "a button that is not one"
     if r.value != 0 then {
       buttonsheld = buttonsheld | u32 1 << r.code
       if grab.slot < 0 then {
-        grab = std.scene.host.pick pointerx pointery (-1)
+        grab = host.pick pointerx pointery (-1)
         target = grab
       }
       if grab.slot >= 0 then {
@@ -704,42 +712,42 @@ fn oninput c ref Caps, r InputRecord = {
         grantafter = -1
         keyswanted = false
       }
-      pointer c grab std.scene.PointerDown r.code 0 r.time
+      pointer c grab scene.PointerDown r.code 0 r.time
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
-      pointer c grab std.scene.PointerUp r.code 0 r.time
+      pointer c grab scene.PointerUp r.code 0 r.time
       if buttonsheld == 0 then {
-        grab = std.scene.host.Hit { slot = -1 }
+        grab = host.Hit { slot = -1 }
         repoint c (pointerhit ()) r.time false
       }
     }
     return
   }
   if r.kind == Wheel then {
-    if r.code > 1 then std.scene.host.fail "a wheel of no axis"
+    if r.code > 1 then host.fail "a wheel of no axis"
     let units = wheelunits r.code r.value
     if units == 0 then return
-    let sc = std.scene.host.pick pointerx pointery (int r.code)
+    let sc = host.pick pointerx pointery (int r.code)
     if sc.slot >= 0 then {
       wheel c sc r.code units
-      if std.scene.host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
+      if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
       return
     }
-    let h = if grab.slot >= 0 then grab else std.scene.host.pick pointerx pointery (-1)
-    pointer c h std.scene.PointerWheel r.code (std.scene.host.wrap units) r.time
+    let h = if grab.slot >= 0 then grab else host.pick pointerx pointery (-1)
+    pointer c h scene.PointerWheel r.code (host.wrap units) r.time
     return
   }
   if r.kind == Key then {
     let before = modifiers
     modifier r.code (r.value != 0)
-    if treeheld && modifiers != before then std.scene.host.dirty = true
+    if treeheld && modifiers != before then host.dirty = true
     if scalekey c r then return
-    if !std.scene.host.onscreen std.scene.host.snapshots[std.scene.host.visible] focus.slot then return
-    let action = if r.value == 0 then std.scene.KeyUp else if r.value == 1 then std.scene.KeyDown else std.scene.KeyRepeat
-    tellinput c focus.slot (encode std.scene.Key { kind = std.scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time })
+    if !host.onscreen host.snapshots[host.visible] focus.slot then return
+    let action = if r.value == 0 then scene.KeyUp else if r.value == 1 then scene.KeyDown else scene.KeyRepeat
+    tellinput c focus.slot (encode scene.Key { kind = scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time })
     return
   }
-  std.scene.host.fail "an input record of no kind"
+  host.fail "an input record of no kind"
 }
 
 -- ---- Frames ----
@@ -754,6 +762,7 @@ fn hiddenroutes previous ref std.scene.host.Snapshot, displayed ref std.scene.ho
 -- The frame in flight is on screen: every client whose present it holds
 -- hears.
 fn onframe c ref Caps, f std.scene.host.Shown = {
+  use std.scene.host
   let now = u64 (clock ())
   let turn = if now > f.when then int ((now - f.when) / 1000) else 0
   add turnus turn
@@ -765,29 +774,30 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
   turnbins[bin] = turnbins[bin] + 1
   if !inflight then return
   inflight = false
-  let previous = ref std.scene.host.snapshots[std.scene.host.visible]
-  std.scene.host.visible = std.scene.host.composited % 2
-  let displayed = ref std.scene.host.snapshots[std.scene.host.visible]
+  let previous = ref host.snapshots[host.visible]
+  host.visible = host.composited % 2
+  let displayed = ref host.snapshots[host.visible]
   hiddenroutes previous displayed
   mapinput ()
   if cursorshown then {
     let before = target
-    if grab.slot >= 0 then grab = std.scene.host.relocate displayed grab
+    if grab.slot >= 0 then grab = host.relocate displayed grab
     let h = pointerhit ()
-    if target.slot >= 0 && !samehit target h then target = std.scene.host.relocate displayed target
+    if target.slot >= 0 && !samehit target h then target = host.relocate displayed target
     repoint c h lastinput (localx before != localx h || localy before != localy h)
   }
   if let t = c.tree then {
     treewrite t.bytes displayed
     c.tree = Some t
   }
-  std.scene.host.shown c.peers displayed f (u64 framecompositens)
+  host.shown c.peers displayed f (u64 framecompositens)
 }
 
 -- What follows a present of frame composited: how long the input it
 -- shows took to it, the tree for the inspector, the frame in flight and
 -- the clients whose present it holds; t0 to t1 is what it took to draw.
 fn composite c ref Caps, t0 int, t1 int = {
+  use std.scene.host
   if inputdirtyns != 0 then {
     let now = u64 (clock ())
     add inputpresentus (if now > inputdirtyns then int ((now - inputdirtyns) / 1000) else 0)
@@ -795,11 +805,11 @@ fn composite c ref Caps, t0 int, t1 int = {
   inflight = true
   frameinputns = inputdirtyns
   inputdirtyns = 0
-  std.scene.host.dirty = std.scene.host.stillmoving != 0
-  let took = std.scene.host.us (t1 - t0)
+  host.dirty = host.stillmoving != 0
+  let took = host.us (t1 - t0)
   framecompositens = (t1 - t0) * 1000000000 / hz ()
   add compositeus took
-  if std.scene.host.composited <= REPORTED then print "compositor: frame " std.scene.host.composited " composited in " took " us\n"
+  if host.composited <= REPORTED then print "compositor: frame " host.composited " composited in " took " us\n"
 }
 
 -- Invalidate the old frame before changing dimensions. The nonzero width
@@ -849,11 +859,12 @@ fn nopicture c ref Caps = {
 global headers arr 2 std.scene.host.TreeHeader
 
 fn routingheader f ref std.scene.host.Snapshot -> std.scene.host.TreeHeader = {
-  let none = std.scene.host.Hit { slot = -1 }
-  let keys = if std.scene.host.onscreen f focus.slot then focus else none
-  let held = if std.scene.host.onscreen f grab.slot then grab else none
-  let over = if held.slot >= 0 then held else if f.cursor then std.scene.host.pickframe f f.px f.py (-1) else none
-  std.scene.host.TreeHeader { w = f.w, h = f.h, tiles = f.tiles, clients = f.clients, pointerx = i32 f.px, pointery = i32 f.py, cursorshown = (if f.cursor then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = std.scene.host.cellof over, undernode = over.node, focuscell = std.scene.host.cellof keys, focusnode = keys.node, grabcell = std.scene.host.cellof held, grabnode = held.node }
+  use std.scene.host
+  let none = host.Hit { slot = -1 }
+  let keys = if host.onscreen f focus.slot then focus else none
+  let held = if host.onscreen f grab.slot then grab else none
+  let over = if held.slot >= 0 then held else if f.cursor then host.pickframe f f.px f.py (-1) else none
+  host.TreeHeader { w = f.w, h = f.h, tiles = f.tiles, clients = f.clients, pointerx = i32 f.px, pointery = i32 f.py, cursorshown = (if f.cursor then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = host.cellof over, undernode = over.node, focuscell = host.cellof keys, focusnode = keys.node, grabcell = host.cellof held, grabnode = held.node }
 }
 
 -- The scene into the tree object (cell/scene.h, the tree): the frame
@@ -864,12 +875,13 @@ fn routingheader f ref std.scene.host.Snapshot -> std.scene.host.TreeHeader = {
 -- home, the clients it does not show come after its tree, each node not
 -- visible and of no tile (TREE_NO_TILE).
 fn treewrite v view byte, f ref std.scene.host.Snapshot = {
+  use std.scene.host
   let t0 = ticks ()
   store v 0 (u64 0)
-  let count = std.scene.host.min f.rows.len std.scene.host.TREE_NODES_MAX
+  let count = host.min f.rows.len host.TREE_NODES_MAX
   for i in 0..count { store v (128 + i * 424) f.rows[i].tree }
   store v (128 + count * 424) (u64 f.id)
-  let took = std.scene.host.us (ticks () - t0)
+  let took = host.us (ticks () - t0)
   var header = headers[f.id % 2]
   header.count = u32 count
   header.truncated = if count < f.rows.len then 1 else 0
@@ -886,8 +898,9 @@ fn treewrite v view byte, f ref std.scene.host.Snapshot = {
 -- frame left this cell, on either path: from there to the glass is
 -- vzrun's to say.
 fn summary = {
-  print "compositor: " std.scene.host.composited " frames from " std.scene.host.seen " clients, all gone; composites: min " compositeus.min ", mean " (mean compositeus) ", max " compositeus.max " us; turns after a vblank: min " turnus.min ", mean " (mean turnus) ", max " turnus.max " us (under 0.5, 1, 2, 4 ms and from 4: "
-  print turnbins[0] ", " turnbins[1] ", " turnbins[2] ", " turnbins[3] ", " turnbins[4] "); " std.scene.host.refusals " refusals, " std.scene.host.resourcesheld " resources, " inputrecords " input records, " inputsent " pointer and key messages, " inputlost " lost to full queues; "
+  use std.scene.host
+  print "compositor: " host.composited " frames from " host.seen " clients, all gone; composites: min " compositeus.min ", mean " (mean compositeus) ", max " compositeus.max " us; turns after a vblank: min " turnus.min ", mean " (mean turnus) ", max " turnus.max " us (under 0.5, 1, 2, 4 ms and from 4: "
+  print turnbins[0] ", " turnbins[1] ", " turnbins[2] ", " turnbins[3] ", " turnbins[4] "); " host.refusals " refusals, " host.resourcesheld " resources, " inputrecords " input records, " inputsent " pointer and key messages, " inputlost " lost to full queues; "
   print "hit tests: min " hitus.min ", mean " (mean hitus) ", max " hitus.max " us over " hitus.n "; input to screen: min " inputscreenus.min ", mean " (mean inputscreenus) ", max " inputscreenus.max " us over " inputscreenus.n "; input to its frame's present: min " inputpresentus.min ", mean " (mean inputpresentus) ", max " inputpresentus.max " us over " inputpresentus.n
   if treeus.n != 0 then print "; tree: min " treeus.min ", mean " (mean treeus) ", max " treeus.max " us over " treeus.n " writes"
   if captureus.n != 0 then print "; pictures: min " captureus.min ", mean " (mean captureus) ", max " captureus.max " us over " captureus.n
@@ -895,28 +908,30 @@ fn summary = {
 }
 
 fn install peers ref std.scene.host.PeerCaps, asset ref std.ui.Asset = {
+  use std.scene.host
   let a = asset.desc
-  let r = std.scene.host.Resource { kind = u32 a.kind, w = a.w, h = a.h, cellw = a.cellw, cellh = a.cellh, first = a.first, count = a.count, format = a.format, size = a.size, hash = a.hash }
+  let r = host.Resource { kind = u32 a.kind, w = a.w, h = a.h, cellw = a.cellw, cellh = a.cellh, first = a.first, count = a.count, format = a.format, size = a.size, hash = a.hash }
   let object = clone asset.object
   let bytes = try map object
-  std.scene.host.hold peers 0 r std.scene.host.Mapped { object, bytes }
+  host.hold peers 0 r host.Mapped { object, bytes }
 }
 
 -- Local commands originate from Home's own UI coroutine.
 fn localcommand c ref Caps, m std.scene.Msg = {
-  let cmd = try decode std.scene.Up m
-  if cmd.kind == std.scene.MsgPresent then {
+  use std.scene.host std.scene
+  let cmd = try decode scene.Up m
+  if cmd.kind == scene.MsgPresent then {
     std.ui.changes { remove id n bytes =>
-      if remove then assert std.scene.host.delete 0 id else assert std.scene.host.put 0 n bytes 0 == std.scene.NoReason
+      if remove then assert host.delete 0 id else assert host.put 0 n bytes 0 == scene.NoReason
     }
-    std.scene.host.embeds c.peers
+    host.embeds c.peers
     routes ()
-    std.scene.host.clients[0].presented = true
-    std.scene.host.clients[0].heard = false
-    std.scene.host.dirty = true
-  } else if cmd.kind == std.scene.MsgKeys then givekeys cmd.cell else if cmd.kind == std.scene.MsgInfo then {
-    let i = std.scene.host.info 0
-    std.scene.host.clients[0].told = i
-    std.scene.host.tell c.peers 0 (encode i) "the local window size"
+    host.clients[0].presented = true
+    host.clients[0].heard = false
+    host.dirty = true
+  } else if cmd.kind == scene.MsgKeys then givekeys cmd.cell else if cmd.kind == scene.MsgInfo then {
+    let i = host.info 0
+    host.clients[0].told = i
+    host.tell c.peers 0 (encode i) "the local window size"
   } else panic "desktop: invalid local scene command"
 }

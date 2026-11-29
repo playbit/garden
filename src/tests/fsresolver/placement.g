@@ -1,13 +1,14 @@
 -- A delete authored independently of both moves covers only its captured
 -- members. Reaffirming an ancestor is never a direct survival witness.
 fn cycle three bool = {
+  use sys.fs.resolver
   reset ()
   let e = edit 0 1 "Owner"
-  var base = buffer sys.fs.resolver.Fact
+  var base = buffer resolver.Fact
   push base (birth e 2 1 "A" "a")
   push base (birth e 3 1 "B" "b")
   push base (birth e 4 1 "D" "d")
-  assert sys.fs.resolver.receive log facts e base
+  assert resolver.receive log facts e base
   checkout 1
   move (edit 1 1 "Owner") 2 3 "A moved"
   move (edit 1 2 "Anne") 3 (if three then 4 else 2) "B moved"
@@ -21,15 +22,15 @@ fn cycle three bool = {
   let mask = all ()
   if !three then {
     let moving = edit mask 2 "Anne"
-    var edges = sys.fs.resolver.edit.move rows (file 3) (file 4) "after" moving.stamp
+    var edges = resolver.edit.move rows (file 3) (file 4) "after" moving.stamp
     assert edges.len == 2
     for i in 0..2 {
       var groups = log
       var effects = facts
-      var incomplete = buffer sys.fs.resolver.Fact
+      var incomplete = buffer resolver.Fact
       push incomplete edges[i]
-      assert sys.fs.resolver.receive groups effects moving incomplete
-      assert sys.fs.resolver.project 1 groups effects rows heads work && work.rejected == 1
+      assert resolver.receive groups effects moving incomplete
+      assert resolver.project 1 groups effects rows heads work && work.rejected == 1
       expect 2 1 "A" "a"
       expect 3 2 "B moved" "b"
     }
@@ -51,6 +52,7 @@ fn cycle three bool = {
 }
 
 fn cases = {
+  use sys.fs.resolver sys.fs.resolver.names
   cycle false
   cycle true
   reset ()
@@ -59,23 +61,23 @@ fn cases = {
   let b = edit 0 2 "Anne"
   submit b (birth b 3 1 "report.pdf" "B")
   let c = edit 0 3 "Anne"
-  var batch = buffer sys.fs.resolver.Fact
+  var batch = buffer resolver.Fact
   push batch (birth c 4 1 "report.pdf" "C")
   push batch (birth c 5 1 "report [conflict: Anne].pdf" "literal")
-  assert sys.fs.resolver.receive log facts c batch
+  assert resolver.receive log facts c batch
   assert permutations () == 6
   expect 2 1 "report.pdf" "A"
   expect 3 1 "report [conflict: Anne 2].pdf" "B"
   expect 4 1 "report [conflict: Anne 3].pdf" "C"
   let rename = edit 7 1 "Anne"
-  var noop = sys.fs.resolver.edit.move rows (file 3) (file 1) (get 3).name rename.stamp
+  var noop = resolver.edit.move rows (file 3) (file 1) (get 3).name rename.stamp
   assert noop.len == 0
   var invalid = arr 1 byte
   invalid[0] = 255
   let bad = edit 7 1 invalid
-  var broken = buffer sys.fs.resolver.Fact
+  var broken = buffer resolver.Fact
   push broken (birth bad 8 1 "report.pdf" "bad")
-  assert !sys.fs.resolver.receive log facts bad broken && log.len == 3
+  assert !resolver.receive log facts bad broken && log.len == 3
   move rename 2 1 "moved"
   assert permutations () == 24
   expect 3 1 "report.pdf" "B"
@@ -93,13 +95,13 @@ fn cases = {
   let suffix = " [conflict: a___].x"
   let entry = get 3
   let got = entry.name
-  assert got.len <= 255 && got.len > 252 && sys.fs.resolver.equal got[got.len - suffix.len..got.len] suffix
-  assert (got.len - suffix.len) % 3 == 0 && sys.fs.resolver.equal long[0..got.len - suffix.len] got[0..got.len - suffix.len]
+  assert got.len <= 255 && got.len > 252 && resolver.equal got[got.len - suffix.len..got.len] suffix
+  assert (got.len - suffix.len) % 3 == 0 && resolver.equal long[0..got.len - suffix.len] got[0..got.len - suffix.len]
   let empty = edit 0 0x9abc ""
-  assert sys.fs.resolver.equal (sys.fs.resolver.names.conflict ".hidden" empty 1) ".hidden [conflict: 9abc]"
-  assert sys.fs.resolver.equal (sys.fs.resolver.names.conflict "end." empty 2) "end. [conflict: 9abc 2]"
+  assert resolver.equal (names.conflict ".hidden" empty 1) ".hidden [conflict: 9abc]"
+  assert resolver.equal (names.conflict "end." empty 2) "end. [conflict: 9abc 2]"
   let label = edit 0 1 long
-  let trimmed = sys.fs.resolver.names.conflict "a.x" label 1
+  let trimmed = names.conflict "a.x" label 1
   assert trimmed.len <= 255 && trimmed[0] == 32 && trimmed[trimmed.len - 1] == 93
   print "fsresolver: cycles and conflict names passed\n"
 }

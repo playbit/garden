@@ -11,20 +11,21 @@ global coord int
 -- and go before the others: the conversation keeps where it was scrolled
 -- to, and the composer's field the keys, whichever of them are there.
 fn view w int = {
+  use std.ui
   coord = std.text.variation.coord weight
   data.wantthreads ()
-  std.ui.open std.ui.Box { w = w, h = std.ui.FILL, color = look.CHROME }
+  ui.open ui.Box { w = w, h = ui.FILL, color = look.CHROME }
   if menu then {
-    std.ui.key 1
+    ui.key 1
     threads w
   }
-  std.ui.key 2
+  ui.key 2
   conversation (w - 32)
-  std.ui.key 3
+  ui.key 3
   refused ()
-  std.ui.key 4
+  ui.key 4
   composer ()
-  std.ui.close ()
+  ui.close ()
 }
 
 -- ---- The conversation ----
@@ -40,19 +41,20 @@ fn view w int = {
 -- where it started and which agent answers. A concluded thread waits for
 -- nothing, since no agent answers it: the note is shown as it is kept.
 fn conversation room int = {
+  use std.ui
   let t = current
   if data.threads[t].state == data.Branch then {
-    std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, padx = 16, along = std.ui.Center, gap = 4 }
+    ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, along = ui.Center, gap = 4 }
     var line = buffer 64 byte
     data.add (ref line) data.threads[t].name
     data.add (ref line) " has no conversation of its own."
     note line room
     note "Ask here, and a new thread starts from it." room
-    std.ui.close ()
+    ui.close ()
     return
   }
   let wide = room * 8 / 9
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, padx = 16, pady = 16, gap = 16, along = std.ui.End, scroll = true, tail = true }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.End, scroll = true, tail = true }
   var answered = -1
   for m in 0..data.messages.len {
     let who = data.messages[m].who
@@ -71,14 +73,14 @@ fn conversation room int = {
     if data.messages[m].thread == t then {
       let who = data.messages[m].who
       if who == data.Person && m > answered then waits = true
-      std.ui.key m
+      ui.key m
       if m == opening then {
         if over then note (data.text m) room else if started then note (whence m) room else note (unanswered ()) room
       } else if who == data.Note then note (data.text m) room else if who == data.Card then card m wide else look.bubble (data.text m) (who == data.Person) wide
     }
   }
   if working then doing t room else if waits && !over && (started || opening < first) then note (unanswered ()) room
-  std.ui.close ()
+  ui.close ()
 }
 
 -- The note Home writes when a thread starts (data.say), which the
@@ -176,39 +178,42 @@ const SHOWN_BYTES int = 32768
 -- A note in the chrome's grey: centred on a line, or wrapped when it is
 -- longer than room.
 fn note s str, room int = {
+  use std.ui
   if look.cells s * std.text.departure.CELLW > room then {
-    std.ui.para s look.DIMCHROME
+    ui.para s look.DIMCHROME
     return
   }
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, along = std.ui.Center }
-  std.ui.text s look.DIMCHROME
-  std.ui.close ()
+  ui.open ui.Box { row = true, w = ui.FILL, along = ui.Center }
+  ui.text s look.DIMCHROME
+  ui.close ()
 }
 
 -- An agent's card, wide wide: what it asks to do, then the action and Not
 -- now.
 fn card m int, wide int = {
-  std.ui.open std.ui.Box { w = wide, padx = 12, pady = 10, gap = 10, color = look.DARKGREY }
-  std.ui.para (data.text m) look.ONCHROME
-  std.ui.open std.ui.Box { row = true, gap = look.GAP }
+  use std.ui
+  ui.open ui.Box { w = wide, padx = 12, pady = 10, gap = 10, color = look.DARKGREY }
+  ui.para (data.text m) look.ONCHROME
+  ui.open ui.Box { row = true, gap = look.GAP }
   if look.darkbutton 1 "Reload" true then {
     data.answer m true
-    std.ui.again ()
+    ui.again ()
   }
   if look.darkbutton 2 "Not now" false then {
     data.answer m false
-    std.ui.again ()
+    ui.again ()
   }
-  std.ui.close ()
-  std.ui.close ()
+  ui.close ()
+  ui.close ()
 }
 
 -- Over the composer, why the last message was not kept, when it was
 -- not: the store is full. The draft stays in the field.
 fn refused = if data.refusal.len > 0 then {
-  std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16, pady = 8 }
-  std.ui.para data.refusal look.ONCHROME
-  std.ui.close ()
+  use std.ui
+  ui.open ui.Box { w = ui.FILL, padx = 16, pady = 8 }
+  ui.para data.refusal look.ONCHROME
+  ui.close ()
 }
 
 -- ---- The menu of threads ----
@@ -220,6 +225,7 @@ fn refused = if data.refusal.len > 0 then {
 -- stable, New thread and the archived threads are the browser's. The
 -- open threads' changes are asked for, for their dots.
 fn threads w int = {
+  use std.ui
   var n = 0
   for t in 0..data.threads.len {
     if data.threads[t].state == data.Open then {
@@ -227,26 +233,26 @@ fn threads w int = {
       n = n + 1
     }
   }
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL }
-  std.ui.box std.ui.Box { w = 5 }
-  std.ui.open std.ui.Box { w = look.max 0 (w - 37), pady = 4, color = look.SELCHROME }
+  ui.open ui.Box { row = true, w = ui.FILL }
+  ui.box ui.Box { w = 5 }
+  ui.open ui.Box { w = look.max 0 (w - 37), pady = 4, color = look.SELCHROME }
   if n > 0 then {
-    std.ui.open std.ui.Box { w = std.ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (std.ui.winh / 2 / MENUROW * MENUROW)), scroll = true }
+    ui.open ui.Box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true }
     for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
-    std.ui.close ()
-    std.ui.rule look.CHROME
+    ui.close ()
+    ui.rule look.CHROME
   }
-  let p = std.ui.press 9999 std.ui.Box { row = true, w = std.ui.FILL, h = MENUROW, across = std.ui.Center }
-  if p.hovered then std.ui.paint look.DARKGREY
+  let p = ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.Center }
+  if p.hovered then ui.paint look.DARKGREY
   if p.clicked then {
     menu = false
     choose PageSource
   }
-  std.ui.box std.ui.Box { w = 8 + 2 * look.ICON + 2 * MENUGAP }
-  std.ui.text "Review changes" look.ONCHROME
-  std.ui.close ()
-  std.ui.close ()
-  std.ui.close ()
+  ui.box ui.Box { w = 8 + 2 * look.ICON + 2 * MENUGAP }
+  ui.text "Review changes" look.ONCHROME
+  ui.close ()
+  ui.close ()
+  ui.close ()
 }
 
 -- A row of the menu's list, and what parts its icons and its name.
@@ -258,14 +264,15 @@ const MENUGAP int = 6
 -- its icon, its name, cut where it does not fit, and a dot when it has
 -- changes. A press makes it current.
 fn threadrow t int = {
-  let p = std.ui.press (t + 1) std.ui.Box { row = true, w = std.ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = std.ui.Center }
+  use std.ui
+  let p = ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.Center }
   if p.clicked then pickthread t
-  if p.hovered then std.ui.paint look.DARKGREY
-  if t == current then std.ui.icon std.ui.icons.Checkmark true else look.blank ()
-  std.ui.icon std.ui.icons.Things true
-  std.ui.cut data.threads[t].name look.ONCHROME std.ui.Start
+  if p.hovered then ui.paint look.DARKGREY
+  if t == current then ui.icon ui.icons.Checkmark true else look.blank ()
+  ui.icon ui.icons.Things true
+  ui.cut data.threads[t].name look.ONCHROME ui.Start
   if data.changecount t > 0 then look.dot true else look.blank ()
-  std.ui.close ()
+  ui.close ()
 }
 
 -- ---- The composer ----
@@ -282,29 +289,30 @@ fn threadrow t int = {
 -- answers, a line says so in its place and the composer lets go of the
 -- keys; the draft is kept for the thread written in next.
 fn composer = {
+  use std.ui
   if data.concluded current then {
-    if std.ui.focus != 0 then std.ui.letgo ()
-    std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16, pady = 8 }
-    std.ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
-    std.ui.close ()
-    std.ui.box std.ui.Box { h = 12 }
+    if ui.focus != 0 then ui.letgo ()
+    ui.open ui.Box { w = ui.FILL, padx = 16, pady = 8 }
+    ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
+    ui.close ()
+    ui.box ui.Box { h = 12 }
     return
   }
-  std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16 }
-  std.ui.open std.ui.Box { w = std.ui.FILL, pad = 4, color = look.LIGHTGREY }
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = look.ROW, padx = 8, gap = 6, across = std.ui.Center }
-  std.ui.text (look.num "Weight " weight) look.BLACK
+  ui.open ui.Box { w = ui.FILL, padx = 16 }
+  ui.open ui.Box { w = ui.FILL, pad = 4, color = look.LIGHTGREY }
+  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 8, gap = 6, across = ui.Center }
+  ui.text (look.num "Weight " weight) look.BLACK
   if look.darkbutton 1 "-" false && weight > std.text.variation.MIN then {
     weight = weight - 100
-    std.ui.again ()
+    ui.again ()
   }
   if look.darkbutton 2 "+" false && weight < std.text.variation.MAX then {
     weight = weight + 100
-    std.ui.again ()
+    ui.again ()
   }
-  std.ui.close ()
+  ui.close ()
   if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
-  let submit = std.ui.latin.field 1 (ref draft) std.ui.Box { w = std.ui.FILL, h = 40, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { ticket =>
+  let submit = ui.latin.field 1 (ref draft) ui.Box { w = ui.FILL, h = 40, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { ticket =>
     clip.draftpaste ticket
   }
   if submit then {
@@ -325,44 +333,45 @@ fn composer = {
       let q = data.say current draft.text[0..draft.len] about
       if q >= 0 then {
         current = q
-        draft = std.ui.latin.Field { }
+        draft = ui.latin.Field { }
         nochip = true
         menu = false
       }
     }
-    std.ui.again ()
+    ui.again ()
   }
-  std.ui.close ()
-  std.ui.close ()
-  std.ui.box std.ui.Box { h = 12 }
+  ui.close ()
+  ui.close ()
+  ui.box ui.Box { h = 12 }
 }
 
 -- What is selected, on dark grey: the node's icon and path, or the
 -- cell's label and machine, cut where it does not fit; the cross at the
 -- right end takes it off the composer.
 fn chip = {
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = look.ROW, padx = 7, gap = 6, across = std.ui.Center, color = look.DARKGREY }
+  use std.ui
+  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY }
   var name = buffer 64 byte
   if selected == PageNode then {
     let e = path[depth - 1]
-    std.ui.icon (look.kindicon data.entries[e].kind) true
+    ui.icon (look.kindicon data.entries[e].kind) true
     name = look.path (data.fullname e)
   } else {
     let c = data.cellindex selcell
-    std.ui.icon std.ui.icons.Circle true
+    ui.icon ui.icons.Circle true
     if c >= 0 then {
       data.add (ref name) data.cells[c].label
       data.add (ref name) " on "
       data.add (ref name) data.machines[data.cells[c].machine].name
     }
   }
-  std.ui.cut name look.ONCHROME std.ui.Start
-  let p = std.ui.press 1 std.ui.Box { w = look.ICON, h = look.ICON }
+  ui.cut name look.ONCHROME ui.Start
+  let p = ui.press 1 ui.Box { w = look.ICON, h = look.ICON }
   if p.clicked then {
     nochip = true
-    std.ui.again ()
+    ui.again ()
   }
-  std.ui.icon std.ui.icons.Cross true
-  std.ui.close ()
-  std.ui.close ()
+  ui.icon ui.icons.Cross true
+  ui.close ()
+  ui.close ()
 }

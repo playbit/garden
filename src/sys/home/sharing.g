@@ -195,17 +195,18 @@ fn outcome id int, status u32 = {
 }
 
 fn installed = {
+  use std.ui
   if pins.len == 0 then return
-  std.ui.text "Play installed programs" look.GREY
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = look.min 132 (std.ui.winh / 4), scroll = true }
+  ui.text "Play installed programs" look.GREY
+  ui.open ui.Box { w = ui.FILL, h = look.min 132 (ui.winh / 4), scroll = true }
   var i = 0
   while i < pins.len {
     let end = real.lineend pins i
     if end > i + 65 && pins[i + 64] == 32 && look.ishex pins[i..i + 64] then {
-      let row = std.ui.press (800 + i) std.ui.Box { w = std.ui.FILL, pady = 4, gap = 2 }
-      std.ui.cut pins[i + 65..end] look.BLACK std.ui.Start
-      std.ui.para (look.sourcehash pins[i..i + 64]) look.GREY
-      std.ui.close ()
+      let row = ui.press (800 + i) ui.Box { w = ui.FILL, pady = 4, gap = 2 }
+      ui.cut pins[i + 65..end] look.BLACK ui.Start
+      ui.para (look.sourcehash pins[i..i + 64]) look.GREY
+      ui.close ()
       if row.clicked then {
         trim root
         data.add (ref root) pins[i..i + 64]
@@ -215,53 +216,54 @@ fn installed = {
     }
     i = end + 1
   }
-  std.ui.close ()
+  ui.close ()
 }
 
 fn view = {
-  for i in 0..std.ui.keyn {
-    if std.ui.keycodes[i] == std.ui.KEY_ESC then {
+  use std.ui
+  for i in 0..ui.keyn {
+    if ui.keycodes[i] == ui.KEY_ESC then {
       close ()
       return
     }
   }
-  let shade = std.ui.press 752 std.ui.Box { overlay = true, w = std.ui.FILL, across = std.ui.Center, along = std.ui.Center, color = 0x38CD000000000000 }
-  std.ui.open std.ui.Box { w = look.min 480 std.ui.winw, pad = 24, gap = 10, color = look.WHITE }
-  std.ui.text (if author then "Share program" else "Add by hash") look.BLACK
+  let shade = ui.press 752 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
+  ui.open ui.Box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE }
+  ui.text (if author then "Share program" else "Add by hash") look.BLACK
   if phase == Entry then {
     var submit = false
-    let n = std.ui.keyn
-    std.ui.keyn = 0
+    let n = ui.keyn
+    ui.keyn = 0
     for i in 0..n {
-      let code = std.ui.keycodes[i]
-      let mods = std.ui.keymods[i]
+      let code = ui.keycodes[i]
+      let mods = ui.keymods[i]
       if code == 47 && mods == std.scene.MOD_META then {
-        clip.requestpaste std.ui.keygestures[i]
+        clip.requestpaste ui.keygestures[i]
       } else {
         signin.pasting = false
-        std.ui.keycodes[0] = code
-        std.ui.keymods[0] = mods
-        std.ui.keyn = 1
-        if std.ui.edit (ref field) then submit = true
+        ui.keycodes[0] = code
+        ui.keymods[0] = mods
+        ui.keyn = 1
+        if ui.edit (ref field) then submit = true
       }
     }
-    std.ui.open std.ui.Box { w = std.ui.FILL, pad = 8, color = look.LIGHTGREY, clip = true }
-    if field.len == 0 then std.ui.text "Paste a source hash (Command-V)" look.GREY else std.ui.para field.text[0..field.len] look.BLACK
-    std.ui.close ()
+    ui.open ui.Box { w = ui.FILL, pad = 8, color = look.LIGHTGREY, clip = true }
+    if field.len == 0 then ui.text "Paste a source hash (Command-V)" look.GREY else ui.para field.text[0..field.len] look.BLACK
+    ui.close ()
     if submit then validate ()
   } else {
-    if name.len > 0 then std.ui.para name look.BLACK
-    if root.len == 64 then std.ui.para (look.sourcehash root) look.GREY
+    if name.len > 0 then ui.para name look.BLACK
+    if root.len == 64 then ui.para (look.sourcehash root) look.GREY
   }
-  if phase == Checking then std.ui.text "Checking local source..." look.BLACK
-  if phase == Confirm then std.ui.para (if localprogram then "Add and play this local version?" else "Fetch and play this version from its author?") look.BLACK
-  if phase == Publishing then std.ui.text "Publishing..." look.BLACK
-  if phase == Copying then std.ui.text "Published. Copying the hash..." look.BLACK
-  if phase == Shared then std.ui.para "Hash copied. Keep Garden online to serve this version." look.BLACK
-  if phase == Adding then std.ui.text "Installing verified source..." look.BLACK
-  if phase == Building then std.ui.text "Building and opening the installed program..." look.BLACK
-  if message.len > 0 then std.ui.para message look.BLACK
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, gap = 8, along = std.ui.End }
+  if phase == Checking then ui.text "Checking local source..." look.BLACK
+  if phase == Confirm then ui.para (if localprogram then "Add and play this local version?" else "Fetch and play this version from its author?") look.BLACK
+  if phase == Publishing then ui.text "Publishing..." look.BLACK
+  if phase == Copying then ui.text "Published. Copying the hash..." look.BLACK
+  if phase == Shared then ui.para "Hash copied. Keep Garden online to serve this version." look.BLACK
+  if phase == Adding then ui.text "Installing verified source..." look.BLACK
+  if phase == Building then ui.text "Building and opening the installed program..." look.BLACK
+  if message.len > 0 then ui.para message look.BLACK
+  ui.open ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End }
   if phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
     if look.button 753 "Cancel" false then close ()
   } else if look.button 757 "Close" false then close ()
@@ -272,8 +274,8 @@ fn view = {
     generation = generation + 1
     proceed ()
   }
-  std.ui.close ()
+  ui.close ()
   if phase == Entry then installed ()
-  std.ui.close ()
-  std.ui.close ()
+  ui.close ()
+  ui.close ()
 }

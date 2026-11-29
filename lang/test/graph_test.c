@@ -2464,7 +2464,7 @@ static int import_fixture(struct unit* u, void* original) {
     uint32_t   n = tree_ns(u, NS_ROOT, ns, sizeof ns - 1, ns);
     uint32_t   room;
     char*      bytes = tree_room(u, &room);
-    need(n && bytes && room == SRC_MAX, "fresh import fixture");
+    need(n && bytes && room == EDIT_BYTES_MAX, "fresh import fixture");
     size_t len = (size_t)snprintf(bytes, room, "fn token -> int = 1\n");
     if (original == NULL) {
         for (unsigned i = 0; i < 160; i++) {

@@ -56,20 +56,21 @@ fn reach g ref std.gateway.Gateway = {
 -- The cells, printed a line each, and the live ones' indices into live
 -- and their incarnations into incarnations.
 fn cells g ref std.gateway.Gateway, live ref buffer u32, incarnations ref buffer u64 = {
-  try std.gateway.cells g
+  use std.gateway
+  try gateway.cells g
   var more = true
   while more {
     let m = try recv g.inbox
-    if let c = std.gateway.cell m then {
+    if let c = gateway.cell m then {
       print "reach: cell " c.index " "
-      printbytes (std.gateway.cellname c)
+      printbytes (gateway.cellname c)
       print ", " (state c.state) "\n"
-      if c.state == std.gateway.Runnable || c.state == std.gateway.Waiting then {
+      if c.state == gateway.Runnable || c.state == gateway.Waiting then {
         push live c.index
         push incarnations c.incarnation
       }
     }
-    if let d = std.gateway.done m then {
+    if let d = gateway.done m then {
       print "reach: " d.result " cells\n"
       more = false
     }

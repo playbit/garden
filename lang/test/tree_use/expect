@@ -1,0 +1,180 @@
+$ check app.main
+= 0
+stacks 0
+fn app.main none
+fn app.calc none
+fn app.siblings none
+fn lib.fs.scale none
+fn lib.fs.extra.one none
+fn other.fs.scale none
+$ cc app.main
+= 0
+$ fmt app.calc
+= 0
+fn calc s lib.fs.Shape -> int = {
+  use lib.fs
+  let x = fs.scale 3
+  let y = {
+    var buf = arr fs.SIZE byte
+    match s {
+      fs.Circle r => r + buf.len
+      fs.Dot => fs.extra.one ()
+    }
+  }
+  fs.scale (x + y)
+}
+$ full app.calc
+= 0
+fn calc s @lib.fs.Shape -> int = {
+  let x = @lib.fs.scale 3
+  let y = {
+    var buf = arr @lib.fs.SIZE byte
+    match s {
+      @lib.fs.Circle r => r + buf.len
+      @lib.fs.Dot => @lib.fs.extra.one ()
+    }
+  }
+  @lib.fs.scale (x + y)
+}
+$ fmt app.absolute
+= 0
+fn absolute lib int -> int = { @lib.fs.scale lib }
+$ fmt app.nested
+= 0
+fn nested = {
+  let n = {
+    use lib.fs
+    let x = fs.scale 1 + fs.scale 2 + fs.scale 3
+    fs.scale x + fs.scale x + fs.scale x
+  }
+  n
+}
+$ fmt app.together
+= 0
+fn together = {
+  use lib.fs lib.math
+  let x = fs.scale 1 + fs.scale 2 + fs.scale 3
+  let y = math.one () + math.one () + math.one ()
+  x + y + fs.scale x + math.one ()
+}
+$ fmt app.capture
+= 0
+fn capture fs int -> int = {
+  let x = lib.fs.scale fs + lib.fs.scale fs + lib.fs.scale fs
+  lib.fs.scale x + lib.fs.scale x + lib.fs.scale x
+}
+$ full app.draft
+= 0
+fn draft = {
+  @lib.fs.absent.value ()
+  @lib.fs.deep.Missing
+}
+$ find lib.fs.scale
+= 0
+fn lib.fs.scale x int -> int
+  app.calc:1
+  app.calc:3
+  app.siblings:1
+  app.absolute:1
+  app.nested:1
+  app.together:1
+  app.together:3
+  app.capture:1
+  app.capture:2
+  app.separate:2
+  app.branch:2
+  app.initializer:1
+  plain.calc:1
+  plain.calc:3
+$ fmt app.separate
+= 0
+fn separate -> int = {
+  let x = {
+    let fs = 1
+    fs
+  }
+  let y = {
+    use lib.fs
+    let n = fs.scale 1 + fs.scale 2 + fs.scale 3
+    fs.scale n + fs.scale n + fs.scale n
+  }
+  x + y
+}
+$ check app.callback
+= 0
+stacks 0
+fn app.callback none
+block app.callback:1 none
+fn lib.it.one none
+fn app.invoke {app.callback:1} none
+$ check app.inside
+= 0
+stacks 0
+fn app.inside none
+block app.inside:1 none
+fn lib.it.one none
+fn app.invoke {app.inside:1} none
+$ show app.together 20
+= 0
+fn together = {
+  use lib.fs
+  use lib.math
+  let x =
+    fs.scale 1 +
+      fs.scale 2 +
+      fs.scale 3
+  let y =
+    math.one () +
+      math.one () +
+      math.one ()
+  x + y +
+    fs.scale x +
+    math.one ()
+}
+
+fn lib.fs.scale x int -> int
+fn lib.math.one -> int
+$ fmt app.branch
+= 0
+fn branch -> int = {
+  if false then { } else let fs = 1
+  let y = {
+    let n = lib.fs.scale 1 + lib.fs.scale 2 + lib.fs.scale 3
+    lib.fs.scale n + lib.fs.scale n + lib.fs.scale n
+  }
+  y
+}
+$ fmt app.initializer
+= 0
+fn initializer -> int = {
+  let fs = {
+    use lib.fs
+    let n = fs.scale 1 + fs.scale 2 + fs.scale 3
+    fs.scale n + fs.scale n + fs.scale n
+  }
+  fs
+}
+$ check app.branch
+= 0
+stacks 0
+fn app.branch none
+fn lib.fs.scale none
+$ check
+= 1
+E007 app.before:1 Unresolved fs.SIZE
+E007 app.outside:2 Unresolved fs.SIZE
+E007 app.draft:1 Unresolved @lib.fs.absent
+E007 app.draft:2 Unresolved @lib.fs.deep.Missing
+$ fmt calls.bare
+= 0
+fn bare -> int = {
+  use other.fs
+  let n = fs () + fs.num () + fs.num () + fs.num ()
+  n + fs.num () + fs.num () + fs.num ()
+}
+$ fmt fields.field
+= 0
+fn field -> int = {
+  let n = fs.n + other.fs.num () + other.fs.num () + other.fs.num ()
+  n + other.fs.num () + other.fs.num () + other.fs.num ()
+}

@@ -170,6 +170,8 @@ fn main = {
 --          ^^^ storage.modifier.reference.glang
 --                  ^ punctuation.section.brackets.begin.glang
 --                   ^ meta.brackets.glang constant.numeric.integer.decimal.glang
+  use std.fs std.scene;
+--^^^ keyword.declaration.namespace.glang
   for i in 0..n { push pool Node { i, None, None }; };
 --^^^ keyword.control.conditional.glang
 --      ^^ keyword.control.conditional.glang

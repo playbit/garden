@@ -385,7 +385,8 @@ int main(int argc, char** argv) {
             status = 1; /* a name defined twice: what a reference means is not known */
         } else {
             resolve_all(ck, NULL, NULL);
-            status = reading      ? read_out(ck, &u, cmd, name, columns)
+            status = ck->errors   ? 1
+                   : reading      ? read_out(ck, &u, cmd, name, columns)
                    : name != NULL ? render(ck, &u, cmd, name)
                                   : list_unformatted(&u);
         }

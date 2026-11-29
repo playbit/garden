@@ -13,6 +13,7 @@ const CARDW int = 362
 const SPACE int = 8
 
 fn view id int, mw int = {
+  use std.ui
   data.wantcell id
   let c = data.cellindex id
   if c < 0 && data.ended == id then {
@@ -22,15 +23,15 @@ fn view id int, mw int = {
       visit places[placeat]
     } else choose PageInstances
   }
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = std.ui.FILL }
+  ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
   if mw > CARDW + SPACE then {
     picture c
-    std.ui.box std.ui.Box { w = SPACE }
-  } else std.ui.box std.ui.Box { w = std.ui.FILL }
-  std.ui.open std.ui.Box { w = look.min CARDW mw, h = std.ui.FILL, scroll = true, color = look.WHITE }
+    ui.box ui.Box { w = SPACE }
+  } else ui.box ui.Box { w = ui.FILL }
+  ui.open ui.Box { w = look.min CARDW mw, h = ui.FILL, scroll = true, color = look.WHITE }
   if c < 0 then gone id else card c
-  std.ui.close ()
-  std.ui.close ()
+  ui.close ()
+  ui.close ()
 }
 
 -- The picture of cell c, at the size the card leaves: a client's, which
@@ -40,29 +41,31 @@ fn view id int, mw int = {
 -- client, a white card that says so; this Home, whose picture is the
 -- window, the same with its words; a cell gone, the white card alone.
 fn picture c int = {
+  use std.ui
   if c < 0 then {
-    std.ui.box std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, color = look.WHITE }
+    ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = look.WHITE }
     return
   }
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
   if cell.home then placeholder "Garden Home: its picture is this window." else if !cell.client then placeholder "No display output" else if data.live then {
-    std.ui.show (u32 cell.id) paused std.ui.Box { w = std.ui.FILL, h = std.ui.FILL }
+    ui.show (u32 cell.id) paused ui.Box { w = ui.FILL, h = ui.FILL }
     if !paused then showing = cell.id
   } else {
-    std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, along = std.ui.Center, across = std.ui.Center, color = (if paused then STANDINPAUSED else STANDIN) }
+    ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN) }
     var t = look.words "The picture of "
     data.add (ref t) cell.label
-    std.ui.text t (if paused then look.GREY else look.WHITE)
-    std.ui.close ()
+    ui.text t (if paused then look.GREY else look.WHITE)
+    ui.close ()
   }
 }
 
 -- A white card in the picture's place with s centred in it, dim.
 fn placeholder s str = {
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, along = std.ui.Center, across = std.ui.Center, color = look.WHITE }
-  std.ui.text s look.GREY
-  std.ui.close ()
+  use std.ui
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = look.WHITE }
+  ui.text s look.GREY
+  ui.close ()
 }
 
 -- The sample's stand-in for a client's picture, and for a paused one's.
@@ -86,19 +89,20 @@ fn gone id int = {
 -- Cell c's card: its toolbar and a rule; what refused the last action on
 -- it; its id and label; a rule, its capabilities.
 fn card c int = {
+  use std.ui
   let cell = data.cells[c]
   toolbar c
   divider ()
   if data.noted == cell.id && data.cellnote.len > 0 then {
-    std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16, pady = 8 }
-    std.ui.para data.cellnote look.GREY
-    std.ui.close ()
+    ui.open ui.Box { w = ui.FILL, padx = 16, pady = 8 }
+    ui.para data.cellnote look.GREY
+    ui.close ()
     divider ()
   }
-  std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16, pady = 12 }
+  ui.open ui.Box { w = ui.FILL, padx = 16, pady = 12 }
   look.kv "CID" (look.num "" cell.id) KEYW look.GREY
   look.kv "Source" cell.label KEYW look.GREY
-  std.ui.close ()
+  ui.close ()
   divider ()
   capabilities ()
 }
@@ -118,29 +122,30 @@ fn card c int = {
 -- ended by pausing it first. A press while a request on the cell is out
 -- does nothing.
 fn toolbar c int = {
+  use std.ui
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
   let busy = data.acting == cell.id
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = 40, padx = 4, across = std.ui.Center }
-  std.ui.box std.ui.Box { w = 4 }
-  std.ui.open std.ui.Box { row = true, h = 26, padx = 8, across = std.ui.Center, color = (if paused && !busy then PAUSEDGROUND else 0) }
-  std.ui.text (state cell.state busy) look.BLACK
-  std.ui.close ()
-  std.ui.open std.ui.Box { w = std.ui.FILL, padx = 8 }
-  std.ui.cut (tipname tip) look.GREY std.ui.End
-  std.ui.close ()
+  ui.open ui.Box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center }
+  ui.box ui.Box { w = 4 }
+  ui.open ui.Box { row = true, h = 26, padx = 8, across = ui.Center, color = (if paused && !busy then PAUSEDGROUND else 0) }
+  ui.text (state cell.state busy) look.BLACK
+  ui.close ()
+  ui.open ui.Box { w = ui.FILL, padx = 8 }
+  ui.cut (tipname tip) look.GREY ui.End
+  ui.close ()
   var over = 0
-  if paused && !cell.role && tool 3 std.ui.icons.Stop (ref over) && !busy then data.stop cell.id
-  if cell.program.len > 0 && tool 1 std.ui.icons.BookOpen (ref over) then showsource c
+  if paused && !cell.role && tool 3 ui.icons.Stop (ref over) && !busy then data.stop cell.id
+  if cell.program.len > 0 && tool 1 ui.icons.BookOpen (ref over) then showsource c
   if !cell.role && cell.state != data.Stopped then {
     if paused then {
-      if tool 4 std.ui.icons.Play (ref over) && !busy then data.resume cell.id
-    } else if tool 2 std.ui.icons.Pause (ref over) && !busy then data.pause cell.id
+      if tool 4 ui.icons.Play (ref over) && !busy then data.resume cell.id
+    } else if tool 2 ui.icons.Pause (ref over) && !busy then data.pause cell.id
   }
-  std.ui.close ()
+  ui.close ()
   if over != tip then {
     tip = over
-    std.ui.again ()
+    ui.again ()
   }
 }
 
@@ -162,13 +167,14 @@ fn tipname k int -> str = if k == 1 then "Show Source" else if k == 2 then "Paus
 -- An icon button keyed k, 32 by 32, the icon centred, grey while the
 -- pointer is over it, which sets over to k. True when clicked.
 fn tool k int, icon std.ui.icons.Icon, over ref int -> bool = {
-  let p = std.ui.press k std.ui.Box { w = 32, h = 32, along = std.ui.Center, across = std.ui.Center }
+  use std.ui
+  let p = ui.press k ui.Box { w = 32, h = 32, along = ui.Center, across = ui.Center }
   if p.hovered then {
-    std.ui.paint look.PATH
+    ui.paint look.PATH
     over = k
   }
-  std.ui.icon icon false
-  std.ui.close ()
+  ui.icon icon false
+  ui.close ()
   p.clicked
 }
 
@@ -195,27 +201,29 @@ fn showsource c int = {
 
 -- The capabilities, a row each: the handle, the kind and the rights.
 fn capabilities = {
-  std.ui.open std.ui.Box { w = std.ui.FILL, padx = 16, pady = 12 }
+  use std.ui
+  ui.open ui.Box { w = ui.FILL, padx = 16, pady = 12 }
   look.title "Capabilities" (-1)
-  std.ui.box std.ui.Box { h = 4 }
+  ui.box ui.Box { h = 4 }
   tablerow "Handle" "Kind" "Rights" look.GREY
   for k in 0..data.ncaps {
     let cap = data.caps[k]
     tablerow (look.num "" cap.handle) cap.kind cap.rights look.BLACK
   }
-  std.ui.close ()
+  ui.close ()
 }
 
 fn tablerow a str, b str, r str, color u64 = {
-  std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = look.ROW, across = std.ui.Center }
-  std.ui.open std.ui.Box { w = 97 }
-  std.ui.cut a color std.ui.Start
-  std.ui.close ()
-  std.ui.open std.ui.Box { w = 120 }
-  std.ui.cut b color std.ui.Start
-  std.ui.close ()
-  std.ui.open std.ui.Box { w = std.ui.FILL }
-  std.ui.cut r color std.ui.Start
-  std.ui.close ()
-  std.ui.close ()
+  use std.ui
+  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, across = ui.Center }
+  ui.open ui.Box { w = 97 }
+  ui.cut a color ui.Start
+  ui.close ()
+  ui.open ui.Box { w = 120 }
+  ui.cut b color ui.Start
+  ui.close ()
+  ui.open ui.Box { w = ui.FILL }
+  ui.cut r color ui.Start
+  ui.close ()
+  ui.close ()
 }

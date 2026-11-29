@@ -1,8 +1,8 @@
 /* lang/lex.c: the lexer of the Garden app language, docs/lang.md section 2,
- * "Lexical". One pass over the bytes, one token per step, no lookahead
- * beyond the next byte. A line's end after a token that can end a
+ * "Lexical". One pass over the bytes, one token per step. A line's end after a token that can end a
  * statement is a ";" (lang.md 2, "Semicolons"), a token of no text. The
  * parser is the only reader. */
+#include <string.h>
 #include "lang/lex.h"
 
 static const char* const keywords[T_KW_END - T_KW_FIRST] = {
@@ -10,7 +10,7 @@ static const char* const keywords[T_KW_END - T_KW_FIRST] = {
     "var",   "ref",   "copy",  "if",       "then",   "else",    "for",     "in",
     "loop",  "while", "break", "continue", "return", "from",    "match",   "assert",
     "panic", "try",   "go",    "await",    "spawn",  "select",  "default", "raw",
-    "asm",   "at",    "align", "section",  "true",   "false",
+    "asm",   "at",    "align", "section",  "true",   "false",   "use",
 };
 
 static int is_lower(char c) {
@@ -185,7 +185,7 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
             return T_BAR;
         case '@':
             /* a full name's mark, and nothing else: "@ x" and "@1" are errors */
-            return is_lower(next) || is_upper(next) ? T_FULL : 0;
+            return is_lower(next) || is_upper(next) || next == '`' ? T_FULL : 0;
         default: return 0;
     }
 }
@@ -200,6 +200,7 @@ static int ends_line(uint8_t k) {
     switch (k) {
         case T_ERROR:
         case T_LOWER:
+        case T_USE:      /* also an identifier in stored definitions predating the keyword */
         case T_UPPER:
         case T_INT:
         case T_DEC:
@@ -216,7 +217,13 @@ static int ends_line(uint8_t k) {
     }
 }
 
-uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uint32_t max) {
+uint32_t lex(
+    const char* src,
+    uint32_t    len,
+    uint32_t    base,
+    struct tok* toks,
+    uint32_t    max,
+    uint32_t*   quotes) {
     uint32_t n = 0;
     uint32_t i = 0;
     uint32_t line = 1;
@@ -231,7 +238,8 @@ uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uin
             }
             i++;
         }
-        struct tok* t = &toks[n];
+        struct tok  counted;
+        struct tok* t = toks ? &toks[n] : &counted;
         t->off = i;
         t->line = line;
         t->len = 0;
@@ -261,6 +269,13 @@ uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uin
             while (i + t->len < len && src[i + t->len] != '\n') {
                 t->len++;
             }
+        } else if (c == '`' && len - i >= 5 && !memcmp(src + i, "`use`", 5)) {
+            /* A projection can still spell the identifier in an older source object. */
+            t->kind = T_LOWER;
+            t->off++;
+            t->len = 3;
+            i += 2; /* opening and closing quotes */
+            *quotes += 2;
         } else if (is_lower(c)) {
             while (i + t->len < len && (is_lower(src[i + t->len]) || is_digit(src[i + t->len]))) {
                 t->len++;

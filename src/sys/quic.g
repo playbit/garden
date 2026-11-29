@@ -68,13 +68,14 @@ fn connectreply out wchan std.quic.ConnOffer, op std.quic.Op, status std.quic.St
 }
 
 fn valid q ref std.quic.Request -> bool = {
+  use std.quic
   let n = int q.namesize
   var used = n + int q.alpnsize + int q.casize
-  if q.head.op != std.quic.Connect && q.head.op != std.quic.ConnectOpen || q.head.status != std.quic.Ok || q.port == 0 || n == 0 || n > 253 || q.alpnsize == 0 || q.alpnsize > 63 || q.casize == 0 || used > 3972 then return false
-  if q.head.op == std.quic.ConnectOpen then {
+  if q.head.op != quic.Connect && q.head.op != quic.ConnectOpen || q.head.status != quic.Ok || q.port == 0 || n == 0 || n > 253 || q.alpnsize == 0 || q.alpnsize > 63 || q.casize == 0 || used > 3972 then return false
+  if q.head.op == quic.ConnectOpen then {
     if used > q.body.len - 34 then return false
     let prefix = int q.body[used] + 256 * int q.body[used + 1]
-    if prefix == 0 || prefix > std.quic.PREFIX_MAX || prefix > q.body.len - used - 34 then return false
+    if prefix == 0 || prefix > quic.PREFIX_MAX || prefix > q.body.len - used - 34 then return false
     var scope = byte 0
     for i in used + 2..used + 34 { scope = scope | q.body[i] }
     if scope == 0 then return false
@@ -131,8 +132,9 @@ fn saveticket key arr 32 byte, value ref std.quic.handshake.Ticket = {
 -- P-256 scalars are sampled uniformly from [1,n). A rejection
 -- resamples only this group's independent random bytes.
 fn start connections ref arr 4 Connection, g ref std.quic.device.Grants, q ref std.quic.Request = {
+  use std.quic
   if !valid q then {
-    connectreply (clone q.reply) q.head.op std.quic.Invalid
+    connectreply (clone q.reply) q.head.op quic.Invalid
     return
   }
   for i in 0..4 {
@@ -140,12 +142,12 @@ fn start connections ref arr 4 Connection, g ref std.quic.device.Grants, q ref s
       var seed = arr 120 byte
       var good = randombytes g.udp seed
       for attempt in 0..4 {
-        if !good || std.quic.p256dh.valid seed[88..120] then break
+        if !good || quic.p256dh.valid seed[88..120] then break
         good = randombytes g.udp seed[88..120]
       }
-      if !good || !std.quic.p256dh.valid seed[88..120] then {
+      if !good || !quic.p256dh.valid seed[88..120] then {
         seed = arr 120 byte
-        connectreply (clone q.reply) q.head.op std.quic.Lost
+        connectreply (clone q.reply) q.head.op quic.Lost
         return
       }
       let n = int q.namesize
@@ -153,36 +155,37 @@ fn start connections ref arr 4 Connection, g ref std.quic.device.Grants, q ref s
       let b = a + int q.casize
       var offset = b
       var size = 0
-      var cached = std.quic.handshake.Ticket { }
-      if q.head.op == std.quic.ConnectOpen then {
+      var cached = quic.handshake.Ticket { }
+      if q.head.op == quic.ConnectOpen then {
         offset = b + 34
         size = int q.body[b] + 256 * int q.body[b + 1]
         connections[i].cachekey = cachekey q b
         cached = taketicket connections[i].cachekey
       }
-      let result = std.quic.transport.start states[i] q.body[0..n] q.body[n..a] q.body[a..b] seed (clock ()) (walltime () / 1000000000) cached q.body[offset..offset + size]
-      cached = std.quic.handshake.Ticket { }
+      let result = quic.transport.start states[i] q.body[0..n] q.body[n..a] q.body[a..b] seed (clock ()) (walltime () / 1000000000) cached q.body[offset..offset + size]
+      cached = quic.handshake.Ticket { }
       seed = arr 120 byte
-      if result != std.quic.Ok && result != std.quic.Again then {
-        states[i] = std.quic.transport.State { }
+      if result != quic.Ok && result != quic.Again then {
+        states[i] = quic.transport.State { }
         connectreply (clone q.reply) q.head.op result
         return
       }
       connections[i].live = true
-      connections[i].prefixed = q.head.op == std.quic.ConnectOpen
-      connections[i].peer = std.quic.device.Address { q.port, q.ip }
+      connections[i].prefixed = q.head.op == quic.ConnectOpen
+      connections[i].peer = quic.device.Address { q.port, q.ip }
       connections[i].pending = Some (clone q.reply)
       return
     }
   }
-  connectreply (clone q.reply) q.head.op std.quic.Again
+  connectreply (clone q.reply) q.head.op quic.Again
 }
 
 fn offer connections ref arr 4 Connection, c int, out wchan std.quic.ConnOffer, events wchan Event -> bool = {
+  use std.quic
   let tx, rx = channel arr byte 1
-  let put, get = channel std.quic.StreamOffer 1
-  let op = if connections[c].prefixed then std.quic.ConnectOpen else std.quic.Connect
-  let ack = std.quic.ConnOffer { head = std.quic.Header { op, std.quic.Ok }, out = Some tx, inbox = Some get }
+  let put, get = channel quic.StreamOffer 1
+  let op = if connections[c].prefixed then quic.ConnectOpen else quic.Connect
+  let ack = quic.ConnOffer { head = quic.Header { op, quic.Ok }, out = Some tx, inbox = Some get }
   let sent = select {
     send out ack => true
     default => false
@@ -241,35 +244,36 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, events w
   var next = 0
   for c in 0..4 {
     if connections[c].live then {
+      use std.quic
       if connections[c].prefixed && states[c].hs.newticket.size > 0 then {
         if states[c].hs.verified then saveticket connections[c].cachekey states[c].hs.newticket
-        states[c].hs.newticket = std.quic.handshake.Ticket { }
+        states[c].hs.newticket = quic.handshake.Ticket { }
       }
       if flush connections g c now && (next == 0 || next > now + 1000000) then next = now + 1000000
-      let status = std.quic.transport.status states[c]
-      if status != std.quic.Again then {
+      let status = quic.transport.status states[c]
+      if status != quic.Again then {
         if let out = connections[c].pending then {
-          if status == std.quic.Ok then {
+          if status == quic.Ok then {
             if !offer connections c out (clone events) then close connections g c
           } else {
-            let op = if connections[c].prefixed then std.quic.ConnectOpen else std.quic.Connect
+            let op = if connections[c].prefixed then quic.ConnectOpen else quic.Connect
             connectreply out op status
             close connections g c
           }
-        } else if status != std.quic.Ok then close connections g c
+        } else if status != quic.Ok then close connections g c
       }
       if connections[c].live then {
         for s in 0..8 {
           let until = connections[c].streams[s].readdeadline
           if until != 0 then {
-            let r = std.quic.transport.read states[c] s
-            if r.status != std.quic.Again || now >= until then {
+            let r = quic.transport.read states[c] s
+            if r.status != quic.Again || now >= until then {
               connections[c].streams[s].readdeadline = 0
-              if !respond connections c s std.quic.WaitRead r then release connections c s
+              if !respond connections c s quic.WaitRead r then release connections c s
             } else if next == 0 || until < next then next = until
           }
         }
-        let due = std.quic.transport.deadline states[c]
+        let due = quic.transport.deadline states[c]
         if due > 0 && (next == 0 || due < next) then next = due
       }
     }
@@ -279,31 +283,33 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, events w
 
 -- Bound the aggregate number of promoted G channels and reader stacks.
 fn open c int, op std.quic.Op -> std.quic.Status, int = {
-  if count >= 12 then return std.quic.Again, 0
-  if op == std.quic.Open then return std.quic.transport.open states[c]
-  std.quic.transport.accept states[c]
+  use std.quic
+  if count >= 12 then return quic.Again, 0
+  if op == quic.Open then return quic.transport.open states[c]
+  quic.transport.accept states[c]
 }
 
 fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Event -> bool = {
+  use std.quic
   if e.size != 8 then return false
-  if let h = decode std.quic.Header e.body[0..8] then {
-    if h.op != std.quic.Open && h.op != std.quic.Accept then return false
+  if let h = decode quic.Header e.body[0..8] then {
+    if h.op != quic.Open && h.op != quic.Accept then return false
     if let out = connections[c].reply then {
-      var status = std.quic.Invalid
+      var status = quic.Invalid
       var s = -1
-      if h.status == std.quic.Ok then {
+      if h.status == quic.Ok then {
         let result, id = open c h.op
         status = result
         s = id
       }
       var sent = false
-      if status == std.quic.Ok then {
+      if status == quic.Ok then {
         assert s >= 0 && s < 8 && connections[c].streams[s].port.gen == 0
         sent = streamoffer connections c s h.op (clone out) events
-        if !sent then std.quic.transport.release states[c] s
+        if !sent then quic.transport.release states[c] s
       } else {
         sent = select {
-          send out std.quic.StreamOffer { head = std.quic.Header { h.op, status } } => true
+          send out quic.StreamOffer { head = quic.Header { h.op, status } } => true
           default => false
         }
       }
@@ -315,14 +321,15 @@ fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Ev
 }
 
 fn command c int, s int, h ref std.quic.Header, bytes str -> std.quic.Result = {
-  if h.status != std.quic.Ok then return std.quic.Result { status = std.quic.Invalid }
-  if h.op == std.quic.Write && bytes.len > 0 then return std.quic.Result { status = std.quic.transport.write states[c] s bytes }
+  use std.quic std.quic.transport
+  if h.status != quic.Ok then return quic.Result { status = quic.Invalid }
+  if h.op == quic.Write && bytes.len > 0 then return quic.Result { status = transport.write states[c] s bytes }
   if bytes.len == 0 then {
-    if h.op == std.quic.Read || h.op == std.quic.WaitRead then return std.quic.transport.read states[c] s
-    if h.op == std.quic.Fin then return std.quic.Result { status = std.quic.transport.finish states[c] s }
-    if h.op == std.quic.Reset then return std.quic.Result { status = std.quic.transport.reset states[c] s }
+    if h.op == quic.Read || h.op == quic.WaitRead then return transport.read states[c] s
+    if h.op == quic.Fin then return quic.Result { status = transport.finish states[c] s }
+    if h.op == quic.Reset then return quic.Result { status = transport.reset states[c] s }
   }
-  std.quic.Result { status = std.quic.Invalid }
+  quic.Result { status = quic.Invalid }
 }
 
 fn respond connections ref arr 4 Connection, c int, s int, op std.quic.Op, result std.quic.Result -> bool = {
@@ -366,14 +373,15 @@ fn handle connections ref arr 4 Connection, g ref std.quic.device.Grants, e ref 
 }
 
 fn incoming connections ref arr 4 Connection, bytes str = {
+  use std.quic
   if bytes.len <= 8 || bytes.len > 1460 then return
-  if let hdr = decode std.quic.device.Datagram bytes[0..8] then {
+  if let hdr = decode quic.device.Datagram bytes[0..8] then {
     var d = hdr
     if d.kind != 1 then return
     let now = clock ()
     for c in 0..4 {
-      if connections[c].live && std.quic.device.same connections[c].peer d && std.quic.transport.owns states[c] bytes[8..bytes.len] then {
-        std.quic.transport.input states[c] bytes[8..bytes.len] now (walltime () / 1000000000)
+      if connections[c].live && quic.device.same connections[c].peer d && quic.transport.owns states[c] bytes[8..bytes.len] then {
+        quic.transport.input states[c] bytes[8..bytes.len] now (walltime () / 1000000000)
         return
       }
     }

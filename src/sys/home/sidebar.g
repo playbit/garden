@@ -3,25 +3,27 @@
 -- Instances, each machine of this Garden and the tree of its cells.
 
 fn view w int = {
+  use std.ui
   data.wantcells ()
   for t in 0..data.threads.len { if data.threads[t].state == data.Open then data.wantchanges t }
-  std.ui.open std.ui.Box { w = w, h = std.ui.FILL, padx = 4 }
-  std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, scroll = true }
+  ui.open ui.Box { w = w, h = ui.FILL, padx = 4 }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true }
   sourcerow ()
   if !isclosed SOURCEROW then threads ()
-  branch 2 0 DATAROW std.ui.icons.Folder "Data" PageData
-  branch 3 0 INSTANCESROW std.ui.icons.Folder "Instances" PageInstances
+  branch 2 0 DATAROW ui.icons.Folder "Data" PageData
+  branch 3 0 INSTANCESROW ui.icons.Folder "Instances" PageInstances
   if !isclosed INSTANCESROW then for m in 0..data.nmachines { machine m }
-  std.ui.close ()
-  std.ui.close ()
+  ui.close ()
+  ui.close ()
 }
 
 -- A pressable row keyed k on the chrome, 24 high, its content indented a
 -- level a step: open, the caller closes it. SELCHROME when focused.
 fn row k int, level int, focused bool -> std.ui.Press = {
-  let p = std.ui.press k std.ui.Box { row = true, w = std.ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = std.ui.Center }
-  if level > 0 then std.ui.box std.ui.Box { w = level * look.INDENT - look.GAP }
-  if focused then std.ui.paint look.SELCHROME
+  use std.ui
+  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = ui.Center }
+  if level > 0 then ui.box ui.Box { w = level * look.INDENT - look.GAP }
+  if focused then ui.paint look.SELCHROME
   p
 }
 
@@ -32,6 +34,7 @@ fn row k int, level int, focused bool -> std.ui.Press = {
 -- from its root, and the thread's changes with it, and the current
 -- thread's page shown.
 fn sourcerow = {
+  use std.ui
   let p = row 1 0 (insource () && isclosed SOURCEROW)
   if p.clicked then {
     let w = data.readat current
@@ -40,15 +43,15 @@ fn sourcerow = {
     choose PageSource
   }
   chevron SOURCEROW
-  std.ui.icon std.ui.icons.BookOpen true
-  std.ui.text "Source" look.ONCHROME
-  std.ui.box std.ui.Box { w = std.ui.FILL }
+  ui.icon ui.icons.BookOpen true
+  ui.text "Source" look.ONCHROME
+  ui.box ui.Box { w = ui.FILL }
   var changes = false
   for t in 0..data.threads.len {
     if data.threads[t].state == data.Open && data.changecount t > 0 then changes = true
   }
   if changes then look.dot true
-  std.ui.close ()
+  ui.close ()
 }
 
 -- Whether the main area shows Source or a node.
@@ -62,6 +65,7 @@ fn insource -> bool = selected == PageSource || selected == PageNode
 -- and Concluded Threads' when the current thread is a concluded one or
 -- that row is itself selected in the browser.
 fn threads = {
+  use std.ui
   for t in 0..data.threads.len { if data.threads[t].state == data.Branch then threadrow t }
   for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
   let n = source.nconcluded ()
@@ -69,13 +73,14 @@ fn threads = {
   let p = row 4 1 (insource () && concluded)
   if p.clicked then pickconcluded ()
   look.blank ()
-  std.ui.icon std.ui.icons.Checkmark true
-  std.ui.text "Concluded Threads" look.ONCHROME
-  std.ui.cut (look.num "" n) look.DIMCHROME std.ui.End
-  std.ui.close ()
+  ui.icon ui.icons.Checkmark true
+  ui.text "Concluded Threads" look.ONCHROME
+  ui.cut (look.num "" n) look.DIMCHROME ui.End
+  ui.close ()
 }
 
 fn threadrow t int = {
+  use std.ui
   let th = data.threads[t]
   let p = row (1000 + t) 1 (insource () && !concluded && t == current)
   if p.clicked then {
@@ -83,10 +88,10 @@ fn threadrow t int = {
     choose PageSource
   }
   look.blank ()
-  std.ui.icon (if th.state == data.Branch then std.ui.icons.Branch else std.ui.icons.Things) true
-  std.ui.cut th.name look.ONCHROME std.ui.Start
+  ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.Things) true
+  ui.cut th.name look.ONCHROME ui.Start
   if th.state == data.Open && data.changecount t > 0 then look.dot true
-  std.ui.close ()
+  ui.close ()
 }
 
 -- A row with a chevron that opens and closes it: Data, Instances.
@@ -105,22 +110,24 @@ fn branch k int, level int, shut int, icon std.ui.icons.Icon, label str, kind Pa
 
 -- The chevron of row key shut: pressed, it opens or closes the row.
 fn chevron shut int = {
-  let p = std.ui.press 1 std.ui.Box { w = look.ICON, h = look.ICON }
+  use std.ui
+  let p = ui.press 1 ui.Box { w = look.ICON, h = look.ICON }
   if p.clicked then toggle shut
-  std.ui.icon (if isclosed shut then std.ui.icons.ChevronRight else std.ui.icons.ChevronDown) true
-  std.ui.close ()
+  ui.icon (if isclosed shut then ui.icons.ChevronRight else ui.icons.ChevronDown) true
+  ui.close ()
 }
 
 -- A machine's row, the power icon at its right end on this one's, and
 -- its cells under it while it is open.
 fn machine m int = {
+  use std.ui
   let p = row (10 + m) 1 (selected == PageMachine && selmachine == m)
   if p.clicked then selectmachine m
   chevron (machinerow m)
-  std.ui.icon std.ui.icons.Volume true
-  std.ui.cut data.machines[m].name look.ONCHROME std.ui.Start
-  if data.machines[m].here then std.ui.icon std.ui.icons.PowerOff true
-  std.ui.close ()
+  ui.icon ui.icons.Volume true
+  ui.cut data.machines[m].name look.ONCHROME ui.Start
+  if data.machines[m].here then ui.icon ui.icons.PowerOff true
+  ui.close ()
   if !isclosed (machinerow m) then cells m
 }
 
@@ -164,6 +171,7 @@ fn cells m int = {
 -- paused, and at the right, dim, what it follows when that is not main.
 -- True when cells are under it.
 fn cellrow c int, level int -> bool = {
+  use std.ui
   let id = data.cells[c].id
   var kids = false
   for j in 0..data.ncells { if data.cells[j].parent == id then kids = true }
@@ -171,10 +179,10 @@ fn cellrow c int, level int -> bool = {
   if p.clicked then selectcell id
   if kids then chevron id else look.blank ()
   let screen = data.cells[c].screen
-  std.ui.icon (if screen == data.HoldsScreen then std.ui.icons.DisplayFilled else if screen == data.ScreenClient then std.ui.icons.Display else if data.cells[c].state == data.Paused then std.ui.icons.CircleFilled else std.ui.icons.Circle) true
-  std.ui.text data.cells[c].label look.ONCHROME
+  ui.icon (if screen == data.HoldsScreen then ui.icons.DisplayFilled else if screen == data.ScreenClient then ui.icons.Display else if data.cells[c].state == data.Paused then ui.icons.CircleFilled else ui.icons.Circle) true
+  ui.text data.cells[c].label look.ONCHROME
   let follows = data.cells[c].follows
-  std.ui.cut (if data.same follows "main" then "" else follows) look.DIMCHROME std.ui.End
-  std.ui.close ()
+  ui.cut (if data.same follows "main" then "" else follows) look.DIMCHROME ui.End
+  ui.close ()
   kids
 }

@@ -54,6 +54,7 @@
  * loosest comes first. With no width, f->fit is 0 and none of this runs:
  * the canonical form, which the text hash is over, is unchanged. */
 #include <string.h>
+#include "lang/project.h"
 #include "lang/ast.h"
 
 #define COLUMNS 100u
@@ -95,15 +96,17 @@ enum {
 };
 
 struct fmt {
-    struct unit*  u;
-    uint32_t      line_start; /* u->out offset where the current line began */
-    enum fmt_form form;
-    int           own;   /* the definition being rendered is a move's: its own name is renamed */
-    int           multi; /* the flat rendering under way holds a list of two items or more */
-    uint32_t      width; /* the columns a line is to fit, COLUMNS for the canonical form */
-    int           fit;   /* a width was asked for: lists and expressions break to fit it */
-    uint32_t      tail;  /* fitting: the columns that follow the expression rendered on its */
-                         /* line, " then" after a condition, " &&" after a left operand */
+    struct projection* projection; /* only while projecting one definition */
+    struct unit*       u;
+    uint32_t           line_start;  /* u->out offset where the current line began */
+    uint32_t           line_quotes; /* editable identifier delimiters emitted on this line */
+    enum fmt_form      form;
+    int                own; /* the definition being rendered is a move's: its own name is renamed */
+    int                multi; /* the flat rendering under way holds a list of two items or more */
+    uint32_t           width; /* the columns a line is to fit, COLUMNS for the canonical form */
+    int                fit;   /* a width was asked for: lists and expressions break to fit it */
+    uint32_t           tail;  /* fitting: the columns that follow the expression rendered on its */
+                              /* line, " then" after a condition, " &&" after a left operand */
 };
 
 /* A place in the rendering to come back to: where u->out ended and where
@@ -111,6 +114,7 @@ struct fmt {
 struct place {
     uint32_t len;
     uint32_t line_start;
+    uint32_t line_quotes;
 };
 
 /* ---- output ----------------------------------------------------------- */
@@ -129,19 +133,89 @@ static void put_s(struct fmt* f, const char* s) {
     put(f, s, (uint32_t)strlen(s));
 }
 
+static void put_word(struct fmt* f, const char* word, uint32_t len) {
+    if (f->form != FMT_STORED && len == 3 && !memcmp(word, "use", 3)) {
+        uint32_t mark = f->u->out_len;
+        put_s(f, "`use`");
+        if (f->u->out_len > mark)
+            f->line_quotes += 2;
+    } else
+        put(f, word, len);
+}
+
 static void put_tok(struct fmt* f, uint32_t tok) {
     const struct tok* t = &f->u->toks[tok];
-    put(f, f->u->src + t->off, t->len);
+    if (t->kind == T_LOWER)
+        put_word(f, f->u->src + t->off, t->len);
+    else
+        put(f, f->u->src + t->off, t->len);
 }
 
 static const struct node* at(const struct fmt* f, uint32_t n);
+
+/* Write exactly the trailing namespace words selected by the resolver or
+ * projector. REF_KEEP_FULL includes the root marker. */
+static void put_namespace(struct fmt* f, uint32_t ns, uint8_t words) {
+    uint32_t chain[NS_DEPTH_MAX];
+    uint32_t count = 0;
+    if (words == REF_KEEP_FULL)
+        put_s(f, "@");
+    while (ns > NS_ROOT && count < words) {
+        chain[count++] = ns;
+        ns = f->u->nss[ns].parent;
+    }
+    while (count) {
+        const char* name = f->u->paths + f->u->nss[chain[--count]].name;
+        put_word(f, name, (uint32_t)strlen(name));
+        if (count)
+            put_s(f, ".");
+    }
+}
+
+/* A dotted path, as written when unresolved, or by its resolved parent
+ * namespace and the number of prefix words needed here. */
+static void put_path(struct fmt* f, uint32_t tok, uint32_t qual, uint32_t ns, uint8_t keep) {
+    const struct unit* u = f->u;
+    if (ns == 0) {
+        /* as written: a full name keeps its "@", and one of nothing stays
+         * what it was in every form */
+        if (qual && at(f, qual)->d && f->form != FMT_WRITTEN) {
+            put_namespace(f, at(f, qual)->d, REF_KEEP_FULL);
+            put_s(f, ".");
+            qual = at(f, qual)->next;
+        } else if (u->toks[qual != 0 ? at(f, qual)->tok : tok].full) {
+            put_s(f, "@");
+        }
+        for (uint32_t q = qual; q != 0; q = at(f, q)->next) {
+            put_tok(f, at(f, q)->tok);
+            put_s(f, ".");
+        }
+        put_tok(f, tok);
+        return;
+    }
+    uint8_t words = f->form == FMT_SHORT ? keep : REF_KEEP_FULL;
+    if (f->projection) {
+        uint32_t parent = ns;
+        for (uint8_t k = 1; parent > NS_ROOT && k < words; k++) {
+            if (f->projection->alias[parent].active) {
+                words = k;
+                break;
+            }
+            parent = u->nss[parent].parent;
+        }
+    }
+    put_namespace(f, ns, words);
+    if (ns > NS_ROOT && words)
+        put_s(f, ".");
+    put_tok(f, tok);
+}
 
 /* A reference to a definition: the name at tok of node n, with the
  * qualifier it was written with or 0. */
 static void put_ref(struct fmt* f, uint32_t n, uint32_t tok, uint32_t qual) {
     const struct unit* u = f->u;
     uint32_t           ns = f->form != FMT_WRITTEN && u->ref_ns != NULL ? u->ref_ns[n] : 0;
-    if (ns != 0 && f->form == FMT_FULL) {
+    if (ns != 0 && f->form == FMT_STORED) {
         const struct tok* t = &u->toks[tok];
         /* Bound: a move's renames, a definition and its constructors. */
         for (uint32_t i = 0; i < u->rename_count; i++) {
@@ -155,34 +229,7 @@ static void put_ref(struct fmt* f, uint32_t n, uint32_t tok, uint32_t qual) {
             }
         }
     }
-    if (ns == 0) {
-        /* as written: a full name keeps its "@", and one of nothing stays
-         * what it was in every form */
-        if (u->toks[qual != 0 ? at(f, qual)->tok : tok].full) {
-            put_s(f, "@");
-        }
-        for (uint32_t q = qual; q != 0; q = at(f, q)->next) {
-            put_tok(f, at(f, q)->tok);
-            put_s(f, ".");
-        }
-        put_tok(f, tok);
-        return;
-    }
-    uint32_t chain[NS_DEPTH_MAX];
-    uint32_t count = 0;
-    for (; ns > NS_ROOT && count < NS_DEPTH_MAX; ns = u->nss[ns].parent) {
-        chain[count++] = ns; /* innermost first */
-    }
-    if (f->form == FMT_SHORT && u->ref_keep[n] != REF_KEEP_FULL) {
-        count = u->ref_keep[n];
-    } else {
-        put_s(f, "@"); /* the full form, and a short form that nothing shorter reads back as */
-    }
-    for (uint32_t i = count; i > 0; i--) {
-        put_s(f, u->paths + u->nss[chain[i - 1]].name);
-        put_s(f, ".");
-    }
-    put_tok(f, tok);
+    put_path(f, tok, qual, ns, ns != 0 ? u->ref_keep[n] : 0);
 }
 
 /* The function a "return ... from" leaves: its name, as the move that
@@ -203,23 +250,27 @@ static void put_from(struct fmt* f, uint32_t tok) {
 static void newline(struct fmt* f, uint32_t indent) {
     put_s(f, "\n");
     f->line_start = f->u->out_len;
+    f->line_quotes = 0;
     for (uint32_t i = 0; i < indent * INDENT; i++) {
         put_s(f, " ");
     }
 }
 
 static uint32_t col(const struct fmt* f) {
-    return f->u->out_len - f->line_start;
+    /* Canonical line breaks survive the editable spelling of a stored name.
+     * A reader asking for a width counts every displayed column. */
+    return f->u->out_len - f->line_start - (f->fit ? 0 : f->line_quotes);
 }
 
 static struct place here(const struct fmt* f) {
-    struct place p = { f->u->out_len, f->line_start };
+    struct place p = { f->u->out_len, f->line_start, f->line_quotes };
     return p;
 }
 
 static void back(struct fmt* f, struct place p) {
     f->u->out_len = p.len;
     f->line_start = p.line_start;
+    f->line_quotes = p.line_quotes;
 }
 
 /* Whether the line p stands on, from its start to its end or the
@@ -432,21 +483,60 @@ static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
  * each, which ends it; without, on the one line with "; " between two,
  * which is noted (f->multi), since a file's form has no ";" and whoever
  * began the flat rendering wraps it instead. */
-static void fmt_items(struct fmt* f, uint32_t items, uint32_t flags, uint32_t indent) {
-    if (items == 0) {
+static void fmt_items(
+    struct fmt* f, uint32_t items, uint32_t uses, uint32_t block, uint32_t flags, uint32_t indent) {
+    if (items == 0 && uses == 0) {
         put_s(f, " }");
         return;
     }
-    for (uint32_t i = items; i != 0; i = at(f, i)->next) {
+    int                first = 1;
+    struct projection* p = f->projection;
+    if (p && block) {
+        for (uint32_t i = 0; i < p->count; i++) {
+            uint32_t              ns = p->order[i];
+            struct project_alias* a = &p->alias[ns];
+            if (!a->chosen || a->block != block)
+                continue;
+            int continuation = !first;
+            if (first) {
+                if (flags & F_WRAP)
+                    newline(f, indent + 1);
+                else
+                    put_s(f, " ");
+                put_s(f, "use");
+                first = 0;
+            }
+            struct place mark = here(f);
+            put_s(f, " ");
+            put_namespace(f, ns, a->path_words);
+            if (continuation && (flags & F_WRAP) && col(f) > f->width) {
+                back(f, mark);
+                newline(f, indent + 1);
+                put_s(f, "use ");
+                put_namespace(f, ns, a->path_words);
+            }
+            a->active = 1;
+        }
+    }
+    while (items || uses) {
+        uint32_t i = block_next_item(f->u, &items, &uses);
         if (flags & F_WRAP) {
             newline(f, indent + 1);
-        } else if (i == items) {
+        } else if (first) {
             put_s(f, " ");
         } else {
             put_s(f, "; ");
             f->multi = 1;
         }
+        first = 0;
         fmt_item(f, i, flags, indent + 1);
+    }
+    if (p && block) {
+        for (uint32_t i = 0; i < p->count; i++) {
+            struct project_alias* a = &p->alias[p->order[i]];
+            if (a->block == block)
+                a->active = 0;
+        }
     }
     if (flags & F_WRAP) {
         newline(f, indent);
@@ -466,7 +556,7 @@ static void fmt_block(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent
             put_s(f, " =>");
         }
     }
-    fmt_items(f, b->b, flags, indent);
+    fmt_items(f, b->b, f->form == FMT_WRITTEN ? b->c : 0, n, flags, indent);
 }
 
 static void fmt_names(struct fmt* f, uint32_t n, const char* sep) {
@@ -751,11 +841,11 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             put_s(f, "match ");
             fmt_header(f, e->a, wrap, indent);
             put_s(f, " {");
-            fmt_items(f, e->b, wrap, indent);
+            fmt_items(f, e->b, 0, 0, wrap, indent);
             break;
         case N_SELECT:
             put_s(f, "select {");
-            fmt_items(f, e->a, wrap, indent);
+            fmt_items(f, e->a, 0, 0, wrap, indent);
             break;
         case N_LOOP:
             put_s(f, "loop ");
@@ -847,6 +937,15 @@ static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t flags, uint32_t in
  * a case's come after the "=>". */
 static void fmt_item_parts(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
+    if (e->kind == N_USE) {
+        put_s(f, "use");
+        for (uint32_t p = e->a; p; p = at(f, p)->next) {
+            const struct node* path = at(f, p);
+            put_s(f, " ");
+            put_path(f, path->tok, path->a, 0, 0);
+        }
+        return;
+    }
     fmt_item_head(f, n, flags, indent);
     if (e->kind == N_ARM || e->kind == N_CASE) {
         fmt_after(f, e->kind == N_ARM ? e->b : e->c, P_STMT, flags, indent);
@@ -856,14 +955,14 @@ static void fmt_item_parts(struct fmt* f, uint32_t n, uint32_t flags, uint32_t i
 }
 
 static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
-    uint32_t mark = f->u->out_len;
-    uint32_t tail = tail_set(f, 0); /* an item ends its line */
+    struct place mark = here(f);
+    uint32_t     tail = tail_set(f, 0); /* an item ends its line */
     if (flags & F_WRAP) {
         f->multi = 0; /* this item's own flat rendering begins */
     }
     fmt_item_parts(f, n, 0, indent);
     if ((flags & F_WRAP) && (col(f) > f->width || f->multi)) {
-        f->u->out_len = mark;
+        back(f, mark);
         fmt_item_parts(f, n, F_WRAP, indent);
     }
     f->tail = tail;
@@ -1069,9 +1168,90 @@ static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
     }
 }
 
+static void render_body(struct fmt* f, const struct node* d) {
+    struct place mark = here(f);
+    f->multi = 0;
+    fmt_def_body(f, d, 0);
+    if (col(f) > f->width || f->multi) {
+        back(f, mark);
+        fmt_def_body(f, d, F_WRAP);
+    }
+}
+
+struct render_size {
+    uint32_t bytes, source_bytes, tokens;
+};
+
+/* Trial output follows the already rendered text. Count the same bytes and
+ * implicit semicolons that import will charge, then discard the trial.
+ * Show uses the canonical width here so its aliases agree with export. */
+static struct render_size render_size(struct fmt f, const struct node* d) {
+    struct unit* u = f.u;
+    uint32_t     mark = u->out_len;
+    int          overflow = u->out_overflow;
+    f.width = COLUMNS;
+    f.fit = 0;
+    f.tail = 0;
+    f.line_start = mark;
+    f.line_quotes = 0;
+    u->out_overflow = 0;
+    render_body(&f, d);
+    struct render_size size = { UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    if (!u->out_overflow) {
+        uint32_t quotes = 0;
+        size.bytes = u->out_len - mark;
+        size.tokens = lex(u->out + mark, size.bytes, 0, NULL, UINT32_MAX, &quotes);
+        size.source_bytes = size.bytes - quotes;
+    }
+    u->out_len = mark;
+    u->out_overflow = overflow;
+    return size;
+}
+
+static void choose_aliases(struct fmt* f, uint32_t n) {
+    static struct projection p; /* one compiler invocation renders one definition at a time */
+    project_candidates(&p, f->u, n);
+    const struct node* d = at(f, n);
+    uint32_t           best = 0;
+    struct render_size stored = { 0 };
+    for (uint32_t i = 0; i < p.count; i++) {
+        uint32_t              ns = p.order[i];
+        struct project_alias* a = &p.alias[ns];
+        if (a->blocked || !a->block || a->occurrences < 2)
+            continue;
+        const char* name = f->u->paths + f->u->nss[ns].name;
+        for (uint32_t j = 0; j < i; j++) {
+            uint32_t                    other = p.order[j];
+            const struct project_alias* b = &p.alias[other];
+            if (b->chosen && a->begin <= b->end && b->begin <= a->end
+                && !strcmp(name, f->u->paths + f->u->nss[other].name))
+            {
+                a->blocked = 1;
+                break;
+            }
+        }
+        if (a->blocked)
+            continue;
+        if (!best) {
+            struct fmt full = *f;
+            full.form = FMT_STORED;
+            stored = render_size(full, d);
+            best = render_size(*f, d).bytes;
+        }
+        f->projection = &p;
+        a->chosen = 1;
+        struct render_size size = render_size(*f, d);
+        if (size.bytes < best && size.source_bytes <= stored.source_bytes
+            && size.tokens <= stored.tokens)
+            best = size.bytes;
+        else
+            a->chosen = 0;
+    }
+}
+
 static void fmt_def(struct fmt* f, uint32_t n) {
     const struct node* d = at(f, n);
-    f->own = f->form == FMT_FULL && f->u->rename_name != NULL && n == f->u->rename_node;
+    f->own = f->form == FMT_STORED && f->u->rename_name != NULL && n == f->u->rename_node;
     for (uint32_t c = d->d; c != 0; c = at(f, c)->next) {
         fmt_comment(f, c);
     }
@@ -1085,23 +1265,21 @@ static void fmt_def(struct fmt* f, uint32_t n) {
             }
             break;
         case N_PERSIST: fmt_persist(f, d, NULL); break;
-        default:        {
-            uint32_t mark = f->u->out_len;
-            f->multi = 0;
-            fmt_def_body(f, d, 0);
-            if (col(f) > f->width || f->multi) {
-                f->u->out_len = mark;
-                fmt_def_body(f, d, F_WRAP);
-            }
+        default:
+            if (f->form == FMT_SHORT)
+                choose_aliases(f, n);
+            render_body(f, d);
+            f->projection = NULL;
             break;
-        }
     }
     newline(f, 0);
 }
 
 static void fmt_begin(struct fmt* f, struct unit* u, enum fmt_form form) {
     f->u = u;
+    f->projection = NULL;
     f->line_start = 0;
+    f->line_quotes = 0;
     f->form = form;
     f->own = 0;
     f->multi = 0;
@@ -1324,7 +1502,9 @@ static uint32_t ns_comment(const struct unit* u, uint32_t ns) {
 /* A rendering continued where u->out ends, in the short form. */
 static void fmt_more(struct fmt* f, struct unit* u) {
     f->u = u;
+    f->projection = NULL;
     f->line_start = u->out_len;
+    f->line_quotes = 0;
     f->form = FMT_SHORT;
     f->own = 0;
     f->multi = 0;
@@ -1408,7 +1588,11 @@ void fmt_list(struct unit* u, uint32_t ns, const uint8_t* hashes) {
                 put(&f, digits, sizeof digits);
             }
             defs++;
-            head(&f, e, NULL);
+            /* The name column is a lookup key. Only the signature uses G spelling. */
+            const struct tok* t = &u->toks[u->nodes[e].tok];
+            memcpy(name, u->src + t->off, t->len); /* names.c checked NAME_MAX_BYTES */
+            name[t->len] = 0;
+            head(&f, e, name);
             put_sentence(&f, u->nodes[e].d);
             newline(&f, 0);
         }

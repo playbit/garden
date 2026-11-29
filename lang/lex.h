@@ -93,6 +93,7 @@ enum tok_kind {
     T_SECTION,
     T_TRUE,
     T_FALSE,
+    T_USE,
     T_KW_END
 };
 
@@ -111,9 +112,11 @@ struct tok {
 #define LEX_TOKENS_MAX (1u << 19)
 
 /* Tokenizes src[0..len) into toks, T_EOF last, each token's offset counted
- * from base: a file's place in the unit's text. Returns the count, or 0 when
- * the file has more than max tokens. Never fails otherwise: what is no token
- * becomes a T_ERROR token for the parser to report in its own format. */
-uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uint32_t max);
+ * from base: a file's place in the unit's text. With NULL toks, only count. Adds the bytes of
+ * identifier delimiters to quotes. Returns the token count, or 0 when the file has more than max
+ * tokens. Never fails otherwise: what is no token becomes a T_ERROR token for the parser to report
+ * in its own format. */
+uint32_t lex(
+    const char* src, uint32_t len, uint32_t base, struct tok* toks, uint32_t max, uint32_t* quotes);
 
 #endif

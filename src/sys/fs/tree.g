@@ -34,16 +34,17 @@ fn byid id int -> int = {
 -- Reaching the permanent root proves both the grant and node are live.
 -- Retiring a subtree root hides the entire observed containment chain.
 fn access scope int, node int -> std.fs.Status = {
+  use std.fs
   var i = node
   var within = false
   while i >= 0 {
     if i == scope then within = true
-    if i == 0 then return if within then std.fs.Ok else std.fs.Denied
+    if i == 0 then return if within then fs.Ok else fs.Denied
     let b = ref bindings[nodes[i].binding]
-    if b.retired != 0 then return std.fs.Missing
+    if b.retired != 0 then return fs.Missing
     i = b.parent
   }
-  std.fs.Missing
+  fs.Missing
 }
 
 fn child parent int, name str -> int = {
@@ -157,18 +158,19 @@ fn apply parent int, path str, first int, saved ref Saved = {
 -- parent == -1 denotes recursive deletion. The caller resolved all
 -- destination prefixes from a live handle before supplying the final leaf.
 fn bindingcheck scope int, node int, parent int, occupied int, mode int -> std.fs.Status = {
-  if node < 0 then return std.fs.Missing
-  if node == 0 then return std.fs.Denied
+  use std.fs
+  if node < 0 then return fs.Missing
+  if node == 0 then return fs.Denied
   let binding = ref bindings[nodes[node].binding]
-  if binding.retired != 0 then return std.fs.Missing
+  if binding.retired != 0 then return fs.Missing
   let source = access scope binding.parent
-  if source != std.fs.Ok then return source
-  if parent < 0 then return std.fs.Ok
+  if source != fs.Ok then return source
+  if parent < 0 then return fs.Ok
   let destination = access scope parent
-  if destination != std.fs.Ok then return destination
-  if access node parent == std.fs.Ok then return std.fs.Cycle
-  if occupied >= 0 && (mode == std.fs.EXCLUSIVE || occupied != node && visible nodes[occupied].child history.len != 0) then return std.fs.Occupied
-  std.fs.Ok
+  if destination != fs.Ok then return destination
+  if access node parent == fs.Ok then return fs.Cycle
+  if occupied >= 0 && (mode == fs.EXCLUSIVE || occupied != node && visible nodes[occupied].child history.len != 0) then return fs.Occupied
+  fs.Ok
 }
 
 fn mutate saved ref Saved, stamp std.fs.Token, node int, parent int, name str, occupied int = {

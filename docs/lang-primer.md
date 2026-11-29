@@ -7,9 +7,10 @@ username. These names are ordinary G names and work offline without an account.
 Garden keeps its system programs and supervisor interface in `sys`, shared
 libraries in `std`, and tests and demos in `tests`. For example, Home is
 `sys.home` and it draws with `std.ui`. The prelude is visible everywhere.
-There are no imports. Lookup starts with locals, then the current namespace
-and its parents. Use `std.scene.Msg` for the compositor message type, or
-`@std.scene.Msg` to start lookup at the root if a local shadows `std`.
+Lookup starts with locals, then the current namespace and its parents.
+Inside a block, `use std.scene` lets you write `scene.Msg` for the compositor
+message type. The formatter adds or removes `use` as references change.
+Use `@std.scene.Msg` to start at the root.
 
 ## Read, edit, run
 

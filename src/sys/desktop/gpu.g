@@ -110,10 +110,11 @@ global batch std.canvas.Batch
 -- configures, else a texture of the Display's size and the buffer it is
 -- read back through.
 fn start g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
-  let adapter = try std.wgpu.requestadapter g
-  let device = try std.wgpu.adapter.requestdevice g adapter
-  let queue = std.wgpu.device.getqueue g device
-  scene = Scene { device = device, queue = queue, renderer = std.canvas.start g device queue std.wgpu.FORMAT_RGBA16FLOAT }
+  use std.wgpu
+  let adapter = try wgpu.requestadapter g
+  let device = try wgpu.adapter.requestdevice g adapter
+  let queue = wgpu.device.getqueue g device
+  scene = Scene { device = device, queue = queue, renderer = std.canvas.start g device queue wgpu.FORMAT_RGBA16FLOAT }
   if let surface = s then {
     scene.onsurface = true
     scene.surface = surface
@@ -132,7 +133,7 @@ fn start g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       arrow[4 * i + 3] = 255
     }
   }
-  scene.cursor = std.canvas.picture g scene.renderer 11 19 std.wgpu.FORMAT_RGBA8UNORM_SRGB arrow[0..836]
+  scene.cursor = std.canvas.picture g scene.renderer 11 19 wgpu.FORMAT_RGBA8UNORM_SRGB arrow[0..836]
 }
 
 -- The surface fitted to the window: its size in pixels and the screen's
@@ -143,12 +144,13 @@ fn start g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
 -- then is the wake's (cell/gpu.h). True when the surface was fitted: the
 -- scene's size in units is then width and height divided by scale.
 fn fit g ref std.wgpu.Gpu -> bool = {
+  use std.wgpu
   if !scene.onsurface || g.window.asleep then return false
   let w = g.window.width
   let h = g.window.height
   let scale = g.window.scale
   if scene.fitted && w == scene.width && h == scene.height && scale == scene.scale then return false
-  std.wgpu.surface.configure g scene.surface std.wgpu.SurfaceConfiguration { scene.device, std.wgpu.EdrLinearP3, std.wgpu.TEXTURE_RENDER_ATTACHMENT, w, h, std.wgpu.ALPHA_OPAQUE, std.wgpu.PRESENT_FIFO }
+  wgpu.surface.configure g scene.surface wgpu.SurfaceConfiguration { scene.device, wgpu.EdrLinearP3, wgpu.TEXTURE_RENDER_ATTACHMENT, w, h, wgpu.ALPHA_OPAQUE, wgpu.PRESENT_FIFO }
   scene.fitted = true
   scene.width = w
   scene.height = h
@@ -161,16 +163,17 @@ fn fit g ref std.wgpu.Gpu -> bool = {
 -- texture to a buffer wants: made when there is none of that size, the
 -- ones before released.
 fn maketarget g ref std.wgpu.Gpu, kind TargetKind, w u32, h u32 = {
+  use std.wgpu
   let t = int (u32 kind)
   if targets[t].w == w && targets[t].h == h then return
   if targets[t].w != 0 then {
-    std.wgpu.buffer.release g targets[t].readback
-    std.wgpu.textureview.release g targets[t].view
-    std.wgpu.texture.release g targets[t].texture
+    wgpu.buffer.release g targets[t].readback
+    wgpu.textureview.release g targets[t].view
+    wgpu.texture.release g targets[t].texture
   }
   let pitch = pitchof w
-  let texture = std.wgpu.device.createtexture g scene.device std.wgpu.TextureDescriptor { std.wgpu.Extent3D { w, h, 1 }, std.wgpu.FORMAT_RGBA16FLOAT, std.wgpu.TEXTURE_RENDER_ATTACHMENT + std.wgpu.TEXTURE_COPY_SRC + std.wgpu.TEXTURE_TEXTURE_BINDING }
-  targets[t] = Target { w = w, h = h, pitch = pitch, texture = texture, view = std.wgpu.texture.createview g texture, readback = std.wgpu.device.createbuffer g scene.device std.wgpu.BufferDescriptor { u64 pitch * u64 h, std.wgpu.BUFFER_MAP_READ + std.wgpu.BUFFER_COPY_DST } }
+  let texture = wgpu.device.createtexture g scene.device wgpu.TextureDescriptor { wgpu.Extent3D { w, h, 1 }, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC + wgpu.TEXTURE_TEXTURE_BINDING }
+  targets[t] = Target { w = w, h = h, pitch = pitch, texture = texture, view = wgpu.texture.createview g texture, readback = wgpu.device.createbuffer g scene.device wgpu.BufferDescriptor { u64 pitch * u64 h, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST } }
 }
 
 -- The bytes of a row of w pixels read back: w * 8 up to a multiple of
@@ -182,28 +185,30 @@ fn pitchof w u32 -> u32 = (w * 8 + 255) / 256 * 256
 -- is released; and a resource a client sent is made a texture from that
 -- client's object of it.
 fn sync g ref std.wgpu.Gpu, c ref std.scene.host.PeerCaps, next int = {
-  for p in 0..std.scene.host.RESOURCES * std.scene.host.CLIENTS {
-    let i = p / std.scene.host.CLIENTS
-    let k = p % std.scene.host.CLIENTS
+  use std.scene.host
+  for p in 0..host.RESOURCES * host.CLIENTS {
+    use std.wgpu
+    let i = p / host.CLIENTS
+    let k = p % host.CLIENTS
     if retired[p].made then {
-      std.wgpu.bindgroup.release g retired[p].image.group
-      std.wgpu.textureview.release g retired[p].image.view
-      std.wgpu.texture.release g retired[p].image.texture
+      wgpu.bindgroup.release g retired[p].image.group
+      wgpu.textureview.release g retired[p].image.view
+      wgpu.texture.release g retired[p].image.texture
       retired[p] = Image { }
     }
-    let sent = std.scene.host.resources[i].used && std.scene.host.resources[i].sent[k]
-    if images[p].made && (!sent || std.scene.host.resources[i].serial != images[p].serial || std.scene.host.clients[k].gen != images[p].gen) then {
+    let sent = host.resources[i].used && host.resources[i].sent[k]
+    if images[p].made && (!sent || host.resources[i].serial != images[p].serial || host.clients[k].gen != images[p].gen) then {
       retired[p] = images[p]
       images[p] = Image { }
     }
     if sent && !images[p].made then {
       if let o = c.res[p] then {
-        images[p] = Image { made = true, image = std.canvas.picture g scene.renderer std.scene.host.resources[i].r.w std.scene.host.resources[i].r.h (if std.scene.host.resources[i].r.format == std.scene.FORMAT_RGBA16F then std.wgpu.FORMAT_RGBA16FLOAT else if std.scene.host.resources[i].r.kind == u32 std.scene.OutlineResource then std.wgpu.FORMAT_RGBA8UNORM else std.wgpu.FORMAT_RGBA8UNORM_SRGB) o.bytes[0..int std.scene.host.resources[i].r.size] }
-        if std.scene.host.resources[i].r.format != std.scene.FORMAT_RGBA16F && std.scene.host.resources[i].r.kind != u32 std.scene.OutlineResource then c.res[p] = Some o
+        images[p] = Image { made = true, image = std.canvas.picture g scene.renderer host.resources[i].r.w host.resources[i].r.h (if host.resources[i].r.format == std.scene.FORMAT_RGBA16F then wgpu.FORMAT_RGBA16FLOAT else if host.resources[i].r.kind == u32 std.scene.OutlineResource then wgpu.FORMAT_RGBA8UNORM else wgpu.FORMAT_RGBA8UNORM_SRGB) o.bytes[0..int host.resources[i].r.size] }
+        if host.resources[i].r.format != std.scene.FORMAT_RGBA16F && host.resources[i].r.kind != u32 std.scene.OutlineResource then c.res[p] = Some o
       }
-      if !images[p].made then std.scene.host.fail "a resource with no object to make its texture of"
-      images[p].serial = std.scene.host.resources[i].serial
-      images[p].gen = std.scene.host.clients[k].gen
+      if !images[p].made then host.fail "a resource with no object to make its texture of"
+      images[p].serial = host.resources[i].serial
+      images[p].gen = host.clients[k].gen
     }
     groups[next][p] = images[p].image.group
   }
@@ -218,27 +223,29 @@ fn sync g ref std.wgpu.Gpu, c ref std.scene.host.PeerCaps, next int = {
 -- own, for capture, at the display's scale or a pixel a unit. The
 -- uniform says which.
 fn frame g ref std.wgpu.Gpu, f ref std.scene.host.Snapshot, onto TargetKind = {
+  use std.canvas std.wgpu
   let tosurface = onto == SurfaceTarget
   let t = int (u32 onto)
-  let s = if tosurface then std.canvas.Screen { w = scene.width, h = scene.height, halves = f.scale } else std.canvas.Screen { w = targets[t].w, h = targets[t].h, halves = (if onto == PictureTarget then 2 else f.scale) }
-  std.canvas.begin g scene.renderer batch s
-  var texture = std.wgpu.Texture { }
-  var view = if tosurface then std.wgpu.TextureView { } else targets[t].view
+  let s = if tosurface then canvas.Screen { w = scene.width, h = scene.height, halves = f.scale } else canvas.Screen { w = targets[t].w, h = targets[t].h, halves = (if onto == PictureTarget then 2 else f.scale) }
+  canvas.begin g scene.renderer batch s
+  var texture = wgpu.Texture { }
+  var view = if tosurface then wgpu.TextureView { } else targets[t].view
   if tosurface then {
-    texture = std.wgpu.surface.getcurrenttexture g scene.surface
-    view = std.wgpu.texture.createview g texture
+    texture = wgpu.surface.getcurrenttexture g scene.surface
+    view = wgpu.texture.createview g texture
   }
   for i in 0..f.drawn {
+    use std.scene.host
     let r = ref f.rows[i]
     let n = ref r.tree.node
     let most = if n.kind == std.scene.Text then int n.textsize else if n.kind == std.scene.GlyphRun then int n.textsize / std.scene.PLACEMENT else 1
-    if batch.count + most > std.canvas.INSTANCES then std.canvas.part g scene.renderer batch scene.cursor.group view
-    let dim = if r.dim then std.canvas.FLAG_DIM else u32 0
-    if n.kind == std.scene.Rect then std.canvas.rect batch r.clip r.x r.y (int n.w) (int n.h) (std.scene.host.clampalpha n.color) dim else if n.kind == std.scene.Image then {
-      let source = std.canvas.Clip { int n.srcx, int n.srcy, int (n.srcx + n.srcw), int (n.srcy + n.srch) }
-      std.canvas.image batch r.clip r.x r.y (int n.w) (int n.h) source groups[f.id % 2][r.resource * std.scene.host.CLIENTS + r.slot] dim
+    if batch.count + most > canvas.INSTANCES then canvas.part g scene.renderer batch scene.cursor.group view
+    let dim = if r.dim then canvas.FLAG_DIM else u32 0
+    if n.kind == std.scene.Rect then canvas.rect batch r.clip r.x r.y (int n.w) (int n.h) (host.clampalpha n.color) dim else if n.kind == std.scene.Image then {
+      let source = canvas.Clip { int n.srcx, int n.srcy, int (n.srcx + n.srcw), int (n.srcy + n.srch) }
+      canvas.image batch r.clip r.x r.y (int n.w) (int n.h) source groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim
     } else if n.kind == std.scene.Outline && r.tree.vish != 0 then {
-      std.canvas.contour batch r.clip r.x r.y (int n.w) (int n.h) (std.scene.host.clampalpha n.color) groups[f.id % 2][r.resource * std.scene.host.CLIENTS + r.slot] dim
+      canvas.contour batch r.clip r.x r.y (int n.w) (int n.h) (host.clampalpha n.color) groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim
     } else if n.kind == std.scene.GlyphRun && r.tree.vish != 0 then {
       glyphs.draw g r dim view
     } else if n.kind == std.scene.Text && r.tree.vish != 0 then {
@@ -248,21 +255,21 @@ fn frame g ref std.wgpu.Gpu, f ref std.scene.host.Snapshot, onto TargetKind = {
       var offset = 0
       while offset < bytes.len && r.x + pen < r.clip.x1 {
         let glyph, next = std.text.place face bytes offset pen
-        std.canvas.glyph batch r.clip r.x (r.y + face.baseline) face glyph (std.scene.host.clampalpha n.color) groups[f.id % 2][r.resource * std.scene.host.CLIENTS + r.slot] dim
+        canvas.glyph batch r.clip r.x (r.y + face.baseline) face glyph (host.clampalpha n.color) groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim
         pen = pen + face.cellw
         offset = next
       }
     }
   }
   if f.cursor then {
-    if batch.count == std.canvas.INSTANCES then std.canvas.part g scene.renderer batch scene.cursor.group view
-    std.canvas.image batch std.canvas.Clip { 0, 0, int f.w, int f.h } f.px f.py 11 19 std.canvas.Clip { 0, 0, 11, 19 } scene.cursor.group 0
+    if batch.count == canvas.INSTANCES then canvas.part g scene.renderer batch scene.cursor.group view
+    canvas.image batch canvas.Clip { 0, 0, int f.w, int f.h } f.px f.py 11 19 canvas.Clip { 0, 0, 11, 19 } scene.cursor.group 0
   }
-  std.canvas.part g scene.renderer batch scene.cursor.group view
+  canvas.part g scene.renderer batch scene.cursor.group view
   if tosurface then {
-    std.wgpu.textureview.release g view
-    std.wgpu.surface.present g scene.surface
-    std.wgpu.texture.release g texture
+    wgpu.textureview.release g view
+    wgpu.surface.present g scene.surface
+    wgpu.texture.release g texture
   }
 }
 
@@ -274,34 +281,36 @@ global sdrpipeline std.wgpu.RenderPipeline
 global sdrgroup std.wgpu.BindGroup
 
 fn startdisplay g ref std.wgpu.Gpu = {
+  use std.wgpu
   let t = targets[int (u32 DisplayTarget)]
   let device = scene.device
-  let module = std.wgpu.device.createshadermodule g device SDR_SHADER
-  var colors = arr 1 std.wgpu.ColorTargetState
-  colors[0] = std.wgpu.ColorTargetState { format = std.wgpu.FORMAT_BGRA8UNORM, writemask = std.wgpu.COLOR_WRITE_ALL }
-  var buffers = arr 1 std.wgpu.VertexBufferLayout
-  var attrs = arr 1 std.wgpu.VertexAttribute
-  sdrpipeline = std.wgpu.device.createrenderpipeline g device std.wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..0] attrs[0..0] "fs" colors[0..1]
-  let layout = std.wgpu.renderpipeline.getbindgrouplayout g sdrpipeline 0
-  var entries = arr 1 std.wgpu.BindGroupEntry
-  entries[0] = std.wgpu.BindGroupEntry { binding = 0, textureview = t.view }
-  sdrgroup = std.wgpu.device.createbindgroup g device layout entries[0..1]
-  let texture = std.wgpu.device.createtexture g device std.wgpu.TextureDescriptor { std.wgpu.Extent3D { t.w, t.h, 1 }, std.wgpu.FORMAT_BGRA8UNORM, std.wgpu.TEXTURE_RENDER_ATTACHMENT + std.wgpu.TEXTURE_COPY_SRC }
-  sdr = Target { w = t.w, h = t.h, pitch = t.w * 4, texture = texture, view = std.wgpu.texture.createview g texture, readback = std.wgpu.device.createbuffer g device std.wgpu.BufferDescriptor { u64 t.w * u64 t.h * 4, std.wgpu.BUFFER_MAP_READ + std.wgpu.BUFFER_COPY_DST } }
-  std.wgpu.bindgrouplayout.release g layout
-  std.wgpu.shadermodule.release g module
+  let module = wgpu.device.createshadermodule g device SDR_SHADER
+  var colors = arr 1 wgpu.ColorTargetState
+  colors[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_BGRA8UNORM, writemask = wgpu.COLOR_WRITE_ALL }
+  var buffers = arr 1 wgpu.VertexBufferLayout
+  var attrs = arr 1 wgpu.VertexAttribute
+  sdrpipeline = wgpu.device.createrenderpipeline g device wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..0] attrs[0..0] "fs" colors[0..1]
+  let layout = wgpu.renderpipeline.getbindgrouplayout g sdrpipeline 0
+  var entries = arr 1 wgpu.BindGroupEntry
+  entries[0] = wgpu.BindGroupEntry { binding = 0, textureview = t.view }
+  sdrgroup = wgpu.device.createbindgroup g device layout entries[0..1]
+  let texture = wgpu.device.createtexture g device wgpu.TextureDescriptor { wgpu.Extent3D { t.w, t.h, 1 }, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  sdr = Target { w = t.w, h = t.h, pitch = t.w * 4, texture = texture, view = wgpu.texture.createview g texture, readback = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 t.w * u64 t.h * 4, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST } }
+  wgpu.bindgrouplayout.release g layout
+  wgpu.shadermodule.release g module
 }
 
 fn display g ref std.wgpu.Gpu, px view byte = {
-  let encoder = std.wgpu.device.createcommandencoder g scene.device
-  var colors = arr 1 std.wgpu.RenderPassColorAttachment
-  colors[0] = std.wgpu.RenderPassColorAttachment { view = sdr.view, loadop = std.wgpu.LOAD_CLEAR, storeop = std.wgpu.STORE_STORE }
-  let pass = std.wgpu.commandencoder.beginrenderpass g encoder colors[0..1]
-  std.wgpu.renderpass.setpipeline g pass sdrpipeline
-  std.wgpu.renderpass.setbindgroup g pass 0 sdrgroup
-  std.wgpu.renderpass.draw g pass 3 1 0 0
-  std.wgpu.renderpass.end g pass
-  std.wgpu.renderpass.release g pass
+  use std.wgpu.renderpass std.wgpu
+  let encoder = wgpu.device.createcommandencoder g scene.device
+  var colors = arr 1 wgpu.RenderPassColorAttachment
+  colors[0] = wgpu.RenderPassColorAttachment { view = sdr.view, loadop = wgpu.LOAD_CLEAR, storeop = wgpu.STORE_STORE }
+  let pass = wgpu.commandencoder.beginrenderpass g encoder colors[0..1]
+  renderpass.setpipeline g pass sdrpipeline
+  renderpass.setbindgroup g pass 0 sdrgroup
+  renderpass.draw g pass 3 1 0 0
+  renderpass.end g pass
+  renderpass.release g pass
   copyout g encoder sdr px
 }
 
@@ -312,14 +321,15 @@ fn display g ref std.wgpu.Gpu, px view byte = {
 fn capture g ref std.wgpu.Gpu, target Target, px view byte = copyout g (std.wgpu.device.createcommandencoder g scene.device) target px
 
 fn copyout g ref std.wgpu.Gpu, encoder std.wgpu.CommandEncoder, target Target, px view byte = {
-  std.wgpu.commandencoder.copytexturetobuffer g encoder std.wgpu.TexelCopyTextureInfo { texture = target.texture } std.wgpu.TexelCopyBufferInfo { target.readback, 0, target.pitch, target.h } std.wgpu.Extent3D { target.w, target.h, 1 }
-  let commands = std.wgpu.commandencoder.finish g encoder
-  std.wgpu.queue.submit g scene.queue commands
-  std.wgpu.commandbuffer.release g commands
-  std.wgpu.commandencoder.release g encoder
+  use std.wgpu
+  wgpu.commandencoder.copytexturetobuffer g encoder wgpu.TexelCopyTextureInfo { texture = target.texture } wgpu.TexelCopyBufferInfo { target.readback, 0, target.pitch, target.h } wgpu.Extent3D { target.w, target.h, 1 }
+  let commands = wgpu.commandencoder.finish g encoder
+  wgpu.queue.submit g scene.queue commands
+  wgpu.commandbuffer.release g commands
+  wgpu.commandencoder.release g encoder
   let size = int target.pitch * int target.h
-  if !std.wgpu.buffer.mapasync g target.readback std.wgpu.MAP_READ 0 (u64 size) px[0..size] then std.scene.host.fail "the frame was not read back"
-  std.wgpu.buffer.unmap g target.readback
+  if !wgpu.buffer.mapasync g target.readback wgpu.MAP_READ 0 (u64 size) px[0..size] then std.scene.host.fail "the frame was not read back"
+  wgpu.buffer.unmap g target.readback
 }
 
 -- What the device said: nothing, or the compositor ends.

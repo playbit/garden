@@ -124,28 +124,29 @@ fn pump g ref std.gateway.Gateway = {
 }
 
 fn sendone g ref std.gateway.Gateway, i int -> bool = {
+  use std.gateway
   let kind = asks[i].kind
   let name = asks[i].name
   let where = asks[i].where
   let other = asks[i].other
-  if kind == AskCells then return std.gateway.cells g
-  if kind == AskCaps then return std.gateway.caps g (u32 asks[i].cell)
-  if kind == AskStop then return std.gateway.stop g (u32 asks[i].cell) asks[i].inc
-  if kind == AskList then return std.gateway.list g where name
-  if kind == AskShow then return std.gateway.showat g where name (u32 asks[i].cell)
-  if kind == AskFind then return std.gateway.find g where name
-  if kind == AskMains then return std.gateway.find g where "main"
-  if kind == AskDiff || kind == AskCompare then return std.gateway.diff g where other
-  if kind == AskMerge then return std.gateway.source g std.gateway.SourceMerge 0 "" where "" other ""
-  if kind == AskShare then return std.gateway.source g std.gateway.SourcePublish 0 "" where "" "" ""
-  if kind == AskAdd then return std.gateway.source g std.gateway.SourceAdd 0 "" where "" "" ""
-  if kind == AskStatus then return std.gateway.source g std.gateway.SourceStatus 0 "" where "" "" ""
-  if kind == AskPreview then return std.gateway.source g std.gateway.SourcePreview 0 "" where "" "" ""
-  if kind == AskInstalled then return std.gateway.source g std.gateway.SourceInstalled 0 "" "" "" "" ""
-  if kind == AskRun then return std.gateway.run g name where
-  if kind == AskPause then return std.gateway.pause g (u32 asks[i].cell) asks[i].inc
-  if kind == AskResume then return std.gateway.resume g (u32 asks[i].cell) asks[i].inc
-  std.gateway.source g std.gateway.SourceHash 0 "" where name "" ""
+  if kind == AskCells then return gateway.cells g
+  if kind == AskCaps then return gateway.caps g (u32 asks[i].cell)
+  if kind == AskStop then return gateway.stop g (u32 asks[i].cell) asks[i].inc
+  if kind == AskList then return gateway.list g where name
+  if kind == AskShow then return gateway.showat g where name (u32 asks[i].cell)
+  if kind == AskFind then return gateway.find g where name
+  if kind == AskMains then return gateway.find g where "main"
+  if kind == AskDiff || kind == AskCompare then return gateway.diff g where other
+  if kind == AskMerge then return gateway.source g gateway.SourceMerge 0 "" where "" other ""
+  if kind == AskShare then return gateway.source g gateway.SourcePublish 0 "" where "" "" ""
+  if kind == AskAdd then return gateway.source g gateway.SourceAdd 0 "" where "" "" ""
+  if kind == AskStatus then return gateway.source g gateway.SourceStatus 0 "" where "" "" ""
+  if kind == AskPreview then return gateway.source g gateway.SourcePreview 0 "" where "" "" ""
+  if kind == AskInstalled then return gateway.source g gateway.SourceInstalled 0 "" "" "" "" ""
+  if kind == AskRun then return gateway.run g name where
+  if kind == AskPause then return gateway.pause g (u32 asks[i].cell) asks[i].inc
+  if kind == AskResume then return gateway.resume g (u32 asks[i].cell) asks[i].inc
+  gateway.source g gateway.SourceHash 0 "" where name "" ""
 }
 
 -- ---- The answers ----
@@ -164,16 +165,17 @@ global err buffer 512 byte = buffer 512 byte
 -- A message from the gateway: a thread request, served at once, or a
 -- record of the oldest request's answer.
 fn take g ref std.gateway.Gateway, m str = {
-  let kind = std.gateway.kind m
+  use std.gateway
+  let kind = gateway.kind m
   if kind == 0 || int (load u32 m 4) != m.len - 8 then {
     print "home: a message from the gateway that is no record, " m.len " bytes, dropped\n"
     return
   }
-  if let a = std.gateway.asked m then {
+  if let a = gateway.asked m then {
     answers.serve g a
     return
   }
-  if let t = std.gateway.told m then {
+  if let t = gateway.told m then {
     told t
     return
   }
@@ -181,25 +183,25 @@ fn take g ref std.gateway.Gateway, m str = {
     print "home: a record of type " kind " that no request asked for, dropped\n"
     return
   }
-  let p = std.gateway.payload m
-  if kind == u32 std.gateway.MsgDone then {
+  let p = gateway.payload m
+  if kind == u32 gateway.MsgDone then {
     var result = -1
-    if sized p 16 then { if let d = decode std.gateway.Done p then result = d.result }
+    if sized p 16 then { if let d = decode gateway.Done p then result = d.result }
     finish result
-  } else if kind == u32 std.gateway.MsgError then {
+  } else if kind == u32 gateway.MsgError then {
     if sized p 16 then {
-      if let e = decode std.gateway.Error p then print "home: the gateway refused a request of type " e.kind ", reason " (u32 e.reason) "\n"
+      if let e = decode gateway.Error p then print "home: the gateway refused a request of type " e.kind ", reason " (u32 e.reason) "\n"
     }
     finish (-1)
-  } else if kind == u32 std.gateway.MsgCell && asks[0].kind == AskCells then {
-    if sized p 256 then { if let c = decode std.gateway.Cell p then cell c }
-  } else if kind == u32 std.gateway.MsgCap && asks[0].kind == AskCaps then {
-    if sized p 48 then { if let c = decode std.gateway.Cap p then capability c }
-  } else if kind == u32 std.gateway.MsgSourceOut then {
+  } else if kind == u32 gateway.MsgCell && asks[0].kind == AskCells then {
+    if sized p 256 then { if let c = decode gateway.Cell p then cell c }
+  } else if kind == u32 gateway.MsgCap && asks[0].kind == AskCaps then {
+    if sized p 48 then { if let c = decode gateway.Cap p then capability c }
+  } else if kind == u32 gateway.MsgSourceOut then {
     if asks[0].kind == AskMains then mainbytes p else {
       for c in p { if text.len < 65536 then push text c else cut = true }
     }
-  } else if kind == u32 std.gateway.MsgSourceErr then data.addtext (ref err) p else print "home: a record of type " kind " the request did not ask for, dropped\n"
+  } else if kind == u32 gateway.MsgSourceErr then data.addtext (ref err) p else print "home: a record of type " kind " the request did not ask for, dropped\n"
 }
 
 -- What the gateway told unasked (std.gateway.told): the cells asked for again,
@@ -291,18 +293,19 @@ fn nodeis full str -> bool = data.nodeof >= 0 && data.nodeof < data.nentries && 
 -- without ".bin" or ".g.bin"; its program, for a binary of the language
 -- built by tools/build-app.sh, is the namespace encoded in the binary path.
 fn cell c std.gateway.Cell = {
-  if c.state == std.gateway.Free || c.state == std.gateway.Exited then return
+  use std.gateway
+  if c.state == gateway.Free || c.state == gateway.Exited then return
   if nfresh == 64 then {
     print "home: more than 64 cells: the rest are not shown\n"
     return
   }
-  let whole = std.gateway.cellname c
+  let whole = gateway.cellname c
   var s = whole.len
   while s > 0 && whole[s - 1] != 47 { s = s - 1 }
   var e = whole.len
   if ends whole ".g.bin" then e = e - 6 else if ends whole ".bin" then e = e - 4
   if e < s then e = s
-  var row = data.Cell { id = int c.index, incarnation = c.incarnation, parent = data.NOPARENT, state = (if c.state == std.gateway.Waiting then data.Idle else if c.state == std.gateway.Paused then data.Paused else data.Running) }
+  var row = data.Cell { id = int c.index, incarnation = c.incarnation, parent = data.NOPARENT, state = (if c.state == gateway.Waiting then data.Idle else if c.state == gateway.Paused then data.Paused else data.Running) }
   if c.flags & HOLDS_DISPLAY != 0 then row.screen = data.HoldsScreen
   row.client = c.flags & CLIENT != 0
   row.role = c.flags & ROLEFLAGS != 0 || data.isrole row.id || rootrole whole
