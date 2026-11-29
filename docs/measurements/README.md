@@ -194,7 +194,7 @@ remain measurements of the backend named in their entry.
 | the build of one app in C, `tools/build-app.sh tests/hello.c` | 129 to 139 ms | 2026-11-11 | [build-app](build-app.md) |
 | Mac one-app build of `tests.hello.main` and `tests.clicker.main` | Development 273.1 and 373.5 ms, packaged 208.0 and 435.7 ms, medians of five | 2026-11-27 | [Explicit builds](g2-build-workspace.md) |
 | Source-cell build of Hello and Clicker | Development 373.1 and 484.7 ms, packaged 336.1 and 569.0 ms, medians of five | 2026-11-27 | [Explicit builds](g2-build-workspace.md) |
-| the compiler's tests, `lang/test.sh`, 433 runs of the compiler | 9.9 to 10.2 s | 2026-11-10 | [host-asan-start](host-asan-start.md) |
+| the compiler's tests, `lang/test.sh`, 2,341 runs of the compiler in as many shells at once as the Mac has CPUs, 18 | 13.9 to 16.4 s, three runs beside other sessions' builds | 2026-11-28 | [lang-test-spread](lang-test-spread.md) |
 | the source graph: `src/` imported into an empty session, `lang graph ... import`; a put of one definition, as `-O2` and with the build's compiler | 4.5 and 14.3 ms; 3.8 and 13.0 ms | 2026-11-12 | [l3c-source-graph](l3c-source-graph.md) |
 | the tree's check of `src/`, 803 definitions and 30 programs, `lang check src`; a commit of `src/` through the source graph, which is that check and its writes, as `-O2` and with the build's compiler | 56.5 and 163.5 ms; 57.7 and 172.9 ms | 2026-11-13 | [lang-frame-fields](lang-frame-fields.md) |
 | the source graph's merge of two commits of a tree of 2,000 definitions, `lang graph ... merge`: 10 and 1,000 definitions apart, clean, which is a check of the tree and 2.6 and 3.8 ms; 500 conflicts into a merge session, as `-O2` | 62.5 and 63.9 ms; 7.5 ms | 2026-11-12 | [l4-merge](l4-merge.md) |

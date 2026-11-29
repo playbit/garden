@@ -70,6 +70,11 @@
 # with the runtime: C that needs what the runtime lacks, such as a function
 # the C compiler calls on its own, fails there. The link is the Makefile's,
 # so that a change of the runtime relinks them without running these again.
+#
+# Each part prints a line as it starts. The programs, the trees and the
+# files that read back are run by as many shells at once as there are CPUs
+# (spread, below): the compiler runs some 2,300 times here, a third of them
+# a parse of all of src/ (docs/measurements/lang-test-spread.md).
 set -eu
 cd "$(dirname "$0")/.."
 lang=_build/lang
@@ -79,10 +84,121 @@ mkdir -p "$OUT"
 : > "$OUT/objects"
 failed=0
 passed=0
+JOBS="$(getconf _NPROCESSORS_ONLN)" # the shells of a spread: one a CPU
 
 fail() { # <test> <message>
   echo "lang/test.sh: $1: $2" >&2
   failed=$((failed + 1))
+}
+
+# say <what>: a line as a part starts. On a descriptor of its own, this
+# script's stdout, so that a started shell's line is printed when it is said
+# and not with what the shell kept.
+exec 3>&1
+say() { echo "lang/test.sh: $*" >&3; }
+
+# ends: the shells this one started and has not waited for are sent a TERM,
+# and each ends its own the same way. It is this shell's EXIT trap until its
+# last line takes the trap off: an end before that, at a command that fails
+# (set -e) or a name that is not set (set -u), ends the shells and has status
+# 1 whatever the shell's was, which bash 3.2 makes 0 after a trap for the
+# name. A signal ends them too, and this shell then dies of it, so that what
+# ran it sees an interrupt as one. The keyboard's interrupt alone would not
+# end them: a shell started with & ignores it, and so does every command
+# that shell runs (POSIX, "Signals and Error Handling"), so they would go on
+# with no script to collect them, some ten seconds on every CPU. PIPE is
+# here for the reader of this script's lines that closes early, as head
+# does. The jobs are listed by a process of this shell's, so the shell is
+# deaf to the signals first: a second interrupt would end the listing. The
+# one command a shell is in the middle of ends by itself.
+ends() {
+  trap '' HUP INT PIPE QUIT TERM
+  # shellcheck disable=SC2046
+  kill $(jobs -p) 2> /dev/null || true
+}
+trap 'ends; exit 1' EXIT
+for sig in HUP INT PIPE QUIT TERM; do
+  # shellcheck disable=SC2064
+  trap "ends; trap - EXIT $sig; kill -s $sig $$" "$sig"
+done
+
+# start <id> <function> [<argument>...]: the function in a shell of its own
+# beside this one, $! its process. The shell is a copy of this one: it has
+# the functions and the names here, and this one sees nothing it sets, so it
+# keeps what it prints and, when the function returns, its two counts in
+# files for collect. The counts' file is open from the start, on a
+# descriptor: the shell's own names are no longer these once it starts a
+# shell itself. A command that fails ends it, as one does this shell
+# (set -e), and so does a function that returns another status than 0; it
+# leaves no counts then. Its traps are the defaults again and its jobs are
+# none, so it sets ends for itself; $$ is still this shell's process, so at
+# a signal it exits, and the signals are the ones it does not ignore.
+start() {
+  st_id="$1"
+  shift
+  (
+    trap 'ends; exit 1' EXIT
+    trap 'exit 1' HUP PIPE TERM
+    passed=0
+    failed=0
+    "$@"
+    echo "$passed $failed" >&4
+    trap - EXIT
+  ) > "$OUT/shell.$st_id.log" 2>&1 4> "$OUT/shell.$st_id.count" &
+}
+
+# collect <id>: what a started shell printed, and its counts added to this
+# shell's, after a wait for it
+collect() {
+  cat "$OUT/shell.$1.log" >&2
+  if read -r co_passed co_failed < "$OUT/shell.$1.count"; then
+    passed=$((passed + co_passed))
+    failed=$((failed + co_failed))
+  else
+    fail "shell $1" "ended before its tests were done, at a command that failed or at a signal"
+  fi
+}
+
+# every <n> <i> <function> <argument>...: the function on argument i and
+# each n-th after it, in the list's order
+every() {
+  ev_n="$1"
+  ev_i="$2"
+  ev_fn="$3"
+  shift 3
+  ev_at=0
+  for ev_arg; do
+    if [ $((ev_at % ev_n)) = "$ev_i" ]; then
+      "$ev_fn" "$ev_arg"
+    fi
+    ev_at=$((ev_at + 1))
+  done
+}
+
+# spread <function> <argument>...: the function once on each argument, the
+# arguments dealt out to $JOBS shells at once, or to one each when they are
+# fewer. The shells are named by the function, so two spreads at once are of
+# two functions. Bound: one turn a shell.
+spread() {
+  sp_fn="$1"
+  shift
+  sp_n="$JOBS"
+  [ "$#" -ge "$sp_n" ] || sp_n="$#"
+  [ "$sp_n" != 0 ] || return 0
+  sp_pids=""
+  sp_i=0
+  while [ "$sp_i" -lt "$sp_n" ]; do
+    start "$sp_fn.$sp_i" every "$sp_n" "$sp_i" "$sp_fn" "$@"
+    sp_pids="$sp_pids $!"
+    sp_i=$((sp_i + 1))
+  done
+  # shellcheck disable=SC2086
+  wait $sp_pids || true # collect says which ended early
+  sp_i=0
+  while [ "$sp_i" -lt "$sp_n" ]; do
+    collect "$sp_fn.$sp_i"
+    sp_i=$((sp_i + 1))
+  done
 }
 
 # fixed_point <test> <rendering>: rendering the rendering changes nothing
@@ -184,7 +300,9 @@ builds() {
   fi
 }
 
-for file in lang/test/*.g; do
+# program <file>: a program of lang/test/ and what its markers say
+program() {
+  file="$1"
   name="$(basename "$file" .g)"
   expect="$(sed -n 's/^-- expect: //p' "$file")"
   fmt="$(sed -n 's/^-- fmt: //p' "$file")"
@@ -194,11 +312,11 @@ for file in lang/test/*.g; do
   refusals="$(sed -n 's/^-- build: //p' "$file")"
   if [ -n "$fmt" ] && [ -z "$expect" ]; then
     render "$name" "$file" "$fmt"
-    continue
+    return 0
   fi
   if [ -z "$expect" ] || [ -n "$fmt" ]; then
     fail "$name" "needs one of -- expect: and -- fmt:"
-    continue
+    return 0
   fi
   case "$expect" in
   ok | same)
@@ -224,7 +342,10 @@ for file in lang/test/*.g; do
     fi
     ;;
   esac
-done
+}
+set -- lang/test/*.g
+say "$# programs, lang/test/*.g"
+spread program "$@"
 
 # Named layouts computed leaf first can be deeper than one recursive type walk.
 # Their cached ownership still distinguishes a move-only leaf from a scalar.
@@ -276,8 +397,10 @@ tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
   fi
 }
 
-for expect in lang/test/*/expect; do
-  [ -e "$expect" ] || continue
+# tree <expect file>: the blocks of a tree's expect file
+tree() {
+  expect="$1"
+  [ -e "$expect" ] || return 0
   dir="$(dirname "$expect")"
   name="$(basename "$dir")"
   n=0
@@ -300,10 +423,95 @@ for expect in lang/test/*/expect; do
   done < "$expect"
   [ -z "$line" ] || tree_block "$name" "$dir" "$n" "$line" "$status" "$OUT/$name.$n.want"
   [ "$n" != 0 ] || fail "$name" "its expect file has no command"
-done
+}
+set -- lang/test/*/expect
+say "$# trees, lang/test/*/"
+spread tree "$@"
+
+# The full form reads back (docs/lang.md 2, "A full name is the
+# language's"): a tree with every file in its full form is the same tree.
+# Each file of the copy renders in full as itself and in short as the
+# canonical form of the file it was made from, so the short form is a
+# function of the definitions alone. A full name that names nothing is
+# rendered as written, so those two would not see one that stopped reading
+# back: the tree's check of the copy says what the tree's says, each
+# unresolved name and every other diagnostic. For src/ and every tree here
+# whose files parse and whose names are a table; a path with a space is
+# split, and the Makefile's list of these files has none.
+#
+# Three spreads, each over every tree: the files into the copies, each
+# copy's file read back once its tree's copy is whole, then the trees'
+# checks. A spread that fails ends them. They are most of the compiler's
+# runs here, four a file and each a parse of the file's tree, so they are
+# started in a shell beside the parts below, which go one command after
+# another, and collected at the end. What a file's reading back writes
+# beside the copy is under _build/lang-test/back/, a tree as the copies'.
+full_copy() { # <dir>:<file>: the file in its full form, into the copy of its tree
+  dir="${1%%:*}"
+  f="${1#*:}"
+  c="${dir##*/}/${f#"$dir"/}"
+  mkdir -p "$OUT/full/${c%/*}" "$OUT/back/${c%/*}"
+  if ! "$lang" full "$dir" "$f" > "$OUT/full/$c" 2> "$OUT/back/$c.err"; then
+    cat "$OUT/back/$c.err" >&2
+    fail "${dir##*/}" "lang full of $f"
+  fi
+}
+full_back() { # <dir>:<file>: the copy's file is its own full form and shortens to the file's
+  dir="${1%%:*}"
+  f="${1#*:}"
+  copy="$OUT/full/${dir##*/}"
+  c="$copy/${f#"$dir"/}"
+  short="$OUT/back/${dir##*/}/${f#"$dir"/}.short"
+  if ! "$lang" full "$copy" "$c" 2>&1 | cmp -s - "$c"; then
+    "$lang" full "$copy" "$c" 2>&1 | diff "$c" - >&2 || true
+    fail "${dir##*/}" "the full form of $f does not read back as itself"
+    return 0
+  fi
+  "$lang" fmt "$dir" "$f" > "$short" 2>&1 || true
+  if ! "$lang" fmt "$copy" "$c" 2>&1 | cmp -s - "$short"; then
+    "$lang" fmt "$copy" "$c" 2>&1 | diff "$short" - >&2 || true
+    fail "${dir##*/}" "the full form of $f does not shorten to the file's canonical form"
+  fi
+}
+full_tree() { # <dir>: the copy checks as the tree does
+  name="${1##*/}"
+  "$lang" check "$1" > "$OUT/$name.tree" 2>&1 || echo "status $?" >> "$OUT/$name.tree"
+  "$lang" check "$OUT/full/$name" > "$OUT/$name.tree.full" 2>&1 || echo "status $?" >> "$OUT/$name.tree.full"
+  if ! cmp -s "$OUT/$name.tree" "$OUT/$name.tree.full"; then
+    diff "$OUT/$name.tree" "$OUT/$name.tree.full" >&2 || true
+    fail "$name" "the tree in its full form does not check as the tree does"
+  else
+    passed=$((passed + 1))
+  fi
+}
+reads_back() {
+  dirs=src
+  for dir in lang/test/*/; do
+    dir="${dir%/}"
+    "$lang" fmt "$dir" > /dev/null 2>&1 || continue # a syntax error, a name defined twice
+    dirs="$dirs $dir"
+  done
+  files=""
+  for dir in $dirs; do
+    files="$files $(find "$dir" -name '*.g' | sort | sed "s|^|$dir:|")"
+  done
+  rm -rf "$OUT/full" "$OUT/back"
+  # shellcheck disable=SC2086
+  set -- $files
+  say "the full form of $# files reads back, beside the other parts"
+  spread full_copy "$@"
+  [ "$failed" = 0 ] || return 0
+  spread full_back "$@"
+  [ "$failed" = 0 ] || return 0
+  # shellcheck disable=SC2086
+  spread full_tree $dirs
+}
+start reads_back reads_back
+reads_back_pid=$!
 
 # The two hashes (docs/source.md 3, acceptance 2): the expect files pin
 # each hash; here is what they mean, one relation per line.
+say "the two hashes"
 hash_of() { # <dir> <name> <field>: field 1 is the text hash, 2 the code hash
   "$lang" hash "lang/test/$1" "$2" 2> /dev/null | cut -d ' ' -f "$3"
 }
@@ -465,6 +673,7 @@ fi
 # is refused. The reader of lang/apps.c decodes src/prelude.g's App: its
 # APP_SCHEMA is that App's code hash, so that App changed without its
 # reader fails here.
+say "the app index of src/"
 APPS="$OUT/apps"
 rm -rf "$APPS"
 mkdir -p "$APPS"
@@ -594,59 +803,9 @@ fi
 same "text: the full form" "$(text_of hash_full scene.draw)" \
   "$({ printf '\001'; "$lang" full lang/test/hash_full scene.draw; } | shasum -a 256 | cut -d ' ' -f 1)"
 
-# The full form reads back (docs/lang.md 2, "A full name is the
-# language's"): a tree with every file in its full form is the same tree.
-# Each file of the copy renders in full as itself and in short as the
-# canonical form of the file it was made from, so the short form is a
-# function of the definitions alone. A full name that names nothing is
-# rendered as written, so those two would not see one that stopped reading
-# back: the tree's check of the copy says what the tree's says, each
-# unresolved name and every other diagnostic. For src/ and every tree here
-# whose files parse and whose names are a table; a path with a space is
-# split, and the Makefile's list of these files has none.
-reads_back() { # <test> <dir>
-  copy="$OUT/full/$1"
-  rm -rf "$copy"
-  for f in $(find "$2" -name '*.g' | sort); do
-    mkdir -p "$(dirname "$copy/${f#"$2"/}")"
-    if ! "$lang" full "$2" "$f" > "$copy/${f#"$2"/}" 2> "$OUT/$1.full.err"; then
-      cat "$OUT/$1.full.err" >&2
-      fail "$1" "lang full of $f"
-      return
-    fi
-  done
-  for f in $(find "$2" -name '*.g' | sort); do
-    c="$copy/${f#"$2"/}"
-    if ! "$lang" full "$copy" "$c" 2>&1 | cmp -s - "$c"; then
-      "$lang" full "$copy" "$c" 2>&1 | diff "$c" - >&2 || true
-      fail "$1" "the full form of $f does not read back as itself"
-      return
-    fi
-    "$lang" fmt "$2" "$f" > "$OUT/$1.short" 2>&1 || true
-    if ! "$lang" fmt "$copy" "$c" 2>&1 | cmp -s - "$OUT/$1.short"; then
-      "$lang" fmt "$copy" "$c" 2>&1 | diff "$OUT/$1.short" - >&2 || true
-      fail "$1" "the full form of $f does not shorten to the file's canonical form"
-      return
-    fi
-  done
-  "$lang" check "$2" > "$OUT/$1.tree" 2>&1 || echo "status $?" >> "$OUT/$1.tree"
-  "$lang" check "$copy" > "$OUT/$1.tree.full" 2>&1 || echo "status $?" >> "$OUT/$1.tree.full"
-  if ! cmp -s "$OUT/$1.tree" "$OUT/$1.tree.full"; then
-    diff "$OUT/$1.tree" "$OUT/$1.tree.full" >&2 || true
-    fail "$1" "the tree in its full form does not check as the tree does"
-    return
-  fi
-  passed=$((passed + 1))
-}
-reads_back src src
-for dir in lang/test/*/; do
-  dir="${dir%/}"
-  "$lang" fmt "$dir" > /dev/null 2>&1 || continue # a syntax error, a name defined twice
-  reads_back "$(basename "$dir")" "$dir"
-done
-
 # The documentation's examples: fenced blocks with no info string whose
 # first line begins a definition or a comment. Each becomes a unit.
+say "the examples of docs/lang.md and docs/lang_research.md"
 rm -f "$OUT"/doc_*.g
 for doc in docs/lang.md docs/lang_research.md; do
   awk -v out="$OUT" -v stem="$(basename "$doc" .md)" '
@@ -680,8 +839,16 @@ for file in "$OUT"/doc_*.g; do
   fi
 done
 
+wait "$reads_back_pid" || true # collect says whether it ended early
+collect reads_back
+
+# The shells append to the list as they compile: sorted, it is the same list
+# every run, and the Makefile links the runtime whole with its first.
+LC_ALL=C sort -o "$OUT/objects" "$OUT/objects"
+
 if [ "$failed" != 0 ]; then
   echo "lang/test.sh: $failed failed, $passed passed" >&2
   exit 1
 fi
 echo "lang/test.sh: $passed passed"
+trap - EXIT
