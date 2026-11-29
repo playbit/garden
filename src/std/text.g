@@ -113,7 +113,7 @@ global face truetype.Face
 global definitions truetype.Span
 global substitutions truetype.Span
 global positioning truetype.Span
-global subplan opentype.Plan
+global subplan substitute.Plan
 global posplan opentype.Plan
 
 fn fontinit = {
@@ -135,7 +135,8 @@ fn fontinit = {
   pos[0] = 0x6B65726E
   pos[1] = 0x6D61726B
   pos[2] = 0x6D6B6D6B
-  subplan = opentype.plan fontbytes[substitutions.off..substitutions.off + substitutions.len] 0x454E4720 sub
+  let gsub = fontbytes[substitutions.off..substitutions.off + substitutions.len]
+  substitute.prepare gsub (opentype.plan gsub 0x454E4720 sub) subplan
   posplan = opentype.plan fontbytes[positioning.off..positioning.off + positioning.len] 0x454E4720 pos
 }
 

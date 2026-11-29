@@ -332,6 +332,29 @@ from node 12 at (−107,20) and from node 11 at (180,60).
   _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.bin
 ```
 
+### Frequently changing GUI text
+
+`textfeed` updates two columns of build activity and test results through
+the same Latin UI kit, scene ring and desktop compositor as Home. The 48
+rows receive new timestamps, messages and timings every frame. They reuse
+Inter at weights 400 and 650. The emphasized rows change every 24 frames.
+The two column headings stay in the UI kit’s shaped-run cache.
+
+```sh
+./run.sh display=800x600 incognito=1 compositor=0 gpu=2 \
+  _build/apps/compositor.g.bin _build/tests/textfeed.g.bin _build/apps/gpu.bin
+./run.sh incognito=1 compositor=0 gpu=2 input=tests/textfeed-scale.input frames=81 \
+  _build/apps/compositor.g.bin _build/tests/textfeed.g.bin _build/apps/gpu.bin
+```
+
+The client warms up for eight frames and measures 72. It reports the
+number of changed lines, positioned glyphs and scene puts, the time spent
+building the kit description and submitting a client frame, and the time
+through the compositor’s acknowledgement. The second run replays the
+desktop’s zoom shortcuts to change the text from 14 to 21 physical pixels
+and back. Omit `input=` and `frames=` for fixed-scale offscreen timings.
+[GUI and wave measurements](measurements/changing-text.md)
+
 ### Animated variable text
 
 `tests.textwave.main` runs a six-second loop. Each letter in “Waveform”

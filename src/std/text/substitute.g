@@ -1,3 +1,40 @@
+-- For each selected chained-context lookup and possible first input glyph,
+-- a slice of its subtables in their original order. Matching still tests the
+-- complete backtrack, input and lookahead against the current glyph buffer.
+type Plan = rec layout opentype.Plan, entries buffer int
+
+-- The directory precedes the packed lists. Adjacent entries bound a
+-- glyph's list, including the sentinel after the last lookup's last glyph.
+-- Format 3 stores its first input Coverage after the backtrack array.
+fn prepare d str, layout opentype.Plan, plan ref Plan = {
+  assert plan.entries.len == 0
+  plan.layout = layout
+  for lookup in layout.lookups {
+    if opentype.word d lookup == 6 then { for id in 0..inter.GLYPHS { push plan.entries 0 } }
+  }
+  push plan.entries 0
+  var key = 0
+  for lookup in layout.lookups {
+    if opentype.word d lookup != 6 then continue
+    for id in 0..inter.GLYPHS {
+      plan.entries[key] = plan.entries.len
+      key = key + 1
+      for j in 0..opentype.word d (lookup + 4) {
+        let p = opentype.rel d lookup (6 + 2 * j)
+        let fmt = opentype.word d p
+        var field = 2
+        if fmt == 3 then {
+          let input = 4 + 2 * opentype.word d (p + 2)
+          assert opentype.word d (p + input) > 0
+          field = input + 2
+        } else assert fmt == 2
+        if opentype.coverage d (opentype.rel d p field) id >= 0 then push plan.entries p
+      }
+    }
+  }
+  plan.entries[key] = plan.entries.len
+}
+
 -- GSUB single and ligature subtables. Inter's Latin GSUB lookups have
 -- LookupFlag zero. Ignorables can intervene between matched components.
 -- A non-joiner blocks substitution across it.
@@ -104,7 +141,6 @@ fn context d str, p int, gs view Positioned, index int, n ref int, list int -> b
     return true
   }
   assert fmt == 2
-  if opentype.coverage d (opentype.rel d p 2) gs[index].id < 0 then return false
   let input = opentype.rel d p 6
   let cls = opentype.classof d input gs[index].id
   if cls >= opentype.word d (p + 10) then return false
@@ -124,9 +160,11 @@ fn context d str, p int, gs view Positioned, index int, n ref int, list int -> b
   false
 }
 
-fn apply d str, plan ref opentype.Plan, gs view Positioned -> int = {
+fn apply d str, plan ref Plan, gs view Positioned -> int = {
   var n = gs.len
-  for lookup in plan.lookups {
+  var row = 0
+  for lookup in plan.layout.lookups {
+    let chained = opentype.word d lookup == 6
     assert opentype.word d (lookup + 2) == 0
     var index = 0
     while index < n {
@@ -134,15 +172,17 @@ fn apply d str, plan ref opentype.Plan, gs view Positioned -> int = {
         index = index + 1
         continue
       }
-      if opentype.word d lookup == 6 then {
-        for i in 0..opentype.word d (lookup + 4) {
-          if context d (opentype.rel d lookup (6 + 2 * i)) gs index (ref n) plan.list then break
+      if chained then {
+        let key = row + gs[index].id
+        for i in plan.entries[key]..plan.entries[key + 1] {
+          if context d plan.entries[i] gs index (ref n) plan.layout.list then break
         }
       } else {
         let applied = simple d lookup gs index (ref n)
       }
       index = index + 1
     }
+    if chained then row = row + inter.GLYPHS
   }
   n
 }

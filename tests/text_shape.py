@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = {
     "AV": b"AV", "office": b"office", "arrow": b"->", "accent": "x́".encode(),
     "stack": "x́́".encode(), "context": b"I->", "compose": "í".encode(), "empty": b"",
+    "chained": b"[AVATAR] A  (  Affine) :-) <-0 <-",
     "arrowmark": "->́".encode(),
     "shy": "a­V".encode(),
     "shylig": "-­>".encode(),

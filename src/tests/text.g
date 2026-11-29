@@ -7,6 +7,7 @@ fn main = {
   shaped "accent" "x́"
   shaped "stack" "x́́"
   shaped "context" "I->"
+  shaped "chained" "[AVATAR] A  (  Affine) :-) <-0 <-"
   shaped "compose" "í"
   shaped "arrowmark" "->́"
   shaped "shy" "a­V"
