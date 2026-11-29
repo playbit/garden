@@ -12,6 +12,7 @@ on:
       - '!**/vendor/**'
   pull_request:
     paths: *format_paths
+  workflow_dispatch:
 
 permissions:
   contents: read
