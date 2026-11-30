@@ -11,7 +11,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
-FONT = ROOT / "tools/ui-assets/colr/Noto-COLRv1.ttf"
+FONT = ROOT / "src/sys/noto-emoji.ttf"
 
 
 def main():
@@ -36,18 +36,18 @@ def main():
         cell, label = started.groups()
         assert f"garden: cell {cell} ({label}) exited with {expect}" in result[started.end():].splitlines(), result
 
-    def catalog_run(child, parent, *options):
-        args = ["./run.sh", "incognito=1", *options, "prog=" + str(child), str(parent)]
+    def catalog_run(child, parent, *, needs_init=True):
+        args = ["./run.sh", "incognito=1", "prog=" + str(child), str(parent)]
         result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=90)
         console = result.stdout + result.stderr
         assert result.returncode == 0 and "sv: cell 0: exit 0:" in console, console
+        assert (" is init: every root capability" in console) == needs_init, console
 
     try:
         with tempfile.TemporaryDirectory(dir=BUILD) as dirname:
             tmp = Path(dirname)
             src = tmp / "src"
             shutil.copytree(ROOT / "src", src)
-            shutil.copyfile(FONT, src / "sys/noto-emoji.ttf")
             (src / "empty").write_bytes(b"")
             (src / "tag").write_bytes(b"one")
             (src / "mark.g").write_text("const VALUE int = 1\n")
@@ -206,7 +206,7 @@ def main():
             garden("halt")
             catalog_run(stockkid.relative_to(ROOT), stockparent.relative_to(ROOT))
             catalog_run("_build/tests/progreader.g.bin", stock.relative_to(ROOT))
-            catalog_run("_build/tests/progreader.g.bin", "_build/tests/progspawn.g.bin", "cells=2")
+            catalog_run("_build/tests/progreader.g.bin", "_build/tests/progspawn.g.bin", needs_init=False)
             print("Executable resources: full Noto, empty slot, initializer, two revisions, direct cache, "
                   "path-only rename, independent source build, same-binary and separate-program spawn, service recovery, bare public catalog, missing private grant and public-to-private editing passed.")
     finally:

@@ -49,7 +49,7 @@ the Latin default language system, its GSUB, GPOS and GDEF tables, and
 the weight variations for outlines, advances, kerning and marks. Inter has no U+FFFD mapping, so malformed
 UTF-8 uses glyph zero. The generator pins optical size at 14. Weight ranges from 100 to 900, with
 a default of 400.
-To reproduce the checked-in bytes in `src/std/text/inter.g`, use the pinned
+To reproduce the checked-in font in `src/std/text/inter.ttf`, use the pinned
 subsetter in a Python virtual environment.
 
 ```sh

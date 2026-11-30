@@ -42,7 +42,7 @@ def write_page(path, payload):
 
 
 def pack(out, restore=None):
-    fontpath = HERE / "Noto-COLRv1.ttf"
+    fontpath = HERE.parents[2] / "src/sys/noto-emoji.ttf"
     if hashlib.sha256(fontpath.read_bytes()).hexdigest() != SHA256:
         raise ValueError("unexpected Noto font version")
     font = TTFont(fontpath)

@@ -6,7 +6,11 @@ fn run = {
   drive boot out None unused
 }
 
-type Local = rec replies wchan std.scene.Msg, font std.ui.Asset, icons std.ui.Asset
+type Local = rec
+  replies wchan std.scene.Msg,
+  font std.ui.Asset,
+  icons std.ui.Asset,
+  color std.ui.Asset
 
 fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands rchan std.scene.Msg = {
   use std.scene.host std.scene
@@ -26,6 +30,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
       caps.peers.txs[0] = Some (clone ui.replies)
       install caps.peers ui.font
       install caps.peers ui.icons
+      install caps.peers ui.color
     }
     var second = try recv caps.boot
     while second.kind != u32 BootGpuCell {
@@ -162,34 +167,41 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       let k = host.composited % BUFFERS
       let offscreenpicture = !window && treeheld && fits ()
       if capturing then beginpicture c visible.w visible.h else if offscreenpicture then beginpicture c host.mode.w host.mode.h
-      let t0 = ticks ()
+      var t0 = ticks ()
       if draw then {
-        gpu.sync g c.peers ((host.composited + 1) % 2)
+        gpu.sync g c.peers c.fonts ((host.composited + 1) % 2)
         host.compose (host.composited + 1) (rawx * int host.mode.w / displayw) (rawy * int host.mode.h / displayh) cursorshown (u32 halves) treeheld
         if treeheld then {
           let next = (host.composited + 1) % 2
           headers[next] = routingheader host.snapshots[next]
         }
       }
-      if capturing then gpu.maketarget g gpu.PictureTarget visible.w visible.h
-      gpu.frame g host.snapshots[if capturing then host.visible else (host.composited + 1) % 2] (if capturing then gpu.PictureTarget else if window then gpu.SurfaceTarget else gpu.DisplayTarget)
-      if capturing then takepicture c g gpu.PictureTarget visible.id else if !window then gpu.display g (if k == 0 then b0 else b1)
-      let t1 = ticks ()
-      if capturing then pictured visible.id t0 t1 else {
-        if !window then { try displaypresent c.display k }
-        host.composited = host.composited + 1
-        if host.composited == 1 then { let _ = send c.ready host.Boot { } }
-        ready = false
-        composite c t0 t1
-        if window && host.composited == 1 then print "compositor: frame 1 presented " (host.us t1) " us after the cell's start\n"
-        if offscreenpicture then {
-          let t2 = ticks ()
-          if halves == 2 then takepicture c g gpu.DisplayTarget host.composited else {
-            gpu.maketarget g gpu.PictureTarget host.mode.w host.mode.h
-            gpu.frame g host.snapshots[host.composited % 2] gpu.PictureTarget
-            takepicture c g gpu.PictureTarget host.composited
+      let snap = if capturing then host.visible else (host.composited + 1) % 2
+      let passes = if offscreenpicture && halves != 2 then 2 else 1
+      for pass in 0..passes {
+        let picture = capturing || pass == 1
+        let target = if picture then gpu.PictureTarget else if window then gpu.SurfaceTarget else gpu.DisplayTarget
+        if picture then gpu.maketarget g target host.snapshots[snap].w host.snapshots[snap].h
+        gpu.frame g c.fonts host.snapshots[snap] target
+        if picture then {
+          takepicture c g target host.snapshots[snap].id
+          pictured host.snapshots[snap].id t0 (ticks ())
+        } else {
+          if !window then gpu.display g (if k == 0 then b0 else b1)
+          let t1 = ticks ()
+          if !window then { try displaypresent c.display k }
+          host.composited = host.composited + 1
+          if host.composited == 1 then { let _ = send c.ready host.Boot { } }
+          ready = false
+          composite c t0 t1
+          if window && host.composited == 1 then print "compositor: frame 1 presented " (host.us t1) " us after the cell's start\n"
+          if offscreenpicture then {
+            t0 = ticks ()
+            if halves == 2 then {
+              takepicture c g gpu.DisplayTarget host.composited
+              pictured host.composited t0 (ticks ())
+            }
           }
-          pictured host.composited t2 (ticks ())
         }
       }
     }
@@ -344,6 +356,7 @@ const BOOT_DISPLAY_GPU u32 = 2
 const BUTTON_RIGHT u32 = 3
 
 type Caps = rec
+  fonts emoji.Fonts,
   peers std.scene.host.PeerCaps,
   input opt cap Input,
   tree opt std.scene.host.Mapped,

@@ -1,4 +1,5 @@
 """Exercise the real Home composer on a fresh incognito instance; save PNGs in argv[1]."""
+from itertools import groupby
 from pathlib import Path
 import re
 import subprocess
@@ -66,6 +67,90 @@ def verify_row(font, text, nodes, weight=400):
     assert origins == expected, (text, origins, expected)
 
 
+# Each tuple is a whole editing grapheme, with its requested presentation.
+MIXED = [("A", False), ("©︎", False), (" ", False), ("©️", True), (" ", False),
+         ("👍🏽", True), (" ", False), ("👩‍💻", True), (" ", False), ("1️⃣", True),
+         (" ", False), ("🇸🇪", True), (" ", False), ("🇪🇨", True), ("Z", False)]
+
+
+def mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot):
+    noto = ROOT / "src/sys/noto-emoji.ttf"
+    text = "".join(s for s, _ in MIXED)
+    def reference(graphemes):
+        offset = pen = 0
+        expected = []
+        for color, group in groupby(graphemes, key=lambda item: item[1]):
+            span = "".join(cluster for cluster, _ in group).encode()
+            for glyph in shape(noto if color else font, span):
+                expected.append((int(color), glyph["g"], offset + glyph["cl"], pen, glyph["ax"]))
+                pen += glyph["ax"]
+            offset += len(span)
+        return expected, pen
+
+    origin = lambda units: (units * 14 * 64 + 1024) // 2048
+    expected, pen = reference(MIXED)
+    stops = [1028]
+    offset = 0
+    for cluster, _ in MIXED:
+        offset += len(cluster.encode())
+        at = next((p for _, _, cl, p, _ in expected if cl >= offset), pen)
+        stops.append(1028 + (origin(at) + 32) // 64)
+
+    loaded = cli("load", "-w", "10", "_build/tests/emoji.g.bin")
+    assert "exited with 0" in loaded, loaded
+    transcript = cli("console", "-l", "100")
+    got = [tuple(map(int, m.groups())) for m in
+           re.finditer(r"mixed glyph (\d+) (\d+) (\d+) (\d+) (\d+)", transcript)]
+    assert got == expected, (got, expected)
+
+    focus()
+    home.paste(name, text)
+    nodes = [n for n in runs(caret(stops[-1])) if n[1] == 755]
+    origins = [(gid, (x - 1028) * 64 + dx, dy) for x, y, w, h, ink, gs in nodes for gid, dx, dy in gs]
+    assert origins == [(g, origin(p), 896) for color, g, cl, p, advance in expected]
+    shot("mixed-emoji")
+    px = png(out / "mixed-emoji.png")
+    def colors(cluster):
+        i = next(i for i, item in enumerate(MIXED) if item[0] == cluster)
+        return [px(x, y) for x in range(stops[i], stops[i + 1]) for y in range(756, 772)]
+    def blue(c):
+        return c[2] > c[0] + 50 and c[2] > c[1] + 25
+    def yellow(c):
+        return c[0] > c[2] + 90 and c[1] > c[2] + 65
+    for flag in ("🇸🇪", "🇪🇨"):
+        samples = colors(flag)
+        assert sum(map(blue, samples)) >= 8 and sum(map(yellow, samples)) >= 8, flag
+    assert any(r > g + 70 and r > b + 40 for r, g, b in colors("🇪🇨"))
+    assert any(max(c) < 48 for c in colors("Z"))
+
+    for x in reversed(stops[:-1]):
+        key(105)
+        caret(x)
+    for x in stops[1:]:
+        key(106)
+        caret(x)
+    for count in reversed(range(len(MIXED))):
+        key(14)
+        # Removing the last grapheme can change its neighbour's kerning.
+        _, end = reference(MIXED[:count])
+        caret(1028 + (origin(end) + 32) // 64)
+
+    home.paste(name, "A🇸🇪🇪🇨Z")
+    key(102)
+    key(106)
+    for remaining in (["🇪🇨", "Z"], ["Z"]):
+        key(111)
+        wanted = [shape(font, b"A")[0]["g"]] + [
+            shape(font if c == "Z" else noto, c.encode())[0]["g"] for c in remaining]
+        wait(tree, lambda t: [g for n in runs(t) if n[1] == 755 for g, dx, dy in n[-1]] == wanted)
+    key(107)
+    key(14)
+    key(14)
+    caret(1028)
+    print("Home mixed Inter and Noto: reference clusters and advances, both flags, trailing Z, "
+          "left/right traversal, backspace and forward delete")
+
+
 def exercise(home, name, out):
     def cli(op, *args):
         return home.garden(name, op, *args).stdout
@@ -88,6 +173,7 @@ def exercise(home, name, out):
     font = out / "Garden.ttf"
     font.write_bytes(font_bytes())
     wait(tree, lambda t: "glyph-run at 1028,755" in t)
+    mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot)
     focus()
     home.paste(name, SAMPLE)
     typed = caret(1117)
@@ -260,6 +346,45 @@ def exercise(home, name, out):
     key(28)
     wait(lambda: cli("thread", "read", "3"), lambda t: "Person: composer still here\n" in t)
     print("Home: composer submitted after two 2,100-line-feed messages")
+
+    # A line can need a new scene packet at every face change. Retain the
+    # newest bubbles that fit as a whole, including the visible tail.
+    for ending in ("ONE", "TWO", "END"):
+        cli("thread", "say", "3", "A⌚" * 900 + ending)
+    end = [g["g"] for g in shape(font, b"END")]
+    def latest_visible(t):
+        visible = [gid for x, y, w, h, ink, glyphs in runs(t) if 0 <= y < 700
+                   for gid, dx, dy in glyphs]
+        return ("earlier messages are not shown" in t and "glyph-run at 1028,755" in t and
+                any(visible[i:i + len(end)] == end for i in range(len(visible))))
+    wait(tree, latest_visible)
+    assert "nodes of the description are not shown" not in cli("console", "-l", "180")
+    print("Home: densest alternating faces retain the newest visible message and composer")
+    cli("thread", "note", "3", "x\n" * 1300 + "LAST")
+    def last_note(t):
+        return re.search(r'text at \d+,\d+ visible \d+,\d+ [1-9]\d*x[1-9]\d* color \w+ "LAST"$', t, re.M)
+    wait(tree, last_note)
+    assert "nodes of the description are not shown" not in cli("console", "-l", "180")
+    print("Home: long fixed-cell note after mixed bubbles retains its visible last line")
+
+    # At this width a note holds 35 Departure cells. A full row followed by
+    # LF keeps its last word even when there is an earlier space.
+    row = "x" * 16 + " " + "y" * 18
+    cli("thread", "note", "3", (row + "\n") * 70 + "EDGE")
+    wait(tree, lambda t: f'"{row}"' in t and
+         re.search(r'text at \d+,\d+ visible \d+,\d+ [1-9]\d*x[1-9]\d* color \w+ "EDGE"$', t, re.M))
+    assert "nodes of the description are not shown" not in cli("console", "-l", "180")
+
+    # Three long ASCII notes plus five notes of multibyte fixed cells fit
+    # together. Admit each whole note and the composer within the scene budget.
+    for i in range(8):
+        body = "a\n" * 1000 if i < 3 else ("😀" * 9 + "\n") * 103
+        cli("thread", "note", "3", body + f"MARK{i}")
+    shown = wait(tree, lambda t: '"MARK7"' in t)
+    assert all(f'"MARK{i}"' in shown for i in range(8))
+    assert "glyph-run at 1028,755" in shown
+    assert "nodes of the description are not shown" not in cli("console", "-l", "180")
+    print("Home: all eight fixed-cell notes and the composer fit without drops")
 
 
 if __name__ == "__main__":

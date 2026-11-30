@@ -184,8 +184,9 @@ fn pitchof w u32 -> u32 = (w * 8 + 255) / 256 * 256
 -- another by now, or whose sender is gone or another client in its slot,
 -- is released; and a resource a client sent is made a texture from that
 -- client's object of it.
-fn sync g ref std.wgpu.Gpu, c ref std.scene.host.PeerCaps, next int = {
+fn sync g ref std.wgpu.Gpu, c ref std.scene.host.PeerCaps, fonts ref emoji.Fonts, next int = {
   use std.scene.host
+  emoji.sync fonts c
   for p in 0..host.RESOURCES * host.CLIENTS {
     use std.wgpu
     let i = p / host.CLIENTS
@@ -201,7 +202,7 @@ fn sync g ref std.wgpu.Gpu, c ref std.scene.host.PeerCaps, next int = {
       retired[p] = images[p]
       images[p] = Image { }
     }
-    if sent && !images[p].made then {
+    if sent && host.resources[i].r.kind != u32 std.scene.ColorFontResource && !images[p].made then {
       if let o = c.res[p] then {
         images[p] = Image { made = true, image = std.canvas.picture g scene.renderer host.resources[i].r.w host.resources[i].r.h (if host.resources[i].r.format == std.scene.FORMAT_RGBA16F then wgpu.FORMAT_RGBA16FLOAT else if host.resources[i].r.kind == u32 std.scene.OutlineResource then wgpu.FORMAT_RGBA8UNORM else wgpu.FORMAT_RGBA8UNORM_SRGB) o.bytes[0..int host.resources[i].r.size] }
         if host.resources[i].r.format != std.scene.FORMAT_RGBA16F && host.resources[i].r.kind != u32 std.scene.OutlineResource then c.res[p] = Some o
@@ -222,7 +223,7 @@ fn sync g ref std.wgpu.Gpu, c ref std.scene.host.PeerCaps, next int = {
 -- the frame is presented; onto DisplayTarget or PictureTarget it is the renderer's
 -- own, for capture, at the display's scale or a pixel a unit. The
 -- uniform says which.
-fn frame g ref std.wgpu.Gpu, f ref std.scene.host.Snapshot, onto TargetKind = {
+fn frame g ref std.wgpu.Gpu, fonts ref emoji.Fonts, f ref std.scene.host.Snapshot, onto TargetKind = {
   use std.canvas std.wgpu
   let tosurface = onto == SurfaceTarget
   let t = int (u32 onto)
@@ -247,7 +248,7 @@ fn frame g ref std.wgpu.Gpu, f ref std.scene.host.Snapshot, onto TargetKind = {
     } else if n.kind == std.scene.Outline && r.tree.vish != 0 then {
       canvas.contour batch r.clip r.x r.y (int n.w) (int n.h) (host.clampalpha n.color) groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim
     } else if n.kind == std.scene.GlyphRun && r.tree.vish != 0 then {
-      glyphs.draw g r dim view
+      if r.resource >= 0 then emoji.draw g fonts r dim view else glyphs.draw g r dim view
     } else if n.kind == std.scene.Text && r.tree.vish != 0 then {
       let face = f.faces[r.resource]
       let bytes = r.tree.text[0..int n.textsize]

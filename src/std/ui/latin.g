@@ -23,6 +23,7 @@ global placements arr 1048576 byte
 
 global placed int
 global shapes int
+global emoji std.text.noto.Face
 
 fn begin = {
   if usedlines < lines.len then {
@@ -40,6 +41,8 @@ fn identical s str, t str -> bool = {
   true
 }
 
+fn shaperun s str, coord int -> std.text.Run = if emoji.cmap.len > 0 then std.text.mixed s coord (ref emoji) else std.text.shape s coord
+
 fn line s str, ink u64, limit int, coord int -> int = {
   let i = add LatinElement
   if i < 0 then return i
@@ -55,7 +58,7 @@ fn line s str, ink u64, limit int, coord int -> int = {
   }
   if slot < 0 then {
     slot = lines.len
-    let run = std.text.shape s coord
+    let run = shaperun s coord
     push lines Cached { key = k, run = run }
     shapes = shapes + 1
   }
@@ -123,6 +126,12 @@ fn height i int -> int = {
 
 fn floor64 v int -> int = if v >= 0 then v / 64 else (v - 63) / 64
 
+-- The union of the pinned COLRv1 clip boxes, in the line's Inter units.
+fn glyphbounds id int, coord int, color bool -> int, int, int, int = {
+  if color then return -256, -832, 2752, 2048
+  std.text.bounds id coord
+}
+
 -- Each packet carries already placed glyph origins relative to its own
 -- bounds. Keep the line's original pen even across packet boundaries.
 fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start int, end int = {
@@ -135,7 +144,7 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   var bottom = HEIGHT * 64
   for j in start..end {
     let g = r.glyphs[j]
-    let xmin, ymin, xmax, ymax = std.text.bounds g.id r.coord
+    let xmin, ymin, xmax, ymax = glyphbounds g.id r.coord first.emoji
     let origin = g.pen + g.dx - pen
     left = min left (fixed (origin + xmin))
     right = max right (fixed (origin + xmax))
@@ -151,8 +160,16 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
     store placements placed p
     placed = placed + scene.PLACEMENT
   }
-  let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = x + i32 l, y = y + i32 t, w = u32 (-floor64 (-right) - l), h = u32 (-floor64 (-bottom) - t), srcw = u32 SIZE, srch = u32 (r.coord + std.text.variation.ONE), color = els[i].color, resource = std.text.fontname }
+  let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = x + i32 l, y = y + i32 t, w = u32 (-floor64 (-right) - l), h = u32 (-floor64 (-bottom) - t), srcw = u32 SIZE, srch = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname) }
   queue id node off (placed - off)
+}
+
+-- A scene packet holds placements of one face, up to the wire payload limit.
+fn packetend r ref std.text.Run, start int, end int -> int = {
+  var last = start + 1
+  let limit = min end (start + scene.host.TEXT_MAX / scene.PLACEMENT)
+  while last < limit && r.glyphs[last].emoji == r.glyphs[start].emoji { last = last + 1 }
+  last
 }
 
 fn emit i int, parent u32, x0 i32, y i32 = {
@@ -186,7 +203,7 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     }
     var j = s
     while j < end {
-      let last = min end (j + 256 / scene.PLACEMENT)
+      let last = packetend r j end
       packet i parent x (y + i32 (HEIGHT * row)) r r.glyphs[s].pen j last
       j = last
     }

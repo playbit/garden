@@ -699,6 +699,9 @@ to the port.
   session's name first ([The source graph](lang.md#the-source-graph)); `apps` is
   built with the index it reads, and `lang apps <directory>` is its scan
   of a directory, the same lines with nothing written.
+  Offline `lang graph` import and export accept a trailing `--source` for
+  a G-only projection. This round-trips declarations already bound to
+  immutable contents. The Garden mirror also transfers the resource files.
   A merge that made a merge session ends with status 3, done and
   waiting for a person, on which the store is written as on 0.
 - **In a Garden** they are `garden src <operation>` with `lang graph`'s

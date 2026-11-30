@@ -6,9 +6,9 @@
 #include "lang/graph.h"
 
 /* The tree at where written to dir, with dir/.base: a status. */
-int mirror_export(struct graph* g, const char* where, const char* dir);
+int mirror_export(struct graph* g, const char* where, const char* dir, enum graph_export_kind kind);
 /* The session's tree become dir's: a status. */
-int mirror_import(struct graph* g, const char* session, const char* dir);
+int mirror_import(struct graph* g, const char* session, const char* dir, int projection);
 
 /* lang graph store operation [arguments], argv as lang/main.c has it
  * (lang/cmdgraph.c), the graph's sinks out and err lang/main.c's: a

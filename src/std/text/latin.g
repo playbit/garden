@@ -40,7 +40,7 @@ fn append marks ref buffer Mark, cp u32 = {
 -- Ignorable scalars keep their place, including class-zero normalization
 -- barriers. Lookup matching decides whether it may cross a join control.
 fn nominal s str, out ref buffer Positioned = {
-  let space = try truetype.glyph fontbytes face 32
+  let space = try truetype.glyph inter.FONT face 32
   var marks = buffer Mark
   var b = 0
   while b < s.len {
@@ -62,7 +62,7 @@ fn nominal s str, out ref buffer Positioned = {
         }
       }
       starter = out.len
-      let id = try truetype.glyph fontbytes face (if base == 0xFFFFFFFF then 0xFFFD else base)
+      let id = try truetype.glyph inter.FONT face (if base == 0xFFFFFFFF then 0xFFFD else base)
       push out Positioned { id = id, cluster = start }
     }
     while b < s.len && s[b] >= 128 {
@@ -83,11 +83,11 @@ fn nominal s str, out ref buffer Positioned = {
         let composed = pairvalue (inter.pairs m.cp) base
         if composed != 0 then {
           base = composed
-          out[starter].id = try truetype.glyph fontbytes face base
+          out[starter].id = try truetype.glyph inter.FONT face base
           continue
         }
       }
-      let id = try truetype.glyph fontbytes face m.cp
+      let id = try truetype.glyph inter.FONT face m.cp
       push out Positioned { id = id, cluster = start }
       previous = m.order
       if previous == 0 then starter = -1

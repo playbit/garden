@@ -64,7 +64,7 @@ fn conversation room int = {
   let over = data.concluded t
   let started = answered >= 0 || working
   let opening = startnote t
-  let first = shownfrom t
+  let first = shownfrom t room
   var earlier = 0
   for m in 0..first { if data.messages[m].thread == t then earlier = earlier + 1 }
   if earlier > 0 then note (look.num2 earlier (if earlier == 1 then " earlier message is not shown" else " earlier messages are not shown")) room
@@ -132,21 +132,29 @@ fn doing t int, room int = {
 
 -- The first message of thread t's that the conversation shows: the last
 -- SHOWN_MAX of them at most, and no more of their texts than SHOWN_BYTES,
--- and only as many whole messages as the remaining kit elements can show.
+-- and only as many whole messages as the element and scene budgets can show.
 -- The history notice, activity and refusal take two elements each. The
 -- composer needs up to 18 with its weight row and selection chip. Keep
 -- another 18 for the sign-in dialog, including its error and both buttons,
 -- so opening it doesn't change which messages are shown.
 -- A note takes up to two elements and a card takes nine. A bubble uses
 -- two containers and one element per physical line, including empty lines.
+-- Its scene nodes include a fill and a packet per wrapped face span.
 -- The sharing dialog's installed list needs three elements per pin line.
-fn shownfrom t int -> int = {
-  var room = std.ui.ELEMENTS - std.ui.count - (6 + 18 + 18)
+fn shownfrom t int, panelwidth int -> int = {
+  let width = look.max 1 (panelwidth * 8 / 9 - 24)
+  let remaining = 6 + 18 + 18
+  var elements = std.ui.ELEMENTS - std.ui.count - remaining
+  var nodes = std.ui.NODES - chromenodes () - remaining
+  if draft.len > 0 && !data.concluded t then nodes = nodes - draftpackets ()
+  if data.activity[t].len > 0 then nodes = nodes - mononodes data.activity[t] panelwidth - mononodes data.agent panelwidth
+  if data.refusal.len > 0 then nodes = nodes - mononodes data.refusal panelwidth
   if sharing.phase == sharing.Entry then {
     var i = 0
     while i < sharing.pins.len {
       i = real.lineend sharing.pins i + 1
-      room = room - 3
+      elements = elements - 3
+      nodes = nodes - 3
     }
   }
   var bytes = 0
@@ -157,19 +165,142 @@ fn shownfrom t int -> int = {
     if data.messages[k].thread == t then {
       if n == SHOWN_MAX || bytes + data.messages[k].len > SHOWN_BYTES then return m
       let who = data.messages[k].who
-      var elements = 2
-      if who == data.Card then elements = 9 else if who == data.Person || who == data.Agent then {
-        elements = 3
-        for c in data.text k { if c == 10 then elements = elements + 1 }
+      var cost = Cost { }
+      if who == data.Person || who == data.Agent then cost = bubblecost k width else {
+        let packets = mononodes (data.text k) (if who == data.Card then width else panelwidth)
+        cost = if who == data.Card then Cost { 9, 8 + packets } else Cost { 2, packets }
       }
-      if elements > room then return m
-      room = room - elements
+      if cost.elements > elements || cost.nodes > nodes then return m
+      elements = elements - cost.elements
+      nodes = nodes - cost.nodes
       bytes = bytes + data.messages[k].len
       n = n + 1
     }
     m = k
   }
   0
+}
+
+-- The main view has already been described. In particular, an inspector
+-- diagnostic is one text element but can take many wrapped scene packets.
+fn chromenodes -> int = {
+  use std.ui
+  var nodes = 0
+  var measured = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind == ui.BoxElement then {
+      if e.b.color != 0 || e.press then nodes = nodes + 1
+      if e.shows then nodes = nodes + 1
+      if e.b.clip || e.b.scroll then nodes = nodes + 1
+    } else if e.kind == ui.TextElement then {
+      if (e.wrap || e.cut) && !measured then {
+        ui.widths true
+        measured = true
+      }
+      if e.cut then {
+        let n, _, ellipsis = ui.cutparts i
+        if n > 0 then nodes = nodes + 1
+        if ellipsis then nodes = nodes + 1
+      } else {
+        nodes = nodes + textpackets ui.pool e.off (e.off + e.len) (ui.columns i)
+        if e.caret > 0 then nodes = nodes + 1
+      }
+    } else nodes = nodes + 1
+  }
+  nodes
+}
+
+-- The composer draws one unwrapped line. Cache its face and payload packet
+-- count across unchanged frames, as we cache the bubble costs below.
+global countedtext buffer 256 byte
+
+global countedcoord int
+global countedpackets int
+
+fn draftpackets -> int = {
+  use std.ui.latin
+  let s = draft.text[0..draft.len]
+  if countedcoord == coord && latin.identical s countedtext then return countedpackets
+  trim countedtext
+  for b in s { push countedtext b }
+  countedcoord = coord
+  countedpackets = 0
+  var run = latin.shaperun s coord
+  var i = 0
+  while i < run.glyphs.len {
+    countedpackets = countedpackets + 1
+    i = latin.packetend (ref run) i run.glyphs.len
+  }
+  countedpackets
+}
+
+-- A candidate message fits SHOWN_BYTES before admission counts its nodes.
+-- Use the same folded cells, wrapping and payload limit as the emitted Text.
+global folded arr SHOWN_BYTES byte
+
+fn mononodes text str, width int -> int = {
+  let end, consumed = std.ui.foldtext text folded
+  assert consumed == text.len
+  let cols = look.max 1 (width / std.text.departure.CELLW)
+  textpackets folded 0 end cols
+}
+
+fn textpackets cells str, first int, end int, cols int -> int = {
+  var start = first
+  var nodes = 0
+  while start < end {
+    let stop, next = std.ui.breakline cells start end cols
+    nodes = nodes + (stop - start + std.scene.host.TEXT_MAX - 1) / std.scene.host.TEXT_MAX
+    start = next
+  }
+  nodes
+}
+
+-- Text bodies are append-only. Replacing a message gives it a new offset.
+-- Reuse its budget while its text, wrap width and Inter weight match.
+type Cost = rec elements int, nodes int
+
+type BubbleCost = rec
+  offset int,
+  width int,
+  coord int,
+  cost Cost
+
+global costs arr data.MESSAGES_MAX BubbleCost
+
+fn bubblecost m int, width int -> Cost = {
+  let saved = ref costs[m]
+  let offset = data.messages[m].offset
+  if saved.offset == offset && saved.width == width && saved.coord == coord then return saved.cost
+  let text = data.text m
+  var elements = 2
+  var nodes = 1
+  var start = 0
+  for i in 0..text.len + 1 {
+    if i == text.len || text[i] == 10 then {
+      elements = elements + 1
+      if i > start then {
+        var run = std.ui.latin.shaperun text[start..i] coord
+        var row = 0
+        while row < run.glyphs.len {
+          let end, next = std.ui.latin.wrap (ref run) row width
+          var j = row
+          while j < end {
+            nodes = nodes + 1
+            j = std.ui.latin.packetend (ref run) j end
+          }
+          row = next
+        }
+      }
+      start = i + 1
+    }
+  }
+  saved.offset = offset
+  saved.width = width
+  saved.coord = coord
+  saved.cost = Cost { elements, nodes }
+  saved.cost
 }
 
 const SHOWN_MAX int = 100

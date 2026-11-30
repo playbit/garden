@@ -75,7 +75,7 @@
 #define SCENE_NODE_CELL    5
 #define SCENE_NODE_OUTLINE 6 /* a prepared quadratic outline at w x h in color */
 #define SCENE_NODE_GLYPH_RUN \
-    7 /* bundled sfnt SHA-256; src_w: em size; src_h: F2DOT14 weight + 16384 */
+    7 /* sfnt SHA-256; src_w: em size; src_h: Inter F2DOT14 weight + 16384, color font 0 */
 struct scene_placement {
     uint32_t id;
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
@@ -215,9 +215,10 @@ struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
 
 /* ---- Resources ------------------------------------------------------------- */
 
-#define SCENE_RESOURCE_IMAGE   1 /* rows top down in the declared format */
-#define SCENE_RESOURCE_OUTLINE 3 /* linear RGBA8 words: std.outline.prepare */
-#define SCENE_RESOURCE_FONT    2 /* an image of count cells of cell_w x cell_h, in a row */
+#define SCENE_RESOURCE_COLOR_FONT 4 /* sfnt bytes for runtime COLRv1 glyph runs, size and hash */
+#define SCENE_RESOURCE_IMAGE      1 /* rows top down in the declared format */
+#define SCENE_RESOURCE_OUTLINE    3 /* linear RGBA8 words: std.outline.prepare */
+#define SCENE_RESOURCE_FONT       2 /* an image of count cells of cell_w x cell_h, in a row */
 /* A side of an image or an atlas, at most; the size caps the area. 8192
  * is the largest side of a texture a WebGPU device has by default, and
  * the compositor makes a texture of each resource (docs/m7.md 7). */

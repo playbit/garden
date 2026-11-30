@@ -39,5 +39,13 @@ done | LC_ALL=C sort -u)
   for d in $dirs; do echo "dir /garden/_build/$d 0755 0 0"; done
   for bin in $bins; do echo "file /garden/_build/$bin $b/$bin 0644 0 0"; done
 } > "$b/garden.list"
+# Use the same executable-manifest reader as run.sh, including for programs
+# built by hand. The page consults these guest paths before choosing init.
+: > "$b/resource-programs.tmp"
+for bin in $bins; do
+  needs=$(_build/garden --binary-needs-resources "$b/$bin")
+  if [ "$needs" = 1 ]; then echo "/garden/_build/$bin" >> "$b/resource-programs.tmp"; fi
+done
 "$gen" "$b/garden.list" > "$b/garden.cpio"
+mv "$b/resource-programs.tmp" "$b/resource-programs"
 ls -l "$b/garden.cpio"

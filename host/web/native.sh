@@ -10,20 +10,13 @@ set -eu
 cd "$(dirname "$0")/../.."
 name=$1
 shift
-options=""
-binaries=""
-for arg; do
-  case "$arg" in
-  *=*) options="$options $arg" ;;
-  *) binaries="$binaries /garden/_build/tests/$arg.bin" ;;
-  esac
-done
+args=$(node host/web/boot-cli.mjs _build/web/resource-programs "$@")
 incognito="incognito=1"
 [ "${KEEP:-}" = 1 ] && incognito=""
 store=_build/web/store-native.img
 [ -f "$store" ] || dd if=/dev/zero of="$store" bs=2097152 count=0 seek=8192 2>/dev/null
 "${VZRUN:-_build/vzrun}" _build/linux/Image _build/web/garden.cpio \
-  "console=hvc0 driver_async_probe=virtio-pci$options --$binaries" \
+  "console=hvc0 driver_async_probe=virtio-pci $args" \
   "${MEM:-2048}" 4 disk="$store" $incognito ${VZRUN_OPTS:-} \
   < /dev/null 2>&1 | node host/web/stamp.mjs > "_build/web/native-$name.log"
 tr -d '\r' < "_build/web/native-$name.log" | grep -v '^ *[0-9]* \['

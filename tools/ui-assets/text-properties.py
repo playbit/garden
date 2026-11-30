@@ -1,7 +1,7 @@
-"""Generate the character properties used by Garden's Latin shaper and field.
+"""Generate the character properties used by Garden's text shaper and grapheme iterator.
 
 Pass a Unicode 16.0.0 UCD directory containing UnicodeData.txt,
-auxiliary/GraphemeBreakProperty.txt and DerivedCoreProperties.txt.
+auxiliary/GraphemeBreakProperty.txt, DerivedCoreProperties.txt and emoji/emoji-data.txt.
 """
 import hashlib
 import json
@@ -10,7 +10,7 @@ import sys
 
 ucd = Path(sys.argv[1])
 info = [0] * 0x110000
-EXTEND, MARK, CONTROL, IGNORABLE = 0x100, 0x200, 0x400, 0x800
+MARK, IGNORABLE = 1 << 8, 1 << 9
 
 
 def lines(name, digest):
@@ -27,18 +27,26 @@ for line in lines("UnicodeData.txt", "ff58e5823bd095166564a006e47d111130813dcf8b
 
 def properties(name, digest, flags):
     for line in lines(name, digest):
-        fields = line.partition("#")[0].strip().split(";")
-        if len(fields) != 2 or fields[1].strip() not in flags:
+        fields = [f.strip() for f in line.partition("#")[0].split(";")]
+        flag = flags.get(tuple(fields[1:]))
+        if flag is None:
             continue
-        ends = fields[0].strip().split("..")
+        ends = fields[0].split("..")
         for cp in range(int(ends[0], 16), int(ends[-1], 16) + 1):
-            info[cp] |= flags[fields[1].strip()]
+            info[cp] |= flag
 
 
+# Hangul LV and LVT syllables alternate algorithmically in their block.
+breaks = {"Control": 1, "CR": 1, "LF": 1, "Extend": 2, "ZWJ": 3, "SpacingMark": 4,
+          "Prepend": 5, "Regional_Indicator": 6, "L": 7, "V": 8, "T": 9}
 properties("auxiliary/GraphemeBreakProperty.txt", "c29360bd6f7132811d701d29069541e827eb44bfc4c8fbde8c370d6982689dc1",
-           {"Extend": EXTEND, "SpacingMark": EXTEND, "ZWJ": EXTEND, "Control": CONTROL, "CR": CONTROL, "LF": CONTROL})
+           {(name,): value << 10 for name, value in breaks.items()})
 properties("DerivedCoreProperties.txt", "39d35161f2954497f69e08bdb9e701493f476a3d30222de20028feda36c1dabd",
-           {"Default_Ignorable_Code_Point": IGNORABLE})
+           {("Default_Ignorable_Code_Point",): IGNORABLE, ("InCB", "Consonant"): 1 << 15,
+            ("InCB", "Linker"): 2 << 15, ("InCB", "Extend"): 3 << 15})
+properties("emoji/emoji-data.txt", "f1365a5173eee18e1f98b240cdc492e84a25f1ce7e0c9d1094eb29c41a22696a",
+           {("Extended_Pictographic",): 1 << 14, ("Emoji_Presentation",): 1 << 17})
+
 
 # The Hangul fillers have spacing glyph semantics even on a missing face.
 for cp in (0x115f, 0x1160, 0x3164, 0xffa0):
@@ -49,8 +57,8 @@ def digits(value, count):
     return "".join(chr(48 + ((value >> (6 * shift)) & 63)) for shift in reversed(range(count)))
 
 
-# Each change of properties takes six printable bytes: four for the
-# first scalar in the range and two for its flags and combining class.
+# Each change of properties takes seven printable bytes: four for the
+# first scalar in the range and three for the properties.
 changes = [(cp, flags) for cp, flags in enumerate(info) if cp == 0 or flags != info[cp - 1]]
 chunks = [changes[i:i + 160] for i in range(0, len(changes), 160)]
 target = Path(__file__).resolve().parents[2] / "src/std/text/unicode/data.g"
@@ -59,7 +67,7 @@ with target.open("w") as f:
     f.write("-- See tools/ui-assets/Unicode-LICENSE.txt.\n")
     f.write("fn ranges cp u32 -> str = {\n")
     for i, group in enumerate(chunks):
-        value = json.dumps("".join(digits(cp, 4) + digits(flags, 2) for cp, flags in group))
+        value = json.dumps("".join(digits(cp, 4) + digits(flags, 3) for cp, flags in group))
         if i + 1 < len(chunks):
             f.write(f"  if cp < 0x{chunks[i + 1][0][0]:X} then return {value}\n")
         else:

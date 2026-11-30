@@ -1,5 +1,4 @@
 """Compare a tests.text console transcript with HarfBuzz on Garden's actual sfnt."""
-import base64
 import hashlib
 import json
 from pathlib import Path
@@ -46,13 +45,7 @@ CASES = {
 
 
 def font_bytes():
-    data = bytearray()
-    source = (ROOT / "src/std/text/inter.g").read_text()
-    for offset, quoted in re.findall(r'^  unpack out (\d+) (".*")$', source, re.MULTILINE):
-        assert len(data) == int(offset)
-        data.extend(base64.a85decode(json.loads(quoted)))
-    assert len(data) == int(re.search(r"const SIZE int = (\d+)", source)[1])
-    return data
+    return (ROOT / "src/std/text/inter.ttf").read_bytes()
 
 
 def shape(font, text, features="ccmp,locl,calt,liga,kern,mark,mkmk", weight=400):

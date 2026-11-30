@@ -94,6 +94,7 @@ fn layout face Face, atlas slice byte, text str, out view Glyph -> Line = {
 -- in scene units until rasterization. Clusters index the original UTF-8.
 type Positioned = rec
   id int,
+  emoji bool,
   cluster int,
   invisible u32,
   pen int,
@@ -107,7 +108,6 @@ type Run = rec
   advance int,
   coord int
 
-global fontbytes arr inter.SIZE byte
 global fontname arr 32 byte
 global face truetype.Face
 global definitions truetype.Span
@@ -118,14 +118,13 @@ global posplan opentype.Plan
 
 fn fontinit = {
   if face.units != 0 then return
-  inter.bytes fontbytes
-  fontname = sha256 fontbytes
-  face = try truetype.open fontbytes
+  fontname = sha256 inter.FONT
+  face = try truetype.open inter.FONT
   assert face.glyphs == inter.GLYPHS
   variation.init ()
-  definitions = try truetype.table fontbytes 0x47444546
-  substitutions = try truetype.table fontbytes 0x47535542
-  positioning = try truetype.table fontbytes 0x47504F53
+  definitions = try truetype.table inter.FONT 0x47444546
+  substitutions = try truetype.table inter.FONT 0x47535542
+  positioning = try truetype.table inter.FONT 0x47504F53
   var sub = arr 4 int
   sub[0] = 0x63636D70
   sub[1] = 0x6C6F636C
@@ -135,22 +134,36 @@ fn fontinit = {
   pos[0] = 0x6B65726E
   pos[1] = 0x6D61726B
   pos[2] = 0x6D6B6D6B
-  let gsub = fontbytes[substitutions.off..substitutions.off + substitutions.len]
+  let gsub = inter.FONT[substitutions.off..substitutions.off + substitutions.len]
   substitute.prepare gsub (opentype.plan gsub 0x454E4720 sub) subplan
-  posplan = opentype.plan fontbytes[positioning.off..positioning.off + positioning.len] 0x454E4720 pos
+  posplan = opentype.plan inter.FONT[positioning.off..positioning.off + positioning.len] 0x454E4720 pos
 }
 
--- UAX #29 GB3–GB5, GB9 and GB9a for Latin text. A missing glyph has
--- the same editing boundaries as a glyph the font can draw.
+-- One extended grapheme, from a known boundary (Unicode 16, UAX #29).
 fn nextstop s str, index int -> int = {
   if index >= s.len then return s.len
   let cp, first = codepoint s index
+  let flags = unicode.properties cp
+  var prev = unicode.grapheme cp flags
   var b = index + first
-  if cp == 13 && b < s.len && s[b] == 10 then return b + 1
-  if unicode.properties cp & unicode.CONTROL != 0 then return b
+  if prev == unicode.CONTROL then return if cp == 13 && b < s.len && s[b] == 10 then b + 1 else b
+  var pict = flags & unicode.PICTOGRAPH != 0
+  var joined = false
+  var indic = if flags >> 15 & 3 == 1 then 1 else 0
+  var odd = prev == unicode.RI
   while b < s.len {
-    let mark, n = codepoint s b
-    if unicode.properties mark & unicode.EXTEND == 0 then break
+    let c, n = codepoint s b
+    let f = unicode.properties c
+    let g = unicode.grapheme c f
+    let ic = f >> 15 & 3
+    if g == unicode.CONTROL then break
+    let hangul = prev == unicode.L && (g == unicode.L || g == unicode.V || g == unicode.LV || g == unicode.LVT) || (prev == unicode.LV || prev == unicode.V) && (g == unicode.V || g == unicode.T) || (prev == unicode.LVT || prev == unicode.T) && g == unicode.T
+    if !hangul && g != unicode.EXTEND && g != unicode.ZWJ && g != unicode.SPACING && prev != unicode.PREPEND && !(indic == 2 && ic == 1) && !(joined && f & unicode.PICTOGRAPH != 0) && !(odd && g == unicode.RI) then break
+    joined = pict && g == unicode.ZWJ
+    pict = f & unicode.PICTOGRAPH != 0 || pict && g == unicode.EXTEND
+    if ic == 1 then indic = 1 else if ic == 2 && indic != 0 then indic = 2 else if ic != 3 then indic = 0
+    odd = g == unicode.RI && !odd
+    prev = g
     b = b + n
   }
   b
@@ -171,17 +184,53 @@ fn shape s str, coord int -> Run = {
   fontinit ()
   var glyphs = buffer Positioned
   latin.nominal s glyphs
-  let count = substitute.apply fontbytes[substitutions.off..substitutions.off + substitutions.len] subplan glyphs
+  let count = substitute.apply inter.FONT[substitutions.off..substitutions.off + substitutions.len] subplan glyphs
   for i in 0..count {
     if glyphs[i].invisible == 0 then glyphs[i].advance = variation.advance glyphs[i].id coord
   }
-  position.apply fontbytes[definitions.off..definitions.off + definitions.len] fontbytes[positioning.off..positioning.off + positioning.len] posplan glyphs[0..count] coord
+  position.apply inter.FONT[definitions.off..definitions.off + definitions.len] inter.FONT[positioning.off..positioning.off + positioning.len] posplan glyphs[0..count] coord
   var pen = 0
   for i in 0..count {
     glyphs[i].pen = pen
     pen = pen + glyphs[i].advance
   }
   Run { s, glyphs[0..count], pen, coord }
+}
+
+-- Positions share Inter's units. Shape contiguous Latin spans together so
+-- ligatures and kerning survive, stopping exactly at a face change.
+fn mixed s str, coord int, font ref noto.Face -> Run = {
+  fontinit ()
+  var glyphs = buffer Positioned
+  var pen = 0
+  var start = 0
+  var b = 0
+  while b < s.len {
+    let next = nextstop s b
+    let id = noto.glyph font s[b..next]
+    if id != 0 then {
+      if b > start then pen = appendlatin s start b coord glyphs pen
+      let advance = noto.ADVANCE * face.units / noto.UNITS
+      push glyphs Positioned { id = id, emoji = true, cluster = b, pen = pen, advance = advance }
+      pen = pen + advance
+      start = next
+    }
+    b = next
+  }
+  if start == 0 then return shape s coord
+  if start < s.len then pen = appendlatin s start s.len coord glyphs pen
+  Run { s, glyphs[0..glyphs.len], pen, coord }
+}
+
+fn appendlatin s str, start int, end int, coord int, out ref buffer Positioned, pen int -> int = {
+  let r = shape s[start..end] coord
+  for g in r.glyphs {
+    var entry = g
+    entry.cluster = g.cluster + start
+    entry.pen = g.pen + pen
+    push out entry
+  }
+  pen + r.advance
 }
 
 -- Inter has no LigCaretList. Divide its advance between the graphemes
@@ -242,11 +291,11 @@ fn floorunit x f32 -> int = {
 }
 
 fn bounds id int, coord int -> int, int, int, int = {
-  if coord == 0 then return truetype.bounds fontbytes face id
+  if coord == 0 then return truetype.bounds inter.FONT face id
   let b = ref boundsbyid[id]
   if b.coord != coord then {
     var vs = truetype.Vertices { }
-    assert truetype.flatten fontbytes face id coord vs
+    assert truetype.flatten inter.FONT face id coord vs
     var lo = outline.Point { }
     var hi = outline.Point { }
     if vs.points.len > 0 then {

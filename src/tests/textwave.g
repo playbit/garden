@@ -111,7 +111,7 @@ fn cache text str, step int, words view byte, end ref int = {
   let run = std.text.shape text coords[step]
   for glyph in run.glyphs {
     if glyph.invisible != 0 || outlines[step][glyph.id].end != 0 then continue
-    var path = try std.text.truetype.path std.text.fontbytes std.text.face glyph.id run.coord
+    var path = try std.text.truetype.path std.text.inter.FONT std.text.face glyph.id run.coord
     if path.curves.len == 0 then continue
     let p = try std.outline.prepare path words (copy end)
     outlines[step][glyph.id] = p
@@ -289,8 +289,8 @@ fn bench g ref std.wgpu.Gpu, r Renderer, owner ref Owner = {
   measure g r view m.w m.h 4
   let buf = wgpu.device.createbuffer g r.device wgpu.BufferDescriptor { u64 m.pitch * u64 m.h, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   let shown = frames host.Shown
-  let lead = try text.truetype.glyph text.fontbytes text.face (u32 WORD[0])
-  let next = try text.truetype.glyph text.fontbytes text.face (u32 WORD[1])
+  let lead = try text.truetype.glyph text.inter.FONT text.face (u32 WORD[0])
+  let next = try text.truetype.glyph text.inter.FONT text.face (u32 WORD[1])
   var first = arr 32 byte
   for i in 0..74 {
     let phase = if i < 72 then f32 i / 72 else 0

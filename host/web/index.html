@@ -37,17 +37,12 @@
 //   ?mem=<MiB>     the guest's memory, 2048 without it
 import { createKernel, checkSupport, VsockHost, decodeVsockHeader, VSOCK_HEADER_SIZE } from "./sdk/web.js";
 import { GpuHost, PORT_VSOCK, PORT_GPU } from "./gpu.js";
+import { bootArgs } from "./boot.mjs";
 import { InputHost } from "./input.js";
 
 const params = new URLSearchParams(location.search);
-const binaries = (params.get("run") || "hello").split(",").filter(Boolean)
-	.map((name) => `/garden/_build/${name.includes("/") ? name : "tests/" + name}.bin`);
-let words = params.get("words") || "";
-// sv's role words (sv/main.c, role_words): each needs init and first=.
-if (/(^| )(compositor|gateway|peer|replicator|gpu|source|home|quic|quic_client|clipboard|fs|fsclient)=/.test(words)) {
-	words += ` first=${binaries.length}`;
-	binaries.push("/garden/_build/apps/init.bin");
-}
+const names = (params.get("run") || "hello").split(",").filter(Boolean);
+const words = params.has("words") ? [params.get("words")] : [];
 const memoryMiB = Number(params.get("mem") || 2048);
 const status = document.getElementById("status");
 const out = document.getElementById("out");
@@ -58,7 +53,7 @@ if (display) {
 	canvas.style.display = "block";
 	canvas.style.width = `${display[1]}px`;
 	canvas.style.height = `${display[2]}px`;
-	words += " window=1";
+	words.push("window=1");
 }
 
 // The store: a sparse 1 GiB block device kept in this page's memory.
@@ -113,8 +108,10 @@ function show(bytes) {
 try {
 	const support = await checkSupport();
 	status.textContent = `${navigator.userAgent}\nsupport: ${JSON.stringify(support)}`;
-	const cmdline = `console=hvc0 rdinit=/init store=/dev/wda${words ? " " + words : ""} --`
-		+ binaries.map((b) => ` ${b}`).join("");
+	const response = await fetch("./resource-programs");
+	if (!response.ok) throw new Error(`resource-programs: HTTP ${response.status}`);
+	const args = bootArgs(names, words, await response.text());
+	const cmdline = `console=hvc0 rdinit=/init store=/dev/wda ${args}`;
 	// The guest's vsock packets come here inside the kernel's own call out
 	// (the SDK's vsock.raw), not on a stream: the SDK's protocol end takes
 	// each one, and a knock on the GPU port is served before the call

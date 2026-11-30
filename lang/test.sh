@@ -807,7 +807,7 @@ grep -v '^tests\.clicker\.APP ' "$APPS/scan" > "$APPS/others" || true
 if grep -q '^tests\.hello\.' "$APPS/scan"; then
   fail apps "lang apps src printed a line of tests.hello, which is no app"
 fi
-if app_graph open main w && app_graph import w src && app_graph commit w "src"; then
+if app_graph open main w && app_graph import w src --source && app_graph commit w "src"; then
   app_lines "the import" main "$line"
   if grep -qxF "$line" "$APPS/scan"; then
     passed=$((passed + 1))

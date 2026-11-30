@@ -416,7 +416,7 @@ fn weights g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
   canvas.begin g gpu.scene.renderer batch canvas.Screen { 96, 64, 2, 0 }
   var row = scene.host.Placed { tree = scene.host.TreeNode { node = scene.Node { kind = scene.GlyphRun } }, clip = canvas.Clip { 0, 0, 96, 64 } }
   row.tree.node = scene.Node { kind = scene.GlyphRun, w = 32, h = 64, textsize = u32 scene.PLACEMENT, srcw = 14, srch = u32 (variation.coord 550 + variation.ONE), color = 0x3C003C003C003C00 }
-  let id = try text.truetype.glyph text.fontbytes text.face 65
+  let id = try text.truetype.glyph text.inter.FONT text.face 65
   store row.tree.text 0 scene.Placement { u32 id, 0, 32 * 64 }
   glyphs.draw g row 0 view
   row.x = 16
@@ -455,7 +455,7 @@ fn weights g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
     canvas.begin g gpu.scene.renderer batch canvas.Screen { 96, 64, 2, 0 }
     row.tree.node.srch = u32 (variation.coord (400 + frame * 100) + variation.ONE)
     for j in 0..26 {
-      let letter = try text.truetype.glyph text.fontbytes text.face (u32 (65 + j))
+      let letter = try text.truetype.glyph text.inter.FONT text.face (u32 (65 + j))
       row.x = 3 * j
       store row.tree.text 0 scene.Placement { u32 letter, 0, 32 * 64 }
       glyphs.draw g row 0 view

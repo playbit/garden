@@ -29,16 +29,16 @@ fn instance weight int = {
   points weight coord 769
   var words = arr std.outline.MAX_ROWS_BYTES byte
   for id in 0..text.inter.GLYPHS {
-    var path = try text.truetype.path text.fontbytes text.face id coord
+    var path = try text.truetype.path text.inter.FONT text.face id coord
     if path.curves.len > 0 then { try std.outline.prepare path words 0 }
   }
 }
 
 fn points weight int, coord int, cp u32 = {
   use std.text
-  let id = try text.truetype.glyph text.fontbytes text.face cp
+  let id = try text.truetype.glyph text.inter.FONT text.face cp
   var vs = text.truetype.Vertices { }
-  assert text.truetype.flatten text.fontbytes text.face id coord vs
+  assert text.truetype.flatten text.inter.FONT text.face id coord vs
   print "points " weight " " id
   for v in vs.points { print " " (trunc (float v.p.x * 1024.0)) "," (trunc (float v.p.y * 1024.0)) }
   print "\n"
@@ -50,5 +50,5 @@ fn invalid = {
   text.fontinit ()
   var face = text.face
   face.variations.len = 8
-  if let _ = text.truetype.path text.fontbytes face 1 text.variation.ONE then panic "weight: accepted a truncated gvar header"
+  if let _ = text.truetype.path text.inter.FONT face 1 text.variation.ONE then panic "weight: accepted a truncated gvar header"
 }

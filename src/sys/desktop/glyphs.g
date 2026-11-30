@@ -29,7 +29,7 @@ fn prepare g ref std.wgpu.Gpu, id int, coord int, target std.wgpu.TextureView ->
     wgpu.texture.release g e.texture.texture
   }
   e = Entry { ready = true, coord = coord }
-  var path = try text.truetype.path text.fontbytes text.face id coord
+  var path = try text.truetype.path text.inter.FONT text.face id coord
   if path.curves.len != 0 then {
     use std.outline
     var words = arr outline.MAX_ROWS_BYTES byte

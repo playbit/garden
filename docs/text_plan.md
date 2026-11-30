@@ -178,10 +178,20 @@ flowchart LR
   Compare face selection, glyph IDs, advances and UTF-8 clusters against
   reference shaping. In a Home field check the following Latin glyph's
   position and move the caret past or delete each emoji as one grapheme.
+  Home now exercises these cases against HarfBuzz and checks both flags
+  and the following Latin glyph on the rendered frame. [Home acceptance test](../tests/home-latin.py)
+- From an empty compositor cache, supply Noto and an independent COLRv1
+  face at runtime. Verify distinct ink for the same glyph ID in both
+  faces and reuse of their uploaded vectors at a second size. The stock
+  image carries font bytes and prepares visible glyphs on demand.
 - Measure many changing GUI lines in a few font instances, first reusing
   emoji and then introducing new ones. Record preparation and upload,
   warm frame cost, peak cache and temporary storage, alongside an Inter-only
-  control. The monochrome batch keeps its shader and instance representation.
+  control. Compare first draw after a compositor restart from the font with
+  first draw from a bounded, mapped cache of prepared paint and curve bytes.
+  Measure cache writes and commits, cold mapped reads, resident memory and
+  GPU re-upload. Include a changed font and preparation-format version.
+  The monochrome batch keeps its shader and instance representation.
 
 ## Experiment. When does GPU shaping pay for itself?
 

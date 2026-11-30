@@ -90,7 +90,7 @@ fn main = {
 }
 
 fn make g ref std.wgpu.Gpu -> Room = {
-  use std.wgpu std.wgpu.device std.text.truetype std.outline std.text.inter
+  use std.wgpu std.wgpu.device std.text.truetype std.outline
   let adapter = try wgpu.requestadapter g
   let dev = try wgpu.adapter.requestdevice g adapter
   let q = device.getqueue g dev
@@ -114,8 +114,7 @@ fn make g ref std.wgpu.Gpu -> Room = {
   panels[7] = Panel { x = 4, y = 3, z = -4, w = 12, h = 3, material = 3 }
   panels[8] = Panel { x = 0.11, y = 1.99, z = 0.02, w = 1.62, h = 0.97, material = 4 }
   panels[int DOOR] = Panel { x = -2, y = 2.8, z = 0.45, w = 2, h = 2.8, material = 5 }
-  var font = arr inter.SIZE byte
-  inter.bytes font
+  let font = std.text.inter.FONT
   let face = try truetype.open font
   var atlas = arr 16384 byte
   var end = 0

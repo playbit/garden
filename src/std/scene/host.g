@@ -329,10 +329,14 @@ type Client = rec
 -- is there; sent says which. serial tells it from every other resource
 -- its place in the table held or will hold, which is how the GPU's
 -- renderer knows whose texture it has (sys.desktop.gpu.sync).
+-- Base glyph IDs are 16-bit. Admission uses this bitset without retaining a second font handle.
+global colorbases arr RESOURCES arr 8192 byte
+
 type Res = rec
   used bool,
   r Resource,
   sent arr 7 bool,
+  face text.color.Face,
   serial int
 
 -- A client's node under the pointer, held or focused: slot -1 for none.
@@ -822,13 +826,21 @@ fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
   }
   if r.kind == GlyphRun then {
     text.fontinit ()
-    if !samename r.resource text.fontname then return BadResource
+    let color = !samename r.resource text.fontname
+    if color then {
+      let ri = resourceof k r.resource
+      if ri < 0 || resources[ri].r.kind != u32 ColorFontResource then return BadResource
+      if r.srch != 0 then return BadSource
+      resource = ri + 1
+    }
     if r.srcw < 1 || r.srcw > 256 || r.srch > u32 (2 * text.variation.ONE) then return BadSource
     if r.textsize == 0 || int r.textsize % PLACEMENT != 0 then return BadText
     for j in 0..int r.textsize / PLACEMENT {
       let p = j * PLACEMENT
       let glyph = try decode Placement payload[p..p + PLACEMENT]
-      if glyph.id >= u32 text.inter.GLYPHS then return BadSource
+      if color then {
+        if glyph.id > 65535 || colorbases[resource - 1][int glyph.id / 8] & byte 1 << byte (glyph.id % 8) == 0 then return BadSource
+      } else if glyph.id >= u32 text.inter.GLYPHS then return BadSource
     }
   }
   if r.flags & NODE_SCROLL != 0 && (r.kind != Group || r.w == 0 || r.h == 0) then return BadKind
@@ -910,6 +922,10 @@ fn clampalpha v u64 -> u64 = {
 
 -- Whether a resource's header describes bytes of its size: NoReason or its refusal reason.
 fn resourcecheck r Resource -> RefusalReason = {
+  if r.kind == u32 ColorFontResource then {
+    if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w != 0 || r.h != 0 || r.cellw != 0 || r.cellh != 0 || r.first != 0 || r.count != 0 || r.format != 0 then return BadKind
+    return NoReason
+  }
   if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w == 0 || r.h == 0 || r.w > IMAGE_SIDE_MAX || r.h > IMAGE_SIDE_MAX then return BadKind
   let bytes = if r.format == FORMAT_RGBA8 then 4 else if r.format == FORMAT_RGBA16F then 8 else 0
   if r.size != u64 r.w * u64 r.h * u64 bytes then return BadKind
@@ -938,7 +954,7 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
     }
     if let v = map h then {
       if u64 v.len >= r.size then {
-        if r.format == FORMAT_RGBA16F || r.kind == u32 OutlineResource then {
+        if r.format == FORMAT_RGBA16F || r.kind == u32 OutlineResource || r.kind == u32 ColorFontResource then {
           let n = int r.size
           if let snapshot = memcreate ((n + 4095) / 4096 * 4096) then {
             if let bytes = map snapshot then {
@@ -964,6 +980,7 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
 -- them is there (gone). A client's resources hold RESOURCE_SIZE_MAX bytes
 -- in all, at most (cell/scene.h): one more is refused as no room.
 fn hold c ref PeerCaps, k int, r Resource, o Mapped = {
+  use text.color
   let t0 = ticks ()
   let hash = sha256 o.bytes[0..int r.size]
   let took = us (ticks () - t0)
@@ -991,6 +1008,13 @@ fn hold c ref PeerCaps, k int, r Resource, o Mapped = {
     print ": no room, refused\n"
     refuse c k RefusedResource 0 BadFull
     return
+  }
+  var face = color.Face { }
+  if r.kind == u32 ColorFontResource && held < 0 then {
+    if let parsed = color.open o.bytes[0..int r.size] then face = parsed else {
+      refuse c k RefusedResource 0 BadResource
+      return
+    }
   }
   if r.kind == u32 OutlineResource && !outline.valid o.bytes[0..int r.size] then {
     print ": invalid curve bands, refused\n"
@@ -1020,12 +1044,24 @@ fn hold c ref PeerCaps, k int, r Resource, o Mapped = {
     if i == RESOURCES then fail "more resources than capabilities to them"
     if i == resourcecount then resourcecount = resourcecount + 1
     resourceserial = resourceserial + 1
-    resources[i] = Res { used = true, r = r, serial = resourceserial }
+    if r.kind == u32 ColorFontResource then {
+      let d = o.bytes[face.colr.off..face.colr.off + face.colr.len]
+      colorbases[i] = arr 8192 byte
+      for j in 0..color.u d face.bases 4 {
+        let gid = color.u d (face.bases + 4 + 6 * j) 2
+        colorbases[i][gid / 8] = colorbases[i][gid / 8] | byte 1 << byte (gid % 8)
+      }
+    }
+    resources[i] = Res { used = true, r = r, face = face, serial = resourceserial }
     resources[i].sent[k] = true
     c.res[i * CLIENTS + k] = Some o
     resourcecaps = resourcecaps + 1
     resourcesheld = resourcesheld + 1
     clients[k].held = clients[k].held + r.size
+    if r.kind == u32 ColorFontResource then {
+      print ": a COLRv1 font, " r.size " bytes, hashed in " took " us\n"
+      return
+    }
     if r.kind == u32 ImageResource then print ": an image " else if r.kind == u32 OutlineResource then print ": an outline " else print ": a font "
     print r.w "x" r.h ", hashed in " took " us\n"
   }

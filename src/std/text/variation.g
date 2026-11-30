@@ -10,13 +10,13 @@ global avar truetype.Span
 global hvar truetype.Span
 
 fn init = {
-  let axis = try truetype.table fontbytes 0x66766172
-  let d = fontbytes[axis.off..axis.off + axis.len]
+  let axis = try truetype.table inter.FONT 0x66766172
+  let d = inter.FONT[axis.off..axis.off + axis.len]
   let p = opentype.word d 4
   assert opentype.word d 8 == 1 && opentype.longword d p == 0x77676874
   assert opentype.longword d (p + 4) == MIN * 65536 && opentype.longword d (p + 8) == DEFAULT * 65536 && opentype.longword d (p + 12) == MAX * 65536
-  avar = try truetype.table fontbytes 0x61766172
-  hvar = try truetype.table fontbytes 0x48564152
+  avar = try truetype.table inter.FONT 0x61766172
+  hvar = try truetype.table inter.FONT 0x48564152
 }
 
 fn sword d str, p int -> int = truetype.signed (opentype.word d p) 2
@@ -27,7 +27,7 @@ fn coord weight int -> int = {
   assert weight >= MIN && weight <= MAX
   let range = if weight < DEFAULT then DEFAULT - MIN else MAX - DEFAULT
   let linear = ((weight - DEFAULT) * 65536 + (if weight < DEFAULT then -range / 2 else range / 2)) / range
-  let d = fontbytes[avar.off..avar.off + avar.len]
+  let d = inter.FONT[avar.off..avar.off + avar.len]
   var x = 4 * sword d 10
   var y = 4 * sword d 12
   for i in 1..opentype.word d 8 {
@@ -73,9 +73,9 @@ fn delta d str, store int, outer int, inner int, coord int -> int = {
 fn round v int -> int = (v + (if v < 0 then 1 - ONE / 2 else ONE / 2)) / ONE
 
 fn advance id int, coord int -> int = {
-  let nominal = truetype.advance fontbytes face id
+  let nominal = truetype.advance inter.FONT face id
   if coord == 0 then return nominal
-  let d = fontbytes[hvar.off..hvar.off + hvar.len]
+  let d = inter.FONT[hvar.off..hvar.off + hvar.len]
   let map = opentype.longword d 8
   assert d[map] == 0 && id < opentype.word d (map + 2)
   let format = int d[map + 1]

@@ -229,7 +229,7 @@ class Program:
         end = len(self.data)
         self.data[directory + TILES*TILES] = end
         self.data.extend(op for op, _ in ops)
-        self.data[i] = self.add([directory, *f32(left, bottom, right, top), end, len(self.data)])
+        self.data[i] = self.add([directory, *f32(left, bottom, right, top), end, len(self.data), 1])
 
 
 def emit(out, name, words):
@@ -244,6 +244,6 @@ def emit(out, name, words):
         if i % 12 == 0:
             out.write(f"\nfn {name}{i} dst view byte = {{\n")
         encoded = base64.a85encode(block).decode("ascii")
-        out.write(f"  std.text.inter.unpack dst {i * 4096} {json.dumps(encoded)}\n")
+        out.write(f"  tests.fontfixture.unpack dst {i * 4096} {json.dumps(encoded)}\n")
         if i % 12 == 11 or i == len(chunks) - 1:
             out.write("}\n")

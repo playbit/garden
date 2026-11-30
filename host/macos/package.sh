@@ -57,6 +57,7 @@ shasum -a 256 "$res/Image" "$res/initramfs.cpio" | cut -d' ' -f1 | xxd -r -p > "
 # Ship the notices for the fonts and Unicode data in the disk's source graph.
 mkdir -p "$res/licenses"
 cp tools/ui-assets/DepartureMono-LICENSE.txt tools/ui-assets/Inter-LICENSE.txt tools/ui-assets/Unicode-LICENSE.txt "$res/licenses/"
+cp tools/ui-assets/colr/LICENSE "$res/licenses/NotoColorEmoji-LICENSE.txt"
 
 # The disk. src/ is imported from a copy, since an import writes the
 # commit it made into the directory, .base, which is the repository's own

@@ -601,7 +601,7 @@ sv-reachable:
 
 # Immutable, public assets distributed with the system. Private working-tree
 # resources are served by the source cell under its filesystem grant.
-SYSTEM_ASSETS := tools/ui-assets/colr/Noto-COLRv1.ttf
+SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
@@ -624,7 +624,9 @@ $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sy
 ifeq ($(TARGET),web)
 # The initramfs the page boots (host/web/mkcpio.sh): sv, the launcher and
 # the cells. gen_init_cpio is the kernel build's, which the macos target makes.
-build: $(B)/garden.cpio
+build: $(B)/garden.cpio $(B)/resource-programs
+$(B)/resource-programs: $(B)/garden.cpio
+	@test -f $@ || host/web/mkcpio.sh > /dev/null
 $(B)/garden.cpio: $(B)/system-assets $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
 	@echo "build $@"
 	@host/web/mkcpio.sh > /dev/null
@@ -972,11 +974,12 @@ $(COLRV1_TREE)/tests/colrv1/fixture.g: tests/colrv1/prepare.py tools/ui-assets/c
 	@$(COLRV1_PYTHON) tests/colrv1/prepare.py $@.tmp
 	@mv $@.tmp $@
 
-$(B)/tests/colrv1.g.bin: $(COLRV1_TREE)/tests/colrv1/fixture.g tests/colrv1/cell.g $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
+$(B)/tests/colrv1.g.bin: $(COLRV1_TREE)/tests/colrv1/fixture.g tests/colrv1/cell.g tests/noto/unpack.g $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
 	@ln -sfn $(abspath src/prelude.g) $(COLRV1_TREE)/prelude.g
 	@ln -sfn $(abspath src/std) $(COLRV1_TREE)/std
 	@ln -sfn $(abspath src/sys.g) $(COLRV1_TREE)/sys.g
 	@ln -sfn $(abspath src/sys) $(COLRV1_TREE)/sys
+	@ln -sfn $(abspath tests/noto/unpack.g) $(COLRV1_TREE)/tests/fontfixture.g
 	@ln -sfn $(abspath tests/colrv1/cell.g) $(COLRV1_TREE)/tests/colrv1.g
 	@tools/build-app.sh --emit _build/lang $(COLRV1_TREE) tests.colrv1.main > $(COLRV1_DIR)/cell.c
 	@$(B)/app-backend --direct $(B)/app.env $(COLRV1_DIR)/cell.c $(COLRV1_DIR)
@@ -987,7 +990,7 @@ $(B)/tests/colrv1.g.bin: $(COLRV1_TREE)/tests/colrv1/fixture.g tests/colrv1/cell
 # glyph IDs. Compile one test cell per page to bound the guest's working set.
 NOTO := $(B)/noto
 NOTO_PACK := tools/ui-assets/colr
-$(NOTO)/pages/index.json: $(NOTO_PACK)/Noto-COLRv1.ttf $(NOTO_PACK)/pack.py $(NOTO_PACK)/prepare_page.py
+$(NOTO)/pages/index.json: src/sys/noto-emoji.ttf $(NOTO_PACK)/pack.py $(NOTO_PACK)/prepare_page.py
 	@$(COLRV1_PYTHON) $(NOTO_PACK)/pack.py $(@D)
 
 # The inventory normally writes every page. A missing page can be rebuilt
@@ -996,12 +999,13 @@ $(NOTO)/pages/index.json: $(NOTO_PACK)/Noto-COLRv1.ttf $(NOTO_PACK)/pack.py $(NO
 $(NOTO)/pages/page-%.bin: | $(NOTO)/pages/index.json
 	@$(COLRV1_PYTHON) $(NOTO_PACK)/pack.py $(@D) $(@F)
 
-$(NOTO)/page-%/cell.bin: $(NOTO)/pages/page-%.bin $(NOTO)/pages/index.json tests/noto/cell.g tests/noto/fixture.py tests/noto/paint.wgsl tools/build-app.sh $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
+$(NOTO)/page-%/cell.bin: $(NOTO)/pages/page-%.bin $(NOTO)/pages/index.json tests/noto/cell.g tests/noto/unpack.g tests/noto/fixture.py tests/noto/paint.wgsl tools/build-app.sh $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
 	@mkdir -p $(@D)/src/tests/noto
 	@ln -sfn $(abspath src/prelude.g) $(@D)/src/prelude.g
 	@ln -sfn $(abspath src/std) $(@D)/src/std
 	@ln -sfn $(abspath src/sys.g) $(@D)/src/sys.g
 	@ln -sfn $(abspath src/sys) $(@D)/src/sys
+	@ln -sfn $(abspath tests/noto/unpack.g) $(@D)/src/tests/fontfixture.g
 	@ln -sfn $(abspath tests/noto/cell.g) $(@D)/src/tests/noto.g
 	@$(COLRV1_PYTHON) tests/noto/fixture.py $< $(@D)/src/tests/noto/fixture.g
 	@tools/build-app.sh --emit _build/lang $(@D)/src tests.noto.main > $(@D)/cell.c

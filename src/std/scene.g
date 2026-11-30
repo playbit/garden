@@ -137,9 +137,10 @@ type Record = rec size u32, kind RecordKind, seq u64
 -- at the node's size and is available only to the home.
 type NodeKind = enum u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5 | Outline#6 | GlyphRun#7
 
--- One glyph of the bundled face. The node's resource is the sfnt hash,
--- srcw its em size and srch its normalized weight plus 16384. x/y are signed 26.6 origins relative to the node,
--- baseline downwards. Its rectangle encloses logical advance and ink.
+-- The node's resource is the sfnt hash and srcw is the em size. srch is
+-- the normalized Inter weight plus 16384, or zero for a color font.
+-- x/y place the baseline in signed 26.6 units from the node's top left.
+-- Its rectangle encloses logical advance and ink.
 type Placement = rec id u32, x i32, y i32
 
 const PLACEMENT int = 12
@@ -259,7 +260,7 @@ fn samename a arr 32 byte, b arr 32 byte -> bool = {
   true
 }
 
-type ResourceKind = enum u32 NoResource#0 | ImageResource#1 | FontResource#2 | OutlineResource#3
+type ResourceKind = enum u32 NoResource#0 | ImageResource#1 | FontResource#2 | OutlineResource#3 | ColorFontResource#4
 
 const FORMAT_RGBA8 u32 = 1
 const FORMAT_RGBA16F u32 = 2

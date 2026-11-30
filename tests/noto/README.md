@@ -29,21 +29,60 @@ black, over white, and as alpha. The cell uploads a page once for both sizes.
 
 ## Font and page layout
 
-The [original font](../../tools/ui-assets/colr/Noto-COLRv1.ttf) is 5,038,236
+The [original font](../../src/sys/noto-emoji.ttf) is 5,038,236
 bytes. Its SHA-256 is
 `b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c`.
 The optional build checks the hash and writes its inventory, sorted glyph IDs
-and page names to `_build/noto/pages/index.json`. The generated pages and the
-test cells stay in the build directory. [Upstream revision](https://github.com/googlefonts/noto-emoji/blob/99701e07d3d1fe1bdbcdb14964547f0fd592966f/2D/fonts/Noto-COLRv1.ttf) · [Font license](../../tools/ui-assets/colr/LICENSE)
+and page names to `_build/noto/pages/index.json`. The generated page files and test cells stay in the build directory. [Upstream revision](https://github.com/googlefonts/noto-emoji/blob/99701e07d3d1fe1bdbcdb14964547f0fd592966f/2D/fonts/Noto-COLRv1.ttf) · [Font license](../../tools/ui-assets/colr/LICENSE)
 
 Each little-endian page starts with a 32-bit count, that many original glyph
 IDs, and two byte lengths. The paint words and quadratic path words follow.
 The compiler splits a page at 64 glyphs or 550 KiB. The pinned font produces
-102 pages occupying 35,390,496 bytes, with the largest at 557,556 bytes.
+102 pages occupying 35,406,544 bytes, with the largest at 557,812 bytes.
 `std.text.colr.open` reads the directory and `slot` resolves a glyph ID. An
 absent ID returns `None`. The caller selects a face and shapes text before
-looking up a color glyph. Sequence fallback, layout and caret behavior belong
-to the text integration milestone.
+looking up a color glyph. Home selects the face and preserves UTF-8 clusters before looking up a color
+glyph. [Home text and editing](../../docs/home.md)
+
+## Runtime cache
+
+The desktop accepts static TrueType COLRv1 faces through the scene resource
+channel. Home supplies Noto. On a visible glyph miss the desktop reads the
+face’s original COLR and CPAL tables, transforms its quadratic outlines,
+prepares ordered paints and uploads that glyph. The volatile GPU cache is
+shared by content hash and glyph ID, holds up to 64 glyphs and evicts the
+least recently used entries to stay within 8 MiB of texture and paint bytes.
+Point size and display scale are applied at draw time. This implementation
+uses the default instance and first palette. The supported paint graphs
+cover the pinned Noto face: quadratic outlines, solid fills, PAD linear
+gradients and zero-start-radius radial gradients with an enclosing outer
+circle, affine transforms, layers and the SRC_OVER, SRC_IN and SOFT_LIGHT
+composites. A glyph outside that profile is reported on a cache miss.
+The page compiler above remains
+an offline reference for the pinned face.
+
+On a build Mac, use the Python environment from the Run section above.
+
+```sh
+_build/noto-venv/bin/python tests/noto/cache.py
+```
+
+The test supplies Noto and a separately constructed 2048-units-per-em font
+whose glyph 37 is a green square. It renders glyph 37 from both faces at 20
+and 40 px/em, reads back both frames, checks the distinct ink and verifies
+that the second size performs no additional preparation or upload. It also
+checks both faces stay cold when clipped, exercises LRU eviction and reload,
+and prepares every Noto base glyph with the runtime compiler. The second face
+includes identical squares with inferred and declared bounds, and the outline's
+left side bearing differs from its xMin.
+GPU readback checks its fractional edge at both zero and large scroll offsets,
+shuffled and tied gradient stops, and clamping of paint alpha. Empty gradients
+and radial gradients collapsed to a line preserve the solid backdrop. A visible unsupported
+glyph keeps its cache slot under eviction pressure. A larger transformed
+glyph crosses nine GPU tiles under a 1 MiB scratch cap.
+The test compares full 32 px/em GPU readbacks of the crystal ball, Ecuador
+flag and glyph 3766 with HarfBuzz/Cairo, covering gradients, isolated
+composites and the largest split outline (13,667 points).
 
 ```mermaid
 flowchart LR
@@ -66,8 +105,7 @@ that ink.
 
 The test keeps one page resident and uses 1 MiB of atlas preparation scratch.
 The largest uploaded atlas is 656,384 bytes and the largest paint buffer is
-164,220 bytes. Interactive cache eviction and warm frame cost are separate
-Project 4 acceptance items.
+164,476 bytes. Warm frame cost under changing workloads is a separate Project 4 acceptance item.
 
 ## Pixel acceptance
 

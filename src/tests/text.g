@@ -98,9 +98,9 @@ fn main = {
 -- The reference coordinates come directly from Inter's default glyf table.
 -- Change the first child of eacute to eacute, keeping the sfnt valid.
 fn outlines = {
-  use std.text.truetype std.text std.text.inter
+  use std.text.truetype std.text std.text.inter std.wgpu
   var font = arr inter.SIZE byte
-  inter.bytes font
+  wgpu.blit font 0 inter.FONT 0 font.len
   let f = try truetype.open font
   let space = try truetype.glyph font f 32
   let empty = try truetype.path font f space 0
@@ -125,13 +125,13 @@ fn outlines = {
   if let _ = truetype.path font f accent 0 then panic "text: accepted cyclic glyph"
   font[f.loca.off + 2] = 255
   if let _ = truetype.open font then panic "text: accepted invalid table"
-  inter.bytes font
+  wgpu.blit font 0 inter.FONT 0 font.len
   let directory = truetype.be font 4 2
   for i in 0..directory {
     if truetype.be font (12 + 16 * i) 4 == 0x676C7966 then font[20 + 16 * i] = 255
   }
   if let _ = truetype.open font then panic "text: accepted invalid table"
-  inter.bytes font
+  wgpu.blit font 0 inter.FONT 0 font.len
   let last = 12 + 16 * (directory - 1)
   assert truetype.be font last 4 == 0x706F7374
   font[last + 8] = 255
@@ -216,7 +216,7 @@ fn fontoutlines = {
   var scratch = arr std.outline.MAX_ROWS_BYTES byte
   var count = 0
   for id in 0..text.face.glyphs {
-    var path = try text.truetype.path text.fontbytes text.face id 0
+    var path = try text.truetype.path text.inter.FONT text.face id 0
     if path.curves.len == 0 then continue
     try std.outline.prepare path scratch 0
     count = count + 1

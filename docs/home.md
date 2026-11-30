@@ -524,29 +524,38 @@ gives them to no one, or to the next client in that cell's slot.
 **Text.** The composer and thread messages use upright Inter at 14 units.
 The controls above the composer change its weight and the conversation’s
 weight from 100 to 900 in steps of 100. Home starts at 400 and shapes
-each Latin line left-to-right at optical size 14. The bundled face covers printable
+each Latin span left-to-right at optical size 14. The bundled Inter face covers printable
 ASCII, printable Latin-1 and the combining acute. Canonically equivalent scalars can use those glyphs.
-Zero-width formatting characters keep their source bytes and occupy no
+Home shapes each supported emoji grapheme with the pinned Noto Color Emoji
+face, including flags, keycaps, modifiers and joiner sequences. A text
+presentation selector keeps the grapheme in Inter. An emoji selector or
+default emoji presentation selects Noto when the face supports the sequence.
+An unrecognized regional-indicator pair uses Noto’s unknown flag. Other
+unsupported clusters stay in Inter. Each color glyph has one advance.
+Zero-width formatting characters in Inter keep their source bytes and occupy no
 space. Other missing glyphs use Inter’s missing-character outline. The run
 keeps glyph IDs, advances and offsets in font units, and UTF-8 byte clusters.
 The kit reuses the run while its source, element key and normalized weight
 match. Resizing a paragraph rewraps that run at spaces or cluster boundaries.
 The composer accepts a single line. A paste containing a line or paragraph
 separator leaves the field and its selection intact. Arrow keys and deletion
-step over combining marks with their base, including marks the font cannot
-draw. The two characters of an arrow ligature have separate caret stops. Shift extends
+step by Unicode extended grapheme boundaries, including flags, joiner sequences
+and combining marks the font cannot draw. The two characters of an arrow ligature have separate caret stops. Shift extends
 the selection. A pointer press chooses the nearest stop.
 
 ```mermaid
 flowchart LR
     weight["Weight → normalized Inter coordinate"] --> run
-    source["UTF-8 in Home"] --> run["Cached Inter run in font units"]
+    source["UTF-8 in Home"] --> run["Inter and Noto glyphs with byte clusters"]
     run --> edit["Pointer, caret and selection"]
     run --> wrap["Wrap by advance"]
-    wrap --> packet["GlyphRun nodes with 26.6 origins"]
+    wrap --> packet["GlyphRun nodes by face, with 26.6 origins"]
     packet --> draw["Desktop draws glyph at that coordinate"]
     weight --> geometry["Glyph outlines cached by face, coordinate and ID"]
     geometry --> draw
+    font["Client supplies a COLRv1 font object"] --> miss["Prepare visible glyph on cache miss"]
+    miss --> color["Paints and curves cached by font hash and glyph ID"]
+    color --> draw
 ```
 
 Labels and fixed-column controls use the 11-unit Departure Mono atlas.
@@ -566,8 +575,8 @@ description never ends the program for its length. What is described
 last in Home is the thread panel, so Home's lists of any length, the
 columns' rows and a page's lines, stop while the panel has room, by the
 count of elements so far (`sys.home.source`, ROWSTOP and PAGESTOP),
-and say what they left out. The thread panel counts message lines against
-the remaining elements, reserving room for the composer. It shows the
+and say what they left out. The thread panel budgets both physical lines and wrapped scene packets for
+each message, reserving room for the composer. It shows the
 newest messages that fit and reports how many earlier messages it omitted.
 The largest namespace of `src/` today, 366
 entries, is shown whole.

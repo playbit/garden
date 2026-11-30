@@ -27,14 +27,7 @@ stock) k="$U/vendor/build/kernel/vmlinux32.wasm" ;;
 garden) k="$U/vendor/build/kernel-garden/vmlinux32.wasm" ;;
 *) echo "$0: KERNEL is stock or garden" >&2; exit 2 ;;
 esac
-options=""
-binaries=""
-for arg; do
-	case "$arg" in
-	*=*) options="$options $arg" ;;
-	*) binaries="$binaries /garden/_build/tests/$arg.bin" ;;
-	esac
-done
+args=$(node "$HERE/boot-cli.mjs" "$OUT/resource-programs" "$@")
 store="$HOME/store-$kernel.img"
 if [ "${KEEP:-}" != 1 ] || [ ! -f "$store" ]; then
 	rm -f "$store"
@@ -45,7 +38,7 @@ extra=()
 cd "$U"
 set +e
 node js/cli.ts --kernel "$k" --initrd "$OUT/garden.cpio" \
-	--append "console=hvc0 rdinit=/init store=/dev/wda$options --$binaries" \
+	--append "console=hvc0 rdinit=/init store=/dev/wda $args" \
 	--disk "$store" --mem "${MEM:-2048}" --no-net --no-vsock --timeout "$timeout" "${extra[@]}" \
 	< /dev/null 2>&1 | node "$HERE/stamp.mjs" > "$OUT/run-$name.log"
 code=${PIPESTATUS[0]}

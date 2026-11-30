@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import { bootArgs } from "../host/web/boot.mjs";
+
+const child = "/garden/_build/tests/stockkid.g.bin";
+const parent = "/garden/_build/tests/stockparent.g.bin";
+const init = "/garden/_build/apps/init.bin";
+function check(options, manifest, needsInit) {
+	const expected = [...options];
+	if (needsInit) expected.push("first=1");
+	expected.push("--", parent);
+	if (needsInit) expected.push(init);
+	assert.equal(bootArgs(["stockparent.g"], options, manifest), expected.join(" "));
+}
+
+check([`prog0=${child}`], child, true);
+check([`prog0="${child}"`], child, true);
+check([`"prog0=${child}"`], child, true);
+check(['quiet prog0="/garden/a  b/../c  d"'], "/garden/c  d", true);
+check([`other="text prog0=${child}"`], child, false);
+check([`prog0='${child}'`], child, false);
+check(["first=0", `prog0="${child}"`], child, false);

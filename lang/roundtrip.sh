@@ -33,9 +33,9 @@ list() {
 }
 
 graph a.store open main mirror >/dev/null
-root=$(graph a.store import mirror "$TREE")
+root=$(graph a.store import mirror "$TREE" --source)
 graph a.store commit mirror "the import of $TREE" >/dev/null
-graph a.store export main "$OUT/export"
+graph a.store export main "$OUT/export" --source
 
 list "$TREE" >"$OUT/tree.list"
 list "$OUT/export" >"$OUT/export.list"
@@ -45,7 +45,7 @@ while read -r f; do
 done <"$OUT/tree.list"
 
 graph b.store open main mirror >/dev/null
-again=$(graph b.store import mirror "$OUT/export")
+again=$(graph b.store import mirror "$OUT/export" --source)
 [ "$root" = "$again" ] || fail "the export imported is the root $again, where $TREE is $root"
 
 # A directory with no .g descendants disappears from the export. Creating

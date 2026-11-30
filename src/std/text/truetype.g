@@ -85,7 +85,7 @@ fn cmap4 bytes str, cm Span -> opt Span = {
   None
 }
 
-fn open bytes str -> opt Face = {
+fn outlines bytes str -> opt Face = {
   if be bytes 0 4 != 65536 || !directory bytes then return None
   var f = Face { }
   if let head = table bytes 0x68656164 then {
@@ -116,10 +116,16 @@ fn open bytes str -> opt Face = {
     if off < prev || off > f.glyf.len then return None
     prev = off
   }
+  if let v = table bytes 0x67766172 then f.variations = v
+  Some f
+}
+
+fn open bytes str -> opt Face = {
+  var f = Face { }
+  if let outline = outlines bytes then f = outline else return None
   if let cm = table bytes 0x636D6170 then {
     if let sub = cmap4 bytes cm then f.cmap = sub else return None
   } else return None
-  if let v = table bytes 0x67766172 then f.variations = v
   Some f
 }
 
@@ -169,15 +175,14 @@ fn coord data str, pos ref int, flag byte, short byte, same byte -> int = {
   if n == 2 then signed v 2 else if flag & same != 0 then v else -v
 }
 
-fn simple data str, contours int, vertices ref Vertices -> bool = {
+fn readpoints data str, contours int, points view Vertex -> bool = {
   if contours == 0 then return true
-  let base = vertices.points.len
-  if contours > 512 - base || 12 + contours * 2 > data.len then return false
+  if contours > points.len || 12 + contours * 2 > data.len then return false
   let count = be data (8 + 2 * contours) 2 + 1
-  if count > 512 - base then return false
+  if count != points.len then return false
   var pos = 12 + 2 * contours + be data (10 + 2 * contours) 2
   if pos > data.len then return false
-  var flags = buffer 512 byte
+  var flags = buffer byte
   while flags.len < count {
     if pos >= data.len then return false
     let flag = data[pos]
@@ -192,25 +197,35 @@ fn simple data str, contours int, vertices ref Vertices -> bool = {
     for _ in 0..n { push flags flag }
   }
   var x = 0
-  for flag in flags {
+  for i in 0..count {
+    let flag = flags[i]
     x = x + coord data pos flag 2 16
     if pos < 0 || x < -32768 || x > 32767 then return false
-    push vertices.points Vertex { p = outline.Point { x = f32 x }, on = flag & 1 != 0 }
+    points[i] = Vertex { p = outline.Point { x = f32 x }, on = flag & 1 != 0 }
   }
   var y = 0
   for i in 0..count {
     y = y + coord data pos flags[i] 4 32
     if pos < 0 || y < -32768 || y > 32767 then return false
-    vertices.points[base + i].p.y = f32 y
+    points[i].p.y = f32 y
   }
   var prev = -1
   for i in 0..contours {
     let end = be data (10 + 2 * i) 2
     if end <= prev || end >= count then return false
-    vertices.points[base + end].last = true
+    points[end].last = true
     prev = end
   }
-  true
+  prev == count - 1
+}
+
+fn simple data str, contours int, vertices ref Vertices -> bool = {
+  if contours == 0 then return true
+  let base = vertices.points.len
+  let count = be data (8 + contours * 2) 2 + 1
+  if count <= 0 || count > 512 - base then return false
+  for _ in 0..count { push vertices.points Vertex { } }
+  readpoints data contours vertices.points[base..base + count]
 }
 
 type Component = rec

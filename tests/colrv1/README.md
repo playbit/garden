@@ -43,7 +43,7 @@ before it applies the brush. Repeated geometry shares an atlas entry. A
 stack holds the parent and backdrop while evaluating each isolated composite.
 
 The cell prepares 1,335 pieces and uploads 605,184 bytes of curve atlas and
-90,020 bytes of paint data for both sizes. It evaluates concentric radial
+90,032 bytes of paint data for both sizes. It evaluates concentric radial
 gradients, three-point linear gradients, source-in and soft-light in linear
 sRGB and encodes each color panel for the SDR display. The full-face test
 uses the same renderer and checks all 4,012 base glyphs.

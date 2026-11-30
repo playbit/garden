@@ -563,6 +563,10 @@ and reads back both sizes across cache eviction. It also checks that changing
 the whole alphabet's weight takes one submission. The panel test opens the
 sign-in dialog over a history with thousands of lines. The Home check above
 steps the weight beside a focused draft and verifies reflow and caret ink.
+It also compares mixed Inter and Noto runs to HarfBuzz, checks the colors
+of Sweden and Ecuador’s flags, and moves and deletes by grapheme. The
+[two-font renderer test](../tests/noto/README.md#runtime-cache) reads back
+GPU pixels and checks glyph reuse across sizes.
 
 ```sh
 ./run.sh incognito=1 _build/tests/weight.g.bin > /tmp/garden-weight.log

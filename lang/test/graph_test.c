@@ -461,10 +461,10 @@ static void verify(void) {
         "the tree is the model's:\n%s--- the model's:\n%s",
         serial_a,
         serial_b);
-    need(mirror_export(&ga, sess, DIR) == 0, "the session exports");
+    need(mirror_export(&ga, sess, DIR, GRAPH_EXPORT_MIRROR) == 0, "the session exports");
     store_new(&kv_b, buf_b, &gb, 2);
     need(graph_open(&gb, "main", "t") == 0, "an empty store's session opens");
-    need(mirror_import(&gb, "t", DIR) == 0, "the export imports");
+    need(mirror_import(&gb, "t", DIR, 0) == 0, "the export imports");
     need(graph_tree(&gb, "t", root_b) == 0, "the import reads back");
     need(memcmp(root_a, root_b, 32) == 0, "the export imported is the same root");
 }
@@ -2683,7 +2683,7 @@ static int sized_asset(
     const char*           path,
     struct asset_binding* asset) {
     sealed_asset(ref, session, name, path, asset);
-    asset->length = !strcmp(path, "a7") ? last_asset_bytes : 1048500;
+    asset->length = !strcmp(path, "a7") ? last_asset_bytes : (SOURCE_IMPORT_MAX / 8 - 76);
     return 1;
 }
 
@@ -2710,7 +2710,7 @@ static void resource_frame_case(void) {
         need(n > 0 && (size_t)n < sizeof text - len, "short declarations fit");
         len += (size_t)n;
     }
-    last_asset_bytes = 1040000;
+    last_asset_bytes = SOURCE_IMPORT_MAX / 8 - 8192;
     expect(
         graph_put(&ga, "mirror", "pages", text, (uint32_t)len, NULL), 0, "bind short declarations");
     uint64_t gfiles = 0;
@@ -2720,8 +2720,9 @@ static void resource_frame_case(void) {
         "measure canonical G files");
     /* Seven distinct aN frames have two bytes of padding. Size a7 exactly
      * to the remaining bytes, including its two-byte name and header. */
-    last_asset_bytes = SOURCE_IMPORT_MAX - gfiles - 7 * (8 + 2 + 1048500 + 2) - 8 - 2;
-    need(last_asset_bytes >= 1000000 && last_asset_bytes < 2000000, "seven-digit staged asset");
+    last_asset_bytes =
+        SOURCE_IMPORT_MAX - gfiles - 7 * (8 + 2 + (SOURCE_IMPORT_MAX / 8 - 76) + 2) - 8 - 2;
+    need(last_asset_bytes >= 1000000 && last_asset_bytes < 10000000, "seven-digit staged asset");
     expect(graph_put(&ga, "mirror", "pages", text, (uint32_t)len, NULL), 0, "exact framed limit");
     memcpy(root, ga.last, 32);
     expect(graph_commit(&ga, "mirror", "full mirror", ""), 0, "commit exact framed limit");

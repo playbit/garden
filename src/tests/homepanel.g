@@ -1,10 +1,12 @@
 -- Multiline history must leave room for the chip, weight controls and
 -- the two actions in Home's signed-out dialog.
 -- Fewer lines fit beside the installed-program rows of the sharing dialog.
+-- Line-heavy and face-switch-heavy bubbles draw on different budgets.
 fn main = {
-  use sys.home.data sys.home sys.home.signin sys.home.sharing std.ui
+  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing sys.home.signin std.scene
   var name = arr 32 byte
-  ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 1280, h = 800 } name name
+  ui.start scene.Info { kind = scene.MsgInfo, w = 1280, h = 800 } name name
+  assert panel.mononodes "😀😀😀😀😀😀😀😀😀" 245 == 1
   data.begin ()
   push data.threads data.Thread { state = data.Open }
   home.selected = home.PageCell
@@ -17,7 +19,7 @@ fn main = {
   assert data.post 0 data.Agent 0 "Agent" message
   assert data.post 0 data.Agent 0 "Agent" message[0..2026]
   ui.describe {
-    home.panel.view 280
+    panel.view 280
     signin.view ()
   }
   assert ui.lost == 0
@@ -40,9 +42,93 @@ fn main = {
     for b in " App\n" { push sharing.pins b }
   }
   ui.describe {
-    home.panel.view 280
+    panel.view 280
     sharing.view ()
   }
   assert ui.lost == 0
   print "homepanel: full history preserved all 32 installed-program rows\n"
+  sharing.phase = sharing.Closed
+  ui.latin.emoji = std.text.noto.open home.NOTO_EMOJI
+  push data.threads data.Thread { state = data.Open }
+  assert data.post 1 data.Agent 0 "Agent" message[0..1900]
+  var mixed = buffer byte
+  for _ in 0..950 { for b in "A⌚" { push mixed b } }
+  assert data.post 1 data.Agent 0 "Agent" mixed
+  assert data.post 1 data.Agent 0 "Agent" mixed[0..2000]
+  home.current = 1
+  ui.describe {
+    assert panel.shownfrom 1 248 == 0
+    panel.view 280
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 2800
+  print "homepanel: all three mixed-budget bubbles and the composer fit\n"
+  push data.threads data.Thread { state = data.Open }
+  var note = buffer byte
+  for _ in 0..980 {
+    push note 120
+    push note 10
+  }
+  for _ in 0..4 { assert data.post 2 data.Note 0 "" note }
+  home.current = 2
+  for i in 0..256 { home.draft.text[i] = 97 }
+  home.draft.len = 256
+  ui.describe { panel.view 280 }
+  ui.changes { _ _ _ _ => }
+  assert panel.draftpackets () == 13 && ui.nout > 3920 && ui.lost == 0 && ui.dropped == 0
+  print "homepanel: four 980-line notes and the filled composer fit\n"
+  for _ in 0..20 {
+    push note 120
+    push note 10
+  }
+  for m in data.messages.len - 4..data.messages.len { data.retext m note }
+  data.entries[0] = data.Entry { parent = data.ROOT, kind = data.Program }
+  data.add (ref data.entries[0].name) "app"
+  data.add128 (ref data.runprogram) "app.main"
+  data.runstate = data.RunFailed
+  for _ in 0..100 { for b in "error\n" { push data.runtext b } }
+  ui.describe {
+    ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
+    ui.open ui.Box { w = 319, h = ui.FILL, scroll = true }
+    home.source.running 0
+    ui.close ()
+    panel.view 280
+    ui.close ()
+  }
+  ui.changes { _ _ _ _ => }
+  var packets = 0
+  for i in 0..ui.nout { if ui.outs[i].n.kind == scene.GlyphRun then packets = packets + 1 }
+  print "homepanel: diagnostic frame used " ui.nout " nodes, dropped " ui.dropped " and emitted " packets " draft packets\n"
+  assert ui.nout > 3100 && ui.lost == 0 && ui.dropped == 0 && packets == panel.draftpackets ()
+  print "homepanel: 100 diagnostic lines, three 1000-line notes and all " packets " composer packets fit\n"
+  trim note
+  for _ in 0..890 {
+    push note 120
+    push note 10
+  }
+  for m in data.messages.len - 4..data.messages.len { data.retext m note }
+  for i in 1..101 {
+    data.entries[i] = data.Entry { parent = data.ROOT, kind = data.Function }
+    data.add (ref data.entries[i].name) "fun"
+    data.add (ref data.entries[i].sig) "int"
+  }
+  trim data.runtext
+  for _ in 0..10 { for b in "diagnostic\n" { push data.runtext b } }
+  ui.describe {
+    ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
+    ui.open ui.Box { w = 319, h = ui.FILL, scroll = true }
+    for i in 1..101 { home.source.entryrow 0 i }
+    home.source.running 0
+    ui.close ()
+    panel.view 280
+    ui.close ()
+  }
+  ui.changes { _ _ _ _ => }
+  var lines = 0
+  for i in 0..ui.nout {
+    let out = ref ui.outs[i]
+    if out.n.kind == scene.Text && out.len == 1 && ui.pool[out.off] == 120 then lines = lines + 1
+  }
+  assert lines == 3560 && ui.dropped == 0 && ui.lost == 0
+  print "homepanel: 100 fitting signatures and all four 890-line notes fit in " ui.nout " nodes\n"
 }

@@ -400,15 +400,20 @@ fn cut s str, color u64, along Alignment = {
 -- leads nothing, is a "?".
 fn intern i int, s str = {
   els[i].off = pooltop
+  let written, consumed = foldtext s pool[pooltop..POOL]
+  pooltop = pooltop + written
+  els[i].len = written
+  if consumed < s.len then poolcut = true
+}
+
+-- Fold UTF-8 into Departure cells, returning cells written and input bytes consumed.
+fn foldtext s str, out view byte -> int, int = {
   var k = 0
-  while k < s.len {
-    if pooltop == POOL then {
-      poolcut = true
-      break
-    }
+  var w = 0
+  while k < s.len && w < out.len {
     let c = s[k]
     if c < 128 then {
-      pool[pooltop] = c
+      out[w] = c
       k = k + 1
     } else {
       let n = if c >= 240 then 4 else if c >= 224 then 3 else if c >= 192 then 2 else 1
@@ -419,12 +424,12 @@ fn intern i int, s str = {
         cp = cp << 6 | u32 s[k + j] & 63
         j = j + 1
       }
-      pool[pooltop] = if n > 1 && j == n then fold (int cp) else 63
+      out[w] = if n > 1 && j == n then fold (int cp) else 63
       k = k + j
     }
-    pooltop = pooltop + 1
+    w = w + 1
   }
-  els[i].len = pooltop - els[i].off
+  w, k
 }
 
 -- The font's character that stands for code point cp, which it lacks.
@@ -652,18 +657,30 @@ fn gaps i int -> int = if els[i].kids > 1 then els[i].b.gap * (els[i].kids - 1) 
 -- last to first, the widths first to last, then the heights the same way,
 -- which wrapped text needs the widths for, and the places with them.
 fn layout = {
+  widths false
+  var i = count - 1
+  while i >= 0 {
+    hugh i
+    i = i - 1
+  }
+  for j in 0..count { place j }
+}
+
+-- May also be queried during description, before admitting more content.
+fn widths provisional bool = {
   var i = count - 1
   while i >= 0 {
     hugw i
     i = i - 1
   }
   for j in 0..count { widthof j }
-  i = count - 1
-  while i >= 0 {
-    hugh i
-    i = i - 1
+  if provisional then {
+    for j in 0..count {
+      els[j].cw = 0
+      els[j].fw = 0
+      els[j].ww = 0
+    }
   }
-  for j in 0..count { place j }
 }
 
 fn hugw i int = {
@@ -781,7 +798,7 @@ fn textwidth i int -> int = {
   var s = els[i].off
   let e = s + els[i].len
   while s < e {
-    let end, next = breakline s e NOWRAP
+    let end, next = breakline pool s e NOWRAP
     widest = max widest (end - s)
     s = next
   }
@@ -794,7 +811,7 @@ fn textlines i int -> int = {
   var s = els[i].off
   let e = s + els[i].len
   while s < e {
-    let _, next = breakline s e cols
+    let _, next = breakline pool s e cols
     n = n + 1
     s = next
   }
@@ -805,14 +822,16 @@ fn textlines i int -> int = {
 -- lines of cols: where its bytes end, and where the next line starts.
 -- A "\n" ends a line; else the last space that leaves the line within
 -- cols, or, with none, cols bytes of a word too long for the line.
-fn breakline s int, e int, cols int -> int, int = {
+-- A line that fits exactly consumes its following delimiter. Otherwise a
+-- newline at the boundary can send the last word to a spurious extra row.
+fn breakline cells str, s int, e int, cols int -> int, int = {
   let lim = min e (s + cols)
-  for i in s..lim { if pool[i] == 10 then return i, i + 1 }
+  for i in s..lim { if cells[i] == 10 then return i, i + 1 }
   if e - s <= cols then return e, e
-  if pool[s + cols] == 32 then return s + cols, s + cols + 1
+  if cells[s + cols] == 32 || cells[s + cols] == 10 then return s + cols, s + cols + 1
   var j = s + cols - 1
   while j > s {
-    if pool[j] == 32 then return j, j + 1
+    if cells[j] == 32 then return j, j + 1
     j = j - 1
   }
   s + cols, s + cols
@@ -1152,22 +1171,25 @@ fn shown pos int, size int, off int, view int -> int = {
   off
 }
 
--- A cut text's nodes: as many of its bytes as its width holds, or fewer
--- and "...", which cut put after them in the pool.
-fn emitcut i int, parent u32, x i32, y i32 = {
-  use std.text.departure
-  let me = els[i].key
-  let room = max 0 (els[i].w / departure.CELLW)
+-- A cut label's visible bytes, alignment offset and trailing ellipsis.
+fn cutparts i int -> int, int, bool = {
+  let room = max 0 (els[i].w / std.text.departure.CELLW)
   let len = els[i].len
   let fits = len <= room
   let n = min 256 (if fits then len else max 0 (room - 3))
-  let shift = if fits then (els[i].w - len * departure.CELLW) * int (u32 els[i].b.along) / 2 else 0
+  let shift = if fits then (els[i].w - len * std.text.departure.CELLW) * int (u32 els[i].b.along) / 2 else 0
+  n, shift, !fits && room >= 3 && els[i].off + len + 3 <= pooltop
+}
+
+fn emitcut i int, parent u32, x i32, y i32 = {
+  let me = els[i].key
+  let n, shift, ellipsis = cutparts i
   let node = scene.Node { kind = scene.Text, parent = parent, x = x + i32 shift, y = y, color = els[i].color, resource = fontname }
   if n > 0 then queue (claim (mix me 16) me) node els[i].off n
-  if fits || room < 3 || els[i].off + len + 3 > pooltop then return
+  if !ellipsis then return
   var dots = node
-  dots.x = x + i32 (n * departure.CELLW)
-  queue (claim (mix me 17) me) dots (els[i].off + len) 3
+  dots.x = x + i32 (n * std.text.departure.CELLW)
+  queue (claim (mix me 17) me) dots (els[i].off + els[i].len) 3
 }
 
 -- A text's nodes. The text of a field that has the keys carries its
@@ -1191,7 +1213,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
   let e = s + els[i].len
   var line = 0
   while s < e {
-    let end, next = breakline s e cols
+    let end, next = breakline pool s e cols
     var c = s
     var piece = 0
     while c < end {

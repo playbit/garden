@@ -37,6 +37,7 @@ Then, in a browser with WebGPU and JSPI:
 
 ```
 http://localhost:8099/?run=hello
+http://localhost:8099/?run=text.g
 http://localhost:8099/?run=apps/gpu,gpugradient.g&words=gpu=0&display=640x400
 http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu,apps/clipboard.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4&display=1280x800
 ```
@@ -48,7 +49,10 @@ headless Chromium through the same URLs and prints the console.
 One app for the web target is `GARDEN_BUILD=_build/web tools/build-app.sh <app>`,
 then `host/web/mkcpio.sh`, which packs every binary under `_build/web`'s
 `tests`, `apps` and `programs`. A program of a namespace of one's own is
-then `run=programs/<namespace>/<name>.g`.
+then `run=programs/<namespace>/<name>.g`. The packer also writes
+`resource-programs` beside the image. The page uses these executable
+manifest entries to start init when a cell or catalog program needs resources.
+Run `node tests/web-boot.mjs` to check how quoted kernel words select init.
 
 ## The target
 

@@ -110,12 +110,11 @@ fn grid white bool = {
 -- The icon has one resource at two sizes and in two inks. The label uses
 -- the default face's nominal advances at Home's 11-unit design size.
 fn assets ch wchan std.scene.Msg = {
-  use std.text.truetype std.ui.vector std.text.inter
+  use std.text.truetype std.ui.vector
   var glass = vector.magnifier ()
   let icon, _ = vector.send (clone ch) glass
   glassname = icon
-  var font = arr inter.SIZE byte
-  inter.bytes font
+  let font = std.text.inter.FONT
   let face = try truetype.open font
   var label = std.outline.Path { }
   var pen = 0
