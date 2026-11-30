@@ -1,0 +1,438 @@
+# A small supervisor: a checked core, and what leaves `sv`
+
+Status: agreed in outline on 2026-11-29, with what is still open under
+"Decisions". Nothing here is built. It was written against main at
+e77016f8 (2026-11-29) and its line counts are that commit's. Like the
+other plans it stays in the tree while its steps land and goes with the
+last one (AGENTS.md 3, item 12).
+[Project design](project.md) · [Shared ABI](../cell/sys.h) ·
+[Mailbox Channels](mailbox.md) · [The store's model test](../lib/test/ostore_test.c)
+
+## Goal
+
+`sv` is what stands between cells. The goal is that the code a cell's
+bytes can reach is as small as it can be, makes no host call of its own,
+has a specification in Lean that its rules are proved on, and is run
+against that specification and a fuzzer on the Mac.
+
+Three tracks get there, and they differ in risk. Track A comes first
+(Rasmus, 2026-11-29).
+
+- **Track A** changes how `sv` is built, not what it does. The deciding
+  code is separated from the Linux calls and compiled a second time for
+  the Mac, as `lib/ostore.c` is. No change to `cell/sys.h`, to a cell's
+  authority or to the cost of an op.
+- **Track B** moves policy and formats out of `sv` into cells. Each move
+  changes who holds an authority and adds messages to a path, so each
+  needs a design note and numbers.
+- **Track C** is the core in G, where Garden's guest code is to end up
+  (docs/project.md section 7). The language cannot hold `sv` yet. Track
+  A is arranged so that nothing in it is lost at the port.
+
+The number to watch is **reachable lines**: the lines of the functions
+that can run because of bytes a cell wrote. Those enter at three places,
+a doorbell (`serve`), a fault (`cell_access`, `cell_fault_call`) and the
+delivery of a message. Step A0 makes the tool that counts them.
+
+## Where `sv` stands
+
+`sv/` is 20,492 lines, and it links `lib/ostore.c`, 3,914 more.
+
+| Part | Files | Lines | A cell's bytes reach it |
+|---|---|---|---|
+| Capabilities, objects, endpoints, queues | `cap.c` | 1,396 | yes |
+| The ring's ops, delivery, RAM and stacks, a cell's thread | `cell.c` | 4,549 | yes |
+| Spaces in memory: the pool, windows, the commit | `space.c` | 3,180 | yes |
+| The store: the embedding and the format's core | `store.c`, `lib/ostore.c` | 4,878 | yes |
+| Starts, spawns, exits, the flush, the lock, PID 1's work | `main.c` | 2,869 | partly |
+| The machine's memory | `room.c` | 370 | yes |
+| The task: confinement, grants | `task.c`, `task_mem.c` | 519 | yes |
+| The boot space and the restart | `boot.c` | 702 | a slot init wrote |
+| Devices: ports, UDP, clipboard, time, display, input, the GPU ring | nine files | 2,775 | partly |
+| The inspector | `inspect.c` | 257 | yes |
+
+By file, about 17,000 of the 24,400 lines are reachable. That is an
+estimate from the op table and the headers, and A0 replaces it with a
+count.
+
+What the plan rests on:
+
+- **One lock serializes everything `sv` does for a cell** (docs/m3.md 1).
+  Between two points where the lock is given up, `sv` is a sequential
+  state machine, which is what a model test can drive.
+- **`sv` has no host test and the tree has no fuzzer.** The libraries
+  have model tests under ASan and UBSan that gate the build
+  (`$(B)/ostoretest.ok` gates `sv`'s link). docs/project.md decision 9
+  and section 8 name fuzzing of what `sv` parses, and nothing does it.
+- **`cap.c` is nearly pure already.** It makes 13 distinct calls out of
+  itself: prints, three questions to `room.c`, two allocations and a
+  discard in `task_mem.c`, three direct Linux calls for the pool, and
+  four into `main.c` and `cell.c`.
+- **`sv` runs on two kernels now**, Linux under vzrun and unkernel in a
+  browser tab (docs/web.md). A written seam toward the host serves both.
+- **`sv` boots a root out of the store before any cell exists**
+  (`boot_root_choose`). This is what makes the store hard to move.
+- **A cell has no timer** but the one on the UDP Channel
+  (`struct sys_udp_timer`). Several moves in track B would need one.
+
+## The shape
+
+```mermaid
+flowchart TB
+  subgraph guest["in the guest"]
+    cells["cells"] -- "the ring, faults" --> core["the core: capabilities, delivery, the ring's ops, grants"]
+    core -- "sv/host.h" --> shell["the shell: Linux calls, threads, the lock, epoll"]
+    shell --> linux["Linux or unkernel"]
+  end
+  subgraph mac["on the Mac"]
+    drivers["the invariant test, the fuzzer, the conformance run"] --> core2["the core, the same sources"]
+    core2 -- "sv/host.h" --> model["a model host: it records grants, wakes and memory"]
+    drivers --> spec["the specification in Lean, and its theorems"]
+  end
+```
+
+The core keeps its files and its direct calls. `sv/host.h` declares what
+it asks of the host. The shell defines those functions for Linux and the
+model defines them for the Mac, chosen at link, so there is no function
+pointer and no cost on the ring's path. A Makefile list names the core's
+files, and a check on their objects fails the build when one refers to a
+symbol that `sv/host.h` does not declare.
+
+## Track A: the core under test
+
+A step that moves code on the doorbell's path measures `tests/hello`
+before and after, turn and turn about (AGENTS.md 2.5). The batched op
+is 26 ns, and code placement alone has moved it by a nanosecond before.
+
+**A0. The seam and the count.** Two changes that touch no file in
+common.
+
+- The count: a tool that prints reachable lines, for a cell's entries
+  and apart from them for the host's, by file. It reads the call graph
+  of the source, since the functions `-O2` inlines are not in
+  `_build/sv`'s. A target runs it, outside the default build. Done when
+  its numbers replace the estimate above.
+- The seam: `sv/host.h`, written from what `cap.c` calls outside
+  itself, the Makefile's list of core files with `cap.c` as its first,
+  and the symbol check. `cap.c`'s three direct Linux calls become the
+  host's, so that it includes no `sv/linux.h`.
+
+**A1. Capabilities and objects.** `cap.c` compiled for the Mac and
+driven by random ops from a seed. The test keeps no second
+implementation in C: after every op it walks the core's own tables and
+checks what must hold of them, as `endpoint_check` and
+`cells_count_check` do in `sv` today.
+
+- a handle resolves only in its own table and at its generation;
+- a clone's or a move's rights are a subset of its source's;
+- an object's `holds` is the capabilities that name it, in tables, in
+  transit and `sv`'s own, and its `senders`, `receivers` and `writers`
+  count the same way;
+- an endpoint's list of receivers is what `endpoint_check` asks;
+- a share's charge is the sum of what its slot's cells made and is never
+  past its limit.
+
+An op stream is a byte string, and the test prints a hash of the core's
+answers to each seed's, so that a fuzzer can supply the bytes later and
+C0's table in G can be held to the same answers. Done when the test runs
+as A5 says, and when each check has been seen to fail on a build with
+its guarded line removed.
+
+**A2. The ring as bytes.** `serve_slots`, `dispatch`, `read_handles` and
+each op's argument checks run against a buffer that stands for a cell's
+RAM. This is the fuzz target that decision 9 promises. In the model
+`sv_die` is a failure: `cell.c` calls it 99 times, and no bytes of a
+cell's may reach one. ASan finds a read outside the buffer. A hook
+rewrites shared memory between two reads of it, since another cell can
+write a Memory object while `sv` reads a payload there.
+
+**A3. Channels and delivery.** The mailbox code moves out of `cell.c`
+into a file of its own as it joins the core (`holder_enter` to
+`op_msg_recv`, about 1,300 lines). After every op: a message sent is
+taken once or discarded under the close rule; a taker gets its messages
+in send order; a credit is never spent twice; a pending sender hears
+`TAKEN` or `CLOSED` once; capabilities in transit are conserved; a
+completion queue never holds more than `SYS_CQ_ENTRIES`.
+
+**A4. Grants.** The model host records every `task_map` and
+`task_unmap`. After every op, each grant in each task is its RAM, its
+ring and boot state, a stack alias, a Memory object it holds a
+capability to with no more than that capability's rights, a display
+buffer it holds, or a window of a space it holds; and none of them
+outlives its capability or its cell. This is the statement of isolation,
+and the step that brings `space.c`'s mechanism into the core, with
+`lib/ostore.c` on a buffer as the store behind `sv/store.h`.
+
+The places where an op gives the lock up in its middle (`vm_busy`, the
+mappings ended ahead of their op, `sv_flush_wait`, the hand-off) become
+two calls of the core, a begin and an end, so that the test can run
+other cells' ops between them.
+
+**A5. What runs when.** One harness turns a byte string into ops on the
+core over the model host. Verification and fuzzing run on occasion and
+their tools are optional (Rasmus, 2026-11-29): a Mac without Lean builds
+and boots Garden, and a target that lacks its tool says so.
+
+| Run | When | Needs |
+|---|---|---|
+| The invariant test: fixed seeds, the checks of A1 to A4 after every op, under ASan and UBSan | in `gmake`, when a core file changed: it is a regression test, and `sv` is not linked unless it passes | nothing new |
+| `gmake fuzz`: the harness under libFuzzer | on occasion | Homebrew LLVM, which the build has (`libclang_rt.fuzzer_osx.a`) |
+| `gmake conform`: the same op streams through the Lean model and the core, their results compared | on occasion | Lean |
+| `gmake prove`: the theorems about the Lean model | on occasion, and when the model changes | Lean |
+
+**A6. The specification in Lean.** Written by hand if C0 finds that the
+compiler cannot make it (C1). A model of the core's state and one
+transition for each op, with machine integers where the code has them.
+It then grows a part for each of A1 to A4. It is kept in the tree,
+under `sv/spec/`, with its toolchain pinned beside it.
+
+- **Theorems** are about the rules, for any number of cells and slots:
+  rights never grow along a clone or a move, the counts are conserved,
+  the statement of isolation in A4 holds at the start and after every
+  transition, a message is taken once.
+- **Conformance** is what ties the theorems to the code. A theorem is
+  about the model. The model is a program, so `gmake conform` runs it
+  beside the core on the fuzzer's op streams and compares what each
+  answers. A review of the model against the code, by a reader who did
+  not write it, comes with every change to the model.
+- **Drift** is the risk of a model written by hand: the core changes
+  and the model does not, and the theorems go on passing about rules
+  `sv` no longer follows. Two guards until the model is generated (C1).
+  The conformance run finds a difference its streams reach. And the
+  model records the hash of the core's sources and of the op table it
+  was written against, so that `gmake prove` and `gmake conform` say
+  "stale" when either changed since. The second says that something
+  changed and not what.
+
+Lean, and not a bounded checker of the C, because the core's C is to be
+replaced by G and a proof about the rules outlives the language they are
+written in. The class of error a C checker finds is what ASan and UBSan
+find under the fuzzer until then.
+
+**A7. The documents.** docs/project.md decision 9 becomes true as
+written, section 6 gets this work as an item, and docs/running.md gets
+the recipes.
+
+The order is A0, A1, then C0, then A2, A3 and A4. A1 is the smallest.
+A2 has the most value for its size, since it is where a cell's bytes
+are parsed. C0 comes early because its answer decides how the Lean is
+made: by hand as A6 says, or by the compiler (C1). No part of A6 is
+written before it.
+
+| Assignment (one owner per row) | Owns | Starts when |
+|---|---|---|
+| The count (A0) | the tool under `tools/`, its target, the numbers in this file | now |
+| The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | now |
+| B1's note | B1's section of this file and a draft PR's description, no code | now |
+| The capability table in G (C0) | a namespace under `src/tests/`, the hand translation, the trial's write-up | A1 is merged |
+| The ring as bytes (A2) | the ring's ops in `cell.c`, their part of `sv/test/` | A1 is merged |
+
+## Track B: what leaves `sv`
+
+Something leaves when a cell's bytes reach it, when it is policy or a
+format and not the mechanism of isolation, and when the move's cost has
+been measured. What no cell's bytes reach (the mounts, the command line,
+the cells' limit) only has to stay out of the core's list of files, and
+needs no executable of its own in front of `sv`.
+
+A message between two cells costs about 50 µs for a request and its
+reply (docs/measurements/el0-cells.md). That is the unit every move
+below is priced in.
+
+**B1. Which data a cell gets, decided by its starter.** Init is the
+first cell, `apps/init.c`: `sv` gives it every root capability and it
+starts every other cell with `CELL_START`. A start carries a label, a
+string (`struct sys_cell_start`, `name`). `sv` hashes the label into the
+ids of two spaces, the cell's heap and its default store, and opens or
+creates them (`derived_id`, `space_heap`, `space_default_store`). For a
+spawned child it builds the name `<parent>.<word>` and chains the id
+from the parent's (`spawn_name`, `space_table_id`,
+`program_heap_name`). So the rule "this name owns this data" is code in
+`sv`, with its strings, its hashing and its check that one cell at a
+time writes a named store (`one_writer_refuses`).
+
+The move: a start carries the two Space capabilities and no label, and
+`sv` installs them. Init keeps the table from names to spaces.
+
+- No program changes and no cell gains an authority. Init holds every
+  root capability already.
+- `sv` loses about 700 reachable lines, and the one-writer rule becomes
+  a fact about a capability.
+- Who owns data becomes init's to change. docs/project.md section 7
+  lists "a store's id derives from the cell's boot name" among what the
+  account design has to replace.
+- `SPAWN` from an ordinary cell is the harder half, since no message to
+  init is on that path today and one costs 50 µs. It can keep `sv`'s
+  chained id at first.
+
+It changes the ABI and who decides, so it starts with a note in its PR
+and waits for review (AGENTS.md 3, item 9).
+
+**B2. The clipboard to its cell.** `clipboard.c` keeps device framing
+and each session's rights, 389 lines. `sys.clipboard` exists. `sv` would
+keep a port and the cell the rest.
+
+**B3. Test facilities.** The frame dump (`png.c` and the hashes in
+`display.c`) can be a cell that reads frames through `INSPECT`, which
+`inspect_display` already serves. The input script needs a timer in a
+cell. The UDP Channel's deadline is one caller of such a thing and the
+script would be the second, so a general one-shot deadline on a Channel
+is justified only when both use it.
+
+**B4. The store: a gate, not a step.** The store and the spaces are
+8,058 of the reachable lines, so `sv` cannot become small while it holds
+them. Track A makes a core of about 9,000 lines checkable, the spaces'
+mechanism in it. It does not make `sv` small: with B1 to B3 done `sv`
+and `lib/ostore.c` are still near 23,000. The store is not moved in this
+plan:
+
+- `sv` reads the boot space out of the store to find init, before any
+  cell runs.
+- A first store to a closed window costs 83 µs today
+  (docs/measurements/el0-cells.md), and a store behind a cell adds a
+  message round trip to a block's load and to a commit.
+- `lib/ostore.c` has the strongest test in the tree, crashes included.
+
+What the plan does instead is keep `sv/store.h` as the seam, 186 lines
+today, and put the mechanism on `sv`'s side of it under A4's model. A
+trial then answers three questions before anyone decides: whether a
+read-only core is enough for `sv` to boot a root, what a commit and a
+first access cost through a cell, and what `sv` must still check of what
+the store cell says.
+
+**B5. The small devices stay.** The ports, UDP, time, input, the
+display's tick and the GPU ring's set-up are about 2,000 lines of which
+a cell's bytes reach little, and each needs a host call a confined cell
+cannot make. They are looked at again when A0's count says what of them
+is reachable.
+
+## Track C: the core in G
+
+G is where `sv` is to end up (docs/project.md section 7), and
+docs/lang_plan.md section 5 leaves the rewrite as a decision of its own.
+This track says what the language lacks for it and how track A prepares
+it. It schedules one trial and no port.
+
+What G already gives the core: no recursion and no function pointers,
+which Tier A asks for; checked arithmetic and no unchecked mode; and
+`load` and `decode`, which copy a value out of bytes and then judge the
+copy, the way a cell's bytes have to be read.
+
+What is missing:
+
+- **A target that is not a cell.** G compiles against the cell runtime.
+  Its data stacks are backed by `sv` through faults, and in `sv` there
+  is only the host below.
+- **Raw code.** `raw fn`, `asm` and `at` are parsed and refused with
+  `E031` (docs/lang_plan.md A9). The shell needs them, and the host's
+  calls with them.
+- **A call from C into G.** There is none, by a decision
+  (docs/m7.md 10, decision 4). A C shell cannot call a G core, so the
+  core in G would be the program and the shell its runtime, with
+  `sv/host.h` as the builtins of that target.
+- **Threads.** A G program is one single-threaded cell. `sv` runs a
+  thread for each cell under one lock.
+- **A failed check traps.** In `sv` a trap ends the instance, so "no
+  bytes of a cell reach a trap" has to be shown, not assumed.
+
+How track A serves the port: the core is the part with no host call and
+no thread of its own, so it is the part G can hold first. The Lean model
+and the op streams do not know which language the core is in. A G core
+is accepted when it answers the streams as the C core and the model do.
+
+**C0. A trial: the capability table in G.** After A1. The table's ops as
+a G namespace, run in a cell, replaying the seeded streams of A1's test
+and printing a hash of its answers to compare with the C core's. It
+measures a clone and its drop against today's 83 ns
+(docs/measurements/cap-table-growth.md). It also tries a bounded
+checker, CBMC, on the C the compiler emits for it: emitted C has no
+undefined behaviour by construction, so what such a checker can show is
+that no trap and no `assert` is reachable within its bounds, which is
+the property the last item above asks for. The data stacks' fixed
+addresses and the runtime's calls need stand-ins for it, and the trial
+says whether that is practical. Last, the table's G is translated to
+Lean by hand, definition for definition, to see what C1's output would
+look like and whether A6's theorems can be proved of it. What the trial
+finds missing goes to docs/lang_proposals.md.
+
+**C1. Lean from G.** A second emitter in `lang/`, beside the one for C:
+the checked program as Lean definitions, a trap as an error value. With
+it the model of what the code does is not written by hand and cannot
+fall behind: a change to the core changes the Lean, and a theorem the
+change breaks stops `gmake prove`. G suits this. It has no recursion, no
+function pointers and no general heap, every borrow has a root, and
+arithmetic is checked, which is what lets a program be read as plain
+functions.
+
+- What stays written by hand is what to prove. A6's model becomes the
+  short statement of the rules, and the theorems say the generated
+  definitions behave as it does.
+- Those proofs are harder than A6's, being about tables with free lists
+  and generations and not about sets.
+- The emitter is trusted to mean what the C emitter means. The
+  conformance run checks that: the Lean and the C of one G program,
+  on the same streams.
+- It needs the core in G, so it follows C0 and a decision to port.
+- It is not built first, or for the whole language. The C emitter is
+  about 14,000 of the compiler's 45,000 lines, by its files' names, and
+  a second back end has to follow every change to the language from the
+  day it exists. G also has what does not read as plain functions
+  without design: references that retarget and join, views, links,
+  coroutines, and `while` and `loop` with no bound. C0 says which of
+  these the core uses, and the emitter covers that subset and refuses
+  the rest.
+
+**C2. Init in G, and checked.** `apps/init.c` is 3,611 lines of C and
+holds every root capability, and with B1 it decides which data a cell
+gets. It is one single-threaded cell, which is what G is for. G cannot
+start a cell yet: `lang/sys.c` has no System capability, so
+`CELL_START`, `CELL_STOP`, `HALT` and `INSPECT` are not in its surface.
+Once init is in G, C1 covers it too. What to prove of it first is B1's
+table: a name always gets the same spaces, and two names never share
+one.
+
+## Decisions
+
+Decided on 2026-11-29:
+
+- Track A first.
+- Verification and fuzzing run on occasion, and their tools are
+  optional.
+- The invariant test runs in `gmake` and gates `sv`'s link.
+- G is the destination, for `sv` and for init.
+- B1's direction: the starter decides which data a cell gets. Its ABI
+  still gets a note and a review.
+
+Open:
+
+1. **Lean for the rules, and no checker of today's C.** Recommended, and
+   what this plan assumes. A bounded checker is tried once, in C0, on
+   the C that G emits.
+2. **The Lean model in the tree**, maintained, where Playbit's practice
+   elsewhere is a proof made on demand and kept out of the repository.
+3. **Where the occasional runs happen.** A nightly run on the test Mac is the
+   obvious place for the fuzzer, with the corpus kept under `_build/`.
+4. **Whether B1 waits for init in G** (C2) or lands in `apps/init.c`
+   first and is ported with it.
+5. **Its place in docs/project.md section 6**, and its name.
+
+## Not in this plan
+
+- Linux stays trusted, and it is far larger than `sv`.
+- A proof that the code is the model. Conformance runs and review stand
+  in for it. Named debt: a difference no stream reaches is not found.
+- The lock, the futex wakes and the threads. The model is sequential but
+  for the begin and end pairs of A4. Named debt: a race in the shell is
+  outside every check here, and the cure is a checker that runs threads.
+- The port of `sv` to G beyond C0's trial, and the shell in any form.
+- `sv` inside the Linux kernel. A doorbell is two pipe exchanges today,
+  22 µs, and would be a trap there. Against it: Linux's interfaces
+  inside the kernel change with every release where its system calls do
+  not, and `sv` runs on two kernels with the Pi's to come; code there is
+  GPL-2.0-only, as `linux/task-map.inc` is; a fault in the shell would
+  be the kernel's;
+  and on seL4 the supervisor is a server outside the kernel. Garden's
+  way so far is a small mechanism in the kernel where a measurement
+  shows the boundary to be the cost, which `linux/task-map.inc` is, 118
+  lines. The core has no host call, so only the shell would ever move,
+  and the question can wait for a measurement that asks it.
