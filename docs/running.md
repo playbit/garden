@@ -553,9 +553,13 @@ The v4 admission fixture appends a raw edit to copies of a known generation.
 It checks a valid move, source and destination scope, a cycle, a duplicate
 receipt and a generation mismatch. A raw v5 control changes only the type.
 Malformed copies replace the inherited body, edit a parent through its
-child grant or install an alias targeting that parent. Each leaves the
+child grant, install an alias targeting that parent, or claim a payload one
+byte past the local store limit. Each leaves the
 prefix intact and refuses admission again on remount. A root revision
-guest compares the initial and edited revisions over three boots.
+guest compares the initial and edited revisions over three boots. A grouped
+birth guest reads an alias, retargets it between files created by one close
+or one deep copy, and checks that a save using the prior read conflicts.
+It compares the selected IDs and revision tokens across two boots.
 
 The alias guest stages `Kind` and `Alias` patches with `std.fs.setinfo`.
 Open an existing entry with `EDIT_INFO`, or use `WRITE | EXCLUSIVE` to

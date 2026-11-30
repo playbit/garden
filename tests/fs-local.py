@@ -190,6 +190,17 @@ def main():
         ]:
             log = boot(aliases, grant, program="fsrootrevision")
             assert marker in log, log[-5000:]
+        births = tmp / "birth-revisions.img"
+        with births.open("wb") as file:
+            file.truncate(256 << 20)
+        tokens = []
+        for grant in ("fsids=8400-8499", ""):
+            log = boot(births, grant, program="fsbirthrevisions")
+            selected = [line for line in log.splitlines() if line.startswith("fs: selected ")]
+            assert len(selected) == 2, log[-5000:]
+            tokens.append(selected)
+        assert tokens[0] == tokens[1], tokens
+        print("Garden fs: alias saves distinguished grouped births and copied siblings before and after remount")
         moves = tmp / "moves.img"
         with moves.open("wb") as file:
             file.truncate(256 << 20)
@@ -248,7 +259,7 @@ def main():
             marker = "valid v4 edit admitted" if variant == 0 else "invalid edit refused at admission"
             assert f"fs: {marker}" in log, log[-5000:]
         print("Garden fs: v4 replay admitted the control and refused five invalid edits")
-        for variant in range(4):
+        for variant in range(5):
             image = tmp / "metadata-admission.img"
             shutil.copyfile(prefix, image)
             selector = 7200 + variant
@@ -260,7 +271,7 @@ def main():
                 assert "rejected v5 record left the original generation intact" in log, log[-5000:]
             reopened = boot(image, "", program="fseditmount")
             assert marker in reopened, reopened[-5000:]
-        print("Garden fs: v5 replay checked inherited fields and grant authority")
+        print("Garden fs: v5 replay checked inherited fields, grant authority and the local blob limit")
         copied = tmp / "copy.img"
         with copied.open("wb") as file:
             file.truncate(256 << 20)

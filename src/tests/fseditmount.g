@@ -13,7 +13,7 @@ fn main = {
   let first = fs.recover s (fsclient.id 1)
   if first.status == fs.Missing then {
     let item = fsclient.save (ref s) "scope/item" "body" 1
-    assert item.file == 7001 && item.revision.serial == 1
+    assert item.file == 7001
     print "fs: v4 fixture prefix committed\n"
     return
   }

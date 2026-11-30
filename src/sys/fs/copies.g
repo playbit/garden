@@ -4,8 +4,7 @@ type Row = rec parent int, name buffer 255 byte, info std.fs.FileInfo
 
 global rows buffer tree.NODES Row
 
--- A copied child's initial fields have the shared publication stamp, but
--- each child has its own body and metadata.
+-- Every copied child retains its own initial fields and revision.
 global births buffer tree.NODES std.fs.FileInfo
 
 type Reservation = rec request std.fs.RequestId, mode int, occupied int
@@ -86,6 +85,7 @@ fn apply parent int, occupied int, saved ref Saved = {
   for i in 0..rows.len {
     let row = ref rows[i]
     let p = if i == 0 then parent else start + row.parent
+    if rows.len > 1 then row.info.revision = tree.birthrevision row.info.revision.epoch gen i
     push births row.info
     push tree.nodes tree.Node { id = row.info.file, born = gen, content = gen, aliasversion = gen, copybirth = births.len }
     tree.bind (start + i) p row.name

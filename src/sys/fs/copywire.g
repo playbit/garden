@@ -45,8 +45,7 @@ fn readrow wire str, fsid arr 16 byte -> bool = {
   row.info.blob = try decode fs.Digest wire[40..72]
   row.info.descriptor = try decode fs.BlobInfo wire[72..136]
   if fs.hasblob row.info then {
-    let nbytes = load int row.info.descriptor 8
-    if !blobs.same row.info.descriptor[0..8] "GRDNBLB1" || nbytes < 0 || nbytes > blobs.CAPACITY - blobs.HEADER || !blobs.same row.info.blob (sha256 row.info.descriptor) then return false
+    if !archive.validbody (ref row.info) then return false
   } else if !blobs.same row.info.blob (arr 32 byte) || !blobs.same row.info.descriptor (arr 64 byte) then return false
   for prev in copies.rows {
     if prev.info.file == file || prev.parent == parent && blobs.same prev.name name then return false

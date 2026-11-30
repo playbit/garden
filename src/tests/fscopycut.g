@@ -64,7 +64,10 @@ fn main = {
       let entries = fsmoves.listing (ref narrow) folder.file
       var fresh = child
       fresh.file = folder.info.file + 1
-      fresh.revision = folder.info.revision
+      let lookup = fs.lookup narrow fresh.file
+      assert lookup.status == fs.Ok && !fs.same lookup.info.revision folder.info.revision
+      fresh.revision = lookup.info.revision
+      fsnamespace.release (ref narrow) lookup.file
       fsatomic.leaf (ref narrow) entries "item" fresh "bytes"
       fsmoves.end (ref narrow) entries
       fsrefs.members (ref narrow) child.blob child.file fresh.file 0 0

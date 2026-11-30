@@ -28,7 +28,8 @@ fn header wire view byte, saved ref Saved = {
 }
 
 fn validbody info ref std.fs.FileInfo -> bool = {
-  blobs.same info.blob (sha256 info.descriptor) && blobs.same info.descriptor[0..8] "GRDNBLB1" && load int info.descriptor 8 >= 0
+  let size = load int info.descriptor 8
+  size >= 0 && size <= blobs.CAPACITY - blobs.HEADER && blobs.same info.descriptor[0..8] "GRDNBLB1" && blobs.same info.blob (sha256 info.descriptor)
 }
 
 fn newids first int, last int, count int -> bool = {
@@ -192,8 +193,7 @@ fn restore -> std.fs.Status = {
     saved.info = baseinfo wire
     let info = saved.info
     if info.revision.serial != u64 (i + 1) || info.file <= 1 then return fs.Damaged
-    if !blobs.same info.filesystem filesystem || !blobs.same info.blob (sha256 info.descriptor) then return fs.Damaged
-    if !blobs.same info.descriptor[0..8] "GRDNBLB1" then return fs.Damaged
+    if !blobs.same info.filesystem filesystem || !validbody (ref saved.info) then return fs.Damaged
     var start = HEADER
     var parent = 0
     var first = 0

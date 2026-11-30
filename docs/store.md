@@ -720,7 +720,17 @@ disks remain distinguishable even when their local counters coincide.
 Before its first edit, the permanent root’s revision token uses the
 filesystem ID as its 16 epoch bytes and uint64 maximum as its serial.
 This token is stable across remounts. All-zero bytes select the wildcard,
-and an ordinary published revision uses its generation as the serial.
+and a single-file publication uses its generation as the serial.
+
+For a publication that creates several files at once, each member’s opaque
+conditional revision keeps the stored mount epoch. Its serial has the
+generation in the low 32 bits and one plus the member ordinal in the high
+32 bits. Path births count backward from the leaf (ordinal zero). Copy
+births use the row ordinal stored in their group. Both fit the local node
+and generation limits. Listing, lookup and grant-scoped receipt recovery
+reconstruct the same token from the same archive. This applies to existing
+records as well. A client holding an older, unqualified revision for a
+grouped birth receives `Conflict` and can read the selected file again.
 
 The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
@@ -734,7 +744,7 @@ Births and content replacements through the permanent root grant use the followi
 | 24 | 16 | Filesystem ID |
 | 40 | 8 | Positive filesystem-local File ID, little-endian int64 |
 | 48 | 16 | Publishing mount epoch |
-| 64 | 8 | Publication generation, little-endian uint64. Together with the epoch this is the conditional revision token. |
+| 64 | 8 | Publication generation, little-endian uint64. It and the epoch identify the publication. |
 | 72 | 32 | Blob ID |
 | 104 | 64 | Canonical blob descriptor v1 |
 | 168 | 8 | File ID of the existing parent, little-endian int64 |
@@ -795,7 +805,9 @@ blob. One synchronous record commit makes the edit and its receipt durable.
 
 Local metadata edits use `GRDNFIL5`. Bytes 8–167 have the v2 layout and
 carry the new generation token and the physical entry’s selected body.
-Both blob fields are zero on a bodyless entry. Integer fields are
+Both blob fields are zero on a bodyless entry. A present local descriptor
+must have the v1 magic, match its Blob ID and have a payload length in
+0–536,870,848 bytes. Integer fields are
 little-endian. The remaining fields are as follows.
 
 | Offset | Bytes | Contents |
@@ -853,8 +865,8 @@ the first ID plus its ordinal. Admission checks row bounds, parent order,
 name validity and uniqueness, ID range and collisions, descriptor digests,
 the destination grant, and leaf replacement eligibility.
 
-All births share the recorded revision. The first birth is the grant's
-saved reply. Replay uses these destination rows even if the source has
+All births share the recorded publication stamp and receive distinct
+conditional revisions. The first birth is the grant’s saved reply. Replay uses these destination rows even if the source has
 changed, has been deleted, or belongs to an offline mount. The namespace
 and both derived indexes expose the complete group together. A failed or
 interrupted cross-mount import can leave previously sealed immutable blobs.
@@ -876,7 +888,8 @@ flowchart LR
     W[Writer's private offset buffer] --> C{Base still current?}
     C -->|yes| B[Seal and verify immutable blob]
     B --> P[Commit path births, leaf revision and request ID in one record]
-    P --> R[Reply with saved FileInfo]
+    P --> G[Select the leaf revision by generation and birth ordinal]
+    G --> R[Reply with saved FileInfo]
     C -->|no| F[Conflict]
     M[Move or delete by ID] --> A{Grant covers affected parent bindings?}
     A -->|yes| E[Commit v4 at the next generation]

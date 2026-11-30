@@ -16,7 +16,7 @@ fn main = {
     assert recordmount archive == 0
   } else panic "fixture needs the archive"
   let variant = m.first - 7200
-  assert variant >= 0 && variant <= 3
+  assert variant >= 0 && variant <= 4
   var first = arr 168 byte
   assert recordread (fs.key 1) 0 first == 184 + "scope/item".len
   var wire = arr 236 byte
@@ -42,6 +42,13 @@ fn main = {
     store wire 216 (int 7000)
     store wire 224 (int 0)
     n = 232
+  }
+  if variant == 4 then {
+    store wire 192 (u64 1)
+    store wire 224 (int 0)
+    n = 232
+    store wire 112 (fs.blobs.CAPACITY - fs.blobs.HEADER + 1)
+    store wire 72 (sha256 wire[104..168])
   }
   assert recordstage n == 0
   assert recordwrite 0 wire[0..n] == 0

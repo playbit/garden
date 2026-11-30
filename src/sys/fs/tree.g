@@ -108,6 +108,13 @@ fn locate root int, path str -> int, int, int = {
   return -1, -1, 0
 }
 
+-- The archive carries one mount epoch and generation for an entire birth.
+-- Keep the epoch intact and identify each grouped member in the high word.
+-- All grouped tokens differ from the old unqualified publication token.
+fn birthrevision epoch std.fs.Epoch, generation int, ordinal int -> std.fs.Token = {
+  std.fs.Token { epoch, u64 (ordinal + 1) << 32 | u64 generation }
+}
+
 -- The permanent root predates generation one. Its initial revision
 -- survives remount and cannot equal a publication or the wildcard.
 fn infoat node int, generation int -> std.fs.FileInfo = {
@@ -117,7 +124,10 @@ fn infoat node int, generation int -> std.fs.FileInfo = {
   if head != 0 then return history[head - 1].info
   if n.copybirth != 0 then return copies.births[n.copybirth - 1]
   var info = std.fs.FileInfo { filesystem = filesystem, file = n.id }
-  if n.born != 0 then info.revision = history[n.born - 1].info.revision else {
+  if n.born != 0 then {
+    let leaf = ref history[n.born - 1].info
+    info.revision = birthrevision leaf.revision.epoch n.born (leaf.file - n.id)
+  } else {
     info.revision.epoch = try decode std.fs.Epoch filesystem
     info.revision.serial = 18446744073709551615
   }
@@ -156,6 +166,7 @@ fn apply parent int, path str, first int, saved ref Saved = {
       start = end + 1
       id = id + 1
     }
+    if id != first then saved.info.revision = birthrevision saved.info.revision.epoch (history.len + 1) 0
     if id >= nextid && first <= lastid then nextid = (if id < lastid then id else lastid) + 1
   }
   update node saved
