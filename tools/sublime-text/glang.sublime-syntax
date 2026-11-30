@@ -73,7 +73,8 @@ contexts:
         1: keyword.declaration.variable.glang
         2: entity.name.variable.glang
       push: global-def
-    - match: '\b(const)\s+({{upper}})'
+    # const KB int = 1000  const in_total int = 3: a unit's name may be lower
+    - match: '\b(const)\s+({{upper}}|{{lower}}{{wordend}})'
       captures:
         1: keyword.declaration.constant.glang
         2: entity.name.constant.glang
@@ -245,6 +246,10 @@ contexts:
       scope: storage.type.glang
     - match: '{{upper}}'
       scope: support.type.glang
+    # A namespace before a type's name, or in and a field's name, whole: no
+    # capital or digit in one begins a type's name or a number.
+    - match: '{{lower}}{{wordend}}'
+    - include: absolute
     - include: numbers
     # (fn T -> bool): the type of a parameter that receives a block
     - match: '\('
@@ -264,6 +269,12 @@ contexts:
     - match: ','
       scope: punctuation.separator.glang
     - include: types
+
+  # @std.scene.put, 5@ms: an "@" directly before a name, which is read from
+  # the root. No other "@" is a token.
+  absolute:
+    - match: '@(?=[A-Za-z`])'
+      scope: punctuation.accessor.glang
 
   ## Expressions and statements
 
@@ -355,9 +366,10 @@ contexts:
       captures:
         1: punctuation.accessor.glang
         2: variable.other.member.glang
-    - match: '\b{{upper}}'
+    # No \b: in _y and 12_ms the "_" alone is an error, and a word follows.
+    - match: '{{upper}}'
       scope: support.type.glang
-    - match: '\b{{lower}}{{wordend}}'
+    - match: '{{lower}}{{wordend}}'
       scope: variable.other.glang
 
   operators:
@@ -367,10 +379,14 @@ contexts:
       scope: punctuation.separator.result.glang
     - match: '\.\.'
       scope: keyword.operator.range.glang
+    - match: '<<|>>'
+      scope: keyword.operator.bitwise.glang
     - match: '==|!=|<=|>=|<|>'
       scope: keyword.operator.comparison.glang
     - match: '&&|\|\||!'
       scope: keyword.operator.logical.glang
+    - match: '[&^]'
+      scope: keyword.operator.bitwise.glang
     - match: '='
       scope: keyword.operator.assignment.glang
     - match: '[-+*/%]'
@@ -379,6 +395,9 @@ contexts:
       scope: punctuation.separator.variants.glang
 
   punctuation:
+    - include: absolute
+    - match: '#'
+      scope: punctuation.separator.tag.glang
     - match: ';'
       scope: punctuation.terminator.glang
     - match: ','
@@ -438,22 +457,23 @@ contexts:
 
   ## Literals
 
+  # No \b, as in words: in 1_9 a number follows the "_".
   numbers:
-    - match: '\b(0x)([0-9a-fA-F]+)(?![A-Za-z0-9])'
+    - match: '(0x)([0-9a-fA-F]+)(?![A-Za-z0-9])'
       scope: constant.numeric.integer.hexadecimal.glang
       captures:
         1: constant.numeric.base.glang
     # 0x, 0x12px, 12then: hex digits take no unit and a keyword is none, so
     # the whole run is one lexical error.
-    - match: '\b(?:0x(?:[A-Za-z0-9][A-Za-z0-9_]*)?|\d+(?:\.\d+)?{{keyword}}{{wordend}})'
+    - match: '(?:0x(?:[A-Za-z0-9][A-Za-z0-9_]*)?|\d+(?:\.\d+)?{{keyword}}{{wordend}})'
       scope: invalid.illegal.numeric.glang
     # 12ms, 2.5cm, 2in_total: any other word directly after a number is its
     # unit (docs/lang.md 2, "Units").
-    - match: '\b(\d+\.\d+)([A-Za-z][A-Za-z0-9_]*)?'
+    - match: '(\d+\.\d+)([A-Za-z][A-Za-z0-9_]*)?'
       captures:
         1: constant.numeric.float.decimal.glang
         2: constant.numeric.suffix.glang
-    - match: '\b(\d+)([A-Za-z][A-Za-z0-9_]*)?'
+    - match: '(\d+)([A-Za-z][A-Za-z0-9_]*)?'
       captures:
         1: constant.numeric.integer.decimal.glang
         2: constant.numeric.suffix.glang

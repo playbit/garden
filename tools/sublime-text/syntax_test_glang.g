@@ -77,6 +77,15 @@ fn filter xs view T, keep (fn T -> bool) -> buffer T;
 --                                 ^^^^ storage.type.primitive.glang
 --                                     ^ punctuation.section.parens.end.glang
 --                                          ^^^^^^ storage.type.glang
+fn put to @std.utf8.Text, n int -> @std.Width;
+--        ^ punctuation.accessor.glang
+--             ^^^^ meta.function.glang - constant.numeric
+--                  ^^^^ support.type.glang
+--                                 ^ punctuation.accessor.glang
+--                                      ^^^^^ support.type.glang
+type Span = rec fooBar buffer int, text view int in fooBar;
+--              ^^^^^^ variable.other.member.glang
+--                                                  ^^^^^^ meta.struct.glang - support.type
 fn same x, y = x == y;
 --      ^ variable.parameter.glang
 --         ^ variable.parameter.glang
@@ -143,6 +152,11 @@ global ring arr 4 byte align 8
 const HALF int = 2
 -- <- keyword.declaration.constant.glang
 --    ^^^^ entity.name.constant.glang
+const in_total int = 3
+-- <- keyword.declaration.constant.glang
+--    ^^^^^^^^ entity.name.constant.glang
+--             ^^^ meta.variable.glang storage.type.primitive.glang
+--                   ^ constant.numeric.integer.decimal.glang - meta.variable
 fn twice x int -> int = x * 2
 -- <- keyword.declaration.function.glang
 -- ^^^^^ entity.name.function.glang
@@ -221,7 +235,7 @@ fn main = {
 --              ^^ constant.numeric.suffix.glang
 --                   ^^ invalid.illegal.numeric.glang
 --                       ^^^^^^ variable.other.glang
---                              ^ invalid.illegal.character.glang
+--                              ^ keyword.operator.bitwise.glang
   x = 2in_total + 2.5cM * 7 - 12then - 0x12px + 1.5if;
 --    ^ constant.numeric.integer.decimal.glang
 --     ^^^^^^^^ constant.numeric.suffix.glang
@@ -235,6 +249,43 @@ fn main = {
 --^^^^^^ variable.other.glang
 --         ^^^^^^^ variable.other.glang
 --                  ^ invalid.illegal.character.glang
+--                   ^ variable.other.glang
+  x = 12_ms + 0x_Foo - 1_9;
+--    ^^ constant.numeric.integer.decimal.glang
+--      ^ invalid.illegal.character.glang
+--       ^^ variable.other.glang
+--            ^^ invalid.illegal.numeric.glang
+--              ^ invalid.illegal.character.glang
+--               ^^^ support.type.glang
+--                      ^ invalid.illegal.character.glang
+--                       ^ constant.numeric.integer.decimal.glang
+  x = 1_0x1F + 1_12then + 1_0x + 1_2.5;
+--      ^^ constant.numeric.integer.hexadecimal.glang constant.numeric.base.glang
+--        ^^ constant.numeric.integer.hexadecimal.glang
+--               ^^^^^^ invalid.illegal.numeric.glang
+--                          ^^ invalid.illegal.numeric.glang
+--                                 ^^^ constant.numeric.float.decimal.glang
+  x = 5@KB + @`use`;
+--     ^ punctuation.accessor.glang
+--      ^^ support.type.glang
+--           ^ punctuation.accessor.glang
+--            ^^^^^ variable.other.glang
+  x = @std.scene.put 5@ms; @ y; @1;
+--    ^ punctuation.accessor.glang
+--     ^^^ variable.other.glang
+--                   ^ constant.numeric.integer.decimal.glang
+--                    ^ punctuation.accessor.glang
+--                     ^^ variable.other.glang
+--                         ^ invalid.illegal.character.glang
+--                              ^ invalid.illegal.character.glang
+  x = a & b ^ c << 2 >> 1 <= 3 && d # 1;
+--      ^ keyword.operator.bitwise.glang
+--          ^ keyword.operator.bitwise.glang
+--              ^^ keyword.operator.bitwise.glang
+--                   ^^ keyword.operator.bitwise.glang
+--                        ^^ keyword.operator.comparison.glang
+--                             ^^ keyword.operator.logical.glang
+--                                  ^ punctuation.separator.tag.glang
   write "unterminated
 --      ^^^^^^^^^^^^^ string.quoted.double.glang invalid.illegal.unterminated-string.glang
 --                   ^ - invalid

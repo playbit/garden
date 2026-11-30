@@ -17,9 +17,12 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
 - **Words, literals and punctuation** follow `lang/lex.c` exactly: a number run
   into a keyword (`12then`), a hexadecimal one with no digits or run into
   letters (`0x`, `0x12px`), a string with no closing quote on its line and
-  any character that begins no token (a leading `_`, `&`, `@`) are marked
-  invalid, since the lexer refuses them. Any other word directly after a
-  decimal number is its unit (`12ms`).
+  any character that begins no token (a `_` outside a word, an `@` not
+  directly before a name) are marked invalid, since the lexer refuses them.
+  After the name in a definition's header, outside parentheses, no such
+  character is marked, and a number or a string only where the header's
+  rules read one. Any other word directly after a decimal number is its
+  unit (`12ms`).
 - **Type words** follow `lang/sys.c`: the primitives (`int byte float bool
   i8 ... f32 cell`) and `str`, and the type constructors (`arr buffer view
   slice ref link opt packed cap wchan rchan task`), also where they are
