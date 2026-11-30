@@ -28,7 +28,7 @@ For a subsystem change, go directly to the relevant series.
 |---|---|
 | Store and files | [Page I/O and write amplification](store-v3.md) · [Store limits](store-limits.md) · [Deletion](store-3c.md) · [Blob seal and pin](local-blobs.md) · [Offline file resolver](fs-offline-resolver.md) |
 | KV, trees and replication | [KV workloads](k1-step-4-numbers.md) · [Tree diff and merge](k2-step-4-numbers.md) · [Peer sync](k3-step-4-numbers.md) · [Replicator](k4-step-5-numbers.md) · [Snapshot costs](k6-snapshots.md) |
-| Cells and G | [Stack growth](stack-growth-costs.md) · [Coroutine buffers](coroutine-buffer-scope.md) · [Bound roots](lang-a8e-review.md) · [Capability loans](capability-loans.md) |
+| Cells and G | [C0 clone/drop pair](sv-c0-cap-pair.md) · [Stack growth](stack-growth-costs.md) · [Coroutine buffers](coroutine-buffer-scope.md) · [Bound roots](lang-a8e-review.md) · [Capability loans](capability-loans.md) |
 | Graphics | [GPU buffer transfers](m7-a2-wgpu.md) · [Presentation modes](surface-presentation.md) · [Home UI kit](home-kit.md) · [Changing text](changing-text.md) |
 | Networking and tools | [Native QUIC](quic-native.md) · [AP reconnect](ap-reconnect.md) · [Packaged compiler](bundled-compiler.md) · [Compiler tests](lang-test-full-form.md) |
 

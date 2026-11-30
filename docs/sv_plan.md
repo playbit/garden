@@ -201,9 +201,9 @@ the recipes.
 
 The order is A0, A1, then C0, then A2, A3 and A4. A1 is the smallest.
 A2 has the most value for its size, since it is where a cell's bytes
-are parsed. C0 comes early because its answer decides how the Lean is
-made: by hand as A6 says, or by the compiler (C1). No part of A6 is
-written before it.
+are parsed. The C0 hand translation identified the subset a Lean emitter
+would need. Building that emitter (C1) still depends on a decision to
+port the core.
 
 | Assignment (one owner per row) | Owns | State |
 |---|---|---|
@@ -211,7 +211,7 @@ written before it.
 | The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | merged in [#337](https://github.com/rsms/garden/pull/337) and [#338](https://github.com/rsms/garden/pull/338) |
 | B1's note | B1's section of this file | done, rsms/garden#339 |
 | B1, built | `struct sys_cell_start`, the open by label, `op_cell_start` and `sv_cell_start`, init's `cell_start`, B1's tests | starter-supplied grants and writer exclusion by object built; 13,295 cell-reachable lines |
-| The capability table in G (C0) | a namespace under `src/tests/`, the hand translation, the trial's write-up | A1 merged. C0 is next in the planned order. |
+| The capability table in G (C0) | G replay, hand translation, measurements and findings | Complete. [Results and reproduction](#c0-a-trial-of-the-capability-table-in-g) · [Reviewed experiment](https://github.com/rsms/garden/pull/363) |
 | The ring as bytes (A2) | the ring's ops in `cell.c`, their part of `sv/test/` | A1 merged. A2 shares `cell.c` with B1. |
 
 ## Track B: what leaves `sv`
@@ -345,22 +345,58 @@ no thread of its own, so it is the part G can hold first. The Lean model
 and the op streams do not know which language the core is in. A G core
 is accepted when it answers the streams as the C core and the model do.
 
-**C0. A trial: the capability table in G.** After A1. The table's ops as
-a G namespace, run in a cell, replaying the seeded streams of A1's test
-and printing a hash of its answers to compare with the C core's. It
-measures a clone and its drop against today's 83 ns
-(docs/measurements/cap-table-growth.md). It also tries a bounded
-checker, CBMC, on the C the compiler emits for it: emitted C has no
-undefined behaviour by construction, so what such a checker can show is
-that no trap and no `assert` is reachable within its bounds, which is
-the property the last item above asks for. The data stacks' fixed
-addresses and the runtime's calls need stand-ins for it, and the trial
-says whether that is practical. Last, the table's G is translated to
-Lean by hand, definition for definition, to see what C1's output would
-look like and whether A6's theorems can be proved of it. What the trial
-finds missing goes to docs/lang_proposals.md.
+### C0. A trial of the capability table in G
 
-**C1. Lean from G.** A second emitter in `lang/`, beside the one for C:
+The G cell matched the C harness on all 4,096 operation results and all
+four A1 seed hashes. The [measurement entry](measurements/sv-c0-cap-pair.md)
+records six alternating pairs of boots. The G timer covers local table
+and object operations. The C timer includes a ring submission for each
+operation and one doorbell per 500 clone/drop pairs.
+
+CBMC 6.11.0 checked the emitted C for one clone or move, followed on
+success by lookup and drop. All four cases passed for every rights-mask
+byte, including same-table moves and a destination at generation wrap.
+A broader check of one arbitrary four-byte operation from a populated
+fixture reached its 120 CPU-second limit without a verdict.
+
+The hand translation covered all nine G table functions. Lean 4.36.0
+checked rights and slot counts on that model.
+For a successful clone or move, the child’s rights are a subset of the
+source’s. A clone adds one slot for its object and uses one free slot.
+A move preserves every object’s slot count and the total free count,
+including when both handles belong to the same table. These proofs cover
+tables of 384 slots. Counts for queued capabilities, free-list integrity
+across restart and growth, general trap freedom and equivalence with
+the emitted C remain open.
+
+**Implication for C1.** A move installs its child before removing its
+source. When both indices refer to the same table, removal must read the
+table produced by installation. A Lean emitter for this subset can return
+the updated array for the whole borrowed view and represent a trap
+separately from an operation’s normal refusal. The other constructs needed
+here were records, fixed arrays, checked arithmetic and indexing, early
+returns and bounded loops. Links, retargeting references, growable
+buffers and coroutines fell outside the table subset. If a port is
+approved, this subset gives C1 a first target. [Language proposals](lang_proposals.md#10-explicit-modular-multiplication-for-hash-functions)
+
+**Reproduction.** The runnable cells, CBMC harness and pinned Lean model
+are in the [reviewed commit `4e7221f0`](https://github.com/rsms/garden/commit/4e7221f04e270b92002503a09aba0cb4f3e68591)
+from [PR #363](https://github.com/rsms/garden/pull/363). In a separate Garden checkout:
+
+```sh
+git fetch origin refs/pull/363/head
+git switch --detach 4e7221f04e270b92002503a09aba0cb4f3e68591
+gmake
+sv/test/c0/compare.sh
+```
+
+For the optional proof and bounded checks, run `sv/spec/c0/prove.sh` and
+`sv/test/c0/cbmc.sh table` in that checkout. The [trial write-up](https://github.com/rsms/garden/blob/4e7221f04e270b92002503a09aba0cb4f3e68591/docs/sv-c0.md)
+gives the four hashes, checker assumptions and time-limited command.
+
+### C1. Lean from G
+
+A second emitter in `lang/`, beside the one for C:
 the checked program as Lean definitions, a trap as an error value. With
 it the model of what the code does is not written by hand and cannot
 fall behind: a change to the core changes the Lean, and a theorem the
@@ -387,7 +423,9 @@ functions.
   these the core uses, and the emitter covers that subset and refuses
   the rest.
 
-**C2. Init in G, and checked.** `apps/init.c` is 3,611 lines of C and
+### C2. Init in G, and checked
+
+`apps/init.c` is 3,611 lines of C and
 holds every root capability, and with B1 it decides which data a cell
 gets. It is one single-threaded cell, which is what G is for. G cannot
 start a cell yet: `lang/sys.c` has no System capability, so
@@ -412,8 +450,8 @@ Decided on 2026-11-29:
 Open:
 
 1. **Lean for the rules, and no checker of today's C.** Recommended, and
-   what this plan assumes. A bounded checker is tried once, in C0, on
-   the C that G emits.
+   what this plan assumes. C0 tried a bounded checker on the C emitted
+   by the G compiler.
 2. **The Lean model in the tree**, maintained, where Playbit's practice
    elsewhere is a proof made on demand and kept out of the repository.
 3. **Where the occasional runs happen.** A nightly run on the test Mac is the
