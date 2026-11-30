@@ -143,6 +143,11 @@ following definition and trailing comments belong to the text.
 
 **Canonical form.** The short form uses the shortest name that resolves to
 the same definition with the same locals in scope, including `@` when needed.
+After the number `0`, where that name would begin with `x` and read as a
+hexadecimal number, it writes the full name, `0@my.xb`, which a `use` can
+shorten when the name it binds does not begin with `x`. A definition in which
+no name would join its number that way is rendered as if there were no such
+rule, so the rule does not change its `use` directives.
 The full form qualifies every reference to a definition with `@` and its full
 name and omits the directives. The short renderer considers repeated
 namespace prefixes in the smallest block containing their references.
@@ -449,12 +454,15 @@ and no top-level namespace can have a lower-case unit's name (`E028`).
   and no local hides it. A nearer definition of the same name does: write
   `5@ms` for the root's. It may be qualified or absolute, as in `2len.cm`
   and `5@ms`. The qualifier may be a name that `use` bound; a unit of one
-  word is never such a name. It must name a constant of a number (`E010`). A hexadecimal
-  literal takes no unit (`E002`), and neither does a count, an enum tag or
-  an alignment. A constant with a lower-case name can be named only this
-  way (`E008`), and hides nothing anywhere else: with the prelude's unit
-  `byte` in sight, `byte` is still the type and the conversion, and a
-  function `m` of an outer namespace is still called under a unit `m`.
+  word is never such a name. `0x` always begins a hexadecimal literal, so
+  after `0` a unit whose first word begins with `x` needs an `@` or another
+  word before it: `0@my.xb` or `0my.xb`. It must name a constant of a
+  number (`E010`). A hexadecimal literal takes no unit (`E002`), and
+  neither does a count, an enum tag or an alignment. A constant with a
+  lower-case name can be named only this way (`E008`), and hides nothing
+  anywhere else: with the prelude's unit `byte` in sight, `byte` is still
+  the type and the conversion, and a function `m` of an outer namespace is
+  still called under a unit `m`.
 - **Value.** A unit of an integer type multiplies exactly in decimal. With
   `Length` counting nanometres, `2.54cm` is 25,400,000. A product that is not
   whole, such as `46.2px`, or that exceeds the type is `E010`. So is a

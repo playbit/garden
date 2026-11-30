@@ -18,7 +18,8 @@
  * "Namespaces and files"). As written, for a text alone. Short, for a file
  * of the tree: the fewest words of the definition's namespace that still
  * resolve to it from here, which lang/resolve.c counted, or the full name
- * where no such form reads back as the definition. Full: "@" and
+ * where no such form reads back as the definition, or where that form
+ * would join the number before it (joins_number). Full: "@" and
  * every word from the root, "@scene.put", a root definition's being
  * "@name": what the source graph stores and the text hash is over
  * (lang/hash.c), so that what a definition means does not depend on what
@@ -103,11 +104,13 @@ struct fmt {
     uint32_t           line_quotes; /* editable identifier delimiters emitted on this line */
     enum fmt_form      form;
     int                own; /* the definition being rendered is a move's: its own name is renamed */
-    int                multi; /* the flat rendering under way holds a list of two items or more */
-    uint32_t           width; /* the columns a line is to fit, COLUMNS for the canonical form */
-    int                fit;   /* a width was asked for: lists and expressions break to fit it */
-    uint32_t           tail;  /* fitting: the columns that follow the expression rendered on its */
-                              /* line, " then" after a condition, " &&" after a left operand */
+    int                multi;  /* the flat rendering under way holds a list of two items or more */
+    uint32_t           width;  /* the columns a line is to fit, COLUMNS for the canonical form */
+    int                fit;    /* a width was asked for: lists and expressions break to fit it */
+    int                apart;  /* a name that would join the number before it is kept apart */
+    int                joined; /* without apart: one was not (fmt_code) */
+    uint32_t           tail;   /* fitting: the columns that follow the expression rendered on its */
+                               /* line, " then" after a condition, " &&" after a left operand */
 };
 
 /* A place in the rendering to come back to: where u->out ended and where
@@ -173,8 +176,30 @@ static void put_namespace(struct fmt* f, uint32_t ns, uint8_t words) {
     }
 }
 
+/* Whether the name at tok, written after words words of ns, would be read
+ * as one with the number before it: after the number 0, a first word that
+ * begins with x makes a hexadecimal number (lang/lex.c lex_number). Only a
+ * unit stands directly after a number. */
+static int joins_number(const struct fmt* f, uint32_t tok, uint32_t ns, uint8_t words) {
+    const struct unit* u = f->u;
+    const char*        first = u->src + u->toks[tok].off;
+    if (!u->toks[tok].zero || words == REF_KEEP_FULL) {
+        return 0;
+    }
+    /* Bound: NS_DEPTH_MAX words. */
+    for (uint8_t k = 0; k < words; k++) {
+        first = u->paths + u->nss[ns].name;
+        ns = u->nss[ns].parent;
+    }
+    return first[0] == 'x';
+}
+
 /* A dotted path, as written when unresolved, or by its resolved parent
- * namespace and the number of prefix words needed here. */
+ * namespace and the number of prefix words needed here. With f->apart, one
+ * that would join the number before it is the full name, whose "@" keeps
+ * them apart, or begins with an alias that does not join it. The rule is
+ * here and not in the resolver's count, which a use that the projection
+ * adds takes its path from: no number stands before that. */
 static void put_path(struct fmt* f, uint32_t tok, uint32_t qual, uint32_t ns, uint8_t keep) {
     const struct unit* u = f->u;
     if (ns == 0) {
@@ -195,15 +220,21 @@ static void put_path(struct fmt* f, uint32_t tok, uint32_t qual, uint32_t ns, ui
         return;
     }
     uint8_t words = f->form == FMT_SHORT ? keep : REF_KEEP_FULL;
+    if (f->apart && joins_number(f, tok, ns, words)) {
+        words = REF_KEEP_FULL;
+    }
     if (f->projection) {
         uint32_t parent = ns;
         for (uint8_t k = 1; parent > NS_ROOT && k < words; k++) {
-            if (f->projection->alias[parent].active) {
+            if (f->projection->alias[parent].active && !(f->apart && joins_number(f, tok, ns, k))) {
                 words = k;
                 break;
             }
             parent = u->nss[parent].parent;
         }
+    }
+    if (joins_number(f, tok, ns, words)) {
+        f->joined = 1;
     }
     put_namespace(f, ns, words);
     if (ns > NS_ROOT && words)
@@ -1276,6 +1307,31 @@ static void choose_aliases(struct fmt* f, uint32_t n) {
     }
 }
 
+/* A fn, global or const, with the aliases chosen for its short form. */
+static void render_aliased(struct fmt* f, uint32_t n) {
+    if (f->form == FMT_SHORT)
+        choose_aliases(f, n);
+    render_body(f, at(f, n));
+    f->projection = NULL;
+}
+
+/* A fn, global or const, rendered again with f->apart when a name in it
+ * joined the number before it. The choice of aliases goes by the sizes of
+ * trial renderings, and f->apart changes them, also for a name that an
+ * alias tried later keeps apart. A definition that does not need it is so
+ * what it would be without it, its aliases with it. */
+static void fmt_code(struct fmt* f, uint32_t n) {
+    struct place start = here(f);
+    f->apart = 0;
+    f->joined = 0;
+    render_aliased(f, n);
+    f->apart = 1;
+    if (f->joined) {
+        back(f, start);
+        render_aliased(f, n);
+    }
+}
+
 static void fmt_def(struct fmt* f, uint32_t n) {
     const struct node* d = at(f, n);
     f->own = f->form == FMT_STORED && f->u->rename_name != NULL && n == f->u->rename_node;
@@ -1293,12 +1349,7 @@ static void fmt_def(struct fmt* f, uint32_t n) {
             break;
         case N_PERSIST:  fmt_persist(f, d, NULL); break;
         case N_RESOURCE: fmt_resource(f, d, NULL); break;
-        default:
-            if (f->form == FMT_SHORT)
-                choose_aliases(f, n);
-            render_body(f, d);
-            f->projection = NULL;
-            break;
+        default:         fmt_code(f, n); break;
     }
     newline(f, 0);
 }
@@ -1314,6 +1365,8 @@ static void fmt_begin(struct fmt* f, struct unit* u, enum fmt_form form) {
     f->width = COLUMNS;
     f->fit = 0;
     f->tail = 0;
+    f->apart = 1;
+    f->joined = 0;
     u->out_len = 0;
     u->out_overflow = 0;
 }
@@ -1540,6 +1593,8 @@ static void fmt_more(struct fmt* f, struct unit* u) {
     f->width = COLUMNS;
     f->fit = 0;
     f->tail = 0;
+    f->apart = 1;
+    f->joined = 0;
 }
 
 void fmt_free(struct unit* u, uint32_t e) {

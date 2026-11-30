@@ -208,7 +208,8 @@ struct unit {
      * where the resolver has not been. ref_ns: per reference node, the
      * namespace of the definition it refers to when no local hides it, 0
      * otherwise. ref_keep: how many words of that namespace the short form
-     * writes before the name (docs/lang.md 2). tok_local: per name token
+     * writes before the name (docs/lang.md 2), which an alias or the
+     * number before a unit can change (lang/fmt.c). tok_local: per name token
      * that is a local's, the position of its binding among the bindings
      * in scope there, from 1; 0 for a name that is no local's. */
     uint32_t* tok_def;

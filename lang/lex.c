@@ -265,6 +265,7 @@ uint32_t lex(
         t->kind = T_EOF;
         t->qual = 0;
         t->full = 0;
+        t->zero = 0;
         char c = i < len ? src[i] : 0;
         char next = i + 1 < len ? src[i + 1] : 0;
         int  comment = c == '-' && next == '-';

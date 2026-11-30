@@ -207,12 +207,14 @@ flowchart LR
   One that names nothing is `E007 Unresolved`, as a qualified name of
   nothing is. So a text may mix the two forms, which is how a stored
   definition and a text just put are read together (section 4). The
-  short form writes an `@` in two cases only, and the formatter
+  short form writes an `@` in three cases only, and the formatter
   shortens every other: where nothing shorter reads back as the
   definition, a root definition under a local or a nearer definition
-  of its name, a namespace whose first word something nearer has; and
-  where the name is of nothing, a reference to a definition that was
-  deleted, which stays what it was until someone mends it.
+  of its name, a namespace whose first word something nearer has;
+  where a unit's name after the number `0` would begin with `x`, and
+  `0x` a hexadecimal number; and where the name is of nothing, a
+  reference to a definition that was deleted, which stays what it was
+  until someone mends it.
 - **A bare name is read by the rule every time.** What the full form
   writes bare, a local, a field, a builtin, a type variable and a name
   that names nothing, has no stored meaning beyond its text. So a

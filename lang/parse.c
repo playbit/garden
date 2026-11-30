@@ -1029,7 +1029,9 @@ static uint32_t parse_unit(struct parser* p, uint32_t lit) {
                      && (kind_at(p, after) == T_LOWER || kind_at(p, after) == T_UPPER)
                      && adjacent(p, w + 1, after);
         if (!more) {
+            const struct tok* number = &p->u->toks[lit];
             p->u->toks[w].qual = head != 0;
+            p->u->toks[w].zero = number->len == 1 && p->u->src[number->off] == '0';
             uint32_t n = leaf(p, N_NAME);
             if (n != 0) {
                 p->u->nodes[n].a = head;

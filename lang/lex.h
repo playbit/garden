@@ -106,6 +106,7 @@ struct tok {
                       (set by the parser and by lang/resolve.c) */
     uint8_t full;  /* the first word after an "@": the name it begins is a full
                       name, read from the root (set by the parser) */
+    uint8_t zero;  /* the name of a unit of the number 0 (set by the parser) */
 };
 
 /* Token and text budgets are independent; dense units can exhaust tokens first. */

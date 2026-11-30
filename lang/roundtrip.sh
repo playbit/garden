@@ -129,6 +129,18 @@ graph a.store export uses "$OUT/short"
 graph a.store import uses "$OUT/short" >/dev/null
 [ "$(graph a.store hash uses app.branch)" = "$before" ] || fail "branch binding captured on reimport"
 
+# A unit of the number 0 keeps its value where its shortest name would make
+# the two a hexadecimal number: committed, exported and imported again.
+zero=lang/test/tree_unitzero
+graph zero.store open main zero >/dev/null
+root=$(graph zero.store import zero "$zero")
+hash=$(graph zero.store hash zero my.bare)
+graph zero.store commit zero "the import of $zero" >/dev/null
+graph zero.store export main "$OUT/zero"
+graph zero.store open main again >/dev/null
+[ "$(graph zero.store import again "$OUT/zero")" = "$root" ] || fail "a unit of 0 changed the root"
+[ "$(graph zero.store hash again my.bare)" = "$hash" ] || fail "a unit of 0 changed the hashes"
+
 # The full spelling of a pre-keyword identifier survives a stored read and a
 # mixed edit in its namespace. The export is legal input with the same root.
 echo 'fn `use` `use` int -> int = `use`' | graph a.store put uses old >/dev/null
