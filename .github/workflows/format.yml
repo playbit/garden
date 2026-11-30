@@ -2,11 +2,11 @@ name: Format
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
     paths: &format_paths
       - '**/*.c'
       - '**/*.h'
-      - 'src/**/*.g'
+      - '**/*.g'
       - '!docs/**'
       - '!_build/**'
       - '!**/vendor/**'
