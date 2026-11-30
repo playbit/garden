@@ -230,13 +230,14 @@ are parsed. C0 comes early because its answer decides how the Lean is
 made: by hand as A6 says, or by the compiler (C1). No part of A6 is
 written before it.
 
-| Assignment (one owner per row) | Owns | Starts when |
+| Assignment (one owner per row) | Owns | State |
 |---|---|---|
-| The count (A0) | the tool under `tools/`, its target, the numbers in this file | now |
-| The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | now |
-| B1's note | B1's section of this file and a draft PR's description, no code | now |
-| The capability table in G (C0) | a namespace under `src/tests/`, the hand translation, the trial's write-up | A1 is merged |
-| The ring as bytes (A2) | the ring's ops in `cell.c`, their part of `sv/test/` | A1 is merged |
+| The count (A0) | the tool under `tools/`, its target, the numbers in this file | done, rsms/garden#335 |
+| The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | in review, rsms/garden#337 and rsms/garden#338 |
+| B1's note | B1's section of this file | done, rsms/garden#339 |
+| B1, built | `struct sys_cell_start`, the open by label, `op_cell_start` and `sv_cell_start`, init's `cell_start`, B1's tests | can start |
+| The capability table in G (C0) | a namespace under `src/tests/`, the hand translation, the trial's write-up | starts when A1 is merged |
+| The ring as bytes (A2) | the ring's ops in `cell.c`, their part of `sv/test/` | starts when A1 is merged; shares `cell.c` with B1 |
 
 ## Track B: what leaves `sv`
 
@@ -255,7 +256,8 @@ or creates a heap and default store from the start label. Have init
 supply a Space handle for each. A start with a different label and the
 same grants gets the same data. A start with the
 same label and different grants gets the other data. Land this in
-`apps/init.c` first, after human review. Its `cell_start` is already the
+`apps/init.c` first. Its ABI was approved for implementation on
+2026-11-29. Init's `cell_start` is already the
 common call for the boot line, starts by hash and desktop restarts. C2
 can port that one policy and run the same acceptance tests. Waiting for
 C2 would also put G's System capability and start/stop surface on B1's
@@ -503,8 +505,8 @@ the bare recipes. Use a disk populated on the old build for the reboot.
 | `tests/fs-local.py:staged_roots`, `tests/store-services.py` | Stage and boot from the cache, replace a role by hash, and check the role's data, pins and fallback on the old disk. Interrupt a first acquisition and exhaust room before a start. Reopen and check that no rejected label took a durable record. |
 
 **B2. The clipboard to its cell.** `clipboard.c` keeps device framing
-and each session's rights, 389 lines. `sys.clipboard` exists. `sv` would
-keep a port and the cell the rest.
+and each session's rights, 389 lines of which a cell reaches 207.
+`sys.clipboard` exists. `sv` would keep a port and the cell the rest.
 
 **B3. Test facilities.** The frame dump (`png.c` and the hashes in
 `display.c`) can be a cell that reads frames through `INSPECT`, which
@@ -515,10 +517,12 @@ is justified only when both use it.
 
 **B4. The store: a gate, not a step.** The store and the spaces are
 5,225 of the cell-reachable lines at `ad29d046`, so `sv` cannot become
-small while it holds them. Track A makes a core of about 9,000 lines
-checkable, the spaces' mechanism in it. It does not make `sv` small:
-with B1 to B3 done `sv` and `lib/ostore.c` are still near 23,000.
-The store is not moved in this plan:
+small while it holds them. Track A puts under test the files that hold
+7,421 of the reachable lines: `cap`, `cell`, `space`, `room` and the
+task's. It does not make `sv` small. B1 moves a choice and books no
+lines until it is built and counted, B2's file has 207 reachable lines
+and B3's two have 111, so with B1 to B3 done about 12,800 lines are
+still reachable. The store is not moved in this plan:
 
 - `sv` reads the boot space out of the store to find init, before any
   cell runs.
@@ -536,8 +540,8 @@ the store cell says.
 
 **B5. The small devices stay.** The ports, UDP, time, input, the
 display's tick and the GPU ring's set-up are about 2,000 lines of which
-a cell's bytes reach little, and each needs a host call a confined cell
-cannot make. The count by device is available from `gmake sv-reachable`.
+a cell's bytes reach about 530, and each needs a host call a confined
+cell cannot make. The count by device is available from `gmake sv-reachable`.
 
 ## Track C: the core in G
 
@@ -633,8 +637,9 @@ Decided on 2026-11-29:
   optional.
 - The invariant test runs in `gmake` and gates `sv`'s link.
 - G is the destination, for `sv` and for init.
-- B1's direction: the starter decides which data a cell gets. Its ABI
-  still gets a note and a review.
+- B1: the starter decides which data a cell gets. It lands in
+  `apps/init.c` first and is ported with init (C2), and its ABI, as B1
+  writes it, is approved for implementation.
 
 Open:
 
@@ -645,9 +650,7 @@ Open:
    elsewhere is a proof made on demand and kept out of the repository.
 3. **Where the occasional runs happen.** A nightly run on the test Mac is the
    obvious place for the fuzzer, with the corpus kept under `_build/`.
-4. **Whether B1 waits for init in G** (C2) or lands in `apps/init.c`
-   first and is ported with it.
-5. **Its place in docs/project.md section 6**, and its name.
+4. **Its place in docs/project.md section 6**, and its name.
 
 ## Not in this plan
 
