@@ -429,9 +429,9 @@ this purpose.
 
 A named child's table uses the existing `garden spawned table\0` hash
 of the word followed by its parent's 16-byte key. For a direct parent
-use `spawn_root`, for a named parent its table id. The durable owner is
-the spawner's store. Check that owner on a hit as well as on creation,
-so choosing a key cannot grant an unrelated table. Keep the live-table
+use `spawn_root`, for a named parent its table id. Create the table
+under the spawner's store. On a hit require that owner, with the one
+case below for disks written before owners existed. Keep the live-table
 BUSY check and the ban on a word from an unnamed parent. For a separate
 program, retain enrollment, boot-type and endpoint checks. Its internal
 label is `#` followed by the hex SHA-256 of the child's table key and
@@ -441,6 +441,32 @@ heap when named, otherwise the spawner's store does. Its own default
 store, when used, belongs to that heap. Check these owners on hits too. A requested
 namespace binding is still a separate snapshot-only capability.
 [Spawn and program authority](mailbox.md#6-spawn-and-the-cell-object)
+
+**Named tables on early version 3 disks.** Named spawns in `55bcfd87`
+already kept data under these table ids. Their records have owner zero.
+Store step 3b added owners on creation and continued opening these
+records in place. A disk that has since reached version 4 or 5 can
+still hold one. [Version 3 compatibility](store.md)
+
+For an ownerless hit at a named table id, require the original chain.
+When `sv` opens the default store by label, it knows both the store
+object and the `garden table root` key for that label. Keep that key
+with the live store object. Bootstrap establishes the same pair for
+the original store, including on a bare fork. A direct start qualifies
+for the old chain when its supplied store has that key and its
+`spawn_root` equals it. A move of the grant preserves the association.
+An id-based open supplies no evidence of the label.
+A named child of a qualifying parent continues the chain at the table
+id derived from its word. Keep this fact with the admitted identities
+for descendants. An unrelated store with a chosen key cannot establish
+the chain, even by first creating a table.
+
+On that chain a born, ownerless, non-private table at the derived id
+can be reopened in place. Keep its id, contents and zero owner. Apply
+the usual live-table and replicator exclusions. An ownerless named-table
+hit outside this rule returns `SYS_E_INVALID`. Program heaps and program
+default stores were introduced after 3b and always require their
+recorded owner.
 
 A starter may supply a store made by `SPACE_CREATE` before a commit
 has given it birth. `CELL_START` moves the grant and leaves that record
@@ -461,9 +487,10 @@ It also loses the by-name room and busy probes (`start_room`,
 `space_boot_busy` and the name lookup in `space_boot_fresh`).
 `space_heap` and `space_default_store` still serve the bare and first-cell
 boots. The System open also keeps `boot_space_id` and `derived_id` in
-`sv` to enforce the two permitted salts. The shared lookup, creation
-and room helpers still serve bootstrap or spawn, and `snapshot_id`
-still calls `derived_id`.
+`sv` to enforce the two permitted lookup salts. On a default-store open
+it also derives the table root key for pre-3b named tables. The shared
+lookup, creation and room helpers still serve bootstrap or spawn, and
+`snapshot_id` still calls `derived_id`.
 `spawn_name`, `spawn_check`, `table_live`,
 `program_heap_name`, `sv_cell_spawn`, `spawn_spaces`, `space_table_id`,
 `space_table_objects` and `space_spawn` stay. `start_memory` prices the
@@ -511,6 +538,7 @@ the bare recipes. Use a disk populated on the old build for the reboot.
 | `tests/proggrant`, `tests.progspawn` | Retain the SEND-only endpoint, the child's heap opened through its table, and refusals for missing bindings, unknown code and wrong boot type. Exercise a mismatched owner at a pre-existing child id. |
 | `tests/spawnbinding`, `tests.snaproots` | Bind the parent's actual store when its printed label names other data. Keep the parent's WRITE and the child's pinned, snapshot-only read, including the refusal of live map, grow, commit and clone. |
 | `tests.spawncount`, `tests.counter` | Reopen the nested named tables and counter under old ids. Keep live-name BUSY and reuse after exit. Try two printed labels for one store, and identical printed paths for different table chains. Check a queued WRITE, a READ clone, a flagged and an unflagged start. |
+| Named tables created before store step 3b | Populate a version 3 disk with the pre-owner supervisor. Reboot through init and bare on separate copies. Reopen the original named and nested tables and check their ids, bytes and zero owners. Change only the printed label and repeat. With an unrelated store and the old key, refuse the ownerless hit and keep the caller's attachments. |
 | `tests/counter`, `tests/kvsync`, `tests/hello`, G schema-change recipe | Fork and then reboot the original, compare two RAM-snapshot boots, and exercise discard with a changed root type on both the bare and loaded paths. |
 | `tests/desktop/recovery.py` and its `contention.c`, `tests/journal` | Keep the replicator's writable heap across restart, see BUSY then recovery. Repeat for the store and with a watch alone. Releasing a partly acquired pair must let the replicator proceed. |
 | `tests/fs-local.py:staged_roots`, `tests/store-services.py` | Stage and boot from the cache, replace a role by hash, and check the role's data, pins and fallback on the old disk. Interrupt a first acquisition and exhaust room before a start. Reopen and check that no rejected label took a durable record. |
