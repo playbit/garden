@@ -217,6 +217,65 @@ end, since one session at a time is the rule.
   (docs/store.md), which every cell's boot info carries and the replica id
   mixes in. No new op.
 
+### Paired filesystem inventory
+
+The explicit filesystem test link carries one pull in each configured
+direction. Init gives the transport the peer port and a session on the
+filesystem owner. Only the owner holds the private archive. The owner fixes
+the inventory at the start of each direction and offers v7 records from
+the granted subtree and author epoch. Both sides use
+a volatile KVT with key `SHA256("GRDNFSI1" || filesystem[16] || epoch[16] ||
+scope_le64)`. Each leaf key is the big-endian uint64 author sequence followed
+by SHA-256 of the complete namespace record. Its fixed tag is `GRDNFIL7`.
+A local `GRDNFSP7` editor save uses the namespace tag for hashing and transfer.
+The author's archive retains its original record and request-owned pin state.
+Each leaf has clock 1 and an empty value.
+Distinct contents at one sequence produce separate keys so the owner can
+detect an identity conflict. The puller collects the missing keys in sequence
+order. Every dependency outside this inventory must already be installed,
+including earlier edits under a different grant in the same author epoch.
+
+A new transport sends raw byte 253 (restart) followed by its 16-byte local
+mount epoch, each byte encoded as two nibbles, high first. Its peer answers
+with raw byte 254 (ready), its own epoch and the requester's epoch in the same
+encoding. The connecting transport discards stale bytes until a ready echoes
+its own epoch. It then answers with a ready for the responder's epoch, so
+two newly booted ends can finish even if one initial restart was lost.
+
+During transfer a restart interrupts any partial read. The survivor answers
+ready, discards its volatile comparison and staged bytes, selects the first
+grant and rebuilds the inventory from its committed archive. It skips surplus
+ready messages. All ordinary data bytes 253 through 255 are encoded as 255
+followed by 0 through 2 respectively. A new control takes precedence over
+a truncated escape or control. The host forwards this stream transparently.
+
+After KVTS BYE the puller requests each missing 40-byte key. The sender
+looks it up in its scoped inventory, sends the uint32 little-endian record
+length, and streams at most 1,024 bytes per piece. Byte `A` admits the next
+piece. For the final piece, `A` acknowledges durable publication and `N`
+reports refusal. A zero key ends the pull and `E` confirms the end. For a two-way pairing,
+the transports then reverse roles and compare the return grant's inventory.
+A fresh pull reconstructs its inventory from committed archive records.
+Body availability and upload queues have their own lifetimes.
+
+```mermaid
+sequenceDiagram
+    participant S as Sender filesystem
+    participant T as Paired transports
+    participant R as Recipient filesystem
+    S->>T: Scoped inventory
+    R->>T: Installed inventory
+    T->>T: KVTS collect missing immutable keys
+    T->>S: Fetch missing group
+    S->>T: Complete v7 record in pieces
+    T->>R: Stage record and verify identity
+    R->>R: Check grant and causal base, resolve, commit, install indexes
+    R->>T: Publication complete
+    Note over T: If the recipient reboots here, restart from committed inventories
+    Note over T: Otherwise the final ACK reaches the sender
+    Note over S,R: Reverse roles for the return grant
+```
+
 ## 6) Programs
 
 - **`lib/test/kvts_test.c`**: two stores in one process with a tree of the

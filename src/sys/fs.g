@@ -740,14 +740,11 @@ fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool
   }
 }
 
-fn sessions m ref Mount, admission std.fs.Status = {
-  use std.fs
-  var mounted = admission
-  if mounted == fs.Ok && !projection.check () then mounted = fs.Damaged
-  if mounted != fs.Ok then print "fs: archive unavailable\n"
+fn sessions m ref Mount, mounted std.fs.Status = {
+  if mounted != std.fs.Ok then print "fs: archive unavailable\n"
   var table = Sessions { }
   let notify, retired = channel int 8
-  let _, idle = channel fs.Attach
+  let _, idle = channel std.fs.Attach
   var source = idle
   if let root = m.source then {
     source = root
@@ -764,19 +761,31 @@ fn sessions m ref Mount, admission std.fs.Status = {
   }
 }
 
-fn run m ref Mount, admission std.fs.Status = {
+fn restore m ref Mount, admission std.fs.Status -> std.fs.Status = {
   initialize m
-  let mounted = if admission == std.fs.Ok then archive.restore GENERATIONS else admission
+  if admission != std.fs.Ok then return admission
+  let mounted = archive.restore GENERATIONS
+  if mounted == std.fs.Ok && !projection.check () then return std.fs.Damaged
+  mounted
+}
+
+fn run m ref Mount, admission std.fs.Status = {
+  let mounted = restore m admission
   sessions m mounted
+}
+
+fn mount m ref Mount -> std.fs.Status = {
+  var admission = status (blobs.failure m.error)
+  if let storage = m.archive then {
+    let r = recordmount storage
+    admission = if r == 0 then std.fs.Ok else status (blobs.failure r)
+  }
+  restore m admission
 }
 
 fn main = {
   let _, boot = endpoint Mount
   var m = try recv boot
-  var mounted = status (blobs.failure m.error)
-  if let storage = m.archive then {
-    let r = recordmount storage
-    mounted = if r == 0 then std.fs.Ok else status (blobs.failure r)
-  }
-  run m mounted
+  let mounted = mount (ref m)
+  sessions m mounted
 }

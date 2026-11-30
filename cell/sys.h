@@ -1116,6 +1116,7 @@
           public assets alone) and the private channel for renewing                             \
           that grant. */
 #define SYS_BOOT_SYSTEM_ASSETS 23 /* immutable public asset catalog, code is the byte length */
+#define SYS_BOOT_FS_PEER       24 /* path: NUL-terminated paired test grants, validated by init */
 #define SYS_BOOT_FS_PAYLOAD    21 /* restrict fsclient to this hex descriptor ID */
 #define SYS_BOOT_CLIPBOARD     18 /* untagged capability for init, when a host offers a clipboard */
 #define SYS_BOOT_GPU_CELL      17

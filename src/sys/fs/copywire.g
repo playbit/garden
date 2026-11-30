@@ -56,7 +56,7 @@ fn parserow wire str, fsid arr 16 byte, unnamed bool -> bool = {
 
 fn readrow wire str, fsid arr 16 byte -> bool = parserow wire fsid false
 
-fn loadrow k std.fs.Digest, pos int, size int, unnamed bool -> std.fs.Status, int = {
+fn loadrow k str, pos int, size int, unnamed bool -> std.fs.Status, int = {
   use std.fs
   var wire = arr ROW_MAX byte
   if size - pos < ROW then return fs.Damaged, 0

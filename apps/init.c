@@ -160,6 +160,15 @@ static struct {
     int64_t        boot, sync, owner;
     uint64_t       next, deadline;
 } fs_restarting;
+/* A disposable link admits one author's epoch in one subtree and birth range. */
+struct fs_peer_grant {
+    uint64_t author[2];
+    int64_t  scope, first, last, pulling;
+};
+static struct fs_peer_grant fs_pair[2];
+static int64_t              fs_peer_local;
+static void                 fs_pairing(const char* p);
+
 static uint32_t desktop_count, desktop_next;
 /* One prepared start survives a busy reply: boot and sync have not moved,
  * and no duplicate grant is sent to Home, the gateway or the AP on retry. */
@@ -806,6 +815,11 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             }
             fs_pinned = 1;
             return;
+        case SYS_BOOT_FS_PEER:
+            if (cap || fs_pair[0].scope || m->path[sizeof m->path - 1])
+                fail("invalid fspeer grant");
+            fs_pairing(m->path);
+            return;
         case SYS_BOOT_FS_MOUNT: {
             const char* p = m->path + sizeof fs_nonce;
             if (cap || fs_first || m->path[sizeof m->path - 1])
@@ -874,6 +888,42 @@ static int64_t fs_number(const char** cursor) {
     return n;
 }
 
+static const char* fs_grant(const char* p, struct fs_peer_grant* g) {
+    if (length(p, 6) < 6 || (memcmp(p, "pull,", 5) && memcmp(p, "send,", 5)))
+        fail("fspeer=: expected pull or send");
+    g->pulling = *p == 'p';
+    p += 5;
+    g->scope = fs_number(&p);
+    if (*p++ != ',')
+        fail("fspeer=: expected allocation interval");
+    g->first = fs_number(&p);
+    if (*p++ != '-')
+        fail("fspeer=: expected first-last");
+    g->last = fs_number(&p);
+    if (*p++ != ',' || length(p, 32) < 32 || g->scope < 1 || g->first < 2 || g->last < g->first)
+        fail("fspeer=: invalid scope, interval or author");
+    for (uint32_t i = 0; i < 32; i++) {
+        int d = hex_digit(p[i]);
+        if (d < 0)
+            fail("fspeer=: expected a hexadecimal epoch");
+        g->author[i / 16] = g->author[i / 16] * 16 + (uint32_t)d;
+    }
+    return p + 32;
+}
+
+static void fs_pairing(const char* p) {
+    p = fs_grant(p, &fs_pair[0]);
+    if (*p == '+') {
+        p = fs_grant(p + 1, &fs_pair[1]);
+        if (fs_pair[0].pulling == fs_pair[1].pulling
+            || (fs_pair[0].first <= fs_pair[1].last && fs_pair[1].first <= fs_pair[0].last)
+            || !memcmp(fs_pair[0].author, fs_pair[1].author, sizeof fs_pair[0].author))
+            fail("fspeer=: return direction needs a distinct writer and birth range");
+    }
+    if (*p)
+        fail("fspeer=: unexpected text after epoch");
+}
+
 static int64_t role(const char* key) {
     uint64_t klen = length(key, 32);
     for (uint64_t i = 0; words[i] != 0; i++) {
@@ -909,6 +959,13 @@ static void roles(void) {
     display_owner = role("compositor=");
     gateway = role("gateway=");
     peer_cell = role("peer=");
+    for (uint32_t i = 0; i < 2; i++) {
+        const struct fs_peer_grant* g = &fs_pair[i];
+        if (g->scope
+            && (peer_cell == NONE || fs == NONE
+                || (g->pulling && fs_first && fs_first <= g->last && g->first <= fs_last)))
+            fail("fspeer= needs a peer, a filesystem and disjoint writer intervals");
+    }
     replicator = role("replicator=");
     gpu_cell = role("gpu=");
     source_cell = role("source=");
@@ -944,6 +1001,8 @@ static void roles(void) {
     if ((quic != NONE) != (quic_client != NONE) || (quic != NONE) != (udp != 0)) {
         fail("quic= needs a UDP Channel and quic_client=");
     }
+    if (fs_pair[0].scope && (peer_cell == source_cell || ap_client))
+        fail("filesystem pair needs its own port");
     if (peer_cell != NONE && replicator != NONE) {
         fail("peer= and replicator=: one peer port");
     }
@@ -1684,7 +1743,20 @@ static void wire(void) {
         start_quic();
     }
     if (peer_cell != NONE) {
-        start_binary(peer_cell, 0, peer);
+        if (fs_pair[0].scope) {
+            int64_t child, admin = boot_channel(&child);
+            int64_t caps[] = { peer, fs_peer_local };
+            int64_t directions[] = {
+                fs_pair[0].pulling, fs_pair[1].scope ? fs_pair[1].pulling : -1
+            };
+            if (uncounted(child) < 0
+                || cell_msg_send(admin, directions, sizeof directions, caps, 2, 0) < 0)
+                fail("filesystem peer boot");
+            drop(admin);
+            fs_peer_local = 0;
+            start_binary(peer_cell, 0, child);
+        } else
+            start_binary(peer_cell, 0, peer);
         peer = 0;
         say_cell(peer_cell, "holds the peer Channel: the other Garden, through the peer port");
     }
@@ -1991,6 +2063,50 @@ static int64_t fs_archive(uint64_t id[2]) {
     return archive;
 }
 
+struct fs_mount {
+    struct sys_cap_slot archive;
+    uint64_t            root, id[2], epoch[2];
+    int64_t             first, last, error;
+    uint8_t             copy_domain[SHA256_SIZE];
+    struct sys_cap_slot provider, source;
+};
+
+static int64_t send_fs_mount(
+    int64_t admin, const struct fs_mount* m, int64_t caps[SYS_MSG_CAPS], uint32_t n) {
+    if (!fs_pair[0].scope)
+        return cell_msg_send(admin, m, sizeof *m, caps, n, 0);
+    cell_assert(n <= SYS_MSG_CAPS - 2);
+    int64_t service, client;
+    int64_t r = pair(&service, &client);
+    if (r < 0)
+        return r;
+    struct {
+        struct fs_mount      mount;
+        struct fs_peer_grant grants[2];
+        struct sys_cap_slot  rx, tx;
+    } paired = { .mount = *m, .grants = { fs_pair[0], fs_pair[1] }, .rx.tag = 1, .tx.tag = 1 };
+    uint32_t count = n;
+    r = cell_cap_clone(service, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+    if (r >= 0) {
+        caps[count++] = r;
+        r = cell_cap_clone(service, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+    }
+    if (r >= 0) {
+        caps[count++] = r;
+        r = cell_msg_send(admin, &paired, sizeof paired, caps, count, 0);
+    }
+    drop(service);
+    if (r < 0) {
+        while (count > n)
+            drop(caps[--count]);
+    }
+    if (r < 0 || fs_restarting.deadline)
+        drop(client);
+    else
+        fs_peer_local = client;
+    return r;
+}
+
 static int64_t fs_boot(void) {
     static uint64_t mounts;
     uint64_t        id[2] = { 0 };
@@ -2021,13 +2137,7 @@ static int64_t fs_boot(void) {
     uint64_t seed[3] = { fs_nonce[0], fs_nonce[1], ++mounts };
     uint8_t  digest[SHA256_SIZE];
     sha256(seed, sizeof seed, digest);
-    struct {
-        struct sys_cap_slot archive;
-        uint64_t            root, id[2], epoch[2];
-        int64_t             first, last, error;
-        uint8_t             copy_domain[SHA256_SIZE];
-        struct sys_cap_slot provider, source;
-    } m = {
+    struct fs_mount m = {
         .archive.tag = archive > 0,
         .id = { id[0], id[1] },
         .first = fs_first,
@@ -2039,7 +2149,7 @@ static int64_t fs_boot(void) {
      * fs cells a private key for authenticating physical copy snapshots. */
     seed[2] = 0;
     sha256(seed, sizeof seed, m.copy_domain);
-    int64_t  caps[4];
+    int64_t  caps[SYS_MSG_CAPS];
     uint32_t n = 0;
     if (archive > 0)
         caps[n++] = archive;
@@ -2059,7 +2169,7 @@ static int64_t fs_boot(void) {
         }
     }
     if (r >= 0)
-        r = cell_msg_send(admin, &m, sizeof m, caps, n, 0);
+        r = send_fs_mount(admin, &m, caps, n);
     drop(admin);
     if (r < 0) {
         for (uint32_t i = 0; i < n; i++)
@@ -3962,8 +4072,8 @@ void cell_main(const struct sys_boot_info* boot) {
     wire();
     for (;;) { /* Bound: every cell's end, or a HALT */
         if ((live_count == 0
-             || (live_count == 1 && fs != NONE && fs_client != NONE && cell_of(fs)
-                 && cell_of(fs)->live))
+             || (live_count == 1 && fs != NONE && (fs_client != NONE || fs_pair[0].scope)
+                 && cell_of(fs) && cell_of(fs)->live))
             && gateway == NONE && !desktop_count)
         {
             leave(first_code);

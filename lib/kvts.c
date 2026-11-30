@@ -774,7 +774,8 @@ static void pull_members(struct kvts_pull* p, const uint8_t* b, uint32_t len, in
             elen = get_u32(b + n);
             n += 4;
         }
-        if (klen > KVT_KEY_MAX || n + klen + (level == 0 ? elen : SHA256_SIZE) > len) {
+        uint32_t value_size = level == 0 ? elen : SHA256_SIZE;
+        if (klen > KVT_KEY_MAX || klen > len - n || value_size > len - n - klen) {
             pull_fail(p, KVTS_E_FRAME);
             return;
         }

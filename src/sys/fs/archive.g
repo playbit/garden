@@ -120,7 +120,7 @@ fn replayedit wire str, saved ref Saved -> std.fs.Status = {
 }
 
 -- Each range read reports the complete record extent.
-fn readexact k std.fs.Digest, offset int, dest view byte, extent int -> std.fs.Status = {
+fn readexact k str, offset int, dest view byte, extent int -> std.fs.Status = {
   let read = recordread k offset dest
   if read < 0 then return status (blobs.failure read)
   if read == extent then std.fs.Ok else std.fs.Damaged

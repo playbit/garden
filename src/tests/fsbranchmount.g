@@ -27,5 +27,6 @@ fn main = {
       }
     }
   }
+  assert fs.projection.check ()
   fs.sessions m std.fs.Ok
 }

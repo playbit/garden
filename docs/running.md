@@ -822,3 +822,42 @@ guests seed the original revision and verify the recovered receipts and bytes.
 A two-boot record test checks the adoption length and retries recovery after
 mapping windows become available. The quota guest checks that repeated discards
 leave the archive KV frontier and transaction number unchanged.
+
+### Paired filesystem sync
+
+On an Apple silicon Mac, run from the repository root.
+
+```sh
+gmake
+gmake _build/storeverify
+python3 -B tests/fs-peer.py
+```
+
+The harness seeds a 256 MiB disk, forks it, and boots the two writable
+branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
+so its two owners fit in one program's RAM allowance. The paired guests each
+use 2 GiB. For each connection the harness boots both disks with the paired
+filesystem owner (`fs=0 /apps/fspeer.g.bin`) and the transport
+(`peer=1 /apps/fspeer.bin`). It connects their private Unix sockets and
+forwards bytes. Init supplies the local grant from
+`fspeer=send,scope,first-last,epoch` or `fspeer=pull,scope,first-last,epoch`.
+Here `scope` is the subtree File ID and `epoch` is the author's two
+unsigned mount words, each printed as 16 hexadecimal digits. Use fresh
+disjoint birth ranges on writable boots. The trusted host chooses both ports
+and grants. A pull installs only complete groups from the named epoch.
+Append a second grant with `+` to reverse direction on the same connection.
+Each side names the same two authors in the same order, with complementary roles.
+
+The test boots both disks again with the ordinary filesystem protocol.
+It compares every visible row, conditional token, body head and index entry,
+checks retained and missing bodies and opens the copied external alias with
+the target filesystem offline. For power cuts it builds a temporary copy of
+the same owner with stop points, kills the VM at the selected point, inspects
+the rebooted disk, then reconnects it to the same surviving transport. One
+cut restarts the recipient during inventory comparison with an old ready
+and root still queued in the relay. The return-direction test also cuts the
+original sender while it is receiving.
+Each run checks the recovered and replayed projections. The expected
+fixture derives every conditional revision and names the original assignment
+for every body head. Additional boots exercise full-width writable grants,
+the missing-role diagnostic and local client admission on a damaged archive.

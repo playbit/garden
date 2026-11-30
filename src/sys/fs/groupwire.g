@@ -57,13 +57,13 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
   std.fs.Ok
 }
 
-fn unpack k std.fs.Digest, size int, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
+fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
   use std.fs
   var header = arr HEADER byte
   if size < HEADER then return fs.Damaged
   let read = archive.readexact k 0 header size
   if read != fs.Ok then return read
-  if !blobs.same header[24..40] filesystem then return fs.Damaged
+  if !blobs.same header[24..40] filesystem || !blobs.same header[0..8] "GRDNFIL7" && !blobs.same header[0..8] "GRDNFSP7" then return fs.Damaged
   saved = Saved { request = try decode fs.RequestId header[8..24], grant = load int header 64, op = load int header 72 }
   c = publication.Command { stamp = try decode fs.Token header[40..64], file = load int header 80, parent = load int header 88, flags = load int header 96, prior = try decode fs.Token header[104..128] }
   saved.savepin = blobs.same header[0..8] "GRDNFSP7"
@@ -116,13 +116,21 @@ fn unpack k std.fs.Digest, size int, c ref publication.Command, saved ref Saved,
   fs.Ok
 }
 
-fn replay k std.fs.Digest, size int -> std.fs.Status = {
+fn admit k str, size int, grant peer.Grant -> std.fs.Status = {
   use std.fs
   var c = publication.Command { }
   var saved = Saved { }
   var ctx = buffer resolver.Stamp
   let decoded = unpack k size c saved ctx
+  let receiving = k.len == 0
+  if receiving then { assert recordfinish "" == 0 }
   if decoded != fs.Ok then return decoded
+  if receiving then {
+    if grant.pulling != 1 || saved.grant != grant.scope || c.stamp.epoch[0] != grant.author[0] || c.stamp.epoch[1] != grant.author[1] then return fs.Denied
+    if c.parent != 0 then for row in copies.rows {
+      if row.info.file < grant.first || row.info.file > grant.last then return fs.Denied
+    }
+  }
   let e = publication.event c.stamp ctx
   var base = publication.rows
   if ctx.len != publication.groups.len then {
@@ -140,5 +148,7 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
       if !fs.same c.prior (projection.revision base[i] bodies) then return fs.Damaged
     }
   }
-  publication.apply base e (ref c) (ref saved) false false
+  publication.apply base e (ref c) (ref saved) receiving receiving
 }
+
+fn replay k std.fs.Digest, size int -> std.fs.Status = { admit k size peer.Grant { } }

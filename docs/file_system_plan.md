@@ -1,9 +1,9 @@
 # Implementing the Garden file system
 
 The G file service implements multi-extent local blobs, atomic publication,
-scoped paths, aliases, copy and observed deletion. Its local resolver projects
-complete edit groups. The remaining work covers disconnected replicas, shared
-assets and encrypted membership. [Filesystem specification](file_system.md) ·
+scoped paths, aliases, copy and observed deletion. Its resolver projects
+complete edit groups on explicitly paired instances. Encrypted membership
+remains in step 7. [Filesystem specification](file_system.md) ·
 [Local service acceptance](running.md#local-file-service) · [Stored-data contract](store.md#local-file-publications)
 
 ## Boundaries and sequence
@@ -151,35 +151,46 @@ projects them through the same resolver, and publishes versioned rows, body
 heads, indexes and the original grant-scoped receipt together. The
 [archive contract](store.md#resolver-groups-grdnfil7) covers v7 and legacy
 replay. The [disposable-disk guests](running.md#local-file-service) exercise
-both branch orders, retry and interrupted publications. Peer transport and
-authenticated admission from another instance begin in step 5.
+both branch orders, retry and interrupted publications. Step 5 uses the same
+admission and publication path for peer records.
 
 ## 5. Sync two Garden instances and recover
 
-Use the existing peer channel and tree-difference facilities to find
-missing immutable edits. Receive into staging. Validate the causal
-dependencies, group completeness, authorization and canonical IDs before
-publishing a namespace generation. Start on an explicitly paired test
-link with test grants. The account-sharing step supplies production
-membership. Separate upload/fetch queues from namespace edits. A recipient
-may have a valid reference before its payload is present. Opening that body
-must fetch the verified bytes or return `Unavailable`.
-[Tree diff](kvt.md#4-diff-and-merge) · [Peer sessions](kvts.md) ·
-[Source transfer precedent](source-pack.md)
+The [two-instance acceptance](running.md#paired-filesystem-sync) passes on
+two writable disks forked from a common filesystem. Each branch uses a
+separate birth interval and a File ID 100 subtree grant. KVTS compares
+immutable v7 record identities. The recipient stages one group, checks
+its digest, author, scope, birth range and causal base, then synchronously
+publishes the same record and projection used for local edits. Each direction covers one author epoch.
+Both pulls share the same connection. The host pairs the test ports.
+Account membership and encrypted transport of namespace edits remain in step 7.
 
-**Accept** two isolated stores, a partition, reconnection in both orders
-and a reboot of both instances. Replay the [observed deletion](../src/tests/fsresolver/deletion.g),
-[name collision and parent cycle](../src/tests/fsresolver/placement.g),
-[alias and backlink](../src/tests/fsresolver/aliases.g), and
-[mixed concurrent edit](../src/tests/fsresolver/histories.g) fixtures. Compare the
-complete visible namespaces, including indexes. Interrupt receipt midway
-through a subtree copy or recursive delete, after the group's final record,
-during projection, and after durable publication but before acknowledgment.
-On restart, expose the old or new generation in full. Replay must be
-harmless. Verify offline
-reads of retained payloads and explicit unavailability on a cache miss.
-Keep tombstones, edge history and unacknowledged edits until a checkpoint
-scheme demonstrates equivalence under delayed and returning replicas.
+Both pull orders and both remounts produced the expected 27 publications.
+The fixtures cover observed recursive deletion, bodyless ancestor restoration,
+name collisions, a parent cycle, concurrent body heads, independent type and
+placement edits, and an alias made dormant by a concurrent child. They compare
+physical rows, heads, conditional tokens and both indexes. A retained body
+reads offline, a missing body returns `Unavailable`, and a copied external
+alias retains its original pair with its target filesystem offline. Sync
+preserves an editor save's namespace receipt and keeps its pin on the author.
+
+| Power cut during receipt of the eight-entry copy | Reopened generation | After replay |
+|---|---:|---:|
+| Part of the record staged | 19 | 27 |
+| Final bytes staged | 19 | 27 |
+| Resolving names in the merged projection | 19 | 27 |
+| Publication durable, final acknowledgment pending | 20 | 27 |
+
+Generation 19 contains the recipient's partitioned edits. Generation 20 adds
+all eight copy entries and their indexes. Each cut restarts only the recipient.
+The surviving transport takes a fresh inventory and finishes the transfer.
+The return direction also recovers a lost acknowledgment with its sender alive.
+Reboot during inventory comparison also converges when the relay delivers
+the previous session's queued ready and root response. Duplicate delivery
+preserves the generation. An unauthorized birth, conflicting identity and missing dependency
+leave the visible tree intact. Both archives retain delete and placement
+history across restart and a lost acknowledgment.
+[Peer protocol](kvts.md#paired-filesystem-inventory) · [Archive contract](store.md#resolver-groups-grdnfil7)
 
 ## 6. Provide the global blob service
 

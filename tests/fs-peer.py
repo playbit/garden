@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""Pair two disposable Garden disks, cut a peer publication and recover it."""
+import hashlib
+import importlib.util
+import mmap
+from pathlib import Path
+import re
+import select
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+from contextlib import ExitStack
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+spec = importlib.util.spec_from_file_location("fs_local", ROOT / "tests/fs-local.py")
+fs_local = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fs_local)
+
+
+def copy_disk(src, dst):
+    # APFS clones are independent writable disks. All authoring boots reserve fresh IDs.
+    subprocess.run(["cp", "-c", src, dst], check=True)
+
+
+def inspect(disk):
+    # Virtualization.framework may still hold the attachment after a power cut.
+    until = time.monotonic() + 10
+    while True:
+        try:
+            log = fs_local.boot(disk, "", program="fspeerread", service="/tests/fspeerinspect.g.bin")
+            break
+        except RuntimeError as error:
+            if "cannot start the VM" not in str(error) or "storage device attachment is invalid" not in str(error) or time.monotonic() >= until:
+                raise
+            time.sleep(.1)
+    assert "fspeer: inspected" in log and "sv: cell 1: exit 0:" in log, log[-5000:]
+    summary = re.search(r"fspeer: verified archive (\d+) groups (\d+)", log)
+    assert summary, log[-5000:]
+    rows = sorted(line for line in log.splitlines() if line.startswith(("ROW ", "HEAD ")))
+    assert rows and summary[1] == summary[2], log
+    subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
+    if int(summary[1]) == 27:
+        assert "retained and unavailable bodies, offline external alias verified" in log
+        assert "save receipt recovered without an editor pin" in log
+        assert "duplicate, conflicting identity and missing dependency checked" in log
+    return rows, int(summary[1])
+
+
+def start_peer(stack, path, disk, line):
+    console = path.with_suffix(".log")
+    output = stack.enter_context(console.open("wb"))
+    vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                           line, "2048", "4", f"share={ROOT}", f"disk={disk}", f"peer={path}"],
+                          cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
+    def reap():
+        if vm.poll() is None:
+            vm.kill()
+        vm.wait()
+    stack.callback(reap)
+    sock = stack.enter_context(socket.socket(socket.AF_UNIX))
+    until = time.monotonic() + 15
+    while True:
+        try:
+            sock.connect(str(path))
+            return vm, sock, console
+        except (FileNotFoundError, ConnectionRefusedError):
+            if vm.poll() is not None or time.monotonic() >= until:
+                raise AssertionError(console.read_text(errors="replace")[-4400:])
+            time.sleep(.02)
+
+
+def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin", cut=None,
+         cut_side=1, deny=False, scope=100, allocations=("", "")):
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsp-") as sockets, ExitStack() as stack:
+        disks = (sender, receiver)
+        # For the inventory cut, deliver the sender's initial RESTART and READY.
+        # Keep its next READY and KVTS ROOT in the relay while the receiver reboots.
+        inventory_cut = cut == "inventory"
+        ready_size = 1 + 2 * 32
+        opening = 1 + 32 + ready_size
+        queued = bytearray()
+        def start(i, restarting=False):
+            role = "pull" if i else "send"
+            grant = "1010-1099" if deny and i else ids
+            owner = "/apps/fspeer.g.bin"
+            allocation = allocations[i]
+            if cut is not None and not inventory_cut and i == cut_side and not restarting:
+                owner = service
+                allocation = f"fsids={3000 + cut}-{3000 + cut}"
+            pairing = f"{role},{scope},{grant},{epoch}"
+            if back:
+                reverse = "send" if i else "pull"
+                pairing += f"+{reverse},{scope},{back[1]},{back[0]}"
+            line = (f"console=hvc0 share=garden fs=0 peer=1 fspeer={pairing} {allocation} first=2 "
+                    f"-- {owner} /apps/fspeer.bin /apps/init.bin")
+            return start_peer(stack, Path(sockets) / (f"reboot-{i}" if restarting else str(i)), disks[i], line)
+
+        peers = [start(0), start(1)]
+        open_ports = [sock for _, sock, _ in peers]
+        recovered = None
+        until = time.monotonic() + 45
+        while time.monotonic() < until:
+            logs = [console.read_text(errors="replace") for _, _, console in peers]
+            if any(re.search(r"assert failed|sv: cell \d+: fault:|init: FAILED|panic:", log) for log in logs):
+                break
+            at_cut = len(queued) >= ready_size + 88 if inventory_cut else f"fspeer: power cut {cut}" in logs[cut_side]
+            if cut is not None and recovered is None and at_cut:
+                vm, sock, _ = peers[cut_side]
+                vm.kill()
+                vm.wait()
+                open_ports.remove(sock)
+                sock.close()
+                recovered = inspect(disks[cut_side])
+                assert peers[1 - cut_side][0].poll() is None
+                peers[cut_side] = start(cut_side, restarting=True)
+                open_ports.append(peers[cut_side][1])
+                if queued:
+                    assert queued[0] == 254 and struct.unpack_from("<IB", queued, ready_size) == (88, 2)
+                    peers[cut_side][1].sendall(queued)
+                until = time.monotonic() + 45
+                continue
+            if all(vm.poll() is not None for vm, _, _ in peers):
+                if deny and "fspeer: refused group" in logs[1] and all(
+                        vm.returncode == 0 and "sv: cell 1: exit 1:" in log
+                        for (vm, _, _), log in zip(peers, logs)):
+                    return
+                if not deny and all(vm.returncode == 0 and "fspeer: sync complete" in log
+                                    and "sv: cell 1: exit 0:" in log
+                                    for (vm, _, _), log in zip(peers, logs)):
+                    if cut is not None:
+                        assert recovered is not None and "fspeer: peer restarted" in logs[1 - cut_side]
+                    return recovered
+                break
+            for sock in select.select(open_ports, [], [], .04)[0]:
+                data = sock.recv(65536)
+                if data:
+                    other = peers[1] if sock is peers[0][1] else peers[0]
+                    if inventory_cut and recovered is None and sock is peers[0][1]:
+                        n = min(opening, len(data))
+                        other[1].sendall(data[:n])
+                        opening -= n
+                        queued.extend(data[n:])
+                    else:
+                        other[1].sendall(data)
+                else:
+                    open_ports.remove(sock)
+        raise AssertionError("\n".join(log[-4400:] for log in logs))
+
+
+def check_boot_options(tmp, disk, epochs, filesystem):
+    # Empty scoped inventories exercise the complete ranges on both writable boots.
+    first = "7000000000000000000-7000000000000000099"
+    second = "8000000000000000000-8000000000000000099"
+    other = tmp / "wide.img"
+    copy_disk(disk, other)
+    pair(disk, other, epochs[0], first, scope=9000000000000000000, back=(epochs[1], second),
+         allocations=("fsids=" + first, "fsids=" + second))
+
+    def boot(words, apps):
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsp-") as sockets:
+            return subprocess.run([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                                   f"console=hvc0 {words} fspeer=send,100,1000-1099,{epochs[0]} -- {apps} /apps/init.bin",
+                                   "2048", "4", f"disk={other}", f"peer={sockets}/peer"], cwd=ROOT,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
+                                  check=True).stdout
+
+    log = boot("peer=0 first=1", "/apps/fspeer.bin")
+    assert "fspeer= needs a peer, a filesystem and disjoint writer intervals" in log, log[-4000:]
+    assert "holds the peer Channel" not in log and "sv: cell 8: exit 1:" in log, log[-4000:]
+    # The cross-mount fixture used request (17, 1) in both filesystems.
+    # Damage the seeded filesystem's record, including any older disk copies.
+    record = b"GRDNFIL7" + struct.pack("<QQ", 17, 1) + filesystem
+    with other.open("r+b") as file, mmap.mmap(file.fileno(), 0) as pages:
+        offset = pages.find(record)
+        assert offset >= 0
+        while offset >= 0:
+            pages[offset] ^= 1
+            offset = pages.find(record, offset + len(record))
+    log = boot("fs=0 peer=1 fsclient=2 first=3", "/apps/fspeer.g.bin /apps/fspeer.bin /tests/fsclient.g.bin")
+    assert "fs: damaged archive refused admission" in log and "sv: cell 2: exit 0:" in log, log[-4000:]
+    assert "fspeer: refused" in log and "sv: cell 1: exit 1:" in log, log[-4000:]
+    assert not re.search(r"assert failed|sv: cell \d+: fault:|panic:", log), log[-4000:]
+    print("fspeer: full-width grants, missing filesystem role and local mount error verified")
+
+
+def partition(tmp):
+    disk = tmp / "left.img"
+    with disk.open("wb") as out:
+        out.truncate(256 << 20)
+    seed = fs_local.boot(disk, "fsids=100-199", program="fspeerseed")
+    assert "shared base committed" in seed, seed[-5000:]
+    right = tmp / "right.img"
+    copy_disk(disk, right)
+    base_author = re.search(r"fspeer: author (\d+) (\d+)", seed).groups()
+    filesystem = bytes.fromhex(re.search(r"fspeer: filesystem ([0-9a-f]{32})", seed)[1])
+    epochs = []
+    external = None
+    for image, side, ids, service in (
+        (disk, "left", "1000-1099", "/tests/fscopymounts.g.bin"),
+        (right, "right", "2000-2099", "/apps/fs.g.bin"),
+    ):
+        log = fs_local.boot(image, "fsids=" + ids, program="fspeer" + side, service=service)
+        assert f"fspeer: {side} committed" in log, log[-5000:]
+        author = re.search(r"fspeer: author (\d+) (\d+)", log)
+        epochs.append("".join(f"{int(v):016x}" for v in author.groups()))
+        if side == "left":
+            target = re.search(r"fspeer: external (\d+) ([0-9a-f]{32})", log)
+            external = f"{target[2]}.{target[1]}"
+    assert epochs[0] != epochs[1]
+    return (disk, right), epochs, external, tuple(map(int, base_author)), filesystem
+
+
+def expected(snapshot, external, epochs, base_author, filesystem):
+    rows, count = snapshot
+    assert count == 27, count
+    left_author, right_author = ((int(e[:16], 16), int(e[16:], 16)) for e in epochs)
+    def base(serial):
+        return (*base_author, serial)
+    def left(serial):
+        return (*left_author, serial)
+    def right(serial):
+        return (*right_author, serial)
+    def payload(text):
+        return hashlib.sha256(text.encode()).hexdigest() if text is not None else "00" * 32
+    # File ID order gives A the root fallback and the left twin the original basename.
+    shape = {1: (0, "", None), 100: (1, "team", "common"), 101: (100, "Drafts", None),
+             102: (101, "report", "right report"), 104: (100, "A", "a"), 105: (104, "B", "b"),
+             106: (100, "body", "left body"), 107: (100, "gate", None),
+             108: (100, "renamed", "old mix"), 109: (100, "Other", "right folder"),
+             111: (100, "branchlink", "own"), 112: (100, "chain", None), 2001: (111, "child", "kept"),
+             1000: (100, "bundle", "bundle"), 1008: (100, "twins.txt", "left twin"),
+             2000: (100, f"twins [conflict: {right_author[0]:x}].txt", "right twin")}
+    for i, name in enumerate(("a", "b", "c", "d", "e", "external", "f"), 1001):
+        shape[i] = 1000, name, None if name == "external" else "copy member"
+    # Authored assignments, in publication order on each partition.
+    body_stamps = {100: base(1), 102: right(13), 104: base(5), 105: base(6),
+                   106: left(16), 108: base(9), 109: right(14), 111: base(11),
+                   1008: left(17), 2000: right(16), 2001: right(19)}
+    for i in range(1000, 1008):
+        if i != 1006:
+            body_stamps[i] = left(13)
+    expected_heads = {i: [(stamp, payload(shape[i][2]))] for i, stamp in body_stamps.items()}
+    expected_heads[106].insert(0, (right(15), payload("right body")))
+
+    # The five merged selections have no authored receipt for this exact
+    # combination. Apply the GRDNREV1 contract to the fixture's witnesses.
+    zero = (0, 0, 0)
+    def merged(i, origin, direct, body=zero, kind=zero):
+        parent, name, _ = shape[i]
+        wire = b"GRDNREV1" + filesystem + struct.pack("<qq", i, parent)
+        for stamp in (origin, direct, body, kind, zero):
+            wire += struct.pack("<QQQ", *stamp)
+        digest = hashlib.sha256(wire + name.encode()).digest()
+        for stamp, _ in expected_heads.get(i, []):
+            digest = hashlib.sha256(digest + struct.pack("<QQQ", *stamp)).digest()
+        hi, lo, seq = struct.unpack_from("<QQQ", digest)
+        return hi, lo, seq | (1 << 63)
+
+    revisions = {
+        1: (*struct.unpack("<QQ", filesystem), (1 << 64) - 1),
+        100: base(1), 101: merged(101, base(2), zero), 102: right(13),
+        104: merged(104, base(5), left(18), base(5)), 105: right(17),
+        106: merged(106, base(7), left(16), left(16)), 107: base(8),
+        108: merged(108, right(18), left(19), base(9), left(19)), 109: right(14),
+        111: left(20), 112: base(12), 1008: left(17),
+        2000: merged(2000, right(16), right(16), right(16)), 2001: right(19),
+    }
+    for i in range(1000, 1008):
+        revisions[i] = left(((i - 1000 + 1) << 32) | 13)
+    parsed, heads = {}, {}
+    for line in rows:
+        parts = line.split(" ")
+        if parts[0] == "HEAD":
+            heads.setdefault(int(parts[1]), []).append((tuple(map(int, parts[2:5])), parts[5][64:]))
+            continue
+        _, ident, parent, name, kind, desc, alias, direct, inverse, *revision = parts
+        ident = int(ident)
+        assert tuple(map(int, revision)) == revisions[ident], (ident, revision, revisions[ident])
+        assert ident not in parsed
+        parsed[ident] = int(parent), bytes.fromhex(name).decode(), desc[64:]
+        assert kind == ("/6e6f7465" if ident == 108 else "/"), line
+        if ident == 1006:
+            assert alias == external, line
+        elif ident == 112:
+            assert alias == filesystem.hex() + ".107", line
+        elif ident in (107, 111):
+            assert alias == filesystem.hex() + ".106", line
+        else:
+            assert alias == "-", line
+        assert direct == ("-" if desc == "00" * 64 else hashlib.sha256(bytes.fromhex(desc)).hexdigest()), line
+        key = "-"
+        if alias != "-":
+            fsid, target = alias.split(".")
+            key = (int(target).to_bytes(8, "little") + bytes.fromhex(fsid) + bytes(8)).hex()
+        assert inverse == key, line
+    assert parsed == {i: (p, n, payload(b)) for i, (p, n, b) in shape.items()}, parsed
+    assert {i: sorted(h) for i, h in heads.items()} == {i: sorted(h) for i, h in expected_heads.items()}
+
+
+def fault_service(tmp):
+    """Build the normal peer owner with deterministic stops in a disposable source tree."""
+    tree = tmp / "src"
+    shutil.copytree(ROOT / "src", tree)
+    peer = tree / "sys/fs/peer.g"
+    resolver = tree / "sys/fs/resolver.g"
+    (tree / "tests/fspeerfault.g").write_text(
+        'global selected int\nglobal projecting bool\n'
+        'fn stop point int = {\n'
+        '  if selected == point + 3000 then {\n'
+        '    print "fspeer: power cut " point "\\n"\n'
+        '    tests.blobs.stop ()\n  }\n}\n')
+    def insert(path, anchor, extra):
+        source = path.read_text()
+        assert source.count(anchor) == 1, (path, anchor)
+        path.write_text(source.replace(anchor, anchor + "\n" + extra))
+    insert(peer, "let m = ref b.mount", "  tests.fspeerfault.selected = m.first")
+    insert(peer, "for c in q.data[0..q.size] { push stage.bytes c }",
+           "    if stage.bytes.len < stage.start.size then tests.fspeerfault.stop 0 "
+           "else tests.fspeerfault.stop 1")
+    insert(tree / "sys/fs/publication.g", "var nextheads = buffer resolver.Head",
+           "  if writing then tests.fspeerfault.projecting = true")
+    insert(resolver, "names.assign visible groups",
+           "  if tests.fspeerfault.projecting then tests.fspeerfault.stop 2")
+    insert(peer, "let result = publish g (ref stage.start) stage.bytes",
+           "    if result == std.fs.Ok then tests.fspeerfault.stop 3")
+    source = tmp / "cut.c"
+    with source.open("wb") as out:
+        subprocess.run([BUILD / "lang", "build", tree, "sys.fs.peer.main"], stdout=out, check=True)
+    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, tmp],
+                   cwd=ROOT, check=True)
+    return "/garden/" + (tmp / "app.bin").relative_to(ROOT).as_posix()
+
+
+def main():
+    with tempfile.TemporaryDirectory(dir=BUILD, prefix="fspeer-") as path:
+        tmp = Path(path)
+        disks, epochs, external, base_author, filesystem = partition(tmp)
+        grants = ("1000-1099", "2000-2099")
+        check_boot_options(tmp, disks[0], epochs, filesystem)
+        snapshots = []
+        for order in ((0, 1), (1, 0)):
+            replicas = [tmp / f"order-{order[0]}-{i}.img" for i in range(2)]
+            for src, dst in zip(disks, replicas):
+                copy_disk(src, dst)
+            first, second = order
+            pair(replicas[first], replicas[second], epochs[first], grants[first],
+                 back=(epochs[second], grants[second]))
+            snapshot = inspect(replicas[0])
+            assert snapshot == inspect(replicas[1])
+            expected(snapshot, external, epochs, base_author, filesystem)
+            pair(replicas[0], replicas[1], epochs[0], grants[0])
+            assert snapshot == inspect(replicas[1])
+            snapshots.append(snapshot)
+        assert snapshots[0] == snapshots[1]
+        print("fspeer: both delivery orders converged, rebooted and matched expected rows, heads and indexes")
+
+        before = inspect(disks[1])
+        left = inspect(disks[0])
+        bundle = [line for line in left[0] if 1000 <= int(line.split()[1]) < 1008]
+        complete_copy = sorted(before[0] + bundle), before[1] + 1
+        assert len(bundle) == 15  # eight physical rows and seven bodies
+        scratch = tmp / "interrupted.img"
+        copy_disk(disks[1], scratch)
+        pair(disks[0], scratch, epochs[0], grants[0], deny=True)
+        assert inspect(scratch) == before
+        print("fspeer: refused out-of-range group, original generation reopened")
+        recovered = pair(disks[0], scratch, epochs[0], grants[0], cut="inventory")
+        assert recovered == before and inspect(scratch) == snapshots[0]
+        print("fspeer: stale READY and ROOT crossed the receiver reboot and replay converged")
+        instrumented = fault_service(tmp)
+        for point, boundary in enumerate(("partial receipt", "final record", "projection", "before ACK")):
+            scratch = tmp / f"cut-{point}.img"
+            copy_disk(disks[1], scratch)
+            recovered = pair(disks[0], scratch, epochs[0], grants[0], service=instrumented, cut=point)
+            assert recovered == (complete_copy if point == 3 else before), boundary
+            assert inspect(disks[0]) == left
+            assert inspect(scratch) == snapshots[0]
+            print(f"fspeer: {boundary}: reopened generation {recovered[1]}, replayed to {snapshots[0][1]}")
+
+        # In the return direction the restarted receiver was the original sender.
+        replicas = [tmp / f"return-{i}.img" for i in range(2)]
+        for src, dst in zip(disks, replicas):
+            copy_disk(src, dst)
+        recovered = pair(*replicas, epochs[0], grants[0], back=(epochs[1], grants[1]),
+                         service=instrumented, cut=3, cut_side=0)
+        assert recovered[1] == left[1] + 1
+        assert inspect(replicas[0]) == snapshots[0] == inspect(replicas[1])
+        print("fspeer: return-direction receiver rebooted before ACK and both disks converged")
+
+
+if __name__ == "__main__":
+    main()
