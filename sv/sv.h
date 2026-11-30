@@ -171,14 +171,9 @@ void sv_walk_due(void);
  * assertions. */
 void sv_lock(void);
 void sv_unlock(void);
-/* A mapping of sv's from vm_extent_alloc that nothing reaches any more,
- * with its size: unmapped by the calling thread after it gives the lock
- * up. Releasing the backing may take time proportional to its size. */
-void sv_unmap_later(uint8_t* mapping, uint64_t size);
 /* The mappings this hold of the lock let go of so far, unmapped now, in
  * the hold: for the machine's room, where it would refuse (sv/room.c). */
 void sv_unmap_now(void);
-int  sv_locked(void);
 /* The calling thread's number: 0 for the main thread, 1 + the cell's index
  * for a cell's thread, SV_THREAD_FLUSH for the flush thread (TPIDR_EL0,
  * set at clone). The flush thread's is no cell's however many cells there

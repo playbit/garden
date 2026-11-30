@@ -383,9 +383,6 @@ extern uint32_t cell_ram_share;
  * promised whole: 0 and *bytes, or SYS_E_FULL, counted. */
 int64_t cell_ram_start_room(
     uint32_t blocks, const struct share* share, uint32_t limit, uint64_t* bytes);
-/* Under the lock, does the share have room for bytes within limit? On pressure,
- * reclaim mapped stacks that their stopped owners have marked inactive. */
-bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes);
 /* A slot's share of RAM in blocks: what the CELL_START that began in the
  * slot named, or the default, cell_ram_share. */
 uint32_t cell_ram_limit(const struct share* share);

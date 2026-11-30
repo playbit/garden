@@ -1,0 +1,49 @@
+/* What the supervisor core asks of its host. The guest shell and the host
+ * test supply these at link time. See docs/sv_plan.md, Track A. */
+#ifndef SV_HOST_H
+#define SV_HOST_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct share;
+
+void* memset(void* dst, int c, size_t n);
+void* memcpy(void* restrict dst, const void* restrict src, size_t n);
+
+#define SV_STDERR 2
+void           print_str(int64_t fd, const char* s);
+void           print_u64(int64_t fd, uint64_t v);
+_Noreturn void host_exit_group(int64_t code);
+
+/* Reserve zero-filled private address space, backed on touch. Return its
+ * address or a negative errno. Discard returns whole pages to that state. */
+int64_t host_reserve(uint64_t size);
+int64_t host_discard(void* addr, uint64_t size);
+
+/* What the room was asked for: the counts of the report. */
+enum room_use {
+    ROOM_CELL,   /* a cell's start */
+    ROOM_MEMORY, /* a Memory object */
+    ROOM_UNIT,   /* a unit of the block pool, for a block or a shadow */
+    ROOM_RAM,    /* a unit of a cell's RAM at its first touch (sv/cell.c, ram_access) */
+    ROOM_STACK,  /* mapping metadata for a stack alias (sv/cell.c, stack_mapping) */
+    ROOM_TABLE,  /* a step of a cell's capability table (sv/cell.c, cell_cap_grow) */
+    ROOM_USES,
+};
+
+int      room_has(uint64_t bytes, enum room_use use);
+uint64_t room_shared_absent(const uint8_t* at, uint64_t size);
+uint64_t room_page(void);
+
+int64_t vm_alloc_host(uint64_t size, uint8_t** host);
+int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping);
+int64_t task_discard(uint8_t* host, uint64_t size);
+/* Release the extent after the calling thread gives up the lock. */
+void sv_unmap_later(uint8_t* mapping, uint64_t size);
+int  sv_locked(void);
+/* Under the lock, reclaim inactive stack mappings if needed. */
+bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes);
+
+#endif /* SV_HOST_H */

@@ -32,19 +32,7 @@
 #ifndef SV_ROOM_H
 #define SV_ROOM_H
 
-#include <stdbool.h>
-#include <stdint.h>
-
-/* What the room was asked for: the counts of the report. */
-enum room_use {
-    ROOM_CELL,   /* a cell's start */
-    ROOM_MEMORY, /* a Memory object */
-    ROOM_UNIT,   /* a unit of the block pool, for a block or a shadow */
-    ROOM_RAM,    /* a unit of a cell's RAM at its first touch (sv/cell.c, ram_access) */
-    ROOM_STACK,  /* mapping metadata for a stack alias (sv/cell.c, stack_mapping) */
-    ROOM_TABLE,  /* a step of a cell's capability table (sv/cell.c, cell_cap_grow) */
-    ROOM_USES,
-};
+#include "sv/host.h"
 
 /* Once, before the first question: the host's page size (AT_PAGESZ), and
  * /proc/meminfo and /proc/self/pagemap opened, which is mounted (sv/main.c,
@@ -59,11 +47,7 @@ void room_own(const uint8_t* at, uint64_t size, bool shared);
 
 /* Missing backing in whole host pages: file residency for shmem shared
  * across tasks, exclusive page-table entries for sv's private memory. */
-uint64_t room_shared_absent(const uint8_t* at, uint64_t size);
 uint64_t room_absent(const uint8_t* at, uint64_t size);
-
-/* The host's page size, from room_init. */
-uint64_t room_page(void);
 
 /* Bits for the resident shmem pages in one block, including pages a cell
  * alone has touched. A hole in the backing file reads as zeros. */
@@ -73,7 +57,6 @@ void room_present(const uint8_t* at, uint64_t size, uint64_t* present);
  * Return zero and record a refusal only if even least does not fit.
  * A fixed-size request uses room_has. A zero-byte request always fits. */
 uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use);
-int      room_has(uint64_t bytes, enum room_use use);
 
 /* What the machine holds now beside the promised and the kept, in bytes:
  * what room_has compares with, for the line at startup. */

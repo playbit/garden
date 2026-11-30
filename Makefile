@@ -506,6 +506,20 @@ SV_C_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(sort $(wildcard sv/*.c)))
 SV_S_OBJS := $(patsubst %.S,$(B)/obj/%.o,$(sort $(wildcard sv/*.S)))
 SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
 
+# Resolve calls within the core first. For each remaining symbol, ask the
+# guest compiler whether its address is declared with only sv/host.h in scope.
+SV_CORE := sv/cap.c
+SV_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(SV_CORE))
+
+$(B)/sv-core.ok: $(SV_CORE_OBJS) sv/host.h Makefile
+	@$(CC) $(SV_TARGET) -nostdlib -static -fuse-ld=lld -Wl,-r $(SV_CORE_OBJS) -o $(B)/sv-core.o
+	@$(NM) --undefined-only --just-symbol-name $(B)/sv-core.o > $(B)/sv-core.names
+	@sed 's/.*/_Static_assert(sizeof(\&(&)) > 0, "host symbol");/' $(B)/sv-core.names > $(B)/sv-core.c
+	@$(CC) $(SV_FLAGS) -include sv/host.h -fsyntax-only $(B)/sv-core.c
+	@touch $@
+
+$(B)/sv: $(B)/sv-core.ok
+
 $(SV_C_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o: $(B)/obj/%.o: %.c Makefile
 	$(call compile,$(SV_FLAGS))
 $(SV_S_OBJS): $(B)/obj/%.o: %.S Makefile

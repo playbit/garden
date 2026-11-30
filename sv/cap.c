@@ -1,12 +1,7 @@
 /* sv/cap.c: see sv/cap.h. */
 #include "sv/cap.h"
 
-#include "sv/mem.h"
-#include "sv/print.h"
-#include "sv/linux.h"
-#include "sv/room.h"
-#include "sv/sv.h"
-#include "sv/vm.h"
+#include "sv/host.h"
 
 static struct object objects[SYS_OBJECTS_MAX];
 static struct queue  queues[SYS_OBJECTS_MAX]; /* one per object; only endpoints use theirs */
@@ -62,7 +57,7 @@ static _Noreturn void bug(const char* what) {
     print_str(SV_STDERR, "sv: bug: ");
     print_str(SV_STDERR, what);
     print_str(SV_STDERR, "\n");
-    linux_exit_group(2);
+    host_exit_group(2);
 }
 
 /* Every change to a table or a queue happens under sv's lock (docs/m3.md
@@ -106,11 +101,7 @@ static void host_refused(const char* what, int64_t err) {
 
 int64_t cap_tables_init(void) {
     uint64_t size = (uint64_t)SYS_CELL_INDEX_LIMIT * SPAN_BYTES;
-    int64_t  p = linux_mmap(
-        size,
-        LINUX_PROT_READ | LINUX_PROT_WRITE,
-        LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS | LINUX_MAP_NORESERVE,
-        -1);
+    int64_t  p = host_reserve(size);
     if (p < 0) {
         host_refused("mmap of the capability tables", p);
         return -1;
@@ -1182,12 +1173,12 @@ void endpoint_check(uint32_t object) {
 
 /* The host's pages of the bytes of an array from keep to used, past the
  * page that byte keep is on, given back: they read as zero next time
- * (LINUX_MADV_DONTNEED, sv/linux.h). */
+ * (host_discard). */
 static void pages_give_back(void* array, uint64_t keep, uint64_t used) {
     uint64_t page = room_page();
     uint64_t from = (keep + page - 1) & ~(page - 1);
     uint64_t to = (used + page - 1) & ~(page - 1);
-    if (to > from && linux_madvise((uint8_t*)array + from, to - from, LINUX_MADV_DONTNEED) < 0) {
+    if (to > from && host_discard((uint8_t*)array + from, to - from) < 0) {
         bug("the host refused a capability table's pages back");
     }
 }

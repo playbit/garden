@@ -2,7 +2,7 @@
  * The supervisor owns the task's mappings and execution state. */
 #ifndef SV_VM_H
 #define SV_VM_H
-#include <stdint.h>
+#include "sv/host.h"
 
 struct vm {
     int      pid, pidfd, command, response, interrupt;
@@ -37,8 +37,6 @@ int64_t vm_init(void);
 void    vm_refuse_arm(uint64_t n);
 int     vm_refuse(void);
 void    vm_refusal_print(const struct vm_refusal* why);
-int64_t vm_alloc_host(uint64_t size, uint8_t** host);
-int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping);
 void    vm_extent_free(uint8_t* mapping, uint64_t size);
 int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why);
 
@@ -51,7 +49,6 @@ int64_t task_memory_fd(void);
  * returns the number of mapped host pages removed. Both return <0 on error. */
 int64_t task_map(int pidfd, uint64_t va, uint64_t size, const uint8_t* host, int prot);
 int64_t task_unmap(int pidfd, uint64_t va, uint64_t size);
-int64_t task_discard(uint8_t* host, uint64_t size);
 
 int64_t vm_make(
     struct vm*              vm,
