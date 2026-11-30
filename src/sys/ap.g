@@ -8,11 +8,13 @@ type Boot = rec
   source opt rchan arr byte,
   profile opt rchan arr byte,
   tohome opt wchan arr byte,
-  home opt rchan arr byte
+  home opt rchan arr byte,
+  blobs opt rchan fs.transfer.Open
 
 type Profile = rec
   ip arr 4 byte,
   port u16,
+  blobport u16,
   name arr 253 byte,
   ca arr 3972 byte,
   namesize int,
@@ -29,6 +31,14 @@ persist credential buffer byte
 
 global active Profile = Profile { }
 global epoch int = 0
+
+-- Account changes close the parent of the stream on loan to the filesystem.
+global uploadconnection opt std.quic.Connection = None
+
+fn accountchanged = {
+  epoch = epoch + 1
+  uploadconnection = None
+}
 
 fn portrecord input rchan arr byte, closed ref bool, carry ref buffer 8000 byte -> opt buffer 3980 byte = {
   var record = buffer 3980 byte
@@ -75,17 +85,22 @@ fn profile record str, home bool -> opt Profile = {
   p.casize = end - 12 - n
   for i in 0..n { p.name[i] = record[12 + i] }
   for i in 0..p.casize { p.ca[i] = record[12 + n + i] }
-  let tail = record.len - end - 32
+  var tail = record.len - end - 32
+  if tail == 2 || tail == 82 then {
+    p.blobport = u16 record[record.len - 2] << 8 | u16 record[record.len - 1]
+    if p.blobport == 0 then return None
+    tail = tail - 2
+  }
   if tail != 0 && tail != 80 then return None
   let unlock = record[end..end + 32]
   for i in 0..32 { p.unlock[i] = unlock[i] }
   if credential.len != 0 && !decryptcredential credential unlock p && (!home || tail != 0) then return None
   if tail == 80 then {
     var provided = Profile { }
-    if !decryptcredential record[end + 32..record.len] unlock provided then return None
+    if !decryptcredential record[end + 32..end + 32 + tail] unlock provided then return None
     if p.enrolled && (!std.ap.equal provided.account p.account || !std.ap.equal provided.seed p.seed) then return None
     if !p.enrolled then {
-      for b in record[end + 32..record.len] { push credential b }
+      for b in record[end + 32..end + 32 + tail] { push credential b }
       commit credential
       p.account = provided.account
       p.seed = provided.seed
@@ -111,7 +126,7 @@ fn decryptcredential record str, unlock str, p ref Profile -> bool = {
   true
 }
 
--- Local source-owner operations, and its public source-pack v1 types.
+-- Local source-owner operations, and its public source-pack v2 types.
 const PUBLISH byte = 1
 
 const FETCH byte = 2
@@ -127,6 +142,7 @@ const WANT byte = 3
 const PACK byte = 4
 const END byte = 5
 const REFUSED byte = 6
+const ASSETS byte = 7
 
 type Source = rec
   out wchan arr byte,
@@ -189,6 +205,13 @@ fn fragment source ref Source, chunk str -> arr byte = {
   copy ""
 }
 
+-- Source synchronously commits each PACK. A large closure can fill the
+-- inter-cell pending queue while the next verified frame is already here.
+fn sendpart source ref Source, bytes str, deadline MonoTime -> bool = {
+  while monotime () < deadline { if send source.out (copy bytes) then return true }
+  false
+}
+
 fn notify source ref Source, op byte, data str -> bool = {
   if data.len > 4096 then return false
   var bytes = arr 4099 byte
@@ -198,10 +221,11 @@ fn notify source ref Source, op byte, data str -> bool = {
   bytes[2] = op
   for i in 0..data.len { bytes[3 + i] = data[i] }
   let end = if 2 + n < 4000 then 2 + n else 4000
-  if !send source.out (copy bytes[0..end]) then return false
+  let deadline = monotime () + 5sec
+  if !sendpart source bytes[0..end] deadline then return false
   if n + 2 > end then {
     bytes[end - 1] = 255
-    return send source.out (copy bytes[end - 1..n + 2])
+    return sendpart source bytes[end - 1..n + 2] deadline
   }
   true
 }
@@ -229,7 +253,7 @@ fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, dat
   use std.ap
   let zero = arr 16 byte
   if data.len == 33 && data[0] == DROP then return true
-  if data.len < 11 || data[0] != RECORD || data[1] != 1 then return false
+  if data.len < 11 || data[0] != RECORD || data[1] != 2 then return false
   if ap.equal t.peer zero then return true
   let id = data[3..11]
   let op = data[2]
@@ -245,20 +269,20 @@ fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, dat
   true
 }
 
--- One published root offers itself to seekers with a single encrypted
--- byte. Every source-pack frame, including GET, is directed.
+-- The discovery query and offer name the source-pack version.
+-- Every source-pack frame, including GET, is directed.
 fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, source ref Source, event ref std.ap.Delivery -> bool = {
   use std.ap
   let empty = arr 16 byte
-  if event.data.len == 1 then {
-    if t.mode == PUBLISH && ap.equal event.data "?" && !event.direct then return ap.transmit state s event.sender "H"
-    if t.mode == FETCH && ap.equal event.data "H" && event.direct && ap.equal t.peer empty then {
+  if event.data.len == 2 then {
+    if t.mode == PUBLISH && ap.equal event.data "?2" && !event.direct then return ap.transmit state s event.sender "H2"
+    if t.mode == FETCH && ap.equal event.data "H2" && event.direct && ap.equal t.peer empty then {
       t.peer = event.sender
       return notify source READY t.attempt
     }
     return true
   }
-  if !event.direct || event.data.len < 10 || event.data.len > 4096 || event.data[0] != 1 then return true
+  if !event.direct || event.data.len < 10 || event.data.len > 4096 || event.data[0] != 2 then return true
   let op = event.data[1]
   if t.mode == PUBLISH && op == GET then {
     let zeroid = arr 8 byte
@@ -274,7 +298,7 @@ fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, so
   }
   if !ap.equal event.sender t.peer || !ap.equal event.data[2..10] t.request then return true
   if t.mode == PUBLISH && op != GET && op != WANT then return true
-  if t.mode == FETCH && op != OFFER && op != PACK && op != END && op != REFUSED then return true
+  if t.mode == FETCH && op != OFFER && op != ASSETS && op != PACK && op != END && op != REFUSED then return true
   notify source RECORD event.data
 }
 
@@ -284,7 +308,7 @@ fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, sour
   let empty = arr 16 byte
   if op == ap.PRESENT && frame.len == 33 then {
     if !ap.present state frame[1..17] then return false
-    if t.mode == FETCH && ap.equal t.peer empty then { return ap.transmit state s empty "?" }
+    if t.mode == FETCH && ap.equal t.peer empty then { return ap.transmit state s empty "?2" }
     return true
   }
   if op == ap.GONE && frame.len == 17 then {
@@ -302,6 +326,17 @@ fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, sour
   if op == ap.DELIVERY then if let event = ap.delivery state frame then {
     var e = event
     return delivered t state s source e
+  }
+  false
+}
+
+-- Home advances the account epoch on sign-out and account change. Recheck
+-- it before every submitted write, including retries under backpressure.
+fn writecurrent s ref std.quic.Stream, bytes str, version int, deadline MonoTime -> bool = {
+  while epoch == version && monotime () < deadline {
+    let written = std.quic.write s bytes
+    if written == std.quic.Ok then return true
+    if written != std.quic.Again then return false
   }
   false
 }
@@ -329,12 +364,7 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
   for b in ap.proof p.name[0..p.namesize] p.account p.seed ap.RelayLogin nonce { push request b }
   for b in ap.header ap.JOIN 32 { push request b }
   for b in state.room { push request b }
-  loop {
-    if epoch != version then return
-    let written = quic.write s request
-    if written == quic.Ok then break
-    if written != quic.Again || monotime () >= r.deadline then return
-  }
+  if !writecurrent s request version r.deadline then return
   if ap.welcome r s state != ap.Admitted || epoch != version then return
   if !ap.snapshot r s state || epoch != version then return
   if t.mode == PUBLISH && !notify source READY t.attempt then return
@@ -342,7 +372,7 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
   print "Garden AP joined\n"
   if t.mode == FETCH then {
     let empty = arr 16 byte
-    if !ap.transmit state s empty "?" then return
+    if !ap.transmit state s empty "?2" then return
   }
   while epoch == version {
     let local = incoming source false
@@ -384,7 +414,52 @@ fn unlock provision rchan arr byte, out wchan opt Profile, recover bool = {
   if !ready then { let _ = send out None }
 }
 
--- Pick up a new root even if account admission or the server is down.
+-- Downloads are anonymous. For an upload, bind authentication and stream
+-- handoff to the same active account that accepted the request.
+fn blobstream q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -> bool = {
+  let version = epoch
+  if p.blobport == 0 || open.upload && !p.enrolled then return false
+  let name = p.name[0..p.namesize]
+  let _, connected = std.quic.connect q p.ip p.blobport name "garden-blob/1" p.ca[0..p.casize]
+  if let c = connected then {
+    var conn = c
+    let _, ready = std.quic.firststream conn
+    if let s = ready then {
+      var stream = s
+      if open.upload then {
+        use std.ap
+        var r = ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT }
+        if !writecurrent stream (ap.identify p.account) version r.deadline then return false
+        let nonce = ap.challenge r stream
+        if nonce.len != 32 || epoch != version then return false
+        let proof = ap.proof name p.account p.seed ap.BlobLogin nonce
+        if !writecurrent stream proof version r.deadline then return false
+        var state = ap.Session { }
+        if ap.welcome r stream state != ap.Admitted || epoch != version then return false
+        uploadconnection = Some conn
+      }
+      if send open.reply fs.transfer.Offer { Some (clone stream.out), Some (clone stream.inbox) } then {
+        let _ = recv open.done
+      }
+      if open.upload then { uploadconnection = None }
+      return true
+    }
+  }
+  false
+}
+
+fn blobstreams q std.quic.Service, requests rchan fs.transfer.Open -> int = {
+  for request in requests {
+    var open = request
+    var p = active
+    var service = std.quic.Service { clone q.out }
+    if p.namesize == 0 || !blobstream service p open then {
+      let _ = send open.reply fs.transfer.Offer { }
+    }
+  }
+  0
+}
+
 fn main = {
   let _, channelin = endpoint Boot
   var boot = try recv channelin
@@ -393,6 +468,10 @@ fn main = {
   let rx = boot.source
   let setup = boot.profile
   var q = std.quic.Service { try service }
+  var blobwork = HomeWork { }
+  if let requests = boot.blobs then {
+    blobwork.worker = Some (go blobstreams std.quic.Service { clone q.out } requests)
+  }
   let queue, inbox = channel arr byte
   let _ = go forward (try rx) (clone queue)
   var source = Source { out = try tx, inbox = inbox }

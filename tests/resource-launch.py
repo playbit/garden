@@ -15,7 +15,7 @@ FONT = ROOT / "tools/ui-assets/colr/Noto-COLRv1.ttf"
 
 
 def main():
-    instance = "resources-" + uuid.uuid4().hex[:8]
+    instance = "rl" + uuid.uuid4().hex[:8]
 
     def garden(op, *args, ok=True, stdin=None):
         result = subprocess.run([BUILD / "garden", op, "-n", instance, *args], cwd=ROOT,

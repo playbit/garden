@@ -166,6 +166,11 @@ fn answer a real.Ask, result int, text str, err str = {
     }
   } else if a.kind == real.AskAdd && phase == Adding then {
     if result != 0 then fail (if err.len > 0 then err else "Could not install this program.") else if real.starts text "installed locally" then build () else if real.starts text "fetching" then {
+      localprogram = false
+      if hasaccount && signin.name.len == 0 then {
+        proceed ()
+        return
+      }
       phase = Fetching
       note "Waiting for the author..."
       statusowed = true

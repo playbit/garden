@@ -11,14 +11,17 @@ const [socket, ...profile] = args;
 const publicName = 'ap.garden.playbit.app';
 // The short form uses public DNS and a CA root that survives leaf renewal.
 // The explicit form also serves local relays with an independent TLS name.
-const [host, portText, name, cert, keyPath, account, seedFile] =
+const [host, portPair, name, cert, keyPath, account, seedFile] =
   [2, 4].includes(args.length)
     ? [publicName, '4433', publicName, new URL('./amazon-root-ca-3.pem', import.meta.url), ...profile]
     : profile;
-if (![2, 4, 6, 8].includes(args.length) ||
+const [portText, blobPort] = (portPair ?? '').split(',');
+const portNumber = s => /^[0-9]+$/.test(s) && +s > 0 && +s <= 65535;
+if ((portPair ?? '').split(',').length > 2 || (blobPort !== undefined && !portNumber(blobPort)) ||
+    ![2, 4, 6, 8].includes(args.length) ||
     !/^[a-z0-9.-]{1,253}$/.test(name ?? '') ||
-    !/^[0-9]+$/.test(portText) || +portText < 1 || +portText > 65535) {
-  throw Error('usage: node profile.mjs SOCKET [HOST PORT TLS-NAME CA-PEM] HOST-UNLOCK-FILE [ACCOUNT-HEX SEED-FILE]');
+    !portNumber(portText)) {
+  throw Error('usage: node profile.mjs SOCKET [HOST RELAY-PORT[,PUBLIC-BLOB-PORT] TLS-NAME CA-PEM] HOST-UNLOCK-FILE [ACCOUNT-HEX SEED-FILE]');
 }
 if (!socket.endsWith('.account')) {
   throw Error('expected the named Garden account socket (<name>.account)');
@@ -47,7 +50,9 @@ function readPrivate(path) {
 const ip = isIPv4(host) ? host : (await resolve4(host))[0];
 if (!isIPv4(ip)) throw Error('profile endpoint has no IPv4 address');
 const ca = new X509Certificate(readFileSync(cert)).raw;
-const length = 12 + name.length + ca.length + 32 + (account ? 80 : 0);
+const provider = Buffer.alloc(blobPort ? 2 : 0);
+if (blobPort) provider.writeUInt16BE(+blobPort);
+const length = provider.length + 12 + name.length + ca.length + 32 + (account ? 80 : 0);
 if (length > 3980) throw Error('profile exceeds the guest limit');
 let identity;
 if (account) {
@@ -85,4 +90,4 @@ header.writeUInt16BE(ca.length, 10);
 const port = createConnection(socket);
 port.setTimeout(10000, () => port.destroy(Error('profile socket timed out')));
 port.once('error', e => { console.error(e.message); process.exitCode = 1; });
-port.once('connect', () => port.end(Buffer.concat([header, Buffer.from(name), ca, key, sealed])));
+port.once('connect', () => port.end(Buffer.concat([header, Buffer.from(name), ca, key, sealed, provider])));

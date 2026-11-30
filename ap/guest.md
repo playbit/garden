@@ -59,10 +59,10 @@ A completed Add builds and runs offline with `_build/garden run -n bob -w 3 "$RO
 
 ## Discovery and recovery
 
-The recipient broadcasts one encrypted ASCII question mark on join and
+The recipient broadcasts encrypted ASCII `?2` on join and
 when a peer appears. A publisher on this root replies with a directed
-encrypted ASCII H. The recipient selects the first responding peer and
-starts a fresh inventory. Both endpoints send each [source-pack v1
+encrypted ASCII `H2`. The recipient selects the first responding v2 peer and
+starts a fresh inventory. Both endpoints send each [source-pack v2
 record](../docs/source-pack.md) as one directed authenticated payload.
 A publisher serves one active requester. Concurrent requests from other
 peers receive a directed REFUSED. Membership changes, stream loss, relay
@@ -72,6 +72,14 @@ objects in the recipient's store. Three consecutive unsuccessful admissions
 mark an outstanding Publish or Add as failed and return the adapter to waiting for
 the next Publish or Add. A locked profile accepts another unlock attempt.
 The source store remains usable when the adapter closes.
+
+An explicit profile can name the two listener ports as
+`RELAY-PORT,PUBLIC-BLOB-PORT`. The profile appends the optional public blob
+port as a big-endian u16. With that port configured, the AP cell opens
+`garden-blob/1` streams for the filesystem. Upload uses a blob login proof.
+Download is anonymous. The filesystem receives stream endpoints while the
+AP cell keeps the account credential. It closes the upload connection on
+account replacement or sign-out.
 
 ## Account custody and vault direction
 

@@ -297,6 +297,34 @@ initializer.
 Run `python3 tests/resource-launch.py` to exercise launches
 from the SDK, in-instance compiler and binary cache with the full Noto font.
 
+### Install a resource-bearing program offline
+
+Build the native image, then run the two-instance test on a Mac with a visible
+GPU window. Supply a local IPv4 address reachable from the guests. Capturing
+the window requires Screen Recording permission.
+
+```sh
+gmake
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" \
+    python3 tools/sharing/test-resource-offline.py --host "$(ipconfig getifaddr en0)" \
+    --capture _build/offline-gradient.png
+```
+
+The sender imports the gradient fixture under its working-tree grant and runs
+`garden src publish HASH --export-public` to authorize export to anyone who
+knows the blob locator. The test assigns separate relay and public blob ports
+on the same host. The recipient receives only the main source hash and runs
+`garden src add HASH`. Its native catalog omits the shader. The console
+reports the initial miss and the verified 530-byte SHA-256. The test also
+checks a missing, corrupt and interrupted download, a reboot before retry,
+empty bytes, an unreachable declaration and a 1,048,536-byte payload.
+
+After stopping the sender and both providers, the test reboots the recipient
+on its own disk with no peer, network service or author grant. It drops and
+re-adds the large-payload verifier from local receipts and runs it by source
+hash. It builds `gradient.main` by installed hash and boots the resulting
+executable with the direct GPU role. Success includes 1,200 measured frames, `gpugradient: ok` and exit 0.
+
 ### Share a program between two Gardens
 
 The Home acceptance uses two named development profiles, an isolated AP and

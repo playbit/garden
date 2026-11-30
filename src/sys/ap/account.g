@@ -101,7 +101,7 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
             active.display = candidate.profile.display
             active.enrolled = true
             candidate = Candidate { }
-            epoch = epoch + 1
+            accountchanged ()
             let _ = send tx (account.packet account.STATUS serial active.display)
             let _ = send wake (copy "\0")
           } else if op == account.CANCEL && generation == serial || op == account.SIGNOUT && generation > serial then {
@@ -116,7 +116,7 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
               active.account = arr 16 byte
               trim active.display
               active.enrolled = false
-              epoch = epoch + 1
+              accountchanged ()
               let _ = send tx (account.packet account.STATUS generation "")
               let _ = send wake (copy "\0")
             }

@@ -326,18 +326,19 @@ selected revision. After linking, the operator SDK supplies B and the manifest
 hash to source, which checks that same root. Source records the length, payload
 hash and logical path hash in a 72-byte private record for each slot under B.
 Building by an installed source hash checks the exact local program closure.
-Before recording a local installation, source verifies each reachable slot
-against the public image catalog or under the current filesystem grant. All
-pin lookups for a local install share 90 seconds, leaving time for its
-commit and reply within the 120-second source request. A refused installation leaves the candidate
-uninstalled. Publishing or transferring a resource-bearing closure still
-requires the later asset transfer protocol. No compiler worker needs filesystem
-access.
+For a local installation, Source checks each reachable resource in the
+public catalog, retained public blobs or under the current working-tree
+grant. For a shared installation, Source reconstructs the closure and
+matches its asset inventory. The filesystem verifies and retains every
+required public blob before Source commits the program pin and asset roots.
+An Add budgets 90 seconds for its resource checks. Failed attempts preserve
+existing installations. [Source sharing protocol](source-pack.md)
 
-Init can satisfy an entirely public manifest from the verified image catalog.
-For a manifest with private slots, init looks up B through source. The current
-grant, filesystem identity, path hash and pinned descriptor authorize
-retrieval. Source returns frozen Memory holding only the checked slices and page padding.
+Init can satisfy an entire manifest from the verified image catalog. For
+other slots, it asks Source by executable hash B. A program pin and public
+filesystem receipt authorize a shared slot. Private slots require the live
+authoring grant, filesystem identity, path hash and pinned descriptor.
+Source returns frozen Memory holding only the checked slices and page padding.
 Init rehashes each slice before handing the cell a READ handle or binding
 the operator's named catalog entry for the boot. Ordinary function spawns
 inherit their executable's resource Memory. A direct start moves the frozen

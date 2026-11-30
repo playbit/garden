@@ -66,14 +66,14 @@
 /* The test's files, each in the build's directory (paths_set). */
 static char DIR[256];     /* graphtest.dir: a session's export */
 static char LOG[256];     /* graphtest.log */
-static char PACK[256];    /* source-pack-v1.hex: the wire fixture as written */
+static char PACK[256];    /* source-pack-v2.hex: the wire fixture as written */
 static char PONG[2][256]; /* pong-old.c, pong-new.c: the offline builds */
 
 static void paths_set(void) {
     const char* build = getenv("GARDEN_BUILD");
     if (build == NULL || build[0] == 0)
         build = "_build";
-    int n = snprintf(PACK, sizeof PACK, "%s/source-pack-v1.hex", build); /* the longest */
+    int n = snprintf(PACK, sizeof PACK, "%s/source-pack-v2.hex", build); /* the longest */
     if (n < 0 || (size_t)n >= sizeof PACK) {
         dprintf(2, "graphtest: GARDEN_BUILD is too long a path\n");
         exit(1);
@@ -2111,8 +2111,8 @@ static void pong_build(const uint8_t hash[32], const char* path, uint8_t result[
     char name[DEF_STR_MAX];
     need(
         graph_begin(&gb) && share_pinned(&gb, hash, SHARE_INSTALLED)
-            && share_walk(&gb, hash, &closure, name, SHARE_TRANSFER) == SHARE_OK
-            && closure.count == 10 && check_begin(gb.ck, &gb.u) == 0,
+            && share_walk(&gb, hash, &closure, name) == SHARE_OK && closure.count == 10
+            && check_begin(gb.ck, &gb.u) == 0,
         "read private offline closure");
     struct into buf = { serial_b, 0 };
     struct out  sink = { into_write, &buf };
@@ -2218,7 +2218,7 @@ static void pong_case(void) {
     need(!memcmp(original, main[0], 32), "old namespace still pins original main");
     need(fclose(transcript) == 0, "write codec fixture");
     FILE* actual = fopen(PACK, "r");
-    FILE* expected = fopen("lang/test/source-pack-v1.hex", "r");
+    FILE* expected = fopen("lang/test/source-pack-v2.hex", "r");
     need(actual && expected, "read public codec fixture");
     int ch;
     do {
@@ -2232,7 +2232,7 @@ static void pong_case(void) {
     pong_build(main[1], PONG[1], compiled[1]);
     pong_build(main[0], PONG[0], compiled[0]);
     /* Failed attempts leave previously installed pins intact. */
-    uint8_t bogus[32] = { 1 }, bad[64] = { 1, SHARE_OFFER };
+    uint8_t bogus[32] = { 1 }, bad[64] = { 2, SHARE_OFFER };
     need(share_fetch(&recipient, 5, bogus), "request absent root");
     put64(bad + 2, 5);
     put32(bad + SHARE_HEADER, 1);
@@ -2273,7 +2273,7 @@ static void pong_case(void) {
     need(!share_fetch(&recipient, 9, bogus) && !recipient.fetching, "failed send ends attempt");
     recipient.send = pong_send;
     need(share_fetch(&recipient, 10, bogus), "new fetch after send failure");
-    bad[0] = 2;
+    bad[0] = 1;
     put64(bad + 2, 10);
     need(
         !share_frame(&recipient, bad, SHARE_HEADER) && !recipient.fetching,
@@ -2284,7 +2284,7 @@ static void pong_case(void) {
     deliver(&to_recipient, to_recipient.size);
     need(share_drop(&author, main[1]), "withdraw publication after offer");
     deliver(&to_author, to_author.size);
-    uint8_t refusal[SHARE_HEADER] = { 1, SHARE_REFUSED }, wire[SHARE_WIRE_MAX];
+    uint8_t refusal[SHARE_HEADER] = { 2, SHARE_REFUSED }, wire[SHARE_WIRE_MAX];
     put64(refusal + 2, 11);
     uint32_t n = share_encode(refusal, sizeof refusal, wire);
     need(
@@ -2311,12 +2311,15 @@ static void pong_case(void) {
     struct share_inventory offered;
     need(
         graph_begin(&gb)
-            && share_walk(&gb, main[0], &offered, (char[DEF_STR_MAX]){ 0 }, SHARE_TRANSFER)
-                   == SHARE_OK,
+            && share_walk(&gb, main[0], &offered, (char[DEF_STR_MAX]){ 0 }) == SHARE_OK,
         "old graph");
     graph_end(&gb, 0);
-    memcpy(offered.entries[offered.count++].hash, main[1], 32);
     memcpy(recipient.root, main[0], 32);
+    recipient.receive.assets.count = 1;
+    need(
+        share_pending(&gb, &offered) && !share_install_received(&recipient),
+        "an advertised asset outside the reconstructed closure cannot install a root");
+    memcpy(offered.entries[offered.count++].hash, main[1], 32);
     need(
         share_pending(&gb, &offered) && !share_install_received(&recipient),
         "extra inventory entry cannot install a root");

@@ -19,7 +19,7 @@ let sourceForms: [(op: String, words: String)] = [
     ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
     ("hash", "<where> <name>"), ("log", "<where>"), ("diff", "<where> <where>"),
     ("build", "<program> [<where>]"), ("import", "<directory> [<request-id>]"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
-    ("publish", "<source-hash>"), ("add", "<source-hash>"), ("status", "<source-hash>"),
+    ("publish", "<source-hash> [--export-public]"), ("add", "<source-hash>"), ("status", "<source-hash>"),
     ("save", "<session> <request-id> <resource>..."),
     ("save-intent", "<session> <request-id> <resource>..."),
     ("save-file", "<session> <request-id> <resource>..."),
@@ -85,10 +85,11 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     let after = w.count == 4 && w[2] == "after"
     switch op {
     case "publish", "add", "status", "drop":
-        guard w.count == 1 else { return nil }
+        let exportPublic = op == "publish" && w.count == 2 && w[1] == "--export-public"
+        guard w.count == 1 || exportPublic else { return nil }
         let hash = try parseHash(w[0])
         let kinds = ["publish": SOURCE_PUBLISH, "add": SOURCE_ADD, "status": SOURCE_STATUS, "drop": SOURCE_DROP]
-        return .request(SourceRequest(kind: kinds[op]!, at: hashHex(hash[...])))
+        return .request(SourceRequest(kind: kinds[op]!, flags: exportPublic ? 0x100 : 0, at: hashHex(hash[...])))
     case "build" where w.count == 1 || w.count == 2:
         return .request(SourceRequest(kind: SOURCE_BUILD, at: w.count == 2 ? w[1] : "main", name: w[0]))
     case "collect" where w.isEmpty: return .request(SourceRequest(kind: SOURCE_COLLECT))

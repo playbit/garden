@@ -36,7 +36,10 @@ enum {
     FGRANT_INFO = 30,
     FVERIFY_SAVE = 32,
     FRELEASE_SAVE = 33,
-    FCOMPLETE_SAVE = 34
+    FCOMPLETE_SAVE = 34,
+    FSHARE_EXPORT = 35,
+    FSHARE_FETCH = 36,
+    FSHARE_MAP = 37
 };
 enum { FREAD = 1, FWRITE = 2, FEXCLUSIVE = 4, FSYNC_SAVE = 5, FDISCARD = 2, FMISSING = 1 };
 static struct system_assets catalog;
@@ -233,7 +236,7 @@ static int asset_event(const struct sys_event* e) {
         {
             retire_asset_session();
             asset_session = (int64_t)e->caps[0];
-            recover_asset_pins = 1;
+            recover_asset_pins = asset_scope != 0;
             cell_msg_recv(asset_updates, 1);
         } else if (e->kind == SYS_EVENT_CLOSED) {
             if (cell_cap_drop(asset_updates) < 0)
@@ -341,7 +344,10 @@ static int fs_exchange(
         retire_asset_session();
         return 0;
     }
-    uint64_t until = fs_wait_until();
+    uint64_t until =
+        (q->op == FSHARE_EXPORT || q->op == FSHARE_FETCH) && install_deadline
+            ? install_deadline
+            : fs_wait_until();
     while (build_now() < until) {
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
@@ -571,8 +577,7 @@ static int sdk_bind_binary(struct graph* g, const struct source_request* q) {
     if (q->flags & SOURCE_BIND_INSTALLED) {
         char name[DEF_STR_MAX];
         status = !share_pinned(g, root, SHARE_INSTALLED)
-                      || share_walk(g, root, &closure, name, SHARE_LOCAL) != SHARE_OK
-                      || strcmp(name, q->name)
+                      || share_walk(g, root, &closure, name) != SHARE_OK || strcmp(name, q->name)
                    ? 2
                    : 0;
     } else {
@@ -587,14 +592,71 @@ static int sdk_bind_binary(struct graph* g, const struct source_request* q) {
     return graph_end(g, status);
 }
 
-static const uint8_t* retained_bytes(const struct resource_record* asset, int64_t* handle) {
+/* Source's local pin roots govern offline lookups. Only the FS receipt for
+ * explicitly public bytes can satisfy SHARE_MAP, including on a session
+ * which has no working-tree grant. */
+static int shared_root(const struct sys_asset_slot* slot) {
+    int64_t reader = kv_begin_read(graph.s, 1);
+    if (reader < 0)
+        return 0;
+    uint8_t          prefix = 'I';
+    struct kv_cursor c;
+    int64_t          r = kv_seek(graph.s, reader, &c, &prefix, 1);
+    int              found = 0;
+    while (!found && r == 0 && c.key_len == 33 && c.key[0] == prefix) {
+        if (c.value_len > RESOURCES_MAX * 40 || c.value_len % 40)
+            break;
+        for (uint32_t i = 0; i < c.value_len; i += 40) {
+            if (get64(c.value + i) == slot->size && !memcmp(c.value + i + 8, slot->digest, 32)) {
+                found = 1;
+                break;
+            }
+        }
+        r = kv_next(graph.s, &c);
+    }
+    kv_end_read(graph.s, reader);
+    return found;
+}
+
+static const uint8_t* mapped_resource(
+    struct fs_message* q, const struct sys_asset_slot* slot, int64_t* handle) {
+    struct fs_result r;
+    int64_t          mem = 0;
+    if (!fs_call(q, NULL, &r, &mem) || r.status || !mem)
+        return NULL;
+    struct sys_mem_info info;
+    const uint8_t*      bytes = cell_mem_map(mem, &info);
+    uint8_t             digest[32];
+    if (bytes && !(info.rights & SYS_RIGHT_WRITE) && slot->size <= info.size
+        && get64(r.descriptor + 8) == slot->size)
+    {
+        sha256(bytes, slot->size, digest);
+        if (!memcmp(digest, slot->digest, 32)) {
+            *handle = mem;
+            return bytes;
+        }
+    }
+    cell_assert(cell_cap_drop(mem) == 0);
+    return NULL;
+}
+
+static const uint8_t* retained_bytes(
+    const struct resource_record* asset, int64_t* handle, int installing) {
     const uint8_t* public = system_asset(&catalog, asset->slot.size, asset->slot.digest);
     if (public)
         return public;
     struct fs_message grant = { .op = FGRANT_INFO };
     struct fs_result  r;
-    if (!ensure_asset_session() || !fs_call(&grant, NULL, &r, NULL) || r.status
-        || r.id != asset_scope)
+    if (!ensure_asset_session())
+        return NULL;
+    if (installing || shared_root(&asset->slot)) {
+        struct fs_message shared = { .op = FSHARE_MAP, .count = (int64_t)asset->slot.size };
+        memcpy(shared.data, asset->slot.digest, 32);
+        const uint8_t* bytes = mapped_resource(&shared, &asset->slot, handle);
+        if (bytes)
+            return bytes;
+    }
+    if (!asset_scope || !fs_call(&grant, NULL, &r, NULL) || r.status || r.id != asset_scope)
         return NULL;
     struct provenance p;
     provenance_key(p.key, r.filesystem, asset->path, asset->slot.digest, asset->slot.size);
@@ -611,21 +673,7 @@ static const uint8_t* retained_bytes(const struct resource_record* asset, int64_
     struct fs_message q = { .op = FMAP_PIN, .offset = (int64_t)get64(p.value) };
     memcpy(q.filesystem, r.filesystem, 16);
     memcpy(q.data, p.value + 8, 32);
-    int64_t mem = 0;
-    if (!fs_call(&q, NULL, &r, &mem) || r.status || !mem)
-        return NULL;
-    struct sys_mem_info info;
-    const uint8_t*      bytes = cell_mem_map(mem, &info);
-    uint8_t             digest[32];
-    if (bytes && !(info.rights & SYS_RIGHT_WRITE) && asset->slot.size <= info.size) {
-        sha256(bytes, asset->slot.size, digest);
-        if (!memcmp(digest, asset->slot.digest, 32)) {
-            *handle = mem;
-            return bytes;
-        }
-    }
-    cell_assert(cell_cap_drop(mem) == 0);
-    return NULL;
+    return mapped_resource(&q, &asset->slot, handle);
 }
 
 /* Installation checks the local closure before the installed pin is committed.
@@ -639,12 +687,82 @@ static int verify_local_assets(struct checker* ck) {
         struct resource_record slot;
         int64_t                mem = 0;
         if (build_now() >= install_deadline || !resource_record(ck, d, &slot)
-            || !retained_bytes(&slot, &mem))
+            || !retained_bytes(&slot, &mem, 1))
             return 0;
         if (mem)
             cell_assert(cell_cap_drop(mem) == 0);
     }
     return build_now() < install_deadline;
+}
+
+/* The operator names the public audience explicitly. A source hash and an
+ * authoring grant alone never export a working-file body. */
+static int export_public;
+static int export_asset(struct checker* ck, const struct share_asset* asset, struct fs_message* q) {
+    int64_t        mem = 0;
+    const uint8_t* bytes = system_asset(&catalog, asset->size, asset->digest);
+    if (!bytes) {
+        if (!export_public) {
+            out_put(graph.err, "source: publishing these bytes requires --export-public\n");
+            return 0;
+        }
+        for (uint32_t d = 1; d < ck->def_count && !bytes; d++) {
+            struct resource_record record;
+            if (ck->defs[d].kind == D_RESOURCE && resource_record(ck, d, &record)
+                && record.slot.size == asset->size
+                && !memcmp(record.slot.digest, asset->digest, 32))
+                bytes = retained_bytes(&record, &mem, 0);
+        }
+    }
+    if (!bytes)
+        return 0;
+    if (!mem) {
+        mem = cell_mem_create(cell_asset_memory_size(asset->size));
+        if (mem < 0)
+            return 0;
+        void* dest = cell_mem_map(mem, NULL);
+        if (!dest) {
+            cell_assert(cell_cap_drop(mem) == 0);
+            return 0;
+        }
+        memcpy(dest, bytes, asset->size);
+    }
+    int64_t gift = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+    cell_assert(cell_cap_drop(mem) == 0);
+    if (gift < 0)
+        return 0;
+    struct fs_result r;
+    q->memory.tag = 1;
+    int ok = fs_exchange(q, NULL, &r, NULL, &gift);
+    if (!ok || r.status) {
+        out_printf(
+            graph.err,
+            "source: filesystem public export failed (status %d)\n",
+            ok ? (int)r.status : -1);
+        ok = 0;
+    }
+    if (gift > 0)
+        cell_assert(cell_cap_drop(gift) == 0);
+    return ok;
+}
+
+static int transfer_assets(struct checker* ck, const struct share_assets* assets, int publish) {
+    if (!ensure_asset_session())
+        return 0;
+    install_deadline = build_now() + 90 * UINT64_C(1000000000);
+    int ok = 1;
+    for (uint32_t i = 0; ok && i < assets->count; i++) {
+        const struct share_asset* a = &assets->entries[i];
+        struct fs_message         q = {
+            .op = publish ? FSHARE_EXPORT : FSHARE_FETCH, .count = (int64_t)a->size
+        };
+        struct fs_result r;
+        memcpy(q.data, a->digest, 32);
+        ok = a->size <= SYS_MEMORY_SIZE_MAX && build_now() < install_deadline
+          && (publish ? export_asset(ck, a, &q) : fs_call(&q, NULL, &r, NULL) && !r.status);
+    }
+    install_deadline = 0;
+    return ok;
 }
 
 /* Gather only the authorized slots. The child receives a single immutable
@@ -681,7 +799,7 @@ static int64_t load_resources(const uint8_t binary[32]) {
         uint32_t i = 0;
         for (; i < count; i++) {
             int64_t        pin = 0;
-            const uint8_t* bytes = retained_bytes(&slots[i], &pin);
+            const uint8_t* bytes = retained_bytes(&slots[i], &pin, 0);
             if (!bytes)
                 break;
             memcpy(dst + off, bytes, slots[i].slot.size);
@@ -724,7 +842,7 @@ static int export_assets(void) {
         memcpy(asset.slot.digest, b->digest, 32);
         sha256(path, strlen(path), asset.path);
         int64_t        mem = 0;
-        const uint8_t* bytes = retained_bytes(&asset, &mem);
+        const uint8_t* bytes = retained_bytes(&asset, &mem, 0);
         if (!bytes)
             return 0;
         int ok = b->length <= UINT32_MAX

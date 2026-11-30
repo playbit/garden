@@ -13,8 +13,8 @@ import uuid
 REPO = Path(__file__).resolve().parents[2]
 BUILD = REPO / "_build"
 CLI = BUILD / "garden"
-ROOTS = [line[22:] for line in (REPO / "lang/test/source-pack-v1.hex").read_text().splitlines()
-         if line.startswith("> 0101")]
+ROOTS = [line[22:] for line in (REPO / "lang/test/source-pack-v2.hex").read_text().splitlines()
+         if line.startswith("> 0201")]
 
 
 def garden(op, instance, *args, text=None, check=True):
@@ -110,7 +110,7 @@ def cut_transfer(author, recipient, root, relay):
                             body = bytes(buffer[:end])
                             del buffer[:end+1]
                             plain = body.replace(b"\xdb\xdc", b"\xc0").replace(b"\xdb\xdd", b"\xdb")
-                            if plain[2:4] == bytes([1, 4]):
+                            if plain[2:4] == bytes([2, 4]):
                                 packs += 1
                                 if packs == 2:
                                     dest.sendall(body[:32])

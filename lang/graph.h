@@ -92,8 +92,10 @@ typedef int (*graph_bind_asset)(
     const char*           path,
     struct asset_binding* binding);
 struct session;
+struct share_assets;
 struct graph {
     graph_bind_asset bind_asset;
+    int (*transfer_assets)(struct checker*, const struct share_assets*, int publish);
     int (*verify_local_assets)(struct checker*); /* Verify pins before a local installation. */
     /* A staged import may publish its files once the canonical tree fits. */
     int (*stage_assets)(struct graph*, struct session*, const uint8_t root[32]);

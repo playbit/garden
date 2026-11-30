@@ -39,9 +39,7 @@ def wait_for(marker, log, proc, count=1):
     raise RuntimeError(f"expected {marker}\n{log.read_text(errors='replace')[-8000:]}")
 
 
-def acceptance(private, host):
-    fixture = json.loads((ROOT / "tests/blob-v1.json").read_text())["large"]
-    blob_id = bytes.fromhex(fixture["id"])
+def profiles(private):
     objects = private / "objects"
     objects.mkdir()
     for actor in ("alice", "bob"):
@@ -53,18 +51,28 @@ def acceptance(private, host):
                     "-addext", "subjectAltName=DNS:garden.test", "-out", private / "tls.crt",
                     "-keyout", private / "tls.key"], check=True)
 
-    @contextmanager
-    def provider(port, damaged=False):
-        env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
-               "GARDEN_TEST_LISTEN": f"{host}:{port}", "GARDEN_TEST_BLOBS": str(objects)}
-        if damaged:
-            env["GARDEN_TEST_DAMAGED_READS"] = "1"
-        with process([BUILD / "blob-test-ap", "-test.run=^TestGardenProfiles$"],
-                     cwd=ROOT / "ap", env=env, stdout=subprocess.PIPE, text=True) as proc:
-            line = proc.stdout.readline().strip()
-            if not line.startswith(host + ":"):
-                raise RuntimeError(f"provider failed to start: {line}")
-            yield line.rsplit(":", 1)[1]
+
+@contextmanager
+def provider(private, host, port, damaged=False, cut=False):
+    env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
+           "GARDEN_TEST_LISTEN": f"{host}:{port}", "GARDEN_TEST_BLOBS": str(private / "objects")}
+    if cut:
+        env["GARDEN_TEST_CUT_GET"] = "1"
+    if damaged:
+        env["GARDEN_TEST_DAMAGED_READS"] = "1"
+    with process([BUILD / "blob-test-ap", "-test.run=^TestGardenProfiles$"],
+                 cwd=ROOT / "ap", env=env, stdout=subprocess.PIPE, text=True) as proc:
+        line = proc.stdout.readline().strip()
+        if not line.startswith(host + ":"):
+            raise RuntimeError(f"provider failed to start: {line}")
+        yield line.rsplit(":", 1)[1]
+
+
+def acceptance(private, host):
+    fixture = json.loads((ROOT / "tests/blob-v1.json").read_text())["large"]
+    blob_id = bytes.fromhex(fixture["id"])
+    profiles(private)
+    objects = private / "objects"
 
     @contextmanager
     def garden(actor, port, enroll=False):
@@ -99,14 +107,14 @@ def acceptance(private, host):
             yield command, lambda marker, count=1: wait_for(marker, log, vm, count)
 
     retained = objects / blob_id.hex()
-    with provider("0") as port:
+    with provider(private, host, "0") as port:
         with garden("alice", port, enroll=True) as (command, wait):
             command(1)
             wait("upload interrupted at 16384")
             wait("upload remains pending")
             assert not retained.exists()
         # SIGKILL the VM, then the provider. Both reopen their own disk.
-    with provider(port):
+    with provider(private, host, port):
         with garden("alice", port) as (command, wait):
             wait("pending upload pinned")
             wait("upload starts at 16384")
@@ -118,14 +126,14 @@ def acceptance(private, host):
             wait("existing retained copy verified")
             wait("retained acknowledgment committed, upload pin released")
             assert retained.stat().st_ino == inode and list(objects.iterdir()) == [retained]
-    with provider(port):
+    with provider(private, host, port):
         with garden("reader", port) as (command, wait):
             command(3)
             wait("signed-out reader verified original bytes")
             command(4)
             wait("signed-out put denied")
     small = bytes.fromhex(json.loads((ROOT / "tests/blob-v1.json").read_text())["small"]["id"])
-    with provider(port, damaged=True):
+    with provider(private, host, port, damaged=True):
         with garden("reader", port) as (command, wait):
             for count in (1, 2, 3):
                 command(5, small)

@@ -341,16 +341,22 @@ asset as a side effect of hashing private source dependencies. Publishing
 a binding also discloses its logical name, length and byte digest. The
 digest allows someone with a candidate file to test whether it matches.
 
-The source owner supplies durable pin roots for retained revisions and
-installed programs. `fs` supplies blob transfer, verification and
-collection. Acquire the pins before advancing the source head or marking
-an install ready for offline use; release obsolete pins after publication.
-On interruption, keep the old closure and reconcile surplus pins on
-restart. Live mappings independently retain their backing. Source pack v1
-limits an inventory to 4 MiB of object payloads. Adding
-assets needs a versioned inventory and a blob transfer path that can
-handle assets larger than a source record.
-[Source pack v1](source-pack.md) · [Sharing by hash](sharing.md)
+For the public retained provider, the operator authorizes the audience with
+`garden src publish HASH --export-public`. Anyone who knows the public
+blob locator can fetch that export. The provider authenticates uploads.
+Init gives Source its own filesystem session. A session without an author
+grant can request public assets and reopen retained public bytes.
+
+Source pack v2 carries each reachable raw digest and length. The recipient
+reconstructs the closure, checks the inventory, and asks `sys.fs` to retain
+the matching blobs. The filesystem verifies the descriptor, extent and raw
+SHA-256 before issuing a durable receipt. Source then commits the installed
+flag and all its asset roots together. Interruption may leave verified bytes
+in the filesystem cache. Existing installations keep their roots, and a
+retry reuses verified records. Dropping a program releases its Source roots.
+The retained record store currently keeps sealed records. Live mappings
+independently retain their backing.
+[Source pack v2](source-pack.md) · [Sharing by hash](sharing.md)
 
 ## 3. Names and client operations
 

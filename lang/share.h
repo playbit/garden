@@ -1,4 +1,4 @@
-/* One ordered source transfer. Codec v1 is specified in docs/source-pack.md. */
+/* One ordered source transfer. Codec v2 is specified in docs/source-pack.md. */
 #ifndef LANG_SHARE_H
 #define LANG_SHARE_H
 #include "lang/graph.h"
@@ -13,23 +13,28 @@ struct share_entry {
     uint8_t  hash[32];
     uint32_t size;
 };
+/* Public locator: SHA-256 of the zero-time GRDNBLB1 descriptor for this identity. */
+struct share_asset {
+    uint64_t size;
+    uint8_t  digest[32];
+};
+struct share_assets {
+    struct share_asset entries[RESOURCES_MAX];
+    uint32_t           count;
+};
 struct share_inventory {
-    struct share_entry entries[SHARE_OBJECTS];
-    uint32_t           count, bytes;
+    struct share_assets assets;
+    struct share_entry  entries[SHARE_OBJECTS];
+    uint32_t            count, bytes;
 };
 
 /* Lookup and walk require the caller's graph readers. Lookup returns the
  * encoded size, zero on a miss, or -1 for corrupt data. Walk leaves the
  * verified private tree in g->u. Only a missing object warrants a fetch. */
-enum share_use { SHARE_LOCAL, SHARE_TRANSFER };
 enum share_result { SHARE_OK, SHARE_MISSING, SHARE_ERROR };
 int               share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes);
 enum share_result share_walk(
-    struct graph*           g,
-    const uint8_t           root[32],
-    struct share_inventory* inv,
-    char                    name[DEF_STR_MAX],
-    enum share_use          use);
+    struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]);
 enum share_pin { SHARE_INSTALLED = 1, SHARE_PUBLISHED = 2 };
 int               share_pinned(struct graph* g, const uint8_t root[32], enum share_pin flag);
 enum share_result share_pin(
@@ -40,7 +45,15 @@ int share_collect(struct graph* g, struct share_inventory* work, uint32_t* remov
 int share_pending(struct graph* g, const struct share_inventory* inv);
 int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, uint32_t size);
 
-enum share_type { SHARE_GET = 1, SHARE_OFFER, SHARE_WANT, SHARE_PACK, SHARE_END, SHARE_REFUSED };
+enum share_type {
+    SHARE_GET = 1,
+    SHARE_OFFER,
+    SHARE_WANT,
+    SHARE_PACK,
+    SHARE_END,
+    SHARE_REFUSED,
+    SHARE_ASSETS
+};
 typedef int (*share_send)(void* arg, const uint8_t* frame, uint32_t size);
 struct share_peer {
     struct graph*          g;

@@ -237,7 +237,7 @@ $(B)/graphtest: $(GRAPH_TEST) $(wildcard lang/*.h) $(LANG_LIB_H) Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
-$(B)/graphtest.ok: $(B)/graphtest lang/test/source-pack-v1.hex
+$(B)/graphtest.ok: $(B)/graphtest lang/test/source-pack-v2.hex
 	@echo "test $<"
 	@$<
 	@touch $@

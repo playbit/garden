@@ -882,6 +882,7 @@ static int request_fields(const struct source_request* q) {
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
         : q->kind == SOURCE_IMPORT      ? SOURCE_BASE | SOURCE_CHUNK | SOURCE_AUTO_ID
+        : q->kind == SOURCE_PUBLISH     ? SOURCE_EXPORT_PUBLIC
         : q->kind == SOURCE_EXPORT      ? SOURCE_EXPORT_TEXT
         : q->kind == SOURCE_COMMIT      ? SOURCE_IF_ROOT | SOURCE_AUTO_ID
         : q->kind == SOURCE_BIND_BINARY ? SOURCE_BIND_INSTALLED
@@ -1056,7 +1057,10 @@ static int shared_source(const struct source_request* q) {
     struct kv_stat before;
     kv_stat(g->s, &before);
     if (q->kind == SOURCE_PUBLISH) {
-        if (share_pin(g, root, SHARE_PUBLISHED, &closure) != SHARE_OK || store_settle(&before) != 0)
+        export_public = (q->flags & SOURCE_EXPORT_PUBLIC) != 0;
+        enum share_result result = share_pin(g, root, SHARE_PUBLISHED, &closure);
+        export_public = 0;
+        if (result != SHARE_OK || store_settle(&before) != 0)
             return 2;
         memcpy(publish_root, root, 32);
         publication = peer_port ? PUB_SERVING : PUB_FAILED;
@@ -1082,16 +1086,16 @@ static int shared_source(const struct source_request* q) {
         }
         if (!memcmp(root, publish_root, 32))
             publication = PUB_NONE;
-        if (!memcmp(root, peer.root, 32))
+        if (!memcmp(root, peer.root, 32)) {
             ap_pending = 0;
+            fetch_failed = 0;
+        }
         if (ap_link && peer_port)
             (void)send_ap(AP_DROP, root, 32);
         return 0;
     }
     if (q->kind == SOURCE_ADD) {
-        install_deadline = build_now() + 90 * UINT64_C(1000000000);
         enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
-        install_deadline = 0;
         if (result == SHARE_OK && store_settle(&before) != 0)
             return 2;
         publication = PUB_NONE;
@@ -1113,6 +1117,7 @@ static int shared_source(const struct source_request* q) {
             return 2;
         }
         if (!peer_port) {
+            fetch_failed = 1;
             out_put(g->err, "source: assign peer= to the source cell for a fetch\n");
             return 2;
         }
@@ -1146,9 +1151,9 @@ static int shared_source(const struct source_request* q) {
         status_watched = 1;
         int         last = !memcmp(root, peer.root, 32);
         const char* state =
-            installed                               ? "installed"
-            : last && (peer.fetching || ap_pending) ? "fetching"
-            : last && fetch_failed                  ? "failed"
+            last && (peer.fetching || ap_pending) ? "fetching"
+            : last && fetch_failed                ? "failed"
+            : installed                           ? "installed"
             : share_pinned(g, root, SHARE_PUBLISHED)
                 ? "published"
                 : "absent";
@@ -1170,12 +1175,12 @@ static int shared_source(const struct source_request* q) {
     }
     char name[DEF_STR_MAX];
     if (q->kind == SOURCE_PREVIEW) {
-        enum share_result result = share_walk(g, root, &closure, name, SHARE_LOCAL);
-        if (result == SHARE_OK)
+        enum share_result result = share_walk(g, root, &closure, name);
+        if (result == SHARE_OK && (!closure.assets.count || verify_local_assets(g->ck)))
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }
-    if (!installed || share_walk(g, root, &closure, name, SHARE_LOCAL) != SHARE_OK) {
+    if (!installed || share_walk(g, root, &closure, name) != SHARE_OK) {
         out_put(g->err, "source: no verified installed program at this hash\n");
         return graph_end(g, 2);
     }
@@ -1358,11 +1363,16 @@ static int64_t run(const struct source_request* q) {
             }
             return status;
         }
-        case SOURCE_PUBLISH:
         case SOURCE_ADD:
+        case SOURCE_PREVIEW: {
+            install_deadline = build_now() + 90 * UINT64_C(1000000000);
+            int status = shared_source(q);
+            install_deadline = 0;
+            return status;
+        }
+        case SOURCE_PUBLISH:
         case SOURCE_STATUS:
         case SOURCE_DROP:
-        case SOURCE_PREVIEW:
         case SOURCE_PIN_TREE:  return shared_source(q);
         case SOURCE_INSTALLED: return share_list_installed(g, &closure);
         case SOURCE_COLLECT:   {
@@ -1386,6 +1396,7 @@ static void serve(const struct source_request* q) {
     pending_count = 0;
     graph.bind_asset = bind_file;
     graph.verify_local_assets = verify_local_assets;
+    graph.transfer_assets = transfer_assets;
     graph.private_edits = private_edits;
     struct kv_stat before;
     kv_stat(graph.s, &before);
@@ -1568,10 +1579,10 @@ void cell_main(const struct sys_boot_info* boot) {
         {
             struct sys_boot_message m;
             memcpy(&m, e->payload, sizeof m);
-            if (m.kind != SYS_BOOT_SOURCE_ASSETS || m.code <= 0 || asset_scope)
+            if (m.kind != SYS_BOOT_SOURCE_ASSETS || m.code < 0 || asset_updates)
                 fail("unexpected source asset grant");
             asset_scope = m.code;
-            recover_asset_pins = 1;
+            recover_asset_pins = asset_scope != 0;
             asset_session = (int64_t)e->caps[0];
             asset_updates = (int64_t)e->caps[1];
             cell_msg_recv(asset_updates, 1);

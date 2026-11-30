@@ -6,7 +6,7 @@
 
 static int send_frame(
     struct share_peer* p, enum share_type type, uint64_t id, const uint8_t* body, uint32_t len) {
-    uint8_t frame[SHARE_FRAME] = { 1, (uint8_t)type };
+    uint8_t frame[SHARE_FRAME] = { 2, (uint8_t)type };
     put64(frame + 2, id);
     if (len)
         memcpy(frame + SHARE_HEADER, body, len);
@@ -17,6 +17,7 @@ int share_fetch(struct share_peer* p, uint64_t id, const uint8_t root[32]) {
     if (!id)
         return 0;
     p->fetching = id;
+    p->receive.assets.count = 0;
     p->receive.count = p->receive.bytes = p->total = p->used = p->next = 0;
     p->objects = p->bytes = 0;
     memcpy(p->root, root, 32);
@@ -32,11 +33,23 @@ static int offer(struct share_peer* p, uint64_t id, const uint8_t root[32]) {
     char          name[DEF_STR_MAX];
     p->offering = 0;
     int ok = graph_begin(g) && share_pinned(g, root, SHARE_PUBLISHED)
-          && share_walk(g, root, &p->offer, name, SHARE_TRANSFER) == SHARE_OK;
+          && share_walk(g, root, &p->offer, name) == SHARE_OK;
     graph_end(g, 0);
     if (!ok)
         return send_frame(p, SHARE_REFUSED, id, NULL, 0);
     p->offering = id;
+    for (uint32_t i = 0; i < p->offer.assets.count;) {
+        uint8_t  body[SHARE_BATCH * 40];
+        uint32_t n = 0;
+        do {
+            const struct share_asset* a = &p->offer.assets.entries[i++];
+            put64(body + n, a->size);
+            memcpy(body + n + 8, a->digest, 32);
+            n += 40;
+        } while (n < sizeof body && i < p->offer.assets.count);
+        if (!send_frame(p, SHARE_ASSETS, id, body, n))
+            return 0;
+    }
     for (uint32_t i = 0; i < p->offer.count;) {
         uint8_t body[8 + SHARE_BATCH * 36];
         put32(body, p->offer.count);
@@ -70,6 +83,20 @@ static int selection(struct share_peer* p) {
     graph_end(g, 0);
     return ok && share_pending(g, &p->receive)
         && send_frame(p, SHARE_WANT, p->fetching, p->missing, (p->total + 7) / 8);
+}
+
+static int assets(struct share_peer* p, const uint8_t* b, uint32_t len) {
+    struct share_assets* a = &p->receive.assets;
+    if (p->total || !len || len % 40 || len > SHARE_BATCH * 40
+        || len / 40 > RESOURCES_MAX - a->count)
+        return 0;
+    for (uint32_t i = 0; i < len; i += 40) {
+        if (a->count && memcmp(a->entries[a->count - 1].digest, b + i + 8, 32) >= 0)
+            return 0;
+        a->entries[a->count].size = get64(b + i);
+        memcpy(a->entries[a->count++].digest, b + i + 8, 32);
+    }
+    return 1;
 }
 
 static int inventory(struct share_peer* p, const uint8_t* b, uint32_t len) {
@@ -189,8 +216,8 @@ int share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size) {
         return 0;
     }
     uint64_t id = get64(frame + 2);
-    if (!id || size > SHARE_FRAME || frame[0] != 1 || frame[1] < SHARE_GET
-        || frame[1] > SHARE_REFUSED)
+    if (!id || size > SHARE_FRAME || frame[0] != 2 || frame[1] < SHARE_GET
+        || frame[1] > SHARE_ASSETS)
     {
         if (p->fetching == id)
             p->fetching = 0;
@@ -214,6 +241,7 @@ int share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size) {
             p->offering = 0;
             return ok;
         }
+        case SHARE_ASSETS:
         case SHARE_OFFER:
         case SHARE_PACK:
         case SHARE_END:
@@ -225,6 +253,7 @@ int share_frame(struct share_peer* p, const uint8_t* frame, uint32_t size) {
     int ok = 0;
     switch (frame[1]) {
         case SHARE_REFUSED: p->fetching = 0; return len == 0;
+        case SHARE_ASSETS:  ok = assets(p, b, len); break;
         case SHARE_OFFER:   ok = inventory(p, b, len); break;
         case SHARE_PACK:    ok = unpack(p, b, len); break;
         case SHARE_END:

@@ -144,23 +144,34 @@ static int read_closure(
 }
 
 enum share_result share_walk(
-    struct graph*           g,
-    const uint8_t           root[32],
-    struct share_inventory* inv,
-    char                    name[DEF_STR_MAX],
-    enum share_use          use) {
+    struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
     if (!read_closure(g, root, inv, name))
         return ((struct walk*)g->passes)->missing ? SHARE_MISSING : SHARE_ERROR;
     if (graph_read_loaded(g, 0) != 0)
         return SHARE_ERROR;
-    if (use == SHARE_TRANSFER && g->u.asset_count) {
-        out_put(g->err, "source: sharing needs an asset transfer for this program\n");
-        return SHARE_ERROR;
-    }
     uint32_t d = names_full(g->ck, name);
-    return d && g->ck->defs[d].kind == D_FN && run_program(g->ck, g->passes, name, 1, NULL) == 0
-             ? SHARE_OK
-             : SHARE_ERROR;
+    if (!d || g->ck->defs[d].kind != D_FN || run_program(g->ck, g->passes, name, 1, NULL))
+        return SHARE_ERROR;
+    inv->assets.count = 0;
+    for (uint32_t i = 0; i < g->u.asset_count; i++) {
+        const struct asset_binding* b = &g->u.assets[i];
+        if (!b->bound)
+            return SHARE_ERROR;
+        uint32_t j = 0;
+        while (j < inv->assets.count && memcmp(inv->assets.entries[j].digest, b->digest, 32) < 0)
+            j++;
+        struct share_asset* a = &inv->assets.entries[j];
+        if (j < inv->assets.count && !memcmp(a->digest, b->digest, 32)) {
+            if (a->size != b->length)
+                return SHARE_ERROR;
+            continue;
+        }
+        memmove(a + 1, a, (inv->assets.count - j) * sizeof *a);
+        inv->assets.count++;
+        a->size = b->length;
+        memcpy(a->digest, b->digest, 32);
+    }
+    return SHARE_OK;
 }
 
 /* Every mutation targets the plain map in root 1. The owner serializes
@@ -207,7 +218,7 @@ int share_list_installed(struct graph* g, struct share_inventory* inv) {
         if (c.value[0] & SHARE_INSTALLED) {
             char hash[65], name[DEF_STR_MAX];
             graph_hex(c.key + 1, hash);
-            if (share_walk(g, c.key + 1, inv, name, SHARE_LOCAL) != SHARE_OK)
+            if (share_walk(g, c.key + 1, inv, name) != SHARE_OK)
                 return graph_end(g, 2);
             out_printf(g->out, "%s %s\n", hash, name);
         }
@@ -243,11 +254,11 @@ static int matches_pending(struct graph* g, const struct share_inventory* inv) {
 }
 
 static enum share_result pin(
-    struct graph*           g,
-    const uint8_t           root[32],
-    enum share_pin          flag,
-    struct share_inventory* inv,
-    int                     received) {
+    struct graph*              g,
+    const uint8_t              root[32],
+    enum share_pin             flag,
+    struct share_inventory*    inv,
+    const struct share_assets* received) {
     enum share_result result = SHARE_ERROR;
     char              name[DEF_STR_MAX];
     uint8_t           key[33];
@@ -268,16 +279,24 @@ static enum share_result pin(
             f = -1;
     }
     if (f >= 0)
-        result = share_walk(
-            g, root, inv, name, received || flag == SHARE_PUBLISHED ? SHARE_TRANSFER : SHARE_LOCAL);
-    if (result == SHARE_OK && flag == SHARE_INSTALLED && !received && g->u.asset_count
-        && (!g->verify_local_assets || !g->verify_local_assets(g->ck)))
-    {
-        out_put(g->err, "source: cannot verify local resource pins under the working-tree grant\n");
+        result = share_walk(g, root, inv, name);
+    if (received && result == SHARE_OK
+        && (!matches_pending(g, inv) || received->count != inv->assets.count
+            || memcmp(
+                received->entries,
+                inv->assets.entries,
+                received->count * sizeof(struct share_asset))))
         result = SHARE_ERROR;
+    if (result == SHARE_OK && inv->assets.count) {
+        if (received || flag == SHARE_PUBLISHED) {
+            if (!g->transfer_assets
+                || !g->transfer_assets(g->ck, &inv->assets, flag == SHARE_PUBLISHED))
+                result = SHARE_ERROR;
+        } else if (!g->verify_local_assets || !g->verify_local_assets(g->ck)) {
+            out_put(g->err, "source: cannot verify local resource pins\n");
+            result = SHARE_MISSING;
+        }
     }
-    if (received && result == SHARE_OK && !matches_pending(g, inv))
-        result = SHARE_ERROR;
     graph_end(g, 0);
     if (result != SHARE_OK)
         return result;
@@ -286,6 +305,17 @@ static enum share_result pin(
     uint8_t flags = (uint8_t)(f | flag);
     int     ok = kv_put(g->s, KV_WRITER, key, sizeof key, &flags, 1) == 0
               && (flag == SHARE_PUBLISHED || clear_pending(g, root));
+    if (ok && inv->assets.count) {
+        key[0] = 'I';
+        ok = kv_put(
+                 g->s,
+                 KV_WRITER,
+                 key,
+                 sizeof key,
+                 (const uint8_t*)inv->assets.entries,
+                 inv->assets.count * sizeof(struct share_asset))
+          == 0;
+    }
     return finish(g, ok) ? SHARE_OK : SHARE_ERROR;
 }
 
@@ -295,7 +325,8 @@ enum share_result share_pin(
 }
 
 int share_install_received(struct share_peer* p) {
-    return pin(p->g, p->root, SHARE_INSTALLED, &p->receive, 1) == SHARE_OK;
+    struct share_assets advertised = p->receive.assets;
+    return pin(p->g, p->root, SHARE_INSTALLED, &p->receive, &advertised) == SHARE_OK;
 }
 
 int share_drop(struct share_peer* p, const uint8_t root[32]) {
@@ -305,7 +336,12 @@ int share_drop(struct share_peer* p, const uint8_t root[32]) {
     if (kv_begin_write(g->s, 1) < 0)
         return 0;
     int64_t r = kv_del(g->s, KV_WRITER, key, sizeof key);
-    if (!finish(g, (r == 0 || r == KV_E_NOTFOUND) && clear_pending(g, root)))
+    key[0] = 'I';
+    int64_t assets = kv_del(g->s, KV_WRITER, key, sizeof key);
+    if (!finish(
+            g,
+            (r == 0 || r == KV_E_NOTFOUND) && (assets == 0 || assets == KV_E_NOTFOUND)
+                && clear_pending(g, root)))
         return 0;
     if (!memcmp(p->root, root, 32))
         p->fetching = 0;
@@ -395,7 +431,7 @@ static int collect(struct graph* g, struct share_inventory* inv, uint32_t* remov
     int64_t r = kv_seek(g->s, g->r1, &c, &key, 1);
     while (r == 0 && c.key_len && *c.key == PIN) {
         char name[DEF_STR_MAX];
-        if (c.key_len != 33 || share_walk(g, c.key + 1, inv, name, SHARE_LOCAL) != SHARE_OK)
+        if (c.key_len != 33 || share_walk(g, c.key + 1, inv, name) != SHARE_OK)
             return 0;
         for (uint32_t i = 0; i < inv->count; i++)
             if (!mark(g, inv->entries[i].hash))

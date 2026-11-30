@@ -725,6 +725,12 @@ change independently of this canonical descriptor in a later version.
 The empty, three-byte, timestamp-only change and multi-block
 [fixtures](../tests/blob-v1.json) give the complete descriptors and IDs.
 
+For a public export, both descriptor times are zero. The filesystem records
+the eight bytes `GRDNSHR1` under SHA-256 of `GRDNSHR1` followed by the
+32-byte descriptor ID after verifying the blob. A private file with the
+same bytes supplies no public receipt. Source separately owns the program
+roots that select the retained public records.
+
 ### Retained source resources
 
 A read session can retain the verified descriptor it selected. In the
@@ -1409,6 +1415,7 @@ Root 1, a plain map:
 | `0x61` (`a`), a ref's name, a zero byte, and SHA-256 of a constant's full name, 32 bytes | the app entry below |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
 | `p` and a 32-byte program root | one flags byte, bit 0 installed and bit 1 published |
+| `I` and a 32-byte program root | reachable asset roots for a resource-bearing pin, committed with `p`. Each of 1–128 records holds the little-endian u64 length and raw SHA-256, ordered by digest. Earlier local pins without this row use their existing private grant proofs or the public system catalog. |
 | `f` | the single pending inventory, 1–1024 consecutive 32-byte hashes, requested root first |
 
 An editor entry starts with `GRDNSAV1`, the session field (8 NUL-padded
@@ -1447,11 +1454,11 @@ before requesting payloads and keeps each complete, hash-checked object.
 A new inventory replaces the pending one and collects cache entries from
 the previous attempt that it no longer needs. A successful local binding and
 program check permits the pin transaction to clear that root's pending
-entry and install its pin. At most 16 distinct roots are pinned. Removing
-a root drops both flags and cancels its pending inventory. Collection walks
+entry and install its pin after the filesystem verifies each required asset. At most 16 distinct roots are pinned. Removing
+a root drops both flags, its asset roots and its pending inventory. Collection walks
 all pins, protects every hash of the pending inventory, and deletes other
 cached objects in one local transaction. Its temporary `M` + hash marks
-exist only inside that transaction. [Source pack v1](source-pack.md)
+exist only inside that transaction. [Source pack v2](source-pack.md)
 
 A session's name is 1 to 64 bytes of `a` to `z`, `0` to `9` and `-`,
 and a ref's 1 to 58 of them, so that `merge-` and a ref's name are a

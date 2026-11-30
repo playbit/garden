@@ -121,16 +121,14 @@ The local gradient fixture exercises the source binding and loader.
    | Source commits B, its reply is lost, then C is rebound | Replaying B returns its earlier success. The head still selects C and there is no duplicate source publication. |
    | The editor abandons the pending update or loses its grant | Abandonment releases the pending pin and preserves the file save. Revoked authority prevents a retry from reading or publishing private data. Across restart and collection, retain bytes while a pending save or committed closure pins them. |
 
-4. **Install and run offline.** Extend the source-sharing inventory with
-   reachable asset references and let `fs` transfer their bytes. Verify
-   the hash and length before marking the install complete. From a fresh
-   recipient, add by source hash, disconnect, reboot and render the
-   sender's exact shader with no author filesystem grant. Interrupt
-   download and retry. Exercise missing, corrupt, empty and unreachable
-   assets and a raw asset larger than the source record limit. Unreachable
-   declarations should require no slots or transfers. Verify that neither
-   emitted C nor the executable grew by the size of the test payload.
-   [Source pack limits](source-pack.md) · [Sharing acceptance](sharing_plan.md)
+4. **Install and run offline (implemented).** Source pack v2 advertises
+   reachable resource digests and lengths. Source commits the program pin
+   and its asset roots after `sys.fs` verifies and retains every blob.
+   The [two-instance acceptance](running.md#install-a-resource-bearing-program-offline)
+   explicitly exports the shader, installs by hash, disconnects both providers
+   and renders after reboot without the author's grant. It also exercises an
+   interrupted retry, missing, corrupt, empty and unreachable assets and a
+   payload larger than a source record. [Source pack limits](source-pack.md)
 
 For encrypted filesystems in step 7, give a recipient the program hash
 without access to a private shader. Check the relay and recipient for

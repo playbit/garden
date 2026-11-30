@@ -64,12 +64,8 @@ def main():
         assert len(files) == 1, (out, files)
         return files[0]
 
-    def reject_binding(binary, manifest, installed):
-        # Operator SDK control request. Use an already registered B so a
-        # missing row cannot account for rejection of the wrong manifest.
-        request = struct.pack("<4I32s72s72s592s592s", 31, 0x80, 0, 0,
-                              bytes.fromhex(binary), b"", installed.encode(), b"probe.main", manifest)
-        diagnostic = bytearray()
+    def source_reply(request):
+        output, diagnostic = bytearray(), bytearray()
         with socket.socket(socket.AF_UNIX) as port:
             port.settimeout(15)
             port.connect(str(BUILD / (name + ".sock")))
@@ -79,12 +75,28 @@ def main():
                     kind, size = struct.unpack("<II", reply.read(8))
                     data = reply.read(size)
                     assert len(data) == size
-                    if kind == 116:  # AGENT_SOURCE_ERR
+                    if kind == 115:  # AGENT_SOURCE_OUT
+                        output.extend(data)
+                    elif kind == 116:  # AGENT_SOURCE_ERR
                         diagnostic.extend(data)
-                    if kind == 107:  # AGENT_DONE
-                        assert struct.unpack_from("<q", data, 8)[0] != 0
-                        break
-        assert b"manifest differs from the checked program" in diagnostic, diagnostic
+                    elif kind == 107:  # AGENT_DONE
+                        return struct.unpack_from("<q", data, 8)[0], output, diagnostic
+
+    def reject_binding(binary, manifest, installed):
+        # Operator SDK control request. Use an already registered B so a
+        # missing row cannot account for rejection of the wrong manifest.
+        request = struct.pack("<4I32s72s72s592s592s", 31, 0x80, 0, 0,
+                              bytes.fromhex(binary), b"", installed.encode(), b"probe.main", manifest)
+        status, _, diagnostic = source_reply(request)
+        assert status != 0 and b"manifest differs from the checked program" in diagnostic, diagnostic
+
+    def preview(root):
+        # Home offers local Add only when PREVIEW returns the function name.
+        request = struct.pack("<4I32s72s72s592s592s", 28, 0, 0, 0,
+                              b"", b"", root.encode(), b"", b"")
+        status, output, diagnostic = source_reply(request)
+        assert status == 0, diagnostic
+        return output
 
     def catalog_quota(temp, base):
         # The source cell already uses 164 MiB of its slot's share on this
@@ -312,7 +324,32 @@ def main():
             assert subprocess.run(classify, capture_output=True).returncode != 0
             refused("load", legacy)
             garden("halt")
+            # Repair a previous private installation without its author grant.
+            boot("peer=1", grant=False)
+            with socket.socket(socket.AF_UNIX) as peer:
+                peer.settimeout(5)
+                peer.connect(str(BUILD / (name + ".peer.sock")))
+                assert preview(installed) == b""
+                added = garden("src", "add", installed)
+                assert "fetching" in added.splitlines(), added
+                assert garden("src", "status", installed).startswith("fetching ")
+                wire = bytearray()
+                while wire.count(0xc0) < 2:
+                    part = peer.recv(128)
+                    assert part
+                    wire.extend(part)
+                get = wire[1:-1].replace(b"\xdb\xdc", b"\xc0").replace(b"\xdb\xdd", b"\xdb")
+                assert get[:4] == bytes([42, 0, 2, 1]) and get[12:] == bytes.fromhex(installed)
+                refused_frame = bytes([10, 0, 2, 6]) + get[4:12]
+                escaped = refused_frame.replace(b"\xdb", b"\xdb\xdd").replace(b"\xc0", b"\xdb\xdc")
+                peer.sendall(b"\xc0" + escaped + b"\xc0")
+                wait_log("source: fetch failed")
+                assert garden("src", "status", installed).startswith("failed ")
+            garden("halt")
             boot()
+            assert preview(installed) == b"probe.main"
+            assert garden("src", "status", installed).startswith("installed ")
+            success("run", installed)
             assert garden("src", "status", candidate).startswith("absent ")
             assert "installed locally" in garden("src", "add", candidate)
             assert garden("src", "status", candidate).startswith("installed ")

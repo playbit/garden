@@ -1607,6 +1607,12 @@ static int home_may(const struct agent_header* h, const uint8_t* payload) {
             if (h->size >= sizeof kind) {
                 memcpy(&kind, payload, sizeof kind);
             }
+            if (kind == SOURCE_PUBLISH && h->size >= 2 * sizeof(uint32_t)) {
+                uint32_t flags;
+                memcpy(&flags, payload + sizeof kind, sizeof flags);
+                if (flags & SOURCE_EXPORT_PUBLIC)
+                    return 0; /* Only the operator port can authorize a public byte export. */
+            }
             /* File exports and executable bytes are Mac transfers. Home's Run
              * continues to use AGENT_RUN and its existing build service. */
             return kind != SOURCE_EXPORT && kind != SOURCE_BUILD && kind != SOURCE_BIND_BINARY;

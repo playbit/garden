@@ -28,10 +28,10 @@ def wait_log(instance, text, seconds=15):
     raise RuntimeError(f"{instance} did not report {text!r}, see {path}")
 
 
-def start_relay(private, host, port, cut_size=0):
+def start_relay(private, host, port, cut_size=0, binary=BUILD / "adapter-relay"):
     env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
            "GARDEN_TEST_LISTEN": f"{host}:{port}", "GARDEN_TEST_CUT_BYTES": str(cut_size)}
-    proc = subprocess.Popen([BUILD / "adapter-relay", "-test.run=^TestGardenProfiles$"],
+    proc = subprocess.Popen([binary, "-test.run=^TestGardenProfiles$"],
                             env=env, stdout=subprocess.PIPE, text=True)
     line = proc.stdout.readline().strip()
     if not line.startswith(host + ":"):
@@ -48,7 +48,7 @@ def check_capture(path):
     for f in frames:
         if any(bytes.fromhex(root) in f for root in pong.ROOTS) or b"app.pong" in f:
             raise RuntimeError("relay captured source plaintext")
-        if f[0] == 32 and len(f) > 42 and not any(f[1:17]):
+        if f[0] == 32 and len(f) != 43 and not any(f[1:17]):
             raise RuntimeError("source record was broadcast")
     print("Verified directed source records and opaque capture", flush=True)
 
@@ -112,9 +112,9 @@ def run():
                         "-addext", "subjectAltName=DNS:garden.test",
                         "-keyout", private / "tls.key", "-out", private / "tls.crt"], check=True)
         subprocess.run(["go", "-C", "ap", "test", "-c", "-o", "../_build/adapter-relay", "."], check=True)
-        fixture = pong.REPO / "lang/test/source-pack-v1.hex"
+        fixture = pong.REPO / "lang/test/source-pack-v2.hex"
         packs = [bytes.fromhex(line[2:]) for line in fixture.read_text().splitlines()
-                 if line.startswith("< 0104")]
+                 if line.startswith("< 0204")]
         relay, port = start_relay(private, args.host, "0", 41 + len(packs[1]))
         boot(author)
         boot(recipient)

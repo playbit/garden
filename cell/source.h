@@ -108,6 +108,9 @@ enum source_ap_op {
 #define SOURCE_BIND_INSTALLED 0x80 /* BIND_BINARY: where is the installed source hash */
 #define SOURCE_AUTO_ID \
     0x40 /* IMPORT/COMMIT: generated mirror ID; public-only boot needs no FS receipt */
+#define SOURCE_EXPORT_PUBLIC                                                                   \
+    0x100                       /* PUBLISH: export reachable bytes to the public blob provider \
+                                 */
 #define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: SDK build requests only the G source files */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),

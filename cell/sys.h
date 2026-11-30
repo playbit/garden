@@ -1111,8 +1111,9 @@
 #define SYS_BOOT_FS_MOUNT                                                   \
     20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
         */
-#define SYS_BOOT_SOURCE_ASSETS                                                                    \
-    22 /* sv names the grant root. Init supplies its session and the private channel for renewing \
+#define SYS_BOOT_SOURCE_ASSETS                                                                  \
+    22 /* sv names an optional authoring root. Init supplies the source session (zero scope for \
+          public assets alone) and the private channel for renewing                             \
           that grant. */
 #define SYS_BOOT_SYSTEM_ASSETS 23 /* immutable public asset catalog, code is the byte length */
 #define SYS_BOOT_FS_PAYLOAD    21 /* restrict fsclient to this hex descriptor ID */

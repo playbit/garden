@@ -117,6 +117,7 @@ static int           hex_digit(char c);
 static uint8_t       fs_payload[32];
 static int           fs_pinned;
 static int64_t       source_asset_scope, source_asset_session, source_asset_updates, fs_root;
+static int64_t       blob_provider, blob_requests, source_fs_root, source_fs_accept;
 static int64_t       fs_number(const char** cursor);
 static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
 static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
@@ -1520,8 +1521,8 @@ static void start_quic(void) {
     int64_t inbox;
     boot = boot_channel(&inbox);
     start_binary(quic_client, 0, inbox);
-    struct sys_cap_slot slots[6] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
-    int64_t             grants[6] = {
+    struct sys_cap_slot slots[7] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
+    int64_t             grants[7] = {
         client,
         cell_cap_clone(ap_source, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
         cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
@@ -1536,6 +1537,12 @@ static void start_quic(void) {
         grants[5] = cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         drop(account);
         count = 6;
+    }
+    if (blob_requests) {
+        slots[6].tag = 1;
+        grants[count++] = cell_cap_clone(blob_requests, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        drop(blob_requests);
+        blob_requests = 0;
     }
     for (uint32_t i = 0; i < count; i++) {
         if (grants[i] < 0)
@@ -1564,7 +1571,7 @@ static void connect_home(void) {
 
 /* Introduce an already scoped std.fs.Session. The service receives the
  * Attach on the root. The loader receives just the two session directions. */
-static int64_t fs_scoped_session(int64_t root, int64_t scope) {
+static int64_t fs_scoped_session(int64_t root, int64_t scope, int source) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
     if (r < 0)
@@ -1573,8 +1580,8 @@ static int64_t fs_scoped_session(int64_t root, int64_t scope) {
         int64_t rx, tx;
         uint8_t pinned, blob[32], pad[7];
         int64_t scope;
-    } attach = { .pinned = scope == 0, .scope = scope };
-    if (!scope)
+    } attach = { .pinned = !source && !scope, .scope = scope };
+    if (attach.pinned)
         memcpy(attach.blob, fs_payload, sizeof fs_payload);
     int64_t caps[2] = {
         cell_cap_clone(server, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
@@ -1596,7 +1603,7 @@ static int64_t fs_scoped_session(int64_t root, int64_t scope) {
 
 static int64_t fs_payload_boot(int64_t root) {
     int64_t child, caps[2];
-    int64_t client = fs_scoped_session(root, 0);
+    int64_t client = fs_scoped_session(root, 0, 0);
     if (client < 0)
         fail("fs payload session");
     caps[0] = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
@@ -1631,14 +1638,18 @@ static void wire(void) {
         start_replicator();
     }
     if (fs != NONE) {
+        if (source_cell != NONE)
+            pair_or_fail(&source_fs_root, &source_fs_accept);
+        if (ap_client)
+            pair_or_fail(&blob_provider, &blob_requests);
         pair_or_fail(&fs_root, &fs_accept);
         int64_t boot = fs_boot();
         if (boot < 0)
             fail("prepare filesystem boot");
         start_binary(fs, 0, boot);
         fs_started = cell_ticks();
-        if (source_asset_scope) {
-            source_asset_session = fs_scoped_session(fs_root, source_asset_scope);
+        if (source_cell != NONE) {
+            source_asset_session = fs_scoped_session(source_fs_root, source_asset_scope, 1);
             if (source_asset_session < 0)
                 fail("source filesystem session");
         }
@@ -2015,6 +2026,7 @@ static int64_t fs_boot(void) {
         uint64_t            root, id[2], epoch[2];
         int64_t             first, last, error;
         uint8_t             copy_domain[SHA256_SIZE];
+        struct sys_cap_slot provider, source;
     } m = {
         .archive.tag = archive > 0,
         .id = { id[0], id[1] },
@@ -2027,13 +2039,31 @@ static int64_t fs_boot(void) {
      * fs cells a private key for authenticating physical copy snapshots. */
     seed[2] = 0;
     sha256(seed, sizeof seed, m.copy_domain);
-    int64_t caps[2] = { archive, r };
-    r = cell_msg_send(admin, &m, sizeof m, archive > 0 ? caps : caps + 1, archive > 0 ? 2 : 1, 0);
+    int64_t  caps[4];
+    uint32_t n = 0;
+    if (archive > 0)
+        caps[n++] = archive;
+    caps[n++] = r;
+    if (blob_provider) {
+        r = cell_cap_clone(blob_provider, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        if (r >= 0) {
+            caps[n++] = r;
+            m.provider.tag = 1;
+        }
+    }
+    if (r >= 0 && source_fs_accept) {
+        r = cell_cap_clone(source_fs_accept, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        if (r >= 0) {
+            caps[n++] = r;
+            m.source.tag = 1;
+        }
+    }
+    if (r >= 0)
+        r = cell_msg_send(admin, &m, sizeof m, caps, n, 0);
     drop(admin);
     if (r < 0) {
-        if (archive > 0)
-            drop(archive);
-        drop(caps[1]);
+        for (uint32_t i = 0; i < n; i++)
+            drop(caps[i]);
         drop(child);
         return r;
     }
@@ -3327,7 +3357,7 @@ static int64_t try_restart_fs(uint32_t* inc) {
 /* The private endpoint can only renew the source owner's configured grant.
  * A failed grant delivery leaves the next source operation free to retry. */
 static void renew_source_assets(void) {
-    int64_t session = fs_scoped_session(fs_root, source_asset_scope);
+    int64_t session = fs_scoped_session(source_fs_root, source_asset_scope, 1);
     if (session < 0) {
         SAY("init: source filesystem session unavailable\n");
         return;
@@ -3419,7 +3449,7 @@ static void rebind_account(void) {
         return;
     int64_t account;
     pair_or_fail(&home_account, &account);
-    struct sys_cap_slot slots[6] = { [4].tag = 1, [5].tag = 1 };
+    struct sys_cap_slot slots[7] = { [4].tag = 1, [5].tag = 1 };
     int64_t             ends[] = { cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
                                    cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) };
     if (ends[0] < 0 || ends[1] < 0 || cell_msg_send(to_ap, slots, sizeof slots, ends, 2, 0) < 0)

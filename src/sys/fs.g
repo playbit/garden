@@ -14,7 +14,9 @@ type Mount = rec
   first int,
   last int,
   error int,
-  copydomain std.fs.Digest
+  copydomain std.fs.Digest,
+  provider opt wchan transfer.Open,
+  source opt rchan std.fs.Attach
 
 type Handle = rec
   owner int,
@@ -592,13 +594,16 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   r
 }
 
-fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, done wchan int -> int = {
+-- Source's public receipt path depends only on the mounted archive. Its
+-- private requests still require the configured subtree to be accessible.
+fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, source bool, done wchan int -> int = {
   use std.fs
+  var provider = dest
   var port = a
   var ready = mounted
   var info = fs.FileInfo { }
   var scope = -1
-  if ready == fs.Ok && !port.payload then {
+  if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
     scope = tree.byid port.scope
     ready = tree.access 0 scope
   }
@@ -608,7 +613,8 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, done wchan
     info = fs.FileInfo { blob = port.blob, descriptor = verified.pin.descriptor }
   }
   var prefix = buffer fs.PART byte
-  if !port.acknowledge || send port.tx fs.Reply { status = ready } && ready == fs.Ok then for message in port.rx {
+  let admission = if source then mounted else ready
+  if !port.acknowledge || send port.tx fs.Reply { status = admission } && admission == fs.Ok then for message in port.rx {
     var request = message
     var reply = fs.Reply { status = ready }
     if prefix.len != 0 then {
@@ -618,7 +624,9 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, done wchan
       for b in request.path { push prefix b }
       continue
     }
-    if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
+    if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_MAP then {
+      reply = shared.call provider request
+    } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
       if port.payload then reply = mapped info else reply = handle owner scope request prefix
     }
     trim prefix
@@ -641,37 +649,58 @@ fn initialize m ref Mount = {
   push publication.rows resolver.Row { file = publication.file 1 }
 }
 
+type Sessions = rec
+  count int,
+  workers arr SESSIONS opt task int,
+  provider shared.Client,
+  transferworker opt task int
+
+fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int = {
+  var slot = -1
+  for i in 0..SESSIONS {
+    if let task = table.workers[i] then {
+      table.workers[i] = Some task
+    } else {
+      slot = i
+      break
+    }
+  }
+  if slot >= 0 && table.count < 9223372036854775807 then {
+    table.count = table.count + 1
+    var dest = shared.Client { }
+    if source then if let port = table.provider.out then {
+      dest.out = Some (clone port)
+      table.provider.out = Some port
+    }
+    table.workers[slot] = Some (go serve slot table.count a mounted dest source notify)
+  } else if a.acknowledge then {
+    select {
+      send a.tx std.fs.Reply { status = std.fs.Full } => { }
+      default => { }
+    }
+  }
+}
+
 fn sessions m ref Mount, admission std.fs.Status = {
   use std.fs
   var mounted = admission
   if mounted == fs.Ok && !projection.check () then mounted = fs.Damaged
   if mounted != fs.Ok then print "fs: archive unavailable\n"
-  var session = 0
-  var workers = arr SESSIONS opt task int
+  var table = Sessions { }
   let notify, retired = channel int 8
+  let _, idle = channel fs.Attach
+  var source = idle
+  if let root = m.source then {
+    source = root
+    let port, work = channel shared.Operation 1
+    table.provider.out = Some port
+    table.transferworker = Some (go shared.worker work shared.Provider { m.provider })
+  }
   loop {
     select {
-      recv m.root a => {
-        var slot = -1
-        for i in 0..SESSIONS {
-          if let t = workers[i] then {
-            workers[i] = Some t
-          } else {
-            slot = i
-            break
-          }
-        }
-        if slot >= 0 && session < 9223372036854775807 then {
-          session = session + 1
-          workers[slot] = Some (go serve slot session a mounted (clone notify))
-        } else if a.acknowledge then {
-          select {
-            send a.tx fs.Reply { status = fs.Full } => { }
-            default => { }
-          }
-        }
-      }
-      recv retired i => { workers[i] = None }
+      recv m.root a => admit table a mounted false (clone notify)
+      recv source a => admit table a mounted true (clone notify)
+      recv retired i => { table.workers[i] = None }
     }
   }
 }
