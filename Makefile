@@ -343,6 +343,10 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE)
 
 include tests/quic/native.mk
 G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS)
+ifeq ($(TARGET),web)
+GRADIENT_FIXTURE := tests/fixtures/source-resource
+G_APPS += tests/gpugradient.g
+endif
 APPS := $(C_APPS) $(G_APPS)
 APP_BINS := $(APPS:%=$(B)/%.bin)
 
@@ -388,6 +392,22 @@ $(C_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: %.c Makefile
 # editor's lock file. No namespace's file is any of them (the compiler
 # refuses the first two by name), and the directory, which is listed,
 # changes with each.
+
+ifeq ($(TARGET),web)
+# Compile the same revision-bound entry as the SDK fixture. The browser boots
+# without a source service, so its image also supplies this public shader.
+GRADIENT_TREE := $(B)/gradient-src
+GRADIENT_SHADER := $(GRADIENT_FIXTURE)/shaders/day.wgsl
+$(GRADIENT_TREE)/gradient.g: $(GRADIENT_FIXTURE)/gradient.g $(GRADIENT_SHADER) $(GRADIENT_FIXTURE)/slots.txt Makefile _build/lang
+	@mkdir -p $(@D)
+	@for path in src/prelude.g src/std src/std.g src/sys src/sys.g src/tests; do ln -sfn "$(CURDIR)/$$path" $(@D)/; done
+	@awk -v sha="$$(shasum -a 256 $(GRADIENT_SHADER) | cut -d' ' -f1)" -v size="$$(wc -c < $(GRADIENT_SHADER))" \
+	  '/^resource GRADIENT / { printf "%s = v1 \"%s\" %d\n", $$0, sha, size; next } { print }' $< > $@
+	@_build/lang assets $(@D) gradient.main | cmp - $(GRADIENT_FIXTURE)/slots.txt
+$(B)/obj/tests/gpugradient.g.c.stamp: $(GRADIENT_TREE)/gradient.g $(SRC_TREE)
+$(B)/obj/tests/gpugradient.g.c.stamp: private G_MAIN := gradient.main
+$(B)/obj/tests/gpugradient.g.c.stamp: private APP_SRC := $(GRADIENT_TREE)
+endif
 
 G_MAIN = $(subst /,.,$*).main
 $(SRC_G_APPS:%=$(B)/obj/%.c.stamp): $(SRC_TREE)
@@ -582,7 +602,10 @@ sv-reachable:
 # Immutable, public assets distributed with the system. Private working-tree
 # resources are served by the source cell under its filesystem grant.
 SYSTEM_ASSETS := tools/ui-assets/colr/Noto-COLRv1.ttf
-$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py
+ifeq ($(TARGET),web)
+SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
+endif
+$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile
 	@mkdir -p $(@D)
 	@python3 tools/system-assets.py $@.tmp $(SYSTEM_ASSETS)
 	@mv $@.tmp $@
@@ -640,9 +663,12 @@ $(B)/test-clipboard-port: host/macos/clipboard.swift tests/macos/clipboard-port.
 test-mirror-root-macos: $(B)/test-mirror-root
 	@$(B)/test-mirror-root test-mirror-root
 
-$(B)/test-mirror-root: $(wildcard host/macos/cli/*.swift) tests/macos/mirror-root.swift
+CLI_ASSET_HEADERS := cell/assets.h cell/sys.h
+CLI_ASSET_FLAGS := -import-objc-header cell/assets.h -Xcc -I.
+
+$(B)/test-mirror-root: $(wildcard host/macos/cli/*.swift) tests/macos/mirror-root.swift $(CLI_ASSET_HEADERS)
 	@mkdir -p $(B)
-	@swiftc -D GARDEN_MIRROR_TEST -warnings-as-errors $^ -o $@
+	@swiftc -D GARDEN_MIRROR_TEST -warnings-as-errors $(CLI_ASSET_FLAGS) $(filter %.swift,$^) -o $@
 
 $(B)/paste-shortcut.ok: host/macos/keyboard.swift tests/macos/paste-shortcut.swift
 	@mkdir -p $(B)
@@ -798,11 +824,11 @@ $(B)/ClipboardTest.app.ok: $(B)/Garden.app.ok tests/macos/clipboard-window.swift
 	@touch $@
 
 # garden (docs/m6.md 7), host/macos/cli/: it needs no entitlement.
-$(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) Makefile
+$(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) $(CLI_ASSET_HEADERS) Makefile
 	@echo "build $@"
 	@$(SWIFTC)
 	@mkdir -p $(GARDEN_BIN)
-	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) host/macos/cli/*.swift -o $@
+	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) $(CLI_ASSET_FLAGS) host/macos/cli/*.swift -o $@
 
 # lang for a Garden.app that runs by itself, which builds a program with it
 # (docs/vzrun.md 9): _build/lang's sources, optimized and without the

@@ -204,30 +204,31 @@ static void retire_asset_session(void) {
         asset_session = 0;
     }
 }
-static int64_t load_resources(const uint8_t binary[32]);
+/* Consume the one-shot request and restore credit before calling fs. A
+ * renewal can arrive on the same channel while the pin is being resolved. */
+static int64_t take_load_request(const struct sys_event* e, uint32_t index, uint8_t digest[32]) {
+    if (!asset_updates || e->endpoint != (uint64_t)asset_updates || e->kind != SYS_EVENT_MESSAGE
+        || e->size != 32 || e->ncaps != 1)
+        return 0;
+    int64_t reply = (int64_t)e->caps[0];
+    memcpy(digest, e->payload, 32);
+    cell_event_remove(index);
+    cell_msg_recv(asset_updates, 1);
+    return reply;
+}
+static void reply_load(int64_t reply, int64_t mem) {
+    int64_t status = mem < 0 ? mem : 0;
+    if (cell_msg_send(
+            reply, &status, sizeof status, mem < 0 ? NULL : &mem, mem < 0 ? 0 : 1, SYS_MSG_NOW)
+            < 0
+        && mem >= 0)
+        cell_assert(cell_cap_drop(mem) == 0);
+    cell_assert(cell_cap_drop(reply) == 0);
+}
 /* Only init can deliver a replacement session on this private channel. */
 static int asset_event(const struct sys_event* e) {
     if (asset_updates && e->endpoint == (uint64_t)asset_updates) {
-        if (e->kind == SYS_EVENT_MESSAGE && e->size == 32 && e->ncaps == 1) {
-            int64_t reply = (int64_t)e->caps[0];
-            uint8_t digest[32];
-            memcpy(digest, e->payload, sizeof digest);
-            cell_msg_recv(asset_updates, 1);
-            int64_t mem = load_resources(digest);
-            int64_t status = mem < 0 ? mem : 0;
-            if (cell_msg_send(
-                    reply,
-                    &status,
-                    sizeof status,
-                    mem < 0 ? NULL : &mem,
-                    mem < 0 ? 0 : 1,
-                    SYS_MSG_NOW)
-                    < 0
-                && mem >= 0)
-                cell_assert(cell_cap_drop(mem) == 0);
-            cell_assert(cell_cap_drop(reply) == 0);
-        } else if (
-            e->kind == SYS_EVENT_MESSAGE && e->size == sizeof asset_scope && e->ncaps == 1
+        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof asset_scope && e->ncaps == 1
             && !memcmp(e->payload, &asset_scope, sizeof asset_scope))
         {
             retire_asset_session();
@@ -254,6 +255,14 @@ static int asset_event(const struct sys_event* e) {
         retire_asset_session();
     return 1;
 }
+/* SOURCE_ADD verifies its complete closure within one budget. Leave time for
+ * committing the pin and replying before the source broker's 120 s deadline. */
+static uint64_t install_deadline;
+static uint64_t fs_wait_until(void) {
+    uint64_t until = build_now() + 10 * UINT64_C(1000000000);
+    return install_deadline && install_deadline < until ? install_deadline : until;
+}
+
 /* A timed-out exchange retires its endpoint so a late reply cannot be
  * mistaken for the next operation. Ask init for the same configured grant. */
 static int ensure_asset_session(void) {
@@ -261,15 +270,20 @@ static int ensure_asset_session(void) {
         return 1;
     if (!asset_updates || cell_msg_send(asset_updates, NULL, 0, NULL, 0, SYS_MSG_NOW) < 0)
         return 0;
-    uint64_t until = build_now() + 10 * UINT64_C(1000000000);
+    uint64_t until = fs_wait_until();
     while (build_now() < until) {
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
                 break;
-            if (e->endpoint != (uint64_t)asset_updates
-                || (e->kind == SYS_EVENT_MESSAGE && e->size != sizeof asset_scope))
+            if (e->endpoint != (uint64_t)asset_updates)
                 continue;
+            uint8_t digest[32];
+            int64_t reply = take_load_request(e, i, digest);
+            if (reply) {
+                reply_load(reply, SYS_E_BUSY);
+                break;
+            }
             asset_event(e);
             cell_event_remove(i);
             return asset_session != 0;
@@ -295,7 +309,7 @@ static int fs_send(struct fs_message* q, const char* name, uint32_t len, int64_t
         memcpy(wire.tail, name, len);
         size += len;
     }
-    uint64_t until = build_now() + 10 * UINT64_C(1000000000);
+    uint64_t until = fs_wait_until();
     int64_t  sent;
     do {
         sent = cell_msg_send(asset_session, &wire, size, gift, gift ? 1 : 0, SYS_MSG_NOW);
@@ -327,7 +341,7 @@ static int fs_exchange(
         retire_asset_session();
         return 0;
     }
-    uint64_t until = build_now() + 10 * UINT64_C(1000000000);
+    uint64_t until = fs_wait_until();
     while (build_now() < until) {
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
@@ -491,6 +505,17 @@ struct resource_record {
     struct sys_asset_slot slot;
     uint8_t               path[32];
 };
+static int resource_record(struct checker* ck, uint32_t def, struct resource_record* record) {
+    const struct node*          n = &ck->u->nodes[ck->defs[def].node];
+    const struct asset_binding* asset = &ck->u->assets[n->b];
+    char                        path[ASSET_PATH_MAX + 1];
+    if (!asset->bound || !asset_path(ck->u, n, path))
+        return 0;
+    record->slot.size = asset->length;
+    memcpy(record->slot.digest, asset->digest, 32);
+    sha256(path, strlen(path), record->path);
+    return 1;
+}
 static int bind_binary(struct checker* ck, const uint8_t binary[32], const uint8_t expected[32]) {
     uint32_t defs[RESOURCES_MAX], count = asset_slots(ck, defs);
     if (!count)
@@ -499,14 +524,8 @@ static int bind_binary(struct checker* ck, const uint8_t binary[32], const uint8
     struct sha256                 hash;
     sha256_init(&hash);
     for (uint32_t i = 0; i < count; i++) {
-        const struct node*          n = &ck->u->nodes[ck->defs[defs[i]].node];
-        const struct asset_binding* asset = &ck->u->assets[n->b];
-        char                        path[ASSET_PATH_MAX + 1];
-        if (!asset->bound || !asset_path(ck->u, n, path))
+        if (!resource_record(ck, defs[i], &records[i]))
             return 0;
-        records[i].slot.size = asset->length;
-        memcpy(records[i].slot.digest, asset->digest, 32);
-        sha256(path, strlen(path), records[i].path);
         sha256_update(&hash, &records[i].slot, sizeof records[i].slot);
     }
     struct sys_asset_footer footer = { .magic = SYS_ASSET_MAGIC, .count = count };
@@ -543,12 +562,26 @@ static int bind_binary(struct checker* ck, const uint8_t binary[32], const uint8
 }
 static int sdk_bind_binary(struct graph* g, const struct source_request* q) {
     uint8_t expected[32];
-    uint8_t tree[32];
-    if (!graph_unhex(q->where, tree) || !graph_unhex(q->other, expected))
+    uint8_t root[32];
+    if (!graph_unhex(q->other, expected) || !graph_unhex(q->where, root))
         return 2;
-    int status = graph_begin(g) ? graph_tree_read(g, tree, 1) : 2;
-    if (!status)
-        status = run_program(g->ck, g->passes, q->name, 1, NULL);
+    if (!graph_begin(g))
+        return graph_end(g, 2);
+    int status;
+    if (q->flags & SOURCE_BIND_INSTALLED) {
+        char name[DEF_STR_MAX];
+        status = !share_pinned(g, root, SHARE_INSTALLED)
+                      || share_walk(g, root, &closure, name, SHARE_LOCAL) != SHARE_OK
+                      || strcmp(name, q->name)
+                   ? 2
+                   : 0;
+    } else {
+        /* Start with a fresh checker. Resolving the whole namespace here
+         * would leave other entries' dependencies in the program reach set. */
+        status = graph_tree_read(g, root, 0);
+        if (!status)
+            status = run_program(g->ck, g->passes, q->name, 1, NULL);
+    }
     if (!status && !bind_binary(g->ck, q->base, expected))
         status = 2;
     return graph_end(g, status);
@@ -595,6 +628,25 @@ static const uint8_t* retained_bytes(const struct resource_record* asset, int64_
     return NULL;
 }
 
+/* Installation checks the local closure before the installed pin is committed.
+ * Map and release each reachable slot independently, without gathering a bundle. */
+static int verify_local_assets(struct checker* ck) {
+    /* share_walk loaded only this closure. A named program reachable through
+     * prog has its own executable slots and belongs to the installation too. */
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (ck->defs[d].kind != D_RESOURCE)
+            continue;
+        struct resource_record slot;
+        int64_t                mem = 0;
+        if (build_now() >= install_deadline || !resource_record(ck, d, &slot)
+            || !retained_bytes(&slot, &mem))
+            return 0;
+        if (mem)
+            cell_assert(cell_cap_drop(mem) == 0);
+    }
+    return build_now() < install_deadline;
+}
+
 /* Gather only the authorized slots. The child receives a single immutable
  * mapping, with no filesystem channel and no unrelated bytes. */
 static int64_t load_resources(const uint8_t binary[32]) {
@@ -619,8 +671,7 @@ static int64_t load_resources(const uint8_t binary[32]) {
             return SYS_E_BOUNDS;
         size += slots[i].slot.size;
     }
-    int64_t mem = cell_mem_create(
-        size ? (size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1) : SYS_PAGE_SIZE);
+    int64_t mem = cell_mem_create(cell_asset_memory_size(size));
     if (mem < 0)
         return mem;
     uint8_t* dst = cell_mem_map(mem, NULL);

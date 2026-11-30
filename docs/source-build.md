@@ -286,8 +286,8 @@ the name at `main` and holds that graph snapshot through the reply. An
 optional final argument selects another ref, session or commit. The source
 cell verifies the binary's SHA-256. The CLI writes the bytes atomically
 and prints the path. On failure it writes the diagnostic to stderr and
-returns a nonzero status. The cache and start portions of the diagram
-above are subsequent G2 work.
+returns a nonzero status. The proposed (P, T) build cache remains subsequent G2 work. Init's existing
+binary cache addresses the complete executable by its SHA-256.
 
 ```mermaid
 sequenceDiagram
@@ -306,3 +306,50 @@ sequenceDiagram
 
 [Backend](../tools/app-backend.c) · [Host worker](../host/macos/buildport.swift) ·
 [Byte counts and elapsed time](measurements/g2-explicit-build.md)
+
+## Resource-bearing executables
+
+Both build paths use the checked program identity P and the order printed by
+`lang assets`. Each reachable declaration contributes a 40-byte slot, ordered
+by qualified name, with a little-endian 64-bit byte length and raw SHA-256.
+The 48-byte footer contains the eight-byte magic `GRNAS01\0`, the 32-bit slot
+count (1–128), a zero reserved word and a SHA-256 of P followed by the ordered
+NUL-terminated logical paths. Changing a logical path can preserve P and still
+produce a different executable hash B. The section immediately precedes the
+optional named-program trailer. New builds set bit 1 in the binary flags to
+require the section. Earlier builds have the same section layout.
+
+For GBD1, source checks the hash B of the complete compiler reply and
+verifies its manifest against the live checker before returning the binary.
+For an SDK build, source exports the immutable namespace root of the
+selected revision. After linking, the operator SDK supplies B and the manifest
+hash to source, which checks that same root. Source records the length, payload
+hash and logical path hash in a 72-byte private record for each slot under B.
+Building by an installed source hash checks the exact local program closure.
+Before recording a local installation, source verifies each reachable slot
+against the public image catalog or under the current filesystem grant. All
+pin lookups for a local install share 90 seconds, leaving time for its
+commit and reply within the 120-second source request. A refused installation leaves the candidate
+uninstalled. Publishing or transferring a resource-bearing closure still
+requires the later asset transfer protocol. No compiler worker needs filesystem
+access.
+
+Init can satisfy an entirely public manifest from the verified image catalog.
+For a manifest with private slots, init looks up B through source. The current
+grant, filesystem identity, path hash and pinned descriptor authorize
+retrieval. Source returns frozen Memory holding only the checked slices and page padding.
+Init rehashes each slice before handing the cell a READ handle or binding
+the operator's named catalog entry for the boot. Ordinary function spawns
+inherit their executable's resource Memory. A direct start moves the frozen
+object’s allocation charge from the source service to the target slot after
+admission. A catalog entry charges its single shared allocation to the
+System caller that enrolled it. Ordinary capability moves retain their
+original accounting. When an entry is unavailable, its named spawn returns
+that entry’s admission error. Init retries public allocations before each boot-line
+program. Once source is running, init tries each private entry once during boot.
+Gateway starts and filesystem recovery retry pending entries. Gateway controls
+can be served while a recovery lookup waits for source. If an ordinary
+boot-line program lacks its resources, init records a failing exit status
+and continues to start the other programs. G installs every slice before
+evaluating globals. A resource-free image skips the exchange entirely.
+[Filesystem launch sequence](file_system.md#g-source-assets-and-resource) · [Run the fixture](running.md#local-g-source-resources)

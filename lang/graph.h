@@ -94,6 +94,7 @@ typedef int (*graph_bind_asset)(
 struct session;
 struct graph {
     graph_bind_asset bind_asset;
+    int (*verify_local_assets)(struct checker*); /* Verify pins before a local installation. */
     /* A staged import may publish its files once the canonical tree fits. */
     int (*stage_assets)(struct graph*, struct session*, const uint8_t root[32]);
     /* 0 clean, 1 private edits, -1 error or conflicting proposed head. */

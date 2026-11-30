@@ -847,8 +847,9 @@ none, whatever the Finder shows for it.
   runs the SDK's `build-app.sh` on it, which writes the binary into
   `<profile>/_build/programs/rsms/pong.g.bin`. Builds at a ref, session
   or commit read only G source, so an unrelated resource needs no
-  filesystem grant. A reachable resource requires loader
-  support for read-only slots. System cells and tests keep their
+  filesystem grant. For reachable resources the SDK registers the binary's
+  manifest against that same source tree. Init retrieves the pinned bytes
+  under the source cell's filesystem grant at launch. System cells and tests keep their
   paths under `_build/apps` and `_build/tests`. A typical build takes about a third of a
   second on an M5 Max, the export of every file some 35 ms of it. Two builds never
   share the directory: each takes its lock (`src.lock`) for the export

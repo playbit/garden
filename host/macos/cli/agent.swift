@@ -679,19 +679,19 @@ let RAN_TEXT_MAX = 4000 - 8 - 16
 
 // A connection to the instance's gateway that vzrun took as the runner
 // (RUNNER), once the gateway answers; nil once vzrun is gone or a signal
-// came. The first, as the guest boots, is tried for 120 seconds; one made
+// came. The first, as the guest boots, uses the CLI's boot deadline; one made
 // again, after a connection was lost, for as long as vzrun runs, a second
 // apart. A runner already there is another service, and this one ends,
 // but for the ten seconds after a loss, in which it is the connection this
 // service had, which vzrun lets go of once it reads its end.
 func attach(_ instance: Instance, again: Bool) -> Connection? {
     let start = DispatchTime.now().uptimeNanoseconds
-    while agentEnding == 0 { // Bound: vzrun's life, or 120 s
+    while agentEnding == 0 { // Bound: vzrun's life, or the boot deadline
         // vzrun writes its pid file before it starts the service.
         guard let pid = readPid(instance), alive(pid) else { return nil }
         let elapsed = DispatchTime.now().uptimeNanoseconds - start
-        if !again && elapsed > 120_000_000_000 {
-            agentSay("\(instance.name) did not answer in 120 s")
+        if !again && elapsed > bootReadySeconds * 1_000_000_000 {
+            agentSay("\(instance.name) did not answer in \(bootReadySeconds) s")
             exit(1)
         }
         if let fd = try? connectSocket(instance) {

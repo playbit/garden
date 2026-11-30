@@ -779,7 +779,7 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     // the binary's bytes, read while the lock keeps another build from writing it again (runAt)
     let path = r.binary.hasPrefix("/") ? r.binary : home + "/" + r.binary
     guard let contents = FileManager.default.contents(atPath: path) else { throw Failure("\(path): cannot read the binary just built") }
-    try bindExecutableResources(c, contents, tree: tree, name: name)
+    try bindExecutableResources(c, contents, at: pinned ? point : hashHex(tree[...]), name: name, installed: pinned)
     // the export's line names the directory it wrote, which is src now
     let exported = String(decoding: said, as: UTF8.self).split(separator: "\n")
         .map { $0.replacingOccurrences(of: "garden: " + part + " is", with: "garden: " + src + " is") }
@@ -789,20 +789,23 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
 
 // The SDK and run.sh both inspect the flat image before deciding it needs enrollment.
 func executableResourceManifest(_ image: Data) throws -> Data? {
-    var end = image.count
-    if end >= 140 && image[(end - 140)..<(end - 132)].elementsEqual("GRNPRG1\0".utf8) { end -= 140 }
-    guard end >= 48 && image[(end - 48)..<(end - 40)].elementsEqual("GRNAS01\0".utf8) else { return nil }
-    let count = Int(image.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: end - 40, as: UInt32.self).littleEndian })
-    guard (1...128).contains(count), count * 40 <= end - 48, image[(end - 36)..<(end - 32)].allSatisfy({ $0 == 0 }) else { throw Failure("invalid executable resource manifest") }
-    return image[(end - 48 - count * 40)..<end]
+    try image.withUnsafeBytes { buffer in
+        var manifest = cell_asset_manifest()
+        guard cell_assets(buffer.bindMemory(to: UInt8.self).baseAddress, UInt64(buffer.count), &manifest) != 0 else {
+            throw Failure("invalid executable resource manifest")
+        }
+        guard let slots = manifest.slots else { return nil }
+        let size = Int(manifest.count) * MemoryLayout<sys_asset_slot>.size + MemoryLayout<sys_asset_footer>.size
+        return Data(bytes: slots, count: size)
+    }
 }
 
 // Only the local SDK authorizes a binary against a checked source revision.
-private func bindExecutableResources(_ c: Connection, _ image: Data, tree: [UInt8], name: String) throws {
+private func bindExecutableResources(_ c: Connection, _ image: Data, at point: String, name: String, installed: Bool) throws {
     guard let bytes = try executableResourceManifest(image) else { return }
     let manifest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-    guard tree.count == 32 else { throw Failure("missing source tree for executable resources") }
-    let q = SourceRequest(kind: SOURCE_BIND_BINARY, base: Array(SHA256.hash(data: image)), at: hashHex(tree[...]), name: name, other: manifest)
+    guard point.utf8.count == 64 else { throw Failure("missing source tree for executable resources") }
+    let q = SourceRequest(kind: SOURCE_BIND_BINARY, flags: installed ? SOURCE_BIND_INSTALLED : 0, base: Array(SHA256.hash(data: image)), at: point, name: name, other: manifest)
     var issue = [UInt8]()
     let status = try sourceRequest(c, q, out: { _ in }, err: { issue += $0 })
     guard status == 0 else { throw Failure("binding executable resources: " + String(decoding: issue, as: UTF8.self)) }

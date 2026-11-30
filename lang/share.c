@@ -144,12 +144,16 @@ static int read_closure(
 }
 
 enum share_result share_walk(
-    struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
+    struct graph*           g,
+    const uint8_t           root[32],
+    struct share_inventory* inv,
+    char                    name[DEF_STR_MAX],
+    enum share_use          use) {
     if (!read_closure(g, root, inv, name))
         return ((struct walk*)g->passes)->missing ? SHARE_MISSING : SHARE_ERROR;
     if (graph_read_loaded(g, 0) != 0)
         return SHARE_ERROR;
-    if (g->u.asset_count) {
+    if (use == SHARE_TRANSFER && g->u.asset_count) {
         out_put(g->err, "source: sharing needs an asset transfer for this program\n");
         return SHARE_ERROR;
     }
@@ -203,7 +207,7 @@ int share_list_installed(struct graph* g, struct share_inventory* inv) {
         if (c.value[0] & SHARE_INSTALLED) {
             char hash[65], name[DEF_STR_MAX];
             graph_hex(c.key + 1, hash);
-            if (share_walk(g, c.key + 1, inv, name) != SHARE_OK)
+            if (share_walk(g, c.key + 1, inv, name, SHARE_LOCAL) != SHARE_OK)
                 return graph_end(g, 2);
             out_printf(g->out, "%s %s\n", hash, name);
         }
@@ -264,7 +268,14 @@ static enum share_result pin(
             f = -1;
     }
     if (f >= 0)
-        result = share_walk(g, root, inv, name);
+        result = share_walk(
+            g, root, inv, name, received || flag == SHARE_PUBLISHED ? SHARE_TRANSFER : SHARE_LOCAL);
+    if (result == SHARE_OK && flag == SHARE_INSTALLED && !received && g->u.asset_count
+        && (!g->verify_local_assets || !g->verify_local_assets(g->ck)))
+    {
+        out_put(g->err, "source: cannot verify local resource pins under the working-tree grant\n");
+        result = SHARE_ERROR;
+    }
     if (received && result == SHARE_OK && !matches_pending(g, inv))
         result = SHARE_ERROR;
     graph_end(g, 0);
@@ -384,7 +395,7 @@ static int collect(struct graph* g, struct share_inventory* inv, uint32_t* remov
     int64_t r = kv_seek(g->s, g->r1, &c, &key, 1);
     while (r == 0 && c.key_len && *c.key == PIN) {
         char name[DEF_STR_MAX];
-        if (c.key_len != 33 || share_walk(g, c.key + 1, inv, name) != SHARE_OK)
+        if (c.key_len != 33 || share_walk(g, c.key + 1, inv, name, SHARE_LOCAL) != SHARE_OK)
             return 0;
         for (uint32_t i = 0; i < inv->count; i++)
             if (!mark(g, inv->entries[i].hash))

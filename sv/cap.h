@@ -366,6 +366,10 @@ int64_t objects_init(void);
  * entry, the share no room for what the object takes, the machine no
  * memory for it (sv/room.h), the pool no run of units for a small one, or
  * the host no mapping for a large one. */
+/* Private, frozen startup Memory changes owner only on System admission.
+ * Ordinary capability moves and same-image spawns retain the owner's charge. */
+uint64_t object_memory_charge(const struct object* o);
+void    object_adopt_memory(struct object* o, struct share* from, uint32_t owner, struct share* to);
 int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share, uint32_t limit);
 /* The Memory objects' part of what sv has promised and the host has not
  * backed (sv/room.h). An object's bytes are promised whole when it is

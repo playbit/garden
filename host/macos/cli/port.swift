@@ -668,6 +668,11 @@ func harnessEnv() -> [String] {
     [harnessVariable, limitsVariable, "GARDEN_TEST_PASTEBOARD"].flatMap { v in ProcessInfo.processInfo.environment[v].map { ["--env", v + "=" + $0] } ?? [] }
 }
 
+// Init can resolve eight catalog entries and four service binaries before the
+// first PONG. Each lookup has ten seconds, on top of the ordinary boot budget.
+let bootPortSeconds: UInt64 = 30
+let bootReadySeconds = bootPortSeconds + (8 + 4) * 10
+
 // open run, which launches the bundle, then the wait: for the pid file,
 // then for the gateway's pong.
 func launch(_ instance: Instance, _ argv: [String], created: String?) throws -> BootResult {
@@ -680,7 +685,7 @@ func launch(_ instance: Instance, _ argv: [String], created: String?) throws -> 
     if waitpid(opener, &status, 0) != opener { throw Failure("waitpid for open failed: \(String(cString: strerror(errno)))") }
     if status != 0 { throw Failure("open could not launch \(bundle): status \(status >> 8)") }
     var pid: pid_t = 0
-    while DispatchTime.now().uptimeNanoseconds - start < 30_000_000_000 {
+    while DispatchTime.now().uptimeNanoseconds - start < bootReadySeconds * 1_000_000_000 {
         if pid == 0 { pid = readPid(instance) ?? 0 }
         if pid != 0 && !alive(pid) {
             throw Failure("vzrun exited before the gateway answered; the console:\n  " + consoleTail(instance, 20).joined(separator: "\n  "))
@@ -693,13 +698,15 @@ func launch(_ instance: Instance, _ argv: [String], created: String?) throws -> 
                 return BootResult(pid: pid, ms: ms, us: us, connection: c, created: created)
             }
             close(fd)
+        } else if DispatchTime.now().uptimeNanoseconds - start >= bootPortSeconds * 1_000_000_000 {
+            if standalone && pid != 0 {
+                throw Failure("pid \(pid) has not come to its agent port within \(bootPortSeconds) s: it may be waiting for the person at its dialog about a disk of another version")
+            }
+            throw Failure("the agent port of \(instance.name) did not open within \(bootPortSeconds) s; the console:\n  " + consoleTail(instance, 20).joined(separator: "\n  "))
         }
         usleep(100_000)
     }
-    if standalone, pid != 0, alive(pid), ((try? connectSocket(instance)) ?? nil) == nil {
-        throw Failure("pid \(pid) has not come to its agent port within 30 s: it may be waiting for the person at its dialog about a disk of another version")
-    }
-    throw Failure("the gateway of \(instance.name) did not answer within 30 s; the console:\n  " + consoleTail(instance, 20).joined(separator: "\n  "))
+    throw Failure("the gateway of \(instance.name) did not answer within \(bootReadySeconds) s; the console:\n  " + consoleTail(instance, 20).joined(separator: "\n  "))
 }
 
 // HALT, its DONE, then vzrun's end: the connection is closed on return,
@@ -1379,13 +1386,15 @@ func start(_ c: Connection, hash: String, label: String, client: Bool, discard: 
     let payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_START, payload)
-    guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the start within 10 s", lost: true) }
+    // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
+    guard let result = try recvDone(c, timeoutMs: 120000) else { throw Failure("no DONE for the start within 120 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot or requested clipboard port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("the binary cache's entry for \(hash) is not that binary, and was deleted: garden push it again")
     case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
+    case -35: throw Failure("the start was refused: required executable resources could not be verified")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with a flag at byte 4 this sv does not know, is -1)")
     default: return StartResult(cell: UInt32(result), label: label, us: us)
     }
@@ -1585,6 +1594,7 @@ func pause(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0, resume: Bool)
 // ---- The source graph (docs/source.md 6, cell/source.h) -----------------------
 
 let AGENT_SOURCE: UInt32 = 22
+let SOURCE_BIND_INSTALLED: UInt32 = 0x80
 let AGENT_SOURCE_OUT: UInt32 = 115, AGENT_SOURCE_ERR: UInt32 = 116, AGENT_SOURCE_FILE: UInt32 = 117, AGENT_SOURCE_BASE: UInt32 = 118
 let SOURCE_OPEN: UInt32 = 1, SOURCE_SESSIONS: UInt32 = 2, SOURCE_ABORT: UInt32 = 3, SOURCE_PUT: UInt32 = 4, SOURCE_REPLACE: UInt32 = 5
 let SOURCE_DELETE: UInt32 = 6, SOURCE_MOVE: UInt32 = 7, SOURCE_PLACE: UInt32 = 8, SOURCE_IMPORT: UInt32 = 9, SOURCE_COMMIT: UInt32 = 10

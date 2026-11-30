@@ -57,8 +57,8 @@ remain measurements of the backend named in their entry.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 85.756 µs, median of three completed boots on the shared Mac (50.567–110.894). Two further boots timed out before reporting | 2026-11-30 | [B1 start grants](sv-b1-start-grants.md) · [Earlier 82-boot series](huge-pages-off.md) |
-| a batched op | 47 ns, median of three completed boots on the shared Mac (36–539). Two further boots timed out before reporting | 2026-11-30 | [B1 start grants](sv-b1-start-grants.md) · [Earlier 82-boot series](huge-pages-off.md) |
+| a synchronous round trip, `tests/hello` | 27.988 µs, median of three boots (27.449 to 32.028) | 2026-11-30 | [G resource launch with B1 grants](g-resource-b1.md) · [B1 start grants](sv-b1-start-grants.md) |
+| a batched op | 31 ns, median of three boots (29 to 32) | 2026-11-30 | [G resource launch with B1 grants](g-resource-b1.md) · [B1 start grants](sv-b1-start-grants.md) |
 | the same two in a browser tab (docs/web.md), by the browser host's clock | 9.78 µs and 123 ns, medians of 16 runs in headless Chromium 149 on unkernel df6d726 (8.97 to 10.57 and 108 to 140, the Mac busy; about 0.4 µs under the kernel before it in pairs) | 2026-11-29 | [unkernel-df6d726](unkernel-df6d726.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |

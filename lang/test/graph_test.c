@@ -2111,8 +2111,8 @@ static void pong_build(const uint8_t hash[32], const char* path, uint8_t result[
     char name[DEF_STR_MAX];
     need(
         graph_begin(&gb) && share_pinned(&gb, hash, SHARE_INSTALLED)
-            && share_walk(&gb, hash, &closure, name) == SHARE_OK && closure.count == 10
-            && check_begin(gb.ck, &gb.u) == 0,
+            && share_walk(&gb, hash, &closure, name, SHARE_TRANSFER) == SHARE_OK
+            && closure.count == 10 && check_begin(gb.ck, &gb.u) == 0,
         "read private offline closure");
     struct into buf = { serial_b, 0 };
     struct out  sink = { into_write, &buf };
@@ -2311,7 +2311,8 @@ static void pong_case(void) {
     struct share_inventory offered;
     need(
         graph_begin(&gb)
-            && share_walk(&gb, main[0], &offered, (char[DEF_STR_MAX]){ 0 }) == SHARE_OK,
+            && share_walk(&gb, main[0], &offered, (char[DEF_STR_MAX]){ 0 }, SHARE_TRANSFER)
+                   == SHARE_OK,
         "old graph");
     graph_end(&gb, 0);
     memcpy(offered.entries[offered.count++].hash, main[1], 32);

@@ -24,7 +24,7 @@
 -- covered, this cell says so, draws nothing and asks for no tick until
 -- the display is awake, and then goes on with the frame it was at. An
 -- error of the device's is printed, and fails the run.
--- ./run.sh display=1 gpu=0 _build/apps/gpu.bin _build/tests/gpugradient.g.bin
+-- The source-resource fixture supplies the WGSL for this renderer (docs/running.md).
 
 -- Ten seconds at 120 Hz.
 const FRAMES int = 1200
@@ -34,10 +34,6 @@ const FRAMES int = 1200
 -- server brings the layer to the glass, which acceptance 7 leaves out
 -- (docs/m7.md 8; docs/measurements/m7-fullscreen-chrome.md).
 const STARTNS int = 500000000
-
--- One triangle that covers the target, colored by where a pixel is and
--- by the frame's number, the one thing that changes from frame to frame.
-const GRADIENT str = "\n@group(0) @binding(0) var<uniform> frame: vec4<u32>;\n@vertex\nfn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {\n    return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);\n}\n@fragment\nfn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {\n    let t = f32(frame.x);\n    let r = abs(fract((p.x + 4.0 * t) / 640.0) * 2.0 - 1.0);\n    let g = abs(fract((p.y + 2.0 * t) / 400.0) * 2.0 - 1.0);\n    let b = abs(fract(t / 240.0) * 2.0 - 1.0);\n    return vec4<f32>(r, g, b, 1.0);\n}\n"
 
 -- The shader's uniform, the frame's number first.
 type Number = rec
@@ -67,13 +63,13 @@ global sleeps int
 global without int
 global errors int
 
-fn main = std.wgpu.runsurface { g s =>
-  if let it = s then gradient g it else fail "no surface: run with display=1, and with no other cell that has it"
+fn render shader str = std.wgpu.runsurface { g s =>
+  if let it = s then gradient g it shader else fail "no surface: run with display=1, and with no other cell that has it"
 }
 
 -- The first frame's tick, and then a frame and the tick after it, at
 -- which the next is drawn: the last frame's tick is waited for too.
-fn gradient g ref std.wgpu.Gpu, it std.wgpu.Surface = {
+fn gradient g ref std.wgpu.Gpu, it std.wgpu.Surface, shader str = {
   use std.wgpu std.wgpu.device
   let freq = hz ()
   surface = g.window
@@ -83,7 +79,7 @@ fn gradient g ref std.wgpu.Gpu, it std.wgpu.Surface = {
   let mode = if wgpu.surface.supports surface wgpu.EdrLinearP3 then wgpu.EdrLinearP3 else wgpu.SdrSrgb
   let adapter = try wgpu.requestadapter g
   let dev = try wgpu.adapter.requestdevice g adapter
-  let module = device.createshadermodule g dev GRADIENT
+  let module = device.createshadermodule g dev shader
   var buffers = arr 1 wgpu.VertexBufferLayout
   var attributes = arr 1 wgpu.VertexAttribute
   var targets = arr 1 wgpu.ColorTargetState

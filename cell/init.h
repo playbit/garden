@@ -116,6 +116,7 @@ _Static_assert(
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
 /* Results of init's own, outside sv's (-1 to -8) and the store's (-65 to -71). */
+#define INIT_E_ASSETS   (-35) /* START: required executable resources could not be verified */
 #define INIT_E_NOBINARY (-32) /* START, STAGE: the cache holds no such hash; UNPIN: no such */
                               /* pin; ACTIVATE: no slot holds the root */
 #define INIT_E_TOOBIG (-33)   /* PUSH: more than INIT_BINARY_MAX bytes; STAGE: a binary larger */

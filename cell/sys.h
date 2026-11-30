@@ -142,6 +142,9 @@
  * lang uses the compact value for own-table roots alone. In an extended
  * declaration, main's default WRITE bit carries the same reservation. */
 #define SYS_BINARY_ONE_WRITER 1
+/* Bit 1 is free in compact flags and aligned namespace addresses. Its presence
+ * requires a checked resource manifest even when the trailer was truncated. */
+#define SYS_BINARY_ASSETS 2
 
 #define SYS_NAMESPACE_SLOTS 32 /* one bit per name in SPAWN flags */
 #define SYS_NAMESPACE_NAME  65 /* a G identifier of up to 64 bytes and its NUL */
@@ -926,13 +929,17 @@
 /* Prepare the live writable window at the block-aligned VA in a. A
  * successful call holds the block dirty under the caller's normal quota
  * until commit or last close; FULL or IO is recoverable without a fault. */
+#define SYS_OP_SPACE_PREPARE 37
+
 /* System WRITE, b = boot catalog index. With c = 0, d receives the binary length
  * and the return value is a READ handle to its immutable image. With c = a
- * frozen resource Memory and d = 0, bind it once for named spawns. */
+ * private frozen resource Memory and d = 0, bind it once for named spawns.
+ * Its single allocation is charged to the catalog owner for the boot.
+ * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
+ * SPAWN_PROG returns for this entry until a successful bind. */
 #define SYS_OP_PROGRAM_ASSETS  38
 #define SYS_BOOT_PROGRAMS_MAX  8
 #define SYS_BOOT_PROGRAM_SHIFT 8 /* WORDS flags, one bit per catalog image needing slots */
-#define SYS_OP_SPACE_PREPARE   37
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
@@ -1535,6 +1542,8 @@ struct sys_boot_slot {
      * (SYS_DIRTY_SHARE), whose writes the started cell would be charged
      * with. */
     #define SYS_CELL_ANY (~SYS_U64(0))
+/* A nonzero CELL_START d must be the sole capability to frozen startup Memory.
+ * After admission the allocation is charged to the new slot. */
 struct sys_cell_start {     /* 328 bytes */
     uint64_t binary;        /* a Memory handle, READ, holding the binary */
     uint64_t size;          /* its bytes */

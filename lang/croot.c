@@ -285,13 +285,14 @@ void emit_namespaces(struct emitter* em) {
         uint32_t tok = ck->storage_names[i];
         ebuf_printf(b, "    \"%.*s\",\n", (int)ck->u->toks[tok].len, tok_text(ck, tok));
     }
-    ebuf_put(
+    ebuf_printf(
         b,
         "} };\n"
-        "__asm__(\".globl cell_binary_flags\\n.set cell_binary_flags, g_namespaces\\n\");\n"
+        "__asm__(\".globl cell_binary_flags\\n.set cell_binary_flags, g_namespaces + %u\\n\");\n"
         "static uint32_t g_bound_reads(uint64_t entry) {\n"
         "    if (entry >= g_namespaces.header.entries) G_FAIL(\"persist: unknown entry\\n\");\n"
-        "    return g_namespaces.entry[entry].reads & ~1u;\n}\n");
+        "    return g_namespaces.entry[entry].reads & ~1u;\n}\n",
+        em->has_assets ? 2u : 0u);
 }
 
 /* ---- the runtime ---------------------------------------------------------------- */

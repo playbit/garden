@@ -96,6 +96,8 @@ _Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every bina
 
 static int64_t       boot_cap;
 static uint32_t      pending_program_assets;
+static uint32_t      private_program_assets;  /* immutable entries that require source */
+static uint32_t      recovery_program_assets; /* catalog entries still to retry after fs returns */
 static struct binary binaries[SYS_BOOT_BINARIES_MAX];
 static uint32_t      binary_count;
 static int64_t       binaries_wanted = -1; /* from WORDS */
@@ -395,6 +397,7 @@ static int64_t boot_channel(int64_t* child) {
 }
 
 static void lifecycle(const struct sys_event* e);
+static int  request(const struct sys_event* e, uint32_t index, int allow_start);
 
 /* Each reply endpoint belongs to this one launch. A timeout or service
  * restart cannot deliver stale bytes to a later start. */
@@ -409,32 +412,42 @@ static int64_t request_assets(const uint8_t binary[32]) {
     cell_msg_recv(mine, 1);
     r = cell_msg_send(source_asset_updates, binary, 32, &reply, 1, SYS_MSG_NOW);
     if (r < 0) {
+        drop(mine); /* retire the receive credit before closing its peer */
         drop(reply);
-        drop(mine);
         return r;
     }
     uint64_t deadline = cell_ticks() + 10 * cell_ticks_per_second();
-    while (cell_ticks() < deadline) {
+    for (;;) {
+        int64_t canceled = 0;
+        if (fs_restarting.deadline || source_cell == NONE)
+            canceled = SYS_E_CLOSED;
+        else if (cell_ticks() >= deadline)
+            canceled = SYS_E_BUSY;
+        /* Cancel credit, then consume any completion published before cancellation. */
+        if (canceled && uncounted(mine) < 0)
+            fail("cancel resource reply credit");
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
                 break;
             if (e->endpoint != (uint64_t)mine) {
-                /* Gateway waits for one reply at a time. Leave its pending request
-                 * for the outer loop. Drain exits and credits so source can reply. */
-                if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests)
+                if (canceled)
                     continue;
+                if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
+                    /* A recovery lookup can overlap gateway control. A START
+                     * that needs its own lookup stays queued for the outer loop. */
+                    if (request(e, i, 0))
+                        break;
+                    continue;
+                }
                 lifecycle(e);
                 cell_event_remove(i);
                 cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
-                if (fs_restarting.deadline || source_cell == NONE) {
-                    drop(mine);
-                    return SYS_E_CLOSED;
-                }
                 break;
             }
             int64_t status = SYS_E_CLOSED;
-            if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status)
+            if (canceled != SYS_E_CLOSED && e->kind == SYS_EVENT_MESSAGE
+                && e->size == sizeof status)
                 memcpy(&status, e->payload, sizeof status);
             if (status == 0 && e->ncaps == 1)
                 r = (int64_t)e->caps[0];
@@ -447,9 +460,11 @@ static int64_t request_assets(const uint8_t binary[32]) {
             drop(mine);
             return r;
         }
+        if (canceled) {
+            drop(mine);
+            return canceled;
+        }
     }
-    drop(mine);
-    return SYS_E_BUSY;
 }
 
 static struct system_assets catalog;
@@ -466,8 +481,7 @@ static int64_t public_assets(const struct cell_asset_manifest* m) {
         if (!parts[i])
             return SYS_E_RIGHTS;
     }
-    uint64_t size = m->bytes ? m->bytes : 1;
-    int64_t  mem = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1));
+    int64_t mem = cell_mem_create(cell_asset_memory_size(m->bytes));
     if (mem < 0)
         return mem;
     uint8_t* dst = cell_mem_map(mem, NULL);
@@ -483,7 +497,7 @@ static int64_t public_assets(const struct cell_asset_manifest* m) {
     return grant;
 }
 
-static int64_t binary_assets(int64_t mem, uint64_t size) {
+static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry) {
     struct sys_mem_info        info;
     const uint8_t*             image = cell_mem_map(mem, &info);
     struct cell_asset_manifest m;
@@ -494,14 +508,14 @@ static int64_t binary_assets(int64_t mem, uint64_t size) {
     int64_t stock = public_assets(&m);
     if (stock != SYS_E_RIGHTS)
         return stock;
+    private_program_assets |= catalog_entry;
     uint8_t hash[32];
     sha256(image, size, hash);
     int64_t grant = request_assets(hash);
     if (grant < 0)
         return grant;
     const uint8_t* bytes = cell_mem_frozen(grant, &info);
-    uint64_t       total = m.bytes ? m.bytes : 1;
-    if (bytes && info.size == ((total + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1))) {
+    if (bytes && info.size == cell_asset_memory_size(m.bytes)) {
         uint64_t off = 0;
         uint32_t i = 0;
         for (; i < m.count; i++) {
@@ -519,25 +533,34 @@ static int64_t binary_assets(int64_t mem, uint64_t size) {
     return SYS_E_INVALID;
 }
 
-/* Preload the explicit named-program catalog from the same private
- * bindings as direct starts. Retry missing pins on a subsequent start;
- * unrelated programs can still run. */
-static void catalog_assets(void) {
+/* Each catalog entry has its own admission result. Keep attempting later
+ * entries when one pin or quota is unavailable. A spawn of the failed
+ * entry gets that error; a different executable can run immediately. */
+static void catalog_assets(uint32_t entries) {
+    recovery_program_assets &= ~entries;
     for (uint32_t i = 0; i < SYS_BOOT_PROGRAMS_MAX; i++) {
-        if (!(pending_program_assets & (1u << i)))
+        if (!(entries & (1u << i)))
             continue;
         uint64_t size = 0;
         int64_t  mem = hcall(SYS_OP_PROGRAM_ASSETS, (uint64_t)system_, i, 0, (uint64_t)&size, 0, 0);
-        if (mem < 0)
-            continue;
-        int64_t grant = binary_assets(mem, size);
-        drop(mem);
-        if (grant > 0) {
-            int64_t r = hcall(
-                SYS_OP_PROGRAM_ASSETS, (uint64_t)system_, i, (uint64_t)grant, 0, 0, 0);
-            drop(grant);
-            if (!r)
-                pending_program_assets &= ~(1u << i);
+        int64_t  result = mem;
+        if (mem >= 0) {
+            int64_t grant = binary_assets(mem, size, 1u << i);
+            drop(mem);
+            result = grant < 0 ? grant : SYS_E_INVALID;
+            if (grant > 0) {
+                result = hcall(
+                    SYS_OP_PROGRAM_ASSETS, (uint64_t)system_, i, (uint64_t)grant, 0, 0, 0);
+                drop(grant);
+            }
+        }
+        if (result == 0) {
+            pending_program_assets &= ~(1u << i);
+        } else {
+            if (result < SYS_E_CLOSED || result > SYS_E_INVALID)
+                result = SYS_E_INVALID;
+            if (hcall(SYS_OP_PROGRAM_ASSETS, (uint64_t)system_, i, (uint64_t)result, 0, 0, 0) < 0)
+                fail("record named program resource refusal");
         }
     }
 }
@@ -554,7 +577,8 @@ static int64_t cell_start(
     int64_t     boot,
     int64_t     sync,
     uint64_t    ram_share,
-    uint32_t*   inc) {
+    uint32_t*   inc,
+    bool*       resource_refused) {
     struct sys_cell_start a;
     memset(&a, 0, sizeof a);
     a.binary = (uint64_t)mem;
@@ -564,6 +588,8 @@ static int64_t cell_start(
     a.flags = flags & ~(uint32_t)INIT_START_CLIPBOARD;
     a.slot = slot;
     a.ram_share = ram_share;
+    if (resource_refused)
+        *resource_refused = false;
     uint64_t n = length(name, sizeof a.name);
     if (!n || n >= sizeof a.name)
         return SYS_E_INVALID;
@@ -576,10 +602,10 @@ static int64_t cell_start(
     sha256_update(&key, name, n);
     sha256_final(&key, digest);
     memcpy(a.spawn_root, digest, sizeof a.spawn_root);
-    if (pending_program_assets)
-        catalog_assets();
-    int64_t assets = binary_assets(mem, size);
+    int64_t assets = binary_assets(mem, size, 0);
     if (assets < 0) {
+        if (resource_refused)
+            *resource_refused = true;
         SAY("init: required executable resources unavailable\n");
         return assets;
     }
@@ -657,21 +683,43 @@ static void tell_or_say(
 /* A binary of the line in its slot, at boot, an owner under a replicator.
  * A plain one that sv refuses with SYS_E_BUSY is said and left: sv's line
  * before reports a counted WRITE to the store (SYS_BINARY_ONE_WRITER)
- * or a writable replicator window on the heap or store. The compositor and the GPU's cell, told of
- * every plain binary as a client before any starts, hear it gone as they would had it ended, so
- * that they do not wait for it, and as there, a message they cannot take, one of them having ended,
- * is said and init goes on with the cells it starts. Any other refusal, and a role's, ends init. */
+ * or a writable replicator window on the heap or store. A plain program
+ * missing its resources also skips launch and sets a failing exit status.
+ * Notify the compositor and GPU of the skipped client so neither waits for it.
+ * A refused role or any other refusal ends init. */
 static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     int64_t o0 = 0;
     int64_t o1 = 0;
-    if (to_replicator != 0) {
+    /* The local clipboard has no replication owner channel. */
+    if (to_replicator != 0 && k != clipboard) {
         pair_or_fail(&o0, &o1);
     }
+    /* Public allocations can become available between two boot-line parents.
+     * Private lookups get one pass after source starts, within the boot deadline. */
+    uint32_t public_entries = pending_program_assets & ~private_program_assets;
+    if (public_entries)
+        catalog_assets(public_entries);
     uint32_t inc;
+    bool     resource_refused;
     int64_t  r = cell_start(
-        (uint64_t)k, flags, binaries[k].mem, binaries[k].size, binaries[k].path, boot, o0, 0, &inc);
-    if (r == SYS_E_BUSY && plain(k)) {
-        say_cell(k, "is not started: sv refused it, busy, as sv's line above says why");
+        (uint64_t)k,
+        flags,
+        binaries[k].mem,
+        binaries[k].size,
+        binaries[k].path,
+        boot,
+        o0,
+        0,
+        &inc,
+        &resource_refused);
+    if ((r == SYS_E_BUSY || resource_refused) && plain(k)) {
+        if (resource_refused && !first_code)
+            first_code = 1;
+        say_cell(
+            k,
+            resource_refused
+                ? "is not started: required resources unavailable"
+                : "is not started: sv refused it, busy, as sv's line above says why");
         drop(boot); /* left in this table, as every handle of a refused start */
         drop(o0);
         drop(o1);
@@ -1579,8 +1627,6 @@ static void wire(void) {
     if (gpu_cell != NONE) {
         gpu_clients();
     }
-    if (clipboard != NONE)
-        start_clipboard();
     if (replicator != NONE) {
         start_replicator();
     }
@@ -1596,23 +1642,27 @@ static void wire(void) {
             if (source_asset_session < 0)
                 fail("source filesystem session");
         }
-        if (fs_client != NONE) {
-            int64_t grant =
-                fs_pinned
-                    ? fs_payload_boot(fs_root)
-                    : cell_cap_clone(fs_root, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-            if (grant < 0)
-                fail("fs root grant");
-            start_binary(fs_client, 0, grant);
-        }
-        /* Init retains the root, including when no boot client requested it. */
     }
-    if (display_owner != NONE && display_owner != home_cell) {
-        start_display();
-    }
+    /* The replicator, fs and source are the bootstrap closure. Other roles
+     * may consume resources, including a separate compositor or fsclient. */
     if (source_cell != NONE) {
         start_source();
+        if (source_asset_updates && private_program_assets)
+            catalog_assets(pending_program_assets & private_program_assets);
     }
+    if (fs_client != NONE) {
+        int64_t grant =
+            fs_pinned
+                ? fs_payload_boot(fs_root)
+                : cell_cap_clone(fs_root, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        if (grant < 0)
+            fail("fs root grant");
+        start_binary(fs_client, 0, grant);
+    }
+    if (clipboard != NONE)
+        start_clipboard();
+    if (display_owner != NONE && display_owner != home_cell)
+        start_display();
     if (gateway != NONE) {
         start_gateway();
     }
@@ -3217,7 +3267,7 @@ static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint
         if (cell_of(k) == NULL) {
             struct launch* b = &r->launch;
             result = cell_start(
-                k, b->flags, b->mem, b->size, b->name, boot, owner, b->ram_share, inc);
+                k, b->flags, b->mem, b->size, b->name, boot, owner, b->ram_share, inc, NULL);
             if (result >= 0)
                 return result;
             if (result != SYS_E_INVALID && result != SYS_E_FULL)
@@ -3332,6 +3382,7 @@ static void restore_fs(void) {
         fs_accept = 0;
     }
     memset(&fs_restarting, 0, sizeof fs_restarting);
+    recovery_program_assets = fs_accept ? pending_program_assets : 0;
 }
 
 static int64_t restart_cell(struct restart* r) {
@@ -3635,6 +3686,8 @@ static int64_t start_request(const struct init_request* q, int* later) {
     if (o < 0) {
         return o;
     }
+    if (pending_program_assets)
+        catalog_assets(pending_program_assets);
     int     is_client = (q->flags & SYS_CELL_CLIENT) != 0;
     int64_t e0 = 0, e1 = 0, o0 = 0, o1 = 0;
     int64_t r = is_client ? pair(&e0, &e1) : 0;
@@ -3645,6 +3698,7 @@ static int64_t start_request(const struct init_request* q, int* later) {
     }
     uint32_t inc = 0;
     if (r == 0) {
+        bool resource_refused;
         r = cell_start(
             SYS_CELL_ANY,
             q->flags,
@@ -3654,7 +3708,10 @@ static int64_t start_request(const struct init_request* q, int* later) {
             e1,
             o0,
             q->size,
-            &inc);
+            &inc,
+            &resource_refused);
+        if (resource_refused)
+            r = INIT_E_ASSETS;
     }
     if (r < 0) {
         drop(e0);
@@ -3706,7 +3763,7 @@ static int request_fields(const struct init_request* q) {
 
 /* A request of the gateway's, and its reply. The first PUSH carries the
  * gateway's transfer object; any other capability is dropped. */
-static void request(const struct sys_event* e) {
+static int request(const struct sys_event* e, uint32_t index, int allow_start) {
     struct init_request q;
     if (e->size != sizeof q) {
         SAY("init: a request that is not cell/init.h's, refused\n");
@@ -3714,6 +3771,10 @@ static void request(const struct sys_event* e) {
     } else {
         memcpy(&q, e->payload, sizeof q);
     }
+    /* Gateway requests are serialized. Do not nest a start or disturb an
+     * active cache transaction while its resource lookup is waiting. */
+    if (!allow_start && (q.kind == INIT_START || held))
+        return 0;
     for (uint32_t i = 0; i < e->ncaps; i++) {
         if (i == 0 && e->ncaps == 1 && q.kind == INIT_PUSH && transfer == NULL) {
             adopt_transfer((int64_t)e->caps[0]);
@@ -3721,7 +3782,7 @@ static void request(const struct sys_event* e) {
             drop((int64_t)e->caps[i]);
         }
     }
-    cell_event_done();
+    cell_event_remove(index);
     uint8_t hash[SHA256_SIZE];
     memset(hash, 0, sizeof hash);
     int64_t result = SYS_E_INVALID;
@@ -3789,6 +3850,7 @@ static void request(const struct sys_event* e) {
     if (!later) {
         reply(q.kind, result, q.kind == INIT_PUSH || q.kind == INIT_STAGE ? hash : NULL);
     }
+    return 1;
 }
 
 static void lifecycle(const struct sys_event* e) {
@@ -3876,22 +3938,25 @@ void cell_main(const struct sys_boot_info* boot) {
         {
             leave(first_code);
         }
-        /* WAIT has no deadline. Only while a restart is contended, poll the CQ
-         * between timed retries so close, exit, control and HALT stay responsive. */
+        /* Poll while a restart or catalog retry is pending. Between private
+         * catalog lookups, let the outer loop take even a new START. */
         const struct sys_event* e =
-            restarting.retry_at || fs_restarting.deadline ? cell_event_next() : cell_event_wait();
-        if (e == NULL) {
-            restore_fs();
-            restore_desktop();
-            continue;
-        }
-        if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
-            request(e); /* releases the request before a start waits for source */
-        } else {
-            lifecycle(e);
-            cell_event_done();
+            restarting.retry_at || fs_restarting.deadline || recovery_program_assets
+                ? cell_event_next()
+                : cell_event_wait();
+        if (e) {
+            if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
+                request(e, 0, 1); /* release the request before a start waits for source */
+            } else {
+                lifecycle(e);
+                cell_event_done();
+            }
         }
         restore_fs();
         restore_desktop();
+        if (recovery_program_assets && !fs_restarting.deadline) {
+            uint32_t entry = recovery_program_assets & -recovery_program_assets;
+            catalog_assets(entry);
+        }
     }
 }

@@ -79,6 +79,16 @@ static void move_and_retry(void) {
         hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_RIGHTS
         && !a.incarnation);
     drop(writable);
+    /* The pre-B1 handle in word c is never a valid struct size. */
+    cell_assert(
+        hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, frozen, 0, 0, 0) == SYS_E_INVALID
+        && !a.incarnation);
+    int64_t reader = cell_cap_clone(frozen, SYS_RIGHT_READ);
+    cell_assert(reader > 0);
+    cell_assert(
+        hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_RIGHTS
+        && !a.incarnation);
+    drop(reader);
     /* The private copy declares no resources, so even a frozen payload is refused. */
     cell_assert(
         hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_INVALID
@@ -169,7 +179,8 @@ static void no_room(void) {
         label[sizeof label - 2] = i;
         uint32_t inc = 0;
         cell_assert(
-            cell_start(9, 0, binaries[0].mem, binaries[0].size, label, 0, 0, 0, &inc) == SYS_E_FULL
+            cell_start(9, 0, binaries[0].mem, binaries[0].size, label, 0, 0, 0, &inc, NULL)
+                == SYS_E_FULL
             && !inc);
         check_new(root(label, SYS_SPACE_OPEN_HEAP));
         check_new(root(label, SYS_SPACE_OPEN_DEFAULT_STORE));

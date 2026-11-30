@@ -202,6 +202,7 @@ struct emitter {
     /* persistent roots (lang/croot.c) */
     uint8_t  spawns;                  /* the program has a spawn */
     uint8_t  named[GNODES_MAX];       /* a spawn of it names its cell, which has a table */
+    uint8_t  has_assets;              /* the binary requires read-only startup slots */
     uint8_t  entry_named;             /* cell_main asks g_entry_named (lang/crtsv.c) */
     uint8_t  reach_state[GNODES_MAX]; /* the walk of what reaches a root: 0, 1 open, 2 done */
     uint32_t reach_edge[GNODES_MAX];  /* open: the next edge to follow */

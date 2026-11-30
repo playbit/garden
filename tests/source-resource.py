@@ -355,7 +355,8 @@ def main():
 
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
         src = Path(temp) / "src"
-        shutil.copytree(FIXTURE, src)
+        shutil.copytree(ROOT / "src", src, ignore=shutil.ignore_patterns(".base"))
+        shutil.copytree(FIXTURE, src, dirs_exist_ok=True)
         shader = src / "shaders/day.wgsl"
         old = shader.read_bytes()
         # POSIX treats the slash before a combining mark as its own separator.
@@ -532,7 +533,7 @@ def main():
             garden("src", "add", pin)
             assert "program.g.bin" in garden("build", pin)
             assert "gradient.g.bin" in garden("build", "gradient.main", first)
-            refused = garden("run", "-w", "5", "gradient.main", first, success=False)
+            refused = garden("run", "gradient.main", first, success=False)
             assert "refused" in refused, refused
             assert hashlib.sha256(old).hexdigest() in garden("src", "show", first, "gradient.GRADIENT")
             garden("src", "export", first, saved, success=False)

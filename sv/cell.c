@@ -418,6 +418,7 @@ static bool namespace_access(
     const char**                 names) {
     uint32_t declaration;
     memcpy(&declaration, binary + SYS_BINARY_FLAGS, sizeof declaration);
+    declaration &= ~(uint32_t)SYS_BINARY_ASSETS;
     *access = (struct sys_namespace_access){ 0 };
     if (declaration <= SYS_BINARY_ONE_WRITER) {
         access->reads = access->writes = declaration;
@@ -536,8 +537,10 @@ void cell_program_load(const char* path) {
     struct cell_asset_manifest manifest;
     if (!cell_assets(object_at(p->object)->host, p->size, &manifest))
         binary_dead(path, "invalid resource layout");
-    if (manifest.count)
+    if (manifest.count) {
+        p->asset_size = cell_asset_memory_size(manifest.bytes);
         program_asset_mask |= 1u << program_count;
+    }
     if (program_find(p->interface.key.code))
         binary_dead(path, "duplicate program code hash");
     object_hold(p->object, SYS_RIGHT_READ);
@@ -581,9 +584,8 @@ int64_t cell_prepare(
         cell_assets(c->ram, binary_size, &manifest) && !!manifest.count == !!entry.assets;
     if (admitted && entry.assets) {
         const struct object* assets = object_at(entry.assets - 1);
-        uint64_t             size = manifest.bytes ? manifest.bytes : 1;
         admitted = assets->kind == SYS_OBJ_MEMORY && !assets->writers
-                && assets->size == ((size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1));
+                && assets->size == cell_asset_memory_size(manifest.bytes);
     }
     if (admitted && image_admits(c->ram, binary_size, entry)) {
         r = slot_vm(c, blocks, &why);
@@ -967,6 +969,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
         if (c->memory_maps == CELL_MEMORY_MAPS_MAX) {
             return SYS_E_FULL;
         }
+        /* Linux UAPI asm-generic/mman-common.h: PROT_READ=1, PROT_WRITE=2. */
         int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
         if (task_map(c->vm.pidfd, ipa, span, o->host, writable ? 3 : 1) < 0) {
             return SYS_E_FULL;
@@ -2513,6 +2516,8 @@ static int64_t op_spawn_program(struct cell* c, const struct sys_slot* s) {
     const struct program_binary* p = program_find(key.code);
     if (!p || memcmp(p->interface.key.boot, key.boot, sizeof key.boot))
         return SYS_E_INVALID;
+    if (p->asset_size && !p->assets)
+        return p->asset_error ? p->asset_error : SYS_E_RIGHTS;
     struct sys_namespace_access access;
     const char*                 names = NULL;
     if (!namespace_access(object_at(p->object)->host, p->size, 0, &access, &names))
@@ -2990,8 +2995,9 @@ static int64_t frozen_asset(struct cell* c, uint64_t handle) {
     struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
     if (!k)
         return SYS_E_INVALID;
-    uint32_t need = SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE;
-    if ((k->rights & need) != need || object_at(k->object)->writers)
+    uint32_t             need = SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE;
+    const struct object* o = object_at(k->object);
+    if ((k->rights & need) != need || o->writers || o->holds != 1 || o->owner == OBJECT_OWNER_SV)
         return SYS_E_RIGHTS;
     return (int64_t)k->object + 1;
 }
@@ -3013,9 +3019,26 @@ static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
     }
     if (s->d || p->assets)
         return SYS_E_INVALID;
+    int64_t status = (int64_t)s->c;
+    if (status >= SYS_E_CLOSED && status <= SYS_E_INVALID) {
+        p->asset_error = (int32_t)status;
+        return 0;
+    }
     int64_t asset = frozen_asset(c, s->c);
     if (asset < 0)
         return asset;
+    struct object* o = object_at((uint32_t)asset - 1);
+    if (o->size != p->asset_size)
+        return SYS_E_BOUNDS;
+    struct share* target = cell_share(c);
+    if (o->owner != c->charged
+        && (target->objects >= SYS_OBJECTS_SHARE
+            || !cell_share_fits(
+                target,
+                (uint64_t)cell_ram_limit(target) * SYS_BLOCK_SIZE,
+                object_memory_charge(o))))
+        return SYS_E_FULL;
+    object_adopt_memory(o, share_of(o->owner), c->charged, target);
     p->assets = (uint32_t)asset;
     object_hold(p->assets - 1, SYS_RIGHT_READ); /* catalog lives for this boot */
     return 0;
@@ -3801,11 +3824,17 @@ uint32_t cell_ram_limit(const struct share* share) {
 }
 
 int64_t cell_ram_start_room(
-    uint32_t blocks, const struct share* share, uint32_t limit, uint64_t* bytes) {
+    uint32_t            blocks,
+    const struct share* share,
+    uint32_t            limit,
+    uint64_t            startup_charge,
+    uint64_t*           bytes) {
     uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;
     uint64_t want = (uint64_t)past * SYS_BLOCK_SIZE;
     uint64_t most = (uint64_t)limit * SYS_BLOCK_SIZE;
-    if (want > most || (share != NULL && !cell_share_fits(share, most, want))) {
+    if (want > most || startup_charge > most - want
+        || (share != NULL && !cell_share_fits(share, most, want + startup_charge)))
+    {
         ram_refusals.starts++;
         return SYS_E_FULL;
     }

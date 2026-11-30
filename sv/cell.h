@@ -289,7 +289,8 @@ uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32
 void cell_host_isa(uint64_t hwcap);
 struct program_binary {
     uint32_t           object, blocks, assets; /* assets = one plus frozen object, if installed */
-    uint64_t           size;
+    int32_t            asset_error;            /* last per-entry refusal reported by init */
+    uint64_t           size, asset_size;       /* expected page-rounded resource bytes */
     struct sys_program interface;
 };
 void     cell_program_load(const char* path);
@@ -395,7 +396,11 @@ extern uint32_t cell_ram_share;
  * and what it asks the machine's room for past its first two blocks,
  * promised whole: 0 and *bytes, or SYS_E_FULL, counted. */
 int64_t cell_ram_start_room(
-    uint32_t blocks, const struct share* share, uint32_t limit, uint64_t* bytes);
+    uint32_t            blocks,
+    const struct share* share,
+    uint32_t            limit,
+    uint64_t            startup_charge,
+    uint64_t*           bytes);
 /* A slot's share of RAM in blocks: what the CELL_START that began in the
  * slot named, or the default, cell_ram_share. */
 uint32_t cell_ram_limit(const struct share* share);

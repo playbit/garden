@@ -234,7 +234,7 @@ uint32_t gpu_ring_create(uint64_t host_page) {
     }
     /* sv's own capability for the run: vzrun maps these pages from the
      * Mac, so the object is never freed, whoever drops its handle. */
-    object_hold((uint32_t)object, SYS_RIGHT_READ);
+    object_hold((uint32_t)object, SYS_RIGHT_READ | SYS_RIGHT_WRITE); /* host writes the ring */
     uint8_t* ring = object_at((uint32_t)object)->host;
     if ((uintptr_t)ring % GPU_PIECE != 0) {
         sv_die("bug: an object of blocks that does not start on one");

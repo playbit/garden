@@ -105,6 +105,7 @@ enum source_ap_op {
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its file bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT: root in base, optional import ID in name */
+#define SOURCE_BIND_INSTALLED 0x80 /* BIND_BINARY: where is the installed source hash */
 #define SOURCE_AUTO_ID \
     0x40 /* IMPORT/COMMIT: generated mirror ID; public-only boot needs no FS receipt */
 #define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: SDK build requests only the G source files */

@@ -280,7 +280,21 @@ _build/garden src export <commit> <directory>
 ```
 
 The slot listing shows slot number, full definition name, raw SHA-256 and
-byte length. Run `python3 tests/resource-launch.py` to exercise launches
+byte length. Run `python3 tests/resource-start.py` on a Mac with a visible
+display for the launch acceptance test. Leave each gradient window visible
+until it exits. The test overlays `tests/fixtures/source-resource/` on a copy
+of `src/` and imports the resulting tree. Its `gradient.main` passes the
+checked shader to `tests.gpugradient.render`. Both `garden build` (SDK) and
+`garden src build` (in-instance compiler) produce an executable that can
+run on the provisioning instance with the same grant. Each render measures
+1,200 frames and exits zero. The test saves a shader with different colors
+through the editor protocol and renders the rebound revision. It also runs
+a cached older revision after deleting its authoring file, restarts the
+filesystem, boots cold, exercises a resource-bearing filesystem client and
+a named child on a stored-root boot, and checks refusals before a global
+initializer.
+
+Run `python3 tests/resource-launch.py` to exercise launches
 from the SDK, in-instance compiler and binary cache with the full Noto font.
 
 ### Share a program between two Gardens
@@ -406,7 +420,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. Pass `--help` for the historical-disk checks. |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`, `snaproots`. The C test `spawnbinding` exercises the snapshot Space and supervisor refusals. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G program spawn | Build `tests.progreader.main` and `tests.progspawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has resource slots, init enrolls its public resources. Resource-free runs keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/progreader.g.bin _build/tests/progspawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
-| G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`, `gpugradient`. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
+| G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
 
 To check pointer coordinates across a scale change, replay a stationary
 hover and a held drag in Clicker. At raw (120,120), node 10 receives a

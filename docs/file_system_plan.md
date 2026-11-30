@@ -224,7 +224,7 @@ and another file has no blob. Exercise all four copy modes:
 Start with `tests.gpugradient` after local namespace lookup and immutable
 mapping work. The local shader can run before global blob hosting.
 [Resource declaration](file_system.md#g-source-assets-and-resource) ·
-[Current WGSL fixture](../src/tests/gpugradient.g) · [G build path](source-build.md)
+[Current WGSL fixture](../tests/fixtures/source-resource/shaders/day.wgsl) · [G build path](source-build.md)
 
 1. **Bind and edit (implemented).** The source cell binds
    `resource NAME "path"` under the mirror's working-tree grant. The v1
@@ -237,6 +237,8 @@ mapping work. The local shader can run before global blob hosting.
    binds the compiled binary and its ordered slots. The [guest test](../tests/resource-launch.py)
    exercises the SDK and in-instance compiler, direct cache hits across revisions,
    named spawn, missing grants and service recovery.
+   The [shader test](../tests/resource-start.py) renders both revisions and checks
+   initializer refusal, local installation and startup Memory charging.
 3. **Exercise editing.** The local save protocol and the binding, hash and byte
    assertions below run in `tests/source-resource.py`. Rendering both revisions
    is part of the loader acceptance in item 2. Give two differently named files identical WGSL.

@@ -1133,7 +1133,8 @@ static int64_t start_memory(
     uint64_t            binary_size,
     uint32_t            blocks,
     const struct share* share,
-    uint32_t            limit) {
+    uint32_t            limit,
+    uint64_t            startup_charge) {
     uint64_t head = (uint64_t)SYS_RAM_START_LEAST * SYS_BLOCK_SIZE;
     uint64_t in_head = binary_size < head ? binary_size : head; /* past it, promised below */
     uint64_t more = 0;
@@ -1141,7 +1142,7 @@ static int64_t start_memory(
         more = (in_head - SV_CELL_BINARY + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
     }
     uint64_t promised;
-    int64_t  r = cell_ram_start_room(blocks, share, limit, &promised);
+    int64_t  r = cell_ram_start_room(blocks, share, limit, startup_charge, &promised);
     if (r < 0) {
         return r;
     }
@@ -1392,9 +1393,17 @@ int64_t sv_cell_start(
         (uint32_t)index < sv_cell_count ? &sv_cell((uint32_t)index)->share : NULL;
     /* Its share of RAM: what the start names, for the cell and every cell
      * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
-    uint32_t named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
+    uint32_t       named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
+    struct object* bundle = assets ? object_at(assets - 1) : NULL;
+    if (bundle && held && held->objects >= SYS_OBJECTS_SHARE)
+        return SYS_E_FULL;
     r = start_memory(
-        object_at(heap->object)->space, a->size, blocks, held, named != 0 ? named : cell_ram_share);
+        object_at(heap->object)->space,
+        a->size,
+        blocks,
+        held,
+        named != 0 ? named : cell_ram_share,
+        bundle ? object_memory_charge(bundle) : 0);
     if (r < 0) {
         return r;
     }
@@ -1429,6 +1438,8 @@ int64_t sv_cell_start(
      * between start_memory, which was given this start's, and the cell's
      * first touch (cell_ram_limit). */
     c->share.ram_named = named;
+    if (bundle)
+        object_adopt_memory(bundle, &sv_cell(bundle->owner)->share, c->index, &c->share);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     space_start_move(parent, c, heap, store);
@@ -1629,7 +1640,8 @@ int64_t sv_cell_spawn(
         size_bytes,
         blocks,
         cell_share(parent),
-        cell_ram_limit(cell_share(parent)));
+        cell_ram_limit(cell_share(parent)),
+        0);
     if (r < 0) {
         return r;
     }
@@ -2423,7 +2435,8 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
  * whose blocks past the first two are more than a share is refused by it
  * (sv/cell.c, cell_ram_start_room). */
 static void boot_memory(const char* path, uint64_t binary_size, uint32_t blocks) {
-    if (start_memory(space_boot_heap_find(path), binary_size, blocks, NULL, cell_ram_share) == 0) {
+    if (start_memory(space_boot_heap_find(path), binary_size, blocks, NULL, cell_ram_share, 0) == 0)
+    {
         return;
     }
     uint32_t past = blocks > SYS_RAM_START_LEAST ? blocks - SYS_RAM_START_LEAST : 0;

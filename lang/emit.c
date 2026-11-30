@@ -1753,6 +1753,7 @@ static void emit_assets(struct emitter* em) {
     uint32_t slots[RESOURCES_MAX], count = asset_slots(em->ck, slots);
     if (!count)
         return;
+    em->has_assets = 1;
     slice_decl(em);
     ebuf_printf(
         &em->decls,
@@ -1838,17 +1839,13 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
             "private records and persistent roots need separate stores");
         return UINT32_MAX;
     }
-    if ((roots != 0 || em->ck->raw_store) && em->ck->storage_count == 1) {
-        /* The program's own cell writes its table at its start and at its
-         * commits, so the binary says that its store has one writer, which
-         * sv holds every start of it to (docs/kv.md 5): an absolute symbol,
-         * the word at SYS_BINARY_FLAGS (cell/start.S). */
-        ebuf_put(
+    if (em->ck->storage_count == 1 && (roots || em->ck->raw_store || em->has_assets)) {
+        ebuf_printf(
             &em->decls,
-            "\n/* The binary's flags (cell/sys.h, SYS_BINARY_FLAGS): its program keeps\n"
-            " * persistent roots, so its default store has one writer. */\n"
-            "_Static_assert(SYS_BINARY_ONE_WRITER == 1, \"the flag set below\");\n"
-            "__asm__(\".globl cell_binary_flags\\n.set cell_binary_flags, 1\\n\");\n");
+            "_Static_assert(SYS_BINARY_ASSETS == 2 && SYS_BINARY_ONE_WRITER == 1, \"image "
+            "flags\");\n"
+            "__asm__(\".globl cell_binary_flags\\n.set cell_binary_flags, %u\\n\");\n",
+            (roots || em->ck->raw_store ? 1u : 0u) | (em->has_assets ? 2u : 0u));
     }
     if (roots != 0 && em->co->conc) {
         em->entry_named = 1;

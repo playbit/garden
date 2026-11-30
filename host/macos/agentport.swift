@@ -72,7 +72,7 @@ import Foundation
 import Virtualization
 
 fileprivate let AGENT_RECORD_MAX = 0x100000
-fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_ACTIVATE: UInt32 = 17, AGENT_SHOT: UInt32 = 20
+fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17, AGENT_SHOT: UInt32 = 20
 fileprivate let AGENT_ROWS: UInt32 = 21, AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
 fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29
 fileprivate let AGENT_PONG: UInt32 = 101, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
@@ -461,6 +461,7 @@ final class AgentPort {
         switch type {
         case AGENT_THREADS...AGENT_THREAD_SET: return (threadSeconds * s, 0)
         case AGENT_SOURCE: return (sourceSeconds * s, sourceSeconds * s)
+        case AGENT_START: return (110 * s, 0) // nine 10 s guest lookups; the CLI allows 120 s
         case AGENT_ACTIVATE: return (activateSeconds * s, 0)
         case AGENT_PING: return (pingSeconds * s, 0)
         default: return (otherSeconds * s, otherSeconds * s)

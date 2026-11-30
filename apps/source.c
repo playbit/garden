@@ -372,8 +372,10 @@ static int build_result(void) {
         sha256(build_buffer + sizeof digest, n, digest);
         if (!memcmp(digest, build_buffer, sizeof digest)) {
             struct cell_asset_manifest m;
-            if (!cell_assets(build_buffer + sizeof digest, n, &m))
+            if (!cell_assets(build_buffer + sizeof digest, n, &m)) {
+                out_put(&sink_err, "source: malformed executable resource manifest\n");
                 return 2;
+            }
             uint8_t manifest[32] = { 0 };
             if (m.count)
                 sha256(
@@ -879,9 +881,10 @@ static int request_fields(const struct source_request* q) {
     uint16_t u = uses[q->kind];
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
-        : q->kind == SOURCE_IMPORT ? SOURCE_BASE | SOURCE_CHUNK | SOURCE_AUTO_ID
-        : q->kind == SOURCE_EXPORT ? SOURCE_EXPORT_TEXT
-        : q->kind == SOURCE_COMMIT ? SOURCE_IF_ROOT | SOURCE_AUTO_ID
+        : q->kind == SOURCE_IMPORT      ? SOURCE_BASE | SOURCE_CHUNK | SOURCE_AUTO_ID
+        : q->kind == SOURCE_EXPORT      ? SOURCE_EXPORT_TEXT
+        : q->kind == SOURCE_COMMIT      ? SOURCE_IF_ROOT | SOURCE_AUTO_ID
+        : q->kind == SOURCE_BIND_BINARY ? SOURCE_BIND_INSTALLED
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
@@ -1086,7 +1089,9 @@ static int shared_source(const struct source_request* q) {
         return 0;
     }
     if (q->kind == SOURCE_ADD) {
+        install_deadline = build_now() + 90 * UINT64_C(1000000000);
         enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
+        install_deadline = 0;
         if (result == SHARE_OK && store_settle(&before) != 0)
             return 2;
         publication = PUB_NONE;
@@ -1165,12 +1170,12 @@ static int shared_source(const struct source_request* q) {
     }
     char name[DEF_STR_MAX];
     if (q->kind == SOURCE_PREVIEW) {
-        enum share_result result = share_walk(g, root, &closure, name);
+        enum share_result result = share_walk(g, root, &closure, name, SHARE_LOCAL);
         if (result == SHARE_OK)
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }
-    if (!installed || share_walk(g, root, &closure, name) != SHARE_OK) {
+    if (!installed || share_walk(g, root, &closure, name, SHARE_LOCAL) != SHARE_OK) {
         out_put(g->err, "source: no verified installed program at this hash\n");
         return graph_end(g, 2);
     }
@@ -1380,6 +1385,7 @@ static void serve(const struct source_request* q) {
     import_asset_count = 0;
     pending_count = 0;
     graph.bind_asset = bind_file;
+    graph.verify_local_assets = verify_local_assets;
     graph.private_edits = private_edits;
     struct kv_stat before;
     kv_stat(graph.s, &before);
@@ -1444,6 +1450,12 @@ static void wait_taken(void) {
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)cell_sync_endpoint()) {
             notice = 1;
             cell_event_done();
+            continue;
+        }
+        uint8_t digest[32];
+        int64_t load = take_load_request(e, 0, digest);
+        if (load) {
+            reply_load(load, load_resources(digest));
             continue;
         }
         if (asset_event(e) || compiler_event(e) || ap_event(e)) {
@@ -1529,6 +1541,12 @@ void cell_main(const struct sys_boot_info* boot) {
                 cell_msg_recv(peer_port, 1);
             }
             e = cell_event_wait();
+        }
+        uint8_t digest[32];
+        int64_t load = take_load_request(e, 0, digest);
+        if (load) {
+            reply_load(load, load_resources(digest));
+            continue;
         }
         if (asset_event(e) || compiler_event(e) || ap_event(e)) {
             cell_event_done();

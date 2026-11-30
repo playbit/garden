@@ -316,7 +316,9 @@ Publish the incarnation and run the child.
 On error the starter keeps every handle and the output is untouched.
 
 For a nonzero `d`, check the starter's Memory handle for READ and
-DUPLICATE and require the object to have no writers. Keep #346's
+DUPLICATE and require that it is the only capability to the object, with
+no writers. Admission checks the target slot's budget and transfers the
+allocation charge to that slot on success. Keep #346's
 resource-presence and payload-size checks against the private binary
 copy. On success the child gets a READ handle in `sys_boot_info.assets`
 and the starter keeps its resource handle. Init drops its temporary

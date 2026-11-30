@@ -1,4 +1,6 @@
-/* Source-only SDK stream. Both machines are little-endian. */
+/* Source-only SDK stream. Both machines are little-endian. BUILD_BINARY
+ * covers the complete flat image, including any ordered resource manifest.
+ * Neither direction carries resource payloads. */
 #ifndef GARDEN_BUILD_H
 #define GARDEN_BUILD_H
 #include <stdint.h>

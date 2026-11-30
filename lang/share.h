@@ -21,10 +21,15 @@ struct share_inventory {
 /* Lookup and walk require the caller's graph readers. Lookup returns the
  * encoded size, zero on a miss, or -1 for corrupt data. Walk leaves the
  * verified private tree in g->u. Only a missing object warrants a fetch. */
+enum share_use { SHARE_LOCAL, SHARE_TRANSFER };
 enum share_result { SHARE_OK, SHARE_MISSING, SHARE_ERROR };
 int               share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes);
 enum share_result share_walk(
-    struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]);
+    struct graph*           g,
+    const uint8_t           root[32],
+    struct share_inventory* inv,
+    char                    name[DEF_STR_MAX],
+    enum share_use          use);
 enum share_pin { SHARE_INSTALLED = 1, SHARE_PUBLISHED = 2 };
 int               share_pinned(struct graph* g, const uint8_t root[32], enum share_pin flag);
 enum share_result share_pin(

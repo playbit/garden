@@ -600,6 +600,28 @@ static int64_t pool_object(uint64_t units) {
     return first;
 }
 
+uint64_t object_memory_charge(const struct object* o) {
+    return memory_taken(memory_span(o));
+}
+
+void object_adopt_memory(struct object* o, struct share* from, uint32_t owner, struct share* to) {
+    locked();
+    share_check(o->owner, from);
+    share_check(owner, to);
+    if (o->kind != SYS_OBJ_MEMORY || o->writers || !from || !to || !o->holds)
+        bug("adoption requires private frozen startup Memory");
+    if (from == to)
+        return;
+    uint64_t bytes = object_memory_charge(o);
+    if (!from->objects || from->bytes < bytes || to->objects >= SYS_OBJECTS_SHARE)
+        bug("startup Memory charge not admitted");
+    from->objects--;
+    from->bytes -= bytes;
+    to->objects++;
+    to->bytes += bytes;
+    o->owner = owner;
+}
+
 int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share, uint32_t limit) {
     locked();
     share_check(owner, share);
@@ -893,12 +915,12 @@ uint32_t object_release(uint32_t object, uint32_t rights) {
     if ((o->kind == SYS_OBJ_SPACE || o->kind == SYS_OBJ_MEMORY) && (rights & SYS_RIGHT_WRITE) != 0)
     {
         if (o->writers == 0) {
-            bug("a space's capabilities with WRITE below zero");
+            bug("object capabilities with WRITE below zero");
         }
         o->writers--;
     }
-    if (o->kind == SYS_OBJ_SPACE && o->writers > o->holds) {
-        bug("a space with more capabilities with WRITE than capabilities");
+    if (o->writers > o->holds) {
+        bug("more capabilities with WRITE than capabilities");
     }
     if (o->kind != SYS_OBJ_CHANNEL) {
         return 0;
