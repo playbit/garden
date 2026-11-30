@@ -348,6 +348,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Concern | Tests and setups |
 |---|---|
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) |
+| Supervisor capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking `sv`. [Byte stream and invariants](../sv/test/cap_test.c) |
 | Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Rights, loans and return after slot reuse](../tests/loan.c) · [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
 | QUIC streams (M13) | `gmake quic-echo` after a Garden build. [Caller example](../tests/quic/caller.c) · [Independent echo server](../tests/quic/peer/server.go) |
 | RAM, stacks and sharing | `ramtouch`, `stack`, `guard`, `membench`, `boundary`. Use `hog` with `neighbour`. [Promise accounting](../tests/promise.c) · [Stack growth after a refusal](../tests/swell.c) · [Large objects](../tests/large.c) |

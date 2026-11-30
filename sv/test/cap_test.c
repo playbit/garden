@@ -1,0 +1,635 @@
+/* A1, docs/sv_plan.md. One record is four bytes (op, tables, slot, arg);
+ * ignore a trailing partial record. The low nibble of op selects:
+ *
+ *   0 end/start the selected table       8 make Cell
+ *   1 grow it one step                   9 make Clipboard
+ *   2 make Memory                       10 look up a handle
+ *   3 make both Channel ends            11 drop
+ *   4 make Space                        12 clone to the destination
+ *   5 make Display                      13 move to the destination
+ *   6 make Input                        14 move into the mailbox
+ *   7 make System                       15 take its oldest cap into the table
+ *
+ * Three tables start live, table 2 one allocation from generation wrap.
+ * Each may grow to three steps. Tables 0 and 2 share a two-block quota,
+ * table 1 has another. tables % 3 selects the source (the receiving table
+ * for take), tables / 3 % 3 the destination. Select the first live slot
+ * at or after 1 + slot % (top - 1), wrapping. Clone requires DUPLICATE,
+ * move requires TRANSFER. Keep source rights masked by arg, or all source
+ * rights if bit 7 is set. Push moves one cap into a real queue on a pair
+ * held by sv. Table 0 starts counted ahead on the mailbox's receiving
+ * end. The table ends while sv still holds its first RECV cap. Take
+ * installs the oldest message's cap with the rights it carries.
+ *
+ * New slots have READ, WRITE and DELEGATE. Channels use SEND and RECV
+ * in place of READ and WRITE. Cell has just WRITE and TRANSFER.
+ * For Memory, slot % 6 selects page, align + page, block - align, block,
+ * block + page or 2 blocks + page (the corresponding SYS_* sizes).
+ * Channel depth is arg % (SYS_CHANNEL_DEPTH + 1), bit 7 counts the cell
+ * ahead on the first endpoint. Space ids increase from zero, bit 7 gives
+ * SNAPSHOT in place of WRITE. Cell uses the table index and slot + 1 as
+ * its incarnation. Lookup tries the selected handle in the destination,
+ * at the next generation for arg bit 7, with kind arg % 9 (zero is any).
+ *
+ * The answer is the new handle (first end for Channel), lookup rights
+ * (zero for a miss), close flags on drop, or message sequence on push
+ * (relative to the stream's start). Toggle and grow return zero on
+ * success. Unavailable operands return SYS_E_INVALID, insufficient room
+ * SYS_E_FULL, insufficient rights SYS_E_RIGHTS. Hash each signed answer
+ * as eight little-endian bytes with FNV-1a-64. The seed generator and
+ * its two boundary cases are at the foot of this file.
+ */
+#include "sv/cap.h"
+#include "sv/host.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+enum { TABLES = 3, SHARES = 2, BLOCK_LIMIT = 2, TOP_LIMIT = 3 * CAP_STEP, STREAM_OPS = 1024 };
+_Static_assert(STREAM_OPS >= 2 + SYS_OBJECTS_SHARE, "the quota prefix fits the stream");
+enum operation { TOGGLE, GROW, MAKE_FIRST, MAKE_LAST = 9, LOOKUP, DROP, CLONE, MOVE, PUSH, POP };
+enum { TRANSPORT_RIGHTS = SYS_RIGHT_SEND | SYS_RIGHT_RECV };
+
+/* A failed check identifies the record to replay in the seed's stream. */
+static uint32_t       seed_now;
+static size_t         byte_now;
+static _Noreturn void fail(const char* expr, int line) {
+    fprintf(stderr, "captest: seed %u, byte %zu, line %d: %s\n", seed_now, byte_now, line, expr);
+    exit(1);
+}
+#define CHECK(expr) ((expr) ? (void)0 : fail(#expr, __LINE__))
+
+struct fixture {
+    struct cap_table table[TABLES];
+    bool             active[TABLES];
+    /* Only the rights supplied to cap_alloc, used to audit later writes to
+     * live slots. All indices, handles and object counts come from cap.c. */
+    uint32_t     granted[TABLES][TOP_LIMIT];
+    uint32_t     next_space;
+    struct share share[SHARES]; /* table 2 is a child of table 0 */
+    /* Addresses returned by object_at on creation stay valid after free.
+     * This lets the walk inspect the core's entries, including empty ones. */
+    struct object* entry[SYS_OBJECTS_MAX];
+    uint32_t       high;
+    uint32_t       transport[2];
+    uint64_t       seq_base;
+};
+
+struct counts {
+    uint32_t holds, senders, receivers, writers, snapshots, records;
+};
+
+static void count_cap(struct fixture* f, struct counts* counts, uint32_t id, uint32_t rights) {
+    CHECK(id < f->high && f->entry[id] && f->entry[id]->kind && rights);
+    struct counts* n = &counts[id];
+    n->holds++;
+    if (f->entry[id]->kind == SYS_OBJ_CHANNEL) {
+        n->senders += (rights & SYS_RIGHT_SEND) != 0;
+        n->receivers += (rights & SYS_RIGHT_RECV) != 0;
+    }
+    if (f->entry[id]->kind == SYS_OBJ_SPACE) {
+        n->writers += (rights & SYS_RIGHT_WRITE) != 0;
+        n->snapshots += (rights & SYS_RIGHT_SNAPSHOT) != 0;
+    }
+}
+
+/* A bounded list of distinct free slots of the right length covers them
+ * all. Check the same partition for records, including the per-cell and
+ * per-receiver lists of live records and slots. */
+static uint32_t check_slots(struct fixture* f, uint32_t cell, struct counts* counts) {
+    struct cap_table* t = &f->table[cell];
+    CHECK(t->top >= CAP_STEP && t->top <= TOP_LIMIT && t->top % CAP_STEP == 0);
+    CHECK(t->next_generation && t->next_generation <= SYS_HANDLE_GENERATION_MAX);
+    CHECK(!cap_lookup(t, 0, 0) && !cap_lookup(t, SYS_HANDLE(1u, t->top), 0));
+    uint32_t free = 0, recv_slots = 0;
+    for (uint32_t i = 1; i < t->top; i++) {
+        struct cap* k = &t->slots[i];
+        if (k->generation == 0) {
+            CHECK(!cap_lookup_reserved(t, SYS_HANDLE(0u, i)));
+            CHECK(!cap_lookup(t, SYS_HANDLE(1u, i), 0));
+            free++;
+            continue;
+        }
+        uint64_t h = SYS_HANDLE(k->generation, i);
+        CHECK(k->generation <= SYS_HANDLE_GENERATION_MAX && (uint64_t)cap_handle(t, k) == h);
+        struct object* o = object_at(k->object);
+        CHECK(k->rights == f->granted[cell][i]);
+        for (uint32_t dst = 0; dst < TABLES; dst++) {
+            if (!f->active[dst])
+                continue;
+            struct cap_table* other = &f->table[dst];
+            struct cap*       match = i < other->top ? &other->slots[i] : NULL;
+            if (match && match->generation != k->generation)
+                match = NULL;
+            CHECK(cap_lookup(other, h, 0) == match);
+        }
+        CHECK(cap_lookup(t, h, o->kind) == k && !cap_lookup(t, h, o->kind + 1));
+        CHECK(!cap_lookup_reserved(t, h ^ (UINT64_C(1) << SYS_HANDLE_INDEX_BITS)));
+        CHECK(!cap_lookup(t, h | (UINT64_C(1) << 63), 0));
+        count_cap(f, counts, k->object, k->rights);
+        if (o->kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_RECV)) {
+            CHECK(cap_receiver(t, k)->cell == cell);
+            recv_slots++;
+        } else {
+            CHECK(k->receiver == 0);
+        }
+    }
+    CHECK(t->free == free);
+    uint32_t seen = 0;
+    for (uint32_t i = t->free_first; i; i = t->slots[i].object) {
+        CHECK(i < t->top && !t->slots[i].generation && ++seen <= free);
+    }
+    CHECK(seen == free);
+
+    return recv_slots;
+}
+
+static void check_records(
+    struct fixture* f, uint32_t cell, struct counts* counts, uint32_t recv_slots) {
+    struct cap_table* t = &f->table[cell];
+    uint32_t          made = t->top - 1 + CAP_AHEAD_MAX;
+    uint32_t          used = 0, prev = 0, held = 0, ahead = 0;
+    for (uint32_t i = t->records_first; i; i = t->records[i - 1].cell_next) {
+        CHECK(i <= made && ++used <= made);
+        struct receiver* r = &t->records[i - 1];
+        CHECK(r->cell == cell && r->cell_prev == prev);
+        CHECK(endpoint_receiver_from(object_at(r->object), cell) == r);
+        counts[r->object].records++;
+        uint32_t slots = 0, last = 0;
+        for (uint32_t j = r->slots; j; j = t->slots[j].recv_next) {
+            CHECK(j < t->top && ++slots <= recv_slots);
+            struct cap* k = &t->slots[j];
+            CHECK(k->generation && k->receiver == i && k->recv_prev == last);
+            last = j;
+        }
+        CHECK(slots == r->recv_held);
+        if (slots) {
+            struct cap* pull = cap_lookup(t, r->pull_handle, SYS_OBJ_CHANNEL);
+            CHECK(pull && pull->receiver == i);
+        } else {
+            CHECK(r->counted == 1 && !r->credit && !r->pull_handle);
+            ahead++;
+        }
+        held += slots;
+        prev = i;
+    }
+    CHECK(held == recv_slots && ahead == t->ahead && ahead <= CAP_AHEAD_MAX);
+    uint32_t free = 0;
+    for (struct receiver* r = t->receiver_free; r; r = r->next) {
+        uintptr_t offset = (uintptr_t)r - (uintptr_t)t->records;
+        CHECK(offset % sizeof *r == 0 && offset / sizeof *r < made);
+        CHECK(!r->recv_held && !r->counted && ++free <= made);
+    }
+    CHECK(free + used == made);
+}
+
+static uint64_t memory_charge(uint64_t size) {
+    uint64_t span = (size + SYS_MAP_ALIGN - 1) / SYS_MAP_ALIGN * SYS_MAP_ALIGN;
+    return span < SYS_BLOCK_SIZE
+             ? span
+             : (span + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE * SYS_BLOCK_SIZE;
+}
+
+static void check(struct fixture* f) {
+    struct counts counts[SYS_OBJECTS_MAX] = { 0 };
+    struct share  charged[SHARES] = { 0 };
+    for (uint32_t c = 0; c < TABLES; c++) {
+        if (f->active[c]) {
+            uint32_t recv_slots = check_slots(f, c, counts);
+            check_records(f, c, counts, recv_slots);
+            uint64_t bytes =
+                (f->table[c].top - CAP_STEP) * (sizeof(struct cap) + sizeof(struct receiver));
+            CHECK(cap_table_bytes(&f->table[c]) == bytes);
+            charged[c % SHARES].cap_bytes += bytes;
+        } else {
+            const struct cap_table* t = &f->table[c];
+            CHECK(t->top == CAP_STEP && !t->free && !t->free_first && !t->receiver_free);
+            CHECK(!t->ahead && !t->records_first);
+        }
+    }
+    for (uint32_t j = 0; j < 2; j++)
+        count_cap(f, counts, f->transport[j], TRANSPORT_RIGHTS);
+    uint32_t live = 0;
+    for (uint32_t id = 0; id < f->high; id++) {
+        struct object* o = f->entry[id];
+        if (!o || !o->kind)
+            continue;
+        live++;
+        if (o->owner != OBJECT_OWNER_SV) {
+            CHECK(o->owner < SHARES);
+            struct share* s = &charged[o->owner];
+            s->objects++;
+            if (o->kind == SYS_OBJ_MEMORY)
+                s->bytes += memory_charge(o->size);
+        }
+        if (o->kind != SYS_OBJ_CHANNEL)
+            continue;
+        endpoint_check(id);
+        CHECK(object_at(o->peer)->peer == id);
+        struct queue* q = object_queue(id);
+        CHECK(q->count <= SYS_CHANNEL_DEPTH);
+        uint32_t caps = 0;
+        for (uint32_t j = 0; j < q->count; j++) {
+            struct message* m = queue_at(q, j);
+            CHECK(m->ncaps == 1 && m->size == 1 && m->caps[0].rights == m->payload[0]);
+            count_cap(f, counts, m->caps[0].object, m->caps[0].rights);
+            caps++;
+        }
+        CHECK(caps == queue_caps(q));
+    }
+    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX - live);
+    for (uint32_t id = 0; id < f->high; id++) {
+        struct object* o = f->entry[id];
+        if (!o || !o->kind)
+            continue;
+        struct counts* n = &counts[id];
+        CHECK(o->holds == n->holds);
+        CHECK(o->senders == n->senders);
+        CHECK(o->receivers == n->receivers);
+        CHECK(o->writers == n->writers);
+        CHECK(o->snapshot_holds == n->snapshots);
+        CHECK(o->recv_count == n->records);
+        CHECK(n->holds || (o->kind == SYS_OBJ_CHANNEL && object_at(o->peer)->holds));
+    }
+    for (uint32_t i = 0; i < SHARES; i++) {
+        const struct share* s = &f->share[i];
+        CHECK(s->objects <= SYS_OBJECTS_SHARE);
+        CHECK(s->objects == charged[i].objects);
+        uint32_t room = SYS_OBJECTS_MAX - live;
+        if (room > SYS_OBJECTS_SHARE - s->objects)
+            room = SYS_OBJECTS_SHARE - s->objects;
+        CHECK(objects_room(s) == room);
+        CHECK(s->bytes == charged[i].bytes);
+        CHECK(s->cap_bytes == charged[i].cap_bytes);
+        uint64_t held = charged[i].bytes + charged[i].cap_bytes;
+        CHECK(share_held(s) == held);
+        CHECK(held <= BLOCK_LIMIT * SYS_BLOCK_SIZE);
+    }
+}
+
+static void remember(struct fixture* f, uint32_t id, uint32_t owner) {
+    CHECK(id < SYS_OBJECTS_MAX);
+    f->entry[id] = object_at(id);
+    CHECK(f->entry[id]->owner == owner);
+    if (f->high <= id)
+        f->high = id + 1;
+}
+
+static int64_t install(struct fixture* f, uint32_t cell, uint32_t id, uint32_t rights) {
+    struct cap_table* t = &f->table[cell];
+    uint64_t          gen = t->next_generation;
+    int64_t           h = cap_alloc(t, id, rights);
+    struct cap*       k = cap_lookup(t, h, 0);
+    CHECK(
+        k && k->object == id && k->generation == gen && (uint64_t)cap_handle(t, k) == (uint64_t)h);
+    CHECK(t->next_generation == (gen == SYS_HANDLE_GENERATION_MAX ? 1 : gen + 1));
+    f->granted[cell][SYS_HANDLE_INDEX(h)] = rights;
+    struct object* o = object_at(id);
+    uint64_t       event = 0;
+    if (o->kind == SYS_OBJ_CHANNEL && (rights & SYS_RIGHT_RECV)) {
+        const struct receiver* r = endpoint_receiver_from(o, cell);
+        event = r && r->cell == cell && r->recv_held ? r->pull_handle : (uint64_t)h;
+    }
+    endpoint_enter(t, k, cell);
+    if (event)
+        CHECK(cap_receiver(t, k)->pull_handle == event);
+    return h;
+}
+
+static uint32_t release(struct fixture* f, uint32_t id, uint32_t rights) {
+    uint32_t closed = object_release(id, rights);
+    if (object_unheld(id)) {
+        struct object* o = object_at(id);
+        struct share*  s = o->owner == OBJECT_OWNER_SV ? NULL : &f->share[o->owner];
+        if (o->kind == SYS_OBJ_CHANNEL)
+            endpoint_pair_free(id, s);
+        else
+            object_free(id, s);
+    }
+    return closed;
+}
+
+static uint32_t drop(struct fixture* f, uint32_t cell, struct cap* k) {
+    uint32_t          id = k->object, rights = k->rights;
+    struct cap_table* t = &f->table[cell];
+    uint64_t          h = cap_handle(t, k);
+    endpoint_leave(t, k);
+    cap_drop(t, k);
+    CHECK(!cap_lookup_reserved(t, h));
+    return release(f, id, rights);
+}
+
+static void end_table(struct fixture* f, uint32_t cell) {
+    struct cap_table* t = &f->table[cell];
+    for (uint32_t i = 1; i < t->top; i++)
+        if (t->slots[i].generation)
+            drop(f, cell, &t->slots[i]);
+    f->share[cell % SHARES].cap_bytes -= cap_table_bytes(t);
+    cap_table_end(t);
+    f->active[cell] = false;
+}
+
+static int64_t create_channel(struct fixture* f, uint32_t cell, uint8_t arg) {
+    struct cap_table* t = &f->table[cell];
+    uint32_t          owner = cell % SHARES;
+    struct share*     s = &f->share[owner];
+    if (objects_room(s) < 2 || t->free < 2)
+        return SYS_E_FULL;
+    uint32_t pair[2];
+    object_create_channel(arg % (SYS_CHANNEL_DEPTH + 1), owner, s, &pair[0], &pair[1]);
+    struct receiver* ahead = NULL;
+    uint32_t         pending = t->ahead;
+    if (arg & 128) {
+        endpoint_count_ahead(pair[0], t, cell);
+        endpoint_check(pair[0]);
+        ahead = endpoint_receiver_from(object_at(pair[0]), cell);
+        CHECK(ahead && ahead->cell == cell && ahead->object == pair[0]);
+        CHECK(t->ahead == pending + 1 && ahead->counted == 1 && !ahead->credit);
+        CHECK(!ahead->recv_held && !ahead->slots && !ahead->pull_handle);
+    }
+    uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
+    int64_t  handles[2];
+    for (uint32_t i = 0; i < 2; i++) {
+        remember(f, pair[i], owner);
+        object_hold(pair[i], rights);
+        handles[i] = install(f, cell, pair[i], rights);
+    }
+    if (ahead) {
+        struct cap* k = cap_lookup(t, handles[0], SYS_OBJ_CHANNEL);
+        CHECK(k && cap_receiver(t, k) == ahead && ahead->recv_held == 1);
+        CHECK(t->ahead == pending && ahead->counted == 1 && !ahead->credit);
+        CHECK(
+            ahead->slots == SYS_HANDLE_INDEX(handles[0])
+            && ahead->pull_handle == (uint64_t)handles[0]);
+    }
+    return handles[0];
+}
+
+static int64_t create(struct fixture* f, uint32_t cell, uint32_t kind, uint8_t slot, uint8_t arg) {
+    struct cap_table* t = &f->table[cell];
+    uint32_t          owner = cell % SHARES;
+    struct share*     s = &f->share[owner];
+    uint32_t          rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE;
+    int64_t           id;
+    if (!t->free)
+        return SYS_E_FULL;
+    switch (kind) {
+        case SYS_OBJ_CHANNEL: return create_channel(f, cell, arg);
+        case SYS_OBJ_MEMORY:  {
+            const uint64_t sizes[] = {
+                SYS_PAGE_SIZE,  SYS_MAP_ALIGN + SYS_PAGE_SIZE,  SYS_BLOCK_SIZE - SYS_MAP_ALIGN,
+                SYS_BLOCK_SIZE, SYS_BLOCK_SIZE + SYS_PAGE_SIZE, 2 * SYS_BLOCK_SIZE + SYS_PAGE_SIZE
+            };
+            uint64_t size = sizes[slot % 6];
+            uint64_t remaining = BLOCK_LIMIT * SYS_BLOCK_SIZE - s->bytes - s->cap_bytes;
+            bool     fits = objects_room(s) && memory_charge(size) <= remaining;
+            id = object_create_memory(size, owner, s, BLOCK_LIMIT);
+            CHECK(fits ? id >= 0 : id == SYS_E_FULL);
+            if (id >= 0)
+                CHECK(object_at((uint32_t)id)->size == size);
+            break;
+        }
+        case SYS_OBJ_SPACE: {
+            bool had_room = objects_room(s) != 0;
+            id = object_create_space(f->next_space++, owner, s);
+            CHECK(had_room ? id >= 0 : id == SYS_E_FULL);
+            if (arg & 128)
+                rights = SYS_RIGHT_READ | SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE;
+            break;
+        }
+        case SYS_OBJ_CELL:
+            id = object_create_cell(cell, slot + 1, owner, s);
+            rights = SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER;
+            break;
+        case SYS_OBJ_DISPLAY:
+            id = object_create_display();
+            owner = OBJECT_OWNER_SV;
+            break;
+        case SYS_OBJ_INPUT:
+            id = object_create_input();
+            owner = OBJECT_OWNER_SV;
+            break;
+        case SYS_OBJ_SYSTEM:
+            id = object_create_system();
+            owner = OBJECT_OWNER_SV;
+            break;
+        case SYS_OBJ_CLIPBOARD:
+            id = object_create_clipboard();
+            owner = OBJECT_OWNER_SV;
+            break;
+        default: abort();
+    }
+    if (id < 0)
+        return id;
+    remember(f, (uint32_t)id, owner);
+    object_hold((uint32_t)id, rights);
+    return install(f, cell, (uint32_t)id, rights);
+}
+
+static struct cap* select_slot(struct cap_table* t, uint8_t slot) {
+    uint32_t n = t->top - 1;
+    for (uint32_t j = 0; j < n; j++) {
+        struct cap* k = &t->slots[1 + (slot + j) % n];
+        if (k->generation)
+            return k;
+    }
+    return NULL;
+}
+
+/* cap.c takes rights chosen by its caller. Check the installed slot and
+ * the actual message copy against that request while the source is known. */
+static int64_t transfer(
+    struct fixture* f, enum operation op, uint32_t cell, uint32_t dst, struct cap* k, uint8_t arg) {
+    uint32_t id = k->object, source = k->rights;
+    uint32_t rights = arg & 128 ? source : source & arg;
+    uint32_t need = op == CLONE ? SYS_RIGHT_DUPLICATE : SYS_RIGHT_TRANSFER;
+    if (!(source & need) || !rights)
+        return SYS_E_RIGHTS;
+    int64_t answer;
+    if (op == PUSH) {
+        uint8_t         payload = (uint8_t)rights;
+        struct msg_cap  cap = { .object = id, .rights = rights };
+        struct message* m = queue_push(
+            object_queue(f->transport[1]),
+            &payload,
+            1,
+            &cap,
+            1,
+            cell,
+            1,
+            cap_handle(&f->table[cell], k));
+        if (!m)
+            return SYS_E_FULL;
+        CHECK(m->ncaps == 1 && m->caps[0].object == id && m->caps[0].rights == rights);
+        answer = (int64_t)(m->seq - f->seq_base);
+    } else {
+        if (!f->active[dst])
+            return SYS_E_INVALID;
+        if (!f->table[dst].free)
+            return SYS_E_FULL;
+        answer = install(f, dst, id, rights);
+        struct cap* child = cap_lookup(&f->table[dst], answer, 0);
+        CHECK((child->rights & ~source) == 0 && child->rights == rights);
+    }
+    object_hold(id, rights);
+    if (op != CLONE)
+        drop(f, cell, k);
+    return answer;
+}
+
+static int64_t step(struct fixture* f, const uint8_t* bytes) {
+    enum operation    op = bytes[0] % 16;
+    uint32_t          cell = bytes[1] % TABLES, dst = bytes[1] / TABLES % TABLES;
+    uint8_t           slot = bytes[2], arg = bytes[3];
+    struct cap_table* t = &f->table[cell];
+    if (op == TOGGLE) {
+        if (f->active[cell])
+            end_table(f, cell);
+        else {
+            cap_table_init(t);
+            f->active[cell] = true;
+        }
+        return 0;
+    }
+    if (!f->active[cell])
+        return SYS_E_INVALID;
+    if (op == GROW) {
+        struct share* s = &f->share[cell % SHARES];
+        if (t->top == TOP_LIMIT
+            || !cell_share_fits(s, BLOCK_LIMIT * SYS_BLOCK_SIZE, CAP_STEP_BYTES))
+            return SYS_E_FULL;
+        int64_t r = cap_table_grow(t);
+        if (r == 0)
+            s->cap_bytes += CAP_STEP_BYTES;
+        return r;
+    }
+    if (op <= MAKE_LAST)
+        return create(f, cell, op - MAKE_FIRST + SYS_OBJ_MEMORY, slot, arg);
+    if (op == POP) {
+        struct queue*   q = object_queue(f->transport[1]);
+        struct message* m = queue_peek(q);
+        if (!m)
+            return SYS_E_INVALID;
+        if (!t->free)
+            return SYS_E_FULL;
+        struct msg_cap cap = m->caps[0];
+        queue_pop(q);
+        int64_t h = install(f, cell, cap.object, cap.rights);
+        CHECK(cap_lookup(t, h, 0)->rights == cap.rights);
+        return h;
+    }
+    struct cap* k = select_slot(t, slot);
+    if (op == LOOKUP) {
+        if (!k || !f->active[dst])
+            return 0;
+        uint64_t h = cap_handle(t, k);
+        if (arg & 128)
+            h += UINT64_C(1) << SYS_HANDLE_INDEX_BITS;
+        uint32_t    i = SYS_HANDLE_INDEX(h), kind = arg % 9;
+        struct cap* want = i < f->table[dst].top ? &f->table[dst].slots[i] : NULL;
+        if (want
+            && (want->generation != SYS_HANDLE_GENERATION(h)
+                || (kind && object_at(want->object)->kind != kind)))
+            want = NULL;
+        struct cap* hit = cap_lookup(&f->table[dst], h, kind);
+        CHECK(hit == want);
+        return hit ? hit->rights : 0;
+    }
+    if (!k)
+        return SYS_E_INVALID;
+    if (op == DROP)
+        return drop(f, cell, k);
+    return transfer(f, op, cell, dst, k, arg);
+}
+
+static uint64_t run(const uint8_t* bytes, size_t size) {
+    byte_now = 0;
+    struct fixture f = { 0 };
+    for (uint32_t c = 0; c < TABLES; c++) {
+        cap_table_place(&f.table[c], c);
+        cap_table_init(&f.table[c]);
+        f.active[c] = true;
+    }
+    f.table[2].next_generation = SYS_HANDLE_GENERATION_MAX;
+    object_create_channel(
+        SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &f.transport[0], &f.transport[1]);
+    endpoint_count_ahead(f.transport[1], &f.table[0], 0);
+    const struct receiver* pending = endpoint_receiver_from(object_at(f.transport[1]), 0);
+    CHECK(f.table[0].ahead == 1 && pending && pending->cell == 0 && !pending->recv_held);
+    for (uint32_t i = 0; i < 2; i++) {
+        remember(&f, f.transport[i], OBJECT_OWNER_SV);
+        object_hold(f.transport[i], TRANSPORT_RIGHTS);
+    }
+    f.seq_base = message_seq_next();
+    uint64_t hash = UINT64_C(14695981039346656037);
+    check(&f);
+    for (size_t i = 0; size - i >= 4; i += 4) {
+        byte_now = i;
+        uint64_t answer = (uint64_t)step(&f, bytes + i);
+        for (unsigned j = 0; j < 8; j++) {
+            hash ^= (uint8_t)(answer >> (8 * j));
+            hash *= UINT64_C(1099511628211);
+        }
+        check(&f);
+    }
+    byte_now = size;
+    for (uint32_t c = 0; c < TABLES; c++)
+        if (f.active[c])
+            end_table(&f, c);
+    struct queue* q = object_queue(f.transport[1]);
+    while (q->count) {
+        struct msg_cap cap = queue_peek(q)->caps[0];
+        queue_pop(q);
+        release(&f, cap.object, cap.rights);
+    }
+    check(&f);
+    release(&f, f.transport[0], TRANSPORT_RIGHTS);
+    release(&f, f.transport[1], TRANSPORT_RIGHTS);
+    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX && !memory_owed());
+    return hash;
+}
+
+int main(void) {
+    CHECK(cap_tables_init() == 0 && objects_init() == 0);
+    for (uint32_t seed = 1; seed <= 4; seed++) {
+        seed_now = seed;
+        uint8_t  bytes[4 * STREAM_OPS];
+        uint32_t x = seed;
+        for (size_t i = 0; i < sizeof bytes; i++) {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            bytes[i] = (uint8_t)x;
+        }
+        if (seed == 1) {
+            /* Grow, then try one shared owner's quota of spaces plus one.
+             * Parent and child still have free slots at the limit. */
+            bytes[0] = GROW;
+            bytes[1] = 0;
+            for (uint32_t i = 1; i <= SYS_OBJECTS_SHARE + 1; i++) {
+                bytes[4 * i] = MAKE_FIRST + SYS_OBJ_SPACE - 1;
+                bytes[4 * i + 1] = (i % 2) * 2;
+            }
+        }
+        if (seed == 2) {
+            /* Insert receivers in order 2, 0, 1. Give 0 two slots for one
+             * record, then end it with its first handle still in transit. */
+            const uint8_t receivers[][4] = {
+                { MAKE_FIRST + SYS_OBJ_CHANNEL - 1, 2, 0, 128 },
+                { CLONE, 2, 0, 128 },
+                { CLONE, 5, 0, 128 },
+                { CLONE, 0, 0, SYS_RIGHT_RECV },
+                { MOVE, 5, 0, SYS_RIGHT_RECV },
+                { PUSH, 0, 0, 128 },
+                { TOGGLE, 0, 0, 0 },
+                { POP, 1, 0, 0 },
+                { DROP, 1, 0, 0 },
+                { TOGGLE, 0, 0, 0 },
+            };
+            memcpy(bytes, receivers, sizeof receivers);
+        }
+        printf("captest: seed %u: %016" PRIx64 "\n", seed, run(bytes, sizeof bytes));
+    }
+    return 0;
+}

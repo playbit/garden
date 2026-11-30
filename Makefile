@@ -534,6 +534,20 @@ $(B)/sv-core.ok: $(SV_CORE_OBJS) sv/host.h Makefile
 
 $(B)/sv: $(B)/sv-core.ok
 
+# The same core, linked to the sequential test host under ASan and UBSan.
+$(B)/captest: $(SV_CORE) sv/test/host.c sv/test/cap_test.c sv/cap.h sv/host.h cell/sys.h Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+
+$(B)/captest.ok: $(B)/captest
+	@echo "test $<"
+	@$<
+	@touch $@
+
+$(B)/sv: $(B)/captest.ok
+
 $(SV_C_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o: $(B)/obj/%.o: %.c Makefile
 	$(call compile,$(SV_FLAGS))
 $(SV_S_OBJS): $(B)/obj/%.o: %.S Makefile
