@@ -42,6 +42,15 @@ variables:
     |recordwrite|recordread|recordhash|recordfinish|recordpublish|sha256
     |send|recv|clone|channel|endpoint|sleep|print|push|trim|newobj|openobj
     |moveobj|objref|commit|decode|prog)
+  # Where a call may begin: not directly after a name, a literal or a
+  # closing bracket, where a word is an argument, but after a keyword that
+  # an expression follows. \W, since no syntax that comes with Sublime Text
+  # has a \b in a lookbehind. Ruby's engine takes one.
+  callhead: >-
+    (?x:(?<![A-Za-z0-9_`")\]}][ ])
+    |(?<=\Wif[ ]|\Wthen[ ]|\Welse[ ]|\Win[ ]|\Wwhile[ ]|\Wreturn[ ]
+    |\Wmatch[ ]|\Wassert[ ]|\Wpanic[ ]|\Wtry[ ]|\Wgo[ ]|\Wawait[ ]
+    |\Wspawn[ ]|\Wcopy[ ]|\Wref[ ]))
 
 contexts:
   prototype:
@@ -261,7 +270,7 @@ contexts:
       scope: storage.type.primitive.glang
     - match: '\bref{{wordend}}'
       scope: storage.modifier.reference.glang
-    - match: '\b{{typector}}{{wordend}}'
+    - match: '\b{{typector}}{{wordend}}(?!\.)'
       scope: storage.type.glang
     - match: '{{upper}}'
       scope: support.type.glang
@@ -366,7 +375,7 @@ contexts:
     # as in "decode buffer N Item bytes". Anywhere else it is a name, a
     # local, a parameter or a field called buffer, which words scopes. So
     # it is before a "(", which the formatter takes off a type's name.
-    - match: '\b{{typector}}{{wordend}}(?=\s+(?:[0-9]|@?(?:{{lower}}\.)*[A-Z]|(?:{{primitive}}|{{typector}}|ref){{wordend}}))'
+    - match: '\b{{typector}}{{wordend}}(?=\s+(?:[0-9]|@?(?:{{lower}}\.)*[A-Z]|(?:{{primitive}}|{{typector}}|ref){{wordend}}(?!\.)))'
       scope: storage.type.glang
 
   constants:
@@ -383,7 +392,7 @@ contexts:
     # A builtin is a call's head, so an argument follows it, "()" for none.
     # Anywhere else its word is a name of the program's own. A "{" is not
     # looked for: after a name it may begin the body of a for.
-    - match: '\b{{builtin}}{{wordend}}(?=\s*(?:[0-9"@`(]|(?:true|false){{wordend}}|(?!{{keyword}}{{wordend}})[A-Za-z]))'
+    - match: '{{callhead}}\b{{builtin}}{{wordend}}(?=\s*(?:[0-9"@`(]|(?:true|false){{wordend}}|(?!{{keyword}}{{wordend}})[A-Za-z]))'
       scope: support.function.builtin.glang
     - match: '(\.)({{lower}}){{wordend}}'
       captures:
@@ -456,7 +465,8 @@ contexts:
   # A ";" never stands directly inside parentheses or brackets (one inside
   # a block there is the block's), and no definition begins there, so
   # either ends the unclosed group and what follows goes on being
-  # highlighted as what it is.
+  # highlighted as what it is. A resource does not: it is no keyword, and
+  # a line of an expression may begin as one.
   unclosed:
     - match: '(?=;)'
       pop: 1

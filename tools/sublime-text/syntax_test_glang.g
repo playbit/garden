@@ -92,6 +92,8 @@ type Doc = rec prog prog Span, obj obj opened Span;
 --                             ^^^ variable.other.member.glang
 --                                 ^^^ storage.type.glang
 --                                     ^^^^^^ storage.type.glang
+fn item x obj.Item;
+--        ^^^ meta.function.glang - storage
 type MonoTime = point Duration;
 --            ^ keyword.operator.assignment.glang
 --              ^^^^^ storage.type.glang
@@ -244,6 +246,17 @@ fn main = {
 --                                                      ^^^^^ variable.other.glang
 --                                                                ^^^^^ variable.other.glang
 --                                                                             ^^^^ variable.other.member.glang
+  print "drew " frames " at " load "\n"; ns ticks n; f (a) store b; if load b 0 then store b 1;
+--              ^^^^^^ variable.other.glang
+--                            ^^^^ variable.other.glang
+--                                          ^^^^^ variable.other.glang
+--                                                         ^^^^^ variable.other.glang
+--                                                                     ^^^^ support.function.builtin.glang
+--                                                                                   ^^^^^ support.function.builtin.glang
+  spawn (prog cell.main) "a"; frames Shown; decode buffer a.b.T c;
+--       ^^^^ support.function.builtin.glang
+--                            ^^^^^^ support.function.builtin.glang
+--                                                 ^^^^^^ storage.type.glang
   resource = resource c + resource DAY;
 --^^^^^^^^ variable.other.glang
 --           ^^^^^^^^ variable.other.glang

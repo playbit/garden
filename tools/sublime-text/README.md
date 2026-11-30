@@ -22,8 +22,9 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
   directly before a name) are marked invalid, since the lexer refuses them.
   After the name in a definition's header, outside parentheses, no such
   character is marked, and a number or a string only where the header's
-  rules read one. Any other word directly after a decimal number is its
-  unit (`12ms`).
+  rules read one. A `resource` has no header: what follows its name is
+  scoped as an expression. Any other word directly after a decimal number
+  is its unit (`12ms`).
 - **Type words** follow `lang/parse.c`: the primitives (`prim_types`: `int
   byte float bool i8 ... f32 cell str`) and the type constructors
   (`con_types`, with `arr` and `buffer`). In an expression a constructor is
@@ -32,14 +33,16 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
   the `=` of a type definition.
 - **Builtins** are the table at the top of `lang/sys.c` (`write exit print
   push trim recv send ...`) without its type words, but for `prog`, which
-  is both. A builtin is shown as one only with an argument after it on its
-  line, as in `load u32 bytes 8` and `clock ()`, and the same word is a
-  name anywhere else (`frames = frames + 1`). An argument that is a block
-  is not looked for, since a `{` there may be the body of a `for`.
+  is both. A builtin is the head of a call, so its word is shown as one only
+  with an argument after it on its line, as in `load u32 bytes 8` and
+  `clock ()`, and not where the word is itself an argument, directly after
+  a name, a literal or a closing bracket (`print "drew " frames "\n"`). It
+  is a name anywhere else (`frames = frames + 1`). An argument that is a
+  block is not looked for, since a `{` there may be the body of a `for`.
 - **Not looked up:** a name of the program's own is shown as the builtin or
-  the constructor of that name where it stands as one would: a function
-  called `write` in `write s bytes`, and an argument called `ticks` or
-  `link` in `ns ticks freq` and `open s link fs.READ`.
+  the constructor of that name where it stands as one could: a function
+  called `write` in `write s bytes`, the first parameter in `{ store hz =>
+  ... }` and an argument called `link` in `open s link fs.READ`.
 - **Definitions** are scoped for the symbol list: a function's parameters
   and its parameter types, a record's fields, an enum's variants and their
   fields. `resource` is no keyword, so it begins a definition only at the
