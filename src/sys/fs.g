@@ -48,7 +48,8 @@ type Saved = rec
   stamp std.fs.Token,
   session int,
   closed std.fs.Token,
-  sync bool
+  sync bool,
+  savepin bool
 
 global files arr HANDLES Handle
 global stages arr HANDLES arr STAGE_BYTES byte
@@ -232,9 +233,10 @@ fn sealstage i int, size int, info ref std.fs.FileInfo, sync bool -> std.fs.Stat
   std.fs.Ok
 }
 
-fn publish i int, owner int, scope int, id std.fs.RequestId, sync bool -> std.fs.Reply = {
+fn publish i int, owner int, scope int, id std.fs.RequestId, flags int -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
+  let sync = flags == fs.SYNC || flags == fs.SYNC_SAVE
   let physical = f.fields == archive.ALIAS || f.fields == 0
   let access = current scope f physical
   if access == fs.Missing then return fs.Reply { status = fs.Conflict }
@@ -278,7 +280,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, sync bool -> std.fs
     if sealed != fs.Ok then return fs.Reply { status = sealed }
   }
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
-  var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync }
+  var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync, savepin = flags == fs.SYNC_SAVE }
   var command = publication.closecmd f.parent f.path first f.fields saved
   let result = publication.local command saved true sync
   if result != fs.Ok then return fs.Reply { status = result }
@@ -438,20 +440,38 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
     let node = tree.byid q.offset
     if tree.access scope node != fs.Ok then return fs.Reply { status = fs.Missing }
     var trace = tree.emptytrace ()
-    return opened owner scope node fs.READ (fs.any ()) trace
+    if q.mode == 0 then return opened owner scope node fs.READ (fs.any ()) trace
+    if q.mode != fs.WRITE || fs.same q.expected (fs.any ()) then return fs.Reply { status = fs.Invalid }
+    if !blobs.same q.filesystem filesystem then return fs.Reply { status = fs.Missing }
+    let r = opened owner scope node fs.WRITE q.expected trace
+    if r.status == fs.Ok then {
+      let f = ref files[slot owner r.file]
+      if f.target != node then {
+        f.owner = 0
+        return fs.Reply { status = fs.Conflict }
+      }
+      f.fields = archive.BODY
+    }
+    return r
   }
   let grant = tree.nodes[scope].id
   let closing = q.op == fs.CLOSE
-  if closing && q.mode != 0 && q.mode != fs.SYNC && q.mode != fs.DISCARD then return fs.Reply { status = fs.Invalid }
+  if closing && q.mode != 0 && q.mode != fs.SYNC && q.mode != fs.SYNC_SAVE && q.mode != fs.DISCARD then return fs.Reply { status = fs.Invalid }
   if q.op == fs.GRANT_INFO || q.op == fs.RETAINED_MAP then {
     if tree.access 0 scope != fs.Ok then return fs.Reply { status = fs.Denied }
     if q.op == fs.GRANT_INFO then return fs.Reply { info = fs.FileInfo { filesystem = filesystem, file = grant } }
     return assets.mappin grant q
   }
-  if q.op == fs.RECOVER then {
+  if q.op == fs.RECOVER || q.op == fs.VERIFY_SAVE || q.op == fs.RELEASE_SAVE || q.op == fs.COMPLETE_SAVE then {
+    if tree.access 0 scope != fs.Ok then return fs.Reply { status = fs.Denied }
+    if q.op == fs.RELEASE_SAVE then {
+      if q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
+      return fs.Reply { status = assets.marker (assets.releasekey grant q.request) "GRDNSRL1" }
+    }
     let saved = receipt grant q.request
     if saved == 0 then return fs.Reply { status = fs.Missing }
-    return fs.Reply { info = history[saved - 1].info }
+    if q.op == fs.RECOVER then return fs.Reply { info = history[saved - 1].info }
+    return assets.savedpin (ref history[saved - 1]) q.op
   }
   let i = slot owner q.file
   if i < 0 then {
@@ -460,7 +480,7 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
       if saved != 0 then {
         let past = history[saved - 1]
         if past.session == owner && fs.same q.file past.closed then {
-          if past.sync != (q.mode == fs.SYNC) then return fs.Reply { status = fs.Invalid }
+          if past.savepin != (q.mode == fs.SYNC_SAVE) || past.sync != (q.mode == fs.SYNC || q.mode == fs.SYNC_SAVE) then return fs.Reply { status = fs.Invalid }
           return fs.Reply { info = past.info }
         }
       }
@@ -513,9 +533,10 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
       return fs.Reply { }
     }
     if q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
+    if q.mode == fs.SYNC_SAVE && f.fields != archive.BODY then return fs.Reply { status = fs.Invalid }
     f.owner = 0
     if receipt grant q.request != 0 then return fs.Reply { status = fs.Conflict }
-    return publish i owner scope q.request (q.mode == fs.SYNC)
+    return publish i owner scope q.request q.mode
   }
   if (q.op == fs.GET || q.op == fs.MAP) && f.mode == fs.READ then {
     if selection.status != fs.Ok then return fs.Reply { status = selection.status }

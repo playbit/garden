@@ -2519,8 +2519,12 @@ static void import_base_case(void) {
 static uint8_t sealed_revision;
 
 static int sealed_asset(
-    const char* ref, const char* session, const char* path, struct asset_binding* asset) {
-    need(!strcmp(ref, "main") && !strcmp(session, "mirror") && *path, "asset grant");
+    const char*           ref,
+    const char*           session,
+    const char*           name,
+    const char*           path,
+    struct asset_binding* asset) {
+    need(!strcmp(ref, "main") && !strcmp(session, "mirror") && *name && *path, "asset grant");
     *asset = (struct asset_binding){ .bound = 1, .digest = { sealed_revision } };
     return 1;
 }
@@ -2585,10 +2589,14 @@ static void resource_tree_case(void) {
     expect(graph_put(&ga, "mirror", "album.chapter", fn, sizeof fn - 1, NULL), 2, "G under raw");
     expect(graph_replace(&ga, "mirror", "album.chapter", fn, sizeof fn - 1), 2, "replace");
     expect(graph_move(&ga, "mirror", "album.page", "album.chapter.page"), 2, "move into directory");
-    sealed_revision++;
-    expect(graph_put(&ga, "mirror", "", same, sizeof same - 1, NULL), 2, "conflicting bytes");
-    sealed_revision--;
     need(!graph_tree(&ga, "mirror", files) && !memcmp(files, accepted, 32), "refusals kept root");
+    sealed_revision++;
+    expect(graph_put(&ga, "mirror", "", same, sizeof same - 1, NULL), 0, "partial file rebind");
+    expect(
+        graph_export(&ga, "mirror", GRAPH_EXPORT_MIRROR, NULL, NULL, files),
+        2,
+        "one file cannot export both revisions");
+    sealed_revision--;
     expect(graph_replace(&ga, "mirror", "", nested, sizeof nested - 1), 0, "remove old leaves");
     expect(graph_put(&ga, "mirror", "", leaf, sizeof leaf - 1, NULL), 2, "raw above raw");
 
@@ -2635,8 +2643,12 @@ static void resource_tree_case(void) {
 static uint64_t last_asset_bytes;
 
 static int sized_asset(
-    const char* ref, const char* session, const char* path, struct asset_binding* asset) {
-    sealed_asset(ref, session, path, asset);
+    const char*           ref,
+    const char*           session,
+    const char*           name,
+    const char*           path,
+    struct asset_binding* asset) {
+    sealed_asset(ref, session, name, path, asset);
     asset->length = !strcmp(path, "a7") ? last_asset_bytes : 524200;
     return 1;
 }

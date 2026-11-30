@@ -1,3 +1,4 @@
+static const struct source_request* asset_request;
 /* Local source-owner side of the scoped std.fs session. The G service
  * retains and verifies bytes. No request grants a compiler worker a path. */
 struct fs_token {
@@ -27,14 +28,19 @@ _Static_assert(sizeof(struct fs_result) == 176, "std.fs.Reply through descriptor
 enum {
     FOPEN = 1,
     FPUT = 3,
+    FRECOVER = 7,
+    FLOOKUP = 8,
     FCLOSE = 5,
     FPREFIX = 11,
     FRETAIN = 28,
     FMAP_PIN = 29,
-    FGRANT_INFO = 30
+    FGRANT_INFO = 30,
+    FVERIFY_SAVE = 32,
+    FRELEASE_SAVE = 33,
+    FCOMPLETE_SAVE = 34
 };
-enum { FREAD = 1, FWRITE = 2, FEXCLUSIVE = 4, FSYNC = 1, FDISCARD = 2, FMISSING = 1 };
-static int      importing_mirror;
+enum { FREAD = 1, FWRITE = 2, FEXCLUSIVE = 4, FSYNC_SAVE = 5, FDISCARD = 2, FMISSING = 1 };
+static int      importing_mirror, recover_asset_pins;
 static int64_t  asset_session, asset_updates;
 static uint64_t retired_asset_session;
 struct imported_asset {
@@ -56,27 +62,140 @@ struct provenance {
 static int64_t           asset_scope;
 static struct provenance pending_assets[RESOURCES_MAX];
 static uint32_t          pending_count;
+static uint8_t           pending_declarations[RESOURCES_MAX][32];
 static void              provenance_key(
+    uint8_t       key[97],
+    const uint8_t filesystem[16],
+    const uint8_t path[32],
+    const uint8_t digest[32],
+    uint64_t      length) {
+    key[0] = 'A';
+    put64(key + 1, (uint64_t)asset_scope);
+    memcpy(key + 9, filesystem, 16);
+    memcpy(key + 25, path, 32);
+    memcpy(key + 57, digest, 32);
+    put64(key + 89, length);
+}
+static void path_provenance(
     uint8_t                     key[97],
     const uint8_t               filesystem[16],
     const char*                 path,
     const struct asset_binding* b) {
-    key[0] = 'A';
-    put64(key + 1, (uint64_t)asset_scope);
-    memcpy(key + 9, filesystem, 16);
-    sha256(path, strlen(path), key + 25);
-    memcpy(key + 57, b->digest, 32);
-    put64(key + 89, b->length);
+    uint8_t path_hash[32];
+    sha256(path, strlen(path), path_hash);
+    provenance_key(key, filesystem, path_hash, b->digest, b->length);
 }
-static int save_provenance(struct graph* g, int64_t writer) {
+/* Name and public binding precede the grant, so a declaration move can
+ * carry its private proofs even with the filesystem service disconnected. */
+static void declaration_key(uint8_t key[129], const uint8_t name[32], const uint8_t proof[97]) {
+    key[0] = 'D';
+    memcpy(key + 1, name, 32);
+    memcpy(key + 33, proof + 25, 72);
+    memcpy(key + 105, proof + 1, 24);
+}
+/* The conditional mirror commit checks this local generation alongside
+ * the public root. Only a change to authoring proofs advances it. */
+static int proof_version(struct graph* g, int64_t txn, uint8_t version[8]) {
+    const uint8_t* data;
+    int64_t        n = kv_get(g->s, txn, (const uint8_t*)"V", 1, &data);
+    if (n == KV_E_NOTFOUND)
+        memset(version, 0, 8);
+    else if (n == 8)
+        memcpy(version, data, 8);
+    else
+        return 0;
+    return 1;
+}
+static int advance_proofs(struct graph* g, int64_t w) {
+    uint8_t version[8];
+    if (!proof_version(g, w, version) || get64(version) == UINT64_MAX)
+        return 0;
+    put64(version, get64(version) + 1);
+    return kv_put(g->s, w, (const uint8_t*)"V", 1, version, 8) >= 0;
+}
+/* Save the proof from the session base once. A session abort restores it,
+ * including absence, even when a replacement has identical public bytes. */
+static int change_declaration(
+    struct graph* g, int64_t w, const uint8_t key[129], const uint8_t* value, int checkout) {
+    uint8_t        undo[129];
+    const uint8_t* bytes;
+    int64_t        size = kv_get(g->s, w, key, sizeof undo, &bytes);
+    if (size != 40 && size != KV_E_NOTFOUND)
+        return 0;
+    if (value ? size == 40 && !memcmp(bytes, value, 40) : size == KV_E_NOTFOUND)
+        return 1;
+    /* A clean checkout establishes its selected commit's working proofs. */
+    if (checkout)
+        return value && kv_put(g->s, w, key, sizeof undo, value, 40) >= 0 && advance_proofs(g, w);
+    memcpy(undo, key, sizeof undo);
+    undo[0] = 'U';
+    size = kv_get(g->s, w, undo, sizeof undo, &bytes);
+    if (size == KV_E_NOTFOUND) {
+        size = kv_get(g->s, g->r1, key, sizeof undo, &bytes);
+        if (size != 40 && size != KV_E_NOTFOUND)
+            return 0;
+        if (kv_put(g->s, w, undo, sizeof undo, size == 40 ? bytes : undo, size == 40 ? 40 : 0) < 0)
+            return 0;
+    } else {
+        if (size != 0 && size != 40)
+            return 0;
+        if ((value ? size == 40 && !memcmp(bytes, value, 40) : size == 0)
+            && kv_del(g->s, w, undo, sizeof undo) < 0)
+            return 0;
+    }
+    int64_t result =
+        value ? kv_put(g->s, w, key, sizeof undo, value, 40) : kv_del(g->s, w, key, sizeof undo);
+    return result >= 0 && advance_proofs(g, w);
+}
+static int settle_declarations(struct graph* g, int64_t w, const struct session* s) {
+    if (strcmp(s->ref, "main") || (asset_request->kind == SOURCE_COMMIT && !zero(s->other, 32)))
+        return 1;
+    struct kv_cursor c;
+    int64_t          r = kv_seek(g->s, g->r1, &c, (const uint8_t*)"U", 1);
+    int              restoring =
+        !r && c.key_len == 129 && c.key[0] == 'U' && asset_request->kind == SOURCE_ABORT;
+    while (!r && c.key_len == 129 && c.key[0] == 'U') {
+        if (c.value_len != 0 && c.value_len != 40)
+            return 0;
+        if (asset_request->kind == SOURCE_ABORT) {
+            uint8_t key[129];
+            memcpy(key, c.key, sizeof key);
+            key[0] = 'D';
+            int64_t result =
+                c.value_len ? kv_put(g->s, w, key, sizeof key, c.value, c.value_len)
+                            : kv_del(g->s, w, key, sizeof key);
+            if (result < 0 && result != KV_E_NOTFOUND)
+                return 0;
+        }
+        if (kv_del(g->s, w, c.key, c.key_len) < 0)
+            return 0;
+        r = kv_next(g->s, &c);
+    }
+    return (!r || r == KV_E_NOTFOUND) && (!restoring || advance_proofs(g, w));
+}
+static int write_provenance(struct graph* g, int64_t writer, int checkout) {
     for (uint32_t i = 0; i < pending_count; i++) {
         const struct provenance* p = &pending_assets[i];
-        if (kv_put(g->s, writer, p->key, sizeof p->key, p->value, sizeof p->value) < 0)
+        uint8_t                  key[129];
+        declaration_key(key, pending_declarations[i], p->key);
+        if (!change_declaration(g, writer, key, p->value, checkout))
+            return 0;
+        /* Preserve the proof of a pre-journal declaration and byte-identical
+         * historical exports when a fresh File ID reuses the path. */
+        const uint8_t* old;
+        int64_t        n = kv_get(g->s, writer, p->key, sizeof p->key, &old);
+        if (n != sizeof p->value
+            && (n != KV_E_NOTFOUND
+                || kv_put(g->s, writer, p->key, sizeof p->key, p->value, sizeof p->value) < 0))
             return 0;
     }
     return 1;
 }
 
+static int save_provenance(struct graph* g, int64_t writer, const struct session* s) {
+    (void)s;
+    return write_provenance(g, writer, 0);
+}
 static void retire_asset_session(void) {
     if (asset_session) {
         retired_asset_session = (uint64_t)asset_session;
@@ -93,6 +212,7 @@ static int asset_event(const struct sys_event* e) {
         {
             retire_asset_session();
             asset_session = (int64_t)e->caps[0];
+            recover_asset_pins = 1;
             cell_msg_recv(asset_updates, 1);
         } else if (e->kind == SYS_EVENT_CLOSED) {
             if (cell_cap_drop(asset_updates) < 0)
@@ -216,61 +336,60 @@ static int fs_call(
 }
 static int close_asset(struct fs_token token, int mode, struct fs_result* r) {
     struct fs_message q = { .op = FCLOSE, .file = token, .mode = mode };
-    if (mode == FSYNC) {
-        q.client = token.epoch[0] ? token.epoch[0] : token.epoch[1];
-        q.number = token.serial;
-    }
     return asset_session && fs_call(&q, NULL, r, NULL) && !r->status;
 }
-static int save_asset(
-    const char* path, const struct imported_asset* asset, const struct fs_result* previous) {
+static int write_asset(
+    const char*             path,
+    const uint8_t*          bytes,
+    uint32_t                size,
+    const struct fs_result* previous,
+    const uint8_t           request[16]) {
     struct fs_message open = {
-        .op = FOPEN,
+        .op = path ? FOPEN : FLOOKUP,
+        .offset = path ? 0 : previous->id,
         .mode = previous->status == FMISSING ? FWRITE | FEXCLUSIVE : FWRITE,
         .expected = previous->revision
     };
+    if (!path)
+        memcpy(open.filesystem, previous->filesystem, sizeof open.filesystem);
     struct fs_result r;
     if (!fs_call(&open, path, &r, NULL) || r.status)
         return 0;
     struct fs_token writer = r.file;
-    for (uint32_t off = 0; off < asset->size;) {
+    if (previous->id && r.id != previous->id) {
+        close_asset(writer, FDISCARD, &r);
+        return 0;
+    }
+    for (uint32_t off = 0; off < size;) {
         struct fs_message q = { .op = FPUT, .file = writer, .offset = off };
-        q.count = asset->size - off < sizeof q.data ? asset->size - off : sizeof q.data;
-        memcpy(q.data, asset->bytes + off, (size_t)q.count);
+        q.count = size - off < sizeof q.data ? size - off : sizeof q.data;
+        memcpy(q.data, bytes + off, (size_t)q.count);
         if (!fs_call(&q, NULL, &r, NULL) || r.status) {
             close_asset(writer, FDISCARD, &r);
             return 0;
         }
         off += (uint32_t)q.count;
     }
-    return close_asset(writer, FSYNC, &r);
+    struct fs_message close = {
+        .op = FCLOSE,
+        .file = writer,
+        .mode = FSYNC_SAVE,
+        .client = get64(request),
+        .number = get64(request + 8)
+    };
+    return fs_call(&close, NULL, &r, NULL) ? !r.status : -1;
 }
-static int retain_file(
-    const char* path, const struct imported_asset* asset, struct asset_binding* binding) {
+static int retain_file(const char* name, const char* path, struct asset_binding* binding) {
     struct fs_message open = { .op = FOPEN, .mode = FREAD };
     struct fs_result  r;
     if (!ensure_asset_session() || !fs_call(&open, path, &r, NULL) || r.status > FMISSING)
         return 0;
-    if (asset
-        && (r.status || memcmp(r.descriptor, "GRDNBLB1", 8)
-            || get64(r.descriptor + 8) != asset->size
-            || memcmp(r.descriptor + 32, asset->binding.digest, 32)))
-    {
-        struct fs_result close;
-        if ((!r.status && !close_asset(r.file, 0, &close)) || !save_asset(path, asset, &r)
-            || !fs_call(&open, path, &r, NULL))
-            return 0;
-    }
     if (r.status)
         return 0;
     struct fs_token   reader = r.file;
     struct fs_message retain = { .op = FRETAIN, .file = reader };
 
-    int ok = !memcmp(r.descriptor, "GRDNBLB1", 8)
-          && (!asset
-              || (get64(r.descriptor + 8) == asset->size
-                  && !memcmp(r.descriptor + 32, asset->binding.digest, 32)))
-          && fs_call(&retain, NULL, &r, NULL) && !r.status;
+    int ok = !memcmp(r.descriptor, "GRDNBLB1", 8) && fs_call(&retain, NULL, &r, NULL) && !r.status;
     if (ok) {
         memcpy(binding->digest, r.descriptor + 32, 32);
         binding->length = get64(r.descriptor + 8);
@@ -279,35 +398,26 @@ static int retain_file(
             close_asset(reader, 0, &r);
             return 0;
         }
+        sha256(name, strlen(name), pending_declarations[pending_count]);
         struct provenance* p = &pending_assets[pending_count++];
-        provenance_key(p->key, r.filesystem, path, binding);
+        path_provenance(p->key, r.filesystem, path, binding);
         put64(p->value, (uint64_t)r.id);
         memcpy(p->value + 8, r.blob, 32);
         graph.save_assets = save_provenance;
     }
     return close_asset(reader, 0, &r) && ok;
 }
-static int publish_import_assets(void) {
-    for (uint32_t i = 0; i < import_asset_count; i++) {
-        struct imported_asset* asset = &import_assets[i];
-        if (!asset->binding.bound)
-            continue;
-        char path[ASSET_PATH_MAX + 1];
-        memcpy(path, asset->path, asset->path_len);
-        path[asset->path_len] = 0;
-        if (!retain_file(path, asset, &asset->binding)) {
-            out_put(graph.err, "source: cannot bind asset under the working-tree grant\n");
-            return 0;
-        }
-    }
-    return 1;
-}
+#include "apps/source_save.h"
 static int bind_file(
-    const char* ref, const char* session, const char* path, struct asset_binding* binding) {
+    const char*           ref,
+    const char*           session,
+    const char*           name,
+    const char*           path,
+    struct asset_binding* binding) {
     if (strcmp(ref, "main") || strcmp(session, "mirror"))
         return 0;
     if (!importing_mirror)
-        return retain_file(path, NULL, binding);
+        return retain_file(name, path, binding);
     size_t len = strlen(path);
     for (uint32_t i = 0; i < import_asset_count; i++) {
         struct imported_asset* asset = &import_assets[i];
@@ -319,7 +429,7 @@ static int bind_file(
             asset->binding.bound = 1;
         }
         *binding = asset->binding;
-        graph.publish_import_assets = publish_import_assets;
+        graph.stage_assets = stage_save;
         return 1;
     }
     return 0;
@@ -356,7 +466,7 @@ static int export_assets(void) {
             || r.id != asset_scope)
             return 0;
         struct provenance p;
-        provenance_key(p.key, r.filesystem, path, b);
+        path_provenance(p.key, r.filesystem, path, b);
         const uint8_t* record = NULL;
         int64_t        reader = kv_begin_read(graph.s, 1);
         if (reader < 0)

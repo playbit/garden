@@ -811,8 +811,15 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_DELETE] = F_SESSION | F_NAME,
     [SOURCE_MOVE] = F_SESSION | F_NAME | F_OTHER,
     [SOURCE_PLACE] = F_SESSION | F_NAME | F_OTHERF,
-    [SOURCE_IMPORT] = F_SESSION | F_TEXT,
-    [SOURCE_COMMIT] = F_SESSION | F_AUTHOR | F_TEXT,
+    [SOURCE_IMPORT] = F_SESSION | F_TEXT | F_NAME0,
+    [SOURCE_SAVE_INTENT] = F_SESSION | F_WHERE | F_TEXT,
+    [SOURCE_SAVE_FILE] = F_SESSION | F_WHERE | F_TEXT,
+    [SOURCE_REBIND] = F_SESSION | F_WHERE,
+    [SOURCE_ABANDON] = F_SESSION | F_WHERE,
+    [SOURCE_BINDING] = F_SESSION | F_NAME,
+    [SOURCE_USERS] = F_SESSION | F_WHERE | F_NAME,
+    [SOURCE_SAVES] = F_SESSION,
+    [SOURCE_COMMIT] = F_SESSION | F_AUTHOR | F_TEXT | F_NAME0,
     [SOURCE_MERGE] = F_WHERE | F_OTHER,
     [SOURCE_CONFLICTS] = F_SESSION,
     [SOURCE_SHOW] = F_WHERE | F_NAME,
@@ -866,7 +873,8 @@ static int request_fields(const struct source_request* q) {
     int has_other = (u & F_OTHER) != 0 || ((u & F_OTHERF) != 0 && (q->flags & SOURCE_AFTER) != 0);
     int has_session =
         (u & F_SESSION) != 0 || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
-    return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
+    return (q->kind != SOURCE_COMMIT || !q->name[0] || (q->flags & SOURCE_IF_ROOT))
+        && (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
         && (((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT)) != 0) == !zero(q->base, sizeof q->base))
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
@@ -898,6 +906,8 @@ struct files {
 
 static int files_load(struct unit* u, void* arg) {
     importing_mirror = 1;
+    if (asset_request->name[0])
+        graph.stage_assets = stage_save;
     const struct files* f = arg;
     uint32_t            off = 0;
     tree_begin(u);
@@ -1169,11 +1179,31 @@ static void drop_import(void) {
     memset(&incoming, 0, sizeof incoming);
 }
 
-static int64_t import_files(const struct source_request* q) {
-    struct files   f = { (const uint8_t*)transfer, q->text };
+/* A retry uses the base in its journal. Ordinary imports still check
+ * the snapshot's base before changing a dirty session. The staged tree
+ * must match the recorded proposal before resume_import returns a result. */
+static int import_snapshot(const struct source_request* q, struct files* files) {
     const uint8_t* base = (q->flags & SOURCE_BASE) ? q->base : NULL;
+    if (base && q->name[0]) {
+        if (!graph_begin(&graph))
+            return graph_end(&graph, 2);
+        if (!grant_key(q->name))
+            return graph_end(
+                &graph, save_error("import needs its request ID and working-tree grant"));
+        int found = load_edit();
+        graph_end(&graph, 0);
+        if (found < 0)
+            return save_error("damaged editor intent");
+        if (found)
+            base = NULL;
+    }
+    return graph_import(&graph, q->session, base, files_load, files);
+}
+
+static int64_t import_files(const struct source_request* q) {
+    struct files f = { (const uint8_t*)transfer, q->text };
     if (!(q->flags & SOURCE_CHUNK))
-        return graph_import(&graph, q->session, base, files_load, &f);
+        return import_snapshot(q, &f);
 
     struct source_import_chunk part;
     if (q->text <= sizeof part)
@@ -1213,7 +1243,7 @@ static int64_t import_files(const struct source_request* q) {
     int64_t result = SYS_E_INVALID;
     if (memcmp(digest, incoming.digest, sizeof digest) == 0) {
         f = (struct files){ incoming.data, incoming.used };
-        result = graph_import(&graph, q->session, base, files_load, &f);
+        result = import_snapshot(q, &f);
     }
     drop_import();
     return result;
@@ -1229,14 +1259,27 @@ static int64_t run(const struct source_request* q) {
     switch (q->kind) {
         case SOURCE_OPEN:     return graph_open(g, q->where, q->session);
         case SOURCE_SESSIONS: return graph_sessions(g);
-        case SOURCE_ABORT:    return graph_abort(g, q->session);
-        case SOURCE_PUT:      return graph_put(g, q->session, q->name, transfer, q->text, after);
-        case SOURCE_REPLACE:  return graph_replace(g, q->session, q->name, transfer, q->text);
-        case SOURCE_DELETE:   return graph_delete(g, q->session, q->name);
-        case SOURCE_MOVE:     return graph_move(g, q->session, q->name, q->other);
-        case SOURCE_PLACE:    return graph_place(g, q->session, q->name, after);
-        case SOURCE_IMPORT:   return import_files(q);
-        case SOURCE_COMMIT:   {
+        case SOURCE_ABORT:
+            if (!strcmp(q->session, "mirror"))
+                g->save_assets = settle_declarations;
+            return graph_abort(g, q->session);
+        case SOURCE_PUT:     return graph_put(g, q->session, q->name, transfer, q->text, after);
+        case SOURCE_REPLACE: return graph_replace(g, q->session, q->name, transfer, q->text);
+        case SOURCE_DELETE:  return graph_delete(g, q->session, q->name);
+        case SOURCE_MOVE:
+            if (!strcmp(q->session, "mirror"))
+                g->save_assets = move_provenance;
+            return graph_move(g, q->session, q->name, q->other);
+        case SOURCE_PLACE:       return graph_place(g, q->session, q->name, after);
+        case SOURCE_IMPORT:      return import_files(q);
+        case SOURCE_SAVE_INTENT:
+        case SOURCE_SAVE_FILE:
+        case SOURCE_REBIND:
+        case SOURCE_ABANDON:
+        case SOURCE_SAVES:
+        case SOURCE_BINDING:
+        case SOURCE_USERS:       return resource_request(q);
+        case SOURCE_COMMIT:      {
             static char message[GRAPH_MESSAGE_MAX + 1];
             if (q->text > GRAPH_MESSAGE_MAX || memchr(transfer, 0, q->text) != NULL) {
                 out_printf(
@@ -1247,6 +1290,12 @@ static int64_t run(const struct source_request* q) {
             }
             memcpy(message, transfer, q->text);
             message[q->text] = 0;
+            if (q->name[0]) {
+                int result = prepare_import_commit(q);
+                if (result >= 0)
+                    return result;
+            } else if (!strcmp(q->session, "mirror"))
+                g->save_assets = settle_declarations;
             return graph_commit_if_root(
                 g, q->session, message, q->other, (q->flags & SOURCE_IF_ROOT) ? q->base : NULL);
         }
@@ -1300,15 +1349,27 @@ static int64_t run(const struct source_request* q) {
 static void serve(const struct source_request* q) {
     serving = 1;
     graph.now_ms = kvt_now_ms(cell_time());
+    asset_request = q;
     importing_mirror = 0;
     import_asset_count = 0;
     pending_count = 0;
     graph.bind_asset = bind_file;
+    graph.private_edits = private_edits;
     struct kv_stat before;
     kv_stat(graph.s, &before);
     int64_t status = request_fields(q) ? run(q) : SYS_E_INVALID;
-    graph.publish_import_assets = NULL;
+    graph.stage_assets = NULL;
     graph.save_assets = NULL;
+    /* The intent, rebind and public commit each have a durable boundary.
+     * Roll back intermediate KV writers (including a proposed root 0 tree)
+     * to the last such boundary. A merge conflict has its own session. */
+    if (graph.changed && status != 0 && status != 3
+        && (q->kind == SOURCE_COMMIT || q->kind == SOURCE_IMPORT || q->kind == SOURCE_REBIND
+            || q->kind == SOURCE_SAVE_FILE || q->kind == SOURCE_SAVE_INTENT))
+    {
+        store_restore();
+        graph.changed = 0;
+    }
     int settled = store_settle(&before);
     if (status >= 0 && settled != 0 && status != 2) {
         status = settled;
@@ -1414,6 +1475,10 @@ void cell_main(const struct sys_boot_info* boot) {
     store_open();
     SAY("source: the source graph, for the gateway\n");
     for (;;) { /* Bound: the run's end ends the cell */
+        if (recover_asset_pins) {
+            recover_asset_pins = 0;
+            recover_pin_handoffs();
+        }
         if (notice) {
             meet();
         }
@@ -1462,6 +1527,7 @@ void cell_main(const struct sys_boot_info* boot) {
             if (m.kind != SYS_BOOT_SOURCE_ASSETS || m.code <= 0 || asset_scope)
                 fail("unexpected source asset grant");
             asset_scope = m.code;
+            recover_asset_pins = 1;
             asset_session = (int64_t)e->caps[0];
             asset_updates = (int64_t)e->caps[1];
             cell_msg_recv(asset_updates, 1);

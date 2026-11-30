@@ -718,6 +718,25 @@ the same live physical grant root. The root may carry an alias to a different
 file or a dangling alias. The descriptor and raw bytes are verified on retrieval.
 The append-only blob store keeps retained revisions across namespace edits.
 
+An editor that closes with `SYNC_SAVE` (5) asks for a request-owned pin.
+The filesystem writes a v7 resolver group tagged `GRDNFSP7`. Replay admits
+this tag only for a close that assigns the body alone. The authored result
+restores the nonzero 16-byte request ID, physical grant root, filesystem ID,
+File ID, opaque revision, 32-byte descriptor ID and 64-byte descriptor.
+The descriptor supplies the verified raw SHA-256 and byte length. Grouped
+births use the ordinary content close's revision. A later visible head
+can differ from the pinned result. Older `GRDNFSP1` records use the v5
+metadata layout with its body flag set and restore the same receipt and pin.
+
+The filesystem stores a pin's terminal state at SHA-256 of the 48 bytes
+`GRDNSRL1`, filesystem ID, little-endian grant root, and request ID.
+A missing marker holds the pin for the pending editor. The eight bytes
+`GRDNSCP1` transfer it to the source closure. `GRDNSRL1` releases it.
+A release may precede a delayed close. These immutable markers are
+idempotent for the same outcome. A retained map checks every matching
+grant/file/descriptor proof so another pin can keep the same revision.
+The local archive retains physical child bytes until a collector exists.
+
 ## Local file publications
 
 In init's plain KV root 0 the ten ASCII bytes `fs.mount.1` name a 16-byte
@@ -893,7 +912,7 @@ The record owns all variable bytes. All integers are little-endian.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
-| 0 | 8 | ASCII `GRDNFIL7` |
+| 0 | 8 | ASCII `GRDNFIL7`, or `GRDNFSP7` for a request-pinned body close |
 | 8 | 16 | Request ID, nonzero client and sequence |
 | 24 | 16 | Full destination filesystem ID |
 | 40 | 24 | Publication identity, both uint64 words of the author’s mount epoch followed by its positive uint64 sequence |
@@ -1361,6 +1380,10 @@ Root 1, a plain map:
 | key | value |
 |---|---|
 | `A`, grant root File ID (8 bytes), filesystem ID (16), SHA-256 of logical path (32), raw SHA-256 (32), byte length (8) | selected File ID (8) and immutable descriptor ID (32). Integers are little-endian. The local mirror session publishes this row with its working-tree update. |
+| `D`, SHA-256 of the fully qualified declaration name, path hash, raw digest, byte length, grant root and filesystem ID (widths as above) | the selected File ID and descriptor ID. This working-tree proof distinguishes declarations that use identical public bytes at a reused path. A declaration move transfers its proofs with the working tree, including when the grant is offline. An older declaration can use its existing `A` proof. |
+| `V` | private working-tree proof generation, a little-endian u64. It advances with proof writes and abort restoration. The absent initial value is zero. |
+| `U` and the same suffix as a `D` key | the original 40-byte proof, or zero bytes for absence, on the session's first change to that key. Commit drops the undo rows. A change to private proofs alone checkpoints them and returns the existing public commit. Abort restores the proofs with the session deletion. |
+| `E`, grant root File ID (8), filesystem ID (16), request ID (16) | the private editor intent or terminal receipt below |
 | `0x73` (`s`) and a session's name | the session entry below |
 | `0x63` (`c`), a merge session's name, a zero byte, and SHA-256 of the conflict's subject byte and its full name, 32 bytes | the conflict entry below |
 | `0x61` (`a`), a ref's name and a zero byte | the ref's app index header below |
@@ -1368,6 +1391,33 @@ Root 1, a plain map:
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
 | `p` and a 32-byte program root | one flags byte, bit 0 installed and bit 1 published |
 | `f` | the single pending inventory, 1–1024 consecutive 32-byte hashes, requested root first |
+
+An editor entry starts with `GRDNSAV1`, the session field (8 NUL-padded
+bytes, currently `mirror` on `main`), and one byte each for state (0 pending,
+1 completed, 2 abandoned), row count (0–128), mirror import (0 or 1),
+and mirror commit outcome (0 outstanding, 1 committed, 2 unchanged).
+A 32-byte editor input SHA-256 (zero for imports) precedes the 8-byte
+private proof generation at success. Seven 32-byte fields follow for the
+expected working root, proposed working root, original base commit,
+target base, merge parent, resulting working root, and accepted public
+commit. At successful rebind the target base and merge parent become the
+actual session lineage, including any intervening unrelated commit. Source
+records that commit in the session writer, or records the existing base
+for an unchanged import. A replay never commits the tree again.
+
+Each row holds a NUL-padded 592-byte declaration name, its prior 32-byte
+source identity (zero for absent), its 16-byte close ID, its 24-byte expected
+filesystem revision, and the prior and proposed proofs. Each proof is a 97-byte `A` key
+followed by its 40-byte value. A prior non-resource has a zero proof.
+For a birth the proposed File ID is zero until receipt recovery. These
+fixed-width byte fields have no inter-field padding. Source verifies the
+receipt and writes the actual ID and descriptor into the declaration's
+private binding when publishing the session and success receipt. Once
+the pin handoff finishes, the terminal entry keeps only the header and
+sets its count to zero. A service restart under the same grant finishes
+terminal entries that still have rows. An unchanged resource import records
+a completed request with no rows. Each file needing a new mirror binding
+acquires its request pin at the publishing close.
 
 Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.

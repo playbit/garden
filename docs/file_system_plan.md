@@ -242,7 +242,9 @@ mapping work. The local shader can run before global blob hosting.
    slot. Reject a mismatched manifest or missing grant. Exercise cold
    boot and service recovery with a bootstrap closure that can start
    without `fs` serving its own resources.
-3. **Exercise editing.** Give two differently named files identical WGSL.
+3. **Exercise editing.** The local save protocol and the binding, hash and byte
+   assertions below run in `tests/source-resource.py`. Rendering both revisions
+   is part of the loader acceptance in item 2. Give two differently named files identical WGSL.
    Check that a query by byte digest finds both sets of users and a query
    by logical file finds only its users. Edit one file to produce a
    visibly different gradient. Confirm that the active program identity

@@ -685,7 +685,12 @@ to the port.
 - **A commit is refused** when the session does not check, with the
   diagnostics; while it holds conflicts; and when its root is its
   base's and it is not a merge session, since there is nothing to
-  commit. Nothing is changed by a refusal. When the ref no longer holds
+  commit. The local mirror can checkpoint private binding changes with the
+  same public root. If its ref advanced, it takes the newer head when the
+  privately edited declarations still match. A changed selection keeps
+  the private edits pending. Importing an exact historical checkout into
+  a clean mirror establishes that commit's working proofs. The public ref
+  keeps its head. Nothing is changed by a refusal. When the ref no longer holds
   the session's base, the commit is written beside it and merged into
   the ref.
 - **On the Mac** the operations are `lang graph <store> <operation>`,
@@ -732,8 +737,9 @@ to the port.
 - **What each touches.** Import reads G files plus the relative files named by
   their resource declarations. The instance binds each named file under the
   `mirror` session's explicit grant on `main`. Export writes the retained
-  bytes for the selected revision. Each resource path in a revision identifies
-  one digest and length. An edit that needs the same name for a file and a
+  bytes for the selected revision. An editor can select a subset of a file's
+  declarations. A mirror export requires all declarations at a single path to
+  agree on digest and length. The source-text projection preserves both bindings. An edit that needs the same name for a file and a
   directory is refused before its root is published. Export checks the physical
   grant root and the pin recorded for it, even if the root now carries an alias. After
   a filesystem timeout, the next asset operation can renew the same grant

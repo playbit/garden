@@ -18,14 +18,19 @@ let sourceForms: [(op: String, words: String)] = [
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
     ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
     ("hash", "<where> <name>"), ("log", "<where>"), ("diff", "<where> <where>"),
-    ("build", "<program> [<where>]"), ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
+    ("build", "<program> [<where>]"), ("import", "<directory> [<request-id>]"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
     ("publish", "<source-hash>"), ("add", "<source-hash>"), ("status", "<source-hash>"),
+    ("save", "<session> <request-id> <resource>..."),
+    ("save-intent", "<session> <request-id> <resource>..."),
+    ("save-file", "<session> <request-id> <resource>..."),
+    ("rebind", "<session> <request-id>"), ("abandon", "<session> <request-id>"),
+    ("binding", "<session> <resource>"), ("saves", "<session>"), ("users", "<session> file <file-ref> | <session> digest <sha256>"),
     ("drop", "<source-hash>"), ("collect", ""),
 ]
 
 func sourceForm(_ op: String) -> String {
     let words = sourceForms.first(where: { $0.op == op })?.words ?? ""
-    return "garden src \(op)" + (words.isEmpty ? "" : " " + words) + (op == "put" || op == "replace" ? " < text" : "")
+    return "garden src \(op)" + (words.isEmpty ? "" : " " + words) + (["put", "replace", "save", "save-file", "save-intent"].contains(op) ? " < input" : "")
 }
 
 let sourceUsage = "usage: garden src [-n <name>] <operation> [words], one of:\n"
@@ -35,6 +40,7 @@ struct MirrorSnapshot: Equatable {
     let base: [UInt8]?
     let text: [UInt8]
     let count: Int
+    let hasAssets: Bool
 
     let device: dev_t
     let inode: ino_t
@@ -52,7 +58,7 @@ struct MirrorSnapshot: Equatable {
         }
         try checkDirectory()
         base = try mirrorBase(dir)
-        (text, count) = try mirrorFiles(dir, fd)
+        (text, count, hasAssets) = try mirrorFiles(dir, fd)
         try checkDirectory()
     }
 }
@@ -65,7 +71,8 @@ func lockMirror(_ dir: String, _ lock: Int32) throws -> Int32 {
 
 enum SourcePlan {
     case request(SourceRequest)
-    case mirrorImport(dir: String, snapshot: MirrorSnapshot)
+    case save(SourceRequest)
+    case mirrorImport(dir: String, snapshot: MirrorSnapshot, requestID: String)
     case mirrorExport(at: String, dir: String)
 }
 
@@ -110,10 +117,26 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     case "hash" where w.count == 2: return .request(SourceRequest(kind: SOURCE_HASH, at: w[0], name: w[1]))
     case "log" where w.count == 1: return .request(SourceRequest(kind: SOURCE_LOG, at: w[0]))
     case "diff" where w.count == 2: return .request(SourceRequest(kind: SOURCE_DIFF, at: w[0], other: w[1]))
-    case "import" where w.count == 1:
+    case "save", "save-file", "save-intent":
+        guard w.count >= 3, w.dropFirst(2).allSatisfy({ !$0.isEmpty && !$0.utf8.contains(0) }) else { return nil }
+        var bytes = w.dropFirst(2).flatMap { Array($0.utf8) + [UInt8(0)] }
+        bytes.append(0)
+        bytes += text()
+        let q = SourceRequest(kind: op == "save-intent" ? SOURCE_SAVE_INTENT : SOURCE_SAVE_FILE, session: w[0], at: w[1], text: bytes)
+        return op == "save" ? .save(q) : .request(q)
+    case "rebind", "abandon":
+        guard w.count == 2 else { return nil }
+        return .request(SourceRequest(kind: op == "rebind" ? SOURCE_REBIND : SOURCE_ABANDON, session: w[0], at: w[1]))
+    case "saves" where w.count == 1: return .request(SourceRequest(kind: SOURCE_SAVES, session: w[0]))
+    case "binding" where w.count == 2: return .request(SourceRequest(kind: SOURCE_BINDING, session: w[0], name: w[1]))
+    case "users" where w.count == 3: return .request(SourceRequest(kind: SOURCE_USERS, session: w[0], at: w[1], name: w[2]))
+    case "import" where w.count == 1 || w.count == 2:
+        if w.count == 2 && w[1].isEmpty { throw Failure("an explicit import request ID cannot be empty") }
         let fd = try lockMirror(w[0], O_SHLOCK)
         defer { close(fd) }
-        return .mirrorImport(dir: w[0], snapshot: try MirrorSnapshot(w[0], locked: fd))
+        let snapshot = try MirrorSnapshot(w[0], locked: fd)
+        let id = w.count == 2 ? w[1] : snapshot.hasAssets ? UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") : ""
+        return .mirrorImport(dir: w[0], snapshot: snapshot, requestID: id)
     case "export" where w.count == 1 || w.count == 2: return .mirrorExport(at: w.count == 2 ? w[0] : "main", dir: w[w.count - 1])
     case "apps" where w.count == 1: return .request(SourceRequest(kind: SOURCE_APPS, at: w[0]))
     default: return nil
@@ -155,8 +178,12 @@ func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err:
         out(Array((file.path + "\n").utf8))
         return 0
     case .request(let q): return try sourceRequest(c, q, out: out, err: err)
-    case .mirrorImport(let dir, let snapshot):
-        return try mirrorImport(c, dir: dir, snapshot: snapshot, out: out, err: err)
+    case .save(let q):
+        let status = try sourceRequest(c, q, out: out, err: err)
+        guard status == 0 else { return status }
+        return try sourceRequest(c, SourceRequest(kind: SOURCE_REBIND, session: q.session, at: q.at), out: out, err: err)
+    case .mirrorImport(let dir, let snapshot, let requestID):
+        return try mirrorImport(c, dir: dir, snapshot: snapshot, requestID: requestID, out: out, err: err)
     case .mirrorExport(let at, let dir): return try mirrorExport(c, at: at, dir: dir, out: out, err: err)
     }
 }
@@ -174,7 +201,7 @@ let nothingToCommit = "nothing to commit: the session's root is its base's"
 // opened on another. A commit with nothing to commit leaves the directory
 // as it is, and so does a merge session made by a commit whose ref moved
 // on (status 3), which a person resolves with conflicts and the writes.
-func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot,
+func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot, requestID: String,
                   out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     func note(_ s: String) { out(Array(("garden: " + s + "\n").utf8)) }
     // the sessions, a line each: "<name> <ref> <base>[ <other>]" (lang/graph.c, session_print)
@@ -190,7 +217,7 @@ func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot,
     let text = snapshot.text
     let on = snapshot.base.flatMap { b in b.contains { $0 != 0 } ? b : nil }
     var root: [UInt8] = []
-    var request = SourceRequest(kind: SOURCE_IMPORT, flags: on != nil ? SOURCE_BASE : 0, base: on ?? [], session: "mirror")
+    var request = SourceRequest(kind: SOURCE_IMPORT, flags: on != nil ? SOURCE_BASE : 0, base: on ?? [], session: "mirror", name: requestID)
     func imported(_ bytes: [UInt8]) { root += bytes; out(bytes) }
     if text.count <= SOURCE_TEXT_MAX {
         request.text = text
@@ -214,7 +241,7 @@ func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot,
     if status != 0 { return status }
     let hash = String(decoding: root, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     let commit = SourceRequest(kind: SOURCE_COMMIT, flags: SOURCE_IF_ROOT, base: try parseHash(hash),
-                               session: "mirror", text: Array("the import of \(dir)".utf8))
+                               session: "mirror", name: requestID, text: Array("the import of \(dir)".utf8))
     var said: [UInt8] = []
     var committed: [UInt8] = []
     status = try sourceRequest(c, commit, out: { committed += $0; out($0) }, err: { said += $0; err($0) })
@@ -645,7 +672,7 @@ private final class ResourceMirror {
 // ".g" skipped, and one that does refused when it is a link to nothing or
 // not a regular file. The source cell holds each file's namespace to the same
 // as it reads the text.
-func mirrorFiles(_ dir: String, _ rootFD: Int32) throws -> (text: [UInt8], count: Int) {
+func mirrorFiles(_ dir: String, _ rootFD: Int32) throws -> (text: [UInt8], count: Int, hasAssets: Bool) {
     var found: [(path: String, size: Int)] = []
     var queue: [(rel: String, depth: Int)] = [("", 0)] // depth: of the namespace the directory is, the root's 0
     var i = 0
@@ -697,7 +724,7 @@ func mirrorFiles(_ dir: String, _ rootFD: Int32) throws -> (text: [UInt8], count
     }
     // The language frontend discovers declarations, including contextual
     // identifiers and strings with escapes. Transfer only their asset paths.
-    if Data(text).range(of: Data("resource".utf8)) == nil { return (text, found.count) }
+    if Data(text).range(of: Data("resource".utf8)) == nil { return (text, found.count, false) }
     let root = URL(fileURLWithPath: dir).standardizedFileURL.path
     let hexPaths = try commandLines(bundle + "/Contents/MacOS/lang", ["assets",root], in:root,said:"lang assets")
     var owned = Set<Data>()
@@ -719,5 +746,5 @@ func mirrorFiles(_ dir: String, _ rootFD: Int32) throws -> (text: [UInt8], count
         text += [UInt8](repeating:0,count:(8-(path.count+data.count)%8)%8)
     }
     _ = try resourceMirrorTargets(found.map { $0.path } + resourceNames, in: rootFD)
-    return (text, found.count + owned.count)
+    return (text, found.count + owned.count, !owned.isEmpty)
 }

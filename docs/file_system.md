@@ -280,6 +280,41 @@ needs only an immutable revision and a conditional source update.
    the pending pin. A successful rebind leaves the source closure's pin in
    place. Discarding the pending update never rolls back the file.
 
+On the local instance, source owns the editor journal in its private
+session map. The working head is the root of the `mirror` session on
+`main`. A later source commit advances the ref through the ordinary commit
+operation. Each save uses `SYNC_SAVE`, a synchronous body close that pins
+the request. `VERIFY_SAVE` (32) checks the published descriptor and
+payload through the current grant. A durable source success transfers
+the pin with `COMPLETE_SAVE` (34). Abandonment uses `RELEASE_SAVE` (33).
+An editor with its own writer can prepare the source intent and issue
+that close itself. For an existing declaration, the editor reads by FileRef.
+`std.fs.writebyref` issues a conditional `LOOKUP` with mode `WRITE`, the
+filesystem ID, File ID and expected revision. It returns a writer for the
+physical file under the current grant. After reboot, repeating `save-file`
+with the original input reissues that close if its receipt is missing. A concurrent body or alias
+change can refuse the close. A replacement at the old name is untouched.
+Mirror import stages its proposed namespace tree
+after canonical size and path checks. If several files change, it keeps
+each close ID under the same intent and publishes one working root. Paths
+that resolve to the same FileRef share one close. Conflicting bytes for
+that FileRef fail preparation before publication.
+[Public operations and guest test](running.md#local-g-source-resources)
+
+```mermaid
+sequenceDiagram
+    participant E as Editor
+    participant S as Source
+    participant F as Filesystem
+    E->>S: Persist selection, prior bindings and expected root
+    E->>F: SYNC_SAVE with request ID
+    E->>S: Rebind request
+    S->>F: Verify pinned receipt under current grant
+    S->>S: Compare selection and commit root, proofs and success
+    S->>F: Transfer request pins to source
+    S-->>E: Return recorded working root
+```
+
 For example, save shader B, then save C to the same File ID before B's
 source update can run. Retrying B can bind only B. If C has already
 rebound the same declaration, its changed binding requires reconciliation.

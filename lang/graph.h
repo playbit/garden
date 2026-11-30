@@ -86,12 +86,19 @@ typedef int (*graph_file_fn)(void* arg, const char* path, const char* bytes, uin
 /* The source owner supplies a working-tree grant for an authoring operation.
  * A stored definition needs only its public binding to check or hash. */
 typedef int (*graph_bind_asset)(
-    const char* ref, const char* session, const char* path, struct asset_binding* binding);
+    const char*           ref,
+    const char*           session,
+    const char*           name,
+    const char*           path,
+    struct asset_binding* binding);
+struct session;
 struct graph {
     graph_bind_asset bind_asset;
     /* A staged import may publish its files once the canonical tree fits. */
-    int (*publish_import_assets)(void);
-    int (*save_assets)(struct graph*, int64_t writer);
+    int (*stage_assets)(struct graph*, struct session*, const uint8_t root[32]);
+    /* 0 clean, 1 private edits, -1 error or conflicting proposed head. */
+    int (*private_edits)(struct graph*, const struct session*, const uint8_t* next_root);
+    int (*save_assets)(struct graph*, int64_t writer, const struct session*);
     struct kv*          s;   /* the embedder's, open */
     struct out*         out; /* the embedder's: what an operation answers */
     struct out*         err; /* and what is wrong, the compiler's diagnostics among it */

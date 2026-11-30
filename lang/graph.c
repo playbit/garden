@@ -589,7 +589,7 @@ int graph_session_put(struct graph* g, const struct session* s) {
         return 0;
     }
     int64_t r = kv_put(g->s, w, key, session_key(key, s->name), v, SESSION_HEAD + ref_len);
-    if (r >= 0 && g->save_assets && !g->save_assets(g, w))
+    if (r >= 0 && g->save_assets && !g->save_assets(g, w, s))
         r = -1;
     if (r < 0 || kv_commit(g->s, w) < 0) {
         out_printf(
@@ -1421,7 +1421,7 @@ int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32
     if (!model_from_unit(g, g->m, FMT_STORED))
         return 0;
     if (u->asset_count)
-        return graph_edit_read(g, 1) == 0 && graph_mirror_valid(g);
+        return graph_edit_read(g, 1) == 0 && graph_mirror_valid(g, 0);
     return unit_make(g) && parse(u) == 0;
 }
 
@@ -1553,7 +1553,7 @@ static int mirror_charge(uint64_t* total, size_t path, uint64_t bytes) {
 /* A resource and a namespace can both need a directory of the same name.
  * Only leaves must be distinct from all directories. Two declarations for
  * the same leaf may coexist when they select the same bytes. */
-int graph_mirror_valid(struct graph* g) {
+int graph_mirror_valid(struct graph* g, int exporting) {
     struct unit* u = &g->u;
     if (!u->asset_count)
         return 1;
@@ -1594,7 +1594,7 @@ int graph_mirror_valid(struct graph* g) {
             const struct asset_binding *a = &u->assets[i], *b = &u->assets[j];
             if (paths[j][len] != 0)
                 continue;
-            if (a->length != b->length || memcmp(a->digest, b->digest, 32)) {
+            if (exporting && (a->length != b->length || memcmp(a->digest, b->digest, 32))) {
                 out_printf(g->err, "source: mirror file %s has conflicting revisions\n", path);
                 return 0;
             }
@@ -1630,12 +1630,12 @@ int graph_tree_for_commit(struct graph* g, const uint8_t root[32]) {
     if (status || !g->u.asset_count)
         return status;
     resolve_all(g->ck, NULL, NULL);
-    return !g->ck->errors && graph_mirror_valid(g) && check_begin(g->ck, &g->u) == 0 ? 0 : 2;
+    return !g->ck->errors && graph_mirror_valid(g, 0) && check_begin(g->ck, &g->u) == 0 ? 0 : 2;
 }
 
 /* Authoring starts from the physical file named by each declaration. Only
  * freshly supplied text is rebound; stored definitions retain their bytes. */
-static int bind_assets(struct graph* g, const struct session* s) {
+static int bind_assets(struct graph* g, const struct session* s, const char* edited_ns) {
     struct unit* u = &g->u;
     for (uint32_t f = 0; f < u->file_count; f++) {
         for (uint32_t n = u->files[f].entries; n; n = u->nodes[n].next) {
@@ -1647,7 +1647,20 @@ static int bind_assets(struct graph* g, const struct session* s) {
                 out_put(g->err, "source: unsupported mirror asset path\n");
                 return 0;
             }
-            if (!g->bind_asset || !g->bind_asset(s->ref, s->name, path, &u->assets[def->b])) {
+            char        ns[DEF_STR_MAX], name[DEF_STR_MAX];
+            const char* prefix = edited_ns ? edited_ns : ns_str(u, u->files[f].ns, ns, sizeof ns);
+            const struct tok* t = &u->toks[def->tok];
+            int               size = snprintf(
+                name,
+                sizeof name,
+                "%s%s%.*s",
+                prefix,
+                *prefix ? "." : "",
+                (int)t->len,
+                u->src + t->off);
+            if (size < 0 || (size_t)size >= sizeof name || !g->bind_asset
+                || !g->bind_asset(s->ref, s->name, name, path, &u->assets[def->b]))
+            {
                 out_put(g->err, "source: cannot bind asset under the working-tree grant\n");
                 return 0;
             }
@@ -1660,7 +1673,7 @@ static int bind_assets(struct graph* g, const struct session* s) {
  * holds already left as they are, and the session's root moved to them:
  * the root printed. A tree whose objects are all there is the session's
  * own, or one it had, and costs no transaction. */
-static int session_store(struct graph* g, struct session* s, int base_changed) {
+int graph_session_store(struct graph* g, struct session* s, int base_changed) {
     uint8_t root[32];
     int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
     if (w < 0) {
@@ -1668,9 +1681,7 @@ static int session_store(struct graph* g, struct session* s, int base_changed) {
         return 2;
     }
     g->puts = 0;
-    if (!graph_tree_store(g, SOURCE_BOUND, root)
-        || (g->publish_import_assets && !g->publish_import_assets()))
-    {
+    if (!graph_tree_store(g, SOURCE_BOUND, root)) {
         kvt_abort(&g->t, w);
         return 2;
     }
@@ -1682,6 +1693,8 @@ static int session_store(struct graph* g, struct session* s, int base_changed) {
     } else {
         g->changed = 1;
     }
+    if (g->stage_assets)
+        return g->stage_assets(g, s, root);
     if (base_changed || g->save_assets || memcmp(root, s->root, 32) != 0) {
         memcpy(s->root, root, 32);
         if (!graph_session_put(g, s)) {
@@ -1966,7 +1979,8 @@ int graph_abort(struct graph* g, const char* session) {
     }
     int64_t w = kv_begin_write(g->s, 1);
     if (w < 0 || kv_del(g->s, w, key, session_key(key, session)) < 0
-        || !graph_conflicts_delete(g, w, session) || kv_commit(g->s, w) < 0)
+        || !graph_conflicts_delete(g, w, session) || (g->save_assets && !g->save_assets(g, w, &s))
+        || kv_commit(g->s, w) < 0)
     {
         if (w >= 0) {
             kv_abort(g->s, w);
@@ -1983,7 +1997,8 @@ int graph_abort(struct graph* g, const char* session) {
 /* A text a put or a replace brings, parsed alone as a file of the root
  * namespace into g->text, each definition as its author wrote it: 0, or
  * 1 having said why it does not parse, 2 for anything else. */
-static int text_read(struct graph* g, const char* session, const char* text, uint32_t len) {
+static int text_read(
+    struct graph* g, const char* session, const char* path, const char* text, uint32_t len) {
     struct unit* u = &g->u;
     uint32_t     room = 0;
     run_unit(u, g->unit_mem, 0, g->err);
@@ -2002,7 +2017,7 @@ static int text_read(struct graph* g, const char* session, const char* text, uin
     }
     if (u->asset_count) {
         struct session s;
-        if (!graph_session_named(g, session, &s) || !bind_assets(g, &s))
+        if (!graph_session_named(g, session, &s) || !bind_assets(g, &s, path))
             return 2;
     }
     return model_from_unit(g, g->text, FMT_WRITTEN) ? 0 : 2;
@@ -2051,7 +2066,7 @@ static int session_tree(struct graph* g, const char* session, struct session* s)
 /* The edited model as the session's tree. */
 static int write_model(struct graph* g, struct session* s) {
     int status = graph_edit_read(g, 1);
-    return status != 0 ? status : session_store(g, s, 0);
+    return status != 0 ? status : graph_session_store(g, s, 0);
 }
 
 /* After a put of the text t, or a replace (t NULL), into namespace path:
@@ -2084,7 +2099,7 @@ static int put(
     uint32_t      len,
     const char*   after) {
     struct session s;
-    int            status = text_read(g, session, text, len);
+    int            status = text_read(g, session, path, text, len);
     if (status != 0 || text_twice(g, g->text)) {
         return status != 0 ? status : 1;
     }
@@ -2156,7 +2171,7 @@ int graph_put(
 static int replace(
     struct graph* g, const char* session, const char* path, const char* text, uint32_t len) {
     struct session s;
-    int            status = text_read(g, session, text, len);
+    int            status = text_read(g, session, path, text, len);
     if (status != 0) {
         return status;
     }
@@ -2408,7 +2423,12 @@ static int import(
         if (!graph_commit_get(g, g->r0, s.base, &was) || !graph_commit_get(g, g->r0, base, &to)) {
             return 2;
         }
-        if (memcmp(s.other, graph_zero_hash, 32) != 0 || memcmp(was.root, s.root, 32) != 0) {
+        int private_dirty = g->private_edits ? g->private_edits(g, &s, NULL) : 0;
+        if (private_dirty < 0)
+            return 2;
+        if (private_dirty || memcmp(s.other, graph_zero_hash, 32) != 0
+            || memcmp(was.root, s.root, 32) != 0)
+        {
             char a[65];
             char b[65];
             graph_hex(base, a);
@@ -2435,9 +2455,12 @@ static int import(
     if (!graph_source_resolve(g)) {
         return g->ck->errors ? 1 : 2;
     }
-    if (!bind_assets(g, &s))
+    if (!bind_assets(g, &s, NULL))
         return 2;
-    int status = session_store(g, &s, base_changed);
+    /* The staged editor publication clears import conflicts alongside its receipt. */
+    if (g->stage_assets)
+        return graph_session_store(g, &s, base_changed);
+    int status = graph_session_store(g, &s, base_changed);
     if (status != 0) {
         return status;
     }
@@ -2501,12 +2524,32 @@ static int commit(
     if (r == 0) {
         memset(head, 0, 32);
     }
+    int moved = memcmp(head, s.base, 32) != 0;
+    int private_dirty = g->private_edits ? g->private_edits(g, &s, NULL) : 0;
+    if (private_dirty < 0)
+        return 2;
+    struct commit latest;
+    if (moved && has_base && private_dirty
+        && (!graph_commit_get(g, g->r0, head, &latest) || g->private_edits(g, &s, latest.root) < 0))
+        return 2;
     /* a merge session's root may be its base's: it kept that side whole */
     if (has_base && !merging) {
         if (!graph_commit_get(g, g->r0, s.base, &base)) {
             return 2;
         }
         if (memcmp(base.root, s.root, 32) == 0) {
+            /* A different FileRef can bind the same bytes. Checkpoint the
+             * session's private changes without inventing a public commit. */
+            if (private_dirty && g->save_assets) {
+                if (moved) {
+                    memcpy(s.base, head, 32);
+                    memcpy(s.root, latest.root, 32);
+                }
+                if (!graph_session_put(g, &s))
+                    return 2;
+                graph_print_hash(g, s.base);
+                return 0;
+            }
             out_put(g->err, "lang: nothing to commit: the session's root is its base's\n");
             return 2;
         }
@@ -2517,7 +2560,6 @@ static int commit(
      * beside it and merged into it, the session its merge session if the
      * merge is not clean, and the merge folds the apps of what it moves
      * the ref to; otherwise the check folds them, for the ref's index */
-    int moved = memcmp(head, s.base, 32) != 0;
     int status = graph_tree_for_commit(g, s.root);
     if (status != 0) {
         return status;
@@ -2747,7 +2789,7 @@ int graph_export(
                 g->err, "lang: export resources through the instance's source filesystem grant\n");
             return graph_end(g, 2);
         }
-        if (!graph_mirror_valid(g))
+        if (!graph_mirror_valid(g, 1))
             return graph_end(g, 2);
     }
     memcpy(base, w.commit, 32);

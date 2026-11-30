@@ -858,6 +858,10 @@ int graph_merge_tree(struct graph* g, const uint8_t roots[3][32], int ours) {
     return rebound(g, roots) ? 0 : 2;
 }
 
+int graph_merge_edit(struct graph* g, const uint8_t roots[3][32]) {
+    return graph_merge_tree(g, roots, SIDE_LO) == 0 && !conflict_count;
+}
+
 /* ---- the conflict entries ----------------------------------------------------------- */
 
 /* A conflict entry of root 1 (docs/store.md, "The source graph"): key "c",

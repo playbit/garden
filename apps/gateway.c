@@ -755,6 +755,7 @@ static void source_wrote(const struct source_request* q) {
         case SOURCE_DELETE:
         case SOURCE_MOVE:
         case SOURCE_PLACE:
+        case SOURCE_REBIND:
         case SOURCE_IMPORT:  owe_source(q->session); return;
         case SOURCE_COMMIT:  owe_source(anywhere); return;
         default:             return;

@@ -14,6 +14,11 @@ fn main = {
   assert renamed.file == 315 && sys.fs.blobs.same typed.kind "note" && copied.file == 316
   fsmoves.check (ref grant) "b" typed "abc"
   fsmoves.check (ref grant) "copy" copied "abc"
+  let pinned = fs.result (fs.call grant fs.Request { op = fs.VERIFY_SAVE, request = fsclient.id 107 })
+  assert pinned.status == fs.Ok && pinned.info.file == 317 && pinned.info.revision.serial == 7
+  assert fsmoves.samebody pinned.info (fsatomic.saved (ref grant) 107)
+  fsmoves.check (ref grant) "held" pinned.info "abc"
+  assert (fs.recover s (fsclient.id 107)).status == fs.Missing
   let old = fs.recover s (fsclient.id 42)
   assert old.status == fs.Ok && old.info.file == 313
   assert old.info.revision.epoch[0] == 11 && old.info.revision.epoch[1] == 12 && old.info.revision.serial == 1
@@ -25,14 +30,19 @@ fn main = {
   if newer.status == fs.Missing then {
     assert fs.same fresh.info.revision old.info.revision
     fsclient.reads s fresh.file "abc"
-    let update = fsclient.save s "legacy" "v7" 43
-    assert update.file == old.info.file && update.revision.serial == 7
+    let writer = fsclient.opened (ref s) "legacy" fs.WRITE fresh.info.revision
+    fsclient.put (ref s) writer 0 "v7"
+    let update = fsclient.closeok (ref s) writer fs.SYNC_SAVE 43
+    assert update.file == old.info.file && update.revision.serial == 8
     print "fs: v7 replaced v1 after mixed v1-v6 replay\n"
   } else {
-    assert newer.status == fs.Ok && newer.info.file == old.info.file && newer.info.revision.serial == 7
+    assert newer.status == fs.Ok && newer.info.file == old.info.file && newer.info.revision.serial == 8
     assert fs.same newer.info.revision fresh.info.revision
     fsclient.reads s fresh.file "v7"
     print "fs: v1-v6 receipts and v7 replacement reopened\n"
   }
+  let saved = fs.result (fs.call s fs.Request { op = fs.VERIFY_SAVE, request = fsclient.id 43 })
+  assert saved.status == fs.Ok && saved.info.file == 313 && saved.info.revision.serial == 8
+  assert sys.fs.blobs.same saved.info.descriptor[32..64] (sha256 "v7")
   assert (fs.close s fresh.file 0 fs.RequestId { }).status == fs.Ok
 }

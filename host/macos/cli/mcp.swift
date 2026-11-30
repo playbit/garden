@@ -360,7 +360,7 @@ let tools: [Tool] = [
          description: "An operation on the instance's source graph, which its source cell holds (docs/source.md 6): lang graph's, "
              + "with the instance's graph in place of a store file. args are the words after the operation, as garden src "
              + "takes them: " + sourceForms.map { ($0.op + " " + $0.words).trimmingCharacters(in: .whitespaces) }.joined(separator: "; ")
-             + ". A where is a session, a ref or a commit's 64 digits. text is the definitions a put or a replace brings. "
+             + ". A where is a session, a ref or a commit's 64 digits. text supplies definitions for put and replace, or UTF-8 file contents for an editor save. "
              + (graphOnly ? "import and export, which read and write a directory of the Mac, are refused here; "
                  : "import and export are the mirror (docs/source.md 7): import commits a directory's .g files to main through the "
                  + "session mirror and exports main back into it; export writes the tree at where, main by default, into a "
@@ -373,7 +373,7 @@ let tools: [Tool] = [
          properties: ["operation": ["type": "string", "enum": sourceForms.map { $0.op }.filter { !graphOnly || ($0 != "import" && $0 != "export") },
                                     "description": "the operation"],
                       "args": strings("the operation's words after it; a directory " + pathsAre),
-                      "text": prop("string", "a put's or a replace's definitions, as a file of the namespace holds them")],
+                      "text": prop("string", "definitions for put or replace, or UTF-8 file contents for save, save-file or save-intent")],
          required: ["operation"], readOnly: false),
     Tool(name: "garden_threads",
          description: "The threads of Garden Home, the home's: each a conversation a person has in Home with an agent, which "
@@ -1186,7 +1186,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw RPCError(-32602, "operation: one of " + sourceForms.map { $0.op }.joined(separator: ", "))
         }
         let text = try a.string("text")
-        if text != nil && op != "put" && op != "replace" { throw RPCError(-32602, "text is a put's or a replace's") }
+        if text != nil && !["put", "replace", "save", "save-file", "save-intent"].contains(op) { throw RPCError(-32602, "this operation does not accept text") }
         guard let plan = try sourcePlan(op, try a.strings("args") ?? [], text: { Array((text ?? "").utf8) }) else {
             throw RPCError(-32602, "args: \(op)'s words, " + (sourceForms.first { $0.op == op }?.words ?? "none"))
         }

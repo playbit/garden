@@ -31,6 +31,13 @@ const RETAIN int = 28
 const RETAINED_MAP int = 29
 const GRANT_INFO int = 30
 const HEAD int = 31
+
+-- SYNC_SAVE closes a content writer synchronously with a request-owned pin.
+const SYNC_SAVE int = 5
+
+const VERIFY_SAVE int = 32
+const RELEASE_SAVE int = 33
+const COMPLETE_SAVE int = 34
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
@@ -217,6 +224,11 @@ fn transfer readsession ref Session, source Result, writesession ref Session, pa
 fn delete s ref Session, file Token, request RequestId -> Result = result (call s Request { op = DELETE, file = file, request = request })
 fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
 fn lookup s ref Session, id int -> Result = result (call s Request { op = LOOKUP, offset = id })
+
+fn writebyref s ref Session, file FileRef, expected Token -> Result = {
+  result (call s Request { op = LOOKUP, mode = WRITE, offset = file.file, filesystem = file.filesystem, expected = expected })
+}
+
 fn list s ref Session, parent Token -> Result = result (call s Request { op = LIST, file = parent })
 
 -- Reverse lookup pins the physical entries representing this blob within the

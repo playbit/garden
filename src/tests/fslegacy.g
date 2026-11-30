@@ -5,6 +5,7 @@ fn append generation int, bytes str = {
   assert recordfinish (sys.fs.key generation) > 0
 }
 
+-- A pinned body birth in the old v5 layout, published under scope.
 fn main = {
   use sys.fs.blobs sys.fs
   let admin, boot = endpoint fs.Mount
@@ -83,5 +84,17 @@ fn main = {
   store next 242 (u16 4)
   for i in 0..8 { next[244 + i] = "copynote"[i] }
   append 6 next[0..252]
+  var held = arr 236 byte
+  for i in 0..168 { held[i] = wire[i] }
+  store held 0 (load u64 "GRDNFSP1" 0)
+  store held 16 (u64 107)
+  store held 40 (int 317)
+  store held 64 (u64 7)
+  store held 168 (int 314)
+  store held 176 (int 317)
+  store held 184 (int 314)
+  store held 192 (u64 1)
+  for i in 0..4 { held[232 + i] = "held"[i] }
+  append 7 held
   fs.run m std.fs.Ok
 }

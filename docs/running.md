@@ -215,6 +215,41 @@ grant omitted. The SDK can build a program with no reachable resources in
 either case. `gmake test-mirror-root-macos` exercises host writeback and
 rollback after renaming the locked directory.
 
+The same suite drops a real file-close reply, moves and deletes the file,
+reuses its name, and reboots before rebinding. It compares FileRefs,
+descriptor IDs, raw bytes, lengths and program hashes. It also drops the
+source reply, publishes a later edit and retries the earlier request.
+
+For an editor save, use a fresh 32-digit lowercase hexadecimal ID encoding
+the 16 bytes of the filesystem request ID (two nonzero little-endian u64s).
+With the mirror session open, the commands below write one file and update
+its selected declarations. File contents come from standard input.
+
+```sh
+id=11000000000000006500000000000000
+garden src binding mirror gradient.GRADIENT
+garden src save mirror "$id" gradient.GRADIENT < shaders/day.wgsl
+garden src rebind mirror "$id"
+```
+
+`binding` prints `filesystemHex/FileID descriptorSHA256 rawSHA256 length`.
+Pass the first field to `garden src users mirror file <FileRef>`, or the
+third to `garden src users mirror digest <rawSHA256>`. `save-intent`
+records the selection for an editor issuing its own `fs.SYNC_SAVE` close.
+`save-file` prepares and closes. If interrupted before close, repeat it
+with the original arguments and input. It opens the journaled FileRef at
+the expected revision. `rebind` applies the saved revision.
+After a conflict, `garden src saves mirror` lists requests needing work.
+Retry after reconciling the declarations, or use
+`garden src abandon mirror <request-id>` to keep just the file save.
+An import accepts an optional request ID. Repeat the same import with that
+ID to supply bytes for a close interrupted before publication. An explicit
+import ID uses the working-tree grant even for G-only input. Reusing the ID
+for a different tree fails. A successful source replay returns the recorded
+root. The CLI's subsequent conditional commit checks both this root and
+the receipt's private proof generation. A later change to either preserves
+the newer working tree and reports the conflict.
+
 On a development boot, include `source=<cell>`, `fs=<cell>` and
 `sourceassets=<File ID>` to grant the source service a working subtree.
 Use the filesystem's assigned `fsids=` range for new files. The mirror
@@ -617,7 +652,10 @@ The backlink guest compares a root query with queries from two subtree
 sessions. It keeps a reverse iterator open across rename, content replacement
 and alias detach, removes an alias through recursive deletion, and checks
 the same visible memberships on a second boot of the disk.
-A separate disk starts with all six legacy layouts. The guest checks a scoped replacement, move, type and copy, writes a v7 replacement of the v1 file, and reopens the mixed archive.
+A separate disk starts with all six legacy layouts and a scoped `GRDNFSP1`
+save. The guest checks a scoped replacement, move, type and copy, writes a
+pinned v7 replacement of the v1 file, then reopens the mixed archive and
+verifies both save receipts under their respective grants.
 The v4 admission fixture appends a raw edit to copies of a known generation.
 It checks a valid move, source and destination scope, a cycle, a duplicate
 receipt and a generation mismatch. A raw v5 control changes only the type.

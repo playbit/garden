@@ -4,6 +4,8 @@ from pathlib import Path
 import hashlib
 import os
 import shutil
+import socket
+import struct
 import stat
 import subprocess
 import tempfile
@@ -94,6 +96,247 @@ def canonical_frame_limit(garden, temp, parent_commit):
     assert (exported / "album").read_bytes() == b"cover"
     absent = garden("src", "put", "mirror", "gradient", stdin='resource LAST "a7"\n', success=False)
     assert "cannot bind asset under the working-tree grant" in absent, absent
+
+
+def save_protocol(garden, boot, temp, instance):
+    directory = Path(temp) / "editor"
+    directory.mkdir()
+    original = (FIXTURE / "shaders/day.wgsl").read_text()
+    green = "@fragment fn fs(@builtin(position) p:vec4f)->@location(0) vec4f{return vec4f(0,fract(p.y/64),0,1);}\n"
+    blue = original.replace("(r, g, b, 1.0)", "(b, r, g, 1.0)")
+    text = ('resource DAY "day.wgsl"\nresource ALSO "day.wgsl"\nresource NIGHT "night.wgsl"\n'
+            'fn main = { assert DAY.len > 0 }\n')
+    (directory / "shader.g").write_text(text)
+    for path in ("day.wgsl", "night.wgsl"):
+        (directory / path).write_text(original)
+    garden("src", "import", directory)
+
+    def request(n):
+        return struct.pack("<QQ", 17, n).hex()
+
+    def src(op, *args, **kw):
+        return garden("src", op, "mirror", *args, **kw)
+
+    def bound(name, data):
+        actual = src("show", "shader." + name)
+        assert hashlib.sha256(data.encode()).hexdigest() in actual, actual
+
+    def fs_client(marker):
+        garden("halt")
+        garden("boot", "offscreen=1", "service=0", "buildport=0", "gateway=0", "fs=1",
+               "fsclient=2", "fsids=52000-52100", "_build/apps/gateway.bin", "_build/apps/fs.g.bin",
+               "_build/tests/fssavedreply.g.bin")
+        until = time.monotonic() + 15
+        while True:
+            log = garden("console", "-l", "100")
+            if marker in log and "sv: cell 2: exit 0:" in log:
+                break
+            assert time.monotonic() < until and "fault:" not in log, log
+            time.sleep(.05)
+
+    names = {"shader.DAY", "shader.ALSO"}
+
+    def binding(name):
+        return src("binding", "shader." + name).split()
+
+    day_ref = binding("DAY")[0]
+    assert binding("NIGHT")[0] != day_ref
+    assert set(src("users", "file", day_ref).split()) == names
+    digest = hashlib.sha256(original.encode()).hexdigest()
+    assert set(src("users", "digest", digest).split()) == names | {"shader.NIGHT"}
+    # A fresh ID for an unchanged resource import is also a durable result.
+    snapshot = Path(temp) / "unchanged"
+    shutil.copytree(directory, snapshot)
+    assert "nothing changed" in garden("src", "import", snapshot, request(95))
+    unchanged = src("rebind", request(95))
+    snapshot_base = (snapshot / ".base").read_bytes()
+    src("put", "shader", stdin="fn extra -> int = 91\n")
+    src("commit", "Add extra")
+    src("delete", "shader.extra")
+    assert "changed after import" in garden("src", "import", snapshot, request(95), success=False)
+    assert "91" in garden("src", "show", "main", "shader.extra")
+    assert (snapshot / ".base").read_bytes() == snapshot_base
+    src("abort")
+    garden("src", "open", "main", "mirror")
+    src("delete", "shader.extra")
+    src("commit", "Remove extra")
+    # Use a fresh unchanged receipt at this base for the private proof check.
+    src("export", snapshot)
+    assert "nothing changed" in garden("src", "import", snapshot, request(124))
+    committed_day = binding("DAY")
+    src("save", request(120), *sorted(names), stdin=original)
+    assert binding("DAY")[1] != committed_day[1]
+    assert "changed after import" in garden("src", "import", snapshot, request(124), success=False)
+    src("abort")
+    garden("src", "open", "main", "mirror")
+    assert binding("DAY") == committed_day
+    code_only = Path(temp) / "reuse-id-without-resources"
+    code_only.mkdir()
+    (code_only / "shader.g").write_text("fn main = { }\n")
+    assert "cannot be empty" in garden("src", "import", code_only, "", success=False)
+    assert "different import" in garden("src", "import", code_only, request(95), success=False)
+    bound("DAY", original)
+    (directory / "day.wgsl").write_text(blue)
+    garden("src", "import", directory, request(126))
+    accepted = (directory / ".base").read_text().strip()
+    assert accepted in garden("src", "import", directory, request(126))
+    bound("DAY", blue)
+    bound("ALSO", blue)
+    bound("NIGHT", original)
+    src("save", request(121), *sorted(names), stdin=blue)
+    private_day = binding("DAY")
+    assert "commit or abort" in garden("src", "import", snapshot, request(122), success=False)
+    assert binding("DAY") == private_day
+    garden("src", "open", "main", "anne")
+    garden("src", "put", "anne", "shader", stdin="fn alongside -> int = 23\n")
+    advanced = garden("src", "commit", "anne", "Unrelated edit")
+    assert src("commit", "Checkpoint timestamp") == advanced
+    assert "23" in src("show", "shader.alongside") and binding("DAY") == private_day
+    assert src("rebind", request(95)) == unchanged
+    # The source replay returns the old root. The CLI's subsequent conditional
+    # commit detects that the working tree now selects the newer import.
+    src("put", "shader", stdin="fn concurrent -> int = 17\n")
+    assert "changed after import" in garden("src", "import", snapshot, request(95), success=False)
+    assert "17" in src("show", "shader.concurrent")
+    src("delete", "shader.concurrent")
+    bound("DAY", blue)
+    (directory / "day.wgsl").write_text(original)
+    garden("src", "import", directory)
+    first_hash = src("hash", "shader.main")
+    src("save-intent", request(100), *sorted(names), stdin="// failed\n")
+    src("save-intent", request(101), *sorted(names), stdin=green)
+    fs_client("close reply discarded")
+    garden("halt")
+    boot()
+    assert "working-tree grant" in src("rebind", request(101), success=False)
+    garden("halt")
+    boot("sourceassets=1")
+    assert request(101) in src("saves")
+    # The bound night file was renamed and its old name reused. Prepare
+    # against its FileRef, then reboot before either close reaches fs.
+    src("save-intent", request(128), "shader.NIGHT", stdin=original)
+    src("save-intent", request(129), "shader.NIGHT", stdin="// stale\n")
+    garden("halt")
+    boot("sourceassets=1")
+    assert "different save" in src("save-file", request(128), "shader.NIGHT", stdin="wrong", success=False)
+    src("save-file", request(128), "shader.NIGHT", stdin=original)
+    src("save-file", request(128), "shader.NIGHT", stdin=original)
+    src("rebind", request(128))
+    assert "close failed" in src("save-file", request(129), "shader.NIGHT", stdin="// stale\n", success=False)
+    assert request(129) not in src("saves")
+    bound("NIGHT", original)
+    # An existing unretained file is visited before the reused day path
+    # refuses this import. Preparing the first file must leave no pin.
+    rejected = Path(temp) / "rejected"
+    shutil.copytree(directory, rejected)
+    (rejected / "aaa.wgsl").write_text("not retained")
+    with (rejected / "shader.g").open("a") as f:
+        f.write('\nresource AAA "aaa.wgsl"\n')
+    # Record every space generation. A rejected proposal must leave no
+    # unreachable source definitions or trees, even for distinct inputs.
+    def generations():
+        return [line.split(",")[:3] for line in garden("spaces").splitlines() if line.startswith("space ")]
+
+    spaces = generations()
+    for value in (13, 14):
+        with (rejected / "shader.g").open("a") as f:
+            f.write(f"fn candidate{value} -> int = {value}\n")
+        assert "explicitly rebind" in garden("src", "import", rejected, request(97), success=False)
+        assert generations() == spaces
+    src("rebind", request(100), success=False)
+    src("abandon", request(100))
+    src("put", "shader", stdin="fn unrelated -> int = 42\n")
+    src("commit", "Unrelated edit while the file receipt is pending")
+    for name in ("DAY", "ALSO", "NIGHT"):
+        bound(name, original)
+    garden("src", "collect")
+    # Deliver the real source request and discard its reply at the port.
+    with socket.socket(socket.AF_UNIX) as port:
+        port.connect(str(BUILD / (instance + ".sock")))
+        q = struct.pack("<4I32s72s72s592s592s", 33, 0, 0, 0, b"", b"mirror", request(101).encode(), b"", b"")
+        port.sendall(struct.pack("<II", 22, len(q)) + q)
+        with port.makefile("rb") as replies:
+            diagnostics = []
+            while True:
+                kind, size = struct.unpack("<II", replies.read(8))
+                body = replies.read(size)
+                if kind == 107:
+                    assert struct.unpack_from("<q", body, 8)[0] == 0, diagnostics
+                    break
+                diagnostics.append(body)
+        # The editor never receives the returned root or marks this request done.
+    for name in ("DAY", "ALSO"):
+        bound(name, green)
+    bound("NIGHT", original)
+    assert "42" in src("show", "shader.unrelated")
+    assert src("hash", "shader.main") != first_hash
+    assert binding("DAY")[0] == day_ref and binding("DAY")[2:] == [hashlib.sha256(green.encode()).hexdigest(), str(len(green))]
+    exported = Path(temp) / "after-close"
+    src("export", exported)
+    assert (exported / "day.wgsl").read_bytes() == green.encode()
+    historical_commit = src("commit", "Recover original FileRef")
+    # Explicitly select the replacement File ID. Its users can now save C.
+    for name in sorted(names):
+        src("put", "shader", stdin=f'resource {name.split(".")[1]} "day.wgsl"\n')
+    src("save", request(112), *sorted(names), stdin=green)
+    replacement = binding("DAY")
+    assert src("commit", "Select replacement") == historical_commit
+    src("move", "shader.DAY", "shader.MOVED")
+    src("abort")
+    garden("src", "open", "main", "mirror")
+    assert binding("DAY") == replacement
+    assert replacement[0] != day_ref
+    src("move", "shader.DAY", "shader.MOVED")
+    assert binding("MOVED") == replacement
+    assert set(src("users", "file", replacement[0]).split()) == {"shader.MOVED", "shader.ALSO"}
+    src("move", "shader.MOVED", "shader.DAY")
+    src("save", request(105), *sorted(names), stdin=blue)
+    c_hash = src("hash", "shader.main")
+    c_root = src("rebind", request(105))
+    assert src("rebind", request(101)) != c_root and src("hash", "shader.main") == c_hash
+    for name in ("DAY", "ALSO"):
+        bound(name, blue)
+    # Save identical bytes with a new descriptor timestamp.
+    before_timestamp = binding("DAY")
+    assert src("save", request(106), *sorted(names), stdin=blue) == c_root
+    assert src("hash", "shader.main") == c_hash
+    after_timestamp = binding("DAY")
+    assert after_timestamp[0] == before_timestamp[0] and after_timestamp[1] != before_timestamp[1]
+    assert after_timestamp[2:] == before_timestamp[2:]
+    for n, edit in [(107, "remove"), (108, "retarget")]:
+        src("save-file", request(n), *sorted(names), stdin=f"// {edit}\n")
+        if edit == "remove":
+            src("delete", "shader.ALSO")
+        else:
+            src("put", "shader", stdin='resource ALSO "night.wgsl"\n')
+        assert "selected declaration changed" in src("rebind", request(n), success=False)
+        bound("DAY", blue)
+        assert request(n) in src("saves")
+        src("abandon", request(n))
+        src("put", "shader", stdin='resource ALSO "day.wgsl"\n')
+    src("save-file", request(111), "shader.NIGHT", stdin="// abandoned\n")
+    src("abandon", request(111))
+    bound("NIGHT", original)
+    aliases = Path(temp) / "alias-import"
+    aliases.mkdir()
+    (aliases / "shader.g").write_text('resource LEFT "alias-one"\nresource RIGHT "alias-two"\n')
+    for leaf in ("alias-one", "alias-two"):
+        (aliases / leaf).write_text("shared bytes")
+    garden("src", "import", aliases, request(118))
+    assert binding("LEFT") == binding("RIGHT")
+    bound("LEFT", "shared bytes")
+    (aliases / "alias-two").write_text("different")
+    assert "one FileRef with different bytes" in garden("src", "import", aliases, request(119), success=False)
+    src("save", request(125), "shader.LEFT", stdin="shared bytes")
+    garden("src", "open", "main", "changed")
+    garden("src", "delete", "changed", "shader.LEFT")
+    garden("src", "commit", "changed", "Remove edited resource")
+    assert "privately edited declaration" in src("commit", "Checkpoint after removal", success=False)
+    src("put", "shader", stdin="fn local -> int = 23\n")
+    assert "privately edited declaration" in src("commit", "Checkpoint mixed edit", success=False)
+    bound("LEFT", "shared bytes")
+    fs_client("released request pins")
+    print("Editor saves: lost replies, name reuse, unrelated edit, atomic selection, replay, grant and pin lifetime")
 
 
 def main():
@@ -294,6 +537,9 @@ def main():
             garden("src", "export", first, saved, success=False)
             assert (saved / "shaders/day.wgsl").read_bytes() == shader.read_bytes()
             exited_source(garden)
+            garden("halt")
+            boot("sourceassets=1", "fsids=51000-51100")
+            save_protocol(garden, boot, temp, name)
             print("Garden resource: reachable shader, checked slots, pinned revisions, session renewal, remount, byte paths, rollback and grant refusal")
         finally:
             subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT,
