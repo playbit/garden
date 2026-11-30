@@ -1,10 +1,10 @@
 # A small supervisor: a checked core, and what leaves `sv`
 
 Status: agreed in outline on 2026-11-29, with what is still open under
-"Decisions". Nothing here is built. It was written against main at
-e77016f8 (2026-11-29) and its line counts are that commit's. Like the
-other plans it stays in the tree while its steps land and goes with the
-last one (AGENTS.md 3, item 12).
+"Decisions". The outline was written against main at `e77016f8`.
+A0's count is built and the baseline below is from `ad29d046`. Like
+the other plans it stays in the tree while its steps land and goes
+with the last one (AGENTS.md 3, item 12).
 [Project design](project.md) · [Shared ABI](../cell/sys.h) ·
 [Mailbox Channels](mailbox.md) · [The store's model test](../lib/test/ostore_test.c)
 
@@ -32,28 +32,39 @@ Three tracks get there, and they differ in risk. Track A comes first
 The number to watch is **reachable lines**: the lines of the functions
 that can run because of bytes a cell wrote. Those enter at three places,
 a doorbell (`serve`), a fault (`cell_access`, `cell_fault_call`) and the
-delivery of a message. Step A0 makes the tool that counts them.
+delivery of a message. Run `gmake sv-reachable` for the count by file.
 
 ## Where `sv` stands
 
-`sv/` is 20,492 lines, and it links `lib/ostore.c`, 3,914 more.
+At `ad29d046`, **13,154 of 24,533 lines** are reachable from the cell
+roots. The host roots reach **5,223 of 24,533** lines. The columns
+overlap. Each counts physical lines from the start of a reachable
+function's definition through its closing brace, including comments
+and blank lines. For assembly the span is the entry label through
+`.size`. An inline function in a header counts once across all callers.
 
-| Part | Files | Lines | A cell's bytes reach it |
-|---|---|---|---|
-| Capabilities, objects, endpoints, queues | `cap.c` | 1,396 | yes |
-| The ring's ops, delivery, RAM and stacks, a cell's thread | `cell.c` | 4,549 | yes |
-| Spaces in memory: the pool, windows, the commit | `space.c` | 3,180 | yes |
-| The store: the embedding and the format's core | `store.c`, `lib/ostore.c` | 4,878 | yes |
-| Starts, spawns, exits, the flush, the lock, PID 1's work | `main.c` | 2,869 | partly |
-| The machine's memory | `room.c` | 370 | yes |
-| The task: confinement, grants | `task.c`, `task_mem.c` | 519 | yes |
-| The boot space and the restart | `boot.c` | 702 | a slot init wrote |
-| Devices: ports, UDP, clipboard, time, display, input, the GPU ring | nine files | 2,775 | partly |
-| The inspector | `inspect.c` | 257 | yes |
+| Part | Files (a stem includes its `.c` and `.h`) | Total lines | Cell roots | Host roots |
+|---|---|---:|---:|---:|
+| Capabilities, objects, endpoints, queues | `cap` | 1,913 | 1,092 | 463 |
+| The ring's ops, delivery, RAM and stacks, a cell's thread | `cell` | 5,008 | 3,494 | 819 |
+| Spaces in memory | `space` | 3,381 | 2,260 | 130 |
+| The store | `store`, `lib/ostore.c` | 5,064 | 2,965 | 1,459 |
+| Starts, spawns, exits, the flush, the lock, PID 1's work | `main.c`, `sv.h`, `start.S` | 3,152 | 1,166 | 619 |
+| The machine's memory | `room` | 460 | 201 | 176 |
+| The task, confinement and grants | `task.c`, `task_mem.c`, `vm.h` | 590 | 374 | 58 |
+| The boot space and the restart | `boot` | 772 | 233 | 111 |
+| Devices | `port`, `udp`, `clipboard`, `time`, `display`, `input`, `input_abi.h`, `input_script.c`, `gpu`, `png` | 3,151 | 847 | 1,103 |
+| The inspector | `inspect` | 286 | 208 | 0 |
+| Linux calls, memory primitives, printing | `linux.h`, `mem`, `print` | 579 | 227 | 198 |
+| Hashing | `sha256`, `lib/sha256.c` | 177 | 87 | 87 |
+| **Sum** | | **24,533** | **13,154** | **5,223** |
 
-By file, about 17,000 of the 24,400 lines are reachable. That is an
-estimate from the op table and the headers, and A0 replaces it with a
-count.
+The cell roots are `serve`, `cell_access` and `cell_fault_call`.
+On a doorbell, `cell_run` calls `cell_drain` to check for an empty ring
+before `serve`. A parked WAIT resumes directly at `serve` in `cell_turn`.
+The host roots are the calls in `sv_main`'s loop over ready descriptors
+and the flush thread's entry. The count follows possible source calls
+from each group, including each clone site's own child entry.
 
 What the plan rests on:
 
@@ -503,11 +514,11 @@ script would be the second, so a general one-shot deadline on a Channel
 is justified only when both use it.
 
 **B4. The store: a gate, not a step.** The store and the spaces are
-8,058 of the reachable lines, so `sv` cannot become small while it holds
-them. Track A makes a core of about 9,000 lines checkable, the spaces'
-mechanism in it. It does not make `sv` small: with B1 to B3 done `sv`
-and `lib/ostore.c` are still near 23,000. The store is not moved in this
-plan:
+5,225 of the cell-reachable lines at `ad29d046`, so `sv` cannot become
+small while it holds them. Track A makes a core of about 9,000 lines
+checkable, the spaces' mechanism in it. It does not make `sv` small:
+with B1 to B3 done `sv` and `lib/ostore.c` are still near 23,000.
+The store is not moved in this plan:
 
 - `sv` reads the boot space out of the store to find init, before any
   cell runs.
@@ -526,8 +537,7 @@ the store cell says.
 **B5. The small devices stay.** The ports, UDP, time, input, the
 display's tick and the GPU ring's set-up are about 2,000 lines of which
 a cell's bytes reach little, and each needs a host call a confined cell
-cannot make. They are looked at again when A0's count says what of them
-is reachable.
+cannot make. The count by device is available from `gmake sv-reachable`.
 
 ## Track C: the core in G
 

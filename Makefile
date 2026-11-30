@@ -531,6 +531,12 @@ $(B)/sv: $(SV_OBJS) $(B)/ostoretest.ok
 
 -include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=$(B)/obj/%.o) $(SOURCE_OBJS))
 
+# Count source lines reachable in sv (docs/sv_plan.md, A0).
+.PHONY: sv-reachable
+sv-reachable:
+	@python3 tools/sv-reachable.py $(patsubst $(B)/obj/%.o,%.c,$(filter-out $(SV_S_OBJS),$(SV_OBJS))) \
+	    $(patsubst $(B)/obj/%.o,%.S,$(SV_S_OBJS)) -- $(CC) $(SV_FLAGS)
+
 build: $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/app.env $(APP_BINS) $(B)/src.ok $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/sv \
     $(B)/ostoretest.ok
 
