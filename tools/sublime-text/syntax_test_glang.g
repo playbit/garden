@@ -86,6 +86,20 @@ fn put to @std.utf8.Text, n int -> @std.Width;
 type Span = rec fooBar buffer int, text view int in fooBar;
 --              ^^^^^^ variable.other.member.glang
 --                                                  ^^^^^^ meta.struct.glang - support.type
+type Doc = rec prog prog Span, obj obj opened Span;
+--             ^^^^ variable.other.member.glang
+--                  ^^^^ storage.type.glang
+--                             ^^^ variable.other.member.glang
+--                                 ^^^ storage.type.glang
+--                                     ^^^^^^ storage.type.glang
+type MonoTime = point Duration;
+--            ^ keyword.operator.assignment.glang
+--              ^^^^^ storage.type.glang
+--                    ^^^^^^^^ support.type.glang
+type Spot = point.Spot;
+--          ^^^^^ meta.type.glang - storage
+type Spots = rec point arr 4 int;
+--               ^^^^^ variable.other.member.glang
 fn same x, y = x == y;
 --      ^ variable.parameter.glang
 --         ^ variable.parameter.glang
@@ -157,6 +171,28 @@ const in_total int = 3
 --    ^^^^^^^^ entity.name.constant.glang
 --             ^^^ meta.variable.glang storage.type.primitive.glang
 --                   ^ constant.numeric.integer.decimal.glang - meta.variable
+resource DAY "shaders/day.wgsl"
+-- <- keyword.declaration.constant.glang
+--       ^^^ entity.name.constant.glang
+--           ^^^^^^^^^^^^^^^^^^ string.quoted.double.glang - meta.variable
+resource NIGHT "night.png" = v1 "00ff" 7
+-- <- keyword.declaration.constant.glang
+--       ^^^^^ entity.name.constant.glang
+--                           ^^ variable.other.glang
+type Tag = enum u32 A # 1 resource Resource | B # 2 n byte
+--                        ^^^^^^^^ variable.other.member.glang
+resource LAST "last.png"
+-- <- keyword.declaration.constant.glang - meta.enum
+--       ^^^^ entity.name.constant.glang
+fn mid = resource DAY "x"
+--       ^^^^^^^^ variable.other.glang
+fn bodyless =
+resource DAY
+-- <- variable.other.glang
+type Reply = enum u32 C # 3 n byte,
+--                          ^ variable.other.member.glang
+resource Resource
+-- <- meta.enum.glang variable.other.member.glang
 fn twice x int -> int = x * 2
 -- <- keyword.declaration.function.glang
 -- ^^^^^ entity.name.function.glang
@@ -180,6 +216,38 @@ fn main = {
   let back = decode buffer 4 Node buffer;
 --                  ^^^^^^ storage.type.glang
 --                                ^^^^^^ variable.other.glang
+  let p = decode prog int b; spawn (prog main) "a" (prog lib.main) (decode prog lib.T b);
+--               ^^^^ storage.type.glang
+--                                  ^^^^ support.function.builtin.glang
+--                                                  ^^^^ support.function.builtin.glang
+--                                                       ^^^ variable.other.glang
+--                                                                         ^^^^ storage.type.glang
+  let o = opened (ref s) "a"; draw view m.w; decode opt @lib.T b; decode arr lib.N T b;
+--        ^^^^^^ variable.other.glang
+--                                 ^^^^ variable.other.glang
+--                                                  ^^^ storage.type.glang
+--                                                                       ^^^ storage.type.glang
+  store b 8 (walltime ()); load u32 b 8; encode 5; print true "\n"; sleep @lib.n; sha256 `use`;
+--^^^^^ support.function.builtin.glang
+--           ^^^^^^^^ support.function.builtin.glang
+--                         ^^^^ support.function.builtin.glang
+--                                       ^^^^^^ support.function.builtin.glang
+--                                                 ^^^^^ support.function.builtin.glang
+--                                                                  ^^^^^ support.function.builtin.glang
+--                                                                                ^^^^^^ support.function.builtin.glang
+  for f in 0..frames { frames = frames + load; f store, clock; if store then s.load 1; };
+--            ^^^^^^ variable.other.glang
+--                     ^^^^^^ variable.other.glang
+--                              ^^^^^^ variable.other.glang
+--                                       ^^^^ variable.other.glang
+--                                               ^^^^^ variable.other.glang
+--                                                      ^^^^^ variable.other.glang
+--                                                                ^^^^^ variable.other.glang
+--                                                                             ^^^^ variable.other.member.glang
+  resource = resource c + resource DAY;
+--^^^^^^^^ variable.other.glang
+--           ^^^^^^^^ variable.other.glang
+--                        ^^^^^^^^ variable.other.glang
   var cur = ref pool[0];
 --          ^^^ storage.modifier.reference.glang
 --                  ^ punctuation.section.brackets.begin.glang

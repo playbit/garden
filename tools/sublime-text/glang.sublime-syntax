@@ -1,8 +1,9 @@
 %YAML 1.2
 ---
 # The Garden app language, glang (docs/lang.md). The words, literals and
-# punctuation follow lang/lex.c exactly; the type words follow lang/sys.c
-# and lang/types.c, the builtins the table at the top of lang/sys.c.
+# punctuation follow lang/lex.c exactly; the type words are lang/parse.c's
+# prim_types, con_types, arr and buffer, the builtins the rest of the table
+# at the top of lang/sys.c, and prog, which is both.
 # syntax_test_glang.g beside this file is the test.
 name: glang
 scope: source.glang
@@ -31,10 +32,16 @@ variables:
   # in after one of them have no such rule.
   lineend: '(?<=[A-Za-z0-9_`"\)\]\}])(?=[ \t]*(?:--|$))'
   primitive: '(?:int|byte|float|bool|i8|i16|i32|u16|u32|u64|f32|cell|str)'
-  typector: '(?:arr|buffer|view|slice|link|opt|packed|cap|wchan|rchan|task)'
+  typector: >-
+    (?x:arr|buffer|view|slice|link|opt|packed|cap|wchan|rchan|task|prog|obj
+    |opened)
   builtin: >-
-    (?x:write|exit|clock|nop|ticks|hz|memcreate|map|drop|trunc|sendraw
-    |send|recv|clone|channel|endpoint|print|push|trim|decode|commit)
+    (?x:write|exit|clock|walltime|randombytes|nop|ticks|hz|memcreate|memsize
+    |map|drop|trunc|sendraw|displayinfo|displaymap|displaypresent
+    |clipboardopen|frames|inputs|encode|store|load|recordmount|recordstage
+    |recordwrite|recordread|recordhash|recordfinish|recordpublish|sha256
+    |send|recv|clone|channel|endpoint|sleep|print|push|trim|newobj|openobj
+    |moveobj|objref|commit|decode|prog)
 
 contexts:
   prototype:
@@ -53,7 +60,7 @@ contexts:
         - match: '$\n?'
           pop: 1
 
-  ## Definitions: fn, type, const, global, persist
+  ## Definitions: fn, type, const, global, persist, resource
 
   definitions:
     - match: '\braw{{wordend}}'
@@ -79,6 +86,12 @@ contexts:
         1: keyword.declaration.constant.glang
         2: entity.name.constant.glang
       push: global-def
+    # resource DAY "shaders/day.wgsl": no keyword, and a name anywhere else.
+    # What follows the name is scoped as an expression.
+    - match: '^(resource)\s+({{upper}})(?=\s*")'
+      captures:
+        1: keyword.declaration.constant.glang
+        2: entity.name.constant.glang
 
   # fn name a int, b int -> int = body
   # A parameter is a name and an optional type; parameters end at "->",
@@ -131,6 +144,12 @@ contexts:
   # after each but the last.
   type-def:
     - meta_scope: meta.type.glang
+    # type MonoTime = point Duration: a type word here alone, and before a
+    # "." a namespace as any word is
+    - match: '(=)\s*(point){{wordend}}(?!\.)'
+      captures:
+        1: keyword.operator.assignment.glang
+        2: storage.type.glang
     - match: '='
       scope: keyword.operator.assignment.glang
     - match: '\brec{{wordend}}'
@@ -187,7 +206,7 @@ contexts:
     - match: ';'
       scope: punctuation.terminator.glang
       pop: 1
-    - match: '(?=\b(?:raw|fn|type|const|global|persist){{wordend}})'
+    - match: '(?=\b(?:raw|fn|type|const|global|persist){{wordend}}|^resource\s+{{upper}}\s*")'
       pop: 1
 
   enum-variant:
@@ -345,8 +364,9 @@ contexts:
     # A constructor word begins a type written as an expression only with
     # the type's next word after it: a count, a type's name or a type word,
     # as in "decode buffer N Item bytes". Anywhere else it is a name, a
-    # local, a parameter or a field called buffer, which words scopes.
-    - match: '\b{{typector}}{{wordend}}(?=\s+(?:[0-9A-Z@(]|(?:{{primitive}}|{{typector}}|ref){{wordend}}|{{lower}}\.))'
+    # local, a parameter or a field called buffer, which words scopes. So
+    # it is before a "(", which the formatter takes off a type's name.
+    - match: '\b{{typector}}{{wordend}}(?=\s+(?:[0-9]|@?(?:{{lower}}\.)*[A-Z]|(?:{{primitive}}|{{typector}}|ref){{wordend}}))'
       scope: storage.type.glang
 
   constants:
@@ -360,7 +380,10 @@ contexts:
   words:
     - match: '`use`'
       scope: variable.other.glang
-    - match: '\b{{builtin}}{{wordend}}'
+    # A builtin is a call's head, so an argument follows it, "()" for none.
+    # Anywhere else its word is a name of the program's own. A "{" is not
+    # looked for: after a name it may begin the body of a for.
+    - match: '\b{{builtin}}{{wordend}}(?=\s*(?:[0-9"@`(]|(?:true|false){{wordend}}|(?!{{keyword}}{{wordend}})[A-Za-z]))'
       scope: support.function.builtin.glang
     - match: '(\.)({{lower}}){{wordend}}'
       captures:
