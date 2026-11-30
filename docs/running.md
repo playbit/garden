@@ -195,6 +195,48 @@ A boot with binaries is a test run. On a store with a staged root,
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
 fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary-cache-boot-and-the-way-back).
 
+### Local G source resources
+
+Run `python3 tests/source-resource.py` after `gmake`. It imports the gradient
+shader into a disposable named instance, compares checked slots, edits the
+WGSL, and exports saved revisions after a filesystem pause, resume, remount
+and reboot. It also boots the same disk with a different grant and with the
+grant omitted. The SDK can build a program with no reachable resources in
+either case. `gmake test-mirror-root-macos` exercises host writeback and
+rollback after renaming the locked directory.
+
+On a development boot, include `source=<cell>`, `fs=<cell>` and
+`sourceassets=<File ID>` to grant the source service a working subtree.
+Use the filesystem's assigned `fsids=` range for new files. The mirror
+imports the asset files named in G declarations and writes a pin for each
+selected revision. A resource filename is non-hidden UTF-8 with a suffix
+other than `.g`. Each parent directory must be a G namespace name, starting
+with a lowercase ASCII letter and containing only lowercase letters and
+digits. The mirror accepts up to eight directory levels of at most 64 bytes
+per name. Directories used only for resources count toward the language
+reader's namespace limit. On a case-insensitive host, existing G filenames
+and namespace directories must match the requested spelling. For example,
+`shaders/day.wgsl` is a valid mirror path.
+A successful export installs the resource leaf with its declared spelling.
+The 4 MiB import limit includes the canonical G source with its bound
+resource declarations, each distinct raw file, and their framed paths.
+The source cell checks this size against the staged bytes before it creates
+or replaces any file in the Garden working tree.
+A G source link can point to a regular file inside the resource mirror.
+Import checks the resolved path before committing. Raw resource paths use
+regular files and directories without symlinks.
+Init restores the same grant when the filesystem service restarts while
+the source role is running.
+
+```sh
+_build/garden src import <directory>
+_build/lang assets <directory> <program>
+_build/garden src export <commit> <directory>
+```
+
+The slot listing shows slot number, full definition name, raw SHA-256 and
+byte length. Launch-time slots are the next resource integration step.
+
 ### Share a program between two Gardens
 
 The Home acceptance uses two named development profiles, an isolated AP and

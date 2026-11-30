@@ -567,6 +567,14 @@ $(B)/test-clipboard-port: host/macos/clipboard.swift tests/macos/clipboard-port.
 	@mkdir -p $(B)
 	@swiftc -parse-as-library -warnings-as-errors -import-objc-header cell/clipboard.h $(filter %.swift,$^) -o $@
 
+.PHONY: test-mirror-root-macos
+test-mirror-root-macos: $(B)/test-mirror-root
+	@$(B)/test-mirror-root test-mirror-root
+
+$(B)/test-mirror-root: $(wildcard host/macos/cli/*.swift) tests/macos/mirror-root.swift
+	@mkdir -p $(B)
+	@swiftc -D GARDEN_MIRROR_TEST -warnings-as-errors $^ -o $@
+
 $(B)/paste-shortcut.ok: host/macos/keyboard.swift tests/macos/paste-shortcut.swift
 	@mkdir -p $(B)
 	@swiftc -warnings-as-errors $^ -o $(B)/paste-shortcut

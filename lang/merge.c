@@ -998,7 +998,7 @@ static void conflict_line(
 /* The tree of root read and checked as a commit is, its apps folded into
  * g->apps for the index of the ref it moves to: 0, or the status said. */
 static int tree_checks(struct graph* g, const uint8_t root[32]) {
-    int status = graph_tree_read(g, root, 0);
+    int status = graph_tree_for_commit(g, root);
     return status != 0 ? status : run_tree(g->ck, g->passes, NULL, g->apps);
 }
 

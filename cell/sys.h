@@ -1090,6 +1090,9 @@
 #define SYS_BOOT_FS_MOUNT                                                   \
     20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
         */
+#define SYS_BOOT_SOURCE_ASSETS                                                                    \
+    22 /* sv names the grant root. Init supplies its session and the private channel for renewing \
+          that grant. */
 #define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
 #define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
 #define SYS_BOOT_GPU_CELL   17

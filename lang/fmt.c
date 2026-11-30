@@ -53,6 +53,7 @@
  * break is decided on a flat rendering of what follows it, so the
  * loosest comes first. With no width, f->fit is 0 and none of this runs:
  * the canonical form, which the text hash is over, is unchanged. */
+#include <stdio.h>
 #include <string.h>
 #include "lang/project.h"
 #include "lang/ast.h"
@@ -1103,6 +1104,26 @@ static void fmt_type_def(struct fmt* f, const struct node* d, const char* name, 
     }
 }
 
+static void fmt_resource(struct fmt* f, const struct node* d, const char* name) {
+    put_s(f, "resource ");
+    put_name(f, d->tok, name);
+    put_s(f, " ");
+    put_tok(f, at(f, d->a)->tok);
+    const struct asset_binding* a = &f->u->assets[d->b];
+    if (a->bound) {
+        static const char digits[] = "0123456789abcdef";
+        char              suffix[100];
+        char              hex[65];
+        for (uint32_t i = 0; i < 32; i++) {
+            hex[i * 2] = digits[a->digest[i] >> 4];
+            hex[i * 2 + 1] = digits[a->digest[i] & 15];
+        }
+        hex[64] = 0;
+        snprintf(suffix, sizeof suffix, " = v1 \"%s\" %llu", hex, (unsigned long long)a->length);
+        put_s(f, suffix);
+    }
+}
+
 static void fmt_persist(struct fmt* f, const struct node* d, const char* name) {
     put_s(f, "persist ");
     put_name(f, d->tok, name);
@@ -1270,7 +1291,8 @@ static void fmt_def(struct fmt* f, uint32_t n) {
                 put_s(f, ";");
             }
             break;
-        case N_PERSIST: fmt_persist(f, d, NULL); break;
+        case N_PERSIST:  fmt_persist(f, d, NULL); break;
+        case N_RESOURCE: fmt_resource(f, d, NULL); break;
         default:
             if (f->form == FMT_SHORT)
                 choose_aliases(f, n);
@@ -1424,8 +1446,9 @@ void fmt_shown(struct unit* u, uint32_t def, uint32_t columns) {
 static void head(struct fmt* f, uint32_t n, const char* name) {
     const struct node* d = at(f, n);
     switch (d->kind) {
-        case N_TYPE:    fmt_type_def(f, d, name, 1); break;
-        case N_PERSIST: fmt_persist(f, d, name); break;
+        case N_TYPE:     fmt_type_def(f, d, name, 1); break;
+        case N_PERSIST:  fmt_persist(f, d, name); break;
+        case N_RESOURCE: fmt_resource(f, d, name); break;
         case N_CONST:
             fmt_def_head(f, d, name, 0);
             put_s(f, " =");

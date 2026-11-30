@@ -149,6 +149,10 @@ enum share_result share_walk(
         return ((struct walk*)g->passes)->missing ? SHARE_MISSING : SHARE_ERROR;
     if (graph_read_loaded(g, 0) != 0)
         return SHARE_ERROR;
+    if (g->u.asset_count) {
+        out_put(g->err, "source: sharing needs an asset transfer for this program\n");
+        return SHARE_ERROR;
+    }
     uint32_t d = names_full(g->ck, name);
     return d && g->ck->defs[d].kind == D_FN && run_program(g->ck, g->passes, name, 1, NULL) == 0
              ? SHARE_OK

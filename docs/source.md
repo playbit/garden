@@ -727,9 +727,21 @@ to the port.
   no mechanism of its own: both are loops over section 6's operations,
   the directory read and written by `garden` (host/macos/cli/source.swift)
   by the rules `lang/dir.c` and `lang/mirror.c` follow on the Mac.
-- **What each touches.** A file that does not end in `.g` is not the
-  graph's until G2 brings the `binary` kind: an import skips it, as the
-  compiler does, and an export leaves it where it is. An export writes
+- **What each touches.** Import reads G files plus the relative files named by
+  their resource declarations. The instance binds each named file under the
+  `mirror` session's explicit grant on `main`. Export writes the retained
+  bytes for the selected revision. Each resource path in a revision identifies
+  one digest and length. An edit that needs the same name for a file and a
+  directory is refused before its root is published. Export checks the physical
+  grant root and the pin recorded for it, even if the root now carries an alias. After
+  a filesystem timeout, the next asset operation can renew the same grant
+  through init. The Mac CLI keeps the locked directory descriptor through
+  publication, stale file removal and rollback, including when the directory
+  is renamed during export. Other non-G files remain under the user's
+  control. The standalone `lang graph` mirror requires the instance for
+  resource I/O. [Resource recipe](running.md#local-g-source-resources)
+
+  An export writes
   every namespace's file, removes a `.g` file and a directory left
   empty that the tree has no namespace for, and takes a session too,
   recording the session's base. A namespace that holds nothing and has

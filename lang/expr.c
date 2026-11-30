@@ -292,6 +292,10 @@ static uint32_t check_name(struct checker* ck, uint32_t n, uint32_t expected, st
             }
             return type_of_def(ck, ck->defs[d].owner);
         }
+        if (ck->defs[d].kind == D_RESOURCE) {
+            check_def(ck, d);
+            return ck->defs[d].type;
+        }
         if (ck->defs[d].kind == D_CONST) {
             /* a constant is a value and no place: it has no storage (lang.md 2) */
             if (ck->defs[d].state == DS_CHECKING) {

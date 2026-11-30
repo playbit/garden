@@ -112,6 +112,7 @@ static int64_t       fs_boot(void);
 static int           hex_digit(char c);
 static uint8_t       fs_payload[32];
 static int           fs_pinned;
+static int64_t       source_asset_scope, source_asset_session, source_asset_updates, fs_root;
 static int64_t       fs_number(const char** cursor);
 static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
 static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
@@ -542,6 +543,15 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             build_port = cap;
             memcpy(source_digest, m->path, sizeof source_digest);
             return;
+        case SYS_BOOT_SOURCE_ASSETS: {
+            const char* p = m->path;
+            if (cap || source_asset_scope || m->path[sizeof m->path - 1])
+                fail("invalid source asset grant");
+            source_asset_scope = fs_number(&p);
+            if (*p || source_asset_scope <= 0)
+                fail("sourceassets= needs a positive working-tree File ID");
+            return;
+        }
         case SYS_BOOT_FS_PAYLOAD:
             if (cap || fs_pinned || length(m->path, sizeof m->path) != 64)
                 fail("fspayload=: expected descriptor ID");
@@ -658,6 +668,8 @@ static void roles(void) {
     replicator = role("replicator=");
     gpu_cell = role("gpu=");
     source_cell = role("source=");
+    if (source_asset_scope && (source_cell == NONE || fs == NONE))
+        fail("sourceassets= needs source= and fs=");
     quic = role("quic=");
     quic_client = role("quic_client=");
     home_cell = role("home="); /* a root's too, as root_binaries wrote the words */
@@ -922,6 +934,20 @@ static void start_display(void) {
 static void start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
+    if (source_asset_session) {
+        struct sys_boot_message m = { .kind = SYS_BOOT_SOURCE_ASSETS, .code = source_asset_scope };
+        int64_t                 updates;
+        source_asset_updates = cell_channel_create(
+            1,
+            SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+            SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            &updates);
+        int64_t caps[] = { source_asset_session, updates };
+        if (source_asset_updates < 0 || uncounted(updates) < 0
+            || cell_msg_send(source_end, &m, sizeof m, caps, 2, 0) < 0)
+            fail("source asset grant");
+        source_asset_session = 0;
+    }
     if (build_port) {
         /* Direct boots and root_binaries both start from this private Memory.
          * Send the sole grant before giving the gateway its channel. */
@@ -1289,22 +1315,41 @@ static void connect_home(void) {
 
 /* Introduce an already scoped std.fs.Session. The service receives the
  * Attach on the root. The loader receives just the two session directions. */
-static int64_t fs_payload_boot(int64_t root) {
-    int64_t server, client, child;
-    pair_or_fail(&server, &client);
+static int64_t fs_scoped_session(int64_t root, int64_t scope) {
+    int64_t server, client;
+    int64_t r = pair(&server, &client);
+    if (r < 0)
+        return r;
     struct {
         int64_t rx, tx;
         uint8_t pinned, blob[32], pad[7];
         int64_t scope;
-    } attach = { .pinned = 1 };
-    memcpy(attach.blob, fs_payload, sizeof fs_payload);
+    } attach = { .pinned = scope == 0, .scope = scope };
+    if (!scope)
+        memcpy(attach.blob, fs_payload, sizeof fs_payload);
     int64_t caps[2] = {
         cell_cap_clone(server, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
         cell_cap_clone(server, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
     };
-    if (caps[0] < 0 || caps[1] < 0 || cell_msg_send(root, &attach, sizeof attach, caps, 2, 0) < 0)
-        fail("fs payload session");
+    r = caps[0] < 0 ? caps[0] : caps[1];
+    if (r >= 0)
+        r = cell_msg_send(root, &attach, sizeof attach, caps, 2, SYS_MSG_NOW);
     drop(server);
+    if (r >= 0)
+        return client;
+    if (caps[0] > 0)
+        drop(caps[0]);
+    if (caps[1] > 0)
+        drop(caps[1]);
+    drop(client);
+    return r;
+}
+
+static int64_t fs_payload_boot(int64_t root) {
+    int64_t child, caps[2];
+    int64_t client = fs_scoped_session(root, 0);
+    if (client < 0)
+        fail("fs payload session");
     caps[0] = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     caps[1] = cell_cap_clone(client, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     int64_t boot = boot_channel(&child);
@@ -1339,18 +1384,22 @@ static void wire(void) {
         start_replicator();
     }
     if (fs != NONE) {
-        int64_t root;
-        pair_or_fail(&root, &fs_accept);
+        pair_or_fail(&fs_root, &fs_accept);
         int64_t boot = fs_boot();
         if (boot < 0)
             fail("prepare filesystem boot");
         start_binary(fs, 0, boot);
         fs_started = cell_ticks();
+        if (source_asset_scope) {
+            source_asset_session = fs_scoped_session(fs_root, source_asset_scope);
+            if (source_asset_session < 0)
+                fail("source filesystem session");
+        }
         if (fs_client != NONE) {
             int64_t grant =
                 fs_pinned
-                    ? fs_payload_boot(root)
-                    : cell_cap_clone(root, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+                    ? fs_payload_boot(fs_root)
+                    : cell_cap_clone(fs_root, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
             if (grant < 0)
                 fail("fs root grant");
             start_binary(fs_client, 0, grant);
@@ -2823,6 +2872,8 @@ static void role_ended(int64_t k, int64_t code) {
         to_gpu = 0;
         gpu_cell = NONE;
     } else if (k == source_cell) {
+        drop(source_asset_updates);
+        source_asset_updates = 0;
         source_cell = NONE; /* the gateway hears its EXITED and drops the Channel */
     } else if (k == quic) {
         quic = NONE;
@@ -3022,6 +3073,28 @@ static int64_t try_restart_fs(uint32_t* inc) {
     return restart_slot(&fs_restarting.previous, fs_restarting.boot, fs_restarting.sync, inc);
 }
 
+/* The private endpoint can only renew the source owner's configured grant.
+ * A failed grant delivery leaves the next source operation free to retry. */
+static void renew_source_assets(void) {
+    int64_t session = fs_scoped_session(fs_root, source_asset_scope);
+    if (session < 0) {
+        SAY("init: source filesystem session unavailable\n");
+        return;
+    }
+    if (cell_msg_send(
+            source_asset_updates,
+            &source_asset_scope,
+            sizeof source_asset_scope,
+            &session,
+            1,
+            SYS_MSG_NOW)
+        < 0)
+    {
+        drop(session);
+        SAY("init: source filesystem session delivery refused\n");
+    }
+}
+
 /* A mapping can hold the old slot after the service exits. Give a client time
  * to release it. Exhaustion of all slots leaves the other boot roles running. */
 static void restore_fs(void) {
@@ -3039,6 +3112,8 @@ static void restore_fs(void) {
         if (record_restart(&fs_restarting.previous, k, inc, fs_restarting.owner)) {
             fs = k;
             fs_started = cell_ticks();
+            if (source_asset_updates)
+                renew_source_assets();
         } else {
             /* finish stopped the unwired cell and consumed the owner grant. */
             SAY("init: filesystem unavailable after wiring refusal\n");
@@ -3552,6 +3627,14 @@ void cell_main(const struct sys_boot_info* boot) {
                 fail("a boot message after boot that is not EXITED");
             }
             exited(&m);
+        } else if (
+            e->kind == SYS_EVENT_MESSAGE && source_asset_updates
+            && e->endpoint == (uint64_t)source_asset_updates)
+        {
+            for (uint32_t i = 0; i < e->ncaps; i++)
+                drop((int64_t)e->caps[i]);
+            if (!e->size && !e->ncaps && fs != NONE && !fs_restarting.deadline)
+                renew_source_assets();
         } else if (
             e->kind == SYS_EVENT_MESSAGE && clipboard_admin != 0
             && e->endpoint == (uint64_t)clipboard_admin)

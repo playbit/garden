@@ -36,10 +36,24 @@ struct MirrorSnapshot: Equatable {
     let text: [UInt8]
     let count: Int
 
-    // Read the files and their .base under the caller's directory lock.
-    init(_ dir: String) throws {
+    let device: dev_t
+    let inode: ino_t
+
+    // The import and its writeback must describe the same directory.
+    init(_ dir: String, locked fd: Int32) throws {
+        var locked = stat(), named = stat()
+        guard fstat(fd, &locked) == 0 else { throw Failure("cannot inspect locked mirror directory") }
+        device = locked.st_dev
+        inode = locked.st_ino
+        func checkDirectory() throws {
+            guard stat(dir, &named) == 0, named.st_dev == locked.st_dev, named.st_ino == locked.st_ino else {
+                throw Failure("mirror directory changed during import: " + dir)
+            }
+        }
+        try checkDirectory()
         base = try mirrorBase(dir)
-        (text, count) = try mirrorFiles(dir)
+        (text, count) = try mirrorFiles(dir, fd)
+        try checkDirectory()
     }
 }
 
@@ -99,7 +113,7 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     case "import" where w.count == 1:
         let fd = try lockMirror(w[0], O_SHLOCK)
         defer { close(fd) }
-        return .mirrorImport(dir: w[0], snapshot: try MirrorSnapshot(w[0]))
+        return .mirrorImport(dir: w[0], snapshot: try MirrorSnapshot(w[0], locked: fd))
     case "export" where w.count == 1 || w.count == 2: return .mirrorExport(at: w.count == 2 ? w[0] : "main", dir: w[w.count - 1])
     case "apps" where w.count == 1: return .request(SourceRequest(kind: SOURCE_APPS, at: w[0]))
     default: return nil
@@ -228,6 +242,8 @@ func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot,
     }
 }
 
+enum ExportContents { case mirror, buildSource, installedProgram }
+
 // garden src export [<where>] <directory>: the tree at where, a session, a
 // ref or a commit, written to the directory once the DONE says 0, as
 // lang/mirror.c writes it: the directory made, every file whose bytes are
@@ -237,19 +253,22 @@ func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot,
 // empty, names that begin with "." left alone; then <directory>/.base, the
 // commit, 64 hexadecimal digits and a line feed, zeros for a session on
 // nothing. An export that fails writes nothing.
-func mirrorExport(_ c: Connection, at: String, dir: String, pinned: Bool = false, expected: MirrorSnapshot? = nil,
+func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportContents = .mirror, expected: MirrorSnapshot? = nil,
                   out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     var files: [(path: String, bytes: [UInt8])] = []
-    var seen = Set<String>()
+    var seen = Set<Data>()
     var again: String? = nil
     var commit: [UInt8]? = nil
-    let status = try sourceRequest(c, SourceRequest(kind: pinned ? SOURCE_PIN_TREE : SOURCE_EXPORT, at: at), out: out, err: err,
+    let pinned = contents == .installedProgram
+    let request = SourceRequest(kind: pinned ? SOURCE_PIN_TREE : SOURCE_EXPORT,
+                                flags: contents == .buildSource ? SOURCE_EXPORT_TEXT : 0, at: at)
+    let status = try sourceRequest(c, request, out: out, err: err,
                                    file: { path, bytes in
-                                       if files.last?.path == path { // the next piece of a long file
+                                       if files.last?.path.utf8.elementsEqual(path.utf8) == true { // the next piece of a long file
                                            files[files.count - 1].bytes += bytes
                                            return
                                        }
-                                       if !seen.insert(path).inserted { again = again ?? path }
+                                       if !seen.insert(Data(path.utf8)).inserted { again = again ?? path }
                                        files.append((path, Array(bytes)))
                                    },
                                    base: { commit = $0 })
@@ -261,10 +280,10 @@ func mirrorExport(_ c: Connection, at: String, dir: String, pinned: Bool = false
     }
     let fd = try lockMirror(dir, O_EXLOCK)
     defer { close(fd) }
-    if let expected, try MirrorSnapshot(dir) != expected {
+    if let expected, try MirrorSnapshot(dir, locked: fd) != expected {
         throw Failure("\(dir) changed during import; local files were kept. Retry the import.")
     }
-    let r = try mirrorWrite(dir, files, pinned ? nil : commit)
+    let r = try mirrorWrite(fd, files, pinned ? nil : commit)
     guard !pinned, let b = commit else { return 0 }
     let hash = hashHex(b[0..<32])
     let revision = b.contains { $0 != 0 } ? "the commit \(hash)" : "a session on nothing"
@@ -275,61 +294,71 @@ func mirrorExport(_ c: Connection, at: String, dir: String, pinned: Bool = false
 
 // The files and .base into the directory, as mirrorExport says: how many
 // files were written and how many removed.
-func mirrorWrite(_ dir: String, _ files: [(path: String, bytes: [UInt8])], _ base: [UInt8]?) throws -> (written: Int, removed: Int) {
-    func same(_ path: String, _ bytes: [UInt8]) -> Bool {
-        guard let data = FileManager.default.contents(atPath: path) else { return false }
-        return data.count == bytes.count && [UInt8](data) == bytes
-    }
-    func write(_ path: String, _ bytes: [UInt8]) throws {
-        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o666)
-        if fd < 0 { throw Failure("cannot write \(path)") }
+func mirrorWrite(_ root: Int32, _ files: [(path: String, bytes: [UInt8])], _ base: [UInt8]?) throws -> (written: Int, removed: Int) {
+    let (targets, caseSensitive) = try resourceMirrorTargets(files.map { $0.path }, in: root)
+    let tx = files.contains { !isGSource($0.path) } ? ResourceMirror(root) : nil
+
+    // Plain G mirrors retain their existing link-following write semantics.
+    func write(_ path: String, _ bytes: [UInt8]) throws -> Bool {
+        if let tx { return try tx.write(path, bytes) }
+        if let old = try? mirrorRead(root, path, follow: true), old == bytes { return false }
+        for i in path.utf8.indices where path.utf8[i] == 47 {
+            let parent = String(decoding: path.utf8[..<i], as: UTF8.self)
+            if mkdirat(root, parent, 0o777) != 0 && errno != EEXIST {
+                throw Failure("cannot make the directory " + parent)
+            }
+        }
+        let fd = openat(root, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o666)
+        guard fd >= 0 else { throw Failure("cannot write " + path) }
         let ok = writeAll(fd, bytes, bytes.count)
-        if close(fd) != 0 || !ok { throw Failure("cannot write \(path)") }
+        guard close(fd) == 0, ok else { throw Failure("cannot write " + path) }
+        return true
     }
-    var kept = Set<String>()
-    var written = 0
-    for f in files {
-        let full = dir + "/" + f.path
-        kept.insert(full)
-        if same(full, f.bytes) { continue }
-        // the directories above it, each path up to a "/" after the first byte (lang/mirror.c, parents)
-        let bytes = Array(full.utf8)
-        for (k, b) in bytes.enumerated() where k > 0 && b == 47 {
-            if mkdir(String(decoding: bytes[0..<k], as: UTF8.self), 0o777) != 0 && errno != EEXIST {
-                throw Failure("cannot make the directory of \(full)")
+
+    var dirs = [""]
+    do {
+        var kept = [String: String]()
+        var written = 0
+        for (f, target) in zip(files, targets) {
+            kept[mirrorPathKey(f.path, caseSensitive)] = f.path
+            kept[mirrorPathKey(target, caseSensitive)] = target
+            if try write(target, f.bytes) { written += 1 }
+        }
+        var removed = 0
+        var i = 0
+        while i < dirs.count {
+            let dir = dirs[i]
+            i += 1
+            let components = dir.isEmpty ? [] : try mirrorComponents(dir)
+            try withMirrorDirectory(root, components[...]) { parent in
+                for name in try mirrorNames(parent) {
+                    let path = dir.isEmpty ? name : dir + "/" + name
+                    var sb = stat()
+                    guard fstatat(parent, name, &sb, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+                    if sb.st_mode & S_IFMT == S_IFDIR {
+                        dirs.append(path)
+                    } else if sb.st_mode & S_IFMT == S_IFREG {
+                        if let target = kept[mirrorPathKey(path, caseSensitive)] {
+                            if let tx, !isGSource(target), !path.utf8.elementsEqual(target.utf8) {
+                                try tx.restoreSpelling(path, target)
+                            }
+                        } else if isGSource(name) {
+                            if let tx { try tx.remove(path) }
+                            else if unlinkat(parent, name, 0) != 0 { throw Failure("cannot remove " + path) }
+                            removed += 1
+                        }
+                    }
+                }
             }
         }
-        try write(full, f.bytes)
-        written += 1
+        if let base { _ = try write(".base", Array(hashHex(base[0..<32]).utf8) + [10]) }
+        tx?.commit()
+        for d in dirs.dropFirst().reversed() { pruneMirrorDirectory(root, d) }
+        return (written, removed)
+    } catch {
+        try tx?.rollback()
+        throw error
     }
-    // the sweep (lang/mirror.c, sweep): every directory under dir, breadth
-    // first, links not followed; a ".g" file not written removed
-    var dirs = [dir]
-    var removed = 0
-    var i = 0
-    while i < dirs.count {
-        let d = dirs[i]
-        i += 1
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: d) else { throw Failure("cannot open the directory \(d)") }
-        for name in names where !name.hasPrefix(".") {
-            let path = d + "/" + name
-            var sb = stat()
-            if lstat(path, &sb) != 0 { continue }
-            if sb.st_mode & S_IFMT == S_IFDIR {
-                dirs.append(path)
-            } else if sb.st_mode & S_IFMT == S_IFREG && name.utf8.count > 2 && name.utf8.suffix(2).elementsEqual(".g".utf8) && !kept.contains(path) {
-                if unlink(path) != 0 { throw Failure("cannot remove \(path)") }
-                removed += 1
-            }
-        }
-    }
-    // a directory that is empty now, the deepest first: rmdir refuses one that is not
-    for d in dirs.dropFirst().reversed() { rmdir(d) }
-    if let base {
-        let line = Array(hashHex(base[0..<32]).utf8) + [10]
-        if !same(dir + "/.base", line) { try write(dir + "/.base", line) }
-    }
-    return (written, removed)
 }
 
 // <directory>/.base, as lang/mirror.c's read_base reads it: nil when there
@@ -356,6 +385,256 @@ func lowerWord(_ s: String) -> Bool {
     return !b.isEmpty && b.count <= 64 && b[0] >= 97 && b[0] <= 122 && b.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) }
 }
 
+private func isGSource(_ path: String) -> Bool {
+    path.utf8.suffix(2).elementsEqual(".g".utf8)
+}
+
+private func mirrorPathKey(_ path: String, _ caseSensitive: Bool) -> String {
+    caseSensitive ? path : path.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+}
+
+// Garden paths compare bytes. Refuse an export or import that would assign
+// two Garden files to one spelling on the selected Mac volume.
+private func resourceMirrorTargets(_ paths: [String], in root: Int32) throws -> (paths: [String], caseSensitive: Bool) {
+    let hasResources = paths.contains { !isGSource($0) }
+    let sensitivity = fpathconf(root, _PC_CASE_SENSITIVE)
+    guard sensitivity >= 0 else { throw Failure("cannot determine mirror filename comparison") }
+    let sensitive = sensitivity != 0
+    func physicalPath(_ fd: Int32) throws -> String {
+        var bytes = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(fd, F_GETPATH, &bytes) == 0 else { throw Failure("cannot resolve mirror directory entry") }
+        return String(cString: bytes)
+    }
+    // Namespace directory names and source filenames must round-trip as G.
+    // An explicit symlink has its own spelling, independent of its target.
+    func checkSpelling(_ path: String) throws {
+        guard !sensitive else { return }
+        let parts = try mirrorComponents(path)
+        let names = isGSource(path) ? parts[...] : parts.dropLast()
+        for i in names.indices {
+            let prefix = names[...i].joined(separator: "/")
+            let fd = openat(root, prefix, O_EVTONLY | O_SYMLINK | O_CLOEXEC)
+            if fd < 0 && errno == ENOENT { return }
+            guard fd >= 0 else { throw Failure("cannot inspect mirror spelling: " + prefix) }
+            defer { close(fd) }
+            let actual = try physicalPath(fd).utf8.split(separator: 47).last
+            guard actual?.elementsEqual(names[i].utf8) == true else {
+                throw Failure("existing mirror entry has a different spelling: " + prefix)
+            }
+        }
+    }
+    // Resolve existing G links against the locked directory. New namespace
+    // files may have a missing suffix; only the existing prefix needs resolving.
+    func sourceTarget(_ path: String) throws -> String {
+        let parts = path.utf8.split(separator: 47).map { String(decoding: $0, as: UTF8.self) }
+        for n in (1...parts.count).reversed() {
+            let prefix = parts.prefix(n).joined(separator: "/")
+            let fd = openat(root, prefix, O_EVTONLY | O_CLOEXEC)
+            if fd < 0 && errno == ENOENT { continue }
+            guard fd >= 0 else { throw Failure("cannot resolve G source: " + path) }
+            defer { close(fd) }
+            let base = try physicalPath(root)
+            let parent = base == "/" ? base : base + "/"
+            let resolved = try physicalPath(fd)
+            guard resolved.utf8.starts(with: parent.utf8) else { throw Failure("G source link leaves the resource mirror: " + path) }
+            let relative = String(decoding: resolved.utf8.dropFirst(parent.utf8.count), as: UTF8.self)
+            return ([relative] + parts.dropFirst(n)).joined(separator: "/")
+        }
+        return path
+    }
+    var spellings: [String: Data] = [:]
+    let targets = try paths.map { path in
+        try checkSpelling(path)
+        var target = path
+        if hasResources && isGSource(path) {
+            // G namespace discovery follows links. Use the same physical file
+            // on writeback and keep the link the author placed in the mirror.
+            target = try sourceTarget(path)
+        }
+        let key = mirrorPathKey(target, sensitive)
+        guard key != ".base" else { throw Failure("resource mirror source resolves to .base: " + path) }
+        let bytes = Data(path.utf8)
+        if let prior = spellings.updateValue(bytes, forKey: key), prior != bytes {
+            throw Failure("distinct Garden files share a mirror path on this volume: " + path)
+        }
+        return target
+    }
+    return (targets, sensitive)
+}
+
+// A resolved G symlink can name a hidden file. Each component passed to
+// openat must still name just one physical directory entry.
+private func mirrorComponents(_ path: String) throws -> [String] {
+    let parts = path.utf8.split(separator: 47, omittingEmptySubsequences: false)
+    guard parts.allSatisfy({ !$0.isEmpty && $0.count <= 255 && !$0.contains(0)
+                             && !$0.elementsEqual(".".utf8) && !$0.elementsEqual("..".utf8) }) else {
+        throw Failure("invalid mirror path")
+    }
+    return parts.map { String(decoding: $0, as: UTF8.self) }
+}
+
+private func withMirrorDirectory<T>(_ root: Int32, _ parts: ArraySlice<String>, created: ((String) -> Void)? = nil,
+                                    body: (Int32) throws -> T) throws -> T {
+    var parent = fcntl(root, F_DUPFD_CLOEXEC, 0)
+    guard parent >= 0 else { throw Failure("cannot open mirror directory") }
+    defer { close(parent) }
+    for i in parts.indices {
+        let part = parts[i]
+        if let created {
+            if mkdirat(parent, part, 0o777) == 0 { created(parts[...i].joined(separator: "/")) }
+            else if errno != EEXIST { throw Failure("cannot make mirror directory " + part) }
+        }
+        let child = openat(parent, part, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC)
+        guard child >= 0 else { throw Failure("cannot open asset directory " + part) }
+        close(parent)
+        parent = child
+    }
+    return try body(parent)
+}
+
+private func withMirrorParent<T>(_ root: Int32, _ path: String, created: ((String) -> Void)? = nil,
+                                 body: (Int32, String) throws -> T) throws -> T {
+    let parts = try mirrorComponents(path)
+    return try withMirrorDirectory(root, parts.dropLast(), created: created) { try body($0, parts.last!) }
+}
+
+private func mirrorNames(_ parent: Int32) throws -> [String] {
+    // readdir owns its fd and offset. Finish enumeration before renaming entries.
+    let fd = openat(parent, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC)
+    guard fd >= 0 else { throw Failure("cannot open mirror directory") }
+    guard let stream = fdopendir(fd) else { close(fd); throw Failure("cannot read mirror directory") }
+    defer { closedir(stream) }
+    var names = [String]()
+    while true {
+        errno = 0
+        guard let entry = readdir(stream) else {
+            guard errno == 0 else { throw Failure("cannot read mirror directory") }
+            return names
+        }
+        let bytes = withUnsafeBytes(of: &entry.pointee.d_name) { Array($0.prefix(Int(entry.pointee.d_namlen))) }
+        if bytes.first != 46, let name = String(bytes: bytes, encoding: .utf8) { names.append(name) }
+    }
+}
+
+private func pruneMirrorDirectory(_ root: Int32, _ path: String) {
+    _ = try? withMirrorParent(root, path) { parent, name in unlinkat(parent, name, AT_REMOVEDIR) }
+}
+
+private func mirrorRead(_ parent: Int32, _ path: String, follow: Bool = false) throws -> [UInt8] {
+    let fd = openat(parent, path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW))
+    guard fd >= 0 else { throw Failure("cannot open mirror file " + path) }
+    defer { close(fd) }
+    var sb = stat()
+    guard fstat(fd, &sb) == 0, sb.st_mode & S_IFMT == S_IFREG, sb.st_size <= SOURCE_IMPORT_MAX else {
+        throw Failure("invalid or oversized mirror file " + path)
+    }
+    var data = [UInt8](), buf = [UInt8](repeating: 0, count: 65536)
+    while true {
+        let n = read(fd, &buf, buf.count)
+        if n < 0 && errno == EINTR { continue }
+        if n == 0 { return data }
+        guard n > 0, data.count <= SOURCE_IMPORT_MAX - n else { throw Failure("cannot read mirror file " + path) }
+        data += buf.prefix(n)
+    }
+}
+
+// A resource export updates source, raw files and .base as one CLI operation.
+// Each replacement keeps the original inode beside it until the entire export
+// succeeds. This also preserves permissions on rollback and on a stale .g file.
+private final class ResourceMirror {
+    let root: Int32
+    init(_ root: Int32) { self.root = root }
+
+    private enum Change { case added, replaced, removed, renamed }
+    private var changes: [(path: String, temp: String, kind: Change)] = []
+    private var createdDirs = [String]()
+
+    func write(_ path: String, _ bytes: [UInt8]) throws -> Bool {
+        return try withMirrorParent(root, path, created: { self.createdDirs.append($0) }) { parent, name in
+            if let old = try? mirrorRead(parent, name), old == bytes { return false }
+            var sb = stat()
+            let exists = fstatat(parent, name, &sb, AT_SYMLINK_NOFOLLOW) == 0
+            if exists {
+                guard sb.st_mode & S_IFMT == S_IFREG else { throw Failure("mirror path is not a regular file: " + path) }
+            } else if errno != ENOENT { throw Failure("cannot inspect mirror file " + path) }
+            let temp = ".garden-" + UUID().uuidString
+            let fd = openat(parent, temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, exists ? 0o600 : 0o666)
+            guard fd >= 0 else { throw Failure("cannot stage mirror file " + path) }
+            var installed = false
+            defer { if !installed { unlinkat(parent, temp, 0) } }
+            var ok = writeAll(fd, bytes, bytes.count)
+            if ok && exists {
+                let old = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+                if old < 0 { ok = false }
+                else {
+                    var oldStat = stat(), newStat = stat()
+                    ok = fstat(old, &oldStat) == 0 && fstat(fd, &newStat) == 0
+                         && oldStat.st_ino == sb.st_ino && oldStat.st_dev == sb.st_dev
+                    if ok && (newStat.st_uid != sb.st_uid || newStat.st_gid != sb.st_gid) {
+                        ok = fchown(fd, sb.st_uid, sb.st_gid) == 0
+                    }
+                    ok = ok && fcopyfile(old, fd, nil, copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR)) == 0
+                            && fchmod(fd, sb.st_mode & 0o777) == 0
+                    close(old)
+                }
+            }
+            guard close(fd) == 0, ok else { throw Failure("cannot stage mirror contents or permissions: " + path) }
+            let flags = UInt32(exists ? RENAME_SWAP : RENAME_EXCL)
+            guard renameatx_np(parent, temp, parent, name, flags) == 0 else { throw Failure("cannot install mirror file " + path) }
+            installed = true
+            changes.append((path, temp, exists ? .replaced : .added))
+            return true
+        }
+    }
+
+    func restoreSpelling(_ path: String, _ target: String) throws {
+        try withMirrorParent(root, path) { parent, name in
+            // The enumerated entry and the requested raw name must be the same file
+            // in this directory before applying a case-only rename.
+            let bytes = target.utf8.split(separator: 47).last!
+            let leaf = String(decoding: bytes, as: UTF8.self)
+            var old = stat(), desired = stat()
+            guard fstatat(parent, name, &old, AT_SYMLINK_NOFOLLOW) == 0,
+                  fstatat(parent, leaf, &desired, AT_SYMLINK_NOFOLLOW) == 0,
+                  old.st_dev == desired.st_dev, old.st_ino == desired.st_ino,
+                  renameat(parent, name, parent, leaf) == 0 else {
+                throw Failure("cannot restore the mirror spelling of " + target)
+            }
+            changes.append((path, leaf, .renamed))
+        }
+    }
+
+    func remove(_ path: String) throws {
+        try withMirrorParent(root, path) { parent, name in
+            let temp = ".garden-" + UUID().uuidString
+            guard renameatx_np(parent, name, parent, temp, UInt32(RENAME_EXCL)) == 0 else {
+                throw Failure("cannot remove obsolete source file " + path)
+            }
+            changes.append((path, temp, .removed))
+        }
+    }
+
+    func rollback() throws {
+        for c in changes.reversed() {
+            try withMirrorParent(root, c.path) { parent, name in
+                let result = c.kind == .added ? unlinkat(parent, name, 0)
+                           : renameat(parent, c.temp, parent, name)
+                guard result == 0 else { throw Failure("cannot restore mirror file " + c.path + " (backup " + c.temp + ")") }
+            }
+        }
+        for d in createdDirs.reversed() { pruneMirrorDirectory(root, d) }
+    }
+
+    func commit() {
+        for c in changes where c.kind == .replaced || c.kind == .removed {
+            let removed = try? withMirrorParent(root, c.path) { parent, _ in unlinkat(parent, c.temp, 0) }
+            if removed != 0 {
+                FileHandle.standardError.write(Data(("garden: export completed; could not remove backup beside " + c.path + ": " + c.temp + "\n").utf8))
+            }
+        }
+    }
+}
+
 // The directory's files as lang/dir.c reads a tree (tree_load and
 // tree_entry): breadth first, a directory's entries in the order of their
 // bytes; a name that begins with "." skipped, file or directory; links
@@ -366,7 +645,7 @@ func lowerWord(_ s: String) -> Bool {
 // skipped, and one that does refused when it is a link to nothing or not
 // a regular file. The source cell holds each file's namespace to the same
 // as it reads the text.
-func mirrorFiles(_ dir: String) throws -> (text: [UInt8], count: Int) {
+func mirrorFiles(_ dir: String, _ rootFD: Int32) throws -> (text: [UInt8], count: Int) {
     var found: [(path: String, size: Int)] = []
     var queue: [(rel: String, depth: Int)] = [("", 0)] // depth: of the namespace the directory is, the root's 0
     var i = 0
@@ -375,12 +654,12 @@ func mirrorFiles(_ dir: String) throws -> (text: [UInt8], count: Int) {
         i += 1
         let full = rel.isEmpty ? dir : dir + "/" + rel
         guard let all = try? FileManager.default.contentsOfDirectory(atPath: full) else { throw Failure("cannot open the directory \(full)") }
-        let names = all.filter { !$0.hasPrefix(".") }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let names = all.filter { $0.utf8.first != 46 }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
         if names.count > 4096 { throw Failure("\(full): more than 4096 entries") }
         for name in names {
             let path = full + "/" + name
             let relPath = rel.isEmpty ? name : rel + "/" + name
-            let named = name.utf8.count >= 3 && name.utf8.suffix(2).elementsEqual(".g".utf8)
+            let named = isGSource(name)
             var sb = stat()
             if stat(path, &sb) != 0 {
                 if !named { continue } // a link to nothing that is no namespace's
@@ -416,5 +695,29 @@ func mirrorFiles(_ dir: String) throws -> (text: [UInt8], count: Int) {
         text += [UInt8](repeating: 0, count: (8 - (p.count + data.count) % 8) % 8)
         if text.count > SOURCE_IMPORT_MAX { throw tooLarge(text.count) } // a file that grew since its stat
     }
-    return (text, found.count)
+    // The language frontend discovers declarations, including contextual
+    // identifiers and strings with escapes. Transfer only their asset paths.
+    if Data(text).range(of: Data("resource".utf8)) == nil { return (text, found.count) }
+    let root = URL(fileURLWithPath: dir).standardizedFileURL.path
+    let hexPaths = try commandLines(bundle + "/Contents/MacOS/lang", ["assets",root], in:root,said:"lang assets")
+    var owned = Set<Data>()
+    var resourceNames = [String]()
+    for hex in hexPaths {
+        let h = Array(hex.utf8)
+        var path = [UInt8]()
+        guard h.count % 2 == 0 else { throw Failure("invalid asset path from lang") }
+        for i in stride(from:0,to:h.count,by:2) {
+            guard let b = UInt8(String(decoding:h[i..<i+2],as:UTF8.self),radix:16) else { throw Failure("invalid asset path from lang") }
+            path.append(b)
+        }
+        guard let name = sourceFilePath(path[...],asset:true) else { throw Failure("unsupported mirror asset path") }
+        if !owned.insert(Data(path)).inserted { continue }
+        resourceNames.append(name)
+        let data = try withMirrorParent(rootFD, name) { try mirrorRead($0, $1) }
+        guard text.count + entry(path.count,data.count) <= SOURCE_IMPORT_MAX else { throw tooLarge(text.count + entry(path.count,data.count)) }
+        text += le32(UInt32(path.count) | 0x8000_0000) + le32(UInt32(data.count)) + path + data
+        text += [UInt8](repeating:0,count:(8-(path.count+data.count)%8)%8)
+    }
+    _ = try resourceMirrorTargets(found.map { $0.path } + resourceNames, in: rootFD)
+    return (text, found.count + owned.count)
 }

@@ -707,6 +707,17 @@ change independently of this canonical descriptor in a later version.
 The empty, three-byte, timestamp-only change and multi-block
 [fixtures](../tests/blob-v1.json) give the complete descriptors and IDs.
 
+### Retained source resources
+
+A read session can retain the verified descriptor it selected. In the
+filesystem cell's private records the key is SHA-256 of the following
+72 bytes in order: ASCII `GRDNAPK1`, 16-byte filesystem ID, grant root
+File ID and selected File ID (each little-endian i64), and 32-byte descriptor
+ID. The value is the eight bytes `GRDNAPN1`. Reopening that pin requires
+the same live physical grant root. The root may carry an alias to a different
+file or a dangling alias. The descriptor and raw bytes are verified on retrieval.
+The append-only blob store keeps retained revisions across namespace edits.
+
 ## Local file publications
 
 In init's plain KV root 0 the ten ASCII bytes `fs.mount.1` name a 16-byte
@@ -1282,6 +1293,7 @@ Root 1, a plain map:
 
 | key | value |
 |---|---|
+| `A`, grant root File ID (8 bytes), filesystem ID (16), SHA-256 of logical path (32), raw SHA-256 (32), byte length (8) | selected File ID (8) and immutable descriptor ID (32). Integers are little-endian. The local mirror session publishes this row with its working-tree update. |
 | `0x73` (`s`) and a session's name | the session entry below |
 | `0x63` (`c`), a merge session's name, a zero byte, and SHA-256 of the conflict's subject byte and its full name, 32 bytes | the conflict entry below |
 | `0x61` (`a`), a ref's name and a zero byte | the ref's app index header below |
@@ -1323,6 +1335,13 @@ whose bytes are not exactly one of the kinds below, with a count out of
 range, a name of no bytes or bytes after its end. A layout that changes
 takes a new kind byte. All integers are little-endian, but the replica
 id in a ref's key.
+
+**Resource definition v1.** Canonical text stores
+`resource NAME "path" = v1 "<raw-sha256>" <length>`, with 64 lowercase
+hex digits and a decimal byte length. The definition and its callers bind
+the raw bytes. File IDs, timestamps, descriptor IDs and filesystem grants
+are private to the working tree. Earlier definition encodings retain their
+original identities.
 
 **Source references.** New namespace definition entries contain a source
 hash. Kind 4 is a group of one or more definitions. Its body starts with a

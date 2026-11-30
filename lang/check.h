@@ -112,7 +112,7 @@ struct type {
 
 /* ---- definitions and scopes (lang/names.c) ---------------------------- */
 
-enum def_kind { D_NONE, D_TYPE, D_FN, D_GLOBAL, D_PERSIST, D_CONST, D_VARIANT };
+enum def_kind { D_NONE, D_TYPE, D_FN, D_GLOBAL, D_PERSIST, D_CONST, D_VARIANT, D_RESOURCE };
 enum def_state { DS_NEW, DS_CHECKING, DS_DONE };
 
 struct def {

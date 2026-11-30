@@ -390,7 +390,12 @@ void check_def(struct checker* ck, uint32_t d) {
         case D_GLOBAL:  check_global(ck, d); break;
         case D_PERSIST: check_persist(ck, d); break;
         case D_CONST:   check_const(ck, d); break;
-        case D_FN:      {
+        case D_RESOURCE:
+            def->type = type_new(ck, TY_SLICE, TY_BYTE, 0);
+            if (!ck->u->assets[ck->u->nodes[def->node].b].bound)
+                check_error(ck, 7, "Unresolved", "asset needs a bound file revision");
+            break;
+        case D_FN: {
             /* Decision: a function with type variables or block parameters
              * is checked once per use, as an instance, so one never called
              * is not checked; a function without a body is a declaration,

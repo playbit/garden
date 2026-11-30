@@ -237,6 +237,12 @@ fn twice x T -> T = x + x
 fn each n int, body (fn int) = { for i in 0..n { body i } }
 ```
 
+- **Resource.** `resource GRADIENT "shaders/day.wgsl"` declares a read-only
+  `slice byte`. The path is relative to the working tree's filesystem grant.
+  The source service binds the raw SHA-256 and length of that revision.
+  `resource` remains available as a local or field name. Checking and hashing
+  a stored declaration use its binding. Executable resource slots are planned
+  in [the filesystem plan](file_system_plan.md#g-resource-integration).
 - **Function.** `fn f p T, q U -> R = expr`. Commas separate parameters and
   result types. Omit `->` for no result. A function declaration may omit its
   body. Reaching an undefined function during emission is `E032`. A program
@@ -1430,6 +1436,7 @@ In the graph it also preserves the bound source hash and tree root.
 | Named type | Underlying structure. Distinct names with identical structure can share a code hash. |
 | `prog T`, `prog f` | Type kind alone for `prog T`. The expression `prog f` includes the referenced program instance. |
 | Constant | Its type and folded value. Record constants use field order and referenced program instances. Counts use their numeric value. |
+| Resource | Kind 10, raw SHA-256 (32 bytes), and byte length (little-endian u64). The logical path belongs to the text hash. |
 | Function | Bare name and body, including the placement of runtime checks. A template has no standalone code hash (`-`). |
 | Global, persistent root | Full name and type, plus a global’s initializer or the root’s storage namespace and schema hash. The latter includes field and variant names, excluding the type’s own name. |
 | Number with a unit | Its type and folded value, so `5ms` and `5000us` are one code. A non-negative `int` hashes as the integer literal of that value. |

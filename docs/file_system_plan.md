@@ -16,7 +16,7 @@ logical API and protocol types; client programs hold granted endpoints.
 `sys.fs` owns both the file namespace and immutable blob access in the
 guest. Source owns G dependencies. Init owns executable and asset setup at
 start. The first consumer that needs blob access independent of names is
-the proposed G `resource` declaration.
+the G `resource` declaration.
 Use init's existing service pattern to give the cell one private storage
 grant and to connect clients to it. Introduce the `fs` boot role when the
 first G client uses it. A root that omits the role can still boot.
@@ -226,17 +226,13 @@ mapping work. The local shader can run before global blob hosting.
 [Resource declaration](file_system.md#g-source-assets-and-resource) ·
 [Current WGSL fixture](../src/tests/gpugradient.g) · [G build path](source-build.md)
 
-1. **Bind and edit.** Parse `resource NAME "path"` as a top-level
-   declaration and type reachable declarations as `slice byte`. Check
-   that `resource` still works as a local name in
-   [the canvas test](../src/tests/canvas.g) and as a field name in
-   [the scene protocol](../src/std/scene.g).
-   Have the source cell resolve a relative asset name against the supplied
-   working-tree grant, pin the selected blob, and bind the raw digest and
-   length into the canonical definition. Version the source representation
-   before persisting it. Teach the Mac mirror to import and export the
-   actual asset bytes and preserve unrelated files. Keep host paths out
-   of the compiler worker. [Mirror contract](source.md#7-the-mirror)
+1. **Bind and edit (implemented).** The source cell binds
+   `resource NAME "path"` under the mirror's working-tree grant. The v1
+   definition records the raw SHA-256 and length. The [guest
+   test](running.md#local-g-source-resources) imports two revisions of the
+   gradient shader, checks its slot manifest and exports each revision
+   after remount. The fixture also uses `resource` as a local and a field.
+   [Mirror contract](source.md#7-the-mirror)
 2. **Build and start.** Emit a bounded, deterministic slot layout for
    reachable assets. Specify how the verified program binding covers slot
    order, digest and length on SDK and in-instance builds, binary cache

@@ -160,7 +160,7 @@ fetch by ID and verify the whole body after the publisher stops.
 
 ### G source assets and `resource`
 
-The proposed G declaration `resource GRADIENT "shaders/day.wgsl"` binds
+The G declaration `resource GRADIENT "shaders/day.wgsl"` binds
 `GRADIENT` to the exact saved WGSL bytes. At launch the loader maps those
 bytes as a read-only `slice byte` for the lifetime of the cell. The program
 can pass that slice to `createshadermodule`. A PNG supplies its encoded
@@ -190,7 +190,12 @@ The logical name is visible in shared source. Keep private file references,
 filesystem keys and local provenance out of the public closure.
 [Source identity](source.md#sharing-source-by-hash) · [Source mirror](source.md#7-the-mirror)
 
-**Binding and launch.** The source cell discovers reachable declarations,
+**Local binding.** The instance source service binds and exports resources in
+the `mirror` working tree. The source graph retains the raw byte identity.
+Its private working-tree record locates the filesystem pin across reboot.
+[Run the local WGSL example](running.md#local-g-source-resources)
+
+**Planned launch path.** The source cell discovers reachable declarations,
 includes their byte identities in the program's dependency closure and
 emits asset slots in the compiled program. Init verifies that the slot
 manifest belongs to the program being started. Before G initializers run,

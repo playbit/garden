@@ -67,6 +67,13 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+#if GARDEN_MIRROR_TEST
+if CommandLine.arguments.dropFirst() == ["test-mirror-root"] {
+    do { try testMirrorRoot(); exit(0) }
+    catch { fail(String(describing: error)) }
+}
+#endif
+
 // Everything garden works on is the repository's: the kernel and the binaries
 // it boots, the share, and the instances' files under _build. A Garden.app
 // that runs by itself has no repository and what it boots within it

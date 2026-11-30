@@ -448,6 +448,11 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   let grant = tree.nodes[scope].id
   let closing = q.op == fs.CLOSE
   if closing && q.mode != 0 && q.mode != fs.SYNC && q.mode != fs.DISCARD then return fs.Reply { status = fs.Invalid }
+  if q.op == fs.GRANT_INFO || q.op == fs.RETAINED_MAP then {
+    if tree.access 0 scope != fs.Ok then return fs.Reply { status = fs.Denied }
+    if q.op == fs.GRANT_INFO then return fs.Reply { info = fs.FileInfo { filesystem = filesystem, file = grant } }
+    return assets.mappin grant q
+  }
   if q.op == fs.RECOVER then {
     let saved = receipt grant q.request
     if saved == 0 then return fs.Reply { status = fs.Missing }
@@ -483,6 +488,14 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   let selection = selected f
   let info = selection.info
   if q.op == fs.INFO then return fs.Reply { status = selection.status, info = info }
+  if q.op == fs.RETAIN then {
+    if f.mode != fs.READ then return fs.Reply { status = fs.Denied }
+    let access = current scope f false
+    if access != fs.Ok then return fs.Reply { status = access }
+    if selection.status != fs.Ok then return fs.Reply { status = selection.status }
+    if !fs.hasblob info then return fs.Reply { status = fs.Missing }
+    return fs.Reply { status = assets.retain grant info, info = info }
+  }
   if closing then {
     if f.mode == fs.READ && q.mode != 0 then return fs.Reply { status = fs.Invalid }
     if f.mode == fs.READ || q.mode == fs.DISCARD then {

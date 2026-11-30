@@ -374,6 +374,10 @@ static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
     char     name[40];
     if (tok_kind(em, tok) == T_UPPER) {
         uint32_t d = names_lookup(em->ck, tok);
+        if (d && em->ck->defs[d].kind == D_RESOURCE) {
+            snprintf(out, CX_MAX, "g_asset_%u", at(em, em->ck->defs[d].node)->b);
+            return;
+        }
         if (d != 0 && em->ck->defs[d].kind == D_CONST) {
             xconst(em, d, out);
             return;

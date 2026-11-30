@@ -82,6 +82,34 @@ static struct hasher* emit_hasher(struct emitter* em) {
                                    + EMIT_FRAME_MAX);
 }
 
+/* Checked reachable asset slots in bytewise definition-name order. The
+ * compiler and loader can use this fixture without opening any author path. */
+int asset_manifest(struct checker* ck, struct out* out) {
+    uint32_t slots[RESOURCES_MAX], count = 0;
+    char     name[DEF_STR_MAX], prior[DEF_STR_MAX];
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t d = ck->prog[i];
+        if (ck->defs[d].kind != D_RESOURCE)
+            continue;
+        def_str(ck, d, name);
+        uint32_t j = count++;
+        while (j && strcmp(name, def_str(ck, slots[j - 1], prior)) < 0) {
+            slots[j] = slots[j - 1];
+            j--;
+        }
+        slots[j] = d;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        const struct node*          n = &ck->u->nodes[ck->defs[slots[i]].node];
+        const struct asset_binding* a = &ck->u->assets[n->b];
+        out_printf(out, "%u %s ", i, def_str(ck, slots[i], name));
+        for (uint32_t j = 0; j < sizeof a->digest; j++)
+            out_printf(out, "%02x", a->digest[j]);
+        out_printf(out, " %llu\n", (unsigned long long)a->length);
+    }
+    return 0;
+}
+
 /* ---- runs ----------------------------------------------------------------- */
 
 /* The roots of the program: the definition named, or every definition of

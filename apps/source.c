@@ -858,6 +858,7 @@ static int request_fields(const struct source_request* q) {
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
         : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE | SOURCE_CHUNK
+        : q->kind == SOURCE_EXPORT                       ? SOURCE_EXPORT_TEXT
         : q->kind == SOURCE_COMMIT                       ? SOURCE_IF_ROOT
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
@@ -882,6 +883,9 @@ static int request_fields(const struct source_request* q) {
         && (has_other || (u & F_AUTHOR) != 0 || q->other[0] == 0);
 }
 
+static int export_file(void* arg, const char* path, const char* bytes, uint32_t len);
+#include "apps/source_assets.h"
+
 /* IMPORT's loader: the files of the text (struct source_file each, then
  * the path, the bytes and zeros to 8) made a unit's, each namespace by
  * its path as lang/dir.c makes one of a directory's: a directory is a
@@ -893,6 +897,7 @@ struct files {
 };
 
 static int files_load(struct unit* u, void* arg) {
+    importing_mirror = 1;
     const struct files* f = arg;
     uint32_t            off = 0;
     tree_begin(u);
@@ -904,19 +909,36 @@ static int files_load(struct unit* u, void* arg) {
         }
         memcpy(&h, f->at + off, sizeof h);
         off += sizeof h;
-        if (h.path_len == 0 || h.path_len > SOURCE_PATH_MAX || h.path_len > f->len - off
-            || h.len > f->len - off - h.path_len)
+        int asset = (h.path_len & SOURCE_FILE_ASSET) != 0;
+        h.path_len &= ~SOURCE_FILE_ASSET;
+        if (h.path_len == 0 || h.path_len > (asset ? ASSET_PATH_MAX : SOURCE_PATH_MAX)
+            || h.path_len > f->len - off || h.len > f->len - off - h.path_len)
         {
             out_put(u->err, "lang: the import's files are not a struct source_file each\n");
             return 0;
         }
-        char path[SOURCE_PATH_MAX + 1];
+        char path[ASSET_PATH_MAX + 1];
         memcpy(path, f->at + off, h.path_len);
         path[h.path_len] = 0;
         const char* bytes = (const char*)f->at + off + h.path_len;
         off += (h.path_len + h.len + 7u) & ~7u;
         if (off > f->len) {
             off = f->len;
+        }
+        if (asset) {
+            if (import_asset_count == RESOURCES_MAX || memchr(path, 0, h.path_len))
+                return 0;
+            for (uint32_t i = 0; i < import_asset_count; i++)
+                if (import_assets[i].path_len == h.path_len
+                    && !memcmp(import_assets[i].path, path, h.path_len))
+                    return 0;
+            import_assets[import_asset_count++] = (struct imported_asset){
+                .path = (const uint8_t*)bytes - h.path_len,
+                .path_len = h.path_len,
+                .bytes = (const uint8_t*)bytes,
+                .size = h.len
+            };
+            continue;
         }
         uint32_t ns = NS_ROOT;
         uint32_t start = 0;
@@ -970,7 +992,6 @@ static int files_load(struct unit* u, void* arg) {
 /* EXPORT's files: FILE records, a file longer than one in several of its
  * path. */
 static int export_file(void* arg, const char* path, const char* bytes, uint32_t len) {
-    (void)arg;
     uint32_t path_len = (uint32_t)strlen(path);
     uint32_t head = (uint32_t)sizeof(struct source_file) + path_len;
     uint32_t done = 0;
@@ -978,7 +999,7 @@ static int export_file(void* arg, const char* path, const char* bytes, uint32_t 
         record_open(AGENT_SOURCE_FILE, head + (len - done != 0 ? 1u : 0u));
         uint32_t           room = SOURCE_REPLY_SIZE - answered - head;
         uint32_t           n = len - done < room ? len - done : room;
-        struct source_file h = { .path_len = path_len, .len = n };
+        struct source_file h = { .path_len = path_len | (arg ? SOURCE_FILE_ASSET : 0), .len = n };
         record_grow(&h, sizeof h);
         record_grow(path, path_len);
         record_grow(bytes + done, n);
@@ -1242,8 +1263,14 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_LOG:       return graph_log(g, q->where);
         case SOURCE_DIFF:      return graph_diff(g, q->where, q->other);
         case SOURCE_EXPORT:    {
-            uint8_t base[32];
-            int     status = graph_export(g, q->where, export_file, NULL, base);
+            uint8_t                base[32];
+            enum graph_export_kind kind =
+                q->flags & SOURCE_EXPORT_TEXT ? GRAPH_EXPORT_SOURCE : GRAPH_EXPORT_MIRROR;
+            int status = graph_export(g, q->where, kind, export_file, NULL, base);
+            if (!status && kind == GRAPH_EXPORT_MIRROR && !export_assets()) {
+                out_put(&sink_err, "source: missing or conflicting retained asset for export\n");
+                return 2;
+            }
             if (status == 0) {
                 record_open(AGENT_SOURCE_BASE, sizeof base);
                 record_grow(base, sizeof base);
@@ -1273,10 +1300,16 @@ static int64_t run(const struct source_request* q) {
 static void serve(const struct source_request* q) {
     serving = 1;
     graph.now_ms = kvt_now_ms(cell_time());
+    importing_mirror = 0;
+    import_asset_count = 0;
+    pending_count = 0;
+    graph.bind_asset = bind_file;
     struct kv_stat before;
     kv_stat(graph.s, &before);
     int64_t status = request_fields(q) ? run(q) : SYS_E_INVALID;
-    int     settled = store_settle(&before);
+    graph.publish_import_assets = NULL;
+    graph.save_assets = NULL;
+    int settled = store_settle(&before);
     if (status >= 0 && settled != 0 && status != 2) {
         status = settled;
     }
@@ -1326,7 +1359,7 @@ static void wait_taken(void) {
             cell_event_done();
             continue;
         }
-        if (compiler_event(e) || ap_event(e)) {
+        if (asset_event(e) || compiler_event(e) || ap_event(e)) {
             cell_event_done();
             continue;
         }
@@ -1406,7 +1439,7 @@ void cell_main(const struct sys_boot_info* boot) {
             }
             e = cell_event_wait();
         }
-        if (compiler_event(e) || ap_event(e)) {
+        if (asset_event(e) || compiler_event(e) || ap_event(e)) {
             cell_event_done();
             continue;
         }
@@ -1418,6 +1451,20 @@ void cell_main(const struct sys_boot_info* boot) {
         }
         if (peer_port && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)peer_port) {
             defer_peer(e);
+            cell_event_done();
+            continue;
+        }
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway
+            && e->size == sizeof(struct sys_boot_message) && e->ncaps == 2)
+        {
+            struct sys_boot_message m;
+            memcpy(&m, e->payload, sizeof m);
+            if (m.kind != SYS_BOOT_SOURCE_ASSETS || m.code <= 0 || asset_scope)
+                fail("unexpected source asset grant");
+            asset_scope = m.code;
+            asset_session = (int64_t)e->caps[0];
+            asset_updates = (int64_t)e->caps[1];
+            cell_msg_recv(asset_updates, 1);
             cell_event_done();
             continue;
         }

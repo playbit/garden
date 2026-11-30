@@ -841,11 +841,14 @@ none, whatever the Finder shows for it.
   its path whole.
 - **A program is built from the instance's source graph** (docs/m6.md
   7). `garden_build rsms.pong.main`, for example, writes
-  the tree at `main`'s head with the mirror's export (docs/source.md 7)
-  into a new directory, which takes the place of `<profile>/src` whole,
+  the G source files at `main`'s head into a new directory, which takes
+  the place of `<profile>/src` whole,
   so that no link a person put in the last one is written through, and
   runs the SDK's `build-app.sh` on it, which writes the binary into
-  `<profile>/_build/programs/rsms/pong.g.bin`. System cells and tests keep their
+  `<profile>/_build/programs/rsms/pong.g.bin`. Builds at a ref, session
+  or commit read only G source, so an unrelated resource needs no
+  filesystem grant. A reachable resource requires loader
+  support for read-only slots. System cells and tests keep their
   paths under `_build/apps` and `_build/tests`. A typical build takes about a third of a
   second on an M5 Max, the export of every file some 35 ms of it. Two builds never
   share the directory: each takes its lock (`src.lock`) for the export

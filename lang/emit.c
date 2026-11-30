@@ -1799,6 +1799,14 @@ uint32_t emit(
     struct hasher*  hs,
     const char*     path,
     struct out*     out) {
+    if (out) {
+        for (uint32_t i = 0; i < ck->prog_count; i++) {
+            if (ck->defs[ck->prog[i]].kind == D_RESOURCE) {
+                out_put(ck->u->err, "lang: build needs loader support for read-only asset slots\n");
+                return 1;
+            }
+        }
+    }
     uint32_t errors = ck->errors;
     char*    mem = (char*)(em + 1);
     memset(em, 0, sizeof *em);

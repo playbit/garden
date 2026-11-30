@@ -13,7 +13,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#include "lang/ast.h"
+#include "lang/check.h"
 
 struct parser {
     struct unit* u;
@@ -1776,7 +1776,10 @@ static uint32_t parse_block(struct parser* p) {
 
 /* ---- the unit --------------------------------------------------------- */
 
-static int starts_def(uint8_t k) {
+static int starts_def(const struct parser* p, uint32_t pos) {
+    uint8_t k = kind_at(p, pos);
+    if (tok_is_word(p, pos, "resource"))
+        return 1;
     return k == T_FN || k == T_TYPE || k == T_GLOBAL || k == T_PERSIST || k == T_CONST
         || k == T_RAW;
 }
@@ -1806,6 +1809,109 @@ static void take_run(struct parser* p, uint32_t end) {
     }
 }
 
+/* Accept UTF-8 encodings of Unicode scalar values. A G string may hold
+ * arbitrary bytes; filesystem names require valid UTF-8. */
+static int asset_utf8(const uint8_t* text, uint32_t len) {
+    uint32_t i = 0;
+    while (i < len) {
+        uint8_t first = text[i++];
+        if (first < 0x80)
+            continue;
+        uint32_t count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+        if (first < 0xc2 || first > 0xf4 || count > len - i)
+            return 0;
+        uint8_t second = text[i];
+        if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0)
+            || (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90))
+            return 0;
+        for (uint32_t j = 0; j < count; j++) {
+            if ((text[i++] & 0xc0) != 0x80)
+                return 0;
+        }
+    }
+    return 1;
+}
+
+/* Decode a G string and apply filesystem component bounds before any host
+ * mirror or guest session can use the author's relative name. */
+int asset_path(const struct unit* u, const struct node* resource, char out[ASSET_PATH_MAX + 1]) {
+    const struct tok* t = &u->toks[u->nodes[resource->a].tok];
+    const char*       s = u->src + t->off;
+    uint32_t          len = 0, start = 0;
+    for (uint32_t i = 1; i < t->len; i++) {
+        int c = (uint8_t)s[i];
+        if (i == t->len - 1 || c == '/') {
+            uint32_t n = len - start;
+            if (!n || n > 255 || (n == 1 && out[start] == '.')
+                || (n == 2 && out[start] == '.' && out[start + 1] == '.'))
+                return 0;
+            if (i == t->len - 1)
+                break;
+            start = len + 1;
+        } else if (c == '\\') {
+            if (++i >= t->len - 1 || (c = str_escape(s[i])) < 0)
+                return 0;
+        }
+        if (!c || len == ASSET_PATH_MAX)
+            return 0;
+        out[len++] = (char)c;
+    }
+    out[len] = 0;
+    return asset_utf8((const uint8_t*)out, len);
+}
+
+/* The editable declaration names the file. Its stored v1 form carries the
+ * verified raw byte identity, so opening a commit needs no authoring grant. */
+static uint32_t parse_resource(struct parser* p, uint32_t d) {
+    advance(p);
+    struct node* n = &p->u->nodes[d];
+    n->tok = expect(p, T_UPPER, "an asset name");
+    if (kind(p) != T_STR) {
+        unexpected(p, "a quoted relative asset path");
+        return 0;
+    }
+    n->a = leaf(p, N_STR);
+    char path[ASSET_PATH_MAX + 1];
+    if (!asset_path(p->u, n, path)) {
+        report(p, 1, "Unexpected", "invalid relative asset path");
+        return 0;
+    }
+    if (p->u->asset_count == RESOURCES_MAX) {
+        report(p, 4, "Limit", "more than %u asset bindings", RESOURCES_MAX);
+        return 0;
+    }
+    n->b = p->u->asset_count++;
+    struct asset_binding* asset = &p->u->assets[n->b];
+    memset(asset, 0, sizeof *asset);
+    if (!accept(p, T_EQ))
+        return d;
+    if (!tok_is_word(p, p->pos, "v1")) {
+        unexpected(p, "v1");
+        return 0;
+    }
+    advance(p);
+    uint32_t hex = expect(p, T_STR, "a raw SHA-256 digest");
+    uint32_t size = expect(p, T_INT, "a byte length");
+    if (!hex || !size)
+        return 0;
+    const struct tok* t = tok_at(p, hex);
+    if (t->len != 66 || !tok_u64(p->u, size, &asset->length) || asset->length > INT64_MAX) {
+        report(p, 2, "Syntax", "invalid v1 asset digest or length");
+        return 0;
+    }
+    for (uint32_t i = 0; i < 64; i++) {
+        char c = p->u->src[t->off + 1 + i];
+        int  v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (v < 0) {
+            report(p, 2, "Syntax", "an asset digest needs 64 lowercase hexadecimal digits");
+            return 0;
+        }
+        asset->digest[i / 2] = (uint8_t)(16 * asset->digest[i / 2] + v);
+    }
+    asset->bound = 1;
+    return d;
+}
+
 static uint32_t parse_def(struct parser* p) {
     uint8_t  k = kind(p);
     uint32_t d = 0;
@@ -1819,6 +1925,10 @@ static uint32_t parse_def(struct parser* p) {
                 unexpected(p, "\"fn\"");
                 return 0;
             }
+            break;
+        case T_LOWER:
+            if (tok_is_word(p, p->pos, "resource"))
+                d = node(p, N_RESOURCE, 0);
             break;
         case T_FN:      d = node(p, N_FN, 0); break;
         case T_TYPE:    d = node(p, N_TYPE, 0); break;
@@ -1840,12 +1950,13 @@ static uint32_t parse_def(struct parser* p) {
     p->stmt = 0;
     uint32_t r = 0;
     switch (p->u->nodes[d].kind) {
-        case N_FN:      r = parse_fn(p, d); break;
-        case N_TYPE:    r = parse_type_def(p, d); break;
-        case N_GLOBAL:  r = parse_global(p, d); break;
-        case N_PERSIST: r = parse_persist(p, d); break;
-        case N_CONST:   r = parse_const(p, d); break;
-        default:        break;
+        case N_RESOURCE: r = parse_resource(p, d); break;
+        case N_FN:       r = parse_fn(p, d); break;
+        case N_TYPE:     r = parse_type_def(p, d); break;
+        case N_GLOBAL:   r = parse_global(p, d); break;
+        case N_PERSIST:  r = parse_persist(p, d); break;
+        case N_CONST:    r = parse_const(p, d); break;
+        default:         break;
     }
     if (r == 0) {
         return 0;
@@ -1883,7 +1994,7 @@ static void recover(struct parser* p) {
     p->def = 0;
     p->stmt = 0;
     while (kind(p) != T_EOF) {
-        if (kind(p) == T_SEMI && starts_def(kind_at(p, p->pos + 1))) {
+        if (kind(p) == T_SEMI && starts_def(p, p->pos + 1)) {
             p->pos++;
             return;
         }
@@ -1927,6 +2038,7 @@ uint32_t parse(struct unit* u) {
     memset(&p, 0, sizeof p);
     p.u = u;
     u->node_count = 0;
+    u->asset_count = 0;
     uint32_t none = node(&p, N_NONE, 0); /* index 0 is "none" */
     (void)none;
     for (uint32_t f = 0; f < u->file_count && !p.fatal; f++) {
@@ -1950,7 +2062,7 @@ uint32_t parse(struct unit* u) {
         uint32_t count = p.tree ? free_comments(&p, &entries, &tail) : 0;
         collect_comments(&p, 0);
         while (kind(&p) != T_EOF && !p.fatal && count <= NS_ENTRIES_MAX) {
-            if (!starts_def(kind(&p))) {
+            if (!starts_def(&p, p.pos)) {
                 unexpected(&p, "a definition");
                 recover(&p);
                 continue;

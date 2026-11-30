@@ -1594,7 +1594,7 @@ let SOURCE_APPS: UInt32 = 21, SOURCE_PUBLISH: UInt32 = 22, SOURCE_ADD: UInt32 = 
 let SOURCE_BUILD: UInt32 = 30
 let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt32 = 27
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
-let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10
+let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20
 let SOURCE_CONTINUE: Int64 = 4
 let SOURCE_IMPORT_MAX = 4 << 20 // cell/source.h: the complete framed file stream
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
@@ -1663,10 +1663,10 @@ func sourcePayload(_ q: SourceRequest) throws -> [UInt8] {
 // A FILE record's path, checked before anything on the Mac uses it as one:
 // relative, UTF-8 with no NUL, no component empty or beginning with "."
 // (so neither "." nor ".."), ending in ".g"; nil for one that is not.
-func sourceFilePath(_ b: ArraySlice<UInt8>) -> String? {
-    guard !b.contains(0), let path = String(bytes: b, encoding: .utf8), b.count >= 3, b.suffix(2).elementsEqual(".g".utf8) else { return nil }
-    let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-    if parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") }) { return nil }
+func sourceFilePath(_ b: ArraySlice<UInt8>, asset: Bool = false) -> String? {
+    guard !b.contains(0), let path = String(bytes: b, encoding: .utf8), !b.isEmpty, asset != b.suffix(2).elementsEqual(".g".utf8) else { return nil }
+    let parts = b.split(separator: 47, omittingEmptySubsequences: false)
+    if parts.contains(where: { $0.isEmpty || $0.first == 46 || $0.count > 255 }) { return nil }
     return path
 }
 
@@ -1694,10 +1694,13 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
         case AGENT_SOURCE_OUT: out(p)
         case AGENT_SOURCE_ERR: err(p)
         case AGENT_SOURCE_FILE:
-            let pathLen = p.count >= 8 ? Int(u32(p[0..<4])) : 0, len = p.count >= 8 ? Int(u32(p[4..<8])) : 0
-            if pathLen < 1 || pathLen > SOURCE_PATH_MAX || 8 + pathLen + len != p.count {
+            let field = p.count >= 8 ? u32(p[0..<4]) : 0
+            let asset = field & 0x8000_0000 != 0
+            let pathLen = Int(field & 0x7fff_ffff), len = p.count >= 8 ? Int(u32(p[4..<8])) : 0
+            let allowsAssets = q.kind == SOURCE_EXPORT && q.flags & SOURCE_EXPORT_TEXT == 0
+            if (asset && !allowsAssets) || pathLen < 1 || pathLen > (asset ? 4096 : SOURCE_PATH_MAX) || 8 + pathLen + len != p.count {
                 bad = bad ?? "a FILE record of \(p.count) bytes whose struct source_file does not add up to them"
-            } else if let path = sourceFilePath(p[8..<(8 + pathLen)]) {
+            } else if let path = sourceFilePath(p[8..<(8 + pathLen)], asset: asset) {
                 file(path, p[(8 + pathLen)...])
             } else {
                 bad = bad ?? "a FILE record whose path is not a relative path of the tree's to a .g file: \(cstring(p[8..<(8 + pathLen)]))"

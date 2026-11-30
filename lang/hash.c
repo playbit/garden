@@ -77,7 +77,8 @@ enum {
     K_FN = 6,
     K_ENUM_U32 = 7,
     K_ENUM_U32_FIELDS = 8,
-    K_BOUND_PERSIST = 9
+    K_BOUND_PERSIST = 9,
+    K_RESOURCE = 10
 };
 
 /* A type's byte, by the checker's kind. 0: no type is hashed as that kind. */
@@ -965,7 +966,14 @@ static void body_def(struct hasher* h, uint32_t d) {
     }
     h->def = 0;
     switch (def->kind) {
-        case D_TYPE: body_type(h, d); break;
+        case D_TYPE:     body_type(h, d); break;
+        case D_RESOURCE: {
+            const struct asset_binding* asset = &ck->u->assets[n->b];
+            put_u8(h, K_RESOURCE);
+            put(h, asset->digest, sizeof asset->digest);
+            put_u64(h, asset->length);
+            break;
+        }
         case D_CONST:
             put_u8(h, K_CONST);
             put_type(h, def->type);

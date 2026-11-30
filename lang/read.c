@@ -22,12 +22,12 @@ static void refs_list(const struct unit* u, uint32_t n, ref_fn* fn, void* arg);
 /* Calls fn with the definition each reference of the subtree at n refers
  * to, in the order written. Every a, b and c of a node is a node or a list
  * of nodes or 0 (lang/ast.h) but a field's b, the token of the name its
- * view is "in", which names nothing; a definition's comments, d, name
- * nothing. */
+ * view is "in", and a resource's binding index. A resource's literal path
+ * and a definition's comments, d, name no definitions. */
 static void refs_node(const struct unit* u, uint32_t n, ref_fn* fn, void* arg) {
     const struct node* e = &u->nodes[n];
-    if (e->kind == N_USE)
-        return; /* input directives are outside the graph */
+    if (e->kind == N_USE || e->kind == N_RESOURCE)
+        return; /* neither contains a reference to a definition */
     if (u->ref_ns[n] != 0) {
         fn(arg, u->tok_def[e->tok]);
     }

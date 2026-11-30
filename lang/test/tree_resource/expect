@@ -1,0 +1,16 @@
+$ show z.SECOND
+resource SECOND "second.png" = v1 "dd4c304ae960afd50c35cf308520987302c625931894eab912e44046f8dd1806" 7
+$ assets z.main
+0 z.SECOND dd4c304ae960afd50c35cf308520987302c625931894eab912e44046f8dd1806 7
+$ assets z.parameter
+= 1
+E008 z.parameter:0 Type a program's root is a function with no parameters, no result and a body
+$ assets z.result
+= 1
+E008 z.result:0 Type a program's root is a function with no parameters, no result and a body
+$ assets z.nobody
+= 1
+E008 z.nobody:0 Type a program's root is a function with no parameters, no result and a body
+$ assets z.SECOND
+= 1
+E008 z.SECOND:0 Type a program's root is a function with no parameters, no result and a body

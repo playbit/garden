@@ -757,7 +757,8 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     // there, whose target is theirs. removeItem takes a link for itself,
     // its target left alone; a src.part a build cut short left goes first.
     try? FileManager.default.removeItem(atPath: part)
-    let status = try mirrorExport(c, at: point, dir: part, pinned: pinned, out: { said += $0 }, err: { wrong += $0 })
+    let status = try mirrorExport(c, at: point, dir: part, contents: pinned ? .installedProgram : .buildSource,
+                                  out: { said += $0 }, err: { wrong += $0 })
     if status != 0 {
         throw Failure("the export of \(point) into \(part) ended with status \(status):\n" + String(decoding: wrong, as: UTF8.self))
     }

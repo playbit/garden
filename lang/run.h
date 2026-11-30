@@ -24,6 +24,7 @@ void   run_unit(struct unit* u, char* mem, int names, struct out* err);
 /* The bytes a run of the kind uses after its struct checker, as the
  * passes argument of the runs below. */
 size_t run_pass_bytes(enum run_kind kind);
+int    asset_manifest(struct checker* ck, struct out* out);
 
 /* ---- the apps of a tree (lang/apps.c; docs/source.md 11) -------------- */
 

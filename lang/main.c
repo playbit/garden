@@ -96,7 +96,19 @@
 #include <sys/stat.h>
 #include "lang/mirror.h"
 
-enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND, C_MAINS, C_APPS };
+enum command {
+    C_FMT,
+    C_FULL,
+    C_CHECK,
+    C_BUILD,
+    C_HASH,
+    C_LIST,
+    C_SHOW,
+    C_FIND,
+    C_MAINS,
+    C_ASSETS,
+    C_APPS
+};
 
 static int usage(void) {
     fputs(
@@ -104,7 +116,7 @@ static int usage(void) {
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name | "
-        "lang mains dir | lang apps dir\n"
+        "lang mains dir | lang apps dir | lang assets dir [program]\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
         "       lang graph store operation [arguments]\n",
@@ -301,6 +313,8 @@ int main(int argc, char** argv) {
         cmd = C_SHOW;
     } else if (strcmp(argv[1], "find") == 0) {
         cmd = C_FIND;
+    } else if (strcmp(argv[1], "assets") == 0) {
+        cmd = C_ASSETS;
     } else if (strcmp(argv[1], "mains") == 0) {
         cmd = C_MAINS;
     } else if (strcmp(argv[1], "apps") == 0) {
@@ -321,6 +335,7 @@ int main(int argc, char** argv) {
      * The reading commands are a tree's: a namespace or nothing for list, a
      * name for show and find; apps a tree's alone. */
     if ((cmd == C_APPS || cmd == C_MAINS) ? (!tree || name != NULL)
+        : cmd == C_ASSETS                 ? !tree
         : reading                         ? (!tree || (name == NULL && cmd != C_LIST))
         : cmd == C_HASH                   ? name == NULL
         : tree                            ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
@@ -332,7 +347,8 @@ int main(int argc, char** argv) {
     int whole = cmd == C_CHECK && tree && name == NULL; /* the tree's check */
     /* One allocation: the unit, then the checker and what the run's passes
      * need after it (lang/run.c), and for apps the fold's entries. */
-    enum run_kind kind = cmd == C_BUILD || whole ? RUN_BUILD : RUN_CHECK;
+    int           program_assets = cmd == C_ASSETS && name != NULL;
+    enum run_kind kind = cmd == C_BUILD || whole || program_assets ? RUN_BUILD : RUN_CHECK;
     if (cmd == C_HASH || cmd == C_APPS) {
         kind = RUN_HASH; /* the hasher, which the fold of apps uses */
     }
@@ -360,7 +376,26 @@ int main(int argc, char** argv) {
     } else {
         struct checker* ck = (struct checker*)(void*)(arena + unit);
         uint32_t        errors = check_begin(ck, &u);
-        if (cmd == C_MAINS) {
+        if (cmd == C_ASSETS) {
+            if (errors)
+                status = 1;
+            else if (name) {
+                status = run_program(ck, (char*)(ck + 1), name, 1, NULL);
+                if (!status)
+                    status = asset_manifest(ck, &answer);
+            } else {
+                for (uint32_t d = 1; d < ck->def_count; d++) {
+                    if (ck->defs[d].kind != D_RESOURCE)
+                        continue;
+                    char path[ASSET_PATH_MAX + 1];
+                    if (!asset_path(&u, &u.nodes[ck->defs[d].node], path))
+                        return 1;
+                    for (const unsigned char* p = (const unsigned char*)path; *p; p++)
+                        printf("%02x", *p);
+                    putchar('\n');
+                }
+            }
+        } else if (cmd == C_MAINS) {
             status = errors != 0;
             for (uint32_t d = 1; status == 0 && d < ck->def_count; d++) {
                 const struct def* def = &ck->defs[d];

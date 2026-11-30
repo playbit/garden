@@ -31,6 +31,7 @@
 
 #include "cell/agent.h"
 #include "cell/init.h"
+#include "lang/mirror_format.h"
 
 /* SYS_BOOT_PEER flags for the source owner. Zero selects the direct
  * byte link. This flag selects the private channel to the Garden AP. */
@@ -96,6 +97,7 @@ enum source_ap_op {
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its file bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT: base holds the expected session root */
+#define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: SDK build requests only the G source files */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),
  * from a page too narrow to read code on to one wider than a screen. */
@@ -142,8 +144,7 @@ struct source_import_chunk {
     uint32_t total;
     uint8_t  digest[32];
 };
-#define SOURCE_IMPORT_MAX (4u << 20) /* all language source bytes, plus framed namespace paths */
-#define SOURCE_CONTINUE   4          /* DONE for a nonfinal import piece */
+#define SOURCE_CONTINUE 4 /* DONE for a nonfinal import piece */
 _Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
 
 struct source_reply {
@@ -152,15 +153,6 @@ struct source_reply {
     /* DONE: graph status (0–3), SOURCE_CONTINUE for another import piece,
      * or a negative error for a refused request. */
     int64_t status;
-};
-
-/* A file of an import's text, then its path, its bytes and zeros to 8;
- * and of an AGENT_SOURCE_FILE record, then its path and the bytes of the
- * record, a file longer than a record holds coming in several of one
- * path, in order. */
-struct source_file {
-    uint32_t path_len; /* 1 to SOURCE_PATH_MAX */
-    uint32_t len;      /* the bytes that follow the path */
 };
 
 _Static_assert(sizeof(struct source_request) == 1376, "a source request is 1,376 bytes");

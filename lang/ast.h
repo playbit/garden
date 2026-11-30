@@ -28,14 +28,15 @@ enum node_kind {
     N_NONE,
     /* The definitions. Every definition keeps the comments that precede it,
      * and those inside it, in d (lang.md 2, "Lexical"). */
-    N_COMMENT, /* tok = the comment */
-    N_TYPE,    /* tok = name, a = N_REC, N_ENUM or a type (a named type), d = comments */
-    N_FN,      /* tok = name, a = params (N_PARAM), b = result types, c = body or
-                  0 for a declaration, d = comments, flags & NF_RAW */
-    N_GLOBAL,  /* tok = name, a = type, b = initializer or 0, c = attributes
-                  (N_ALIGN, N_SECTION), d = comments */
-    N_PERSIST, /* tok = name, a = type, b = storage namespace token or 0, d = comments */
-    N_CONST,   /* tok = name (an upper word), a = type, b = value, d = comments */
+    N_COMMENT,  /* tok = the comment */
+    N_TYPE,     /* tok = name, a = N_REC, N_ENUM or a type (a named type), d = comments */
+    N_FN,       /* tok = name, a = params (N_PARAM), b = result types, c = body or
+                   0 for a declaration, d = comments, flags & NF_RAW */
+    N_GLOBAL,   /* tok = name, a = type, b = initializer or 0, c = attributes
+                   (N_ALIGN, N_SECTION), d = comments */
+    N_RESOURCE, /* tok = name, a = logical path literal, b = index in unit.assets */
+    N_PERSIST,  /* tok = name, a = type, b = storage namespace token or 0, d = comments */
+    N_CONST,    /* tok = name (an upper word), a = type, b = value, d = comments */
     /* A free comment: comment lines of a tree file that belong to no
      * definition, an entry of the file where they stand (lang.md 2,
      * "Namespaces and files"). */
@@ -169,6 +170,14 @@ struct fmt_rename {
     const char* to;
 };
 
+#define ASSET_PATH_MAX 4096u
+#define RESOURCES_MAX  128u
+struct asset_binding {
+    uint64_t length;
+    uint8_t  digest[32];
+    uint8_t  bound;
+};
+
 /* One compile: the source, its tokens, its nodes and the rendering, all in
  * one allocation made at start and released at exit. err is where every
  * pass says what is wrong: the diagnostics of lang.md 5, and a problem
@@ -189,6 +198,10 @@ struct unit {
     uint32_t     ns_count;
     char*        paths;
     uint32_t     paths_len;
+    /* Logical declarations in this unit. Stored drafts carry their raw identities. */
+    uint32_t             asset_count;
+    struct asset_binding assets[RESOURCES_MAX];
+
     /* What lang/resolve.c found, absent (NULL) when a text is only rendered.
      * tok_def: per name token, the definition the name refers to as a name
      * of its namespaces, whatever local hides it; 0 for none, UINT32_MAX
@@ -220,7 +233,8 @@ struct unit {
  * u->err in the format of lang.md section 5 and returns the error count;
  * after an error inside a definition it resumes at the next one. */
 uint32_t parse(struct unit* u);
-int      tok_u64(const struct unit* u, uint32_t tok, uint64_t* v);
+int asset_path(const struct unit* u, const struct node* resource, char out[ASSET_PATH_MAX + 1]);
+int tok_u64(const struct unit* u, uint32_t tok, uint64_t* v);
 
 /* Advance the statement or use list, whichever comes first in the source.
  * Only resolution and formatting need both. The executable passes use N_BLOCK.b. */

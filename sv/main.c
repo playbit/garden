@@ -656,6 +656,9 @@ static void give_init(
     bool root = boot_root_slot() >= 0;
     if (root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL)
         give_fs_option(b1, env_value(envp, "fsids="), SYS_BOOT_FS_MOUNT);
+    const char* assets = env_value(envp, "sourceassets=");
+    if (assets)
+        give_fs_option(b1, assets, SYS_BOOT_SOURCE_ASSETS);
     const char* payload = env_value(envp, "fspayload=");
     if (payload && (root ? boot_root_role("fsclient=", 9) : env_value(envp, "fsclient=") != NULL))
         give_fs_option(b1, payload, SYS_BOOT_FS_PAYLOAD);
