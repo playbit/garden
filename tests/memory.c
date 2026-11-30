@@ -80,6 +80,19 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     put_str("memory: wrote and read back every word\n");
 
+    /* A size query on a held object leaves the next window available. */
+    int64_t queried = cell_mem_create(SYS_PAGE_SIZE);
+    if (queried < 0 || hcall(SYS_OP_MEM_MAP, (uint64_t)queried, 0, 0, 0, 0, 0) != SYS_PAGE_SIZE) {
+        fail("Memory size query failed");
+    }
+    int64_t following = cell_mem_create(SYS_PAGE_SIZE);
+    if (following < 0 || (uintptr_t)cell_mem_map(following, NULL) != (uintptr_t)p + SIZE) {
+        fail("Memory size query reserved window space");
+    }
+    if (cell_cap_drop(queried) != 0 || cell_cap_drop(following) != 0) {
+        fail("drop after size query failed");
+    }
+
     if (cell_mem_map(h, NULL) != (void*)p) {
         fail("a second MEM_MAP gave another address");
     }

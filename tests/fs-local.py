@@ -288,6 +288,13 @@ def main():
         log = boot(across, "fsids=9400-9499", program="fscopycross", service="/tests/fscopymounts.g.bin")
         assert "independent mounts preserved immediate references, shared bytes and destination authority" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", across], check=True)
+        for first in (9460, 9461):
+            image = tmp / f"copy-capacity-{first}.img"
+            with image.open("wb") as file:
+                file.truncate(256 << 20)
+            log = boot(image, f"fsids={first}-9499", program="fscopycapacity",
+                       service="/tests/fscopymounts.g.bin")
+            assert "full publication table refused before retaining" in log, log[-5000:]
         canceled = tmp / "copy-cancel.img"
         with canceled.open("wb") as file:
             file.truncate(256 << 20)
@@ -303,16 +310,19 @@ def main():
             log = boot(image, "", program="fscopycut")
             assert f"copy tree, indexes and receipt after power cut {point}" in log, log[-5000:]
             subprocess.run([BUILD / "storeverify", image], check=True)
-        for variant in range(3):
+        for variant in range(5):
             image = tmp / f"copy-admission-{variant}.img"
             with image.open("wb") as file:
                 file.truncate(256 << 20)
-            log = boot(image, f"fsids={9800 + variant}-9899", program="fscopydormant",
+            program = "fscopyexport" if variant >= 3 else "fscopydormant"
+            log = boot(image, f"fsids={9800 + variant}-9899", program=program,
                        service="/tests/fscopyarchive.g.bin")
             if variant == 0:
                 assert "shallow copy activated its alias" in log, log[-5000:]
                 again = boot(image, "", program="fscopydormant")
                 assert "dormant alias edits reopened at their original IDs" in again, again[-5000:]
+            elif variant >= 3:
+                assert "source refused unverified blob at export" in log, log[-5000:]
             else:
                 assert "malformed v6 copy group refused at admission" in log, log[-5000:]
         print("Garden fs: pinned subtree copy, cross-mount alias remap and three power cuts verified")

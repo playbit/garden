@@ -535,6 +535,7 @@ are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-c
 | `exit code` | never returns | End this cell with the given `int` status. |
 | `clock ()`, `ticks ()`, `hz ()` | `int` | Monotonic time in nanoseconds, architectural counter, counter frequency. `ticks` and `hz` read registers. |
 | `memcreate size` | `opt cap Memory` | Size is a positive whole number of pages up to `SYS_MEMORY_SIZE_MAX`. Invalid size or exhausted memory, share or slots yields `None`. |
+| `memsize m` | `int` | Byte size of the Memory object. Queries the held capability without mapping the object. An invalid handle returns a negative supervisor error. |
 | `map m` | `opt view byte` | Ask the supervisor to map a Memory object. Window space or mapping-count exhaustion yields `None`. A page-table allocation beyond the cell’s RAM share ends the cell. Each call maps again. Keep the view to reuse it. |
 | `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. A direction the starter did not grant is closed. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |

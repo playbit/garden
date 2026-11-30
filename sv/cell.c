@@ -914,10 +914,13 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
     if (cap == NULL) {
         return SYS_E_INVALID;
     }
+    struct object* o = object_at(cap->object);
+    if (s->b == 0) {
+        return (int64_t)o->size; /* Size query leaves the window untouched. */
+    }
     if (!cell_in_ram(c, s->b, sizeof(struct sys_mem_info))) {
         return SYS_E_BOUNDS;
     }
-    struct object* o = object_at(cap->object);
     if (cap->mapped_ipa == 0) {
         uint64_t span = (o->size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
         uint64_t ipa = window_place(c, o->host, span);

@@ -40,9 +40,8 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
   fs.Ok
 }
 
-fn room first int -> bool = {
-  let n = rows.len
-  n > 0 && n <= tree.NODES - tree.nodes.len && n <= tree.BINDINGS - tree.bindings.len && history.len < GENERATIONS && first >= 2 && n - 1 <= 9223372036854775807 - first
+fn room first int, count int, last int -> bool = {
+  count > 0 && count <= tree.NODES - tree.nodes.len && count <= tree.BINDINGS - tree.bindings.len && history.len < GENERATIONS && first >= 2 && first <= last && count - 1 <= last - first
 }
 
 fn destcheck scope int, parent int, occupied int, mode int -> std.fs.Status = {
@@ -103,7 +102,7 @@ fn apply parent int, occupied int, saved ref Saved = {
 fn publish scope int, parent int, occupied int, name str, mode int, request std.fs.RequestId -> std.fs.Reply = {
   use std.fs
   if blobs.same rows[0].info.filesystem filesystem && occupied >= 0 && rows[0].info.file == tree.nodes[occupied].id then return fs.Reply { status = fs.Occupied }
-  if !room nextid || nextid > lastid || rows.len - 1 > lastid - nextid then return fs.Reply { status = fs.Full }
+  if !room nextid rows.len lastid then return fs.Reply { status = fs.Full }
   renumber nextid fs.Token { epoch, u64 (history.len + 1) }
   trim rows[0].name
   for c in name { push rows[0].name c }

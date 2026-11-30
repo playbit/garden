@@ -501,7 +501,10 @@ and checks that the destination reservation was released. Three power
 cuts cover staging, a committed import with its reply
 lost, and a reused destination name. Remount compares the complete subtree,
 its backlinks and the destination grant's saved reply. A byte-layout fixture
-replays a dormant alias with children and rejects invalid copy groups.
+replays a dormant alias with children and rejects invalid copy groups. Export
+checks missing sealed-empty and damaged nonempty blobs. Transfer fixtures
+reject oversized backing Memory and verify that an exhausted destination
+generation or binding table leaves the incoming blob absent.
 
 The optional boot role `fs=` selects the service binary. Init grants it
 the private archive. With `fsclient=`, init hands just that cell a root

@@ -28,6 +28,12 @@ fn races left ref std.fs.Session, source std.fs.Result, right ref std.fs.Session
   let memory = try memcreate 4096
   let empty = fs.call right fs.Request { op = fs.COPY_IMPORT, file = one.file, memory = Some memory, count = 96, request = fsclient.id 13 }
   assert empty.status == fs.Denied
+  let large = pending right dest "size" 0 15
+  let oversized = try memcreate (sys.fs.copytransfer.LIMIT + 4096)
+  assert memsize oversized == sys.fs.copytransfer.LIMIT + 4096
+  let refused = fs.call right fs.Request { op = fs.COPY_IMPORT, file = large.file, memory = Some oversized, count = 96, request = fsclient.id 15 }
+  assert refused.status == fs.Invalid && (fs.recover right (fsclient.id 15)).status == fs.Missing
+  fsmoves.missing right "size"
   fsmoves.missing right "one"
   fsmoves.missing right "two"
 }

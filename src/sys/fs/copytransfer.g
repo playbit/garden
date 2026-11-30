@@ -8,11 +8,11 @@ global domain std.fs.Digest
 
 const LIMIT int = 16777216
 
-fn payloadsize index int -> int = {
+fn firstblob index int -> bool = {
   let info = ref copies.rows[index].info
-  if !std.fs.hasblob (copy info) then return 0
-  for i in 0..index { if blobs.same copies.rows[i].info.blob info.blob then return 0 }
-  load int info.descriptor 8
+  if !std.fs.hasblob (copy info) then return false
+  for i in 0..index { if blobs.same copies.rows[i].info.blob info.blob then return false }
+  true
 }
 
 -- The recipient supplies the top name and never learns a grant root's
@@ -33,9 +33,10 @@ fn snapshot owner int, scope int, q ref std.fs.Request -> std.fs.Reply = {
   push copies.rows[0].name 45
   var size = HEADER + TAG
   for i in 0..copies.rows.len {
-    let n = payloadsize i
+    let n = if firstblob i then load int copies.rows[i].info.descriptor 8 else 0
     let width = copywire.rowsize (ref copies.rows[i])
-    if n < 0 || n > LIMIT - size - width then return fs.Reply { status = fs.Full }
+    if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
+    if n > LIMIT - size - width then return fs.Reply { status = fs.Full }
     size = size + width + n
   }
   if let mem = memcreate ((size + 4095) / 4096 * 4096) then if let bytes = map mem then {
@@ -50,12 +51,15 @@ fn snapshot owner int, scope int, q ref std.fs.Request -> std.fs.Reply = {
       let width = copywire.rowsize row
       copywire.writerow row bytes[pos..pos + width]
       pos = pos + width
-      let n = payloadsize i
-      var pin = blobs.Pin { row.info.blob, row.info.descriptor }
+      if !firstblob i then continue
+      var checked = blobs.pin row.info.blob
+      if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
+      if !blobs.same checked.pin.descriptor row.info.descriptor then return fs.Reply { status = fs.Damaged }
+      let n = load int checked.pin.descriptor 8
       var offset = 0
       while offset < n {
         let amount = if n - offset < blobs.CHUNK then n - offset else blobs.CHUNK
-        let read = blobs.read pin offset bytes[pos..pos + amount]
+        let read = blobs.read checked.pin offset bytes[pos..pos + amount]
         if read != blobs.Ok then return fs.Reply { status = status read }
         pos = pos + amount
         offset = offset + amount
@@ -108,7 +112,7 @@ fn unpack bytes str, mode int -> std.fs.Status = {
   for i in 0..16 { sourcefs[i] = bytes[8 + i] }
   let count = load int bytes 24
   if count < 1 || count > tree.NODES || u64 mode & u64 fs.COPY_SHALLOW != 0 && count != 1 then return fs.Invalid
-  if count > tree.NODES - tree.nodes.len || nextid < 2 || nextid > lastid || count - 1 > lastid - nextid then return fs.Full
+  if !copies.room nextid count lastid then return fs.Full
   trim copies.rows
   var pos = HEADER
   for i in 0..count {
@@ -119,13 +123,13 @@ fn unpack bytes str, mode int -> std.fs.Status = {
     for j in 0..width { wire[j] = bytes[pos + j] }
     if !copywire.readrow wire[0..width] sourcefs then return fs.Invalid
     pos = pos + width
-    let n = payloadsize i
-    if n < 0 || n > bytes.len - pos then return fs.Invalid
-    if fs.hasblob copies.rows[i].info && (n > 0 || load int copies.rows[i].info.descriptor 8 == 0) then {
+    if firstblob i then {
+      let n = load int copies.rows[i].info.descriptor 8
+      if n < 0 || n > bytes.len - pos then return fs.Invalid
       let retained = retain (ref copies.rows[i].info) bytes[pos..pos + n]
       if retained != fs.Ok then return retained
+      pos = pos + n
     }
-    pos = pos + n
   }
   if pos == bytes.len then fs.Ok else fs.Invalid
 }
@@ -165,18 +169,21 @@ fn receive owner int, scope int, q ref std.fs.Request -> std.fs.Reply = {
   }
   if blobs.same domain (arr 32 byte) then return fs.Reply { status = fs.Denied }
   if q.count < HEADER + TAG || q.count > LIMIT then return fs.Reply { status = fs.Invalid }
-  if let mem = q.memory then if let bytes = map mem then {
-    if q.count > bytes.len then return fs.Reply { status = fs.Invalid }
-    if let localmem = memcreate ((q.count + 4095) / 4096 * 4096) then if let packet = map localmem then {
-      for j in 0..q.count { packet[j] = bytes[j] }
-      let end = q.count - TAG
-      let tag = std.quic.crypto.hmac domain (sha256 packet[0..end])
-      var different = byte 0
-      for j in 0..TAG { different = different | tag[j] ^ packet[end + j] }
-      if different != 0 || load int packet 56 != f.reservation.mode || !fs.same f.token (try decode fs.Token packet[32..56]) then return fs.Reply { status = fs.Denied }
-      let loaded = unpack packet[0..end] f.reservation.mode
-      if loaded != fs.Ok then return fs.Reply { status = loaded }
-      return copies.publish scope parent occupied name f.reservation.mode q.request
+  if let mem = q.memory then {
+    let size = memsize mem
+    if size < q.count || size > LIMIT then return fs.Reply { status = fs.Invalid }
+    if let bytes = map mem then {
+      if let localmem = memcreate ((q.count + 4095) / 4096 * 4096) then if let packet = map localmem then {
+        for j in 0..q.count { packet[j] = bytes[j] }
+        let end = q.count - TAG
+        let tag = std.quic.crypto.hmac domain (sha256 packet[0..end])
+        var different = byte 0
+        for j in 0..TAG { different = different | tag[j] ^ packet[end + j] }
+        if different != 0 || load int packet 56 != f.reservation.mode || !fs.same f.token (try decode fs.Token packet[32..56]) then return fs.Reply { status = fs.Denied }
+        let loaded = unpack packet[0..end] f.reservation.mode
+        if loaded != fs.Ok then return fs.Reply { status = loaded }
+        return copies.publish scope parent occupied name f.reservation.mode q.request
+      }
     }
     return fs.Reply { status = fs.Full }
   }

@@ -25,6 +25,7 @@ static const struct builtin builtins[] = {
      * pool, or the size of an object another cell sent, must not end this
      * one; try is the fatal form (lang.md 4, "Failure is explicit") */
     { "memcreate", "int -> opt cap Memory", SB_NONE },
+    { "memsize", "cap Memory -> int", SB_NONE },
     { "map", "cap Memory -> opt view byte", SB_NONE },
     { "drop", "", SB_DROP }, /* the early drop of a cap, wchan, rchan or task (lang.md 4) */
     { "trunc", "float -> int", SB_NONE }, /* Decision: the one numeric conversion, the integer part

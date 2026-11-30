@@ -161,6 +161,13 @@ fn replayedit wire str, saved ref Saved -> std.fs.Status = {
   fs.Ok
 }
 
+-- Each range read reports the complete record extent.
+fn readexact k std.fs.Digest, offset int, dest view byte, extent int -> std.fs.Status = {
+  let read = recordread k offset dest
+  if read < 0 then return status (blobs.failure read)
+  if read == extent then std.fs.Ok else std.fs.Damaged
+}
+
 fn restore -> std.fs.Status = {
   use std.fs
   for i in 0..GENERATIONS {
@@ -169,15 +176,17 @@ fn restore -> std.fs.Status = {
     let n = recordread k 0 wire[0..0]
     if n == -66 then return fs.Ok
     if n < 0 then return status (blobs.failure n)
-    if n < 24 || recordread k 0 wire[0..8] != n then return fs.Damaged
+    if n < 24 then return fs.Damaged
+    let probe = readexact k 0 wire[0..8] n
+    if probe != fs.Ok then return probe
     if blobs.same wire[0..8] "GRDNFIL6" then {
-      if copywire.replay k n != fs.Ok then return fs.Damaged
+      let copied = copywire.replay k n
+      if copied != fs.Ok then return copied
       continue
     }
     if n > wire.len then return fs.Damaged
-    let read = recordread k 0 wire[0..n]
-    if read < 0 then return status (blobs.failure read)
-    if read != n then return fs.Damaged
+    let read = readexact k 0 wire[0..n] n
+    if read != fs.Ok then return read
     var saved = Saved { grant = 1 }
     saved.request = try decode fs.RequestId wire[8..24]
     if saved.request.client == 0 || saved.request.number == 0 then return fs.Damaged

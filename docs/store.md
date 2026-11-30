@@ -868,8 +868,11 @@ the destination grant, and leaf replacement eligibility.
 All births share the recorded publication stamp and receive distinct
 conditional revisions. The first birth is the grant’s saved reply. Replay uses these destination rows even if the source has
 changed, has been deleted, or belongs to an offline mount. The namespace
-and both derived indexes expose the complete group together. A failed or
-interrupted cross-mount import can leave previously sealed immutable blobs.
+and both derived indexes expose the complete group together. Export verifies
+each distinct stored descriptor and its payload, including sealed empty blobs.
+Before retaining imported blobs, the destination checks the available File IDs,
+node slots, binding slots and publication generation. A failure or interruption
+after that check can leave previously sealed immutable blobs.
 
 The service recovers consecutive generations to the first missing key. The
 parent and exact component bytes select each binding. Its latest publication

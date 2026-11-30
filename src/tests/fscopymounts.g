@@ -11,11 +11,18 @@ fn route input rchan std.fs.Attach, left wchan std.fs.Attach, right wchan std.fs
   0
 }
 
+-- Charge the destination's fixed tables for the capacity boundary boots.
+-- run installs the final permanent root binding.
 fn peer rx rchan std.fs.Attach, domain std.fs.Digest, filesystem arr 16 byte, epoch std.fs.Epoch, first int, last int = {
-  var m = sys.fs.Mount { root = rx, copydomain = domain, filesystem = filesystem, epoch = epoch, first = first, last = last }
+  use sys.fs
+  var m = fs.Mount { root = rx, copydomain = domain, filesystem = filesystem, epoch = epoch, first = first, last = last }
   m.filesystem[0] = m.filesystem[0] ^ 1
   m.epoch[0] = m.epoch[0] ^ 1
-  sys.fs.run m std.fs.Ok
+  if first == 9460 then { for i in 0..fs.GENERATIONS { push fs.history fs.Saved { } } }
+  if first == 9461 then {
+    for i in 1..fs.tree.BINDINGS { push fs.tree.bindings fs.tree.Binding { } }
+  }
+  fs.run m std.fs.Ok
 }
 
 fn main = {

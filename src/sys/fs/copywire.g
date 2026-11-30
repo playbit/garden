@@ -93,7 +93,10 @@ fn install saved ref Saved, parent int, mode int -> std.fs.Status = {
 fn replay k std.fs.Digest, size int -> std.fs.Status = {
   use std.fs
   var header = arr HEADER byte
-  if size < HEADER || recordread k 0 header != size || !blobs.same header[24..40] filesystem then return fs.Damaged
+  if size < HEADER then return fs.Damaged
+  let read = archive.readexact k 0 header size
+  if read != fs.Ok then return read
+  if !blobs.same header[24..40] filesystem then return fs.Damaged
   let request = try decode fs.RequestId header[8..24]
   let stamp = try decode fs.Token header[40..64]
   let grant = load int header 64
@@ -111,14 +114,18 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
   var pos = HEADER
   for i in 0..count {
     var wire = arr ROW_MAX byte
-    if size - pos < ROW || recordread k pos wire[0..ROW] != size then return fs.Damaged
+    if size - pos < ROW then return fs.Damaged
+    let fixed = archive.readexact k pos wire[0..ROW] size
+    if fixed != fs.Ok then return fixed
     let n = ROW + int (load u16 wire 136) + int (load u16 wire 138)
-    if n > ROW_MAX || n > size - pos || recordread k (pos + ROW) wire[ROW..n] != size then return fs.Damaged
+    if n > ROW_MAX || n > size - pos then return fs.Damaged
+    let variable = archive.readexact k (pos + ROW) wire[ROW..n] size
+    if variable != fs.Ok then return variable
     if !readrow wire[0..n] filesystem || copies.rows[i].info.file != first + i then return fs.Damaged
     copies.rows[i].info.revision = stamp
     pos = pos + n
   }
-  if pos != size || !copies.room first then return fs.Damaged
+  if pos != size || !copies.room first count 9223372036854775807 then return fs.Damaged
   let occupied = tree.child parent copies.rows[0].name
   if copies.destcheck scope parent occupied mode != fs.Ok then return fs.Damaged
   var saved = Saved { grant = grant, op = fs.COPY, request = request }

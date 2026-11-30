@@ -309,6 +309,9 @@ static const char* sys_op_name(const char* name) {
     if (strcmp(name, "memcreate") == 0) {
         return "SYS_OP_MEM_CREATE";
     }
+    if (strcmp(name, "memsize") == 0) {
+        return "SYS_OP_MEM_MAP"; /* b = 0 queries the object's size without mapping it */
+    }
     if (strcmp(name, "drop") == 0) {
         return "SYS_OP_CAP_DROP";
     }

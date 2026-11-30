@@ -559,7 +559,8 @@
                                 /* sys_mem_info that sv fills. result = IPA of   */
                                 /* the window the object is now visible at, with */
                                 /* the handle's rights. Mapping a handle again   */
-                                /* returns the same IPA.                         */
+                                /* returns the same IPA. With b = 0, return the  */
+                                /* object's byte size without mapping it.        */
 #define SYS_OP_CHANNEL_CREATE 7 /* a = IPA of a uint64_t, b = the depth, 0 to */
                                 /* SYS_CHANNEL_DEPTH, c = endpoint 0's rights,*/
                                 /* d = endpoint 1's, each a nonzero subset of */
