@@ -160,6 +160,9 @@ flowchart LR
 - Record the fixture, render recipe, prepared geometry and paint storage.
   Keep the prototype isolated from the monochrome text pipeline.
   [Prototype and reference check](../tests/colrv1/README.md)
+- When Project 4 is complete, move any remaining gradient and flag-detail
+  checks into the full-face suite, then delete the three-glyph prototype,
+  its subset font and the `colrv1` build target.
 
 **Full-face acceptance**
 
@@ -167,7 +170,9 @@ flowchart LR
   Exercise the entire repertoire through preparation and rendering. Check
   clip boxes, palette alpha, transforms and composites against reference
   images, including the largest graphs. Document font packaging, cache
-  limits and the handling of unsupported sequences.
+  limits and the handling of unsupported sequences. The full-face rendering
+  test prepares all 4,012 base glyphs and compares each with HarfBuzz/Cairo
+  at 32 and 128 px/em. [Font packaging and rendering test](../tests/noto/README.md)
 - In mixed Latin and emoji text, check text and emoji presentation selectors,
   skin tones, a joiner sequence, a keycap and regional-indicator flags.
   Compare face selection, glyph IDs, advances and UTF-8 clusters against

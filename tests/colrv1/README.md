@@ -25,7 +25,7 @@ SHA-256 is `b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c`
 and run the command below. The subset also retains other substitutions
 reachable from these regional indicators. The prototype selects just the
 three shaped base glyphs. All three have empty monochrome base outlines.
-[Upstream font](https://github.com/googlefonts/noto-emoji/blob/99701e07d3d1fe1bdbcdb14964547f0fd592966f/2D/fonts/Noto-COLRv1.ttf) · [Font license](LICENSE)
+[Upstream font](https://github.com/googlefonts/noto-emoji/blob/99701e07d3d1fe1bdbcdb14964547f0fd592966f/2D/fonts/Noto-COLRv1.ttf) · [Font license](../../tools/ui-assets/colr/LICENSE)
 
 ```sh
 hb-subset Noto-COLRv1.ttf --text='🔮🇸🇪🇪🇨' --output-file=tests/colrv1/Noto-subset.ttf
@@ -35,7 +35,7 @@ _build/colrv1-venv/bin/python tests/colrv1/check.py _build/frames/2.png --font N
 ```
 
 The host walks the selected graphs, resolves affine transforms, and records
-glyph-local paint commands in order for each of 16 × 16 tiles. Each tile
+glyph-local paint commands in order for each of 8 × 8 tiles. Each tile
 includes the half-pixel footprint at the smallest size. An oversized
 quadratic path is clipped into closed half-plane pieces until each fits
 Garden's existing preparer. At draw time the shader sums their area coverage
@@ -43,11 +43,11 @@ before it applies the brush. Repeated geometry shares an atlas entry. A
 stack holds the parent and backdrop while evaluating each isolated composite.
 
 The cell prepares 1,335 pieces and uploads 605,184 bytes of curve atlas and
-117,652 bytes of paint data for both sizes. It evaluates concentric radial
+90,020 bytes of paint data for both sizes. It evaluates concentric radial
 gradients, three-point linear gradients, source-in and soft-light in linear
-sRGB and encodes each color panel for the SDR display. Full-face packaging,
-general radial gradients, shaping, desktop integration and GUI frame-cost
-measurements belong to the remaining Project 4 work.
+sRGB and encodes each color panel for the SDR display. The full-face test
+uses the same renderer and checks all 4,012 base glyphs.
+[Full-face rendering test](../noto/README.md)
 
 The reference is an independent HarfBuzz/Cairo paint at four times the test
 size. The checker supplies linearized 8-bit CPAL entries to Cairo, downsamples

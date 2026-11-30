@@ -863,7 +863,7 @@ COLRV1_PYTHON ?= python3
 .PHONY: colrv1
 colrv1: $(B)/tests/colrv1.g.bin
 
-$(COLRV1_TREE)/tests/colrv1/fixture.g: tests/colrv1/prepare.py tests/colrv1/paint.wgsl tests/colrv1/Noto-subset.ttf
+$(COLRV1_TREE)/tests/colrv1/fixture.g: tests/colrv1/prepare.py tools/ui-assets/colr/prepare_page.py tests/colrv1/paint.wgsl tests/colrv1/Noto-subset.ttf
 	@mkdir -p $(@D)
 	@$(COLRV1_PYTHON) tests/colrv1/prepare.py $@.tmp
 	@mv $@.tmp $@
@@ -878,3 +878,38 @@ $(B)/tests/colrv1.g.bin: $(COLRV1_TREE)/tests/colrv1/fixture.g tests/colrv1/cell
 	@$(B)/app-backend --direct $(B)/app.env $(COLRV1_DIR)/cell.c $(COLRV1_DIR)
 	@mkdir -p $(@D)
 	@mv $(COLRV1_DIR)/app.bin $@
+
+# Full-face color-glyph acceptance. The immutable pages carry the original
+# glyph IDs. Compile one test cell per page to bound the guest's working set.
+NOTO := $(B)/noto
+NOTO_PACK := tools/ui-assets/colr
+$(NOTO)/pages/index.json: $(NOTO_PACK)/Noto-COLRv1.ttf $(NOTO_PACK)/pack.py $(NOTO_PACK)/prepare_page.py
+	@$(COLRV1_PYTHON) $(NOTO_PACK)/pack.py $(@D)
+
+# The inventory normally writes every page. A missing page can be rebuilt
+# independently from the original glyph IDs, including under parallel make.
+.PRECIOUS: $(NOTO)/pages/page-%.bin
+$(NOTO)/pages/page-%.bin: | $(NOTO)/pages/index.json
+	@$(COLRV1_PYTHON) $(NOTO_PACK)/pack.py $(@D) $(@F)
+
+$(NOTO)/page-%/cell.bin: $(NOTO)/pages/page-%.bin $(NOTO)/pages/index.json tests/noto/cell.g tests/noto/fixture.py tests/noto/paint.wgsl tools/build-app.sh $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
+	@mkdir -p $(@D)/src/tests/noto
+	@ln -sfn $(abspath src/prelude.g) $(@D)/src/prelude.g
+	@ln -sfn $(abspath src/std) $(@D)/src/std
+	@ln -sfn $(abspath src/sys.g) $(@D)/src/sys.g
+	@ln -sfn $(abspath src/sys) $(@D)/src/sys
+	@ln -sfn $(abspath tests/noto/cell.g) $(@D)/src/tests/noto.g
+	@$(COLRV1_PYTHON) tests/noto/fixture.py $< $(@D)/src/tests/noto/fixture.g
+	@tools/build-app.sh --emit _build/lang $(@D)/src tests.noto.main > $(@D)/cell.c
+	@$(B)/app-backend --direct $(B)/app.env $(@D)/cell.c $(@D)
+	@mv $(@D)/app.bin $@
+
+.PHONY: noto
+$(NOTO)/reference: tests/noto/reference.cc
+	@mkdir -p $(@D)
+	@$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror $< $$(pkg-config --cflags --libs harfbuzz cairo) -o $@
+
+noto: $(NOTO)/pages/index.json $(NOTO)/reference $(B)/app.env
+	@goals=$$(python3 -c 'import json,sys; print(" ".join("$(NOTO)/pages/%s $(NOTO)/%s/cell.bin" % (p["file"], p["file"][:-4]) for p in json.load(open(sys.argv[1]))["pages"]))' "$<") || exit 1; \
+	test -n "$$goals" || { echo "noto: empty page list in $<" >&2; exit 1; }; \
+	$(MAKE) $$goals
