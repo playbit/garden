@@ -32,7 +32,8 @@
  * g_fix4_byte, struct T_Item), an instance by its function and its number
  * among the function's instances (f_I2_fold), a local by its name and its
  * frame (v_x_3), a second one in a coroutine's frame by a counter too
- * (D1_v_x_3), a temporary by a per-function counter (t7). A name can end
+ * (D1_v_x_3), a temporary by a per-function counter (t7). A name longer
+ * than 32 bytes is in them by its short form (tok_cstr). A name can end
  * in anything, _2 as well, so what tells two of them apart is before it,
  * a capital that begins no function's name and no other field's. Nothing
  * is iterated in address order. Decisions where the plan leaves a choice
@@ -119,20 +120,51 @@ void eclose(struct emitter* em) {
 
 /* ---- names and messages ------------------------------------------------ */
 
+/* The number of the long name tok spells: its slot in the set of them,
+ * which holds a token that spells it, 0 for none, as no name is token 0.
+ * Decision: the slot rather than that token's index, which a change
+ * anywhere before it in the source tree moves, so that a program's C
+ * changes only with the program. */
+static uint32_t long_name(struct emitter* em, uint32_t tok) {
+    const char* s = tok_text(em->ck, tok);
+    uint32_t    len = em->ck->u->toks[tok].len;
+    uint32_t    h = 2166136261u;
+    for (uint32_t i = 0; i < len; i++) {
+        h = (h ^ (uint8_t)s[i]) * 16777619u;
+    }
+    /* Bound: the set never fills (LONG_NAMES_SLOTS), so a turn finds the name or an empty slot. */
+    for (uint32_t i = 0; i < LONG_NAMES_SLOTS; i++) {
+        uint32_t  k = (h + i) & (LONG_NAMES_SLOTS - 1);
+        uint32_t* slot = &em->long_names[k];
+        if (*slot == 0) {
+            *slot = tok;
+        }
+        if (tok_eq(em->ck, *slot, tok)) {
+            return k;
+        }
+    }
+    return 0; /* unreachable */
+}
+
 const char* tok_cstr(struct emitter* em, uint32_t tok, char* buf) {
-    int n = tok_len(em->ck, tok);
-    memcpy(buf, tok_text(em->ck, tok), (size_t)n);
-    buf[n] = 0;
+    const char* s = tok_text(em->ck, tok);
+    uint32_t    len = em->ck->u->toks[tok].len;
+    if (len <= CWORD_MAX) {
+        memcpy(buf, s, len);
+        buf[len] = 0;
+    } else {
+        snprintf(buf, CWORD_MAX + 1, "_%u_%.24s", long_name(em, tok), s);
+    }
     return buf;
 }
 
 const char* def_cstr(struct emitter* em, uint32_t d, char* buf) {
     const struct def* def = &em->ck->defs[d];
-    int               n = tok_len(em->ck, def->tok);
+    char              name[CWORD_MAX + 1];
     if (def->same == 0) {
         return tok_cstr(em, def->tok, buf);
     }
-    snprintf(buf, CNAME_MAX, "%u_%.*s", def->same + 1, n, tok_text(em->ck, def->tok));
+    snprintf(buf, CNAME_MAX, "%u_%s", def->same + 1, tok_cstr(em, def->tok, name));
     return buf;
 }
 
@@ -164,13 +196,10 @@ void refuse(struct emitter* em, int code, const char* kind, const char* fmt, ...
 }
 
 void fail_line(struct emitter* em, const char* what) {
-    char name[40];
-    if (em->ck->def != 0) {
-        tok_cstr(em, em->ck->defs[em->ck->def].tok, name);
-    } else {
-        strcpy(name, "?");
-    }
-    eline(em, "G_FAIL(\"%s:%u %s\\n\");", name, em->ck->stmt, what);
+    uint32_t    d = em->ck->def;
+    int         len = d != 0 ? tok_len(em->ck, em->ck->defs[d].tok) : 1;
+    const char* name = d != 0 ? tok_text(em->ck, em->ck->defs[d].tok) : "?";
+    eline(em, "G_FAIL(\"%.*s:%u %s\\n\");", len, name, em->ck->stmt, what);
 }
 
 /* ---- types ------------------------------------------------------------- */
@@ -199,16 +228,19 @@ static void sappend(char* buf, uint32_t max, const char* fmt, ...) {
 
 /* The structural name of t inside a C name: a scalar's word, a definition's
  * name, a constructor word and its argument joined by "_", an arr or a
- * buffer with a count with it, a tuple with its arity: "opt_ref_Item",
- * "fix4_byte", "tup2_int_int". Prefix words of fixed arity, so the name is
- * unique. Decision: the names are the checker's kinds' (TY_VEC, TY_FIX
- * and TY_BOUND, lang/check.h), not the words that write them: "vec_" for
- * a buffer, "fix4_" for an arr 4 and "bound4_" for a buffer 4. A
- * prog's T is in it too, "opt_prog_arr_byte", though a prog is one C type
- * whatever its T (ctype): two types that hold a prog are two names. */
+ * buffer with a count with it, a tuple with its arity and, before each
+ * part, the part's length: "opt_ref_Item", "fix4_byte", "tup2_3_int_4_Item".
+ * Prefix words of fixed arity, so the name is unique: a definition's, which
+ * may hold "_" and any of those words, ends where the whole name does, or,
+ * in a tuple, where the length says. Cut at max bytes (tname). Decision:
+ * the names are the checker's kinds' (TY_VEC, TY_FIX and TY_BOUND,
+ * lang/check.h), not the words that write them: "vec_" for a buffer,
+ * "fix4_" for an arr 4 and "bound4_" for a buffer 4. A prog's T is in it
+ * too, "opt_prog_arr_byte", though a prog is one C type whatever its T
+ * (ctype): two types that hold a prog are two names. */
 static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, uint32_t depth) {
     const struct type* x = ty(em, t);
-    char               tmp[40];
+    char               tmp[CNAME_MAX];
     if (depth > PARSE_DEPTH_MAX) {
         return;
     }
@@ -245,10 +277,12 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
         case TY_TASK:  sappend(buf, max, "task_"); break;
         case TY_PROG:  sappend(buf, max, "prog_"); break;
         case TY_TUPLE: {
+            char part[CX_MAX];
             sappend(buf, max, "tup%u", count_types(em->ck, x->a));
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
-                sappend(buf, max, "_");
-                tname_in(em, ty(em, l)->a, buf, max, depth + 1);
+                part[0] = 0;
+                tname_in(em, ty(em, l)->a, part, sizeof part, depth + 1);
+                sappend(buf, max, "_%u_%s", (uint32_t)strlen(part), part);
             }
             return;
         }
@@ -259,9 +293,14 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
     tname_in(em, x->a, buf, max, depth + 1);
 }
 
+/* A structural name longer than TNAME_MAX, one tname_in cut among them, is
+ * "t7" instead, 7 the type's id, which no structural name spells. */
 const char* tname(struct emitter* em, uint32_t t, char* buf) {
     buf[0] = 0;
     tname_in(em, t, buf, CX_MAX, 0);
+    if (strlen(buf) > TNAME_MAX) {
+        snprintf(buf, CX_MAX, "t%u", t);
+    }
     return buf;
 }
 
@@ -1363,20 +1402,21 @@ static void emit_function(struct emitter* em, uint32_t g) {
     uint32_t            d = gn->def;
     const struct node*  fn = at(em, ck->defs[d].node);
     char                sig[FN_PARAMS_MAX * CX_MAX];
-    char                name[40];
-    tok_cstr(em, ck->defs[d].tok, name);
+    int                 len = tok_len(ck, ck->defs[d].tok);
+    const char*         name = tok_text(ck, ck->defs[d].tok);
     ck->def = d;
     ck->stmt = 0;
     if (fn->c == 0) {
-        refuse(em, E_UNDEFINED, "Undefined", "%s has no body", name);
+        refuse(em, E_UNDEFINED, "Undefined", "%.*s has no body", len, name);
         return;
     }
     if (fn->flags & NF_RAW) {
-        refuse(em, E_RAW, "Raw", "raw fn %s (A9)", name);
+        refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", len, name);
         return;
     }
     if (em->co->suspends[g]) {
-        check_error(ck, 8, "Type", "%s suspends and is emitted as a function", name); /* a bug */
+        check_error(
+            ck, 8, "Type", "%.*s suspends and is emitted as a function", len, name); /* a bug */
         return;
     }
     if (ck->defs[d].nvars != 0 || ck->gnodes[g].nblocks) {

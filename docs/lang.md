@@ -1459,9 +1459,10 @@ covers only `main` and what it reaches. To build an enrollable binary, use
 binaries retain their extra initializers and carry no catalog interface.
 
 A source unit holds 2 MiB of text, excluding the two backticks around each
-quoted identifier. Other limits include 64 bytes per name, eight namespace
-levels, 4,096 definitions and free comments per file, and parser nesting
-depth 64. The bounded compiler tables define other enforced limits.
+quoted identifier. Other limits include 64 bytes per name of a definition,
+variant or namespace, eight namespace levels, 4,096 definitions and free
+comments per file, and parser nesting depth 64. The bounded compiler tables
+define other enforced limits.
 [Source limits](../lang/ast.h) · [Type-checker limits](../lang/check.h)
 
 ### The two hashes

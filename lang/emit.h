@@ -29,11 +29,23 @@
 #define EMIT_CODE_MAX  (13u << 20) /* its functions: the C is at most 16x the source */
 #define EMIT_FRAME_MAX (1u << 20)  /* the fields of one coroutine's frame */
 #define CX_MAX         256u        /* one C expression, a name or a place */
-#define CNAME_MAX      40u         /* a definition's name in C: 32 bytes of it, def_cstr */
-#define EFRAMES_MAX    256u        /* inlined instances and blocks nested at one point */
-#define EBINDS_MAX     SCOPE_MAX   /* bindings visible at one point */
-#define REFUSALS_MAX   4096u       /* distinct refusals remembered, so each prints once */
-#define ATFNS_MAX      1024u       /* the g_at functions of one program: a type, a link's target */
+#define CWORD_MAX      32u  /* a G name in C: itself, or a longer one's short form (tok_cstr) */
+#define CNAME_MAX      40u  /* a definition's: a CWORD_MAX and what def_cstr puts before it */
+#define TNAME_MAX      96u  /* a type's (tname): two and the text around them are one CX_MAX */
+#define EFRAMES_MAX    256u /* inlined instances and blocks nested at one point */
+#define EBINDS_MAX     SCOPE_MAX /* bindings visible at one point */
+#define REFUSALS_MAX   4096u     /* distinct refusals remembered, so each prints once */
+#define ATFNS_MAX      1024u     /* the g_at functions of one program: a type, a link's target */
+
+/* The set of the program's names longer than CWORD_MAX (tok_cstr): more
+ * slots than the source holds such names, each of them CWORD_MAX + 1 bytes
+ * or more and a byte between it and the next, so that it never fills. A
+ * slot's number is at most five digits. */
+#define LONG_NAMES_SLOTS (1u << 16)
+_Static_assert(
+    LONG_NAMES_SLOTS > SRC_MAX / (CWORD_MAX + 2) + 1
+        && (LONG_NAMES_SLOTS & (LONG_NAMES_SLOTS - 1)) == 0,
+    "the set of long names never fills, and a mask indexes it");
 
 /* The set of a frame's field names (cvar): more slots than the frame's
  * text holds fields, a field's line being 9 bytes or more, "    T x;\n",
@@ -198,6 +210,8 @@ struct emitter {
     /* the coroutine frame's field names, a set (cvar): each one's offset in
      * frame.s, plus one */
     uint32_t co_fields[FRAME_FIELDS_SLOTS];
+    /* the program's long names, a set (tok_cstr): a token that spells each */
+    uint32_t long_names[LONG_NAMES_SLOTS];
 };
 
 /* ---- lang/emit.c ------------------------------------------------------- */
@@ -232,14 +246,23 @@ void eclose(struct emitter* em);                      /* out and "}" */
 const char* ctype(struct emitter* em, uint32_t t, char* buf);
 const char* ctype_val(struct emitter* em, uint32_t t, char* buf);
 int         varsize(struct emitter* em, uint32_t t); /* sized or growable (lang/stacks.c) */
-const char* tname(struct emitter* em, uint32_t t, char* buf); /* the structural name */
+const char* tname(struct emitter* em, uint32_t t, char* buf); /* a name of t's own in C */
 int         type_refused(struct emitter* em, uint32_t t);     /* reports, returns whether */
 void        refuse(struct emitter* em, int code, const char* kind, const char* fmt, ...);
-const char* tok_cstr(struct emitter* em, uint32_t tok, char* buf); /* the token's text */
-/* A definition's name in the emitted C: its bare name, as a failed check
- * prints it, and "2_name" for the second definition of that bare name in
- * the program, which a name of the language never spells. buf holds
- * CNAME_MAX bytes. */
+/* A G name in the emitted C, one for each: the name, or, when it is longer
+ * than CWORD_MAX bytes, "_7_" and its first 24 bytes, 7 the number of that
+ * long name. No name of the language spells that, since each begins with a
+ * letter, and C takes it alone too, as the member a variant is. Decision:
+ * short, rather than every buffer a name goes into sized for a whole one.
+ * Nothing but the source's size bounds the name of a local, a parameter or
+ * a field, and CX_MAX twice as large would be a native stack twice as
+ * deep. buf holds CWORD_MAX + 1 bytes. A message shows the token's text
+ * (tok_len). */
+const char* tok_cstr(struct emitter* em, uint32_t tok, char* buf);
+/* A definition's name in the emitted C: tok_cstr's of its bare name, and
+ * "2_name" for the second definition of that bare name in the program,
+ * which a name of the language never spells either. buf holds CNAME_MAX
+ * bytes. */
 const char* def_cstr(struct emitter* em, uint32_t d, char* buf);
 
 /* A C variable of type ct (a C type, "int64_t" or "g_vec_int*") named name,

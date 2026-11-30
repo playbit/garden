@@ -127,19 +127,19 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     const struct gnode* gn = &ck->gnodes[g];
     uint32_t            d = gn->def;
     const struct node*  fn = at(em, ck->defs[d].node);
-    char                name[40];
+    int                 len = tok_len(ck, ck->defs[d].tok);
+    const char*         name = tok_text(ck, ck->defs[d].tok);
     char                rn[CX_MAX];
     char                cb[CX_MAX];
-    tok_cstr(em, ck->defs[d].tok, name);
     root_name(em, g, rn);
     ck->def = d;
     ck->stmt = 0;
     if (fn->c == 0) {
-        refuse(em, E_UNDEFINED, "Undefined", "%s has no body", name);
+        refuse(em, E_UNDEFINED, "Undefined", "%.*s has no body", len, name);
         return;
     }
     if (fn->flags & NF_RAW) {
-        refuse(em, E_RAW, "Raw", "raw fn %s (A9)", name);
+        refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", len, name);
         return;
     }
     if (ck->defs[d].nvars != 0 || ck->gnodes[g].nblocks) {
@@ -204,7 +204,7 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     }
     eline(em, "return;");
     eline(em, "default:;");
-    eline(em, "G_FAIL(\"%s: no such coroutine state\\n\");", name);
+    eline(em, "G_FAIL(\"%.*s: no such coroutine state\\n\");", len, name);
     eline(em, "}");
     em->indent--;
     eline(em, "}");
@@ -277,7 +277,9 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
     uint32_t           d = ck->gnodes[g].def;
     const struct node* fn = at(em, ck->defs[d].node);
     if (fn->c == 0) {
-        refuse(em, E_UNDEFINED, "Undefined", "%s has no body", tok_cstr(em, ck->defs[d].tok, v));
+        uint32_t tok = ck->defs[d].tok;
+        refuse(
+            em, E_UNDEFINED, "Undefined", "%.*s has no body", tok_len(ck, tok), tok_text(ck, tok));
         return;
     }
     uint32_t tag = root_tag(em, g);
@@ -520,7 +522,9 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     uint32_t           d = ck->gnodes[g].def;
     const struct node* fn = at(em, ck->defs[d].node);
     if (fn->c == 0) {
-        refuse(em, E_UNDEFINED, "Undefined", "%s has no body", tok_cstr(em, ck->defs[d].tok, v));
+        uint32_t tok = ck->defs[d].tok;
+        refuse(
+            em, E_UNDEFINED, "Undefined", "%.*s has no body", tok_len(ck, tok), tok_text(ck, tok));
         return;
     }
     em->spawns = 1;

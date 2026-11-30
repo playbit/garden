@@ -185,18 +185,18 @@ static void xcall_fn(struct emitter* em, uint32_t n, uint32_t d, char* out) {
     struct checker*    ck = em->ck;
     const struct node* fn = at(em, ck->defs[d].node);
     uint32_t           g = ck->ninst[n];
-    char               name[40];
+    int                len = tok_len(ck, ck->defs[d].tok);
+    const char*        name = tok_text(ck, ck->defs[d].tok);
     char               cname[CX_MAX];
     char               args[FN_PARAMS_MAX][CX_MAX];
     char               call[FN_PARAMS_MAX * CX_MAX + CX_MAX];
-    tok_cstr(em, ck->defs[d].tok, name);
     out[0] = 0;
     if (fn->c == 0) {
-        refuse(em, E_UNDEFINED, "Undefined", "%s has no body", name);
+        refuse(em, E_UNDEFINED, "Undefined", "%.*s has no body", len, name);
         return;
     }
     if (fn->flags & NF_RAW) {
-        refuse(em, E_RAW, "Raw", "raw fn %s (A9)", name);
+        refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", len, name);
         return;
     }
     if (g == 0) {
@@ -603,7 +603,6 @@ static void xconv(struct emitter* em, uint32_t n, char* out) {
     char     cb[CX_MAX];
     char     init[CX_MAX + 64];
     char     test[CX_MAX * 2 + 96];
-    char     name[40];
     strcpy(out, "0");
     if (a == 0 || to == TY_ERR) {
         return;
@@ -650,8 +649,9 @@ static void xconv(struct emitter* em, uint32_t n, char* out) {
         snprintf(test, sizeof test, "(uint64_t)%s <= %s", v, t->hi);
     }
     if (test[0] != 0) {
-        tok_cstr(em, at(em, at(em, n)->a)->tok, name);
-        snprintf(init, sizeof init, "%s out of range", name);
+        uint32_t tok = at(em, at(em, n)->a)->tok;
+        snprintf(
+            init, sizeof init, "%.*s out of range", tok_len(em->ck, tok), tok_text(em->ck, tok));
         eline(em, "if (!(%s)) {", test);
         em->indent++;
         emit_fail(em, init);
@@ -723,18 +723,18 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         return;
     }
     if (strcmp(bi->name, "trunc") == 0) {
-        char name[40];
+        uint32_t tok = em->ck->defs[em->ck->def].tok;
+        int      len = tok_len(em->ck, tok);
         xemit(em, args, v);
-        tok_cstr(em, em->ck->defs[em->ck->def].tok, name);
         snprintf(
             init,
             sizeof init,
-            "g_trunc(%s, \"%s:%u trunc out of range\\n\", %u)",
+            "g_trunc(%s, \"%.*s:%u trunc out of range\\n\", %u)",
             v,
-            name,
+            len,
+            tok_text(em->ck, tok),
             em->ck->stmt,
-            (unsigned)(strlen(name) + 21 + (em->ck->stmt >= 10 ? 2 : 1)
-                       + (em->ck->stmt >= 100 ? 1 : 0)));
+            (unsigned)(len + 21 + (em->ck->stmt >= 10 ? 2 : 1) + (em->ck->stmt >= 100 ? 1 : 0)));
         temp_init(em, TY_INT, init, out);
         return;
     }

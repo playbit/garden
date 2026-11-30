@@ -2383,7 +2383,8 @@ uint32_t emit_roots(struct emitter* em) {
             continue;
         }
         if (emit_root_data(em, d, &len) != 0) {
-            check_error(ck, 4, "Limit", "the schema of %s", def_cstr(em, d, place));
+            uint32_t tok = ck->defs[d].tok;
+            check_error(ck, 4, "Limit", "the schema of %.*s", tok_len(ck, tok), tok_text(ck, tok));
             continue;
         }
         schema_max = (len + 7) / 8 * 8 > schema_max ? (len + 7) / 8 * 8 : schema_max;

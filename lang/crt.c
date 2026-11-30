@@ -76,7 +76,6 @@ static void dfmt(struct emitter* em, const char* fmt, ...) {
 /* The tables and the names, per program. */
 static void rt_tables(struct emitter* em) {
     char rn[CX_MAX];
-    char name[40];
     dfmt(
         em,
         "\n/* ---- coroutines and channels (docs/lang.md 4): the generated runtime ---- */\n"
@@ -218,12 +217,13 @@ static void rt_tables(struct emitter* em) {
         "    { \"program\", 0 },\n");
     for (uint32_t k = 1; k <= em->co_count; k++) {
         uint32_t g = em->co_roots[k];
-        uint32_t d = em->ck->gnodes[g].def;
+        uint32_t tok = em->ck->defs[em->ck->gnodes[g].def].tok;
         root_name(em, g, rn);
         dfmt(
             em,
-            "    { \"%s\", sizeof(struct g_fr_%s) },\n",
-            tok_cstr(em, em->ck->defs[d].tok, name),
+            "    { \"%.*s\", sizeof(struct g_fr_%s) },\n",
+            tok_len(em->ck, tok),
+            tok_text(em->ck, tok),
             rn);
     }
     dput(

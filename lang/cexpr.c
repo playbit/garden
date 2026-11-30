@@ -415,7 +415,12 @@ static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
     def_cstr(em, d, name);
     if (em->ck->defs[d].needs_init) {
         char why[96];
-        snprintf(why, sizeof why, "global %s used before initialization", name);
+        snprintf(
+            why,
+            sizeof why,
+            "global %.*s used before initialization",
+            tok_len(em->ck, tok),
+            tok_text(em->ck, tok));
         eline(em, "if (!g_ready_%s) {", name);
         em->indent++;
         fail_line(em, why);
