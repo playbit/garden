@@ -1,4 +1,4 @@
--- The prefix is one root-granted v2 publication of scope/item (7001).
+-- The prefix is one root-granted v7 publication of scope/item (7001).
 -- Install a raw v5 suffix, then use the real mount and private session code.
 fn mounted input sys.fs.Mount = {
   var m = input
@@ -18,7 +18,12 @@ fn main = {
   let variant = m.first - 7200
   assert variant >= 0 && variant <= 4
   var first = arr 168 byte
-  assert recordread (fs.key 1) 0 first == 184 + "scope/item".len
+  var prefix = arr 433 byte
+  let extent = recordread (fs.key 1) 0 prefix
+  assert extent == 144 + 140 + 5 + 140 + 4
+  store first 24 m.filesystem
+  store first 40 (int 7001)
+  for i in 0..96 { first[72 + i] = prefix[144 + 145 + 40 + i] }
   var wire = arr 236 byte
   for i in 0..first.len { wire[i] = first[i] }
   store wire 0 (load u64 "GRDNFIL5" 0)

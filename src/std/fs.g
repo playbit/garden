@@ -30,6 +30,7 @@ const COPY_SHALLOW int = 16
 const RETAIN int = 28
 const RETAINED_MAP int = 29
 const GRANT_INFO int = 30
+const HEAD int = 31
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
@@ -270,4 +271,13 @@ fn blobinfo length int, created int, modified int, payload Digest -> BlobInfo = 
   store d 24 modified
   store d 32 payload
   d
+}
+
+-- One immutable body assignment of a pinned reader. The assignment names
+-- its edit group; FileInfo.revision names the complete conditional view.
+type ContentHead = rec assignment Token, blob Digest, descriptor BlobInfo
+
+fn head s ref Session, reader Token, ordinal int -> Status, ContentHead = {
+  let r = call s Request { op = HEAD, file = reader, offset = ordinal }
+  return r.status, ContentHead { r.info.revision, r.info.blob, r.info.descriptor }
 }

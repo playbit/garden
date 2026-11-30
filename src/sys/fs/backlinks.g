@@ -63,22 +63,6 @@ fn keys node int -> opt std.fs.Digest, opt std.fs.Digest = {
   return body, None
 }
 
-fn refresh node int = {
-  let body, target = keys node
-  set (ref bodies) node body
-  set (ref inverse) node target
-}
-
--- A recursive deletion retires one binding for the whole physical subtree.
--- Drop its represented members while the observed parent paths are live.
-fn forget root int = {
-  for node in 0..tree.nodes.len {
-    if tree.access root node != std.fs.Ok then continue
-    set (ref bodies) node None
-    set (ref inverse) node None
-  }
-}
-
 -- Rebuild in slot order directly from the visible forward records. Consume
 -- each expected row from its bucket, checking its full key and slot. The
 -- final empty cursors also rule out extras. No second full map is needed.

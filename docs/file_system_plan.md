@@ -289,10 +289,13 @@ The in-memory [reference projection](file_system.md#5-offline-facts-and-the-visi
 and [Garden fixtures](../src/tests/fsresolver.g) implement this step. Run the
 [namespace test](running.md#tests-by-subsystem) to reproduce observed deletes,
 fallback placements, conflict names, causal delivery, and backlink lookup.
-The next integration feeds complete local publications to this resolver
-and publishes rows, concurrent content heads and derived indexes together.
-Persistent encoding, authenticated peer admission and crash recovery belong
-to that integration.
+Local integration is implemented. The mount records complete causal groups,
+projects them through the same resolver, and publishes versioned rows, body
+heads, indexes and the original grant-scoped receipt together. The
+[archive contract](store.md#resolver-groups-grdnfil7) covers v7 and legacy
+replay. The [disposable-disk guests](running.md#local-file-service) exercise
+both branch orders, retry and interrupted publications. Peer transport and
+authenticated admission from another instance begin in step 5.
 
 ## 5. Sync two Garden instances and recover
 

@@ -22,7 +22,7 @@ fn writerow row ref copies.Row, bytes view byte = {
   for i in 0..row.info.kind.len { bytes[ROW + row.name.len + i] = row.info.kind[i] }
 }
 
-fn readrow wire str, fsid arr 16 byte -> bool = {
+fn parserow wire str, fsid arr 16 byte, unnamed bool -> bool = {
   use std.fs resolver.names
   if wire.len < ROW then return false
   let n = int (load u16 wire 136)
@@ -33,7 +33,7 @@ fn readrow wire str, fsid arr 16 byte -> bool = {
   if file < 1 || (if copies.rows.len == 0 then parent != -1 else parent < 0 || parent >= copies.rows.len) then return false
   let name = wire[ROW..ROW + n]
   let kind = wire[ROW + n..wire.len]
-  if !names.component name || !names.utf8 kind then return false
+  if (if unnamed then name.len != 0 else !names.component name) || !names.utf8 kind then return false
   var row = copies.Row { parent = parent, info = fs.FileInfo { filesystem = fsid, file = file } }
   for c in name { push row.name c }
   for c in kind { push row.info.kind c }
@@ -54,40 +54,20 @@ fn readrow wire str, fsid arr 16 byte -> bool = {
   true
 }
 
-fn install saved ref Saved, parent int, mode int -> std.fs.Status = {
-  let top = ref copies.rows[0].info
-  var header = arr HEADER byte
-  store header 0 (load u64 "GRDNFIL6" 0)
-  store header 8 saved.request
-  store header 24 filesystem
-  store header 40 top.revision
-  store header 64 saved.grant
-  store header 72 tree.nodes[parent].id
-  store header 80 copies.rows.len
-  store header 88 top.file
-  store header 96 mode
-  var size = HEADER
-  for i in 0..copies.rows.len { size = size + rowsize (ref copies.rows[i]) }
-  let stage = recordstage size
-  if stage < 0 then return status (blobs.failure stage)
-  var wrote = recordwrite 0 header
-  var pos = HEADER
-  for i in 0..copies.rows.len {
-    if wrote < 0 then break
-    let row = ref copies.rows[i]
-    let n = rowsize row
-    var bytes = arr ROW_MAX byte
-    writerow row bytes
-    wrote = recordwrite pos bytes[0..n]
-    pos = pos + n
-  }
-  if wrote < 0 then {
-    assert recordfinish "" == 0
-    return status (blobs.failure wrote)
-  }
-  let commit = recordfinish (key (history.len + 1))
-  if commit < 0 then return status (blobs.failure commit)
-  std.fs.Ok
+fn readrow wire str, fsid arr 16 byte -> bool = parserow wire fsid false
+
+fn loadrow k std.fs.Digest, pos int, size int, unnamed bool -> std.fs.Status, int = {
+  use std.fs
+  var wire = arr ROW_MAX byte
+  if size - pos < ROW then return fs.Damaged, 0
+  let fixed = archive.readexact k pos wire[0..ROW] size
+  if fixed != fs.Ok then return fixed, 0
+  let n = ROW + int (load u16 wire 136) + int (load u16 wire 138)
+  if n > ROW_MAX || n > size - pos then return fs.Damaged, 0
+  let variable = archive.readexact k (pos + ROW) wire[ROW..n] size
+  if variable != fs.Ok then return variable, 0
+  if !parserow wire[0..n] filesystem unnamed then return fs.Damaged, 0
+  return fs.Ok, n
 }
 
 fn replay k std.fs.Digest, size int -> std.fs.Status = {
@@ -113,15 +93,9 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
   trim copies.rows
   var pos = HEADER
   for i in 0..count {
-    var wire = arr ROW_MAX byte
-    if size - pos < ROW then return fs.Damaged
-    let fixed = archive.readexact k pos wire[0..ROW] size
-    if fixed != fs.Ok then return fixed
-    let n = ROW + int (load u16 wire 136) + int (load u16 wire 138)
-    if n > ROW_MAX || n > size - pos then return fs.Damaged
-    let variable = archive.readexact k (pos + ROW) wire[ROW..n] size
-    if variable != fs.Ok then return variable
-    if !readrow wire[0..n] filesystem || copies.rows[i].info.file != first + i then return fs.Damaged
+    let result, n = loadrow k pos size false
+    if result != fs.Ok then return result
+    if copies.rows[i].info.file != first + i then return fs.Damaged
     copies.rows[i].info.revision = stamp
     pos = pos + n
   }
@@ -129,6 +103,6 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
   let occupied = tree.child parent copies.rows[0].name
   if copies.destcheck scope parent occupied mode != fs.Ok then return fs.Damaged
   var saved = Saved { grant = grant, op = fs.COPY, request = request }
-  copies.apply parent occupied (ref saved)
-  fs.Ok
+  var command = publication.copycmd stamp parent occupied mode
+  publication.local command (ref saved) false false
 }

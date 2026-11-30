@@ -54,11 +54,13 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
                     vm.kill()
                     vm.wait(10)
                     return log
+                if "assert failed" in log or re.search(r"sv: cell [01]: fault:", log):
+                    raise RuntimeError(log[-6000:])
                 if vm.poll() is not None:
                     if vm.returncode or "sv: cell 1: exit 0:" not in log:
                         raise RuntimeError(log[-6000:])
                     return log
-                if "panic:" in log or "init: FAILED" in log or "sv: cell 1: fault:" in log:
+                if "panic:" in log or "init: FAILED" in log:
                     raise RuntimeError(log[-6000:])
                 time.sleep(.05)
             raise TimeoutError(log[-6000:])
@@ -129,7 +131,7 @@ def main():
         damaged = tmp / "damaged.img"
         shutil.copyfile(disk, damaged)
         with damaged.open("r+b") as file, mmap.mmap(file.fileno(), 0) as pages:
-            match = pages.find(b"GRDNFIL2" + struct.pack("<QQ", 17, 1))
+            match = pages.find(b"GRDNFIL7" + struct.pack("<QQ", 17, 1))
             assert match >= 0
             pages[match] ^= 1
         error = boot(damaged, "")
@@ -246,11 +248,11 @@ def main():
         with legacy.open("wb") as file:
             file.truncate(256 << 20)
         log = boot(legacy, "", program="fsupgrade", service="/tests/fslegacy.g.bin")
-        assert "v2 replaced v1" in log, log[-5000:]
+        assert "v7 replaced v1 after mixed v1-v6 replay" in log, log[-5000:]
         log = boot(legacy, "", program="fsupgrade")
-        assert "v1 receipt and v2 replacement reopened" in log, log[-5000:]
+        assert "v1-v6 receipts and v7 replacement reopened" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", legacy], check=True)
-        print("Garden fs: v1 receipt and v2 replacement survived remount")
+        print("Garden fs: mixed v1-v7 archive and grant-scoped receipts survived remount")
         prefix = tmp / "edit-prefix.img"
         with prefix.open("wb") as file:
             file.truncate(256 << 20)
@@ -332,6 +334,43 @@ def main():
             else:
                 assert "malformed v6 copy group refused at admission" in log, log[-5000:]
         print("Garden fs: pinned subtree copy, cross-mount alias remap and three power cuts verified")
+        branches = tmp / "branches.img"
+        with branches.open("wb") as file:
+            file.truncate(256 << 20)
+        log = boot(branches, "fsids=10000-10099", program="fsbranches")
+        assert "first offline branch published" in log, log[-5000:]
+        for variant in range(5):
+            malformed = tmp / "invalid-group.img"
+            shutil.copyfile(branches, malformed)
+            first = 10200 + variant
+            log = boot(malformed, f"fsids={first}-{first}", program="fseditmount",
+                       service="/tests/fsbranchinvalid.g.bin")
+            assert "invalid edit refused at admission" in log, log[-5000:]
+        log = boot(branches, "fsids=10100-10199", program="fsbranchright",
+                   service="/tests/fsbranchmount.g.bin")
+        assert "second offline branch published" in log, log[-5000:]
+        reverse = tmp / "branches-reversed.img"
+        shutil.copyfile(branches, reverse)
+        selections = []
+        for image, service in ((branches, "apps/fs"), (reverse, "tests/fsbranchmount")):
+            log = boot(image, "", program="fsbranches", service=f"/{service}.g.bin")
+            assert "backlinks and pinned heads verified" in log, log[-5000:]
+            selections.append([line for line in log.splitlines() if line.startswith("fs: merged row ")])
+            log = boot(image, "", program="fsbranches")
+            assert "superseded heads stayed superseded after remount" in log, log[-5000:]
+            subprocess.run([BUILD / "storeverify", image], check=True)
+        assert selections[0] and selections[0] == selections[1], selections
+        print("Garden fs: mounted both offline branch orders and reopened their joined body")
+        volume = tmp / "history-limit.img"
+        with volume.open("wb") as file:
+            file.truncate(256 << 20)
+        for grant, marker in (("fsids=2-2", "committed"), ("", "reopened")):
+            log = boot(volume, grant, program="fsvolume")
+            assert f"full edit history {marker}" in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", volume], check=True)
+        log = boot(volume, "", program="fsheadvolume")
+        assert "full concurrent head history and late pinned inspection verified" in log, log[-5000:]
+        print("Garden fs: 1024 sequential publications reopened and 1023 competing heads remained accessible")
         root_disk = tmp / "roots.img"
         with root_disk.open("wb") as file:
             file.truncate(256 << 20)

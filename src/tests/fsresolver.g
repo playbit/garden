@@ -28,7 +28,7 @@ fn edit mask u64, replica u64, label str -> sys.fs.resolver.Edit = {
   for i in 0..log.len {
     if !selected mask i then continue
     let d = log[i].edit.stamp
-    if d.replica == replica && d.seq >= seq then seq = d.seq + 1
+    if d.replica[0] == replica && d.seq >= seq then seq = d.seq + 1
     if d.clock >= clock then clock = d.clock + 1
     push ctx d
     var j = ctx.len - 1
@@ -38,7 +38,9 @@ fn edit mask u64, replica u64, label str -> sys.fs.resolver.Edit = {
     }
     ctx[j] = d
   }
-  resolver.Edit { resolver.Stamp { clock, replica, seq }, 1, replica, label, ctx }
+  var epoch = arr 2 u64
+  epoch[0] = replica
+  resolver.Edit { resolver.Stamp { clock, epoch, seq }, 1, replica, label, ctx }
 }
 
 fn birth e sys.fs.resolver.Edit, id int, parent int, name str, body str -> sys.fs.resolver.Fact = sys.fs.resolver.Fact { op = sys.fs.resolver.Birth, id = id, fields = sys.fs.resolver.Fields { body = sys.fs.resolver.Value { e.stamp, body } }, parent = parent, name = name, rank = 1, origin = e.stamp }
@@ -53,7 +55,7 @@ fn deliver i int, groups ref buffer sys.fs.resolver.Group, effects ref buffer sy
   let g = log[i]
   var changes = buffer sys.fs.resolver.Fact
   for k in g.start..g.start + g.count { push changes facts[k] }
-  assert sys.fs.resolver.receive groups effects g.edit changes
+  assert sys.fs.resolver.receive groups effects (sys.fs.resolver.expanded log g) changes
 }
 
 fn checkout mask u64 = {

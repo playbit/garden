@@ -731,7 +731,7 @@ disks remain distinguishable even when their local counters coincide.
 Before its first edit, the permanent root’s revision token uses the
 filesystem ID as its 16 epoch bytes and uint64 maximum as its serial.
 This token is stable across remounts. All-zero bytes select the wildcard,
-and a single-file publication uses its generation as the serial.
+and a single-file publication uses its author’s generation as the serial.
 
 For a publication that creates several files at once, each member’s opaque
 conditional revision keeps the stored mount epoch. Its serial has the
@@ -746,7 +746,7 @@ grouped birth receives `Conflict` and can read the selected file again.
 The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
 of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
-Births and content replacements through the permanent root grant use the following v2 layout.
+The mount reads generations containing any mix of v1 through v7. New local publications use v7. The following legacy layouts remain readable. V2 recorded births and content replacements through the permanent root grant.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
@@ -885,6 +885,73 @@ Before retaining imported blobs, the destination checks the available File IDs,
 node slots, binding slots and publication generation. A failure or interruption
 after that check can leave previously sealed immutable blobs.
 
+### Resolver groups (GRDNFIL7)
+
+One record under the next generation key contains the author's operation,
+causal context, physical delete members and grant-scoped receipt identity.
+The record owns all variable bytes. All integers are little-endian.
+
+| Offset | Bytes | Contents |
+| --- | --- | --- |
+| 0 | 8 | ASCII `GRDNFIL7` |
+| 8 | 16 | Request ID, nonzero client and sequence |
+| 24 | 16 | Full destination filesystem ID |
+| 40 | 24 | Publication identity, both uint64 words of the author’s mount epoch followed by its positive uint64 sequence |
+| 64 | 8 | Grant root File ID |
+| 72 | 8 | Operation, 0 for close, 12 for move, 13 for delete, 18 for copy |
+| 80 | 8 | Receipt File ID (path leaf, copied top, or existing subject) |
+| 88 | 8 | Destination parent ID on birth, copy or move, otherwise zero |
+| 96 | 8 | V5 field mask on close, move or copy mode, zero on delete |
+| 104 | 24 | Previous conditional token for a delete or unchanged close/move, otherwise zero |
+| 128 | 16 | Four uint32 counts, in order: context events, rows, removed IDs, move name bytes |
+
+Beginning at 144 are the exact context as 24-byte publication identities,
+the removed File IDs as int64s, the move name bytes, then the rows. Context
+excludes receipt-only operations. It includes all transitive dependencies
+and is sorted by logical clock, first epoch word, second epoch word and
+sequence, all unsigned. Clock is one plus the maximum observed clock, or
+one at the empty base. The current local author ID is its first epoch word
+and the captured label is empty. Conflict names therefore use the specified
+hexadecimal author fallback. Archive slots count locally installed records.
+Witnesses, including those reconstructed from legacy records, refer to the
+original epoch and sequence across writable forks.
+
+Each row uses the v6 row layout above. A change has one row with parent
+ordinal −1 and an empty name. A path birth has one row per fresh component
+in order. Copies carry the complete remapped destination births. Move and
+delete have zero rows. Removal IDs are ascending, including only observed
+physical descendants for delete, or the displaced leaf for move/copy.
+Admission checks this set against the **author's** resolved context.
+Admission also enforces the 4,096-byte path suffix limit for close births.
+It reconstructs inherited field versions and move fallback witnesses in
+that context. Each body assignment carries its complete descriptor and
+SHA-256 ID. The local domain table maps every full alias filesystem ID
+losslessly into the in-memory resolver. No table index is stored.
+
+A synchronous record finish precedes installation. An ordinary close can
+queue the record after its blob. Until the complete record is admitted the
+old generation serves readers. Its successor holds the resolver's physical
+rows, content heads and both backlink maps. Immutable binding and revision
+chains keep prior reads and listings pinned. Each file version records its
+retained group prefix. Readers inspecting alternatives use the current heads
+or reconstruct the pinned set from that prefix. Mount compares the installed
+rows, head sets, conditional tokens and indexes to a fresh projection before
+opening the service. An absent dependency, invalid witness or malformed
+record refuses the mount.
+
+A direct edit’s own selected result keeps its publication token (qualified
+by birth ordinal as above). A merged selection with no matching authored
+result derives a conditional token from the following SHA-256 fingerprint.
+Hash `GRDNREV1`, filesystem ID, int64 File ID and parent, then five 24-byte
+event identities for placement origin, greatest surviving direct edit, body,
+type and alias, followed by the effective name. An absent identity is all
+zero. For each maximal body head in resolver order, hash the previous digest
+followed by that head’s 24-byte event identity. For a derived token, the
+first 16 digest bytes are the epoch and the next eight are the little-endian
+serial with bit 63 set. Signatures and witnesses are rebuilt from retained
+facts. An author's receipt always selects its original result, including
+when the mounted row later selects a different head.
+
 The service recovers consecutive generations to the first missing key. The
 parent and exact component bytes select each binding. Its latest publication
 supplies its body. Every publication retains the exact reply keyed by the
@@ -906,8 +973,8 @@ flowchart LR
     G --> R[Reply with saved FileInfo]
     C -->|no| F[Conflict]
     M[Move or delete by ID] --> A{Grant covers affected parent bindings?}
-    A -->|yes| E[Commit v4 at the next generation]
-    E --> V[Apply to its observed prefix and retain the receipt]
+    A -->|yes| E[Commit v7 at the next generation]
+    E --> V[Resolve facts and install the grant receipt]
     A -->|no| D[Denied]
 ```
 

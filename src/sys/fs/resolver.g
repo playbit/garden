@@ -1,7 +1,7 @@
--- In-memory reference model of one filesystem. The caller supplies one complete
--- authorized publication at a time. File and filesystem numbers are local to
--- this model; blob strings are opaque descriptor identities.
-type Stamp = rec clock u64, replica u64, seq u64
+-- Projection of complete groups from one filesystem. The local mount interns
+-- full filesystem IDs and uses canonical descriptors as opaque body values.
+-- Stamp orders equal clocks by the two epoch words, then sequence.
+type Stamp = rec clock u64, replica std.fs.Epoch, seq u64
 
 type File = rec fs int, id int
 type Value = rec stamp Stamp, bytes str
@@ -28,7 +28,13 @@ type Edit = rec
   label str,
   context slice Stamp
 
-type Group = rec edit Edit, start int, count int
+-- Known dependencies are stable group-slot bits. Only dependencies still in
+-- transit need full stamps. Expand the exact event for delivery or admission.
+type Group = rec
+  edit Edit,
+  start int,
+  count int,
+  known slice u64
 
 type Edge = rec
   child int,
@@ -47,10 +53,11 @@ type Row = rec
   active bool,
   maxrank u64,
   fallback bool,
+  direct Stamp,
   requested str,
   origin Stamp
 
-type Head = rec id int, body Value
+type Head = rec id int, body Value, group int
 
 type Work = rec
   facts int,
@@ -58,8 +65,8 @@ type Work = rec
   comparisons int,
   rejected int
 
-fn same a Stamp, b Stamp -> bool = a.clock == b.clock && a.replica == b.replica && a.seq == b.seq
-fn later a Stamp, b Stamp -> bool = a.clock > b.clock || a.clock == b.clock && (a.replica > b.replica || a.replica == b.replica && a.seq > b.seq)
+fn same a Stamp, b Stamp -> bool = a.clock == b.clock && a.replica[0] == b.replica[0] && a.replica[1] == b.replica[1] && a.seq == b.seq
+fn later a Stamp, b Stamp -> bool = a.clock > b.clock || a.clock == b.clock && (a.replica[0] > b.replica[0] || a.replica[0] == b.replica[0] && (a.replica[1] > b.replica[1] || a.replica[1] == b.replica[1] && a.seq > b.seq))
 
 fn equal a str, b str -> bool = {
   if a.len != b.len then return false
@@ -105,6 +112,34 @@ fn valid edit Edit, f Fact -> bool = {
   }
 }
 
+fn sees g ref Group, slot int, stamp Stamp -> bool = {
+  let word = slot / 64
+  if word < g.known.len && g.known[word] & u64 1 << u64 (slot % 64) != 0 then return true
+  includes g.edit.context stamp
+}
+
+fn expanded groups view Group, g Group -> Edit = {
+  var edit = g.edit
+  var ctx = buffer Stamp
+  for i in 0..groups.len {
+    let s = groups[i].edit.stamp
+    let word = i / 64
+    if word < g.known.len && g.known[word] & u64 1 << u64 (i % 64) != 0 then push ctx s
+  }
+  for dep in edit.context { push ctx dep }
+  for i in 1..ctx.len {
+    let s = ctx[i]
+    var j = i
+    while j > 0 && later ctx[j - 1] s {
+      ctx[j] = ctx[j - 1]
+      j = j - 1
+    }
+    ctx[j] = s
+  }
+  edit.context = ctx
+  edit
+}
+
 -- Append once, or reject an incompatible identity without changing history.
 -- Context is an exact set, ordered by stamp. Clocks must exceed all inputs.
 fn receive groups ref buffer Group, facts ref buffer Fact, edit Edit, changes view Fact -> bool = {
@@ -116,10 +151,11 @@ fn receive groups ref buffer Group, facts ref buffer Fact, edit Edit, changes vi
   }
   for g in groups {
     if g.edit.fs != edit.fs then return false
-    if g.edit.stamp.replica != edit.stamp.replica || g.edit.stamp.seq != edit.stamp.seq then continue
-    if !same g.edit.stamp edit.stamp || g.edit.author != edit.author || !equal g.edit.label edit.label || g.count != changes.len || g.edit.context.len != edit.context.len then return false
+    if g.edit.stamp.replica[0] != edit.stamp.replica[0] || g.edit.stamp.replica[1] != edit.stamp.replica[1] || g.edit.stamp.seq != edit.stamp.seq then continue
+    let stored = expanded groups g
+    if !same g.edit.stamp edit.stamp || g.edit.author != edit.author || !equal g.edit.label edit.label || g.count != changes.len || stored.context.len != edit.context.len then return false
     for i in 0..g.count { if !samefact facts[g.start + i] changes[i] then return false }
-    for i in 0..edit.context.len { if !same g.edit.context[i] edit.context[i] then return false }
+    for i in 0..edit.context.len { if !same stored.context[i] edit.context[i] then return false }
     return true
   }
   for i in 0..changes.len {
@@ -128,7 +164,20 @@ fn receive groups ref buffer Group, facts ref buffer Fact, edit Edit, changes vi
   }
   let start = facts.len
   for f in changes { push facts f }
-  push groups Group { edit, start, changes.len }
+  var missing = buffer Stamp
+  var known = buffer u64
+  for i in 0..edit.context.len {
+    let dep = edit.context[i]
+    let slot = if i < groups.len && same groups[i].edit.stamp dep then i else groupof groups dep
+    if slot < 0 then push missing dep else {
+      let word = slot / 64
+      while known.len <= word { push known 0 }
+      known[word] = known[word] | u64 1 << u64 (slot % 64)
+    }
+  }
+  var stored = edit
+  stored.context = missing
+  push groups Group { stored, start, changes.len, known }
   true
 }
 
@@ -151,13 +200,15 @@ fn witnesses base Fields, input Fields, stamp Stamp -> bool = {
 -- Follow the group's proposed placements to their physical root, including
 -- births in the same publication. An unknown parent or an entirely new cycle
 -- rejects the group before it can poison an independent rooted snapshot.
-fn rootedchange rows view Row, changes view Fact, fs int, id int -> bool = {
+fn rootedchange rows view Row, changes view Fact, rooted view bool, fs int, id int -> bool = {
   var parent = id
   for depth in 0..rows.len + changes.len {
     if parent == 1 then return true
     var placed = false
-    for f in changes {
+    for k in 0..changes.len {
+      let f = ref changes[k]
       if f.id != parent then continue
+      if rooted[k] then return true
       if f.op == Delete then return false
       if f.op != Change then {
         parent = f.parent
@@ -203,7 +254,10 @@ fn fallbacks rows view Row, changes view Fact, fs int -> bool = {
 }
 
 fn validbase rows view Row, changes view Fact, edit Edit -> bool = {
-  for f in changes {
+  var rooted = buffer bool
+  for f in changes { push rooted false }
+  for entry in 0..changes.len {
+    let f = changes[entry]
     let i = rowof rows File { edit.fs, f.id }
     if f.op != Birth && i < 0 then return false
     match f.op {
@@ -241,7 +295,8 @@ fn validbase rows view Row, changes view Fact, edit Edit -> bool = {
       let k = effect changes f.parent
       if k < 0 || changes[k].op != Change || changes[k].fields.alias.target.id != 0 then return false
     }
-    if !rootedchange rows changes edit.fs f.id then return false
+    if !rootedchange rows changes rooted edit.fs f.id then return false
+    rooted[entry] = true
   }
   fallbacks rows changes edit.fs
 }
@@ -249,17 +304,17 @@ fn validbase rows view Row, changes view Fact, edit Edit -> bool = {
 type Admission = enum u32 Pending#0 | Ready#1 | Rejected#2
 
 fn admission groups view Group, facts view Fact, status view Admission, g Group, work ref Work -> Admission = {
-  for dep in g.edit.context {
+  let edit = expanded groups g
+  for dep in edit.context {
     let j = groupof groups dep
     if j < 0 || status[j] == Pending then return Pending
     if status[j] == Rejected then return Rejected
-    for ancestor in groups[j].edit.context {
-      if !includes g.edit.context ancestor then return Rejected
-    }
+    let predecessor = expanded groups groups[j]
+    for ancestor in predecessor.context { if !includes edit.context ancestor then return Rejected }
   }
   var context = buffer Admission
   for observed in groups {
-    push context (if includes g.edit.context observed.edit.stamp then Ready else Pending)
+    push context (if includes edit.context observed.edit.stamp then Ready else Pending)
   }
   for k in g.start..g.start + g.count {
     if facts[k].op != Birth then continue
@@ -306,14 +361,10 @@ fn mergefields into ref Fields, f Fields = {
   if later f.alias.stamp into.alias.stamp then into.alias = f.alias
 }
 
-fn covered groups view Group, facts view Fact, status view Admission, id int, stamp Stamp -> bool = {
-  for j in 0..groups.len {
-    let g = groups[j]
-    if status[j] != Ready || !includes g.edit.context stamp then continue
-    for k in g.start..g.start + g.count {
-      if facts[k].op == Delete && facts[k].id == id then return true
-    }
-  }
+type Removal = rec id int, group int
+
+fn covered groups view Group, removals view Removal, id int, slot int, stamp Stamp -> bool = {
+  for d in removals { if d.id == id && sees (ref groups[d.group]) slot stamp then return true }
   false
 }
 
@@ -396,21 +447,25 @@ fn candidate heads ref buffer Head, groups view Group, id int, body Value = {
   if body.stamp.clock == 0 || body.bytes.len == 0 then return
   let e = groupof groups body.stamp
   assert e >= 0
-  for h in heads {
+  var superseded = false
+  for i in 0..heads.len {
+    let h = ref heads[i]
     if h.id != id then continue
-    let g = groupof groups h.body.stamp
-    if same h.body.stamp body.stamp || includes groups[g].edit.context body.stamp then return
+    if same h.body.stamp body.stamp || sees (ref groups[h.group]) e body.stamp then return
+    if sees (ref groups[e]) h.group h.body.stamp then superseded = true
   }
-  var keep = buffer Head
-  for h in heads { if h.id != id || !includes groups[e].edit.context h.body.stamp then push keep h }
-  push keep Head { id, body }
-  var j = keep.len - 1
-  while j > 0 && (keep[j - 1].id > id || keep[j - 1].id == id && later keep[j - 1].body.stamp body.stamp) {
-    keep[j] = keep[j - 1]
+  if superseded then {
+    var keep = buffer Head
+    for h in heads { if h.id != id || !sees (ref groups[e]) h.group h.body.stamp then push keep h }
+    heads = keep
+  }
+  push heads Head { id, body, e }
+  var j = heads.len - 1
+  while j > 0 && (heads[j - 1].id > id || heads[j - 1].id == id && later heads[j - 1].body.stamp body.stamp) {
+    heads[j] = heads[j - 1]
     j = j - 1
   }
-  keep[j] = Head { id, body }
-  heads = keep
+  heads[j] = Head { id, body, e }
 }
 
 -- Use the same projection for the author's selected base and for the merged
@@ -423,6 +478,14 @@ fn snapshot fs int, groups view Group, facts view Fact, status view Admission, o
   var live = buffer bool
   push rows Row { file = File { fs, 1 } }
   push live true
+  var removals = buffer Removal
+  for j in 0..groups.len {
+    if status[j] != Ready then continue
+    let g = ref groups[j]
+    for k in g.start..g.start + g.count {
+      if facts[k].op == Delete then push removals Removal { facts[k].id, j }
+    }
+  }
   for j in 0..groups.len {
     let g = groups[j]
     if g.edit.fs != fs then return false
@@ -442,8 +505,9 @@ fn snapshot fs int, groups view Group, facts view Fact, status view Admission, o
         if f.rank > rows[i].maxrank then rows[i].maxrank = f.rank
         addedge edges Edge { f.id, f.parent, f.name, f.rank, g.edit.stamp, f.origin } work
       }
-      if f.op == Fallback || covered groups facts status f.id g.edit.stamp then continue
+      if f.op == Fallback || covered groups removals f.id j g.edit.stamp then continue
       live[i] = true
+      if later g.edit.stamp rows[i].direct then rows[i].direct = g.edit.stamp
       mergefields rows[i].fields f.fields
       candidate heads groups f.id f.fields.body
     }

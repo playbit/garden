@@ -510,7 +510,7 @@ copy reuses retained bodies directly and does not need a transfer packet.
 flowchart LR
     S[Pinned physical subtree] --> M[Collect own fields and source IDs]
     M --> B[Allocate destination IDs and remap immediate aliases]
-    B --> C[Commit GRDNFIL6 births and retry receipt]
+    B --> C[Commit GRDNFIL7 births and retry receipt]
     C --> I[Install bindings and both indexes]
 ```
 
@@ -644,8 +644,8 @@ Keep the following distinctions when implementing that model:
   edit. An ordinary KV last-writer-wins map on `(parent, name)` would lose
   the other file at the first collision. [Garden KV merge](kvt.md#4-diff-and-merge)
 
-The [G reference resolver](../src/sys/fs/resolver.g) projects in-memory
-histories. Supply a complete authorized group to `receive`, then call
+The [G resolver](../src/sys/fs/resolver.g) projects both fixture histories and
+retained local publications. Supply a complete authorized group to `receive`, then call
 `project` with the retained groups and facts. It selects groups whose exact
 observed sets have arrived. It projects each author's observed history to
 check inherited field values, metadata changes and placement parents.
@@ -653,8 +653,13 @@ Invalid groups and their dependents are excluded and counted in
 `Work.rejected`.
 Independent groups can still publish. The projection returns the visible rows
 and concurrent body heads and emits no edits. File ID 1
-is the model's permanent root. Filesystem numbers and opaque body strings
-stand for identities in the fixtures. These types have no on-disk contract.
+is the model's permanent root. Fixtures use filesystem numbers and opaque body
+strings. Mounted histories use full filesystem IDs interned within the mount
+and canonical descriptor bytes. The separate [archive encoding](store.md#resolver-groups-grdnfil7)
+retains exact dependencies, observed members and the author’s original result.
+An authorized pinned reader can call `std.fs.head(session, reader, ordinal)`
+from ordinal zero until `End` to inspect each content assignment, Blob ID and
+descriptor. Its assignment token identifies the edit group.
 
 | Reference fact | Effect in the author's snapshot |
 |---|---|

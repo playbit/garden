@@ -77,22 +77,23 @@ fn generated = {
 }
 
 fn measure distinct bool = {
+  use sys.fs.resolver
   reset ()
   let root = edit 0 1 "Owner"
-  var base = buffer sys.fs.resolver.Fact
+  var base = buffer resolver.Fact
   push base (birth root 2 1 "item" "body")
   for i in 0..12 { push base (birth root (10 + i) 1 "abcdefghijkl"[i..i + 1] "") }
-  assert sys.fs.resolver.receive log facts root base
+  assert resolver.receive log facts root base
   for i in 0..12 {
     let mask = all ()
     checkout mask
     move (edit mask 1 "Owner") 2 (10 + (if distinct then i else i % 2)) "item"
   }
   let start = ticks ()
-  assert sys.fs.resolver.project 1 log facts rows heads work
+  assert resolver.project 1 log facts rows heads work
   let ns = (ticks () - start) * 1000000000 / hz ()
   var context = 0
-  for g in log { context = context + g.edit.context.len }
+  for g in log { context = context + (resolver.expanded log g).context.len }
   assert work.facts == 247 && work.edges == (if distinct then 25 else 15)
   print "fsresolver: distinct=" distinct " groups=" log.len " context stamps=" context " retained facts=" facts.len " projected fact visits=" work.facts " edges=" work.edges " edge comparisons=" work.comparisons " last merge ns=" ns "\n"
 }

@@ -559,6 +559,20 @@ checks missing sealed-empty and damaged nonempty blobs. Transfer fixtures
 reject oversized backing Memory and verify that an exhausted destination
 generation or binding table leaves the incoming blob absent.
 
+The offline branch guests use the public protocol to author two histories
+from a ten-publication common base. The test mount reserves the other branch’s
+archive slots while hiding its edits. The harness opens copies of the disk
+in both dependency-respecting branch orders and compares conditional tokens.
+It checks a report edit restoring bodyless Drafts, a direct folder edit,
+a moved-out child, conflicting names, a parent cycle, an alias, both body
+assignments on a pinned handle and the joined body after another remount.
+The fixture uses the local archive and requires no peer connection.
+Admission fixtures omit or substitute a delete member, narrow the grant,
+name an absent dependency and encode a close suffix past the path limit.
+A 2 GiB guest fills and reopens all 1,024 generation slots with small public
+writes. A separate history gives one file 1,023 competing body assignments
+and inspects both the current heads and an older pinned selection.
+
 The optional boot role `fs=` selects the service binary. Init grants it
 the private archive. With `fsclient=`, init hands just that cell a root
 endpoint. Adding `fspayload=<64 hexadecimal digits>` selects a retained
@@ -603,8 +617,7 @@ The backlink guest compares a root query with queries from two subtree
 sessions. It keeps a reverse iterator open across rename, content replacement
 and alias detach, removes an alias through recursive deletion, and checks
 the same visible memberships on a second boot of the disk.
-A separate disk starts with a fixed v1 publication. The guest replaces its
-contents through the root grant and verifies both receipts on remount.
+A separate disk starts with all six legacy layouts. The guest checks a scoped replacement, move, type and copy, writes a v7 replacement of the v1 file, and reopens the mixed archive.
 The v4 admission fixture appends a raw edit to copies of a known generation.
 It checks a valid move, source and destination scope, a cycle, a duplicate
 receipt and a generation mismatch. A raw v5 control changes only the type.

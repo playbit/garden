@@ -6,8 +6,6 @@ const NODES int = 4096
 type Node = rec
   id int,
   binding int,
-  born int,
-  copybirth int,
   head int,
   content int,
   aliasversion int,
@@ -117,20 +115,20 @@ fn birthrevision epoch std.fs.Epoch, generation int, ordinal int -> std.fs.Token
 
 -- The permanent root predates generation one. Its initial revision
 -- survives remount and cannot equal a publication or the wildcard.
-fn infoat node int, generation int -> std.fs.FileInfo = {
-  let n = ref nodes[node]
-  var head = n.head
-  while head > generation { head = history[head - 1].previous }
-  if head != 0 then return history[head - 1].info
-  if n.copybirth != 0 then return copies.births[n.copybirth - 1]
-  var info = std.fs.FileInfo { filesystem = filesystem, file = n.id }
-  if n.born != 0 then {
-    let leaf = ref history[n.born - 1].info
-    info.revision = birthrevision leaf.revision.epoch n.born (leaf.file - n.id)
-  } else {
-    info.revision.epoch = try decode std.fs.Epoch filesystem
-    info.revision.serial = 18446744073709551615
+fn versionat node int, generation int -> int = {
+  var h = nodes[node].head
+  while h != 0 && projection.versions[h - 1].generation > generation {
+    h = projection.versions[h - 1].previous
   }
+  h
+}
+
+fn infoat node int, generation int -> std.fs.FileInfo = {
+  let h = versionat node generation
+  if h != 0 then return projection.versions[h - 1].info
+  var info = std.fs.FileInfo { filesystem = filesystem, file = nodes[node].id }
+  info.revision.epoch = try decode std.fs.Epoch filesystem
+  info.revision.serial = 18446744073709551615
   info
 }
 
@@ -147,40 +145,6 @@ fn bind node int, parent int, name str = {
   push bindings b
   nodes[node].binding = index
   if prev == 0 then nodes[parent].child = index else bindings[prev].sibling = index
-}
-
--- Every name and ID was checked before the commit. Replay reconstructs
--- exactly the same sibling links and per-file revision chain as close.
-fn apply parent int, path str, first int, saved ref Saved = {
-  var node = parent
-  if first == 0 then node = child parent path else {
-    var start = 0
-    var id = first
-    loop {
-      let end = endof path start
-      let p = node
-      node = nodes.len
-      push nodes Node { id = id, born = history.len + 1 }
-      bind node p path[start..end]
-      if end == path.len then break
-      start = end + 1
-      id = id + 1
-    }
-    if id != first then saved.info.revision = birthrevision saved.info.revision.epoch (history.len + 1) 0
-    if id >= nextid && first <= lastid then nextid = (if id < lastid then id else lastid) + 1
-  }
-  update node saved
-}
-
-fn update node int, saved ref Saved = {
-  var prior = std.fs.FileInfo { }.alias
-  if nodes[node].born != history.len + 1 then prior = (infoat node history.len).alias
-  if !sametarget prior saved.info.alias then nodes[node].aliasversion = history.len + 1
-  saved.previous = nodes[node].head
-  nodes[node].content = history.len + 1
-  nodes[node].head = history.len + 1
-  push history (copy saved)
-  backlinks.refresh node
 }
 
 -- parent == -1 denotes recursive deletion. The caller resolved all
@@ -200,31 +164,6 @@ fn bindingcheck scope int, node int, parent int, occupied int, mode int -> std.f
   if access node parent == fs.Ok then return fs.Cycle
   if occupied >= 0 && (mode == fs.EXCLUSIVE || occupied != node && visible nodes[occupied].child history.len != 0) then return fs.Occupied
   fs.Ok
-}
-
-fn mutate saved ref Saved, stamp std.fs.Token, node int, parent int, name str, occupied int = {
-  saved.info = infoat node history.len
-  let oldparent = bindings[nodes[node].binding].parent
-  if parent < 0 then {
-    backlinks.forget node
-    bindings[nodes[node].binding].retired = history.len + 1
-  } else if occupied != node then {
-    if occupied >= 0 then bindings[nodes[occupied].binding].retired = history.len + 1
-    bindings[nodes[node].binding].retired = history.len + 1
-    bind node parent name
-    saved.info.revision = stamp
-    saved.previous = nodes[node].head
-    nodes[node].head = history.len + 1
-  }
-  push history (copy saved)
-  if parent < 0 || occupied != node then {
-    if let dormant = (infoat oldparent history.len).alias then {
-      if visible nodes[oldparent].child history.len == 0 then nodes[oldparent].aliasversion = history.len
-    }
-    backlinks.refresh oldparent
-    if parent >= 0 then backlinks.refresh parent
-    if occupied >= 0 then backlinks.refresh occupied
-  }
 }
 
 fn sametarget a opt std.fs.FileRef, b opt std.fs.FileRef -> bool = {

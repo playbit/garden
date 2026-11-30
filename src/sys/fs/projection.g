@@ -1,0 +1,212 @@
+-- File slots and immutable binding/version chains serve pinned readers. Only
+-- the resolver's visible rows and heads are installed in those chains.
+type Body = rec stamp std.fs.Token, descriptor std.fs.BlobInfo
+
+type Version = rec
+  generation int,
+  previous int,
+  groups int,
+  info std.fs.FileInfo
+
+global versions buffer Version
+global currentheads buffer resolver.Head
+global pinned arr HANDLES buffer GENERATIONS Body
+
+fn alternatives heads view resolver.Head, id int -> buffer Body = {
+  var result = buffer Body
+  for h in heads {
+    if h.id == id then push result Body { publication.token h.body.stamp, try decode std.fs.BlobInfo h.body.bytes }
+  }
+  result
+}
+
+-- Materialize alternatives only for readers that inspect them. A file
+-- version names its immutable group prefix. Even a list that first opens
+-- an old entry after publication can reconstruct precisely that selection.
+fn pin handle int, node int, generation int = {
+  let h = tree.versionat node generation
+  let result = ref pinned[handle]
+  trim result
+  if h == 0 then return
+  let id = tree.nodes[node].id
+  if h == tree.nodes[node].head && tree.access 0 node == std.fs.Ok then {
+    for head in currentheads {
+      if head.id == id then push result Body { publication.token head.body.stamp, try decode std.fs.BlobInfo head.body.bytes }
+    }
+    return
+  }
+  let count = versions[h - 1].groups
+  var ready = buffer resolver.Admission
+  for i in 0..count { push ready resolver.Ready }
+  var rows = buffer resolver.Row
+  var heads = buffer resolver.Head
+  var work = resolver.Work { }
+  assert resolver.snapshot 1 publication.groups[0..count] publication.facts ready rows heads (ref work)
+  for head in alternatives heads id { push result head }
+}
+
+-- Conditional tokens identify the whole selection. A competing head, a
+-- fallback binding or a bodyless restoration cannot reuse a writer's token
+-- for a different result. Each direct edit keeps its authored reply token
+-- when that exact selection is visible, independent of arrival order.
+type Witness = rec signature std.fs.Digest, token std.fs.Token
+
+const WITNESSES int = tree.NODES + GENERATIONS
+
+global witnesses buffer WITNESSES Witness
+
+fn signature row resolver.Row, heads slice Body -> std.fs.Digest = {
+  var bytes = arr 415 byte
+  store bytes 0 (load u64 "GRDNREV1" 0)
+  store bytes 8 filesystem
+  store bytes 24 row.file.id
+  store bytes 32 row.parent
+  store bytes 40 (publication.token row.origin)
+  store bytes 64 (publication.token row.direct)
+  store bytes 88 (publication.token row.fields.body.stamp)
+  store bytes 112 (publication.token row.fields.kind.stamp)
+  store bytes 136 (publication.token row.fields.alias.stamp)
+  for j in 0..row.name.len { bytes[160 + j] = row.name[j] }
+  var digest = sha256 bytes[0..160 + row.name.len]
+  for h in heads {
+    var next = arr 56 byte
+    store next 0 digest
+    store next 32 h.stamp
+    digest = sha256 next
+  }
+  digest
+}
+
+fn revision row resolver.Row, heads slice Body -> std.fs.Token = {
+  use std.fs
+  if row.file.id == 1 && row.direct.clock == 0 then return fs.Token { try decode fs.Epoch filesystem, 18446744073709551615 }
+  let digest = signature row heads
+  for j in 0..witnesses.len {
+    let w = ref witnesses[witnesses.len - j - 1]
+    if blobs.same w.signature digest then return w.token
+  }
+  fs.Token { try decode fs.Epoch digest[0..16], 0x8000000000000000 | load u64 digest 16 }
+}
+
+fn remember changes view resolver.Fact, rows view resolver.Row, heads view resolver.Head, c ref publication.Command, op int = {
+  for f in changes {
+    if f.op == resolver.Fallback || f.op == resolver.Delete then continue
+    let i = resolver.rowof rows (publication.file f.id)
+    let bodies = alternatives heads f.id
+    var token = c.stamp
+    if f.op == resolver.Birth && copies.rows.len > 1 then {
+      let offset = f.id - copies.rows[0].info.file
+      let ordinal = if op == std.fs.COPY then offset else copies.rows.len - 1 - offset
+      token = tree.birthrevision c.stamp.epoch (int c.stamp.serial) ordinal
+    }
+    push witnesses Witness { signature rows[i] bodies, token }
+  }
+}
+
+fn bindingchanged node int, r resolver.Row -> bool = {
+  if node <= 0 then return node < 0
+  let b = ref tree.bindings[tree.nodes[node].binding]
+  b.retired != 0 || tree.nodes[b.parent].id != r.parent || !blobs.same b.name r.name
+}
+
+fn room rows view resolver.Row -> bool = {
+  var births = 0
+  var bindings = 0
+  for r in rows {
+    let n = tree.byid r.file.id
+    if n < 0 then births = births + 1
+    if bindingchanged n r then bindings = bindings + 1
+  }
+  births <= tree.NODES - tree.nodes.len && bindings <= tree.BINDINGS - tree.bindings.len
+}
+
+fn sameassignments before view resolver.Head, after view resolver.Head, id int -> bool = {
+  var j = 0
+  for i in 0..before.len {
+    if before[i].id != id then continue
+    while j < after.len && after[j].id != id { j = j + 1 }
+    if j == after.len || !resolver.samevalue before[i].body after[j].body then return false
+    j = j + 1
+  }
+  while j < after.len {
+    if after[j].id == id then return false
+    j = j + 1
+  }
+  true
+}
+
+-- Allocate every identity before linking children. ID order need not be
+-- containment order, e.g. after a cross-branch move.
+-- A simple move follows the identity. A changed set of content
+-- assignments invalidates a private writer, including a losing head.
+fn install saved ref Saved, rows view resolver.Row, heads view resolver.Head, count int = {
+  let gen = history.len + 1
+  for r in publication.rows {
+    if r.file.id == 1 then continue
+    if resolver.rowof rows r.file < 0 then {
+      let node = tree.byid r.file.id
+      tree.bindings[tree.nodes[node].binding].retired = gen
+      backlinks.set (ref backlinks.bodies) node None
+      backlinks.set (ref backlinks.inverse) node None
+    }
+  }
+  for r in rows {
+    if tree.byid r.file.id >= 0 then continue
+    push tree.nodes tree.Node { id = r.file.id }
+    if nextid >= 2 && r.file.id >= nextid && r.file.id <= lastid then nextid = if r.file.id == 9223372036854775807 then 0 else r.file.id + 1
+  }
+  for r in rows {
+    let id = r.file.id
+    let n = tree.byid id
+    let node = ref tree.nodes[n]
+    let old = resolver.rowof publication.rows r.file
+    let bound = id != 1 && (node.binding == 0 || bindingchanged n r)
+    if bound then {
+      if node.binding != 0 && tree.bindings[node.binding].retired == 0 then tree.bindings[node.binding].retired = gen
+      tree.bind n (tree.byid r.parent) r.name
+    }
+    let bodies = alternatives heads id
+    let h = node.head
+    let fields = old < 0 || !resolver.samefields publication.rows[old].fields r.fields
+    var selected = publication.info r
+    selected.revision = revision r bodies
+    let revised = h == 0 || !std.fs.same versions[h - 1].info.revision selected.revision
+    let active = old < 0 || r.active != publication.rows[old].active
+    if !bound && !fields && !revised && !active then continue
+    if active || !resolver.samealias publication.rows[old].fields.alias r.fields.alias then node.aliasversion = gen
+    if fields || old >= 0 && !sameassignments currentheads heads id then node.content = gen
+    let direct = if !r.active && std.fs.hasblob selected then Some selected.blob else None
+    backlinks.set (ref backlinks.bodies) n direct
+    if let alias = selected.alias then {
+      backlinks.set (ref backlinks.inverse) n (Some (backlinks.refkey alias))
+    } else backlinks.set (ref backlinks.inverse) n None
+    push versions Version { gen, h, count, selected }
+    node.head = versions.len
+  }
+  push history (copy saved)
+}
+
+-- Compare all mounted forward rows, including binding names, selected
+-- fields and alternatives, against a fresh projection of the retained log.
+fn check -> bool = {
+  var rows = buffer resolver.Row
+  var heads = buffer resolver.Head
+  var work = resolver.Work { }
+  var ready = buffer resolver.Admission
+  for g in publication.groups { push ready resolver.Ready }
+  if !resolver.snapshot 1 publication.groups publication.facts ready rows heads (ref work) then return false
+  var seen = 0
+  for n in 0..tree.nodes.len {
+    if tree.access 0 n != std.fs.Ok then continue
+    let i = resolver.rowof rows (publication.file tree.nodes[n].id)
+    if i < 0 || bindingchanged n rows[i] then return false
+    let mounted = tree.infoat n history.len
+    let selected = publication.info rows[i]
+    if !blobs.same mounted.blob selected.blob || !blobs.same mounted.descriptor selected.descriptor || !blobs.same mounted.kind selected.kind || !tree.sametarget mounted.alias selected.alias then return false
+    let bodies = alternatives heads mounted.file
+    if !std.fs.same mounted.revision (revision rows[i] bodies) then return false
+    if !sameassignments currentheads heads mounted.file then return false
+    seen = seen + 1
+  }
+  seen == rows.len && backlinks.check ()
+}

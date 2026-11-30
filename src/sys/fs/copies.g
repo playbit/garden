@@ -4,9 +4,6 @@ type Row = rec parent int, name buffer 255 byte, info std.fs.FileInfo
 
 global rows buffer tree.NODES Row
 
--- Every copied child retains its own initial fields and revision.
-global births buffer tree.NODES std.fs.FileInfo
-
 type Reservation = rec request std.fs.RequestId, mode int, occupied int
 
 fn modevalid mode int -> bool = {
@@ -77,27 +74,6 @@ fn renumber first int, stamp std.fs.Token = {
   }
 }
 
-fn apply parent int, occupied int, saved ref Saved = {
-  let start = tree.nodes.len
-  let gen = history.len + 1
-  if occupied >= 0 then tree.bindings[tree.nodes[occupied].binding].retired = gen
-  for i in 0..rows.len {
-    let row = ref rows[i]
-    let p = if i == 0 then parent else start + row.parent
-    if rows.len > 1 then row.info.revision = tree.birthrevision row.info.revision.epoch gen i
-    push births row.info
-    push tree.nodes tree.Node { id = row.info.file, born = gen, content = gen, aliasversion = gen, copybirth = births.len }
-    tree.bind (start + i) p row.name
-  }
-  let highest = rows[rows.len - 1].info.file
-  if highest >= nextid && rows[0].info.file <= lastid then nextid = (if highest < lastid then highest else lastid) + 1
-  saved.info = rows[0].info
-  push history (copy saved)
-  if occupied >= 0 then backlinks.refresh occupied
-  backlinks.refresh parent
-  for i in start..tree.nodes.len { backlinks.refresh i }
-}
-
 -- Imported IDs are independent. The destination allocates every birth.
 fn publish scope int, parent int, occupied int, name str, mode int, request std.fs.RequestId -> std.fs.Reply = {
   use std.fs
@@ -107,9 +83,9 @@ fn publish scope int, parent int, occupied int, name str, mode int, request std.
   trim rows[0].name
   for c in name { push rows[0].name c }
   var saved = Saved { grant = tree.nodes[scope].id, op = fs.COPY, request = request }
-  let installed = copywire.install (ref saved) parent mode
+  var command = publication.copycmd rows[0].info.revision parent occupied mode
+  let installed = publication.local command (ref saved) true true
   if installed != fs.Ok then return fs.Reply { status = installed }
-  apply parent occupied (ref saved)
   fs.Reply { info = saved.info }
 }
 

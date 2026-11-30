@@ -1,9 +1,19 @@
--- Check the v1 receipt on both mounts, including after a v2 replacement.
+-- Open the mixed legacy prefix, then publish the first new-format edit.
 fn main = {
   use std.fs
   let attach, unused = endpoint fs.Attach
   var root = fs.Root { attach }
   var s = fsclient.connected (ref root)
+  var grant = fsnamespace.delegated (ref root) 314
+  let scoped = fsatomic.saved (ref grant) 103
+  assert scoped.file == 315 && scoped.revision.serial == 3
+  assert (fs.recover (ref s) (fsclient.id 103)).status == fs.Missing
+  let renamed = fsatomic.saved (ref grant) 104
+  let typed = fsatomic.saved (ref grant) 105
+  let copied = fsatomic.saved (ref grant) 106
+  assert renamed.file == 315 && sys.fs.blobs.same typed.kind "note" && copied.file == 316
+  fsmoves.check (ref grant) "b" typed "abc"
+  fsmoves.check (ref grant) "copy" copied "abc"
   let old = fs.recover s (fsclient.id 42)
   assert old.status == fs.Ok && old.info.file == 313
   assert old.info.revision.epoch[0] == 11 && old.info.revision.epoch[1] == 12 && old.info.revision.serial == 1
@@ -15,14 +25,14 @@ fn main = {
   if newer.status == fs.Missing then {
     assert fs.same fresh.info.revision old.info.revision
     fsclient.reads s fresh.file "abc"
-    let update = fsclient.save s "legacy" "v2" 43
-    assert update.file == old.info.file && update.revision.serial == 2
-    print "fs: v2 replaced v1\n"
+    let update = fsclient.save s "legacy" "v7" 43
+    assert update.file == old.info.file && update.revision.serial == 7
+    print "fs: v7 replaced v1 after mixed v1-v6 replay\n"
   } else {
-    assert newer.status == fs.Ok && newer.info.file == old.info.file && newer.info.revision.serial == 2
+    assert newer.status == fs.Ok && newer.info.file == old.info.file && newer.info.revision.serial == 7
     assert fs.same newer.info.revision fresh.info.revision
-    fsclient.reads s fresh.file "v2"
-    print "fs: v1 receipt and v2 replacement reopened\n"
+    fsclient.reads s fresh.file "v7"
+    print "fs: v1-v6 receipts and v7 replacement reopened\n"
   }
   assert (fs.close s fresh.file 0 fs.RequestId { }).status == fs.Ok
 }

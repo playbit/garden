@@ -35,6 +35,7 @@ type Handle = rec
   size int,
   cursor int,
   verified bool,
+  headsready bool,
   reservation copies.Reservation
 
 -- The receipt belongs to the File ID of the admitted grant. Replay rebuilds
@@ -44,7 +45,7 @@ type Saved = rec
   request std.fs.RequestId,
   grant int,
   op int,
-  previous int,
+  stamp std.fs.Token,
   session int,
   closed std.fs.Token,
   sync bool
@@ -278,15 +279,9 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, sync bool -> std.fs
   }
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
   var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync }
-  if f.fields == archive.BODY && node != 0 && tree.access scope f.parent == fs.Ok then {
-    let result = archive.install saved f.parent f.path first sync
-    if result != fs.Ok then return fs.Reply { status = result }
-    tree.apply f.parent f.path first saved
-  } else {
-    let result = archive.installmeta saved f.parent f.path first f.fields sync
-    if result != fs.Ok then return fs.Reply { status = result }
-    archive.applymeta node f.parent f.path first f.fields saved
-  }
+  var command = publication.closecmd f.parent f.path first f.fields saved
+  let result = publication.local command saved true sync
+  if result != fs.Ok then return fs.Reply { status = result }
   fs.Reply { info = saved.info }
 }
 
@@ -398,9 +393,9 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
   let name = path[start..path.len]
   var saved = Saved { request = q.request, grant = grant, op = q.op }
   let stamp = fs.Token { epoch, u64 (history.len + 1) }
-  let committed = archive.installedit saved stamp node parent name q.mode
+  var command = publication.bindingcmd stamp node parent name occupied q.mode
+  let committed = publication.local command saved true true
   if committed != fs.Ok then return fs.Reply { status = committed }
-  tree.mutate saved stamp node parent name occupied
   fs.Reply { info = saved.info }
 }
 
@@ -488,6 +483,21 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   let selection = selected f
   let info = selection.info
   if q.op == fs.INFO then return fs.Reply { status = selection.status, info = info }
+  if q.op == fs.HEAD then {
+    if f.mode != fs.READ || q.offset < 0 then return fs.Reply { status = fs.Invalid }
+    if selection.status != fs.Ok then return fs.Reply { status = selection.status }
+    if !f.headsready then {
+      projection.pin i f.target f.generation
+      f.headsready = true
+    }
+    if q.offset >= projection.pinned[i].len then return fs.Reply { status = fs.End }
+    let head = projection.pinned[i][q.offset]
+    var alt = info
+    alt.revision = head.stamp
+    alt.descriptor = head.descriptor
+    alt.blob = sha256 alt.descriptor
+    return fs.Reply { info = alt }
+  }
   if q.op == fs.RETAIN then {
     if f.mode != fs.READ then return fs.Reply { status = fs.Denied }
     let access = current scope f false
@@ -557,19 +567,21 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, done wchan
     ready = status verified.status
     info = fs.FileInfo { blob = port.blob, descriptor = verified.pin.descriptor }
   }
+  var prefix = buffer fs.PART byte
   if !port.acknowledge || send port.tx fs.Reply { status = ready } && ready == fs.Ok then for message in port.rx {
     var request = message
     var reply = fs.Reply { status = ready }
-    var prefix = buffer fs.PART byte
-    if request.op == fs.PATH_PREFIX then {
+    if prefix.len != 0 then {
+      if request.op != fs.OPEN && request.op != fs.MOVE && request.op != fs.COPY && request.op != fs.COPY_PREPARE then break
+    } else if request.op == fs.PATH_PREFIX then {
       if request.path.len != fs.PART then break
       for b in request.path { push prefix b }
-      if let tail = recv port.rx then request = tail else break
-      if request.op != fs.OPEN && request.op != fs.MOVE && request.op != fs.COPY && request.op != fs.COPY_PREPARE then break
+      continue
     }
     if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
       if port.payload then reply = mapped info else reply = handle owner scope request prefix
     }
+    trim prefix
     if !send port.tx reply then break
   }
   for i in 0..HANDLES { if files[i].owner == owner then files[i].owner = 0 }
@@ -577,9 +589,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, done wchan
   0
 }
 
-fn run m ref Mount, admission std.fs.Status = {
-  use std.fs
-  var mounted = admission
+fn initialize m ref Mount = {
   filesystem = m.filesystem
   nextid = m.first
   lastid = m.last
@@ -587,8 +597,14 @@ fn run m ref Mount, admission std.fs.Status = {
   copytransfer.domain = m.copydomain
   push tree.nodes tree.Node { id = 1 }
   push tree.bindings tree.Binding { }
-  if mounted == fs.Ok then mounted = archive.restore ()
-  if mounted == fs.Ok && !backlinks.check () then mounted = fs.Damaged
+  push publication.domains filesystem
+  push publication.rows resolver.Row { file = publication.file 1 }
+}
+
+fn sessions m ref Mount, admission std.fs.Status = {
+  use std.fs
+  var mounted = admission
+  if mounted == fs.Ok && !projection.check () then mounted = fs.Damaged
   if mounted != fs.Ok then print "fs: archive unavailable\n"
   var session = 0
   var workers = arr SESSIONS opt task int
@@ -618,6 +634,12 @@ fn run m ref Mount, admission std.fs.Status = {
       recv retired i => { workers[i] = None }
     }
   }
+}
+
+fn run m ref Mount, admission std.fs.Status = {
+  initialize m
+  let mounted = if admission == std.fs.Ok then archive.restore GENERATIONS else admission
+  sessions m mounted
 }
 
 fn main = {
