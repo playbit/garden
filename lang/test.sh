@@ -360,6 +360,18 @@ builds deep-owner "$OUT/deep-owner.g" "E025 Packet:0 Schema slice Level67 has el
 sed 's/leaf obj int/leaf int/' "$OUT/deep-owner.g" > "$OUT/deep-scalar.g"
 clean deep-scalar "$OUT/deep-scalar.g"
 
+# Each initializer fits the visible-binding limit, including when the first
+# reads a global whose initializer has not been checked yet.
+awk 'BEGIN {
+  for (g = 1; g <= 2; g++) {
+    printf "global g%d int = {\n  let x0 = 0\n", g
+    for (i = 1; i <= 2100; i++) printf "  let x%d = x%d\n", i, i - 1
+    print (g == 1 ? "  x2100 + g2" : "  x2100")
+    print "}"
+  }
+}' > "$OUT/global-locals.g"
+clean global-locals "$OUT/global-locals.g"
+
 # The trees: each block of an expect file is a command, its status and its
 # output.
 tree_block() { # <test> <dir> <n> <command line> <status> <expected file>

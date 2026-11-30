@@ -61,7 +61,7 @@ are ordinary lower-case words in name positions.
 ### Semicolons
 
 A semicolon terminates a definition, statement, `match` arm or `select` case.
-The lexer supplies one at a newline or end of input after a name, literal,
+The lexer supplies one at a newline or end of input after a name, literal, `_`,
 `true`, `false`, `break`, `continue`, `return`, `use`, `)`, `]` or `}`. A trailing
 comment preserves this rule. Other tokens continue the line. The final
 terminator before `}` is optional.

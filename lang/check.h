@@ -251,9 +251,9 @@ struct checker {
     uint32_t var_def; /* type_str: the definition whose variables TY_VAR names, 0 for a builtin */
     uint8_t  structural; /* check_structural ran: a named type is made as its structure */
     /* scopes and frames */
-    struct bind  scope[SCOPE_MAX];
+    struct bind  outer_scope[SCOPE_MAX];
+    struct bind* scope; /* bindings of the current definition */
     uint32_t     scope_len;
-    uint32_t     scope_base; /* nested definition checks see only their own locals */
     uint8_t      unused_reported[LEX_TOKENS_MAX / 8]; /* once per declaration across instances */
     struct frame frames[FRAMES_MAX];
     uint32_t     frame_count;

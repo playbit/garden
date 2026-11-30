@@ -398,21 +398,28 @@ void check_def(struct checker* ck, uint32_t d) {
     }
     def->state = DS_CHECKING;
     ck->chain[ck->depth] = d;
-    uint32_t saved_def = ck->def;
-    uint32_t saved_stmt = ck->stmt;
-    uint32_t saved_inst = ck->inst;
-    uint32_t saved_gnode = ck->gnode;
-    uint32_t saved_sigfn = ck->sigfn;
-    uint32_t saved_base = ck->scope_base;
-    uint32_t saved_frames = ck->frame_count;
-    uint32_t saved_loops = ck->loop_count;
+    uint32_t     saved_def = ck->def;
+    uint32_t     saved_stmt = ck->stmt;
+    uint32_t     saved_inst = ck->inst;
+    uint32_t     saved_gnode = ck->gnode;
+    uint32_t     saved_sigfn = ck->sigfn;
+    struct bind* saved_scope = ck->scope;
+    uint32_t     saved_len = ck->scope_len;
+    uint32_t     saved_frames = ck->frame_count;
+    uint32_t     saved_loops = ck->loop_count;
     ck->depth++;
     ck->def = d;
     ck->stmt = 0;
     ck->inst = 0;
     ck->gnode = 0;
     ck->sigfn = 0;
-    ck->scope_base = ck->scope_len; /* a global's initializer sees only its own locals */
+    /* Rendering and type checking are separate passes. A nested definition
+     * gets its own binding table when its caller has locals to preserve. */
+    _Static_assert(PARSE_DEPTH_MAX * sizeof ck->outer_scope <= OUT_MAX, "nested scopes fit");
+    if (saved_len > 1) {
+        ck->scope = (struct bind*)(void*)ck->u->out + (ck->depth - 1) * SCOPE_MAX;
+    }
+    ck->scope_len = 1;
     ck->frame_count = 0;
     ck->loop_count = 0;
     switch (def->kind) {
@@ -446,8 +453,9 @@ void check_def(struct checker* ck, uint32_t d) {
     ck->depth--;
     ck->loop_count = saved_loops;
     ck->frame_count = saved_frames;
-    scope_pop(ck, ck->scope_base);
-    ck->scope_base = saved_base;
+    scope_pop(ck, 1);
+    ck->scope = saved_scope;
+    ck->scope_len = saved_len;
     ck->sigfn = saved_sigfn;
     ck->gnode = saved_gnode;
     ck->inst = saved_inst;
@@ -812,7 +820,7 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     ck->edge_count = 1; /* index 0 ends a list */
     ck->work_head = 0;
     ck->work_tail = 0;
-    ck->scope_base = 1;
+    ck->scope = ck->outer_scope;
     ck->scope_len = 1;
     memset(ck->unused_reported, 0, (u->tok_count + 7) / 8);
     ck->frame_count = 0;

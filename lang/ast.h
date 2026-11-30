@@ -216,7 +216,7 @@ struct unit {
     uint32_t* ref_ns;
     uint8_t*  ref_keep; /* a count of words, or REF_KEEP_FULL: the full name and its "@" */
     uint32_t* tok_local;
-    char*     out;
+    char*     out; /* rendering buffer, also scratch for nested scopes during type checking */
     uint32_t  out_len;
     int       out_overflow; /* the rendering did not fit OUT_MAX */
     /* A move's renames, which only the full form applies: the references

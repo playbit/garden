@@ -288,7 +288,7 @@ uint32_t scope_find(struct checker* ck, uint32_t tok) {
     if (ck->u->toks[tok].qual || ck->u->toks[tok].kind == T_BLANK) {
         return 0;
     }
-    for (uint32_t i = ck->scope_len; i > ck->scope_base; i--) {
+    for (uint32_t i = ck->scope_len; i > 1; i--) {
         const struct bind* b = &ck->scope[i - 1];
         if (b->kind == B_FIELD) {
             continue; /* no name */
@@ -330,7 +330,7 @@ uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t typ
  * Decision: "it" may be bound once at a time, like any name; a block with
  * an "it" of its own inside a block with one is an error. */
 uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type) {
-    for (uint32_t i = ck->scope_len; i > ck->scope_base; i--) {
+    for (uint32_t i = ck->scope_len; i > 1; i--) {
         const struct bind* b = &ck->scope[i - 1];
         if (b->kind == B_FIELD) {
             continue; /* no name */
@@ -415,7 +415,7 @@ static int same_fields(const struct checker* ck, uint32_t a, uint32_t b) {
 /* The type a narrowing gives the field read at node field, or 0 when no
  * narrowing in scope names that chain. */
 uint32_t scope_field_type(struct checker* ck, uint32_t field) {
-    for (uint32_t i = ck->scope_len; i > ck->scope_base; i--) {
+    for (uint32_t i = ck->scope_len; i > 1; i--) {
         const struct bind* b = &ck->scope[i - 1];
         if (b->kind == B_FIELD && same_fields(ck, b->node, field)) {
             return b->type;

@@ -5,6 +5,8 @@
 -- expect: E017 A:1 Recursion A -> B -> A
 -- expect: E010 CALL:1 Literal a constant is literals, constants and operators
 -- expect: E010 GLOB:1 Literal count is not a constant
+-- expect: E017 LOOP:1 Recursion LOOP -> next -> LOOP
+-- expect: E010 LOOP:1 Literal next is not a constant
 -- expect: E010 STR:1 Literal a string constant is a string literal
 -- expect: E005 f:0 UnknownType "N" is not a type
 -- expect: E019 g:1 Place not a place
@@ -28,6 +30,8 @@ const B int = A + 1
 const CALL int = monotime ()
 global count int = 3
 const GLOB int = count
+const LOOP int = next
+global next int = LOOP
 fn mk -> str = "x"
 const STR str = mk ()
 const N int = 3
