@@ -184,14 +184,19 @@ flowchart LR
   face at runtime. Verify distinct ink for the same glyph ID in both
   faces and reuse of their uploaded vectors at a second size. The stock
   image carries font bytes and prepares visible glyphs on demand.
-- Measure many changing GUI lines in a few font instances, first reusing
-  emoji and then introducing new ones. Record preparation and upload,
-  warm frame cost, peak cache and temporary storage, alongside an Inter-only
-  control. Compare first draw after a compositor restart from the font with
-  first draw from a bounded, mapped cache of prepared paint and curve bytes.
-  Measure cache writes and commits, cold mapped reads, resident memory and
-  GPU re-upload. Include a changed font and preparation-format version.
-  The monochrome batch keeps its shader and instance representation.
+- The GUI benchmark changes 48 rows per frame in two Inter weights,
+  comparing Inter alone with common emoji, reused flags and a newly
+  introduced glyph every frame. It records warm frame cost, cold
+  preparation and upload, and peak vector and staging bytes. The restart
+  experiment measures mapped reads, writes, commits, resident memory and
+  GPU re-upload, and checks both font and format invalidation. Keep the
+  volatile vector cache. The monochrome batch keeps its shader and
+  instance representation. The next rendering performance question is the
+  cost of repainting a complex glyph at the same size.
+  [Measurements and reproduction](measurements/gui-color-text.md)
+
+The remaining Project 4 cleanup is to transfer the prototype’s unique
+reference checks to the full-face suite and remove the prototype.
 
 ## Experiment. When does GPU shaping pay for itself?
 
