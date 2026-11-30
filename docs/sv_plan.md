@@ -256,10 +256,11 @@ or creates a heap and default store from the start label. Have init
 supply a Space handle for each. A start with a different label and the
 same grants gets the same data. A start with the
 same label and different grants gets the other data. Land this in
-`apps/init.c` first. Its ABI was approved for implementation on
-2026-11-29. Init's `cell_start` is already the
-common call for the boot line, starts by hash and desktop restarts. C2
-can port that one policy and run the same acceptance tests. Waiting for
+`apps/init.c` first. The 328-byte start struct and its size in ring
+word `c` were approved for implementation on 2026-11-29. Init's
+`cell_start` is already the common call for the boot line, starts by
+hash and desktop restarts. C2 can port that one policy and run the
+same acceptance tests. Waiting for
 C2 would also put G's System capability and start/stop surface on B1's
 critical path.
 
@@ -275,8 +276,8 @@ sequenceDiagram
     I->>S: SPACE_OPEN with System, store label, DEFAULT_STORE
     S->>S: Derive ID with the store salt
     S-->>I: Store handle
-    I->>S: CELL_START with both handles
-    S->>C: Move grants into child table and set boot info
+    I->>S: CELL_START with both Space handles, struct size and optional resource Memory
+    S->>C: Move the Spaces and give the child READ on its resources
     S-->>I: Slot and incarnation
 ```
 
@@ -284,11 +285,19 @@ sequenceDiagram
 `struct sys_cell_start` in order (`binary, size, boot, sync, flags,
 slot, incarnation, ram_share`). Follow them with `uint64_t heap, store,
 spawn_root[2]`, then `char name[SYS_BOOT_PATH_MAX]`. That is 328 bytes.
-Pass its size in ring word `c`, zero today, so a mixed init and
-supervisor refuse the call in either direction. Keep the bounded,
-NUL-terminated name for the console, inspector and EXITED, where init
-also distinguishes named spawns for the replicator's rescan. The
-separate 16-byte key seeds descendants' table names. Neither the
+Pass its size in ring word `c`. Word `d` carries the optional frozen
+executable-resource Memory handle. Use zero for a binary without
+resources. Words `e` and `f` are zero. [Executable resources](https://github.com/rsms/garden/pull/346)
+
+Check `c` before reading the struct. A pre-B1 caller puts zero or a
+valid resource handle in `c`. Neither equals 328 because a valid handle
+has a nonzero generation above its low 16 bits. In the other direction,
+the #346 supervisor rejects a nonzero `d`. With `d = 0`, 328 in `c`
+cannot resolve to a Memory handle. Both mixed pairs refuse the start.
+
+Keep the bounded, NUL-terminated name for the console, inspector and
+EXITED, where init also distinguishes named spawns for the replicator's
+rescan. The separate 16-byte key seeds descendants' table names. Neither the
 printed name nor the key opens either input space.
 
 `op_cell_start` checks System WRITE, copies the struct once, and checks
@@ -305,6 +314,15 @@ with their rights. Revoke the starter's mappings through the moved
 handles and put the **child's** handle numbers into `sys_boot_info`.
 Publish the incarnation and run the child.
 On error the starter keeps every handle and the output is untouched.
+
+For a nonzero `d`, check the starter's Memory handle for READ and
+DUPLICATE and require the object to have no writers. Keep #346's
+resource-presence and payload-size checks against the private binary
+copy. On success the child gets a READ handle in `sys_boot_info.assets`
+and the starter keeps its resource handle. Init drops its temporary
+resource handle on success and on every refusal, including a failed
+Space open. Same-binary spawns inherit the retained resource object
+and separate programs use their enrolled resources as in #346.
 
 **Acquiring the pair.** Allow the booted init to open the heap or
 default store of any label. To restart an
@@ -562,6 +580,7 @@ the bare recipes. Use a disk populated on the old build for the reboot.
 
 | Coverage today | What to check for B1 |
 |---|---|
+| `tests/resource-launch.py` and mixed init/supervisor boots | Start binaries with and without resources. Check the initializer and both spawn paths. With a bad resource handle, refuse the start before moving any grants or publishing the incarnation. Check both mixed-version directions against the #346 ABI, including a resource-free start. |
 | `tests/spawn`, `tests/header`, `tests/share`, `tests/refuse`, `tests/cells` | Keep first-message moves, lifecycle, shared heap, slot/share limits and retry after host refusal. Exercise the parent through `first=` as well. |
 | `tests/owner` | Its three boots retain child ids, bytes, retirement and wrong-owner refusal. Keep the two-binary stranger test. Add a test init that separates the label from the grants, checks aliased and under-righted handles and retries with all four handles intact. Its delegate with System WRITE must be refused a root lookup. |
 | `tests/owner`, `tests/proggrant` through the test init | Start with an uncommitted cell-created store. Check that it stays NEW and an unnamed same-binary worker can use it. Try a named spawn and an unnamed program spawn with fresh ids. Both return INVALID, both ids remain absent, and the caller retains its attachments. Commit the store, retry both with the same handles, and reopen the table and program heap through that store after reboot. |
