@@ -1,30 +1,26 @@
-/* Private immutable records. The cell's plain KV holds an owned space id
- * and a logical byte length per key. A fresh stage is born only alongside
- * its index entry. A refusal drops the entire uncommitted child. */
-#include "cell/cell.h"
+/* Immutable private records. A positive index length names a flat child.
+ * A negative length names the manifest of a checkpointed extent tree. */
+#include "cell/record_internal.h"
 #include <stdbool.h>
 
-struct entry {
-    uint64_t id[2];
-    int64_t  size;
-};
-_Static_assert(sizeof(struct entry) == 24, "local record index entry");
-
 static struct {
-    int64_t      handle;
-    uint8_t*     base;
-    struct entry entry;
-    uint8_t      prepared[KV_BLOCKS_MAX];
+    int64_t             handle;
+    uint8_t*            base;
+    struct record_entry entry;
+    uint8_t             prepared[KV_BLOCKS_MAX];
 } stage;
 
-/* The latest reader holds one committed block. Opening another key or
- * moving to a different block releases it. No mapped address escapes. */
+static int     active_draft = -1;
+static int64_t active_size;
+
+/* One payload block and, for a compound record, its manifest. Opening
+ * another key releases both snapshots. No mapped address escapes. */
 static struct {
-    int64_t      handle;
-    struct entry entry;
-    uint8_t      key[32];
-    uint64_t     block;
-    uint8_t*     data;
+    struct record_window          root;
+    struct extent_reader          extent;
+    struct record_entry           entry;
+    uint8_t                       key[32];
+    const struct record_manifest* manifest;
 } reader;
 
 /* Mount a granted archive before its first use. Other users of private
@@ -33,7 +29,7 @@ static int64_t   mounted;
 static struct kv mounted_index;
 static int       used;
 
-static int64_t owner(void) {
+int64_t record_owner(void) {
     used = 1;
     return mounted ? mounted : cell_store_handle();
 }
@@ -86,28 +82,68 @@ static int64_t index_block(void* ctx, uint32_t block, uint8_t** bytes) {
 
 #define RECORD_MAX ((int64_t)KV_BLOCKS_MAX * (int64_t)SYS_BLOCK_SIZE)
 
-static int64_t lookup(const uint8_t key[32], struct entry* result) {
-    uint8_t index[33] = { 0 }; /* key prefix zero belongs to immutable records */
+/* Keep the full 32-byte keyspace available. One ordinary record row may
+ * carry the archive's directory locator after its usual record binding. */
+static const uint8_t journal_key[32] = "GRDNDRF1";
+struct directory_entry {
+    struct record_entry record;
+    uint64_t            id[2];
+};
+_Static_assert(sizeof(struct directory_entry) == 40, "extended index entry");
+
+static int64_t lookup(const uint8_t key[32], void* value, uint32_t size) {
+    uint8_t index[33] = { 0 };
     memcpy(index + 1, key, 32);
-    int64_t h = cell_cap_clone(owner(), SYS_RIGHT_READ);
+    int64_t h = cell_cap_clone(record_owner(), SYS_RIGHT_READ);
     if (h < 0)
         return h;
     struct index_reader reader = { .handle = h };
-    int64_t             r = kv_get_inline_snapshot(
-        index_block, &reader, index, sizeof index, result, sizeof *result);
-    if (r == 0 && (result->size <= 0 || result->size > RECORD_MAX))
-        r = KV_E_FORMAT;
+    int64_t r = kv_get_inline_snapshot(index_block, &reader, index, sizeof index, value, size);
     cell_assert(cell_space_close(h) == 0);
     return r;
 }
 
+/* Old archives can hold an ordinary 24-byte record at this exact key. */
+static int64_t directory_entry(struct directory_entry* entry) {
+    memset(entry, 0, sizeof *entry);
+    int64_t r = lookup(journal_key, entry, sizeof *entry);
+    if (r == KV_E_FORMAT)
+        r = lookup(journal_key, &entry->record, sizeof entry->record);
+    return r == KV_E_NOTFOUND ? 0 : r;
+}
+
+int64_t record_journal_id(uint64_t id[2]) {
+    struct directory_entry entry;
+    int64_t                r = directory_entry(&entry);
+    if (r >= 0) {
+        memcpy(id, entry.id, sizeof entry.id);
+        if (!id[0] && !id[1])
+            return KV_E_NOTFOUND;
+    }
+    return r;
+}
+
+static int64_t lookup_record(const uint8_t key[32], struct record_entry* record) {
+    if (memcmp(key, journal_key, 32))
+        return lookup(key, record, sizeof *record);
+    struct directory_entry entry;
+    int64_t                r = directory_entry(&entry);
+    if (r >= 0) {
+        *record = entry.record;
+        if (!record->size && !record->id[0] && !record->id[1])
+            return KV_E_NOTFOUND;
+    }
+    return r;
+}
+
 int64_t cell_record_stage(int64_t size) {
-    if (stage.handle)
+    if (stage.handle || active_draft >= 0)
         return KV_E_BUSY;
     if (size <= 0 || size > RECORD_MAX)
         return SYS_E_BOUNDS;
+    record_recover();
     uint64_t blocks = ((uint64_t)size - 1) / SYS_BLOCK_SIZE + 1;
-    int64_t  h = cell_space_create(owner(), blocks, SYS_SPACE_PRIVATE, stage.entry.id);
+    int64_t  h = cell_space_create(record_owner(), blocks, SYS_SPACE_PRIVATE, stage.entry.id);
     if (h < 0)
         return h;
     stage.base = cell_space_map(h, 0, blocks);
@@ -124,7 +160,39 @@ static bool fits(int64_t extent, int64_t offset, int64_t size) {
     return offset >= 0 && offset <= extent && size >= 0 && size <= extent - offset;
 }
 
+/* Independent growable edits. Adopting freezes the logical range for
+ * the ordinary read/hash/finish API. A zero size abandons the edit. */
+int64_t cell_record_edit(int64_t slot, int64_t off, const uint8_t* bytes, int64_t n) {
+    if (slot < 0 || slot >= RECORD_DRAFTS || !fits(RECORD_LIMIT, off, n))
+        return SYS_E_BOUNDS;
+    if (slot == active_draft)
+        return KV_E_BUSY;
+    return record_draft_write((int)slot, off, bytes, n);
+}
+
+int64_t cell_record_adopt(int64_t slot, int64_t size) {
+    if (slot < 0 || slot >= RECORD_DRAFTS || size < 0 || size > RECORD_LIMIT)
+        return SYS_E_BOUNDS;
+    if (slot == active_draft)
+        return KV_E_BUSY;
+    if (!size)
+        return record_draft_drop((int)slot);
+    if (stage.handle || active_draft >= 0)
+        return KV_E_BUSY;
+    int64_t r = record_draft_adopt((int)slot, size);
+    if (r >= 0) {
+        active_draft = (int)slot;
+        active_size = size;
+    }
+    return r;
+}
+
 int64_t cell_record_write(int64_t offset, const uint8_t* src, int64_t size) {
+    if (active_draft >= 0) {
+        if (!fits(active_size, offset, size))
+            return SYS_E_BOUNDS;
+        return record_draft_write(active_draft, offset, src, size);
+    }
     if (!stage.handle || !fits(stage.entry.size, offset, size))
         return SYS_E_BOUNDS;
     for (uint64_t b = (uint64_t)offset / SYS_BLOCK_SIZE;
@@ -142,43 +210,63 @@ int64_t cell_record_write(int64_t offset, const uint8_t* src, int64_t size) {
     return 0;
 }
 
-static int64_t open_reader(const uint8_t key[32]) {
-    if (reader.handle && !memcmp(key, reader.key, 32))
+void record_close(struct record_window* w) {
+    if (w->handle)
+        cell_assert(cell_space_close(w->handle) == 0);
+    memset(w, 0, sizeof *w);
+}
+
+int64_t record_block(struct record_window* w, uint64_t block, uint64_t expected_blocks) {
+    if (w->data && w->block == block)
         return 0;
-    if (reader.handle) {
-        cell_assert(cell_space_close(reader.handle) == 0);
-        reader.handle = 0;
-        reader.data = NULL;
+    if (w->data)
+        cell_space_unmap(w->handle);
+    w->data = NULL;
+    uint64_t va = cell_space_reserve(w->handle, 1);
+    if (!va)
+        return SYS_E_FULL;
+    struct sys_space_info info;
+    int64_t               r = cell_space_snapshot_at(w->handle, block, 1, va, &info);
+    if (r < 0 || info.blocks != expected_blocks) {
+        cell_space_unmap(w->handle);
+        return r < 0 ? r : KV_E_FORMAT;
     }
-    int64_t r = lookup(key, &reader.entry);
-    if (r < 0)
-        return r;
-    r = cell_space_open(owner(), reader.entry.id);
-    if (r == SYS_E_INVALID)
-        return KV_E_NOTFOUND; /* a development fork cannot open the original store's children */
-    if (r < 0)
-        return r;
-    reader.handle = r;
-    memcpy(reader.key, key, 32);
+    w->block = block;
+    w->data = (uint8_t*)(uintptr_t)va;
     return 0;
 }
 
-static int64_t read_block(uint64_t index) {
-    if (reader.data && reader.block == index)
+static int64_t open_reader(const uint8_t key[32]) {
+    if (reader.root.handle && !memcmp(key, reader.key, 32))
         return 0;
-    if (reader.data)
-        cell_space_unmap(reader.handle);
-    reader.data = NULL;
-    uint64_t va = cell_space_reserve(reader.handle, 1);
-    if (!va)
-        return SYS_E_FULL;
-    int64_t r = cell_space_snapshot_at(reader.handle, index, 1, va, NULL);
-    if (r < 0) {
-        cell_space_unmap(reader.handle);
+    record_close(&reader.extent.window);
+    record_close(&reader.root);
+    reader.manifest = NULL;
+    int64_t r = lookup_record(key, &reader.entry);
+    if (r < 0)
         return r;
+    int64_t size = reader.entry.size;
+    if (size == 0)
+        return KV_E_FORMAT;
+    if (size > RECORD_MAX || size < -RECORD_LIMIT)
+        return KV_E_FORMAT;
+    r = cell_space_open(record_owner(), reader.entry.id);
+    if (r == SYS_E_INVALID)
+        return KV_E_NOTFOUND;
+    if (r < 0)
+        return r;
+    reader.root.handle = r;
+    if (size < 0) {
+        r = record_block(&reader.root, 0, 1);
+        const struct record_manifest* m = (const void*)reader.root.data;
+        if (r < 0 || memcmp(m->magic, "GRDNEXT1", 8) || m->size != -size) {
+            record_close(&reader.root);
+            return r < 0 ? r : KV_E_FORMAT;
+        }
+        reader.manifest = m;
+        reader.entry.size = -size;
     }
-    reader.data = (uint8_t*)(uintptr_t)va;
-    reader.block = index;
+    memcpy(reader.key, key, 32);
     return 0;
 }
 
@@ -189,6 +277,13 @@ static int64_t read_bytes(
     int64_t        size,
     uint8_t*       dst,
     struct sha256* hash) {
+    record_recover();
+    if (key_size == 0 && active_draft >= 0) {
+        if (!fits(active_size, offset, size))
+            return SYS_E_BOUNDS;
+        int64_t r = record_draft_read(active_draft, offset, size, dst, hash);
+        return r < 0 ? r : active_size;
+    }
     if (key_size == 0) {
         if (!stage.handle || !fits(stage.entry.size, offset, size))
             return SYS_E_BOUNDS;
@@ -205,19 +300,25 @@ static int64_t read_bytes(
         return r;
     if (!fits(reader.entry.size, offset, size))
         return SYS_E_BOUNDS;
+    if (reader.manifest) {
+        r = record_extent_read(
+            reader.root.handle, reader.manifest, &reader.extent, offset, size, dst, hash);
+        return r < 0 ? r : reader.entry.size;
+    }
     while (size > 0) { /* at most KV_BLOCKS_MAX blocks */
         uint64_t index = (uint64_t)offset / SYS_BLOCK_SIZE;
         uint64_t at = (uint64_t)offset % SYS_BLOCK_SIZE;
         int64_t  n = (int64_t)(SYS_BLOCK_SIZE - at);
         if (n > size)
             n = size;
-        r = read_block(index);
+        r = record_block(
+            &reader.root, index, ((uint64_t)reader.entry.size - 1) / SYS_BLOCK_SIZE + 1);
         if (r < 0)
             return r;
         if (hash)
-            sha256_update(hash, reader.data + at, (uint64_t)n);
+            sha256_update(hash, reader.root.data + at, (uint64_t)n);
         else {
-            memcpy(dst, reader.data + at, (uint64_t)n);
+            memcpy(dst, reader.root.data + at, (uint64_t)n);
             dst += n;
         }
         offset += n;
@@ -240,23 +341,24 @@ int64_t cell_record_hash(const uint8_t* key, int64_t k, int64_t off, int64_t n, 
     return r;
 }
 
-static int64_t publish(const uint8_t key[32], uint32_t flags) {
-    /* Only a reachable record precludes publication. A fork inherits
-     * the parent's index entries, but may bind its own verified bytes. */
-    int64_t r = open_reader(key);
-    if (r != KV_E_NOTFOUND)
-        return r < 0 ? r : KV_E_BUSY;
+static int64_t put_index(
+    const uint8_t key[32],
+    const void*   value,
+    uint32_t      size,
+    int64_t       child,
+    int64_t       journal,
+    uint32_t      flags) {
+    uint8_t index[33] = { 0 };
+    memcpy(index + 1, key, 32);
     struct kv* s = &mounted_index;
-    r = mounted ? cell_space_prepare(s->base) : cell_store_prepared(&s);
+    int64_t    r = mounted ? cell_space_prepare(s->base) : cell_store_prepared(&s);
     if (r < 0)
         return r;
     int64_t w = kv_begin_write(s, 0);
     if (w < 0)
         return w;
-    uint8_t index[33] = { 0 };
-    memcpy(index + 1, key, 32);
     s->prepare = cell_space_prepare;
-    r = kv_put(s, w, index, sizeof index, (const uint8_t*)&stage.entry, sizeof stage.entry);
+    r = kv_put(s, w, index, sizeof index, value, size);
     s->prepare = NULL;
     if (r < 0) {
         cell_assert(kv_abort(s, w) == 0);
@@ -267,8 +369,8 @@ static int64_t publish(const uint8_t key[32], uint32_t flags) {
     uint8_t before[KV_PAGE_SIZE];
     memcpy(before, s->base, sizeof before);
     cell_assert(kv_commit(s, w) >= 0);
-    int64_t both[2] = { owner(), stage.handle };
-    r = cell_commit(both, 2, flags);
+    int64_t handles[] = { record_owner(), child, journal };
+    r = cell_commit(handles, journal ? 3 : 2, flags);
     if (r < 0) {
         memcpy(s->base, before, sizeof before);
         w = kv_begin_write(s, 0);
@@ -277,10 +379,54 @@ static int64_t publish(const uint8_t key[32], uint32_t flags) {
     return r;
 }
 
+int64_t record_install_journal(const uint64_t id[2], int64_t handle) {
+    struct directory_entry entry;
+    int64_t                r = directory_entry(&entry);
+    if (r < 0)
+        return r;
+    memcpy(entry.id, id, sizeof entry.id);
+    return put_index(journal_key, &entry, sizeof entry, handle, 0, SYS_COMMIT_SYNC);
+}
+
+int64_t record_index(
+    const uint8_t              key[32],
+    const struct record_entry* record,
+    int64_t                    child,
+    int64_t                    journal,
+    uint32_t                   flags) {
+    if (!memcmp(key, journal_key, 32)) {
+        struct directory_entry entry;
+        int64_t                r = directory_entry(&entry);
+        if (r < 0)
+            return r;
+        if (entry.id[0] || entry.id[1]) {
+            entry.record = *record;
+            return put_index(key, &entry, sizeof entry, child, journal, flags);
+        }
+    }
+    return put_index(key, record, sizeof *record, child, journal, flags);
+}
+
 int64_t cell_record_finish(const uint8_t* key, int64_t size, uint32_t flags) {
-    if (!stage.handle || (size != 0 && size != 32) || (flags & ~SYS_COMMIT_SYNC))
+    if ((!stage.handle && active_draft < 0) || (size != 0 && size != 32)
+        || (flags & ~SYS_COMMIT_SYNC))
         return SYS_E_INVALID;
-    int64_t r = size ? publish(key, flags) : 0;
+    int64_t r = 0;
+    if (size) {
+        r = open_reader(key);
+        r = r == KV_E_NOTFOUND ? 0 : r < 0 ? r : KV_E_BUSY;
+    }
+    if (active_draft >= 0) {
+        int slot = active_draft;
+        active_draft = -1;
+        if (r < 0 || !size) {
+            int64_t discarded = record_draft_drop(slot);
+            return r < 0 ? r : discarded;
+        }
+        return record_draft_finish(slot, key, active_size, flags);
+    }
+    if (size && r >= 0)
+        r = record_index(key, &stage.entry, stage.handle, 0, flags);
     cell_assert(cell_space_close(stage.handle) == 0);
     memset(&stage, 0, sizeof stage);
     return r;

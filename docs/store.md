@@ -686,29 +686,59 @@ successor. The rules that advance it are docs/kvt.md 2.
 A G program using private records holds its selected archive with one writer.
 Programs use their default store unless they consume a Space grant with READ,
 WRITE and DUPLICATE through `recordmount` before first use.
-In plain KV root 0, keys consisting of NUL followed by a 32-byte record
-key are reserved for retained children. A value is the child's 16-byte
-space id followed by its positive 8-byte logical length, little-endian.
-A stage starts in a fresh owned space. A single commit publishes the new KV
-entry and child atomically. `recordpublish` queues the commit in order.
-`recordfinish` waits for durability. Discard, duplicate seal or refusal
-drops the unpublished child and releases its dirty blocks. Other KV keys
-remain available to the owner. Private children carry the PRIVATE space
-flag. General tree discovery skips them from inspection metadata before
-opening any bytes, whatever the payload.
+In plain KV root 0, a NUL followed by a 32-byte record key is reserved
+for an owned private child. The first 24 bytes of its value hold the child's 16-byte
+space ID and a signed little-endian 64-bit length. All other KV keys remain
+available to the owner. The length selects the local placement.
 
-For local blobs the record key is the Blob ID. The child contains the
-64-byte canonical descriptor followed immediately by exactly the raw
-payload. The record length includes both and is at most 512 MiB. Each
-new ID stays retained. A lookup maps the committed index blocks on the
-selected key path and the requested child blocks through read-only
-snapshots. On-disk verification failures reach the caller. A reader
-holds at most one 2 MiB child block at a time. A development fork
-copies the index but cannot open children owned by the original store.
-It reports those records as unavailable. Sealing the same canonical bytes
-in the fork atomically replaces its inherited entry with a child the
-fork owns. The original retains its own child. The development fork and
-its children are retired together at last close.
+| Length | Child |
+| --- | --- |
+| Positive, up to 512 MiB | Flat record. The original on-disk representation stores exactly these logical bytes. For a blob they are the v1 descriptor followed by its payload. |
+| Negative | `GRDNEXT1` manifest. The magnitude is the logical record length, up to 64 GiB plus 64 bytes. |
+
+A manifest occupies one 2 MiB space block. Offset 0 holds the eight ASCII
+bytes `GRDNEXT1`. Offset 8 holds the positive logical record length as a
+little-endian i64, or zero while editing. Offset 16 holds the first 64
+logical bytes, the v1 descriptor for a blob. Starting at offset 80 are
+4,096 ordered 16-byte child IDs. Entry *i* covers payload offsets
+[*i* × 16 MiB, (*i* + 1) × 16 MiB). A zero ID denotes a hole. Each
+allocated extent is an eight-block PRIVATE space owned by this manifest.
+Readers predating this layout reject the negative index length.
+The logical length limits reads from the final extent. Disk and object
+capacity can cause an earlier `Full`.
+
+One archive row can also locate a PRIVATE edit directory. Its record key is
+ASCII `GRDNDRF1` padded with zeros to 32 bytes. The ordinary 24-byte
+form at this key is a regular record. In its 40-byte form the trailing
+16 bytes name the directory. The leading 24 bytes preserve any record at
+this key and are zero when the key holds only a directory. In either order
+an immutable record and a directory can coexist at this key.
+
+The directory occupies one 2 MiB block. Offset 0 holds the eight ASCII
+bytes `GRDNJNL1`. At offset 8 are 17 consecutive 16-byte manifest IDs,
+one per private edit slot. A zero slot is empty. Creation commits a new
+manifest together with its slot. A checkpoint commits a written extent and
+its manifest entry together. Rewrites go through the same owner. Publication
+sets the manifest length, installs the immutable index entry and clears the
+directory slot in one commit. `recordpublish` queues that commit in order.
+`recordfinish` waits for durability.
+
+Discard, duplicate seal and boot recovery clear the slot and retire the
+manifest. The store's ownership walk reclaims its descendants even when the
+unfinished manifest contains unreadable data. On a full disk a deletion-only
+commit may leave a stale ID whose owner has retired. Its next writer reuses
+the slot. A later record read, stage creation or new edit retries an incomplete
+recovery sweep and skips active writers. Reusing a slot consumes
+no archive KV pages. The filesystem permanently retains published blobs, including historical pins.
+General tree discovery skips PRIVATE spaces. In a development fork, an
+inherited binding whose child belongs to the original archive reports
+unavailable. Resealing binds a child owned by the fork. Its children retire
+with it.
+
+A pin reads the manifest and one payload block at a time through verified
+snapshots. The SHA-256 covers the complete logical payload, including holes.
+Range reads reuse that pin and split at block and extent boundaries. The
+store checks block integrity as it maps each snapshot.
 
 The unencrypted **descriptor v1** is exactly 64 bytes.
 
@@ -861,7 +891,7 @@ Local metadata edits use `GRDNFIL5`. Bytes 8–167 have the v2 layout and
 carry the new generation token and the physical entry’s selected body.
 Both blob fields are zero on a bodyless entry. A present local descriptor
 must have the v1 magic, match its Blob ID and have a payload length in
-0–536,870,848 bytes. Integer fields are
+0–68,719,476,736 bytes. Integer fields are
 little-endian. The remaining fields are as follows.
 
 | Offset | Bytes | Contents |
@@ -1001,15 +1031,15 @@ supplies its body. Every publication retains the exact reply keyed by the
 admitted grant's File ID and the caller's (client, sequence) pair. Distinct
 subtrees can publish the same pair and each recover their own revision
 after remount. Sessions attached to the same subtree share that namespace.
-A close checks the opening revision, streams the complete private edit into
-one sequential blob stage and verifies its seal before committing this record.
+A close checks the opening revision, seals the private edit under its verified
+Blob ID, then commits this publication.
 Ordinary close queues both commits in order. SYNC close waits for durability. A recovered publication includes all preceding commits. A crash between them can retain an unreferenced blob.
 Only a committed publication changes the name. Readers and mappings continue
 to refer to the selected immutable revision.
 
 ```mermaid
 flowchart LR
-    W[Writer's private offset buffer] --> C{Base still current?}
+    W[Writer's private flat or checkpointed edit] --> C{Base still current?}
     C -->|yes| B[Seal and verify immutable blob]
     B --> P[Commit path births, leaf revision and request ID in one record]
     P --> G[Select the leaf revision by generation and birth ordinal]

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Cut power on either side of a local seal and check independent wire fixtures."""
 from contextlib import ExitStack
+import argparse
 import hashlib
+import importlib.util
 import json
 import mmap
 import os
@@ -65,8 +67,11 @@ def garden(*args):
 
 def stop_peer(instance):
     garden("halt", "-n", instance)
-    for suffix in (".pid", ".console", ".sock", ".peer.sock", ".account", ".store.img"):
-        (BUILD / (instance + suffix)).unlink(missing_ok=True)
+    try:
+        stopped(BUILD / (instance + ".store.img"))
+    finally:
+        for suffix in (".pid", ".console", ".sock", ".peer.sock", ".account", ".store.img"):
+            (BUILD / (instance + suffix)).unlink(missing_ok=True)
 
 
 def journal_sync(disk, owned, private):
@@ -95,6 +100,131 @@ def journal_sync(disk, owned, private):
         print("linked journals converged with 70 private blobs; owned tree discovered and private KV backup skipped")
 
 
+def filesystem_boot():
+    spec = importlib.util.spec_from_file_location("fs_local", ROOT / "tests/fs-local.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.boot
+
+
+def expected_files():
+    # A page's offset occupies the low eight bytes, including above 4 GiB.
+    page = bytes(i % 251 for i in range(4096))
+    window = bytearray(page * 512)
+    sizes = {3 << 30: "three", 20 << 30: "twenty"}
+    hashes = {}
+    digest = hashlib.sha256()
+    for offset in range(0, max(sizes), len(window)):
+        for i in range(0, len(window), len(page)):
+            struct.pack_into("<Q", window, i, offset + i)
+        digest.update(window)
+        end = offset + len(window)
+        if end in sizes:
+            hashes[sizes[end]] = (end, digest.hexdigest())
+    return hashes
+
+
+def stopped(disk):
+    out = subprocess.check_output([BUILD / "storeverify", disk], text=True)
+    print(out.rstrip(), flush=True)
+    return int(re.search(r"(\d+) pages free", out)[1])
+
+
+def extent_recovery(temp):
+    boot = filesystem_boot()
+    seed = temp / "extent-seed.img"
+    with seed.open("wb") as f:
+        f.truncate(256 << 20)
+    assert "seeded original revision" in boot(seed, "fsids=13000-13000", program="fsextentseed")
+    assert "prior revision visible" in boot(seed, "", program="fsextents")
+    stopped(seed)
+    for name, program, marker, service in (
+        ("before", "fscheckpoint", "replacement checkpointed before close", "/apps/fs.g.bin"),
+        ("after", "fsreplace", "durable replacement before reply", "/tests/fsreplycut.g.bin"),
+        ("live", "fsreplace", None, "/apps/fs.g.bin"),
+        ("full", "fsextentfull", None, "/apps/fs.g.bin"),
+    ):
+        disk = temp / f"extent-{name}.img"
+        shutil.copyfile(seed, disk)
+        log = boot(disk, "fsids=13001-13001", program=program, service=service, cut=marker)
+        if name == "live":
+            assert "pinned old reader and repeated close verified" in log, log[-6000:]
+        if name == "full":
+            assert "failed replacement preserved old bytes" in log, log[-6000:]
+        cut_free = stopped(disk)
+        if name == "before":
+            # Damage only the unsealed manifest on an otherwise identical
+            # stopped disk. Reclamation needs its ownership, never its bytes.
+            damaged_draft = temp / "damaged-draft.img"
+            shutil.copyfile(disk, damaged_draft)
+            with damaged_draft.open("r+b") as f, mmap.mmap(f.fileno(), 0) as data:
+                needle = b"GRDNEXT1" + bytes(8 + 64)
+                pos = data.find(needle)
+                changed = 0
+                while pos >= 0:
+                    if pos % 4096 == 0 and any(data[pos + 80:pos + 96]):
+                        data[pos] ^= 1
+                        changed += 1
+                    pos = data.find(needle, pos + 1)
+                assert changed
+            assert subprocess.run([BUILD / "storeverify", damaged_draft], capture_output=True).returncode != 0
+            recovered = boot(damaged_draft, "", program="fsextents")
+            assert "prior revision visible" in recovered, recovered[-6000:]
+            assert stopped(damaged_draft) - cut_free >= (32 << 20) // 4096
+        reopened = boot(disk, "", program="fsextents")
+        expected = "new replacement visible" if name in ("after", "live") else "prior revision visible"
+        assert expected in reopened, reopened[-6000:]
+        free = stopped(disk)
+        if name == "before":
+            # Three completed 16 MiB extents at the cut. Allow for the
+            # incremental deletion walk and metadata on the recovered boot.
+            assert free - cut_free >= (32 << 20) // 4096, (cut_free, free)
+            print(f"recovery returned {(free - cut_free) * 4096} bytes after the checkpoint cut")
+        if name == "after":
+            # Corrupt a page in the second committed extent on a copy.
+            # The fs must survive the integrity error and serve the old pin.
+            damaged = temp / "extent-damage.img"
+            shutil.copyfile(disk, damaged)
+            page = bytearray((i + 29) % 251 for i in range(4096))
+            struct.pack_into("<Q", page, 0, (16 << 20) + 4096 + 29)
+            with damaged.open("r+b") as f, mmap.mmap(f.fileno(), 0) as data:
+                pos = data.find(page)
+                assert pos >= 0 and data.find(page, pos + 1) == -1
+                data[pos + 8] ^= 1
+            broken = boot(damaged, "", program="fsextentdamage")
+            assert "damaged extent rejected and historical pin intact" in broken and "fails its hash" in broken
+            assert subprocess.run([BUILD / "storeverify", damaged], capture_output=True).returncode != 0
+        print(f"extent replacement {name}: {expected}", flush=True)
+
+
+def large_files():
+    start = time.monotonic()
+    boot = filesystem_boot()
+    expected = expected_files()
+    with tempfile.TemporaryDirectory(dir=BUILD) as path:
+        image = Path(path) / "large.img"
+        with image.open("wb") as f:
+            f.truncate(32 << 30)
+        for grant in ("fsids=12000-12001", ""):
+            log = boot(image, grant, program="fslarge", timeout=3600)
+            print("\n".join(line for line in log.splitlines() if line.startswith("fs: ")), flush=True)
+            if not grant:
+                compared = list(map(int, re.findall(r"fs: compared (\d+) returned bytes", log)))
+                assert compared == [3 << 30, 20 << 30], log[-6000:]
+            if grant:
+                dirty = max(map(int, re.findall(r"sv: commit \d+: (\d+) blocks", log)))
+                assert dirty <= 9, dirty
+                print(f"peak checkpoint: {dirty} dirty 2 MiB blocks", flush=True)
+                pool = re.search(r"sv: pool: writes not yet committed: ([^;]+)", log)
+                assert pool
+                print(pool[0], flush=True)
+            actual = {name: (int(size), digest) for name, size, digest in
+                      re.findall(r"fs: digest (\w+) (\d+) ([0-9a-f]{64})", log)}
+            assert actual == expected and "large files verified" in log, log[-6000:]
+            subprocess.run([BUILD / "storeverify", image], check=True)
+    print(f"32 GiB disk, two boots and both stopped-disk verifications in {time.monotonic() - start:.1f}s")
+
+
 def main():
     fixtures = json.loads(FIXTURE.read_text())
     large_size = (2 << 20) + 17
@@ -112,6 +242,14 @@ def main():
     observed = {}
     refused = None
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
+        extent_recovery(Path(temp))
+        recovery = Path(temp) / "blobrecovery.img"
+        with recovery.open("wb") as f:
+            f.truncate(256 << 20)
+        for marker in ("abandoned checkpoint ready", "recovery retried after window pressure"):
+            run_boot(recovery, marker, False, "blobrecovery")
+            stopped(recovery)
+            print(marker, flush=True)
         disk = Path(temp) / "store.img"
         with disk.open("wb") as f:
             f.truncate(256 << 20)
@@ -144,6 +282,7 @@ def main():
                     data[pos + len(record) - 1] ^= 1
                 log = run_boot(damaged, "rejected damaged disk, earlier pin intact", False)
                 assert "fails its hash" in log
+                assert subprocess.run([BUILD / "storeverify", damaged], capture_output=True).returncode != 0
                 print("corrupt disk returned Integrity, owner served another pin")
         fork = Path(temp) / "fork.img"
         with fork.open("wb") as file:
@@ -170,6 +309,7 @@ def main():
         with quota.open("wb") as file:
             file.truncate(1 << 30)
         run_boot(quota, "dirty quota refused append and seal, owner recovered", False, "blobquota")
+        stopped(quota)
         print("shared dirty-block quota refused append and index publication; owner recovered")
         journal_sync(duplicate, owned, private)
     assert observed.keys() == fixtures.keys()
@@ -177,4 +317,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--large", action="store_true", help="stream 3 and 20 GiB through the G filesystem client")
+    if parser.parse_args().large:
+        large_files()
+    else:
+        main()

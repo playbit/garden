@@ -83,9 +83,10 @@ fn limits pinned ref sys.fs.blobs.Pin = {
     let size = if i == 0 then 3221225472 else 21474836480
     let info = std.fs.blobinfo size 1 2 (sha256 "")
     assert load int info 8 == size
-    assert blobs.begin size == blobs.Full
+    assert blobs.begin size == blobs.Ok
+    assert blobs.discard () == blobs.Ok
   }
-  assert blobs.begin 536870849 == blobs.Full
+  assert blobs.begin (blobs.CAPACITY - blobs.HEADER + 1) == blobs.Full
   assert blobs.begin 9223372036854775807 == blobs.Full
   assert blobs.begin (-1) == blobs.Bounds
   assert blobs.begin 4 == blobs.Ok
@@ -93,7 +94,8 @@ fn limits pinned ref sys.fs.blobs.Pin = {
   assert blobs.append "abc" == blobs.Ok
   assert (blobs.seal 1 2).status == blobs.Bounds
   assert blobs.append "de" == blobs.Bounds
-  blobs.discard ()
+  assert blobs.discard () == blobs.Ok
+  assert blobs.discard () == blobs.Bounds
   assert blobs.read pinned 0 dest == blobs.Ok
   assert blobs.same dest "abc"
 }
@@ -124,6 +126,7 @@ fn exhaust pinned ref sys.fs.blobs.Pin = {
 }
 
 -- Malformed imported records under their claimed descriptor IDs.
+-- A manifest can carry a valid v1 header and still be truncated.
 fn damage = {
   use sys.fs.blobs std.fs
   let d = fs.blobinfo 3 100 200 (sha256 "abc")
@@ -136,6 +139,12 @@ fn damage = {
   assert recordwrite 0 wrong == 0 && recordwrite 64 "ab" == 0
   assert recordfinish (sha256 wrong) >= 0
   assert (blobs.pin (sha256 wrong)).status == blobs.Integrity
+  assert recordedit 0 0 wrong == 0 && recordedit 0 64 "ab" == 0
+  assert recordadopt 0 66 == 0
+  let short = fs.blobinfo 3 101 201 (sha256 "abc")
+  assert recordwrite 0 short == 0
+  assert recordfinish (sha256 short) >= 0
+  assert (blobs.pin (sha256 short)).status == blobs.Integrity
   let different = sha256 "not this descriptor"
   assert recordstage 67 == 0
   assert recordwrite 0 d == 0 && recordwrite 64 "abc" == 0

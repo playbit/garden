@@ -52,6 +52,8 @@ static const struct builtin builtins[] = {
     { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
     { "recordmount", "cap Space -> int", SB_NONE },
     { "recordstage", "int -> int", SB_NONE },
+    { "recordedit", "int, int, str -> int", SB_NONE },
+    { "recordadopt", "int, int -> int", SB_NONE },
     { "recordwrite", "int, str -> int", SB_NONE },
     { "recordread", "str, int, view byte -> int", SB_NONE },
     { "recordhash", "str, int, int -> int, arr 32 byte", SB_NONE },

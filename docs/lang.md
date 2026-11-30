@@ -738,6 +738,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
 | `recordmount space` | `int` | Consume a `cap Space` with READ, WRITE and DUPLICATE, and select its plain KV as the private record index before first use. Return zero on success or a negative error. A refused grant leaves the selected archive unchanged. |
 | `recordstage size` | `int` | Create one unpublished, zero-filled child of the selected archive. Positive sizes up to 512 MiB. The default archive is the cell's named single-writer store. Persistent roots use a separate program. |
+| `recordedit slot off bytes` | `int` | Write to one of 17 independent private edits. Large offsets leave zero-filled gaps. A checkpoint failure marks the edit failed. |
+| `recordadopt slot size` | `int` | Make the edit the current stage at a positive logical size covering all bytes written (at most 64 GiB + 64). A shorter size returns a bounds error and leaves the edit available. Zero discards the edit and retries any deferred retirement in that slot. Read, hash and finish use the ordinary stage API. |
 | `recordwrite off bytes` | `int` | Copy bytes into the unpublished stage at a checked offset. Returns zero or a negative error. |
 | `recordread key off dst` | `int` | Copy a checked range from the stage (empty key) or a retained record (32-byte key). Returns the logical record length or a negative space/KV error. |
 | `recordhash key off size` | `int, arr 32 byte` | SHA-256 of a checked range, with the same length/error result as `recordread`. Reads retained bytes through bounded committed snapshots. |

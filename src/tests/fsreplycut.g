@@ -1,0 +1,25 @@
+-- Dispatch through the mounted filesystem with a cut between its durable
+-- close and the send of that request's reply. The client remains blocked.
+fn main = {
+  use sys.fs
+  let _, boot = endpoint fs.Mount
+  var m = try recv boot
+  if let storage = m.archive then { assert recordmount storage == 0 } else panic "missing archive"
+  fs.initialize m
+  assert fs.archive.restore fs.GENERATIONS == std.fs.Ok
+  for attachment in m.root {
+    var a = attachment
+    assert !a.payload && a.scope == 1
+    if a.acknowledge then try send a.tx std.fs.Reply { }
+    for request in a.rx {
+      var q = request
+      let reply = fs.handle 1 0 q ""
+      if q.op == std.fs.CLOSE && q.request.number == 2 then {
+        assert reply.status == std.fs.Ok
+        print "fs: durable replacement before reply\n"
+        blobs.stop ()
+      }
+      try send a.tx reply
+    }
+  }
+}

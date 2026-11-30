@@ -125,26 +125,47 @@ the remaining encoding and service decisions.
 
 ### Local seal and read
 
-`sys.fs.blobs` accepts sequential chunks of at most 64 KiB in a private
-stage. A seal takes both content times, computes the raw payload digest
-directly over the mapped stage and checks the stored descriptor and payload
-before returning their durable reference. A pin locates a retained record
-by its descriptor ID and verifies its whole body before allowing range
-reads. The owner can then copy ranges of up to 64 KiB without rehashing
-the body. Pins stay inside the trusted owner and records remain immutable.
-A plain KV index locates the retained child by ID. Each record can hold
-up to 512 MiB including its 64-byte descriptor.
-Records are retained permanently. An unknown ID returns
-`Unavailable`; digest or length damage returns `Integrity`.
-[Descriptor bytes and local layout](store.md#private-records-and-local-blobs)
+A writer starts with empty private contents. The filesystem buffers the first
+512 KiB of small offset writes. A write past that buffer moves the prefix
+into private storage. Each writer can then update one 16 MiB extent at a
+time, revisit earlier extents and leave zero-filled holes. Full extents,
+and partial extents when switching, checkpoint under the writer's private manifest.
+A fixed directory tracks each spilled writer's manifest.
+The file's old revision stays visible throughout the edit.
+
+At close, a buffered writer copies its payload into a flat private record.
+A spilled writer uses its checkpointed extents. Both paths hash the stored
+payload in logical order, write the v1 descriptor into the first 64 logical
+bytes and check it before publication. A new Blob ID indexes the flat child
+or its extent manifest under the descriptor's SHA-256. Publishing a manifest
+also clears the writer's directory slot in that commit. An existing verified
+Blob ID reuses its retained record. The filesystem then publishes the file
+revision and request receipt. Recovery retires abandoned manifest owners
+and their descendants, including incomplete or damaged edits.
+
+A pin checks the descriptor ID, length and complete raw digest before
+serving ranges. `std.fs.read` copies small ranges. `std.fs.maprange`
+returns up to 2 MiB of a pinned body in one Memory object and reports
+the exact byte count at EOF. A caller can reuse a 2 MiB input window with
+`std.fs.writememory`. `sys.fs.blobs` retains its 64 KiB sequential append
+and range interfaces, and reads flat records created by earlier versions.
+[Descriptor and local placement](store.md#private-records-and-local-blobs)
 
 ```mermaid
 flowchart LR
-  B[Private stage] --> H[Hash raw bytes and canonical descriptor]
-  H --> V[Verify stored record]
-  V --> S[SYNC publishes child and KV entry]
-  S --> P[Pin by ID and verify body]
-  P --> R[Read bounded range]
+    W[Offset write] --> B[Buffer up to 512 KiB]
+    B -->|close while buffered| A[Stage payload in flat child]
+    B -->|spill| E[Checkpoint extents under private manifest]
+    A --> H[Hash payload and check v1 descriptor]
+    E -->|close| H
+    H -->|new flat blob| T[Publish flat child]
+    H -->|new extent blob| M[Publish manifest and clear writer slot]
+    T --> F[Publish file revision and receipt]
+    M --> F
+    H -->|existing verified Blob ID| F
+    F --> P[Open and verify full digest]
+    P --> R[Read bounded ranges]
+    E -->|abandoned| D[Recovery retires owner and extents]
 ```
 
 ### Remote retention

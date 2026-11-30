@@ -1,9 +1,9 @@
 # Implementing the Garden file system
 
-The G file service implements local publication, scoped paths, aliases,
-copy and observed deletion. Its local resolver projects complete edit
-groups. The remaining work covers multi-extent blobs, disconnected
-replicas, shared assets and encrypted membership. [Filesystem specification](file_system.md) ·
+The G file service implements multi-extent local blobs, atomic publication,
+scoped paths, aliases, copy and observed deletion. Its local resolver projects
+complete edit groups. The remaining work covers disconnected replicas, shared
+assets and encrypted membership. [Filesystem specification](file_system.md) ·
 [Local service acceptance](running.md#local-file-service) · [Stored-data contract](store.md#local-file-publications)
 
 ## Boundaries and sequence
@@ -37,12 +37,14 @@ Local seal and pin verify and retain the payload and versioned descriptor.
 Descriptor identity covers the length, timestamps and payload reference.
 [Canonical bytes and hashes](../tests/blob-v1.json) · [Blob records](store.md#private-records-and-local-blobs)
 
-The first local stage holds one dirty record, with a maximum payload of
-536,870,848 bytes. Longer writes return `Full` before creating a stage.
-To support multi-GiB media, checkpoint bounded owned extents as data arrives,
-publish a single verified manifest at close, and reclaim interrupted stages
-after reboot. Exercise a 3 GiB and a 20 GiB body with range reads across
-extent boundaries. The v1 descriptor already encodes their lengths.
+Small buffered files seal into flat private records. Larger writes checkpoint
+owned 16 MiB extents. Close verifies the complete payload and publishes the
+flat record or one manifest under its v1 Blob ID. Recovery retires abandoned writers.
+The [large-file guest](running.md#multi-extent-local-blobs) streams 3 GiB
+and 20 GiB through the filesystem and checks both files after reboot.
+The replacement tests cut power on either side of publication, check pinned
+readers and receipts, and measure recovered free space, including recovery
+when an abandoned manifest is damaged.
 
 ## 2. Run a local G client against the fs cell
 

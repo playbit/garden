@@ -5,6 +5,7 @@ import mmap
 import re
 import struct
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -18,7 +19,7 @@ def reserve(ledger, *args):
                                    text=True).strip()
 
 
-def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin", cut=None):
+def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin", cut=None, timeout=90):
     with tempfile.NamedTemporaryFile(dir=BUILD, prefix="fst", suffix=".console") as console:
         name = Path(console.name).stem
         sock = BUILD / (name + ".sock")
@@ -27,16 +28,20 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
         if restart:
             words += " gateway=2 cells=9"
             programs += " /apps/gateway.bin"
+        # Both copies of the filesystem binary share the parent's RAM budget.
+        nested_mount = program == "fscross" or service == "/tests/fscopymounts.g.bin"
+        memory_mib = 2560 if nested_mount else 2048
         command = [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                    f"console=hvc0 driver_async_probe=virtio-pci {words} -- {programs} /apps/init.bin",
-                   "2048", "4", f"disk={disk}"]
-        if restart:
+                   str(memory_mib), "4", f"disk={disk}"]
+        # A run with an agent socket takes its deadline from this harness.
+        if restart or timeout > 120:
             command.append(f"agent={sock}")
         vm = subprocess.Popen(command, cwd=ROOT, stdout=console, stderr=subprocess.STDOUT)
         stopped = False
         released = False
         try:
-            until = time.monotonic() + 90
+            until = time.monotonic() + timeout
             while time.monotonic() < until:
                 log = Path(console.name).read_text(errors="replace")
                 if restart and not stopped and "fs: waiting for service restart" in log:
@@ -52,11 +57,13 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
                     released = True
                 if (released and "power cut ready" in log) or (cut is not None and cut in log):
                     vm.kill()
-                    vm.wait(10)
+                    assert vm.wait(10) == -signal.SIGKILL, log[-6000:]
                     return log
                 if "assert failed" in log or re.search(r"sv: cell [01]: fault:", log):
                     raise RuntimeError(log[-6000:])
                 if vm.poll() is not None:
+                    if cut is not None or restart:
+                        raise RuntimeError(f"guest exited before power cut {cut or 'power cut ready'}\n{log[-6000:]}")
                     if vm.returncode or "sv: cell 1: exit 0:" not in log:
                         raise RuntimeError(log[-6000:])
                     return log

@@ -6,6 +6,9 @@ const SESSIONS int = 8
 const HANDLES int = 16
 const STAGE_BYTES int = 524288
 
+-- Whole-body Memory calls retain their existing allocation bound.
+const MAP_MAX int = 536870848
+
 type Mount = rec
   archive opt cap Space,
   root rchan std.fs.Attach,
@@ -36,6 +39,8 @@ type Handle = rec
   path buffer std.fs.PATH_MAX byte,
   size int,
   cursor int,
+  spilled bool,
+  writeerror std.fs.Status,
   verified bool,
   headsready bool,
   reservation copies.Reservation
@@ -210,19 +215,60 @@ fn setmetadata scope int, f ref Handle, q ref std.fs.Request -> std.fs.Reply = {
   fs.Reply { }
 }
 
-fn sealstage bytes str, info ref std.fs.FileInfo, sync bool -> std.fs.Status = {
-  let size = bytes.len
-  let start = blobs.begin size
-  if start != blobs.Ok then return status start
-  var pos = 0
-  while pos < size {
-    let end = if size - pos > blobs.CHUNK then pos + blobs.CHUNK else size
-    let wrote = blobs.append bytes[pos..end]
-    if wrote != blobs.Ok then {
-      blobs.discard ()
-      return status wrote
+-- Small writes share the handle's bounded inline buffer. Spill the prefix
+-- once, then address the private extents directly, including overwrites.
+fn writeat i int, offset int, bytes str -> std.fs.Reply = {
+  use std.fs
+  let f = ref files[i]
+  if f.writeerror != fs.Ok then return fs.Reply { status = f.writeerror }
+  if bytes.len == 0 then return fs.Reply { }
+  if offset > blobs.CAPACITY - blobs.HEADER - bytes.len then return fs.Reply { status = fs.Full }
+  let end = offset + bytes.len
+  if !f.spilled && end <= STAGE_BYTES then {
+    for p in f.size..offset { stages[i][p] = 0 }
+    for p in 0..bytes.len { stages[i][offset + p] = bytes[p] }
+  } else {
+    var code = 0
+    if !f.spilled then {
+      f.spilled = true
+      if f.size != 0 then code = recordedit i blobs.HEADER stages[i][0..f.size]
     }
-    pos = end
+    if code >= 0 then code = recordedit i (blobs.HEADER + offset) bytes
+    if code < 0 then {
+      f.writeerror = status (blobs.failure code)
+      return fs.Reply { status = f.writeerror }
+    }
+  }
+  if end > f.size then f.size = end
+  fs.Reply { count = bytes.len }
+}
+
+fn release i int -> std.fs.Status = {
+  let code = if files[i].spilled then recordadopt i 0 else 0
+  files[i].owner = 0
+  if code < 0 then status (blobs.failure code) else std.fs.Ok
+}
+
+fn sealstage i int, info ref std.fs.FileInfo, sync bool -> std.fs.Status = {
+  let f = ref files[i]
+  if f.writeerror != std.fs.Ok then return f.writeerror
+  if f.spilled then {
+    let adopted = blobs.adopt i f.size
+    if adopted != blobs.Ok then return status adopted
+    f.spilled = false
+  } else {
+    let start = blobs.begin f.size
+    if start != blobs.Ok then return status start
+    var pos = 0
+    while pos < f.size {
+      let end = if f.size - pos > blobs.CHUNK then pos + blobs.CHUNK else f.size
+      let wrote = blobs.append stages[i][pos..end]
+      if wrote != blobs.Ok then {
+        blobs.discard ()
+        return status wrote
+      }
+      pos = end
+    }
   }
   let now = walltime ()
   let created = if std.fs.hasblob (copy info) then load int info.descriptor 16 else now
@@ -236,9 +282,10 @@ fn sealstage bytes str, info ref std.fs.FileInfo, sync bool -> std.fs.Status = {
   std.fs.Ok
 }
 
-fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, bytes str -> std.fs.Reply = {
+fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
+  if f.writeerror != fs.Ok then return fs.Reply { status = f.writeerror }
   let sync = flags == fs.SYNC || flags == fs.SYNC_SAVE
   let physical = f.fields == archive.ALIAS || f.fields == 0
   let access = current scope f physical
@@ -279,7 +326,11 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, bytes st
   }
   if f.fields & archive.KIND != 0 then info.kind = f.kind
   if f.fields & archive.BODY != 0 then {
-    let sealed = sealstage bytes info sync
+    if body.len != 0 then {
+      let copied = writeat i 0 body
+      if copied.status != fs.Ok then return copied
+    }
+    let sealed = sealstage i info sync
     if sealed != fs.Ok then return fs.Reply { status = sealed }
   }
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
@@ -290,21 +341,27 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, bytes st
   fs.Reply { info = saved.info }
 }
 
-fn mapped info std.fs.FileInfo -> std.fs.Reply = {
+fn mapped info std.fs.FileInfo -> std.fs.Reply = mapbytes info 0 0
+
+fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
   use std.fs
   let n = load int info.descriptor 8
   if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
-  let pages = if n == 0 then 1 else (n + 4095) / 4096
+  if count < 0 || count > fs.WINDOW || offset < 0 || count == 0 && offset != 0 then return fs.Reply { status = fs.Invalid }
+  if count == 0 && n > MAP_MAX then return fs.Reply { status = fs.Full }
+  if count > 0 && offset >= n then return fs.Reply { info = info }
+  let size = if count == 0 || count > n - offset then n - offset else count
+  let pages = if size == 0 then 1 else (size + 4095) / 4096
   if let mem = memcreate (pages * 4096) then if let dest = map mem then {
     var pin = blobs.Pin { info.blob, info.descriptor }
     var p = 0
-    while p < n {
-      let end = if n - p > blobs.CHUNK then p + blobs.CHUNK else n
-      let result = blobs.read pin p dest[p..end]
+    while p < size {
+      let end = if size - p > blobs.CHUNK then p + blobs.CHUNK else size
+      let result = blobs.read pin (offset + p) dest[p..end]
       if result != blobs.Ok then return fs.Reply { status = status result }
       p = end
     }
-    return fs.Reply { info = info, memory = Some (clone mem) }
+    return fs.Reply { info = info, count = (if count == 0 then 0 else size), memory = Some (clone mem) }
   }
   fs.Reply { status = fs.Full }
 }
@@ -535,29 +592,26 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   }
   if closing then {
     if f.mode == fs.READ && q.mode != 0 then return fs.Reply { status = fs.Invalid }
-    if f.mode == fs.READ || q.mode == fs.DISCARD then {
-      f.owner = 0
-      return fs.Reply { }
-    }
+    if f.mode == fs.READ || q.mode == fs.DISCARD then { return fs.Reply { status = release i } }
     if q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
     if q.mode == fs.SYNC_SAVE && f.fields != archive.BODY then return fs.Reply { status = fs.Invalid }
     if receipt grant q.request != 0 then {
-      f.owner = 0
+      let _ = release i
       return fs.Reply { status = fs.Conflict }
     }
+    var reply = fs.Reply { }
     if let full = q.memory then {
-      if f.fields & archive.BODY == 0 || f.size != 0 || q.count < 0 || q.count > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Invalid }
+      if f.fields & archive.BODY == 0 || f.size != 0 || q.count < 0 || q.count > MAP_MAX then return fs.Reply { status = fs.Invalid }
       if let body = map full then {
         if q.count > body.len then return fs.Reply { status = fs.Invalid }
-        f.owner = 0
-        return publish i owner scope q.request q.mode body[0..q.count]
-      }
-      f.owner = 0
-      return fs.Reply { status = fs.Full }
+        reply = publish i owner scope q.request q.mode body[0..q.count]
+      } else reply.status = fs.Full
+    } else {
+      if q.count != 0 then return fs.Reply { status = fs.Invalid }
+      reply = publish i owner scope q.request q.mode ""
     }
-    if q.count != 0 then return fs.Reply { status = fs.Invalid }
-    f.owner = 0
-    return publish i owner scope q.request q.mode stages[i][0..f.size]
+    let _ = release i
+    return reply
   }
   if (q.op == fs.GET || q.op == fs.MAP) && f.mode == fs.READ then {
     if selection.status != fs.Ok then return fs.Reply { status = selection.status }
@@ -567,23 +621,28 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
       if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
       f.verified = true
     }
-    if q.op == fs.MAP then return mapped info
+    if q.op == fs.MAP then return mapbytes info q.offset q.count
   }
   if q.op != fs.GET && q.op != fs.PUT then return fs.Reply { status = fs.Invalid }
-  if q.offset < 0 || q.count < 0 || q.count > fs.CHUNK then return fs.Reply { status = fs.Invalid }
+  if q.offset < 0 || q.count < 0 then return fs.Reply { status = fs.Invalid }
   if q.op == fs.PUT then {
     if f.mode == fs.READ || f.mode == fs.EDIT_INFO then return fs.Reply { status = fs.Denied }
     if f.fields == archive.ALIAS then return fs.Reply { status = fs.Invalid }
     let access = current scope f false
     if access != fs.Ok then return fs.Reply { status = access }
     if q.offset > 9223372036854775807 - q.count then return fs.Reply { status = fs.Invalid }
-    if q.count == 0 then return fs.Reply { }
-    if q.offset > STAGE_BYTES - q.count then return fs.Reply { status = fs.Full }
-    for p in f.size..q.offset { stages[i][p] = 0 }
-    for p in 0..q.count { stages[i][q.offset + p] = q.data[p] }
-    if q.offset + q.count > f.size then f.size = q.offset + q.count
-    return fs.Reply { count = q.count }
+    if let mem = q.memory then {
+      if q.count > fs.WINDOW || memsize mem > fs.WINDOW then return fs.Reply { status = fs.Invalid }
+      if let bytes = map mem then {
+        if q.count > bytes.len then return fs.Reply { status = fs.Invalid }
+        return writeat i q.offset bytes[0..q.count]
+      }
+      return fs.Reply { status = fs.Full }
+    }
+    if q.count > fs.CHUNK then return fs.Reply { status = fs.Invalid }
+    return writeat i q.offset q.data[0..q.count]
   }
+  if q.count > fs.CHUNK then return fs.Reply { status = fs.Invalid }
   if f.mode != fs.READ then return fs.Reply { status = fs.Denied }
   let size = load int info.descriptor 8
   if q.offset >= size then return fs.Reply { }
@@ -627,12 +686,12 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_MAP then {
       reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
-      if port.payload then reply = mapped info else reply = handle owner scope request prefix
+      if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner scope request prefix
     }
     trim prefix
     if !send port.tx reply then break
   }
-  for i in 0..HANDLES { if files[i].owner == owner then files[i].owner = 0 }
+  for i in 0..HANDLES { if files[i].owner == owner then { let _ = release i } }
   try send done slot
   0
 }

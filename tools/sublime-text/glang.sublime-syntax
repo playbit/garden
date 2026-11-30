@@ -39,7 +39,7 @@ variables:
     (?x:write|exit|monotime|walltime|randombytes|nop|ticks|hz|memcreate|memsize
     |map|drop|trunc|sendraw|displayinfo|displaymap|displaypresent
     |clipboardopen|frames|inputs|encode|store|load|recordmount|recordstage
-    |recordwrite|recordread|recordhash|recordfinish|recordpublish|sha256
+    |recordedit|recordadopt|recordwrite|recordread|recordhash|recordfinish|recordpublish|sha256
     |send|recv|clone|channel|endpoint|sleep|print|push|trim|newobj|openobj
     |moveobj|objref|commit|decode|prog)
   # Where a call may begin: not directly after a name, a literal or a

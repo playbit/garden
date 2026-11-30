@@ -297,6 +297,8 @@ int64_t cell_store_handle(void);
  * empty key selects the unpublished stage for reads, or discards it at
  * finish. Read/hash return the record's logical length or an error. */
 int64_t cell_record_mount(int64_t handle);
+int64_t cell_record_edit(int64_t slot, int64_t off, const uint8_t* bytes, int64_t size);
+int64_t cell_record_adopt(int64_t slot, int64_t size);
 int64_t cell_record_stage(int64_t size);
 int64_t cell_record_write(int64_t offset, const uint8_t* src, int64_t size);
 int64_t cell_record_read(

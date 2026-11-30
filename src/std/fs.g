@@ -44,6 +44,7 @@ const SHARE_MAP int = 37
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
+const WINDOW int = 2097152
 
 type Status = enum u32 Ok#0 | Missing#1 | Invalid#2 | Conflict#3 | Full#4 | Stale#5 | Denied#6 | Damaged#7 | Offline#8 | Occupied#9 | Unavailable#10 | Busy#11 | End#12 | Cycle#13 | CrossFilesystem#14 | AliasLoop#15 | DanglingAlias#16
 type RequestId = rec client u64, number u64
@@ -266,10 +267,25 @@ fn write s ref Session, file Token, offset int, bytes str -> Status, int = {
   return r.status, r.count
 }
 
+-- Reuse a bounded Memory window for bulk PUTs. Keep its bytes stable
+-- until the reply confirms that the service copied them into its edit.
+fn writememory s ref Session, file Token, offset int, memory cap Memory, count int -> Status, int = {
+  let r = call s Request { op = PUT, file = file, offset = offset, count = count, memory = Some memory }
+  return r.status, r.count
+}
+
 fn info s ref Session, file Token -> Result = result (call s Request { op = INFO, file = file })
 fn close s ref Session, file Token, flags int, request RequestId -> Result = result (call s Request { op = CLOSE, file = file, mode = flags, request = request })
 fn recover s ref Session, request RequestId -> Result = result (call s Request { op = RECOVER, request = request })
 fn mapping s ref Session, file Token -> Reply = call s Request { op = MAP, file = file }
+
+-- A page-rounded Memory window on the pinned body. Count is the number
+-- of valid bytes. At EOF the count is zero and there is no Memory gift.
+fn maprange s ref Session, file Token, offset int, count int -> Reply = {
+  if offset < 0 || count <= 0 || count > WINDOW then return Reply { status = Invalid }
+  call s Request { op = MAP, file = file, offset = offset, count = count }
+}
+
 fn mappayload s ref Session -> Reply = mapping s Token { }
 
 -- Canonical unencrypted blob descriptor, independent of its local placement.

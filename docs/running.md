@@ -431,7 +431,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | QUIC streams (M13) | `gmake quic-echo` after a Garden build. [Caller example](../tests/quic/caller.c) · [Independent echo server](../tests/quic/peer/server.go) |
 | RAM, stacks and sharing | `ramtouch`, `stack`, `guard`, `membench`, `boundary`. Use `hog` with `neighbour`. [Promise accounting](../tests/promise.c) · [Stack growth after a refusal](../tests/swell.c) · [Large objects](../tests/large.c) |
 | Store ownership and crash recovery | `space`, `owner`, `header`, `share`, `counter`, `uncommitted`, `notes`, `board`, `bench`. Boot `owner` three times on one disk to check birth, retirement and recovery. Boot `reclaim` three times alongside `stall` for the page and GiB reclamation timings. Check the stopped disk with `gmake _build/storeverify` and `_build/storeverify disk.img`. Boot `race` twice on the same test store to verify committed revisions. For deliberate damage, use [corrupt.sh](../tools/corrupt.sh) between boots on a disposable disk. |
-| Local immutable blobs | After `gmake` and `gmake _build/storeverify`, run `python3 tests/blobs.py`. Four boots share a disposable 256 MiB disk. The harness cuts VM power before and after seal, verifies the disk after each boot, checks canonical fixtures independently, and exercises corruption, truncation, offset overflow and storage exhaustion. An additional boot reads a physically damaged copy. A fresh 1 GiB disk exercises a repeated 256 MiB seal, the maximum payload, and 70 distinct empty blobs. The harness then stores a valid KV-tree backup in a private record, reboots with the replicator, checks that an ordinary raw child remains watched as it becomes a tree, and links two journals. Both converge while the private backup stays outside discovery. |
+| Local immutable blobs | After `gmake` and `gmake _build/storeverify`, run `python3 tests/blobs.py`. Four boots share a disposable 256 MiB disk. The harness cuts VM power before and after seal, verifies the disk after each boot, checks canonical fixtures independently, and exercises corruption, truncation, offset overflow and storage exhaustion. An additional boot reads a physically damaged copy. A fresh 1 GiB disk exercises a repeated 256 MiB seal, the former flat-record limit, and 70 distinct empty blobs. The harness then stores a valid KV-tree backup in a private record, reboots with the replicator, checks that an ordinary raw child remains watched as it becomes a tree, and links two journals. Both converge while the private backup stays outside discovery. |
 | Global blob retention | Run the [local provider and two-store guest acceptance](../ap/README.md#run-the-retained-blob-provider) for authenticated PUT, interruption and signed-out verified GET after publisher shutdown and provider restart. |
 | Persistent G object fields | After `gmake` and `gmake _build/storeverify`, run `python3 tests/objfields.py`. Eight boots share a disposable disk. Two power cuts bracket replacement. The test compares live child ids, checks field values across a schema upgrade, and verifies refusal of a duplicate writable open and a partial move commit. Two more boots exercise 34 growing children in a variable-size document. |
 | Persistent G slices | After `gmake`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
@@ -632,8 +632,11 @@ The copy guests use pinned source handles, fresh and occupied destination
 bindings, deep and shallow modes, scoped aliases and verified backlinks.
 Two filesystem cells with colliding numeric File IDs also exchange a subtree
 through separate sessions. A boot fixture provisions both with init's local
-copy key. The cancellation guest repeatedly stops a copy during export
-and checks that the destination reservation was released. Three power
+copy key. The cross-mount fixtures run with 2.5 GiB of guest RAM. Their
+parent and child share one slot's RAM budget. Each binary has about 131 MiB of BSS.
+The other local filesystem fixtures run with 2 GiB. The cancellation guest
+repeatedly stops a copy during export and checks that the destination
+reservation was released. Three power
 cuts cover staging, a committed import with its reply
 lost, and a reused destination name. Remount compares the complete subtree,
 its backlinks and the destination grant's saved reply. A byte-layout fixture
@@ -766,11 +769,12 @@ The service supports eight concurrent sessions, sixteen live handles including
 list iterators, 4,096 lifetime File IDs including the root and 1,024 publications
 per filesystem. Each successful publishing close, move or delete consumes one
 publication, including a default-mode move to the same binding. A retry that
-returns its saved receipt uses the original publication. Each writer has a
-512 KiB random-access staging limit. A writer with an empty body can also
-publish an entire read-only Memory slice with `CLOSE` and its byte count, up
-to the blob store capacity. Incremental reads and writes transfer at most 256 bytes per request and
-return a count. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
+returns its saved receipt uses the original publication. A writer spills its 512 KiB inline buffer into private 16 MiB
+extents. Inline reads and writes return at most 256 bytes per request.
+Use `std.fs.writememory` and `std.fs.maprange` for windows up to 2 MiB.
+An empty writer also accepts a whole-body Memory gift at close. Whole-body
+close and map retain their 536,870,848-byte limit. A larger mapping
+returns `Full` and the reader can request ranges on the same pin. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
 and pass its revision at open. A competing publication makes close return
 `Conflict`. Use distinct nonzero (client, sequence) pairs for successful
@@ -778,3 +782,43 @@ mutations under the same grant root. Reconnect under that root to recover
 the exact saved revision. The service selects the receipt namespace from
 the granted File ID when admitting the session. A read-only mapping contains
 zero padding to a page boundary. Its descriptor supplies the logical byte length.
+
+### Multi-extent local blobs
+
+Run the following commands from the repository root on Apple silicon.
+
+```sh
+gmake
+gmake _build/storeverify
+python3 tests/blobs.py
+python3 tests/blobs.py --large
+```
+
+The large run creates a disposable 32 GiB sparse disk under `_build`.
+Allow space for 23 GiB of payload and store metadata. Both files share one
+disk. Each 4 KiB page starts with its 64-bit file offset. Python computes
+the independent whole-file SHA-256 values. After reboot a G client opens
+each path, compares all returned bytes in 2 MiB windows and checks short
+reads across the following offsets. EOF returns zero bytes.
+
+| File | 37-byte reads starting at | Short read, then EOF |
+| --- | --- | --- |
+| 3 GiB | 16,777,211 and 117,440,505 | 3,221,225,461 (11 bytes), then 3,221,225,472 |
+| 20 GiB | 16,777,211, 117,440,505 and 4,311,744,509 | 21,474,836,469 (11 bytes), then 21,474,836,480 |
+
+On arm64 macOS 27.2 with a 2 GiB, four-vCPU guest, the command took
+294.4 seconds including independent hashing, both boots and both stopped-disk
+verifications. The largest checkpoint had nine dirty 2 MiB blocks (18 MiB).
+The supervisor recorded per-slot peaks of seven huge dirty units and four
+small dirty units. Small units back block zero on demand.
+The writer holds one 16 MiB extent, one 2 MiB manifest block and a 2 MiB
+request window. The service also has
+one shared 2 MiB edit-directory block and a fixed 512 KiB inline buffer
+per handle. A range read holds the manifest, one 2 MiB payload snapshot
+and the reply window. The normal blob suite uses
+256 MiB replacement disks for power cuts, old pins, full storage, damaged
+extents, malformed lengths and reclamation of damaged abandoned edits. Separate
+guests seed the original revision and verify the recovered receipts and bytes.
+A two-boot record test checks the adoption length and retries recovery after
+mapping windows become available. The quota guest checks that repeated discards
+leave the archive KV frontier and transaction number unchanged.

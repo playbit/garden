@@ -35,6 +35,8 @@ fn encode v map.T -> arr byte
 fn store bytes view byte, off int, v T
 fn recordmount space cap Space -> int
 fn recordstage size int -> int
+fn recordedit slot int, off int, bytes str -> int
+fn recordadopt slot int, size int -> int
 fn recordwrite off int, bytes str -> int
 fn recordread key str, off int, dst view byte -> int
 fn recordhash key str, off int, size int -> int, arr 32 byte

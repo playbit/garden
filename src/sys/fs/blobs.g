@@ -1,5 +1,5 @@
--- One unpublished child space per writer. The plain KV index and verified
--- child become durable together. Dropping a stage releases all its dirt.
+-- The record layer keeps checkpointed extents private until seal. Both
+-- local layouts expose the same v1 descriptor followed by the raw bytes.
 type Status = enum u32 Ok#0 | Unavailable#1 | Integrity#2 | Bounds#3 | Full#4 | Busy#5 | Io#6
 
 type Pin = rec id std.fs.Digest, descriptor std.fs.BlobInfo
@@ -7,8 +7,10 @@ type Result = rec status Status, pin Pin
 type Stage = rec active bool, length int, written int
 
 const HEADER int = 64
-const CAPACITY int = 536870912
+const CAPACITY int = 68719476736 + HEADER
 const CHUNK int = 65536
+const EXTENT int = 16777216
+const STREAM int = 16
 
 global stage Stage
 
@@ -41,9 +43,19 @@ fn begin length int -> Status = {
   if stage.active then return Busy
   if length < 0 then return Bounds
   if length > CAPACITY - HEADER then return Full
-  let code = recordstage (length + HEADER)
+  let code = if length + HEADER <= EXTENT then recordstage (length + HEADER) else recordadopt STREAM (length + HEADER)
   if code < 0 then return failure code
   stage = Stage { active = true, length = length }
+  Ok
+}
+
+-- Transfer a filesystem writer's checkpointed edit to the seal operation.
+fn adopt slot int, length int -> Status = {
+  if stage.active then return Busy
+  if length < 0 || length > CAPACITY - HEADER then return Bounds
+  let code = recordadopt slot (HEADER + length)
+  if code < 0 then return failure code
+  stage = Stage { true, length, length }
   Ok
 }
 
@@ -55,22 +67,32 @@ fn append bytes str -> Status = {
   Ok
 }
 
-fn discard = {
-  if stage.active then { assert recordfinish "" == 0 }
+-- Report the retirement of the selected stage. A failed retirement stays
+-- in its directory slot for another discard by slot, reuse, or recovery.
+fn discard -> Status = {
+  if !stage.active then return Bounds
+  let code = recordfinish ""
   stage = Stage { }
+  if code < 0 then failure code else Ok
 }
 
 fn seal created int, modified int -> Result = finish created modified true
 
+-- Hash the private stage's stored payload, then write and verify its
+-- disjoint descriptor prefix before publishing.
 fn finish created int, modified int, sync bool -> Result = {
   if !stage.active || stage.written != stage.length then return Result { status = Bounds }
   let code, payload = recordhash "" HEADER stage.length
-  if code < 0 then return Result { status = failure code }
+  if code < 0 then {
+    discard ()
+    return Result { status = failure code }
+  }
   let d = std.fs.blobinfo stage.length created modified payload
   let id = sha256 d
   let old = pin id
   if old.status != Unavailable then {
-    discard ()
+    let dropped = discard ()
+    if dropped != Ok then return Result { status = dropped }
     return old
   }
   let write = recordwrite 0 d
@@ -78,16 +100,17 @@ fn finish created int, modified int, sync bool -> Result = {
     discard ()
     return Result { status = failure write }
   }
-  let checked = verify "" id
-  if checked.status != Ok then {
+  var stored = arr 64 byte
+  let extent = recordread "" 0 stored
+  if extent != HEADER + stage.length || !same stored d then {
     discard ()
-    return checked
+    return Result { status = (if extent < 0 then failure extent else Integrity) }
   }
   let committed = if sync then recordfinish id else recordpublish id
   stage = Stage { }
   if committed == -4 then return Result { status = Io }
   if committed < 0 then return Result { status = failure committed }
-  checked
+  Result { status = Ok, pin = Pin { id, d } }
 }
 
 fn read pinned ref Pin, offset int, dest view byte -> Status = {

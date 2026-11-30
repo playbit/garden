@@ -760,6 +760,10 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         const char* c = values[2];
         if (strcmp(bi->name, "recordstage") == 0)
             eline(em, "%s = cell_record_stage(%s);", out, a);
+        else if (strcmp(bi->name, "recordedit") == 0)
+            eline(em, "%s = cell_record_edit(%s, %s, %s.data, %s.len);", out, a, b, c, c);
+        else if (strcmp(bi->name, "recordadopt") == 0)
+            eline(em, "%s = cell_record_adopt(%s, %s);", out, a, b);
         else if (strcmp(bi->name, "recordwrite") == 0)
             eline(em, "%s = cell_record_write(%s, %s.data, %s.len);", out, a, b, b);
         else if (strcmp(bi->name, "recordread") == 0)

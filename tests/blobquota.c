@@ -50,6 +50,23 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(cell_record_finish(key, sizeof key, SYS_COMMIT_SYNC) >= 0);
     byte = 0;
     cell_assert(cell_record_read(key, sizeof key, 0, &byte, 1) == 1 && byte == 123);
+    /* An ordinary flat record can already occupy the journal locator key.
+     * Initializing its directory preserves that record. Aborting later
+     * edits does not consume any more archive KV pages or transactions. */
+    uint8_t locator[32] = "GRDNDRF1";
+    cell_assert(cell_record_stage(1) == 0 && cell_record_write(0, &byte, 1) == 0);
+    cell_assert(cell_record_finish(locator, sizeof locator, SYS_COMMIT_SYNC) >= 0);
+    cell_assert(cell_record_edit(0, 64, &byte, 1) == 0 && cell_record_adopt(0, 0) == 0);
+    struct kv_stat before, after;
+    kv_stat(db, &before);
+    for (int i = 0; i < 24; i++) {
+        cell_assert(cell_record_edit(i % 2, 64, &byte, 1) == 0);
+        cell_assert(cell_record_adopt(i % 2, 0) == 0);
+    }
+    kv_stat(db, &after);
+    cell_assert(before.txn == after.txn && before.frontier == after.frontier);
+    byte = 0;
+    cell_assert(cell_record_read(locator, sizeof locator, 0, &byte, 1) == 1 && byte == 123);
     cell_write(
         "dirty quota refused append and seal, owner recovered\n",
         sizeof "dirty quota refused append and seal, owner recovered\n" - 1);
