@@ -75,14 +75,15 @@ void sv_watch_set(int64_t fd, uint32_t events);
  * the Display's holder, the default for every other; nothing before the
  * thread exists. Under the lock. */
 void sv_thread_policy(struct cell* c);
+/* A live named cell holds this admitted table id. Under the lock. */
+bool table_live(const uint64_t table[2]);
 /* Cells at run time (docs/m6.md 5), under the lock. sv_cell_start: a cell
  * from the binary in a Memory object, as CELL_START's a says, in the slot
- * it names or the lowest free one, its heap by the name; boot and sync,
- * which op_cell_start checked, move from parent's table into the cell's
- * as its boot_cap and sync. Its index, SYS_E_FULL with no slot or without
+ * it names or the lowest free one. Heap, store and any boot and sync
+ * endpoints move with their rights. Its index, SYS_E_FULL with no slot or without
  * room for its spaces (docs/mailbox.md 6), SYS_E_BUSY when the replicator
  * writes its heap or store or, for a program whose store has one writer,
- * a live cell holds the store with WRITE (cell/sys.h,
+ * a counted WRITE remains in a table or a message (cell/sys.h,
  * SYS_BINARY_ONE_WRITER), SYS_E_INVALID for a named slot that is not
  * free, a second live replicator or a binary that does not fit; nothing
  * moved on an error. sv_cell_spawn (docs/mailbox.md 6): a cell in a free
@@ -114,6 +115,8 @@ int64_t sv_cell_start(
     const struct sys_cell_start* a,
     struct cap*                  boot,
     struct cap*                  sync,
+    struct cap*                  heap,
+    struct cap*                  store,
     uint32_t                     assets);
 int64_t sv_cell_spawn(
     struct cell*          parent,

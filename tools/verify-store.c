@@ -45,8 +45,9 @@ void ostore_host_unlinked(void* dev, uint64_t rec) {
 
 int main(int argc, char** argv) {
     int ids = argc == 3 && strcmp(argv[2], "--cell-ids") == 0;
-    if (argc != 2 && !ids) {
-        fprintf(stderr, "usage: storeverify disk.img [--cell-ids]\n");
+    int roots = argc == 3 && strcmp(argv[2], "--root-ids") == 0;
+    if (argc != 2 && !ids && !roots) {
+        fprintf(stderr, "usage: storeverify disk.img [--cell-ids|--root-ids]\n");
         return 2;
     }
     FILE*       f = fopen(argv[1], "rb");
@@ -78,12 +79,20 @@ int main(int argc, char** argv) {
         stats.objects,
         stats.dying,
         stats.free_pages);
-    if (ids) {
+    if (ids || roots) {
         for (uint64_t i = 2; i < store.table.head.count; i++) {
             const struct ostore_record* r = &store.table.rec[i];
-            if ((r->flags & OSTORE_REC_CELL)
-                && !(r->flags & (OSTORE_REC_NEW | OSTORE_REC_DELETING)))
+            if (!(r->flags & OSTORE_REC_USED)
+                || (r->flags & (OSTORE_REC_NEW | OSTORE_REC_DELETING)))
+                continue;
+            if (ids && (r->flags & OSTORE_REC_CELL))
                 printf("cell object %016" PRIx64 "%016" PRIx64 "\n", r->id[0], r->id[1]);
+            if (roots && r->owner == 0) {
+                printf("ownerless ");
+                for (size_t k = 0; k < sizeof r->id; k++)
+                    printf("%02x", ((const uint8_t*)r->id)[k]);
+                putchar('\n');
+            }
         }
     }
     return fclose(f) != 0;

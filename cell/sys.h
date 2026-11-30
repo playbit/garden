@@ -134,11 +134,10 @@
 #define SYS_BINARY_FLAGS 4
 /* The program keeps persistent roots, which it writes in its default
  * store's table at its start and at its commits (docs/lang.md 3): the
- * store has one writer. sv refuses its start with SYS_E_BUSY while a
- * capability with WRITE to the default store the start would get is
- * held other than the replicator's, in a live cell's table or in a
- * message in transit (docs/kv.md 5): another cell of the program, or one
- * it gave the handle to. A cell it spawns without a word gets the store
+ * store has one writer. sv counts WRITE grants to the selected store
+ * in tables and queued messages. It discounts the incoming grant on a
+ * direct start and the replicator's other grants. Any remaining WRITE
+ * gives SYS_E_BUSY (docs/kv.md 5). An unnamed worker gets the store
  * with READ alone. A start under fork= gets a fork that nobody holds.
  * lang uses the compact value for own-table roots alone. In an extended
  * declaration, main's default WRITE bit carries the same reservation. */
@@ -341,6 +340,12 @@
 
 /* A space is mapped, dirtied and committed in blocks of 2 MiB. */
 #define SYS_BLOCK_SIZE SYS_U64(0x200000)
+
+/* SPACE_OPEN with d != 0: booted init's System WRITE at a, label at b of
+ * c bytes excluding NUL (1..SYS_BOOT_PATH_MAX-1), kind at d, e=f=0.
+ * Returns the labelled root with READ, WRITE and DELEGATE. */
+#define SYS_SPACE_OPEN_HEAP          1
+#define SYS_SPACE_OPEN_DEFAULT_STORE 2
 
 /* A space is an array of blocks with an id sv assigns (docs/m2.md 1). The
  * SYNCED flag at SPACE_CREATE is reserved for sync. PRIVATE excludes a
@@ -630,11 +635,9 @@
                                 /* SYS_E_INVALID when no space has that id   */
                                 /* and when its owner is another, one answer */
                                 /* for both, so that an id tells nothing.    */
-                                /* A named table and a separate program's    */
-                                /* heap and default store have owners        */
-                                /* (docs/store.md, Objects). The boot space  */
-                                /* and a started binary's heap and store do  */
-                                /* not. Private ids refuse a = 0. Otherwise  */
+                                /* New named tables and program spaces have  */
+                                /* owners. Label-derived roots and the boot  */
+                                /* space have none. Private ids refuse a=0.  */
                                 /* a = 0 is the replicator's alone,           */
                                 /* by id, READ and WRITE, the boot space     */
                                 /* READ, since it watches every space        */
@@ -723,28 +726,30 @@
                                   /* them in order. result = c; a record with a */
                                   /* bad kind, code, value, pointer or time     */
                                   /* refuses them all with SYS_E_INVALID.       */
-#define SYS_OP_CELL_START 21      /* a = System handle (WRITE), b = IPA of a     */
-                                  /* struct sys_cell_start, c = optional frozen */
-                                  /* resource Memory, READ and DUPLICATE. A cell in the slot */
-                                  /* it names, or the lowest free one, runs the */
-                                  /* binary, its heap named by the name; its boot*/
-                                  /* and sync handles leave this cell's table   */
+#define SYS_OP_CELL_START 21      /* a = System WRITE, b = start struct IPA,    */
+                                  /* c = sizeof(struct sys_cell_start), d =     */
+                                  /* optional frozen resource Memory (READ and  */
+                                  /* DUPLICATE), e = f = 0. The child gets READ */
+                                  /* and the starter keeps the handle. A cell   */
+                                  /* in its slot, or the lowest free one, runs  */
+                                  /* the binary. Heap, store, boot and sync    */
+                                  /* handles leave the starter's table         */
                                   /* for the new cell's, with their rights, and */
-                                  /* are its boot_cap and sync (docs/m6.md 5).  */
+                                  /* appear in its boot info (docs/m6.md 5).     */
                                   /* result = its index; SYS_E_FULL with no free*/
                                   /* slot, no room for its spaces, or a host    */
                                   /* that refuses it a thread, its RAM or a VM, */
                                   /* with no handle moved and nothing of the    */
                                   /* cell written; SYS_E_BUSY                   */
                                   /* when the replicator writes its heap or     */
-                                  /* store, or for a binary of                  */
-                                  /* SYS_BINARY_ONE_WRITER while another live   */
-                                  /* cell holds its store with WRITE, which sv  */
-                                  /* says on the console; SYS_E_INVALID for a   */
-                                  /* slot that runs a cell, bad handles, a bad  */
-                                  /* name, a binary that does not fit or has a  */
-                                  /* flag sv does not know, a share of RAM that */
-                                  /* is not whole blocks or is more than RAM, or*/
+                                  /* store, or for SYS_BINARY_ONE_WRITER when a */
+                                  /* store WRITE remains in a table or message  */
+                                  /* after discounting the incoming grant and  */
+                                  /* the replicator's. sv reports the reason.   */
+                                  /* SYS_E_INVALID for an occupied slot, bad    */
+                                  /* handles or name, a binary that does not fit*/
+                                  /* or declares an unknown flag, a RAM share   */
+                                  /* outside its block or size limits, or       */
                                   /* REPLICATOR while a replicator lives.       */
 #define SYS_OP_CELL_STOP 22       /* a = System handle (WRITE), b = a cell's     */
                                   /* index, c = the incarnation the cell there  */
@@ -838,28 +843,28 @@
                                   /* store; with a word named by this cell's      */
                                   /* name, "." and the word, on its table, a      */
                                   /* store whose id is chained from this cell's   */
-                                  /* table and the word, or this cell's start     */
-                                  /* name and the word, so that no name reaches   */
-                                  /* it but this chain of words (docs/mailbox.md  */
-                                  /* 6). flags select the supplied namespace     */
-                                  /* slots, exactly its external reads, with no   */
-                                  /* external writes. A binding requires a word. */
+                                  /* table or its starter's descendant key, and   */
+                                  /* the word (docs/mailbox.md 6). flags select   */
+                                  /* its namespace slots, exactly its external    */
+                                  /* reads, with no external writes. A binding    */
+                                  /* requires a word.                             */
                                   /* Its first event is the message. result = a  */
                                   /* Cell handle with WRITE and TRANSFER; its drop ends the      */
                                   /* cell; SYS_E_FULL with no free slot, object   */
                                   /* or handle slot, or a host that refuses the   */
                                   /* cell a thread, its RAM or a VM, the handles  */
-                                  /* left in this table; SYS_E_INVALID,           */
-                                  /* SYS_E_BOUNDS as MSG_SEND, a word that is no  */
-                                  /* word, a word from a cell spawned without     */
-                                  /* one, or a name past SYS_BOOT_PATH_MAX;       */
-                                  /* SYS_E_BOUNDS for a word not there;           */
-                                  /* SYS_E_BUSY for a table a cell spawned with a */
-                                  /* word that runs or waits holds, its chain of  */
-                                  /* words the same, or when the replicator       */
-                                  /* writes the binary's heap or the store        */
-                                  /* (docs/kvr.md 2). The holder of the Cell      */
-                                  /* capability, wherever it moves, gets          */
+                                  /* left in this table. MSG_SEND's argument      */
+                                  /* errors apply. SYS_E_INVALID for a bad word,  */
+                                  /* a word from an unnamed worker, a name past   */
+                                  /* SYS_BOOT_PATH_MAX, or a heap and store that  */
+                                  /* resolve to one Space. SYS_E_BOUNDS for a     */
+                                  /* word outside RAM. SYS_E_BUSY if a live named */
+                                  /* cell holds the table, or a named one-writer  */
+                                  /* child's table has a WRITE grant in a cell or */
+                                  /* queue (except a replicator watch). A writable */
+                                  /* replicator window on either space also gives */
+                                  /* SYS_E_BUSY (docs/kvr.md 2). The holder of    */
+                                  /* the Cell capability, wherever it moves, gets */
                                   /* SYS_EVENT_STARTED when the cell rings        */
                                   /* STARTED and SYS_EVENT_ENDED when it ends.    */
 #define SYS_OP_STARTED 28         /* a .. f = 0: the cell's start is done and its */
@@ -909,6 +914,7 @@
  * of c zero-padded SYS_NAMESPACE_NAME-byte names (zero for none), d = boot
  * Channel to move (requires TRANSFER), e = granted rights: one of SEND or
  * RECV plus any held delegation rights, f = optional spawn word as SPAWN.
+ * Heap and store admission follows SPAWN, including the named writer check.
  * No first message. Successful admission returns the ordinary Cell handle. */
 #define SYS_OP_SPAWN_PROG 35
 #define SYS_PROGRAM_MAGIC "GRNPRG1" /* version of the G binary interface trailer */
@@ -1293,11 +1299,8 @@ struct sys_boot_info {
     uint64_t ring_ipa, ring_size;
     uint64_t boot_cap;    /* the Channel endpoint sv or the starter gave this cell, 0 if none */
     uint64_t heap;        /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
-    uint64_t store;       /* the cell's default store space, READ and WRITE, named by */
-                          /* the binary as the heap is and forked with it, or a named  */
-                          /* spawn's table, by its chain of words; READ alone for a    */
-                          /* spawn without a word of SYS_BINARY_ONE_WRITER; the runtime */
-                          /* maps it at the first cell_store() (docs/kv.md 5)         */
+    uint64_t store;       /* the supplied default store or a named child's table; */
+                          /* READ alone for an unnamed worker of a one-writer binary */
     uint64_t identity[2]; /* the store's identity (docs/store.md, the superblock),  */
                           /* the same for every cell of a run: what tells this     */
                           /* Garden's copy of a tree from another Garden's, in the */
@@ -1532,22 +1535,24 @@ struct sys_boot_slot {
      * (SYS_DIRTY_SHARE), whose writes the started cell would be charged
      * with. */
     #define SYS_CELL_ANY (~SYS_U64(0))
-struct sys_cell_start {   /* 296 bytes */
-    uint64_t binary;      /* a Memory handle, READ, holding the binary */
-    uint64_t size;        /* its bytes */
-    uint64_t boot;        /* a Channel endpoint handle that becomes the cell's boot_cap, moved */
-                          /* with its rights, or 0 */
-    uint64_t sync;        /* one that becomes its sync word, moved, or 0 */
-    uint64_t flags;       /* SYS_CELL_CLIENT, SYS_CELL_REPLICATOR, SYS_CELL_DISCARD */
-    uint64_t slot;        /* the slot to run in, which must be free, or SYS_CELL_ANY */
-    uint64_t incarnation; /* out: 0 on entry; on success sv writes the new cell's */
-                          /* incarnation, which its EXITED carries (low 32 bits) */
-    uint64_t ram_share;   /* the slot's share of memory in bytes, whole blocks, for the */
-                          /* cell and every cell spawned under it, their RAM, their */
-                          /* Memory objects, stack aliases and capability tables; 0 for the */
-                          /* default, an eighth of the machine (SYS_CELL_RAM_SIZE, */
-                          /* SYS_MEMORY_SIZE_MAX) */
-    char name[SYS_BOOT_PATH_MAX]; /* the label, NUL-terminated: names heap and store */
+struct sys_cell_start {     /* 328 bytes */
+    uint64_t binary;        /* a Memory handle, READ, holding the binary */
+    uint64_t size;          /* its bytes */
+    uint64_t boot;          /* a Channel endpoint handle that becomes the cell's boot_cap, moved */
+                            /* with its rights, or 0 */
+    uint64_t sync;          /* one that becomes its sync word, moved, or 0 */
+    uint64_t flags;         /* SYS_CELL_CLIENT, SYS_CELL_REPLICATOR, SYS_CELL_DISCARD */
+    uint64_t slot;          /* the slot to run in, which must be free, or SYS_CELL_ANY */
+    uint64_t incarnation;   /* out: 0 on entry; on success sv writes the new cell's */
+                            /* incarnation, which its EXITED carries (low 32 bits) */
+    uint64_t ram_share;     /* the slot's share of memory in bytes, whole blocks, for the */
+                            /* cell and every cell spawned under it, their RAM, their */
+                            /* Memory objects, stack aliases and capability tables; 0 for the */
+                            /* default, an eighth of the machine (SYS_CELL_RAM_SIZE, */
+                            /* SYS_MEMORY_SIZE_MAX) */
+    uint64_t heap, store;   /* distinct Space handles with READ, WRITE and DELEGATE, moved */
+    uint64_t spawn_root[2]; /* the parent key for descendants' table ids */
+    char     name[SYS_BOOT_PATH_MAX]; /* console, inspector and EXITED label, NUL-terminated */
 };
 
 /* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
@@ -1564,10 +1569,10 @@ struct sys_input { /* 32 bytes */
     #define SYS_E_BUSY (-7)             /* a space the replicator maps with WRITE, or one */
                                         /* another live cell holds when the replicator   */
                                         /* maps it with WRITE (docs/kvr.md 2); a SPAWN's */
-                                        /* table a live named cell holds; a start's      */
-                                        /* store that has one writer and another live    */
-                                        /* cell holds (SYS_BINARY_ONE_WRITER); the       */
-                                        /* gateway's SHOT: ask again (cell/agent.h)      */
+                                        /* table a live named cell holds; a counted      */
+                                        /* store WRITE in a table or a queued message    */
+                                        /* (SYS_BINARY_ONE_WRITER); the gateway's SHOT:  */
+                                        /* ask again (cell/agent.h)                      */
     #define SYS_CELL_STATE_FREE       0 /* no cell in the slot */
     #define SYS_CELL_STATE_RUNNABLE   1
     #define SYS_CELL_STATE_WAITING    2
@@ -1725,7 +1730,7 @@ _Static_assert(
     SYS_BOOT_SLOT_SV + SYS_BOOT_SLOT_SV_MAX == SYS_BOOT_SLOT_INIT
         && SYS_BOOT_SLOT_INIT + SYS_BOOT_SLOT_INIT_MAX == SYS_BLOCK_SIZE,
     "a slot's regions fill its block");
-_Static_assert(sizeof(struct sys_cell_start) == 296, "a CELL_START's arguments are 296 bytes");
+_Static_assert(sizeof(struct sys_cell_start) == 328, "a CELL_START's arguments are 328 bytes");
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
 _Static_assert(
     offsetof(struct sys_inspect_cell, incarnation) == 32

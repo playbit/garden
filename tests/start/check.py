@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Exercise CELL_START grants through a test init, optionally on historical disks."""
+import argparse
+import hashlib
+import re
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / "_build"
+TEST = ROOT / "tests/start"
+
+
+def command(directory, disk, words):
+    return [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+               "console=hvc0 share=garden driver_async_probe=virtio-pci " + words,
+               "2048", "4", f"share={directory}", f"disk={disk}"]
+
+
+def boot(directory, disk, words, *markers, fault_slot=None):
+    result = subprocess.run(command(directory, disk, words), cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, timeout=55, check=True)
+    log = result.stdout
+    faults = re.findall(r"^sv: cell ([0-9]+): fault:", log, re.MULTILINE)
+    expected_faults = [] if fault_slot is None else [str(fault_slot)]
+    if any(s not in log for s in (*markers, "sv: all cells exited")) or faults != expected_faults or "FAILED" in log:
+        raise RuntimeError(log)
+    print(words, *markers, sep=" | ", flush=True)
+    return log
+
+
+def fresh(disk):
+    with disk.open("xb") as f:
+        f.truncate(256 << 20)
+
+
+def disk_copy(source, target):
+    subprocess.run(["cp", "-c", source, target], check=True)
+
+
+def build(directory, name):
+    out = directory / name
+    out.mkdir()
+    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", TEST / (name + ".c"), out],
+                   cwd=ROOT, check=True)
+    shutil.copyfile(out / "app.bin", directory / (name + ".bin"))
+
+
+def run(directory, args):
+    for name in ("init", "worker", "owned", "tree", "recovered", "orphan", "admission"):
+        build(directory, name)
+    disk = directory / "test.img"
+    fresh(disk)
+
+    def starter(binary, *markers, options="", drive=disk):
+        return boot(directory, drive, f"{options} first=1 -- {binary} /garden/init.bin",
+                    "sv: cell 8: exit 0:", *markers)
+
+    starter("/garden/worker.bin", "four grants moved on retry")
+    for marker in ("birth and both retries passed", "both children reopened"):
+        starter("/garden/owned.bin", marker, "wrong owners refused", options="prog0=/garden/owned.bin")
+    # This fixture gives the same test key to a different owner.
+    admission = directory / "admission.img"
+    fresh(admission)
+    starter("/garden/admission.bin", "cell 4 holds its store with WRITE",
+            "both named spawns retried after writer exit, inherited heap alias refused",
+            "queued NEW store admitted until last close", options="prog0=/garden/admission.bin", drive=admission)
+    boot(directory, admission, "first=1 -- /tests/spawncount.g.bin /garden/init.bin",
+         "sv: cell 8: exit 0:", '"fred": sv refused the spawn arguments or data spaces (SYS_E_INVALID)',
+         fault_slot=0)
+    starter("/tests/spawnbinding.bin", "parent WRITE retained")
+    starter("/tests/snaproots.g.bin", "first child sees 1, second child sees 2")
+
+    boot(directory, disk, "first=2 -- /tests/counter.g.bin /tests/counter.bin /garden/init.bin",
+         "cell 8 holds its store with WRITE", "capability with WRITE is held",
+         "queued WRITE, unflagged start, READ clone and renamed retry passed")
+
+    # Boot names include their terminating NUL in SYS_BOOT_PATH_MAX (232).
+    for length in (231, 232):
+        path = "/garden/" + "a" * (length - len("/garden/.bin")) + ".bin"
+        shutil.copyfile(BUILD / "tests/counter.bin", directory / Path(path).name)
+        if length == 231:
+            boot(directory, disk, "-- " + path, "counter: 1")
+        else:
+            result = subprocess.run(command(directory, disk, "-- " + path), cwd=ROOT,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=55)
+            assert "a cell's name does not fit SYS_BOOT_PATH_MAX" in result.stdout, result.stdout
+            assert "counter:" not in result.stdout, result.stdout
+
+    pressure = directory / "pressure.img"
+    fresh(pressure)
+    for name in ("cut", "full", "drain"):
+        shutil.copyfile(directory / "worker.bin", directory / f"{name}.bin")
+    cut = command(directory, pressure, "first=1 -- /garden/cut.bin /garden/init.bin")
+    output = directory / "cut.log"
+    with output.open("wb") as log, subprocess.Popen(cut, cwd=ROOT, stdout=log, stderr=log) as vm:
+        try:
+            until = time.monotonic() + 30
+            while "pending first open flushed" not in output.read_text(errors="replace"):
+                if vm.poll() is not None or time.monotonic() >= until:
+                    raise RuntimeError(output.read_text(errors="replace"))
+                time.sleep(.02)
+        finally:
+            vm.kill()
+    for _ in range(2):
+        starter("/garden/full.bin", "reopened 53 unused grants as NEW", options="cells=9", drive=pressure)
+    starter("/garden/drain.bin", "recovered unused grants", drive=pressure)
+    verified = subprocess.check_output([BUILD / "storeverify", pressure], text=True)
+    assert ", 3 objects, 0 listed," in verified, verified
+    print(verified.strip())
+
+    backlog = directory / "backlog.img"
+    subprocess.run([BUILD / "ostoretest", "--start-backlog", backlog], check=True)
+    for name, words in [("bare", "-- /garden/recovered.bin"),
+                        ("init", "first=1 -- /garden/recovered.bin /apps/init.bin")]:
+        clone = directory / ("backlog-" + name + ".img")
+        disk_copy(backlog, clone)
+        log = boot(directory, clone, words, "fresh zero block at the label id, old child gone")
+        assert re.search(r"steps, [^\n]*: [1-9][0-9]* left on it", log), log
+        subprocess.run([BUILD / "storeverify", clone], check=True)
+
+    clone = directory / "orphan.img"
+    disk_copy(backlog, clone)
+    starter("/garden/orphan.bin", "refused birth under an abandoned owner", drive=clone)
+
+    if args.table_disk:
+        shutil.copyfile(directory / "tree.bin", directory / "app.bin")
+        for name, words in [("bare", "-- /garden/app.bin"),
+                            ("init", "first=1 -- /garden/app.bin /apps/init.bin"),
+                            ("alias", "first=1 -- /garden/tree.bin /garden/init.bin")]:
+            clone = directory / (name + ".img")
+            disk_copy(args.table_disk, clone)
+            extra = ["tree: unrelated store refused"] if name == "alias" else []
+            boot(directory, clone, words, "level 1 value 2", "level 2 value 2", *extra)
+            roots = subprocess.check_output([BUILD / "storeverify", clone, "--root-ids"], text=True).splitlines()
+            key = hashlib.sha256(b"garden table root\0/garden/app.bin").digest()[:16]
+            for word in (b"branch", b"leaf"):
+                key = hashlib.sha256(b"garden spawned table\0" + word + key).digest()[:16]
+                assert "ownerless " + key.hex() in roots, roots
+
+    if args.owner_disk:
+        clone = directory / "owner.img"
+        disk_copy(args.owner_disk, clone)
+        saved = args.owner_ids.read_text().splitlines()
+        markers = []
+        for kind, line in zip(("heap", "store"), saved[:2]):
+            _, label, _, record, _, _, digest = line.split()
+            expected = hashlib.sha256(f"garden {kind}\0/garden/_build/tests/owner.bin".encode()).hexdigest()[:32]
+            assert label == kind and record == expected
+            markers.append("old owner: " + record + digest)
+        assert len(markers) == 2
+        starter("/tests/owner.bin", *markers, "its byte as written", drive=clone)
+        target = directory / "_build/tests/owner.bin"
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(BUILD / "tests/owner.bin", target)
+        boot(directory, clone, "snapshot=0 -- /garden/_build/tests/owner.bin", "blocks that hold pages verify", "owner: ok")
+        subprocess.run([BUILD / "storeverify", clone], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--table-disk", type=Path, help="pre-owner disk from tree.c at /garden/app.bin")
+    parser.add_argument("--owner-disk", type=Path, help="one pre-B1 owner.bin boot with snapshot=0")
+    parser.add_argument("--owner-ids", type=Path, help="saved heap and store block-zero digests from that disk")
+    args = parser.parse_args()
+    if bool(args.owner_disk) != bool(args.owner_ids):
+        parser.error("--owner-disk and --owner-ids go together")
+    with tempfile.TemporaryDirectory(dir=BUILD, prefix="start-") as tmp:
+        run(Path(tmp), args)

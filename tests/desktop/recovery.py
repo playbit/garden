@@ -56,9 +56,11 @@ def build(private):
             $APP_LD -Wl,--wrap=cell_event_next $APP_OBJS "$1/$app.o" "$1/fault.o" -o "$1/$app.elf"
             $APP_OBJCOPY -O binary "$1/$app.elf" "$1/$app.bin"
         done
-        $APP_CC -c tests/desktop/contention.c -o "$1/contention.o"
-        $APP_LD -Wl,--wrap=cell_event_wait $APP_OBJS _build/obj/apps/replicator.o "$1/contention.o" -o "$1/replicator.elf"
-        $APP_OBJCOPY -O binary "$1/replicator.elf" "$1/replicator.bin"
+        for mode in 0 1 2; do
+            $APP_CC -DCONTENTION=$mode -c tests/desktop/contention.c -o "$1/contention.o"
+            $APP_LD -Wl,--wrap=cell_event_wait $APP_OBJS _build/obj/apps/replicator.o "$1/contention.o" -o "$1/replicator.elf"
+            $APP_OBJCOPY -O binary "$1/replicator.elf" "$1/replicator$mode.bin"
+        done
         $APP_CC -c tests/desktop/witness.c -o "$1/witness.o"
         $APP_LD $APP_OBJS "$1/witness.o" -o "$1/witness.elf"
         $APP_OBJCOPY -O binary "$1/witness.elf" "$1/witness.bin"
@@ -84,7 +86,7 @@ def cell_notices(private):
     print("Init consumed both notices after dropping the Cell and exited successfully.", flush=True)
 
 
-def exercise(private, name, direct):
+def exercise(private, name, direct, mode):
     def cli(op, *words):
         return subprocess.check_output([BUILD / "garden", op, "-n", name, *words],
                                        cwd=ROOT, text=True, stderr=subprocess.STDOUT, timeout=65)
@@ -117,7 +119,7 @@ def exercise(private, name, direct):
 
     owner = str(private.relative_to(ROOT) / ("home.bin" if direct else "compositor.bin"))
     witness_bin = str(private.relative_to(ROOT) / "witness.bin")
-    replicator = str(private.relative_to(ROOT) / "replicator.bin")
+    replicator = str(private.relative_to(ROOT) / f"replicator{mode}.bin")
     if direct:
         cli("boot", "offscreen=1", "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
             "replicator=4", "clipboard=5", owner, "_build/apps/gateway.bin", "_build/apps/source.bin",
@@ -150,12 +152,19 @@ def exercise(private, name, direct):
         old_count = wait(lambda: witness() >= 2 and witness(), "witness counter")
         binary = hashlib.sha256((ROOT / witness_bin).read_bytes()).hexdigest()
         cli("input", "key 88 down")
-        wait(lambda: "init: waiting for a busy desktop store" in logs(), "busy heap restart")
-        refused = subprocess.run([BUILD / "garden", "start", "-n", name, binary, "during-recovery"],
-                                 cwd=ROOT, capture_output=True, text=True, timeout=10)
-        assert refused.returncode and "(-7)" in refused.stderr, refused
+        if mode != 2:
+            wait(lambda: "init: waiting for a busy desktop store" in logs(), "busy heap restart")
+            refused = subprocess.run([BUILD / "garden", "start", "-n", name, binary, "during-recovery"],
+                                     cwd=ROOT, capture_output=True, text=True, timeout=10)
+            assert refused.returncode and "(-7)" in refused.stderr, refused
         wait(lambda: "replacement compositor presented its first frame" in logs(), "replacement presentation")
-        assert "test: replicator acquired UI demo heap" in logs()
+        if mode == 2:
+            assert "replicator kept its watch across restart" in logs()
+            assert "init: waiting for a busy desktop store" not in logs()
+        else:
+            assert "replicator acquired UI demo window" in logs()
+            if mode == 1:
+                wait(lambda: "replicator mapped heap while store stayed busy" in logs(), "release of the first open")
         assert logs().count("test: malformed compositor replies sent") == (0 if direct else 2)
         assert "503808 bytes" not in cli("caps", str(before[init][0]))
         wait(lambda: all(k in cell_records(name) for k in (app, home)), "desktop after replication")
@@ -193,5 +202,6 @@ if __name__ == "__main__":
         if not args.cell_notices:
             build(private)
             print(name, flush=True)
-            exercise(private, name, direct=False)
-            exercise(private, name, direct=True)
+            exercise(private, name, direct=False, mode=0)
+            exercise(private, name, direct=True, mode=1)
+            exercise(private, name, direct=True, mode=2)

@@ -161,15 +161,12 @@ static void load_binary(struct cell* c, uint32_t binary_object, uint64_t binary_
 
 /* A name into the cell's own buffer. */
 static void copy_name(char* dst, const char* name) {
-    uint64_t n = 0;
-    while (name[n] != 0) { /* Bound: the caller checked the NUL within SYS_BOOT_PATH_MAX */
-        if (n == SYS_BOOT_PATH_MAX - 1) {
-            sv_die("a cell's name does not fit SYS_BOOT_PATH_MAX");
-        }
+    for (uint32_t n = 0; n < SYS_BOOT_PATH_MAX; n++) {
         dst[n] = name[n];
-        n++;
+        if (!dst[n])
+            return;
     }
-    dst[n] = 0;
+    sv_die("a cell's name does not fit SYS_BOOT_PATH_MAX");
 }
 
 /* What the cell's cell_init checks (cell/hcall.c). */
@@ -291,7 +288,6 @@ static void fresh_state(struct cell* c, uint32_t index) {
     if (c->incarnation == 0) {
         sv_die("bug: a slot's incarnation went round to 0, which names any cell (CELL_STOP)");
     }
-    c->program_spaces = false;
     c->charged = index; /* its own slot's share; sv_cell_spawn names the spawner's */
     if (c->deliver_queued || c->deliver_next != NULL) {
         sv_die("bug: a cell made in a slot that a delivery has queued");
@@ -401,8 +397,7 @@ void cell_create(
     struct cell_asset_manifest manifest;
     if (!cell_assets(object_at(binary_object)->host, binary_size, &manifest) || manifest.count)
         binary_dead(path, "bootstrap binary requires a resource loader");
-    c->path = path;
-    copy_name(c->heap_name, path);
+    copy_name(c->path, path);
     struct vm_refusal why;
     if (slot_ram(c, &why) < 0 || slot_vm(c, blocks, &why) < 0) {
         vm_refusal_print(&why);
@@ -602,8 +597,7 @@ int64_t cell_prepare(
         return r;
     }
     /* From here nothing fails, and the cell is written. */
-    copy_name(c->name, name);
-    c->path = c->name;
+    copy_name(c->path, name);
     fresh_state(c, index);
     c->ram_start = blocks;
     ram_charge_start(c);
@@ -2992,10 +2986,6 @@ static int64_t start_handle(struct cell* c, uint64_t handle, struct cap** k) {
     return ((*k)->rights & SYS_RIGHT_TRANSFER) != 0 ? 0 : SYS_E_RIGHTS;
 }
 
-/* CELL_START (docs/m6.md 5): by the System's holder of WRITE, the struct
- * sys_cell_start at b copied out of the cell's RAM and checked whole, its
- * binary a Memory object the cell holds with READ, its boot and sync
- * handles before anything moves; sv_cell_start does the rest. */
 static int64_t frozen_asset(struct cell* c, uint64_t handle) {
     struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
     if (!k)
@@ -3031,8 +3021,10 @@ static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
+/* Check the size before reading the starter's struct. Resolve every input
+ * in its table before the private binary check and the grant moves. */
 static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
-    if ((s->d | s->e | s->f) != 0) {
+    if (s->c != sizeof(struct sys_cell_start) || (s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
     struct cap* sys = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
@@ -3083,14 +3075,22 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     if (boot != NULL && sync != NULL && boot->object == sync->object) {
         return SYS_E_INVALID;
     }
+    struct cap* heap = cap_lookup(&c->caps, a.heap, SYS_OBJ_SPACE);
+    struct cap* store = cap_lookup(&c->caps, a.store, SYS_OBJ_SPACE);
+    if (!heap || !store || heap->object == store->object)
+        return SYS_E_INVALID;
+    uint32_t need = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE;
+    if ((heap->rights & store->rights & need) != need
+        || ((heap->rights | store->rights) & SYS_RIGHT_SNAPSHOT))
+        return SYS_E_RIGHTS;
     uint32_t assets = 0;
-    if (s->c) {
-        int64_t asset = frozen_asset(c, s->c);
+    if (s->d) {
+        int64_t asset = frozen_asset(c, s->d);
         if (asset < 0)
             return asset;
         assets = (uint32_t)asset;
     }
-    int64_t r = sv_cell_start(c, mem->object, &a, boot, sync, assets);
+    int64_t r = sv_cell_start(c, mem->object, &a, boot, sync, heap, store, assets);
     if (r >= 0) { /* the out field, in the range checked above */
         uint64_t incarnation = sv_cell((uint64_t)r)->incarnation;
         memcpy(

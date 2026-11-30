@@ -61,7 +61,10 @@ def main():
                 + '  print "resource revision " TAG "\\n"\n'
                 + '  let one = TAG[0] == 111\n  let expected = if one then "one" else "two"\n'
                 + '  for i in 0..3 { assert TAG[i] == expected[i] }\n  exit (if one then 1 else 2)\n}\n')
-            (src / "stock.g").write_text('resource FONT "sys/noto-emoji.ttf"\nfn main = {\n  assert FONT.len == 5038236\n}\n')
+            (src / "stock.g").write_text('resource FONT "sys/noto-emoji.ttf"\n'
+                    'fn child out wchan int = { try send out FONT.len }\n'
+                    'fn main = {\n  assert FONT.len == 5038236\n  let tx, rx = channel int\n'
+                    '  let c = try spawn child tx\n  assert (try recv rx) == 5038236\n}\n')
             (src / "kid.g").write_text('resource TAG "tag"\npersist calls int\nfn main = {\n'
                                        '  let out, inbox = endpoint int\n  calls = calls + 1\n'
                                        '  try send out (int TAG[0])\n}\n')
@@ -77,8 +80,8 @@ def main():
             # Keep the channel open until EXIT so the parent observes the child's
             # termination before it releases the child handle.
             (src / "churn.g").write_text('fn child out wchan int = { exit 0 }\nfn main = {\n'
-                    '  let end = clock () + 3000000000\n  var n = 0\n'
-                    '  while clock () < end {\n    let tx, rx = channel int\n    let c = try spawn child tx\n'
+                    '  let end = monotime () + 3sec\n  var n = 0\n'
+                    '  while monotime () < end {\n    let tx, rx = channel int\n    let c = try spawn child tx\n'
                     '    for v in rx { panic "unexpected child payload" }\n    n = n + 1\n  }\n'
                     '  assert n >= 16\n  print "churn finished " n "\\n"\n}\n')
             boot("fsids=41000-41400", compiler=True)
@@ -205,7 +208,7 @@ def main():
             catalog_run("_build/tests/progreader.g.bin", stock.relative_to(ROOT))
             catalog_run("_build/tests/progreader.g.bin", "_build/tests/progspawn.g.bin", "cells=2")
             print("Executable resources: full Noto, empty slot, initializer, two revisions, direct cache, "
-                  "path-only rename, independent source build, named spawn, service recovery, bare public catalog, missing private grant and public-to-private editing passed.")
+                  "path-only rename, independent source build, same-binary and separate-program spawn, service recovery, bare public catalog, missing private grant and public-to-private editing passed.")
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", instance], cwd=ROOT, capture_output=True)
         (BUILD / (instance + ".store.img")).unlink(missing_ok=True)

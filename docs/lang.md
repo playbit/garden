@@ -962,12 +962,14 @@ that namespace. For `apps.paint.main`, `apps.paint.settings.brush` has key
 (`E033`). Changing the key creates a distinct root and leaves the old entry
 intact.
 
-A cell’s default store contains its table in tree root 0. Starting under
-the same name opens the same table. Programs with persistent roots request
-a single writer (`SYS_BINARY_ONE_WRITER`). The supervisor refuses a start
-while another non-replicator holder has WRITE on that store. This check
-applies to binaries requesting it. A named spawn gets its own table. Each
-cell with a table reads all program roots declared in its own table before global initializers.
+A cell’s default store contains its table in tree root 0. Init reopens
+the same store for the same label. Other starters supply their chosen
+store. Programs with persistent roots request a single writer
+(`SYS_BINARY_ONE_WRITER`). For these programs the supervisor discounts
+the incoming WRITE on a direct start and the replicator’s other WRITE
+grants. A remaining WRITE in a table or queued message causes the start
+to return `SYS_E_BUSY`. A named spawn gets its own table. Each cell reads
+the program roots declared in its own table before global initializers.
 An unnamed worker skips opening them.
 
 `persist name T in shared` declares a root in a table supplied at spawn.
@@ -1298,9 +1300,12 @@ compiler checks the target’s naming and binding requirements while building
 the caller. At every program spawn the supervisor looks up the code hash,
 checks the boot message type by structure, and matches the supplied names
 against the target’s main entry. Each external read needs one binding.
-A repeated or unused binding, a commit to an external namespace, an unavailable program,
-a boot type mismatch or a refused name gives `None` and drops the moved
-end. A program spawn uses the target's namespace word when an implicit
+A program spawn returns `None` and drops the moved endpoint when the
+supervisor’s final response is `SYS_E_INVALID` or `SYS_E_RIGHTS`. This includes a
+repeated or unused binding, a commit to an external namespace, an
+unavailable program, a boot type mismatch, a refused name, or a new
+program heap whose supplied owner is still uncommitted.
+A program spawn uses the target's namespace word when an implicit
 name is needed. Targets spawned by the same parent under the same word
 can successively write the same child table, including when the program value
 arrived as data and the caller supplied no bindings. A caller can give the
@@ -1323,8 +1328,11 @@ name until it has ended, which can be after its handle drops. Named spawns
 under a fork use their own real tables. `incognito=1` isolates the run’s
 store changes.
 
-Either form can return `None` for `SYS_E_BUSY`, including a name held by a live cell or a store
-busy with replication. The moved argument handles are dropped. Slot or
+Either form returns `None` for `SYS_E_BUSY`. A live named child can hold
+the name, a WRITE grant can hold a named one-writer child's table, or
+the replicator can have a writable window on the heap or store. The
+moved argument handles are dropped. A function spawn refused with
+`SYS_E_INVALID` ends the spawner and reports the refusal. Slot or
 object-share exhaustion ends the spawner. A child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an
 already-ended handle. After `STARTED`, a parent can observe channel closure

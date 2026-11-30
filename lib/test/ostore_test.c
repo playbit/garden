@@ -3600,6 +3600,78 @@ static int64_t write_fresh(uint64_t rec, uint64_t block, uint32_t every) {
     return 0;
 }
 
+/* Append data objects at first until the next write is refused. */
+static uint64_t fill_to_reserve(uint64_t first) {
+    uint64_t big = 0;
+    int64_t  e = 0;
+    for (; e == 0 && big < 64; big++) {
+        uint64_t id[2] = { big + 1, 32 };
+        check(ostore_create(&st, id, 24 * BLOCK, 0, 0) == (int64_t)(first + big), "a large one");
+        for (uint64_t b = 0; b < 24 && e == 0; b++) {
+            e = write_fresh(first + big, b, b % 4 == 3 ? 1 : 3);
+        }
+        flush_now();
+    }
+    check(e == OSTORE_E_FULL && big > 4, "a begin refused: the device is full to its reserve");
+    check(st.free_pages >= st.reserve, "a cell's operations leave the reserve");
+    return big;
+}
+
+/* A crash fixture for tests/start: uncommitted label root and child,
+ * behind enough deletions that the startup walk runs out of metadata room. */
+static void start_backlog(const char* path) {
+    fresh(231);
+    phase = "interrupted start";
+    held_other = held_by_set;
+    journaling = 0;
+    static const char label[] = "garden store\0/garden/recovered.bin";
+    uint8_t           digest[SHA256_SIZE];
+    uint64_t          id[2];
+    sha256(label, sizeof label - 1, digest);
+    memcpy(id, digest, sizeof id);
+    int64_t pending = ostore_create(&st, id, BLOCK, OSTORE_REC_NEW, 0);
+    check(pending == 2 && write_fresh((uint64_t)pending, 0, BLOCK) == 0, "nonzero pending store");
+    const uint64_t child_id[2] = { 0xa4, 0xb1 };
+    check(
+        ostore_create(&st, child_id, BLOCK, OSTORE_REC_NEW | OSTORE_REC_CELL, 2) == 3,
+        "child of pending store");
+    const uint64_t owner_id[2] = { 23, 74 };
+    check(ostore_create(&st, owner_id, BLOCK, 0, 0) == 4, "owner of backlog");
+    const uint32_t count = 15500;
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t small[2] = { i + 1, 31 };
+        int64_t  rec = ostore_create(&st, small, BLOCK, OSTORE_REC_NEW | OSTORE_REC_CELL, 4);
+        check(rec == (int64_t)(5 + i) && !ostore_born(&st, (uint64_t)rec), "born child");
+    }
+    flush_now();
+    (void)fill_to_reserve(5 + count);
+    for (uint32_t i = 0; i < count; i++) {
+        /* Visit each record once across table pages before returning to a page. */
+        uint64_t rec = 5 + (i * 2999) % count;
+        int64_t  r = ostore_delete(&st, rec);
+        if (r == OSTORE_E_FULL) {
+            flush_now();
+            r = ostore_delete(&st, rec);
+        }
+        check(r == 0, "queued deletion");
+    }
+    flush_now();
+    check(
+        ostore_open(&st, &dmain, dev_pages) == 0 && ostore_verify(&st, reach, 1) == 0,
+        "backlog disk verifies");
+    FILE* f = fopen(path, "wbx");
+    check(f && fwrite(dmain.mem, PAGE, dev_pages, f) == dev_pages && !fclose(f), "save backlog");
+    /* As at boot, take steps without a flush. The label must still name
+     * the original NEW record when the next step asks for room. */
+    int r = 0;
+    for (uint32_t i = 0; i < 4 * OSTORE_RECORDS_MAX; i++) {
+        r = ostore_step(&st);
+        if (r <= 0)
+            break;
+    }
+    check(r == OSTORE_E_FULL && ostore_find(&st, id) == pending, "abandoned root still indexed");
+}
+
 /* A device filled to its reserve and emptied by deletes. Eight thousand
  * objects of no pages, then blocks until a begin is refused. Deletes go
  * into the reserve with no flush between, until what they would owe the
@@ -3621,19 +3693,8 @@ static void fill_delete(void) {
         check(ostore_create(&st, id, 1, 0, 0) == (int64_t)(2 + i), "a small object");
     }
     flush_now();
-    uint64_t big = 0;
-    int64_t  e = 0;
-    for (; e == 0 && big < 64; big++) {
-        uint64_t id[2] = { big + 1, 32 };
-        check(
-            ostore_create(&st, id, 24 * BLOCK, 0, 0) == (int64_t)(2 + SMALL + big), "a large one");
-        for (uint64_t b = 0; b < 24 && e == 0; b++) {
-            e = write_fresh(2 + SMALL + big, b, b % 4 == 3 ? 1 : 3);
-        }
-        flush_now();
-    }
-    check(e == OSTORE_E_FULL && big > 4, "a begin refused: the device is full to its reserve");
-    check(st.free_pages >= st.reserve, "a cell's operations leave the reserve");
+    uint64_t big = fill_to_reserve(2 + SMALL);
+    int64_t  e;
     uint64_t done = 0;
     for (e = 0; done < SMALL && e == 0; done += e == 0) {
         e = ostore_delete(&st, 2 + done);
@@ -4173,7 +4234,7 @@ static void upgrade_superblocks(uint64_t version) {
         "a private space clone remains private");
 }
 
-int main(void) {
+int main(int argc, char** argv) {
     j_old = malloc((uint64_t)JOURNAL_MAX * PAGE);
     srcbuf = malloc(BLOCK_BYTES);
     readbuf = malloc(BLOCK_BYTES);
@@ -4187,6 +4248,14 @@ int main(void) {
             && over != NULL && first_of != NULL && last_kept != NULL,
         "the buffers");
     zero_hashes();
+    if (argc == 3 && !strcmp(argv[1], "--start-backlog")) {
+        start_backlog(argv[2]);
+        return 0;
+    }
+    if (argc != 1) {
+        fprintf(stderr, "usage: ostoretest [--start-backlog new-disk.img]\n");
+        return 2;
+    }
     if (getenv("OSTORE_DEBUG_PAGE") != NULL) {
         debug_page = strtoull(getenv("OSTORE_DEBUG_PAGE"), NULL, 10);
     }

@@ -380,8 +380,8 @@ flowchart LR
 The graph is root 0 of the source cell's default store, a tree
 (docs/kvt.md), so the replicator keeps it in step with the other
 Garden's without knowing what it is. The source cell runs under the
-label `source` in every run, and `sv` derives a default store's id from
-the cell's name (sv/space.c, `boot_space_id`), so the graph is one
+label `source` in every run. Init opens its default store under that
+label (sv/space.c, `boot_space_id`), so the graph is one
 store from boot to boot and the same tree in every Garden.
 
 - **Objects** are immutable and named by content: key `o` and the
@@ -813,7 +813,8 @@ sequenceDiagram
   S->>S: not that sv: exec it#59; the binary's SHA-256 checked
   S->>I: init from the binary#59; every root capability on its boot endpoint
   I->>K: the binary for each program the root starts
-  I->>S: CELL_START with a label, a binary and the child's boot endpoint
+  I->>S: SPACE_OPEN for the role's heap and default store
+  I->>S: CELL_START with binary, grants, descendant key, printed name and boot endpoint
   I->>S: the child's capabilities as messages on that endpoint
   Note over I: runs for the life of the instance: starts on request, hears every exit
 ```
@@ -858,12 +859,14 @@ sequenceDiagram
     I->>S: Start replacement, lend devices, restart clients
     C-->>I: First frame presented
   ```
-- **Starting a cell.** `SYS_OP_CELL_START` takes a struct in place of
-  its arguments: the binary, the label, the Channel endpoint that
-  becomes the child's boot capability, the one that becomes its `sync`
-  word, the slot to run in, and flags. The **label** names the child's
-  heap and default store as the name does today, so state belongs to a
-  label and survives every change of code. Init then sends the child
+- **Starting a cell.** Init selects the data for a role or app by opening
+  its heap and default store by label. It derives the key for descendant
+  tables from that label. `SYS_OP_CELL_START` takes the binary, both Space
+  grants, the key, a printed name, boot and sync endpoints, flags and slot
+  parameters in its 328-byte struct. The ring carries the struct size in
+  word `c` and the optional frozen resource Memory handle in `d`. The Space
+  and endpoint grants move on success. A change of binary can therefore
+  keep the same data. Init then sends the child
   its capabilities as boot messages. The compositor and the replicator
   read the messages they read before init. The gateway reads one more,
   a Channel to init, and asks init to start a cell, stop one or halt,
@@ -1435,11 +1438,10 @@ Open:
 - What an account is to the graph, and with it who may advance a ref.
   The vision has an index of the graph be an account's, on whichever
   instances are that account's (docs/project.md, "The vision"); here
-  the instances whose refs meet are whichever two are linked. Today the
-  cells of one binary share its default store and heap, and the
-  replicator opens any space by id (docs/store_plan.md 13), so nothing
-  but that enforces that only init writes the cache or only the source
-  cell the graph.
+  the instances whose refs meet are whichever two are linked. Bootstrap
+  supplies init’s cache store. Init selects the source cell’s store by
+  label. Write access follows the Space grants. The replicator can open
+  eligible spaces by id (docs/store_plan.md 13).
 - Transport and retention for objects fetched by source hash, and who may
   advance published symbols (section 3, "Sharing source by hash").
 - What an account's index is. A ref is one tree of namespaces, and the
@@ -1647,8 +1649,8 @@ Each of these is open to being overruled:
     to say what `decode` says, told from `prog f` by its arguments
     alone.
 48. **The source cell runs under the label `source` in every run**, a
-    test run's as a root's, over its binary's path: a default store's id
-    derives from the cell's name, so one name keeps one graph from boot
+    test run's as a root's. Init opens the data pair using that label.
+    This keeps one graph from boot
     to boot and is the same tree in every Garden, which is what the
     replicator pairs. The other roles' stores hold nothing that must
     outlive a change of path.

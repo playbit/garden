@@ -57,8 +57,8 @@ remain measurements of the backend named in their entry.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 22.04 µs, median of 82 boots (21.50 to 23.37) | 2026-11-27 | [huge-pages-off](huge-pages-off.md) |
-| a batched op | 26 ns, median of 82 boots (25 to 30) | 2026-11-27 | [huge-pages-off](huge-pages-off.md) |
+| a synchronous round trip, `tests/hello` | 85.756 µs, median of three completed boots on the shared Mac (50.567–110.894). Two further boots timed out before reporting | 2026-11-30 | [B1 start grants](sv-b1-start-grants.md) · [Earlier 82-boot series](huge-pages-off.md) |
+| a batched op | 47 ns, median of three completed boots on the shared Mac (36–539). Two further boots timed out before reporting | 2026-11-30 | [B1 start grants](sv-b1-start-grants.md) · [Earlier 82-boot series](huge-pages-off.md) |
 | the same two in a browser tab (docs/web.md), by the browser host's clock | 9.78 µs and 123 ns, medians of 16 runs in headless Chromium 149 on unkernel df6d726 (8.97 to 10.57 and 108 to 140, the Mac busy; about 0.4 µs under the kernel before it in pairs) | 2026-11-29 | [unkernel-df6d726](unkernel-df6d726.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | a two-cell request/reply in one doorbell per side | 50.28 µs median (48.46–52.32) | 2026-11-20 | [EL0 cells](el0-cells.md) |
@@ -180,7 +180,7 @@ remain measurements of the backend named in their entry.
 | a round trip between two coroutines in one cell | 19.4 to 20.3 ns, six boots, against 18.3 to 20.2 before the order of evaluation in the same sitting | 2026-11-16 | [lang-order-of-evaluation](lang-order-of-evaluation.md) |
 | a warm coroutine created and awaited, empty or filling a buffer of 512-byte records | 14.31 ns empty, 72.59 ns for 2 KiB, 16.03 µs for 1 MiB, 226.74 µs for 1 MiB with explicit trim, eight cool-host boots | 2026-11-20 | [Scope-exit offers](coroutine-buffer-scope.md) |
 | a round trip between two cells, `src/tests/ping.g` | 99.6 to 101.5 µs | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
-| Init starting the C counter, first use and warm in the same instance | 0.887–4.166 ms and 1.029–1.461 ms, three boots on the shared Mac | 2026-11-29 | [B1 store writer](sv-b1-store-writer.md) |
+| Init starting the C counter, first use and warm in the same instance | 0.388 ms and 0.951 ms, medians of three boots (0.365–0.497 and 0.713–3.188) | 2026-11-30 | [B1 start grants](sv-b1-start-grants.md) |
 | a spawn in the language, which waits for the cell's start: into a slot never used, and on average into one used before | 3.4 to 3.9 ms, and 2.6 to 2.8 | 2026-11-14 | [lang-spawn-start](lang-spawn-start.md) |
 | a spawn in the language to its cell's start, into the slot the last cell left, a slot's first reuse (the next row) left out, which the row above's average holds: one that names its cell, its table read, against one that names none, on average | 1.27 to 1.50 ms against 1.20 to 1.43, eight boots | 2026-11-15 | [lang-a8g-spawn-names](lang-a8g-spawn-names.md) |
 | the first spawn into a slot a cell left, which no later spawn into it is | 17 to 27 ms, not explained | 2026-11-15 | [lang-a8g-spawn-names](lang-a8g-spawn-names.md) |

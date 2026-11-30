@@ -74,7 +74,7 @@ int64_t inspect_cells(uint64_t start, uint8_t* dst, uint64_t size) {
         if (c->client) {
             r.flags |= SYS_INSPECT_CLIENT;
         }
-        if (c->state != CELL_FREE && c->path != NULL) {
+        if (c->state != CELL_FREE) {
             for (uint64_t j = 0; c->path[j] != 0 && j < sizeof r.name - 1;
                  j++) { /* Bound: the name */
                 r.name[j] = c->path[j];

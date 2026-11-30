@@ -564,7 +564,18 @@ static int64_t cell_start(
     a.flags = flags & ~(uint32_t)INIT_START_CLIPBOARD;
     a.slot = slot;
     a.ram_share = ram_share;
-    memcpy(a.name, name, length(name, sizeof a.name - 1));
+    uint64_t n = length(name, sizeof a.name);
+    if (!n || n >= sizeof a.name)
+        return SYS_E_INVALID;
+    memcpy(a.name, name, n);
+    static const char salt[] = "garden table root";
+    struct sha256     key;
+    uint8_t           digest[SHA256_SIZE];
+    sha256_init(&key);
+    sha256_update(&key, salt, sizeof salt);
+    sha256_update(&key, name, n);
+    sha256_final(&key, digest);
+    memcpy(a.spawn_root, digest, sizeof a.spawn_root);
     if (pending_program_assets)
         catalog_assets();
     int64_t assets = binary_assets(mem, size);
@@ -572,10 +583,28 @@ static int64_t cell_start(
         SAY("init: required executable resources unavailable\n");
         return assets;
     }
-    int64_t r = hcall(
-        SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, (uint64_t)assets, 0, 0, 0);
-    if (assets)
+    int64_t heap = hcall(
+        SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
+    if (heap < 0) {
         drop(assets);
+        return heap;
+    }
+    int64_t store = hcall(
+        SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_DEFAULT_STORE, 0, 0);
+    if (store < 0) {
+        drop(heap);
+        drop(assets);
+        return store;
+    }
+    a.heap = (uint64_t)heap;
+    a.store = (uint64_t)store;
+    int64_t r = hcall(
+        SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, sizeof a, (uint64_t)assets, 0, 0);
+    drop(assets);
+    if (r < 0) {
+        drop(store);
+        drop(heap);
+    }
     *inc = (uint32_t)a.incarnation;
     return r;
 }
@@ -627,13 +656,11 @@ static void tell_or_say(
 
 /* A binary of the line in its slot, at boot, an owner under a replicator.
  * A plain one that sv refuses with SYS_E_BUSY is said and left: sv's line
- * before says why, its store's one writer another cell of the line
- * (cell/sys.h, SYS_BINARY_ONE_WRITER) or the replicator writing its heap
- * or store for a moment. The compositor and the GPU's cell, told of every
- * plain binary as a client before any starts, hear it gone as they would
- * had it ended, so that they do not wait for it, and as there, a message
- * they cannot take, one of them having ended, is said and init goes on
- * with the cells it starts. Any other refusal, and a role's, ends init. */
+ * before reports a counted WRITE to the store (SYS_BINARY_ONE_WRITER)
+ * or a writable replicator window on the heap or store. The compositor and the GPU's cell, told of
+ * every plain binary as a client before any starts, hear it gone as they would had it ended, so
+ * that they do not wait for it, and as there, a message they cannot take, one of them having ended,
+ * is said and init goes on with the cells it starts. Any other refusal, and a role's, ends init. */
 static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     int64_t o0 = 0;
     int64_t o1 = 0;

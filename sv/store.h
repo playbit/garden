@@ -35,8 +35,15 @@ void store_random_id(uint64_t id[2]);
 
 /* The space with this id: its index, or -1. */
 int64_t store_space_find(const uint64_t id[2]);
+/* Includes hidden ownerless NEW records for collision and pending-birth checks. */
+int64_t store_space_lookup(const uint64_t id[2]);
+/* Unlink, or the last close of a NEW record whose unlink must wait,
+ * expires any admitted grant before the record can be used again. */
+uint64_t store_space_incarnation(uint32_t space);
+void     store_space_expire(uint32_t space);
 /* A new space of blocks blocks with this id (nonzero, the caller's) and
- * flags (SYNCED, PRIVATE or 0 with optional DELETABLE), owned by the space owner, or by none for
+ * flags (SYNCED, PRIVATE or 0 with optional DELETABLE, or NEW for a
+ * pending start root), owned by the space owner, or by none for
  * STORE_NO_OWNER: its index, or SYS_E_FULL: the store's records or the
  * id's bucket of the index full, or fewer pages free than the store's
  * reserve and what its next flush is owed, this record's pages among them

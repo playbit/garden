@@ -416,9 +416,12 @@ The design:
   where the runtime likes, and are named from the heap by id. There is no
   global persistent address space: the heap is the document, the binary is
   the program, and two cells share a pointer graph by sharing a heap.
-- **Spawn chooses the heap**: new, shared with another cell, or a
-  copy-on-write fork of one, which content-addressed revisions give for
-  nothing. Other spaces a child may open are capabilities granted at spawn.
+- A cell's starter supplies its heap and default store as Space handles.
+  Init opens both by the app's data label, usually its binary path. The
+  printed name and descendant key travel separately. Same-binary workers
+  share the admitted heap. Named workers receive their own durable table.
+  A bare development start can fork the heap and store together.
+  [Starts and spawns](mailbox.md#6-spawn-and-the-cell-object)
 - Spaces live in `sv`'s own layout on a block device (a virtio-blk image
   now, NVMe later), format version 5 ([docs/store.md](store.md)): a space
   is an object, a hash tree of its pages shaped like a page table whose
@@ -635,10 +638,9 @@ and global graph beyond today's linked instances.
       of its tree into an index ([docs/source.md](source.md) 11), which
       a launcher is to read. An account's index, and what adding a hash
       puts in it, is not that index yet.
-    - **Reload.** A cell's state is kept under the name it was started
-      with and outlives every change of its code (decision 7), so a
-      cell replaced by a new build of its program finds its state: the
-      step that does it on one instance is source_plan.md G3.
+    - **Reload.** Init reopens a cell's data by label when it starts a new
+      build of the program (decision 7). The new build finds the same
+      state. The step that does it on one instance is source_plan.md G3.
 14. **Later, maybe:** a code generator of our own in the toolchain cell,
     so that nothing is compiled outside Garden.
 
@@ -649,8 +651,8 @@ and global graph beyond today's linked instances.
     through its own access point. Device enrollment and the choice of which
     stores an account shares remain open. A space is to say whether it is
     local or synced (section 5). Today's replicator syncs a store when its
-    root 0 is a tree (docs/kvr.md 3). A store's id derives from the cell's
-    boot name, and whoever joins two instances' sockets pairs them.
+    root 0 is a tree (docs/kvr.md 3). Init selects default stores by label.
+    Whoever joins two instances' sockets pairs their stores by id.
   - **Availability.** The [first fetch](sharing.md#follow-one-hash) uses an
     online peer offering the published root. Who keeps a root available
     after all those peers disconnect remains open.

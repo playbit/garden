@@ -496,7 +496,7 @@ sequenceDiagram
   participant K as the new cell
   participant I as init
   P->>S: SPAWN entry 1, a payload, two handles
-  S->>S: a word, or none#59; a name no live named cell holds, or SYS_E_BUSY#59; a free slot or SYS_E_FULL#59; the handles validated#59; RAM from the binary object#59; entry 1 in the boot info, boot_cap 0#59; the heap by the binary's name, the store by the binary's, or the cell's table by its name
+  S->>S: a word, or none#59; a name no live named cell holds, or SYS_E_BUSY#59; a free slot or SYS_E_FULL#59; the handles validated#59; RAM from the binary object#59; entry 1 in the boot info, boot_cap 0#59; the admitted program heap, and its default store or the named table
   S->>K: event 0: SYS_EVENT_MESSAGE, endpoint 0, the payload, the two handles in K's table
   S-->>P: a Cell capability, WRITE
   Note over K: its start: cell_init, in the language the globals' initializers and the first message checked too
@@ -524,7 +524,7 @@ sequenceDiagram
   with WRITE, or `SYS_E_FULL` with no free slot or object, or when the
   host refuses the cell a thread, its RAM or a VM, the handles then
   still in the caller's table (docs/m6.md 5), `SYS_E_BUSY`
-  when the replicator writes the binary's heap or store (docs/kvr.md 2,
+  when the replicator writes the selected heap or store (docs/kvr.md 2,
   as `CELL_START` refuses), `SYS_E_INVALID`
   or `SYS_E_BOUNDS` as `MSG_SEND` refuses and for a word not there,
   and `SYS_E_INVALID` when the spawned name would not fit
@@ -532,16 +532,17 @@ sequenceDiagram
   cell spawned without one; and `SYS_E_BUSY` for a name a cell spawned
   with a word that runs or waits holds, the walk of the slots a start
   makes already, the table's id compared at each named one. A name is
-  its table: a space whose id is chained, the word and its spawner's
-  key, a named spawner's table's id or a started one's start name, under
-  salts of their own (sv/space.c, `space_table_id`), so that the string
-  `sv`'s lines write, `<spawner>.<word>`, is not what names it. A binary
-  path or a label may hold a `.` and so equal that string, a started
-  `P.m` spawning `x` and the `m` of a started `P` spawning `x` both
-  `P.m.x`, and reach no table but their own; a started cell's store is
-  never a table. The table is made owned by its spawner's store, the
-  default store of a started spawner or the table of a named one, and is
-  never new (docs/store_plan.md 13). A cell holds its
+  its table. The id hashes the word and the spawner's 16-byte key under
+  the spawned-table salt. A direct starter supplies the key in
+  `spawn_root`. A named spawner uses its table id. Printed paths may
+  coincide across chains. The table belongs to the spawner's store.
+  Creating one requires a born owner. A hit must have the same owner,
+  with the original-chain exception for pre-owner named tables.
+  Both spawn ops require distinct resolved heap and store objects. A named
+  one-writer child also requires the table to have no WRITE holder other
+  than a replicator watch. A directly started cell or a queued grant can
+  hold that WRITE. [Space ownership](store.md#object-0-the-records)
+  A cell holds its
   name until it ends: `cell_finish` marks it done before it drops its
   capabilities, so a Channel it held closes after its name is free,
   which is how a spawner learns that it may spawn the name again.
@@ -566,13 +567,12 @@ sequenceDiagram
   loads the file into one at boot, and `CELL_START` has one already (its
   caller's). A function-spawned cell shares its parent's binary object and its RAM
   is a copy of it, through `sv_cell_spawn` and `cell_prepare`: a
-  free slot, its RAM dropped and zero, the binary copied in, the heap
-  found by the binary's name and the default store by the binary's name
-  or, for a spawn with a word, the cell's table by its own name, with no fork,
-  which is how a second cell of one binary gets them (sv/space.c `boot_space`
-  derives the id from the path and gives each cell a handle; two
-  `tests/counter` in one boot share one heap,
-  docs/measurements/m6-step-3-cells-at-run-time.md). The spawned cell is
+  free slot, its RAM cleared, and the binary copied in. Descendants get
+  the admitted program heap and, for an unnamed worker, the admitted
+  default store, including their rights. These identities survive moving
+  a handle and expire when the space is retired. A named child gets its
+  table as its store. After a bare fork, descendants use the originals.
+  The spawned cell is
   not a client of the compositor. What a spawned entry may touch in the
   shared heap is the language's business (a program of the language
   touches none of it), as it is for two cells of one binary.
@@ -635,11 +635,9 @@ sequenceDiagram
   (docs/m6.md 5).
 - **The name** of a spawned cell, in `sv`'s lines, in `EXITED` and in the
   inspector, is its parent's name, `.` and the word for a spawn with
-  one, `/garden/_build/tests/spawncount.g.bin.fred`, which names its
-  store; else its parent's name, `#` and the entry index,
-  `/garden/_build/tests/spawn.bin#1`, which names nothing: its heap and
-  store are its binary's, named by the path alone, the store with READ
-  alone when the binary's store has one writer (docs/kv.md 5). A word holds no `.`,
+  one, e.g. `/garden/_build/tests/spawncount.g.bin.fred`. An unnamed
+  child appends `#` and its entry index. The store of an unnamed worker
+  has READ alone when the binary declares one writer (docs/kv.md 5). A word holds no `.`,
   `/`, `#` or NUL, so a cell names a table only below its own name, and
   only a named cell gives a word, so that no name of a table holds an
   entry index, which a recompile may renumber.

@@ -333,8 +333,14 @@ spawned, its heap belongs to its named table or, for an unnamed child, to
 its spawner's store. Its default store, when needed, belongs to that heap.
 Same-binary workers share the program heap. A development `fork=` applies
 to the started cell. Its children's durable spaces follow the original
-store identity. The heaps and default stores of started binaries, the boot
-space and snapshots have no owner. An owner's `first` and its children's
+store identity. A labelled start root, the boot space and RAM snapshots have no owner.
+A starter can also pass an ordinary owned Space as the heap or default store.
+Existing records retain their ids, contents and owners. Version 3 named
+tables created before ownership keep owner zero. They reopen at their
+original derived ids when the parent descends from the labelled default
+store with its matching table-root key. This exception continues through
+named children. Program heaps and program default stores require their
+recorded owner. An owner's `first` and its children's
 `next` and `previous` form a doubly linked list. Each child appears once,
 and the chain of owners is acyclic.
 
@@ -359,6 +365,18 @@ still until the walk passes it.
   stays in its family's ring until then; asked by a relative's commit,
   it has nothing that lies wholly below its `progress`. It is whole while
   something holds it.
+
+When init first opens a missing heap or default-store label, its generated
+root is NEW and ownerless. Only a successful start given that grant gives
+it birth. Closing the last grant or recovering the disk reclaims an unused
+root. If the bounded walk leaves an unheld ownerless NEW record at the
+derived id, bootstrap and init's label open finish its unlink and acquire
+a zeroed root. A live object, including a grant in a queue, still holds
+the old record. An ordinary owned NEW space supplied to a start keeps its birth
+state. Its holder commits it before spawning a new durable table or
+program heap beneath it. A queued grant keeps it live. Once its last
+capability closes, descendants can no longer inherit the uncommitted
+space, even if its record awaits metadata room for unlink.
 
 A temporary heap or store made by `fork=` is a new, ownerless clone. The
 run can use its handle and commit its contents. Its id cannot be opened.

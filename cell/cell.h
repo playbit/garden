@@ -283,15 +283,12 @@ int64_t cell_kv_close(struct kv* s);
  * and generation on success and for an empty store. cell_kv_close closes it. */
 int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_info* info);
 
-/* The cell's default store (docs/kv.md 5): the space sv names by the binary
- * as it names the heap, forked with it under fork=, given in the boot
- * info and mapped at the first call, which a cell that never stores
- * nothing never pays for. cell_store: the store, open; cell_store_handle:
- * its space's handle, for cell_commit with whatever belongs in the same
- * transaction. Two cells of one binary share it, as they share the heap,
- * under the same single-writer convention (docs/m2.md 1), unless the binary
- * says that its store has one writer, which sv then holds every start of
- * it to (cell/sys.h, SYS_BINARY_ONE_WRITER; docs/kv.md 5). */
+/* The default store comes from the boot info. A direct starter supplies
+ * its grant. Init selects the store by label, and fork= on the bare line
+ * forks it with the heap. A named spawn gets its table. cell_store opens
+ * and maps the store on first use. cell_store_handle returns the Space
+ * handle to include in a commit. SYS_BINARY_ONE_WRITER reserves write
+ * access to the selected store at start (docs/kv.md 5). */
 struct kv* cell_store(void);
 int64_t    cell_store_prepared(
     struct kv** result); /* checked writable meta page for private publication */

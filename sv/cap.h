@@ -143,6 +143,9 @@ struct object {
     uint8_t* mapping;
     uint64_t owed;
     bool     whole;
+    bool     start_root;     /* Space: ownerless NEW record awaiting a successful CELL_START */
+    bool     labelled_store; /* the default-store derivation below was checked by sv */
+    uint64_t table_root[2];  /* key for named tables on disks written before owners */
     uint32_t snapshot_holds; /* Space: handles limited to committed pages */
     uint32_t space;          /* Space: the store's index of it (sv/store.h); its writers below */
     /* A Channel endpoint, a mailbox (docs/mailbox.md 1, 2, 4; Decision 1

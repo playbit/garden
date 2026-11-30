@@ -171,6 +171,30 @@ _Noreturn void ostore_host_fail(void* dev, const char* what) {
     sv_die(what);
 }
 
+/* A spawn remembers its admitted record without holding a capability.
+ * Unlink invalidates that identity even when the index and id are reused. */
+static uint64_t incarnations[OSTORE_RECORDS_MAX];
+
+uint64_t store_space_incarnation(uint32_t space) {
+    if (space >= OSTORE_RECORDS_MAX - 2)
+        sv_die("store: space incarnation index");
+    return incarnations[space];
+}
+
+void store_space_expire(uint32_t space) {
+    if (space >= OSTORE_RECORDS_MAX - 2 || ++incarnations[space] == 0)
+        sv_die("store: invalid space incarnation");
+}
+
+void ostore_host_unlinked(void* dev, uint64_t rec) {
+    if (rec < 2 || rec >= OSTORE_RECORDS_MAX)
+        sv_die("store: invalid unlinked record");
+    store_space_expire((uint32_t)(rec - 2));
+    (void)dev;
+    if (sv_replicator_cell != NULL)
+        space_watch_unlinked((uint32_t)(rec - 2));
+}
+
 /* Whether sv holds the object of record rec, asked by ostore_step of a
  * record that is new or being deleted: sv has an object for its space, a
  * capability in a cell's table or in a message in transit, which is what
@@ -178,12 +202,6 @@ _Noreturn void ostore_host_fail(void* dev, const char* what) {
  * Once it has none, nothing of sv names the space's number: its units and
  * windows went with its last capability (space_discard). A walk of the
  * object table, for each record the step looks at that is not born. */
-void ostore_host_unlinked(void* dev, uint64_t rec) {
-    (void)dev;
-    if (sv_replicator_cell != NULL)
-        space_watch_unlinked((uint32_t)(rec - 2));
-}
-
 int ostore_host_held(void* dev, uint64_t rec) {
     (void)dev;
     if (rec < 2 || rec - 2 > UINT32_MAX) {
@@ -423,26 +441,36 @@ static const struct ostore_record* space_record(uint32_t space, const char* what
     return r;
 }
 
-int64_t store_space_find(const uint64_t id[2]) {
+int64_t store_space_lookup(const uint64_t id[2]) {
     require_store();
     int64_t rec = ostore_find(&st, id);
-    if (rec < 0)
+    return rec < 0 ? -1 : rec - 2;
+}
+
+int64_t store_space_find(const uint64_t id[2]) {
+    int64_t space = store_space_lookup(id);
+    if (space < 0)
         return -1;
-    const struct ostore_record* r = ostore_record(&st, (uint64_t)rec);
+    const struct ostore_record* r = space_record((uint32_t)space, "store: bad indexed space");
     /* A run's anonymous fork is reachable only by a capability. */
-    return (r->flags & OSTORE_REC_NEW) && r->owner == 0 ? -1 : rec - 2;
+    return (r->flags & OSTORE_REC_NEW) && r->owner == 0 ? -1 : space;
 }
 
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
     locked();
     require_store();
     if ((id[0] == 0 && id[1] == 0) || blocks == 0 || blocks > SYS_SPACE_BLOCKS_MAX
-        || (flags & ~(uint64_t)(SYS_SPACE_SYNCED | SYS_SPACE_DELETABLE | SYS_SPACE_PRIVATE)) != 0
+        || (flags
+            & ~(uint64_t)(SYS_SPACE_SYNCED | SYS_SPACE_DELETABLE | SYS_SPACE_PRIVATE
+                          | SYS_SPACE_NEW))
+               != 0
         || owner < STORE_NO_OWNER || owner > UINT32_MAX)
     {
         sv_die("store: space_create arguments not checked by the caller");
     }
     uint64_t oflags = (flags & SYS_SPACE_SYNCED) != 0 ? OSTORE_REC_SYNCED : 0;
+    if (flags & SYS_SPACE_NEW)
+        oflags |= OSTORE_REC_NEW;
     if (flags & SYS_SPACE_PRIVATE)
         oflags |= OSTORE_REC_PRIVATE;
     if (flags & SYS_SPACE_DELETABLE)

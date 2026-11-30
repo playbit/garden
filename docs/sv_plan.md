@@ -233,11 +233,11 @@ written before it.
 | Assignment (one owner per row) | Owns | State |
 |---|---|---|
 | The count (A0) | the tool under `tools/`, its target, the numbers in this file | done, rsms/garden#335 |
-| The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | in review, rsms/garden#337 and rsms/garden#338 |
+| The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | merged in [#337](https://github.com/rsms/garden/pull/337) and [#338](https://github.com/rsms/garden/pull/338) |
 | B1's note | B1's section of this file | done, rsms/garden#339 |
-| B1, built | `struct sys_cell_start`, the open by label, `op_cell_start` and `sv_cell_start`, init's `cell_start`, B1's tests | writer check and diagnostic by object built; starter-supplied grants next |
-| The capability table in G (C0) | a namespace under `src/tests/`, the hand translation, the trial's write-up | starts when A1 is merged |
-| The ring as bytes (A2) | the ring's ops in `cell.c`, their part of `sv/test/` | starts when A1 is merged; shares `cell.c` with B1 |
+| B1, built | `struct sys_cell_start`, the open by label, `op_cell_start` and `sv_cell_start`, init's `cell_start`, B1's tests | starter-supplied grants and writer exclusion by object built; 13,295 cell-reachable lines |
+| The capability table in G (C0) | a namespace under `src/tests/`, the hand translation, the trial's write-up | A1 merged. C0 is next in the planned order. |
+| The ring as bytes (A2) | the ring's ops in `cell.c`, their part of `sv/test/` | A1 merged. A2 shares `cell.c` with B1. |
 
 ## Track B: what leaves `sv`
 
@@ -251,12 +251,12 @@ A message between two cells costs about 50 µs for a request and its
 reply (docs/measurements/el0-cells.md). That is the unit every move
 below is priced in.
 
-**B1. Which data a cell gets, decided by its starter.** Today `sv` opens
-or creates a heap and default store from the start label. Have init
-supply a Space handle for each. A start with a different label and the
+**B1. Which data a cell gets, decided by its starter.** Before B1, `sv`
+opened or created the heap and default store from the start label. Init
+now supplies a Space handle for each. A start with a different label and the
 same grants gets the same data. A start with the
-same label and different grants gets the other data. Land this in
-`apps/init.c` first. The 328-byte start struct and its size in ring
+same label and different grants gets the other data. The first caller is
+in `apps/init.c`. The 328-byte start struct and its size in ring
 word `c` were approved for implementation on 2026-11-29. Init's
 `cell_start` is already the common call for the boot line, starts by
 hash and desktop restarts. C2 can port that one policy and run the
@@ -521,46 +521,48 @@ cell can commit the store under the usual owner rule and retry. An
 unnamed same-binary worker can use the admitted pair throughout.
 [Store births and owners](store.md#object-0-the-records)
 
-**What leaves `sv`.** The label policy for `CELL_START` moves into
-`apps/init.c:cell_start`. The call path in `sv_cell_start` loses
-`derived_id`, `boot_space_id`, `boot_space_find`, `boot_store_find`,
-`space_heap`, `space_default_store`, `boot_space` and `boot_space_at`.
-It also loses the by-name room and busy probes (`start_room`,
-`space_boot_room`, `space_boot_objects`, `space_objectless`,
-`space_boot_busy` and the name lookup in `space_boot_fresh`).
-`space_heap` and `space_default_store` still serve the bare and first-cell
-boots. The System open also keeps `boot_space_id` and `derived_id` in
-`sv` to enforce the two permitted lookup salts. On a default-store open
-it also derives the table root key for pre-3b named tables. The shared
-lookup, creation and room helpers still serve bootstrap or spawn, and
-`snapshot_id` still calls `derived_id`.
-`spawn_name`, `spawn_check`, `table_live`,
-`program_heap_name`, `sv_cell_spawn`, `spawn_spaces`, `space_table_id`,
-`space_table_objects` and `space_spawn` stay. `start_memory` prices the
-selected heap's first block by identity.
+**What leaves `sv`.** Init's `cell_start` selects the heap and default
+store for boot-line, cached and recovery starts and derives the descendant
+key. The `sv_cell_start` path takes both objects directly. It no longer
+calls `derived_id`, `boot_space_id`, `boot_space_find`, `space_heap` or
+`space_default_store`. Bootstrap still uses these functions. The label
+open and program derivations use the salts in `sv`, and `snapshot_id`
+still uses `derived_id`. `start_memory` prices block zero of the selected
+heap by identity.
 
-Replace the by-name `one_writer_refuses`, `space_store_held` and
-`space_store_holder` with the same check and diagnostic by object for
-both start paths. The bare starter discounts zero incoming handles.
-Delete `started_under`. Use `cell_writes` to report a holder of a
-counted WRITE, skipping the incoming handle and the replicator's. A
-writer in transit gets the generic refusal.
-`replicator_writers`, `replicator_writes`, `held_by_other`, object
-counts, capability moves and boot-info installation stay in `sv`.
-A0 can count reachable lines after implementation. Shared functions
-that lose one caller cannot be booked as deleted lines.
+The grants change deleted `boot_store_find`, `boot_space`, `boot_space_at`,
+`start_room`, `space_boot_room`, `space_boot_objects`, `space_objectless`,
+`space_boot_busy`, `space_boot_fresh` and the private `BOOT_HEAP` and
+`BOOT_STORE` constants. Spawn still uses `spawn_name`, `spawn_check`,
+`table_live`, `program_heap_name`, `sv_cell_spawn`, `spawn_spaces`,
+`space_table_id`, `space_table_objects` and `space_spawn`. Store ownership,
+the legacy table check, replicator exclusion, object counts, capability
+moves and boot-info installation remain in `sv`.
 
-The first implementation step removed `started_under`, `space_store_held`,
-`space_store_holder` and `one_writer_refuses`. Both starters select the
-store by label at this step and pass its object to the writer check.
-From `c5786796` to this step, `gmake sv-reachable` went from 13,160 cell
-and 5,226 host lines out of 24,563 to 13,142 and 5,226 out of 24,518.
-[Hello and start measurements](measurements/sv-b1-store-writer.md)
+The first step deleted `started_under`, `space_store_held`,
+`space_store_holder` and `one_writer_refuses`. Both starters now check the
+selected object. `cell_writes` identifies a holder for the refusal, skipping
+the incoming WRITE and the replicator's. A queued WRITE produces the
+generic diagnostic.
+
+| `gmake sv-reachable` | Cell | Host | Total |
+|---|---:|---:|---:|
+| Before B1, `c5786796` | 13,160 | 5,226 | 24,563 |
+| Writer check merged, grants baseline `f523c395` | 13,142 | 5,226 | 24,518 |
+| Before the review fixes, `75711cb0` | 13,214 | 5,228 | 24,675 |
+| Starter-supplied grants before executable resources, `56b5c457` | 13,226 | 5,233 | 24,689 |
+| Main with executable resources, `a96a04c7` | 13,211 | 5,227 | 24,623 |
+| Starter-supplied grants with executable resources | 13,295 | 5,234 | 24,792 |
+
+Against main with executable resources, the grants change adds 84 cell-reachable
+lines, seven host-reachable lines and 169 total lines.
+[Writer check timings](measurements/sv-b1-store-writer.md) ·
+[Grant timings](measurements/sv-b1-start-grants.md)
 
 **Cost.** Count ring ops to select the spaces and start the cell. Binary
 cache work, device wiring and the child's own ops occur on both sides.
 
-| Successful path | Today | B1 | Added cell-to-cell messages |
+| Successful path | Before B1 | B1 | Added cell-to-cell messages |
 |---|---:|---:|---:|
 | Init starts a boot role, a loaded app or a replacement | 1 start | 2 opens by label and kind + 1 start, including first use | 0 |
 | Starter already holds the pair | 1 start | 1 start | 0 |

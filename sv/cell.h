@@ -56,15 +56,25 @@ struct cell_note {
 /* struct cell's cell_object when no Cell object names the cell. */
 #define CELL_NO_OBJECT UINT32_MAX
 
+/* A start's admission survives a moved handle. Unlink invalidates the
+ * record before its index can be reused. This reference holds no grant. */
+struct space_grant {
+    uint32_t space;
+    uint32_t rights;
+    uint64_t incarnation;
+};
+
 struct cell {
-    uint32_t    index;
-    const char* path;                         /* the binary, for messages: argv's, or name below */
-    char        name[SYS_BOOT_PATH_MAX];      /* a CELL_START's or a spawn's name */
-    char        heap_name[SYS_BOOT_PATH_MAX]; /* the binary's name: what names its heap and store */
-    uint64_t    incarnation;   /* bumped every time a cell starts in the slot (docs/mailbox.md 6) */
-    uint32_t    assets;        /* one plus the frozen payload object held for same-image spawns */
-    uint32_t    binary_object; /* the Memory object holding the binary, a spawn's source */
-    uint64_t    binary_size;   /* its bytes */
+    uint32_t           index;
+    char               path[SYS_BOOT_PATH_MAX]; /* bounded boot, start or spawn name for messages */
+    struct space_grant program_heap, program_store, spawn_owner;
+    uint64_t           spawn_root[2];
+    bool               original_chain; /* descendants may reopen early version 3 named tables */
+    uint64_t default_id[2]; /* separately spawned program whose default store is first used later */
+    uint64_t incarnation;   /* bumped every time a cell starts in the slot (docs/mailbox.md 6) */
+    uint32_t assets;        /* one plus the frozen payload object held for same-image spawns */
+    uint32_t binary_object; /* the Memory object holding the binary, a spawn's source */
+    uint64_t binary_size;   /* its bytes */
     enum cell_state state;
     uint32_t        stopping;   /* 1: CELL_STOP; 2: protocol fault. Its thread ends the cell. */
     uint32_t        client;     /* 1: started a client of the compositor (inspector) */
@@ -75,11 +85,10 @@ struct cell {
                                 /* and it names no child (docs/mailbox.md 6)        */
     bool named;                 /* SPAWN gave it a word: its store is its table,    */
                                 /* which no other live named cell holds             */
-    bool program_spaces; /* this family creates its heap and default store on the spawner's share */
-    bool discard;        /* its start is a development start: SYS_CELL_DISCARD */
-    bool one_writer;     /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
-                         /* start, its spawner's for a spawned cell: a spawn  */
-                         /* without a word gets the store READ alone          */
+    bool discard;               /* its start is a development start: SYS_CELL_DISCARD */
+    bool one_writer;            /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
+                                /* start, its spawner's for a spawned cell: a spawn  */
+                                /* without a word gets the store READ alone          */
     /* The cell is in a mapping call to the host that the thread serving the
      * cell's doorbell gave sv's lock up for (sv/cell.c, mappings_ahead):
      * no other thread changes its mappings, and a window of the cell's that

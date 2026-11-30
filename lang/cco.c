@@ -1014,14 +1014,15 @@ void try_fail(struct emitter* em, uint32_t v) {
         if (!g) {
             emit_fail(
                 em,
-                "spawn failed: the program, its boot type, its name or its bindings were refused");
+                "spawn failed: sv refused the program, its boot type or grant, the name, "
+                "bindings or data spaces");
             return;
         }
         snprintf(
             what,
             sizeof what,
             g != 0 && em->named[g]
-                ? "spawn %s failed: its name is a live cell's, or the replicator writes its table"
+                ? "spawn %s failed: its name, heap or store is busy"
                 : "spawn %s failed: the replicator writes the binary's heap or store",
             g != 0 ? def_str(em->ck, em->ck->gnodes[g].def, f) : "");
         emit_fail(em, what);

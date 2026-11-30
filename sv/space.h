@@ -131,52 +131,39 @@ void space_watch_unlinked(uint32_t space);
  * WRITE, goes into the cell's boot info. Terminates sv when the store has
  * no room. */
 void space_heap(struct cell* c, const char* path, int fork);
-/* The cell's default store (docs/kv.md 5): the space whose id sv derives
- * from the path, the cell's binary's or a named spawn's own name, under
- * another salt, created with one block the first
- * time; with fork, a copy-on-write fork of it, as the heap's. Its handle,
- * READ and WRITE, goes into the cell's boot info; the runtime maps it when
- * the app first asks for it. */
+/* Bootstrap's default store under the store salt, forked together with
+ * the heap on a bare fork. Descendants keep the original identities. */
 void space_default_store(struct cell* c, const char* path, int fork);
-/* A cell spawned with a word (docs/mailbox.md 6): the id of its table,
- * chained from its spawner's key and the word, the spawner's key its own
- * table's id when it was spawned with a word, else derived from start,
- * the name it was started under; and the table, the space of that id,
- * created with one block the first time, owned by the spawner's store,
- * the default store of a started one or the table of a named one, and
- * born at once, since no commit of a cell's names it (docs/store_plan.md
- * 13), and never forked, its handle in the boot info's store as a
- * default store's is (docs/kv.md 5), its Space object charged to the
- * cell's share, which is its spawner's, when the handle is its first. */
-void space_table_id(const char* start, const uint64_t parent[2], const char* word, uint64_t id[2]);
-/* Install the heap and table or default store. A separate program's heap
- * belongs to its named table or, for an unnamed child, its spawner's store. */
-void space_spawn(struct cell* c, const struct cell* parent, const uint64_t table[2]);
-/* A fresh heap needs one full small-unit grant for block zero. A shared
- * heap whose block already has a unit is covered by that unit's promise. */
-uint64_t space_boot_fresh(const char* path);
-/* Whether the replicator maps the heap of the binary or label at path,
- * or its default store, or with table not NULL the table, a named
- * spawn's, whose heap is its binary's (docs/mailbox.md 6), with WRITE
- * (docs/kvr.md 2): a cell on them cannot start now. */
-int space_boot_busy(const char* path, const uint64_t table[2]);
-/* The live Space object of this default store, or -1 if it has none. */
-int64_t space_default_store_object(const char* path);
-/* Whether the object has a WRITE outside the replicator's table. On a
- * refusal, holder names a live slot or is -1 for a writer in transit. */
-bool space_has_writer(uint32_t obj, int64_t* holder);
-/* Missing heap and default store objects. A separately spawned program
- * and its workers charge these to their share (docs/mailbox.md 6). */
-uint32_t space_boot_objects(const char* path, const uint64_t table[2]);
-/* One when the named table has no Space object now. Its
- * object is charged to the share of the cell that gets it, its spawner's,
- * as a SPACE_CREATE's is, since a cell names as many tables as it has
- * words (cell/sys.h, SYS_OBJECTS_SHARE). */
-uint32_t space_table_objects(const uint64_t table[2]);
-/* Whether the store has room for the spaces they would create, those of
- * the two the store does not have yet: its records and its index's slots
- * (store_space_room). The named table and all program-derived spaces have owners. */
-int space_boot_room(const char* path, const uint64_t table[2], bool program_spaces);
+/* Two checked spaces, installed together after host admission. An absent
+ * index names a derived child to create under the checked owner. */
+struct spawn_space {
+    uint64_t id[2];
+    int64_t  index;
+    uint32_t rights;
+    bool     charged;
+};
+struct spawn_data {
+    struct spawn_space heap, store;
+    uint64_t           default_id[2];
+    int64_t            owner;
+};
+struct cap;
+void    space_table_id(const uint64_t parent[2], const char* word, uint64_t id[2]);
+int64_t space_spawn_check(
+    struct cell*       parent,
+    const uint64_t     table[2],
+    const char*        program,
+    bool               one_writer,
+    struct spawn_data* data);
+void space_spawn(
+    struct cell* c, const struct cell* parent, struct spawn_data* data, const char* program);
+int64_t  space_start_check(uint32_t heap, uint32_t store, const char* name);
+void     space_start_move(struct cell* parent, struct cell* c, struct cap* heap, struct cap* store);
+uint64_t space_heap_fresh(int64_t space);
+int64_t  space_boot_heap_find(const char* path);
+int64_t  space_default_store_object(const char* path);
+bool     space_has_writer(
+    uint32_t obj, const struct cell* starter, const struct cap* incoming, int64_t* holder);
 
 /* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32
  * blocks under an id derived from the binary path and the cell's index.
