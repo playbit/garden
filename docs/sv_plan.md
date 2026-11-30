@@ -355,7 +355,7 @@ authority to designate the replicator.
 
 Under the lock, look up the derived id or prepare a one-block, zeroed
 root at that id. Grant READ, WRITE and DELEGATE. Return INVALID for
-zero, the boot-space id, owned or private records and hidden forks,
+zero, the boot-space id, owned or private records and held anonymous forks,
 BUSY for an id pending another start, and FULL on exhaustion. Check
 the store's index before creation at a derived id, including a spawn's,
 so a record hidden from ordinary opens still occupies its id.
@@ -373,6 +373,31 @@ a stream of refused labels cannot fill the disk with born empty roots.
 Existing records keep their ids, owners, flags, children and contents.
 The disk at a flush contains either recoverable NEW records or the
 ordinary born roots that earlier supervisors already read.
+
+**An abandoned root still in the index.** Last close can defer an unlink
+when the store has no metadata room. After a power cut the bounded walk
+at open can likewise leave a NEW record indexed until a later flush.
+The pending-birth mark was on the live object. The disk cannot distinguish
+an abandoned start root from an abandoned anonymous fork. Both are subject
+to the same last-close and recovery rule. [Record lifetimes](store.md#object-0-the-records)
+
+For a heap or default-store id derived from the checked label, including
+a bootstrap label, finish that unlink before creating its replacement.
+This applies only to an indexed, ownerless, non-private NEW record with
+no live Space object. Check the reserved ids first. A grant in a table
+or queued message holds the object. A held pending root still returns
+BUSY and a held hidden fork still returns INVALID. Keep the ordinary
+id-based and spawn lookups as specified.
+
+Use the store's normal unlink and recovery walk for the abandoned record
+and its children. Never give its bytes, children or record identity to
+the new cell. Once the id leaves the index, acquire a fresh one-block
+zeroed root under the usual room and birth rules. If room for the unlink
+or creation depends on pending metadata, finish a flush and recheck the
+lookup under the lock. Bootstrap can do this before the flush thread
+runs. If the store still lacks room, report exhaustion. Keep background
+reclamation bounded. Neither a new disk field nor a scan for labels is
+needed.
 
 **Two different BUSY checks.** For `SYS_BINARY_ONE_WRITER`, including
 main's default WRITE bit in the extended declaration, consult the
@@ -549,6 +574,7 @@ the bare recipes. Use a disk populated on the old build for the reboot.
 | `tests/counter`, `tests/kvsync`, `tests/hello`, G schema-change recipe | Fork and then reboot the original, compare two RAM-snapshot boots, and exercise discard with a changed root type on both the bare and loaded paths. |
 | `tests/desktop/recovery.py` and its `contention.c`, `tests/journal` | Keep the replicator's writable heap across restart, see BUSY then recovery. Repeat for the store and with a watch alone. Releasing a partly acquired pair must let the replicator proceed. |
 | `tests/fs-local.py:staged_roots`, `tests/store-services.py` | Stage and boot from the cache, replace a role by hash, and check the role's data, pins and fallback on the old disk. Interrupt a first acquisition and exhaust room before a start. Reopen and check that no rejected label took a durable record. |
+| Interrupted acquisition behind a recovery backlog | Leave an ownerless NEW root indexed when the production startup walk stops. On separate copies, reopen its label through init and boot it bare. Verify the replacement starts zeroed at the derived id and the abandoned data stays unreachable. A held pending root still refuses a second acquisition. |
 
 **B2. The clipboard to its cell.** `clipboard.c` keeps device framing
 and each session's rights, 389 lines of which a cell reaches 207.
