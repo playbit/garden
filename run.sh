@@ -44,6 +44,7 @@ binaries=""
 count=0
 programs=0
 roles=""
+raw=""
 display=""
 vzrun_opts=""
 network_mac=""
@@ -57,6 +58,7 @@ for arg; do
     options="$options prog$programs=/garden/$path"
     programs=$((programs + 1))
     ;;
+  first=* | fork=* | snapshot=* | discard=*) raw=1; options="$options $arg" ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
   compositor=* | gateway=* | source=* | home=* | clipboard=* | fs=* | fsclient=* | quic_client=*)
     roles=1
@@ -94,6 +96,19 @@ for arg; do
   esac
 done
 [ -n "$binaries" ] || _err "no binary to run"
+# Init supplies public resources to both initial cells and their program
+# catalog. An explicit boot owner or persistence diagnostic chooses its own path.
+if [ -z "$roles$raw" ]; then
+  for arg; do
+    case "$arg" in
+      prog=*) path=${arg#prog=} ;;
+      *=*) continue ;;
+      *) path=$arg ;;
+    esac
+    needs=$(_build/garden --binary-needs-resources "$path")
+    if [ "$needs" = 1 ]; then roles=1; break; fi
+  done
+fi
 if [ -n "$roles" ]; then
   [ -f _build/apps/init.bin ] || _err "_build/apps/init.bin: no such file"
   binaries="$binaries /garden/_build/apps/init.bin"

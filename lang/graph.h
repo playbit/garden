@@ -208,7 +208,8 @@ int graph_export(
     enum graph_export_kind kind,
     graph_file_fn          file,
     void*                  arg,
-    uint8_t                base[32]);
+    uint8_t                base[32],
+    uint8_t                tree[32]);
 
 /* For the model test: the root namespace's hash at where, and the tree
  * read into g->m, its entries in their order. 0, or 2 said. */

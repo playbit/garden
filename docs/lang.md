@@ -247,8 +247,8 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   `slice byte`. The path is relative to the working tree's filesystem grant.
   The source service binds the raw SHA-256 and length of that revision.
   `resource` remains available as a local or field name. Checking and hashing
-  a stored declaration use its binding. Executable resource slots are planned
-  in [the filesystem plan](file_system_plan.md#g-resource-integration).
+  a stored declaration use its binding. Before initialization each reachable resource becomes a read-only
+  slice of the exact bound bytes. [Executable resources](file_system.md#g-source-assets-and-resource).
 - **Function.** `fn f p T, q U -> R = expr`. Commas separate parameters and
   result types. Omit `->` for no result. A function declaration may omit its
   body. Reaching an undefined function during emission is `E032`. A program

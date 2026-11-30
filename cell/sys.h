@@ -538,29 +538,30 @@
 
 /* ---- Operations ------------------------------------------------------- */
 
-#define SYS_OP_NOP   0          /* no args. result 0. The round-trip benchmark.       */
-#define SYS_OP_WRITE 1          /* a = IPA of bytes, b = length. result = bytes       */
-                                /* written to sv's stdout, or a negative error. A     */
-                                /* line goes out whole, at its newline.               */
-#define SYS_OP_EXIT  2          /* a = exit code. Does not return.                    */
-#define SYS_OP_CLOCK 3          /* no args. result = host CLOCK_MONOTONIC in ns.      */
-#define SYS_OP_PANIC 4          /* a = IPA of a struct sys_fault. sv prints the       */
-                                /* record and terminates the cell. Does not return.   */
-#define SYS_OP_MEM_CREATE 5     /* a = size, a multiple of SYS_PAGE_SIZE, at     */
-                                /* most SYS_MEMORY_SIZE_MAX. result = a Memory   */
-                                /* handle with READ, WRITE, DUPLICATE and        */
-                                /* TRANSFER to a zeroed object. SYS_E_FULL with  */
-                                /* no free slot, no room in the table, past its  */
-                                /* share of the table or of memory               */
-                                /* (SYS_OBJECTS_SHARE, SYS_MEMORY_SIZE_MAX), or  */
-                                /* with less memory left in the machine than the */
-                                /* object (docs/m6.md 5, "How many cells").      */
-#define SYS_OP_MEM_MAP 6        /* a = Memory handle, b = IPA of a struct        */
-                                /* sys_mem_info that sv fills. result = IPA of   */
-                                /* the window the object is now visible at, with */
-                                /* the handle's rights. Mapping a handle again   */
-                                /* returns the same IPA. With b = 0, return the  */
-                                /* object's byte size without mapping it.        */
+#define SYS_OP_NOP   0      /* no args. result 0. The round-trip benchmark.       */
+#define SYS_OP_WRITE 1      /* a = IPA of bytes, b = length. result = bytes       */
+                            /* written to sv's stdout, or a negative error. A     */
+                            /* line goes out whole, at its newline.               */
+#define SYS_OP_EXIT  2      /* a = exit code. Does not return.                    */
+#define SYS_OP_CLOCK 3      /* no args. result = host CLOCK_MONOTONIC in ns.      */
+#define SYS_OP_PANIC 4      /* a = IPA of a struct sys_fault. sv prints the       */
+                            /* record and terminates the cell. Does not return.   */
+#define SYS_OP_MEM_CREATE 5 /* a = size, a multiple of SYS_PAGE_SIZE, at     */
+                            /* most SYS_MEMORY_SIZE_MAX. result = a Memory   */
+                            /* handle with READ, WRITE, DUPLICATE and        */
+                            /* TRANSFER to a zeroed object. SYS_E_FULL with  */
+                            /* no free slot, no room in the table, past its  */
+                            /* share of the table or of memory               */
+                            /* (SYS_OBJECTS_SHARE, SYS_MEMORY_SIZE_MAX), or  */
+                            /* with less memory left in the machine than the */
+                            /* object (docs/m6.md 5, "How many cells").      */
+#define SYS_MAP_FROZEN 1    /* MEM_MAP c: require every writable capability to have been released */
+#define SYS_OP_MEM_MAP 6    /* a = Memory handle, b = IPA of a struct        */
+                            /* sys_mem_info that sv fills. result = IPA of   */
+                            /* the window the object is now visible at, with */
+                            /* the handle's rights. Mapping a handle again   */
+                            /* returns the same IPA. With b = 0, return the  */
+                            /* object's byte size without mapping it.        */
 #define SYS_OP_CHANNEL_CREATE 7 /* a = IPA of a uint64_t, b = the depth, 0 to */
                                 /* SYS_CHANNEL_DEPTH, c = endpoint 0's rights,*/
                                 /* d = endpoint 1's, each a nonzero subset of */
@@ -723,7 +724,8 @@
                                   /* bad kind, code, value, pointer or time     */
                                   /* refuses them all with SYS_E_INVALID.       */
 #define SYS_OP_CELL_START 21      /* a = System handle (WRITE), b = IPA of a     */
-                                  /* struct sys_cell_start. A cell in the slot  */
+                                  /* struct sys_cell_start, c = optional frozen */
+                                  /* resource Memory, READ and DUPLICATE. A cell in the slot */
                                   /* it names, or the lowest free one, runs the */
                                   /* binary, its heap named by the name; its boot*/
                                   /* and sync handles leave this cell's table   */
@@ -918,7 +920,13 @@
 /* Prepare the live writable window at the block-aligned VA in a. A
  * successful call holds the block dirty under the caller's normal quota
  * until commit or last close; FULL or IO is recoverable without a fault. */
-#define SYS_OP_SPACE_PREPARE 37
+/* System WRITE, b = boot catalog index. With c = 0, d receives the binary length
+ * and the return value is a READ handle to its immutable image. With c = a
+ * frozen resource Memory and d = 0, bind it once for named spawns. */
+#define SYS_OP_PROGRAM_ASSETS  38
+#define SYS_BOOT_PROGRAMS_MAX  8
+#define SYS_BOOT_PROGRAM_SHIFT 8 /* WORDS flags, one bit per catalog image needing slots */
+#define SYS_OP_SPACE_PREPARE   37
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
@@ -1093,12 +1101,13 @@
 #define SYS_BOOT_SOURCE_ASSETS                                                                    \
     22 /* sv names the grant root. Init supplies its session and the private channel for renewing \
           that grant. */
-#define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
-#define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
-#define SYS_BOOT_GPU_CELL   17
-#define SYS_UDP_DATAGRAM    1
-#define SYS_UDP_TIMER       2
-#define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
+#define SYS_BOOT_SYSTEM_ASSETS 23 /* immutable public asset catalog, code is the byte length */
+#define SYS_BOOT_FS_PAYLOAD    21 /* restrict fsclient to this hex descriptor ID */
+#define SYS_BOOT_CLIPBOARD     18 /* untagged capability for init, when a host offers a clipboard */
+#define SYS_BOOT_GPU_CELL      17
+#define SYS_UDP_DATAGRAM       1
+#define SYS_UDP_TIMER          2
+#define SYS_UDP_MAX            1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
@@ -1236,8 +1245,26 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
          + (uint64_t)((unit - SYS_RAM_UNIT_BLOCKS) % SYS_RAM_UNIT_STEP) * (SYS_BLOCK_SIZE << n);
 }
 
-/* SPAWN_PROG identifies the target by code and checks boot against the
- * trusted binary's trailer before moving the endpoint. */
+    /* SPAWN_PROG identifies the target by code and checks boot against the
+     * trusted binary's trailer before moving the endpoint. */
+    /* Optional flat-image section immediately before the program trailer (or
+     * EOF in a standalone image). Read entries with memcpy: the flat bytes
+     * need not be aligned. The binary digest authenticates their order. */
+    #define SYS_ASSET_MAGIC "GRNAS01"
+    #define SYS_ASSETS_MAX  128 /* reachable resource declarations per G unit */
+struct sys_asset_slot {
+    uint64_t size;
+    uint8_t  digest[32];
+};
+struct sys_asset_footer {
+    char     magic[8];
+    uint32_t count, reserved;
+    uint8_t  binding[32]; /* SHA-256 of the G code hash and the ordered NUL-terminated paths */
+};
+_Static_assert(
+    sizeof(struct sys_asset_slot) == 40 && sizeof(struct sys_asset_footer) == 48,
+    "flat image resource layout");
+
 struct sys_program_key {
     uint8_t code[32], boot[32]; /* semantic code hash and structural boot type hash */
 };
@@ -1285,6 +1312,7 @@ struct sys_boot_info {
                           /* spawned cell's its spawner's                          */
     uint64_t binding;     /* snapshot-only Space for the bound namespaces, zero without a binding */
     uint64_t boot_rights; /* SEND and/or RECV supplied by the starter */
+    uint64_t assets;      /* read-only Memory of the ordered resource payloads, or zero */
 };
 
 /* Messages of the UDP Channel. The event size supplies the payload length.
@@ -1445,6 +1473,7 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
         m->kind == SYS_BOOT_DISPLAY ? &m->display
         : m->kind == SYS_BOOT_INPUT ? &m->input
         : m->kind == SYS_BOOT_TREE || m->kind == SYS_BOOT_GPU_RING || m->kind == SYS_BOOT_BINARY
+                || m->kind == SYS_BOOT_SYSTEM_ASSETS
             ? &m->memory
             : NULL;
     if (n == 0) {
@@ -1673,7 +1702,7 @@ struct sys_ended {
 
 _Static_assert(
     SYS_CAP_SLOTS <= SYS_U64(1) << SYS_HANDLE_INDEX_BITS, "a slot's index fits a handle's");
-_Static_assert(sizeof(struct sys_boot_info) == 120, "boot info is 120 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 128, "boot info is 128 bytes");
 _Static_assert(
     SYS_BOOT_INFO_IPA + sizeof(struct sys_boot_info) <= SYS_FAULT_SLOT_IPA
         && SYS_FAULT_SLOT_IPA % SYS_SLOT_SIZE == 0,

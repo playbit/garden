@@ -88,10 +88,10 @@ static void count_cap(struct fixture* f, struct counts* counts, uint32_t id, uin
         n->senders += (rights & SYS_RIGHT_SEND) != 0;
         n->receivers += (rights & SYS_RIGHT_RECV) != 0;
     }
-    if (f->entry[id]->kind == SYS_OBJ_SPACE) {
+    if (f->entry[id]->kind == SYS_OBJ_SPACE || f->entry[id]->kind == SYS_OBJ_MEMORY)
         n->writers += (rights & SYS_RIGHT_WRITE) != 0;
+    if (f->entry[id]->kind == SYS_OBJ_SPACE)
         n->snapshots += (rights & SYS_RIGHT_SNAPSHOT) != 0;
-    }
 }
 
 /* A bounded list of distinct free slots of the right length covers them

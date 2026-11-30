@@ -863,7 +863,8 @@ void object_hold(uint32_t object, uint32_t rights) {
     o->holds++;
     if (o->kind == SYS_OBJ_SPACE && (rights & SYS_RIGHT_SNAPSHOT))
         o->snapshot_holds++;
-    if (o->kind == SYS_OBJ_SPACE && (rights & SYS_RIGHT_WRITE) != 0) {
+    if ((o->kind == SYS_OBJ_SPACE || o->kind == SYS_OBJ_MEMORY) && (rights & SYS_RIGHT_WRITE) != 0)
+    {
         o->writers++; /* at most holds, which did not pass UINT32_MAX */
     }
     if (o->kind != SYS_OBJ_CHANNEL) {
@@ -889,7 +890,8 @@ uint32_t object_release(uint32_t object, uint32_t rights) {
             bug("a space's snapshot holders below zero");
         o->snapshot_holds--;
     }
-    if (o->kind == SYS_OBJ_SPACE && (rights & SYS_RIGHT_WRITE) != 0) {
+    if ((o->kind == SYS_OBJ_SPACE || o->kind == SYS_OBJ_MEMORY) && (rights & SYS_RIGHT_WRITE) != 0)
+    {
         if (o->writers == 0) {
             bug("a space's capabilities with WRITE below zero");
         }

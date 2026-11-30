@@ -448,6 +448,8 @@ uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len
 /* The definition with the full name s, "tests.hello.main"; 0 for none. */
 uint32_t names_full(struct checker* ck, const char* s);
 /* A definition's full name, for the compiler's own messages. */
+uint32_t asset_slots(struct checker* ck, uint32_t slots[RESOURCES_MAX]);
+int asset_binding_hash(struct checker* ck, const uint32_t* defs, uint32_t count, uint8_t out[32]);
 const char* def_str(const struct checker* ck, uint32_t d, char* buf);
 /* A persistent root's key in the instance's table (lang.md 3, "Its name"):
  * its name relative to the namespace of the program's root function, or

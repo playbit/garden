@@ -579,6 +579,14 @@ sv-reachable:
 	@python3 tools/sv-reachable.py $(patsubst $(B)/obj/%.o,%.c,$(filter-out $(SV_S_OBJS),$(SV_OBJS))) \
 	    $(patsubst $(B)/obj/%.o,%.S,$(SV_S_OBJS)) -- $(CC) $(SV_FLAGS)
 
+# Immutable, public assets distributed with the system. Private working-tree
+# resources are served by the source cell under its filesystem grant.
+SYSTEM_ASSETS := tools/ui-assets/colr/Noto-COLRv1.ttf
+$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py
+	@mkdir -p $(@D)
+	@python3 tools/system-assets.py $@.tmp $(SYSTEM_ASSETS)
+	@mv $@.tmp $@
+
 test: test-host
 test-host: $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok
@@ -594,7 +602,7 @@ ifeq ($(TARGET),web)
 # The initramfs the page boots (host/web/mkcpio.sh): sv, the launcher and
 # the cells. gen_init_cpio is the kernel build's, which the macos target makes.
 build: $(B)/garden.cpio
-$(B)/garden.cpio: $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
+$(B)/garden.cpio: $(B)/system-assets $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
 	@echo "build $@"
 	@host/web/mkcpio.sh > /dev/null
 else ifeq ($(MACOS),)
@@ -675,7 +683,7 @@ $(B)/build-grants: $(B)/sv $(B)/apps/init.bin $(B)/apps/source.bin
 	@test $$(wc -c < $@.tmp) -eq 96
 	@mv $@.tmp $@
 
-$(B)/initramfs.cpio: $(B)/build-grants $(B)/sv $(B)/cell-launcher $(B)/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
+$(B)/initramfs.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher $(B)/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -684,6 +692,7 @@ $(B)/initramfs.cpio: $(B)/build-grants $(B)/sv $(B)/cell-launcher $(B)/src.ok $(
 	  echo "dir /proc 0755 0 0"; \
 	  printf '%s\n' $(sort $(APPS)) | awk -F/ '{ p=""; for (i=1; i<NF; i++) { p=p "/" $$i; if (!seen[p]++) print "dir " p " 0755 0 0" } }'; \
 	  echo "file /cell $(B)/cell-launcher 0755 0 0"; \
+	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
 	  echo "file /init $(B)/sv 0755 0 0"; \
 	  for bin in $(sort $(APP_BINS)); do \
@@ -696,13 +705,14 @@ $(B)/initramfs.cpio: $(B)/build-grants $(B)/sv $(B)/cell-launcher $(B)/src.ok $(
 # host/macos/package.sh puts in the bundle (docs/vzrun.md 9). sv as /init
 # and nothing to run: with no image on the line sv boots the root the
 # disk's boot space holds, whose sv it executes when that is not itself.
-$(B)/loader.cpio: $(B)/build-grants $(B)/sv $(B)/cell-launcher _build/linux/gen_init_cpio Makefile
+$(B)/loader.cpio: $(B)/system-assets $(B)/build-grants $(B)/sv $(B)/cell-launcher _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
 	  echo "nod /dev/console 0600 0 0 c 5 1"; \
 	  echo "dir /proc 0755 0 0"; \
 	  echo "file /cell $(B)/cell-launcher 0755 0 0"; \
+	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
 	  echo "file /init $(B)/sv 0755 0 0"; \
 	} > $(B)/loader.list

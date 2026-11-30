@@ -62,6 +62,7 @@ struct cell {
     char        name[SYS_BOOT_PATH_MAX];      /* a CELL_START's or a spawn's name */
     char        heap_name[SYS_BOOT_PATH_MAX]; /* the binary's name: what names its heap and store */
     uint64_t    incarnation;   /* bumped every time a cell starts in the slot (docs/mailbox.md 6) */
+    uint32_t    assets;        /* one plus the frozen payload object held for same-image spawns */
     uint32_t    binary_object; /* the Memory object holding the binary, a spawn's source */
     uint64_t    binary_size;   /* its bytes */
     enum cell_state state;
@@ -278,13 +279,15 @@ uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32
  * (cell/sys.h, SYS_BINARY_ISA), and cell_binary_blocks says so and gives 0. */
 void cell_host_isa(uint64_t hwcap);
 struct program_binary {
-    uint32_t           object, blocks;
+    uint32_t           object, blocks, assets; /* assets = one plus frozen object, if installed */
     uint64_t           size;
     struct sys_program interface;
 };
-void cell_program_load(const char* path);
+void     cell_program_load(const char* path);
+uint32_t cell_program_asset_mask(void);
 struct cell_entry {
     uint64_t index;
+    uint32_t assets; /* one plus the admitted resource object, zero for no slots */
     uint32_t bindings;
     bool     one_writer;                  /* default-store reservation already admitted for main */
     const struct program_binary* program; /* immutable catalog entry; NULL for a function */
@@ -342,6 +345,7 @@ int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to);
 /* The binary at path in a Memory object of the pool, READ for whoever gets
  * it, its bytes at *size: the object's index. Terminates sv with a message
  * when the file cannot be read or does not fit below the boot info page. */
+uint32_t cell_system_assets(uint64_t* size);
 uint32_t cell_binary_load(const char* path, uint64_t* size);
 /* Wake a parked slot or interrupt the borrowed task it is serving. */
 void cell_wake(struct cell* c);

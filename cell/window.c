@@ -7,8 +7,9 @@ int64_t cell_mem_create(uint64_t size) {
     return hcall(SYS_OP_MEM_CREATE, size, 0, 0, 0, 0, 0);
 }
 
-void* cell_mem_map(int64_t handle, struct sys_mem_info* info) {
-    int64_t r = hcall(SYS_OP_MEM_MAP, (uint64_t)handle, (uint64_t)(uintptr_t)&map_info, 0, 0, 0, 0);
+static void* map_memory(int64_t handle, struct sys_mem_info* info, uint64_t flags) {
+    int64_t r = hcall(
+        SYS_OP_MEM_MAP, (uint64_t)handle, (uint64_t)(uintptr_t)&map_info, flags, 0, 0, 0);
     if (r < 0) {
         return NULL;
     }
@@ -16,6 +17,14 @@ void* cell_mem_map(int64_t handle, struct sys_mem_info* info) {
         *info = map_info;
     }
     return (void*)(uintptr_t)r;
+}
+
+void* cell_mem_map(int64_t handle, struct sys_mem_info* info) {
+    return map_memory(handle, info, 0);
+}
+
+const void* cell_mem_frozen(int64_t handle, struct sys_mem_info* info) {
+    return map_memory(handle, info, SYS_MAP_FROZEN);
 }
 
 /* ---- The Display's frame buffers (docs/m4.md 2) ------------------------ */

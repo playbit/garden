@@ -84,8 +84,8 @@ static struct hasher* emit_hasher(struct emitter* em) {
 
 /* Checked reachable asset slots in bytewise definition-name order. The
  * compiler and loader can use this fixture without opening any author path. */
-int asset_manifest(struct checker* ck, struct out* out) {
-    uint32_t slots[RESOURCES_MAX], count = 0;
+uint32_t asset_slots(struct checker* ck, uint32_t slots[RESOURCES_MAX]) {
+    uint32_t count = 0;
     char     name[DEF_STR_MAX], prior[DEF_STR_MAX];
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t d = ck->prog[i];
@@ -99,6 +99,27 @@ int asset_manifest(struct checker* ck, struct out* out) {
         }
         slots[j] = d;
     }
+    return count;
+}
+
+/* Paths are private launch identities even when the G value's bytes coincide. */
+int asset_binding_hash(struct checker* ck, const uint32_t* defs, uint32_t count, uint8_t out[32]) {
+    struct sha256 hash;
+    sha256_init(&hash);
+    sha256_update(&hash, ck->program_hash[ck->root], 32);
+    for (uint32_t i = 0; i < count; i++) {
+        char path[ASSET_PATH_MAX + 1];
+        if (!asset_path(ck->u, &ck->u->nodes[ck->defs[defs[i]].node], path))
+            return 0;
+        sha256_update(&hash, path, strlen(path) + 1);
+    }
+    sha256_final(&hash, out);
+    return 1;
+}
+
+int asset_manifest(struct checker* ck, struct out* out) {
+    uint32_t slots[RESOURCES_MAX], count = asset_slots(ck, slots);
+    char     name[DEF_STR_MAX];
     for (uint32_t i = 0; i < count; i++) {
         const struct node*          n = &ck->u->nodes[ck->defs[slots[i]].node];
         const struct asset_binding* a = &ck->u->assets[n->b];

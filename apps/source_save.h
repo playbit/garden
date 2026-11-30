@@ -132,9 +132,18 @@ static int prior_binding(const char* name, uint8_t signature[32], struct provena
     int64_t nbytes = kv_get(graph.s, graph.r1, key, sizeof key, &bytes);
     if (nbytes == KV_E_NOTFOUND)
         nbytes = kv_get(graph.s, graph.r1, p->key, sizeof p->key, &bytes);
-    if (nbytes != sizeof p->value)
+    const struct asset_binding* asset = &graph.u.assets[n->b];
+    if (nbytes == sizeof p->value) {
+        memcpy(p->value, bytes, sizeof p->value);
+    } else if (
+        nbytes == KV_E_NOTFOUND && asset->bound
+        && system_asset(&catalog, asset->length, asset->digest))
+    {
+        /* A stock-only import selected these public bytes before it had a FileRef. */
+        memset(p->key, 0, sizeof p->key);
+    } else {
         return 0;
-    memcpy(p->value, bytes, sizeof p->value);
+    }
     memcpy(signature, graph_source_id(&graph, d), 32);
     return 1;
 }

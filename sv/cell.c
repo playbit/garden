@@ -4,6 +4,7 @@
  * checked, every op validated, every unknown value rejected. */
 #include "sv/port.h"
 #include "sv/udp.h"
+#include "cell/assets.h"
 #include "sv/cell.h"
 #include "sv/clipboard.h"
 
@@ -85,15 +86,14 @@ static _Noreturn void binary_dead(const char* path, const char* what) {
     sv_exit(SV_EXIT_SV_ERROR);
 }
 
-static uint32_t binary_load(const char* path, uint64_t* size) {
+static uint32_t file_load(const char* path, uint64_t* size, uint64_t max, bool optional) {
     int64_t fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+    if (optional && fd == -LINUX_ENOENT)
+        return UINT32_MAX;
     if (fd < 0) {
         binary_dead(path, "cannot open the binary");
     }
-    /* The binary must stay below the boot info page; .bss and the stack live
-     * above the binary and are the linker script's problem (cell/cell.ld). */
-    const uint64_t max = SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA;
-    int64_t        end = linux_lseek(fd, 0, LINUX_SEEK_END);
+    int64_t end = linux_lseek(fd, 0, LINUX_SEEK_END);
     if (end < 0 || linux_lseek(fd, 0, LINUX_SEEK_SET) != 0) {
         binary_dead(path, "cannot seek in the binary");
     }
@@ -101,7 +101,7 @@ static uint32_t binary_load(const char* path, uint64_t* size) {
         binary_dead(path, "the binary is empty");
     }
     if ((uint64_t)end > max) {
-        binary_dead(path, "the binary does not fit below the boot info page");
+        binary_dead(path, "file exceeds its boot size limit");
     }
     uint64_t n = (uint64_t)end;
     int64_t  object = object_create_memory(
@@ -126,6 +126,14 @@ static uint32_t binary_load(const char* path, uint64_t* size) {
     }
     *size = n;
     return (uint32_t)object;
+}
+
+uint32_t cell_system_assets(uint64_t* size) {
+    return file_load("/system-assets", size, SYS_MEMORY_SIZE_MAX, true);
+}
+
+static uint32_t binary_load(const char* path, uint64_t* size) {
+    return file_load(path, size, SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA, false);
 }
 
 uint32_t cell_binary_load(const char* path, uint64_t* size) {
@@ -175,6 +183,7 @@ static void write_boot_state(struct cell* c) {
     boot->boot_rights = 0;
     boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
     boot->heap = 0;     /* cell_set_heap, before the cell runs */
+    boot->assets = 0;
     boot->binding = 0;
     boot->store = 0; /* cell_set_store, likewise */
     boot->sync = 0;  /* cell_set_sync, with a replicator */
@@ -307,6 +316,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->returned_head = 0;
     c->note_head = 0;
     c->note_count = 0;
+    c->assets = 0;
     c->client = 0;
     c->exit_count = 0;
     c->exit_code = 0;
@@ -388,6 +398,9 @@ void cell_create(
         sv_die("bug: a cell made in a slot that is not free");
     }
     start_check(binary_object, binary_size, blocks);
+    struct cell_asset_manifest manifest;
+    if (!cell_assets(object_at(binary_object)->host, binary_size, &manifest) || manifest.count)
+        binary_dead(path, "bootstrap binary requires a resource loader");
     c->path = path;
     copy_name(c->heap_name, path);
     struct vm_refusal why;
@@ -496,9 +509,12 @@ uint32_t cell_binary_blocks(uint32_t object, uint64_t size, uint32_t* flags) {
 }
 
 /* Bound the immutable Memory objects sv holds for boot-enrolled programs. */
-#define BOOT_PROGRAMS_MAX 8
-static struct program_binary programs[BOOT_PROGRAMS_MAX];
-static uint32_t              program_count;
+static struct program_binary programs[SYS_BOOT_PROGRAMS_MAX];
+static uint32_t              program_asset_mask;
+uint32_t                     cell_program_asset_mask(void) {
+    return program_asset_mask;
+}
+static uint32_t program_count;
 
 static const struct program_binary* program_find(const uint8_t code[32]) {
     for (uint32_t i = 0; i < program_count; i++)
@@ -508,7 +524,7 @@ static const struct program_binary* program_find(const uint8_t code[32]) {
 }
 
 void cell_program_load(const char* path) {
-    if (program_count == BOOT_PROGRAMS_MAX)
+    if (program_count == SYS_BOOT_PROGRAMS_MAX)
         binary_dead(path, "program catalog full");
     struct program_binary* p = &programs[program_count];
     p->object = binary_load(path, &p->size);
@@ -522,6 +538,11 @@ void cell_program_load(const char* path) {
     if (memcmp(p->interface.magic, SYS_PROGRAM_MAGIC, 8) || p->interface.named > 1
         || p->interface.word[SYS_SPAWN_WORD_MAX - 1] != 0)
         binary_dead(path, "invalid program interface");
+    struct cell_asset_manifest manifest;
+    if (!cell_assets(object_at(p->object)->host, p->size, &manifest))
+        binary_dead(path, "invalid resource layout");
+    if (manifest.count)
+        program_asset_mask |= 1u << program_count;
     if (program_find(p->interface.key.code))
         binary_dead(path, "duplicate program code hash");
     object_hold(p->object, SYS_RIGHT_READ);
@@ -559,8 +580,17 @@ int64_t cell_prepare(
     if (slot_ram(c, &why) < 0)
         return start_refused(cause_of(why.part), why.call, why.err);
     memcpy(c->ram, object_at(binary_object)->host, binary_size);
-    int64_t r = SYS_E_INVALID;
-    if (image_admits(c->ram, binary_size, entry)) {
+    int64_t                    r = SYS_E_INVALID;
+    struct cell_asset_manifest manifest;
+    bool                       admitted =
+        cell_assets(c->ram, binary_size, &manifest) && !!manifest.count == !!entry.assets;
+    if (admitted && entry.assets) {
+        const struct object* assets = object_at(entry.assets - 1);
+        uint64_t             size = manifest.bytes ? manifest.bytes : 1;
+        admitted = assets->kind == SYS_OBJ_MEMORY && !assets->writers
+                && assets->size == ((size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1));
+    }
+    if (admitted && image_admits(c->ram, binary_size, entry)) {
         r = slot_vm(c, blocks, &why);
         if (r < 0)
             r = start_refused(cause_of(why.part), why.call, why.err);
@@ -594,6 +624,15 @@ int64_t cell_prepare(
     print_str(SV_STDERR, by);
     print_str(SV_STDERR, "\n");
     write_boot_state(c);
+    if (entry.assets) {
+        c->assets = entry.assets;
+        object_hold(c->assets - 1, SYS_RIGHT_READ); /* outlives a dropped application handle */
+        struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
+        int64_t               h = cell_cap_give(c, c->assets - 1, SYS_RIGHT_READ);
+        if (h < 0)
+            sv_die("bug: no capability slot for startup resources");
+        boot->assets = (uint64_t)h;
+    }
     return 0;
 }
 
@@ -826,6 +865,8 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
      * never drops its own end (sv/main.c, give_port): so the order is a
      * precaution today, and endpoint_pair_free checks what it is for. */
     cap_table_release(c);
+    if (c->assets)
+        cap_release(c->assets - 1, SYS_RIGHT_READ);
     cap_release(c->binary_object, SYS_RIGHT_READ); /* sv's own, taken where the cell was made */
     untakeable_discard();
     discard_run();
@@ -907,7 +948,7 @@ static uint64_t window_place(const struct cell* c, const uint8_t* host, uint64_t
  * shared mapping with the capability's rights; size and rights are written at b for
  * the cell runtime. A handle already mapped gets its IPA again. */
 static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
-    if ((s->c | s->d | s->e | s->f) != 0) {
+    if (s->c > SYS_MAP_FROZEN || (s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
     struct cap* cap = cap_lookup(&c->caps, s->a, SYS_OBJ_MEMORY);
@@ -915,6 +956,8 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID;
     }
     struct object* o = object_at(cap->object);
+    if (s->c == SYS_MAP_FROZEN && o->writers)
+        return SYS_E_RIGHTS;
     if (s->b == 0) {
         return (int64_t)o->size; /* Size query leaves the window untouched. */
     }
@@ -2953,8 +2996,43 @@ static int64_t start_handle(struct cell* c, uint64_t handle, struct cap** k) {
  * sys_cell_start at b copied out of the cell's RAM and checked whole, its
  * binary a Memory object the cell holds with READ, its boot and sync
  * handles before anything moves; sv_cell_start does the rest. */
+static int64_t frozen_asset(struct cell* c, uint64_t handle) {
+    struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
+    if (!k)
+        return SYS_E_INVALID;
+    uint32_t need = SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE;
+    if ((k->rights & need) != need || object_at(k->object)->writers)
+        return SYS_E_RIGHTS;
+    return (int64_t)k->object + 1;
+}
+
+static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
+    struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
+    if (!system || s->b >= program_count || !(program_asset_mask & (1u << s->b)) || s->e || s->f)
+        return SYS_E_INVALID;
+    if (!(system->rights & SYS_RIGHT_WRITE))
+        return SYS_E_RIGHTS;
+    struct program_binary* p = &programs[s->b];
+    if (!s->c) {
+        if (!cell_in_ram(c, s->d, sizeof p->size))
+            return SYS_E_BOUNDS;
+        if (cell_cap_reserve(c, 1) < 0)
+            return SYS_E_FULL;
+        memcpy(cell_ram_at(c, s->d), &p->size, sizeof p->size);
+        return cell_cap_give(c, p->object, SYS_RIGHT_READ);
+    }
+    if (s->d || p->assets)
+        return SYS_E_INVALID;
+    int64_t asset = frozen_asset(c, s->c);
+    if (asset < 0)
+        return asset;
+    p->assets = (uint32_t)asset;
+    object_hold(p->assets - 1, SYS_RIGHT_READ); /* catalog lives for this boot */
+    return 0;
+}
+
 static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
-    if ((s->c | s->d | s->e | s->f) != 0) {
+    if ((s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
     struct cap* sys = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
@@ -3005,7 +3083,14 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     if (boot != NULL && sync != NULL && boot->object == sync->object) {
         return SYS_E_INVALID;
     }
-    int64_t r = sv_cell_start(c, mem->object, &a, boot, sync);
+    uint32_t assets = 0;
+    if (s->c) {
+        int64_t asset = frozen_asset(c, s->c);
+        if (asset < 0)
+            return asset;
+        assets = (uint32_t)asset;
+    }
+    int64_t r = sv_cell_start(c, mem->object, &a, boot, sync, assets);
     if (r >= 0) { /* the out field, in the range checked above */
         uint64_t incarnation = sv_cell((uint64_t)r)->incarnation;
         memcpy(
@@ -3428,6 +3513,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_DISPLAY_PRESENT: return op_display_present(c, s);
         case SYS_OP_HALT:            return op_halt(c, s);
         case SYS_OP_INPUT_WRITE:     return op_input_write(c, s);
+        case SYS_OP_PROGRAM_ASSETS:  return op_program_assets(c, s);
         case SYS_OP_CELL_START:      return op_cell_start(c, s);
         case SYS_OP_CELL_STOP:       return op_cell_stop(c, s);
         case SYS_OP_CELL_PAUSE:      return op_cell_pause(c, s);

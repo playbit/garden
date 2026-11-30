@@ -149,7 +149,7 @@ int mirror_export(struct graph* g, const char* where, const char* dir) {
         out_put3(g->err, "lang: cannot make the directory ", dir, "\n");
         return 2;
     }
-    int status = graph_export(g, where, GRAPH_EXPORT_MIRROR, export_file, &ex, base);
+    int status = graph_export(g, where, GRAPH_EXPORT_MIRROR, export_file, &ex, base, NULL);
     if (status != 0) {
         return status;
     }

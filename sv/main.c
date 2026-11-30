@@ -390,7 +390,7 @@ static void sv_holds(uint32_t endpoint) {
  * sender, never pending. The root grants through WORDS fit in one
  * queue and CQ. Init takes these before the binary messages are queued. */
 _Static_assert(
-    13 <= SYS_CHANNEL_DEPTH && 13 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
+    14 <= SYS_CHANNEL_DEPTH && 14 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
 _Static_assert(SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "binary messages fit after the grants");
 static void sv_send_caps(
     uint32_t                       endpoint,
@@ -482,6 +482,7 @@ static void give_words(const char** envp, uint32_t binaries) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.code = binaries;
+    m.flags = cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT;
     uint64_t n = 0;
     for (uint32_t i = 0; i < ROLE_WORDS; i++) {
         const char* v = env_value(envp, role_words[i]);
@@ -532,7 +533,7 @@ static void give_line(void) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
-    m.flags = SYS_BOOT_WORDS_ROOT;
+    m.flags = SYS_BOOT_WORDS_ROOT | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
     m.cell = (uint32_t)boot_root_slot();
     sv_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
@@ -627,6 +628,14 @@ static void give_init(
     m.flags = SYS_BOOT_INPUT_WRITE;
     sv_send(b1, &m, input_object(), SYS_RIGHT_WRITE);
     m.flags = 0;
+    uint64_t public_size;
+    uint32_t public_assets = cell_system_assets(&public_size);
+    if (public_assets != UINT32_MAX) {
+        struct sys_boot_message pub = {
+            .kind = SYS_BOOT_SYSTEM_ASSETS, .code = (int64_t)public_size
+        };
+        sv_send(b1, &pub, public_assets, SYS_RIGHT_READ);
+    }
     give_system(b1, (uint32_t)sys, network);
     if (clipboard_probe()) {
         int64_t clipboard = object_create_clipboard();
@@ -1376,7 +1385,8 @@ int64_t sv_cell_start(
     uint32_t                     binary_object,
     const struct sys_cell_start* a,
     struct cap*                  boot,
-    struct cap*                  sync) {
+    struct cap*                  sync,
+    uint32_t                     assets) {
     if (!sv_locked()) {
         sv_die("bug: a cell started without the lock");
     }
@@ -1442,7 +1452,7 @@ int64_t sv_cell_start(
         binary_object,
         a->size,
         blocks,
-        (struct cell_entry){ .one_writer = !!flags },
+        (struct cell_entry){ .one_writer = !!flags, .assets = assets },
         a->name,
         by);
     if (r < 0) {
@@ -1683,6 +1693,7 @@ int64_t sv_cell_spawn(
     by_cell(by, "spawned by cell ", parent->index);
     /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the binary's
      * Memory object, kept per cell; no file is read twice. */
+    entry.assets = entry.program ? entry.program->assets : parent->assets;
     r = cell_prepare(c, c->index, binary, size_bytes, blocks, entry, name, by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */

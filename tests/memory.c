@@ -114,6 +114,16 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("MEM_MAP took handle 0");
     }
 
+    int64_t ro = cell_cap_clone(h, SYS_RIGHT_READ);
+    if (ro < 0 || cell_mem_frozen(ro, NULL) != NULL)
+        fail("frozen map admitted a writable alias");
+    uint64_t marker = p[0];
+    if (cell_cap_drop(h) != 0)
+        fail("drop writer failed");
+    const uint64_t* frozen = cell_mem_frozen(ro, &info);
+    if (!frozen || info.rights != SYS_RIGHT_READ || frozen[0] != marker || cell_cap_drop(ro) != 0)
+        fail("read after dropping the final writer failed");
+
     /* A mapping of a block or more is where its host memory is in a block,
      * and such an object is a mapping of sv's own that begins on one: the
      * host can then back it with stage-2 blocks, and the runtime maps each

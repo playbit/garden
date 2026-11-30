@@ -1751,6 +1751,64 @@ static void emit_prologue(struct emitter* em) {
     }
 }
 
+static void emit_assets(struct emitter* em) {
+    if (!em->ck->u->asset_count)
+        return;
+    uint32_t slots[RESOURCES_MAX], count = asset_slots(em->ck, slots);
+    if (!count)
+        return;
+    slice_decl(em);
+    ebuf_printf(
+        &em->decls,
+        "static const struct { struct sys_asset_slot slots[%u]; struct sys_asset_footer footer; } "
+        "g_manifest __attribute__((used,section(\".garden.assets\"))) = {{\n",
+        count);
+    for (uint32_t i = 0; i < count; i++) {
+        const struct node*          n = at(em, em->ck->defs[slots[i]].node);
+        const struct asset_binding* asset = &em->ck->u->assets[n->b];
+        char                        digest[161];
+        hash_literal(asset->digest, digest);
+        ebuf_printf(&em->decls, "{%lluULL,{%s}},\n", (unsigned long long)asset->length, digest);
+    }
+    uint32_t root = em->ck->root;
+    if (!em->ck->executable
+        && hash_code(em->hs, em->ck, root, em->ck->program_hash[root]) != HASH_OK)
+    {
+        refuse(em, 4, "Limit", "resource program identity");
+        return;
+    }
+    uint8_t binding[32];
+    if (!asset_binding_hash(em->ck, slots, count, binding)) {
+        refuse(em, 4, "Resource", "invalid resource path");
+        return;
+    }
+    char literal[161];
+    hash_literal(binding, literal);
+    ebuf_printf(&em->decls, "},{SYS_ASSET_MAGIC,%u,0,{%s}}};\n", count, literal);
+    eline(em, "struct sys_mem_info asset_info;");
+    eline(em, "const uint8_t* asset_bytes = cell_mem_map(boot->assets, &asset_info);");
+    eline(
+        em, "if (!asset_bytes || (asset_info.rights & SYS_RIGHT_WRITE)) cell_exit(SYS_E_RIGHTS);");
+    eline(em, "uint64_t asset_offset = 0;");
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t asset = at(em, em->ck->defs[slots[i]].node)->b;
+        ebuf_printf(&em->decls, "static struct g_slice g_asset_%u;\n", asset);
+        eline(
+            em,
+            "if (g_manifest.slots[%u].size > asset_info.size - asset_offset) "
+            "cell_exit(SYS_E_BOUNDS);",
+            i);
+        eline(
+            em,
+            "g_asset_%u = g_slice_lend(asset_bytes + asset_offset, g_manifest.slots[%u].size);",
+            asset,
+            i);
+        // Last offset has no later reader.
+        if (i + 1 < count)
+            eline(em, "asset_offset += g_manifest.slots[%u].size;", i);
+    }
+}
+
 /* cell_main: the persistent roots read, the globals' initializers, then
  * STARTED, which ends the cell's start (cell/cell.h, cell_starts_itself),
  * then main. If main returns, the runtime exits the cell with 0. In a
@@ -1771,6 +1829,7 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     eline(em, "void cell_main(const struct sys_boot_info* boot) {");
     em->indent++;
     eline(em, "g_boot = boot;");
+    emit_assets(em);
     uint32_t roots = emit_roots(em);
     if (roots == UINT32_MAX) {
         return UINT32_MAX;
@@ -1842,14 +1901,6 @@ uint32_t emit(
     struct hasher*  hs,
     const char*     path,
     struct out*     out) {
-    if (out) {
-        for (uint32_t i = 0; i < ck->prog_count; i++) {
-            if (ck->defs[ck->prog[i]].kind == D_RESOURCE) {
-                out_put(ck->u->err, "lang: build needs loader support for read-only asset slots\n");
-                return 1;
-            }
-        }
-    }
     uint32_t errors = ck->errors;
     char*    mem = (char*)(em + 1);
     memset(em, 0, sizeof *em);

@@ -34,6 +34,7 @@ done | LC_ALL=C sort -u)
   echo "dir /garden/_build 0755 0 0"
   echo "dir /proc 0755 0 0"
   echo "file /cell $b/cell-launcher 0755 0 0"
+  echo "file /system-assets $b/system-assets 0444 0 0"
   echo "file /init $b/sv 0755 0 0"
   for d in $dirs; do echo "dir /garden/_build/$d 0755 0 0"; done
   for bin in $bins; do echo "file /garden/_build/$bin $b/$bin 0644 0 0"; done

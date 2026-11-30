@@ -195,19 +195,27 @@ the `mirror` working tree. The source graph retains the raw byte identity.
 Its private working-tree record locates the filesystem pin across reboot.
 [Run the local WGSL example](running.md#local-g-source-resources)
 
-**Planned launch path.** The source cell discovers reachable declarations,
-includes their byte identities in the program's dependency closure and
-emits asset slots in the compiled program. Init verifies that the slot
-manifest belongs to the program being started. Before G initializers run,
-the loader obtains a read-only mapping and length for each reachable slot
-from `fs`. The application receives ordinary slices. Neither generated C
-nor the executable needs to carry the payload. A missing, corrupt or
-unauthorized asset fails the start before application code runs. A cache
-hit on machine code still requires the exact program's bindings. A direct
-binary start must also supply a verified slot manifest if the binary has
-asset slots. Early boot must be able to start `fs` itself. Initially keep
-`fs` and its prerequisites free of resource declarations that require the
-service.
+**Executable resources.** The compiler lists reachable resources in full-name
+order. The executable records their SHA-256 digests and lengths. Its footer
+binds the program code identity and each ordered logical path, so renaming
+a resource preserves the G code hash but yields a distinct binary. When the
+SDK or in-instance compiler builds the program, the
+source cell checks this manifest and records the executable hash with the
+logical paths in its private store. This lets a later start by binary hash
+recover the original bindings. Init asks the source cell for the exact
+payloads. Source reads each retained revision through its working-subtree
+grant. Init verifies the immutable mapping against the executable before
+starting the cell. G exposes each slot as a slice before global initializers
+run. A named spawn uses its enrolled program's mapping. A same-binary spawn
+inherits the parent's mapping. Keep the filesystem and its boot dependencies
+free of resources that need that service. The system image may distribute
+a public catalog of immutable files. Init can satisfy an entire manifest
+from that catalog at cold boot, including before the filesystem exists.
+Source can also bind and export those exact public bytes. An ordinary
+mirror import on a system without a working-tree grant can bind files
+whose bytes match the public catalog. Supplying an explicit import request
+ID selects the editor save protocol and requires its filesystem grant. The public
+catalog is built from the explicit `SYSTEM_ASSETS` list in the Makefile.
 [Source and build responsibilities](source-build.md) · [G startup](lang.md#handles)
 
 ```mermaid
@@ -215,7 +223,9 @@ flowchart LR
     E["Home or mirror import"] -->|logical name and root grant| S["source cell"]
     S -->|bind file revision and pin bytes| F["fs cell"]
     S -->|checked program and asset slots| I["init"]
-    I -->|obtain exact read-only payloads| F
+    I -->|resolve enrolled executable hash| S
+    F -->|retained revisions| S
+    S -->|immutable payload mapping| I
     I -->|start with populated slots| C["G cell"]
 ```
 

@@ -81,11 +81,11 @@ def canonical_frame_limit(garden, temp, parent_commit):
     text = "".join(f'resource A{i} "{path}"\n' for i, path in enumerate(paths))
     (directory / "sized.g").write_text(text)
     for i, path in enumerate(paths):
-        (directory / path).write_bytes(bytes([i]) * 524240)
+        (directory / path).write_bytes(bytes([i]) * 1048528)
     (directory / ".base").write_text(parent_commit + "\n")
     sessions = garden("src", "sessions")
     result = garden("src", "import", directory, success=False)
-    assert "canonical resource mirror exceeds the 4194304-byte import limit" in result, result
+    assert "canonical resource mirror exceeds the 8388608-byte import limit" in result, result
     assert garden("src", "sessions") == sessions
     assert (directory / "sized.g").read_text() == text
     assert (directory / ".base").read_text().strip() == parent_commit
@@ -531,8 +531,9 @@ def main():
             assert "no verified installed program" in garden("build", pin, success=False)
             garden("src", "add", pin)
             assert "program.g.bin" in garden("build", pin)
-            refused = garden("build", "gradient.main", first, success=False)
-            assert "build needs loader support for read-only asset slots" in refused, refused
+            assert "gradient.g.bin" in garden("build", "gradient.main", first)
+            refused = garden("run", "-w", "5", "gradient.main", first, success=False)
+            assert "refused" in refused, refused
             assert hashlib.sha256(old).hexdigest() in garden("src", "show", first, "gradient.GRADIENT")
             garden("src", "export", first, saved, success=False)
             assert (saved / "shaders/day.wgsl").read_bytes() == shader.read_bytes()

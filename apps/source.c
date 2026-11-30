@@ -23,6 +23,7 @@
 #include "cell/cell.h"
 #include "cell/source.h"
 #include "cell/build.h"
+#include "cell/system_assets.h"
 #include "lib/sha256.h"
 #include "lang/graph_in.h"
 #include "lang/share.h"
@@ -362,12 +363,25 @@ static int send_unit(const void* data, uint32_t size, uint64_t until) {
     return 0;
 }
 
+static int bind_binary(struct checker* ck, const uint8_t binary[32], const uint8_t expected[32]);
+
 static int build_result(void) {
     if (build_reply.kind == BUILD_BINARY) {
         uint8_t  digest[32];
         uint32_t n = build_reply.size - sizeof digest;
         sha256(build_buffer + sizeof digest, n, digest);
         if (!memcmp(digest, build_buffer, sizeof digest)) {
+            struct cell_asset_manifest m;
+            if (!cell_assets(build_buffer + sizeof digest, n, &m))
+                return 2;
+            uint8_t manifest[32] = { 0 };
+            if (m.count)
+                sha256(
+                    m.slots,
+                    m.count * sizeof(struct sys_asset_slot) + sizeof(struct sys_asset_footer),
+                    manifest);
+            if (!bind_binary(graph.ck, digest, manifest))
+                return 2;
             answer_bytes(AGENT_SOURCE_OUT, (char*)build_buffer + sizeof digest, n);
             return 0;
         }
@@ -827,6 +841,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_FIND] = F_WHERE | F_NAME,
     [SOURCE_CHECK] = F_WHERE,
     [SOURCE_BUILD] = F_WHERE | F_NAME,
+    [SOURCE_BIND_BINARY] = F_WHERE | F_NAME | F_OTHER,
     [SOURCE_HASH] = F_WHERE | F_NAME,
     [SOURCE_LOG] = F_WHERE,
     [SOURCE_DIFF] = F_WHERE | F_OTHER,
@@ -864,19 +879,21 @@ static int request_fields(const struct source_request* q) {
     uint16_t u = uses[q->kind];
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
-        : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE | SOURCE_CHUNK
-        : q->kind == SOURCE_EXPORT                       ? SOURCE_EXPORT_TEXT
-        : q->kind == SOURCE_COMMIT                       ? SOURCE_IF_ROOT
+        : q->kind == SOURCE_IMPORT ? SOURCE_BASE | SOURCE_CHUNK | SOURCE_AUTO_ID
+        : q->kind == SOURCE_EXPORT ? SOURCE_EXPORT_TEXT
+        : q->kind == SOURCE_COMMIT ? SOURCE_IF_ROOT | SOURCE_AUTO_ID
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
     int has_other = (u & F_OTHER) != 0 || ((u & F_OTHERF) != 0 && (q->flags & SOURCE_AFTER) != 0);
     int has_session =
         (u & F_SESSION) != 0 || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
-    return (q->kind != SOURCE_COMMIT || !q->name[0] || (q->flags & SOURCE_IF_ROOT))
+    return (!(q->flags & SOURCE_AUTO_ID) || q->name[0])
+        && (q->kind != SOURCE_COMMIT || !q->name[0] || (q->flags & SOURCE_IF_ROOT))
         && (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
-        && (((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT)) != 0) == !zero(q->base, sizeof q->base))
+        && (((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT)) != 0 || q->kind == SOURCE_BIND_BINARY)
+            == !zero(q->base, sizeof q->base))
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
         && (has_session || q->session[0] == 0)
         && field(q->where, sizeof q->where, 64, (u & F_WHERE) != 0)
@@ -904,9 +921,16 @@ struct files {
     uint32_t       len;
 };
 
+/* The host supplies a fresh ID for ordinary resource mirrors. A system with
+ * only the public catalog has no editor transaction. Explicit IDs always
+ * request the private save protocol, including on a mirror without assets. */
+static int journal_import(const struct source_request* q) {
+    return q->name[0] && (asset_scope || !(q->flags & SOURCE_AUTO_ID));
+}
+
 static int files_load(struct unit* u, void* arg) {
     importing_mirror = 1;
-    if (asset_request->name[0])
+    if (journal_import(asset_request))
         graph.stage_assets = stage_save;
     const struct files* f = arg;
     uint32_t            off = 0;
@@ -1184,7 +1208,7 @@ static void drop_import(void) {
  * must match the recorded proposal before resume_import returns a result. */
 static int import_snapshot(const struct source_request* q, struct files* files) {
     const uint8_t* base = (q->flags & SOURCE_BASE) ? q->base : NULL;
-    if (base && q->name[0]) {
+    if (base && journal_import(q)) {
         if (!graph_begin(&graph))
             return graph_end(&graph, 2);
         if (!grant_key(q->name))
@@ -1290,7 +1314,7 @@ static int64_t run(const struct source_request* q) {
             }
             memcpy(message, transfer, q->text);
             message[q->text] = 0;
-            if (q->name[0]) {
+            if (journal_import(q)) {
                 int result = prepare_import_commit(q);
                 if (result >= 0)
                     return result;
@@ -1302,27 +1326,29 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_MERGE:
             return graph_merge(
                 g, q->where, q->other, (q->flags & SOURCE_SESSION) != 0 ? q->session : NULL);
-        case SOURCE_CONFLICTS: return graph_conflicts(g, q->session);
-        case SOURCE_SHOW:      return graph_show(g, q->where, q->name, q->columns);
-        case SOURCE_LIST:      return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
-        case SOURCE_FIND:      return graph_find(g, q->where, q->name);
-        case SOURCE_BUILD:     return source_build(g, q);
-        case SOURCE_CHECK:     return graph_check(g, q->where);
-        case SOURCE_HASH:      return graph_hash(g, q->where, q->name);
-        case SOURCE_LOG:       return graph_log(g, q->where);
-        case SOURCE_DIFF:      return graph_diff(g, q->where, q->other);
-        case SOURCE_EXPORT:    {
-            uint8_t                base[32];
+        case SOURCE_CONFLICTS:   return graph_conflicts(g, q->session);
+        case SOURCE_SHOW:        return graph_show(g, q->where, q->name, q->columns);
+        case SOURCE_LIST:        return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
+        case SOURCE_FIND:        return graph_find(g, q->where, q->name);
+        case SOURCE_BUILD:       return source_build(g, q);
+        case SOURCE_BIND_BINARY: return sdk_bind_binary(g, q);
+        case SOURCE_CHECK:       return graph_check(g, q->where);
+        case SOURCE_HASH:        return graph_hash(g, q->where, q->name);
+        case SOURCE_LOG:         return graph_log(g, q->where);
+        case SOURCE_DIFF:        return graph_diff(g, q->where, q->other);
+        case SOURCE_EXPORT:      {
+            uint8_t                base[64];
             enum graph_export_kind kind =
                 q->flags & SOURCE_EXPORT_TEXT ? GRAPH_EXPORT_SOURCE : GRAPH_EXPORT_MIRROR;
-            int status = graph_export(g, q->where, kind, export_file, NULL, base);
+            int status = graph_export(g, q->where, kind, export_file, NULL, base, base + 32);
             if (!status && kind == GRAPH_EXPORT_MIRROR && !export_assets()) {
                 out_put(&sink_err, "source: missing or conflicting retained asset for export\n");
                 return 2;
             }
             if (status == 0) {
-                record_open(AGENT_SOURCE_BASE, sizeof base);
-                record_grow(base, sizeof base);
+                uint32_t n = kind == GRAPH_EXPORT_SOURCE ? 64 : 32;
+                record_open(AGENT_SOURCE_BASE, n);
+                record_grow(base, n);
                 open_type = 0;
             }
             return status;
@@ -1539,6 +1565,13 @@ void cell_main(const struct sys_boot_info* boot) {
         {
             struct sys_boot_message m;
             memcpy(&m, e->payload, sizeof m);
+            if (m.kind == SYS_BOOT_SYSTEM_ASSETS && !catalog.slots) {
+                if (m.code <= 0
+                    || !system_assets_open(&catalog, (int64_t)e->caps[0], (uint64_t)m.code))
+                    fail("invalid public resource catalog");
+                cell_event_done();
+                continue;
+            }
             if (m.kind == SYS_BOOT_BUILD && !compiler && !retired_compiler) {
                 compiler = (int64_t)e->caps[0];
                 cell_event_done();

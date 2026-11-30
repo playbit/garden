@@ -640,7 +640,7 @@ The source cell holds one partial import in a private Memory object. Each
 nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph untouched.
 The final piece must match the digest before the ordinary import runs.
 A new transfer can replace an abandoned one. A writer whose offset or
-digest no longer matches must restart its transfer. The 4 MiB framed limit
+digest no longer matches must restart its transfer. The 8 MiB framed limit
 covers the compiler’s full source and all namespace paths.
 The answer is agent records, `AGENT_SOURCE_OUT` and
 `_ERR`, what the operation says and what is wrong, through lang's sinks

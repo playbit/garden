@@ -113,7 +113,8 @@ int64_t sv_cell_start(
     uint32_t                     binary_object,
     const struct sys_cell_start* a,
     struct cap*                  boot,
-    struct cap*                  sync);
+    struct cap*                  sync,
+    uint32_t                     assets);
 int64_t sv_cell_spawn(
     struct cell*          parent,
     struct cell_entry     entry,

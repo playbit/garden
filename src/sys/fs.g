@@ -208,13 +208,14 @@ fn setmetadata scope int, f ref Handle, q ref std.fs.Request -> std.fs.Reply = {
   fs.Reply { }
 }
 
-fn sealstage i int, size int, info ref std.fs.FileInfo, sync bool -> std.fs.Status = {
+fn sealstage bytes str, info ref std.fs.FileInfo, sync bool -> std.fs.Status = {
+  let size = bytes.len
   let start = blobs.begin size
   if start != blobs.Ok then return status start
   var pos = 0
   while pos < size {
     let end = if size - pos > blobs.CHUNK then pos + blobs.CHUNK else size
-    let wrote = blobs.append stages[i][pos..end]
+    let wrote = blobs.append bytes[pos..end]
     if wrote != blobs.Ok then {
       blobs.discard ()
       return status wrote
@@ -233,7 +234,7 @@ fn sealstage i int, size int, info ref std.fs.FileInfo, sync bool -> std.fs.Stat
   std.fs.Ok
 }
 
-fn publish i int, owner int, scope int, id std.fs.RequestId, flags int -> std.fs.Reply = {
+fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, bytes str -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
   let sync = flags == fs.SYNC || flags == fs.SYNC_SAVE
@@ -276,7 +277,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int -> std.fs
   }
   if f.fields & archive.KIND != 0 then info.kind = f.kind
   if f.fields & archive.BODY != 0 then {
-    let sealed = sealstage i f.size info sync
+    let sealed = sealstage bytes info sync
     if sealed != fs.Ok then return fs.Reply { status = sealed }
   }
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
@@ -488,6 +489,10 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
     return fs.Reply { status = fs.Stale }
   }
   let f = ref files[i]
+  if closing && (f.mode == fs.READ || f.fields & archive.BODY == 0 || q.mode == fs.DISCARD) then {
+    if q.memory then return fs.Reply { status = fs.Invalid }
+    if q.count != 0 then return fs.Reply { status = fs.Invalid }
+  }
   if f.mode == fs.COPY_PREPARE then {
     if !closing || q.mode != fs.DISCARD then return fs.Reply { status = fs.Invalid }
     f.owner = 0
@@ -534,9 +539,23 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
     }
     if q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
     if q.mode == fs.SYNC_SAVE && f.fields != archive.BODY then return fs.Reply { status = fs.Invalid }
+    if receipt grant q.request != 0 then {
+      f.owner = 0
+      return fs.Reply { status = fs.Conflict }
+    }
+    if let full = q.memory then {
+      if f.fields & archive.BODY == 0 || f.size != 0 || q.count < 0 || q.count > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Invalid }
+      if let body = map full then {
+        if q.count > body.len then return fs.Reply { status = fs.Invalid }
+        f.owner = 0
+        return publish i owner scope q.request q.mode body[0..q.count]
+      }
+      f.owner = 0
+      return fs.Reply { status = fs.Full }
+    }
+    if q.count != 0 then return fs.Reply { status = fs.Invalid }
     f.owner = 0
-    if receipt grant q.request != 0 then return fs.Reply { status = fs.Conflict }
-    return publish i owner scope q.request q.mode
+    return publish i owner scope q.request q.mode stages[i][0..f.size]
   }
   if (q.op == fs.GET || q.op == fs.MAP) && f.mode == fs.READ then {
     if selection.status != fs.Ok then return fs.Reply { status = selection.status }

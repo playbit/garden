@@ -74,6 +74,15 @@ if CommandLine.arguments.dropFirst() == ["test-mirror-root"] {
 }
 #endif
 
+// run.sh chooses the bare or init boot before an instance exists.
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--binary-needs-resources" {
+    do {
+        let image = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]), options: .mappedIfSafe)
+        print(try executableResourceManifest(image) == nil ? "0" : "1")
+        exit(0)
+    } catch { fail(String(describing: error)) }
+}
+
 // Everything garden works on is the repository's: the kernel and the binaries
 // it boots, the share, and the instances' files under _build. A Garden.app
 // that runs by itself has no repository and what it boots within it

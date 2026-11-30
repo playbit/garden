@@ -1591,14 +1591,14 @@ let SOURCE_DELETE: UInt32 = 6, SOURCE_MOVE: UInt32 = 7, SOURCE_PLACE: UInt32 = 8
 let SOURCE_MERGE: UInt32 = 11, SOURCE_CONFLICTS: UInt32 = 12, SOURCE_SHOW: UInt32 = 13, SOURCE_LIST: UInt32 = 14, SOURCE_FIND: UInt32 = 15
 let SOURCE_CHECK: UInt32 = 16, SOURCE_HASH: UInt32 = 17, SOURCE_LOG: UInt32 = 18, SOURCE_DIFF: UInt32 = 19, SOURCE_EXPORT: UInt32 = 20
 let SOURCE_APPS: UInt32 = 21, SOURCE_PUBLISH: UInt32 = 22, SOURCE_ADD: UInt32 = 23, SOURCE_STATUS: UInt32 = 24
-let SOURCE_BUILD: UInt32 = 30
+let SOURCE_BUILD: UInt32 = 30, SOURCE_BIND_BINARY: UInt32 = 31
 let SOURCE_SAVE_FILE: UInt32 = 32, SOURCE_REBIND: UInt32 = 33, SOURCE_ABANDON: UInt32 = 34
 let SOURCE_USERS: UInt32 = 35, SOURCE_SAVES: UInt32 = 36, SOURCE_SAVE_INTENT: UInt32 = 37, SOURCE_BINDING: UInt32 = 38
 let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt32 = 27
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
-let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20
+let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20, SOURCE_AUTO_ID: UInt32 = 0x40
 let SOURCE_CONTINUE: Int64 = 4
-let SOURCE_IMPORT_MAX = 4 << 20 // cell/source.h: the complete framed file stream
+let SOURCE_IMPORT_MAX = 8 << 20 // cell/source.h: the complete framed file stream
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
 let SOURCE_WORD_SIZE = 72 // its session and where: a name of 64 bytes at most, its NUL, rounded to 8
 let SOURCE_NAME_SIZE = 592 // its name and other: 584 bytes at most, its NUL, rounded to 8
@@ -1708,7 +1708,8 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
                 bad = bad ?? "a FILE record whose path is not a relative path of the tree's to a .g file: \(cstring(p[8..<(8 + pathLen)]))"
             }
         case AGENT_SOURCE_BASE:
-            if p.count == 32 { base(p) } else { bad = bad ?? "a BASE record of \(p.count) bytes" }
+            let length = q.kind == SOURCE_EXPORT && q.flags & SOURCE_EXPORT_TEXT != 0 ? 64 : 32
+            if p.count == length { base(p) } else { bad = bad ?? "a BASE record of \(p.count) bytes" }
         case AGENT_EXITED: exitedHandler(c.instance, try parseExited(p))
         case AGENT_DONE:
             if p.count != 16 || u32(p[0..<4]) != AGENT_SOURCE {

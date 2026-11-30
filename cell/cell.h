@@ -57,8 +57,9 @@ uint64_t cell_ticks_per_second(void); /* CNTFRQ_EL0 */
 /* sv installs a Memory object's window with the capability's rights. Repeated
  * maps of one handle return the same address. On success info receives the
  * size and rights. An unavailable mapping returns NULL. */
-int64_t cell_mem_create(uint64_t size);
-void*   cell_mem_map(int64_t handle, struct sys_mem_info* info);
+int64_t     cell_mem_create(uint64_t size);
+void*       cell_mem_map(int64_t handle, struct sys_mem_info* info);
+const void* cell_mem_frozen(int64_t handle, struct sys_mem_info* info);
 
 /* The Display (docs/m4.md 2; cell/window.c), held by the cell that
  * compositor= names, which finds it as the capability in the first message

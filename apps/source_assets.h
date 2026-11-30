@@ -12,7 +12,7 @@ struct fs_message {
     uint8_t             filesystem[16];
     uint64_t            client, number;
     uint8_t             data[256];
-    struct sys_cap_slot memory; /* COPY_IMPORT, absent in source requests */
+    struct sys_cap_slot memory; /* read-only payload for a whole-body CLOSE */
     uint64_t            path[2];
 };
 struct fs_result {
@@ -27,7 +27,6 @@ _Static_assert(sizeof(struct fs_message) == 424, "std.fs.Request fixed prefix");
 _Static_assert(sizeof(struct fs_result) == 176, "std.fs.Reply through descriptor");
 enum {
     FOPEN = 1,
-    FPUT = 3,
     FRECOVER = 7,
     FLOOKUP = 8,
     FCLOSE = 5,
@@ -40,9 +39,10 @@ enum {
     FCOMPLETE_SAVE = 34
 };
 enum { FREAD = 1, FWRITE = 2, FEXCLUSIVE = 4, FSYNC_SAVE = 5, FDISCARD = 2, FMISSING = 1 };
-static int      importing_mirror, recover_asset_pins;
-static int64_t  asset_session, asset_updates;
-static uint64_t retired_asset_session;
+static struct system_assets catalog;
+static int                  importing_mirror, recover_asset_pins;
+static int64_t              asset_session, asset_updates;
+static uint64_t             retired_asset_session;
 struct imported_asset {
     const uint8_t*       path;
     uint32_t             path_len;
@@ -204,10 +204,30 @@ static void retire_asset_session(void) {
         asset_session = 0;
     }
 }
+static int64_t load_resources(const uint8_t binary[32]);
 /* Only init can deliver a replacement session on this private channel. */
 static int asset_event(const struct sys_event* e) {
     if (asset_updates && e->endpoint == (uint64_t)asset_updates) {
-        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof asset_scope && e->ncaps == 1
+        if (e->kind == SYS_EVENT_MESSAGE && e->size == 32 && e->ncaps == 1) {
+            int64_t reply = (int64_t)e->caps[0];
+            uint8_t digest[32];
+            memcpy(digest, e->payload, sizeof digest);
+            cell_msg_recv(asset_updates, 1);
+            int64_t mem = load_resources(digest);
+            int64_t status = mem < 0 ? mem : 0;
+            if (cell_msg_send(
+                    reply,
+                    &status,
+                    sizeof status,
+                    mem < 0 ? NULL : &mem,
+                    mem < 0 ? 0 : 1,
+                    SYS_MSG_NOW)
+                    < 0
+                && mem >= 0)
+                cell_assert(cell_cap_drop(mem) == 0);
+            cell_assert(cell_cap_drop(reply) == 0);
+        } else if (
+            e->kind == SYS_EVENT_MESSAGE && e->size == sizeof asset_scope && e->ncaps == 1
             && !memcmp(e->payload, &asset_scope, sizeof asset_scope))
         {
             retire_asset_session();
@@ -247,7 +267,8 @@ static int ensure_asset_session(void) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
                 break;
-            if (e->endpoint != (uint64_t)asset_updates)
+            if (e->endpoint != (uint64_t)asset_updates
+                || (e->kind == SYS_EVENT_MESSAGE && e->size != sizeof asset_scope))
                 continue;
             asset_event(e);
             cell_event_remove(i);
@@ -256,7 +277,7 @@ static int ensure_asset_session(void) {
     }
     return 0;
 }
-static int fs_send(struct fs_message* q, const char* name, uint32_t len) {
+static int fs_send(struct fs_message* q, const char* name, uint32_t len, int64_t* gift) {
     struct {
         struct fs_message q;
         uint8_t           tail[2048];
@@ -277,18 +298,24 @@ static int fs_send(struct fs_message* q, const char* name, uint32_t len) {
     uint64_t until = build_now() + 10 * UINT64_C(1000000000);
     int64_t  sent;
     do {
-        sent = cell_msg_send(asset_session, &wire, size, NULL, 0, SYS_MSG_NOW);
+        sent = cell_msg_send(asset_session, &wire, size, gift, gift ? 1 : 0, SYS_MSG_NOW);
     } while (sent == SYS_E_FULL && build_now() < until);
+    if (!sent && gift)
+        *gift = 0;
     return sent == 0;
 }
-static int fs_call(
-    struct fs_message* q, const char* path, struct fs_result* result, int64_t* memory) {
+static int fs_exchange(
+    struct fs_message* q,
+    const char*        path,
+    struct fs_result*  result,
+    int64_t*           memory,
+    int64_t*           gift) {
     if (!asset_session)
         return 0;
     uint32_t len = path ? (uint32_t)strlen(path) : 0;
     if (len > 2048) {
         struct fs_message prefix = { .op = FPREFIX };
-        if (!fs_send(&prefix, path, 2048)) {
+        if (!fs_send(&prefix, path, 2048, NULL)) {
             retire_asset_session();
             return 0;
         }
@@ -296,7 +323,7 @@ static int fs_call(
         len -= 2048;
     }
     cell_msg_recv(asset_session, 1);
-    if (!fs_send(q, path, len)) {
+    if (!fs_send(q, path, len, gift)) {
         retire_asset_session();
         return 0;
     }
@@ -334,6 +361,10 @@ static int fs_call(
     retire_asset_session();
     return 0;
 }
+static int fs_call(
+    struct fs_message* q, const char* path, struct fs_result* result, int64_t* memory) {
+    return fs_exchange(q, path, result, memory, NULL);
+}
 static int close_asset(struct fs_token token, int mode, struct fs_result* r) {
     struct fs_message q = { .op = FCLOSE, .file = token, .mode = mode };
     return asset_session && fs_call(&q, NULL, r, NULL) && !r->status;
@@ -360,24 +391,41 @@ static int write_asset(
         close_asset(writer, FDISCARD, &r);
         return 0;
     }
-    for (uint32_t off = 0; off < size;) {
-        struct fs_message q = { .op = FPUT, .file = writer, .offset = off };
-        q.count = size - off < sizeof q.data ? size - off : sizeof q.data;
-        memcpy(q.data, bytes + off, (size_t)q.count);
-        if (!fs_call(&q, NULL, &r, NULL) || r.status) {
-            close_asset(writer, FDISCARD, &r);
-            return 0;
-        }
-        off += (uint32_t)q.count;
-    }
     struct fs_message close = {
         .op = FCLOSE,
         .file = writer,
         .mode = FSYNC_SAVE,
         .client = get64(request),
-        .number = get64(request + 8)
+        .number = get64(request + 8),
+        .count = size
     };
-    return fs_call(&close, NULL, &r, NULL) ? !r.status : -1;
+    int64_t gift = 0;
+    if (size) {
+        uint64_t pages = ((uint64_t)size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1);
+        int64_t  mem = cell_mem_create(pages);
+        if (mem >= 0) {
+            uint8_t* payload = cell_mem_map(mem, NULL);
+            if (payload) {
+                memcpy(payload, bytes, size);
+                gift = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+            }
+            cell_assert(cell_cap_drop(mem) == 0);
+        }
+        if (gift <= 0) {
+            close_asset(writer, FDISCARD, &r);
+            return 0;
+        }
+        close.memory.tag = 1;
+    }
+    int replied = fs_exchange(&close, NULL, &r, NULL, gift ? &gift : NULL);
+    if (gift > 0)
+        cell_assert(cell_cap_drop(gift) == 0);
+    if (!replied)
+        return -1; /* recover by request ID before another close */
+    if (!r.status)
+        return 1;
+    close_asset(writer, FDISCARD, &r);
+    return 0;
 }
 static int retain_file(const char* name, const char* path, struct asset_binding* binding) {
     struct fs_message open = { .op = FOPEN, .mode = FREAD };
@@ -429,11 +477,174 @@ static int bind_file(
             asset->binding.bound = 1;
         }
         *binding = asset->binding;
+        if (!asset_scope && system_asset(&catalog, asset->size, binding->digest))
+            return 1; /* stock bytes need no working-file close */
         graph.stage_assets = stage_save;
         return 1;
     }
     return 0;
 }
+/* Private bindings are attached to the exact SDK or in-instance binary.
+ * The public image contains only raw identities. The retained file proof
+ * remains scoped to this instance's filesystem and working tree. */
+struct resource_record {
+    struct sys_asset_slot slot;
+    uint8_t               path[32];
+};
+static int bind_binary(struct checker* ck, const uint8_t binary[32], const uint8_t expected[32]) {
+    uint32_t defs[RESOURCES_MAX], count = asset_slots(ck, defs);
+    if (!count)
+        return zero(expected, 32);
+    static struct resource_record records[RESOURCES_MAX];
+    struct sha256                 hash;
+    sha256_init(&hash);
+    for (uint32_t i = 0; i < count; i++) {
+        const struct node*          n = &ck->u->nodes[ck->defs[defs[i]].node];
+        const struct asset_binding* asset = &ck->u->assets[n->b];
+        char                        path[ASSET_PATH_MAX + 1];
+        if (!asset->bound || !asset_path(ck->u, n, path))
+            return 0;
+        records[i].slot.size = asset->length;
+        memcpy(records[i].slot.digest, asset->digest, 32);
+        sha256(path, strlen(path), records[i].path);
+        sha256_update(&hash, &records[i].slot, sizeof records[i].slot);
+    }
+    struct sys_asset_footer footer = { .magic = SYS_ASSET_MAGIC, .count = count };
+    if (!asset_binding_hash(ck, defs, count, footer.binding))
+        return 0;
+    uint8_t digest[32];
+    sha256_update(&hash, &footer, sizeof footer);
+    sha256_final(&hash, digest);
+    if (memcmp(digest, expected, 32)) {
+        out_put(
+            graph.err, "source: executable resource manifest differs from the checked program\n");
+        return 0;
+    }
+    uint8_t key[33] = { 'L' };
+    memcpy(key + 1, binary, 32);
+    uint32_t       bytes = count * sizeof *records;
+    const uint8_t* old;
+    int64_t        n = kv_get(graph.s, graph.r1, key, sizeof key, &old);
+    if (n >= 0)
+        return (uint64_t)n == bytes && !memcmp(old, records, bytes);
+    if (n != KV_E_NOTFOUND)
+        return 0;
+    int64_t w = kv_begin_write(graph.s, 1);
+    if (w < 0)
+        return 0;
+    if (kv_put(graph.s, w, key, sizeof key, (const uint8_t*)records, bytes) < 0) {
+        kv_abort(graph.s, w);
+        return 0;
+    }
+    if (kv_commit(graph.s, w) < 0)
+        return 0;
+    graph.changed = 1;
+    return 1;
+}
+static int sdk_bind_binary(struct graph* g, const struct source_request* q) {
+    uint8_t expected[32];
+    uint8_t tree[32];
+    if (!graph_unhex(q->where, tree) || !graph_unhex(q->other, expected))
+        return 2;
+    int status = graph_begin(g) ? graph_tree_read(g, tree, 1) : 2;
+    if (!status)
+        status = run_program(g->ck, g->passes, q->name, 1, NULL);
+    if (!status && !bind_binary(g->ck, q->base, expected))
+        status = 2;
+    return graph_end(g, status);
+}
+
+static const uint8_t* retained_bytes(const struct resource_record* asset, int64_t* handle) {
+    const uint8_t* public = system_asset(&catalog, asset->slot.size, asset->slot.digest);
+    if (public)
+        return public;
+    struct fs_message grant = { .op = FGRANT_INFO };
+    struct fs_result  r;
+    if (!ensure_asset_session() || !fs_call(&grant, NULL, &r, NULL) || r.status
+        || r.id != asset_scope)
+        return NULL;
+    struct provenance p;
+    provenance_key(p.key, r.filesystem, asset->path, asset->slot.digest, asset->slot.size);
+    int64_t reader = kv_begin_read(graph.s, 1);
+    if (reader < 0)
+        return NULL;
+    const uint8_t* record;
+    int64_t        n = kv_get(graph.s, reader, p.key, sizeof p.key, &record);
+    if (n == sizeof p.value)
+        memcpy(p.value, record, sizeof p.value);
+    kv_end_read(graph.s, reader);
+    if (n != sizeof p.value)
+        return NULL;
+    struct fs_message q = { .op = FMAP_PIN, .offset = (int64_t)get64(p.value) };
+    memcpy(q.filesystem, r.filesystem, 16);
+    memcpy(q.data, p.value + 8, 32);
+    int64_t mem = 0;
+    if (!fs_call(&q, NULL, &r, &mem) || r.status || !mem)
+        return NULL;
+    struct sys_mem_info info;
+    const uint8_t*      bytes = cell_mem_map(mem, &info);
+    uint8_t             digest[32];
+    if (bytes && !(info.rights & SYS_RIGHT_WRITE) && asset->slot.size <= info.size) {
+        sha256(bytes, asset->slot.size, digest);
+        if (!memcmp(digest, asset->slot.digest, 32)) {
+            *handle = mem;
+            return bytes;
+        }
+    }
+    cell_assert(cell_cap_drop(mem) == 0);
+    return NULL;
+}
+
+/* Gather only the authorized slots. The child receives a single immutable
+ * mapping, with no filesystem channel and no unrelated bytes. */
+static int64_t load_resources(const uint8_t binary[32]) {
+    uint8_t key[33] = { 'L' };
+    memcpy(key + 1, binary, 32);
+    int64_t reader = kv_begin_read(graph.s, 1);
+    if (reader < 0)
+        return SYS_E_BUSY;
+    const uint8_t*                value;
+    static struct resource_record slots[RESOURCES_MAX];
+    int64_t                       n = kv_get(graph.s, reader, key, sizeof key, &value);
+    int valid = n > 0 && (uint64_t)n <= sizeof slots && n % sizeof *slots == 0;
+    if (valid)
+        memcpy(slots, value, (size_t)n);
+    kv_end_read(graph.s, reader);
+    if (!valid)
+        return SYS_E_RIGHTS;
+    uint32_t count = (uint32_t)n / sizeof *slots;
+    uint64_t size = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        if (slots[i].slot.size > SYS_MEMORY_SIZE_MAX - size)
+            return SYS_E_BOUNDS;
+        size += slots[i].slot.size;
+    }
+    int64_t mem = cell_mem_create(
+        size ? (size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1) : SYS_PAGE_SIZE);
+    if (mem < 0)
+        return mem;
+    uint8_t* dst = cell_mem_map(mem, NULL);
+    int64_t  result = SYS_E_FULL;
+    if (dst) {
+        uint64_t off = 0;
+        uint32_t i = 0;
+        for (; i < count; i++) {
+            int64_t        pin = 0;
+            const uint8_t* bytes = retained_bytes(&slots[i], &pin);
+            if (!bytes)
+                break;
+            memcpy(dst + off, bytes, slots[i].slot.size);
+            off += slots[i].slot.size;
+            if (pin)
+                cell_assert(cell_cap_drop(pin) == 0);
+        }
+        result =
+            i == count ? cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE) : SYS_E_RIGHTS;
+    }
+    cell_assert(cell_cap_drop(mem) == 0);
+    return result;
+}
+
 static int export_assets(void) {
     struct unit* u = &graph.u;
     uint32_t     done[RESOURCES_MAX], count = 0;
@@ -458,41 +669,16 @@ static int export_assets(void) {
         if (i < count)
             continue;
         done[count++] = graph.ck->defs[d].node;
-        /* The physical grant identifies the namespace even when its current
-         * root carries an alias. Retained reads use the original proof. */
-        struct fs_message grant = { .op = FGRANT_INFO };
-        struct fs_result  r;
-        if (!ensure_asset_session() || !fs_call(&grant, NULL, &r, NULL) || r.status
-            || r.id != asset_scope)
+        struct resource_record asset = { .slot.size = b->length };
+        memcpy(asset.slot.digest, b->digest, 32);
+        sha256(path, strlen(path), asset.path);
+        int64_t        mem = 0;
+        const uint8_t* bytes = retained_bytes(&asset, &mem);
+        if (!bytes)
             return 0;
-        struct provenance p;
-        path_provenance(p.key, r.filesystem, path, b);
-        const uint8_t* record = NULL;
-        int64_t        reader = kv_begin_read(graph.s, 1);
-        if (reader < 0)
-            return 0;
-        int64_t nbytes = kv_get(graph.s, reader, p.key, sizeof p.key, &record);
-        if (nbytes == sizeof p.value)
-            memcpy(p.value, record, sizeof p.value);
-        kv_end_read(graph.s, reader);
-        if (nbytes != sizeof p.value)
-            return 0;
-        struct fs_message q = { .op = FMAP_PIN, .offset = (int64_t)get64(p.value) };
-        memcpy(q.filesystem, r.filesystem, 16);
-        memcpy(q.data, p.value + 8, 32);
-        int64_t mem = 0;
-        if (!b->bound || b->length > UINT32_MAX || !fs_call(&q, NULL, &r, &mem) || r.status || !mem)
-            return 0;
-        struct sys_mem_info info;
-        const uint8_t*      bytes = cell_mem_map(mem, &info);
-        uint8_t             digest[32];
-        int ok = bytes && info.size >= b->length && !(info.rights & SYS_RIGHT_WRITE);
-        if (ok) {
-            sha256(bytes, b->length, digest);
-            ok = !memcmp(digest, b->digest, 32)
+        int ok = b->length <= UINT32_MAX
               && !export_file(&graph, path, (const char*)bytes, (uint32_t)b->length);
-        }
-        if (cell_cap_drop(mem) < 0)
+        if (mem && cell_cap_drop(mem) < 0)
             fail("drop retained asset mapping");
         if (!ok)
             return 0;

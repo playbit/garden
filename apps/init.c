@@ -42,6 +42,7 @@
 #include <stdbool.h>
 
 #include "cell/cell.h"
+#include "cell/system_assets.h"
 #include "cell/clipboard.h"
 #include "cell/init.h"
 #include "cell/gpu.h"
@@ -94,6 +95,7 @@ struct cell {
 _Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every binary of the line");
 
 static int64_t       boot_cap;
+static uint32_t      pending_program_assets;
 static struct binary binaries[SYS_BOOT_BINARIES_MAX];
 static uint32_t      binary_count;
 static int64_t       binaries_wanted = -1; /* from WORDS */
@@ -392,6 +394,154 @@ static int64_t boot_channel(int64_t* child) {
     return mine;
 }
 
+static void lifecycle(const struct sys_event* e);
+
+/* Each reply endpoint belongs to this one launch. A timeout or service
+ * restart cannot deliver stale bytes to a later start. */
+static int64_t request_assets(const uint8_t binary[32]) {
+    if (!source_asset_updates || fs_restarting.deadline || source_cell == NONE
+        || !cell_of(source_cell) || !cell_of(source_cell)->live)
+        return SYS_E_RIGHTS;
+    int64_t mine, reply;
+    int64_t r = pair_of(1, &mine, &reply);
+    if (r < 0)
+        return r;
+    cell_msg_recv(mine, 1);
+    r = cell_msg_send(source_asset_updates, binary, 32, &reply, 1, SYS_MSG_NOW);
+    if (r < 0) {
+        drop(reply);
+        drop(mine);
+        return r;
+    }
+    uint64_t deadline = cell_ticks() + 10 * cell_ticks_per_second();
+    while (cell_ticks() < deadline) {
+        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+            const struct sys_event* e = cell_event_peek(i);
+            if (!e)
+                break;
+            if (e->endpoint != (uint64_t)mine) {
+                /* Gateway waits for one reply at a time. Leave its pending request
+                 * for the outer loop. Drain exits and credits so source can reply. */
+                if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests)
+                    continue;
+                lifecycle(e);
+                cell_event_remove(i);
+                cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
+                if (fs_restarting.deadline || source_cell == NONE) {
+                    drop(mine);
+                    return SYS_E_CLOSED;
+                }
+                break;
+            }
+            int64_t status = SYS_E_CLOSED;
+            if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status)
+                memcpy(&status, e->payload, sizeof status);
+            if (status == 0 && e->ncaps == 1)
+                r = (int64_t)e->caps[0];
+            else {
+                for (uint32_t j = 0; j < e->ncaps; j++)
+                    drop((int64_t)e->caps[j]);
+                r = status < 0 ? status : SYS_E_INVALID;
+            }
+            cell_event_remove(i);
+            drop(mine);
+            return r;
+        }
+    }
+    drop(mine);
+    return SYS_E_BUSY;
+}
+
+static struct system_assets catalog;
+static int64_t              system_catalog, catalog_size;
+
+/* Public boot files may start before source and its filesystem. Give the
+ * child precisely the slots it needs, in the executable's order. */
+static int64_t public_assets(const struct cell_asset_manifest* m) {
+    const uint8_t*        parts[SYS_ASSETS_MAX];
+    struct sys_asset_slot slots[SYS_ASSETS_MAX];
+    memcpy(slots, m->slots, m->count * sizeof *slots);
+    for (uint32_t i = 0; i < m->count; i++) {
+        parts[i] = system_asset(&catalog, slots[i].size, slots[i].digest);
+        if (!parts[i])
+            return SYS_E_RIGHTS;
+    }
+    uint64_t size = m->bytes ? m->bytes : 1;
+    int64_t  mem = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1));
+    if (mem < 0)
+        return mem;
+    uint8_t* dst = cell_mem_map(mem, NULL);
+    int64_t  grant = SYS_E_FULL;
+    if (dst) {
+        for (uint32_t i = 0; i < m->count; i++) {
+            memcpy(dst, parts[i], slots[i].size);
+            dst += slots[i].size;
+        }
+        grant = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    }
+    drop(mem);
+    return grant;
+}
+
+static int64_t binary_assets(int64_t mem, uint64_t size) {
+    struct sys_mem_info        info;
+    const uint8_t*             image = cell_mem_map(mem, &info);
+    struct cell_asset_manifest m;
+    if (!image || size > info.size || !cell_assets(image, size, &m))
+        return SYS_E_INVALID;
+    if (!m.count)
+        return 0;
+    int64_t stock = public_assets(&m);
+    if (stock != SYS_E_RIGHTS)
+        return stock;
+    uint8_t hash[32];
+    sha256(image, size, hash);
+    int64_t grant = request_assets(hash);
+    if (grant < 0)
+        return grant;
+    const uint8_t* bytes = cell_mem_frozen(grant, &info);
+    uint64_t       total = m.bytes ? m.bytes : 1;
+    if (bytes && info.size == ((total + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1))) {
+        uint64_t off = 0;
+        uint32_t i = 0;
+        for (; i < m.count; i++) {
+            struct sys_asset_slot slot;
+            memcpy(&slot, m.slots + i * sizeof slot, sizeof slot);
+            sha256(bytes + off, slot.size, hash);
+            if (memcmp(hash, slot.digest, sizeof hash))
+                break;
+            off += slot.size;
+        }
+        if (i == m.count)
+            return grant;
+    }
+    drop(grant);
+    return SYS_E_INVALID;
+}
+
+/* Preload the explicit named-program catalog from the same private
+ * bindings as direct starts. Retry missing pins on a subsequent start;
+ * unrelated programs can still run. */
+static void catalog_assets(void) {
+    for (uint32_t i = 0; i < SYS_BOOT_PROGRAMS_MAX; i++) {
+        if (!(pending_program_assets & (1u << i)))
+            continue;
+        uint64_t size = 0;
+        int64_t  mem = hcall(SYS_OP_PROGRAM_ASSETS, (uint64_t)system_, i, 0, (uint64_t)&size, 0, 0);
+        if (mem < 0)
+            continue;
+        int64_t grant = binary_assets(mem, size);
+        drop(mem);
+        if (grant > 0) {
+            int64_t r = hcall(
+                SYS_OP_PROGRAM_ASSETS, (uint64_t)system_, i, (uint64_t)grant, 0, 0, 0);
+            drop(grant);
+            if (!r)
+                pending_program_assets &= ~(1u << i);
+        }
+    }
+}
+
 /* CELL_START of a binary in slot (or SYS_CELL_ANY), boot and sync moved
  * on success, its slot's share of RAM ram_share bytes or 0 for the
  * default: the index and *inc the cell's incarnation, or sv's error. */
@@ -415,7 +565,17 @@ static int64_t cell_start(
     a.slot = slot;
     a.ram_share = ram_share;
     memcpy(a.name, name, length(name, sizeof a.name - 1));
-    int64_t r = hcall(SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, 0, 0, 0, 0);
+    if (pending_program_assets)
+        catalog_assets();
+    int64_t assets = binary_assets(mem, size);
+    if (assets < 0) {
+        SAY("init: required executable resources unavailable\n");
+        return assets;
+    }
+    int64_t r = hcall(
+        SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, (uint64_t)assets, 0, 0, 0);
+    if (assets)
+        drop(assets);
     *inc = (uint32_t)a.incarnation;
     return r;
 }
@@ -552,6 +712,13 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
                 fail("sourceassets= needs a positive working-tree File ID");
             return;
         }
+        case SYS_BOOT_SYSTEM_ASSETS:
+            if (system_catalog || e->ncaps != 1 || m->code <= 0
+                || !system_assets_open(&catalog, cap, (uint64_t)m->code))
+                fail("invalid public resource catalog");
+            system_catalog = cap;
+            catalog_size = m->code;
+            return;
         case SYS_BOOT_FS_PAYLOAD:
             if (cap || fs_pinned || length(m->path, sizeof m->path) != 64)
                 fail("fspayload=: expected descriptor ID");
@@ -593,6 +760,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             binaries_wanted = m->code;
             root_boot = (m->flags & SYS_BOOT_WORDS_ROOT) != 0;
             root_slot = m->cell;
+            pending_program_assets = m->flags >> SYS_BOOT_PROGRAM_SHIFT;
             if (root_boot && (root_slot >= SYS_BOOT_SLOTS || binaries_wanted != 0 || words[0] != 0))
             {
                 fail("a WORDS message of a root");
@@ -947,6 +1115,12 @@ static void start_source(void) {
             || cell_msg_send(source_end, &m, sizeof m, caps, 2, 0) < 0)
             fail("source asset grant");
         source_asset_session = 0;
+    }
+    if (system_catalog) {
+        struct sys_boot_message m = { .kind = SYS_BOOT_SYSTEM_ASSETS, .code = catalog_size };
+        int64_t cap = cell_cap_clone(system_catalog, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+        if (cap < 0 || cell_msg_send(source_end, &m, sizeof m, &cap, 1, 0) < 0)
+            fail("source public resource catalog");
     }
     if (build_port) {
         /* Direct boots and root_binaries both start from this private Memory.
@@ -3347,7 +3521,6 @@ static void exited(const struct sys_boot_message* m) {
     if (replace_fs) {
         fs_restarting.previous = previous_fs;
         fs_restarting.deadline = cell_ticks() + 5 * cell_ticks_per_second();
-        restore_fs();
     }
 }
 
@@ -3521,6 +3694,7 @@ static void request(const struct sys_event* e) {
             drop((int64_t)e->caps[i]);
         }
     }
+    cell_event_done();
     uint8_t hash[SHA256_SIZE];
     memset(hash, 0, sizeof hash);
     int64_t result = SYS_E_INVALID;
@@ -3590,6 +3764,70 @@ static void request(const struct sys_event* e) {
     }
 }
 
+static void lifecycle(const struct sys_event* e) {
+    if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
+        struct sys_boot_message m;
+        boot_message(e, &m);
+        if (m.kind != SYS_BOOT_EXITED) {
+            fail("a boot message after boot that is not EXITED");
+        }
+        exited(&m);
+    } else if (
+        e->kind == SYS_EVENT_MESSAGE && source_asset_updates
+        && e->endpoint == (uint64_t)source_asset_updates)
+    {
+        for (uint32_t i = 0; i < e->ncaps; i++)
+            drop((int64_t)e->caps[i]);
+        if (!e->size && !e->ncaps && fs != NONE && !fs_restarting.deadline)
+            renew_source_assets();
+    } else if (
+        e->kind == SYS_EVENT_MESSAGE && clipboard_admin != 0
+        && e->endpoint == (uint64_t)clipboard_admin)
+    {
+        /* The private service returns a slot only after the reader and
+         * its channels have retired. Foreign attachments confer nothing. */
+        for (uint32_t i = 0; i < e->ncaps; i++)
+            drop((int64_t)e->caps[i]);
+        struct clipboard_grants g;
+        if (!e->ncaps && e->size == sizeof g) {
+            memcpy(&g, e->payload, sizeof g);
+            if (g.slot > 0 && g.slot < CLIPBOARD_PEERS_MAX && !g.device.tag && !g.tx.tag
+                && !g.rx.tag)
+                clipboard_busy[g.slot] = 0;
+        }
+    } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)display && display_away) {
+        display_away = 0;
+        SAY("init: Display loan returned on handle ");
+        put_u64((uint64_t)display);
+        SAY("\n");
+    } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)tree && tree_away) {
+        tree_away = 0;
+    } else if (e->kind == SYS_EVENT_MESSAGE) {
+        /* Only the current compositor's exact, empty boot record acknowledges a frame.
+         * It is an ordinary cell: even a malformed reply may carry live handles. */
+        static const struct sys_boot_message ready = { 0 };
+        if (awaiting_frame && e->endpoint == (uint64_t)to_display && !e->ncaps
+            && e->size == sizeof ready && memcmp(e->payload, &ready, sizeof ready) == 0)
+        {
+            SAY("init: replacement compositor presented its first frame\n");
+            awaiting_frame = 0;
+        }
+        for (uint32_t i = 0; i < e->ncaps; i++)
+            drop((int64_t)e->caps[i]);
+    } else {
+        switch (e->kind) {
+            case SYS_EVENT_INPUT:
+            case SYS_EVENT_COMMITTED: break;
+            /* A received Cell can put a notice behind its attachment on the
+             * CQ. Init tracks its children through EXITED from sv; a notice
+             * for a handle it discarded needs no action. */
+            case SYS_EVENT_STARTED:
+            case SYS_EVENT_ENDED:   break;
+            default:                fail("an event init does not expect");
+        }
+    }
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     boot_cap = (int64_t)boot->boot_cap;
     if (boot_cap == 0) {
@@ -3620,74 +3858,12 @@ void cell_main(const struct sys_boot_info* boot) {
             restore_desktop();
             continue;
         }
-        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
-            struct sys_boot_message m;
-            boot_message(e, &m);
-            if (m.kind != SYS_BOOT_EXITED) {
-                fail("a boot message after boot that is not EXITED");
-            }
-            exited(&m);
-        } else if (
-            e->kind == SYS_EVENT_MESSAGE && source_asset_updates
-            && e->endpoint == (uint64_t)source_asset_updates)
-        {
-            for (uint32_t i = 0; i < e->ncaps; i++)
-                drop((int64_t)e->caps[i]);
-            if (!e->size && !e->ncaps && fs != NONE && !fs_restarting.deadline)
-                renew_source_assets();
-        } else if (
-            e->kind == SYS_EVENT_MESSAGE && clipboard_admin != 0
-            && e->endpoint == (uint64_t)clipboard_admin)
-        {
-            /* The private service returns a slot only after the reader and
-             * its channels have retired. Foreign attachments confer nothing. */
-            for (uint32_t i = 0; i < e->ncaps; i++)
-                drop((int64_t)e->caps[i]);
-            struct clipboard_grants g;
-            if (!e->ncaps && e->size == sizeof g) {
-                memcpy(&g, e->payload, sizeof g);
-                if (g.slot > 0 && g.slot < CLIPBOARD_PEERS_MAX && !g.device.tag && !g.tx.tag
-                    && !g.rx.tag)
-                    clipboard_busy[g.slot] = 0;
-            }
-        } else if (
-            e->kind == SYS_EVENT_MESSAGE && requests != 0 && e->endpoint == (uint64_t)requests)
-        {
-            request(e);
-        } else if (
-            e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)display && display_away)
-        {
-            display_away = 0;
-            SAY("init: Display loan returned on handle ");
-            put_u64((uint64_t)display);
-            SAY("\n");
-        } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)tree && tree_away) {
-            tree_away = 0;
-        } else if (e->kind == SYS_EVENT_MESSAGE) {
-            /* Only the current compositor's exact, empty boot record acknowledges a frame.
-             * It is an ordinary cell: even a malformed reply may carry live handles. */
-            static const struct sys_boot_message ready = { 0 };
-            if (awaiting_frame && e->endpoint == (uint64_t)to_display && !e->ncaps
-                && e->size == sizeof ready && memcmp(e->payload, &ready, sizeof ready) == 0)
-            {
-                SAY("init: replacement compositor presented its first frame\n");
-                awaiting_frame = 0;
-            }
-            for (uint32_t i = 0; i < e->ncaps; i++)
-                drop((int64_t)e->caps[i]);
+        if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
+            request(e); /* releases the request before a start waits for source */
         } else {
-            switch (e->kind) {
-                case SYS_EVENT_INPUT:
-                case SYS_EVENT_COMMITTED: break;
-                /* A received Cell can put a notice behind its attachment on the
-                 * CQ. Init tracks its children through EXITED from sv; a notice
-                 * for a handle it discarded needs no action. */
-                case SYS_EVENT_STARTED:
-                case SYS_EVENT_ENDED:   break;
-                default:                fail("an event init does not expect");
-            }
+            lifecycle(e);
+            cell_event_done();
         }
-        cell_event_done();
         restore_fs();
         restore_desktop();
     }

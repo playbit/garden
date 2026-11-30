@@ -72,7 +72,7 @@ func lockMirror(_ dir: String, _ lock: Int32) throws -> Int32 {
 enum SourcePlan {
     case request(SourceRequest)
     case save(SourceRequest)
-    case mirrorImport(dir: String, snapshot: MirrorSnapshot, requestID: String)
+    case mirrorImport(dir: String, snapshot: MirrorSnapshot, requestID: String?)
     case mirrorExport(at: String, dir: String)
 }
 
@@ -135,8 +135,7 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
         let fd = try lockMirror(w[0], O_SHLOCK)
         defer { close(fd) }
         let snapshot = try MirrorSnapshot(w[0], locked: fd)
-        let id = w.count == 2 ? w[1] : snapshot.hasAssets ? UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") : ""
-        return .mirrorImport(dir: w[0], snapshot: snapshot, requestID: id)
+        return .mirrorImport(dir: w[0], snapshot: snapshot, requestID: w.count == 2 ? w[1] : nil)
     case "export" where w.count == 1 || w.count == 2: return .mirrorExport(at: w.count == 2 ? w[0] : "main", dir: w[w.count - 1])
     case "apps" where w.count == 1: return .request(SourceRequest(kind: SOURCE_APPS, at: w[0]))
     default: return nil
@@ -201,8 +200,11 @@ let nothingToCommit = "nothing to commit: the session's root is its base's"
 // opened on another. A commit with nothing to commit leaves the directory
 // as it is, and so does a merge session made by a commit whose ref moved
 // on (status 3), which a person resolves with conflicts and the writes.
-func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot, requestID: String,
+func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot, requestID explicitID: String?,
                   out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
+    let automatic = explicitID == nil && snapshot.hasAssets
+    let requestID = explicitID ?? (automatic ? UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") : "")
+    let flags: UInt32 = automatic ? SOURCE_AUTO_ID : 0
     func note(_ s: String) { out(Array(("garden: " + s + "\n").utf8)) }
     // the sessions, a line each: "<name> <ref> <base>[ <other>]" (lang/graph.c, session_print)
     var listing: [UInt8] = []
@@ -217,7 +219,7 @@ func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot, reques
     let text = snapshot.text
     let on = snapshot.base.flatMap { b in b.contains { $0 != 0 } ? b : nil }
     var root: [UInt8] = []
-    var request = SourceRequest(kind: SOURCE_IMPORT, flags: on != nil ? SOURCE_BASE : 0, base: on ?? [], session: "mirror", name: requestID)
+    var request = SourceRequest(kind: SOURCE_IMPORT, flags: flags | (on != nil ? SOURCE_BASE : 0), base: on ?? [], session: "mirror", name: requestID)
     func imported(_ bytes: [UInt8]) { root += bytes; out(bytes) }
     if text.count <= SOURCE_TEXT_MAX {
         request.text = text
@@ -240,7 +242,7 @@ func mirrorImport(_ c: Connection, dir: String, snapshot: MirrorSnapshot, reques
     }
     if status != 0 { return status }
     let hash = String(decoding: root, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    let commit = SourceRequest(kind: SOURCE_COMMIT, flags: SOURCE_IF_ROOT, base: try parseHash(hash),
+    let commit = SourceRequest(kind: SOURCE_COMMIT, flags: flags | SOURCE_IF_ROOT, base: try parseHash(hash),
                                session: "mirror", name: requestID, text: Array("the import of \(dir)".utf8))
     var said: [UInt8] = []
     var committed: [UInt8] = []
@@ -280,7 +282,7 @@ enum ExportContents { case mirror, buildSource, installedProgram }
 // empty, names that begin with "." left alone; then <directory>/.base, the
 // commit, 64 hexadecimal digits and a line feed, zeros for a session on
 // nothing. An export that fails writes nothing.
-func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportContents = .mirror, expected: MirrorSnapshot? = nil,
+func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportContents = .mirror, expected: MirrorSnapshot? = nil, tree: ([UInt8]) -> Void = { _ in },
                   out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     var files: [(path: String, bytes: [UInt8])] = []
     var seen = Set<Data>()
@@ -298,7 +300,10 @@ func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportCont
                                        if !seen.insert(Data(path.utf8)).inserted { again = again ?? path }
                                        files.append((path, Array(bytes)))
                                    },
-                                   base: { commit = $0 })
+                                   base: { record in
+                                       commit = Array(record.prefix(32))
+                                       if contents == .buildSource { tree(Array(record.suffix(32))) }
+                                   })
     if status != 0 { return status }
     if let path = again { throw Failure("the export of \(at) sent \(path) twice, apart") }
     if !pinned && commit == nil { throw Failure("the export of \(at) ended without its BASE") }

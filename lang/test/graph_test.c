@@ -2593,7 +2593,7 @@ static void resource_tree_case(void) {
     sealed_revision++;
     expect(graph_put(&ga, "mirror", "", same, sizeof same - 1, NULL), 0, "partial file rebind");
     expect(
-        graph_export(&ga, "mirror", GRAPH_EXPORT_MIRROR, NULL, NULL, files),
+        graph_export(&ga, "mirror", GRAPH_EXPORT_MIRROR, NULL, NULL, files, NULL),
         2,
         "one file cannot export both revisions");
     sealed_revision--;
@@ -2649,7 +2649,7 @@ static int sized_asset(
     const char*           path,
     struct asset_binding* asset) {
     sealed_asset(ref, session, name, path, asset);
-    asset->length = !strcmp(path, "a7") ? last_asset_bytes : 524200;
+    asset->length = !strcmp(path, "a7") ? last_asset_bytes : 1048500;
     return 1;
 }
 
@@ -2676,24 +2676,24 @@ static void resource_frame_case(void) {
         need(n > 0 && (size_t)n < sizeof text - len, "short declarations fit");
         len += (size_t)n;
     }
-    last_asset_bytes = 520000;
+    last_asset_bytes = 1040000;
     expect(
         graph_put(&ga, "mirror", "pages", text, (uint32_t)len, NULL), 0, "bind short declarations");
     uint64_t gfiles = 0;
     expect(
-        graph_export(&ga, "mirror", GRAPH_EXPORT_MIRROR, count_frame, &gfiles, base),
+        graph_export(&ga, "mirror", GRAPH_EXPORT_MIRROR, count_frame, &gfiles, base, NULL),
         0,
         "measure canonical G files");
-    /* Seven distinct aN frames have six bytes of padding. Size a7 exactly
+    /* Seven distinct aN frames have two bytes of padding. Size a7 exactly
      * to the remaining bytes, including its two-byte name and header. */
-    last_asset_bytes = SOURCE_IMPORT_MAX - gfiles - 7 * (8 + 2 + 524200 + 6) - 8 - 2;
-    need(last_asset_bytes >= 100000 && last_asset_bytes <= 524288, "six-digit staged asset");
+    last_asset_bytes = SOURCE_IMPORT_MAX - gfiles - 7 * (8 + 2 + 1048500 + 2) - 8 - 2;
+    need(last_asset_bytes >= 1000000 && last_asset_bytes < 2000000, "seven-digit staged asset");
     expect(graph_put(&ga, "mirror", "pages", text, (uint32_t)len, NULL), 0, "exact framed limit");
     memcpy(root, ga.last, 32);
     expect(graph_commit(&ga, "mirror", "full mirror", ""), 0, "commit exact framed limit");
     uint64_t checked = 0;
     expect(
-        graph_export(&ga, "main", GRAPH_EXPORT_MIRROR, count_frame, &checked, base),
+        graph_export(&ga, "main", GRAPH_EXPORT_MIRROR, count_frame, &checked, base, NULL),
         0,
         "export exact framed limit");
     need(checked == gfiles, "canonical lengths stay fixed after commit");

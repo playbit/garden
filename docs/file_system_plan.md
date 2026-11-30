@@ -66,7 +66,7 @@ the spec. Settle their byte encodings with the first persistence caller.
 | Local file service and G client (step 2) | Local seal, pin and read work | A G client can publish by close, recover the result of a lost reply and reopen the file after reboot. This owner integrates init, boot grants and the shared file protocol. |
 | Local namespace (step 3) | Scoped lookup, listing, move and observed delete work | Land aliases and indexes with a rebuild check. A separate copy change can now exercise atomic deep and shallow copies and alias remapping. |
 | Source bindings and editor retry | Scoped file lookup and immutable pinning work | Land a reachable shader binding and a canonical digest/length fixture. Follow with conditional bulk rebind and the interrupted-save cases below. Own the source representation and working-tree publication. |
-| Asset slots and launch | The source owner supplies a checked shader and slot manifest fixture | Implement read-only startup slots and run the fixture through the SDK and in-instance paths. This can overlap editor retry. Coordinate init changes with the local service owner. |
+| Asset slots and launch | The source owner supplies a checked shader and slot manifest fixture | Both build paths and cold starts are exercised by the [executable resource test](../tests/resource-launch.py). |
 | Offline namespace integration and peer sync (steps 4–5) | Local grouped edits and the tested resolver both exist | Feed real local publications through the same resolver, then ship two-instance delivery, replay and crash recovery. Compare the complete visible trees and indexes after a partition. |
 | Global blob provider (step 6) | Step 1 fixes the descriptor and verification fixtures | Test signed-in put and fetch from a fresh Garden after the publisher stops. This can overlap namespace, source and sync work. Join the loader work for add-by-hash and offline launch. |
 | Membership and E2EE (step 7) | The epoch/admission policy has been settled, and sync and provider paths work | Reuse the resolver and transfer path. Pass revocation, ciphertext-only relay, cross-domain copy and private-asset sharing cases. |
@@ -233,15 +233,10 @@ mapping work. The local shader can run before global blob hosting.
    gradient shader, checks its slot manifest and exports each revision
    after remount. The fixture also uses `resource` as a local and a field.
    [Mirror contract](source.md#7-the-mirror)
-2. **Build and start.** Emit a bounded, deterministic slot layout for
-   reachable assets. Specify how the verified program binding covers slot
-   order, digest and length on SDK and in-instance builds, binary cache
-   hits, direct start and named spawn. On a build or cache miss never
-   substitute a newer file. At launch resolve every required payload to
-   read-only bytes through `sys.fs` before any G initializer can read a
-   slot. Reject a mismatched manifest or missing grant. Exercise cold
-   boot and service recovery with a bootstrap closure that can start
-   without `fs` serving its own resources.
+2. **Build and start, implemented.** The [launch protocol](file_system.md#g-source-assets-and-resource)
+   binds the compiled binary and its ordered slots. The [guest test](../tests/resource-launch.py)
+   exercises the SDK and in-instance compiler, direct cache hits across revisions,
+   named spawn, missing grants and service recovery.
 3. **Exercise editing.** The local save protocol and the binding, hash and byte
    assertions below run in `tests/source-resource.py`. Rendering both revisions
    is part of the loader acceptance in item 2. Give two differently named files identical WGSL.

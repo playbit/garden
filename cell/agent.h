@@ -173,8 +173,8 @@ struct agent_target {
 #define AGENT_SOURCE_ERR  116 /* bytes it said as what is wrong: diagnostics, refusals */
 #define AGENT_SOURCE_FILE 117 /* an export's file: a struct source_file, the path, the bytes; */
                               /* a file longer than a record holds comes in several, in order */
-#define AGENT_SOURCE_BASE 118 /* an export's 32 bytes: the commit its tree is, zero for a */
-                              /* session on nothing */
+/* Mirror base commit (32 bytes). Build-source exports append the immutable tree (32 bytes). */
+#define AGENT_SOURCE_BASE 118
 
 /* Home's threads, from the home through the gateway. */
 #define AGENT_THREAD         119 /* a struct agent_thread */

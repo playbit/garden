@@ -80,11 +80,12 @@ enum source_ap_op {
 #define SOURCE_PREVIEW   28 /* where: verified local function name, empty on a cache miss */
 #define SOURCE_INSTALLED 29 /* local installed pins: source hash and verified name per line */
 #define SOURCE_BUILD     30 /* where, name: checked flat binary bytes on OUT */
-#define SOURCE_SAVE_FILE 32 /* session, where: request ID, text: selected names then file bytes */
-#define SOURCE_REBIND    33 /* session, where: request ID */
-#define SOURCE_ABANDON   34 /* session, where: request ID */
-#define SOURCE_USERS     35 /* session, where: file or digest, name: declaration or SHA-256 */
-#define SOURCE_SAVES     36 /* session: list pending requests under the live grant */
+#define SOURCE_BIND_BINARY 31 /* SDK: base = exact binary hash, other = compiled manifest hash */
+#define SOURCE_SAVE_FILE   32 /* session, where: request ID, text: selected names then file bytes */
+#define SOURCE_REBIND      33 /* session, where: request ID */
+#define SOURCE_ABANDON     34 /* session, where: request ID */
+#define SOURCE_USERS       35 /* session, where: file or digest, name: declaration or SHA-256 */
+#define SOURCE_SAVES       36 /* session: list pending requests under the live grant */
 #define SOURCE_SAVE_INTENT 37 /* prepare selection before the editor sends its own fs close */
 #define SOURCE_BINDING     38 /* session, name: local FileRef, descriptor ID, digest and length */
 #define SOURCE_KINDS       38
@@ -104,6 +105,8 @@ enum source_ap_op {
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its file bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT: root in base, optional import ID in name */
+#define SOURCE_AUTO_ID \
+    0x40 /* IMPORT/COMMIT: generated mirror ID; public-only boot needs no FS receipt */
 #define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: SDK build requests only the G source files */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),

@@ -1380,6 +1380,7 @@ Root 1, a plain map:
 | key | value |
 |---|---|
 | `A`, grant root File ID (8 bytes), filesystem ID (16), SHA-256 of logical path (32), raw SHA-256 (32), byte length (8) | selected File ID (8) and immutable descriptor ID (32). Integers are little-endian. The local mirror session publishes this row with its working-tree update. |
+| `L` and the 32-byte executable SHA-256 | 1–128 consecutive 72-byte records in the executable's slot order. Each record holds a little-endian 64-bit byte length, the 32-byte raw SHA-256 and SHA-256 of the logical UTF-8 path. Local builds create the record once and can repeat only the same binding. A missing or malformed row refuses private resource lookup. |
 | `D`, SHA-256 of the fully qualified declaration name, path hash, raw digest, byte length, grant root and filesystem ID (widths as above) | the selected File ID and descriptor ID. This working-tree proof distinguishes declarations that use identical public bytes at a reused path. A declaration move transfers its proofs with the working tree, including when the grant is offline. An older declaration can use its existing `A` proof. |
 | `V` | private working-tree proof generation, a little-endian u64. It advances with proof writes and abort restoration. The absent initial value is zero. |
 | `U` and the same suffix as a `D` key | the original 40-byte proof, or zero bytes for absence, on the session's first change to that key. Commit drops the undo rows. A change to private proofs alone checkpoints them and returns the existing public commit. Abort restores the proofs with the session deletion. |
@@ -1408,7 +1409,11 @@ for an unchanged import. A replay never commits the tree again.
 Each row holds a NUL-padded 592-byte declaration name, its prior 32-byte
 source identity (zero for absent), its 16-byte close ID, its 24-byte expected
 filesystem revision, and the prior and proposed proofs. Each proof is a 97-byte `A` key
-followed by its 40-byte value. A prior non-resource has a zero proof.
+followed by its 40-byte value. An absent declaration or a prior non-resource
+has an all-zero prior proof. For a stock resource, source uses the scoped
+declaration proof, then the scoped path proof if the first is absent. If
+both are absent, it records an all-zero proof and keeps the prior public
+source identity.
 For a birth the proposed File ID is zero until receipt recovery. These
 fixed-width byte fields have no inter-field padding. Source verifies the
 receipt and writes the actual ID and descriptor into the declaration's

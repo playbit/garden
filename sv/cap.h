@@ -180,8 +180,9 @@ struct object {
     bool     started;
     bool     ended;
     bool     tell;
-    /* Space: the capabilities with WRITE on it, in every table and in
-     * transit inside messages, as holds counts them: a start of a program
+    /* Memory and Space: the capabilities with WRITE on the object, in every table and in
+     * transit inside messages, as holds counts them. A frozen Memory mapping
+     * requires zero writers. A start of a program
      * whose store has one writer is refused while a live cell's is among
      * them (cell/sys.h, SYS_BINARY_ONE_WRITER; sv/space.c,
      * space_has_writer). Here, in the padding before code, so that the

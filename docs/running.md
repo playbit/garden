@@ -263,7 +263,7 @@ reader's namespace limit. On a case-insensitive host, existing G filenames
 and namespace directories must match the requested spelling. For example,
 `shaders/day.wgsl` is a valid mirror path.
 A successful export installs the resource leaf with its declared spelling.
-The 4 MiB import limit includes the canonical G source with its bound
+The 8 MiB import limit includes the canonical G source with its bound
 resource declarations, each distinct raw file, and their framed paths.
 The source cell checks this size against the staged bytes before it creates
 or replaces any file in the Garden working tree.
@@ -280,7 +280,8 @@ _build/garden src export <commit> <directory>
 ```
 
 The slot listing shows slot number, full definition name, raw SHA-256 and
-byte length. Launch-time slots are the next resource integration step.
+byte length. Run `python3 tests/resource-launch.py` to exercise launches
+from the SDK, in-instance compiler and binary cache with the full Noto font.
 
 ### Share a program between two Gardens
 
@@ -403,7 +404,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `pingpong`, `cogrow`. Run `ask` with `answer`. `panic`, `closed`, `stacksout` and `startfail` have expected faults in their headers. |
 | Coroutine stack reuse and quota | `cocache` measures repeated workers, `coshare` checks a sibling's quota, and `cotail` parks a small worker between two large invocations. |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`, `snaproots`. The C test `spawnbinding` exercises the snapshot Space and supervisor refusals. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
-| G program spawn | Build `tests.progreader.main` and `tests.progspawn.main` separately with `tools/build-app.sh`. Run `./run.sh incognito=1 prog=_build/tests/progreader.g.bin _build/tests/progspawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
+| G program spawn | Build `tests.progreader.main` and `tests.progspawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has resource slots, init enrolls its public resources. Resource-free runs keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/progreader.g.bin _build/tests/progspawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`, `gpugradient`. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
 
 To check pointer coordinates across a scale change, replay a stationary
@@ -719,7 +720,9 @@ list iterators, 4,096 lifetime File IDs including the root and 1,024 publication
 per filesystem. Each successful publishing close, move or delete consumes one
 publication, including a default-mode move to the same binding. A retry that
 returns its saved receipt uses the original publication. Each writer has a
-512 KiB limit. Reads and writes transfer at most 256 bytes per request and
+512 KiB random-access staging limit. A writer with an empty body can also
+publish an entire read-only Memory slice with `CLOSE` and its byte count, up
+to the blob store capacity. Incremental reads and writes transfer at most 256 bytes per request and
 return a count. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
 and pass its revision at open. A competing publication makes close return
