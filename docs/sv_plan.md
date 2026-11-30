@@ -442,6 +442,16 @@ store, when used, belongs to that heap. Check these owners on hits too. A reques
 namespace binding is still a separate snapshot-only capability.
 [Spawn and program authority](mailbox.md#6-spawn-and-the-cell-object)
 
+A starter may supply a store made by `SPACE_CREATE` before a commit
+has given it birth. `CELL_START` moves the grant and leaves that record
+NEW. A named spawn needs the store to own a durable table. An unnamed
+`SPAWN_PROG` needs it to own the program heap. If a spawn would create
+one of those spaces under a supplied store that is still NEW, return
+`SYS_E_INVALID` before creating a record or consuming a handle. The
+cell can commit the store under the usual owner rule and retry. An
+unnamed same-binary worker can use the admitted pair throughout.
+[Store births and owners](store.md#object-0-the-records)
+
 **What leaves `sv`.** The label policy for `CELL_START` moves into
 `apps/init.c:cell_start`. The call path in `sv_cell_start` loses
 `derived_id`, `boot_space_id`, `boot_space_find`, `boot_store_find`,
@@ -495,6 +505,7 @@ the bare recipes. Use a disk populated on the old build for the reboot.
 |---|---|
 | `tests/spawn`, `tests/header`, `tests/share`, `tests/refuse`, `tests/cells` | Keep first-message moves, lifecycle, shared heap, slot/share limits and retry after host refusal. Exercise the parent through `first=` as well. |
 | `tests/owner` | Its three boots retain child ids, bytes, retirement and wrong-owner refusal. Keep the two-binary stranger test. Add a test init that separates the label from the grants, checks aliased and under-righted handles and retries with all four handles intact. Its delegate with System WRITE must be refused a root lookup. |
+| `tests/owner`, `tests/proggrant` through the test init | Start with an uncommitted cell-created store. Check that it stays NEW and an unnamed same-binary worker can use it. Try a named spawn and an unnamed program spawn with fresh ids. Both return INVALID, both ids remain absent, and the caller retains its attachments. Commit the store, retry both with the same handles, and reopen the table and program heap through that store after reboot. |
 | `tests/owner` on a pre-B1 disk made with `snapshot=0` | Save all three ids for one path. Check the old ids and bytes through both label opens. Give init the known RAM-snapshot id. Raw opens with System and with zero must return INVALID. Reboot bare and verify the original snapshot before the next write. |
 | Init's new `SPACE_OPEN` arguments | Refuse an unknown kind, an empty, overlong or NUL-containing label, and an out-of-RAM range. The snapshot id spelled in hex is a valid label. Check that it yields the heap id derived from those characters, then drop the grant. |
 | `tests/proggrant`, `tests.progspawn` | Retain the SEND-only endpoint, the child's heap opened through its table, and refusals for missing bindings, unknown code and wrong boot type. Exercise a mismatched owner at a pre-existing child id. |
