@@ -13,7 +13,7 @@ enum tok_kind {
     T_ERROR,   /* a character that begins no token, an unterminated string or
                   a number run into letters; the parser reports it */
     T_COMMENT, /* "-- ..." to the end of the line, the "--" included */
-    T_LOWER,   /* [a-z][a-z0-9]*: values, functions, primitive types */
+    T_LOWER,   /* [a-z][a-zA-Z0-9_]*: values, functions, primitive types */
     T_UPPER,   /* [A-Z][a-zA-Z0-9_]*: user types, variant constructors and constants */
     T_INT,     /* decimal digits, or 0x and hex digits */
     T_DEC,     /* digits "." digits */

@@ -99,28 +99,24 @@ static int is_digit(uint8_t c) {
     return c >= '0' && c <= '9';
 }
 
-/* A namespace's name: the lexer's lower word, at most NAME_MAX_BYTES. */
+/* A namespace's name, as lang/tree.c has it: [a-z][a-z0-9_]*, at most
+ * NAME_MAX_BYTES. */
 static int ns_word(const uint8_t* s, uint32_t len) {
     if (len == 0 || len > NAME_MAX_BYTES || !is_lower(s[0])) {
         return 0;
     }
     for (uint32_t i = 1; i < len; i++) {
-        if (!is_lower(s[i]) && !is_digit(s[i])) {
+        if (!is_lower(s[i]) && !is_digit(s[i]) && s[i] != '_') {
             return 0;
         }
     }
     return 1;
 }
 
-/* A definition's name: a lower word, or an upper one [A-Z][a-zA-Z0-9_]*. */
+/* A definition's name: the lexer's lower or upper word, at most
+ * NAME_MAX_BYTES. */
 static int def_word(const uint8_t* s, uint32_t len) {
-    if (len == 0 || len > NAME_MAX_BYTES) {
-        return 0;
-    }
-    if (is_lower(s[0])) {
-        return ns_word(s, len);
-    }
-    if (!is_upper(s[0])) {
+    if (len == 0 || len > NAME_MAX_BYTES || (!is_lower(s[0]) && !is_upper(s[0]))) {
         return 0;
     }
     for (uint32_t i = 1; i < len; i++) {

@@ -14,11 +14,12 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
 
 ## What it follows
 
-- **Words, literals and punctuation** follow `lang/lex.c` exactly: a lower
-  word with a capital in it (`fooBar`), a number run into letters (`12ab`,
-  `0x`), a string with no closing quote on its line and any character that
-  begins no token (`_`, `&`, `@`) are marked invalid, since the lexer
-  refuses them.
+- **Words, literals and punctuation** follow `lang/lex.c` exactly: a number run
+  into a keyword (`12then`), a hexadecimal one with no digits or run into
+  letters (`0x`, `0x12px`), a string with no closing quote on its line and
+  any character that begins no token (a leading `_`, `&`, `@`) are marked
+  invalid, since the lexer refuses them. Any other word directly after a
+  decimal number is its unit (`12ms`).
 - **Type words** follow `lang/sys.c`: the primitives (`int byte float bool
   i8 ... f32 cell`) and `str`, and the type constructors (`arr buffer view
   slice ref link opt packed cap wchan rchan task`), also where they are

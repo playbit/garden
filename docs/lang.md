@@ -34,7 +34,8 @@ on one thread. For a first program and build commands, see the [G primer](lang-p
 
 | Token | Spelling |
 |---|---|
-| Values, functions, fields, namespaces, primitive type words | `[a-z][a-z0-9]*` |
+| Values, functions, fields, primitive type words | `[a-z][a-zA-Z0-9_]*` |
+| Namespaces | `[a-z][a-z0-9_]*`. A namespace names a file, and some file systems ignore case. |
 | User types, variants, constants | `[A-Z][a-zA-Z0-9_]*`. Constants conventionally use `UPPER_CASE`. A constant used as a [unit](#units) may be a lower word. |
 | Absolute name | `@` immediately followed by a name, as in `@std.scene.put`. A detached `@` is `E002`. |
 | Integer | Decimal digits or `0x` followed by hexadecimal digits. |

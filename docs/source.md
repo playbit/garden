@@ -340,7 +340,7 @@ flowchart LR
 ```
 
 These numbers stand for hashes. The G fixture spells the two functions
-`handleinput` and `createinstance`, using G's lowercase identifier syntax.
+`handleinput` and `createinstance`.
 Editing `handle_input` changes its source hash, its callers' source hashes
 and their containing namespaces up to the root. Both versions still share `app.pong.render` (103).
 Reading 100 always gives the first tree. Diff and merge compare the canonical

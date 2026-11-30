@@ -30,9 +30,12 @@
  *
  * Names are deterministic: a type by its structure (g_opt_int,
  * g_fix4_byte, struct T_Item), an instance by its function and its number
- * among the function's instances (f_fold_2), a local by its name and its
- * frame (v_x_3), a temporary by a per-function counter (t7). Nothing is
- * iterated in address order. Decisions where the plan leaves a choice
+ * among the function's instances (f_I2_fold), a local by its name and its
+ * frame (v_x_3), a second one in a coroutine's frame by a counter too
+ * (D1_v_x_3), a temporary by a per-function counter (t7). A name can end
+ * in anything, _2 as well, so what tells two of them apart is before it,
+ * a capital that begins no function's name and no other field's. Nothing
+ * is iterated in address order. Decisions where the plan leaves a choice
  * open are marked "Decision:". */
 #include <stdarg.h>
 #include <stdio.h>
@@ -1042,11 +1045,11 @@ const char* cvar(
         return out;
     }
     /* one field per declaration: a name two sibling scopes declare, which
-     * C locals kept apart, gets a suffix the second time */
+     * C locals kept apart, gets a prefix the second time */
     char      uname[CX_MAX];
     uint32_t* slot = field_slot(em, name, (uint32_t)strlen(name));
     if (slot != NULL && *slot != 0) {
-        snprintf(uname, sizeof uname, "%s_%u", name, ++em->co_dups);
+        snprintf(uname, sizeof uname, "D%u_%s", ++em->co_dups, name);
         name = uname;
     }
     frame_field(em, ct, name);
@@ -1259,7 +1262,7 @@ const char* inst_name(struct emitter* em, uint32_t g, char* buf) {
     if (em->inst_total[d] == 1) {
         snprintf(buf, CX_MAX, "f_%s", name);
     } else {
-        snprintf(buf, CX_MAX, "f_%s_%u", name, em->inst_no[g]);
+        snprintf(buf, CX_MAX, "f_I%u_%s", em->inst_no[g], name);
     }
     return buf;
 }

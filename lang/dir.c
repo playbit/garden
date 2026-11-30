@@ -14,8 +14,8 @@
  * Decisions: a name that begins with "." is skipped, file or directory. A
  * file that does not end in ".g" is not the language's and is skipped; one
  * that does and is not a namespace's name before it is an error, as is a
- * directory that is no lower word (lang/tree.c). The only file of the
- * compiler but lang/main.c that needs a file system. */
+ * directory that is not one (lang/tree.c). The only file of the compiler
+ * but lang/main.c that needs a file system. */
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>

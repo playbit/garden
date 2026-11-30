@@ -68,11 +68,12 @@ beside their callers or related definitions.
   statement. Keep arguments together, break after an operator or comma, and
   write `} else {` on one line. A misplaced newline can silently change what
   a program computes. Comments start with `--`. [Line endings](lang.md#semicolons)
-- **Names and types.** Use lower-case letters and digits for locals, functions
-  and namespaces, starting with a letter. Start user types, variants and
-  constants with a capital. `int` is signed 64-bit, `float` is 64-bit and
-  `byte` is unsigned 8-bit. Literals take their type from context. Convert a
-  value explicitly with `u32 n` or `int n`. [Types](lang.md#types)
+- **Names and types.** Names hold letters, digits and underscores. Start
+  locals, functions, fields and namespaces with a lower-case letter, and user
+  types, variants and constants with a capital. Namespaces have no capitals.
+  `int` is signed 64-bit, `float` is 64-bit and `byte` is unsigned 8-bit.
+  Literals take their type from context. Convert a value explicitly with
+  `u32 n` or `int n`. [Types](lang.md#types)
 - **Values.** `let` binds a value, `var` lets you assign to it. Named record
   fields may be omitted when they have a zero value (`enabled` above becomes
   false). A positional construction supplies every field. Use `if c then x

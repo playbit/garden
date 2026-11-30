@@ -116,7 +116,7 @@ if [ -n "$pinned" ]; then
   # The source owner supplies the verified G entry point. Only the SDK
   # sees it, as one compiler argument. The artifact name is chosen here.
   case "$1" in
-  '' | *[!a-z0-9.]* | .* | *. | *..*) die "invalid pinned function name" ;;
+  '' | *[!A-Za-z0-9_.]* | .* | *. | *..*) die "invalid pinned function name" ;;
   esac
   name=program
   program=$1
@@ -145,7 +145,7 @@ else
     ns=${program%.main}
     # G namespace components are lower-case words. Check before using them in paths.
     case "$ns" in
-    '' | *[!a-z0-9.]* | [!a-z]* | *. | *..* | *.[0-9]*) die "$1: invalid G namespace" ;;
+    '' | *[!a-z0-9_.]* | [!a-z]* | *. | *..* | *.[0-9_]*) die "$1: invalid G namespace" ;;
     esac
     name=${ns##*.}
     ;;

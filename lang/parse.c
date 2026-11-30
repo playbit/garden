@@ -169,8 +169,6 @@ static void unexpected(struct parser* p, const char* expected) {
                 report(p, 2, "Lexical", "unterminated string");
             } else if (s[0] >= '0' && s[0] <= '9') {
                 report_token(p, 2, "Lexical", "bad number \"", p->pos, "\"");
-            } else if (s[0] >= 'a' && s[0] <= 'z') {
-                report_token(p, 2, "Lexical", "bad word \"", p->pos, "\"");
             } else {
                 report_token(p, 2, "Lexical", "bad character \"", p->pos, "\"");
             }

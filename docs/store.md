@@ -999,9 +999,9 @@ for that store (`cell_store_tree_key`), so that the replicator carries
 an entry to another Garden and merges it by its clock (docs/kvr.md). A
 commit makes root 0 a tree when it is still an empty root. The key is
 the root's name relative to the namespace of the program's root
-function, or its full name when the root lies outside it: lower-case
-words of letters and digits joined by `.`, 1 to 510 bytes, `count` or
-`brush.size`. A key that is no such name is no root's. A root with fixed layout stores its fixed bytes and live slice elements
+function, or its full name when the root lies outside it: words joined
+by `.`, 1 to 510 bytes, `count` or `brush.size`. The last is the root's
+name and the ones before it are namespaces (docs/lang.md 2, "Lexical"). A key that is no such name is no root's. A root with fixed layout stores its fixed bytes and live slice elements
 in the entry. A root that grows or is sized at construction stores the id
 of its object. Each entry has the following fields.
 
@@ -1396,7 +1396,7 @@ then the entries in their order, each one of
 then the children in the order of their names' bytes, each a tag, `0x6E`
 (`n`) for a namespace or `0x69` (`i`) for a binary (the letter of its
 earlier name, image), the length of its
-name in 1 byte, the name, a lower word of 1 to 64 bytes, and 32 bytes:
+name in 1 byte, the name, 1 to 64 bytes as a namespace's, and 32 bytes:
 the child namespace's hash, or for a binary the content hash it holds
 (docs/source.md 8). Nothing writes a binary before G2, and `lang`
 refuses a namespace that holds one where it reads it. No two

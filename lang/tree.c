@@ -6,11 +6,12 @@
  * holds a tree some other way, the source graph (docs/source.md 4), is to
  * build its unit the same way.
  *
- * Decisions: a namespace's name is a lower word, as a function's is, and
- * no namespace of the root is named prelude, since prelude.g there is the
- * root's own file. A problem with the tree is a message on the unit's
- * err, never a diagnostic of the language, since no definition is at
- * fault. */
+ * Decisions: a namespace's name is a lower word with no capital, since it
+ * names a file and a directory, and a file system may hold fooBar and
+ * foobar as one. No namespace of the root is named prelude, since
+ * prelude.g there is the root's own file. A problem with the tree is a
+ * message on the unit's err, never a diagnostic of the language, since no
+ * definition is at fault. */
 #include <stdio.h>
 #include <string.h>
 #include "lang/ast.h"
@@ -25,13 +26,13 @@ static int is_digit(char c) {
     return c >= '0' && c <= '9';
 }
 
-/* [a-z][a-z0-9]*, the lexer's lower word. */
-static int is_lower_word(const char* s, uint32_t len) {
+/* [a-z][a-z0-9_]*, the lexer's lower word with no capital. */
+static int is_ns_word(const char* s, uint32_t len) {
     if (len == 0 || !is_lower(s[0])) {
         return 0;
     }
     for (uint32_t i = 1; i < len; i++) {
-        if (!is_lower(s[i]) && !is_digit(s[i])) {
+        if (!is_lower(s[i]) && !is_digit(s[i]) && s[i] != '_') {
             return 0;
         }
     }
@@ -125,10 +126,10 @@ void tree_finish(struct unit* u) {
 }
 
 uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path) {
-    if (!is_lower_word(s, len) || len > NAME_MAX_BYTES) {
+    if (!is_ns_word(s, len) || len > NAME_MAX_BYTES) {
         out_printf(
             u->err,
-            "lang: %s: a namespace is a lower word of at most %u bytes\n",
+            "lang: %s: a namespace is a lower word with no capital, of at most %u bytes\n",
             path,
             NAME_MAX_BYTES);
         return 0;

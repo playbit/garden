@@ -217,10 +217,24 @@ fn main = {
 --                               ^^^^ keyword.operator.word.glang
   a - -b; x = 12ab + 0x; fooBar & y;
 --    ^ keyword.operator.arithmetic.glang
---            ^^^^ invalid.illegal.numeric.glang
+--            ^^ constant.numeric.integer.decimal.glang
+--              ^^ constant.numeric.suffix.glang
 --                   ^^ invalid.illegal.numeric.glang
---                       ^^^^^^ invalid.illegal.name.glang
+--                       ^^^^^^ variable.other.glang
 --                              ^ invalid.illegal.character.glang
+  x = 2in_total + 2.5cM * 7 - 12then - 0x12px + 1.5if;
+--    ^ constant.numeric.integer.decimal.glang
+--     ^^^^^^^^ constant.numeric.suffix.glang
+--                ^^^ constant.numeric.float.decimal.glang
+--                   ^^ constant.numeric.suffix.glang
+--                        ^ constant.numeric.integer.decimal.glang
+--                            ^^^^^^ invalid.illegal.numeric.glang
+--                                     ^^^^^^ invalid.illegal.numeric.glang
+--                                              ^^^^^ invalid.illegal.numeric.glang
+  fn_one = letCase; _y;
+--^^^^^^ variable.other.glang
+--         ^^^^^^^ variable.other.glang
+--                  ^ invalid.illegal.character.glang
   write "unterminated
 --      ^^^^^^^^^^^^^ string.quoted.double.glang invalid.illegal.unterminated-string.glang
 --                   ^ - invalid

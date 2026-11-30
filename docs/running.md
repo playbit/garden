@@ -211,8 +211,8 @@ Use the filesystem's assigned `fsids=` range for new files. The mirror
 imports the asset files named in G declarations and writes a pin for each
 selected revision. A resource filename is non-hidden UTF-8 with a suffix
 other than `.g`. Each parent directory must be a G namespace name, starting
-with a lowercase ASCII letter and containing only lowercase letters and
-digits. The mirror accepts up to eight directory levels of at most 64 bytes
+with a lowercase ASCII letter and containing only lowercase letters, digits
+and underscores. The mirror accepts up to eight directory levels of at most 64 bytes
 per name. Directories used only for resources count toward the language
 reader's namespace limit. On a case-insensitive host, existing G filenames
 and namespace directories must match the requested spelling. For example,

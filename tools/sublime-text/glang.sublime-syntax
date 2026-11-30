@@ -12,9 +12,14 @@ file_extensions:
   - g
 
 variables:
-  lower: '(?:[a-z][a-z0-9]*|`use`)'
+  lower: '(?:[a-z][A-Za-z0-9_]*|`use`)'
   upper: '[A-Z][A-Za-z0-9_]*'
-  wordend: '(?![A-Za-z0-9])'
+  wordend: '(?![A-Za-z0-9_])'
+  # lang/lex.c keywords
+  keyword: >-
+    (?x:fn|type|rec|enum|global|persist|const|let|var|ref|copy|if|then|else
+    |for|in|loop|while|break|continue|return|from|match|assert|panic|try|go
+    |await|spawn|select|default|raw|asm|at|align|section|true|false|use)
   # A string whose line ends before its closing quote, as lang/lex.c reads
   # one: a backslash keeps the byte after it unless that is the line end.
   unterminated: '"(?:[^"\\\n]|\\.)*\\?$'
@@ -84,7 +89,6 @@ contexts:
     - match: '{{lower}}{{wordend}}'
       scope: variable.parameter.glang
       set: fn-param-type
-    - include: invalid-words
 
   fn-param-type:
     - meta_scope: meta.function.glang
@@ -145,7 +149,6 @@ contexts:
     - match: '{{lower}}{{wordend}}'
       scope: variable.other.member.glang
       set: rec-field-type
-    - include: invalid-words
 
   rec-field-type:
     - meta_scope: meta.type.glang meta.struct.glang
@@ -197,7 +200,6 @@ contexts:
     - match: '{{upper}}'
       scope: entity.name.constant.variant.glang
       set: variant-field-name
-    - include: invalid-words
 
   variant-field-name:
     - meta_scope: meta.type.glang meta.enum.glang
@@ -205,7 +207,6 @@ contexts:
     - match: '{{lower}}{{wordend}}'
       scope: variable.other.member.glang
       set: variant-field-type
-    - include: invalid-words
 
   variant-field-type:
     - meta_scope: meta.type.glang meta.enum.glang
@@ -249,7 +250,6 @@ contexts:
     - match: '\('
       scope: punctuation.section.parens.begin.glang
       push: fn-type
-    - include: invalid-words
 
   fn-type:
     - meta_scope: meta.function-type.glang
@@ -349,7 +349,6 @@ contexts:
   words:
     - match: '`use`'
       scope: variable.other.glang
-    - include: invalid-words
     - match: '\b{{builtin}}{{wordend}}'
       scope: support.function.builtin.glang
     - match: '(\.)({{lower}}){{wordend}}'
@@ -360,11 +359,6 @@ contexts:
       scope: support.type.glang
     - match: '\b{{lower}}{{wordend}}'
       scope: variable.other.glang
-
-  # The lexer refuses a lower word with a capital in it.
-  invalid-words:
-    - match: '\b[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*'
-      scope: invalid.illegal.name.glang
 
   operators:
     - match: '=>'
@@ -445,17 +439,24 @@ contexts:
   ## Literals
 
   numbers:
-    - match: '\b(0x)([0-9a-fA-F]+){{wordend}}'
+    - match: '\b(0x)([0-9a-fA-F]+)(?![A-Za-z0-9])'
       scope: constant.numeric.integer.hexadecimal.glang
       captures:
         1: constant.numeric.base.glang
-    - match: '\b\d+\.\d+{{wordend}}'
-      scope: constant.numeric.float.decimal.glang
-    - match: '\b\d+{{wordend}}'
-      scope: constant.numeric.integer.decimal.glang
-    # 12ab, 0x, 1.5x: a number run into letters is one lexical error.
-    - match: '\b\d[A-Za-z0-9]*(?:\.\d[A-Za-z0-9]*)?'
+    # 0x, 0x12px, 12then: hex digits take no unit and a keyword is none, so
+    # the whole run is one lexical error.
+    - match: '\b(?:0x(?:[A-Za-z0-9][A-Za-z0-9_]*)?|\d+(?:\.\d+)?{{keyword}}{{wordend}})'
       scope: invalid.illegal.numeric.glang
+    # 12ms, 2.5cm, 2in_total: any other word directly after a number is its
+    # unit (docs/lang.md 2, "Units").
+    - match: '\b(\d+\.\d+)([A-Za-z][A-Za-z0-9_]*)?'
+      captures:
+        1: constant.numeric.float.decimal.glang
+        2: constant.numeric.suffix.glang
+    - match: '\b(\d+)([A-Za-z][A-Za-z0-9_]*)?'
+      captures:
+        1: constant.numeric.integer.decimal.glang
+        2: constant.numeric.suffix.glang
 
   # A line end before the closing quote is a lexical error. The string is
   # marked whole when its line ends first: a scoped line end would paint the
@@ -496,5 +497,5 @@ contexts:
       pop: 1
     - match: '\\.'
       scope: constant.character.escape.glang
-    - match: '\{[a-z][a-z0-9]*\}'
+    - match: '\{[a-z][A-Za-z0-9_]*\}'
       scope: constant.other.placeholder.glang

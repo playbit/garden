@@ -382,7 +382,7 @@ func mirrorBase(_ dir: String) throws -> [UInt8]? {
 
 func lowerWord(_ s: String) -> Bool {
     let b = Array(s.utf8)
-    return !b.isEmpty && b.count <= 64 && b[0] >= 97 && b[0] <= 122 && b.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) }
+    return !b.isEmpty && b.count <= 64 && b[0] >= 97 && b[0] <= 122 && b.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 95 }
 }
 
 private func isGSource(_ path: String) -> Bool {
@@ -639,11 +639,11 @@ private final class ResourceMirror {
 // tree_entry): breadth first, a directory's entries in the order of their
 // bytes; a name that begins with "." skipped, file or directory; links
 // followed; more than 4,096 entries in one directory refused; a directory
-// a namespace, which lang/tree.c's tree_ns holds to a lower word of at
-// most 64 bytes, at most 8 deep and, in the root, not prelude, refused
-// when it is not, files or no files; a name that does not end in ".g"
-// skipped, and one that does refused when it is a link to nothing or not
-// a regular file. The source cell holds each file's namespace to the same
+// a namespace, which lang/tree.c's tree_ns holds to a lower word with no
+// capital, at most 64 bytes, at most 8 deep and, in the root, not prelude,
+// refused when it is not, files or no files; a name that does not end in
+// ".g" skipped, and one that does refused when it is a link to nothing or
+// not a regular file. The source cell holds each file's namespace to the same
 // as it reads the text.
 func mirrorFiles(_ dir: String, _ rootFD: Int32) throws -> (text: [UInt8], count: Int) {
     var found: [(path: String, size: Int)] = []
@@ -666,7 +666,7 @@ func mirrorFiles(_ dir: String, _ rootFD: Int32) throws -> (text: [UInt8], count
                 throw Failure("cannot stat \(path)")
             }
             if sb.st_mode & S_IFMT == S_IFDIR {
-                if !lowerWord(name) { throw Failure("\(path): a namespace is a lower word of at most 64 bytes") }
+                if !lowerWord(name) { throw Failure("\(path): a namespace is a lower word with no capital, of at most 64 bytes") }
                 if depth == 0 && name == "prelude" {
                     throw Failure("\(path): prelude.g is the root namespace's file, so no namespace of the root is named prelude")
                 }

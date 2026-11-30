@@ -84,13 +84,13 @@ static void paths_set(void) {
     snprintf(PONG[1], sizeof PONG[1], "%s/pong-new.c", build);
 }
 
-static const char* const ns_path[NS_N] = { "", "a", "a.b", "c", "d" };
+static const char* const ns_path[NS_N] = { "", "a", "a.b", "a_b", "c" };
 static const int         ns_parent[NS_N] = { -1, 0, 1, 0, 0 };
 
 /* What a definition is: a function, a program, an app, or the App; and
- * the first letter of a new one's name. */
+ * what a new one's name begins with. */
 enum { K_FN, K_PROG, K_APP, K_TYPE };
-static const char* const kind_prefix[] = { "f", "p", "A", "" };
+static const char* const kind_prefix[] = { "f_N", "p", "A", "" };
 
 struct mdef {
     int      live;

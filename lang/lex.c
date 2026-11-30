@@ -33,7 +33,12 @@ static int is_alnum(char c) {
     return is_lower(c) || is_upper(c) || is_digit(c);
 }
 
-/* The keyword kind of the lower word at src[off..off+len), or T_LOWER. */
+/* A byte of a word after its first, which is a letter. */
+static int is_word(char c) {
+    return is_alnum(c) || c == '_';
+}
+
+/* The keyword kind of the word at src[off..off+len), or T_LOWER. */
 static uint8_t word_kind(const char* src, uint32_t off, uint32_t len) {
     for (uint32_t k = 0; k < T_KW_END - T_KW_FIRST; k++) {
         const char* kw = keywords[k];
@@ -48,18 +53,14 @@ static uint8_t word_kind(const char* src, uint32_t off, uint32_t len) {
     return T_LOWER;
 }
 
-/* Whether the letters at src[i..) may be a unit's name directly after a
- * decimal number (lang.md 2, "Lexical"): an upper word, or a lower word
- * that is no keyword and runs into no capital. */
+/* Whether the word at src[i..), a letter, may be a unit's name directly
+ * after a decimal number (lang.md 2, "Lexical"): any but a keyword. */
 static int unit_word(const char* src, uint32_t len, uint32_t i) {
     uint32_t n = 0;
-    if (is_upper(src[i])) {
-        return 1;
-    }
-    while (i + n < len && (is_lower(src[i + n]) || is_digit(src[i + n]))) {
+    while (i + n < len && is_word(src[i + n])) {
         n++;
     }
-    return n != 0 && !(i + n < len && is_upper(src[i + n])) && word_kind(src, i, n) == T_LOWER;
+    return word_kind(src, i, n) == T_LOWER;
 }
 
 /* A number: digits, 0x and hex digits, or digits "." digits. A word right
@@ -95,7 +96,7 @@ static uint32_t lex_number(const char* src, uint32_t len, uint32_t i, uint8_t* k
     }
     if (i < len && is_alnum(src[i]) && (hex || !unit_word(src, len, i))) {
         *kind = T_ERROR;
-        while (i < len && is_alnum(src[i])) {
+        while (i < len && is_word(src[i])) {
             i++;
         }
     }
@@ -294,25 +295,11 @@ uint32_t lex(
             t->len = 3;
             i += 2; /* opening and closing quotes */
             *quotes += 2;
-        } else if (is_lower(c)) {
-            while (i + t->len < len && (is_lower(src[i + t->len]) || is_digit(src[i + t->len]))) {
+        } else if (is_lower(c) || is_upper(c)) {
+            while (i + t->len < len && is_word(src[i + t->len])) {
                 t->len++;
             }
-            t->kind = word_kind(src, i, t->len);
-            if (i + t->len < len && is_upper(src[i + t->len])) {
-                t->kind = T_ERROR; /* a lower word may not contain capitals */
-                while (i + t->len < len && is_alnum(src[i + t->len])) {
-                    t->len++;
-                }
-            }
-        } else if (is_upper(c)) {
-            /* Decision (A6d): an upper word may hold underscores, so that a
-             * constant can be spelled as the C header it mirrors spells it
-             * (KIND_POINTER); a lower word still may not. */
-            t->kind = T_UPPER;
-            while (i + t->len < len && (is_alnum(src[i + t->len]) || src[i + t->len] == '_')) {
-                t->len++;
-            }
+            t->kind = is_upper(c) ? T_UPPER : word_kind(src, i, t->len);
         } else if (is_digit(c)) {
             t->len = lex_number(src, len, i, &t->kind);
         } else if (c == '"') {
