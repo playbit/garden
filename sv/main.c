@@ -1345,21 +1345,11 @@ static void by_cell(char by[32], const char* what, uint32_t index) {
     by[n] = 0;
 }
 
-/* Whether a start of the binary under name is one its store's one writer
- * refuses (cell/sys.h, SYS_BINARY_ONE_WRITER; docs/kv.md 5): a program
- * that keeps persistent roots, whose store's capability with WRITE is
- * held, in a live cell's table or in transit. The console says so, with
- * the slot in the bare form, where the line chose it, and without one
- * (-1) for a CELL_START, whose slot, named or the lowest free one, is not
- * checked or chosen yet: init's line after a refused start of its own
- * line names the cell. It names the cell started under the name whose
- * table holds the store with WRITE when there is one, which garden stop
- * ends (space_store_holder). */
-static bool one_writer_refuses(int64_t slot, const char* name, uint32_t flags) {
-    if ((flags & SYS_BINARY_ONE_WRITER) == 0 || !space_store_held(name)) {
+/* The name is for the console. A start on the bare line also has a slot. */
+static bool store_writer_refuses(int64_t object, int64_t slot, const char* name) {
+    int64_t holder;
+    if (object < 0 || !space_has_writer((uint32_t)object, &holder))
         return false;
-    }
-    int64_t holder = space_store_holder(name);
     print_str(SV_STDERR, "sv: ");
     if (slot >= 0) {
         print_str(SV_STDERR, "cell ");
@@ -1370,7 +1360,7 @@ static bool one_writer_refuses(int64_t slot, const char* name, uint32_t flags) {
     if (holder >= 0) {
         print_str(SV_STDERR, ": not started: cell ");
         print_u64(SV_STDERR, (uint64_t)holder);
-        print_str(SV_STDERR, ", started under its name, holds its store with WRITE");
+        print_str(SV_STDERR, " holds its store with WRITE");
     } else {
         print_str(SV_STDERR, ": not started: its store's capability with WRITE is held");
     }
@@ -1411,7 +1401,9 @@ int64_t sv_cell_start(
             "(docs/kvr.md 2)\n");
         return SYS_E_BUSY;
     }
-    if (one_writer_refuses(-1, a->name, flags)) {
+    if ((flags & SYS_BINARY_ONE_WRITER)
+        && store_writer_refuses(space_default_store_object(a->name), -1, a->name))
+    {
         return SYS_E_BUSY;
     }
     int64_t r = start_room(a->name, NULL, NULL, 0, false);
@@ -2500,7 +2492,9 @@ static void boot_bare(
         uint32_t     binary = cell_binary_load(argv[1 + i], &size);
         uint32_t     flags;
         uint32_t     blocks = cell_binary_blocks(binary, size, &flags); /* checked by the load */
-        if (fork_cell != i && one_writer_refuses(i, argv[1 + i], flags)) {
+        if (fork_cell != i && (flags & SYS_BINARY_ONE_WRITER)
+            && store_writer_refuses(space_default_store_object(argv[1 + i]), i, argv[1 + i]))
+        {
             if (snapshot_cell == i || discard_cell == i) {
                 sv_die(
                     "snapshot=, discard=: the cell named is not started, so the word means "

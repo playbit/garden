@@ -486,6 +486,8 @@ flowchart LR
   every object (docs/mailbox.md 5): the space's object counts those
   with WRITE, in every table and in transit, and `sv` leaves out the
   replicator's own, which the exclusion rule of docs/kvr.md 2 governs.
+  The refusal names a live cell whose table holds a counted WRITE. When
+  every counted WRITE is in transit, it reports the held capability.
   No cell opens a default store by id, since it has no owner
   (cell/sys.h, `SPACE_OPEN`), and the cells the program spawns without
   a word, which reach no root and write no table, get it with READ

@@ -184,7 +184,7 @@ struct object {
      * transit inside messages, as holds counts them: a start of a program
      * whose store has one writer is refused while a live cell's is among
      * them (cell/sys.h, SYS_BINARY_ONE_WRITER; sv/space.c,
-     * space_store_held). Here, in the padding before code, so that the
+     * space_has_writer). Here, in the padding before code, so that the
      * table of objects, sv's static data, does not grow by it. */
     uint32_t writers;
     int64_t  code;

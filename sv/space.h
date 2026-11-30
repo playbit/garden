@@ -160,20 +160,11 @@ uint64_t space_boot_fresh(const char* path);
  * spawn's, whose heap is its binary's (docs/mailbox.md 6), with WRITE
  * (docs/kvr.md 2): a cell on them cannot start now. */
 int space_boot_busy(const char* path, const uint64_t table[2]);
-/* Whether a capability with WRITE to the default store of the binary or
- * label at path is held other than the replicator's, in a live cell's
- * table or in a message in transit, which a start of a program whose
- * store has one writer may not meet (cell/sys.h, SYS_BINARY_ONE_WRITER;
- * docs/kv.md 5). The replicator's own is left out: the exclusion rule
- * governs it (space_boot_busy). */
-int space_store_held(const char* path);
-/* The slot of a live cell started under path whose table holds a
- * capability with WRITE to that store, the holder a person would stop, or
- * -1: a cell under the name on a fork= copy holds another space, and one
- * the started cell gave its handle to is no cell started under the name.
- * A walk of the slots, and of the tables of the cells started under the
- * name alone, for the line of a refused start. */
-int64_t space_store_holder(const char* path);
+/* The live Space object of this default store, or -1 if it has none. */
+int64_t space_default_store_object(const char* path);
+/* Whether the object has a WRITE outside the replicator's table. On a
+ * refusal, holder names a live slot or is -1 for a writer in transit. */
+bool space_has_writer(uint32_t obj, int64_t* holder);
 /* Missing heap and default store objects. A separately spawned program
  * and its workers charge these to their share (docs/mailbox.md 6). */
 uint32_t space_boot_objects(const char* path, const uint64_t table[2]);

@@ -235,7 +235,7 @@ written before it.
 | The count (A0) | the tool under `tools/`, its target, the numbers in this file | done, rsms/garden#335 |
 | The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | in review, rsms/garden#337 and rsms/garden#338 |
 | B1's note | B1's section of this file | done, rsms/garden#339 |
-| B1, built | `struct sys_cell_start`, the open by label, `op_cell_start` and `sv_cell_start`, init's `cell_start`, B1's tests | can start |
+| B1, built | `struct sys_cell_start`, the open by label, `op_cell_start` and `sv_cell_start`, init's `cell_start`, B1's tests | writer check and diagnostic by object built; starter-supplied grants next |
 | The capability table in G (C0) | a namespace under `src/tests/`, the hand translation, the trial's write-up | starts when A1 is merged |
 | The ring as bytes (A2) | the ring's ops in `cell.c`, their part of `sv/test/` | starts when A1 is merged; shares `cell.c` with B1 |
 
@@ -506,6 +506,13 @@ writer in transit gets the generic refusal.
 counts, capability moves and boot-info installation stay in `sv`.
 A0 can count reachable lines after implementation. Shared functions
 that lose one caller cannot be booked as deleted lines.
+
+The first implementation step removed `started_under`, `space_store_held`,
+`space_store_holder` and `one_writer_refuses`. Both starters select the
+store by label at this step and pass its object to the writer check.
+From `c5786796` to this step, `gmake sv-reachable` went from 13,160 cell
+and 5,226 host lines out of 24,563 to 13,142 and 5,226 out of 24,518.
+[Hello and start measurements](measurements/sv-b1-store-writer.md)
 
 **Cost.** Count ring ops to select the spaces and start the cell. Binary
 cache work, device wiring and the child's own ops occur on both sides.

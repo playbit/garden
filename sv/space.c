@@ -2786,68 +2786,38 @@ static uint32_t replicator_writers(uint32_t obj) {
     return caps_to(sv_replicator_cell, obj, SYS_RIGHT_WRITE, 0);
 }
 
-/* A start's check of the one writer of a store (cell/sys.h,
- * SYS_BINARY_ONE_WRITER): the space's object counts the capabilities with
- * WRITE to it, in every table and in transit (struct object, writers),
- * and a cell that ends has dropped every slot by the time it is
- * CELL_DONE, so another holds it where the count passes the replicator's
- * own. The program's own cell holds the only one a start gave: the cells
- * it spawns without a word get the store READ alone
- * (space_default_store_read), so that its end, which init hears after its
- * slots are dropped, is the store's release. A store not in the store
- * yet, or with no object, nobody holds. */
-int space_store_held(const char* path) {
-    locked();
+/* Bare and init starts select the default store before they install its
+ * handle. An absent record or object has no writers. */
+int64_t space_default_store_object(const char* path) {
     int64_t space = boot_space_find(path, BOOT_STORE);
-    if (space < 0) {
-        return 0;
-    }
-    int64_t obj = object_find_space((uint32_t)space);
-    if (obj < 0) {
-        return 0;
-    }
-    const struct object* o = object_at((uint32_t)obj);
-    uint32_t             own = replicator_writers((uint32_t)obj);
-    if (own > o->writers) {
-        sv_die("bug: the replicator holds more capabilities with WRITE than a space counts");
-    }
-    return o->writers > own;
+    return space < 0 ? -1 : object_find_space((uint32_t)space);
 }
 
-/* Whether the cell's table holds a capability with WRITE to the object.
- * Bound: the slots its table made. */
 static bool cell_writes(const struct cell* c, uint32_t obj) {
     return caps_to(c, obj, SYS_RIGHT_WRITE, 0) != 0;
 }
 
-/* Whether the cell was started under the name: neither spawned with a
- * word nor without one, its name compared to its NUL. */
-static bool started_under(const struct cell* c, const char* path) {
-    if (c->named || c->unnamed) {
-        return false;
-    }
-    uint32_t n = 0;
-    while (n < SYS_BOOT_PATH_MAX - 1 && c->heap_name[n] == path[n] && path[n] != 0) {
-        n++; /* Bound: a name's bytes, SYS_BOOT_PATH_MAX with its NUL */
-    }
-    return c->heap_name[n] == path[n];
-}
-
-int64_t space_store_holder(const char* path) {
+/* Count queued grants as well as grants in tables. A replicator watch
+ * is allowed. Only a refusal needs to find a holder for the console. */
+bool space_has_writer(uint32_t obj, int64_t* holder) {
     locked();
-    int64_t space = boot_space_find(path, BOOT_STORE);
-    int64_t obj = space < 0 ? -1 : object_find_space((uint32_t)space);
-    if (obj < 0) {
-        return -1;
-    }
-    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots, each name compared */
+    const struct object* o = object_at(obj);
+    uint32_t             watches = replicator_writers(obj);
+    if (o->kind != SYS_OBJ_SPACE || watches > o->writers)
+        sv_die("bug: inconsistent Space writer count");
+    *holder = -1;
+    if (o->writers == watches)
+        return false;
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the live cells' tables */
         const struct cell* c = sv_cell(i);
-        bool               live = c->state == CELL_RUNNABLE || c->state == CELL_WAITING;
-        if (live && started_under(c, path) && cell_writes(c, (uint32_t)obj)) {
-            return (int64_t)i;
+        if (c != sv_replicator_cell && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)
+            && cell_writes(c, obj))
+        {
+            *holder = i;
+            break;
         }
     }
-    return -1;
+    return true;
 }
 
 void space_heap(struct cell* c, const char* path, int fork) {
