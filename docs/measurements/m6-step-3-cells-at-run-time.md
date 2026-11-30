@@ -1,9 +1,10 @@
 # 2026-11-08, M6 step 3, cells at run time
 
 `CELL_START` and `CELL_STOP`, slots reused, a fault ending its cell, the
-`EXITED` events, `garden load` and `stop` (docs/m6.md 5 and 9). The
-usual machine, headless, `apps/compositor` and `apps/gateway` booted by
-`garden boot`, the rest loaded over the port.
+`EXITED` events, `garden load` and `stop` (docs/m6.md 5 and 9).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), headless.
+`garden boot` started the compositor and gateway. Other cells were loaded over
+the port.
 
 | Measure | Result |
 |---|---|

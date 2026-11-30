@@ -1,7 +1,7 @@
 # 2026-11-11, the inspector's shot of the display, the time `garden shot` takes
 
-The usual machine (docs/measurements/README.md), other sessions at work
-on it. An instance without a window, `garden boot offscreen=1
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), shared with
+other sessions. An instance without a window, `garden boot offscreen=1
 incognito=1 compositor=0 gateway=1` with `apps/inputbench` as the
 client, whose picture stands still; `garden shot` five times for each
 rectangle, each a connection of its own. The time is the one `garden`

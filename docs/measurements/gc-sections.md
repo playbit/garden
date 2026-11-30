@@ -9,10 +9,9 @@ image holds what `_start` reaches. `sv` copies an image into the cell's
 RAM at every start (sv/cell.c, `load_image`), so its size is pages the
 host backs for each cell.
 
-The images are main's at 4b3a6ff and this change's on it. The boots
-were on the usual machine (README.md): the Garden image, Linux 7.3.3,
-4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework. They ran main's images at 2f0e4dc, three PRs
+The images are main's at 4b3a6ff and this change's on it.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). They ran main's
+images at 2f0e4dc, three PRs
 earlier, against this change's on that commit, turn and turn about under
 one `sv`, since only the images change; this change's `tests/hello` and
 `tests/cells` are the same bytes on 4b3a6ff. Other sessions' VMs ran on

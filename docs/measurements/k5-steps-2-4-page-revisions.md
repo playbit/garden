@@ -1,13 +1,11 @@
 # 2026-11-09, K5 steps 2 to 4, page revisions before and after
 
-docs/revisions.md 7, acceptance 3. Apple M5 Max, macOS 27.2, the Garden
-image nested under Virtualization.framework, a 4 KiB host page, four
-CPUs, the store a fresh sparse image on APFS. "Before" is the merge base
-`7dfa4db` (K5 step 1: version 2 with whole revisions hashed by the page,
-which cost what M2's did, the table of k5-step-1-format-2.md), built in
-a worktree of its own and run the same day, with K2's and K4's numbers
-where the base has none; "after" is the head of step 3 with its review's
-fixes, `1391ab2`. Each cell's number is as the cell sees it with
+docs/revisions.md 7, acceptance 3.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), fresh sparse
+APFS store. Before: separately built merge base `7dfa4db` (K5 step 1, v2 whole
+revisions hashed by page), run the same day. [Baseline](k5-step-1-format-2.md).
+K2 and K4 supply rows absent from the base. After: step 3 at `1391ab2`. Each
+cell's number is as the cell sees it with
 `CNTVCT_EL0`; the commit line's and the `REVISION`'s are the host's
 clock. One run before, one or two after.
 

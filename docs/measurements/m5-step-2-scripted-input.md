@@ -2,8 +2,8 @@
 
 The Input object and its event, moves coalesced and the rest queued in
 `sv`, and `input=<file>` delivering a script's records at their times
-(docs/m5.md 3). The memory display, the usual machine; the holder
-`apps/framebuffer`, which reads its queue once per frame.
+(docs/m5.md 3). [Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+memory display. `apps/framebuffer` read its queue once per frame.
 
 | Measure | Result |
 |---|---|

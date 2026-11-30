@@ -3,7 +3,8 @@
 `vzrun`'s own virtio-gpu device (docs/vzrun.md 1) in place of the
 framework's graphics device and view: the frames through a Metal layer
 on a `CAMetalDisplayLink`, the EDID's one timing at the screen's rate.
-The usual machine; the screen the built-in display, 120 Hz, scale 2.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), built-in
+screen, 120 Hz, scale 2.
 
 | Measure | Result |
 |---|---|

@@ -8,9 +8,8 @@ goes, and to its end at the store's open. Measured: what that costs a
 commit, a create, an open, a start that makes a root's object and the
 round trip.
 
-The usual machine (docs/measurements/README.md); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework. Before is rsms/garden#216 as it stood when this
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). Before is
+rsms/garden#216 as it stood when this
 change was built on it, at 888a813, before #216's last review and its
 merge; after is this change then. Each was frozen as a
 kit, `vzrun.app`, the kernel, the initramfs and the binaries, and booted

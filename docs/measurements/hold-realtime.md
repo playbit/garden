@@ -1,24 +1,20 @@
 # 2026-11-12, a memslot's thread back on the default policy when it gives `sv`'s lock up: where the step back waits, and what the rest of the hold at real-time priority costs
 
 `sv` sets a memslot with the calling thread on `SCHED_FIFO` priority 1
-(sv/vm_kvm.c, `memslot_set`; docs/measurements/memslot-wait.md). Until
-this change the thread stepped back to the default policy right after
-the ioctl, and that step back was most of what was left of the
-memslot's wait: the kernel reschedules a thread that changes to the
-default class (Linux 7.3.3, kernel/sched/fair.c, `switched_to_fair`),
-can give the CPU to another thread, and the thread then waited 0.3 to
-1 ms with `sv`'s lock held in one call of 130 under three trees of
-`apps/cells` (memslot-wait.md, "The call at real-time priority"). The
-change makes the step up once a hold, at the first memslot, and the step
-back in `sv_unlock`, after the lock word is released and its waiter
-woken (sv/main.c, `sv_hold_realtime`, `hold_step_back`). This entry
-measures where the step back's wait went, what the thread pays for it,
-and everything a hold at real-time priority could slow.
+(sv/vm_kvm.c, `memslot_set`; docs/measurements/memslot-wait.md). Until this
+change the thread stepped back to the default policy right after the ioctl, and
+that step back was most of what was left of the memslot's wait: the kernel
+reschedules a thread that changes to the default class (Linux 7.3.3,
+kernel/sched/fair.c, `switched_to_fair`), can give the CPU to another thread,
+and the thread then waited 0.3 to 1 ms with `sv`'s lock held in one call of 130
+under three trees of `apps/cells` (memslot-wait.md, "The call at real-time
+priority"). The change makes the step up once a hold, at the first memslot, and
+the step back in `sv_unlock`, after the lock word is released and its waiter
+woken (sv/main.c, `sv_hold_realtime`, `hold_step_back`).
 
-The usual machine: Mac17,7, Apple M5 Max, macOS 27.2; the Garden image,
-Linux 7.3.3 with `CONFIG_SCHED_MC` (main at 9b56e4f), 4 KiB host pages,
-4 CPUs and 2,048 MiB, nested under Virtualization.framework; every boot
-with `incognito=1` and no window. Main at 9b56e4f against the change on
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+`CONFIG_SCHED_MC` (main at 9b56e4f), headless, `incognito=1`. Main at 9b56e4f
+against the change on
 it, the two `sv`s in two initramfs images of one build, booted by hand
 with run.sh's line turn and turn about, in three blocks of one
 afternoon. Each boot waited until no other VM ran on the Mac and began

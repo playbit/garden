@@ -1,21 +1,18 @@
 # 2026-11-16, the window regions 256 GiB each and a Memory window mapped by blocks (the pools, step 1, rsms/garden#218): a map, a block's first access, tests/hello, the binaries and their start blocks against main
 
-A cell saw mapped Memory objects in 512 MiB of guest-physical addresses
-at 512 GiB, installed as 4 KiB pages in 256 level-3 tables of every
-binary's `.bss`, and the blocks of spaces in windows from 516 GiB. With
-the step's first two parts the space windows begin at 768 GiB, and the
-Memory objects' window region is the 256 GiB below that, each whole
-2 MiB of a mapping installed as one level-2 block entry and the rest as
-pages, in tables the runtime takes from the page pool when a mapping
-first needs one (cell/sys.h, `SYS_WINDOW_IPA`, `SYS_SPACE_WINDOW_IPA`;
-cell/mmu_window.c). Objects still came from the pool of 512 MiB in the
-tree this entry measured: those two parts and nothing after them. This entry has what that costs a map, a space's
-first accesses and the ring, which should be nothing, and what it gives
-back: a map of whole blocks, and a megabyte of every binary's `.bss`.
+A cell saw mapped Memory objects in 512 MiB of guest-physical addresses at 512
+GiB, installed as 4 KiB pages in 256 level-3 tables of every binary's `.bss`,
+and the blocks of spaces in windows from 516 GiB. With the step's first two
+parts the space windows begin at 768 GiB, and the Memory objects' window region
+is the 256 GiB below that, each whole 2 MiB of a mapping installed as one
+level-2 block entry and the rest as pages, in tables the runtime takes from the
+page pool when a mapping first needs one (cell/sys.h, `SYS_WINDOW_IPA`,
+`SYS_SPACE_WINDOW_IPA`; cell/mmu_window.c). Objects still came from the pool of
+512 MiB in the tree this entry measured: those two parts and nothing after
+them.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Main at 4494b92
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Main at 4494b92
 and that tree, each built in a checkout of its own and booted turn and
 turn about, main first, five rounds of eight recipes. Other sessions'
 VMs ran on the Mac throughout and it was busy: the load average was 8.9

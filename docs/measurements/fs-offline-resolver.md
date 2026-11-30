@@ -1,8 +1,6 @@
 # 2026-11-27, offline file namespace, retained history and projection work
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB macOS pages. Garden ran
-Linux 7.3.3 with 4 KiB pages, four virtual CPUs and 2,048 MiB under
-Virtualization.framework. Its EL0 cells ran with nesting disabled.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
 
 Run `./run.sh _build/tests/fsresolver.g.bin` after `gmake`. A grouped birth
 creates the item and twelve possible parents under the root. Twelve

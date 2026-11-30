@@ -1,8 +1,8 @@
 # 2026-11-20, EL0 process cells, messaging, commits and unmaps
 
-Garden ran on an Apple M5 Max (Mac17,7, 18 logical CPUs), macOS 27.2,
-Virtualization.framework, Linux 7.3.3, 4 KiB Linux pages and four guest
-CPUs. PR 248 at `005aafcb` ran nested KVM. The EL0 build ran the same app
+Apple M5 Max (Mac17,7, 18 logical CPUs), macOS 27.2. Virtualization.framework
+guest: Linux 7.3.3, 4 KiB pages, four vCPUs. PR 248 at `005aafcb` ran nested
+KVM. The EL0 build ran the same app
 under the production supervisor, with nesting disabled. The Mac was under
 heavy load during integration. At 00:52 Pacific its one-minute load was
 442, CPU idle was 0% over 0.5 s, thermal pressure was fair and 42 PMU die

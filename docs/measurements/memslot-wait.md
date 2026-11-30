@@ -1,41 +1,27 @@
 # 2026-11-12, the memslot's wait: what `KVM_SET_USER_MEMORY_REGION` waits for, hop by hop, and the starts and mappings with the callback on the caller's CPU and the call at real-time priority
 
-`KVM_SET_USER_MEMORY_REGION` of a cell's RAM, one of the host calls of
-a cell's start (sv/vm_kvm.c, `make_steps`), waits a millisecond or two
-in one start of seventeen and 13 or 17 ms in one of a thousand, under
-`sv`'s lock (docs/measurements/descriptor-table.md, "The other wait:
-the memslot's"). What it waits for was read from the kernel there and
-not shown: the grace period at the end of the call, or the `mmap_lock`
-before it. This entry shows which, down to the hop, and measures the
-two things that together take most of it away:
-`srcutree.convert_to_big=1` on the kernel's line (run.sh), and the call
-made at real-time priority (sv/vm_kvm.c, `memslot_set`). The word alone cures one wait and makes
-another more frequent, which the fourth section shows.
+A cell start installs its RAM with `KVM_SET_USER_MEMORY_REGION` under the
+supervisor lock. [Earlier timings](descriptor-table.md) found 1–2 ms waits in
+one start of seventeen and 13 or 17 ms in one of a thousand. To distinguish the
+SRCU grace period from the `mmap_lock`, the tests below compare the stock
+kernel line, `srcutree.convert_to_big=1`, real-time priority in `memslot_set`,
+and both changes together.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`, other
-sessions' VMs on the Mac throughout. The sides of a table differ in
-what the table names and in nothing else, and were booted by hand turn
-and turn about. Three sittings of one day. The first, the first three
-sections, has `sv` and the apps of main at 048179b, before the table of
-descriptors was grown at startup; the second and third, the rest, have
-those of main at e0abb74, with it. The load of a table that names none
-is three trees of `apps/cells`, 369 starts a boot and about 365 cells
-at once.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`,
+with other VMs running. Builds alternated by hand across three sittings on one
+day. The first three sections use 048179b. The rest use e0abb74, which
+preallocates the descriptor table. Unless specified, three trees of
+`apps/cells` produced 369 starts per boot and about 365 simultaneous cells.
 
 ## The wait, and which of the two it is
 
-Timed inside `sv` by code that is not in the tree, a record a start,
-printed at the end of the run: the ioctl of the cell's RAM (sv/vm_kvm.c,
-`make_steps`), the CPU before and after it, and three calls made after
-it for the timing alone: a `mincore` of the RAM's first page, which
-takes the process's `mmap_lock` for reading as arm64's
-`kvm_arch_prepare_memory_region` does and waits for no grace period
-(mm/mincore.c); a second memslot of 64 KiB added to the new VM, which
-takes both; and that memslot deleted, which takes no `mmap_lock` and
-waits for two grace periods (virt/kvm/kvm_main.c, `kvm_set_memslot`: a
-delete installs the slots twice). Six boots, 2,214 starts, the old line:
+Temporary `sv` instrumentation recorded the CPU before and after each RAM ioctl
+in `make_steps`. Three probes followed each install. First, `mincore` on the
+first RAM page takes the same read-side `mmap_lock` as arm64's
+`kvm_arch_prepare_memory_region` without a grace period. Adding a 64 KiB
+memslot needs both. Deleting it takes two grace periods and no `mmap_lock`
+(`kvm_set_memslot` installs the slots twice). Six stock boots, 2,214 starts,
+records printed at shutdown.
 
 | Call | Median, us | 90th and 99th of a hundred | Of 0.5 ms or more | Those under 5 ms: median, range, us | Of 5 ms or more, us |
 |---|---|---|---|---|---|
@@ -45,22 +31,18 @@ delete installs the slots twice). Six boots, 2,214 starts, the old line:
 | that memslot deleted | 77 | 98, 184 | 9, 0.4 % | 883, 714 to 1,006 | 12,913 |
 | `KVM_CREATE_VM`, before them | 61 | 95, 165 | 8, 0.4 % | 846, 658 to 994 | none |
 
-The same wait, in one start of six in this sitting, and shorter: 0.5 to
-1.4 ms. It goes by the CPU the thread was on before the call, which was
-its CPU after it in all but 15 of the 4,428 starts of this entry's two
-lines:
+The 0.5 to 1.4 ms wait affected one start in six. Counts use the CPU before the
+ioctl. Only 15 of 4,428 starts across both configurations changed CPU during
+it.
 
 | The thread's CPU | 0 | 1 | 2 | 3 |
 |---|---|---|---|---|
 | starts there, and those whose memslot took 0.5 ms or more | 654, 16 | 468, 86 | 525, 132 | 567, 134 |
 
-2.4 % on CPU 0 and 18 to 25 % on the others. That is not the
-`mmap_lock`'s shape, which knows no CPU, and no `mincore` waited; and it
-is the grace period's, whose callback the kernel runs on the boot CPU
-(the next section). The memslot added and the one deleted right after
-waited less often, the delete with its two grace periods least: by the
-next section a wait ends when the thread on CPU 0 sleeps, and the calls
-that follow at once find that CPU as the wait left it.
+The wait affected 2.4% of starts on CPU 0 and 18 to 25% on each other
+CPU. No `mincore` waited. This implicates the grace-period callback on the boot
+CPU. The immediate add and delete probes often found CPU 0 still available
+after the preceding callback.
 
 Three more boots with `nohlt` on the line, which has an idle CPU spin
 and never halt (kernel/sched/idle.c, `cpu_idle_poll_setup`): 182 of
@@ -78,15 +60,11 @@ a kernel worker on that CPU that runs the grace period (`process_srcu`),
 a kernel worker on the CPU of the callback's queue that calls it
 (`srcu_invoke_callbacks`), and the thread, woken.
 
-A kernel that is not in the tree, 7.3.3 with a time and a CPU recorded
-at each of those and at the end of the read-side section the thread
-holds while it starts the grace period (`srcu_gp_start_if_needed`), and,
-at each switch to a kernel worker, which thread it took the CPU from and
-how (kernel/sched/core.c, `__schedule`: the thread's pid, its system
-call, whether it was preempted or slept); a line printed for every
-memslot install of 0.3 ms or more, any cell's and any call's. Three
-boots a side, 1,107 starts each, the installs of 0.5 ms or more by the
-hop that held most of the time:
+A temporary Linux 7.3.3 build recorded the time and CPU at each hop and at
+read-side exit from `srcu_gp_start_if_needed`. At each switch to a worker,
+`__schedule` recorded the previous PID, syscall, and whether it slept or was
+preempted. All installs ≥0.3 ms were logged. The table classifies those ≥0.5 ms
+by their longest hop. Three boots per side, 1,107 starts each.
 
 | Where the time went | Old line: installs, median and range of the whole, us | With the word |
 |---|---|---|
@@ -101,34 +79,24 @@ interrupt, 7 to 8 to the grace period's worker, 2 for the grace period,
 and then 18 us to the callback on CPU 0 and 17 back with the old line,
 1 and 3 on the one CPU with the word.
 
-**The callback on CPU 0.** A `srcu_struct` starts small, and while it is
-small every callback goes on the boot CPU's queue
-(`srcu_gp_start_if_needed`: `sdp = per_cpu_ptr(ssp->sda,
-get_boot_cpu_id())` below `SRCU_SIZE_WAIT_CALL`) and is called by a
-worker bound to that CPU (`srcu_schedule_cbs_sdp`,
-`queue_work_on(sdp->cpu, ...)`). In each of the 276 the thread was on
-another CPU, the grace period was over within 32 us of the call, CPU 0
-was not idle when the callback was queued, and its worker was given
-that CPU 0.5 to 1.6 ms later, 1 to 19 us before the callback ran. What
-it took the CPU from: in 272 a thread of `sv` that went to sleep in
-`futex`, not preempted, and in 4 a kernel thread that slept. A kernel
-worker is a thread of the fair class like a cell's, and waking does not
-give it the CPU from one that is within its slice
-(kernel/sched/fair.c, `wakeup_preempt_fair`, `RUN_TO_PARITY`); so the
-callback waits until the cell's thread on CPU 0 next sleeps: in a
-`WAIT`, or on `sv`'s lock, which the thread that waits for the callback
-holds.
+**Callback on CPU 0.** Small SRCU instances queue callbacks on the boot CPU
+(`srcu_gp_start_if_needed`, `SRCU_SIZE_WAIT_CALL`). A worker bound there
+invokes them (`srcu_schedule_cbs_sdp`). In all 276 cases the caller ran
+elsewhere, the grace period ended within 32 us and CPU 0 was busy. Its worker
+got the CPU 0.5 to 1.6 ms later, 1 to 19 us before the callback. In 272 cases
+an `sv` thread slept in `futex`; in 4 a kernel thread slept. The fair-class
+worker waited for the running thread's slice (`wakeup_preempt_fair`,
+`RUN_TO_PARITY`). A cell can sleep in `WAIT` or on the supervisor lock still
+held by the caller.
 
-**The thread's own turn.** In 121 and 74 the callback ran at once, on
-a CPU 0 that was idle in 103 of the 121, and the thread it woke was not
-running for 0.4 to 1.3 ms more, in 111 and 69 of them on the CPU it had
-called on: while it slept, that CPU went to another thread of `sv`, and
-it waits there behind what took its place.
+**Woken caller.** In 121 stock and 74 modified installs the callback ran
+promptly (CPU 0 idle in 103 of the 121), but the caller waited another 0.4 to
+1.3 ms. In 111 and 69 cases respectively it resumed on its original CPU behind
+the `sv` thread that had taken its place.
 
-**The worker's turn.** In 8 and 10 the same, one hop earlier: the worker
-that runs the grace period is bound to the thread's CPU and was given
-it 0.5 to 1.0 ms after the interrupt, in 5 and 9 of them when a thread
-of `sv` that had taken the CPU slept in `futex`.
+**Grace-period worker.** In 8 stock and 10 modified installs the worker waited
+0.5 to 1.0 ms for the caller's CPU after the interrupt. In 5 and 9 cases
+respectively an `sv` thread slept in `futex` before the worker ran.
 
 **A reader.** In 12 and 10 the grace period's worker ran 56 to 100
 times, and 468 to 492 in the six long ones, each time finding a reader
@@ -152,20 +120,14 @@ docs/measurements/descriptor-table.md, which found them a tick apart.
 
 ## The word
 
-`srcutree.convert_to_big=1` (Documentation/admin-guide/kernel-parameters.txt:
-"1: At init_srcu_struct() time") gives an `srcu_struct` its tree of
-nodes when it is made (`init_srcu_struct_fields`), as a VM's two are,
-so that it is big from the start: a callback goes on the queue of the
-CPU that asked and
-is called by that CPU's worker. The default, 3, decides at boot by the
-count of CPUs, 128 or more, and otherwise converts one only under
-contention on its lock. The tree for four CPUs is one node (`NR_CPUS`
-is 4, a leaf holds 16) of 96 bytes (include/linux/srcutree.h, `struct
-srcu_node`), an allocation for each of a VM's two `srcu_struct`s; that
-cost was read and not measured.
+`srcutree.convert_to_big=1` allocates the SRCU tree at initialization, so each
+callback runs on the requesting CPU. The default (3) does this at boot with 128
+or more CPUs and otherwise converts on lock contention. Here `NR_CPUS` is 4 and
+a leaf holds 16 CPUs. From `struct srcu_node` and `init_srcu_struct_fields`,
+the expected cost per VM is two 96-byte allocations. Memory use was not
+measured.
 
-The timing code again, the same six boots turn and turn about with the
-six of the first table, 2,214 starts a side:
+Timing probes as above, six alternating boot pairs, 2,214 starts per side.
 
 | Call | Old: median, us; of 0.5 ms or more | New: median, us; of 0.5 ms or more |
 |---|---|---|
@@ -178,10 +140,9 @@ six of the first table, 2,214 starts a side:
 | `KVM_CREATE_VM` | 61; 8 | 63; 11 |
 | by the thread's CPU, 0 to 3: those of 0.5 ms or more | 16 of 654, 86 of 468, 132 of 525, 134 of 567 | 22 of 447, 20 of 438, 24 of 616, 35 of 713 |
 
-A memslot is set in a third of the time when nothing waits, 14 us for
-43, since nothing crosses to CPU 0 and back; and one start in 22 waits
-where one in six did. The waits that are left are as long as they were,
-and every CPU has its share of them.
+Keeping the callback local cut the median install from 43 to 14 us. One start
+in 22 waited, down from one in six. The remaining waits appeared on all CPUs
+and lasted as long as before.
 
 ## The word alone: the reader, twice as often
 
@@ -192,14 +153,11 @@ slower in thirteen of thirteen, 0.41 to 0.63 s for 0.36 to 0.44. A fill
 is a first store to each block, an unmap and a map, with the block's
 first touch between them.
 
-Neither the kernel with the times nor timing code in `sv` showed it:
-with either, the fill was as fast with the word as without. So a kernel
-that only counts, not in the tree: in `kvm_swap_active_memslots`, for
-each grace period, the turns its worker took (`process_srcu`), whether
-the tick counter moved across it, and by how much; a line each 256
-grace periods. With it the fill is slow again. `apps/bench` alone, and
-three trees of `apps/cells`, three boots of each of four: main, the
-word, the call at real-time priority (the next section), and both.
+Kernel timestamps or `sv` timers masked the fill slowdown. A counter-only
+kernel reproduced it. In `kvm_swap_active_memslots` it counted `process_srcu`
+turns and ticks elapsed per grace period, reporting every 256 periods. Three
+boots per configuration for each workload, `apps/bench` alone and three trees
+of `apps/cells`.
 
 | | Main | The word | The priority | Both |
 |---|---|---|---|---|
@@ -227,15 +185,11 @@ Why the word doubles the reader's rate was not shown.
 
 ## The call at real-time priority
 
-`sv` makes the call through `memslot_set` (sv/vm_kvm.c): a thread on the
-default policy is put on `SCHED_FIFO` at the lowest real-time priority
-for the call and back after it; a thread that is real time already, the
-Display's holder's or the main thread, is left alone. A thread of the
-default policy, as a kernel worker is, does not preempt a real-time
-one, so the worker is not given the CPU while the thread is inside its
-read-side section; and a real-time thread that wakes has its CPU at
-once, whatever thread of the default policy took it while it slept. It
-has to step back, and what is left is there.
+In `memslot_set`, `sv` temporarily raises default-policy callers to the lowest
+`SCHED_FIFO` priority. The main and Display-holder threads already have
+real-time priority. A default-policy worker cannot preempt the caller inside
+its read-side section, and a woken caller can resume immediately. Returning to
+the default policy can still reschedule it.
 
 The table of the section before this one has it: no grace period of
 more than one turn of the worker, in `apps/bench` and under three
@@ -260,19 +214,14 @@ about, 1,845 starts each:
 The three calls that read and set the policy are 2 us of the median.
 One start in sixty still waits 0.6 to 1.0 ms, and none longer.
 
-Little of that is inside the ioctl. The kernel with the times, three
-trees, three boots each: of 85 installs of 0.5 ms or more with the word
-alone, 71 are the woken thread waiting for a CPU, 8 the reader and 6
-the grace period's worker waiting for the thread's CPU; with the
-priority as well there are 3 in 1,107 starts, each the worker waiting,
-505 to 914 us, in two of them for a thread of `sv` on that CPU to sleep
-and in one for a kernel thread. The worker is the kernel's and on the
-default policy; nothing of `sv`'s moves it.
+In three boots per side with three trees, 85 installs took ≥0.5 ms with the
+kernel option alone. Of these, 71 waited for the caller, 8 for a reader and 6
+for the worker's CPU. With priority too, 3 of 1,107 starts waited 505 to 914 us
+for the default-policy worker. In two cases it waited for an `sv` thread to
+sleep, in one for a kernel thread.
 
-The rest is `memslot_set`'s own step back to the default policy, which
-the review of this change found. Timing code around its three parts,
-three trees, four boots with both, 4,444 calls, three to a start (its
-RAM's memslot, and two mappings the new cell makes):
+Timed the three parts of `memslot_set` with both changes. Three trees, four
+boots, 4,444 calls, three per start (RAM plus two mappings).
 
 | Where a call of 0.3 ms or more spent it | Calls | us |
 |---|---|---|
@@ -280,16 +229,12 @@ RAM's memslot, and two mappings the new cell makes):
 | the ioctl | 1 | 936 |
 | the step back to the default policy | 34: 10, 7, 12 and 5 a boot | 318 to 1,012 |
 
-In those 34 the ioctl took 11 to 15 us. The kernel reschedules a thread
-that changes to the default class (kernel/sched/fair.c,
-`switched_to_fair`), and the thread it then picks can be the one this
-thread took the CPU from when it woke; that it is that thread was not
-traced. So the woken thread's wait is not cured: it comes after the
-ioctl, in one call of 135 at 0.5 ms or more (33 of 4,444), where the
-word alone has it inside the ioctl in about one of 47 (71 in three
-boots of some 1,110 calls), and it is still under `sv`'s lock. In
-`apps/bench`, where no other thread is there to be picked, two boots of
-2,447 calls had none.
+In those 34 calls the ioctl took 11 to 15 us. Returning to the fair class can
+reschedule the caller (`switched_to_fair`). The next thread's identity was not
+traced. The ≥0.5 ms wait remained under the lock but moved after the ioctl,
+from about one in 47 (71 in roughly 1,110 calls per boot over three boots) to
+one in 135 (33 of 4,444). Two `apps/bench` boots of 2,447 calls with no
+competing caller saw none.
 
 **How long the thread is real time.** For the ioctl, which is asleep
 for the grace period and otherwise works. The thread's own CPU time
@@ -347,11 +292,9 @@ Virtualization error" and had spawns of 6 to 10 ms on every side.
 | `apps/churn`: a Channel made and dropped, ns | 97,969, 92,942 to 101,535 | 100,499, 93,729 to 102,212 | 96,614, 92,122 to 99,552 |
 | `apps/churn`: the run, its 2,016 objects mapped and its 170 cells started and ended, ms | 2,363, 2,222 to 2,977 | 2,233, 1,975 to 2,674 | 2,066, 1,958 to 2,181 |
 
-The ring's path is not touched and `apps/hello` says so: the exits are
-the same to the exit, and the round trip is 31.3 to 35.3 us on every
-side of a busy Mac. A Memory object made and dropped, a Channel, and a
-Memory object filled cost what they did: none sets a memslot in the
-part that is timed.
+All three builds had identical `apps/hello` exit counts and 31.3 to 35.3 us
+round trips on the shared Mac. Memory creation, drop and fill, and Channel
+creation, set no memslot in the timed interval and showed no change.
 
 **One cell that maps.** This is where the change is large, and where
 the word alone is worse than main. With both, `apps/bench` runs in 1.6 s
@@ -391,32 +334,22 @@ picked before it, and the grace period's worker waits for the CPU in
 about one install of a thousand. No call was seen to wait longer. In
 `apps/bench` 6 to 11 of 3,584 grace periods cross a tick.
 
-The step back could be made after `sv`'s lock is given up and not
-before: the reschedule would then cost the thread a turn and nobody the
-lock. It would also keep a cell's thread real time, one below the
-Display's holder, for everything it does under the lock after a
-memslot, a commit's hashing among it. That is a decision about the lock
-and is not made here.
+Deferring the policy reset until after unlock could move the reschedule outside
+the critical section. It would also keep subsequent work, including commit
+hashing, at real-time priority. That variant was not tested.
 
-A lead was measured in the first sitting, before the priority, and is
-not in this change. The image's kernel has no
-`CONFIG_SCHED_MC`, so its scheduler knows no group of CPUs that share a
-cache, and a thread that wakes is put on the CPU it last ran on or on
-the waker's and on no other, idle or not (kernel/sched/fair.c,
-`select_idle_sibling`, which returns its target where there is no such
-domain). A kernel with it, three boots of each line turn and turn about
-with three of the kernel without, the timing code in `sv` at 048179b,
-1,107 starts each:
+A separate comparison at 048179b enabled `CONFIG_SCHED_MC`. Without a
+shared-cache domain, `select_idle_sibling` limits wake placement to the
+previous or waking CPU even if another is idle. Timed `sv`, three alternating
+boot pairs per kernel line, 1,107 starts per side, before the priority change.
 
 | The memslot of the cell's RAM | Old line | With the word |
 |---|---|---|
 | the image's kernel: median, us; of 0.5 ms or more | 43; 17.6 to 20.9 % | 15; 3.3 to 5.4 % |
 | with `CONFIG_SCHED_MC`: median, us; of 0.5 ms or more | 43; 12.2 to 13.6 % | 15; 1.1 to 1.6 % |
 
-Most of what it took away there is the woken thread's wait, which the
-priority moves to the step back and makes rarer; what it does with the
-priority in place, and to everything else that wakes, was not measured
-here.
+Most of the reduction was in the woken caller's wait. This comparison did not
+measure other wakes or the interaction with real-time priority.
 
 ## Not measured
 

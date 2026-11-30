@@ -3,8 +3,8 @@
 The same Claude Code run, asked to start an app with a GUI, wrote one in
 C instead of picking an existing one, since the server's instructions
 named `apps/<name>.c` and no app. Now `garden_apps` lists the apps and
-the instructions say a new app is written in the app language. The usual
-machine.
+the instructions say a new app is written in the app language.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups).
 
 | Measure | Result |
 |---|---|

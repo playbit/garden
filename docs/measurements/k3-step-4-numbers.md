@@ -2,9 +2,9 @@
 
 `apps/kvsyncbench` (docs/kvts.md 7, acceptance 4), each number as the
 puller's cell sees it with `CNTVCT_EL0`, from its first frame out to the
-last one in and the pull's commit. Same machine and image as K1 step 4:
-nested virtualization under Virtualization.framework, a 4 KiB host page,
-four CPUs, the store on a sparse image on APFS. A tree at branch factor
+last one in and the pull's commit. Same
+[nested guest and sparse APFS store as K1 step 4](k1-step-4-numbers.md). A tree
+at branch factor
 32 of entries with a 6-byte key and a 32-byte value: 10,000 written and
 pulled as a snapshot by an empty peer, then 10 more and a pull, then
 1,000 more and a pull. Two cells in one Garden over the boot Channel

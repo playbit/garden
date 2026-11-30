@@ -7,10 +7,9 @@ writing every page's descriptor again with a TLB invalidation a page
 client's ring at every present and a resource's object at every image
 and text node it draws. Now the program keeps each view it got in a
 table indexed by the handle's slot and keyed by the whole handle
-(lang/cstack.c `need_map`), and a map again is a lookup. The usual
-machine: Apple M5 Max, macOS 27.2, the Garden image (Linux 7.3.3, 4 KiB
-host pages) under Virtualization.framework with nested virtualization,
-4 CPUs and 2,048 MiB, the memory display, every boot `incognito=1`. On
+(lang/cstack.c `need_map`), and a map again is a lookup.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
+`incognito=1`. On
 `claude/m7-b0-twin` (the twin, rsms/garden#158) at 42ede52, its head
 before it was rebased onto main with #151, #153 and #156, before and
 after the change, the two builds booted turn and turn about in one

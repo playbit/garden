@@ -1,8 +1,6 @@
 # 2026-11-25, capability loans, ring and first mapping
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB native pages. Garden used
-Linux 7.3.3 with 4 KiB guest pages, four vCPUs and 2,048 MiB under
-Virtualization.framework on physical hardware, with nesting disabled.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
 
 Three alternating pairs booted tests/hello from the unchanged image at
 dd810c5f and from an image with explicit rights and capability loans.

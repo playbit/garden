@@ -3,9 +3,9 @@
 `apps/inputbench` beside the compositor (docs/m5.md 7, acceptance 6): 12
 and then 1,000 rects that ask for input, a script of 50 moves and 10
 clicks over each; the compositor's summary with its hit tests and its
-input-to-screen time. The memory display, the usual machine; "idle" is
-the compositor and the bench alone, "busy" with two `apps/hello` beside
-them.
+input-to-screen time.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
+Idle: compositor and bench alone. Busy: two additional `apps/hello` cells.
 
 | Measure | Idle (min, mean, max µs) | Busy (min, mean, max µs) |
 |---|---|---|

@@ -45,8 +45,8 @@ Garden's process ABI are outside this measurement.
 
 ## Sixteen pairs
 
-Apple M5 Max (Mac17,7), macOS 27.2, Virtualization.framework, Linux 7.3.3
-with 4 KiB pages, four vCPUs and 10,240 MiB. EL0 runs directly inside that
+[Garden VM on the M5 Max](README.md#november-2026-mac-setups), 10,240 MiB guest
+RAM. EL0 runs directly inside that
 Linux guest. Both modes used the same experimental kernel and benchmark, with
 a fresh 16 GiB sparse disk per timed boot. The order alternated each round.
 Both modes used the merged ramfs storage change. [PR 249](https://github.com/rsms/garden/pull/249).

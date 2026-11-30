@@ -4,9 +4,9 @@ docs/source.md 2 as changed: a file of `src/` is a namespace, its
 comment and then its definitions in the order of their names, where it
 was one definition. The tree is 17 files and 41,463 bytes,
 `src/prelude.g` and sixteen under `src/apps/`, where it was 124 files in
-18 directories. Nothing in `sv` or the cell runtime changed. The usual
-machine, shared with other sessions; both compilers built with the
-build's flags, ASan and UBSan. Timed around the process by a Python
+18 directories. Nothing in `sv` or the cell runtime changed.
+[M5 Max host](README.md#november-2026-mac-setups), shared. Both compilers used
+the build flags with ASan and UBSan. Timed around the process by a Python
 loop, sorted. The compiler alone: seven runs each, main's (9858464, on
 its own tree) and this one's turn and turn about. The one-app build:
 five or six runs, here only.

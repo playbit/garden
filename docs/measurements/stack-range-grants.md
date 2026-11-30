@@ -1,8 +1,7 @@
 # 2026-11-20, EL0 data stack growth with range grants
 
-The two builds ran in six alternating pairs on an Apple M5 Max (18
-logical CPUs), macOS 27.2. Garden’s Virtualization.framework guest had
-2 GiB, four CPUs, Linux 7.3.3, 4 KiB pages and nesting off. Each pair booted the
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), 18 logical host CPUs,
+six alternating pairs. Each pair booted the
 single-page supervisor from `63fa8dcf` and the range-grant supervisor on
 fresh disks, alternating which went first. Both ran the same
 `tests/stack.c`, linked against their respective runtimes, from the same

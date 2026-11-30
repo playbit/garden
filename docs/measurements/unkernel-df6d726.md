@@ -13,7 +13,7 @@ on the two kernels.
 
 ## Method
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages. A headless
+[M5 Max host](README.md#november-2026-mac-setups). A headless
 Chromium 149 (the headless shell), the kernel and the cell on one
 thread of the tab, one CPU, 2,048 MiB. Garden is main at aa532ad9 for
 both: `sv`, the launcher, `hello` built for the web target, and the

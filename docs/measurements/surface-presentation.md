@@ -1,8 +1,7 @@
 # 2026-11-25, M7 Stage B, GPU surface presentation modes and headroom
 
-Apple M5 Max (Mac17,7), macOS 27.2, Studio Display XDR at 120 Hz,
-16 KiB Mac pages. Garden ran Linux 7.3.3 with 4 KiB pages, four vCPUs,
-2,048 MiB and nesting disabled. The baseline was `a605fe9b`.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), 120 Hz Studio Display
+XDR. The baseline was `a605fe9b`.
 
 | GPU ring payload | Before | After |
 |---|---:|---:|

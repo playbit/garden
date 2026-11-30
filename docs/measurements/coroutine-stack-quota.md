@@ -7,14 +7,12 @@ header can keep one mapped 4 KiB page. A deferred destination or a sparse
 stack with no mapped header releases the whole range. An explicit trim
 still revokes its tail synchronously.
 
-The usual M5 Max, macOS 27.2, Linux 7.3.3, 4 KiB guest pages, four
-vCPUs, 2 GiB, nesting disabled. Six rounds booted all six orders of three
-builds on the same runner and kernel, each with a fresh disk. A round
-ran `src/tests/cocache.g` once per build. Each worker had one warmup,
-and the timed interval includes `go`, work and `await`. The Mac was busy,
-with one-minute load 27.21–33.17, die readings 62.6–69.8 °C, and fair
-thermal pressure. Times are medians across boots. Speedups are medians
-of six within-round ratios using unrounded times.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). Six rounds used all
+six orders of three builds, one `src/tests/cocache.g` run per build per round.
+Same runner and kernel, fresh disk per boot. After one worker warmup the timed
+interval included `go`, work and `await`. One-minute host load 27.21–33.17, die
+readings 62.6–69.8 °C, fair thermal pressure. Times are medians across boots.
+Speedups use the median of six unrounded within-round ratios.
 
 | Worker | PR 250, revoke at retirement | Previous PR 251, reuse whole mapping | Fixed PR 251 (range) | Speedup over PR 250 |
 |---|---:|---:|---:|---:|

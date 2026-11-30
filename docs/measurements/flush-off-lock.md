@@ -4,11 +4,10 @@ A flush's writes and its two syncs are the flush thread's, outside `sv`'s
 lock; only its begin, which copies the table, and its end hold it
 (docs/m3.md 3). Before, the whole flush ran under the lock: on the
 committing cell's thread for a `COMMIT` with `SYNC`, on the main thread
-at the tick. The doorbell's path is as it was but for `COMMIT`. Apple M5
-Max, macOS 27.2, the Garden image (Linux 7.3.3) nested under
-Virtualization.framework, 4 KiB host pages, 4 CPUs, the memory display,
-the disk in the `.full` synchronization mode, every run on a clone of
-the store (`incognito=1`). The Mac was shared with other sessions, whose
+at the tick. The doorbell's path is as it was but for `COMMIT`.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
+`.full` disk synchronization, `incognito=1`. The Mac was shared with other
+sessions, whose
 load shows in the spread; "before" is main at 0349375 with `apps/stall`
 added.
 

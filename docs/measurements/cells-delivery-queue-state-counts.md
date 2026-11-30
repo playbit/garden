@@ -10,9 +10,8 @@ of the table. `SYS_CELLS_MAX` is 8 before and after, so what this
 measures is that the path costs what it did; the walk it removes is
 eight slots long here. No change in `cell/sys.h` or the cell runtime.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2, 26B123); the Garden
-image, Linux 7.3.3, 4 KiB host pages, 4 CPUs and 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Before: `main`
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), macOS build
+26B123, `incognito=1`. Before: `main`
 at c5cfd43 with the two steps before this one, `sv_cell` and the named
 constants, which change no behaviour. After: this change on them. One
 checkout and one set of app images, booted turn

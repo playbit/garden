@@ -7,8 +7,8 @@ rendered in full and hashed, the new objects written. These are the
 costs of that on two trees: `src/` as of this change, 17 files and
 43,067 bytes, and the largest tree written so far, the OS 9 desktop of
 PR 89 (not on main), 50 files and 606,957 bytes. Nothing in `sv` or the
-cell runtime changed. The usual machine, shared with other sessions,
-its load average 1.2 to 1.5 through the sitting.
+cell runtime changed. [M5 Max host](README.md#november-2026-mac-setups),
+shared. Load average 1.2–1.5.
 
 Each operation is a process: `lang graph <store> <operation>`, which
 locks the store, reads its file whole, runs the operation, and writes

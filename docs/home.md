@@ -4,9 +4,8 @@ Garden Home ships in Garden.app and opens with `./run.sh`. Sections 1
 and 2 describe the design. Section 7 identifies what the running Home
 can show and which parts still need support from the system.
 
-The design was drawn by Rasmus in Figma (file `fFUjUyn65ieLMV8763Wo3E`,
-section "Main"; the window's layout is the second sketch, node 53:41414)
-and argued out in the session this change's pull request names. Section 9 lists what was decided and by whom.
+The window layout is the second sketch in the Figma file's Main section.
+[Window design](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/?node-id=53-41414)
 
 ## 1) What Home is
 
@@ -716,7 +715,7 @@ shows what the system answers and leaves the rest out:
 | a namespace's hash and edges | its comment and its definitions: `show` and `find` take a definition |
 | the cells as they are now | the cells init started and the gateway's starts, asked again whenever the gateway tells the home that one started or ended; a cell another cell spawned shows when the next of those is told, or when Instances is pressed |
 | the machines of the Garden, and its name | "This instance" in the sidebar. The live top bar offers optional Playbit sign-in and shows the admitted account’s display name or confirmed email. |
-| when a thread was last written to | "Just now" within a run, nothing after a restart: the language has no wall clock for a program |
+| when a thread was last written to | "Just now" within a run, nothing after a restart: Home does not persist the thread timestamp |
 | whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |
 | the cells that run a thread | none: a cell follows no ref |
 | a thread's change built and run before it lands | Run on a program's page and its `main`'s, or the agent's `garden_run`: the program built on the Mac at the thread's session, ref or `main`, as Home reads it, and started under `<program>@<where>`, which Home shows as the program and what it follows, its page selected and, for Home's Run, the keys given to it; "Building..." meanwhile, one run at a time, so that no other program's page offers Run until it started or failed, the compiler's lines on the page when it failed, and the page's Running lists its cells, each with Stop. Running needs the agent service (docs/m6.md 3, "Home's Run") |
@@ -762,8 +761,6 @@ answers the threads and runs what Run asks for.
 
 ## 9) Decisions
 
-By Rasmus unless said.
-
 1. The sidebar's roots are Source, Data and Instances; the Instances
    tree is ownership.
 2. A thread is a conversation and a branch as one thing with one name.
@@ -771,8 +768,7 @@ By Rasmus unless said.
    "session" means a shared session in Playbit's other products.
 3. One current thread for the window, chosen in the thread menu, under
    Source or in the browser's first column, and named in the top bar;
-   selecting Source shows its page ("D", of four arrangements drawn;
-   the top bar and the threads' column are the second sketch's).
+   selecting Source shows its page.
 4. The panel is in one place and stays whatever is selected. No
    composer where the conversation is not shown.
 5. A cell's label is what it follows, never its state. A dot means
@@ -782,7 +778,6 @@ By Rasmus unless said.
 7. Home reaches the system through the gateway, by a Channel from init.
 8. Departure Mono labels use an atlas. The composer and messages use Inter outlines.
 9. The conversation is Garden's data and an existing harness answers
-   it; Garden builds no model loop (Claude's proposal, agreed).
+   it.
 10. Home describes its window by calls each time it changes, and the
-    kit reconciles (Claude's, on the request that the UI be declarative
-    and easy to change).
+    kit reconciles the changes.

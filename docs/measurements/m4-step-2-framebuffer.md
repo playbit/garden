@@ -1,12 +1,10 @@
 # 2026-11-07, M4 step 2, the Display object and apps/framebuffer
 
-`compositor=0` gives `apps/framebuffer` the Display as the capability in the first
-message on its boot endpoint; it maps both frame buffers, paints a moving
-gradient into the one the display is not showing, presents it and waits
-for `SYS_EVENT_FRAME`, sixty times; `frames=3` makes `sv` write the first
-three presented frames as PNG files and print their hashes (docs/m4.md 2,
-8 step 2). The times are the cell's, from `CNTVCT_EL0`. Same machine and
-image as step 1; the Garden kernel with epoll and timerfd.
+[M4 step 1 setup](m4-step-1-display-device.md) with epoll and timerfd. With
+`compositor=0`, `apps/framebuffer` received Display in its first boot message,
+mapped both buffers, painted the hidden buffer and presented it. It waited for
+`SYS_EVENT_FRAME` after each of sixty frames and timed with `CNTVCT_EL0`. With
+`frames=3`, `sv` dumped and hashed the first three PNGs.
 
 | Run | Result |
 |---|---|

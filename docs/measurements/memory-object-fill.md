@@ -6,10 +6,9 @@ every cell's image from the pool: a cell's own image is in the pool
 before the cell runs, so `MEM_CREATE` of `SYS_MEMORY_POOL_SIZE` is
 `SYS_E_FULL` for every cell (`object_create_memory`, `sv/cap.c`),
 whatever the pool's size. The app now asks for the 64 MiB it fills.
-Nothing in `sv` or the runtime changed. Apple M5 Max, macOS 27.2, the
-Garden image (Linux 7.3.3) under Virtualization.framework with nested
-virtualization, a 4 KiB host page, `thp_anon=2M:always`, four CPUs,
-every boot on a clone of the store (`incognito=1`). Six runs on `main`
+Nothing in `sv` or the runtime changed.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+`thp_anon=2M:always`, `incognito=1`. Six runs on `main`
 at `ff60cee` with the app's change; the column beside them is the last
 whole run of the app, K5 steps 2 to 4 (k5-steps-2-4-page-revisions.md,
 "After"), and K5 step 1 where that has no row.

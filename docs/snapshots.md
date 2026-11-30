@@ -1,64 +1,11 @@
 # K6: snapshots in the pool, and the root in the meta page
 
-Status: built, every acceptance criterion of section 7 met. Acceptance
-1's millisecond for a snapshot of 32 quiet blocks was missed at 1.3 ms
-when this was built, 32 memslots at about 40 µs each under nested
-virtualization and no read; a memslot is set in a third of that since
-docs/measurements/memslot-wait.md, and the 32 take 0.45 to 0.57 ms. It
-changes the key-value store's
-meta page (docs/store.md, "The key-value store") and nothing in
-`cell/sys.h`: a snapshot mapping means what it meant, a committed
-revision pinned until the holder lets go (docs/kvr.md 2). Section 9
-lists the decisions.
-
-## Goal
-
-Under K4 a reader in another cell paid 2 MiB read from the drive and 512
-hashes for every block of a snapshot mapping, and a pool unit per block
-for as long as the mapping stood. The replicator (docs/kvr.md) was such
-a reader three times over: a watch of block 0 per tree store, a snapshot
-of the whole store at every `REVISION` to learn the new root, and a
-snapshot of the whole store for every session, serving or pulling.
-docs/measurements/k4-step-5-numbers.md says what that cost: a snapshot
-of 32 blocks 79 ms, and a watch per store that was a pool unit per
-store, 64 of the pool's 512 for the replicator's table.
-
-Since K5 the committed revision of a loaded block is already in the pool:
-the block's unit while nothing has stored to it since its commit, and its
-shadow once something has. K6 makes a snapshot window a window onto that
-unit, so that a snapshot of a loaded block costs a memslot and nothing
-else, and puts the tree's root hash into the store's meta page, so that
-the replicator learns a root from the one page its watch maps. The
-numbers to reach: a snapshot of 32 loaded blocks under a millisecond, an
-idle round the cost of its two frames, a `REVISION` answered without a
-store opened, and a watch that holds no unit of its own.
-
-## Scope
-
-- **One copy of the committed content** (decision 1): a snapshot window
-  maps the block's unit, or its shadow when the block has one. A block
-  not in the pool is read once, into a unit that then serves live
-  mappings too.
-- **The split at map time** (decision 2): the live content and the
-  committed content part by a copy when a writable window is made under
-  snapshot windows, or a snapshot is taken under a writable window;
-  never at a store, which has no error to return. The first store copies
-  as K5 does only when no snapshot shares the unit.
-- **The shadow outlives the commit while windows map it** (decision 4):
-  after the commit it is the old revision, pinned, freed with its last
-  window.
-- **The root hash in the meta page** (decision 5): a root entry of the
-  key-value store's meta page gains the tree's root hash and a flag that
-  says the root is a tree, written by `kvt_commit`; the store's meta
-  page is version 2.
-- **The replicator** reads a root from its watch's page and opens no
-  store at a `REVISION`; its sessions' snapshots cost what the pool
-  holds.
-- **Out:** the directory, the lease, pushed deltas, journaled pulls,
-  several peers, the Pi's transport (docs/kvr.md 9's list, unchanged);
-  snapshots of a page range without a window; a watch without a
-  mapping; the 16 KiB page (P1), which reshapes the block under all of
-  this and is settled apart.
+A snapshot window pins committed blocks read-only. Clean blocks share the
+live pool unit. When a writable and a snapshot window need different
+revisions, the pool splits them at map time and keeps the old unit until
+its last reader closes. The replicator reads a tree's root hash from its
+watch on the meta page. [Pool rules](#2-the-pools-rules) ·
+[Meta page format](store.md#the-meta-page-page-0) · [Snapshot measurements](measurements/k6-snapshots.md)
 
 ## 1) The model
 
@@ -301,42 +248,13 @@ that has the page and nothing else, which the replicator's watch is.
    bounded as today; the invariants of section 2 asserted; a snapshot
    window never writable.
 
-## 8) Order of work
+## 8) Watch lifetime
 
-The steps it was built in, which docs/measurements/ and the code name
-by number.
-
-1. `sv/space.c`: the snapshot window onto the block's unit or shadow, the
-   split at map time, the shadow kept while mapped, the eviction rule;
-   `tests/revision` closing its handle between rounds; `tests/pressure`'s
-   expectations. Observable: acceptance 1, and every app of K5's list.
-   A unit counts its writable windows and its snapshot windows beside
-   its mappings.
-2. `lib/kv.c` and `lib/kvt.c`: the root entry with its flag and hash, the
-   version, `kv_root_hash`, the model tests; docs/store.md. Observable:
-   acceptance 2. `kv_set_root_hash` marks the writer's root a tree with
-   its hash, which `kv_commit` writes into the entry; `kvt_commit` and
-   the tree's making call it at every commit.
-3. `apps/replicator`: the root from the watch's page. Observable:
-   acceptance 3. The watch keeps the address its snapshot of block 0
-   maps. A `REVISION` maps the new revision's block 0 through a new
-   handle, then closes the old watch, which frees the old revision's
-   unit; a commit between the map and the close raises a `REVISION` for
-   the new handle too, which remaps again, and the old handle's goes
-   with the handle. A remap that finds no unit keeps the old watch and
-   says so. After the replicator's own direct pull its close frees the
-   block's unit, so that remap reads block 0 once. A pull records the
-   remote root it pulled, not the one last hinted, since a hint
-   mid-session names a later root. `tests/revflood` is the test of
-   docs/kvr.md 2's bound on pending `REVISION`s.
-4. The measurements and the docs: docs/kvr.md's later list and section 1,
-   docs/revisions.md, AGENTS.md. Observable: acceptance 4.
-   docs/measurements/k6-snapshots.md has acceptance 4's rows before and
-   after. `sv` prints the pool's units by role at the end of a run.
-
-Later, not in K6: a snapshot of a page range into the cell's memory, for
-a reader that wants one page and no window; the directory, the lease and
-pushed deltas (docs/kvr.md 9); the Pi's transport.
+On `REVISION`, map block zero through a fresh handle before closing the
+old one. A concurrent commit can notify the new handle and cause another
+remap. If the pool is full, keep the old watch. A pull records the remote
+root it actually pulled, since a hint can arrive mid-session. A direct
+page-range snapshot without a window remains open.
 
 ## 9) Decisions
 

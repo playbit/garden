@@ -5,11 +5,9 @@ one cell: a coroutine started by `go` is a state machine over a frame in
 a table of fixed-size slots, a channel is a record and a buffer in the
 cell's own tables, and the scheduler is a run queue in generated C
 (docs/lang_plan.md A6). Nothing under `cell/` or `sv/` changed, so every
-C app is the same image as at M4 step 3. Same machine and image as A5:
-Apple M5 Max, macOS 27.2, the Garden image under Virtualization.framework
-with nested virtualization, our kernel with 4 KiB pages and
-`thp_anon=2M:always` from `run.sh`; `CNTFRQ_EL0` is 24 MHz, so one tick
-is 41.7 ns and a per-round-trip number is an average. `apps/pingpong.g`
+C app is the same image as at M4 step 3. Same nested image as
+[A5](lang-a5-growable-values.md), `thp_anon=2M:always`. `CNTFRQ_EL0` = 24 MHz
+(41.7 ns/tick). Reported round-trip times are averages. `apps/pingpong.g`
 takes the number, three boots, each image alone in its boot: two
 coroutines exchange 1,000,000 values over two unbuffered channels, so a
 round trip is two sends that each wait for their receiver, two handoffs

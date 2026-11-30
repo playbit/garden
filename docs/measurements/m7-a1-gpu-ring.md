@@ -7,9 +7,8 @@ console port for the knock that wakes a sleeping side. Three sets of
 numbers: what this change's `apps/gpuring` prints, and the two spikes'
 that the design rests on (branches `m7-s1-ring-spike` and
 `m7-a1-ring-cell-check`, not merged, the full write-ups in their commit
-messages). Apple M5 Max (Mac17,7), macOS 27.2, the Garden image
-(Linux 7.3.3) under Virtualization.framework, 4 KiB host pages, 4
-CPUs, 2048 MiB, every boot on a clone of the store (`incognito=1`). A
+messages). [Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+`incognito=1`. A
 cell is a nested VM; `sv` is not. The Mac was not idle: other sessions
 built and booted Garden images beside these.
 

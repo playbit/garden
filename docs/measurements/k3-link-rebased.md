@@ -1,15 +1,10 @@
 # 2026-11-09, the branch rebased on main: K3's link through the split garden
 
-The M6 step 5 branch, twelve commits, rebased on main at 3f04f7b, which
-had K3 to K5 and the formatter first in the build. Main's `garden link`,
-`peer=` and the per-instance store moved into the branch's split of the
-tool (port.swift, main.swift); `vzrun`'s port bridge keeps main's
-`holds` for the peer port and the branch's record framing for the agent
-port only. Found on the way: the branch's `connectPath` makes a socket
-non-blocking for `sendRecord`'s polled writes, which main's `link` never
-had, so the relay threads took EAGAIN for the end of the stream and the
-link moved 16 bytes each way; the link's peer sockets now block. The
-usual machine; offscreen.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), offscreen.
+Tested `garden link` with M6 step 5's split CLI and K3–K5 at 3f04f7b. The peer
+port retained blocking sockets and the `holds` bridge. Only the agent port used
+nonblocking record framing. With nonblocking peer sockets the relay treated
+EAGAIN as EOF after 16 bytes each way.
 
 | Measure | Result |
 |---|---|

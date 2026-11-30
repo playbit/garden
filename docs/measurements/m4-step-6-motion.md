@@ -1,9 +1,9 @@
 # 2026-11-07, M4 step 6, frames and motion
 
-`apps/slide` beside the compositor (docs/m4.md 8 step 6): the mover's
-second of ease-out and the list's two seconds of linear scroll, the
-compositor compositing every frame; the memory display, the usual
-machine.
+`apps/slide` beside the compositor,
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
+The compositor drew every frame of the one-second ease-out and two-second
+linear scroll.
 
 | Run | Result |
 |---|---|

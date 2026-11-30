@@ -1,9 +1,7 @@
 # 2026-11-26, G2, explicit builds from the instance graph
 
-Apple M5 Max (Mac17,7), macOS 27.2 (26B123), Darwin 27.2.0, 16 KiB Mac
-pages. Garden Linux 7.3.3 used 4 KiB pages, four virtual CPUs and
-2,048 MiB under Virtualization.framework. Cells ran at EL0 with nesting
-disabled. The development build used the checkout based on `ed39fb48`.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), macOS build 26B123
+(Darwin 27.2.0). The development build used the checkout based on `ed39fb48`.
 The packaged build used the starter disk and its pinned LLVM 23.1.6 SDK.
 
 ## Elapsed time and transfer size

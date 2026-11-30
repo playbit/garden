@@ -2,9 +2,9 @@
 
 `incognito=1`: the store on an APFS clone of `_build/store.img` that
 `vzrun` makes with `clonefile`, attaches, and unlinks once the VM holds
-it open, so that a run's commits never reach the image. Apple M5 Max,
-macOS 27.2, the Garden image under Virtualization.framework with nested
-virtualization, 4 KiB host pages; headless unless said.
+it open, so that a run's commits never reach the image.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), headless unless
+specified.
 
 | Measure | Result |
 |---|---|

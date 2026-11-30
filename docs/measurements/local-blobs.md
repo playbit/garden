@@ -1,8 +1,6 @@
 # 2026-11-27, local blob seal and pin, bytes at the store device
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages. The Garden guest
-ran Linux 7.3.3 with 4 KiB pages, four CPUs and 2,048 MiB under
-Virtualization.framework, EL0 cells, nesting disabled. The test disk
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). The test disk
 was a fresh sparse 256 MiB image.
 
 Run `python3 tests/blobs.py`. For this measurement a temporary supervisor

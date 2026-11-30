@@ -1,42 +1,26 @@
 # 2026-11-12, `CONFIG_SCHED_MC` in the image's kernel: where a woken `sv` thread runs, on every path that wakes one
 
-The Garden image's kernel had no `CONFIG_SCHED_MC`, so the scheduler had
-no domain of the CPUs that share a cache, and `select_idle_sibling`
-(kernel/sched/fair.c) returned its target: a woken thread went to the
-CPU it last ran on or its waker's, never to an idle third, and waited
-there behind another `sv` thread. That wait is a part of a start's
-`KVM_SET_USER_MEMORY_REGION` that PR 119 (rsms/garden#119, its entry
-docs/measurements/memslot-wait.md) found under three trees of
-`apps/cells`: on run.sh's line, 0.5 to 1.4 ms in about one start of
-six, and after its kernel word, 0.5 to 1.2 ms in one of 22. Its entry has
-three boots a side with this option, which agree with the ones here.
-PR 119 takes most of that wait away in its own way,
-`srcutree.convert_to_big=1` on the kernel's line and the ioctl made at
-real-time priority, and this entry measures both, run.sh's line as it
-was before PR 119 and PR 119's `sv` with its line, which main has
-since. This change is the one line in
-linux/garden.config. It moves where every thread of `sv` wakes, so the
-paths that wake one were measured with it and without.
+`CONFIG_SCHED_MC` gives `select_idle_sibling` a shared-cache domain. Without it
+a woken thread could wait on its previous or waking CPU even with a third CPU
+idle. [Memslot timings](memslot-wait.md) under three trees of `apps/cells`
+found start waits of 0.5 to 1.4 ms in about one start of six on the original
+kernel line, or 0.5 to 1.2 ms in one of 22 with `srcutree.convert_to_big=1`.
+This comparison isolates `CONFIG_SCHED_MC` on the original line and alongside
+the kernel option and real-time ioctl from PR 119. The earlier three-boot
+comparison agrees.
 
-The usual machine: Mac17,7, Apple M5 Max, macOS 27.2 (26B123); the
-Garden image, Linux 7.3.3, 4 KiB host pages, 4 CPUs and 2,048 MiB,
-nested under Virtualization.framework; every boot with `incognito=1`
-and no window, other sessions' VMs on the Mac throughout (load average
-4 in the first sitting, 6 in the second, 5.5 in the third).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), macOS build
+26B123, headless, `incognito=1`. Other VMs ran throughout. Load averages across
+the three sittings were 4, 6 and 5.5.
 
 ## Method
 
-Two kernel images built by linux/build.sh from the same sources and
-compiler, the old from linux/garden.config as on main and the new with
-this line added, kept side by side. Each boot is by
-hand, `_build/vzrun` with run.sh's kernel line as it was before PR 119
-(no `srcutree.convert_to_big=1` unless a row says so; "run.sh's line"
-below is that line), one initramfs for
-both kernels in a sitting, so the two columns of a sitting differ in the
-kernel alone. The two kernels booted turn and turn about, the first of
-each pair alternating by round. A boot that died with "Internal
-Virtualization error", another session making cells at the same moment,
-was booted again; one of 20 was lost after four tries.
+Built both kernels with `linux/build.sh`, the same sources and compiler. Only
+`CONFIG_SCHED_MC` differed. Each sitting used one initramfs and `_build/vzrun`
+with the pre-PR 119 `run.sh` line (no `srcutree.convert_to_big=1` unless
+specified). Pairs alternated first kernel by round. Boots lost to “Internal
+Virtualization error” during concurrent cell creation were retried. One of 20
+failed after four attempts.
 
 Two sittings an hour apart. The first has `sv` and the apps of main at
 048179b; the second has those of main at e0abb74, after PR 118 grew the
@@ -170,30 +154,18 @@ sitting showed no gain at either cell where the first did: too few
 boots to say, and that line without PR 119's `sv` change is not one
 anyone will run.
 
-One more thing moved, for the better, in both sittings: the lender's
-`COMMITTED` in `apps/handoff`, 20 ms where it was 22.5 and 23 (a rank-sum
-z of 3.0 over the 20 boots a side). The lender's thread is lent then,
-running the borrowed cell, and the event reaches it by a kick
-(sv/cell.c, `cell_wake`), which no scheduler places and which the third
-cell's message, delivered the same way, shows unchanged. What moved is
-upstream of it, among the flush's own wakes: the flush thread's futex
-wake (sv/main.c, `flush_request`), the main thread's on the flush tick,
-the flush thread's after each write and `fsync` to the drive
-(sv/store.c), and its wait for `sv`'s lock after them, any of which
-could queue behind the borrowed cell's 100 ms on one CPU. Which of them
-it was was not traced.
+The lender's `COMMITTED` in `apps/handoff` arrived in 20 ms, down from 22.5 and
+23 ms (rank-sum z = 3.0, 20 boots per side). Delivery itself uses a kick to the
+lent thread, and the third cell's message used the same path without a change.
+Possible upstream waits include the flush futex, tick, writes, `fsync` and lock
+reacquisition beside the borrowed cell's 100 ms of work. The individual wake
+was not traced.
 
-Nothing else moved by more than the two sittings differ from each
-other: the exit, both kinds of round trip and the hand-off's counts,
-what a lent thread costs when a third cell's message comes, a spawn
-alone, an object or Channel made and dropped, a cell beside another's
-commits, a commit beside a writer, and the compositor's turn after a
-vblank. Where a median moved by more than a few percent, the other
-sitting moved the other way or not at all (`apps/hello`'s sync,
-`apps/scenebench`'s composites, the longest round trip beside commits
-with `SYNC`). A round trip in one doorbell a side is handed off, the
-woken cell run on the thread that woke it, so no thread wakes there;
-the round trip in two doorbells a side, which wakes one, is what it was.
+Other changes fell within the variation between sittings. Larger shifts in
+`apps/hello` sync, `apps/scenebench` composites and the longest round trip
+beside a `SYNC` commit did not repeat. A one-doorbell hand-off executes the
+receiver on the caller's thread. The two-doorbell path wakes a thread and also
+showed no repeatable change.
 
 The one thing it made slower is gone from main. Before PR 118, the
 start of the 122nd cell grew the kernel's table of `sv`'s descriptors

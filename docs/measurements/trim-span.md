@@ -12,9 +12,8 @@ pass skips the 2 MiB that had no table when the trim came, as the first
 does (cell/stack.c, `cell_stack_trim`). The PR's independent review
 found the cost.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. A test that is
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+A test that is
 not in the tree mapped pages of stack 0, timed `cell_stack_trim(0, 0)`
 with `CNTVCT_EL0`, and did it three times in a boot; the head before the
 change and the change, one boot each, one after the other.

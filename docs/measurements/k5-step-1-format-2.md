@@ -1,10 +1,8 @@
 # 2026-11-09, K5 step 1, format version 2 with whole revisions
 
-`apps/bench` (docs/m2.md 7) on the head of K5 step 1, where a whole
-revision is hashed by the page, 512 hashes of 4 KiB, and its name is the
-hash of those; on an Apple M5 Max, macOS 27.2, the Garden image nested
-under Virtualization.framework, a 4 KiB host page, four CPUs, the store a
-fresh sparse image on APFS. One run; the base's numbers beside it are the
+`apps/bench` on K5 step 1 hashed each revision as 512 hashes of 4 KiB pages.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), fresh sparse
+APFS store. One run; the base's numbers beside it are the
 review's, `apps/bench` on `86732e1` and on the head alternating on the
 same machine, two and three runs.
 

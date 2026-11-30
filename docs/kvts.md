@@ -1,61 +1,11 @@
 # K3: sync between Gardens
 
-Status: K3 built. It is the K3 of docs/kv.md 7 and settles the open
-question of docs/concurrency.md 9 on where the sync
-engine runs. The normative design is docs/concurrency.md 5.1 (replicated
-data, not execution: the same program on every device, each cell running
-locally, persistent objects converging by sync) and docs/m6.md 2 (a port
-is a Channel whose far end is the host, `sv` copying bytes). The precedent
-is kvdb's pull protocol (`~/playbit/archipelago/playbit/kvdb/src/sync.rs`),
-mirrored, not shared. Section 9 lists the decisions.
-
-## Goal
-
-Two Gardens hold the same tree (docs/kvt.md): the same hash key, each
-written locally, offline as long as they like, and when a byte stream
-connects them one **pulls** from the other, in work proportional to what
-differs, and merges what it gets by record, last writer wins by clock, so
-that both hold the same entries with the same clocks and one root hash. A
-pull is one transaction: a stream that drops leaves the tree as it was.
-The stream is a Channel in the cell, whatever carries it: on the Mac a
-port of the console device that `vzrun` bridges to a socket, two of them
-joined by `garden`; on a Pi, later, its host's TCP. Nothing in `sv` or the
-cell knows which. The engine is sans-io, in the owning cell.
-
-Observable: `_build/kvtstest` passes; two cells of `tests/kvsync` in one
-Garden, over the boot Channel, end with one root hash; two Gardens on the
-Mac, each running `tests/kvsync`, joined by `garden link`, end with one root
-hash, which both find on their next boot.
-
-## Scope
-
-- **A Channel is the stream** (decision 1): `sv` gives the cell named by
-  `peer=` a Channel whose far end is the peer port, as it gives the
-  gateway the agent port's; bytes in are messages, messages out are bytes.
-  `vzrun peer=<socket>` adds the port and `garden link` joins two.
-- **kvdb's pull protocol** in Garden's bytes (decision 2): frames with a
-  size, a type and flags; the puller walks the sender's tree node by node,
-  fetching the members of every node it cannot prove equal, and
-  merge-joins leaves at the bottom; the sender answers from a read
-  snapshot.
-- **The engine runs in the owning cell** (decision 3): `lib/kvts.c` is a
-  pair of state machines, a puller and a server, fed bytes and asked for
-  bytes by the app, as kvdb's are.
-- **One session at a time on a Channel; both ways is two sessions**
-  (decision 4). The app on one side starts a pull; the other side's app
-  serves when it sees the request.
-- **An empty root adopts the peer's tree on first contact** (decision 5);
-  trees of different keys refuse each other.
-- **A pull is one transaction, atomic** (decision 6), committed at the
-  end, aborted by a drop or an error.
-- **Out:** authentication and pairing of peers (a product question; on the
-  Mac the sockets are the user's files); the directory and the lease of
-  docs/concurrency.md 6 and docs/hypercell.md 3; a replicator cell that
-  syncs while the owner does not run (section 8); several peers at once;
-  pushing a transaction's delta as kvdb's `commit_with_delta` does;
-  journaled pulls that outlive a connection (kvdb's `PreparedSync`); the
-  Pi's transport; raw spaces' whole-object sync, for which
-  `SYS_SPACE_SYNCED` was stored.
+Two replicas pull from one another over a byte stream. Each pull compares a
+snapshot of the sender's tree with the receiver's records, adopts a key if
+the receiver is empty, and merges newer leaves. In ordinary pull mode a
+disconnect or error aborts the transaction. On the Mac, `garden link`
+bridges two peer ports. The [replicator](kvr.md) schedules these pulls for
+eligible stores. [Protocol implementation](../lib/kvts.c) · [Model tests](../lib/test/kvts_test.c)
 
 ## 1) The model
 
@@ -309,39 +259,13 @@ end, since one session at a time is the rule.
    bounded, no function recurses, and nothing a peer sends can make a
    cell fault.
 
-## 8) Order of work
+## 8) Scope of synchronization
 
-The steps it was built in, which docs/measurements/ names by number.
-
-1. `lib/kvts.h` and `lib/kvts.c`: the frames, the server, the puller's
-   walk and the snapshot; `lib/test/kvts_test.c`; the `Makefile`;
-   acceptance 1. An empty puller whose sender is empty too gets SAME, not
-   a snapshot of nothing. The leaves of a pull are decided by point
-   lookups, not a merge-join: a pull never removes what only the puller
-   has.
-2. `tests/kvsync` over the boot Channel between two cells; acceptance 2.
-   The two cells are one binary with `fork=1`, so the second runs on forks
-   of the heap and the store and the two stores are two, under the same
-   key once the higher side has adopted it. The root hash is over 6
-   entries on the first boot and more on each after, since the heap's
-   boot count commits with the store. The fork is new on every boot, a
-   copy of the first cell's store at that moment with a new id, so the
-   second side is a fresh replica each time, which is the harder case.
-3. `vzrun peer=`, `sv` `peer=` and the peer Channel, `garden link`; two
-   Gardens; acceptance 3. The boot Channel between cells 0 and 1 is not
-   made when either holds a role's capability (it would replace the
-   gateway's boot endpoint).
-4. The measurements, AGENTS.md, docs/concurrency.md 5.1 and 9;
-   acceptance 4 and 5.
-
-Later, not in K3: a **replicator cell** that holds the peer Channel and
-syncs every tree store of the Garden, whether its owner runs or not,
-which needs a reader in another cell, the mapping at the committed
-revision of docs/hypercell.md 2: that is K4, [docs/kvr.md](kvr.md).
-Further out: pushed deltas when a transaction commits, so that connected
-Gardens converge without a walk; journaled pulls that survive a dropped
-connection; the directory that says which Garden has which tree and the
-lease for raw spaces; the Pi's transport.
+Two empty trees yield SAME. The puller checks incoming leaves by point
+lookup and keeps local-only entries. Each direction uses its own session.
+The peer engine synchronizes tree roots. Pushed transaction deltas,
+journaled pulls across disconnect and leases for raw spaces remain open.
+[Replicator scope](kvr.md#9-replication-limits)
 
 ## 9) Decisions
 

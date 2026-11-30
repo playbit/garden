@@ -1,24 +1,19 @@
 # 2026-11-17, the cache of spaces' blocks sized by the machine (the pools, step 2, rsms/garden#231): a first access, an eviction, a commit and tests/hello against step 1, what the tables cost the cells, and what sv's lock is held for at a cell's end and at a drop
 
-The block pool's huge units were 512, 1 GiB of blocks for every machine.
-With this step they are half of what the machine holds at startup, never
-fewer than 512 (sv/space.c, `space_init`); the units' records are one
-mapping made at startup at the pool's size, and a unit's node is asked
-of the room with the unit (`unit_room`); a block's unit is found by a
-table, a free unit by a bitmap, a victim and a disposable shadow by
-lists whose walks move each unit they pass to the newest end
-(`list_take`), the dirty units by a list, where each was a scan of the
-512 units of a kind; one space's dirty units, every slot's, are at most
-what one COMMIT writes, 1,024; and a cell whose space windows have more
-than four memslots ends its VM before they go (sv/cell.c,
-`cell_finish`). This entry has what that costs where the pool stays 512,
-what it buys where it grows, and what the larger cache does to `sv`'s
-lock.
+The block pool's huge units were 512, 1 GiB of blocks for every machine. With
+this step they are half of what the machine holds at startup, never fewer than
+512 (sv/space.c, `space_init`); the units' records are one mapping made at
+startup at the pool's size, and a unit's node is asked of the room with the
+unit (`unit_room`); a block's unit is found by a table, a free unit by a
+bitmap, a victim and a disposable shadow by lists whose walks move each unit
+they pass to the newest end (`list_take`), the dirty units by a list, where
+each was a scan of the 512 units of a kind; one space's dirty units, every
+slot's, are at most what one COMMIT writes, 1,024; and a cell whose space
+windows have more than four memslots ends its VM before they go (sv/cell.c,
+`cell_finish`).
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, nested under
-Virtualization.framework; every boot with `incognito=1`, the VM's memory
-2,048 MiB unless a size is named (`run.sh`'s `mem=`). Other sessions' VMs
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+RAM overrides use `mem=`. Other sessions' VMs
 ran on the Mac throughout, more of them for the main set below, whose
 `tests/hello` reads 31 to 36 µs where a quiet Mac reads 29. "Before" is
 rsms/garden#218 at 0adc50e6, the pools' first step, whose `sv` is

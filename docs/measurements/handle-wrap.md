@@ -11,9 +11,8 @@ generation, with a check of its range and a compare for the end where
 there was one compare, `cap_alloc` six instructions longer. `serve`,
 the doorbell's loop, lies 40 bytes later in `sv`.
 
-The usual machine (README.md): the Garden image, Linux 7.3.3, 4 KiB
-host pages, 4 CPUs, 2,048 MiB, nested under Virtualization.framework,
-every boot `incognito=1`. Before: main at b84ad30. After: this change
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Before: main at b84ad30. After: this change
 on it. Each from its own initramfs, booted turn and turn about in one
 sitting, the order flipped every round; other sessions' work ran on the
 Mac, the load average 5.3 to 7.7 where it was read, higher than in

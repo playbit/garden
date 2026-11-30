@@ -1,7 +1,6 @@
 # 2026-11-29, executable resource slots, hello
 
-The usual machine, an Apple M5 Max running macOS 27.2. Linux 7.3.3,
-4 KiB kernel pages, 16 KiB Mac pages, four vCPUs, 2 GiB RAM and no nesting.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
 
 Three paired boots of main at `295f6549` and the resource loader. Both
 images ran the same `tests/hello` binary on a private clone of the store.

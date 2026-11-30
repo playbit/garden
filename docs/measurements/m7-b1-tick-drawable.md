@@ -8,9 +8,9 @@ screen's pixels and the screen's scale, `apps/gpugradient` draws only at
 a tick that says a drawable and configures the surface at the size it is
 told, and `vzrun` sets its layer's `contentsScale`.
 
-The usual machine, macOS 27.2; Dawn at chromium/7895 with
-deps/dawn/metal-display-link.patch, on Metal; every boot on a clone of
-the store. Nothing in `sv` changed and nothing here is on the
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), Metal, Dawn
+chromium/7895 with `deps/dawn/metal-display-link.patch`, cloned store per boot.
+Nothing in `sv` changed and nothing here is on the
 cell-to-`sv` path. The ring's own round trip was not measured: nothing
 it passes changed, the new look is made when a tick is told.
 

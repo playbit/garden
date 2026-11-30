@@ -1,12 +1,10 @@
 # 2026-11-30, G resource launch with starter-supplied spaces, tests/hello
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB host pages. Garden ran
-Linux 7.3.3 with 4 KiB pages under Virtualization.framework with four vCPUs,
-2,048 MiB, EL0 cells and nesting disabled. Three alternating pairs booted
-main at `6b8de0b1` and the merged supervisor. Both used the same kernel,
-launcher, hello binary and incognito store template. Each run used a private
-agent socket so the host watchdog would allow both timing loops to finish.
-No other guest for this task ran during the measurements.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
+Three alternating pairs compared main at `6b8de0b1` with the merged
+supervisor. Both used the same kernel, launcher, Hello binary and incognito
+store template. A private agent socket kept the watchdog from interrupting
+the timing loops. No other guest for this task ran during the measurements.
 
 Supervisor SHA-256 on main was `1f105627657d21813bfcd58cf47297222e63152b164a842e35f282169aa24646`. On the merge it was `c418f49d91f8dd77cc293826d7c549cfa418eb6de2e664a0817790a8f60fdb35`.
 The initramfs lists differed only in the supervisor. Each guest completed

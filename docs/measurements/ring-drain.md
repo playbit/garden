@@ -7,12 +7,11 @@ from the doorbell page or a stop's kick, and the `WAIT` no longer found
 its refusal in its own doorbell. Now `sv` drains at the doorbell's store
 and when a `WAIT` that parked resumes; after every exit the loop tests a
 flag of `sv`'s own where it compared the ring's head, in the cell's
-memory, with its tail, and reads the head only at such a resume. Apple
-M5 Max (Mac17,7), macOS 27.2, the Garden image (Linux 7.3.3)
-nested under Virtualization.framework, 4 KiB host pages, 4 CPUs, every
-boot on a clone of the store (`incognito=1`), three boots each, before
-and after by turns on one kernel and one set of app images, only `sv` in
-the initramfs differing. Before: `main` at 512580a, measured at PR 60's
+memory, with its tail, and reads the head only at such a resume.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Three alternating boots per build. Only the initramfs supervisor differed. Both
+builds used the same kernel and apps. Before: `main` at 512580a, measured at PR
+60's
 head (41e9459), the same code. After: this change. The Mac was not idle: other sessions
 booted Garden images and built beside these, its load average between 5
 and 6 throughout.

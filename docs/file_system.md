@@ -4,15 +4,14 @@ A file gives a stable identity and a name to a replaceable blob. It can also
 have children. A photo album can have its own contents and contain photos.
 Replacing the album's contents leaves those photos in place.
 
-This specification describes the G system cell `sys.fs`. The
-acceptance case is two people editing one filesystem offline, reconnecting,
-and seeing the same files, bytes and names, including work that raced with
-a deletion. The local service implements scoped paths and File ID lookup, listing at a
-pinned generation, private offset writes, conditional publication, durable
-close receipts and immutable payload grants. Garden already
-has mapped spaces, multi-space commits, ordered KV, tree sync, and a separate
-service for sharing source by hash. [Implementation plan](file_system_plan.md) ·
-[Local store](store.md) · [Blob background](blobs.md) · [Source sharing](sharing.md)
+The G service `sys.fs` implements scoped paths and File ID lookup,
+snapshot listing, conditional publication, durable close receipts and
+immutable payload grants. Its local namespace supports aliases, move,
+copy and observed deletion. The shared-filesystem acceptance case adds
+two people editing offline, reconnecting and seeing the same files,
+bytes and names, including work that raced with deletion.
+[Implementation plan](file_system_plan.md) · [Local publications](store.md#local-file-publications) ·
+[Blob storage](blobs.md) · [Source sharing](sharing.md)
 
 ## 1. Identities, sharing and authority
 

@@ -3,10 +3,9 @@
 docs/m7.md 4 and 6: `apps/gpu` relays between its clients and the GPU
 ring, and `vzrun` gives each stream a wire server of Dawn's. Nothing in
 `sv` changed and nothing here is on the cell-to-`sv` path; the numbers
-are what the relay costs a client. Apple M5 Max (Mac17,7), macOS 27.2,
-the Garden image (Linux 7.3.3) under Virtualization.framework, 4 KiB
-host pages, 4 CPUs, 2048 MiB, Dawn at chromium/7895 on Metal, every
-boot on a clone of the store. The Mac was not idle.
+are what the relay costs a client.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), Dawn
+chromium/7895 on Metal, cloned store per boot. The Mac was not idle.
 
 `./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/apps/gpuclient.bin
 _build/apps/gpuclient.bin _build/apps/gpuclient.bin`. The client of

@@ -7,8 +7,8 @@ on the ring, the doorbell or the exit path changed; the path a start
 takes did. Measured: whether a spawn or a round trip costs another
 time than on main.
 
-The usual machine (docs/measurements/README.md), nested, 4 KiB host
-pages, nobody at the Mac. `sv` built from main (bf98351) and from the
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), unattended.
+`sv` built from main (bf98351) and from the
 change, each in an initramfs of its own, booted turn and turn about on
 one set of images, each boot `incognito=1`:
 

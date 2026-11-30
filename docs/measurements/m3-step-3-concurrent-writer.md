@@ -1,12 +1,10 @@
 # 2026-11-07, M3 step 3, the commit under a concurrent writer
 
-`apps/race` commits a space of 32 blocks with `SYNC` twenty times, 25 ms
-apart, while `apps/writer` on another core fills it round after round;
-the next boot of `apps/race` alone maps every block, which verifies
-every revision's hash (docs/m3.md 4, 6; acceptance 5). Every entry of
-`sv/space.c`, every change in `sv/cap.c` and every transaction in
-`sv/store.c` now asserts the lock. Same machine and image as M3 step 1;
-two races, each with its verifying boot.
+[M3 host-thread setup](m3-step-1-host-threads.md) with lock assertions in the
+space, capability and store paths. `apps/race` committed 32 blocks with `SYNC`
+twenty times, 25 ms apart, while `apps/writer` repeatedly filled them on
+another core. Two races, each followed by a boot of `apps/race` alone to map
+every block and verify its revision hash.
 
 | Run | Result |
 |---|---|

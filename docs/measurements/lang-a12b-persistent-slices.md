@@ -1,9 +1,7 @@
 # 2026-11-27, A12b, startup and commit with persistent slices
 
-The usual machine, Apple M5 Max (Mac17,7) running macOS 27.2 with
-16 KiB Mac pages. Garden
-used Linux 7.3.3, 4 KiB Linux pages, four CPUs, 2,048 MiB and EL0 cells
-with nesting disabled. The cell counter ran at 24 MHz.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). The cell counter ran
+at 24 MHz.
 
 Both G programs persisted an array of 1,024 records, each holding the
 same 32-byte name. One used `str`, the other `buffer 32 byte`. Both

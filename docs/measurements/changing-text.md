@@ -1,8 +1,7 @@
 # 2026-11-29, changing GUI text, indexed contextual substitutions
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages. Garden ran its
-Linux 7.3.3 guest with 4 KiB pages, four vCPUs and 2048 MiB under
-Virtualization.framework, nesting off. Dawn used Metal. The MacBook
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). Dawn used Metal. The
+MacBook
 display ran at 120 Hz. The 800 × 600 point window had a 1600 × 1200
 pixel surface. The offscreen display was 1280 × 800 at 60 Hz.
 

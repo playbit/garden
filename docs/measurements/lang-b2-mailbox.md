@@ -1,10 +1,9 @@
 # 2026-11-09, lang B2, mailbox Channels and SPAWN
 
 docs/mailbox.md 10, the numbers the note asks for before and after the
-ABI change. Apple M5 Max, macOS 27.2, the Garden image (Linux 7.3.3)
-under Virtualization.framework with nested virtualization, 4 KiB host
-pages, the memory display; each app alone in its boot, three boots where
-the table says so. Before: `main` at fbb040a, the note merged, the code
+ABI change. [Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+memory display. One app per boot, three boots where indicated. Before: `main`
+at fbb040a, the note merged, the code
 not yet. After: this change, rebased onto K4 steps 3 to 5 (#24). Between
 them an interleaved A/B on one machine state, `main`'s build and this
 one booted turn and turn about from two checkouts, since the before

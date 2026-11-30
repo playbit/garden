@@ -1,10 +1,10 @@
 # 2026-11-08, K1 step 4, the key-value store's numbers
 
 `apps/kvbench` (docs/kv.md 8, acceptance 5), each number as the cell sees
-it with `CNTVCT_EL0`, the blocks from `sv`'s commit lines. Nested
-virtualization under Virtualization.framework, a 4 KiB host page, four
-CPUs, the store on a sparse image on APFS with full synchronization, the
-kernel with `thp_anon=2M:always`. One run, in a store of its own, 10,000
+it with `CNTVCT_EL0`, the blocks from `sv`'s commit lines.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), sparse APFS
+disk with full synchronization and `thp_anon=2M:always`. One run, in a store of
+its own, 10,000
 entries of a 16-byte key and a 32-byte value, then 100 MiB of 4,080-byte
 values, one run page each.
 

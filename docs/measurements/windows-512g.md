@@ -22,9 +22,8 @@ for a VM is 40 bits of guest-physical addresses, which `sv` takes
 virtualization a memslot at 512 GiB and one at 516 GiB map and run as
 the ones at 2 and 4 GiB did.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Main at 9acc220
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Main at 9acc220
 and this change on it, with step 1 of the same PR
 (docs/measurements/stacks-2g.md). `sv` and the images both changed, so
 main's initramfs and images were copied aside before the change and

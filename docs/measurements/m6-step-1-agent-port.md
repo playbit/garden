@@ -2,8 +2,8 @@
 
 `vzrun`'s port 1 bridged to a Unix socket, `sv`'s Channel to it,
 `apps/gateway`, and `garden boot`, `ping`, `test`, `halt` (docs/m6.md 2,
-3 and 9). The usual machine, headless: no display, the memory display's
-60 Hz.
+3 and 9). [Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+headless 60 Hz memory display.
 
 | Measure | Result |
 |---|---|

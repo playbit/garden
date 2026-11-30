@@ -1,16 +1,9 @@
 # Time: the wall clock and the time zone
 
-Status: built. A short sleep of the Mac has been seen once, and a pause
-of the VM many times (section 7); a long sleep and a change of the Mac's
-clock or zone under a running instance have not. The numbers are in
-docs/measurements/wall-clock.md.
-
-A cell reads the wall clock with `SYS_OP_TIME` (cell/sys.h). Its users
-are the tree store's hybrid logical clocks (docs/kvt.md 2), where a
-merge is last writer wins by clock, and whatever shows a person a date.
-This document says where that clock comes from on each host, how it is
-kept right, and how the time zone of the person at the machine reaches
-a cell.
+Cells read wall time and the current zone with `SYS_OP_TIME`. The tree
+store uses wall time for its hybrid logical clocks. On a Mac, the host time
+port keeps the guest clock and zone in sync across pauses and wake.
+[Clock ABI](../cell/sys.h) · [Tree clocks](kvt.md#the-clock) · [Clock measurements](measurements/wall-clock.md)
 
 ## 1) The clock
 
@@ -197,59 +190,23 @@ nanoseconds, as a date in UTC, and as the time of day in the zone, with
 its offset and name; and a line when the wall clock moved against the
 monotonic clock by a millisecond or more.
 
-- `./run.sh _build/tests/time.bin`: `sv`'s first line, then twelve lines
-  a second apart, in the Mac's zone. `TZ=Asia/Kolkata ./run.sh ...`
-  shows another zone without changing the Mac's.
-- `./run.sh pause=5 _build/tests/time.bin`: `vzrun` pauses the VM three
-  seconds in, for five. `sv` says `stepped +5249.989 ms`, the cell says
-  `the wall clock stepped +5249 ms`, and the lines go on at the Mac's
-  time.
-
-A sleep takes the Mac itself. One was tried, the lid closed for 53
-seconds with an idle instance running: `sv` stepped the clock twice,
-+6,080.716 and +3,782.757 ms, both within twelve seconds of the wake, a
-cell's clock then read as the Mac's, and the port was never found
-closed. The minute's timer can fire once in that time, so at least one
-of the two steps came from a notification; which one is not known,
-since `sv`'s lines carry no time. Not tried: a sleep of hours, and a
-change of the Mac's clock or zone while an instance runs.
+- `./run.sh _build/tests/time.bin` checks UTC and local time.
+  `TZ=Asia/Kolkata ./run.sh _build/tests/time.bin` exercises another zone.
+- `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds.
+  Check for a clock step and that readings resume at the Mac's current time.
+- The [wake measurements](measurements/wall-clock.md) cover a short Mac
+  sleep. A sleep lasting hours and changing the host clock or zone during a
+  run remain separate manual checks.
 
 ## 8) Decisions
 
-What else was considered is in parentheses.
-
-1. **The kernel's clock is the wall clock, and a source steps it.** One
-   read on both hosts, nothing to carry across a restart of `sv`, and
-   the kernel's own messages are dated right. (`sv` keeping a base of
-   its own beside the monotonic clock and adding: a second path beside
-   `CLOCK_REALTIME` for hardware, and a base to hand to the next life
-   on the kernel's line.)
-2. **No RTC driver in the Mac's kernel.** Virtualization.framework
-   gives the guest a PL031, and four configuration lines read it in
-   0.1 ms of boot: to a whole second, 498 ms ahead in the one run
-   measured, where the port's answer is within half its round trip,
-   about 0.1 ms. It would not notice a sleep either, and the zone needs
-   the port anyway. (The PL031 for the boot and the port for the rest:
-   two sources for one clock.)
-3. **`sv` asks; the host only says when.** An answer has a measured
-   age, a record pushed unasked does not, and one written while the VM
-   was stopped is as old as the stop. (`vzrun` pushing the time, as
-   Apple's containerization does every 30 seconds: simpler by an ask,
-   and every delivery delay becomes clock error.)
-4. **Step, only when wrong for certain.** (Stepping to every sample:
-   the clock would jitter by the port's delay, backward half the time.
-   Slewing with `adjtimex`: a clock known to be wrong stays wrong for
-   longer, for a property nothing needs.)
-5. **A word on the line, `time=host`.** `sv` knows whether to wait for
-   the port, and fails with a message when it is missing. (Looking for
-   the port and using it when found: a port that appears late would be
-   a clock at 1970 and no message.)
-6. **Notices on wake, on a set clock and zone, and each minute.** The
-   minute is the bound when a notification is missed, the drift's
-   correction and how a daylight saving change arrives. (A period
-   alone: the clock wrong for up to a period after every wake, when
-   the writes that matter are made. A timer in `vzrun` at the next
-   daylight saving transition: exact, for a minute twice a year.)
-7. **The zone through `SYS_OP_TIME`.** (An op of its own: two exits for
-   one local time, and a change between them. An event to every cell on
-   a change: no program waits for one.)
+1. Use the guest kernel's `CLOCK_REALTIME` so kernel messages, cells and a
+   restarted supervisor all see the same clock.
+2. The Mac port supplies time with subsecond precision and the local zone.
+3. The supervisor requests each sample and measures its round trip. The
+   host sends notices that a fresh sample is needed.
+4. Step the clock only when its measured error exceeds the uncertainty.
+5. `time=host` requires a working time port at boot.
+6. Sample on wake, host clock and zone changes, and at least once a minute
+   to bound drift and recover from a missed notice.
+7. Read the clock and zone with one operation so the two agree.

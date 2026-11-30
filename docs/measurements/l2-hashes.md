@@ -4,9 +4,9 @@ docs/lang.md 2, "The two hashes": `lang hash src apps.<name>.main`
 reads and parses the whole tree, resolves and checks the program, and
 prints the text hash and the code hash of its root, which is the
 program's hash. The tree is 17 files and 41,532 bytes, sixteen programs.
-Nothing in `sv` or the cell runtime changed. The usual machine, shared
-with other sessions: its load average read 3.2 to 3.6 through the
-sitting, from work that was not this. Timed around the process by a
+Nothing in `sv` or the cell runtime changed.
+[M5 Max host](README.md#november-2026-mac-setups), shared. Load average
+3.2–3.6. Timed around the process by a
 Python loop, seven runs a program, the median and the range; the
 hashing alone by `clock_gettime` around the two calls in a copy of
 `lang/main.c` that is not in the tree, the median of seven. "The build's

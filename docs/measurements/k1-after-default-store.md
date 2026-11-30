@@ -1,9 +1,8 @@
 # 2026-11-08, after K1, the default store
 
-Every cell gets a store beside its heap (docs/kv.md 5, decision 13):
-`sv` derives and creates the space at boot and the runtime maps it at the
-first `cell_store()`. Same machine and image as K1 step 4; a fresh store
-image.
+[K1 step 4 setup](k1-step-4-numbers.md), fresh store. Each cell had a store
+beside its heap. The supervisor derived and created the space at boot, and the
+runtime mapped it on the first `cell_store()`.
 
 | Run | Result |
 |---|---|

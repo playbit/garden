@@ -7,10 +7,9 @@ to take it stayed (as designed), and the leaf under it then stayed too
 when its last entry went: an empty leaf in the tree, which the next
 `kv_seek` failed on. Only a delete that empties a page runs new code; one
 that does not runs what it ran, with its parent's header read before the
-page's fill is looked at rather than after. Apple M5
-Max, macOS 27.2, the Garden image (Linux 7.3.3) nested under
-Virtualization.framework, 4 KiB host pages, every boot on a clone of the
-store (`incognito=1`). `apps/kvbench`, seven boots of `main` at 9bf9e37
+page's fill is looked at rather than after.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+`apps/kvbench`, seven boots of `main` at 9bf9e37
 and seven of this change, four of each interleaved; each cell the low,
 the median and the high.
 

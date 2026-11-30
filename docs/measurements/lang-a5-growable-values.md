@@ -5,11 +5,9 @@ built: a `vec` or `arr` is its length then its elements at the base of
 its own stack, reached through a pointer, `push` writes past the length
 and adds one with no check, and the tops are kept nowhere, since one
 value per stack makes a stack's top the end of its value (docs/lang.md
-3, "What the emitter settled"; docs/lang_plan.md A5). Same machine and
-image as B1: Apple M5 Max, macOS 27.2, the Garden image under
-Virtualization.framework with nested virtualization, our kernel with
-4 KiB pages and `thp_anon=2M:always` from `run.sh`; `CNTFRQ_EL0` is
-24 MHz, so one tick is 41.7 ns and a per-element number is an average.
+3, "What the emitter settled"; docs/lang_plan.md A5). Same nested image as
+[B1](lang-b1-data-stacks.md), `thp_anon=2M:always`. `CNTFRQ_EL0` = 24 MHz (41.7
+ns/tick). Reported per-element times are averages.
 `apps/grow.g` takes the numbers, three boots, each image alone in its
 boot. Nothing under `cell/` or `sv/` changed, so every C app is the same
 image as at B1; `apps/hello.g` ran once since its emitted C changed in

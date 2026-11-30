@@ -14,8 +14,6 @@ is timed by `sv` with `CLOCK_MONOTONIC`, outside any cell.
 | `snapshot=1` beside `apps/channel` | cell 1's RAM taken at its exit, cell 0's not |
 | `apps/counter`, `apps/space`, `apps/channel` with `apps/wait`, `apps/board` | unchanged |
 
-Every snapshot writes all 32 blocks, 64 MiB, most of them zero: the
-log is per page and already cleared by the exit line, and the first
-snapshot has to write everything. Writing only the dirtied blocks, from
-the same log a `COMMIT` reads, is the refinement when a snapshot is
-taken more than once per run. `sv` is 43,992 bytes.
+Each snapshot wrote all 32 blocks (64 MiB), mostly zero. The exit report had
+already cleared the page log, and the first snapshot required every block. `sv`
+was 43,992 bytes.

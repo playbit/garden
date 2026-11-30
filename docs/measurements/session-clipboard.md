@@ -1,9 +1,6 @@
 # 2026-11-25, session clipboard, ring and first mapping
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB native pages. The Linux 7.3.3
-Garden image used 4 KiB guest pages and four vCPUs in 2,048 MiB under
-Virtualization.framework. The machine was running on physical hardware
-with nesting disabled.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
 
 Three alternating pairs booted stock tests/hello on disposable stores,
 first with the capability-loan image and then with the session clipboard

@@ -1,28 +1,18 @@
 # vzrun: the runner, its window and its ports
 
-Status: built; acceptance 2 and 3 of section 3 are met, 1 waits for a
-hand on the window. Sections 6 and 7 are M7's, which is being built
-(docs/m7.md). `vzrun` boots the Garden image under
-Virtualization.framework (docs/m1.md 1.3) and is the Mac's half of what
-the guest has beyond the framework's own devices: a window that shows
-what a cell draws on its WebGPU surface, the Mac's keyboard and pointer
-over a port of the console device, the GPU port and the ring behind it,
-which Dawn serves, and the time port. The guest has no display device:
-`sv`'s Display is in memory (docs/m4.md 2), and what a window shows
-goes from a cell to Dawn over the ring and never through the guest's
-kernel.
+On Apple silicon, `vzrun` boots one arm64 Linux guest under
+Virtualization.framework. Cells run as confined EL0 processes with nesting
+disabled. The runner owns the window, keyboard and pointer ports, GPU ring
+and time port. Dawn presents a window's WebGPU surface. An offscreen boot
+uses the supervisor's memory Display. The custom GPU device requires macOS
+27 or later. [Input](#1-the-input-port) · [GPU and display](m7.md) · [Time](time.md)
 
-On Apple silicon, Virtualization.framework boots one arm64 Linux guest.
-Its cells are confined EL0 processes inside that guest. Nested virtualization
-can stay disabled. The runner targets macOS 27 and later for its custom
-GPU device.
+`gmake` fetches the pinned Linux package. When updating it,
+`linux/build.sh` builds the kernel with Garden's config and shmem mapping
+interface. Both packaged and development initramfs images include the
+trusted launcher at `/cell`. [Kernel package procedure](running.md#build-dependencies)
 
-`gmake` builds Linux 7.3.3 from the verified stable tarball with
-`linux/garden.config` and installs Garden’s shmem ioctl from
-`linux/task-map.inc`. The kernel provides strict seccomp and shared memory.
-Only the supervisor retains the backing memfd and grants or revokes ranges
-in a sealed child. Both the development initramfs and the loader bundled in
-Garden.app include the trusted task launcher at `/cell`. To run on the Mac:
+To run on the Mac:
 
 ```sh
 gmake
@@ -328,31 +318,6 @@ or for USB.
    `Run /init` is earlier; the numbers in docs/measurements/.
 3. Every headless run is as it was: the Display in memory, the
    scripts, the hashes.
-
-## 4) Order of work
-
-The steps it was built in, which docs/measurements/ names by number.
-
-1. The input port: the view with its events; the console port and its
-   records; `sv` reading the port; USB out of the kernel. `vzrun` makes
-   a second virtio console device with one port, "garden-input", on a
-   pipe it writes; `EventView` turns the Mac's events into the records
-   of section 1, a US table of 86 keys among them; `sv/input.c` looks
-   for the port at `/dev/vport<n>p0`, where n is the virtio device's
-   index among every virtio device, skipping the serial console's own
-   port, which the kernel refuses to open that way. A Swift `var` at
-   the top level is initialized where it is written, so one declared
-   after its first assignment is nil again.
-2. A display device of `vzrun`'s own: a 2D virtio-gpu device that the
-   kernel's driver drove, its frames shown through a Metal layer at
-   the screen's rate, in place of the framework's graphics device and
-   view, which show a Linux guest at 30 frames a second
-   (docs/measurements/m4-step-3-mac-window.md). M7 deleted it
-   (docs/m7.md 9, B4): the window shows the WebGPU surface of section
-   7, and the guest has no display device.
-3. The measurements and the docs: the probe's count, the boot, the
-   numbers of docs/measurements/; AGENTS.md section 4. Acceptance 2
-   and 3.
 
 ## 5) Decisions
 

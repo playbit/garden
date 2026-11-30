@@ -6,8 +6,7 @@ the new buffer. The runtime claims each page before the first append
 that reaches it. Under quota pressure, the supervisor can revoke just
 the unused suffix while the cell is stopped.
 
-The usual M5 Max (Mac17,7, 18 CPUs), macOS 27.2. Linux 7.3.3 used
-4 KiB pages in a 2 GiB VM with four vCPUs and nesting disabled. All
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), 18 host CPUs. All
 boots used the same runner and kernel and a fresh store. The three
 builds were merged main `14e341ac` (eager tail revoke), historical
 `522ccb54` (whole-mapping reuse), and `9654d315` (live-tail reclaim).

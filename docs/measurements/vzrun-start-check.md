@@ -2,9 +2,9 @@
 
 `vzrun` ends a run whose `sv` has not asked the time port ten seconds
 after the VM started (docs/vzrun.md 8). Nothing on the ring, the
-doorbell or the exit path changed. The usual machine, shared with other
-sessions, whose builds held its load average between 3 and 200 through
-the sitting. Every boot is the shipped form, `vzrun <Image>
+doorbell or the exit path changed.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), concurrent
+builds, load average 3–200. Every boot is the shipped form, `vzrun <Image>
 <initramfs.cpio> "console=hvc0 thp_anon=2M:always
 driver_async_probe=virtio-pci srcutree.convert_to_big=1 --
 /tests/counter.bin" 2048 4 disk=<image>`, on a sparse 16 GiB image made

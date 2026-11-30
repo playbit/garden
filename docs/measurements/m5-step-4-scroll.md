@@ -2,7 +2,8 @@
 
 A scroll group moved by the compositor on a wheel step, clamped to its
 content, the client told after (docs/m5.md 4); `apps/list` with its
-script. The memory display, the usual machine.
+script. [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory
+display.
 
 | Measure | Result |
 |---|---|

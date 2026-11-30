@@ -28,14 +28,13 @@ observation. The CLI reports source export plus compilation. The SDK-only
 measurement used `/usr/bin/time -p` and the verified Clicker closure. The
 program binary was absent at the start. Filesystem caches were not flushed.
 
-The physical Mac has Xcode, Command Line Tools and Homebrew installed. A
-process sandbox denied the hash command and its children access to those
-paths and outbound IP networking. The disposable macOS guest had no
-developer tools, Homebrew, source checkout or external SDK. It reported
-`kern.hv_support=0`, so its CLI reached Garden on the physical host over
-a forwarded private socket. Both CLI runs clicked square 10 and observed
-its new colour and label. All three builds produced the same 75,016 bytes,
-SHA-256 `2a472c4da3b9bd007abf57c1654286051a267c253a005f3ed54cd35b490234e2`.
+On the physical Mac the sandbox denied the hash command and its children access
+to Xcode, Command Line Tools, Homebrew and outbound IP. The disposable macOS
+guest had no developer tools, Homebrew, checkout or external SDK. With
+`kern.hv_support=0`, its CLI used a forwarded private socket to Garden on the
+physical host. Both CLI runs verified square 10's color and label after a
+click. All three builds produced 75,016 identical bytes, SHA-256
+`2a472c4da3b9bd007abf57c1654286051a267c253a005f3ed54cd35b490234e2`.
 
 ## Where the helper bytes go
 

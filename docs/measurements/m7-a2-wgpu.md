@@ -4,10 +4,9 @@ docs/m7.md 8, acceptance 5, as far as step A2 goes: an empty submit's
 round trip to its work-done answer, timed in a client in the language
 and in the `gpu` cell; a 16 MiB buffer write and a 16 MiB map read; and
 what the choice to sleep and not spin costs. Nothing here is on the
-cell-to-`sv` path. Apple M5 Max (Mac17,7), macOS 27.2, the Garden image
-(Linux 7.3.3) under Virtualization.framework with nested
-virtualization, 4 KiB host pages, 4 CPUs, 2048 MiB, Dawn at
-chromium/7895 on Metal, every boot on a clone of the store. The Mac was
+cell-to-`sv` path.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), Dawn
+chromium/7895 on Metal, cloned store per boot. The Mac was
 not idle.
 
 `./run.sh incognito=1 gpu=0 _build/apps/gpu.bin

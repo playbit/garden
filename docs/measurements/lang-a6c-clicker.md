@@ -9,12 +9,10 @@ speaks the protocol of cell/scene.h itself. Nothing under `cell/` or
 `sv/` changed, so every C image is the same as before and `apps/hello`
 is as vzrun step 3 measured it (28,640 ns per sync round trip, 31 ns
 batched), said rather than re-measured, since the ring path did not
-move. The usual machine: Apple M5 Max, macOS 27.2, the Garden image
-under Virtualization.framework with nested virtualization, our kernel
-with 4 KiB pages as of vzrun step 3, `thp_anon=2M:always` from `run.sh`,
-the memory display, on `main` at d47f093 merged in, whose scripted
-records carry the script's own times (7f8c99c) and whose C clicker
-counts its frames from the display's period, as the twin does since.
+move. [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), vzrun
+step 3 kernel with `thp_anon=2M:always`, memory display. Main at d47f093
+included scripted record timestamps (7f8c99c). Both clickers counted frames
+from the display period.
 Each run is `./run.sh compositor=0 input=apps/clicker.input frames=250
 _build/apps/compositor.bin` and the clicker's image: two boots of the
 twin, one of the C clicker, and one of a copy of the twin's C that

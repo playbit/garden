@@ -1,7 +1,6 @@
 # 2026-11-27, store step 4, transactional range discard
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB pages. Virtualization.framework
-ran Linux 7.3.3 with 4 KiB pages, four vCPUs and nesting disabled. The KV
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). The KV
 tests used disposable disks. The guest had 2 GiB of RAM for the 48-key
 test and 4 GiB for the 100 MiB KV benchmarks.
 

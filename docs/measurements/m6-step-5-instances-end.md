@@ -5,7 +5,9 @@ quit, since `garden mcp` exited on stdin's end and left the instances
 alone by design. Now the server halts the instances it booted when its
 client closes stdin or the host sends SIGTERM, SIGHUP or SIGINT (a
 `sigaction` without `SA_RESTART`, so the poll returns and the loop ends
-the server between requests). The usual machine; offscreen, incognito.
+the server between requests).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), offscreen,
+incognito.
 
 | Measure | Result |
 |---|---|

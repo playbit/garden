@@ -1,12 +1,9 @@
 # 2026-11-06, M2 step 5, the heap in the high half
 
-`TTBR1_EL1` is on in every cell, the runtime maps the heap at
-`SYS_HEAP_VA` before `cell_main` and installs other spaces at slots one
-TiB above it (docs/m2.md 4, 8 step 5; cell/mmu.S, cell/heap.c,
-cell/mmu_space.c). Same machine and image as M2 step 4. Every cell now
-pays one `SPACE_MAP` at init, two when its heap has more than one block,
-and the first map of a block in a run reads 2 MiB from the store and
-hashes it.
+[M2 space-op setup](m2-step-4-space-ops.md) with `TTBR1_EL1` enabled. The
+runtime maps the heap at `SYS_HEAP_VA` before `cell_main` and other spaces at
+one-TiB intervals above it. Init issues one `SPACE_MAP`, two for multi-block
+heaps. A block's first map reads and hashes 2 MiB.
 
 | Run | Result |
 |---|---|

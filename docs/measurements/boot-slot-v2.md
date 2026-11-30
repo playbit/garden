@@ -7,7 +7,9 @@ at its start and reads the line there, where it mapped the space only
 at its first `STAGE`, `ACTIVATE`, `GOOD`, `ROOTS` or `COLLECT` before.
 That is the one change on the boot path: one more mapping and one more
 first access of a block, read from the drive and verified, before init
-starts the roles. The usual machine, the memory display, offscreen.
+starts the roles.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), offscreen
+memory display.
 
 ## Method
 

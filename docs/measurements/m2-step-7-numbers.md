@@ -3,9 +3,8 @@
 `apps/board` posts a message with a 64 MiB photo per boot and commits
 both without `SYNC`; `apps/bench` measures docs/m2.md 7's list
 (acceptance 9), each number as the cell sees it with `CNTVCT_EL0`. Same
-machine and image as step 6: nested virtualization under
-Virtualization.framework, a 4 KiB host page, the store on a sparse
-image on APFS with full synchronization. One run of `apps/bench`.
+[guest as M2 step 6](m2-step-6-flush-timing.md), nested, 4 KiB Linux pages,
+sparse APFS store with full synchronization. One run of `apps/bench`.
 
 | Measurement | Result |
 |---|---|

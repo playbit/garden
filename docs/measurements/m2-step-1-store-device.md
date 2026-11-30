@@ -4,9 +4,9 @@ The Garden image gained the block layer, virtio-blk, devtmpfs and the
 virtio entropy driver (linux/garden.config); `vzrun` attaches
 `_build/store.img` as a virtio-blk disk and always attaches a virtio
 entropy device; `sv` mounts devtmpfs on `/dev`, opens `/dev/vda` and
-prints its size (docs/m2.md 8, step 1). Same machine as the M1 entries:
-Mac M5 Max, macOS 27.2, the Garden image nested under
-Virtualization.framework, 4 vCPUs, now 2 GiB.
+prints its size (docs/m2.md 8, step 1).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), now with 2 GiB
+guest RAM.
 
 | Run | Result |
 |---|---|

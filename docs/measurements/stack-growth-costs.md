@@ -85,8 +85,8 @@ next fill. In that layout the new grant covered 254 pages and the batch
 touched 12 beyond the retained header page. Retaining the mappings took
 zero grant or revoke calls in both workloads.
 
-The Mac ran macOS 27.2. The Garden guests used Linux 7.3.3, 4 KiB pages,
-2 GiB and four CPUs under Virtualization.framework. EL0 used PR 250 at
+[Garden VM on the M5 Max](README.md#november-2026-mac-setups). EL0 used PR 250
+at
 `a42ee957` with nesting off. The KVM baseline used PR 248 at `005aafcb`
 with nesting on. Each timed boot started with a fresh disk. Across the
 12-round profile and six record pairs, thermal pressure was nominal,

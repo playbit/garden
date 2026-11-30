@@ -10,10 +10,9 @@ window region that agrees with its host address modulo the block
 maps a 2 MiB page of the host's as one stage-2 block. Smaller objects
 and mappings are placed as before. The doorbell and the ring are
 untouched; `MEM_MAP` and `DISPLAY_MAP` return other IPAs than they did.
-Apple M5 Max, macOS 27.2, the Garden image (Linux 7.3.3) under
-Virtualization.framework with nested virtualization, a 4 KiB host page,
-`thp_anon=2M:always`, four CPUs, every boot on a clone of the store
-(`incognito=1`). Before: `main` at `e42ef4c`; after: the change on it.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+`thp_anon=2M:always`, `incognito=1`. Before: `main` at `e42ef4c`; after: the
+change on it.
 Two boots a side unless it says otherwise, the same hour; the machine
 ran other work meanwhile, and the afternoon's "before" is slower than
 the morning's in memory-object-fill.md.

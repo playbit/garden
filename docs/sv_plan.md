@@ -1,10 +1,9 @@
 # A small supervisor: a checked core, and what leaves `sv`
 
-Status: agreed in outline on 2026-11-29, with what is still open under
-"Decisions". The outline was written against main at `e77016f8`.
-A0's count is built and the baseline below is from `ad29d046`. Like
-the other plans it stays in the tree while its steps land and goes
-with the last one (AGENTS.md 3, item 12).
+The capability core has a checked host interface and a seeded host test
+(A0–A1). Init supplies starts with data grants (B1). The reachability
+baseline below identifies its commit so the count can be reproduced.
+
 [Project design](project.md) · [Shared ABI](../cell/sys.h) ·
 [Mailbox Channels](mailbox.md) · [The store's model test](../lib/test/ostore_test.c)
 
@@ -15,8 +14,7 @@ bytes can reach is as small as it can be, makes no host call of its own,
 has a specification in Lean that its rules are proved on, and is run
 against that specification and a fuzzer on the Mac.
 
-Three tracks get there, and they differ in risk. Track A comes first
-(Rasmus, 2026-11-29).
+Track A establishes the test boundary used by the other tracks.
 
 - **Track A** changes how `sv` is built, not what it does. The deciding
   code is separated from the Linux calls and compiled a second time for
@@ -115,39 +113,16 @@ A step that moves code on the doorbell's path measures `tests/hello`
 before and after, turn and turn about (AGENTS.md 2.5). The batched op
 is 26 ns, and code placement alone has moved it by a nanosecond before.
 
-**A0. The seam and the count.** Two changes that touch no file in
-common.
+**A0. Host interface and reachability count.** Run `gmake sv-reachable`
+for the count by file. The build checks every unresolved symbol of the
+core against [the host interface](../sv/host.h). The first core file is
+[`sv/cap.c`](../sv/cap.c).
 
-- The count: a tool that prints reachable lines, for a cell's entries
-  and apart from them for the host's, by file. It reads the call graph
-  of the source, since the functions `-O2` inlines are not in
-  `_build/sv`'s. A target runs it, outside the default build. Done when
-  its numbers replace the estimate above.
-- The seam: `sv/host.h`, written from what `cap.c` calls outside
-  itself, the Makefile's list of core files with `cap.c` as its first,
-  and the symbol check. `cap.c`'s three direct Linux calls become the
-  host's, so that it includes no `sv/linux.h`.
-
-**A1. Capabilities and objects.** `cap.c` compiled for the Mac and
-driven by random ops from a seed. The test keeps no second
-implementation in C: after every op it walks the core's own tables and
-checks what must hold of them, as `endpoint_check` and
-`cells_count_check` do in `sv` today.
-
-- a handle resolves only in its own table and at its generation;
-- a clone's or a move's rights are a subset of its source's;
-- an object's `holds` is the capabilities that name it, in tables, in
-  transit and `sv`'s own, and its `senders`, `receivers` and `writers`
-  count the same way;
-- an endpoint's list of receivers is what `endpoint_check` asks;
-- a share's charge is the sum of what its slot's cells made and is never
-  past its limit.
-
-An op stream is a byte string, and the test prints a hash of the core's
-answers to each seed's, so that a fuzzer can supply the bytes later and
-C0's table in G can be held to the same answers. Done when the test runs
-as A5 says, and when each check has been seen to fail on a build with
-its guarded line removed.
+**A1. Capabilities and objects.** The [seeded host test](../sv/test/cap_test.c)
+compiles the same core under ASan and UBSan. After every operation it
+checks handle generations, granted rights, object reference counts,
+receiver lists and per-slot charges. Its four-byte input records and
+answer hash also define a replay format for fuzzing and the G port.
 
 **A2. The ring as bytes.** `serve_slots`, `dispatch`, `read_handles` and
 each op's argument checks run against a buffer that stands for a cell's
@@ -251,18 +226,11 @@ A message between two cells costs about 50 µs for a request and its
 reply (docs/measurements/el0-cells.md). That is the unit every move
 below is priced in.
 
-**B1. Which data a cell gets, decided by its starter.** Before B1, `sv`
-opened or created the heap and default store from the start label. Init
-now supplies a Space handle for each. A start with a different label and the
-same grants gets the same data. A start with the
-same label and different grants gets the other data. The first caller is
-in `apps/init.c`. The 328-byte start struct and its size in ring
-word `c` were approved for implementation on 2026-11-29. Init's
-`cell_start` is already the common call for the boot line, starts by
-hash and desktop restarts. C2 can port that one policy and run the
-same acceptance tests. Waiting for
-C2 would also put G's System capability and start/stop surface on B1's
-critical path.
+**B1. Starter-supplied data (implemented).** Init chooses the heap,
+default store and descendant key on the boot, cache and recovery paths.
+It opens the two data labels with its System handle and passes Space
+handles to `CELL_START`. A label controls what the inspector displays.
+The granted Spaces determine what data the child can access.
 
 ```mermaid
 sequenceDiagram
@@ -281,323 +249,28 @@ sequenceDiagram
     S-->>I: Slot and incarnation
 ```
 
-**The start.** Keep the first eight `uint64_t` words of
-`struct sys_cell_start` in order (`binary, size, boot, sync, flags,
-slot, incarnation, ram_share`). Follow them with `uint64_t heap, store,
-spawn_root[2]`, then `char name[SYS_BOOT_PATH_MAX]`. That is 328 bytes.
-Pass its size in ring word `c`. Word `d` carries the optional frozen
-executable-resource Memory handle. Use zero for a binary without
-resources. Words `e` and `f` are zero. [Executable resources](https://github.com/rsms/garden/pull/346)
+`struct sys_cell_start` is 328 bytes. Word `c` carries that size and
+word `d` the optional executable-resource Memory handle. The starter must
+hold the sole capability, with READ and DUPLICATE and no writers. Admission
+checks the target slot’s budget. A successful start transfers the memory
+charge to that slot and grants the child READ. Failed starts preserve the grants. Bare development runs still use bootstrap selection.
+Same-binary and program spawns resolve their heap and named table locally.
+C2 can reuse init's common start path. [Start and spawn contract](mailbox.md#6-spawn-and-the-cell-object) · [ABI](../cell/sys.h)
 
-Check `c` before reading the struct. A pre-B1 caller puts zero or a
-valid resource handle in `c`. Neither equals 328 because a valid handle
-has a nonzero generation above its low 16 bits. In the other direction,
-the #346 supervisor rejects a nonzero `d`. With `d = 0`, 328 in `c`
-cannot resolve to a Memory handle. Both mixed pairs refuse the start.
+For a one-writer start, count WRITE holders of the actual default store,
+excluding the incoming grant and the replicator's holdings. A queued WRITE
+or a second WRITE in init is a conflict. A writable replicator mapping
+on either space separately blocks label acquisition and start. Release a
+partly acquired pair before retrying. [Writer rules](kv.md#5-the-runtime-and-the-embedders)
 
-Keep the bounded, NUL-terminated name for the console, inspector and
-EXITED, where init also distinguishes named spawns for the replicator's
-rescan. The separate 16-byte key seeds descendants' table names. Neither the
-printed name nor the key opens either input space.
-
-`op_cell_start` checks System WRITE, copies the struct once, and checks
-the binary, flags, slot, share and optional, distinct boot/sync endpoints
-as today. Resolve both required handles in the starter's table. Require
-distinct live Space objects with READ, WRITE and DELEGATE (TRANSFER and
-DUPLICATE), the rights a direct start gives its app today.
-Return INVALID for a missing, stale, wrong-kind or aliased grant and
-RIGHTS for insufficient rights, including a snapshot-only binding.
-Check room for the slot, fresh table and heap block zero against the
-supplied heap. Verify the binary declaration against the private copy.
-Once preparation succeeds, move heap, store and any endpoints together
-with their rights. Revoke the starter's mappings through the moved
-handles and put the **child's** handle numbers into `sys_boot_info`.
-Publish the incarnation and run the child.
-On error the starter keeps every handle and the output is untouched.
-
-For a nonzero `d`, check the starter's Memory handle for READ and
-DUPLICATE and require that it is the only capability to the object, with
-no writers. Admission checks the target slot's budget and transfers the
-allocation charge to that slot on success. Keep #346's
-resource-presence and payload-size checks against the private binary
-copy. On success the child gets a READ handle in `sys_boot_info.assets`
-and the starter keeps its resource handle. Init drops its temporary
-resource handle on success and on every refusal, including a failed
-Space open. Same-binary spawns inherit the retained resource object
-and separate programs use their enrolled resources as in #346.
-
-**Acquiring the pair.** Allow the booted init to open the heap or
-default store of any label. To restart an
-existing cell, init uses its original label for both opens (the binary
-path on an ordinary test line). It can also choose two different data
-labels or pass handles it already holds. The name printed by
-`CELL_START` is independent. Keep init's gateway checks for system
-labels and reserved names.
-
-Use `SPACE_OPEN` with `a` = System handle, `b` = label IPA, `c` = byte
-length excluding NUL and `d` = 1 (heap) or 2 (default store). Flags,
-`e` and `f` are zero. Require the caller to be `sv_init_cell` and its
-System handle to have WRITE. A delegated System handle still allows its
-holder to start with spaces it holds. For the new open, reject any other
-selector and any length outside 1 through `SYS_BOOT_PATH_MAX - 1` with
-INVALID. Check the IPA range (BOUNDS), copy the label once into `sv`,
-reject an embedded NUL with INVALID, then append the terminator.
-
-`sv` calls `boot_space_id` with the checked kind. Hash the fixed
-`garden heap` or `garden store` salt **including its NUL**, then the
-exact label bytes **excluding their NUL**, with SHA-256. Use the first
-16 digest bytes in stored order. Init derives the descendant key by the
-same rule with `garden table root` and the original start label. This
-recovers the existing ids without a name table, disk migration or cache
-of writable handles. [Store compatibility](store.md)
-
-**Why the lookup takes a label.** On existing disks the heap, default
-store and RAM snapshot all have `STORE_NO_OWNER`. Their records have
-no field for which of the three they are. A raw id plus a caller's
-claim of “heap” would grant a known snapshot. The caller supplies only
-the kind and the label. A snapshot of the same label
-uses `garden snapshot\0`, the label and a little-endian 32-bit slot.
-Neither allowed selector constructs that input. Spelling the snapshot
-id in hex hashes those characters as a label. This relies on the
-existing 128-bit ids resisting a second preimage. If two derivations
-collide, the old record alone cannot distinguish them.
-[Object records and ownership](store.md#object-0-the-records)
-
-With `d = 0`, preserve today's id-based ABI. A Space handle opens a
-child only under its recorded owner. `SPACE_CREATE` requires a writable
-Space owner and returns a generated id. Neither reaches an existing
-ownerless root. A System handle with `d = 0` is INVALID, even for init.
-The zero-handle open by id remains exclusive to the registered
-replicator, which refuses private spaces and gets READ alone on the
-boot space. This limits init's direct lookup. Init retains its existing
-authority to designate the replicator.
-[Store plan §13](store_plan.md#13-step-3-an-owner-a-birth-and-a-deletion)
-
-Under the lock, look up the derived id or prepare a one-block, zeroed
-root at that id. Grant READ, WRITE and DELEGATE. Return INVALID for
-zero, the boot-space id, owned or private records and held anonymous forks,
-BUSY for an id pending another start, and FULL on exhaustion. Check
-the store's index before creation at a derived id, including a spawn's,
-so a record hidden from ordinary opens still occupies its id.
-
-Preflight the handle slot, global Space object and store room. Charge a
-new top-level Space object to `sv` as at boot today, so moving its grant
-out does not accumulate charges against init. For a missing root, use
-an ownerless NEW record on the existing recovery list, with the pending
-birth marked on the live Space object. Reserve room for both births
-before accepting the start and publish them under the same lock after
-the last fallible step. Only pending start roots are born this way.
-Last close or recovery retires an unused one, as for an anonymous fork.
-Init drops every acquired handle when preparation or start fails. Thus
-a stream of refused labels cannot fill the disk with born empty roots.
-Existing records keep their ids, owners, flags, children and contents.
-The disk at a flush contains either recoverable NEW records or the
-ordinary born roots that earlier supervisors already read.
-
-**An abandoned root still in the index.** Last close can defer an unlink
-when the store has no metadata room. After a power cut the bounded walk
-at open can likewise leave a NEW record indexed until a later flush.
-The pending-birth mark was on the live object. The disk cannot distinguish
-an abandoned start root from an abandoned anonymous fork. Both are subject
-to the same last-close and recovery rule. [Record lifetimes](store.md#object-0-the-records)
-
-For a heap or default-store id derived from the checked label, including
-a bootstrap label, finish that unlink before creating its replacement.
-This applies only to an indexed, ownerless, non-private NEW record with
-no live Space object. Check the reserved ids first. A grant in a table
-or queued message holds the object. A held pending root still returns
-BUSY and a held hidden fork still returns INVALID. Keep the ordinary
-id-based and spawn lookups as specified.
-
-Use the store's normal unlink and recovery walk for the abandoned record
-and its children. Never give its bytes, children or record identity to
-the new cell. Once the id leaves the index, acquire a fresh one-block
-zeroed root under the usual room and birth rules. If room for the unlink
-or creation depends on pending metadata, finish a flush and recheck the
-lookup under the lock. Bootstrap can do this before the flush thread
-runs. If the store still lacks room, report exhaustion. Keep background
-reclamation bounded. Neither a new disk field nor a scan for labels is
-needed.
-
-**Two different BUSY checks.** For `SYS_BINARY_ONE_WRITER`, including
-main's default WRITE bit in the extended declaration, consult the
-*supplied store object* under the lock. From `object.writers` subtract
-the one WRITE being moved and the replicator's other WRITE handles to
-that object. Any remainder means BUSY, even another handle in init's
-table or a WRITE in a queued message. The move preserves the count.
-A READ clone or a replicator watch alone permits the start. The rule
-comes from the incoming binary's declaration. An unflagged start can
-share a writable store. Unnamed workers of a flagged binary get its default
-store with READ alone. [Default store and writer rule](kv.md#5-the-runtime-and-the-embedders)
-
-Separately, a writable *window* of the replicator on either space means
-BUSY. Check at root acquisition and at start by space index. In the
-reverse direction `held_by_other` prevents a writable replicator map
-while any other cell holds a cap, including in transit. Holding the
-acquired pair through the move closes the interval between lookup and
-installation. A failure on the second open must release the first
-before init backs off. Report which check refused the start even when
-the refusal came on an open. [Replicator exclusion](kvr.md#2-the-reader-in-another-cell)
-
-**Boot and development starts.** Before any cell runs, `boot_root_choose`
-selects the saved slot and its supervisor. `boot_root_cells` loads the
-slot's init and gives it the existing heap and binary cache under
-`/garden/_build/apps/init.bin`, the root capabilities, and the boot
-Space and selected slot in WORDS. A `first=` boot uses init's actual
-path. These two starts are made by `sv`. Init's `root_binaries` looks up
-each role's *binary* by the hash in the saved line. Its existing role
-label, e.g. `source`, selects the data pair exactly as on the last boot.
-Staging a replacement role binary must reopen the same data. A saved
-good root can still boot its own supervisor/init pair and read the disk.
-
-Keep `fork=<slot>`, `snapshot=<slot>` and `discard=<slot>` on the bare
-test line, where `boot_bare` is the starter and `first=` excludes all
-three. A fork gives the selected cell two fresh anonymous copy-on-write
-spaces, so a writer on the original store permits the forked start.
-Its commits leave the originals intact, last close or recovery
-retires the forks, and its spawned children's durable spaces follow the
-originals. A RAM snapshot is checked at boot and written at exit using
-the old `garden snapshot\0`, path and little-endian 32-bit slot. It
-does not restore RAM. Discard is the runtime's permission to replace
-incompatible persistent roots. On a load init passes `SYS_CELL_DISCARD`
-in the start flags, and spawns inherit it. Discard selects the same
-spaces. [Stored forks](store.md#object-0-the-records) · [RAM snapshots](m2.md)
-
-**Keep both spawns local.** `SPAWN` and `SPAWN_PROG` keep their ring
-ABI. Retain the admitted program heap/default-store identities and
-rights for same-binary descendants. Those identities come from the
-grants. An unnamed worker of a *named* worker still gets the binary's
-default store. If a supplied space has since been retired, refuse a
-spawn that needs it. Never recreate a supplied input from an id or
-retain a spare WRITE handle. A bare fork records the original pair for
-this purpose.
-
-A named child's table uses the existing `garden spawned table\0` hash
-of the word followed by its parent's 16-byte key. For a direct parent
-use `spawn_root`, for a named parent its table id. Create the table
-under the spawner's store. On a hit require that owner, with the one
-case below for disks written before owners existed. Keep the live-table
-BUSY check and the ban on a word from an unnamed parent. For a separate
-program, retain enrollment, boot-type and endpoint checks. Its internal
-label is `#` followed by the hex SHA-256 of the child's table key and
-the code hash, using `#` for an absent word when deriving the key. Keep
-the old heap and default-store derivations from it. Its table owns the
-heap when named, otherwise the spawner's store does. Its own default
-store, when used, belongs to that heap. Check these owners on hits too. A requested
-namespace binding is still a separate snapshot-only capability.
-[Spawn and program authority](mailbox.md#6-spawn-and-the-cell-object)
-
-**Named tables on early version 3 disks.** Named spawns in `55bcfd87`
-already kept data under these table ids. Their records have owner zero.
-Store step 3b added owners on creation and continued opening these
-records in place. A disk that has since reached version 4 or 5 can
-still hold one. [Version 3 compatibility](store.md)
-
-For an ownerless hit at a named table id, require the original chain.
-When `sv` opens the default store by label, it knows both the store
-object and the `garden table root` key for that label. Keep that key
-with the live store object. Bootstrap establishes the same pair for
-the original store, including on a bare fork. A direct start qualifies
-for the old chain when its supplied store has that key and its
-`spawn_root` equals it. A move of the grant preserves the association.
-An id-based open supplies no evidence of the label.
-A named child of a qualifying parent continues the chain at the table
-id derived from its word. Keep this fact with the admitted identities
-for descendants. An unrelated store with a chosen key cannot establish
-the chain, even by first creating a table.
-
-On that chain a born, ownerless, non-private table at the derived id
-can be reopened in place. Keep its id, contents and zero owner. Apply
-the usual live-table and replicator exclusions. An ownerless named-table
-hit outside this rule returns `SYS_E_INVALID`. Program heaps and program
-default stores were introduced after 3b and always require their
-recorded owner.
-
-A starter may supply a store made by `SPACE_CREATE` before a commit
-has given it birth. `CELL_START` moves the grant and leaves that record
-NEW. A named spawn needs the store to own a durable table. An unnamed
-`SPAWN_PROG` needs it to own the program heap. If a spawn would create
-one of those spaces under a supplied store that is still NEW, return
-`SYS_E_INVALID` before creating a record or consuming a handle. The
-cell can commit the store under the usual owner rule and retry. An
-unnamed same-binary worker can use the admitted pair throughout.
-[Store births and owners](store.md#object-0-the-records)
-
-**What leaves `sv`.** Init's `cell_start` selects the heap and default
-store for boot-line, cached and recovery starts and derives the descendant
-key. The `sv_cell_start` path takes both objects directly. It no longer
-calls `derived_id`, `boot_space_id`, `boot_space_find`, `space_heap` or
-`space_default_store`. Bootstrap still uses these functions. The label
-open and program derivations use the salts in `sv`, and `snapshot_id`
-still uses `derived_id`. `start_memory` prices block zero of the selected
-heap by identity.
-
-The grants change deleted `boot_store_find`, `boot_space`, `boot_space_at`,
-`start_room`, `space_boot_room`, `space_boot_objects`, `space_objectless`,
-`space_boot_busy`, `space_boot_fresh` and the private `BOOT_HEAP` and
-`BOOT_STORE` constants. Spawn still uses `spawn_name`, `spawn_check`,
-`table_live`, `program_heap_name`, `sv_cell_spawn`, `spawn_spaces`,
-`space_table_id`, `space_table_objects` and `space_spawn`. Store ownership,
-the legacy table check, replicator exclusion, object counts, capability
-moves and boot-info installation remain in `sv`.
-
-The first step deleted `started_under`, `space_store_held`,
-`space_store_holder` and `one_writer_refuses`. Both starters now check the
-selected object. `cell_writes` identifies a holder for the refusal, skipping
-the incoming WRITE and the replicator's. A queued WRITE produces the
-generic diagnostic.
-
-| `gmake sv-reachable` | Cell | Host | Total |
-|---|---:|---:|---:|
-| Before B1, `c5786796` | 13,160 | 5,226 | 24,563 |
-| Writer check merged, grants baseline `f523c395` | 13,142 | 5,226 | 24,518 |
-| Before the review fixes, `75711cb0` | 13,214 | 5,228 | 24,675 |
-| Starter-supplied grants before executable resources, `56b5c457` | 13,226 | 5,233 | 24,689 |
-| Main with executable resources, `a96a04c7` | 13,211 | 5,227 | 24,623 |
-| Starter-supplied grants with executable resources | 13,295 | 5,234 | 24,792 |
-
-Against main with executable resources, the grants change adds 84 cell-reachable
-lines, seven host-reachable lines and 169 total lines.
-[Writer check timings](measurements/sv-b1-store-writer.md) ·
-[Grant timings](measurements/sv-b1-start-grants.md)
-
-**Cost.** Count ring ops to select the spaces and start the cell. Binary
-cache work, device wiring and the child's own ops occur on both sides.
-
-| Successful path | Before B1 | B1 | Added cell-to-cell messages |
-|---|---:|---:|---:|
-| Init starts a boot role, a loaded app or a replacement | 1 start | 2 opens by label and kind + 1 start, including first use | 0 |
-| Starter already holds the pair | 1 start | 1 start | 0 |
-| Same-binary or separate-program spawn | 1 spawn | 1 spawn | 0 |
-
-Init may batch the two independent opens in one doorbell. The start
-depends on both results. A refused start that acquired both requires
-two drops if init abandons the attempt. A gateway START already has
-one request and one reply to init. Routing an ordinary spawn through
-init would add two messages, about 50 µs per spawn at the measured
-request/reply cost. That number prices IPC only. Measure warm and
-first-use starts and rerun hello before and after the implementation.
-[EL0 measurements](measurements/el0-cells.md)
-
-**Acceptance.** Exercise the direct-start cases through init, as well as
-the bare recipes. Use a disk populated on the old build for the reboot.
-
-| Coverage today | What to check for B1 |
-|---|---|
-| `tests/resource-launch.py` and mixed init/supervisor boots | Start binaries with and without resources. Check the initializer and both spawn paths. With a bad resource handle, refuse the start before moving any grants or publishing the incarnation. Check both mixed-version directions against the #346 ABI, including a resource-free start. |
-| `tests/spawn`, `tests/header`, `tests/share`, `tests/refuse`, `tests/cells` | Keep first-message moves, lifecycle, shared heap, slot/share limits and retry after host refusal. Exercise the parent through `first=` as well. |
-| `tests/owner` | Its three boots retain child ids, bytes, retirement and wrong-owner refusal. Keep the two-binary stranger test. Add a test init that separates the label from the grants, checks aliased and under-righted handles and retries with all four handles intact. Its delegate with System WRITE must be refused a root lookup. |
-| `tests/owner`, `tests/proggrant` through the test init | Start with an uncommitted cell-created store. Check that it stays NEW and an unnamed same-binary worker can use it. Try a named spawn and an unnamed program spawn with fresh ids. Both return INVALID, both ids remain absent, and the caller retains its attachments. Commit the store, retry both with the same handles, and reopen the table and program heap through that store after reboot. |
-| `tests/owner` on a pre-B1 disk made with `snapshot=0` | Save all three ids for one path. Check the old ids and bytes through both label opens. Give init the known RAM-snapshot id. Raw opens with System and with zero must return INVALID. Reboot bare and verify the original snapshot before the next write. |
-| Init's new `SPACE_OPEN` arguments | Refuse an unknown kind, an empty, overlong or NUL-containing label, and an out-of-RAM range. The snapshot id spelled in hex is a valid label. Check that it yields the heap id derived from those characters, then drop the grant. |
-| `tests/proggrant`, `tests.progspawn` | Retain the SEND-only endpoint, the child's heap opened through its table, and refusals for missing bindings, unknown code and wrong boot type. Exercise a mismatched owner at a pre-existing child id. |
-| `tests/spawnbinding`, `tests.snaproots` | Bind the parent's actual store when its printed label names other data. Keep the parent's WRITE and the child's pinned, snapshot-only read, including the refusal of live map, grow, commit and clone. |
-| `tests.spawncount`, `tests.counter` | Reopen the nested named tables and counter under old ids. Keep live-name BUSY and reuse after exit. Try two printed labels for one store, and identical printed paths for different table chains. Check a queued WRITE, a READ clone, a flagged and an unflagged start. |
-| Named tables created before store step 3b | Populate a version 3 disk with the pre-owner supervisor. Reboot through init and bare on separate copies. Reopen the original named and nested tables and check their ids, bytes and zero owners. Change only the printed label and repeat. With an unrelated store and the old key, refuse the ownerless hit and keep the caller's attachments. |
-| `tests/counter`, `tests/kvsync`, `tests/hello`, G schema-change recipe | Fork and then reboot the original, compare two RAM-snapshot boots, and exercise discard with a changed root type on both the bare and loaded paths. |
-| `tests/desktop/recovery.py` and its `contention.c`, `tests/journal` | Keep the replicator's writable heap across restart, see BUSY then recovery. Repeat for the store and with a watch alone. Releasing a partly acquired pair must let the replicator proceed. |
-| `tests/fs-local.py:staged_roots`, `tests/store-services.py` | Stage and boot from the cache, replace a role by hash, and check the role's data, pins and fallback on the old disk. Interrupt a first acquisition and exhaust room before a start. Reopen and check that no rejected label took a durable record. |
-| Interrupted acquisition behind a recovery backlog | Leave an ownerless NEW root indexed when the production startup walk stops. On separate copies, reopen its label through init and boot it bare. Verify the replacement starts zeroed at the derived id and the abandoned data stays unreachable. A held pending root still refuses a second acquisition. |
+Only successful start gives birth to a provisional label root. A
+starter-supplied, cell-created NEW space stays NEW until committed.
+Spawning a new durable child beneath it fails without consuming the
+attachments. Pre-owner v3 named tables reopen through the original
+labelled default store and matching `spawn_root`, including through its
+named descendants. [Ownership and recovery](store.md#object-0-the-records)
+· [Start measurements](measurements/sv-b1-start-grants.md)
+· [Writer checks](measurements/sv-b1-store-writer.md) · [Guest tests](running.md#tests-by-subsystem)
 
 **B2. The clipboard to its cell.** `clipboard.c` keeps device framing
 and each session's rights, 389 lines of which a cell reaches 207.

@@ -1,7 +1,6 @@
 # 2026-11-26, A8f, guest hello with owned object fields
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB host pages. Virtualization.framework
-ran Linux 7.3.3 with 4 KiB pages, four vCPUs, 2,048 MiB and nesting disabled.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
 Each row set used one boot of store step 3c followed by one boot of A8f,
 with one million operations per mode. The synchronous loop rings once per operation. The batched
 loop rings once per thousand operations.

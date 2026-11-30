@@ -6,12 +6,10 @@ compiler; `apps/clicker.g` rewritten with both, the protocol's numbers
 under cell/scene.h's names and every node built by naming the fields
 that matter. Nothing under `cell/` or `sv/` changed and nothing on a hot
 path moved: the emitted C of the unchanged clicker was byte for byte the
-same before the app was touched, so no timing. The usual machine: Apple
-M5 Max, macOS 27.2, the Garden image under Virtualization.framework with
-nested virtualization, 4 KiB pages, the memory display; `./run.sh
-compositor=0 input=apps/clicker.input frames=250
-_build/apps/compositor.bin _build/apps/clicker.g.bin`, one boot before
-the change and two after.
+same before the app was touched, so no timing.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
+`./run.sh compositor=0 input=apps/clicker.input frames=250 _build/apps/compositor.bin _build/apps/clicker.g.bin`.
+One boot before and two after.
 
 | Measure | Before | After |
 |---|---|---|

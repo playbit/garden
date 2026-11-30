@@ -1,54 +1,11 @@
 # K4: the replicator
 
-Status: built, every acceptance criterion of section 8 met. It takes the
-replicator cell from docs/kvts.md 8's "later" list and the reader in
-another cell from docs/kv.md decision 8, and settles the open question
-of docs/kvts.md 9 on when a pull runs. The
-normative design is docs/concurrency.md 5.1 (persistent objects converge
-by sync, execution is not replicated) and docs/hypercell.md 2 (an object
-a cell has mapped changes revision only between the cell's turns, and
-only with a message saying so). Section 10 lists the decisions.
-
-## Goal
-
-Without a replicator, sync is a program's own business: tests/kvsync
-carries the loop, and a Garden syncs a store only while that program runs
-and only if it was written to. K4 makes sync a property of a Garden. One
-system cell, the **replicator**, holds the peer Channel and keeps every
-tree store in the Garden in step with the peer's, whether the store's
-owner is running or not, so that a program writes its store as it always
-did and finds the other Garden's entries in it, while it runs or at its
-next boot.
-
-## Scope
-
-- **A reader in another cell** (decision 1): `SPACE_MAP` with
-  `SYS_SPACE_MAP_SNAPSHOT` maps blocks at their committed revision,
-  read-only and pinned; `SYS_EVENT_REVISION` tells the holder when the
-  space has committed a newer one. This is the mapping docs/kv.md
-  decision 8 asked for, and the inspector's way into a running program's
-  store later.
-- **The replicator is a system cell** (decision 2): `replicator=<cell>`
-  has init (docs/source.md 8) give it the peer Channel, the System with
-  READ, and a Channel to every other cell, as `gateway=` has init give
-  the gateway its things.
-- **Rounds over the peer Channel** (decision 3): the lower identity leads;
-  a round is each side pulling the trees it wants, one kvts session at a
-  time; hints say what changed, so a pull runs when something did.
-- **Two ways to land a pull** (decision 4): straight into a store no live
-  cell holds, as one transaction; through the owner's runtime as batches
-  in a Memory object when a cell holds it. `lib/kvts.c` gains a collect
-  mode for the second.
-- **The owner's runtime applies between the program's turns**, commits
-  the store, and passes the notice on to the program (decision 5).
-- **Exclusion by capability** (decision 6): the replicator's WRITE mapping
-  of a space and any other cell's capability to it exclude each other,
-  with a new error, `SYS_E_BUSY`.
-- **Out:** the directory (a tree one side alone has is skipped, decision
-  7); the lease for raw spaces and raw spaces' sync; pushed deltas (a hint
-  names a root, it carries no entries); journaled pulls; several peers;
-  authentication; roots other than 0; the Pi's transport; a replicator
-  without a peer port (`sv` refuses the option).
+The replicator uses the peer Channel and committed snapshot mappings to
+keep eligible tree stores on two linked instances in sync. It writes
+unheld stores directly. When an owner is running, its runtime applies
+verified batches between turns. Private spaces are excluded.
+[Peer protocol](kvts.md) · [Snapshot and writer exclusion](#2-the-reader-in-another-cell) ·
+[Guest acceptance](#8-acceptance)
 
 ## 1) The model
 
@@ -148,6 +105,10 @@ flowchart LR
   queued messages. It discounts the incoming WRITE on a direct start and
   the replicator’s other WRITE grants. Any remaining WRITE gives
   `SYS_E_BUSY` (docs/kv.md 5).
+
+`cell_kv_open_snapshot` checks the generations returned when mapping block
+zero and the remaining blocks. If a commit falls between those maps,
+the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
 
 ## 3) The replicator
 
@@ -255,6 +216,10 @@ sender's key and branch factor in `p->sender_key` and `p->sender_bf` for
 the owner to adopt. `kvts_pull_finish` returns the count handed over. The
 normal mode stays as it is, one transaction, for stores no cell holds.
 
+Collect mode consumes one complete frame per call. A pause leaves the
+leaf in the input buffer until `kvts_pull_resume`. Bytes past a paused
+frame give `KVTS_E_STATE`.
+
 ## 5) Owners
 
 - **The sync Channel.** Every cell init starts but the replicator gets,
@@ -361,78 +326,12 @@ normal mode stays as it is, one transaction, for stores no cell holds.
    loop bounded, no recursion; nothing a peer or a program sends can
    fault the replicator or another program's runtime.
 
-## 9) Order of work
+## 9) Replication limits
 
-The steps it was built in, which docs/measurements/ and the code name
-by number.
-
-1. `sv`: the snapshot mapping and `REVISION`; `tests/revision` and
-   `tests/revreader`. Observable: acceptance 1. `REVISION` is queued per
-   cell with one entry per handle, the newest generation, and delivered
-   after FRAME and before the hand. The runtime's
-   `cell_kv_open_snapshot` maps block 0, then the rest, and compares the
-   two reports' generations: a commit between them is `KV_E_BUSY`, and
-   the caller closes the handle and opens the space again, which the
-   reader does in a bounded loop.
-2. `lib/kvts.c`'s collect mode and its test. Observable: acceptance 2.
-   `kvts_pull_begin_collect` is `kvts_pull_begin` with a flag: no writer,
-   the key adopted for the leaf checks without `kvt_init`, and a leaf
-   that wins filling `p->leaf` and pausing the frame, which stays in the
-   input buffer until `kvts_pull_resume` runs the same frame on from the
-   member after it, so no leaf is copied and nothing is bounded anew;
-   `kvts_pull_status` says `KVTS_LEAF` while it waits. In this mode the
-   embedder feeds whole frames, one per call, and bytes past a frame that
-   paused are `KVTS_E_STATE`.
-3. `apps/replicator`, `replicator=`, the boot messages, the rounds, the
-   direct path, the exclusion rule and `SYS_E_BUSY`; `tests/journal`;
-   `run.sh` and `garden boot`. Observable: acceptance 3. The replicator
-   hears EXITED for every other cell, as the gateway does, and scans the
-   spaces again then: a held store is pulled at the next round after its
-   holder's exit. HELLO goes out once, at boot, into the port, which
-   `vzrun` holds until a link comes; a second link carries no HELLO and
-   the rounds go on from where they were. A hint written as a link closes
-   is lost, and with it the pull until the next change: journaled pulls,
-   later. `vzrun`'s peer bridge holds bytes it has read until a link
-   comes. `garden link` ends on a cell's exit on each side, which
-   journals that exit before the link connects never report, so
-   acceptance 3 runs it with `-w`.
-4. The owner path: the `sync` word, the OWNER Channels, SYNC_HELLO and
-   APPLY, the runtime's apply and notice, the journal that stays.
-   Observable: acceptance 4. The messages are cell/sync.h's, three of one
-   shape; a batch's entry is the key and the leaf's entry bytes as they
-   are in a tree, which the engine's collect mode hands over beside the
-   parsed fields, so the runtime verifies each with `kvt_leaf_check`
-   against its tree's key before the merge transaction begins, and
-   nothing is half applied. A batch has no head with the sender's key,
-   since only a store whose root is a tree is held by a cell and pulled
-   this way, and a space that is no tree yet is pulled straight, where
-   the engine adopts. One Memory object of 2 MiB carries every owner's
-   batches, since sessions are one at a time. The runtime's
-   `cell_event_next` looks at the oldest event first: HELLO it takes and
-   maps; APPLY it applies, acknowledges and passes on, once, by the
-   event's position; an APPLY while the program holds the writer it
-   takes, applying at a later call with no notice, and `cell_event_wait`
-   loops its WAIT, since the runtime may have taken the only event. The
-   replicator watches eligible spaces, including potential trees, each watch a
-   capability, so that a store that becomes a tree under a running
-   program is heard.
-5. The measurements, AGENTS.md, docs/concurrency.md 5.1 and 9.
-   Observable: acceptance 5 and 6. `tests/kvrbench` writes 1,000 entries
-   on an odd boot and 10 on an even one, exits on the first two boots and
-   stays after, so that four links give the direct and the owner path at
-   both distances; `tests/revision` and `tests/revreader` give the
-   snapshot's and the REVISION's cost;
-   docs/measurements/k4-step-5-numbers.md has them. A space is looked at
-   only once its watch is in place, so that a commit between the
-   replicator's INSPECT and the watch is not lost. `garden link -w`
-   leaves the agent sockets alone, so that a `garden load` runs beside
-   the link; without `-w` it holds them, and a `garden load` beside it
-   waits for the link's end.
-
-Later, not in K4: the directory, so that a tree one Garden has reaches
-another that never ran its program; the lease, so that a raw space moves
-between Gardens; pushed deltas inside a round, so that a change travels
-without a walk; journaled pulls; the Pi's transport.
+Each round pairs matching tree stores on two peers. Discovery of a tree
+present only on one side, raw-space leases, pushed deltas, journaled
+pulls and multi-peer scheduling remain open. If a link drops with an
+unsent hint, the peer can wait until the next change.
 
 ## 10) Decisions
 

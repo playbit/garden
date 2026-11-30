@@ -15,9 +15,8 @@ from, a list of the cell's, and no longer its table; whether a cell
 holds the Display, the Input or the System is a count of its own, kept
 as its slots enter and leave, and no walk of its table.
 
-The usual machine (README.md): the Garden image, Linux 7.3.3, 4 KiB
-host pages, 4 CPUs, 2,048 MiB, nested under Virtualization.framework,
-every boot `incognito=1`. Two sittings, each of the two builds from its
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Two sittings, each of the two builds from its
 own initramfs, booted turn and turn about, the order flipped every
 round; other sessions' work ran on the Mac. `tests/hello` and
 `tests/ping` with `tests/pong` are each build's own binaries from its

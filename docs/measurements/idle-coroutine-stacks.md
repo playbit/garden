@@ -16,10 +16,8 @@ no counters. Each build boots six times, twice in each position across
 the six permutations of the three builds. Times are per completed
 coroutine and include its work.
 
-The Mac is an Apple M5 Max with 18 logical CPUs and macOS 27.2. Each
-guest used the same Linux 7.3.3 kernel, 4 KiB pages, four CPUs, 2 GiB
-of RAM and a fresh disk under Virtualization.framework with nesting
-disabled.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), 18 logical host CPUs,
+same kernel, fresh disk per boot.
 
 The table below is the repeat after the Mac cooled. One-minute load was
 6.48–8.08, the die sensors read 45.0–52.9 °C and thermal pressure was

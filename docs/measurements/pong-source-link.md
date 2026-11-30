@@ -1,8 +1,6 @@
 # 2026-11-21, M13 source sharing, two Gardens on one Mac
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB native pages. Each VM ran
-Linux 7.3.3 with Garden's 4 KiB page configuration, four vCPUs, 2,048 MiB
-and EL0 cells. Nested virtualization was disabled.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
 
 One run of `python3 tools/sharing/test-pong.py` used independent named stores.
 The interrupted attempt passed through a byte tap after `garden link`. It

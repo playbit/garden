@@ -39,13 +39,12 @@ KVM cells already confine them.
 
 ## The experiment
 
-Apple M5 Max (Mac17,7), macOS 27.2. Each timed boot used the identical
-experimental Linux 7.3.3 image under Virtualization.framework, 4 KiB
-Linux pages, four CPUs, 10,240 MiB RAM, and a fresh 16 GiB sparse disk.
-KVM ran nested. Twelve rounds used all six boot orders twice. After each
-timed boot, a fresh stock-KVM boot checked the committed 64 MiB. The two
-controls were the KVM and cooperative EL0 workloads from
-[the original experiment](el0-process-cells.md).
+[Garden VM on the M5 Max](README.md#november-2026-mac-setups), experimental
+Linux 7.3.3 image for all timed boots, 10,240 MiB guest RAM, fresh 16 GiB
+sparse disk. KVM ran nested. Twelve rounds used all six boot orders twice. Each
+timed boot was followed by a fresh stock-KVM boot to check the committed 64
+MiB. The KVM and cooperative EL0 controls used the
+[original workloads](el0-process-cells.md).
 
 All three cases populate and check one word per 4 KiB page. A second,
 unmapped read capability keeps the object alive. Cell B continually

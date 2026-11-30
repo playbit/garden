@@ -1,12 +1,10 @@
 # 2026-11-07, M4 step 3, the clients' Channels and the scene ring
 
-`compositor=0` now also makes a Channel between the compositor and every
-other cell, with a `CLIENT` message per cell and `GONE` at its exit;
-`cell/scene.c` is the client library over cell/scene.h, and
-`lib/sha256.c` is the hash on both sides (docs/m4.md 3, 8 step 3). The
-Memory pool and the window region grew from 64 to 512 MiB, which is 256
-window tables in every cell's BSS instead of 32. Same machine and image
-as step 2.
+[M4 framebuffer setup](m4-step-2-framebuffer.md). With `compositor=0`, the
+compositor received a Channel and `CLIENT` per cell, then `GONE` at exit. Both
+sides used the scene protocol and shared SHA-256. Pool and window capacity grew
+from 64 to 512 MiB, increasing the window tables in each cell's BSS from 32 to
+256.
 
 | Run | Result |
 |---|---|

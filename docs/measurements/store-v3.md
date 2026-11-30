@@ -9,9 +9,8 @@ one page into an object of one page, a full block and 1 GiB, and as
 many small objects as the core holds, created, committed and opened
 again.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework. Before is main at b8f4821, after is this
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). Before is main
+at b8f4821, after is this
 change on it, the commit that is fdce47a since a rebase onto c85c49c,
 which changes no file of the store; main's #146 and #147 were merged
 after the measurements. The two were booted turn and turn about in one

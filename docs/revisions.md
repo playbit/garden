@@ -1,51 +1,11 @@
 # K5: page revisions
 
-Status: built on format version 2, every acceptance criterion of
-section 7 met; format version 3 (docs/store.md, docs/store_plan.md)
-has since replaced version 2 under it, and this file says how page
-revisions work there. A block's revision is still named by the hash of
-its 512 page hashes, a commit still writes only the pages that changed,
-found against the block's shadow, and nothing in `cell/sys.h` changed:
-a commit means what it meant. docs/m2.md 2 and 3 are the design it
-refines, and decision 14 there, dirt per block by write protection by
-the supervisor, stands. Section 8 lists the decisions as version 3 holds
-them.
-
-## Goal
-
-A transaction's cost is the pages it changed, not the blocks it touched.
-In format version 1 every block a transaction dirtied was hashed whole
-and written whole at commit, 2 MiB each, about 2 to 3 ms however small
-the change, and the store's measurements of K1 to K4 show it as the floor
-under everything: a commit of one entry, a REVISION's delay, a sync
-round. With K5 a one-page
-change costs a page's hash and a page's write, under the memory compare
-that finds it, and a block is read back in at most a handful of reads.
-
-## Scope
-
-- **A revision is named by its pages** (decision 1): its hash is the
-  hash of its 512 page hashes, the level 1 node's in version 3's tree
-  (docs/store.md), so it is content-addressed as before, and a block's
-  pages may lie where the commits before it wrote them.
-- **A block on the drive** is its level 1 node and the pages it names,
-  or one extent written whole (decision 2).
-- **The changed pages are found by comparing against a shadow** of the
-  block taken at its first write in the transaction (decision 3), or by
-  hashing every page when the pool has no room for one.
-- **The fold** (decision 4) keeps a block's pages within eight runs of
-  consecutive places by writing the pages of its shortest run again
-  with the new ones, from memory, so that a block never fragments and
-  the whole 2 MiB is rewritten only when most of it changed.
-- **Zero pages are not stored** (decision 5): a sparse block costs its
-  nonzero pages.
-- **Out:** dirt per page at stage 2, which decision 14 of docs/m2.md
-  tried and rejected; a change to the key-value store, whose 4 KiB pages
-  already are the revision's pages; the heap header; the replicator's own
-  savings, a root hash in the meta page and snapshots by the block, which
-  are K6's (docs/snapshots.md); compression;
-  deduplication of pages across blocks, which the content addressing
-  would allow and nothing asks for.
+A 2 MiB block's revision is the hash of its 512 page hashes. A commit
+compares dirty blocks with their shadows and writes changed pages. The
+store can hash every page when a shadow is unavailable. Zero pages need
+no data allocation. Folding limits the number of reads needed to reload
+a fragmented block. [Disk format and compatibility](store.md) ·
+[Commit and pool](#3-the-commit) · [Measured costs](measurements/store-v3.md)
 
 ## 1) The model
 
@@ -272,8 +232,7 @@ includes 2 MiB for heap block zero if no existing unit holds it.
 
 ## 7) Acceptance
 
-K5's, met on format version 2; version 3's numbers are
-docs/measurements/store-v3.md.
+[Page-revision measurements](measurements/k5-steps-2-4-page-revisions.md) · [Version 3 measurements](measurements/store-v3.md)
 
 1. `tests/pages` as section 6 says, every check printed.
 2. Every app of M2 to K4 runs as before on a fresh image, and a version 1
@@ -324,14 +283,9 @@ What else was considered is in parentheses.
    one page of data on the drive beside its node, and a block that was
    never written has no node and no pages there. (Storing zero pages:
    2 MiB for the first byte of every block.)
-6. **One format version at a time.** Nothing is released and no one has
-   kept data in a store they want. Garden is unreleased, and breaking
-   format and ABI changes are fine, so docs/store.md describes version 3
-   alone, `sv` refuses an image of another version by name, the older
-   versions' shapes stay in git history, and a converter comes with the
-   first person who needs one (docs/store_plan.md decision 10). (An
-   in-place upgrade at open: a whole image read and rewritten, for data
-   no one has.)
+6. **Store compatibility follows the [on-disk contract](store.md).** The
+   supervisor reads versions 3–5 and upgrades the format when an operation
+   needs a newer feature. Version 2 is refused at open.
 7. **Whole past `OSTORE_WHOLE_PAGES`, 256 pages.** Past half a block
    changed, a node and its pages buy nothing over a block written whole
    into a free extent, which also resets the fold. (Always by the page: a

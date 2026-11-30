@@ -5,11 +5,9 @@ the first touch, from a pool of its free RAM: a translation fault inside
 a declared stack's GiB is handled in `cell/vectors.S` and `cell/stack.c`
 and the instruction retries, and every other exception still ends the
 cell (docs/stacks.md; docs/lang_plan.md B1). The vectors and the stage-1
-tables changed under every app, so every app ran again. Same machine and
-image as M3: Apple M5 Max, macOS 27.2, the Garden image under
-Virtualization.framework with nested virtualization, our kernel with
-4 KiB pages and `thp_anon=2M:always` from `run.sh`; `CNTFRQ_EL0` is
-24 MHz, so one tick is 41.7 ns and a per-page number is an average.
+tables changed under every app, so every app ran again. Same nested image as
+[M3](m3-step-1-host-threads.md), `thp_anon=2M:always`. `CNTFRQ_EL0` = 24 MHz
+(41.7 ns/tick). Reported per-page times are averages.
 `apps/stack` takes the stack numbers, three boots; `apps/hello` three
 boots before, at main's tip, and three after, same image.
 

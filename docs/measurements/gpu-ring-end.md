@@ -6,8 +6,8 @@ docs/vzrun.md 8, "The run's end". Measured for the change that has
 `ending`, each time it finds its queue empty, which is on the way of
 every round trip of docs/measurements/m7-a1-gpu-ring.md.
 
-The usual machine, macOS 27.2; Dawn at chromium/7895; every boot on a
-clone of the store; the Mac's load average 3.3 to 3.9. Nothing in `sv`
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), Dawn
+chromium/7895, cloned store per boot. Mac load average 3.3–3.9. Nothing in `sv`
 or in a cell changed, and nothing here is on the cell-to-`sv` path.
 
 ## The ring's round trip

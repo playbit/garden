@@ -1,8 +1,6 @@
 # 2026-11-29, B1 starter-supplied spaces, init starts and hello
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB Mac pages. Garden ran on
-Linux 7.3.3 with 4 KiB pages under Virtualization.framework, four CPUs,
-2,048 MiB and nesting disabled. The Mac was shared.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). The Mac was shared.
 
 In each of three rounds the images ran in order before B1 (`c5786796`),
 with the object writer check (#350), with starter-supplied grants before

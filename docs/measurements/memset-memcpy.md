@@ -13,9 +13,8 @@ and last 16 bytes stored as one pair each at whatever alignment they
 have, and the pairs between them on 16 bytes (cell/mem.c). Below 16
 bytes a call is still a loop of bytes.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Other sessions'
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Other sessions'
 VMs on the Mac throughout, the load average 5.7 to 6.3. Before is
 `apps/membench` and `apps/hello` built at the commit that adds the app,
 on the byte loops; after is the same with this change. The two builds'

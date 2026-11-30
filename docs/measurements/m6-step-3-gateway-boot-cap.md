@@ -7,7 +7,9 @@ first event, the AGENT message on the endpoint `sv` had given it, was
 then "a message on an endpoint the gateway does not hold" and it ended
 before the other cell had done anything. Now the Channel is not wired
 when cell 0 or 1 is the gateway, and `cell_set_boot_cap` dies on a
-second boot capability. The usual machine; headless, incognito.
+second boot capability.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), offscreen,
+incognito.
 
 | Measure | Result |
 |---|---|

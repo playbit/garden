@@ -1,17 +1,11 @@
 # 2026-11-27, transparent huge pages off: tests/hello, sv's memory, and what the kernel counts on a huge page
 
-The kernel's policy went from always with `thp_anon=2M:always` on the
-line to never with no word, and `sv`'s five `MADV_NOHUGEPAGE` calls went
-with it. The GPU ring still asks for its three huge pages by name
-(`MADV_COLLAPSE`). This entry has `tests/hello` before and after, the
-runs that looked for where a difference might come from, what the
-kernel counts on a huge page in each, and what a cell costs in the first
-nine slots now that every slot is counted alike.
+The kernel's policy went from always with `thp_anon=2M:always` on the line to
+never with no word, and `sv`'s five `MADV_NOHUGEPAGE` calls went with it. The
+GPU ring still asks for its three huge pages by name (`MADV_COLLAPSE`).
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages. The Garden guest
-ran Linux 7.3.3 with 4 KiB pages, four CPUs and 2,048 MiB under
-Virtualization.framework, EL0 cells, nesting disabled, every boot with
-`incognito=1`. Before is main at 77130978 with its kernel, its `sv` and
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`. Before
+is main at 77130978 with its kernel, its `sv` and
 its line; after is this change's. The two were built in one checkout and
 kept as two sets of kernel, initramfs and runner, booted by hand with
 one `hello.bin`. One sitting, 200 boots of `tests/hello`. No other VM

@@ -1,22 +1,18 @@
 # 2026-11-15, a cell's RAM 511 GiB of address range, committed in units that grow (PR 203, step 3): a cell at 5 GiB, and tests/hello, the stacks, memset and memcpy and a spawn against main
 
-A cell's RAM was 1 GiB, committed a block of 2 MiB at its first touch
-in any order. With this change its range is 511 GiB, to 512 GiB of the
-guest-physical addresses; the boot state stays at the end of the first
-GiB and the page pool steps over its block; a unit is a block in the
-first 2 GiB and doubles with the address from there; `sv` grants a
-first touch only of the unit after the last one committed; and `sv`'s
-memory for RAM past the first GiB is an extent at a time, mapped when a
-cell reaches it and unmapped at the cell's end (cell/sys.h,
+A cell's RAM was 1 GiB, committed a block of 2 MiB at its first touch in any
+order. With this change its range is 511 GiB, to 512 GiB of the guest-physical
+addresses; the boot state stays at the end of the first GiB and the page pool
+steps over its block; a unit is a block in the first 2 GiB and doubles with the
+address from there; `sv` grants a first touch only of the unit after the last
+one committed; and `sv`'s memory for RAM past the first GiB is an extent at a
+time, mapped when a cell reaches it and unmapped at the cell's end (cell/sys.h,
 `SYS_CELL_RAM_SIZE`, `SYS_RAM_UNITS`; sv/cell.c, `ram_access`,
-`ram_extent_of`). This entry has what a cell past its first GiB costs,
-which nothing could be before, and what the change costs a cell that
-stays under it, which should be nothing.
+`ram_extent_of`).
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2), 128 GiB; the
-Garden image, Linux 7.3.3, 4 KiB host pages, 4 CPUs, nested under
-Virtualization.framework; every boot with `incognito=1`. 2,048 MiB but
-for `tests/grown`, which had 49,152 (`run.sh`'s `mem=`). Main at 9acc220
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), 128 GiB host,
+`incognito=1`. Guest RAM 2,048 MiB except `mem=49152` MiB for `tests/grown`.
+Main at 9acc220
 and this change on it, with steps 1 and 2 of the same PR
 (docs/measurements/stacks-2g.md, windows-512g.md). Main's initramfs and
 images were copied aside before the change and booted by hand with

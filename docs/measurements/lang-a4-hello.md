@@ -3,11 +3,10 @@
 `apps/hello.g` is `apps/hello.c`'s twin: the same program, compiled by
 `lang build` to C and then by clang with the cell flags, on the ring
 code of the C runtime (docs/lang_plan.md A4; lang/emit.c), built beside
-it to `_build/apps/hello.g.bin`. Same machine and image as M2 step 9: Apple M5 Max, macOS
-27.2, the Garden image under Virtualization.framework with nested
-virtualization, our kernel with 4 KiB pages and `thp_anon=2M:always` as
-`run.sh` passes it, each image alone in its boot, three boots each, both
-series at this commit, after the huge-page change.
+it to `_build/apps/hello.g.bin`.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+[M2 step 9 image](m2-step-9-write-protection.md), `thp_anon=2M:always`. Three
+boots per image, one app per boot, both series at this commit.
 
 | Run | `apps/hello.c`, `hello.bin`, 45,233 bytes | `apps/hello.g`, `hello.g.bin`, 45,520 bytes |
 |---|---|---|

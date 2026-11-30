@@ -6,13 +6,11 @@ into one page of static data and one `write` empties it
 sign before its digits, with a `WRITE` of its own; a `print` of literals
 alone is one `write` of their joined literal. Nothing under `cell/` or
 `sv/` changed, so `apps/hello.c` is the control, booted on the same
-image between the after boots. The usual machine: Apple M5 Max, macOS
-27.2, the Garden image under Virtualization.framework with nested
-virtualization, 4 KiB pages, the memory display; each app alone in its
-boot, the clicker beside the compositor with `./run.sh compositor=0
-input=apps/clicker.input frames=250 _build/apps/compositor.bin
-_build/apps/clicker.g.bin`; two boots before and two after for hello and
-the clicker, one each for the rest.
+image between the after boots.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
+Apps ran alone except the clicker:
+`./run.sh compositor=0 input=apps/clicker.input frames=250 _build/apps/compositor.bin _build/apps/clicker.g.bin`.
+Hello and Clicker had two boots on each build, other apps one each.
 
 | Measure | Before | After |
 |---|---|---|

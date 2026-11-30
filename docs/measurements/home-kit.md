@@ -1,10 +1,7 @@
 # 2026-11-18, Garden Home H2, the kit: a description of 2,000 elements laid out and reconciled
 
-The usual machine (docs/measurements/README.md): Apple M5 Max, macOS
-27.2, the Garden image with Linux 7.3.3, 4 KiB host pages, under
-Virtualization.framework with nested virtualization, 4 CPUs and
-2,048 MiB, the memory display of 1280 by 800 at 60 Hz, each boot on a
-clone of the store (`incognito=1`).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), 1280 × 800
+memory display at 60 Hz, `incognito=1`.
 
 The kit, `ui` (src/ui.g, docs/home.md 5), takes a description of the
 window by calls, lays it out in four passes over a flat array of

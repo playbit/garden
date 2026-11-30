@@ -1,11 +1,11 @@
 # 2026-11-09, K6, snapshots in the pool and the root in the meta page
 
-docs/snapshots.md 7, acceptance 4. Apple M5 Max, macOS 27.2, the Garden
-image nested under Virtualization.framework, a 4 KiB host page, four
-CPUs, fresh sparse store images on APFS. "Before" is K4 step 5's and
-K5's rows (k4-step-5-numbers.md, k5-steps-2-4-page-revisions.md), where
-the same measurement exists, else the base of K6 (`2f704d5`); "after" is
-the head of K6, one or two runs. A snapshot's cost is as the cell sees
+docs/snapshots.md 7, acceptance 4.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), fresh sparse
+APFS stores. Before: matching [K4](k4-step-5-numbers.md) and
+[K5](k5-steps-2-4-page-revisions.md) measurements where available, otherwise K6
+base `2f704d5`. After: K6 head, one or two runs. A snapshot's cost is as the
+cell sees
 it with `CNTVCT_EL0`; the `REVISION`'s and the cross-Garden times are
 the host's clock on the consoles.
 

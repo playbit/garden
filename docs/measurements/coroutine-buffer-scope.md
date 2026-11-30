@@ -33,7 +33,8 @@ owner checked all 786,432 integers after resuming.
 
 ### Timing on the Mac
 
-The usual M5 Max (Mac17,7, 18 CPUs), macOS 27.2. Linux 7.3.3 used
+[M5 Max host](README.md#november-2026-mac-setups), 18 logical CPUs. Linux 7.3.3
+used
 4 KiB pages, four vCPUs and 2 GiB, with nesting disabled. Each boot used
 a fresh store. Both builds used the same kernel, runner, supervisor
 and launcher. The generated coroutine benchmark differed between builds.

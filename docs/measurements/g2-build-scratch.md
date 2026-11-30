@@ -1,9 +1,7 @@
 # 2026-11-27, G2 explicit builds with per-request memory
 
-Apple M5 Max (Mac17,7), macOS 27.2 (26B123), Darwin 27.2.0, 16 KiB
-host pages. Garden Linux 7.3.3 used 4 KiB guest pages, four vCPUs and
-2,048 MiB under Virtualization.framework, with EL0 cells and nesting
-disabled. The packaged SDK used LLVM 23.1.6.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), macOS build 26B123
+(Darwin 27.2.0). The packaged SDK used LLVM 23.1.6.
 
 ## Elapsed time and transfer size
 

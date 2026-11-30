@@ -5,13 +5,11 @@ the generated runtime counts; a coroutine `go` starts owns its data
 stacks, taken from the free list above the static count and reached as
 its frame's base plus a number; and a value of any size crosses a channel
 (docs/lang_plan.md A6b). Nothing under `cell/` or `sv/` changed, so every
-C app is the same image as before. Same machine and image as A6: Apple
-M5 Max, macOS 27.2, the Garden image under Virtualization.framework with
-nested virtualization, our kernel with 4 KiB pages as of M4 step 8 (with
-`CONFIG_HIGH_RES_TIMERS`, before M5 step 1 added USB; the step was
-rebased onto it after these runs) and `thp_anon=2M:always` from
-`run.sh`; `CNTFRQ_EL0` is 24 MHz, so one tick is 41.7 ns and a
-per-round-trip number is an average. A6's `apps/pingpong.g` image, built
+C app is the same image as before.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), A6 image at M4
+step 8 with `CONFIG_HIGH_RES_TIMERS` and `thp_anon=2M:always`, before M5 step 1
+USB support. `CNTFRQ_EL0` = 24 MHz (41.7 ns/tick). Round-trip times are
+averages. A6's `apps/pingpong.g` image, built
 from the C the A6 compiler emitted, and A6b's were booted alternately in
 the same minutes, since the day's boots of the A6 image alone ranged from
 17.0 to 20.7 ns against the 16.3 recorded at A6; each image alone in its

@@ -22,8 +22,6 @@ through to the drive.
 | `apps/ping` with `apps/pong` | 118,115 ns per round trip |
 | the rest | unchanged |
 
-`sv` grew from 41,024 to 42,168 bytes. The flush is the cost to watch:
-10 ms during which no cell runs, most of it the two `fsync`s, so a
-transaction without `SYNC` costs a cell nothing at the call and
-everyone a stall within the timeslice. A writer thread is the way to
-take that off the cells' path (docs/m2.md 3).
+The supervisor grew from 41,024 to 42,168 bytes. A flush stalled all cells for
+10 ms, mostly in two `fsync`s. Omitting `SYNC` deferred this stall from the
+call to within the timeslice.

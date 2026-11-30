@@ -1,7 +1,9 @@
 # 2026-11-07, M4 step 5, resources and images
 
 `RESOURCE` messages, the hash check, the dedup and image nodes
-(docs/m4.md 8 step 5). The memory display, the usual machine. The
+(docs/m4.md 8 step 5).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
+The
 client's time is `cell_resource_put` whole: the Memory object created,
 mapped, filled, hashed and sent; the compositor's is the hash of the
 mapped object, first touch of its pages included.

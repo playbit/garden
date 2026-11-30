@@ -67,20 +67,7 @@ flowchart TB
   I1 -. "a program's hash, sent by any means#59;<br/>Add by hash" .-> X2
 ```
 
-What of it stands today, and what does not. Sections 6 and 7 hold the
-plan and the open questions.
-
-| the vision | built | not built |
-|---|---|---|
-| a substrate for an "OS" of one's own, games and apps | cells, capabilities, persistent memory, WebGPU and the app language; the compositor and the home as programs a root names by hash, and a root tried, activated and fallen back from ([source.md](source.md) 9) | a root that is a function of the language (source_plan.md G4); a cell replaced in place |
-| an instance, a tree of cells | `sv`, init and `SPAWN`, on a Mac under Virtualization.framework | an instance on hardware: the Pi's milestone |
-| source and data are an account's | the replicator keeps every tree store of an instance, its source graph among them, in step with a second instance's ([kvr.md](kvr.md)), the two joined by `garden link` on one Mac | an account: nothing built knows one, or which instances are one's; a path between two machines |
-| source changed on one instance, its cell reloaded on another | a commit on either instance reaches the other's graph, and two commits made apart meet on one head ([source.md](source.md) 5) | building in an instance (G2); a running cell replaced by its new build (G3), here or on the other instance |
-| a global graph of immutable blobs named by content hash | linked instances fetch the reachable source objects of a published program and verify their SHA-256 hashes ([sharing.md](sharing.md)) | discovery beyond the direct link and range reads for large blobs |
-| "Add by hash...", and an account's index | `garden src add` pins a shared program by hash for offline builds and launches. Each instance derives its own app index ([source.md](source.md) 11) and starts cached binaries by hash (`garden start`). | an account-wide index |
-
-Where the documents on sync say "a Garden", "two Gardens" or "the other
-Garden", they mean an instance.
+[Milestones and acceptance criteria](#6-milestones-after-m0) · [Open questions](#7-open-questions)
 
 ## 1) Goals and constraints
 
@@ -201,8 +188,8 @@ flowchart TB
    seccomp. Linux then allows read, write, exit and signal return. The
    launcher acknowledges confinement before `sv` grants application memory.
    A cell can execute arbitrary native instructions with its EL0 permissions.
-5. **Scene graph, not pixels.** See vocabulary. GPU-heavy apps get a surface
-   node that references a texture they render into.
+5. **Scene graph, not pixels.** See vocabulary. A proposed surface
+   node would let an app embed a texture it renders. [Surface nodes](m7.md#11-after-m7)
 6. **WebGPU, by Dawn, remoted over its wire.** WebGPU was designed to be
    remoted across a privilege boundary (Chrome encodes in the renderer,
    executes in the GPU process over `dawn_wire`), which is exactly cell to
@@ -220,9 +207,9 @@ flowchart TB
    cannot be avoided; they stay behind the wire, outside `sv` and outside
    every cell, and do not shape the system. The plan is
    [docs/m7.md](m7.md).
-7. **Hot reload = state/code split.** A cell is a durable state Memory object
-   plus a transient binary. Reload tears the VM down, boots a new one and
-   maps the same state back. A stored type can gain fields and variants
+7. **Hot reload = state/code split.** Init can start a new binary with the same
+   heap and default store. Replacing a running cell by label is a
+   [remaining source milestone](source_plan.md#g3-the-loop-end-to-end). A stored type can gain fields and variants
    at an end. A fixed-size entry retains fields an earlier reader does
    not know. A stored `int` can also upgrade to a fieldless `enum u32`
    when every live value names a declared tag. That upgrade is one-way.
@@ -335,26 +322,10 @@ entry. The runtime requests the appropriate RAM, stack or space grant from
 `sv`. The supervisor validates every request against its own records even
 when a cell fabricates a fault. An unhandled fault ends that cell.
 
-Runtime API for apps (all in `cell/cell.h`):
-
-```c
-int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f); // one slot, one doorbell
-void    hcall_push(uint32_t op, uint64_t a, ...);  // enqueue without ringing
-void    hcall_flush(void);                        // one doorbell for everything queued
-void    cell_write(const void* p, uint64_t n);     // WRITE
-void    cell_exit(int64_t code);                   // EXIT
-uint64_t cell_ticks(void);                         // CNTVCT_EL0 (isb before the read)
-uint64_t cell_ticks_per_second(void);              // CNTFRQ_EL0
-```
-
-`tests/hello.c` (and `tests.hello`, its twin in the app language, which
-prints the same lines and measures the same, lang_plan.md A4):
-1. `cell_write("hello from cell\n")`.
-2. Synchronous benchmark: 1,000,000 × `hcall(NOP)`. Report ns per round trip.
-3. Batched benchmark: 1,000 batches of 1,000 pushed `NOP`s, one flush each.
-   Report ns per operation.
-4. Cross-check elapsed time against two `CLOCK` calls.
-5. `cell_exit(0)`.
+The [cell runtime](../cell/cell.h) provides synchronous calls and batched
+submissions. [Hello](../tests/hello.c) prints a greeting, times one million
+NOPs individually and in batches of 1,000, checks elapsed time against the
+supervisor's monotonic clock and exits zero. [Measurement procedure](measurements/README.md)
 
 ### Build
 
@@ -464,158 +435,67 @@ source graph have open acceptance criteria. Item 10 tracks the remaining
 work on persistent memory bounded by storage. Item 13 covers the account
 and global graph beyond today's linked instances.
 
-1. **M1** Garden boots on its own and cells talk. Mac only: a kernel we build
-   (stable Linux, from `tinyconfig`, built on the Mac by `linux/build.sh`)
-   plus an initramfs with `sv` as `/init`, booted by Virtualization.framework
-   on the Mac. Then two cells: a capability table, Memory
-   objects mapped by both, Channels that carry payloads and capabilities, and
-   a `WAIT` operation so a cell sleeps until an event arrives. No vGIC and no
-   interrupts into cells: every event enters through the ring. The full
-   specification, acceptance criteria and order of work are in
-   [docs/m1.md](m1.md). The Raspberry Pi 5 is a later milestone.
-2. **M2** Persistent blocks: persistent half, a block store on virtio-blk,
-   commit via write protection in transactions, reboot and the state is still
-   there. The specification is in [docs/m2.md](m2.md).
-3. **M3** Cells on host threads: one thread per cell, scheduled by the
-   kernel across the cores, one lock in `sv`. The specification is in
-   [docs/m3.md](m3.md).
-4. **M4** Scene graph compositor as a cell holding the Display; apps
-   submit nodes over rings. The specification is in
-   [docs/m4.md](m4.md).
-5. **M5** Input routing by capability. The specification is in
-   [docs/m5.md](m5.md).
-6. **M6** Garden from the outside: an agent port carrying typed records,
-   a gateway cell with the agent's capabilities, live input, cells
-   loaded, paused and stopped at run time, the inspector over `sv`'s tables
-   (cells, capabilities, spaces) and the compositor's scene tree, and
-   `garden`, the Mac program that boots instances and speaks MCP for it,
-   so that Claude Code drives a running Garden without a screenshot.
-   The specification is in [docs/m6.md](m6.md).
-7. **K1, K2, K3, K4, K5, K6** The key-value store on a space: the
-   copy-on-write B+tree with snapshots and forks as a library in the cell
-   runtime ([docs/kv.md](kv.md)), kvdb's prolly tree on it for
-   diff and merge ([docs/kvt.md](kvt.md)), sync between
-   Gardens ([docs/kvts.md](kvts.md)), the replicator, a system
-   cell that keeps every store in step with the peer's
-   ([docs/kvr.md](kvr.md)), and page revisions in the store
-   under them, so that a transaction costs the pages it changed
-   ([docs/revisions.md](revisions.md)), and snapshots that
-   share the pool with the live blocks and a root hash in the meta page,
-   so that the replicator's reads cost nothing
-   ([docs/snapshots.md](snapshots.md)).
-8. **B2 Mailbox Channels and SPAWN** The Channel becomes a mailbox: one
-   queue per direction with any number of holders, closed by the count of
-   capabilities with SEND or RECV, a buffer depth set at creation, a
-   TAKEN event that completes an unbuffered send, a pull that lets two
-   cells receive from one queue, capabilities that move with a message
-   and WRITE exclusive by construction, and `SPAWN`, a cell from the same
-   binary with an entry index and a first message, ended by dropping its
-   Cell capability. The app language's channels across cells
-   ([docs/lang.md](lang.md) 4) are built on it. The specification is
-   in [docs/mailbox.md](mailbox.md).
-9. **M7** WebGPU for cells, and the compositor on the GPU: Dawn in
-   `vzrun`, a ring in guest memory to it, a `gpu` cell, a client of
-   Dawn's wire in the app language, and the compositor written in the
-   language and drawing with it and with nothing else: the software
-   renderer and the 2D display path, a virtio-gpu device with DRM in
-   `sv`, are gone, and `sv`'s Display is in memory. The display on
-   hardware will want that DRM code again: [docs/m4.md](m4.md) 2 names
-   the commit that has it. The plan, and what of it is built, is in
-   [docs/m7.md](m7.md).
-10. **Persistent memory bounded by storage.** A block of a space takes
-    a unit of `sv`'s block pool from the first access through a window
-    that maps it, and gives it back when a load finds the pool short
-    and the block is clean (docs/revisions.md 3, "The pool"); that part
-    is built. Block 0 of a space takes a small unit, one of 512 on the
-    host's small pages that holds the block's pages that are not zero,
-    so that a small object costs what it touches; every later block a
-    huge unit of 2 MiB, for every cell together, the units half of what
-    the machine holds at startup and never fewer than 512. What is not
-    built is the rest of this item: a block with writes not yet
-    committed stays in its unit, so what all cells have written and not
-    committed is bounded by the pool. A space's dirty blocks and staged
-    discards together must fit one commit of up to 1,024 blocks. A first
-    access that finds every unit dirty or pinned ends its cell with a
-    message. The pool keeps its size and what it holds: a clean block read once stays in memory a cell wants
-    until a load evicts it, and a free huge unit keeps its pages for the
-    next block, so the pool holds what it held at its fullest, up to
-    half the machine. Giving that memory back to cells that find no
-    room is a design of its own: the free units' pages first, which
-    cost no mapping, then clean blocks, whose eviction revokes mappings
-    under `sv`'s lock. Until that
-    is built, the cells charged to one slot may hold half of each kind's
-    units dirty (`SYS_DIRTY_SHARE`), the store that would pass it ends
-    the storing cell, and a space's writes not yet committed go with its
-    last live capability outside the replicator, so that a program
-    that never commits is ended
-    itself and leaves the other half to the rest. A share of the pool
-    for each cell is the wrong bound past that step: what limits a
-    cell's persistent memory is the machine's storage, and RAM is a
-    cache of it. The design, with no specification yet:
-    - **An address is a name, not a reservation.** The persistent half
-      occupies the upper 128 TiB of TTBR0, and a root reserves
-      address space as a data stack does. What a cell has mapped at one
-      moment is its granted windows. The runtime can recycle windows without
-      relocating the persistent addresses they serve.
-    - **RAM is a cache.** A window may exist without a unit, a block's
-      unit is loaded at the window's first access, and a clean block is
-      evicted when the pool is short: built, in `sv` alone, the oldest
-      clean block loaded the first to go (sv/space.c, `unit_take`;
-      docs/measurements/demand-loading.md). A block with writes not yet
-      committed leaves RAM too, to places no committed state reaches, so that
-      RAM does not bound what a cell writes between commits. No cell
-      has a share of the block pool then, and `SYS_DIRTY_SHARE` goes.
-      `MAP` goes with this step, since a mapping is then address space
-      and nothing else; `MEM_CREATE` stays, for the volatile buffers a
-      cell hands to another.
-    - **Growth waits, for a bounded time.** An object grows when it
-      needs more of the local store than it has: a store into a page it
-      never had, or a commit's pages beside those they replace, until
-      the flush that frees those. `sv` finds
-      both at the cell's first write to a block in a transaction. It
-      first evicts from the drive what no cell has open and another
-      machine holds; when that frees nothing the cell ends with a
-      message that names the root. It never waits on the network.
-    - **Names.** What a program keeps is named in one namespace with
-      the source graph, under the name its cell was started with
-      ([docs/lang.md](lang.md) 3, "Persistent roots").
+1. **M1.** Garden boots on the Mac. Cells exchange messages and Memory
+   capabilities and sleep until an event arrives. [Boot and IPC](m1.md)
+2. **M2.** An atomic commit on persistent spaces survives reboot.
+   [Persistent blocks](m2.md) · [Stored-data contract](store.md)
+3. **M3.** Linux schedules cells across cores. A supervisor thread serves
+   each cell. [Concurrency and acceptance](m3.md)
+4. **M4.** Clients submit retained scene nodes and resources to the cell
+   holding the Display. [Scene protocol](m4.md)
+5. **M5.** The display owner routes input by capability. [Input routing](m5.md)
+6. **M6.** A gateway cell serves the agent port. Mac tools inspect cells,
+   capabilities, spaces and scenes, send input and control running cells.
+   [Inspector, CLI and MCP](m6.md)
+7. **K1–K6.** Cells store ordered keys in a copy-on-write [B+tree](kv.md).
+   A [Merkle tree](kvt.md) supports diff, merge and [sync](kvts.md).
+   The [replicator](kvr.md) synchronizes eligible stores, including those
+   with no running owner. [Page revisions](revisions.md) and shared
+   [snapshot mappings](snapshots.md) bound the cost of commits and reads.
+8. **B2.** Channels have a mailbox in each direction, capability transfer
+   and buffered or rendezvous sends. Spawn starts a child with an entry
+   and a first message. [Mailbox and spawn](mailbox.md)
+9. **M7.** Cells use WebGPU through the GPU cell, the shared ring and Dawn
+   on the Mac. The G compositor draws to a window or a memory Display.
+   External-display cadence and the worst measured compositor turn remain
+   outside budget. [Graphics acceptance](m7.md#8-acceptance)
+10. **Persistent memory bounded by storage.** Today a window loads its
+    block at first access. Block 0 uses one of 512 sparse units. Later
+    blocks use 2 MiB units from a shared pool sized to half of startup
+    memory, with a minimum of 512 units. A load can evict the oldest clean
+    block. Dirty or pinned units stay resident. Each slot can dirty half
+    the units of each kind. A space's dirty blocks and staged discards
+    must fit a 1,024-block commit. An unsatisfied first access ends the
+    cell. The last live close outside the replicator discards its
+    uncommitted writes. [Pool and commit](revisions.md#3-the-commit) ·
+    [Sparse block measurements](measurements/pool-small-block-zero.md)
 
-    Open: the unit held in RAM past an object's first block, 2 MiB
-    today, where a smaller one costs a fault per page and saves
-    RAM for objects that touch few pages of a block
-    (docs/measurements/pool-small-block-zero.md); a small unit's
-    level 1 node, 20 KiB whatever the block holds, which bounds how many
-    small objects can be loaded at once; the order evictions go in,
-    first in first out today, since `sv` sees no access bits; and
-    `sv`'s walk of every window at every commit, which has to become a
-    count of the open ones.
+    The design calls for stable persistent addresses independent of
+    residency. Let uncommitted blocks spill to disk outside committed
+    trees so storage bounds a cell's writes. That would remove the dirty
+    share and explicit persistent mapping operation. Volatile Memory
+    objects remain transferable. Reserve room for new and replacement
+    pages at first write. Under RAM pressure, release unused units first,
+    then revoke clean mappings. Under disk pressure, reclaim only closed
+    data retained on another machine. Bound the wait locally and name
+    the failing root if capacity runs out.
 
-    The store's format for all of this is version 5
-    ([docs/store.md](store.md)), planned in
-    [docs/store_plan.md](store_plan.md), whose steps through 4 are built:
-    `sv`'s store ends at objects, an object is a hash tree shaped like
-    a page table whose top hash names its state, a small object takes
-    its pages of the drive and no extent, the store's own records are
-    written twice and there is no parent revision, and a clone copies
-    one pointer. Cells create and open objects through an owner. A commit
-    gives a new object its persistent lifetime. A durable commit after KV compaction
-    returns the backing pages of free table blocks. Scaling beyond 16,382
-    objects remains open.
-11. **EL0 process cells.** The Linux task backend runs every app. The
-    [initial benchmark](measurements/el0-process-cells.md),
-    [remote revocation experiment](measurements/el0-remote-revoke.md) and
-    [strict confinement experiment](measurements/el0-strict.md) record the
-    earlier prototypes. [Production measurements](measurements/el0-cells.md)
-    exercise the ordinary cell ABI.
-12. **The source graph and boot by hash.** The app language's source as
-    a graph in a store with its history, an init cell that holds the
-    root capabilities in place of `sv`'s role options, binaries cached by
-    the hash of what they were compiled from, and the compiler's front
-    end in a cell with the host's C compiler behind a port. The
-    specification is in [docs/source.md](source.md), the steps in
-    [docs/source_plan.md](source_plan.md). It builds the graph of one
-    instance, its meeting with a second instance's, and the loop in
-    which a person changes a program and tries it where they are.
+    Open choices include the unit size beyond block 0, the 20 KiB
+    level-1 node per sparse unit, eviction order without access bits,
+    tracking only writable windows at commit, and scaling beyond 16,382
+    objects. Persistent roots share the source namespace under the
+    started label. [Persistent roots](lang.md#persistent-roots) ·
+    [Storage limits](store_plan.md#12-debt-memory-paid-for-the-limits-not-for-the-store) ·
+    [On-disk contract](store.md)
+
+11. **EL0 process cells.** Each app runs as a confined, single-threaded
+    Linux process. Only the supervisor can map or revoke pages in it.
+    [Task mappings](m1.md#14-task-mappings)
+12. **The source graph and boot by hash.** The graph stores programs,
+    sessions, commits and merges. Init can stage a root, activate it and
+    fall back. A trusted Mac can build a graph revision through the source
+    cell. Init-driven builds on cache miss, replacement by label and a G
+    root function remain open. [Source graph](source.md) · [Plan](source_plan.md)
 13. **Accounts, the global source graph and "Add by hash...".** What
     the vision asks beyond item 12, with the source-reference design and
     implementation in [source.md](source.md#sharing-source-by-hash).

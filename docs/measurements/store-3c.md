@@ -1,7 +1,6 @@
 # 2026-11-26, store step 3c, retirement and recovery
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB host pages. Virtualization.framework
-ran Linux 7.3.3 with 4 KiB pages, four vCPUs, 2,048 MiB, nesting disabled.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
 Guest hello measured one million operations per mode on each image.
 
 | ns per operation | Before | After |

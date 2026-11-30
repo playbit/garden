@@ -7,11 +7,11 @@ that takes the layer's `CAMetalDisplayLink` out again and has a thread of
 three. docs/measurements/m7-b1-drawables.md is the display link's frame
 rate, and has the cell.
 
-The usual machine, macOS 27.2, and the MacBook's built-in display at
-120 Hz, the only display online and checked so before each sitting
-(`system_profiler SPDisplaysDataType`); Dawn at chromium/7895 with
-deps/dawn/metal-display-link.patch, on Metal; the surface 1280x800; every
-boot on a clone of the store; the Mac's load average 2 to 4. Nothing in
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), built-in 120 Hz
+display only (checked before each sitting with
+`system_profiler SPDisplaysDataType`). Metal, Dawn chromium/7895 with
+`deps/dawn/metal-display-link.patch`, 1280x800 surface, cloned store per boot.
+Mac load average 2–4. Nothing in
 `sv` changed and nothing here is on the cell-to-`sv` path.
 
 `./run.sh incognito=1 display=1 background=1 gpu=0 _build/apps/gpu.bin

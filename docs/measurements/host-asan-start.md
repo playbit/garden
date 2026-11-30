@@ -4,10 +4,8 @@ The `Makefile` built `_build/lang` and the store's three tests with
 Homebrew LLVM's clang and `HOST_FLAGS`, `-O1` with ASan and UBSan. It
 now builds them with the Mac's own clang, `xcrun clang`, and the same
 flags. Nothing in `sv`, the cell runtime, the compiler's sources or a
-cell changed. The Mac of the usual machine, Apple M5 Max, macOS 27.2,
-shared with other sessions; nothing was booted, so there is no kernel of
-ours, no guest and no nesting in these numbers: every one is a process
-on macOS, whose pages are 16 KiB. Homebrew LLVM 23.1.5; Apple clang
+cell changed. [M5 Max host](README.md#november-2026-mac-setups). Native macOS
+processes on a shared machine. Homebrew LLVM 23.1.5; Apple clang
 21.0.0 (clang-2100.4.1.1). Timed around the process by a Python loop,
 the two builds turn and turn about, sorted. "Before" is main (6f20df3)
 as its `Makefile` builds it and "after" the same sources as this one

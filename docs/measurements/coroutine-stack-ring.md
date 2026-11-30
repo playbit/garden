@@ -6,8 +6,8 @@ resume. This series compares that placement with the boot-page placement
 in `6134da24` and with `49986fdc` (PR 250), which revoked stacks at
 coroutine retirement.
 
-The usual M5 Max, macOS 27.2, Linux 7.3.3 with 4 KiB pages, four
-vCPUs, 2 GiB and nesting disabled. Each boot used a fresh disk.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). Each boot used a fresh
+disk.
 Six rounds of `src/tests/cocache.g` used all six orders of the three
 builds. Each worker was warmed once. The interval includes `go`, the
 worker and its `await`. The Mac was busy throughout, with one-minute

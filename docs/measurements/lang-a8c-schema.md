@@ -7,9 +7,9 @@ is the program's as A8a did, and walks any other with `lib/schema.c`:
 the entry's schema parsed and compared with the program's, the value
 checked by it, converted into the root and checked by the program's own
 check; an entry with fields the program lacks has them kept in a Memory
-object while the cell runs. The usual machine (README.md): the Garden
-image under Virtualization.framework with nested virtualization, our
-kernel with 4 KiB pages; `CNTFRQ_EL0` is 24 MHz, so one tick is 41.7 ns.
+object while the cell runs.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). `CNTFRQ_EL0` =
+24 MHz (41.7 ns/tick).
 
 ## Method
 

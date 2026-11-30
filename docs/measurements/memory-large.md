@@ -1,33 +1,24 @@
 # 2026-11-16, a large Memory object: made, mapped, filled, sent and dropped, and what the cells beside it wait (the pools, step 1, rsms/garden#218); and tests/hello, a map, the spaces' first accesses and a spawn against main
 
-A Memory object came from one pool of 512 MiB, a slot could hold 64 MiB
-of it, and a cell saw its mappings in 512 MiB of addresses. With this
-step an object of a block or more is a mapping of `sv`'s own, as large
-as its slot's share of memory and the machine's room hold; a cell maps
-it by blocks in a region of 256 GiB; its memory goes back to the host
-after `sv`'s lock is given up; and the end of a mapping of a block or
-more, at a `CAP_DROP`, a `MSG_SEND` or a `SPAWN`, is made with the lock
-given up, a cell that ends with one ending its VM first (cell/sys.h,
-`SYS_MEMORY_SIZE_MAX`; sv/cap.c, `object_create_memory`; sv/main.c,
-`sv_unmap_later`; sv/cell.c, `op_leaving`, `cell_finish`). This entry
-has a large object's life, which nothing could have before, and what
-the step costs the paths it touched, which should be nothing.
-docs/measurements/window-blocks.md is the entry of the step's first two
-commits.
+The baseline had a 512 MiB pool, a 64 MiB per-slot share and a 512 MiB mapping
+region. The new path gives each object of a block or more a separate host
+mapping limited by its slot's share and available RAM. Cells map blocks in a
+256 GiB region. Large mappings end outside the supervisor lock on `CAP_DROP`,
+`MSG_SEND` or `SPAWN`; an exiting cell destroys its VM first. The host memory
+is also released outside the lock.
+[Window-block measurements](window-blocks.md) cover the first two commits.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2), 128 GiB; the
-Garden image, Linux 7.3.3, 4 KiB host pages, 4 CPUs, nested under
-Virtualization.framework; every boot with `incognito=1`; 2,048 MiB but
-for the objects of 16 GiB, which had 40,000 (`run.sh`'s `mem=`). Other
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), 128 GiB host,
+`incognito=1`. Guest RAM 2,048 MiB except `mem=40000` MiB for 16 GiB objects.
+Other
 sessions' VMs ran on the Mac throughout. A range is over boots or runs.
 
 ## Before: a large object on main
 
-Main cannot make one. A scratch build of main at 4494b92, in no commit,
-with the pool at 32 GiB, the share lifted and 64 GiB of the cell's map
-above the window region as identity blocks; one cell makes an object,
-maps it, stores a byte in every 2 MiB and drops it, a second times
-`NOP` round trips. One boot.
+Stock main could not allocate this object. A temporary build of 4494b92 used a
+32 GiB pool, lifted the share limit and identity-mapped 64 GiB above the window
+region. One cell created and mapped the object, stored a byte every 2 MiB and
+dropped it. A neighbor timed `NOP` round trips. One boot.
 
 | | 1 GiB | 4 GiB | 16 GiB |
 |---|---|---|---|
@@ -45,13 +36,12 @@ maps it, stores a byte in every 2 MiB and drops it, a second times
 
 ## After: an object of 16 GiB
 
-`tests/large`, loaded into an instance of 40,000 MiB with `ram=20000`:
-three cells in turn, each in the slot the last one left, make the
-object, map it, find every page zero and store a word in it, read every
-word back, and then drop it, send it to the first cell, or have a send
-of it refused and exit with it mapped; the first cell times `NOP` round
-trips beside each. Three boots, the second and third with timers in
-`sv` that are in no commit.
+`tests/large` ran with a 40,000 MiB guest and `ram=20000`. Three successive
+cells reused one slot, verified each page was zero, stored a word per page and
+read the words back. They respectively dropped the object, sent it to the first
+cell, or exited with it mapped after a refused send. The first cell timed
+neighboring `NOP` round trips. Three boots, the last two with temporary `sv`
+timers.
 
 | | |
 |---|---|
@@ -91,10 +81,9 @@ counts since.
 
 ## What is left: the Mac stops every cell at a mapping's end, 25 to 34 ms a GiB
 
-The cell beside a mapping's end still waited 22 to 28 ms, once or more.
-It is not `sv`. A copy of the test, in no commit, had the first cell
-spin on its timer with no call at all from the moment a mapping's end
-began to the next event:
+The neighbor still waited 22 to 28 ms at least once per unmap. To isolate time
+outside `sv`, a temporary test spun on the timer without making calls from
+unmap start until the next event.
 
 | the end of a mapping of 16 GiB | it took | gaps of 10 ms or more between two reads of the timer | the longest |
 |---|---|---|---|
@@ -157,18 +146,12 @@ beside the cell the test then runs once more, and the test fails.
 | the longest `NOP` round trip of the cell beside it, as the test timed then | 134 to 547 µs: not what a cell waits, as follows |
 | windows settled after a cell's VM was busy, a boot | 2 |
 
-**That row was the test's blind spot** (the review's finding 7). The
-first cell timed its `NOP`s alone, and in those four boots it committed
-the heap with `SYNC` when a cell said its mapping ends, 8 ms and more:
-it was inside its own commit for the whole end, and the Mac's stop
-with it, in no `NOP`. Since the commit is without `SYNC` the stop fell
-on a `NOP` beside the third cell, which says so before it makes a
-Channel: 1.0 to 6.2 ms in seventeen boots, 0.3 in one, on the PR's
-last tree and the trees before it alike. An earlier text of this entry
-put that down to the Mac's state that hour and to the third cell's VM
-ending in the hold of the lock. Both were wrong: the test had changed,
-not the Mac, and a cell that exits with the object mapped stops nobody
-(the review's twelve exits).
+**Timing blind spot.** In the four boots above, a `SYNC` heap commit lasting at
+least 8 ms covered the entire unmap. Timing only `NOP`s missed the host pause. Without
+`SYNC`, the pause fell on a `NOP` beside the third cell before Channel
+creation. Across the final and earlier builds it took 1.0 to 6.2 ms in
+seventeen boots and 0.3 ms in one. Twelve exits with the object still mapped
+did not stall the neighbor.
 
 Timed as whole turns, a `NOP` and what the turn takes from the queue,
 the commit with it, five boots on the tree that answers that review:
@@ -188,11 +171,9 @@ once: the Mac's stop, in no hold of `sv`'s lock.
 
 ## The paths the step touched, against main
 
-Main at 4494b92 and the step as it stood before its reviews, each built
-in a checkout of its own and booted turn and turn about, main first.
-Five rounds were run; the fifth was taken while the Mac's load went
-from 10 to 27 and is left out of both columns. The load average was 9 to 10 through the four. The median
-is after each range.
+Separate builds of main (4494b92) and the pre-review change, five alternating
+rounds, main first. Both columns exclude round five, when load rose from 10 to
+27. Load was 9 to 10 in the other four. Each range is followed by its median.
 
 | | main | this step |
 |---|---|---|
@@ -235,16 +216,12 @@ is after each range.
 
 ## The pool of the objects under a block gives back what it keeps
 
-A block of the pool whose last object went keeps its page of the
-host's, cleared in place. With the pool 4 GiB of address space that is
-as much as the shares let cells take at once (the PR's second review):
-eight cells on a line, in no commit, each took objects of 1,984 KiB
-until refused, 113 or fewer, held them 4 s and dropped them all, which
-left 1.7 GiB of the machine's 2,048 MiB in a pool that held nothing,
-and each was then refused an object of 128 MiB. `sv` now gives the
-blocks that hold no object back to the host where the sums say the
-machine has no room, before it counts (sv/cap.c, `pool_trim`). With a
-timer in `sv` that is in no commit:
+Empty pool blocks retained their cleared host pages. In a temporary test, eight
+cells each held up to 113 objects of 1,984 KiB for 4 s and dropped them. The
+empty 4 GiB address pool then held 1.7 GiB of a 2,048 MiB guest, and all eight
+cells were refused a 128 MiB allocation. `pool_trim` returns empty blocks
+before recounting available RAM when space appears insufficient. The following
+results use a temporary timer in `sv`.
 
 | | |
 |---|---|
@@ -267,13 +244,10 @@ timer in `sv` that is in no commit:
 
 ## On main with the table that grows: a clone and its drop
 
-On 2026-11-17 the step was put onto main at 482ee966, which has the
-capability table that grows and `tests/captable` (rsms/garden#217;
-docs/measurements/cap-table-growth.md). A `CAP_DROP` goes through
-`op_leaving` here, which looks the handle up for a large mapping ahead
-of the op, which looks it up again. Main at 482ee966 and the step on
-it, each built in a checkout of its own, `tests/captable` turn and turn
-about, main first, six boots each, the Mac's load at 5.5 to 7.8.
+On 2026-11-17, `tests/captable` measured the extra handle lookup in
+`op_leaving` before `CAP_DROP`. Separate builds of
+[the growing capability table](cap-table-growth.md) at 482ee966 and the change
+on that base, six alternating boots each, main first. Host load 5.5 to 7.8.
 
 | | main | this step |
 |---|---|---|
@@ -297,12 +271,9 @@ about, main first, six boots each, the Mac's load at 5.5 to 7.8.
 
 ## What the posted review found, measured
 
-The review posted on rsms/garden#218 on 2026-11-17 had four findings
-about what waits for what. Each was run on the step as it then stood,
-put onto main at a0108ae1, and on a build of `sv` with the answer taken
-out again or not yet in, in no commit; the scratch cells are in no
-commit either. Other sessions' VMs and builds ran on the Mac
-throughout, its load 7 to 20.
+Four follow-up tests on 2026-11-17 used a0108ae1 as the base. Each compared the
+change with the relevant fix absent or reverted, using temporary test cells.
+Other VMs and builds kept host load at 7 to 20.
 
 **A small unit freed while a VM is busy** (finding 2). To give a small
 unit's pages back, `sv` called `madvise` under its lock, and the host
@@ -350,13 +321,10 @@ into in every page and dropped, then a word of every space read. About
   1,691 and 1,861 units cleared in place, as many as windows settled,
   about 45,000 evictions, every read as written.
 
-**A memslot set while another thread unmaps after the lock** (finding
-3). A VM of 12,000 MiB, a share of 6,000: one cell makes an object of
-4 GiB, touches every block of it and drops it, four times, and the cell
-beside it clones a small object, maps the clone and drops it, about
-20,000 times, a memslot set and its end each. Timers in `sv` around
-each memslot call and each unmapping; three boots of each build, turn
-and turn about.
+**Concurrent set and unmap.** In a 12,000 MiB VM with a 6,000 MiB share, one
+cell mapped a 4 GiB object, touched every block and dropped it four times. Its
+neighbor cloned, mapped and dropped a small object about 20,000 times. Timers
+in `sv` surrounded each memslot call and unmap. Three alternating boot pairs.
 
 | | the unmapping in one call | in steps of 256 MiB |
 |---|---|---|
@@ -371,11 +339,10 @@ and turn about.
 - **In steps a set waits no longer beside an unmapping than it ever
   does.** One call for 64 GiB would have been about 8 ms by that rate.
 
-**A lender while the cell it lends to drops** (finding 4). A cell sends
-a second cell a word and waits in one doorbell, sixteen times; the
-second holds a mapped, filled object of 128 MiB and at the word spins
-10 ms or drops it; a third cell sends the first a stamped message
-every 2 ms. One boot of each.
+**Lender during drop.** A lender sent a word and waited in one doorbell
+sixteen times. Its borrower held a filled, mapped 128 MiB object and either
+spun for 10 ms or dropped it on receipt. A third cell sent timestamps to the
+lender every 2 ms. One boot per variant.
 
 | | the lend allowed, as it was | a cell that maps a large object not lent a thread |
 |---|---|---|
@@ -390,12 +357,11 @@ it had 26 taken, in some 66,000 frames; a request and its answer there
 was 132 µs in the suite's boot of this tree and 174 µs in its boot of
 the tree before, hours apart on a busy Mac, so not told apart.
 
-**A drop and a making in one doorbell** (finding 6). A VM of 1,400 MiB
-and a share of 1,300, which hold one object of 600 MiB and not two: a
-cell makes one, touches every block, and pushes its `CAP_DROP` and a
-`MEM_CREATE` of 600 MiB into one doorbell, three times. Without the
-unmapping where the room would refuse: refused, three of three, and
-made in the next doorbell. With it: made, three of three.
+**Drop and allocation in one doorbell.** A 1,400 MiB VM with a 1,300 MiB share
+held one 600 MiB object. A cell touched every block, then submitted `CAP_DROP`
+and a new 600 MiB `MEM_CREATE` together, three times. Before the unmap fix all
+three allocations failed and succeeded in the next doorbell. With it all three
+succeeded immediately.
 
 **A start in a slot whose ended cell's objects another cell holds**
 (finding 1). A cell makes an object of 216 MiB, sends it to a second

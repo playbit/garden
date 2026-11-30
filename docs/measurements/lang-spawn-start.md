@@ -7,8 +7,8 @@ start, its globals' initializers and the check of its first message
 among it, or until its `ENDED`. Before, a spawn returned once `SPAWN`
 had. What that wait costs a spawn, and a program of three.
 
-The boots ran on the usual machine (README.md), one sitting, the load
-average 4.1 to 4.5. They ran two builds of each program turn and turn
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), one sitting,
+load average 4.1–4.5. They ran two builds of each program turn and turn
 about under one `sv` and one runtime: the program compiled by step 1's
 compiler (rsms/garden#181 at 369a06e, whose C rings `STARTED` from
 `_start`, before the roots and the initializers, and whose spawn does not

@@ -1,16 +1,14 @@
 # 2026-11-16, lang: the order of evaluation, the programs' machine code and a coroutine round trip
 
-The emitter's order of evaluation (docs/lang.md 2, "The order of
-evaluation") reads an operand into a temporary before a later operand
-that may run code. It also takes an index, an assignment's place and a
-push's slot after the parts that may change them, and checks each
-element of a `for` over a buffer against its length. This entry says
-what that costs. It was measured on the usual machine, one boot at a
-time, each on a clone of the store (`incognito=1`). Before is `main`:
-at `7b363710` for the machine code, at `55bcfd87` for the round trip
-below. Its binaries were built from the C its own `lang` emitted. After
-is this change on the same base. The pairs were booted turn and turn
-about.
+The emitter's order of evaluation (docs/lang.md 2, "The order of evaluation")
+reads an operand into a temporary before a later operand that may run code. It
+also takes an index, an assignment's place and a push's slot after the parts
+that may change them, and checks each element of a `for` over a buffer against
+its length. [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), one
+boot at a time, `incognito=1`. Before is `main`: at `7b363710` for the machine
+code, at `55bcfd87` for the round trip below. Its binaries were built from the
+C its own `lang` emitted. After is this change on the same base. The pairs were
+booted turn and turn about.
 
 ## The machine code
 

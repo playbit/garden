@@ -1,9 +1,7 @@
 # 2026-11-26, G2, a 200 KiB build-port round trip
 
-On an Apple M5 Max (Mac17,7), macOS 27.2 (26B123), Darwin 27.2.0,
-Garden Linux 7.3.3 with 4 KiB pages ran under Virtualization.framework
-with four vCPUs and 2,048 MiB. The physical Mac has 16 KiB pages
-(`hw.pagesize`). Garden cells ran at EL0 with nesting disabled.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), macOS build 26B123
+(Darwin 27.2.0). Mac page size checked with `hw.pagesize`.
 The checkout was based on `c10781fc` and used the development SDK.
 
 | Fresh boot | Guest → Mac, 204,800 B (ms) | Mac → guest, 204,800 B (ms) | Round trip, 409,600 B (ms) | Mac Hello build (ms) | Mac Clicker build (ms) |

@@ -4,9 +4,8 @@ docs/time.md: the wall clock is the kernel's `CLOCK_REALTIME`, which `sv`
 steps to `vzrun`'s answers on the time port, where it was `time=<ms>` on
 the kernel's line plus the monotonic clock since `sv` read it.
 `SYS_OP_TIME` reads one argument more and its handler one other clock;
-nothing on the ring, the doorbell or the exit path changed. Apple M5 Max,
-macOS 27.2, the Garden image (Linux 7.3.3) nested under
-Virtualization.framework, 4 KiB host pages, the memory display.
+nothing on the ring, the doorbell or the exit path changed.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
 
 How a cell's clock was compared with the Mac's: `apps/time`, which prints
 `SYS_OP_TIME` once a second, twelve times, with each console line

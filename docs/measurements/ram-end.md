@@ -15,10 +15,9 @@ waits, and where a data stack that runs away is refused; and
 `tests/hello`, since the cure's round also put a check at the head of
 every call into the VM layer (sv/vm_kvm.c, `vm_whole`).
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2), 128 GiB; the
-Garden image, Linux 7.3.3, 4 KiB host pages, 4 CPUs, nested under
-Virtualization.framework; every boot with `incognito=1`. 2,048 MiB but
-for the large cells, which had 72,000 (`run.sh`'s `mem=`). Main at
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), 128 GiB host,
+`incognito=1`. Guest RAM 2,048 MiB except `mem=72000` MiB for the large cells.
+Main at
 e621e23, and the PR with main merged. Other sessions' VMs ran on the
 Mac throughout: the load average was 6.6 to 10.3. A range is over runs.
 

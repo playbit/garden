@@ -1,8 +1,9 @@
 # 2026-11-07, M4 step 4, the compositor
 
 `apps/compositor` is the compositor of docs/m4.md 4 in C: the tree per
-client, the renderer, the tiles, refusals and drops. The memory display,
-the usual machine. The composite is the time from the start of the
+client, the renderer, the tiles, refusals and drops.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
+The composite is the time from the start of the
 render to the present, the whole 1280 × 800 frame cleared and drawn,
 measured by the compositor with `CNTVCT_EL0`.
 

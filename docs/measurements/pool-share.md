@@ -6,10 +6,8 @@ share (`SYS_MEMORY_SHARE`, `SYS_OBJECTS_SHARE` in `cell/sys.h`). The ring,
 the doorbell and the exit path are as they were; `MEM_CREATE` now looks
 for a run of free units in a map of the pool where it bumped a pointer,
 `CAP_DROP` of an object's last capability zeroes and gives back its
-units, and every capability made or destroyed moves a count. The usual
-machine (docs/measurements/README.md): Mac17,7, Apple M5 Max, macOS 27.2;
-the Garden image, Linux 7.3.3, 4 KiB host pages, 4 CPUs and 2,048 MiB,
-nested under Virtualization.framework; every boot with `incognito=1`.
+units, and every capability made or destroyed moves a count.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
 Before: `main` at f3915bf, built in a checkout of its own. After: this
 change on it. The two booted turn and turn about, three boots a side, so
 a row's two columns differ by `sv`, and for the first three rows by

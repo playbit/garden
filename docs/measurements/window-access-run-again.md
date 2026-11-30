@@ -6,10 +6,9 @@ cell, also when the host decoded the access (`KVM_EXIT_MMIO`), for which
 `vm_access_again` (`sv/vm_kvm.c`) has the host complete the access by a
 `KVM_RUN` with `immediate_exit` set and writes the registers back. The
 doorbell and the ring are untouched; what changed on the exit path is
-what follows a decoded access to a space window. Apple M5 Max, macOS
-27.2, the Garden image (Linux 7.3.3) under Virtualization.framework with
-nested virtualization, a 4 KiB host page, four CPUs, every boot on a
-clone of the store (`incognito=1`). Before: `main` at e819168; after:
+what follows a decoded access to a space window.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Before: `main` at e819168; after:
 this change. The boots alternate between the two initramfs images,
 before first in hello's turns 1 to 3, after first in turns 4 and 5.
 

@@ -1,8 +1,8 @@
 # 2026-11-09, K4 step 5, the replicator's numbers
 
-docs/kvr.md 8, acceptance 6. Same machine and image as K1 step 4: nested
-virtualization under Virtualization.framework, a 4 KiB host page, four
-CPUs, each Garden's store on a sparse image on APFS. The snapshot and
+docs/kvr.md 8, acceptance 6. Same
+[nested guest and sparse APFS store as K1 step 4](k1-step-4-numbers.md). The
+snapshot and
 `REVISION` numbers are `apps/revision` beside `apps/revreader` in one
 Garden: the snapshot's as the reader's cell sees it with `CNTVCT_EL0`,
 the `REVISION`'s by the host's clock, since the two cells' counters are

@@ -7,10 +7,9 @@ of the `gpu` cell that draws a frame at every tick, 1,200 of them, from
 bytes recorded from Dawn's own wire client: 616 bytes a frame in one
 `GPU_WIRE`, then a `GPU_VSYNC`, then the wait for the tick's answer.
 Nothing in `sv` changed and nothing here is on the cell-to-`sv` path.
-Apple M5 Max (Mac17,7), macOS 27.2, a screen at 120 Hz, the Garden
-image (Linux 7.3.3) under Virtualization.framework, 4 KiB host pages, 4
-CPUs, 2048 MiB, Dawn at chromium/7895 on Metal, the surface 1280x800,
-`PresentMode::Fifo`, every boot on a clone of the store. A missed tick
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), 120 Hz screen,
+1280x800 surface, `PresentMode::Fifo`, Dawn chromium/7895 on Metal, cloned
+store per boot. A missed tick
 is a tick the client was told of two or more after the one before. In
 the first two sets a tick was a call of the display link, which skips
 some; since the third it is a refresh of the screen by the link's own

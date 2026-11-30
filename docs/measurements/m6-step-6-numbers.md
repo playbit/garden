@@ -1,8 +1,9 @@
 # 2026-11-08, M6 step 6, the numbers of acceptance 6
 
 What docs/m6.md 8, item 6, asked for and steps 1 to 5 had not measured
-(docs/m6.md 9). The usual machine, headless, `apps/compositor` and
-`apps/gateway` booted by `garden boot`, the rest loaded over the port.
+(docs/m6.md 9). [Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+headless. `garden boot` started the compositor and gateway. Other cells were
+loaded over the port.
 The ping's round trip is in m6-step-1-agent-port.md and m6-step-5-mcp.md
 (min 64 to 102, mean 74 to 116 µs), the load to its first frame in M6
 step 5 (7.7 to 11.5 ms for the clicker's 76 KiB). `INSPECT`'s time is

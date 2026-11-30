@@ -4,9 +4,8 @@ A persistent root that is an object of its own holds its schema since
 A8c, and a start whose entry's schema hash is not the program's rewrites
 the object into one of the program's form before any root is mapped
 (docs/lang.md 3, "A type that changed"; docs/store.md, "A persistent
-root's object"; `g_obj_rewrite` in the runtime lang/croot.c emits). The
-usual machine (README.md): the Garden image under Virtualization.framework
-with nested virtualization, our kernel with 4 KiB pages; `CNTFRQ_EL0` is
+root's object"; `g_obj_rewrite` in the runtime lang/croot.c emits).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). `CNTFRQ_EL0` =
 24 MHz.
 
 ## Method

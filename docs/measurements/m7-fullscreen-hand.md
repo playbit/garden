@@ -1,20 +1,18 @@
 # 2026-11-14, M7, fullscreen at the screen's pixels: ticks without a frame, with nobody at the Mac and with a hand at it
 
-docs/m7.md 6 and 9 (B1's open items): acceptance 7, a frame at every
-tick but one in 300, for a fullscreen window whose surface is the
-screen's size in pixels, which a client is told since the surface
-follows the window and which docs/measurements/m7-b1-surface-size.md
-did not measure (it measured fullscreen with the surface at the
-screen's size in points); and what a hand at the Mac does to such a
-run. Measured on main at ec5ffdb, after B4 (rsms/garden#190) and the
-restart of a run that made the GPU ring (rsms/garden#195). This entry
-changes nothing.
+docs/m7.md 6 and 9 (B1's open items): acceptance 7, a frame at every tick but
+one in 300, for a fullscreen window whose surface is the screen's size in
+pixels, which a client is told since the surface follows the window and which
+docs/measurements/m7-b1-surface-size.md did not measure (it measured fullscreen
+with the surface at the screen's size in points); and what a hand at the Mac
+does to such a run. Measured on main at ec5ffdb, after B4 (rsms/garden#190) and
+the restart of a run that made the GPU ring (rsms/garden#195).
 
-The usual machine, macOS 27.2, and the MacBook's built-in display,
-3024x1964 at 120 Hz, the only display online (`system_profiler
-SPDisplaysDataType` before the sitting); Dawn at chromium/7895, package
-3 (`deps/dawn/package`), on Metal; every boot on a clone of the store;
-the Mac's load average 1.6 to 3.0 at the sitting's end. Nothing in `sv`
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), built-in
+3024x1964 display at 120 Hz only (verified with
+`system_profiler SPDisplaysDataType`). Metal, Dawn chromium/7895 package 3
+(`deps/dawn/package`), cloned store per boot. Mac load average 1.6–3.0 at the
+end. Nothing in `sv`
 changed and nothing here is on the cell-to-`sv` path.
 
 `./run.sh incognito=1 display=1 gpu=0 _build/apps/gpu.bin

@@ -1,66 +1,13 @@
 # K1 to K3: the key-value store
 
-Status: K1 built, every acceptance criterion of section 8 met; K2 and K3
-are docs/kvt.md and docs/kvts.md. The normative design is
-docs/project.md section 5 (spaces are bytes first, structure comes on top)
-and docs/concurrency.md 5.1 (structured objects merge by record, raw ones
-whole, last committed wins), whose open question this document settles.
-The precedents are LMDB for the store and Playbit's kvdb
-(`~/playbit/archipelago/playbit/kvdb`, its README and `src/`) for the tree
-and the sync; this design mirrors them and shares no code with them.
-Section 10 lists the decisions.
-
-## Goal
-
-An app keeps an **ordered map** of byte keys to byte values in a **store**,
-with transactions that are atomic, isolated and durable, inside a space of
-M2's. The store is a library in the cell runtime: every read and every
-write is memory, and durability is the space's `COMMIT`. Read
-transactions, write transactions, savepoints inside them and **forks** of
-a whole store cost nothing beyond the pages a transaction changes, because
-a committed page is never modified. The store stays bounded whatever the
-edit count. The same source compiles on the Mac, where a model test runs
-on every build under ASan and UBSan.
-
-K1 is the store. K2 puts kvdb's Merkle tree on it, so that two forks diff
-and merge by record. K3 syncs stores between Gardens over a transport, so
-that cells on different machines share one logical workspace
-(docs/concurrency.md 5.1).
-
-Observable, K1: `tests/kv` keeps its entries from boot to boot and earns
-every refusal; `tests/notes` commits a note, its photo space and the heap
-in one store transaction; `_build/kvtest` passes under the sanitizers;
-`tests/kvbench` says what a small transaction costs in blocks written.
-
-## Scope
-
-- **A library over one space.** `lib/kv.c` is freestanding C11 with no
-  I/O: it is handed a mapping of blocks and grows it through one function
-  the embedder provides. In a cell the mapping is a space and the embedder
-  is `cell/kv.c`; on the Mac the mapping is a buffer and the embedder is
-  the test. `sv` never reads a store, and `cell/sys.h` gains no op.
-- **A copy-on-write B+tree** of 4 KiB pages inside the store's 2 MiB
-  blocks, every new page at the frontier (section 3), so that a small
-  transaction dirties two blocks and not a block per page.
-- **Roots.** A store holds up to `KV_ROOTS_MAX` roots; a read transaction
-  pins one, a write transaction replaces one, a fork is a new one sharing
-  every page. Names are the app's business.
-- **One cell maps a store, with WRITE** (decision 8). A store is named
-  from the heap by its space id, as a photo is (docs/m2.md 6), or is the
-  cell's **default store**, supplied in its boot info. Init opens it by
-  data label. A named spawn uses its own table (section 5, decision 13).
-- **Compaction copies every root** into fresh blocks and frees the rest:
-  no free list, no reference counts (decision 3). It runs when the app
-  says, with no transaction open.
-- **Out of K1:** readers in another cell (they need a mapping at the
-  committed revision, docs/hypercell.md 2); stores of more than
-  `KV_BLOCKS_MAX` blocks, which the block pool no longer bounds since
-  `sv` loads a block at its first access and evicts clean ones
-  (docs/project.md 10); per-block compaction and page reuse under open readers; the inspector's reading of a store (M6
-  lists spaces, not their structure); typed records, a schema and the
-  language's `persist` roots over the store; values over `KV_VALUE_MAX`,
-  which are spaces; the tree, the clocks and the sync of K2 and K3; the
-  Pi.
+The cell runtime stores ordered byte keys and values in a copy-on-write
+B+tree over one Space. A read transaction pins a root. A writer changes
+pages at the frontier. Savepoints and forks share pages. With transactions
+closed, compaction copies all live roots and frees unused blocks.
+`kv_commit` publishes to the mapped store. The Space commit makes the
+changes durable. [Disk format](store.md#the-key-value-store) ·
+[Cell embedding and writer rules](#5-the-runtime-and-the-embedders) ·
+[Model tests](../lib/test/kv_test.c)
 
 ## 1) The model
 
@@ -483,7 +430,7 @@ flowchart LR
 
 ## 6) Programs
 
-- **`lib/test/kv_test.c`**, the repository's one unit test (decision 10): a
+- **`lib/test/kv_test.c`**, the host model test (decision 10): a
   buffer of blocks, a model that is a sorted array of entries with bounded
   sizes, and random operations from a seed, several seeds in a run, each
   checked against the model and followed by `kv_verify`: put, overwrite
@@ -554,7 +501,8 @@ flowchart LR
    moved through plus one.
 4. `tests/notes` on three boots: one, two, three notes in key order, every
    photo opening and checking; after `tools/corrupt.sh super newer
-   both` the next boot has one note and one photo fewer, both gone.
+   both` on the disposable disk, verify the older generation's notes and
+   photos together if its referenced metadata still verifies. [Recovery](store.md#reading)
 5. docs/measurements/ has, from `tests/kvbench`, with machine, host page
    size and nesting: a `kv_put` and `kv_commit` of one 16-byte key and
    32-byte value into a store of 10,000 entries; the blocks of the
@@ -569,27 +517,6 @@ flowchart LR
 7. `lib/kv.c` allocates nothing, every table in it is static, every loop
    is bounded by a `KV_*` constant, no function recurses, and it is the
    same source in the cell and on the Mac.
-
-## 9) Order of work
-
-The steps it was built in, which docs/measurements/ names by number.
-
-1. docs/store.md's section; `lib/kv.h` and `lib/kv.c`: the pages, the
-   allocator, root 0, readers, the writer with `kv_put`, `kv_get`,
-   `kv_del`, the cursor, `kv_commit`, `kv_abort`, `kv_verify`;
-   `lib/test/kv_test.c` with the model, the crash test and the refusals;
-   the `Makefile` building and running it. The verifier keeps the reason
-   it refused in the store's `reason` field, since the Mac test and a cell
-   can print it and the library cannot. A run never crosses a block,
-   since the next block is the lowest free one and not the next in line.
-2. Savepoints, forks, `kv_root_set`, `kv_root_drop`, compaction, in the
-   library and the test; acceptance 2. The meta page's root check bounds
-   a root by the store's size and the free bitmap, not the frontier.
-3. `cell_space_reserve` and `cell_space_map_at`; `memcmp` in `cell/mem.c`;
-   `cell/kv.c`; `tests/kv`; acceptance 3 and 6.
-4. `tests/notes`, `tests/kvbench`, the measurements: acceptance 4 and 5;
-   AGENTS.md section 4 names the three apps and the test, and its
-   repository layout names `lib/kv.c`.
 
 ## 10) Decisions
 
@@ -639,11 +566,8 @@ What else was considered is in parentheses.
 9. **Readers block compaction.** `KV_E_BUSY` is explicit and the cell knows
    when nothing is open. (Deferred freeing with a reader epoch: not before
    a measurement shows a compaction waiting.)
-10. **The Mac test under ASan and UBSan, run on every build.** It is the
-    repository's one unit test, because the library guards stored data,
-    its failure modes are not reachable from a few apps, and the format is
-    a contract whose cost is ongoing by design. (Apps as the only tests,
-    as everywhere else.)
+10. **Run the Mac model test under ASan and UBSan on every build.**
+    It checks stored bytes, refusal paths and crash recovery.
 11. **Keyed SHA-256 for K2's tree.** The instructions are in every cell and
     `lib/sha256.c` exists; the boundary needs one byte of any hash; no
     replica outside Garden needs kvdb's bytes. (BLAKE3, kvdb's: third-party

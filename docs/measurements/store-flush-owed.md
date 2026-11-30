@@ -9,9 +9,8 @@ count kept where a record page is marked and one compare at a create, a
 grow and a transaction's begin. Measured: whether a commit, a flush or a
 create moved.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework. Before is main at fa0f894, after is this
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). Before is main
+at fa0f894, after is this
 change on it. The two were booted turn and turn about in one sitting,
 five rounds, main first in each, with `incognito=1` on an image of
 16 GiB never written: `tests/bench`, `tests/objbench`, and in rounds 1

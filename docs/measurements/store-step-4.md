@@ -4,9 +4,8 @@ These runs compare the original bitmap-only compactor with the eager-zeroing
 prototype. The implementation uses transactional range discard. Its timings
 and quota results are in [the range-discard measurements](store-range-discard.md).
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages. Garden ran on Linux
-7.3.3 with 4 KiB pages under Virtualization.framework, four vCPUs, 2,048
-MiB, nesting disabled. The baseline used `ed39fb48`.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). The baseline used
+`ed39fb48`.
 
 `tests/kvreclaim.c` wrote a different nonzero byte for each of 48 values,
 64 pages per overflow run. It committed the fill, then deleted all but keys

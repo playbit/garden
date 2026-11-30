@@ -3,10 +3,9 @@
 docs/mailbox.md 3 and its decision 19: `cell_msg_send_wait`, a `MSG_SEND`
 and a `WAIT` as two slots of one doorbell, and a `WAIT` that does not
 park after a refused send of its doorbell; `op_wait` and `serve` are on
-the cell-to-`sv` path. Apple M5 Max (Mac17,7), macOS 27.2, the Garden
-image (Linux 7.3.3) nested under Virtualization.framework, 4 KiB host
-pages, 4 CPUs, every boot on a clone of the store (`incognito=1`), three
-boots each. Before: `main` at 4b46383. After: this change.
+the cell-to-`sv` path.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`,
+three boots each. Before: `main` at 4b46383. After: this change.
 
 | Measure | Before | After |
 |---|---|---|

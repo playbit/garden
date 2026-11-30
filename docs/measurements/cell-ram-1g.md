@@ -1,19 +1,13 @@
 # 2026-11-13, a cell's RAM 1 GiB: a start, an end, a cell that waits, the page pool and snapshot= against 64 MiB
 
-`SYS_CELL_RAM_SIZE` went from 64 MiB to 1 GiB (cell/sys.h), the data
-stacks' page pool from an array of every free page, filled at every
-start, to a bump and a stack of the pages given back kept in those
-pages (cell/stack.c), and `snapshot=` to the blocks of the RAM that hold
-pages (sv/space.c). This entry has what a start and an end of a cell
-cost the host, what a cell that waits holds of its memory, the pool's
-page-ins and trim, `snapshot=`, `tests/hello`, and what a cell that
-runs away takes.
+`SYS_CELL_RAM_SIZE` went from 64 MiB to 1 GiB (cell/sys.h), the data stacks'
+page pool from an array of every free page, filled at every start, to a bump
+and a stack of the pages given back kept in those pages (cell/stack.c), and
+`snapshot=` to the blocks of the RAM that hold pages (sv/space.c).
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1` but the
-snapshot's, which ran on a fresh store image of 16 GiB per pair of
-boots. Main at f471769 and this change on it, booted turn and turn
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`
+except for snapshot tests, which used a fresh 16 GiB store per boot pair. Main
+at f471769 and this change on it, booted turn and turn
 about. Other sessions' VMs ran on the Mac throughout: the load average
 was 5.5 to 8.3 in the first sitting and 3.7 to 7.7 in the second. A
 range is over boots.

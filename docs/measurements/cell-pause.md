@@ -1,8 +1,6 @@
 # 2026-11-19, CELL_PAUSE, tests/hello's round trips before and after
 
-The usual machine (README.md): Apple M5 Max, the Garden image under
-Virtualization.framework, nested, Linux 7.3.3, 4 KiB host pages, 4 CPUs
-and 2,048 MiB.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups).
 
 `SYS_OP_CELL_PAUSE` (cell/sys.h, "Pausing a cell") adds to the path of
 every exit one load of the cell's `paused` flag in its thread's loop

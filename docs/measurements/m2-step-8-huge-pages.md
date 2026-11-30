@@ -27,13 +27,7 @@ policy comes from the command line, `thp_anon=2M:always`, which `run.sh`
 passes. With both, an unlogged mapping is filled at memory speed: 64 MiB
 in 38 ms, 32 nested faults instead of 16,384.
 
-A logged mapping gains nothing: KVM maps a memslot with the dirty log
-on in 4 KiB pages, since the log has one bit per page. That is every
-space window a cell can write, and every cell's RAM. The way to the same
-win for spaces is to track dirt per block instead of per page: map a
-writable window read-only, take the cell's first write to a block as one
-exit that marks the block dirty and remaps the window writable without
-the log, and put it back to read-only after the commit. One exit per
-block per commit instead of 512, at the cost of the per-page log that a
-later page-granular revision format would want. That is a design change
-to docs/m2.md 3 and docs/project.md 5 and is not made here.
+Dirty logging kept writable space windows and cell RAM at 4 KiB granularity,
+one log bit per page. A proposed block-level write-protection scheme would
+exchange 512 exits per block per commit for one, at the cost of per-page dirty
+information. [Measured follow-up](m2-step-9-write-protection.md).

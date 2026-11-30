@@ -1,15 +1,10 @@
 # 2026-11-07, M3 step 1, cells on host threads
 
-Every cell runs on a host thread of its own, `sv` holds one lock around
-every drain, a cell in `WAIT` sleeps on a futex, the completion queue is
-written under a running cell with release and acquire, the timeslice
-tick is gone and a commit closes its windows before it hashes
-(docs/m3.md 1 to 4). Same machine and image as M2 step 9, the Garden
-kernel now with `CONFIG_FUTEX`; `vzrun` gives the VM four CPUs. The
-store image was deleted before the bench runs: its block table held
-3,902 of its 4,096 entries after the M2 runs, and `apps/bench`'s
-256-block commit was refused with `SYS_E_FULL`, which is the limit at
-work, not a fault.
+[M2 step 9 setup](m2-step-9-write-protection.md) plus `CONFIG_FUTEX`, four
+vCPUs. Each cell ran on a host thread, with one lock per drain, futex `WAIT`,
+release/acquire completion queues, no timeslice tick and window closure before
+commit hashing. Bench runs used a fresh store. The previous table held 3,902 of
+4,096 entries and refused the 256-block commit with `SYS_E_FULL`.
 
 | Run | Result |
 |---|---|

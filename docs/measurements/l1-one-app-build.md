@@ -8,9 +8,9 @@ build apps/hello.g` compiled a file and the prelude (docs/lang.md 2,
 run, 124 files in 18 directories and 41,233 bytes today, and `make` runs
 it for every app in the language when any file of the tree changed,
 replacing an app's C only when it came out different. Nothing in `sv`
-or the cell runtime changed. Apple M5 Max, macOS 27.2, the Mac shared
-with other sessions; `_build/lang` is the build's own, with ASan and
-UBSan. Timed around the process by a Python loop, five runs each
+or the cell runtime changed. [M5 Max host](README.md#november-2026-mac-setups),
+shared. Used the build’s `_build/lang` with ASan and UBSan. Timed around the
+process by a Python loop, five runs each
 (seven of the compiler alone), sorted; `main` is df31075 in a worktree
 of its own beside this one, measured in the same minutes.
 

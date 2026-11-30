@@ -1,8 +1,7 @@
 # 2026-11-28, animated Inter text, shaping and drawing a frame
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages, Garden's Linux
-7.3.3 guest with 4 KiB pages, four vCPUs and 2048 MiB under
-Virtualization.framework, nesting off. The app drew with Dawn on Metal
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). The app drew with Dawn
+on Metal
 into a 1280 × 800 BGRA8 texture.
 
 Three consecutive incognito boots ran the [offscreen recipe](../running.md#animated-variable-text).

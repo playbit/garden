@@ -5,9 +5,8 @@ root out of the boot space, `HALT` with `SYS_HALT_RESTART` has `sv`
 execute itself instead of powering off, and a root that does not come up
 is left for good (docs/source.md 9, docs/store.md "The boot space").
 Nothing on the ring, the doorbell or the exit path changed; `HALT` reads
-one more register, and a boot gains the choice of a slot. Apple M5 Max,
-macOS 27.2, the Garden image (Linux 7.3.3) nested under
-Virtualization.framework, 4 KiB host pages, the memory display.
+one more register, and a boot gains the choice of a slot.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
 
 `apps/hello`, `main` and this change built in two checkouts and run turn
 and turn about on a clone of the store (`incognito=1`), in three sets.

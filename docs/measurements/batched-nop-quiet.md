@@ -6,9 +6,8 @@ the ring header. The Mac's one-minute load ranged from 14 to 55. This
 rerun freezes the two builds from that comparison. A second comparison
 changes the stack reuse policy with the masks already in the ring.
 
-The usual M5 Max (Mac17,7, 18 CPUs), macOS 27.2. Every boot used the same
-Virtualization.framework runner, Linux 7.3.3 kernel, four vCPUs, 2 GiB, 4
-KiB Linux pages, nesting disabled and a fresh store. To start, four
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), 18 host CPUs. Same
+runner and kernel, fresh store per boot. To start, four
 readings over at least 15 seconds had to show nominal thermal pressure,
 hottest die sensor at most 50 °C, one-minute load at most 6, and at least
 80% CPU idle. Runs sampled macOS load, idle time, thermal pressure and

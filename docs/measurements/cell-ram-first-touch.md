@@ -1,16 +1,13 @@
 # 2026-11-14, a cell's RAM committed a block at its first touch (PR 175, step 1): a block's first store, tests/hello and a spawn against main
 
 A cell's RAM was one memslot of 1 GiB. With this change a start sets two
-memslots: the blocks the image's word names (cell/sys.h, `SYS_IMAGE_RAM`)
-and the boot state. Every other block gets its memslot at the cell's
-first load or store in it: an exit to `sv`, which sets the memslot and
-runs the access again (sv/cell.c, `ram_access`). Nothing is refused for
-the memory yet. This entry has what that costs a block, and what it
-costs the ring and a start, which it should not touch.
+memslots: the blocks the image's word names (cell/sys.h, `SYS_IMAGE_RAM`) and
+the boot state. Every other block gets its memslot at the cell's first load or
+store in it: an exit to `sv`, which sets the memslot and runs the access again
+(sv/cell.c, `ram_access`). Nothing is refused for the memory yet.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Main at 46a909a
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Main at 46a909a
 and this change on it, each built in a worktree of its own and booted
 with its own `run.sh`, turn and turn about. Two sittings of three rounds:
 main first in each round in the first, this change first in the second.

@@ -14,10 +14,10 @@ the change that makes the line say what it knows:
 presented them (...); M with no time`, where it said `M presented and
 not shown`.
 
-The usual machine, macOS 27.2, the MacBook's built-in display at
-120 Hz, two pixels a point, the only display online, checked so before
-each sitting (`system_profiler SPDisplaysDataType`); Dawn at
-chromium/7895, package 3, on Metal; every boot on a clone of the store.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), built-in 120 Hz
+display, two pixels per point. Verified it was the only display before each
+sitting with `system_profiler SPDisplaysDataType`. Metal, Dawn chromium/7895
+package 3, cloned store per boot.
 Nobody at the Mac: the HID idle time grew across every run. Nothing in
 `sv` changed and nothing here is on the cell-to-`sv` path. The builds
 were rsms/garden#179's head with two things that are not in the tree:

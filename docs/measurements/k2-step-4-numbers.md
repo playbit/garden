@@ -1,9 +1,9 @@
 # 2026-11-08, K2 step 4, the tree's numbers
 
 `apps/kvtbench` (docs/kvt.md 7, acceptance 4), each number as the cell
-sees it with `CNTVCT_EL0`. Same machine and image as K1 step 4: nested
-virtualization under Virtualization.framework, a 4 KiB host page, four
-CPUs, the store on a sparse image on APFS. One run; a plain store and a
+sees it with `CNTVCT_EL0`. Same
+[nested guest and sparse APFS store as K1 step 4](k1-step-4-numbers.md). One
+run; a plain store and a
 tree at branch factor 32, 10,000 entries of a 16-byte key and a 32-byte
 value each, then 1,000 more as transactions of their own.
 

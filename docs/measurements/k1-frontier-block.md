@@ -4,10 +4,9 @@ docs/kv.md 4: `kv_compact` no longer marks the block the frontier is in
 free (with every root empty it did, and the next pages went into a block
 marked free); a put that could add a level past `KV_DEPTH_MAX` fails
 first; `root_collapse` takes one step. The compaction gains one bit test,
-a put at fewer than `KV_DEPTH_MAX` levels one comparison. Apple M5 Max,
-macOS 27.2, the Garden image (Linux 7.3.3) nested under
-Virtualization.framework, 4 KiB host pages, every boot on a clone of the
-store (`incognito=1`). `apps/kvbench`, `main` at f5553e1 and this change
+a put at fewer than `KV_DEPTH_MAX` levels one comparison.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+`apps/kvbench`, `main` at f5553e1 and this change
 turn and turn about, three turns; no other `vzrun` or `gmake` ran, but the
 load average was 7 to 10 from a stress test that had just ended.
 

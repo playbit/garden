@@ -1,21 +1,16 @@
 # 2026-11-28, the web host: tests/hello under vzrun before and after, and in a browser tab
 
 The web host (docs/web.md) changed three things on paths this directory
-watches. A port may be a vsock stream where no console port exists
-(sv/port.c). The GPU ring's pages may be exported through `/dev/kwshm`
-where the kernel has it (sv/gpu.c). And every binary carries a word for
-what its code needs of the CPU, which `sv` reads at each start
-(cell/sys.h, `SYS_BINARY_ISA`). Under vzrun neither of the first two is
-taken, and the third is one read a start. This entry has `tests/hello`
-under vzrun before and after, and what the same test reads in a browser
-tab, by which clock.
+watches. A port may be a vsock stream where no console port exists (sv/port.c).
+The GPU ring's pages may be exported through `/dev/kwshm` where the kernel has
+it (sv/gpu.c). And every binary carries a word for what its code needs of the
+CPU, which `sv` reads at each start (cell/sys.h, `SYS_BINARY_ISA`). Under vzrun
+neither of the first two is taken, and the third is one read a start.
 
 ## Under vzrun
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages. The Garden guest
-ran Linux 7.3.3 with 4 KiB pages, four CPUs and 2,048 MiB under
-Virtualization.framework, EL0 cells, nesting disabled, every boot with
-`incognito=1`. Before is main at 65c4c2b3; after is this change at
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`. Before
+is main at 65c4c2b3; after is this change at
 2d7d1eb3. Each was built whole and kept as a set of kernel, initramfs
 and `hello.bin`: the kernel is the same bytes in both, the binaries are
 10,916 and 10,920 bytes, the word's four. One runner, this change's,

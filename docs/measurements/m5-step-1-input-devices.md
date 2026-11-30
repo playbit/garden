@@ -3,7 +3,8 @@
 The Mac's keyboard and pointer reach the guest as USB HID devices on an
 xHCI controller (docs/m5.md 2); the kernel gains USB, HID, evdev and
 sysfs, and `sv` looks for `/dev/input/event*` from a timer until it has
-a keyboard and a pointer. The usual machine.
+a keyboard and a pointer.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups).
 
 | Measure | Result |
 |---|---|

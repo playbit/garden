@@ -10,9 +10,8 @@ docs/revisions.md 3, "The pool"). A free small unit gives its pages back;
 the commit's diff of a small unit reads only the pages the host has for
 it or its shadow.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Other
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Other
 sessions' VMs on the Mac throughout, the load average 4.5 to 5.2.
 Before is main at 9b56e4f with one line added that prints the pool's
 memory, after is this change; the two builds were booted turn and turn

@@ -6,9 +6,8 @@ whose every node is one sparse page, the core holds 16,384 records for
 the largest flush. Measured: what the old sizes cost now, what the new
 ones cost, and what the larger tables take from the machine.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework. Before is main at ae97bd3, after is this
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). Before is main
+at ae97bd3, after is this
 change on it, but for one condition in the flush that was always false
 and went after the runs. The two were booted turn and turn about in one
 sitting, three rounds, on images of 16 GiB: with `incognito=1` on a

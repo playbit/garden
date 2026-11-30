@@ -2,7 +2,8 @@
 
 The cursor, hit testing, enter, leave, move, down, up, the focus and
 keys in the compositor, and `apps/clicker` and `apps/typer` with their
-scripts (docs/m5.md 4 and 6). The memory display, the usual machine.
+scripts (docs/m5.md 4 and 6).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
 
 | Measure | Result |
 |---|---|

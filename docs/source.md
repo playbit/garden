@@ -1,16 +1,12 @@
 # The source graph, and a Garden that runs its own source
 
-Init, the binary cache, boot slots and fallback are in use. The G compiler
-and the source cell implement namespaces, text and code hashes, the graph,
-merge and the app index. A linked pair of instances can exchange graph
-changes. Home and the Mac tools can already build a G program at a ref or
-session by exporting the tree to the Mac SDK and pushing the resulting
-binary. Init starts it by the hash of its binary bytes.
-
-Sections 8–11 also specify work ahead of that implementation. A build
-requested by the source cell, a cache keyed by program and toolchain,
-and booting a root function written in G remain open. The plan records
-which acceptance criteria are still outstanding. [Implementation plan](source_plan.md)
+The source cell stores and merges G definitions and maintains the app
+index. Linked instances exchange graph changes. On a trusted Mac,
+`garden src build` asks the cell to emit C and the host SDK to build it.
+Home can also export a revision to the Mac SDK and push the binary to
+init, which starts it by byte hash. Boot slots and fallback are in use.
+Building on an init cache miss, replacing a running app by label and
+booting a G root function remain open. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -1521,16 +1517,12 @@ Each of these is open to being overruled:
 14. **Refs are per replica, and an automatic merge commit is a function
     of its parents**, so that last-writer-wins never drops a commit and
     two Gardens converge without a coordinator.
-15. **Init owns the binary cache**, in place of a binary service cell.
-    A cell is a VM, a thread and megabytes of the host's memory, and
-    init reads the cache on every start anyway.
+15. **Init owns the binary cache.** It reads the cache on every start.
 16. **The source cell is the compiler.** A put must parse and check, so
     the graph's holder needs the front end; one cell then holds the
     build port.
-17. **The first init is C**, since the language cannot yet receive the
-    root capabilities, whose kinds its types do not say, and until it can
-    a root is init's binary and a line of words. The root function in the
-    language follows lang_plan.md A7.
+17. **Init is written in C.** It reads a boot slot's binary and role line.
+    [G4](source_plan.md#g4-the-root-function-in-the-language) tracks the G root function.
 18. **A function's own name is in its code hash** while the emitted code
     prints it.
 19. **C programs are `binary` entries**, so that a root's hash covers the

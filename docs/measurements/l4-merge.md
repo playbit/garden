@@ -8,8 +8,8 @@ merge session and its conflict entries instead. These are its costs on
 a generated tree of 2,000 definitions, `fn f<n>x<i> -> int = <i>;` in 20
 namespaces of 100, imported and committed, with two refs branched from
 that commit and one commit on each. Nothing in `sv` or the cell runtime
-changed. The usual machine, shared with other sessions, its load average
-3.9 to 4.4 through the sitting.
+changed. [M5 Max host](README.md#november-2026-mac-setups), shared. Load
+average 3.9–4.4.
 
 The three cases:
 

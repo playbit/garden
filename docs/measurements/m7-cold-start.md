@@ -1,15 +1,15 @@
 # 2026-11-14, M7 B3, the compositor's cold start: Metal compiles its fragment stage, once for each shader text and each path vzrun runs from
 
-docs/m7.md 7, "The shaders". B2 saw the compositor's first frame
-composited in 229 to 270 ms and a client's load to its first frame in
-311 ms on some runs, against 13 to 16 ms for the first frame on others,
-and B3 the first present at 264 and 268 ms on first runs of a newly
-built `vzrun`, against 34 to 45 ms (docs/measurements/m7-b3-numbers.md).
-Measured to find where those 230 ms go and what makes a start cold.
-Nothing changed: no code comes with this entry.
+docs/m7.md 7, "The shaders". B2 saw the compositor's first frame composited in
+229 to 270 ms and a client's load to its first frame in 311 ms on some runs,
+against 13 to 16 ms for the first frame on others, and B3 the first present at
+264 and 268 ms on first runs of a newly built `vzrun`, against 34 to 45 ms
+(docs/measurements/m7-b3-numbers.md). Measured to find where those 230 ms go
+and what makes a start cold.
 
-The usual machine, macOS 27.2; Dawn at chromium/7895, package 3, on
-Metal; every boot on a clone of the store; no window. Two forms of
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), Dawn
+chromium/7895 package 3 on Metal, cloned store per boot, no window. Two forms
+of
 run: `./run.sh incognito=1 compositor=0 gpu=2
 _build/apps/compositor.g.bin _build/tests/rects.bin
 _build/apps/gpu.bin`, whose client starts with the compositor, and

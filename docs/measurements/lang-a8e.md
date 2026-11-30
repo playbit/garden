@@ -1,8 +1,7 @@
 # 2026-11-26, A8e, the startup cost of binding a committed root
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB Mac pages. Virtualization.framework
-ran Garden's Linux 7.3.3 with 4 KiB pages, four vCPUs, 2,048 MiB and nesting
-disabled. Each benchmark boot used a disposable clone of the same store.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). Each benchmark boot
+used a disposable clone of the same store.
 
 ## Named spawn through STARTED
 

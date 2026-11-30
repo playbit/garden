@@ -1,13 +1,11 @@
 # 2026-11-07, M4 step 1, the display device and first light
 
-`run.sh display=1` makes `vzrun` attach a virtio-gpu device with one
-1280 × 800 scanout and show the VM in a window; the Garden kernel gains
-the DRM core and the virtio-gpu driver with its modesetting; `sv` opens
-`/dev/dri/card0`, finds the connector's preferred mode, makes two dumb
-buffers, maps each at a 2 MiB-aligned host address, fills the first
-with a gradient and sets the CRTC (docs/m4.md 2, 8 step 1). Same
-machine and image as M3; the boot is `apps/wait` alone, which ends at
-once, timed on the Mac from `run.sh`'s start to `vzrun`'s exit.
+[M3 setup](m3-step-1-host-threads.md) plus DRM and virtio-gpu. With
+`run.sh display=1`, `vzrun` opened a window on one 1280 × 800 scanout. The
+supervisor opened `/dev/dri/card0`, selected the preferred mode, mapped two
+dumb buffers at 2 MiB-aligned addresses, filled the first and set the CRTC.
+Timed `run.sh` launch to `vzrun` exit on the Mac, booting only `apps/wait`,
+which exited immediately.
 
 | Run | Result |
 |---|---|

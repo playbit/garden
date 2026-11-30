@@ -1,9 +1,9 @@
 # 2026-11-22, M13 Garden AP reconnect, time to membership snapshot
 
-Mac17,7, macOS 27.2, Darwin 27.2.0, arm64, 16 KiB pages. Both endpoints
-ran as native Mac processes with Go 1.26.1 and quic-go v0.65.0. A UDP
-loopback proxy delayed each datagram by 20 ms each way (40 ms nominal
-round trip). The relay used a local synthetic account directory.
+[M5 Max host](README.md#november-2026-mac-setups), Darwin 27.2.0 arm64. Both
+endpoints ran natively with Go 1.26.1 and quic-go v0.65.0. A UDP loopback proxy
+delayed each datagram by 20 ms per direction (40 ms nominal round trip). The
+relay used a local synthetic account directory.
 
 Each group ran the Go client from `572243aa`, the pipelined client with
 a new empty ticket cache, and then the same client reusing the ticket.

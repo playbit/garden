@@ -7,7 +7,8 @@ the drawable it is given where it asked the layer for the next one and
 waited. docs/measurements/m7-b1-surface.md is the same cell on Dawn's
 own way, and has the method.
 
-The usual machine. The screen was an external one, a Studio Display
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). The screen was
+an external one, a Studio Display
 XDR at 120 Hz, the Mac's main and only display online when that was
 looked at, at the end of the sitting: not the MacBook's built-in panel,
 on which nothing here was run. Dawn at chromium/7895 with

@@ -7,12 +7,12 @@ lets the window be made fullscreen and adds `fullscreen=1`.
 docs/measurements/m7-b1-latency.md is the same time in a window, by
 where the drawables come from.
 
-The usual machine, macOS 27.2, and the MacBook's built-in display,
-3024x1964 at 120 Hz, the only display online and checked so before the
-sitting (`system_profiler SPDisplaysDataType`); Dawn at chromium/7895
-with deps/dawn/metal-display-link.patch, on Metal; the surface 1280x800,
-the layer's two drawables; every boot on a clone of the store; the Mac's
-load average 2.6 to 4.3. Nothing in `sv` changed and nothing here is on
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), built-in
+3024x1964 display at 120 Hz, verified as the only display with
+`system_profiler SPDisplaysDataType`. Metal, Dawn chromium/7895 with
+`deps/dawn/metal-display-link.patch`, 1280x800 surface, two drawables, cloned
+store per boot. Mac load average 2.6–4.3. Nothing in `sv` changed and nothing
+here is on
 the cell-to-`sv` path.
 
 `./run.sh incognito=1 display=1 gpu=0 _build/apps/gpu.bin

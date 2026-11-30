@@ -9,9 +9,8 @@ a load that finds no free unit evicts the clean block taken longest ago
 (docs/project.md 10; sv/space.c, `window_fill` and `unit_take`). A
 snapshot map still loads at the map.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden
-image, Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework. Other sessions' VMs on the Mac throughout,
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). Other sessions'
+VMs on the Mac throughout,
 the load average 4.4 to 7.7. Before is main at 8fe3260, after is this
 change; the two booted turn and turn about in one sitting, three boots a
 side of each app, each boot on a store image of its own, fresh. A range

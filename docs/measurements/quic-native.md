@@ -1,8 +1,6 @@
 # 2026-11-21, M13 native G QUIC, stream throughput, resident memory and hello
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB native pages. Linux 7.3.3
-hosted Garden's EL0 cells with 4 KiB guest pages, four vCPUs, 2,048 MiB
-and nesting disabled. The Mac was shared.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). The Mac was shared.
 
 ## Verified stream throughput
 

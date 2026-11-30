@@ -1,11 +1,9 @@
 # 2026-11-09, lang A7, actors across cells
 
 docs/lang_plan.md A7: the language's channels through `sv`, `spawn` and
-the `cell` handle, with nothing under `cell/` or `sv/` changed. Apple M5
-Max, macOS 27.2, the Garden image (Linux 7.3.3) under
-Virtualization.framework with nested virtualization, 4 KiB host pages,
-the memory display; each app alone in its boot, on a clone of the store
-(`incognito=1`), three boots where there are three numbers. Before:
+the `cell` handle, with nothing under `cell/` or `sv/` changed.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display
+and `incognito=1`. One app per boot. Three values mean three boots. Before:
 `main` at ebbc98f. After: this change. The pairs were booted turn and
 turn about.
 

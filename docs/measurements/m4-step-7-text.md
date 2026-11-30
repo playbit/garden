@@ -2,7 +2,8 @@
 
 The runtime's font (cell/font.c, 95 cells of 8 × 16, a 760 × 16 atlas),
 text nodes in the compositor, and the board's view (docs/m4.md 8 step
-7). The memory display, the usual machine.
+7). [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory
+display.
 
 | Run | Result |
 |---|---|

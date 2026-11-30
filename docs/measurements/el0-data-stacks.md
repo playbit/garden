@@ -6,9 +6,8 @@ a request to the supervisor for each alias. The latter installed a page
 table entry inside the running cell. Both return to the instruction
 that touched the page.
 
-Three pairs of boots on an Apple M5 Max, macOS 27.2. The host VM used
-Garden Linux 7.3.3 with 4 KiB pages, 2,048 MiB and four CPUs under
-Virtualization.framework. The KVM baseline used PR 248's EL1 cells and
+[Garden VM on the M5 Max](README.md#november-2026-mac-setups), three boot
+pairs. The KVM baseline used PR 248's EL1 cells and
 nested virtualization. The EL0 build ran the cells as Linux tasks with
 nesting off. Each boot ran `./run.sh incognito=1 _build/tests/stack.bin`.
 The first backend in the three pairs was KVM, EL0 and KVM respectively.

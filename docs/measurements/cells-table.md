@@ -1,18 +1,13 @@
 # 2026-11-11, the cells' table in chunks: what a cell costs, the limit from the machine's memory, and what happens past it
 
-`sv`'s table of cells was an array of eight. It is a directory of chunks
-of 64 slots now, each chunk a mapping made at the first start into it
-(sv/sv.h), and how many slots it may have is decided at startup from the
-machine's memory, or by `cells=<n>` (sv/main.c, "The cells' limit";
-docs/m6.md 5, "How many cells"). This entry has the numbers that limit is
-made of, what the machine does past it, what a start and a burst of ends
-cost with hundreds of cells, what the walks over the slots cost, and
-main's `sv` against this one on the paths that were there before.
+`sv`'s table of cells was an array of eight. It is a directory of chunks of 64
+slots now, each chunk a mapping made at the first start into it (sv/sv.h), and
+how many slots it may have is decided at startup from the machine's memory, or
+by `cells=<n>` (sv/main.c, "The cells' limit"; docs/m6.md 5, "How many cells").
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, nested under
-Virtualization.framework, 2,048 MiB where nothing else is said; every
-boot with `incognito=1`. One sitting; the load average was 1.6 to 2.9
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+VM memory overrides are listed below. One sitting; the load average was 1.6 to
+2.9
 through the comparison of the two builds and up to 3.4 through the rest,
 another session's VMs among it.
 

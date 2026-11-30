@@ -14,9 +14,8 @@ again after each delivery; a capability that enters a table walks the
 list once for its cell's place. Nothing a cell can see changed, and the
 cell runtime is as it was.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2, 26B123); the Garden
-image, Linux 7.3.3, 4 KiB host pages, 4 CPUs and 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Before: `sv`
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), macOS build
+26B123, `incognito=1`. Before: `sv`
 built from main at f3915bf. After: this change, and with it the change
 before it on its branch, an offer that reads its cursor once, which no
 path measured here reaches. One checkout and one set of app images,

@@ -10,9 +10,8 @@ the store that makes a block dirty adds one to it; a commit takes one
 off for each block it writes. The ring and the doorbell are as they
 were.
 
-The usual machine (docs/measurements/README.md): Mac17,7, Apple M5 Max,
-macOS 27.2; the Garden image, Linux 7.3.3, 4 KiB host pages, 4 CPUs and
-2,048 MiB, nested under Virtualization.framework. Before: `main` at
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). Before: `main`
+at
 f6911ef. After: this change on it. The two booted turn and turn about,
 in two sittings: the first three boots a side of `tests/hello` (with
 `incognito=1`), `tests/kvbench` and `tests/pages`, the second five a

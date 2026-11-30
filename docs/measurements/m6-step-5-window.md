@@ -2,8 +2,9 @@
 
 `garden boot` with a window in the front by default, `background=1` and
 `offscreen=1`, and `vzrun` launched through `open` as an app bundle so
-that macOS lets it take the front. The usual machine; the Mac was busy
-with other work during the runs.
+that macOS lets it take the front.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), other work
+running on the Mac.
 
 | Measure | Result |
 |---|---|

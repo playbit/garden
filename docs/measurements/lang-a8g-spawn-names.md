@@ -10,8 +10,9 @@ before its initializers (docs/lang.md 4,
 named spawn takes against an unnamed one, and whether the unnamed path,
 the ring and a start moved.
 
-The usual machine (README.md), one sitting, the load average 5 to 6
-from other sessions. Two kits booted turn and turn about, one test a
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), one sitting,
+load average 5–6 from other sessions. Two kits booted turn and turn about, one
+test a
 boot, each on a clone of the store image: main at 65994f3 (`sv`, its
 initramfs and its binaries) and this change, under one `vzrun` and one
 kernel. Five boots of each but `tests/cells` on main, four (the first

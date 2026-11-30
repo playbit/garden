@@ -1,13 +1,9 @@
 # 2026-11-06, M2 step 3, the dirty log on RAM
 
-A cell's RAM memslot is mapped with `KVM_MEM_LOG_DIRTY_PAGES`, and the
-exit line reports the pages the cell itself wrote, from
-`KVM_GET_DIRTY_LOG` (docs/m2.md 8, step 3; sv/vm.h). Same machine and
-image as M2 step 2. On arm64 a logged page that is not yet mapped at
-stage 2 is mapped writable and marked at its first write in one fault,
-so logging a fresh slot costs nothing beyond the first touch every slot
-pays; the write-protect faults come after a `KVM_GET_DIRTY_LOG`, which
-clears the log, and are measured when `COMMIT` is the one clearing it.
+[M2 step 2 setup](m2-step-2-superblocks.md) with `KVM_MEM_LOG_DIRTY_PAGES` on
+cell RAM. On arm64 a first write to a fresh stage-2 page both maps and marks it
+in one fault. Write protection takes effect after `KVM_GET_DIRTY_LOG` clears
+the log. These runs read it only at exit.
 
 | Run | Result |
 |---|---|

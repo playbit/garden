@@ -4,7 +4,8 @@
 11): five scenes, twenty presents each, the frame messages' new
 `composite_ns` for what each frame cost and the clock before each
 present against the frame's shown time; alone, and with two `apps/hello`
-spinning beside it as busy cells. The memory display, the usual machine.
+spinning beside it as busy cells.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display.
 Composite times are of the whole 1280 × 800 frame, cleared and drawn;
 "idle" is the compositor and the bench alone, "busy" with the two cells.
 

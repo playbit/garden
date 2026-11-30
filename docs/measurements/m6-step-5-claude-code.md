@@ -1,8 +1,8 @@
 # 2026-11-09, M6 step 5, the run from Claude Code
 
-Acceptance 7 from a Claude Code session with `garden mcp` added, by the
-person at the keyboard; then what it found fixed, and the same run again
-through the server at an agent's pace. The usual machine.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). Ran acceptance
+7 manually in Claude Code with `garden mcp`, then repeated the corrected
+sequence through the server at agent speed.
 
 | Measure | Result |
 |---|---|

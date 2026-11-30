@@ -4,11 +4,9 @@ A persistent root whose type is not fixed-size is a space of its own,
 mapped at a run of the space slots in the high half, whose blocks the
 cell's fault handler maps at their first touch and grows the space for
 when the touch is past its end (docs/lang.md 3, "Persistent roots";
-docs/lang_plan.md A8b; `cell/vectors.S`, `cell/mmu_space.c`). The usual
-machine (README.md): the Garden image under Virtualization.framework
-with nested virtualization, our kernel with 4 KiB pages and
-`thp_anon=2M:always` from `run.sh`; `CNTFRQ_EL0` is 24 MHz, so one tick
-is 41.7 ns.
+docs/lang_plan.md A8b; `cell/vectors.S`, `cell/mmu_space.c`).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+`thp_anon=2M:always`. `CNTFRQ_EL0` = 24 MHz (41.7 ns/tick).
 
 ## A megabyte of push
 

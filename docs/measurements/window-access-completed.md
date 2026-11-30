@@ -5,9 +5,8 @@ with one load or one store of its width when it is naturally aligned,
 where it copied a byte at a time under other cells' accesses (`sv/space.c`,
 `space_load` and `space_store`). The doorbell and the ring are untouched;
 what changed on the exit path is the copy at the end of a decoded
-access. Apple M5 Max, macOS 27.2, the Garden image (Linux 7.3.3) under
-Virtualization.framework with nested virtualization, a 4 KiB host page,
-four CPUs, every boot on a clone of the store (`incognito=1`). Before:
+access. [Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+`incognito=1`. Before:
 `main` at cac0bed; after: this change. Hello's boots alternate between
 the two initramfs images, before first in turns 1 to 3, after first in
 turns 4 and 5.

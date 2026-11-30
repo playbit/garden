@@ -6,9 +6,9 @@ record laid out with its program's code hash, and writes the ref's
 entries of the app index in root 1 of the graph's store; `apps` lists
 them, rebuilding the index by that scan when its header does not name
 the ref's head. These are its costs on the Mac, `lang graph` on a store
-in a file. Nothing in `sv` or the cell runtime changed. The usual
-machine, shared with other sessions, its load average 3.4 to 4.2
-through the sitting.
+in a file. Nothing in `sv` or the cell runtime changed.
+[M5 Max host](README.md#november-2026-mac-setups), shared. Load average
+3.4–4.2.
 
 Two trees:
 

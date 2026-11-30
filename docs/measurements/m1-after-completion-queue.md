@@ -1,8 +1,8 @@
 # 2026-11-06, after M1, events on the completion queue
 
-The ring gained its completion queue (docs/m1.md 2.3): `sv` writes each
-event into one page of the cell's CQ at send time and the cell reads it
-in place. Same machine and image as M1 step 7.
+[M1 step 7 setup](m1-step-7-ping-pong.md) with the completion queue. At send
+time, `sv` copied each event to a receiver CQ page for the cell to read in
+place.
 
 | Run | Result |
 |---|---|

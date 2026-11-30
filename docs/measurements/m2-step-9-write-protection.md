@@ -1,14 +1,10 @@
 # 2026-11-07, M2 step 9, dirt per block by write protection
 
-The dirty log is gone: every space window is a read-only memslot until
-the cell's first store to it, which leaves the cell as `KVM_EXIT_MMIO`
-or `KVM_EXIT_ARM_NISV`, marks the block dirty and makes the memslot
-writable with no log, and a commit makes every open window read-only
-again (docs/m2.md 3, 8 step 9; sv/space.c). A cell's RAM is unlogged
-too. The host then backs every mapping with 2 MiB stage-2 entries,
-which the step 8 experiment showed a logged memslot never gets. Same
-machine and image as step 8, with `thp_anon=2M:always`; three runs of
-`apps/bench`, two of the rest.
+[M2 step 8 setup](m2-step-8-huge-pages.md), `thp_anon=2M:always`. Both cell RAM
+and space windows use unlogged 2 MiB stage-2 entries. The first store to a
+read-only window exits with `KVM_EXIT_MMIO` or `KVM_EXIT_ARM_NISV` so `sv`
+marks the block dirty and reopens it writable. Commit closes open windows
+again. Three runs of `apps/bench`, two for each other test.
 
 | Measurement | step 8 | now |
 |---|---|---|

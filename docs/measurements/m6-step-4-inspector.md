@@ -2,9 +2,10 @@
 
 `INSPECT` over sv's tables, the compositor's tree object written after
 every composite, the gateway's `CELLS`, `CAPS`, `SPACES` and `TREE`, and
-`garden cells`, `caps`, `spaces`, `tree` (docs/m6.md 6 and 9). The usual
-machine, headless, the cells booted by `garden boot` and loaded over the
-port. The tree's round trip is from `garden`'s send to its DONE, the
+`garden cells`, `caps`, `spaces`, `tree` (docs/m6.md 6 and 9).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), headless.
+`garden boot` started the guest. Cells were loaded over the port. The tree's
+round trip is from `garden`'s send to its DONE, the
 records' parsing and printing after it; the compositor's write time is
 the header's own, the records and the trailer.
 

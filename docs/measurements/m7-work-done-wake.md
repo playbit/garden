@@ -3,10 +3,9 @@
 What an answer that waits for the GPU costs once `vzrun`'s ring thread is
 woken by Metal's completion, where before it looked at Dawn's events every
 millisecond (docs/m7.md 6, "Progress"). Nothing here is on the
-cell-to-`sv` path. The usual machine: Apple M5 Max (Mac17,7), macOS
-27.2, the Garden image (Linux 7.3.3) under Virtualization.framework with
-nested virtualization, 4 KiB host pages, 4 CPUs, 2048 MiB, Dawn at
-chromium/7895 on Metal, every boot on a clone of the store. The Mac was
+cell-to-`sv` path.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), Dawn
+chromium/7895 on Metal, cloned store per boot. The Mac was
 not idle: its load average was 2.7 to 4.2 through the sitting.
 
 `./run.sh incognito=1 gpu=0 _build/apps/gpu.bin

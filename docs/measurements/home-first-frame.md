@@ -9,9 +9,8 @@ Starting the VM on a separate queue while AppKit initialized recovered
 
 ## Stock measurements
 
-Garden `7b503c46`, Apple M5 Max (Mac17,7), macOS 27.2 (26B123), 16 KiB
-Mac pages. Virtualization.framework, four vCPUs, 2 GiB, Linux 7.3.3 with
-4 KiB pages, EL0 process cells, nesting disabled. Foreground 1280 × 800
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), Garden `7b503c46`,
+macOS build 26B123. Foreground 1280 × 800
 point window, 2560 × 1600 surface, 120 Hz. These boots exercise Home H8,
 the Home that the desktop and the shipped root start.
 

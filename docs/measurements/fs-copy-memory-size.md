@@ -1,8 +1,6 @@
 # 2026-11-29, Memory size queries for filesystem copy, tests/hello
 
-On the Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages. Garden
-ran Linux 7.3.3 with 4 KiB pages, four CPUs and 2,048 MiB under
-Virtualization.framework. Cells ran at EL0 with nesting disabled.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
 
 One boot of `./run.sh _build/tests/hello.bin` at e77016f8 and one
 boot after adding the size query, in that order on the shared Mac.

@@ -1,6 +1,6 @@
 # 2026-11-21, M13 QUIC cell, image size, transport and hello
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB native pages. Linux 7.3.3
+[M5 Max host](README.md#november-2026-mac-setups). Linux 7.3.3
 hosts the EL0 cells with 4 KiB guest pages. The VM had four CPUs, 2,048 MiB
 and nesting disabled. The before image was built from the sharing plan
 revision 8e0c3886. Both builds used the same toolchain.

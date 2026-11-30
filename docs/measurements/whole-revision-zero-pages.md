@@ -11,8 +11,8 @@ those pages from a buffer of zeros and reads only the pages `held` has a
 bit for. A block without `held`, a huge unit or a snapshot of a cell's
 RAM, is one write as before. The bytes on the drive are the same.
 
-The usual machine, 4 KiB host pages, nested; the Mac shared with other
-sessions, the load average 6 to 9. Before is main at db7a50c, after is
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), shared Mac,
+load average 6–9. Before is main at db7a50c, after is
 this change; the two builds were booted turn and turn about in one
 sitting, each boot on a fresh store image of its own. A range is over
 the boots.

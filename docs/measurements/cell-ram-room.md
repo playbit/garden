@@ -9,9 +9,8 @@ eighth of what the machine held at `sv`'s startup. The step before,
 docs/measurements/cell-ram-first-touch.md, committed blocks at their
 first touch without asking.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Main at 46a909a
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Main at 46a909a
 and this change, each built in a worktree of its own, booted turn and
 turn about, main first in the first and third rounds. Two other
 sessions' VMs ran on the Mac throughout the timed sitting, and the load

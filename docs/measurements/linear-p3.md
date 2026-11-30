@@ -1,9 +1,7 @@
 # 2026-11-25, M7 Stage B, linear Display P3 scene records and presentation
 
-Apple M5 Max (Mac17,7), macOS 27.2, Studio Display XDR at 120 Hz.
-The Mac page size was 16 KiB. The Garden image ran Linux 7.3.3 with
-4 KiB pages, four vCPUs, 2,048 MiB and nesting disabled. The baseline
-was 7ae03e65. Both builds used the pinned Dawn and disposable stores.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups), 120 Hz Studio Display
+XDR. Baseline 7ae03e65. Both builds used the pinned Dawn and disposable stores.
 
 `scenebench` ran in a foreground 1280 × 800 point window, with a
 2560 × 1600 pixel surface. Each of three rounds ran the original build

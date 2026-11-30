@@ -1,7 +1,7 @@
 # 2026-11-06, M1 step 6, Channels
 
-Same machine and image as M1 step 5. Nothing on the doorbell path
-changed; `sv`'s dispatch gained three ops and the drain a delivery path.
+[M1 scheduler setup](m1-step-5-scheduler.md) with three new dispatch ops and
+delivery during drain. The doorbell path was unchanged.
 
 | Run | Result |
 |---|---|

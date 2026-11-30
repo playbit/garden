@@ -8,11 +8,10 @@ read from: `vzrun`'s at a surface stream's end, a tick to its frame's
 present and a frame's bytes on the ring, and the compositor's `input to
 its frame's present` and `frame 1 presented`.
 
-The usual machine, macOS 27.2, and the MacBook's built-in display,
-3024 by 1964 at 120 Hz, the only display online
-(`system_profiler SPDisplaysDataType`, read at the sitting's start);
-Dawn at the pin of deps/dawn/package, on Metal; every boot on a clone
-of the store (`incognito=1`). A window of 1280 by 800 points in front,
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), built-in 3024 ×
+1964 display at 120 Hz only (verified with
+`system_profiler SPDisplaysDataType`). Pinned `deps/dawn/package` on Metal,
+`incognito=1`. A window of 1280 by 800 points in front,
 its surface 2560 by 1600 pixels. The Mac was untouched from 45 seconds
 before the first run through the last: the time since its keyboard or
 trackpad was last touched was read after every run and was longer than

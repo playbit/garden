@@ -5,10 +5,9 @@ compilers, the link and `llvm-objcopy` itself with what the whole build
 wrote into `_build/app.env`, where it was a goal of `make`,
 `make _build/apps/<name>.bin`, which the `Makefile` now refuses.
 Nothing in `sv`, the cell runtime, the compiler or a cell changed, and
-every image is the same bytes. The Mac of the usual machine, Apple M5
-Max, macOS 27.2, shared with other sessions; nothing was booted, so
-there is no kernel of ours, no guest and no nesting in these numbers:
-every one is a process on macOS, whose pages are 16 KiB. Homebrew LLVM
+every image is the same bytes.
+[M5 Max host](README.md#november-2026-mac-setups). Native macOS processes on a
+shared machine. Homebrew LLVM
 23.1.5, GNU make 4.4.1, `_build/lang` built by Apple clang 21.0.0 with
 ASan and UBSan. Timed around the process by a Python loop, seven runs
 each, the two turn and turn about, sorted; the load average 2.8 at the

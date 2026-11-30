@@ -1,31 +1,21 @@
 # 2026-11-12, the machine's memory asked at each start: what the kernel says, what the questions cost, what the machine holds, what `sv` keeps free, and what is not refused
 
-`sv` decided at startup how many cells the machine may hold, 43 on
-2,048 MiB, the two pools counted whole (docs/measurements/cells-table.md).
-Now it asks the kernel what memory is available at each start, each
-`MEM_CREATE` and each unit the block pool takes, and refuses with
-`SYS_E_FULL` what the machine does not hold then (sv/room.h; docs/m6.md 5,
-"How many cells"). This entry has what that rests on: which of the
-kernel's numbers says what is left, what asking costs, how many cells a
-machine holds now, what the 32 MiB that `sv` keeps free are made of, where
-a run ends when cells touch memory no start was counted as, and the old
-`sv` against the new on the paths that changed.
+At startup the [previous supervisor](cells-table.md) counted both pools in full
+and admitted 43 cells on 2,048 MiB. The measured build checks available memory
+at each start, `MEM_CREATE` and block-pool allocation, retaining a 32 MiB
+reserve and returning `SYS_E_FULL` on refusal.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, nested under
-Virtualization.framework, 2,048 MiB where nothing else is said; every
-boot with `incognito=1`. One sitting, other sessions' VMs on the Mac
-throughout: the load average was 2.5 to 6.5. Before is main at ac9b927
-(built at c0d7d33, the same but for two comments), after is this change; where the two are compared they were booted by
-hand turn and turn about, one checkout's app images on an initramfs
-with either `sv`.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`,
+2,048 MiB unless specified. Other VMs ran throughout (load average 2.5 to 6.5).
+One sitting, alternating main at ac9b927 (built at c0d7d33, two comment
+changes) and the change. The initramfs differed only in `sv`; both used the
+same app images.
 
 ## What the kernel says is left
 
-For this measurement `sv` printed /proc/meminfo and sysinfo(2) at every
-25th spawn of three trees of `apps/cells` with `cells=1000`, and at every
-spawn from the 270th, lines that are not in the tree. The kernel counts
-2,002 MiB (`MemTotal` 2,050,232 kB).
+Temporary `sv` instrumentation printed `/proc/meminfo` and `sysinfo(2)` every
+25th spawn, then every spawn from the 270th. Three `apps/cells` trees,
+`cells=1000`, kernel total 2,002 MiB (`MemTotal` 2,050,232 kB).
 
 | Cells live | `MemFree`, which is sysinfo's `freeram`, kB | `MemAvailable`, kB |
 |---|---|---|

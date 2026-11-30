@@ -1,8 +1,7 @@
 # 2026-11-29, A0 supervisor host seam, hello and the capability table
 
-Main at ad29d046 and the seam built on it. The usual machine (Apple M5
-Max, Mac17,7, macOS 27.2), Linux 7.3.3, 4 KiB guest kernel pages, four
-vCPUs and 2,048 MiB under Virtualization.framework, nesting off. The
+Main at ad29d046 and the seam built on it.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). The
 Mac's page size is 16 KiB. Other work shared the machine.
 
 Ten paired rounds. Each round booted both initramfs images for

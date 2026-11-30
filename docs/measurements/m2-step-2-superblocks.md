@@ -1,10 +1,9 @@
 # 2026-11-06, M2 step 2, the store's superblocks and table
 
-`sv` formats an all-zero store image at the first boot and opens it at the
-next: two superblock copies, a 528 KiB table slot, SHA-256 on the Arm
-instructions (docs/store.md, docs/m2.md 8 step 2). Same machine and image
-as step 1. Wall times are `vzrun` start to exit 0 for a boot with no cell
-image, so they include the kernel's boot and the power-off.
+[M2 step 1 setup](m2-step-1-store-device.md). First boot formatted a zero
+store, second boot opened it. Two superblocks, a 528 KiB table slot and Arm
+SHA-256 instructions. Wall time ran from `vzrun` launch to exit 0 with no cell
+image, including kernel boot and power-off.
 
 | Run | Result |
 |---|---|

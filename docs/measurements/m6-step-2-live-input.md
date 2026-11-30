@@ -1,9 +1,9 @@
 # 2026-11-08, M6 step 2, live input through the port
 
 `SYS_OP_INPUT_WRITE`, the Input with WRITE to the gateway, the `INPUT`
-record and `garden input` (docs/m6.md 4 and 9). The usual machine,
-headless, `apps/compositor`, `apps/gateway` and `apps/clicker` booted by
-`garden boot`.
+record and `garden input` (docs/m6.md 4 and 9).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), headless.
+`garden boot` started `apps/compositor`, `apps/gateway` and `apps/clicker`.
 
 | Measure | Result |
 |---|---|

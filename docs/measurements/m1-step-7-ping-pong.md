@@ -5,10 +5,8 @@ baseline (`-march=armv8.2-a+fp16+dotprod+rcpc+crypto -ffp-contract=off`)
 and `sv` writes the ID registers before a vCPU runs (cell/sys.h, the
 `SYS_ID_*` masks and values).
 
-Message round trip (docs/m1.md section 3): ping sends one byte, pong's
-`WAIT` completes, pong sends one byte back, ping's `WAIT` completes. Each
-side is two doorbells per round trip, and the scheduler switches cells
-twice; 1,000 round trips, timed by ping with `CNTVCT_EL0`.
+Ping timed 1,000 one-byte request/reply pairs with `CNTVCT_EL0`. Each side rang
+twice (send, then `WAIT`), with two scheduler switches per round trip.
 
 | Run | ns per round trip | ping exits | pong exits |
 |---|---|---|---|

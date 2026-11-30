@@ -1,10 +1,8 @@
 # 2026-11-06, M1 step 3, apps/hello on the Garden image
 
-The first cell on the Garden image: `sv` is `/init`, the kernel is ours.
-Same `apps/hello` and same cell-to-`sv` path as M0; only the host changed,
-from Ubuntu's kernel in the Lima VM to our kernel booted directly by
-Virtualization.framework. docs/m1.md acceptance 3 (from the shared
-repository) and 4 (from the initramfs alone).
+Compared M0's Ubuntu kernel in Lima with Garden's kernel booted directly by
+Virtualization.framework (`sv` as `/init`). Both used the same `apps/hello` and
+cell-to-supervisor path. Tested the shared repository and initramfs-only boot.
 
 | Item | Value |
 |---|---|
@@ -31,9 +29,7 @@ From the initramfs alone (`console=hvc0 -- /apps/hello.bin`, no share):
 | 2 | 32,637 | 32,637 ms for 1,000,000 | 33 | 1,001,033 | 32,673 ms |
 | 3 | 33,450 | 33,450 ms for 1,000,000 | 36 | 1,001,033 | 33,490 ms |
 
-`vzrun` start to exit 0 was 31.4 to 34.3 s wall, that is the run plus about
-0.1 s of boot and power-off. The synchronous number is the same as under
-Ubuntu in the Lima VM (33.2 to 33.7 µs in M0): the cost is the nested exit
-through Virtualization.framework, and the guest kernel we boot does not
-change it. The spread between the two tables is run-to-run noise on a
-shared machine, not the share.
+Runner start to exit 0 took 31.4 to 34.3 s, including about 0.1 s for boot and
+power-off. Synchronous timings matched M0's 33.2 to 33.7 µs under Lima. Nested
+exits dominated on both kernels. The two boot sources were within run-to-run
+variation on the shared Mac.

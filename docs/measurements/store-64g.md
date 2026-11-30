@@ -5,9 +5,8 @@ lifted (docs/store_plan.md 9; docs/measurements/store-limits.md, which
 booted images of 16 GiB only). Here it runs on the largest it takes and
 on a larger one.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework. The build is da8eb7d, the head that
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). The build is
+da8eb7d, the head that
 rsms/garden#183 merged; main has it as fa0f894. One build, no before:
 main before it refuses the size. Other sessions' VMs on the Mac
 throughout, and busier than for that entry: ten opens of a store of

@@ -9,9 +9,8 @@ tree holds. Nothing in `sv`, the cell runtime or a cell changed. The
 checks are main's 788 and three more, the blocks of
 `lang/test/tree_short/expect` that pin the new form.
 
-The Mac of the usual machine, Apple M5 Max, 18 CPUs, macOS 27.2, shared
-with other sessions, which ran builds of their own through the sitting:
-the load average of the last minute is given for each run. Nothing was
+[M5 Max host](README.md#november-2026-mac-setups), 18 CPUs. Other builds ran
+throughout. Each run lists its one-minute load average. Nothing was
 booted, so there is no kernel of ours, no guest and no nesting in these
 numbers: every one is a process on macOS, whose pages are 16 KiB.
 Homebrew LLVM 23.1.5 is the cell compiler, GNU make 4.4.1, and

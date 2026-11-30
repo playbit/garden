@@ -7,11 +7,9 @@ running cell changed. Two places on the way of a message and of a cell's
 end did: every message that leaves an endpoint's queue for a completion
 queue now calls `sv_queue_left`, which returns at once unless an exit is
 owed and the endpoint is init's; and the thread that ends a cell's last
-turn looks at one more field before it makes the slot free. The usual
-machine (docs/measurements/README.md): Mac17,7, Apple M5 Max, macOS
-27.2; the Garden image, Linux 7.3.3, 4 KiB host pages, 4 CPUs and
-2,048 MiB, nested under Virtualization.framework; every boot with
-`incognito=1`. Before: `main` at 737b874. After: this change on it. One
+turn looks at one more field before it makes the slot free.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Before: `main` at 737b874. After: this change on it. One
 build of the images, read from the share and the same bytes for both,
 and an initramfs for each `sv`, booted turn and turn about in one
 sitting, so a row's two columns differ by `sv` and nothing else. The

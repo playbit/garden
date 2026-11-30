@@ -2,8 +2,10 @@
 
 `garden mcp`, the Model Context Protocol over stdio (docs/m6.md 7 and
 9): the subcommands as tools, sent over one connection the server holds
-to each instance. The usual machine, headless, `apps/compositor` and
-`apps/gateway` booted through the server, the rest loaded over the port.
+to each instance.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), headless. The
+server booted the compositor and gateway and loaded the remaining cells over
+the port.
 A tool's round trip is from the client's request line to its response
 line, measured by a Python client over the two pipes, the server's JSON
 and the client's parsing included; "as a process" is the subcommand run

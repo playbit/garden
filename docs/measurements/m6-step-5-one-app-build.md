@@ -1,15 +1,11 @@
 # 2026-11-09, M6 step 5, the one-app build
 
-`./build.sh apps/<name>.c` (or `.g`) builds that image through the full
-build's own compile and link steps and nothing else, and `garden_build`
-runs it for an agent (AGENTS.md 4, docs/m6.md 7). The usual machine
-(Apple M5 Max, macOS 27.2), the Mac shared with other sessions' builds;
-the kernel built. A build from a shell is timed around the process by a
-Python loop, five runs; through the server from the request line to the
-response line. `garden load` reads the image from `_build/apps/` on the
-Mac (tools/garden/port.swift, `load`) and a boot on the share does the
-same, so the one-app build is all a load or a reboot needs; only the
-shipped form without a share reads the initramfs.
+[M5 Max host](README.md#november-2026-mac-setups), shared with other builds,
+kernel already built. Timed five shell runs around the
+`./build.sh apps/<name>.c` (or `.g`) process in Python. For `garden_build`,
+timed request line to response line. Both built one app through the full
+build's compile and link steps. Loads and share-backed reboots read
+`_build/apps/`; the packaged boot reads the initramfs.
 
 | Measure | Result |
 |---|---|
@@ -26,16 +22,10 @@ shipped form without a share reads the initramfs.
 | acceptance 7 with the build in it, offscreen and incognito | `garden_boot` up in 386 ms, the pong in 200 µs; `garden_build` of `apps/clicker.c` 226 ms; `garden_load` of its image as a client: DONE in 5.0 ms, its first frame 9.7 ms after; `garden_cells` the three cells in 0.8 ms; `garden_halt` in 111 ms |
 | headless runs | `apps/clicker` from the one-app build, then the script: frame 200 `dc8f576116b3719d`, 14 pointer and 2 key messages, on: 16; `apps/hello` 30,522 ns per sync round trip, 32 ns per batched op (nothing in `sv` or the cell runtime changed) |
 
-Landed on the branch after the listing and the exit, as 41e8eb8, with
-the four files' conflicts resolved by hand (both texts kept): the
-one-app build of `apps/counter.c` 144 to 148 ms and of `apps/hello.g`
-232 to 236 ms from a shell, three runs each; `garden_build` of
-`apps/tally.c` through the server 150 ms, then on an instance of its
-own `garden_boot` up in 299 ms, `garden_load` of that image as a client
-with its first frame 9.7 ms after, `garden_halt` in 106 ms; the server's
-instructions name `garden_apps`, the language and `garden_build` in
-that order. Headless runs: `apps/hello` 31,217 ns per sync round trip,
-33 ns per batched op; `apps/clicker`'s script frame 200
-`dc8f576116b3719d`; `apps/rects` `a595d1d4f6dd2afa`; `apps/typer`'s 32
-keys and "Hello Garden"; `apps/fault` its record; `garden test`'s three
-refusals and a pong in 66 µs.
+At 41e8eb8, three shell runs each took 144 to 148 ms for `apps/counter.c` and
+232 to 236 ms for `apps/hello.g`. Through the server, `garden_build` took 150
+ms for `apps/tally.c`. On a dedicated instance, boot took 299 ms, first frame
+followed load by 9.7 ms, and halt took 106 ms. Headless checks gave 31,217 ns
+per sync round trip and 33 ns per batched op in `apps/hello`, Clicker frame 200
+`dc8f576116b3719d`, Rects `a595d1d4f6dd2afa`, Typer's 32 keys and “Hello
+Garden”, a fault record, three expected refusals and a pong in 66 µs.

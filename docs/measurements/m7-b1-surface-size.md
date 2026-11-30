@@ -7,10 +7,10 @@ and the client configures the surface anew. The ring's thread looks at
 one more flag each time it finds its queue empty, which every round trip
 of docs/measurements/gpu-ring-end.md passes.
 
-The usual machine, macOS 27.2, the MacBook's built-in display at 120 Hz,
-the only display online; Dawn at chromium/7895 with
-deps/dawn/metal-display-link.patch, on Metal; every boot on a clone of
-the store; the Mac's load average 1.5 to 2.9. Nothing in `sv` changed
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), built-in 120 Hz
+display only. Metal, Dawn chromium/7895 with
+`deps/dawn/metal-display-link.patch`, cloned store per boot. Load average
+1.5–2.9. Nothing in `sv` changed
 and nothing here is on the cell-to-`sv` path.
 
 ## The ring's round trip

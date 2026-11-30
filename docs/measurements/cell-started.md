@@ -7,9 +7,8 @@ a spawned cell's Cell handle when it starts and when it ends
 start, nothing on the ring's path of an op, and nothing at a spawn but
 that exit and an event to the holder.
 
-The boots were on the usual machine (README.md): the Garden image, Linux
-7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework. They ran main at fa0f894 against this change
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). They ran main
+at fa0f894 against this change
 on it, turn and turn about, each from its own initramfs with no share
 (an image of one does not run under the other's `sv`, whose boot magic
 differs), on a clone of the store image. Other sessions' VMs ran on the

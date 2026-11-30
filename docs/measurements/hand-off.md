@@ -3,10 +3,10 @@
 docs/m3.md 2, "The hand-off": when a doorbell ends with its cell parked in
 `WAIT` and made exactly one other cell runnable, the thread that served
 it runs that cell's vCPU in place of waking its thread. No change in
-`cell/sys.h` or the cell runtime. Mac17,7, Apple M5 Max, macOS 27.2
-(26B123); the Garden image, Linux 7.3.3, 4 KiB host pages, 4 CPUs and
-2,048 MiB, nested under Virtualization.framework; every boot with
-`incognito=1`. Before: `main` at 512580a, the send and its `WAIT` in one
+`cell/sys.h` or the cell runtime.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), macOS build
+26B123, `incognito=1`. Before: `main` at 512580a, the send and its `WAIT` in
+one
 doorbell merged. After: this change on it. One checkout and one set of
 app images, booted turn and turn about on the initramfs of either `sv`,
 so the two columns of a row differ by `sv` alone. Three boots a side;

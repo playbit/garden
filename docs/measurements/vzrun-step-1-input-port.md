@@ -2,7 +2,8 @@
 
 The Mac's keyboard and pointer as records on a port of a virtio console
 device, written by `vzrun`'s own view over the framework's, in place of
-the USB devices of M5 step 1 (docs/vzrun.md 2). The usual machine.
+the USB devices of M5 step 1 (docs/vzrun.md 2).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups).
 
 | Measure | Result |
 |---|---|

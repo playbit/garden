@@ -1,50 +1,12 @@
 # K2: the tree, for diff and merge
 
-Status: K2 built, every acceptance criterion of section 7 met. It is the
-K2 of docs/kv.md 7. The normative design is
-docs/project.md section 5 (structure comes on top of spaces) and
-docs/concurrency.md 5.1 (structured objects merge by record, clocks on
-the records). The precedent is Playbit's kvdb
-(`~/playbit/archipelago/playbit/kvdb`: README, `src/tree.rs`,
-`src/encoding.rs`, `src/clock.rs`), whose design this mirrors and whose
-code and bytes it does not share. Section 9 lists the decisions.
-
-## Goal
-
-A root of a store can be a **tree**: the same ordered map, every entry
-carrying a clock and a hash, and above the entries a Merkle tree whose
-shape is a function of the entries alone. So two roots with the same
-entries are byte-identical and have one root hash; two roots that differ
-are compared in work proportional to the difference, not their size; and
-a fork merges back into its parent by record, the last writer winning by
-clock. Clocks are hybrid logical clocks over a wall clock `sv` gives
-through the ring. K3 runs the same comparison over a wire between two
-Gardens; K2 runs it between two roots of one store, in memory.
-
-Observable: `_build/kvttest` passes under the sanitizers; `tests/kvt`
-builds the same entries in two orders in two roots and gets one hash,
-forks, edits both sides, merges both ways and gets one hash again;
-`tests/kvtbench` says what the tree costs over the map.
-
-## Scope
-
-- **A layer over K1's map.** `lib/kvt.c` uses `lib/kv.h` and nothing
-  below it: the pages, transactions, roots, forks and compaction are K1's,
-  unchanged. kvdb keeps its tree the same way, as entries of a plain
-  ordered store under a level byte (decision 1).
-- **One leaf layout**, the full hash in every entry (decision 2).
-- **Keyed SHA-256**, on the instructions every cell has (decision 3).
-- **Hybrid logical clocks** of 64 bits, one per transaction (decision 4).
-- **The tree is re-chunked after every operation** (decision 5).
-- **Tombstones.** A deletion is an entry that says so, with its clock.
-- **Diff as an iterator, merge as last-writer-wins by clock** (decision 7).
-- **`SYS_OP_TIME`**, the wall clock through the ring (decision 9), kept
-  right by a time source (docs/time.md).
-- **Out:** K3's transport and protocol; replica-local entries, whose key
-  byte is reserved; compacting tombstones away ("forget"); any resolver
-  but last-writer-wins, since the diff iterator is the hook for an app's
-  own; the language surface; the inspector reading trees; a tree over a
-  root that already has entries.
+A tree root adds a clock and keyed SHA-256 to each map entry and builds a
+Merkle tree determined by those entries. Equal trees have the same root
+hash regardless of insertion order. Diff skips equal subtrees. Merge
+compares hybrid logical clocks, including on deletion tombstones. The
+diff iterator also supports a caller's own resolver. Tombstone collection
+requires knowledge of replicas that could still return an old value.
+[Tree format](store.md#the-tree) · [Clock](time.md) · [Model tests](../lib/test/kvt_test.c)
 
 ## 1) The model
 
@@ -242,6 +204,10 @@ entries of the store; the levels by `KVT_LEVELS_MAX`. The code is one
 function over a window, so a bulk build, which re-chunks a whole level,
 and an incremental update agree by construction, as kvdb's do.
 
+A new lowest key changes which node uses the anchor. When the window
+starts at the first node, include one more head to cover the old first
+node's new parent. A failure during re-chunking aborts the transaction.
+
 ### 3.2 What it costs
 
 A put is one leaf hash, the leaf's `kv_put`, and per level two or three
@@ -368,33 +334,6 @@ sequenceDiagram
 6. `lib/kvt.c` allocates nothing, every table in it is static, every loop
    is bounded by a constant or the entries of a level, no function
    recurses, and the same source runs in the cell and on the Mac.
-
-## 8) Order of work
-
-The steps it was built in, which docs/measurements/ names by number.
-
-1. docs/store.md's section; `SYS_OP_TIME` in `cell/sys.h` and `sv`,
-   `cell_time()`; `kv_put2` and its test. The model test puts half its
-   values through `kv_put2`, split anywhere.
-2. `lib/kvt.h` and `lib/kvt.c`: the encoding, the clock, `kvt_init`,
-   `kvt_begin_write`, `kvt_put`, `kvt_del`, the re-chunk, `kvt_get`, the
-   cursors, `kvt_root_hash`, `kvt_commit`, `kvt_verify`;
-   `lib/test/kvt_test.c` with the model, the rebuild comparison and
-   insertion-order independence; the `Makefile`. When a key smaller than
-   every other is written, the node that was the level's first changes
-   parent, from the anchor to a node of its own; so a window of section
-   3.1 that starts at the level's first node reaches one head further,
-   and the start settles on the first node when the change is before it.
-   A write that fails inside the re-chunk aborts the transaction, since
-   the tree would be wrong half way; `kvt_put_clocked` is the merge's and
-   the rebuild's way in.
-3. `kvt_diff_begin`, `kvt_diff_next`, `kvt_merge`; the convergence tests.
-   The merge takes the walk's state from its caller. The test edits a
-   fork and root 0 apart, on odd and even milliseconds so that no clock
-   ties, and checks the diff both ways and against an identical tree and
-   an empty one.
-4. `tests/kvt`, `tests/kvtbench`, the measurements, AGENTS.md section 4.
-   The diff counts the nodes it visits, for the bench.
 
 ## 9) Decisions
 

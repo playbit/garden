@@ -1,15 +1,10 @@
 # 2026-11-09, main's K5 merged into the M6 step 5 branch
 
-Main's 7dfa4db (K5: page revisions, store format version 2) merged into
-the branch; only docs/measurements.md overlapped. The worktree's
-`_build/store.img` and the named instances' stores were format version
-1, which `sv` now refuses at open as docs/store.md says, naming the way
-out; deleted, and `build.sh` made a fresh image. Found on the way: the
-line that says a named instance's store was made, carried from main's
-`garden boot` into port.swift's `boot`, wrote to stdout, which is the
-server's channel, and a `garden_boot` of a new named instance through
-the server broke the client's stream; the path is in the boot's result
-now and the subcommand says it. The usual machine.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). M6 step 5 with
+K5 at 7dfa4db. The old store tested format version 1 refusal. Other runs used
+fresh version 2 images from `build.sh`. For a new named instance, the server
+returned the store path in the boot result so diagnostics could not interrupt
+its stdout protocol.
 
 | Measure | Result |
 |---|---|

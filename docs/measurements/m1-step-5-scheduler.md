@@ -1,9 +1,8 @@
 # 2026-11-06, M1 step 5, two cells and the scheduler
 
-Same machine and image as M1 step 3, plus `CONFIG_POSIX_TIMERS` for the
-timeslice timer. One host thread, round robin, 10 ms timer ticks when
-two or more cells run (docs/m1.md 2.4). Each tick that lands during
-`KVM_RUN` is one more vCPU exit for the running cell.
+[M1 step 3 setup](m1-step-3-hello.md) plus `CONFIG_POSIX_TIMERS`. One host
+thread scheduled cells round robin with 10 ms ticks when at least two cells
+ran. A tick during `KVM_RUN` added one vCPU exit.
 
 | Run | Result |
 |---|---|

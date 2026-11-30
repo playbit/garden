@@ -8,9 +8,8 @@ says what the table costs at each size, and has the starts with the
 table grown once at startup (sv/main.c, `descriptors_table`; docs/m6.md
 5, "How many cells").
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Other sessions'
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Other sessions'
 VMs on the Mac throughout, the load average 2.5 to 4 in the first
 sitting and 4 to 15 in the second. Two sittings,
 because main moved between them. The first on main at 4cf7823, where a

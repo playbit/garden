@@ -1,11 +1,9 @@
 # 2026-11-10, M7 A1: Dawn in vzrun
 
-docs/m7.md 2: `vzrun` links Dawn, a package of static libraries that
-`deps/dawn/build.sh` builds apart and `make` fetches. The numbers are
-the spike's (S2, branch `m7-s2-dawn-vzrun`, its commit message the full
-write-up) and this change's, which agree. Apple M5 Max (Mac17,7), macOS
-27.2, Apple clang 21.0.0, cmake 4.3.1, ninja 1.13.2; Dawn at
-chromium/7895. Nothing here is on the cell-to-`sv` path.
+[M5 Max host](README.md#november-2026-mac-setups). Static Dawn libraries at
+chromium/7895, built by `deps/dawn/build.sh` and linked into `vzrun`. Apple
+clang 21.0.0, cmake 4.3.1, ninja 1.13.2. These values agreed with the S2
+prototype (`m7-s2-dawn-vzrun`).
 
 | Measure | |
 |---|---|

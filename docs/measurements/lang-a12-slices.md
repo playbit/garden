@@ -1,10 +1,7 @@
 # 2026-11-16, lang A12: a str argument, and a copy of records that hold slices
 
-The usual machine (docs/measurements/README.md): Apple M5 Max, macOS
-27.2, the Garden image with Linux 7.3.3, 4 KiB host pages, under
-Virtualization.framework with nested virtualization, 4 CPUs and
-2,048 MiB, the memory display, each run on a clone of the store
-(`incognito=1`).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
+`incognito=1`.
 
 A12 (docs/lang_plan.md) brings `slice T`, 16 bytes, and `str`, which is
 `slice byte`: a local or a parameter is a borrow that copies nothing,

@@ -10,9 +10,9 @@ When the process backend used `/proc/self/pagemap` for sparse page
 discovery, the commits recorded 15,872 and 31 pages. The cold read failed
 in block zero. With `tools/el0/ramfs.c` linked into that backend, the two
 commits recorded 16,384 and 32 pages and all 8,388,608 words matched.
-Both runs used ramfs-aware cleanup of recycled units. Apple M5 Max,
-macOS 27.2, Garden Linux 7.3.3, four CPUs, 10,240 MiB and 4 KiB Linux
-pages. KVM nested under Virtualization.framework for the cold read.
+Both runs used ramfs-aware cleanup of recycled units.
+[Garden VM on the M5 Max](README.md#november-2026-mac-setups), 10,240 MiB guest
+RAM. KVM nested under Virtualization.framework for the cold read.
 
 `tools/el0/check-ramfs.sh` exercises these storage hooks in a fresh Garden
 Linux boot. A child with its own address space writes the first and last

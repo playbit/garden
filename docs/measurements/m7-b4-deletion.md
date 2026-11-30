@@ -6,8 +6,8 @@ gone. Nothing of it is on the cell-to-`sv` path; this is the check that
 the kernel's new configuration left `tests/hello` where it was, and what
 the deletion took off the images.
 
-The usual machine, the Garden image nested under Virtualization.framework,
-4 KiB pages, Linux 7.3.3. On 2026-11-13, the two kernels booted turn and turn about,
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups). On 2026-11-13,
+the two kernels booted turn and turn about,
 three rounds, under the same `sv`, initramfs and `vzrun`, the change's:
 `tests/hello` alone, without a window, `incognito=1`. The Mac's load
 average fell from 5.4 to 2.5 over the six runs, which is the drift down

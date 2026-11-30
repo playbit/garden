@@ -6,10 +6,10 @@ at its peak, and the time two linked Gardens take to meet. The source
 cell is `apps/source.c`, lang's graph and compiler on the cell's default
 store, reached through the agent port and the gateway (cell/source.h).
 
-The usual machine (docs/measurements/README.md); the Garden image on
-main with a cell's RAM of 1 GiB (docs/measurements/cell-ram-1g.md) and
-the frame fields of docs/measurements/lang-frame-fields.md; every boot
-`offscreen=1 incognito=1`, a fresh store each time. The Mac shared, the
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), main with
+[1 GiB cell RAM](cell-ram-1g.md) and
+[compiler frame fields](lang-frame-fields.md). Each boot used
+`offscreen=1 incognito=1` and a fresh store. The Mac shared, the
 load average 2.5 to 3.7. `src/` was 52 files and 225,154 bytes, 808
 definitions and 31 programs.
 

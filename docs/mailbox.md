@@ -1,51 +1,12 @@
 # Mailbox Channels and SPAWN
 
-Status: built, the B2 step of [docs/lang_plan.md](lang_plan.md). The
-design it serves is [docs/lang.md](lang.md) section 4: one kind of
-channel everywhere, Go's semantics with values copied, two single-owner
-handles per channel, closed by the count of holders, and `spawn`
-starting a cell from the same binary. This note says what `sv`'s Channel
-is, how a send completes, how a cell receives, how a capability moves,
-what `SPAWN` makes, and every number. A7 built the language's side on it
-(section 9).
-
-Tier A (AGENTS.md 2.6) and high blast radius: `cell/sys.h`, `sv/cap.c`,
-`sv/cell.c` and `cell/hcall.c` decide what a cell may send, receive and
-hold.
-
-## Goal
-
-A channel in the language is a queue with any number of holders on each
-side, each holder's handle a right to send or to receive, closed when a
-side's last holder is gone, and an unbuffered `send` and a `select` on
-a send need to know when a value was taken. `sv`'s Channel is the same
-thing: a direction of a Channel is one queue, `sv` counts the
-capabilities with SEND and with RECV on each endpoint, a send can be
-pending until a receiver has its message, a cell can ask for the next
-message instead of having every message pushed at it, a capability in a
-message moves out of the sender's table, and a cell can start another
-cell of its binary with a first message.
-
-## Scope
-
-- **The Channel's shape, the ops, the event, the boot info** in
-  `cell/sys.h`; for the Channel, this note supersedes `docs/m1.md` 2.2.
-- **`sv`:** the counts, the queue's completion rule, the takers and their
-  credits, the move of a capability, the Cell object, `SPAWN`, the cascade
-  of closes and stops.
-- **The C runtime and the generated runtime** (section 9); `tests/ping`,
-  `tests/pong`, `tests/channel`, `tests/readonly` and `tests/spawn` as its
-  tests (section 11).
-- **The scene ring's tail** is in the compositor's frame message (section
-  5), so that no Memory object has two writers.
-- **Out:** the language's `spawn`, `select` on an `sv` endpoint and typed
-  messages with capability fields, which A7 built on this ABI (section
-  9); `move` on a send; a ROOM event for a sender that wants to know
-  when a full queue has room (with the app that needs it); a close op;
-a spawned cell's choice
-  of heap (it shares its binary's, as a second cell of the binary does);
-  what a spawned entry may touch, which is the language's (A8);
-  the Pi.
+Each direction of a Channel has a queue. SEND and RECV capabilities in
+tables and messages determine when it closes. Unbuffered sends complete
+when the receiver takes the message. A receiver can use standing delivery
+or pull credits. Messages can carry moved or loaned capabilities. Spawn
+starts a child with a first grant and returns a Cell handle.
+[Ring ABI](../cell/sys.h) · [Moves and loans](#5-handle-rights-moves-and-loans) ·
+[Start, spawn and ownership](#6-spawn-and-the-cell-object)
 
 ## 1) The model
 
@@ -522,7 +483,7 @@ sequenceDiagram
   since a cell starting a cell of its own binary is the language's
   `spawn`, not the agent's `START`. Result = a handle to a new Cell object
   with WRITE, or `SYS_E_FULL` with no free slot or object, or when the
-  host refuses the cell a thread, its RAM or a VM, the handles then
+  host cannot start its task or supply its thread or RAM, the handles then
   still in the caller's table (docs/m6.md 5), `SYS_E_BUSY`
   when the replicator writes the selected heap or store (docs/kvr.md 2,
   as `CELL_START` refuses), `SYS_E_INVALID`
@@ -882,31 +843,6 @@ docs/measurements/lang-b2-mailbox.md:
 8. **`make`** green with `-Werror`, the lang tests and the store's
    model tests passing; `AGENTS.md` 4 lists `tests/spawn` and
    `tests/channel`.
-
-## 12) Order of work
-
-The steps it was built in.
-
-1. **The numbers before.** Section 10.
-2. **`cell/sys.h`:** the ops, flags, kinds, error, the event and
-   boot-info layouts, `SYS_MSG_CAPS`, `SYS_SENDS_PENDING_MAX`, the
-   protocol comment.
-3. **`sv/cap.h`, `sv/cap.c`, `sv/cell.c`, `sv/main.c`, `sv/inspect.c`:**
-   the counts and the close rule; the move and `CAP_CLONE`; depth,
-   pending sends, TAKEN and NOW; `MSG_RECV`, credits and round robin;
-   the binary objects, `SPAWN`, the Cell object and its drop.
-4. **`cell/hcall.c`, `cell/cell.h`, `cell/scene.c`, `cell/scene.h`** and
-   every app for the signatures and `caps[0]`; the ring's tail into the
-   frame message; the compositor on a READ ring.
-5. **`lang/crt.c`, `lang/cmsg.c`, `tests.clicker`:** the layout, the
-   clone in `sendraw`, the tail from the frame; the clicker against the
-   C clicker.
-6. **The apps:** `tests/ping`, `tests/pong`, `tests/channel`,
-   `tests/readonly`, `tests/spawn`; `tests/kv`, `tests/board`, `tests/space`
-   on `CAP_CLONE`; `tests/wait` checked.
-7. **The docs:** docs/measurements/lang-b2-mailbox.md; lang.md 2, 4 and
-   8; lang_plan.md B2's "Done"; docs/m4.md 3's ring paragraph pointing
-   here; AGENTS.md 4.
 
 ## 13) Decisions
 

@@ -1,13 +1,13 @@
 # 2026-11-14, M7, what a fullscreen window's lost ticks are: macOS drawing over it, the run's first frames and a lone late frame
 
-docs/m7.md 6 and 9 (B1's open items): which of a hand's actions costs
-a fullscreen window its ticks, and whether the ticks lost with nobody
-at the Mac can be had back. docs/measurements/m7-fullscreen-hand.md
-measured how many were lost, and not why. This entry changes nothing.
+docs/m7.md 6 and 9 (B1's open items): which of a hand's actions costs a
+fullscreen window its ticks, and whether the ticks lost with nobody at the Mac
+can be had back. docs/measurements/m7-fullscreen-hand.md measured how many were
+lost, and not why.
 
-The usual machine, macOS 27.2, the MacBook's built-in display at
-120 Hz the only one, on main at ec5ffdb with a trace in `vzrun` that
-is not committed. The trace has a time for each refresh the window's
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), built-in 120 Hz
+display only. Instrumented `vzrun` on main at ec5ffdb with an uncommitted
+trace. The trace has a time for each refresh the window's
 display link counts, each drawable asked of the layer and each handed
 over, each tick asked for and told on the GPU ring, each present, each
 frame's time on the glass (`presentedTime`), each pointer, scroll and

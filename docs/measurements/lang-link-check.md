@@ -1,10 +1,7 @@
 # 2026-11-13, lang: the check of a value's links, at commit, decode and send
 
-The usual machine (docs/measurements/README.md): Apple M5 Max, macOS
-27.2, the Garden image with Linux 7.3.3, 4 KiB host pages, under
-Virtualization.framework with nested virtualization, 4 CPUs and
-2,048 MiB, the memory display, each run on a clone of the store
-(`incognito=1`).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
+`incognito=1`.
 
 The check a message type's bytes get (lang/cmsg.c; docs/lang.md 3,
 "Messages are flat") walks every link of the value and finds the part of

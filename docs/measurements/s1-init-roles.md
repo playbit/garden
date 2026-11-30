@@ -5,10 +5,9 @@ holds every root capability and wires the compositor, the gateway, the
 replicator and their clients with ordinary ops (docs/source.md 8). The
 ring, the doorbell and the exit path are untouched; what changed on the
 cell-to-`sv` path is `CELL_START`, which reads a struct, and that a load
-through the gateway is now a request to init and its reply. Apple M5
-Max, macOS 27.2, the Garden image (Linux 7.3.3) under
-Virtualization.framework with nested virtualization, 4 KiB host pages,
-the memory display, every boot on a clone of the store (`incognito=1`).
+through the gateway is now a request to init and its reply.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
+`incognito=1`.
 Before: `main` at 5213f67, one boot of each recipe. After: this change,
 three boots where three numbers stand. The before and after boots were
 not interleaved.

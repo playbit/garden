@@ -1,16 +1,14 @@
 # 2026-11-09, 16 KiB pages: the host page, the storage page and the block
 
-An exploration of what "16 KiB blocks and pages" can mean and what each
-meaning costs, on the branch `claude/block-page-size-optimization-1958c8`
-(its write-up, docs/pages.md, is in that branch's history at 53e9c85 and
-not on main; the prototype is its commit 3e41fc7). Apple M5 Max, macOS
-27.2, `_build/vzrun` with nested virtualization, 4 vCPUs, 2 GiB; Linux
-7.3.3 from linux/garden.config, `thp_anon=2M:always`; a fresh sparse
-store image per column, the suite run in this order on it: `apps/hello`,
-`apps/bench` twice, `apps/counter` twice, `apps/kvbench`, `apps/board`
-twice, `apps/grow.g`, `apps/stack`, `apps/space` twice, `apps/race` with
-`apps/writer` then alone, `snapshot=0 apps/counter` twice, `apps/kvt`,
-`apps/memory`. Two values are the two runs. The columns:
+Compared 4 and 16 KiB Linux pages, with and without 16 KiB storage-page
+logging. Prototype 3e41fc7, design at 53e9c85.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `_build/vzrun`,
+`linux/garden.config` and `thp_anon=2M:always`, with the page-size override
+below. Each column started with a fresh sparse store. Run order: `apps/hello`,
+`apps/bench` twice, `apps/counter` twice, `apps/kvbench`, `apps/board` twice,
+`apps/grow.g`, `apps/stack`, `apps/space` twice, `apps/race` with `apps/writer`
+then alone, `snapshot=0 apps/counter` twice, `apps/kvt`, `apps/memory`. Paired
+values are the two runs.
 
 - **4 KiB, today**: commit 6520185, unchanged.
 - **4 KiB, format**: store format version 2 (docs/store.md: a revision is

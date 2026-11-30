@@ -14,9 +14,8 @@ itself, the stacks' level-1 table. What the image's bytes cost a cell
 that waits was measured for the PR whole, with the table of its second
 step: docs/measurements/ram-end.md.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. Main at 9acc220
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+Main at 9acc220
 and this change on it. Only the images differ, so one `sv` ran both:
 main's images were copied aside before the change and booted from the
 copy, turn and turn about with this change's. Five rounds of the stack

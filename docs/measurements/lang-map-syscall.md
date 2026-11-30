@@ -7,10 +7,9 @@ every present, the tree object at every frame and a resource's object
 twice, each found in that table. After it, `map` asks `sv` every time,
 and the compositor maps each object once, where it arrives, and keeps the
 view with its handle in a record (docs/lang.md 2, "Binding and
-references", `in`). The usual machine (docs/measurements/README.md):
-Apple M5 Max, macOS 27.2, the Garden image (Linux 7.3.3, 4 KiB host
-pages) under Virtualization.framework with nested virtualization,
-4 CPUs and 2,048 MiB, the memory display, every boot `incognito=1`.
+references", `in`).
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
+`incognito=1`.
 `tests/hello` in the same sitting: 29,635 ns per synchronous round trip,
 32 ns per batched op. Load averages 4.3 to 4.8 throughout.
 

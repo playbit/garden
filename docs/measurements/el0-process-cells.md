@@ -8,8 +8,8 @@ about 62–64 µs in both.
 
 ## Ten pairs of boots
 
-Apple M5 Max (Mac17,7), macOS 27.2, Garden Linux 7.3.3, 4 KiB guest Linux
-pages, four CPUs and 10,240 MiB under Virtualization.framework. Both
+[Garden VM on the M5 Max](README.md#november-2026-mac-setups), 10,240 MiB guest
+RAM. Both
 images were built on [PR 248 at fb35bc41](https://github.com/rsms/garden/commit/fb35bc41c83c27a18496d893f9628e2f6b50e51a).
 KVM cells ran at guest EL1 under nested virtualization. Process cells
 ran at EL0 in that same Linux VM. Both had the same userspace supervisor

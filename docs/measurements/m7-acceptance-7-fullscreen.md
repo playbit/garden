@@ -12,8 +12,8 @@ those findings: `tests.gpugradient` drawing 60 frames, half a second at
 stream takes the surface (rsms/garden#201 at 6ef2180), and no menu bar
 or Dock over a fullscreen window (rsms/garden#204).
 
-The usual machine, macOS 27.2, the MacBook's built-in display at
-120 Hz the only one, on main at b84ad30 with those three merged in.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), main at b84ad30
+with all three changes. Only the built-in 120 Hz display was connected.
 Every run is `./run.sh incognito=1 display=1 fullscreen=1 gpu=0
 _build/apps/gpu.bin _build/tests/gpugradient.g.bin`, the surface 3024
 by 1898 pixels. The Mac's load average was 3.4 to 3.8 from other

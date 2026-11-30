@@ -1,18 +1,13 @@
 # 2026-11-12, the store's plan, one block read from the drive as 1 to 512 reads, and a flush by its steps
 
-Two measurements for version 3 of the store (docs/store_plan.md), of the
-store as it is: what it costs to read a block's 512 pages when they lie
-in 1, 8, 64 and 512 places, which bounds how scattered version 3 may
-leave a block, and what the steps of a flush take, which says what a
-smaller table can save.
+Measured reads of a block's 512 pages distributed across 1, 8, 64 and 512
+locations, and the separate phases of a flush. These bound the costs of
+scattering pages and resizing the table in store version 3.
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework, the disk in the `.full` synchronization mode;
-main at 8fe3260 with a patch that is not in the tree and timed what is
-below (the PR has it); every boot with `incognito=1`, on a clone of a
-store that was never written, three boots of each. Three other sessions
-worked on the Mac throughout. A range is over the three boots.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), disk
+synchronization `.full`. Instrumented main at 8fe3260 with temporary timers.
+Three `incognito=1` boots per variant, each cloning an unwritten store. Ranges
+cover the three boots. Three other sessions were active on the Mac.
 
 ## One block's 512 pages
 

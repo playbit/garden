@@ -1,8 +1,8 @@
 # 2026-11-07, M4 step 3, what the Mac window shows
 
 A report of about 30 frames a second in the window, against the 60 the
-cell measures. Three measurements, the usual machine, the screen a 120
-Hz one.
+cell measures. [Nested KVM on the M5 Max](README.md#november-2026-mac-setups),
+120 Hz screen.
 
 `apps/deadline`: the cell presents 120 frames at each of nine delays
 after the previous vblank, and counts how many were shown at the next

@@ -1,8 +1,6 @@
 # 2026-11-29, B1 store writer check, hello and starts through init
 
-Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB Mac pages. Garden's
-Linux 7.3.3 host uses 4 KiB pages. Virtualization.framework ran four
-CPUs and 2,048 MiB with nesting disabled. The Mac was shared.
+[EL0 on the M5 Max](README.md#november-2026-mac-setups). The Mac was shared.
 
 Each row gives three boots of main at `c5786796` and three with the
 writer check by object. The images alternated before, after for each

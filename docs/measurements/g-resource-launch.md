@@ -1,9 +1,8 @@
 # 2026-11-30, G resource launch, tests/hello
 
-Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages. Garden ran Linux
-7.3.3 with 4 KiB pages under Virtualization.framework with four CPUs,
-2,048 MiB, EL0 cells and nesting disabled. Three pairs of cold incognito
-boots alternated main’s supervisor at `f7333059` with the merged supervisor
+[EL0 on the M5 Max](README.md#november-2026-mac-setups).
+Three cold incognito boot pairs alternated main’s supervisor at `f7333059`
+with the merged supervisor
 (SHA-256 `818113155bf10c04e8ccb1c5f8039f0f15dad290601801f0fcf268d129b0abf3`).
 The initramfs files differed only in the supervisor they contained. All six
 boots used the same kernel, runner, hello binary, boot line and store template.

@@ -1,30 +1,22 @@
 # 2026-11-12, a cell's RAM on small pages: what a cell costs, what the small pages cost, and the alternatives
 
-A cell that waits cost 6.4 MiB of the host's memory, three 2 MiB huge
-pages for a few hundred KiB touched (docs/measurements/cells-table.md).
-Two changes: the runtime no longer zeroes `.bss` (cell/start.S), and in
-every slot after the first eight the two ends of a cell's RAM are on the
-host's small pages (sv/cell.c, `CELL_RAM_SMALL_HEAD`; docs/m6.md 5, "What
-a cell costs"). This entry has what a cell costs under each variant that
-was tried, what small pages cost in time, why the first eight slots keep
-huge pages, and the alternatives: 16 KiB, and a layout that keeps huge
-pages.
+A waiting cell occupied 6.4 MiB, including three 2 MiB huge pages for a few
+hundred KiB touched. Compared variants that skip zeroing `.bss` and use small
+host pages at both ends of RAM after the first eight slots
+(`CELL_RAM_SMALL_HEAD`). [Baseline](cells-table.md).
 
-The usual machine (Mac17,7, Apple M5 Max, macOS 27.2); the Garden image,
-Linux 7.3.3, 4 KiB host pages, 4 CPUs, 2,048 MiB, nested under
-Virtualization.framework; every boot with `incognito=1`. One day, four
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`.
+One day, four
 sittings; the load average was 2.3 to 3.6 through the two comparisons of
 builds and up to 6.8 through the prototypes, other sessions' VMs among
 it. A before and an after were booted turn and turn about.
 
 ## What a cell costs
 
-As docs/measurements/cells-table.md measured it: three trees of
-`apps/cells` with `cells=280`, and the kernel's count of free memory
-(sysinfo(2), `freeram`) printed by `sv` at every 25th spawn, by code
-that is not in the tree. A cell is the difference between the 25th spawn
-and the 275th, over 250. The variants but the last were a switch in
-that temporary code and a second set of images.
+Three `apps/cells` trees, `cells=280`. Temporary instrumentation read the
+kernel's `sysinfo(2).freeram` every 25th spawn. Per-cell cost is the decrease
+between the 25th and 275th spawns divided by 250. All but the last variant used
+a temporary switch and a second image set.
 
 | A cell's RAM | `.bss` zeroed by the cell | A cell that waits, MiB |
 |---|---|---|
@@ -64,10 +56,8 @@ after them.
 
 ## How many cells
 
-Measured twice: on this change alone, where `sv` still decided a limit
-from the memory at startup, and merged with the change that has `sv` ask
-the machine's memory at each start instead
-(docs/measurements/memory-room.md).
+Capacity was measured with the original startup limit and with
+[per-start admission](memory-room.md).
 
 Alone, with `SV_CELL_RAM` at 1 MiB in that limit: (2,002 - 1,696) / 1 =
 306 cells where it was 43. Three trees of `apps/cells` reached it, 306
@@ -92,21 +82,15 @@ image in it; and 7 MiB as before in the first eight slots
 | `apps/swell`, four trees | 272 and the four roots | 67 to 69 cells a tree, the SPAWN after them refused for the memory; the roots 26 to 34 MiB into their 48, 120 MiB between them, at the kernel's panic |
 | `apps/swell`, one tree | 127 | ended at its share; the root touched its 48 MiB and the run ended |
 
-What an ended cell leaves, merged, by code that is not in the tree: what
-`sv` counts as the memory's room (sv/room.c, `room_now`) printed at
-every hundredth spawn of eight trees and at the end of the run, two
-boots. The room fell by 0.53 MiB a cell over the 900 from the 25th spawn
-to the 925th, the same cost by `MemAvailable` as by `freeram` above. At
-the end, every cell ended and its RAM given back, the room was 1,283 and
-1,290 MiB where it was 1,793 at the start and 1,247 and 1,239 with some
-930 cells live: 36 and 51 MiB more than with them live, and 0.5 MiB
-still taken for each of the 975 slots the run used, less the 27 MiB a
-run of 20 cells leaves taken. An ended cell's slot keeps its part of the table,
-its thread and its last VM until the next start into it
-(docs/measurements/memory-room.md has 0.6 to 0.7 MiB for that when a
-cell cost 6.4), and that is nearly all a cell that waits costs now. What
-one end gave back read as 0 or 248 KiB, the kernel's counters moving in
-batches, and is no number.
+Temporary `room_now` instrumentation sampled eight trees every hundredth spawn
+and at shutdown, two boots. From spawn 25 to 925 (900 cells), `MemAvailable`
+fell 0.53 MiB per cell, matching `freeram`. Room started at 1,793 MiB, reached
+1,247 and 1,239 MiB with about 930 cells live, and ended at 1,283 and 1,290
+MiB. Exiting recovered 36 and 51 MiB. After subtracting the 27 MiB retained by
+a 20-cell run, each of the 975 used slots retained about 0.5 MiB in its table,
+thread and last VM. [Earlier measurements](memory-room.md) found 0.6 to 0.7 MiB
+retained when a live cell cost 6.4 MiB. Batched kernel counters reported 0 or
+248 KiB per exit, too coarse to measure individual frees.
 
 Cells that wait no longer fill a machine `sv` starts on: a line holds
 eight images, a tree 123 cells, and 984 of them are 0.55 GiB. So the
@@ -165,19 +149,12 @@ page:
 | a write to a page read before; a read and then a write; the first page of another data stack | 15,371 to 15,891 ticks: 640 to 662 us, 2.5 us a page |
 | the same, the 256 pages on a huge page | 5,145 to 5,573 ticks: 0.85 us for 4 KiB |
 
-A read of a page nothing wrote maps the kernel's zero page, read-only.
-The write that follows replaces it with a page of the cell's own, for
-which KVM takes the old entry out of the stage-2 table and invalidates;
-and after that every page of the cell costs a fault again at its next
-touch, 2.5 us, which the outer hypervisor answers alone: it seems to
-drop all it holds for the cell's stage 2. A data stack's first touch is
-such a write, the walker reading the stack's level-2 table in `.bss`
-before the handler writes it. `.bss` zeroed by the cell had every page
-written first; nothing zeroes it now, so a page of it that is read
-before it is written costs the cell this once, in proportion to the
-pages it uses. Not seen with huge pages before this change, where
-`.bss` was written at the start. Read from what the timings show, not
-from the outer hypervisor.
+Reading untouched memory maps a read-only zero page. The first write replaces
+it and invalidates its stage-2 entry. Afterward, touching each previously used
+page again cost 2.5 us, suggesting the outer hypervisor invalidated the cell's
+whole stage-2 mapping. That inference comes from timings. A stack page-in can
+trigger it when the walker reads the level-2 table in `.bss` before the handler
+writes there. The earlier huge-page build wrote all of `.bss` at startup.
 
 ## Why the first eight slots keep huge pages
 
@@ -198,15 +175,11 @@ mean moves by 8 ms from boot to boot of one build; six loads of
 | what is built, the client in slot 8 beside five other clients | 38 to 59, a boot's mean 42.0, 41.6 and 58.5 | 14.3 to 24.9, mean 17.8 |
 | before, the same eighth slot and five clients | 46 to 51, a boot's mean 48.3 and 49.2 | 15.0 to 16.5, mean 15.9 |
 
-With small pages under every cell a loaded program's first frame came
-10 to 25 ms later: the compositor, the gateway and init each take a
-fault a page for what a load has them touch, beside the client's own.
-Leaving `.bss` alone costs nothing here. So the slots a line may boot,
-the first eight, keep the host's policy, and since a start takes the
-lowest free slot they hold the system's cells and the first programs.
-A client there starts as it did. One in a later slot pays its own
-faults, about 2 ms by `apps.clicker`; `apps/rects` does not resolve
-that against the boots' spread.
+Small pages in every slot delayed first frame by 10 to 25 ms as the compositor,
+gateway, init and client faulted pages. Skipping `.bss` zeroing had no
+measurable effect here. The first eight slots retain the host page policy and
+are allocated first. `apps.clicker` in a later slot paid about 2 ms for its own
+faults. The spread for `apps/rects` obscured the difference.
 
 The build before against what is built, three boots a side, the tests in
 a line's slots but `apps/cells`' leaves:
@@ -227,7 +200,7 @@ In a line's slot a start into a slot used before is 1.4 ms where it was
 
 ## 16 KiB
 
-Three ways to it, none of them taken.
+The following alternatives were evaluated separately from the shipped layout.
 
 - **Multi-size huge pages.** `thp_anon=16K:always` backs anonymous
   memory with 16 KiB folios (Documentation/admin-guide/mm/transhuge.rst,
@@ -257,16 +230,13 @@ Three ways to it, none of them taken.
 
 ## A layout that keeps huge pages
 
-What a waiting cell touches could lie in one huge page: the native
-stack, the completion queue, the boot info and the ring beside the
-image, which is a change to the guest memory map in cell/sys.h. Not
-built. From the variants above: with `.bss` not zeroed a cell is two
-huge pages, 4.4 MiB, and with the last block's part moved it would be
-one, 2.0 MiB and the 0.4 beside the RAM, 2.4, as the first block small
-and one huge page after it is 2.5. No first touch slower, and a start
-one fault where it is two. Four and a half times a cell on small pages,
-and a program that takes a page for a data stack is in the second block
-again unless the pool moves too.
+An unbuilt layout would put the native stack, completion queue, boot info and
+ring beside the image in `cell/sys.h`. With `.bss` untouched, two huge pages
+cost 4.4 MiB. Moving the last block's contents projects one 2.0 MiB page plus
+0.4 MiB overhead (2.4 MiB total), consistent with 2.5 MiB measured for a small
+first block and one huge page. That is four and a half times the small-page
+cost and one start fault instead of two. Using a data stack would still touch a
+second block unless its pool also moved.
 
 ## Not measured
 

@@ -3,10 +3,9 @@
 `driver_async_probe=virtio-pci` on the kernel's line, which `run.sh` and
 `garden boot` now write: the kernel probes the virtio devices at once
 where it probed them one after another. Nothing on the ring, the doorbell
-or the exit path changed. Apple M5 Max, macOS 27.2, the Garden image
-(Linux 7.3.3) nested under Virtualization.framework, 4 KiB host pages,
-every boot on a clone of the store, other sessions at work on the
-machine.
+or the exit path changed.
+[Nested KVM on the M5 Max](README.md#november-2026-mac-setups), cloned store
+per boot, shared Mac.
 
 Where the boot went. The kernel's log of one boot with four devices (the
 store, the share, the entropy device, one console device), from each

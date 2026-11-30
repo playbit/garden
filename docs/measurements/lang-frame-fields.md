@@ -5,8 +5,8 @@ The tree's check (docs/lang.md 2, "The tree's check"; lang/run.c,
 fast-forward and merge of the source graph runs before it may move a
 ref (docs/source.md 6). On main at aa75dad, `src/` of 803 definitions
 and 30 programs, it took 5.7 s at `-O2`. Nothing in `sv` or the
-cell runtime changed. The usual machine, shared with other sessions,
-its one-minute load average 7.6 to 10.7 through the sitting.
+cell runtime changed. [M5 Max host](README.md#november-2026-mac-setups),
+shared. One-minute load average 7.6–10.7.
 
 **Where it went.** Step 3, a root of its own from a fresh
 `check_begin` of the whole tree for each definition no program reached,
