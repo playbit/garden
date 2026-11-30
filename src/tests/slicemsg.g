@@ -35,7 +35,7 @@ fn worker inbox rchan Packet, reply wchan Packet, routes rchan Route = {
   } else panic "missing first packet"
   var bad = encode next
   bad[16] = 255
-  if let p = decode Packet bad then panic "accepted bad offset"
+  if let _ = decode Packet bad then panic "accepted bad offset"
   try sendraw reply bad None
   try send reply next
   let full = try recv inbox
@@ -63,17 +63,17 @@ fn main = {
   let local = try recv inbox
   let borrow = local.text
   select { send sendq Packet { label = "two", text = "another long string" } => { } }
-  let idle, other = channel Small
+  let _, other = channel Small
   select {
     recv inbox v => second v
-    recv other v => panic "unexpected packet"
+    recv other _ => panic "unexpected packet"
   }
   first local
   checktext borrow "the first long string"
   try send sendq p
   let reply, results = channel Packet 4
   let route, routes = channel Route 1
-  let child = try spawn worker inbox reply routes
+  let _ = try spawn worker inbox reply routes
   try send sendq Packet { label = "two", text = "another long string" }
   let saved = try recv results
   let next = try recv results
@@ -92,12 +92,12 @@ fn main = {
   try send route Route { note = Small { text = "return the full packet" }, reply = response }
   drop route
   let back = try recv answer
-  if let stray = recv results then panic "unexpected reply after worker exit"
+  if let _ = recv results then panic "unexpected reply after worker exit"
   assert back.text.len == 3952 && back.text[3951] == 231
   var excess = buffer byte
   for b in wire { push excess b }
   push excess 0
   excess[24] = excess[24] + 1
-  if let x = decode Packet excess then panic "accepted 4001 bytes"
+  if let _ = decode Packet excess then panic "accepted 4001 bytes"
   print "slicemsg: 4000 bytes round-tripped, 4001 rejected\n"
 }

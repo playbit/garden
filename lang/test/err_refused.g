@@ -11,7 +11,7 @@
 -- be discarded, nor only tested when it holds a handle and lies nowhere:
 -- a call's result (p), a field of one (q), an element of one (r). Nothing
 -- would drop the capability; if let binds it.
-fn f = { let m = memcreate 4096; let bytes = try map m; }
+fn f = { let m = memcreate 4096; let _ = try map m; }
 fn g = { let m = try memcreate 4096; let bytes = map m; bytes[0] = 1; }
 fn h = { memcreate 4096; }
 fn k = { let m = try memcreate 4096; map m; }

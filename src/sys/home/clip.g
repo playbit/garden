@@ -50,7 +50,7 @@ fn copied ok bool = {
 
 fn pump out ref std.clipboard.Link = {
   if offer != 0 && (!signin.pasting || wantpaste) then {
-    let released = std.clipboard.emit out std.clipboard.Head { op = std.clipboard.RELEASE, offer = offer } ""
+    let _ = std.clipboard.emit out std.clipboard.Head { op = std.clipboard.RELEASE, offer = offer } ""
     offer = 0
   }
   if copyhash then {
@@ -82,7 +82,7 @@ fn reply out ref std.clipboard.Link, packet str = {
   }
   if !signin.pasting || h.request != pasteid then {
     if h.op == clipboard.BEGIN then {
-      let released = clipboard.emit out clipboard.Head { op = clipboard.RELEASE, offer = h.offer } ""
+      let _ = clipboard.emit out clipboard.Head { op = clipboard.RELEASE, offer = h.offer } ""
     }
     return
   }
@@ -101,7 +101,7 @@ fn reply out ref std.clipboard.Link, packet str = {
   } else if h.item == item && h.format == format && h.op == clipboard.END_DATA then {
     if composer != 0 then {
       if composer == std.ui.focus && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current && requested.caret == draft.caret && requested.anchor == draft.anchor && data.same requested.text[0..requested.len] draft.text[0..draft.len] then {
-        let added = std.ui.latin.insert (ref draft) received
+        let _ = std.ui.latin.insert (ref draft) received
       }
     } else if signin.dialog && !signin.pending && signin.name.len == 0 then {
       if signin.second then signin.insert (ref signin.key) received true else signin.insert (ref signin.email) received false

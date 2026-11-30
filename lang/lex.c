@@ -134,6 +134,7 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
         case '}': return T_RBRACE;
         case '[': return T_LBRACKET;
         case ']': return T_RBRACKET;
+        case '_': return is_word(next) ? 0 : T_BLANK;
         case '#': return T_HASH;
         case ',': return T_COMMA;
         case ';': return T_SEMI;
@@ -218,6 +219,7 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
 static int ends_line(uint8_t k) {
     switch (k) {
         case T_ERROR:
+        case T_BLANK:
         case T_LOWER:
         case T_USE:      /* also an identifier in stored definitions predating the keyword */
         case T_UPPER:

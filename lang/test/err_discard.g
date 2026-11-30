@@ -8,4 +8,4 @@
 fn f ch wchan int = { let v = 1; send ch v; }
 fn g ch rchan int = { recv ch; }
 fn h x int = { x == 1; }
-fn k = { let tx, rx = channel int; clone tx; }
+fn k = { let tx, _ = channel int; clone tx; }

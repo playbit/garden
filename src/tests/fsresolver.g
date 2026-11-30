@@ -128,7 +128,7 @@ fn invariants tree view sys.fs.resolver.Row = {
     for entry in tree {
       var i = resolver.rowof tree entry.file
       var found = false
-      for hop in 0..tree.len {
+      for _ in 0..tree.len {
         if i < 0 then break
         if !tree[i].active then {
           found = resolver.equal tree[i].fields.body.bytes r.fields.body.bytes

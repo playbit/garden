@@ -16,7 +16,7 @@ fn insert pool ref buffer Node, key int = {
     return
   }
 }
-fn count pool view Node -> int = { var n = 0; for node in pool { n = n + 1 }; n }
+fn count pool view Node -> int = { var n = 0; for _ in pool { n = n + 1 }; n }
 fn main = {
   var pool = buffer Node
   insert pool 5

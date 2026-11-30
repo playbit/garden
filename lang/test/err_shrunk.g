@@ -1,11 +1,11 @@
 -- expect: E022 f:4 Shrunk xs under r
--- expect: E022 g:3 Shrunk xs under r
--- expect: E022 h:3 Shrunk m under bytes
+-- expect: E022 g:3 Shrunk xs under _
+-- expect: E022 h:3 Shrunk m under _
 -- expect: E022 m1:3 Shrunk xs under r
--- expect: E022 p:3 Shrunk m under bytes
--- expect: E022 u:3 Shrunk m under bytes
--- expect: E022 w:3 Shrunk o under bytes
--- expect: E022 x:3 Shrunk b.m under bytes
+-- expect: E022 p:3 Shrunk m under _
+-- expect: E022 u:3 Shrunk m under _
+-- expect: E022 w:3 Shrunk o under _
+-- expect: E022 x:3 Shrunk b.m under _
 -- expect: E022 y:4 Shrunk r under bytes
 -- expect: E022 z:2 Shrunk p under bytes
 -- expect: E022 fr:4 Shrunk r.m under bytes
@@ -54,19 +54,19 @@
 -- (ir).
 type Item = rec id int, w float
 fn f = { var xs = buffer Item; push xs Item { 1, 0 }; let r = ref xs[0]; trim xs; r.w = 2; }
-fn g = { var xs = buffer Item; let r = push xs Item { 1, 0 }; trim xs; }
-fn h = { let m = try memcreate 4096; let bytes = try map m; drop m; }
+fn g = { var xs = buffer Item; let _ = push xs Item { 1, 0 }; trim xs; }
+fn h = { let m = try memcreate 4096; let _ = try map m; drop m; }
 fn k = { var xs = buffer Item; { let r = push xs Item { 1, 0 }; r.w = 1; }; trim xs; }
 fn m1 = { var xs = buffer Item; let r = push xs Item { 1, 0 }; xs = buffer Item; r.w = 2; }
-fn p tx wchan cap Memory = { let m = try memcreate 4096; let bytes = try map m; try send tx m; }
+fn p tx wchan cap Memory = { let m = try memcreate 4096; let _ = try map m; try send tx m; }
 fn q ch cap Channel = { let m = try memcreate 4096; let bytes = try map m; try sendraw ch bytes (Some m); }
-fn r tx wchan int, text view byte -> wchan int = { let v = text; let other = tx; other; }
+fn r tx wchan int, text view byte -> wchan int = { let _ = text; let other = tx; other; }
 fn s -> cap Memory = { let m = try memcreate 4096; let bytes = try map m; store bytes 0 1; m; }
 type Both = rec m cap Memory, n int
 fn t -> Both = { let m = try memcreate 4096; let bytes = try map m; store bytes 0 1; Both { m, 1 }; }
-fn u = { var m = try memcreate 4096; let bytes = try map m; m = try memcreate 8192; }
-fn w = { var o = memcreate 4096; let bytes = try map (try o); o = memcreate 8192; }
-fn x = { var b = Both { try memcreate 4096, 1 }; let bytes = try map b.m; b.m = try memcreate 8192; }
+fn u = { var m = try memcreate 4096; let _ = try map m; m = try memcreate 8192; }
+fn w = { var o = memcreate 4096; let _ = try map (try o); o = memcreate 8192; }
+fn x = { var b = Both { try memcreate 4096, 1 }; let _ = try map b.m; b.m = try memcreate 8192; }
 fn y = { var m = try memcreate 4096; let r = ref m; let bytes = try map m; r = try memcreate 8192; store bytes 0 (u32 1); }
 fn z p ref Both = { let bytes = try map p.m; p = Both { try memcreate 8192, 2 }; store bytes 0 (u32 1); }
 fn fr = { var b = Both { try memcreate 4096, 1 }; let r = ref b; let bytes = try map b.m; r.m = try memcreate 8192; store bytes 0 (u32 1); }
@@ -79,14 +79,14 @@ type Two = enum Carry r ref Item, m cap Memory | Zero
 fn mc = { var xs = buffer Item; push xs Item { 1, 0 }; let h = Carry { ref xs[0], try memcreate 4096 }; match h { Carry r m => { drop m; trim xs; r.w = 1; }; Zero => {}; }; }
 type RH = rec r ref Item, c wchan int
 type K = rec x opt RH
-fn mv -> float = { var keep = K {}; var b = buffer Item; push b Item { 1, 0 }; let tx, rx = channel int; let w = RH { ref b[0], tx }; keep.x = Some w; trim b; if let k = keep.x then k.r.w else 0; }
+fn mv -> float = { var keep = K {}; var b = buffer Item; push b Item { 1, 0 }; let tx, _ = channel int; let w = RH { ref b[0], tx }; keep.x = Some w; trim b; if let k = keep.x then k.r.w else 0; }
 fn use2 a ref Item, t RH, k int = {}
 fn shr p ref buffer Item -> int = { trim p; 1; }
-fn mw = { var b = buffer Item; push b Item { 1, 0 }; let tx, rx = channel int; let h = RH { ref b[0], tx }; use2 h.r h (shr b); }
+fn mw = { var b = buffer Item; push b Item { 1, 0 }; let tx, _ = channel int; let h = RH { ref b[0], tx }; use2 h.r h (shr b); }
 fn take h RH = {}
-fn mx -> float = { var b = buffer Item; push b Item { 1, 0 }; let tx, rx = channel int; let h = RH { ref b[0], tx }; let r = h.r; take h; b = buffer Item; r.w; }
+fn mx -> float = { var b = buffer Item; push b Item { 1, 0 }; let tx, _ = channel int; let h = RH { ref b[0], tx }; let r = h.r; take h; b = buffer Item; r.w; }
 fn pr x ref Item -> ref Item, int = x, 1
-fn tu = { var xs = buffer Item; push xs Item { 1, 0 }; let r, k = pr (ref xs[0]); trim xs; r.w = 2; }
+fn tu = { var xs = buffer Item; push xs Item { 1, 0 }; let r, _ = pr (ref xs[0]); trim xs; r.w = 2; }
 fn ij c bool = { var xs = buffer Item; var ys = buffer Item; push ys Item { 1, 0 }; let s = (if c then xs else ys)[0..1]; trim ys; s[0].w = 2; }
 fn im c bool = { var m1 = try memcreate 4096; var m2 = try memcreate 4096; let v = try map (if c then m1 else m2); m2 = try memcreate 4096; store v 0 (u32 1); }
 fn mkv -> buffer Item = { var v = buffer Item; push v Item { 1, 0 }; v; }

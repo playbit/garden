@@ -35,7 +35,7 @@ fn walk -> int = {
 fn main = {
   print "chain: read back " chain.entries.len " entries of " chain.boots " boots, " (walk ()) " walked back by their links\n"
   chain.boots = chain.boots + 1
-  for i in 0..100000 {
+  for _ in 0..100000 {
     let n = chain.entries.len
     let e = push chain.entries Entry { chain.boots, n, None }
     if n > 0 then e.prev = ref chain.entries[n - 1]

@@ -126,7 +126,7 @@ fn createrenderpipeline g ref Gpu, device Device, desc RenderPipelineDescriptor,
   var n = 0
   for b in buffers { n = n + int b.attributecount }
   if n != attributes.len then fail "createrenderpipeline: buffers whose attributes are not the attributes given"
-  let hasdepth = if let d = desc.depth then u32 1 else 0
+  let hasdepth = if let _ = desc.depth then u32 1 else 0
   room (184 + 72 * int hasdepth + pad8 vertexentry.len + 24 * buffers.len + 24 * attributes.len + pad8 fragmententry.len + 48 * targets.len)
   let start = len
   let h = newid g ObjRenderPipeline

@@ -65,11 +65,11 @@ fn n p RR, x ref Item = { var c = p; c.inner.r = x; }
 fn o p RR, x ref Item = { { var c = p; c.inner.r = x; }; }
 fn pu x ref Item = { var rs = buffer R; let w = VR { ref rs }; push w.v R { x }; }
 fn q = { var rs = buffer R; var zs = buffer Item; push zs Item { 0, 0 }; push rs R { ref zs[0] }; let w = VR { ref rs }; var ys = buffer Item; push ys Item { 1, 0 }; let s = w.v[0..1]; s[0].r = ref ys[0]; }
-fn s = { var x = Both { try memcreate 4096, 1 }; var w = RB2 { ref x, Both { try memcreate 4096, 3 } }; var r = ref w.own; r = w.b; }
+fn s = { var x = Both { try memcreate 4096, 1 }; var w = RB2 { ref x, Both { try memcreate 4096, 3 } }; var r = ref w.own; r = w.b; print r.n; }
 fn mp = { var x = Both { try memcreate 4096, 1 }; let v = try map (RB { ref x }).b.m; reset (ref x); store v 0 (u32 1); }
-fn t = { var x = Both { try memcreate 4096, 1 }; var w = RB2 { ref x, Both { try memcreate 4096, 3 } }; w.b.n = 5; let k = w.b.n; reset w.own; }
+fn t = { var x = Both { try memcreate 4096, 1 }; var w = RB2 { ref x, Both { try memcreate 4096, 3 } }; w.b.n = 5; let _ = w.b.n; reset w.own; }
 fn u = { var zs = buffer Item; push zs Item { 0, 0 }; var w = R { ref zs[0] }; var ys = buffer Item; push ys Item { 1, 0 }; w.r = ref ys[0]; w.r.w = 2; }
 fn mq = { var x = Both { try memcreate 4096, 1 }; let e = One { ref x }; let v = try map (match e { One q => q; Zero => panic "z"; }).m; store v 0 (u32 1); }
 fn nb = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; reset (RB { ref x }).b; store v 0 (u32 1); }
-fn nm1 k E = { var x = Both { try memcreate 4096, 1 }; let h = RB { ref x }; let v = try map x.m; reset (match k { One q => h; Zero => h; }).b; store v 0 (u32 1); }
+fn nm1 k E = { var x = Both { try memcreate 4096, 1 }; let h = RB { ref x }; let v = try map x.m; reset (match k { One _ => h; Zero => h; }).b; store v 0 (u32 1); }
 fn main = {}

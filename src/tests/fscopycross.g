@@ -16,7 +16,7 @@ fn races left ref std.fs.Session, source std.fs.Result, right ref std.fs.Session
   use std.fs
   let pre = pending right dest "race" fs.EXCLUSIVE 11
   var packet = exportfile left source pre fs.EXCLUSIVE
-  let won = fsclient.save right "race" "winner" 12
+  fsclient.save right "race" "winner" 12
   let fail = fs.call right fs.Request { op = fs.COPY_IMPORT, file = pre.file, memory = packet.memory, count = packet.count, request = fsclient.id 11 }
   assert fail.status == fs.Occupied && (fs.recover right (fsclient.id 11)).status == fs.Missing
   fsclient.body right "race" "winner"
@@ -39,30 +39,26 @@ fn races left ref std.fs.Session, source std.fs.Result, right ref std.fs.Session
 }
 
 fn reparented left ref std.fs.Session, source std.fs.Result, right ref std.fs.Session, root std.fs.Result = {
-  let dir = fsclient.save right "base" "" 20
+  fsclient.save right "base" "" 20
   for i in 0..2 {
     use std.fs
     let holder = fsmoves.reader right "base"
     let request = u64 (21 + i * 3)
     let staged = pending right holder "child" 0 request
     var snapshot = exportfile left source staged 0
-    let set = fsaliases.metadata right "base" fs.EDIT_INFO (fsaliases.target root.info) (request + 1)
-    if i == 1 then {
-      let cleared = fsaliases.metadata right "base" fs.EDIT_INFO fs.Alias { None } (request + 2)
-    }
+    fsaliases.metadata right "base" fs.EDIT_INFO (fsaliases.target root.info) (request + 1)
+    if i == 1 then { fsaliases.metadata right "base" fs.EDIT_INFO fs.Alias { None } (request + 2) }
     let failed = fs.call right fs.Request { op = fs.COPY_IMPORT, file = staged.file, request = fsclient.id request, count = snapshot.count, memory = snapshot.memory }
     assert failed.status == fs.Conflict && (fs.recover right (fsclient.id request)).status == fs.Missing
     fsmoves.missing right "base/child"
-    if i == 0 then {
-      let cleared = fsaliases.metadata right "base" fs.EDIT_INFO fs.Alias { None } (request + 2)
-    }
+    if i == 0 then { fsaliases.metadata right "base" fs.EDIT_INFO fs.Alias { None } (request + 2) }
     fsnamespace.release right holder.file
   }
 }
 
 fn main = {
   use std.fs sys.fs.blobs
-  let tx, unused = endpoint fs.Attach
+  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var left = fsclient.connected (ref service)
   var right = fsnamespace.delegated (ref service) (-1)
@@ -73,10 +69,10 @@ fn main = {
   let other = fsclient.save (ref right) "dir/decoy" "unrelated" 1
   assert z.file == other.file
   let zref = fsmoves.reader (ref left) "album/z"
-  let twin = fscopy.cp (ref left) zref local "album/twin" fs.COPY_SHALLOW 2
+  fscopy.cp (ref left) zref local "album/twin" fs.COPY_SHALLOW 2
   fsnamespace.release (ref left) zref.file
   let link = fsaliases.metadata (ref left) "album/b" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target z) 3
-  let chain = fsaliases.metadata (ref left) "album/a" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target link) 4
+  fsaliases.metadata (ref left) "album/a" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target link) 4
   let pointer = fsaliases.metadata (ref right) "pointer" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target other) 2
   let handle = fsaliases.inspect (ref right) dest.file "pointer"
   let imported = fs.copybetween (ref right) handle (ref left) local "album/external" fs.COPY_SHALLOW (fsclient.id 5)

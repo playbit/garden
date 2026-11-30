@@ -9,5 +9,5 @@ fn f = 1
 fn f = 2
 type Shape = enum Dot | Dot
 type Item = rec a int, a int
-fn g = { let x = 1; let x = 2; }
+fn g = { let x = 1; let x = x + 1; }
 fn h a int, a int = 1

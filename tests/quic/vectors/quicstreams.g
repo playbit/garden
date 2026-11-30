@@ -72,7 +72,7 @@ fn flow = {
   assert std.quic.streams.open st == 0
   var data = arr 2048 byte
   for i in 0..data.len { data[i] = byte (i % 251) }
-  for i in 0..4 { assert std.quic.streams.write st 0 data == std.quic.Ok }
+  for _ in 0..4 { assert std.quic.streams.write st 0 data == std.quic.Ok }
   assert std.quic.streams.write st 0 "x" == std.quic.Again
   let first = std.quic.streams.next st
   assert st.sentbytes == 600 && st.slots[0].offered == 600
@@ -107,7 +107,7 @@ fn flow = {
   assert !control 4 0 55 10239
   assert control 5 0 81 0 && !std.quic.streams.needed st third
   assert std.quic.streams.finish st 0 == std.quic.StreamReset
-  let update = std.quic.streams.next st
+  std.quic.streams.next st
   let r = std.quic.streams.next st
   assert r[0] == 4 && std.quic.streams.needed st r
   std.quic.streams.release st 0

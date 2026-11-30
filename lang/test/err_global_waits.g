@@ -42,35 +42,35 @@ persist pxs buffer Item
 fn reads r ref Item -> float = r.w
 fn readv x view byte -> u32 = load u32 x 0
 fn copyi x Item -> float = x.w
-fn waits rx rchan int = { let x = try recv rx; }
-fn holds r ref Item, rx rchan int = { let x = try recv rx; r.w = 2; }
-fn each n int, f (fn int -> bool) = { let r = ref gxs[0]; for i in 0..n { let k = f i; }; r.w = 2; }
+fn waits rx rchan int = { let _ = try recv rx; }
+fn holds r ref Item, rx rchan int = { let _ = try recv rx; r.w = 2; }
+fn each n int, f (fn int -> bool) = { let r = ref gxs[0]; for i in 0..n { let _ = f i; }; r.w = 2; }
 fn cell = {}
-fn a rx rchan int = { let r = ref gxs[0]; let x = try recv rx; r.w = 2; }
+fn a rx rchan int = { let r = ref gxs[0]; let _ = try recv rx; r.w = 2; }
 fn b tx wchan int = { let r = ref gxs[0]; try send tx 1; r.w = 2; }
-fn c t task int = { let r = ref gxs[0]; let x = await t; r.w = 2; }
-fn d rx rchan int = { let r = ref gxs[0]; select { recv rx v => r.w = 2; }; }
-fn e rx rchan int = { let r = ref gxs[0]; for x in rx { r.w = 2; }; }
-fn f rx rchan int = { let v = try map gm; let x = try recv rx; store v 0 (u32 1); }
-fn g rx rchan int = { let s = gxs[0..1]; let x = try recv rx; s[0].w = 2; }
+fn c t task int = { let r = ref gxs[0]; let _ = await t; r.w = 2; }
+fn d rx rchan int = { let r = ref gxs[0]; select { recv rx _ => r.w = 2; }; }
+fn e rx rchan int = { let r = ref gxs[0]; for _ in rx { r.w = 2; }; }
+fn f rx rchan int = { let v = try map gm; let _ = try recv rx; store v 0 (u32 1); }
+fn g rx rchan int = { let s = gxs[0..1]; let _ = try recv rx; s[0].w = 2; }
 fn h rx rchan int = { let r = ref gxs[0]; waits rx; r.w = 2; }
 fn k rx rchan int = { holds gxs[0] rx; }
-fn m1 rx rchan int = { each 1 { i => let x = try recv rx; true; }; }
-fn n = { let t = go reads (gxs[0]); let x = await t; }
-fn p = { let t = go readv (try map gm); let x = await t; }
-fn q rx rchan int = { let r = ref pxs[0]; let x = try recv rx; r.w = 2; }
-fn r = { let x = ref gxs[0]; let c = spawn cell; x.w = 2; }
-fn s rx rchan int = { let x = try recv rx; let r = ref gxs[0]; r.w = 2; }
-fn t rx rchan int = { let r = ref gxs[0]; select { recv rx v => r.w = 2; default => r.w = 3; }; }
-fn u rx rchan int = { let r = ref gfix[0]; let x = try recv rx; r.w = 2; }
-fn v = { let t = go copyi gxs[0]; let x = await t; }
+fn m1 rx rchan int = { each 1 { _ => let _ = try recv rx; true; }; }
+fn n = { let t = go reads (gxs[0]); let _ = await t; }
+fn p = { let t = go readv (try map gm); let _ = await t; }
+fn q rx rchan int = { let r = ref pxs[0]; let _ = try recv rx; r.w = 2; }
+fn r = { let x = ref gxs[0]; let _ = spawn cell; x.w = 2; }
+fn s rx rchan int = { let _ = try recv rx; let r = ref gxs[0]; r.w = 2; }
+fn t rx rchan int = { let r = ref gxs[0]; select { recv rx _ => r.w = 2; default => r.w = 3; }; }
+fn u rx rchan int = { let r = ref gfix[0]; let _ = try recv rx; r.w = 2; }
+fn v = { let t = go copyi gxs[0]; let _ = await t; }
 fn usew r ref Item, x opt int = { r.w = 2; }
-fn each2 n int, f (fn int -> bool) = { for i in 0..n { let k = f i; }; }
+fn each2 n int, f (fn int -> bool) = { for i in 0..n { let _ = f i; }; }
 fn w rx rchan int = { usew gxs[0] (recv rx); }
-fn z rx rchan int = { let r = ref gxs[0]; each2 1 { i => let y = try recv rx; true; }; r.w = 2; }
+fn z rx rchan int = { let r = ref gxs[0]; each2 1 { _ => let _ = try recv rx; true; }; r.w = 2; }
 fn firstg -> ref Item = { push gxs Item { 1, 0 }; ref gxs[0]; }
 fn firstf -> ref Item = ref gfix[0]
-fn cr = { let t = go firstg (); let r = await t; }
-fn cf = { let t = go firstf (); let r = await t; }
+fn cr = { let t = go firstg (); let _ = await t; }
+fn cf = { let t = go firstf (); let _ = await t; }
 fn twor -> ref Item, int = { push gxs Item { 1, 0 }; ref gxs[0], 1; }
-fn tw rx rchan int = { let r, k = twor (); let x = try recv rx; r.w = 2; }
+fn tw rx rchan int = { let r, _ = twor (); let _ = try recv rx; r.w = 2; }

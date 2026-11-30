@@ -37,7 +37,7 @@ fn pin handle int, node int, generation int = {
   }
   let count = versions[h - 1].groups
   var ready = buffer resolver.Admission
-  for i in 0..count { push ready resolver.Ready }
+  for _ in 0..count { push ready resolver.Ready }
   var rows = buffer resolver.Row
   var heads = buffer resolver.Head
   var work = resolver.Work { }
@@ -193,7 +193,7 @@ fn check -> bool = {
   var heads = buffer resolver.Head
   var work = resolver.Work { }
   var ready = buffer resolver.Admission
-  for g in publication.groups { push ready resolver.Ready }
+  for _ in publication.groups { push ready resolver.Ready }
   if !resolver.snapshot 1 publication.groups publication.facts ready rows heads (ref work) then return false
   var seen = 0
   for n in 0..tree.nodes.len {

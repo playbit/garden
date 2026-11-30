@@ -5,7 +5,7 @@ persist user User
 
 fn main = {
   var name = buffer byte
-  for i in 0..1048432 { push name 65 }
+  for _ in 0..1048432 { push name 65 }
   user.name = name
   user.email = ""
   commit user

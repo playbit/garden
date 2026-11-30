@@ -10,7 +10,7 @@ fn main = {
   if initial.op == clipboard.DONE then {
     assert reply[clipboard.HEADER] == clipboard.GONE
     print "clipboard admission: connected\n"
-    let closed = recv client.clipboard.inbox
+    let _ = recv client.clipboard.inbox
     return
   }
   assert initial.op == clipboard.BEGIN

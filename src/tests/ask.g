@@ -15,7 +15,7 @@
 type Req = rec n int, reply wchan int
 
 fn main = {
-  let out, inbox = endpoint Req
+  let out, _ = endpoint Req
   for i in 1..4 {
     let reply, answer = channel int 1
     try send out Req { i, reply }

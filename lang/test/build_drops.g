@@ -30,6 +30,7 @@ fn main = {
   hs = buffer Holder
   var o = Some (clone tx)
   o = None
+  if o then panic "overwrite kept a handle"
   var r = Holder { 4, clone tx }
   r = Holder { 5, clone tx }
   r.h = clone tx

@@ -2,7 +2,7 @@
 
 fn run = {
   let out, boot = endpoint std.scene.host.Boot
-  let idle, unused = channel std.scene.Msg
+  let _, unused = channel std.scene.Msg
   drive boot out None unused
 }
 
@@ -22,7 +22,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
       host.home = 0
       host.seen = 1
       host.clients[0] = host.Client { used = true, cell = first.cell, gen = 1 }
-      for i in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
+      for _ in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
       caps.peers.txs[0] = Some (clone ui.replies)
       install caps.peers ui.font
       install caps.peers ui.icons
@@ -176,9 +176,9 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       if capturing then takepicture c g gpu.PictureTarget visible.id else if !window then gpu.display g (if k == 0 then b0 else b1)
       let t1 = ticks ()
       if capturing then pictured visible.id t0 t1 else {
-        if !window then { let presented = try displaypresent c.display k }
+        if !window then { try displaypresent c.display k }
         host.composited = host.composited + 1
-        if host.composited == 1 then { let sent = send c.ready host.Boot { } }
+        if host.composited == 1 then { let _ = send c.ready host.Boot { } }
         ready = false
         composite c t0 t1
         if window && host.composited == 1 then print "compositor: frame 1 presented " (host.us t1) " us after the cell's start\n"
@@ -334,7 +334,7 @@ fn turn c ref Caps = {
 -- main takes it from, the run queue being first in, first out (lang.md 4).
 fn yield = {
   let t = go nothing ()
-  let done = await t
+  let _ = await t
 }
 
 fn nothing -> int = 0

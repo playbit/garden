@@ -24,7 +24,7 @@ fn taken = { let u, v = if a > 0 then { note a, b; } else { note b, a; }; print 
 fn panics x int -> int, int = if x > 0 then { { panic "no"; }, 1; } else { 0, x; }
 fn main = {
   let p, q = two 1
-  let r, s = three p
+  let r, _ = three p
   commit a, b
   print "a = " a, b
   print "a = ", a + 1

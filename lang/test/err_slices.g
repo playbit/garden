@@ -18,7 +18,7 @@ fn hello = {
   var a = "hello"
   a[0] = 72
 }
-fn grab s str = { let r = ref s[0]; }
+fn grab s str = { let _ = ref s[0]; }
 fn bump b ref byte = { b = 1; }
 fn fill s str = { bump s[0]; }
 fn widen s str -> view byte = s

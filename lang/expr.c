@@ -265,7 +265,8 @@ static uint32_t check_literal(struct checker* ck, uint32_t n, uint32_t expected,
 
 /* ---- names, fields, indexes --------------------------------------------- */
 
-static uint32_t check_name(struct checker* ck, uint32_t n, uint32_t expected, struct place* pl) {
+static uint32_t check_name(
+    struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl) {
     uint32_t    tok = at(ck, n)->tok;
     int         len = tok_len(ck, tok);
     const char* text = tok_text(ck, tok);
@@ -316,6 +317,8 @@ static uint32_t check_name(struct checker* ck, uint32_t n, uint32_t expected, st
             check_error(ck, 15, "Escape", "%.*s is a function, not a value", len, text);
             return TY_ERR;
         }
+        if (!(flags & X_ASSIGN_TARGET) || ck->scope[root].kind != B_VAR)
+            ck->scope[root].unused_stmt = 0;
         pl->bind = root;
         pl->is_place = 1;
         pl->writable = ck->scope[root].kind == B_VAR || type_is_reference(ck, t);
@@ -946,7 +949,7 @@ static uint32_t check_let(struct checker* ck, uint32_t n) {
 static uint32_t check_assign(struct checker* ck, uint32_t n) {
     const struct node* e = at(ck, n);
     struct place       pl;
-    uint32_t           pt = check_expr(ck, e->a, 0, 0, &pl);
+    uint32_t           pt = check_expr(ck, e->a, 0, X_ASSIGN_TARGET, &pl);
     if (pt == TY_ERR) {
         check_expr(ck, e->b, 0, 0, NULL);
         return TY_UNIT;
@@ -965,6 +968,7 @@ static uint32_t check_assign(struct checker* ck, uint32_t n) {
         uint32_t           target = ck->types[bt].kind == TY_REF ? ck->types[bt].a : 0;
         struct place       vp;
         if (target != 0 && is_literal(ck, e->b)) {
+            ck->scope[pl.bind].unused_stmt = 0; /* write through the reference */
             uint32_t v = check_expr(ck, e->b, target, 0, &vp);
             if (!type_fits(ck, v, target, 0)) {
                 type_error(ck, target, v);
@@ -991,6 +995,7 @@ static uint32_t check_assign(struct checker* ck, uint32_t n) {
             }
             return TY_UNIT;
         }
+        ck->scope[pl.bind].unused_stmt = 0; /* write through the reference */
         if (target == 0) {
             type_error(ck, bt, v);
         } else if (!type_fits(ck, v, target, 0)) {
@@ -1586,7 +1591,7 @@ uint32_t check_expr(
         case N_DEC:   t = e->a != 0 ? check_unit(ck, n) : check_literal(ck, n, expected, 0); break;
         case N_STR:   t = type_new(ck, TY_SLICE, TY_BYTE, 0); break; /* a str (lang.md 3) */
         case N_BOOL:  t = TY_BOOL; break;
-        case N_NAME:  t = check_name(ck, n, expected, pl); break;
+        case N_NAME:  t = check_name(ck, n, expected, flags, pl); break;
         case N_MULTI: t = check_multi(ck, n, expected, flags); break;
         case N_FIELD: t = check_field(ck, n, pl); break;
         case N_INDEX: t = check_index(ck, n, pl); break;

@@ -6,7 +6,7 @@ fn main = {
   use std.scene.host std.scene sys.desktop
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
   host.clients[0] = host.Client { used = true, gen = 1 }
-  for i in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
+  for _ in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
   let group = scene.Node { id = 1, kind = scene.Group, w = 100, h = 100 }
   var deep = group
   deep.id = 2
@@ -70,7 +70,7 @@ fn main = {
   assert desktop.focus.slot < 0
   host.home = 0
   host.clients[1] = host.Client { used = true, gen = 3, presented = true, tail = 288 }
-  for i in 0..host.NODES { push host.nodes host.Node { n = group } }
+  for _ in 0..host.NODES { push host.nodes host.Node { n = group } }
   assert host.put 1 group "" 0 == scene.NoReason
   host.compose 4 0 0 false 2 false
   assert pending.rows.len == pending.drawn && pending.ack[1].owes && pending.ack[1].tail == 288

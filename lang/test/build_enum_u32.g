@@ -23,8 +23,8 @@ fn main = {
   assert (number last) == 3 && (u32 last) == 0xFFFFFFFF
   assert (number Rect) == 4 && (number Circle) == 2 && (number Dot) == 1
   store b 1 (u32 0x10064)
-  if let bad = decode Shape b[1..5] then panic "unknown tag"
-  if let bad = decode Shape b[1..2] then panic "short tag"
+  if let _ = decode Shape b[1..5] then panic "unknown tag"
+  if let _ = decode Shape b[1..2] then panic "short tag"
   assert Circle != Dot
   print "enum u32: ok\n"
   exit 0

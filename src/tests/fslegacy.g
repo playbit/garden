@@ -8,7 +8,7 @@ fn append generation int, bytes str = {
 -- A pinned body birth in the old v5 layout, published under scope.
 fn main = {
   use sys.fs.blobs sys.fs
-  let admin, boot = endpoint fs.Mount
+  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then {
     assert recordmount archive == 0

@@ -10,7 +10,7 @@
 -- UI and display can send simultaneously when a pointer crosses into Home
 -- while its next presentation is queued. Each drains its own inbox.
 fn main = {
-  let unused, boot = endpoint std.gateway.Boot
+  let _, boot = endpoint std.gateway.Boot
   select {
     recv boot m => {
       var first = m
@@ -43,7 +43,7 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let icons = ui.icons.asset ()
   let fontname = font.desc.hash
   let iconname = icons.desc.hash
-  let display = go sys.desktop.drive control ready (Some sys.desktop.Local { replies, font, icons }) commands
+  let _ = go sys.desktop.drive control ready (Some sys.desktop.Local { replies, font, icons }) commands
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) fontname iconname
   var w = ui.Window { out = out, inbox = inbox }
@@ -81,7 +81,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
       accountin = clone owner.inbox
     }
     let tx, rx = channel std.scene.Msg
-    let watch = go accountreplies accountin tx
+    let _ = go accountreplies accountin tx
     serve w (ref g) accountout rx (ref clipport)
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
@@ -102,7 +102,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
 -- so loss of the AP also releases a dialog waiting for its final receipt.
 fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
   for packet in inbox { if !send out packet then return }
-  let ended = send out (copy "")
+  let _ = send out (copy "")
 }
 
 -- The loop with a gateway: the requests that wait sent, then the window

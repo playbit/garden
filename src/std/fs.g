@@ -215,7 +215,7 @@ fn transfer readsession ref Session, source Result, writesession ref Session, pa
   if ready.status != Ok || ready.info.file != 0 then return ready
   var snapshot = call readsession Request { op = COPY_EXPORT, file = source.file, mode = mode, filesystem = source.info.filesystem, expected = ready.file }
   if snapshot.status != Ok then {
-    let released = close writesession ready.file DISCARD RequestId { }
+    close writesession ready.file DISCARD RequestId { }
     return Result { status = snapshot.status }
   }
   result (call writesession Request { op = COPY_IMPORT, file = ready.file, request = request, memory = snapshot.memory, count = snapshot.count })

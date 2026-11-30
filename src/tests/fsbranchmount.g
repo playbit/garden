@@ -5,7 +5,7 @@
 -- the opposite branch order, using the production archive reader.
 fn main = {
   use sys.fs
-  let admin, boot = endpoint fs.Mount
+  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then { assert recordmount archive == 0 } else panic "missing archive"
   fs.initialize m

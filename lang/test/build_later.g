@@ -7,4 +7,4 @@
 -- and persistent refusals are on the check tests that use them.
 global placed int align 8
 raw fn flush = asm "dsb ishst"
-fn main = { flush (); let r = at 0x7FFF0000 int; exit 0 }
+fn main = { flush (); let _ = at 0x7FFF0000 int; exit 0 }

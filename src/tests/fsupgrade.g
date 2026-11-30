@@ -1,7 +1,7 @@
 -- Open the mixed legacy prefix, then publish the first new-format edit.
 fn main = {
   use std.fs
-  let attach, unused = endpoint fs.Attach
+  let attach, _ = endpoint fs.Attach
   var root = fs.Root { attach }
   var s = fsclient.connected (ref root)
   var grant = fsnamespace.delegated (ref root) 314

@@ -46,8 +46,8 @@ fn main = {
     if again[i] != bytes[i] then panic "memory: the second mapping reads other bytes\n"
   }
   print "memory: the second mapping of the handle reads the same bytes\n"
-  if let x = memcreate 1048577 then panic "memory: memcreate took a size that is not whole pages\n"
-  if let x = memcreate 274877906944 then panic "memory: memcreate took more than its share holds\n"
+  if let _ = memcreate 1048577 then panic "memory: memcreate took a size that is not whole pages\n"
+  if let _ = memcreate 274877906944 then panic "memory: memcreate took more than its share holds\n"
   print "memory: memcreate refused a size that is not whole pages, and one past its share\n"
   let big = try memcreate 2162688
   let w = try map big
@@ -69,7 +69,7 @@ fn main = {
   while !refused {
     if maps > 4096 then panic "memory: map was never refused\n"
     let c = clone wide
-    if let window = map c then maps = maps + 1 else refused = true
+    if let _ = map c then maps = maps + 1 else refused = true
     drop c
   }
   print "memory: map refused after " maps " mappings of 128 MiB\n"

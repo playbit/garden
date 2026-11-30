@@ -3,9 +3,9 @@
 -- Linux refuses this destination because the socket has no SO_BROADCAST.
 fn main = {
   use std.quic.device
-  let bootout, boot = endpoint device.Grants
+  let _, boot = endpoint device.Grants
   var grants = try recv boot
-  let local, reader = channel arr byte
+  let local, _ = channel arr byte
   var bytes = arr 257 byte
   assert !randombytes local bytes[0..1]
   assert !randombytes grants.udp bytes

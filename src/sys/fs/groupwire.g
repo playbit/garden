@@ -75,7 +75,7 @@ fn unpack k std.fs.Digest, size int, c ref publication.Command, saved ref Saved,
   let n = deps * 24 + members * 8 + name
   if deps > publication.groups.len || count > tree.NODES || members > tree.NODES || name > 255 || n > size - HEADER then return fs.Damaged
   var prefix = buffer byte
-  for i in 0..n { push prefix 0 }
+  for _ in 0..n { push prefix 0 }
   let variable = archive.readexact k HEADER prefix size
   if variable != fs.Ok then return variable
   var prior = resolver.Stamp { }
@@ -107,7 +107,7 @@ fn unpack k std.fs.Digest, size int, c ref publication.Command, saved ref Saved,
   c.name = prefix[n - name..n]
   trim copies.rows
   var pos = HEADER + n
-  for i in 0..count {
+  for _ in 0..count {
     let result, extent = copywire.loadrow k pos size (c.parent == 0)
     if result != fs.Ok then return result
     pos = pos + extent

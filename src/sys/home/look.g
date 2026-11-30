@@ -237,7 +237,7 @@ fn base58 b str -> buffer 64 byte = {
     }
   }
   var t = buffer 64 byte
-  for i in 0..zeros { if t.len < 64 then push t 49 }
+  for _ in 0..zeros { if t.len < 64 then push t 49 }
   var k = n - 1
   while k >= 0 {
     if t.len < 64 then push t ALPHABET[int digits[k]]

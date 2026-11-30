@@ -52,11 +52,11 @@ fn either c bool, d bool -> int = usev (if c then {
   if d then t[0..1] else a[0..1]
 } else gfb[0..1])
 fn ifcopy c bool -> view Item = (if c then gfa else gfb)[0..1]
-fn armcopy o opt int -> view Item = (match o { Some x => gfa; None => gfb; })[0..1]
+fn armcopy o opt int -> view Item = (match o { Some _ => gfa; None => gfb; })[0..1]
 fn blockcopy -> view Item = { gfa; }[0..1]
 fn views o opt int, a view Item -> view Item = {
   var t = mkbuf 5
-  (match o { Some x => a; None => t[0..1]; })[0..1]
+  (match o { Some _ => a; None => t[0..1]; })[0..1]
 }
 fn elsecopy c bool -> int = usev (if c then gfb[0..1] else { var a = arr 4 Item; a[0].id = 5; a; })
 fn resliced c bool -> int = usev (if c then Hold { v = (mkarr ())[0..1], b = mkbuf 1 }.v[0..1] else gfb[0..1])
@@ -72,10 +72,10 @@ fn deeper c bool, d bool -> int = usev (if c then {
   a[0].id = 5
   if d then (mkbuf 1)[0..1] else a[0..1]
 } else gfb[0..1])
-fn selcopy r rchan int -> view Item = (select { recv r v => gfa; default => gfb; })[0..1]
+fn selcopy r rchan int -> view Item = (select { recv r _ => gfa; default => gfb; })[0..1]
 fn selviews r rchan int, a view Item -> view Item = {
   var t = mkbuf 5
-  (select { recv r v => a; default => t[0..1]; })[0..1]
+  (select { recv r _ => a; default => t[0..1]; })[0..1]
 }
 fn fine c bool -> int = {
   let x = usev (if c then {
@@ -84,7 +84,7 @@ fn fine c bool -> int = {
     t[k..k + 1]
   } else gfb[0..1]) + usev (if c then (mkbuf 4)[0..1] else gfb[0..1])
   let y = usev (if c then match (Both { v = (mkbuf 1)[0..1], b = mkbuf 2 }) {
-    Both v b => v
+    Both v _ => v
     Neither => gfa[0..1]
   } else gfa[0..1])
   x + y + usev (if c then (mkhv (mkbuf 1)[0..1] 7).r else gfa[0..1])

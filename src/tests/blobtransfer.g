@@ -17,10 +17,10 @@ fn call worker wchan blobworker.Request, op byte, id std.fs.Digest, stream opt s
 fn exchange q ref std.quic.Service, p ref sys.ap.Profile, worker wchan blobworker.Request, op byte, id std.fs.Digest -> sys.fs.blobs.Status = {
   use sys.fs.blobs
   let name = p.name[0..p.namesize]
-  let status, connected = std.quic.connect q p.ip p.port name "garden-blob/1" p.ca[0..p.casize]
+  let _, connected = std.quic.connect q p.ip p.port name "garden-blob/1" p.ca[0..p.casize]
   if let c = connected then {
     var conn = c
-    let opened, ready = std.quic.firststream conn
+    let _, ready = std.quic.firststream conn
     if let selected = ready then {
       var stream = selected
       if op != blobworker.FETCH && p.enrolled then {
@@ -63,14 +63,14 @@ fn retry q ref std.quic.Service, p ref sys.ap.Profile, worker wchan blobworker.R
 
 fn main = {
   use sys.fs sys.fs.uploads sys.ap
-  let back, input = endpoint ap.Boot
+  let _, input = endpoint ap.Boot
   var boot = try recv input
   let service = boot.service
   let setup = boot.profile
   var q = std.quic.Service { try service }
   let port = try setup
   let worker, requests = channel blobworker.Request
-  let archive = try spawn (prog blobworker.main) "archive" requests
+  let _ = try spawn (prog blobworker.main) "archive" requests
   var closed = false
   var carry = buffer 8000 byte
   let profile = try ap.portrecord (clone port) closed carry

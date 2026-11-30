@@ -78,7 +78,7 @@ fn point bytes str, out ref Point -> bool = {
   var inv = x25519.inverse v
   var ratio = x25519.multiply u inv
   var r = ratio
-  for i in 0..250 {
+  for _ in 0..250 {
     var r2 = x25519.multiply r r
     r = x25519.multiply r2 ratio
   }

@@ -18,23 +18,23 @@ fn peer rx rchan std.fs.Attach, domain std.fs.Digest, filesystem arr 16 byte, ep
   var m = fs.Mount { root = rx, copydomain = domain, filesystem = filesystem, epoch = epoch, first = first, last = last }
   m.filesystem[0] = m.filesystem[0] ^ 1
   m.epoch[0] = m.epoch[0] ^ 1
-  if first == 9460 then { for i in 0..fs.GENERATIONS { push fs.history fs.Saved { } } }
+  if first == 9460 then { for _ in 0..fs.GENERATIONS { push fs.history fs.Saved { } } }
   if first == 9461 then {
-    for i in 1..fs.tree.BINDINGS { push fs.tree.bindings fs.tree.Binding { } }
+    for _ in 1..fs.tree.BINDINGS { push fs.tree.bindings fs.tree.Binding { } }
   }
   fs.run m std.fs.Ok
 }
 
 fn main = {
-  let boot, rx = endpoint sys.fs.Mount
+  let _, rx = endpoint sys.fs.Mount
   var m = try recv rx
   let owned = m.archive
   let archive = try owned
   assert recordmount archive == 0
   let left, a = channel std.fs.Attach 1
   let right, b = channel std.fs.Attach 1
-  let other = try spawn peer b m.copydomain m.filesystem m.epoch m.first m.last
+  let _ = try spawn peer b m.copydomain m.filesystem m.epoch m.first m.last
   var local = sys.fs.Mount { root = a, copydomain = m.copydomain, filesystem = m.filesystem, epoch = m.epoch, first = m.first, last = m.last }
-  let forwarding = go route (clone m.root) left right
+  let _ = go route (clone m.root) left right
   sys.fs.run local std.fs.Ok
 }

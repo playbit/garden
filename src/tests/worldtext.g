@@ -69,7 +69,7 @@ global open bool
 global heading int
 
 fn main = {
-  let out, boot = endpoint Boot
+  let _, boot = endpoint Boot
   var dm = try recv boot
   assert dm.kind == u32 sys.BootDisplay
   if let d = dm.display then {
@@ -315,7 +315,7 @@ fn proof g ref std.wgpu.Gpu, r Room, owner ref Owner = {
   assert far.right - far.left < front.right - front.left && far.bottom - far.top < front.bottom - front.top
   assert oblique.right - oblique.left < front.right - front.left
   assert side.left < front.left && side.left - side.edge != front.left - front.edge
-  let n = try displaypresent owner.display 0
+  try displaypresent owner.display 0
   let first = try recv shown
   eye.opening = 0.52
   let half = read g r tex m d false buf b
@@ -345,10 +345,10 @@ fn proof g ref std.wgpu.Gpu, r Room, owner ref Owner = {
   assert covered && exposed && empty
   let count = int m.pitch * int m.h
   let hash = sha256 b[0..count]
-  let rev = read g r tex m d true buf b
+  read g r tex m d true buf b
   let reversed = sha256 b[0..count]
   for i in 0..32 { assert hash[i] == reversed[i] }
-  let last = try displaypresent owner.display 1
+  try displaypresent owner.display 1
   let second = try recv shown
   print "worldtext: depth in both draw orders, mask, occlusion and perspective passed in frames " first.frame " and " second.frame "\n"
 }

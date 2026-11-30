@@ -162,7 +162,7 @@ fn entry id int, f ref std.ui.Field, hint str, secret bool = {
   ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 7, along = ui.Center, color = look.WHITE, clip = true }
   if f.len == 0 then ui.text hint look.GREY else if secret then {
     var mask = buffer 256 byte
-    for i in 0..f.len { push mask 42 }
+    for _ in 0..f.len { push mask 42 }
     ui.text mask look.BLACK
   } else ui.text f.text[0..f.len] look.BLACK
   if focus && !pending && ui.sunk == 0 then ui.els[ui.count - 1].caret = ui.textcells f.text[0..f.caret] + 1
@@ -196,12 +196,12 @@ fn view = {
         ui.keycodes[0] = code
         ui.keymods[0] = ui.keymods[i]
         ui.keyn = 1
-        if second then { let edited = ui.edit key } else { let edited = ui.edit email }
+        if second then { let _ = ui.edit key } else { let _ = ui.edit email }
         error = Clear
       }
     }
   }
-  let shade = ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
+  ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
   ui.open ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE }
   if name.len > 0 then ui.para name look.BLACK else if error != Unconfirmed then {
     ui.text "Sign in to your Playbit account" look.BLACK

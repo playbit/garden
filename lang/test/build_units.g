@@ -41,9 +41,9 @@ fn pick c bool, n Count -> Count = (if c then 2 else 3) * 4 + (if c then n else 
 const BACK Duration = -(60 * 60) * 1sec
 fn sums k Count, c bool -> Count = ((1 + 2) + k) * 2 + 2 * ((if c then 7 else 8) + k)
 fn maybe c bool -> opt Count = if c then 2 * 3 + 1 else None
-fn arms o opt int, t Duration -> Duration = t / (match o { Some v => 2; None => 5 }) + (match o { Some v => 2; None => 5 }) * 1ms
-fn tenth o opt int -> Count = 10 / (match o { Some v => 2; None => 5 }) + -(1 + 2) * 1
-fn plain c bool, o opt int -> bool = (if c then 1.5 else 2.5) < (match o { Some v => 2; None => 5 }) && { 1.5 } < -(1 - 3)
+fn arms o opt int, t Duration -> Duration = t / (match o { Some _ => 2; None => 5 }) + (match o { Some _ => 2; None => 5 }) * 1ms
+fn tenth o opt int -> Count = 10 / (match o { Some _ => 2; None => 5 }) + -(1 + 2) * 1
+fn plain c bool, o opt int -> bool = (if c then 1.5 else 2.5) < (match o { Some _ => 2; None => 5 }) && { 1.5 } < -(1 - 3)
 fn asint n int -> int = n
 fn doubled k Count -> int = k * 2
 fn main = {

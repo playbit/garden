@@ -31,11 +31,11 @@ fn local service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   let own = fsclient.save s "album/b" "saved" 6
   let typed = fsaliases.metadata s "album/b" fs.EDIT_INFO (fsaliases.kind "source.note") 7
   let b = fsaliases.metadata s "album/b" fs.EDIT_INFO (fsaliases.target song) 8
-  let a = fsaliases.metadata s "album/a" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target b) 9
-  let far = fsaliases.metadata s "album/far" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target outside) 10
+  fsaliases.metadata s "album/a" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target b) 9
+  fsaliases.metadata s "album/far" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target outside) 10
   let source = fsmoves.reader s "album"
-  let newer = fsclient.save s "album/z" "new" 11
-  let later = fsclient.save s "album/late" "late" 12
+  fsclient.save s "album/z" "new" 11
+  fsclient.save s "album/late" "late" 12
   let top = cp s source root "copy" 0 13
   assert top.file != album.file && blobs.same top.descriptor album.descriptor
   let directory = fsmoves.reader s "copy"
@@ -62,12 +62,12 @@ fn local service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   fsclient.body s "copy/b" "saved"
   assert blobs.same cleared.kind typed.kind && blobs.same cleared.descriptor own.descriptor
   fsrefs.members (ref sub) cz.blob cz.file ct.file 0 0
-  let edit = fsclient.save s "copy/z" "replacement" 15
+  fsclient.save s "copy/z" "replacement" 15
   fsclient.body s "album/z" "new"
   fsclient.body s "album/twin" "track"
   fsrefs.members (ref sub) cz.blob ct.file 0 0 0
   drop sub
-  let nested = cp s source root "album/nested" fs.EXCLUSIVE 16
+  cp s source root "album/nested" fs.EXCLUSIVE 16
   fsmoves.missing s "album/nested/nested"
   fsmoves.missing s "album/nested/late"
   let shallow = cp s source root "shallow" (fs.COPY_SHALLOW + fs.EXCLUSIVE) 17
@@ -91,9 +91,9 @@ fn local service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
 fn isolated service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   use std.fs
   let family = fsclient.save s "grant" "scope" 20
-  let child = fsclient.save s "grant/file" "kid" 21
+  fsclient.save s "grant/file" "kid" 21
   let other = fsclient.save s "elsewhere" "" 22
-  let bound = fsaliases.metadata s "grant/out" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target other) 23
+  fsaliases.metadata s "grant/out" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target other) 23
   var sub = fsnamespace.delegated service family.file
   let granted = fs.lookup sub family.file
   let named = fsaliases.inspect (ref sub) granted.file "out"
@@ -105,7 +105,7 @@ fn isolated service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = 
   assert moved.status == fs.Ok
   let refused = fs.copyat sub granted granted "deep" 0 (fsclient.id 26)
   assert refused.status == fs.Denied && (fs.recover sub (fsclient.id 26)).status == fs.Missing
-  let one = cp (ref sub) granted granted "one" fs.COPY_SHALLOW 27
+  cp (ref sub) granted granted "one" fs.COPY_SHALLOW 27
   fsmoves.missing (ref sub) "deep"
   fsnamespace.release s file.file
   let target = fsmoves.reader s "elsewhere"
@@ -114,15 +114,15 @@ fn isolated service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = 
   let dangling = cp (ref sub) named granted "dangling" 0 29
   assert (fs.open sub "dangling" fs.READ (fs.any ())).status == fs.DanglingAlias
   let cycle = fsaliases.metadata (ref sub) "out" fs.EDIT_INFO (fsaliases.target dangling) 30
-  let round = fsaliases.metadata (ref sub) "dangling" fs.EDIT_INFO (fsaliases.target cycle) 31
+  fsaliases.metadata (ref sub) "dangling" fs.EDIT_INFO (fsaliases.target cycle) 31
   let current = fs.lookup sub family.file
-  let copied = cp (ref sub) current granted "cycle" fs.EXCLUSIVE 32
+  cp (ref sub) current granted "cycle" fs.EXCLUSIVE 32
   assert (fs.open sub "cycle/out" fs.READ (fs.any ())).status == fs.AliasLoop
 }
 
 fn main = {
   use std.fs
-  let tx, unused = endpoint fs.Attach
+  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var s = fsclient.connected (ref service)
   let root = fs.lookup s 1

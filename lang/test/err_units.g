@@ -59,13 +59,13 @@ fn part = { let a = 46.2px; }
 fn small = { let a = 0.5nm; }
 fn digits = { let a = 99999999999999999999mm; }
 fn wide = { let a = 9223372036854775807cm; }
-fn into n int = { let a = wantpx n; }
-fn other = { let a = wantpx 4cm; }
+fn into n int = { let _ = wantpx n; }
+fn other = { let _ = wantpx 4cm; }
 fn square = { let a = 2cm * 3cm; }
 fn under = { let a = 2 / 1cm; }
 fn over n int = { let a = n / 1cm; }
-fn two = { let a = 1cm + 1ms; }
-fn plain n int = { let a = 1cm + n; }
+fn two = { let _ = 1cm + 1ms; }
+fn plain n int = { let _ = 1cm + n; }
 fn bare = { let a = cm; }
 fn call = { let a = cm 5; }
 fn none = { let a = 5furlong; }
@@ -76,9 +76,9 @@ fn depth = { let tx, rx = channel int 4KB; drop tx; drop rx; }
 fn long = { let a = 0.1000000000000000000001mm; }
 fn cond c bool = { let a = (if c then 2 else 5) / 1cm; }
 fn neg t Length -> Length = -(1 + 2) / t * 1mm
-fn arm o opt int, t Length -> Length = (match o { Some v => 10; None => 20 }) / t * 1mm
+fn arm o opt int, t Length -> Length = (match o { Some _ => 10; None => 20 }) / t * 1mm
 fn leave c bool, t Length -> Length = (if c then 2 else return 0mm) / t * 1mm
-fn iflet o opt int, n int -> Length = (if let v = o then 2 else 3) * n
+fn iflet o opt int, n int -> Length = (if let _ = o then 2 else 3) * n
 fn shift n int -> Length = (1 + 4) * n
 fn sum n int -> Length = ((1 + 2) + n) * 2
 fn opted n int -> opt Length = n + 3

@@ -22,8 +22,8 @@ fn main = {
   a = Pick { 4, Rect { 1, 1 } }
   var x = Str { copy "abc" }
   var y = Num { 7 }
-  let name = match x { Str s => s; Num n => copy "num" }
-  print (size y) " " (size x) " " name " " (match x { Str s => 2; Num n => 1 }) "\n"
+  let name = match x { Str s => s; Num _ => copy "num" }
+  print (size y) " " (size x) " " name " " (match x { Str _ => 2; Num _ => 1 }) "\n"
   let k = describe (Some (copy "four"))
   print k " " (pick None) "\n"
   assert (parea a) == 1.0 && (describe None) == 0

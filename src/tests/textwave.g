@@ -40,7 +40,7 @@ global quads arr CAPACITY Mesh
 global count int
 
 fn main = {
-  let out, boot = endpoint std.scene.host.Boot
+  let _, boot = endpoint std.scene.host.Boot
   var dm = try recv boot
   assert dm.kind == u32 sys.BootDisplay
   if let d = dm.display then {
@@ -155,7 +155,7 @@ fn specimen phase f32 = {
     if row == 4 then continue
     for j in 0..11 {
       let step = weight (phase + f32 j * 0.09 + f32 row * 0.19)
-      let advance = span DETAIL step (f32 ((j - 5) * 105 - 44)) (baseline + 25) 16 3
+      span DETAIL step (f32 ((j - 5) * 105 - 44)) (baseline + 25) 16 3
     }
   }
 }
@@ -326,8 +326,8 @@ fn bench g ref std.wgpu.Gpu, r Renderer, owner ref Owner = {
         assert same == (i == 72)
       }
     }
-    let n = try displaypresent owner.display slot
-    let frame = try recv shown
+    try displaypresent owner.display slot
+    try recv shown
   }
   print "textwave: both densities drew ink, weight crests and troughs passed and loop endpoints matched\n"
 }

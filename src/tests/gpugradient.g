@@ -209,12 +209,12 @@ fn heard g ref std.wgpu.Gpu = {
   while more {
     select {
       recv g.events e => match e {
-        std.wgpu.Error d k m => {
+        std.wgpu.Error _ _ _ => {
           print "gpugradient: the device said: "
           std.wgpu.say e
           errors = errors + 1
         }
-        std.wgpu.Lost d r m => {
+        std.wgpu.Lost _ _ _ => {
           print "gpugradient: FAILED: "
           std.wgpu.say e
           exit 1

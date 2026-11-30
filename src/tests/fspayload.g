@@ -1,7 +1,7 @@
 -- Init attaches this client to one saved descriptor and moves only the session.
 fn main = {
   use std.fs
-  let unused, boot = endpoint fs.Session
+  let _, boot = endpoint fs.Session
   var s = try recv boot
   assert (fs.open (ref s) "note" fs.READ (fs.any ())).status == fs.Denied
   assert (fs.recover (ref s) fs.RequestId { 17, 1 }).status == fs.Denied

@@ -87,7 +87,7 @@ fn assign rows view Row, groups view Group = {
     }
   }
   var used = buffer bool
-  for r in rows { push used false }
+  for _ in rows { push used false }
   for i in 1..rows.len {
     used[i] = true
     for j in 1..i {

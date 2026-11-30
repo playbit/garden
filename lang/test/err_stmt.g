@@ -24,6 +24,7 @@
 -- expect: E001 f:1 Unexpected expected an expression, got the keyword "else"
 -- expect: E001 f:1 Unexpected expected a namespace name, got ";"
 -- expect: E001 f:1 Unexpected expected a namespace name, got "Shape"
+-- expect: E001 blank:2 Unexpected expected an expression, got "_"
 -- Statements: let, return, blocks, match, select, loops.
 fn f = { let x = 1 let y = 2; }
 fn f = { let = 1; }
@@ -51,3 +52,4 @@ fn f = { x = ; }
 fn f = { else; }
 fn f = { use; }
 fn f = { use lib.Shape }
+fn blank = { let _ = 1; _ }

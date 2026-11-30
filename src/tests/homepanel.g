@@ -13,7 +13,7 @@ fn main = {
   signin.error = signin.Missing
   assert data.post 0 data.Agent 0 "Agent" "Earlier"
   var message = buffer byte
-  for i in 0..2029 { push message 10 }
+  for _ in 0..2029 { push message 10 }
   assert data.post 0 data.Agent 0 "Agent" message
   assert data.post 0 data.Agent 0 "Agent" message[0..2026]
   ui.describe {
@@ -35,8 +35,8 @@ fn main = {
   signin.dialog = false
   sharing.phase = sharing.Entry
   data.retext 1 message[0..2010]
-  for pin in 0..32 {
-    for j in 0..64 { push sharing.pins 97 }
+  for _ in 0..32 {
+    for _ in 0..64 { push sharing.pins 97 }
     for b in " App\n" { push sharing.pins b }
   }
   ui.describe {

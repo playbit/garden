@@ -27,7 +27,7 @@ fn main = {
   let tx, rx = channel int COUNT
   for i in 0..COUNT { try send tx (i * 2) }
   var sum = 0
-  for i in 0..COUNT { sum = sum + try recv rx }
+  for _ in 0..COUNT { sum = sum + try recv rx }
   print SIZE " " NEG " " POS " " MAX_BYTE " " (MASK + 1) " " FLAG " " HALF " " OFF " " g.cells[COUNT - 1] " " b.len " " sum " " PREFIX "\n"
   if g.kind == KIND_PRESENT then print "present\n" else print "absent\n"
   exit 0

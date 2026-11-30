@@ -390,7 +390,7 @@ fn frames s ref State, space int, data str, now int, wall int, trigger ref int -
       if delay < 0 then return errors.FRAME_ENCODING
       if space == 2 && s.rejectedbefore > 0 && ranges[ranges.len - 1].lo < s.rejectedbefore then return errors.PROTOCOL_VIOLATION
       if kind == 3 then {
-        for i in 0..3 { let ecn = packet.number data p }
+        for _ in 0..3 { packet.number data p }
         if p < 0 then return errors.FRAME_ENCODING
       }
       var ev = recovery.Events { }
@@ -399,8 +399,8 @@ fn frames s ref State, space int, data str, now int, wall int, trigger ref int -
       continue
     }
     if kind == 28 || kind == 29 && space == 2 then {
-      let error = packet.number data p
-      if kind == 28 then { let frame = packet.number data p }
+      packet.number data p
+      if kind == 28 then { packet.number data p }
       let reason = packet.number data p
       if p < 0 || reason > data.len - p then return errors.FRAME_ENCODING
       s.result = Lost
@@ -440,7 +440,7 @@ fn frames s ref State, space int, data str, now int, wall int, trigger ref int -
       if p < 0 || n < 1 || n > data.len - p then return errors.FRAME_ENCODING
       p = p + n
     } else if kind == 25 then {
-      let seq = packet.number data p
+      packet.number data p
       if p < 0 then return errors.FRAME_ENCODING
       return errors.PROTOCOL_VIOLATION
     } else {
@@ -587,7 +587,7 @@ fn drive s ref State, now int -> arr byte = {
     s.result = Lost
     return copy ""
   }
-  if s.hs.verified && s.prefixsize > 0 && s.prefixid < 0 then { let staged = stageprefix s }
+  if s.hs.verified && s.prefixsize > 0 && s.prefixid < 0 then { let _ = stageprefix s }
   let a = recovery.timer s.loss now
   if a.time >= 0 && now >= a.time then {
     var ev = recovery.Events { }

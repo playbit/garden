@@ -2,7 +2,7 @@
 -- raw v6 record is also the independent offset fixture for the stored layout.
 fn main = {
   use sys.fs sys.fs.blobs
-  let admin, boot = endpoint fs.Mount
+  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then {
     assert recordmount archive == 0

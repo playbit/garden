@@ -5,7 +5,7 @@ fn valid secret str -> bool = {
   if secret.len != 32 then return false
   let k = p256.frombytes secret
   let order = p256.order ()
-  let d, less = p256.difference k order.p
+  let _, less = p256.difference k order.p
   less & p256.nonzero k != 0
 }
 

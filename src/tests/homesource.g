@@ -23,7 +23,7 @@ fn main = {
     real.mainbytes "fn "
     real.mainbytes (home.look.num prefix i)
     real.mainbytes ".main\n"
-    for n in 0..10 { real.mainbytes "  user.functionthathappenstoreferenceanotherprogram:1\n" }
+    for _ in 0..10 { real.mainbytes "  user.functionthathappenstoreferenceanotherprogram:1\n" }
   }
   real.mainbytes "fn apps.gard"
   real.mainbytes "enap.main\n"

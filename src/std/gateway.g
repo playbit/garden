@@ -33,7 +33,7 @@ type Boot = rec
   gpurecv opt rchan arr byte
 
 fn open -> opt Home = {
-  let out, boot = endpoint Boot
+  let _, boot = endpoint Boot
   select {
     recv boot m => {
       var first = m
@@ -52,7 +52,7 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
 
 -- Init queues the optional account and clipboard grants before starting either Home.
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
-  for i in 0..2 {
+  for _ in 0..2 {
     select {
       recv boot next => {
         var grant = next

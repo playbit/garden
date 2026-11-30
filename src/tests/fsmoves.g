@@ -108,7 +108,7 @@ fn drafts service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   assert (fs.recover s failed).status == fs.Missing
   let admission, grant = fs.subtree service notes.file
   assert admission == fs.Missing
-  if let unexpected = grant then panic "admitted a deleted subtree"
+  if let _ = grant then panic "admitted a deleted subtree"
   missing s "Archive/Filed"
   missing s "Archive/Filed/old-notes"
   assert (fs.lookup s notes.file).status == fs.Missing && (fs.lookup s initial.file).status == fs.Missing
@@ -193,7 +193,7 @@ fn rules s ref std.fs.Session, root std.fs.Result = {
 }
 
 fn main = {
-  let endpointroot, unused = endpoint std.fs.Attach
+  let endpointroot, _ = endpoint std.fs.Attach
   var service = std.fs.Root { endpointroot }
   var s = fsclient.connected (ref service)
   let root = std.fs.lookup s 1

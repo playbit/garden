@@ -22,4 +22,4 @@ type Refs = rec
 type Item = rec id int, w float
 fn a -> Refs = Refs { n = 1 }
 fn b -> Item = Item { 1 }
-fn c = { let f = arr 2 Refs; }
+fn c = { let _ = arr 2 Refs; }

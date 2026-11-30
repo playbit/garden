@@ -8,7 +8,7 @@
 fn main = {
   write "a"
   write "b\n"
-  for i in 0..3 { nop () }
+  for _ in 0..3 { nop () }
   let r = nop ()
   assert r == 0
   let c = monotime ()

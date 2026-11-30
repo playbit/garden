@@ -50,13 +50,13 @@ fn reader c int, s int, gen int, rx rchan arr byte, events wchan Event -> int = 
     if bytes.len <= 2056 then for i in 0..bytes.len { e.body[i] = bytes[i] }
     if !send events e then return 0
   }
-  let sent = send events Event { c = c, stream = s, gen = gen, size = -1 }
+  let _ = send events Event { c = c, stream = s, gen = gen, size = -1 }
   0
 }
 
 fn listen rx rchan std.quic.Request, requests wchan std.quic.Request, events wchan Event -> int = {
   for q in rx { if !send requests q then return 0 }
-  let sent = send events Event { c = -1 }
+  let _ = send events Event { c = -1 }
   0
 }
 
@@ -67,7 +67,7 @@ fn watch port ref Port, c int, s int, rx rchan arr byte, events wchan Event = {
 }
 
 fn connectreply out wchan std.quic.ConnOffer, op std.quic.Op, status std.quic.Status = {
-  let sent = select {
+  let _ = select {
     send out std.quic.ConnOffer { head = std.quic.Header { op, status } } => true
     default => false
   }
@@ -147,7 +147,7 @@ fn start connections ref arr 4 Connection, g ref std.quic.device.Grants, q ref s
     if !connections[i].live then {
       var seed = arr 120 byte
       var good = randombytes g.udp seed
-      for attempt in 0..4 {
+      for _ in 0..4 {
         if !good || quic.p256dh.valid seed[88..120] then break
         good = randombytes g.udp seed[88..120]
       }
@@ -229,10 +229,10 @@ fn release connections ref arr 4 Connection, c int, s int = {
 
 -- A refused UDP send is a dropped packet. Recovery retransmits.
 fn flush connections ref arr 4 Connection, g ref std.quic.device.Grants, c int, now MonoTime -> bool = {
-  for i in 0..10 {
+  for _ in 0..10 {
     let p = std.quic.transport.drive states[c] now
     if p.len == 0 then return false
-    let sent = std.quic.device.sendpacket g connections[c].peer p
+    let _ = std.quic.device.sendpacket g connections[c].peer p
   }
   true
 }
@@ -240,7 +240,7 @@ fn flush connections ref arr 4 Connection, g ref std.quic.device.Grants, c int, 
 fn close connections ref arr 4 Connection, g ref std.quic.device.Grants, c int = {
   for s in 0..8 { release connections c s }
   std.quic.transport.close states[c]
-  let sent = flush connections g c (monotime ())
+  let _ = flush connections g c (monotime ())
   states[c] = std.quic.transport.State { }
   connections[c] = Connection { }
 }
@@ -395,11 +395,11 @@ fn incoming connections ref arr 4 Connection, bytes str = {
 }
 
 fn main = {
-  let out, boot = endpoint std.quic.device.Grants
+  let _, boot = endpoint std.quic.device.Grants
   var g = try recv boot
   let events, inbox = channel Event
   let forward, pending = channel std.quic.Request
-  let service = go listen (clone g.calls) forward (clone events)
+  let _ = go listen (clone g.calls) forward (clone events)
   var connections = arr 4 Connection
   var serviceclosed = false
   var armed = ZERO

@@ -110,8 +110,8 @@ fn serve g ref std.gateway.Gateway = {
         }
       }
     } else {
-      if let c = gateway.cell m then cells = cells + 1
-      if let d = gateway.done m then {
+      if let _ = gateway.cell m then cells = cells + 1
+      if let _ = gateway.done m then {
         answered = answered + 1
         print "threadhome: cells: " cells ", asked beside request " answered " of " asked "\n"
         cells = 0

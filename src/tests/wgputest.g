@@ -100,7 +100,7 @@ fn test g ref std.wgpu.Gpu = {
           print "wgputest: the device destroyed and lost: " m "\n"
           lost = true
         }
-        wgpu.Error d k m => unexpected e
+        wgpu.Error _ _ _ => unexpected e
       }
       default => { more = false }
     }
@@ -362,7 +362,7 @@ fn broken g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue = {
           print "wgputest: a WGSL compile error: " m "\n"
           said = true
         }
-        wgpu.Lost d r m => unexpected e
+        wgpu.Lost _ _ _ => unexpected e
       }
       default => { more = false }
     }

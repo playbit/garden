@@ -9,10 +9,10 @@ type Shown = rec frame u64, when u64, period u64
 type Other = rec a u64, b u64, c u64
 type Held = rec m cap Memory, b u64, c u64
 fn main = {
-  let a = frames Shown
-  let b = frames Other
-  let c = frames Held
-  let d = inputs Other
-  let e = inputs Shown
+  let _ = frames Shown
+  let _ = frames Other
+  let _ = frames Held
+  let _ = inputs Other
+  let _ = inputs Shown
   exit 0
 }

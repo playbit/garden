@@ -794,7 +794,7 @@ fn textlines i int -> int = {
   var s = els[i].off
   let e = s + els[i].len
   while s < e {
-    let end, next = breakline s e cols
+    let _, next = breakline s e cols
     n = n + 1
     s = next
   }
@@ -861,7 +861,7 @@ global reconcileticks int = 0
 -- The node of key k, or 0.
 fn find k u64 -> u32 = {
   var s = int (k & 8191)
-  for n in 0..SLOTS {
+  for _ in 0..SLOTS {
     let id = slots[s]
     if id == 0 then return 0
     if sent[int id].key == k then return u32 id
@@ -1298,7 +1298,7 @@ fn present w ref Window = {
 
 fn describe body (fn) = {
   var t0 = ticks ()
-  for pass in 0..4 {
+  for _ in 0..4 {
     begin ()
     t0 = ticks ()
     body ()

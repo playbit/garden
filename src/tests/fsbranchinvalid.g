@@ -7,21 +7,21 @@ fn overlong m ref sys.fs.Mount = {
   fs.filesystem = m.filesystem
   for j in 0..17 {
     var row = fs.copies.Row { parent = j - 1, info = std.fs.FileInfo { filesystem = m.filesystem, file = 10300 + j } }
-    for i in 0..255 { push row.name 97 }
+    for _ in 0..255 { push row.name 97 }
     if j == 16 then {
       row.info.descriptor = std.fs.blobinfo 0 1 1 (sha256 "")
       row.info.blob = sha256 row.info.descriptor
     }
     push fs.copies.rows row
   }
-  for i in 0..16 { push fs.history fs.Saved { } }
+  for _ in 0..16 { push fs.history fs.Saved { } }
   assert fs.groupwire.install c saved (buffer fs.resolver.Stamp) true == std.fs.Ok
   trim fs.history
 }
 
 fn main = {
   use sys.fs
-  let admin, boot = endpoint fs.Mount
+  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then { assert recordmount archive == 0 } else panic "missing archive"
   if m.first == 10204 then {

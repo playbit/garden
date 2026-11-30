@@ -54,8 +54,8 @@ fn main = {
   let g, h = four 7
   let i = try h
   print "words " e.s " " f.v " " g.x " " i.w "\n"
-  let a0, a1, a2, a3, a4, a5, a6, a7, a8 = eight 1
-  let b0, b1, b2, b3, b4, b5, b6, b7, b9 = nine 2
+  let a0, _, _, _, _, _, _, a7, a8 = eight 1
+  let b0, _, _, _, _, _, _, b7, b9 = nine 2
   print "long " a0.x0 " " a7.x7 " " a8.x8 " " b0.x0 " " b7.x7 " " b9.x9 "\n"
   let deep = buffer arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 arr 1 int
   print "deep " ints.len " " bytes.len " " deep.len "\n"

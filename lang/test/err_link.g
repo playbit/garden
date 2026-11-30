@@ -2,7 +2,7 @@
 -- expect: E023 f:8 Link node.left is read from a copy
 -- expect: E023 f:10 Link n.left is read from a copy
 -- expect: E023 f:11 Link n is a copy of Node, which holds links
--- expect: E023 f:12 Link a link into pool is stored in m
+-- expect: E023 f:12 Link a link into pool is stored in _
 -- expect: E023 first:1 Link the result is a copy of Node, which holds links
 -- expect: E023 two:1 Link the result is a copy of Node, int, which holds links
 -- expect: E023 parts:1 Link pool[] is a copy of Node, which holds links
@@ -68,11 +68,11 @@ fn f = {
   a.left = b
   let c = push pool Node { 3, None, None }
   a.right = c
-  for node in pool { let l = node.left; }
+  for node in pool { let _ = node.left; }
   let n = copy a
-  let l = n.left
+  let _ = n.left
   push other n
-  let m = Node { 4, c, None }
+  let _ = Node { 4, c, None }
 }
 type Pair = rec a Node, k int
 fn first pool view Node -> Node = pool[0]
@@ -84,42 +84,42 @@ fn parts pool view Node, other ref buffer Node = {
   other[0] = pool[1]
   var n = Node { 1, None, None }
   n = pool[0]
-  let p = Pair { pool[0], 1 }
+  let _ = Pair { pool[0], 1 }
   push other (mk ()).a
   let t = (mk ()).a
-  let tl = t.left
-  for e in mkb () { let el = e.left; }
+  let _ = t.left
+  for e in mkb () { let _ = e.left; }
   let o = Some pool[0]
-  if let x = o then { let xl = x.left; }
+  if let x = o then { let _ = x.left; }
   push other n
 }
 fn worker n Node = print n.key "\n"
 fn sends pool view Node = {
-  let w, r = channel Node 1
+  let w, _ = channel Node 1
   try send w pool[0]
-  let c = try spawn worker pool[0]
+  let _ = try spawn worker pool[0]
 }
 fn choices pool view Node, c bool, k opt int = {
   if (if c then pool[0] else pool[1]).left then print "x"
   let q = if c then pool[0] else pool[1]
-  let ql = q.left
-  let m = match k { Some y => pool[0]; None => pool[1]; }
-  let ml = m.right
+  let _ = q.left
+  let m = match k { Some _ => pool[0]; None => pool[1]; }
+  let _ = m.right
   let b = { pool[1]; }
-  let br = b.right
+  let _ = b.right
 }
 fn keyof p ref Node -> int = p.key
 fn refs pool view Node, a arr 2 Node = {
   var n = pool[0]
   let r = ref n
-  let rl = r.left
-  let kn = keyof n
+  let _ = r.left
+  let _ = keyof n
   let v = a[0..1]
-  let vl = v[0].left
-  let w = first a
+  let _ = v[0].left
+  let _ = first a
 }
 fn each pool view Node, f (fn Node) = f pool[0]
-fn blocks pool view Node = each pool { let il = it.left; }
+fn blocks pool view Node = each pool { let _ = it.left; }
 fn keys a arr 2 Node, c bool -> int = {
   let n = a[0]
   n.key + a[1].key + (if c then a[0] else a[1]).key
@@ -131,27 +131,27 @@ fn rd t Tree -> int = if let l = t.nodes[0].left then l.key else 0
 fn total v buffer Node -> int = v.len
 fn under f ref Fo, g ref Fo, c bool = {
   var x = f.t
-  let xl = if let l = x.nodes[0].left then l.key else 0
-  let b = Big { Node { 1, None, None }, f.t.nodes }
+  let _ = if let l = x.nodes[0].left then l.key else 0
+  let _ = Big { Node { 1, None, None }, f.t.nodes }
   g.t.nodes = f.t.nodes
-  let n = total f.t.nodes
+  let _ = total f.t.nodes
 }
 type Two = rec a buffer 4 Node, b Node
 fn retarget w ref Two = {
   var c = w.a
   var r = push c Node { 2, None, None }
-  let rl = r.left
+  let _ = r.left
   r = ref c[0]
 }
 fn armref w ref Pair = {
   var c = w.a
   let o = Some (ref c)
-  match o { Some x => { let xl = x.left; }; None => print "none"; }
+  match o { Some x => { let _ = x.left; }; None => print "none"; }
 }
 fn tworefs pool ref buffer Node = {
   let r, n = { ref pool[1], pool[0]; }
-  let rl = r.left
-  let k = n.key
+  let _ = r.left
+  let _ = n.key
 }
 fn copies v ref buffer Node -> int = { let y = copy v; if let l = y[0].left then l.key else 0; }
 fn copywhole -> int = {

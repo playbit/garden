@@ -17,10 +17,10 @@ type Bag = rec n int, old buffer int deprecated
 type Shape = enum Dot | Circle r float deprecated, d float
 fn bump x ref int = { x = 2; }
 fn assign = { var u = User { born = 1990 }; u.age = 3; }
-fn reference = { var u = User { born = 1990 }; let r = ref u.age; }
+fn reference = { var u = User { born = 1990 }; let _ = ref u.age; }
 fn argument = { var u = User { born = 1990 }; bump u.age; }
 fn through = { var u = User { born = 1990 }; var r = ref u; r.age = 1; }
 fn grow = { var b = Bag { n = 1 }; push b.old 3; trim b.old; }
-fn named = { let u = User { age = 4, born = 1 }; }
+fn named = { let _ = User { age = 4, born = 1 }; }
 fn positional = { let u = User { buffer 16 byte, 4, 1 }; }
 fn variant = { let s = Circle { 1, 2 }; }

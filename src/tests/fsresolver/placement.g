@@ -83,7 +83,7 @@ fn cases = {
   expect 3 1 "report.pdf" "B"
   expect 4 1 "report [conflict: Anne 2].pdf" "C"
   var long = buffer byte
-  for i in 0..84 { for v in "界" { push long v } }
+  for _ in 0..84 { for v in "界" { push long v } }
   push long 46
   push long 120
   reset ()

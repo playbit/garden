@@ -34,7 +34,7 @@ fn main = {
   line bytes 0 0
   if info.period == 0 then panic "clicker: FAILED: a period of zero\n"
   let frames = int ((4000000000 + info.period / 2) / info.period)
-  for f in 0..frames {
+  for _ in 0..frames {
     try send out (encode scene.Up { kind = scene.MsgPresent })
     loop {
       let m = try recv inbox

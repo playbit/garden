@@ -89,14 +89,14 @@ fn main = {
   trim gxs
   for i in 0..3 { push gxs Item { i, i } }
   var n = 0
-  for x in gxs { trimall (); n = n + 1 }
+  for _ in gxs { trimall (); n = n + 1 }
   trim xs
   for i in 0..3 { push xs Item { i, i } }
   var m = 0
-  for x in xs { trim xs; m = m + 1 }
+  for _ in xs { trim xs; m = m + 1 }
   for i in 0..3 { push xs Item { i, i } }
   var k = 0
-  for x in xs { trimref xs; k = k + 1 }
+  for _ in xs { trimref xs; k = k + 1 }
   print "for: " n " " m " " k "\n"
   trim gbytes
   push gbytes 1
@@ -118,7 +118,7 @@ fn main = {
   trim lb
   push lb 1
   push lb 2
-  let out, inbox = endpoint Msg
+  let out, _ = endpoint Msg
   let sent = sendraw out lb[0..4] (giftgrows lb)
   print "sendraw: " lb.len " " sent "\n"
   push gxs Item { 1, 0 }

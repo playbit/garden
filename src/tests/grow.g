@@ -13,7 +13,7 @@
 -- run: grow: 1048576 reads by for, no check: <ticks> ticks, <ns> ns, <n.nn> ns each
 -- run: grow: ok
 
-fn fill xs ref buffer byte, n int = { for i in 0..n { push xs 1 } }
+fn fill xs ref buffer byte, n int = { for _ in 0..n { push xs 1 } }
 
 fn main = {
   let freq = hz ()

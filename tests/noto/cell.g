@@ -2,7 +2,7 @@
 type Owner = rec display cap Display
 
 fn main = {
-  let out, boot = endpoint std.scene.host.Boot
+  let _, boot = endpoint std.scene.host.Boot
   var dm = try recv boot
   if let d = dm.display then {
     var owner = Owner { d }
@@ -97,7 +97,7 @@ fn run g ref std.wgpu.Gpu, owner ref Owner = {
     let slot = i % 2
     if slot == 0 then present first bytes mode w h else present second bytes mode w h
     frame = try displaypresent owner.display slot
-    let event = try recv shown
+    try recv shown
   }
   print "noto: " page.count " base glyphs at 32 and 128 px/em, " atlas.pieces " pieces, " atlas.bytes " atlas bytes, " paints.len " paint bytes, last frame " frame "\n"
 }

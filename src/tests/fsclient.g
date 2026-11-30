@@ -9,7 +9,7 @@ fn admissions root ref std.fs.Root = {
   for i in 0..7 { peers[i] = Some (connected root) }
   let status, extra = std.fs.session root
   assert status == std.fs.Full
-  if let unexpected = extra then panic "excess session"
+  if let _ = extra then panic "excess session"
 }
 
 fn id n u64 -> std.fs.RequestId = std.fs.RequestId { 17, n }
@@ -22,7 +22,7 @@ fn firstopen -> std.fs.Status = (std.fs.open (ref shared) "note" std.fs.READ (st
 -- Hold the service's actual OPEN reply while the caller waits. Abandon
 -- more opens than there are handle slots, reconnecting after each one.
 fn canceledopen root ref std.fs.Root = {
-  for i in 0..17 {
+  for _ in 0..17 {
     use std.fs
     var s = connected root
     let held = s.rx
@@ -35,7 +35,7 @@ fn canceledopen root ref std.fs.Root = {
     assert pending.status == fs.Ok && pending.info.file != 0
     assert (fs.open (ref shared) "second" fs.READ (fs.any ())).status == fs.Busy
     drop first
-    if let extra = recv replies then panic "request on retired session"
+    if let _ = recv replies then panic "request on retired session"
     assert !send deliver pending
     assert (fs.open (ref shared) "second" fs.READ (fs.any ())).status == fs.Offline
   }
@@ -143,7 +143,7 @@ fn revisions root ref std.fs.Root, s ref std.fs.Session = {
     assert status == fs.Ok
     let grant = try pinned
     let notify, done = channel bool 1
-    let child = try spawn loader grant notify
+    let _ = try spawn loader grant notify
     assert try recv done
     assert (fs.close s reader 0 (noid ())).status == fs.Ok
     assert (fs.close s between 0 (noid ())).status == fs.Ok
@@ -199,7 +199,7 @@ fn races s ref std.fs.Session = {
 -- Reuse session slots after the child exits.
 fn main = {
   use std.fs sys.fs.blobs
-  let channelroot, unused = endpoint fs.Attach
+  let channelroot, _ = endpoint fs.Attach
   var root = fs.Root { channelroot }
   let mounted, initial = fs.session (ref root)
   if mounted == fs.Damaged then {
@@ -235,16 +235,16 @@ fn main = {
   assert saved.status == fs.Missing
   let refused, missing = fs.pin (ref root) (arr 32 byte)
   assert refused == fs.Unavailable
-  if let unexpected = missing then panic "missing pin"
+  if let _ = missing then panic "missing pin"
   admissions (ref root)
   revisions (ref root) (ref s)
   canceledopen (ref root)
   races (ref s)
   let grant = connected (ref root)
   let notify, closed = channel fs.Token 1
-  let child = try spawn abandon grant notify
+  let _ = try spawn abandon grant notify
   let expired = try recv closed
-  for i in 0..12 {
+  for _ in 0..12 {
     var other = connected (ref root)
     let f = opened (ref other) "note" fs.READ (fs.any ())
     assert (fs.info (ref s) f).status == fs.Stale

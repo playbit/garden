@@ -18,7 +18,7 @@ type Mode = rec
 type Shown = rec frame u64, when u64, period u64
 type Boot = rec kind u32, display opt cap Display
 fn main = {
-  let out, boot = endpoint Boot
+  let _, boot = endpoint Boot
   let shown = frames Shown
   let m = try recv boot
   assert m.display

@@ -5,7 +5,7 @@ type Fe = rec limb arr 16 u64
 -- Folding a product gives limbs below 2^42. One pass leaves at most
 -- 19 times its top carry in limb zero, a second can wrap at most once.
 fn reduce x ref Fe = {
-  for pass in 0..3 {
+  for _ in 0..3 {
     for i in 0..15 {
       x.limb[i + 1] = x.limb[i + 1] + (x.limb[i] >> 16)
       x.limb[i] = x.limb[i] & 65535
@@ -51,7 +51,7 @@ fn timesa24 a ref Fe -> Fe = {
 
 fn squares a ref Fe, count int -> Fe = {
   var v = copy a
-  for i in 0..count { v = multiply v v }
+  for _ in 0..count { v = multiply v v }
   v
 }
 

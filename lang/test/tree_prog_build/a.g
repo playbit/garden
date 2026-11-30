@@ -5,4 +5,4 @@
 
 raw fn helper = asm "dsb ishst"
 fn worker = { helper () }
-fn starter = { let p = prog worker }
+fn starter = { let _ = prog worker }

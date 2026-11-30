@@ -51,7 +51,7 @@ fn atlas g ref wgpu.Gpu, dev wgpu.Device, q wgpu.Queue, curves str, paints view 
     assert n > 0 && n <= 256 && n * 6 <= curves.len / 4 - i
     assert dst >= 0 && dst <= paints.len - 20
     var path = outline.Path { }
-    for j in 0..n {
+    for _ in 0..n {
       let a = outline.Point { scalar curves i, scalar curves (i + 1) }
       let b = outline.Point { scalar curves (i + 2), scalar curves (i + 3) }
       let c = outline.Point { scalar curves (i + 4), scalar curves (i + 5) }

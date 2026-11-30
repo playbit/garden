@@ -27,12 +27,12 @@ fn bench g ref std.wgpu.Gpu = {
   if adapter.backend == wgpu.BACKEND_NULL then fail "on Dawn's Null backend, which runs nothing and keeps no contents, there is nothing to time: run it without wgpu=null"
   let dev = try wgpu.adapter.requestdevice g adapter
   let queue = device.getqueue g dev
-  for i in 0..10 { empty g dev queue }
+  for _ in 0..10 { empty g dev queue }
   var t = ticks ()
-  for i in 0..ROUNDS { empty g dev queue }
+  for _ in 0..ROUNDS { empty g dev queue }
   print "wgpubench: an empty submit and its work done, back to back: " (ns (ticks () - t) freq / ROUNDS) " ns a round trip, " ROUNDS " rounds\n"
   var spent = 0
-  for i in 0..ROUNDS {
+  for _ in 0..ROUNDS {
     let p = ticks ()
     while ns (ticks () - p) freq < PAUSE_US * 1000 { }
     let s = ticks ()
@@ -48,13 +48,13 @@ fn bench g ref std.wgpu.Gpu = {
   for i in 0..SIZE / 4 { store data (i * 4) (u32 (i * 7 + 3)) }
   let outmem = try memcreate SIZE
   let out = try map outmem
-  for k in 0..3 {
+  for _ in 0..3 {
     t = ticks ()
     wgpu.queue.writebuffer g queue storage 0 data
     if !wgpu.queue.onsubmittedworkdone g queue then fail "the write's work done"
     rate "written" (ticks () - t) freq "\n"
   }
-  for k in 0..3 {
+  for _ in 0..3 {
     let encoder = device.createcommandencoder g dev
     wgpu.commandencoder.copybuffertobuffer g encoder storage 0 readback 0 bytes
     let commands = wgpu.commandencoder.finish g encoder

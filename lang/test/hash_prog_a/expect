@@ -3,7 +3,7 @@ $ check
 4 definitions, 2 programs
 $ hash app.starter
 = 0
-f7ff78c644ff48070acd75f4c4d626583b04870bf9e292e9a59a0ec3facf1a22 9ee9d39f074a2d7ac2d6fac814988b8860af0ffd40d0a3f2b520ee78293b94a9 app.starter
+2ada95fffb16a2e803c2d6441df396acb14cf0c1c21d09edd88980b36fa22d3b 9ee9d39f074a2d7ac2d6fac814988b8860af0ffd40d0a3f2b520ee78293b94a9 app.starter
 $ hash app.worker
 = 0
 dbfe4296a3ff7692bcb15ea9ac461584ec29705a8e0abee2b6027da4a9d19dd4 6520595079fff361fb8a79357f3708254dd0cb7a93b3090756da932b3a2a58e5 app.worker
@@ -13,7 +13,7 @@ dbfe4296a3ff7692bcb15ea9ac461584ec29705a8e0abee2b6027da4a9d19dd4 6520595079fff36
 $ full app.starter
 = 0
 fn starter = {
-  let p = prog @app.worker
-  let q = prog @app.worker
-  let r = prog @app.main
+  let _ = prog @app.worker
+  let _ = prog @app.worker
+  let _ = prog @app.main
 }

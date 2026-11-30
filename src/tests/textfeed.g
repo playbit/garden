@@ -26,13 +26,13 @@ fn main = {
       ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, row = true, color = PAPER }
       for col in 0..2 {
         ui.open ui.Box { w = ui.FILL, gap = 4, clip = true }
-        let title = ui.latin.line (if col == 0 then "Build activity" else "Test results") INK ui.NOWRAP bold
+        ui.latin.line (if col == 0 then "Build activity" else "Test results") INK ui.NOWRAP bold
         ui.box ui.Box { h = 6 }
         for row in 0..ROWS {
           let n = col * ROWS + row
           let message = entry f n
           let strong = (n + f / 24) % 5 == 0
-          let line = ui.latin.line message[0..message.len] (if strong then EMPHASIS else INK) ui.NOWRAP (if strong then bold else regular)
+          ui.latin.line message[0..message.len] (if strong then EMPHASIS else INK) ui.NOWRAP (if strong then bold else regular)
         }
         ui.close ()
       }

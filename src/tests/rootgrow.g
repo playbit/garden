@@ -18,7 +18,7 @@
 persist xs buffer byte
 
 -- tests.grow's fill, the buffer by reference, so that the loops are one.
-fn fill xs ref buffer byte, n int = { for i in 0..n { push xs 1 } }
+fn fill xs ref buffer byte, n int = { for _ in 0..n { push xs 1 } }
 
 -- the header's 64 bytes and the length's 8 before the first element
 fn main = {

@@ -24,5 +24,5 @@ type Strs = rec xs buffer arr byte
 type Early = rec ch cap Channel, m opt cap Memory, name arr byte
 type Late = rec name arr byte, ch cap Channel
 type Inside = enum Give c cap Any | Keep
-fn f = { let a, b = channel Early; let c, d = channel Late; }
-fn g = { let c, d = channel Inside; }
+fn f = { let _, _ = channel Early; let _, _ = channel Late; }
+fn g = { let _, _ = channel Inside; }

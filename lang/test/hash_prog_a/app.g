@@ -6,9 +6,9 @@
 fn worker = exit 1
 
 fn starter = {
-  let p = prog worker
-  let q = prog worker
-  let r = prog main
+  let _ = prog worker
+  let _ = prog worker
+  let _ = prog main
 }
 
 fn main = exit 0

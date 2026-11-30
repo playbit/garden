@@ -267,7 +267,7 @@ fn apply base view resolver.Row, e resolver.Edit, c ref Command, saved ref Saved
   var nextfacts = facts
   if !resolver.receive nextgroups nextfacts e changes || !resolver.validbase base changes e then return fs.Damaged
   var ready = buffer resolver.Admission
-  for group in nextgroups { push ready resolver.Ready }
+  for _ in nextgroups { push ready resolver.Ready }
   var nextrows = buffer resolver.Row
   var nextheads = buffer resolver.Head
   var work = resolver.Work { }

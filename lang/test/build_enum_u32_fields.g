@@ -22,19 +22,19 @@ fn main = {
   let bytes = try map m
   store bytes 1 r
   assert (area (try decode Shape bytes[1..25])) == 12.0
-  if let bad = decode Shape bytes[1..17] then panic "short shape"
+  if let _ = decode Shape bytes[1..17] then panic "short shape"
   store bytes 1 (u32 0x10065)
-  if let bad = decode Shape bytes[1..25] then panic "unknown shape"
+  if let _ = decode Shape bytes[1..25] then panic "unknown shape"
   store bytes 1 (u32 0x101)
   store bytes 5 (byte 2)
-  if let bad = decode Flag bytes[1..9] then panic "invalid active bool"
+  if let _ = decode Flag bytes[1..9] then panic "invalid active bool"
   store bytes 1 (u32 1)
   let flag = try decode Flag bytes[1..9]
   assert (u32 flag) == 1
   var p = Pick { Dot }
   assert (u32 p.shape) == 101
   p = Pick { Circle { 3 } }
-  assert (match p.shape { Dot => 0.0; Circle n => n; Rect w h => w }) == 3.0
+  assert (match p.shape { Dot => 0.0; Circle n => n; Rect w _ => w }) == 3.0
   let words = Words { copy "hello" }
   assert (u32 words) == 0xFFFFFFFF
   assert (match words { Words s => s.len; Number n => n }) == 5

@@ -2,8 +2,8 @@ fn exercise service ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
   let scope = fsclient.save s "scope" "scope" 1
   let old = fsclient.save s "scope/out" "old" 2
-  let src = fsclient.save s "scope/src" "folder" 3
-  let child = fsclient.save s "scope/src/item" "bytes" 4
+  fsclient.save s "scope/src" "folder" 3
+  fsclient.save s "scope/src/item" "bytes" 4
   let cut = scope.file % 10
   var session = fsnamespace.delegated service scope.file
   let parent = fs.lookup session scope.file
@@ -31,7 +31,7 @@ fn exercise service ref std.fs.Root, s ref std.fs.Session = {
 
 fn main = {
   use std.fs
-  let endpointroot, unused = endpoint fs.Attach
+  let endpointroot, _ = endpoint fs.Attach
   var service = fs.Root { endpointroot }
   var s = fsclient.connected (ref service)
   let first = fs.recover s (fsclient.id 1)

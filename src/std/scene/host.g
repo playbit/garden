@@ -408,7 +408,7 @@ fn attach c ref PeerCaps, m ref Boot = {
     if k < 0 then {
       k = seen
       seen = seen + 1
-      for i in 0..NODES { push nodes Node { n = scene.Node { kind = Group } } }
+      for _ in 0..NODES { push nodes Node { n = scene.Node { kind = Group } } }
     }
     if let t = m.send then c.txs[k] = Some t else fail "a client without its Channel's end, as a SEND and a RECV handle"
     if m.flags & (0xFFFFFFFF ^ BOOT_CLIENT_HOME) != 0 then fail "a CLIENT message of a flag that is not one"
@@ -458,7 +458,7 @@ fn forward k int, gen int, rx rchan Up, stop rchan bool, out wchan Fwd -> int = 
   while on {
     select {
       recv rx m => if !send out Fwd { k, gen, m, false } then return 0
-      recv stop s => on = false
+      recv stop _ => on = false
     }
   }
   var n = 0

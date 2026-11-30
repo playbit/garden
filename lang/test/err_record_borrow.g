@@ -10,6 +10,6 @@ fn readbad -> int = {
 fn hashbad -> int = {
   var xs = buffer byte
   push xs 0
-  let n, digest = recordhash xs[0..1] (clear xs) 0
+  let n, _ = recordhash xs[0..1] (clear xs) 0
   n
 }

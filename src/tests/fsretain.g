@@ -14,7 +14,7 @@ fn pinned s ref std.fs.Session, f std.fs.FileInfo, want std.fs.Status = {
 
 fn main = {
   use std.fs
-  let tx, unused = endpoint fs.Attach
+  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var owner = fsclient.connected (ref service)
   let s = ref owner
@@ -34,7 +34,7 @@ fn main = {
   assert (fs.move s data root "outside" 0 (fsclient.id 3)).status == fs.Ok
   fsnamespace.release s data.file
   let target = fsclient.save s "temporary" "target" 4
-  let link = fsaliases.metadata s "project" fs.EDIT_INFO (fsaliases.target target) 5
+  fsaliases.metadata s "project" fs.EDIT_INFO (fsaliases.target target) 5
   let targetfile = fsmoves.reader s "temporary"
   assert (fs.delete s targetfile.file (fsclient.id 6)).status == fs.Ok
   let identity = fs.call (ref source) fs.Request { op = fs.GRANT_INFO }

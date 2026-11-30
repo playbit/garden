@@ -29,7 +29,7 @@ fn bench size int, freq int = {
   if first.len != size then panic "mapbench: the first map has another size\n"
   var n = 0
   let t2 = ticks ()
-  for i in 0..ROUNDS { if let v = map m then n = n + v.len }
+  for _ in 0..ROUNDS { if let v = map m then n = n + v.len }
   let t3 = ticks ()
   if n != ROUNDS * size then panic "mapbench: a map again was refused or has another size\n"
   let t = ns (t3 - t2) freq

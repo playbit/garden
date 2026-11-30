@@ -72,7 +72,7 @@ fn tr xs ref buffer Item = { trim xs; }
 fn tw r ref Item = { trim gxs; r.w = 2; }
 fn tv v view byte = { gm = try memcreate 4096; store v 0 (u32 1); }
 fn tt r ref Item = { tg (); r.w = 2; }
-fn each n int, f (fn int -> bool) = { let r = ref gxs[0]; for i in 0..n { let k = f i; }; r.w = 2; }
+fn each n int, f (fn int -> bool) = { let r = ref gxs[0]; for i in 0..n { let _ = f i; }; r.w = 2; }
 fn a = { push gxs Item { 1, 0 }; let r = ref gxs[0]; tg (); r.w = 2; }
 fn b = { push gxs Item { 1, 0 }; let r = ref gxs[0]; rg (); r.w = 2; }
 fn c = { let v = try map gm; mg (); store v 0 (u32 1); }
@@ -81,7 +81,7 @@ fn e = { tv (try map gm); }
 fn f = { push gxs Item { 1, 0 }; tt gxs[0]; }
 fn g = { push pxs Item { 1, 0 }; let r = ref pxs[0]; tp (); r.w = 2; }
 fn h = { push gxs Item { 1, 0 }; let r = ref gxs[0]; tr gxs; r.w = 2; }
-fn k = { push gxs Item { 1, 0 }; each 3 { i => trim gxs; true; }; }
+fn k = { push gxs Item { 1, 0 }; each 3 { _ => trim gxs; true; }; }
 fn m1 = { push gxs Item { 1, 0 }; tg (); push gxs Item { 1, 0 }; let r = ref gxs[0]; r.w = 2; }
 fn n = { push gxs Item { 1, 0 }; let r = ref gxs[0]; ty (); r.w = 2; }
 fn p = { push gxs Item { 1, 0 }; let r = ref gxs[0]; pg (); r.w = 2; }
@@ -100,7 +100,7 @@ fn x c bool = { push gxs Item { 1, 0 }; let r = pk c; tg (); r.w = 2; }
 fn k1 = { push gxs Item { 1, 0 }; print gxs[0].id " " (tgn ()) "\n"; }
 fn k2 -> Item, int = { push gxs Item { 1, 0 }; gxs[0], tgn (); }
 fn gr2 -> ref Item, int = { push gxs Item { 1, 0 }; ref gxs[0], 1; }
-fn tq = { let r, k = gr2 (); tg (); r.w = 2; }
+fn tq = { let r, _ = gr2 (); tg (); r.w = 2; }
 type Node = rec id int, next opt link Node
 global gns buffer Node
 fn shn -> int = { trim gns; push gns Node { 9, None }; 0; }
@@ -113,8 +113,8 @@ fn lg = { push gpn Pn { "a", 1 }; push gpn (mkpn (trpn ())); }
 type Qs = rec tx wchan int, n int
 global gqs buffer Qs
 fn trgq -> int = { trim gqs; 1; }
-fn sq = { let w, r = channel int 1; push gqs Qs { w, 0 }; let ok = send gqs[0].tx (trgq ()); }
-fn cs = { push gpn Pn { "a name past fifteen bytes", 1 }; let p = Pn { gpn[0].name, trpn () }; }
+fn sq = { let w, _ = channel int 1; push gqs Qs { w, 0 }; let _ = send gqs[0].tx (trgq ()); }
+fn cs = { push gpn Pn { "a name past fifteen bytes", 1 }; let _ = Pn { gpn[0].name, trpn () }; }
 type Node2 = rec next opt link Node2, n int
 global gn2 buffer Node2
 fn shn2 -> int = { trim gn2; push gn2 Node2 { None, 9 }; 0; }
@@ -122,9 +122,9 @@ fn cl = { push gn2 Node2 { None, 1 }; push gn2 Node2 { Some (ref gn2[0]), shn2 (
 type Dg = rec d cap Display, n int
 global gds buffer Dg
 fn trgd -> int = { trim gds; 0; }
-fn dg d cap Display = { push gds Dg { d, 0 }; let v = displaymap gds[0].d (trgd ()); }
+fn dg d cap Display = { push gds Dg { d, 0 }; let _ = displaymap gds[0].d (trgd ()); }
 type W1 = rec tx wchan int, n int
 global gw buffer W1
 fn setgw n wchan int -> int = { gw[0].tx = n; 5; }
-fn hw l wchan int, l2 wchan int = { push gw W1 { l, 0 }; let ok = send gw[0].tx (if true then { gw[0].tx = l2; 5; } else 6); }
-fn hwc l wchan int, l2 wchan int = { push gw W1 { l, 0 }; let ok = send gw[0].tx (setgw l2); }
+fn hw l wchan int, l2 wchan int = { push gw W1 { l, 0 }; let _ = send gw[0].tx (if true then { gw[0].tx = l2; 5; } else 6); }
+fn hwc l wchan int, l2 wchan int = { push gw W1 { l, 0 }; let _ = send gw[0].tx (setgw l2); }

@@ -1189,12 +1189,20 @@ static uint32_t parse_app(struct parser* p) {
     return c;
 }
 
+static int binding_token(uint8_t k) {
+    return k == T_LOWER || k == T_BLANK;
+}
+
+static uint32_t parse_binding(struct parser* p) {
+    return expect(p, kind(p) == T_BLANK ? T_BLANK : T_LOWER, "a name");
+}
+
 static uint32_t parse_if(struct parser* p) {
     uint32_t n;
     advance(p); /* if */
     if (kind(p) == T_LET) {
         advance(p);
-        uint32_t name = expect(p, T_LOWER, "a name");
+        uint32_t name = parse_binding(p);
         if (name == 0 || expect(p, T_EQ, "\"=\"") == 0) {
             return 0;
         }
@@ -1258,7 +1266,7 @@ static uint32_t parse_arm(struct parser* p) {
     p->u->nodes[arm].c = q;
     uint32_t names = 0;
     uint32_t tail = 0;
-    while (kind(p) == T_LOWER) {
+    while (binding_token(kind(p))) {
         append(p, &names, &tail, leaf(p, N_NAME));
     }
     if (expect(p, T_FATARROW, "\"=>\"") == 0) {
@@ -1311,7 +1319,7 @@ static uint32_t parse_case(struct parser* p) {
     } else if (tok_is_word(p, p->pos, "recv")) {
         advance(p);
         chan = parse_atom(p);
-        if (chan == 0 || kind(p) != T_LOWER) {
+        if (chan == 0 || !binding_token(kind(p))) {
             if (chan != 0) {
                 unexpected(p, "a name");
             }
@@ -1409,7 +1417,7 @@ static uint32_t parse_while(struct parser* p) {
 
 static uint32_t parse_for(struct parser* p) {
     advance(p); /* for */
-    uint32_t name = expect(p, T_LOWER, "a name");
+    uint32_t name = parse_binding(p);
     if (name == 0 || expect(p, T_IN, "\"in\"") == 0) {
         return 0;
     }
@@ -1624,7 +1632,7 @@ static uint32_t parse_stmt(struct parser* p) {
             uint32_t names = 0;
             uint32_t tail = 0;
             do {
-                if (kind(p) != T_LOWER) {
+                if (!binding_token(kind(p))) {
                     unexpected(p, "a name");
                     return 0;
                 }
@@ -1744,12 +1752,12 @@ static uint32_t parse_block(struct parser* p) {
     uint32_t n = node(p, N_BLOCK, p->pos);
     advance(p); /* { */
     uint32_t k = p->pos;
-    while (kind_at(p, k) == T_LOWER) {
+    while (binding_token(kind_at(p, k))) {
         k++;
     }
     if (k > p->pos && kind_at(p, k) == T_FATARROW) {
         uint32_t tail = 0;
-        while (kind(p) == T_LOWER) {
+        while (binding_token(kind(p))) {
             append(p, &p->u->nodes[n].a, &tail, leaf(p, N_NAME));
         }
         advance(p); /* => */

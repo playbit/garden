@@ -70,11 +70,11 @@ fn replaymeta wire str, saved ref Saved -> std.fs.Status = {
     if dest != 0 || path.len != 0 || tree.access scope node != fs.Ok then return fs.Damaged
     prev = tree.infoat node history.len
     if flags == ALIAS && target.file > 0 && tree.visible tree.nodes[node].child history.len != 0 then return fs.Damaged
-    if flags != ALIAS && flags != 0 && tree.visible tree.nodes[node].child history.len == 0 then if let active = prev.alias then return fs.Damaged
+    if flags != ALIAS && flags != 0 && tree.visible tree.nodes[node].child history.len == 0 then if let _ = prev.alias then return fs.Damaged
   } else {
     if flags & BODY == 0 && (flags != ALIAS || target.file == 0) then return fs.Damaged
     if tree.access scope parent != fs.Ok || !newids first saved.info.file (tree.components path) then return fs.Damaged
-    if tree.visible tree.nodes[parent].child history.len == 0 then if let active = (tree.infoat parent history.len).alias then return fs.Damaged
+    if tree.visible tree.nodes[parent].child history.len == 0 then if let _ = (tree.infoat parent history.len).alias then return fs.Damaged
     if tree.child parent path[0..tree.endof path 0] >= 0 then return fs.Damaged
   }
   if flags & BODY != 0 then {
@@ -191,11 +191,11 @@ fn restore limit int -> std.fs.Status = {
     let count = tree.components path
     if count == 0 then return fs.Damaged
     let existing = tree.child parent path[0..tree.endof path 0]
-    if tree.visible tree.nodes[parent].child history.len == 0 then if let active = (tree.infoat parent history.len).alias then return fs.Damaged
+    if tree.visible tree.nodes[parent].child history.len == 0 then if let _ = (tree.infoat parent history.len).alias then return fs.Damaged
     if first == 0 then {
       if count != 1 || existing < 0 || tree.nodes[existing].id != info.file then return fs.Damaged
       let prev = tree.infoat existing history.len
-      if tree.visible tree.nodes[existing].child history.len == 0 then if let active = prev.alias then return fs.Damaged
+      if tree.visible tree.nodes[existing].child history.len == 0 then if let _ = prev.alias then return fs.Damaged
       saved.info.alias = prev.alias
       saved.info.kind = prev.kind
     } else {

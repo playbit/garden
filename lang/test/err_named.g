@@ -36,7 +36,7 @@ type Small = byte
 fn bytes out wchan arr byte -> bool = send out (encode Point { 1, 2 })
 fn put v T, ch wchan T -> bool = send ch v
 fn main = {
-  let out, inbox = endpoint Msg
+  let out, _ = endpoint Msg
   try bytes (clone out)
   try put (encode Point { 3, 4 }) out
 }

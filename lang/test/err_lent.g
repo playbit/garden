@@ -144,8 +144,8 @@ fn use2 a ref Item, k u32 -> u32 = k
 fn usep p Pair -> float = p.a.w
 fn shrunk p ref buffer Item -> u32 = { trim p; u32 1; }
 fn twice a ref Item, p ref buffer Item = { trim p; a.w = 1; }
-fn first f (fn -> bool), r ref Item = { let k = f (); r.w = 1; }
-fn each p ref buffer Item, f (fn ref Item -> bool) = { let k = f (ref p[0]); }
+fn first f (fn -> bool), r ref Item = { let _ = f (); r.w = 1; }
+fn each p ref buffer Item, f (fn ref Item -> bool) = { let _ = f (ref p[0]); }
 fn keep h ref H, v view byte = { h.v = v; }
 fn point p ref Pair, x ref Item = { p.a = x; }
 fn own p ref M = { p.v = Some (try map p.m); }
@@ -159,24 +159,24 @@ fn each2 p ref R, rs view opt ref Item = { for x in rs { if let q = x then p.r =
 type Way = enum Ahead | Aback
 fn each3 p ref R, k Way, rs view opt ref Item = { for x in (match k { Ahead => rs; Aback => rs; }) { if let q = x then p.r = q; }; }
 fn viablock h ref R, x ref Item, f (fn ref R -> ref R) = { let q = f h; q.r = x; }
-fn callsvia = { var zs = buffer Item; push zs Item { 0, 0 }; var r = R { ref zs[0] }; var r2 = R { ref zs[0] }; var xs = buffer Item; push xs Item { 1, 0 }; viablock r xs[0] { p => ref r2; }; }
-fn run f (fn ref H, view byte -> bool) -> u32 = { let m = try memcreate 4096; var h = H { try map m }; let m2 = try memcreate 4096; let k = f h (try map m2); drop m2; load u32 h.v 0; }
+fn callsvia = { var zs = buffer Item; push zs Item { 0, 0 }; var r = R { ref zs[0] }; var r2 = R { ref zs[0] }; var xs = buffer Item; push xs Item { 1, 0 }; viablock r xs[0] { _ => ref r2; }; }
+fn run f (fn ref H, view byte -> bool) -> u32 = { let m = try memcreate 4096; var h = H { try map m }; let m2 = try memcreate 4096; let _ = f h (try map m2); drop m2; load u32 h.v 0; }
 fn blockparams -> u32 = run { h v => h.v = v; true; }
-fn a = { let m0 = try memcreate 4096; var h = H { try map m0 }; let m = try memcreate 4096; h.v = try map m; drop m; let x = load u32 h.v 0; }
+fn a = { let m0 = try memcreate 4096; var h = H { try map m0 }; let m = try memcreate 4096; h.v = try map m; drop m; let _ = load u32 h.v 0; }
 fn b = { var ys = buffer Item; push ys Item { 1, 0 }; var r = ref ys[0]; var xs = buffer Item; push xs Item { 2, 0 }; r = ref xs[0]; trim xs; r.w = 2; }
-fn c = { let m = try memcreate 4096; let x = take2 (try map m) m; }
-fn d = { var xs = buffer Item; push xs Item { 1, 0 }; let k = use2 xs[0] (shrunk xs); }
+fn c = { let m = try memcreate 4096; let _ = take2 (try map m) m; }
+fn d = { var xs = buffer Item; push xs Item { 1, 0 }; let _ = use2 xs[0] (shrunk xs); }
 fn e = { var xs = buffer Item; push xs Item { 1, 0 }; twice xs[0] xs; }
-fn f = { var ys = buffer Item; push ys Item { 3, 0 }; var h = R { ref ys[0] }; var xs = buffer Item; push xs Item { 1, 0 }; push xs Item { 2, 0 }; each xs { x => h.r = ref xs[1]; true; }; trim xs; h.r.w = 2; }
+fn f = { var ys = buffer Item; push ys Item { 3, 0 }; var h = R { ref ys[0] }; var xs = buffer Item; push xs Item { 1, 0 }; push xs Item { 2, 0 }; each xs { _ => h.r = ref xs[1]; true; }; trim xs; h.r.w = 2; }
 fn g = { var xs = buffer Item; push xs Item { 1, 0 }; first { trim xs; true; } xs[0]; }
 fn h = { var s = S { None, buffer Item }; push s.items Item { 1, 0 }; s.r = Some (ref s.items[0]); trim s.items; }
 fn j c bool = { let m0 = try memcreate 4096; var h1 = H { try map m0 }; var h2 = H { try map m0 }; let m = try memcreate 4096; let r = if c then ref h1 else ref h2; r.v = try map m; }
-fn k = { var xs = buffer Item; push xs Item { 1, 0 }; let x = use2 xs[0] 1; trim xs; }
-fn l = { var xs = buffer Item; push xs Item { 1, 0 }; let s = usep Pair { ref xs[0] }; trim xs; }
-fn n = { var xs = buffer Item; push xs Item { 1, 0 }; if xs.len > 0 then { let p = Pair { ref xs[0] }; let s = usep p; }; trim xs; }
+fn k = { var xs = buffer Item; push xs Item { 1, 0 }; let _ = use2 xs[0] 1; trim xs; }
+fn l = { var xs = buffer Item; push xs Item { 1, 0 }; let _ = usep Pair { ref xs[0] }; trim xs; }
+fn n = { var xs = buffer Item; push xs Item { 1, 0 }; if xs.len > 0 then { let p = Pair { ref xs[0] }; let _ = usep p; }; trim xs; }
 fn o = { var u = U { 1, S { None, buffer Item } }; push u.x.items Item { 1, 0 }; u.x.r = Some (ref u.x.items[0]); trim u.x.items; }
 fn q c bool = { var zs = buffer Item; push zs Item { 0, 0 }; var h = R { ref zs[0] }; var xs = buffer Item; push xs Item { 1, 0 }; var ys = buffer Item; push ys Item { 2, 0 }; h.r = if c then ref xs[0] else ref ys[0]; trim ys; }
-fn t c bool = { var xs = buffer Item; push xs Item { 1, 0 }; var ys = buffer Item; push ys Item { 2, 0 }; let k = use2 (if c then ref xs[0] else ref ys[0]) (shrunk ys); }
+fn t c bool = { var xs = buffer Item; push xs Item { 1, 0 }; var ys = buffer Item; push ys Item { 2, 0 }; let _ = use2 (if c then ref xs[0] else ref ys[0]) (shrunk ys); }
 fn u c bool = { var xs = buffer Node; push xs Node { 2, None }; push xs Node { 3, None }; var ys = buffer Node; push ys Node { 1, None }; xs[1].next = if c then Some (ref xs[0]) else Some (ref ys[0]); }
 fn shrunkn p ref buffer Node -> int = { trim p; push p Node { 9, None }; 0; }
 fn pickn p ref buffer Node -> ref buffer Node = { trim p; push p Node { 9, None }; p; }
@@ -188,73 +188,73 @@ fn trp xs ref buffer Pn -> int = { trim xs; 5; }
 fn lh = { var ps = buffer Pn; push ps Pn { "a", 1 }; ps[0] = mkp (trp ps); }
 fn lq = { var ps = buffer Pn; push ps Pn { "a", 1 }; push ps (mkp (trp ps)); }
 fn lc = { var ps = buffer Pn; push ps Pn { "a", 1 }; push ps Pn { "x", trp ps }; }
-fn ln = { var ps = buffer Pn; push ps Pn { "a name past fifteen bytes", 1 }; let p = Pn { ps[0].name, trp ps }; }
+fn ln = { var ps = buffer Pn; push ps Pn { "a name past fifteen bytes", 1 }; let _ = Pn { ps[0].name, trp ps }; }
 fn trs xs ref buffer str -> int = { trim xs; 0; }
 fn lv c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var hs = buffer Pn; push hs Pn { "x", 1 }; hs[trs as].name = if c then as[0] else bs[0]; }
 fn lvb c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var hs = buffer Pn; push hs Pn { "x", 1 }; hs[trs bs].name = if c then as[0] else bs[0]; }
 fn lw c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var ss = buffer str; push ss (if c then as[0] else bs[0]); trim as; }
 type Qs = rec tx wchan int, n int
 fn trq xs ref buffer Qs -> int = { trim xs; 1; }
-fn ls = { var qs = buffer Qs; let w, r = channel int 1; push qs Qs { w, 0 }; let ok = send qs[0].tx (trq qs); }
+fn ls = { var qs = buffer Qs; let w, _ = channel int 1; push qs Qs { w, 0 }; let _ = send qs[0].tx (trq qs); }
 type Msgb = arr byte
 type RQs = rec o wchan Msgb, n int
 fn trrq xs ref buffer RQs -> opt cap Memory = { trim xs; None; }
 fn consumew w wchan int -> int = { drop w; 7; }
-fn lsel = { var qs = buffer Qs; let w, r = channel int 1; push qs Qs { w, 0 }; select { send qs[0].tx (trq qs) => { }; default => { }; }; }
-fn lraw = { var rqs = buffer RQs; let out, inbox = endpoint Msgb; push rqs RQs { out, 0 }; var bs = buffer byte; push bs 1; let ok = sendraw rqs[0].o bs[0..1] (trrq rqs); }
-fn lmv = { let w, r = channel int 1; let ok = send w (consumew w); }
-fn lrawb = { var qs = buffer Qs; let w, r = channel int 1; push qs Qs { w, 0 }; var bs = buffer byte; push bs 1; let ok = sendraw qs[0].tx bs[0..trq qs] None; }
+fn lsel = { var qs = buffer Qs; let w, _ = channel int 1; push qs Qs { w, 0 }; select { send qs[0].tx (trq qs) => { }; default => { }; }; }
+fn lraw = { var rqs = buffer RQs; let out, _ = endpoint Msgb; push rqs RQs { out, 0 }; var bs = buffer byte; push bs 1; let _ = sendraw rqs[0].o bs[0..1] (trrq rqs); }
+fn lmv = { let w, _ = channel int 1; let _ = send w (consumew w); }
+fn lrawb = { var qs = buffer Qs; let w, _ = channel int 1; push qs Qs { w, 0 }; var bs = buffer byte; push bs 1; let _ = sendraw qs[0].tx bs[0..trq qs] None; }
 type Ds = rec d cap Display, n int
 fn trd xs ref buffer Ds -> int = { trim xs; 0; }
 fn consumed d cap Display -> int = { drop d; 0; }
-fn ldm d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let v = displaymap ds[0].d (trd ds); }
-fn ldp d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let v = displaypresent ds[0].d (trd ds); }
-fn ldmv d cap Display = { let v = displaymap d (consumed d); }
-fn ldax d1 cap Display, d2 cap Display = { var d = d1; let v = displaymap d (if true then { d = d2; 0; } else 1); }
-fn ldc c bool, d1 cap Display, d2 cap Display = { let v = displaymap (if c then d1 else d2) (consumed d2); }
-fn ldcs c bool, x cap Display, y cap Display = { var ds1 = buffer Ds; var ds2 = buffer Ds; push ds1 Ds { x, 0 }; push ds2 Ds { y, 0 }; let v = displaymap (if c then ds1[0].d else ds2[0].d) (trd ds2); }
+fn ldm d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = displaymap ds[0].d (trd ds); }
+fn ldp d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = displaypresent ds[0].d (trd ds); }
+fn ldmv d cap Display = { let _ = displaymap d (consumed d); }
+fn ldax d1 cap Display, d2 cap Display = { var d = d1; let _ = displaymap d (if true then { d = d2; 0; } else 1); }
+fn ldc c bool, d1 cap Display, d2 cap Display = { let _ = displaymap (if c then d1 else d2) (consumed d2); }
+fn ldcs c bool, x cap Display, y cap Display = { var ds1 = buffer Ds; var ds2 = buffer Ds; push ds1 Ds { x, 0 }; push ds2 Ds { y, 0 }; let _ = displaymap (if c then ds1[0].d else ds2[0].d) (trd ds2); }
 type RC = rec m cap Memory, w wchan int
 type RX = rec m cap Memory, w wchan cap Memory
 fn takerc r RC -> int = 0
-fn lchc c bool, r1 RC, r2 RC = { let ok = send (if c then r1 else r2).w (takerc r2); }
-fn kdo c bool, d1 cap Display, d2 cap Display, o cap Display = { let v = displaymap (if c then d1 else d2) (consumed o); }
-fn kcho c bool, r1 RX, r2 RX, x cap Memory = { let ok = send (if c then r1 else r2).w x; }
+fn lchc c bool, r1 RC, r2 RC = { let _ = send (if c then r1 else r2).w (takerc r2); }
+fn kdo c bool, d1 cap Display, d2 cap Display, o cap Display = { let _ = displaymap (if c then d1 else d2) (consumed o); }
+fn kcho c bool, r1 RX, r2 RX, x cap Memory = { let _ = send (if c then r1 else r2).w x; }
 fn consumeo o opt cap Display -> int = 0
 fn takeo o opt RC -> int = 0
-fn ldct c bool, o1 opt cap Display, o2 opt cap Display -> opt int = { let v = displaymap (try (if c then o1 else o2)) (consumeo o2); Some 0; }
-fn lcht c bool, o1 opt RC, o2 opt RC -> opt int = { let ok = send (try (if c then o1 else o2)).w (takeo o2); Some 0; }
+fn ldct c bool, o1 opt cap Display, o2 opt cap Display -> opt int = { let _ = displaymap (try (if c then o1 else o2)) (consumeo o2); Some 0; }
+fn lcht c bool, o1 opt RC, o2 opt RC -> opt int = { let _ = send (try (if c then o1 else o2)).w (takeo o2); Some 0; }
 fn idrc r ref RC -> ref RC = r
-fn lchr c bool, r1 RC, r2 RC = { var a = r1; var b = r2; let ok = send (if c then ref a else idrc b).w (takerc b); }
-fn lchb c bool, r1 RC, r2 RC = { var a = r1; var b = r2; let ok = send (if c then ref a else { let t = ref b; t; }).w (takerc b); }
+fn lchr c bool, r1 RC, r2 RC = { var a = r1; var b = r2; let _ = send (if c then ref a else idrc b).w (takerc b); }
+fn lchb c bool, r1 RC, r2 RC = { var a = r1; var b = r2; let _ = send (if c then ref a else { let t = ref b; t; }).w (takerc b); }
 type K3 = enum KA | KB | KC
-fn kchn k K3, r1 RC, r2 RC, r3 RC = { let ok = send (match k { KA => r1; KB => r2; KC => panic "no"; }).w (takerc r3); }
+fn kchn k K3, r1 RC, r2 RC, r3 RC = { let _ = send (match k { KA => r1; KB => r2; KC => panic "no"; }).w (takerc r3); }
 type RO = rec n int, ow opt wchan int
 fn takeq q Qs -> int = 0
 fn swapo o opt wchan int -> int = { if let x = o then drop x; 5; }
-fn lchu c bool, q1 Qs, q2 Qs = { var q = q1; var p = q2; let t = ref q; let u = ref p; let ok = send (if c then u else t).tx (takeq q); }
-fn lcho c bool, w wchan int, w2 wchan int -> opt int = { var r = RO { 0, Some w }; var s = RO { 0, Some w2 }; let t = ref r; let u = ref s; let ok = send (try (if c then u else t).ow) (swapo r.ow); Some 0; }
-fn kchu c bool, q1 Qs, q2 Qs, q3 Qs = { var q = q1; var p = q2; let t = ref q; let u = ref p; let ok = send (if c then u else t).tx (takeq q3); }
+fn lchu c bool, q1 Qs, q2 Qs = { var q = q1; var p = q2; let t = ref q; let u = ref p; let _ = send (if c then u else t).tx (takeq q); }
+fn lcho c bool, w wchan int, w2 wchan int -> opt int = { var r = RO { 0, Some w }; var s = RO { 0, Some w2 }; let t = ref r; let u = ref s; let _ = send (try (if c then u else t).ow) (swapo r.ow); Some 0; }
+fn kchu c bool, q1 Qs, q2 Qs, q3 Qs = { var q = q1; var p = q2; let t = ref q; let u = ref p; let _ = send (if c then u else t).tx (takeq q3); }
 type RW = rec n int, ow wchan int
 fn setwc p ref wchan int, n wchan int -> int = { p = n; 5; }
 fn setqc p ref RW, n wchan int -> int = { p.ow = n; 5; }
-fn lsc l wchan int, l2 wchan int = { var w = l; let ok = send w (setwc (ref w) l2); }
-fn lsq l wchan int, l2 wchan int = { var q = RW { 0, l }; let ok = send q.ow (setqc (ref q) l2); }
-fn ksw l wchan int, l2 wchan int, l3 wchan int = { var w = l; var x = l3; let ok = send w (if true then { x = l2; 5; } else 6); w = x; }
-fn ldk d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let v = displaypresent ds[0].d 0; trim ds; }
+fn lsc l wchan int, l2 wchan int = { var w = l; let _ = send w (setwc (ref w) l2); }
+fn lsq l wchan int, l2 wchan int = { var q = RW { 0, l }; let _ = send q.ow (setqc (ref q) l2); }
+fn ksw l wchan int, l2 wchan int, l3 wchan int = { var w = l; var x = l3; let _ = send w (if true then { x = l2; 5; } else 6); w = x; }
+fn ldk d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = displaypresent ds[0].d 0; trim ds; }
 type Wm = rec tx wchan int, m cap Memory
 fn sinkm x Wm -> int = 1
-fn lmw c bool = { let w, r = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let ok = send (if c then a else b).tx (sinkm b); }
-fn lselw c bool = { let w, r = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; select { send (if c then a else b).tx (sinkm b) => { }; default => { }; }; }
+fn lmw c bool = { let w, _ = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let _ = send (if c then a else b).tx (sinkm b); }
+fn lselw c bool = { let w, _ = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; select { send (if c then a else b).tx (sinkm b) => { }; default => { }; }; }
 fn lpw c bool = { var ps = buffer Pn; var qs = buffer Pn; push qs Pn { "a", 1 }; push (if c then ref ps else ref qs) (mkp (trp qs)); }
 fn lhw c bool = { var ps = buffer Pn; var qs = buffer Pn; push ps Pn { "a", 1 }; push qs Pn { "a", 1 }; (if c then ref ps else ref qs)[0] = mkp (trp qs); }
-fn lmk c bool = { let w, r = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let ok = send (if c then a else b).tx 1; let n = sinkm b; }
-fn lax c bool = { let w, r = channel int 1; var x = clone w; let ok = send x (if c then { x = clone w; 1; } else 0); }
-fn laxw c bool = { let w, r = channel int 1; var a = Wm { clone w, try memcreate 4096 }; var b = Wm { clone w, try memcreate 4096 }; let ok = send (if c then a else b).tx (if c then 0 else { b.tx = clone w; 1; }); }
-fn lak c bool = { let w, r = channel int 1; var a = Qs { clone w, 0 }; let ok = send a.tx (if c then { a.n = 5; 1; } else 0); a.tx = clone w; }
-fn laxp c bool = { let w, r = channel int 1; var x = clone w; let p = ref x; let ok = send x (if c then { p = clone w; 1; } else 0); }
+fn lmk c bool = { let w, _ = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let _ = send (if c then a else b).tx 1; let _ = sinkm b; }
+fn lax c bool = { let w, _ = channel int 1; var x = clone w; let _ = send x (if c then { x = clone w; 1; } else 0); }
+fn laxw c bool = { let w, _ = channel int 1; var a = Wm { clone w, try memcreate 4096 }; var b = Wm { clone w, try memcreate 4096 }; let _ = send (if c then a else b).tx (if c then 0 else { b.tx = clone w; 1; }); }
+fn lak c bool = { let w, _ = channel int 1; var a = Qs { clone w, 0 }; let _ = send a.tx (if c then { a.n = 5; 1; } else 0); a.tx = clone w; }
+fn laxp c bool = { let w, _ = channel int 1; var x = clone w; let p = ref x; let _ = send x (if c then { p = clone w; 1; } else 0); }
 type Qu = rec tx wchan int, u wchan int
-fn laxs c bool = { let w, r = channel int 1; var a = Qu { clone w, clone w }; let ok = send a.tx (if c then { a.u = clone w; 1; } else 0); }
-fn laxv c bool = { let w, r = channel int 1; var a = Qs { clone w, 0 }; var b = Qs { clone w, 0 }; var x = clone w; let ok = send x (if c then 0 else { (if c then ref a else ref b).tx = clone w; 1; }); }
-fn laxq c bool = { let w, r = channel int 1; var a = Qu { clone w, clone w }; let p = ref a.u; let ok = send a.tx (if c then { p = clone w; 1; } else 0); }
+fn laxs c bool = { let w, _ = channel int 1; var a = Qu { clone w, clone w }; let _ = send a.tx (if c then { a.u = clone w; 1; } else 0); }
+fn laxv c bool = { let w, _ = channel int 1; var a = Qs { clone w, 0 }; var b = Qs { clone w, 0 }; var x = clone w; let _ = send x (if c then 0 else { (if c then ref a else ref b).tx = clone w; 1; }); }
+fn laxq c bool = { let w, _ = channel int 1; var a = Qu { clone w, clone w }; let p = ref a.u; let _ = send a.tx (if c then { p = clone w; 1; } else 0); }
 type Hr = rec tx wchan int, r ref Qs
-fn laxr c bool = { let w, r = channel int 1; var a = Qs { clone w, 0 }; var b = Qs { clone w, 0 }; var h = Hr { clone w, ref a }; let ok = send h.tx (if c then { h.r = ref b; 1; } else 0); }
+fn laxr c bool = { let w, _ = channel int 1; var a = Qs { clone w, 0 }; var b = Qs { clone w, 0 }; var h = Hr { clone w, ref a }; let _ = send h.tx (if c then { h.r = ref b; 1; } else 0); }

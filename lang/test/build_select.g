@@ -11,10 +11,10 @@ fn feeder a wchan int, b rchan int = { try send a 1; let v = try recv b; assert 
 fn main = {
   let atx, arx = channel int
   let btx, brx = channel int
-  select { recv arx v => panic "select: a value\n"; default => print "select: default\n" }
+  select { recv arx _ => panic "select: a value\n"; default => print "select: default\n" }
   let f = go feeder atx brx
   select { recv arx v => print "select: recv " v "\n"; send btx 10 => panic "select: sent\n" }
-  select { recv arx v => panic "select: a value\n"; send btx 10 => print "select: send\n" }
+  select { recv arx _ => panic "select: a value\n"; send btx 10 => print "select: send\n" }
   try await f
   let ctx, crx = channel int 1
   try send ctx 2

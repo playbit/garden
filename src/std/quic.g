@@ -36,7 +36,7 @@ type Stream = rec out wchan arr byte, inbox rchan arr byte
 
 -- Obtain the service selected by init's quic_client= role.
 fn service -> Service = {
-  let out, inbox = endpoint Request
+  let out, _ = endpoint Request
   Service { out }
 }
 

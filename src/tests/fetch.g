@@ -19,7 +19,7 @@ type Req = rec id int, reply wchan arr byte
 
 fn document id int -> arr byte = {
   var d = buffer byte
-  for i in 0..id * 100 { push d (if id == 1 then 97 else 98) }
+  for _ in 0..id * 100 { push d (if id == 1 then 97 else 98) }
   copy d[0..d.len]
 }
 
@@ -58,10 +58,10 @@ fn reply seed int, writer wchan int -> buffer int, wchan int = { return payload 
 fn forwarded = {
   let done, finished = channel int
   let job = go relay done
-  if let v = recv finished then panic "unexpected message"
+  if let _ = recv finished then panic "unexpected message"
   let written, closed = channel int
   let replacement = go buffers 91 written
-  if let v = recv closed then panic "unexpected message"
+  if let _ = recv closed then panic "unexpected message"
   var saved = await job
   var scratch = buffer int
   for i in 0..1024 { push scratch i }
@@ -80,7 +80,7 @@ fn forwarded = {
 -- The saved result owns the last writer until it leaves scope.
 fn main = {
   forwarded ()
-  let s = go serve
+  let _ = go serve
   let a = go fetch 1
   let b = go fetch 2
   let x, y = await a, b
@@ -94,11 +94,11 @@ fn main = {
     let second = go reply 91 (clone writer)
     let third = go reply 42 writer
     drop third
-    let ids, held = try await first
+    let ids, _ = try await first
     assert ids.len == 1 && ids[0] == 17
-    let saved = await second
+    let _ = await second
   }
-  if let v = recv reader then panic "unexpected message"
+  if let _ = recv reader then panic "unexpected message"
   print "fetch: ok\n"
   exit 0
 }

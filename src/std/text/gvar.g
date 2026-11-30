@@ -23,7 +23,7 @@ fn points d str, pos ref int, count int -> opt buffer 516 int = {
       let size = if flag >= 128 then 2 else 1
       let len = flag % 128 + 1
       if ids.len + len > n || p + size * len > d.len then return None
-      for j in 0..len {
+      for _ in 0..len {
         id = id + (if size == 2 then opentype.word d p else int d[p])
         if id >= count || ids.len > 0 && id == ids[ids.len - 1] then return None
         push ids id

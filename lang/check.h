@@ -158,6 +158,7 @@ enum bind_kind {
 };
 
 struct bind {
+    uint32_t    unused_stmt; /* declaration statement until the local is used, otherwise zero */
     uint8_t     kind;
     uint32_t    tok;  /* the name, or 0 when word names it */
     const char* word; /* a name no token spells: "it", a block's implicit parameter */
@@ -252,6 +253,8 @@ struct checker {
     /* scopes and frames */
     struct bind  scope[SCOPE_MAX];
     uint32_t     scope_len;
+    uint32_t     scope_base; /* nested definition checks see only their own locals */
+    uint8_t      unused_reported[LEX_TOKENS_MAX / 8]; /* once per declaration across instances */
     struct frame frames[FRAMES_MAX];
     uint32_t     frame_count;
     uint8_t      loops[PARSE_DEPTH_MAX]; /* one per enclosing loop: whether a break targets it */
@@ -362,10 +365,11 @@ struct place {
     uint8_t  slice;    /* reached through a slice, which is never written (lang.md 3) */
 };
 
-#define X_STMT      1u /* the value is unused: a bool or opt here is an error */
-#define X_TOP       2u /* a definition's outermost block: its statements are numbered */
-#define X_OBJ_PLACE 8u /* a field projection or an operation on its ownership */
-#define X_CONST     4u /* a constant's construction: its buffer n byte fields take strings */
+#define X_ASSIGN_TARGET 16u /* a direct assignment target need not read its binding */
+#define X_STMT          1u  /* the value is unused: a bool or opt here is an error */
+#define X_TOP           2u  /* a definition's outermost block: its statements are numbered */
+#define X_OBJ_PLACE     8u  /* a field projection or an operation on its ownership */
+#define X_CONST         4u  /* a constant's construction: its buffer n byte fields take strings */
 
 uint32_t check_expr(
     struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl);

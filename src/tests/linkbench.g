@@ -69,7 +69,7 @@ fn main = {
   let m = try memcreate 266240
   let bytes = try map m
   for i in 0..16000 { store bytes (i * 16) Twin { i, i32 (if i < 15999 then 8 else 0) } }
-  for pass in 0..3 {
+  for _ in 0..3 {
     decodes "links" (longs bytes[0..256000] 200) freq
     decodes "numbers" (wides bytes[0..256000] 200) freq
   }
@@ -83,16 +83,16 @@ fn main = {
   let fw, fr = channel Flat 1
   let n = 20000
   var got = 0
-  for pass in 0..3 {
+  for _ in 0..3 {
     let t3 = ticks ()
-    for k in 0..n {
+    for _ in 0..n {
       try send bw b
-      if let x = recv br then got = got + 1
+      if let _ = recv br then got = got + 1
     }
     let t4 = ticks ()
-    for k in 0..n {
+    for _ in 0..n {
       try send fw f
-      if let y = recv fr then got = got + 1
+      if let _ = recv fr then got = got + 1
     }
     let t5 = ticks ()
     sends "links" n (t4 - t3) freq
@@ -116,7 +116,7 @@ fn commits what str, mean int, best int, freq int = {
 fn longs bytes view byte, n int -> int = {
   var got = 0
   let t0 = ticks ()
-  for k in 0..n { if decode Long bytes then got = got + 1 }
+  for _ in 0..n { if decode Long bytes then got = got + 1 }
   let t1 = ticks ()
   assert got == n
   return t1 - t0
@@ -125,7 +125,7 @@ fn longs bytes view byte, n int -> int = {
 fn wides bytes view byte, n int -> int = {
   var got = 0
   let t0 = ticks ()
-  for k in 0..n { if decode Wide bytes then got = got + 1 }
+  for _ in 0..n { if decode Wide bytes then got = got + 1 }
   let t1 = ticks ()
   assert got == n
   return t1 - t0

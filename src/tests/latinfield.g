@@ -7,7 +7,7 @@ global index int
 
 fn describe = {
   std.ui.describe { index = std.ui.latin.line field.text[0..field.len] 0x3C00000000000000 width 0 }
-  std.ui.changes { remove id n bytes => }
+  std.ui.changes { _ _ _ _ => }
 }
 
 -- Placement 21 (the mark on x) goes into the second 256-byte payload.
@@ -76,7 +76,7 @@ fn hitbounds = {
   use std.scene.host std.scene std.ui
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
   host.clients[0] = host.Client { used = true, gen = 1 }
-  for i in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
+  for _ in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
   let o = ref ui.outs[ui.nout - 1]
   let bytes = ui.payload o
   var n = o.n

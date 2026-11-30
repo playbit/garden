@@ -15,7 +15,7 @@ fn publish root ref std.fs.Root = {
 -- Source has durably finished B and explicitly abandoned a later save.
 fn main = {
   use std.fs sys.fs.blobs
-  let tx, unused = endpoint fs.Attach
+  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var session = fsclient.connected (ref root)
   let s = ref session
@@ -52,10 +52,10 @@ fn main = {
     assert (fs.move s night parent "moved-night.wgsl" 0 (fsclient.id 130)).status == fs.Ok
     let reused = fsclient.save s "night.wgsl" "// other file" 131
     assert reused.file != night.info.file
-    let unretained = fsclient.save s "aaa.wgsl" "not retained" 96
+    fsclient.save s "aaa.wgsl" "not retained" 96
     let shared = fsclient.save s "alias-target" "before" 115
-    let one = fsaliases.metadata s "alias-one" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target shared) 116
-    let two = fsaliases.metadata s "alias-two" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target shared) 117
+    fsaliases.metadata s "alias-one" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target shared) 116
+    fsaliases.metadata s "alias-two" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target shared) 117
     print "fs: close reply discarded, name reused\n"
   } else {
     let unretained = fs.recover s (fsclient.id 96)

@@ -108,7 +108,7 @@ fn exhaust pinned ref sys.fs.blobs.Pin = {
     use sys.fs.blobs
     let started = blobs.begin n
     if started != blobs.Ok then panic "expected space for staging"
-    for i in 0..n / buf.len { assert blobs.append buf == blobs.Ok }
+    for _ in 0..n / buf.len { assert blobs.append buf == blobs.Ok }
     let result = blobs.seal 0 attempt
     if result.status == blobs.Full then {
       assert (blobs.pin pinned.id).status == blobs.Ok

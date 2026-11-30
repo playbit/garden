@@ -12,7 +12,7 @@ fn main = {
   values[0] = 99
   let a, first = channel int
   let ask1, wait1 = channel int
-  let c1 = try spawn reader.observe "chess" a wait1 in shared
+  let _ = try spawn reader.observe "chess" a wait1 in shared
   count = 99
   values[0] = 98
   try send ask1 0
@@ -22,7 +22,7 @@ fn main = {
   commit count values
   let b, second = channel int
   let ask2, wait2 = channel int
-  let c2 = try spawn reader.observe "chess2" b wait2 in shared
+  let _ = try spawn reader.observe "chess2" b wait2 in shared
   try send ask1 0
   try send ask2 0
   let v1 = try recv first

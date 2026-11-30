@@ -122,20 +122,20 @@ fn outlines = {
   let off = f.glyf.off + truetype.be font (f.loca.off + 2 * accent) 2 * 2
   font[off + 12] = 0
   font[off + 13] = byte accent
-  if let invalid = truetype.path font f accent 0 then panic "text: accepted cyclic glyph"
+  if let _ = truetype.path font f accent 0 then panic "text: accepted cyclic glyph"
   font[f.loca.off + 2] = 255
-  if let invalid = truetype.open font then panic "text: accepted invalid table"
+  if let _ = truetype.open font then panic "text: accepted invalid table"
   inter.bytes font
   let directory = truetype.be font 4 2
   for i in 0..directory {
     if truetype.be font (12 + 16 * i) 4 == 0x676C7966 then font[20 + 16 * i] = 255
   }
-  if let invalid = truetype.open font then panic "text: accepted invalid table"
+  if let _ = truetype.open font then panic "text: accepted invalid table"
   inter.bytes font
   let last = 12 + 16 * (directory - 1)
   assert truetype.be font last 4 == 0x706F7374
   font[last + 8] = 255
-  if let invalid = truetype.open font then panic "text: accepted invalid unused table"
+  if let _ = truetype.open font then panic "text: accepted invalid unused table"
   print "text: composite, implied point, space, invalid offsets and component cycle passed\n"
 }
 
@@ -168,9 +168,9 @@ fn indirectmap = {
   assert try truetype.glyph table indirect 65 == 3
   assert try truetype.glyph table indirect 66 == 4
   table[41] = 2
-  if let invalid = truetype.cmap4 table cm then panic "text: cmap overlapped range offsets"
+  if let _ = truetype.cmap4 table cm then panic "text: cmap overlapped range offsets"
   table[41] = 6
-  if let invalid = truetype.cmap4 table cm then panic "text: truncated indirect cmap segment"
+  if let _ = truetype.cmap4 table cm then panic "text: truncated indirect cmap segment"
 }
 
 -- An ink-bearing path with all 256 segments and enough distinct crossings
@@ -218,7 +218,7 @@ fn fontoutlines = {
   for id in 0..text.face.glyphs {
     var path = try text.truetype.path text.fontbytes text.face id 0
     if path.curves.len == 0 then continue
-    let p = try std.outline.prepare path scratch 0
+    try std.outline.prepare path scratch 0
     count = count + 1
   }
   print "text: " count " ink-bearing outlines in the bundled face prepared\n"

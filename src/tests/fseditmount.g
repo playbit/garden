@@ -1,7 +1,7 @@
 -- Seed the shared prefix through std.fs, then check admission of each copy.
 fn main = {
   use std.fs
-  let attach, unused = endpoint fs.Attach
+  let attach, _ = endpoint fs.Attach
   var root = fs.Root { attach }
   let status, admitted = fs.session (ref root)
   if status == fs.Damaged then {

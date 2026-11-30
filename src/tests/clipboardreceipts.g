@@ -9,11 +9,11 @@ fn suspendreader bus ref clipboardsnapshots.Bus, reader ref std.clipboard.Link, 
   clipboardsnapshots.input bus 3 (clipboard.packet q "")
   let pending = try recv owner.inbox
   assert pending[0] == clipboard.READ
-  for i in 0..8 { assert clipboard.emit reader clipboard.Head { } "earlier reply" }
+  for _ in 0..8 { assert clipboard.emit reader clipboard.Head { } "earlier reply" }
 }
 
 fn resumereader reader ref std.clipboard.Link = {
-  for i in 0..8 {
+  for _ in 0..8 {
     let data = try recv reader.inbox
     assert std.ap.equal data[std.clipboard.HEADER..data.len] "earlier reply"
   }
@@ -36,8 +36,8 @@ fn recycle immediate bool = {
   let q = std.clipboard.Head { request = 97, offer = 31 }
   clipboard.receipt ports 4 q std.clipboard.OK
   let signal, barrier = channel bool
-  let start = go wake (clone signal)
-  let first = try recv barrier
+  let _ = go wake (clone signal)
+  let _ = try recv barrier
   assert clipboard.outboxes[4].busy
   let final = try recv oldin
   assert final[0] == std.clipboard.DONE
@@ -46,15 +46,15 @@ fn recycle immediate bool = {
   ports[4].tx = Some fresh
   let next = std.clipboard.Head { request = 98, offer = 41 }
   if immediate then clipboard.receipt ports 4 next std.clipboard.OK
-  let check = go wake (clone signal)
-  let second = try recv barrier
+  let _ = go wake (clone signal)
+  let _ = try recv barrier
   assert clipboard.outboxes[4].count == (if immediate then 1 else 0) && clipboard.outboxes[4].busy == immediate
   if !immediate then clipboard.receipt ports 4 next std.clipboard.OK
   let actual = try recv freshin
   let h = std.clipboard.header actual
   assert h.op == std.clipboard.DONE && h.request == next.request && h.offer == next.offer
-  let drain = go wake signal
-  let empty = try recv barrier
+  let _ = go wake signal
+  let _ = try recv barrier
   assert clipboard.outboxes[4].count == 0 && !clipboard.outboxes[4].busy
   clipboard.disconnect ports 4
 }
@@ -66,7 +66,7 @@ fn main = {
   use std.clipboard
   let tx, rx = channel clipboardsnapshots.Frame 1
   let ack, ready = channel bool 1
-  let worker = go clipboardsnapshots.dispatch rx ack
+  let _ = go clipboardsnapshots.dispatch rx ack
   var bus = clipboardsnapshots.Bus { tx = tx, ready = ready }
   let a, b = channel arr byte 8
   let c, d = channel arr byte 8
@@ -98,12 +98,12 @@ fn main = {
   clipboardcommit.read (ref bus) (ref host) (ref one) 1 staged.offer 33
   resumereader (ref reader)
   clipboardsnapshots.input (ref bus) 0 ""
-  for i in 0..8 { assert clipboard.emit (ref one) clipboard.Head { } "held" }
+  for _ in 0..8 { assert clipboard.emit (ref one) clipboard.Head { } "held" }
   for i in 0..9 { clipboardcommit.publish (ref bus) 1 (u32 (50 + i)) (u64 (60 + i)) }
   assert sys.clipboard.outboxes[1].count == sys.clipboard.CONTROLS
   clipboardcommit.publish (ref bus) 2 70 71
   clipboardcommit.result (ref two) 70 clipboard.OK
-  for i in 0..8 {
+  for _ in 0..8 {
     let held = try recv one.inbox
     assert std.ap.equal held[clipboard.HEADER..held.len] "held"
   }

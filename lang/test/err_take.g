@@ -7,12 +7,12 @@ type Msg = rec n int
 type Note = rec tx opt wchan Msg, n int
 type Pair = rec tx wchan Msg
 fn fromlet = {
-  let tx, rx = channel Msg
+  let tx, _ = channel Msg
   let m = Note { tx = Some tx, n = 1 }
-  let t = m.tx
+  let _ = m.tx
 }
 fn notopt = {
-  let tx, rx = channel Msg
+  let tx, _ = channel Msg
   var p = Pair { tx = tx }
-  let t = p.tx
+  let _ = p.tx
 }

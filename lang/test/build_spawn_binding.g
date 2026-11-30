@@ -7,6 +7,6 @@ fn save = { commit count }
 fn reader = { print (read ()) }
 fn writer = { save () }
 fn main = {
-  let a = try spawn reader "chess"
-  let b = try spawn writer "chess" in shared
+  let _ = try spawn reader "chess"
+  let _ = try spawn writer "chess" in shared
 }

@@ -13,17 +13,17 @@ fn dormant service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   var scoped = fsnamespace.delegated service parent.info.file
   let ownroot = fs.lookup scoped parent.info.file
   let ownchild = fsmoves.reader (ref scoped) "child"
-  let duplicate = fscopy.cp (ref scoped) ownchild ownroot "second" fs.COPY_SHALLOW 1
-  let childbody = fsclient.save (ref scoped) "second" "inside" 2
+  fscopy.cp (ref scoped) ownchild ownroot "second" fs.COPY_SHALLOW 1
+  fsclient.save (ref scoped) "second" "inside" 2
   let writer = fsclient.opened (ref scoped) "second" fs.EDIT_INFO (fs.any ())
   assert (fs.setinfo scoped writer (fsaliases.kind "scoped.note")).status == fs.Ok
-  let typedchild = fsclient.closeok (ref scoped) writer fs.SYNC 3
+  fsclient.closeok (ref scoped) writer fs.SYNC 3
   let entry = fsmoves.reader (ref scoped) "second"
   assert (fs.delete scoped entry.file (fsclient.id 4)).status == fs.Ok
   drop scoped
-  let deep = fscopy.cp s parent root "deep" 0 78
+  fscopy.cp s parent root "deep" 0 78
   fsclient.body s "deep" "keep"
-  let one = fscopy.cp s parent root "shallow" fs.COPY_SHALLOW 79
+  fscopy.cp s parent root "shallow" fs.COPY_SHALLOW 79
   fsaliases.traverses s "shallow" root.info ""
   let clear = fsaliases.metadata s "shallow" fs.EDIT_INFO fs.Alias { None } 80
   assert blobs.same clear.kind "kind" && blobs.same clear.descriptor parent.info.descriptor
@@ -50,7 +50,7 @@ fn dormant service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
 
 fn main = {
   use std.fs
-  let tx, unused = endpoint fs.Attach
+  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   let admission, grant = fs.session (ref service)
   if admission == fs.Damaged then {

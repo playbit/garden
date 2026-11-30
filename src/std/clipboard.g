@@ -82,7 +82,7 @@ fn paste port ref Link, id u32, gesture u32 -> bool = emit port Head { op = IMPO
 type Client = rec clipboard Link, sceneout opt wchan scene.Msg, scenein opt rchan scene.Msg
 
 fn open -> opt Client = {
-  let unused, boot = endpoint gateway.Boot
+  let _, boot = endpoint gateway.Boot
   var scenegrant = try recv boot
   var grant = try recv boot
   if scenegrant.kind != u32 sys.BootClient || grant.kind != u32 sys.BootClient || grant.flags != 0x80000000 then return None

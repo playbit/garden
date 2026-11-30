@@ -285,10 +285,10 @@ void names_build(struct checker* ck) {
 /* The binding of tok visible here, innermost first; 0 for none. A narrowed
  * binding is found before the binding it narrows. */
 uint32_t scope_find(struct checker* ck, uint32_t tok) {
-    if (ck->u->toks[tok].qual) {
-        return 0; /* scene.put: never a local */
+    if (ck->u->toks[tok].qual || ck->u->toks[tok].kind == T_BLANK) {
+        return 0;
     }
-    for (uint32_t i = ck->scope_len; i > 1; i--) {
+    for (uint32_t i = ck->scope_len; i > ck->scope_base; i--) {
         const struct bind* b = &ck->scope[i - 1];
         if (b->kind == B_FIELD) {
             continue; /* no name */
@@ -317,6 +317,8 @@ uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t typ
     uint32_t     i = ck->scope_len++;
     struct bind* b = &ck->scope[i];
     b->kind = kind;
+    b->unused_stmt =
+        kind != B_PARAM && type != TY_ERR && ck->u->toks[tok].kind != T_BLANK ? ck->stmt : 0;
     b->tok = tok;
     b->word = NULL;
     b->type = type;
@@ -328,7 +330,7 @@ uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t typ
  * Decision: "it" may be bound once at a time, like any name; a block with
  * an "it" of its own inside a block with one is an error. */
 uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type) {
-    for (uint32_t i = ck->scope_len; i > 1; i--) {
+    for (uint32_t i = ck->scope_len; i > ck->scope_base; i--) {
         const struct bind* b = &ck->scope[i - 1];
         if (b->kind == B_FIELD) {
             continue; /* no name */
@@ -345,6 +347,7 @@ uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uin
     uint32_t     i = ck->scope_len++;
     struct bind* b = &ck->scope[i];
     b->kind = kind;
+    b->unused_stmt = 0;
     b->tok = 0;
     b->word = word;
     b->type = type;
@@ -362,6 +365,7 @@ void scope_narrow(struct checker* ck, uint32_t bind, uint32_t type) {
     uint32_t     i = ck->scope_len++;
     struct bind* b = &ck->scope[i];
     b->kind = B_NARROW;
+    b->unused_stmt = 0;
     b->tok = ck->scope[bind].tok;
     b->word = ck->scope[bind].word;
     b->type = type;
@@ -380,6 +384,7 @@ void scope_narrow_field(struct checker* ck, uint32_t field, uint32_t type) {
     }
     struct bind* b = &ck->scope[ck->scope_len++];
     b->kind = B_FIELD;
+    b->unused_stmt = 0;
     b->tok = 0;
     b->word = NULL;
     b->type = type;
@@ -410,7 +415,7 @@ static int same_fields(const struct checker* ck, uint32_t a, uint32_t b) {
 /* The type a narrowing gives the field read at node field, or 0 when no
  * narrowing in scope names that chain. */
 uint32_t scope_field_type(struct checker* ck, uint32_t field) {
-    for (uint32_t i = ck->scope_len; i > 1; i--) {
+    for (uint32_t i = ck->scope_len; i > ck->scope_base; i--) {
         const struct bind* b = &ck->scope[i - 1];
         if (b->kind == B_FIELD && same_fields(ck, b->node, field)) {
             return b->type;
@@ -420,5 +425,19 @@ uint32_t scope_field_type(struct checker* ck, uint32_t field) {
 }
 
 void scope_pop(struct checker* ck, uint32_t mark) {
+    uint32_t stmt = ck->stmt;
+    for (uint32_t i = mark; i < ck->scope_len; i++) {
+        const struct bind* b = &ck->scope[i];
+        if (b->unused_stmt) {
+            uint32_t tok = b->tok;
+            uint8_t  mask = (uint8_t)(1u << (tok % 8));
+            if (ck->unused_reported[tok / 8] & mask)
+                continue;
+            ck->unused_reported[tok / 8] |= mask;
+            ck->stmt = b->unused_stmt;
+            check_error(ck, 38, "Unused", "%.*s", tok_len(ck, tok), tok_text(ck, tok));
+        }
+    }
+    ck->stmt = stmt;
     ck->scope_len = mark;
 }

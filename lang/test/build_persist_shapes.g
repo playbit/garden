@@ -49,7 +49,7 @@ fn main = {
   var v = User { name = all.user.name, born = all.user.born + a }
   v = u
   all.user = v
-  match all.shape { Dot => print "dot\n"; Small b => print b "\n"; Wide w flag => print w "\n"; Pair x y => print x "\n" }
+  match all.shape { Dot => print "dot\n"; Small b => print b "\n"; Wide w _ => print w "\n"; Pair x _ => print x "\n" }
   push doc.users User { born = 1 }
   commit all doc bytes shape
 }

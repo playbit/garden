@@ -1,1 +1,1 @@
-fn get = { let a, b = channel cap Any }
+fn get = { let _, _ = channel cap Any }

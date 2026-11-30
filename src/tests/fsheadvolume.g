@@ -2,7 +2,7 @@
 -- Keep one old version for a reader first inspecting heads after publication.
 fn main = {
   use sys.fs sys.fs.publication
-  let tx, rx = channel std.fs.Attach 1
+  let _, rx = channel std.fs.Attach 1
   var m = fs.Mount { root = rx, first = 2, last = 2 }
   fs.initialize m
   var info = std.fs.FileInfo { filesystem = fs.filesystem, file = 2, revision = std.fs.Token { fs.epoch, 1 } }

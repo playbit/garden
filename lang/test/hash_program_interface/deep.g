@@ -10,9 +10,9 @@ type R7 = rec a R6, b R6
 type R8 = rec a R7, b R7
 type R9 = rec a R8, b R8
 type R10 = rec a R9, b R9
-fn main = { let w, r = endpoint R10; exit 0 }
+fn main = { let _, _ = endpoint R10; exit 0 }
 fn ignore f (fn) = { }
-fn quiet = ignore { let w, r = endpoint R10 }
+fn quiet = ignore { let _, _ = endpoint R10 }
 
-fn sendvalue x T -> bool = { let w, r = endpoint T; send w x }
-fn standalone = { let sent = sendvalue 7 }
+fn sendvalue x T -> bool = { let w, _ = endpoint T; send w x }
+fn standalone = { let _ = sendvalue 7 }

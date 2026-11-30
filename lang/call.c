@@ -1284,6 +1284,7 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
     }
     uint32_t b = scope_find(ck, tok);
     if (b != 0) {
+        ck->scope[b].unused_stmt = 0;
         if (ck->types[ck->scope[b].type].kind == TY_FN) {
             return call_param(ck, b, e->b, tok);
         }

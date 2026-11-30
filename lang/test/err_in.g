@@ -23,6 +23,6 @@ type Mapped = rec mem cap Memory, bytes view byte in mem
 fn setm p ref cap Memory, m cap Memory = { p = m; }
 fn a r ref Mapped, v view byte = { r.bytes = v; }
 fn b r ref Mapped = { r.mem = try memcreate 4096; }
-fn c r ref Mapped = { let x = ref r.bytes; }
+fn c r ref Mapped = { let _ = ref r.bytes; }
 fn d r ref Mapped = { setm r.mem (try memcreate 4096); }
 fn f r ref Mapped = { r.bytes[0] = 1; store r.bytes 1 (u32 2); }

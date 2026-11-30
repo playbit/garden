@@ -13,7 +13,7 @@
 type Req = rec n int, reply wchan int
 
 fn main = {
-  let out, inbox = endpoint Req
+  let _, inbox = endpoint Req
   var count = 0
   for r in inbox { if send r.reply (r.n * r.n) then count = count + 1 }
   print "answer: " count " requests answered; the asking cell is gone\n"

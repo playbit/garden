@@ -30,7 +30,7 @@ fn main = {
   for i in 0..plain.len { assert body[i] == plain[i] }
   let seed = try std.account.seed "a112drXXUifSrRnXLGbXg8E"
   for i in 0..16 { assert seed[i] == byte i }
-  if let overflow = std.account.seed "azzzzzzzzzzzzzzzzzzzzzz" then panic "overflowing account key"
+  if let _ = std.account.seed "azzzzzzzzzzzzzzzzzzzzzz" then panic "overflowing account key"
   var transcript = buffer 128 byte
   for b in "garden.ap.login.v1\0localhost\0" { push transcript b }
   for i in 0..16 { push transcript (byte (16 + i)) }
@@ -52,7 +52,7 @@ fn main = {
 -- The length arrived on time and the last byte is available past the deadline.
 fn snapshots = {
   use std.quic std.ap
-  let commands, requests = channel arr byte 3
+  let commands, _ = channel arr byte 3
   let replies, inbox = channel arr byte 2
   var s = quic.Stream { commands, inbox }
   assert send replies (encode quic.Header { quic.WaitRead, quic.Again })
@@ -132,7 +132,7 @@ fn dialogeof = {
     signin.committing = true
     signin.dialog = true
     let out, replies = channel std.scene.Msg
-    let watcher = go sys.home.accountreplies (closedreplies ()) out
+    let _ = go sys.home.accountreplies (closedreplies ()) out
     signin.reply (try recv replies)
     assert !signin.available && !signin.pending && !signin.committing
     assert signin.error == signin.Unconfirmed && signin.name.len == signedin
@@ -142,6 +142,6 @@ fn dialogeof = {
 }
 
 fn closedreplies -> rchan std.scene.Msg = {
-  let writer, reader = channel std.scene.Msg
+  let _, reader = channel std.scene.Msg
   reader
 }

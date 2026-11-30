@@ -10,8 +10,8 @@ fn run ip arr 4 byte, port u16, name str, alpn str, ca str = {
     let expected = if i == 0 then quic.Invalid else quic.Verify
     let refused, connection, stream = quic.connectopen q ip port host alpn ca scope "prefix"
     assert refused == expected
-    if let c = connection then panic "refused peer returned a connection"
-    if let s = stream then panic "refused peer returned a stream"
+    if let _ = connection then panic "refused peer returned a connection"
+    if let _ = stream then panic "refused peer returned a stream"
   }
   let status, conn = quic.connect q ip port name alpn ca
   assert status == quic.Ok
@@ -21,19 +21,19 @@ fn run ip arr 4 byte, port u16, name str, alpn str, ca str = {
   var s = try channelend
   let data = "Garden QUIC stream"
   var written = quic.Again
-  for i in 0..4096 {
+  for _ in 0..4096 {
     written = quic.write s data
     if written != quic.Again then break
   }
   assert written == quic.Ok
   var finished = quic.Again
-  for i in 0..4096 {
+  for _ in 0..4096 {
     finished = quic.finish s
     if finished != quic.Again then break
   }
   assert finished == quic.Ok
   var n = 0
-  for i in 0..4096 {
+  for _ in 0..4096 {
     let r = quic.read s
     if r.status == quic.Eof then {
       assert n == data.len

@@ -4,4 +4,4 @@
 
 type D = cap Display
 
-fn get = { let a, b = channel D }
+fn get = { let _, _ = channel D }

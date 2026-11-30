@@ -3,7 +3,7 @@
 -- root, move under self, reuse a receipt, misnumber the generation, and
 -- move beyond the granted parent. Each copy has the same valid prefix.
 fn main = {
-  let admin, boot = endpoint sys.fs.Mount
+  let _, boot = endpoint sys.fs.Mount
   var m = try recv boot
   if let archive = m.archive then {
     assert recordmount archive == 0

@@ -37,7 +37,7 @@ fn refuseconfig g ref std.wgpu.Gpu, surface std.wgpu.Surface, device std.wgpu.De
         assert d.id == device.id && kind == wgpu.ERROR_VALIDATION
         print "presentation: " message "\n"
       }
-      wgpu.Lost d reason message => panic "lost the device"
+      wgpu.Lost _ _ _ => panic "lost the device"
     }
     default => panic "expected a surface configuration validation error"
   }

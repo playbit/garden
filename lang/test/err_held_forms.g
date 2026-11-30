@@ -101,29 +101,29 @@ fn mrh p ref buffer Item -> H, int = mkhv p, ti p
 fn trra p ref buffer RA -> int = { trim p; 0; }
 fn mrl q ref buffer RA -> str, int = q[0].a, trra q
 fn mrg -> view Item, int = gxs, tg ()
-fn fv = { var xs = buffer Item; push xs Item { 1, 0 }; for x in xs[0..1] { trim xs; }; }
-fn fc = { var xs = buffer Item; push xs Item { 1, 0 }; for x in xs[0..1] { ti xs; }; }
-fn fw = { var xs = buffer Item; push xs Item { 1, 0 }; for x in xs[0..1] { xs = buffer Item; }; }
-fn fg = { push gxs Item { 1, 0 }; for x in gxs[0..1] { trim gxs; }; }
-fn fgc = { push gxs Item { 1, 0 }; for x in gxs[0..1] { tg (); }; }
-fn ff = { var b = Box {}; push b.items Item { 1, 0 }; for x in b.items[0..1] { trim b.items; }; }
-fn fr = { var xs = buffer Item; push xs Item { 1, 0 }; push xs Item { 2, 0 }; for x in first2 xs { trim xs; }; }
-fn fs = { var hs = buffer Named; push hs Named { "a", 1 }; for c in hs[0].name { trim hs; }; }
-fn fi = { var xs = buffer Item; push xs Item { 1, 0 }; for x in xs[0..1] { for i in 0..2 { trim xs; }; }; }
-fn fb = { var bs = mkbs (); for b in bs[0..4] { trim bs; }; }
+fn fv = { var xs = buffer Item; push xs Item { 1, 0 }; for _ in xs[0..1] { trim xs; }; }
+fn fc = { var xs = buffer Item; push xs Item { 1, 0 }; for _ in xs[0..1] { ti xs; }; }
+fn fw = { var xs = buffer Item; push xs Item { 1, 0 }; for _ in xs[0..1] { xs = buffer Item; }; }
+fn fg = { push gxs Item { 1, 0 }; for _ in gxs[0..1] { trim gxs; }; }
+fn fgc = { push gxs Item { 1, 0 }; for _ in gxs[0..1] { tg (); }; }
+fn ff = { var b = Box {}; push b.items Item { 1, 0 }; for _ in b.items[0..1] { trim b.items; }; }
+fn fr = { var xs = buffer Item; push xs Item { 1, 0 }; push xs Item { 2, 0 }; for _ in first2 xs { trim xs; }; }
+fn fs = { var hs = buffer Named; push hs Named { "a", 1 }; for _ in hs[0].name { trim hs; }; }
+fn fi = { var xs = buffer Item; push xs Item { 1, 0 }; for _ in xs[0..1] { for _ in 0..2 { trim xs; }; }; }
+fn fb = { var bs = mkbs (); for _ in bs[0..4] { trim bs; }; }
 fn fa = { var xs = buffer R; push xs R {}; for x in xs[0].a { trim xs; print x "\n"; }; }
-fn ft = { var xs = buffer Item; push xs Item { 1, 0 }; for x in (mkh xs).v { trim xs; }; }
-fn fq rx rchan int = { for x in gxs[0..1] { let y = try recv rx; }; }
-fn fl = { var xs = buffer Item; push xs Item { 1, 0 }; let v = xs[0..1]; for x in v { trim xs; }; }
-fn fx = { var b = Box {}; for x in b.a { b = Box {}; }; }
-fn kb = { var xs = buffer Item; push xs Item { 1, 0 }; for x in xs { trim xs; }; }
+fn ft = { var xs = buffer Item; push xs Item { 1, 0 }; for _ in (mkh xs).v { trim xs; }; }
+fn fq rx rchan int = { for _ in gxs[0..1] { let _ = try recv rx; }; }
+fn fl = { var xs = buffer Item; push xs Item { 1, 0 }; let v = xs[0..1]; for _ in v { trim xs; }; }
+fn fx = { var b = Box {}; for _ in b.a { b = Box {}; }; }
+fn kb = { var xs = buffer Item; push xs Item { 1, 0 }; for _ in xs { trim xs; }; }
 fn kh = { var hs = buffer Named; push hs Named { "a", 1 }; for h in hs { trim hs; print h.name "\n"; }; }
-fn ko = { var xs = buffer Item; var ys = buffer Item; push xs Item { 1, 0 }; for x in xs[0..1] { trim ys; }; }
+fn ko = { var xs = buffer Item; var ys = buffer Item; push xs Item { 1, 0 }; for _ in xs[0..1] { trim ys; }; }
 fn ka = { var xs = buffer Item; push xs Item { 1, 0 }; for x in xs[0..1] { print x.id "\n"; }; trim xs; }
 fn ke = { var bs = mkbs (); print bs[0] " " (tb bs) "\n"; }
 fn ks = { var bs = mkbs (); store bs[0..4] 0 (byte 7); trim bs; }
-fn kl = { var a = arr 4 int; for x in a { a = arr 4 int; }; }
-fn kq rx rchan int = { for x in gxs { let y = try recv rx; }; }
+fn kl = { var a = arr 4 int; for _ in a { a = arr 4 int; }; }
+fn kq rx rchan int = { for _ in gxs { let _ = try recv rx; }; }
 fn tra p ref buffer RA -> int = { trim p; 0; }
 fn tgr -> int = { trim grs; 0; }
 fn zap a ref arr 4 byte -> int = { a[0] = byte 9; 0; }
@@ -134,39 +134,39 @@ fn kw = { var a = arr 4 byte; print a " " (zap a) "\n"; }
 fn fstr p ref buffer RA -> ref RA = ref p[0]
 fn byv p ref buffer RA -> RA = p[0]
 fn pr = { var rs = buffer RA; push rs RA {}; print (fstr rs).a " " (tra rs) "\n"; }
-fn fp = { var rs = buffer RA; push rs RA {}; for x in (fstr rs).a { trim rs; }; }
+fn fp = { var rs = buffer RA; push rs RA {}; for _ in (fstr rs).a { trim rs; }; }
 fn pi c bool = { var rs = buffer RA; push rs RA {}; push rs RA {}; print (if c then ref rs[0] else ref rs[1]).a " " (tra rs) "\n"; }
 fn py = { var rs = buffer RA; push rs RA {}; print (copy (fstr rs)).a " " (tra rs) "\n"; }
-fn fy = { var rs = buffer RA; push rs RA {}; for x in (copy (ref rs[0])).a { trim rs; }; }
+fn fy = { var rs = buffer RA; push rs RA {}; for _ in (copy (ref rs[0])).a { trim rs; }; }
 fn ky = { var rs = buffer RA; push rs RA {}; let c = copy (fstr rs); print c.a " " (tra rs) "\n"; }
 fn pe c bool = { var bs = buffer byte; var cs = buffer byte; push bs 1; push cs 2; print (if c then bs else cs) " " (tb cs) "\n"; }
 fn pw c bool = { var ra = buffer RA; var rb = buffer RA; push ra RA {}; push rb RA {}; print (if c then ref ra[0] else ref rb[0]).a " " (tra rb) "\n"; }
 fn pwc c bool = { var ra = buffer RA; var rb = buffer RA; push ra RA {}; push rb RA {}; print (copy (if c then ref ra[0] else ref rb[0])).a " " (tra rb) "\n"; }
-fn fwc c bool = { var ra = buffer RA; var rb = buffer RA; push ra RA {}; push rb RA {}; for x in (copy (if c then ref ra[0] else ref rb[0])).a { trim rb; }; }
+fn fwc c bool = { var ra = buffer RA; var rb = buffer RA; push ra RA {}; push rb RA {}; for _ in (copy (if c then ref ra[0] else ref rb[0])).a { trim rb; }; }
 fn kx c bool = { var ra = buffer RA; var rb = buffer RA; push ra RA {}; push rb RA {}; let x = copy (if c then ref ra[0] else ref rb[0]); trim rb; print x.a "\n"; }
 type BB = rec n int, rs buffer RA
 fn swapbb q ref BB -> int = { trim q.rs; 0; }
 fn pb2 c bool = { var b1 = BB {}; var b2 = BB {}; push b1.rs RA {}; push b2.rs RA {}; print (if c then b1 else b2).rs[0].a " " (swapbb b1) "\n"; }
-fn fb2 c bool = { var b1 = BB {}; var b2 = BB {}; push b1.rs RA {}; push b2.rs RA {}; for x in (if c then b1 else b2).rs[0].a { trim b1.rs; }; }
+fn fb2 c bool = { var b1 = BB {}; var b2 = BB {}; push b1.rs RA {}; push b2.rs RA {}; for _ in (if c then b1 else b2).rs[0].a { trim b1.rs; }; }
 type HR = rec r ref RA
 type HV = rec v view RA
 fn mkhr q ref buffer RA -> HR = HR { r = ref q[0] }
 fn mkhvv q ref buffer RA -> HV = HV { v = q[0..1] }
 fn pt = { var rs = buffer RA; push rs RA {}; print (mkhr rs).r.a " " (tra rs) "\n"; }
-fn ft2 = { var rs = buffer RA; push rs RA {}; for x in (mkhvv rs).v[0].a { trim rs; }; }
+fn ft2 = { var rs = buffer RA; push rs RA {}; for _ in (mkhvv rs).v[0].a { trim rs; }; }
 type RN = rec b buffer 8 byte, n int
 fn trrn q ref buffer RN -> int = { trim q; 0; }
 fn pbn = { var rs = buffer RN; push rs RN {}; print rs[0].b " " (trrn rs) "\n"; }
-fn fbn = { var rs = buffer RN; push rs RN {}; for x in rs[0].b { trim rs; }; }
-fn kbr = { var r = RN {}; push r.b 1; for x in r.b { trim r.b; }; }
-fn kbn = { var cb = buffer 3 byte; push cb 1; for x in cb { trim cb; }; }
+fn fbn = { var rs = buffer RN; push rs RN {}; for _ in rs[0].b { trim rs; }; }
+fn kbr = { var r = RN {}; push r.b 1; for _ in r.b { trim r.b; }; }
+fn kbn = { var cb = buffer 3 byte; push cb 1; for _ in cb { trim cb; }; }
 type HI = rec v view Item
 fn usehi h HI -> int = 0
-fn kcw c bool = { var xs = buffer Item; push xs Item { 1, 0 }; var ys = buffer Item; push ys Item { 1, 0 }; var h1 = HI { v = xs[0..1] }; var h2 = HI { v = ys[0..1] }; var zs = buffer Item; push zs Item { 1, 0 }; let n = usehi (copy (if c then ref h1 else ref h2)); trim zs; }
-fn kwf c bool = { var zs = buffer Item; var xs = buffer Item; var ys = buffer Item; push xs Item { 1, 0 }; push ys Item { 1, 0 }; for x in (if c then xs[0..1] else ys[0..1]) { trim zs; }; }
+fn kcw c bool = { var xs = buffer Item; push xs Item { 1, 0 }; var ys = buffer Item; push ys Item { 1, 0 }; var h1 = HI { v = xs[0..1] }; var h2 = HI { v = ys[0..1] }; var zs = buffer Item; push zs Item { 1, 0 }; let _ = usehi (copy (if c then ref h1 else ref h2)); trim zs; }
+fn kwf c bool = { var zs = buffer Item; var xs = buffer Item; var ys = buffer Item; push xs Item { 1, 0 }; push ys Item { 1, 0 }; for _ in (if c then xs[0..1] else ys[0..1]) { trim zs; }; }
 fn kwp c bool = { var zs = buffer byte; var xs = buffer byte; var ys = buffer byte; push xs 1; push ys 1; print (if c then xs[0..1] else ys[0..1]) " " (tb zs) "\n"; }
 fn kv = { var rs = buffer RA; push rs RA {}; print (byv rs).a " " (tra rs) "\n"; }
 fn kc c bool = { var rs = buffer RA; push rs RA {}; push rs RA {}; print (if c then rs[0].a else rs[1].a) " " (tra rs) "\n"; }
-fn kf c bool = { var rs = buffer RA; push rs RA {}; push rs RA {}; for x in (if c then rs[0].a else rs[1].a) { trim rs; }; }
+fn kf c bool = { var rs = buffer RA; push rs RA {}; push rs RA {}; for _ in (if c then rs[0].a else rs[1].a) { trim rs; }; }
 fn cell = {}
-fn main = { let t = go cell (); let z = await t; }
+fn main = { let t = go cell (); let _ = await t; }

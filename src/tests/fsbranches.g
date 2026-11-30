@@ -13,21 +13,21 @@ fn remove s ref std.fs.Session, path str, request u64 = {
 }
 
 fn left s ref std.fs.Session = {
-  let drafts = fsclient.save s "Drafts" "folder" 1
-  let report = fsclient.save s "Drafts/report" "old" 2
-  let notes = fsclient.save s "Drafts/notes" "notes" 3
-  let out = fsclient.save s "Drafts/out" "out" 4
-  let other = fsclient.save s "Other" "other" 5
-  let inside = fsclient.save s "Other/notes" "inside" 6
-  let a = fsclient.save s "A" "a" 7
-  let b = fsclient.save s "B" "b" 8
+  fsclient.save s "Drafts" "folder" 1
+  fsclient.save s "Drafts/report" "old" 2
+  fsclient.save s "Drafts/notes" "notes" 3
+  fsclient.save s "Drafts/out" "out" 4
+  fsclient.save s "Other" "other" 5
+  fsclient.save s "Other/notes" "inside" 6
+  fsclient.save s "A" "a" 7
+  fsclient.save s "B" "b" 8
   let body = fsclient.save s "body" "base body" 9
-  let link = fsaliases.metadata s "link" (std.fs.WRITE + std.fs.EXCLUSIVE) (fsaliases.target body) 10
+  fsaliases.metadata s "link" (std.fs.WRITE + std.fs.EXCLUSIVE) (fsaliases.target body) 10
   move s "Drafts/out" "out" 11
   remove s "Drafts" 12
   remove s "Other" 13
-  let changed = fsclient.save s "body" "left body" 14
-  let twin = fsclient.save s "twins.txt" "left twin" 15
+  fsclient.save s "body" "left body" 14
+  fsclient.save s "twins.txt" "left twin" 15
   move s "A" "B/A" 16
   print "fs: first offline branch published\n"
 }
@@ -38,7 +38,7 @@ fn alternatives s ref std.fs.Session, token std.fs.Token = {
   let right = fsatomic.saved s 23
   let firststatus, a = fs.head s token 0
   let secondstatus, b = fs.head s token 1
-  let end, unused = fs.head s token 2
+  let end, _ = fs.head s token 2
   assert firststatus == fs.Ok && secondstatus == fs.Ok && end == fs.End
   let first = fs.same a.assignment left.revision
   assert fs.same b.assignment (if first then right.revision else left.revision)
@@ -91,7 +91,7 @@ fn merged s ref std.fs.Session = {
   let joined = fsclient.save s "body" "joined" 30
   alternatives s link.file
   let fresh = fsmoves.reader s "link"
-  let end, unused = fs.head s fresh.file 1
+  let end, _ = fs.head s fresh.file 1
   let ok, one = fs.head s fresh.file 0
   assert end == fs.End && ok == fs.Ok && sys.fs.blobs.same one.blob joined.blob
   print "fs: merged delete witnesses, fallback, names, backlinks and pinned heads verified\n"
@@ -99,7 +99,7 @@ fn merged s ref std.fs.Session = {
 
 fn main = {
   use std.fs
-  let endpointroot, unused = endpoint fs.Attach
+  let endpointroot, _ = endpoint fs.Attach
   var root = fs.Root { endpointroot }
   var s = fsclient.connected (ref root)
   if (fs.recover s (fsclient.id 1)).status == fs.Missing then {
@@ -109,7 +109,7 @@ fn main = {
   } else {
     fsclient.body (ref s) "link" "joined"
     let opened = fsmoves.reader (ref s) "link"
-    let end, extra = fs.head s opened.file 1
+    let end, _ = fs.head s opened.file 1
     assert end == fs.End
     print "fs: superseded heads stayed superseded after remount\n"
   }

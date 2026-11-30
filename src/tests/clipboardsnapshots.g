@@ -18,7 +18,7 @@ fn input bus ref Bus, slot int, bytes str = {
   var f = Frame { slot = slot, size = bytes.len }
   for i in 0..bytes.len { f.bytes[i] = bytes[i] }
   try send bus.tx f
-  let accepted = try recv bus.ready
+  let _ = try recv bus.ready
 }
 
 fn importoffer bus ref Bus, host ref std.clipboard.Link, client ref std.clipboard.Link, n u32 -> u64 = {
@@ -69,7 +69,7 @@ fn replacefull bus ref Bus, host ref std.clipboard.Link, client ref std.clipboar
   var stage = clipboard.Head { }
   var forwarded = clipboard.Head { }
   var released = false
-  for i in 0..4 {
+  for _ in 0..4 {
     let packet = try recv host.inbox
     let h = clipboard.header packet
     if h.op == clipboard.BEGIN then stage = h else if h.op == clipboard.RELEASE then {
@@ -159,7 +159,7 @@ fn main = {
   use std.clipboard
   let tx, rx = channel Frame 1
   let ack, ready = channel bool 1
-  let worker = go dispatch rx ack
+  let _ = go dispatch rx ack
   var bus = Bus { tx = tx, ready = ready }
   let a, b = channel arr byte 8
   let c, d = channel arr byte 8
@@ -191,15 +191,15 @@ fn main = {
   input (ref bus) 1 (clipboard.packet clipboard.Head { op = clipboard.IMPORT, request = 4 } (encode (u64 4)))
   let pending = try recv host.inbox
   let orphan = clipboard.header pending
-  for i in 0..8 { assert clipboard.emit (ref host) clipboard.Head { } "filler" }
+  for _ in 0..8 { assert clipboard.emit (ref host) clipboard.Head { } "filler" }
   let signal, started = channel bool 1
   let retiring = go retire (clone signal)
-  let entered = try recv started
+  let _ = try recv started
   assert peers[1].gen == 1 && sys.clipboard.snapshot 1 0 first < 0
   assert try await retiring == 0
   let arriving = go late signal orphan
-  let raced = try recv started
-  for i in 0..8 {
+  let _ = try recv started
+  for _ in 0..8 {
     let filler = try recv host.inbox
     assert std.ap.equal filler[clipboard.HEADER..filler.len] "filler"
   }

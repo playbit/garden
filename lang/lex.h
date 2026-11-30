@@ -94,7 +94,8 @@ enum tok_kind {
     T_TRUE,
     T_FALSE,
     T_USE,
-    T_KW_END
+    T_KW_END,
+    T_BLANK /* "_" in a local binding position */
 };
 
 struct tok {

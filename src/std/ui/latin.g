@@ -73,7 +73,7 @@ fn paragraph s str, ink u64, limit int, coord int = {
   var start = 0
   for j in 0..s.len + 1 {
     if j == s.len || s[j] == 10 then {
-      if j == start then box Box { h = HEIGHT } else { let i = line s[start..j] ink limit coord }
+      if j == start then box Box { h = HEIGHT } else { line s[start..j] ink limit coord }
       start = j + 1
     }
   }
@@ -114,7 +114,7 @@ fn height i int -> int = {
   var s = 0
   var h = 0
   while s < r.glyphs.len {
-    let end, next = wrap r s els[i].w
+    let _, next = wrap r s els[i].w
     h = h + HEIGHT
     s = next
   }
@@ -258,7 +258,7 @@ fn edit f ref Field, paste (fn u32) -> bool = {
       if !extend then f.anchor = f.caret
     } else {
       let c = character code mods
-      if c != 0 then { let added = insert f (encode c) }
+      if c != 0 then { let _ = insert f (encode c) }
     }
   }
   keyn = 0

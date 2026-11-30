@@ -5,6 +5,6 @@
 -- a flat value, with no reference and no handle, which is a right rather
 -- than bytes; store takes a fixed-size one.
 type View = rec v view byte
-fn p v View = { let b = encode v; }
-fn l = { let tx, rx = channel int; let b = encode tx; }
+fn p v View = { let _ = encode v; }
+fn l = { let tx, _ = channel int; let _ = encode tx; }
 fn m1 b view byte = { let s = copy "abc"; store b 0 s; }

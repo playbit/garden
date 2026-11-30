@@ -7,7 +7,7 @@
 -- callee then drops. A condition may test one where it lies: a global, a
 -- field of a parameter, a field through a reference a call returned.
 fn size v opt view byte -> int = if let b = v then b.len else 0
-fn some v opt view byte -> bool = match v { Some b => true; None => false }
+fn some v opt view byte -> bool = match v { Some _ => true; None => false }
 fn must v opt view byte -> int = { let b = try v; b.len }
 fn held m opt cap Memory -> bool = if m then true else false
 fn any a opt cap Any -> bool = if a then true else false

@@ -8,7 +8,7 @@ fn another rx rchan std.fs.Attach, filesystem arr 16 byte = {
 
 fn main = {
   use std.fs
-  let endpointroot, unused = endpoint fs.Attach
+  let endpointroot, _ = endpoint fs.Attach
   var service = fs.Root { endpointroot }
   var s = fsclient.connected (ref service)
   let root = fs.lookup s 1
@@ -16,7 +16,7 @@ fn main = {
   var foreignid = root.info.filesystem
   foreignid[0] = foreignid[0] ^ 1
   let tx, rx = channel fs.Attach 1
-  let guest = try spawn another rx foreignid
+  let _ = try spawn another rx foreignid
   var otherroot = fs.Root { tx }
   var other = fsclient.connected (ref otherroot)
   let foreign = fs.lookup other 1

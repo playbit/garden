@@ -10,7 +10,7 @@ fn main = {
   push xs Item { 1, 0 }
   let tx, rx = channel int 1
   try send tx 1
-  { let r = ref xs[0]; let x = try recv rx; r.id = 7; print r.id " " }
+  { let r = ref xs[0]; let _ = try recv rx; r.id = 7; print r.id " " }
   trim xs
   print xs.len "\n"
 }

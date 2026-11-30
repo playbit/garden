@@ -27,16 +27,16 @@ fn exercise s ref std.fs.Session, link str, first str, next str, bytes str, gen 
 
 fn main = {
   use std.fs
-  let attach, unused = endpoint fs.Attach
+  let attach, _ = endpoint fs.Attach
   var service = fs.Root { attach }
   var s = fsclient.connected (ref service)
   let receipt = fs.recover s (fsclient.id 4)
   var mode = fs.EDIT_INFO
   var seq = u64 20
   if receipt.status == fs.Missing then {
-    let leaf = fsclient.save (ref s) "parent/leaf" "leaf" 1
-    let a = fsclient.save (ref s) "source/a" "a" 2
-    let b = fsclient.save (ref s) "source/b" "b" 3
+    fsclient.save (ref s) "parent/leaf" "leaf" 1
+    fsclient.save (ref s) "source/a" "a" 2
+    fsclient.save (ref s) "source/b" "b" 3
     let source = fsmoves.reader (ref s) "source"
     let root = fs.lookup s 1
     let copied = fs.copyat s source root "copy" 0 (fsclient.id 4)

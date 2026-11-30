@@ -76,7 +76,7 @@ fn usef f (fn -> ref Item) -> float = { let r = f (); r.w; }
 fn bk = { push gxs Item { 1, 0 }; useb { ref gxs[0]; }; }
 fn bf -> float = usef { ref gfix[0]; }
 fn mk2 r ref Item -> H, int = H { r }, 1
-fn g2 = { push gxs Item { 1, 0 }; let h, k = mk2 gxs[0]; }
+fn g2 = { push gxs Item { 1, 0 }; let _, _ = mk2 gxs[0]; }
 fn pj c bool = { push gys Item { 1, 0 }; let s = (if c then gxs else gys)[0..1]; trim gys; s[0].w = 2; }
 fn mj c bool = { let v = try map (if c then gm else gm2); gm2 = try memcreate 4096; store v 0 (u32 1); }
 fn pc c bool -> int = { push gxs Item { 1, 0 }; push gys Item { 1, 0 }; if c then gxs[0].id else gys[0].id; }
@@ -85,4 +85,4 @@ fn pb c bool = { push gys Item { 1, 0 }; let s = (if c then gxs else { gys; })[0
 fn pt c bool -> view Item = (if c then gys else mkv ())[0..1]
 fn usev s view Item = { print s.len; }
 fn pn c bool = { push gxs Item { 1, 0 }; let s = (if c then gxs else panic "no")[0..1]; usev s; }
-fn pz o opt int = { push gxs Item { 1, 0 }; let s = (match o { None => panic "x"; Some k => gxs; })[0..1]; trim gxs; usev s; }
+fn pz o opt int = { push gxs Item { 1, 0 }; let s = (match o { None => panic "x"; Some _ => gxs; })[0..1]; trim gxs; usev s; }

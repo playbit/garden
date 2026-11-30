@@ -189,7 +189,7 @@ fn simple data str, contours int, vertices ref Vertices -> bool = {
       pos = pos + 1
     }
     if n > count - flags.len then return false
-    for j in 0..n { push flags flag }
+    for _ in 0..n { push flags flag }
   }
   var x = 0
   for flag in flags {

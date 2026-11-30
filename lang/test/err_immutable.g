@@ -11,4 +11,4 @@ fn g a int = { a = 2; }
 fn h = { let s = Item { 1, 0 }; s.w = 2; }
 fn grow xs ref buffer int = { push xs 1; }
 fn k = { let xs = buffer int; grow xs; }
-fn m1 = { let x = 1; let r = ref x; }
+fn m1 = { let x = 1; let _ = ref x; }

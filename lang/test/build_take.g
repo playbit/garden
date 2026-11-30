@@ -32,25 +32,25 @@ fn main = {
   var note = try recv nrx
   if let t = note.tx then { try send t Msg { note.n }; try send t Msg { note.n + 3 } }
   print (try recv mrx).n " " (try recv mrx).n "\n"
-  if let none = note.tx then print "still held\n"
-  { let keep = txs }
+  if let _ = note.tx then print "still held\n"
+  { let _ = txs }
   if recv rx then print "open\n" else print "closed\n"
   var held = buffer opt rchan Msg
   for k in 0..3 { let a, b = channel Msg 1; push held (Some b); try send a Msg { k } }
   var taken = 0
   for k in 0..2 { if let r = held[k] then { if recv r then taken = taken + 1 } }
   var left = 0
-  for k in 0..3 { if let r = held[k] then left = left + 1 }
+  for k in 0..3 { if let _ = held[k] then left = left + 1 }
   print taken " taken, " left " left\n"
   var ns = arr 2 opt int
   ns[0] = Some 7
-  let a = peek ns
+  let _ = peek ns
   if let v = peek ns then print "plain read twice: " v "\n"
   var ws = arr 2 opt wchan Msg
-  let wtx, wrx = channel Msg 1
+  let wtx, _ = channel Msg 1
   ws[0] = Some wtx
-  let first = peek ws
-  if let again = peek ws then print "taken twice\n" else print "taken once\n"
+  let _ = peek ws
+  if let _ = peek ws then print "taken twice\n" else print "taken once\n"
   exit 0
 }
 fn peek xs ref arr 2 opt T -> opt T = { let x = xs[0]; x }

@@ -13,7 +13,7 @@ fn stub x int -> int
 fn monotime -> MonoTime
 fn span -> Duration = monotime ()
 fn timer deadline MonoTime -> bool = monotime () >= deadline
-fn timeout = { let late = timer 10sec; }
+fn timeout = { let _ = timer 10sec; }
 fn mixed n int -> MonoTime = monotime () + n
 fn twice -> MonoTime = monotime () + monotime ()
 fn main = { exit 0 }

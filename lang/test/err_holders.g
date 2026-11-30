@@ -12,7 +12,7 @@
 -- expect: E021 received:1 RootEscapes a temporary -> first
 -- expect: E021 received:2 RootEscapes a temporary -> second
 -- expect: E021 decoded:1 RootEscapes a temporary -> the result
--- expect: E021 wrapped:1 RootEscapes a temporary -> name
+-- expect: E021 wrapped:1 RootEscapes a temporary -> _
 -- expect: E022 clearborrow:1 Shrunk xs under a reference into it held elsewhere
 -- A slice message needs a fixed-layout record and may contain no ref or
 -- view. An option can hold the record. A bare slice in an option, enum
@@ -28,8 +28,8 @@ fn a x arr str = { }
 fn b x buffer 4 str = { }
 fn m1 x Mixed = { }
 fn r x ref str = { }
-fn s = { let tx, rx = channel str; }
-fn ptr = { let tx, rx = channel WithRef; }
+fn s = { let _, _ = channel str; }
+fn ptr = { let _, _ = channel WithRef; }
 fn t = {
   var users = buffer User
   push users User { name = "a name past fifteen bytes", age = 1 }
@@ -50,10 +50,10 @@ fn received rx rchan User = {
   print first second
 }
 fn decoded bytes str -> str = (try decode User bytes).name
-fn wrapped u User = { let name = (try (Some u)).name; }
+fn wrapped u User = { let _ = (try (Some u)).name; }
 type Users = rec target ref buffer User
 fn clear xs ref buffer User -> int = { trim xs; 0 }
 fn clearborrow xs ref buffer User = { print (Users { target = xs }).target[0].name (clear xs) }
 type Entry = rec item obj int
 type ObjectPacket = rec entries slice Entry
-fn objects = { let w, r = channel ObjectPacket }
+fn objects = { let _, _ = channel ObjectPacket }

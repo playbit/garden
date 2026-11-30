@@ -124,8 +124,8 @@ fn borrower ready rchan int, resume wchan int = {
   let n = requestsize ()
   try send resume 0
   assert try recv ready == LARGE
-  for i in 0..32 {
-    if let m = memcreate n then panic "coshare: charged live pages were reclaimed\n"
+  for _ in 0..32 {
+    if let _ = memcreate n then panic "coshare: charged live pages were reclaimed\n"
   }
   try send resume 1
   assert try recv ready == SMALL
@@ -153,9 +153,7 @@ fn borrower ready rchan int, resume wchan int = {
   print "coshare: sibling obtained " n " bytes after scope exit\n"
   try send resume 0
   assert try recv ready == STORED
-  for i in 0..32 {
-    if let unexpected = memcreate n then panic "coshare: stored tuple lost its buffer\n"
-  }
+  for _ in 0..32 { if let _ = memcreate n then panic "coshare: stored tuple lost its buffer\n" }
   try send resume 1
 }
 
@@ -163,8 +161,8 @@ fn main = {
   let ready, recvready = channel int
   let resume, recvresume = channel int
   let done, result = channel int
-  let a = try spawn owner ready recvresume done
-  let b = try spawn borrower recvready resume
+  let _ = try spawn owner ready recvresume done
+  let _ = try spawn borrower recvready resume
   assert try recv result == 1
   print "coshare: ok\n"
 }

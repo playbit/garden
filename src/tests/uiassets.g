@@ -112,7 +112,7 @@ fn grid white bool = {
 fn assets ch wchan std.scene.Msg = {
   use std.text.truetype std.ui.vector std.text.inter
   var glass = vector.magnifier ()
-  let icon, box = vector.send (clone ch) glass
+  let icon, _ = vector.send (clone ch) glass
   glassname = icon
   var font = arr inter.SIZE byte
   inter.bytes font

@@ -75,7 +75,7 @@ fn mul8 a byte, b byte -> byte = {
   var x = a
   var y = b
   var z = byte 0
-  for i in 0..8 {
+  for _ in 0..8 {
     z = z ^ x & 0xff * (y & 1)
     x = xtime x
     y = y >> 1
@@ -146,7 +146,7 @@ fn multiply x Field, h Field -> Field = {
   var bits = x
   var v = h
   var z = Field { }
-  for i in 0..128 {
+  for _ in 0..128 {
     let mask = (bits.hi >> 63) * 0xffffffffffffffff
     z.hi = z.hi ^ v.hi & mask
     z.lo = z.lo ^ v.lo & mask

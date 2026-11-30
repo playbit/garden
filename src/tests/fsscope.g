@@ -64,7 +64,7 @@ fn reopened service ref std.fs.Root, s ref std.fs.Session, scope int = {
 
 fn main = {
   use std.fs
-  let endpointroot, unused = endpoint fs.Attach
+  let endpointroot, _ = endpoint fs.Attach
   var service = fs.Root { endpointroot }
   var s = fsclient.connected (ref service)
   let previous = fs.recover s (fsclient.id 25)
@@ -78,7 +78,7 @@ fn main = {
   let grant = fsnamespace.delegated (ref service) space.file
   let notify, ready = channel bool 1
   let proceed, wait = channel bool 1
-  let child = try spawn scoped grant space.file notify wait
+  let _ = try spawn scoped grant space.file notify wait
   assert try recv ready
   let file = fsmoves.reader (ref s) "scope/inside"
   assert (fs.move s file root "outside" 0 (fsclient.id 26)).status == fs.Ok

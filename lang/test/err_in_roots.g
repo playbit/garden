@@ -32,10 +32,10 @@ type Caps = rec rings arr 2 opt Mapped, n int
 type Mixed = rec mem cap Memory, bytes view byte in mem, name view byte
 type Pair = rec b view byte, a Mapped
 type Pair2 = rec a Mapped, b view byte
-fn f = { let m = try memcreate 4096; let o = try memcreate 4096; let v = try map o; let r = Mapped { m, v }; }
+fn f = { let m = try memcreate 4096; let o = try memcreate 4096; let v = try map o; let _ = Mapped { m, v }; }
 fn g v view byte -> Mapped = { let m = try memcreate 4096; Mapped { m, v }; }
-fn h = { let m = try memcreate 4096; let v = try map m; let r = Mapped { mem = try memcreate 4096, bytes = v }; }
-fn k = { let m = try memcreate 4096; let v = try map m; let r = Mapped { m, v }; store v 0 (u32 1); }
+fn h = { let m = try memcreate 4096; let v = try map m; let _ = Mapped { mem = try memcreate 4096, bytes = v }; }
+fn k = { let m = try memcreate 4096; let v = try map m; let _ = Mapped { m, v }; store v 0 (u32 1); }
 fn p c ref Caps = { if let r = c.rings[0] then { let v = r.bytes; c.rings[0] = Some r; store v 0 (u32 1); }; }
 fn q c ref Caps = { let m = try memcreate 4096; let v = try map m; let w = v[0..8]; c.rings[0] = Some Mapped { bytes = v, mem = m }; store w 0 (u32 1); }
 fn keep m cap Memory -> opt Mapped = if let v = map m then Some Mapped { mem = m, bytes = v } else None
@@ -45,10 +45,10 @@ fn wrap m cap Memory, name view byte -> Mixed = { let v = try map m; Mixed { m, 
 fn mk -> Mapped = { let m = try memcreate 4096; let v = try map m; Mapped { m, v }; }
 fn takes x view byte, r Mapped -> u32 = { drop r; load u32 x 0; }
 fn reads x view byte -> int = int (load u32 x 0)
-fn a1 = { let m = try memcreate 4096; let v = try map m; let x = takes v (Mapped { m, v }); }
-fn b1 = { let m = try memcreate 4096; let v = try map m; let t = go reads v; let r = Mapped { m, v }; drop r; let x = await t; }
+fn a1 = { let m = try memcreate 4096; let v = try map m; let _ = takes v (Mapped { m, v }); }
+fn b1 = { let m = try memcreate 4096; let v = try map m; let t = go reads v; let r = Mapped { m, v }; drop r; let _ = await t; }
 fn c1 = { let m = try memcreate 4096; let v = try map m; var p = Pair { b = v, a = Mapped { m, v } }; p.a = mk (); store p.b 0 (u32 1); }
-fn c2 = { let m = try memcreate 4096; let v = try map m; var p = Pair2 { a = Mapped { m, v }, b = v }; }
-fn x1 = { let m = try memcreate 4096; let v = try map m; let r = Mixed { m, v, v }; }
+fn c2 = { let m = try memcreate 4096; let v = try map m; var _ = Pair2 { a = Mapped { m, v }, b = v }; }
+fn x1 = { let m = try memcreate 4096; let v = try map m; let _ = Mixed { m, v, v }; }
 fn g1 p ref Mapped = { let v = p.bytes; p = mk (); store v 0 (u32 1); }
 fn g2 = { var k = mk (); let r = ref k; let v = k.bytes; r = mk (); store v 0 (u32 1); }

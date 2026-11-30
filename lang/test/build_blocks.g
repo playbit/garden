@@ -16,7 +16,7 @@ fn main = {
   var total = 0
   each 4 { total = total + it }
   let sum = fold 4 0 { acc i => acc + i }
-  let fsum = fold 3 0.5 { acc i => acc + 1 }
+  let fsum = fold 3 0.5 { acc _ => acc + 1 }
   let found = find 5 3
   let missing = find 5 9
   let five = apply { 5 }

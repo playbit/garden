@@ -16,6 +16,6 @@ fn main = {
   for i in 0..100000 { push list (found + i) }
   commit list
   let committed = list.len
-  for i in 0..400000 { push list (0 - 1) }
+  for _ in 0..400000 { push list (0 - 1) }
   print "growlost: read back " found ", committed " committed ", then " list.len " without commit\n"
 }

@@ -10,7 +10,7 @@ fn prepare d str, layout opentype.Plan, plan ref Plan = {
   assert plan.entries.len == 0
   plan.layout = layout
   for lookup in layout.lookups {
-    if opentype.word d lookup == 6 then { for id in 0..inter.GLYPHS { push plan.entries 0 } }
+    if opentype.word d lookup == 6 then { for _ in 0..inter.GLYPHS { push plan.entries 0 } }
   }
   push plan.entries 0
   var key = 0
@@ -101,7 +101,7 @@ fn simple d str, lookup int, gs view Positioned, index int, n ref int -> bool = 
 fn sequence d str, q ref int, gs slice Positioned, cursor ref int, step int, skip int, p int, classes int, input bool -> bool = {
   let count = opentype.word d (copy q)
   q = copy q + 2
-  for k in skip..count {
+  for _ in skip..count {
     var j = copy cursor
     while j >= 0 && j < gs.len && gs[j].invisible != 0 {
       if input && gs[j].invisible == 0x200C then return false
@@ -124,7 +124,7 @@ fn records d str, q int, index int, gs view Positioned, n ref int, list int = {
     let a = q + 2 + 4 * j
     assert opentype.word d a == 0
     let lookup = opentype.item d list (opentype.word d (a + 2))
-    let applied = simple d lookup gs index n
+    let _ = simple d lookup gs index n
   }
 }
 
@@ -178,7 +178,7 @@ fn apply d str, plan ref Plan, gs view Positioned -> int = {
           if context d plan.entries[i] gs index (ref n) plan.layout.list then break
         }
       } else {
-        let applied = simple d lookup gs index (ref n)
+        let _ = simple d lookup gs index (ref n)
       }
       index = index + 1
     }

@@ -14,7 +14,7 @@ fn begincomputepass g ref Gpu, encoder CommandEncoder -> ComputePassEncoder = {
 fn beginrenderpass g ref Gpu, encoder CommandEncoder, attachments view RenderPassColorAttachment -> RenderPassEncoder = renderpass g encoder attachments None
 
 fn renderpass g ref Gpu, encoder CommandEncoder, attachments view RenderPassColorAttachment, depth opt DepthAttachment -> RenderPassEncoder = {
-  let hasdepth = if let d = depth then u32 1 else 0
+  let hasdepth = if let _ = depth then u32 1 else 0
   room (72 + 56 * attachments.len + 40 * int hasdepth)
   let start = len
   let h = newid g ObjRenderPassEncoder

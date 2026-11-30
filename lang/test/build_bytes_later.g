@@ -21,12 +21,12 @@ type Held = rec t task int
 fn one -> int = 1
 fn held t task int = { }
 fn far docs rchan Doc = { }
-fn f = { let a, b = endpoint Doc }
-fn g = { let a, b = endpoint Held }
-fn h b str = { let d = decode Doc b }
-fn k b str = { let g = decode Gift b }
-fn m1 = { let t = go one; let c = try spawn held t }
-fn p = { let tx, rx = channel Doc; let c = try spawn far rx }
-fn q = { let a, b = endpoint int }
-fn r = { let a, b = endpoint bool }
+fn f = { let _, _ = endpoint Doc }
+fn g = { let _, _ = endpoint Held }
+fn h b str = { let _ = decode Doc b }
+fn k b str = { let _ = decode Gift b }
+fn m1 = { let t = go one; let _ = try spawn held t }
+fn p = { let _, rx = channel Doc; let _ = try spawn far rx }
+fn q = { let _, _ = endpoint int }
+fn r = { let _, _ = endpoint bool }
 fn main = { f (); g (); h "x"; k "x"; m1 (); p (); q (); r (); exit 0 }

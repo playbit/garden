@@ -43,7 +43,7 @@ fn difference a Num, b Num -> Num, u32 = {
 }
 
 fn subtract a Num, b Num -> Num = {
-  let d, borrow = difference a b
+  let d, _ = difference a b
   d
 }
 

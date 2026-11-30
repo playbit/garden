@@ -403,7 +403,7 @@ void check_def(struct checker* ck, uint32_t d) {
     uint32_t saved_inst = ck->inst;
     uint32_t saved_gnode = ck->gnode;
     uint32_t saved_sigfn = ck->sigfn;
-    uint32_t saved_scope = ck->scope_len;
+    uint32_t saved_base = ck->scope_base;
     uint32_t saved_frames = ck->frame_count;
     uint32_t saved_loops = ck->loop_count;
     ck->depth++;
@@ -412,7 +412,7 @@ void check_def(struct checker* ck, uint32_t d) {
     ck->inst = 0;
     ck->gnode = 0;
     ck->sigfn = 0;
-    ck->scope_len = 1; /* a global's initializer sees no locals, frames or loops */
+    ck->scope_base = ck->scope_len; /* a global's initializer sees only its own locals */
     ck->frame_count = 0;
     ck->loop_count = 0;
     switch (def->kind) {
@@ -446,7 +446,8 @@ void check_def(struct checker* ck, uint32_t d) {
     ck->depth--;
     ck->loop_count = saved_loops;
     ck->frame_count = saved_frames;
-    ck->scope_len = saved_scope;
+    scope_pop(ck, ck->scope_base);
+    ck->scope_base = saved_base;
     ck->sigfn = saved_sigfn;
     ck->gnode = saved_gnode;
     ck->inst = saved_inst;
@@ -686,7 +687,7 @@ void check_instance(struct checker* ck, uint32_t g) {
             ck, 8, "Type", "expected %s, got %s", type_str(ck, result, x), type_str(ck, t, y));
     }
     ck->frame_count = 0;
-    ck->scope_len = 1;
+    scope_pop(ck, 1);
     ck->inst = 0;
     ck->gnode = 0;
 }
@@ -811,7 +812,9 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     ck->edge_count = 1; /* index 0 ends a list */
     ck->work_head = 0;
     ck->work_tail = 0;
+    ck->scope_base = 1;
     ck->scope_len = 1;
+    memset(ck->unused_reported, 0, (u->tok_count + 7) / 8);
     ck->frame_count = 0;
     ck->loop_count = 0;
     ck->def = 0;

@@ -30,7 +30,7 @@ fn instance weight int = {
   var words = arr std.outline.MAX_ROWS_BYTES byte
   for id in 0..text.inter.GLYPHS {
     var path = try text.truetype.path text.fontbytes text.face id coord
-    if path.curves.len > 0 then { let p = try std.outline.prepare path words 0 }
+    if path.curves.len > 0 then { try std.outline.prepare path words 0 }
   }
 }
 
@@ -50,5 +50,5 @@ fn invalid = {
   text.fontinit ()
   var face = text.face
   face.variations.len = 8
-  if let path = text.truetype.path text.fontbytes face 1 text.variation.ONE then panic "weight: accepted a truncated gvar header"
+  if let _ = text.truetype.path text.fontbytes face 1 text.variation.ONE then panic "weight: accepted a truncated gvar header"
 }

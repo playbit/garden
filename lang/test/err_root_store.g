@@ -15,7 +15,8 @@ fn g = { var p = Pair { ref base }; { var x = Item { 1, 0 }; p.a = ref x; }; }
 fn h pool ref buffer Item = {
   var cur = ref pool[0]
   { var items = buffer Item; push items Item { 1, 0 }; cur = ref items[0]; }
+  print cur.id
 }
 fn fetch -> arr byte = copy "abc"
-fn k = { let s = (fetch ())[0..1]; }
+fn k = { let s = (fetch ())[0..1]; print s; }
 fn m1 = { var x = Item { 1, 0 }; var p = Pair { ref base }; p.a = ref x; }

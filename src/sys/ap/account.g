@@ -11,10 +11,10 @@ fn prove service std.quic.Service, p Profile, key arr 16 byte, email arr byte, s
   var q = service
   var answer = Candidate { serial = serial, status = std.account.OFFLINE }
   if p.casize != 0 && !ap.equal p.ip (arr 4 byte) then {
-    let status, conn = std.quic.connect q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize]
+    let _, conn = std.quic.connect q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize]
     if let accepted = conn then {
       var connection = accepted
-      let opened, stream = std.quic.open connection
+      let _, stream = std.quic.open connection
       if let ready = stream then {
         var s = ready
         var reader = ap.Reader { }
@@ -37,7 +37,7 @@ fn prove service std.quic.Service, p Profile, key arr 16 byte, email arr byte, s
       }
     }
   }
-  let sent = send out answer
+  let _ = send out answer
   0
 }
 
@@ -57,7 +57,7 @@ fn save candidate ref Candidate = {
   let salt = std.quic.crypto.hmac p.unlock material
   let secret = std.quic.crypto.hmac p.unlock salt
   var keys = crypto.Keys { crypto.schedule secret }
-  for i in 0..16 { push body 0 }
+  for _ in 0..16 { push body 0 }
   assert crypto.seal keys 1 "garden.ap.profile.v1" body
   trim credential
   for b in salt { push credential b }
@@ -88,10 +88,10 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
               if let key = account.seed command[9..32] then {
                 job.worker = Some (go prove std.quic.Service { clone q.out } active key (copy command[32..command.len]) serial (clone out))
               } else {
-                let sent = send tx (account.packet account.REFUSED serial "")
+                let _ = send tx (account.packet account.REFUSED serial "")
               }
             } else {
-              let sent = send tx (account.packet account.REFUSED serial "")
+              let _ = send tx (account.packet account.REFUSED serial "")
             }
           } else if op == account.CONFIRM && generation == serial && pending && candidate.status == account.OFFER then {
             pending = false
@@ -102,8 +102,8 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
             active.enrolled = true
             candidate = Candidate { }
             epoch = epoch + 1
-            let sent = send tx (account.packet account.STATUS serial active.display)
-            let refreshed = send wake (copy "\0")
+            let _ = send tx (account.packet account.STATUS serial active.display)
+            let _ = send wake (copy "\0")
           } else if op == account.CANCEL && generation == serial || op == account.SIGNOUT && generation > serial then {
             job.worker = None
             candidate = Candidate { }
@@ -117,8 +117,8 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
               trim active.display
               active.enrolled = false
               epoch = epoch + 1
-              let sent = send tx (account.packet account.STATUS generation "")
-              let refreshed = send wake (copy "\0")
+              let _ = send tx (account.packet account.STATUS generation "")
+              let _ = send wake (copy "\0")
             }
           }
         }
@@ -127,7 +127,7 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
         if value.serial == serial && pending then {
           job.worker = None
           candidate = value
-          let sent = send tx (account.packet value.status serial "")
+          let _ = send tx (account.packet value.status serial "")
         }
       }
     }

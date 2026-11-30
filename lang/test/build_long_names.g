@@ -74,7 +74,7 @@ fn main = {
   let s = r.abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01b
   print " variants " (show Abcdefghijklmnopqrstuvwxyz012345c { 1, 2 }) " "
   print (show Abcdefghijklmnopqrstuvwxyz012345d { s.x }) "\n"
-  let tx, rx = channel int 2
+  let tx, _ = channel int 2
   let t = go abcdefghijklmnopqrstuvwxyz012345h 1 (clone tx)
   let u = go abcdefghijklmnopqrstuvwxyz012345i 2 (clone tx)
   let x, y = await t, u

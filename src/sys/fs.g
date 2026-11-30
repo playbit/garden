@@ -250,7 +250,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, bytes st
     let conditional = !fs.same f.expected (fs.any ())
     info = tree.infoat node history.len
     if conditional && !fs.same f.expected info.revision || n.content > f.generation then return fs.Reply { status = fs.Conflict }
-    if f.fields == archive.ALIAS then if let to = f.alias then {
+    if f.fields == archive.ALIAS then if let _ = f.alias then {
       if tree.visible n.child history.len != 0 then return fs.Reply { status = fs.Occupied }
     }
     if node != 0 then {
@@ -261,7 +261,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, bytes st
     }
   } else {
     if tree.nodes[f.parent].aliasversion > f.generation then return fs.Reply { status = fs.Conflict }
-    let anchor, child, offset = tree.locate f.parent f.path
+    let anchor, child, _ = tree.locate f.parent f.path
     if f.mode == fs.WRITE + fs.EXCLUSIVE && child >= 0 then return fs.Reply { status = fs.Occupied }
     if anchor != f.parent || child >= 0 then return fs.Reply { status = fs.Conflict }
     let count = tree.components f.path
@@ -683,7 +683,7 @@ fn run m ref Mount, admission std.fs.Status = {
 }
 
 fn main = {
-  let admin, boot = endpoint Mount
+  let _, boot = endpoint Mount
   var m = try recv boot
   var mounted = status (blobs.failure m.error)
   if let storage = m.archive then {

@@ -68,7 +68,7 @@ fn store = {
 }
 fn arm = {
   var x = Str { copy "abc" }
-  let name = match x { Str s => s; Num n => "num"; }
+  let name = match x { Str s => s; Num _ => "num"; }
   x = Num { 1 }
   print name "\n"
 }
@@ -126,17 +126,17 @@ fn pairs -> arr byte, int = {
 fn called -> str, int = pairs ()
 fn outer -> int = {
   let a = copy "the outer local, past fifteen"
-  let s = if a.len > 3 then { let b = 1; a; } else "lit"
+  let s = if a.len > 3 then { let _ = 1; a; } else "lit"
   s.len
 }
 fn joined c bool -> int = measure (if c then copy "an outer value" else { let a = copy "the block's own, past fifteen"; a; }) (copy "z")
-fn armed t Text -> int = measure (match t { Str x => copy "an outer value"; Num n => { let a = copy "the block's own, past fifteen"; a; }; }) (copy "z")
+fn armed t Text -> int = measure (match t { Str _ => copy "an outer value"; Num _ => { let a = copy "the block's own, past fifteen"; a; }; }) (copy "z")
 fn iflet o opt arr byte -> int = {
   let s = if let a = o then a else "lit"
   s.len
 }
 fn matched t Text -> int = {
-  let s = match t { Str x => x; Num n => "num"; }
+  let s = match t { Str x => x; Num _ => "num"; }
   s.len
 }
 fn copiedlet o opt arr byte -> int = {

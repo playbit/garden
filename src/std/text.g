@@ -199,7 +199,7 @@ fn caretx r ref Run, index int -> int = {
       var stops = 0
       var before = 0
       while b < end {
-        let cp, n = codepoint r.source b
+        let cp, _ = codepoint r.source b
         b = nextstop r.source b
         if unicode.properties cp & unicode.IGNORABLE == 0 then {
           stops = stops + 1

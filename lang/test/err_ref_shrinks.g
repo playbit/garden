@@ -66,7 +66,7 @@ fn seta p ref Two = { p.a = try memcreate 4096; }
 fn pass p ref Two = { seta p; }
 fn deep p ref Outer = { p.two.a = try memcreate 4096; }
 fn maybe p opt ref Both = { if let q = p then q = Both { try memcreate 4096, 2 }; }
-fn visit p ref Both, f (fn ref Both -> bool) = { let k = f p; }
+fn visit p ref Both, f (fn ref Both -> bool) = { let _ = f p; }
 fn look p ref Both -> int = p.n
 fn trq p ref S = { if let q = p.r then { trim p.items; q.w = 1; }; }
 fn pick p ref Both, q ref Both, c bool -> ref Both = if c then p else q
@@ -85,9 +85,9 @@ fn k = { var t = Two { try memcreate 4096, try memcreate 4096 }; let v = try map
 fn m1 = { var t = Two { try memcreate 4096, try memcreate 4096 }; let v = try map t.b; setm t.b; store v 0 (u32 1); }
 fn n = { var o = Outer { Two { try memcreate 4096, try memcreate 4096 }, 1 }; let v = try map o.two.b; deep o; store v 0 (u32 1); }
 fn p = { var b = Both { try memcreate 4096, 1 }; let v = try map b.m; maybe (Some (ref b)); store v 0 (u32 1); }
-fn q = { var b = Both { try memcreate 4096, 1 }; let v = try map b.m; visit b { x => true; }; store v 0 (u32 1); }
+fn q = { var b = Both { try memcreate 4096, 1 }; let v = try map b.m; visit b { _ => true; }; store v 0 (u32 1); }
 fn s = { var xs = buffer Item; push xs Item { 1, 0 }; let r = ref xs[0]; let p = ref xs; p = buffer Item; r.w = 2; }
-fn u = { var b = Both { try memcreate 4096, 1 }; let v = try map b.m; let x = look b; store v 0 (u32 1); }
+fn u = { var b = Both { try memcreate 4096, 1 }; let v = try map b.m; let _ = look b; store v 0 (u32 1); }
 fn w c bool = { var x = Both { try memcreate 4096, 1 }; var y = Both { try memcreate 4096, 1 }; let v = try map y.m; let r = if c then ref x else ref y; reset r; store v 0 (u32 1); }
 fn x c bool = { var x = Both { try memcreate 4096, 1 }; var y = Both { try memcreate 4096, 1 }; let v = try map y.m; reset (pick x y c); store v 0 (u32 1); }
 fn z = { var x = Both { try memcreate 4096, 1 }; var r = ref x; { var y = Both { try memcreate 4096, 1 }; r = pick x y false; }; r.n = 1; }
@@ -98,7 +98,7 @@ fn y4 = { var x = Item { 1, 0 }; var r = mk x x; { var y = Item { 2, 0 }; r = mk
 fn bk body (fn -> ref Both) = { reset (body ()); }
 fn bkc = { var x = Both { try memcreate 4096, 1 }; let v = try map x.m; bk { ref x; }; store v 0 (u32 1); }
 type Pick = enum Hit b ref Both | Miss
-fn ym k Pick = { var x = Both { try memcreate 4096, 1 }; let v = try map (match k { Hit q => ref x; Miss => ref x; }).m; drop x; store v 0 (u32 1); }
+fn ym k Pick = { var x = Both { try memcreate 4096, 1 }; let v = try map (match k { Hit _ => ref x; Miss => ref x; }).m; drop x; store v 0 (u32 1); }
 fn yn = { var x = Both { try memcreate 4096, 1 }; let v = try map (match (Hit { ref x }) { Hit q => q; Miss => panic "miss"; }).m; reset x; store v 0 (u32 1); }
 type BB = rec a Both, b Both
 fn yi c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map (if c then ref x.a else ref x.b).m; reset x.b; store v 0 (u32 1); }

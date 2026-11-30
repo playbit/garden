@@ -354,7 +354,7 @@ awk 'BEGIN {
   print "type Level0 = rec leaf obj int"
   for (i = 1; i <= 67; i++) printf "type Level%d = rec value Level%d\n", i, i - 1
   print "type Packet = rec items slice Level67"
-  print "fn main = { let tx, rx = channel Packet }"
+  print "fn main = { let _, _ = channel Packet }"
 }' > "$OUT/deep-owner.g"
 builds deep-owner "$OUT/deep-owner.g" "E025 Packet:0 Schema slice Level67 has elements that hold an owned object"
 sed 's/leaf obj int/leaf int/' "$OUT/deep-owner.g" > "$OUT/deep-scalar.g"

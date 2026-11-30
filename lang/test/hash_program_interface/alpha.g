@@ -2,6 +2,6 @@ fn main = exit shared.count
 fn launch = shared.each {
   let bytes = arr 32 byte
   let p = try decode prog int (encode bytes)
-  let w, r = channel int
-  let child = spawn p w
+  let w, _ = channel int
+  let _ = spawn p w
 }

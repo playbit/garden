@@ -7,4 +7,4 @@ persist count int
 global start int = first ()
 fn first -> int = count + 1
 fn idle = { print "idle " start "\n" }
-fn main = { let c = try spawn idle "idler"; print "main " start "\n"; exit 0 }
+fn main = { let _ = try spawn idle "idler"; print "main " start "\n"; exit 0 }

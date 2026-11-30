@@ -148,7 +148,7 @@ type Transfer = rec
 -- does not wake on closure, so an idle remote subscription also ends.
 fn forward input rchan arr byte, out wchan arr byte = {
   for packet in input { if !send out packet then return }
-  let ended = send out (copy "")
+  let _ = send out (copy "")
 }
 
 fn incoming source ref Source, wait bool -> arr byte = {
@@ -209,7 +209,7 @@ fn notify source ref Source, op byte, data str -> bool = {
 fn choose t ref Transfer, source ref Source, data str -> bool = {
   if data.len == 1 && data[0] == 0 then {
     source.epoch = epoch
-    if t.mode != 0 then { let failed = notify source FAILED t.attempt }
+    if t.mode != 0 then { let _ = notify source FAILED t.attempt }
     t = Transfer { }
     return true
   }
@@ -319,7 +319,7 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
   let scope = quic.crypto.hmac p.seed binding
   let status, conn, stream = quic.connectopen q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize] scope prefix
   if status != quic.Ok || epoch != version then return
-  var connection = try conn
+  let _ = try conn
   var s = try stream
   var r = ap.Reader { }
   var state = ap.Session { root = t.root, room = ap.topic t.root }
@@ -381,12 +381,12 @@ fn unlock provision rchan arr byte, out wchan opt Profile, recover bool = {
       } else print "Garden AP profile locked\n"
     }
   }
-  if !ready then { let sent = send out None }
+  if !ready then { let _ = send out None }
 }
 
 -- Pick up a new root even if account admission or the server is down.
 fn main = {
-  let back, channelin = endpoint Boot
+  let _, channelin = endpoint Boot
   var boot = try recv channelin
   let service = boot.service
   let tx = boot.tosource
@@ -394,7 +394,7 @@ fn main = {
   let setup = boot.profile
   var q = std.quic.Service { try service }
   let queue, inbox = channel arr byte
-  let input = go forward (try rx) (clone queue)
+  let _ = go forward (try rx) (clone queue)
   var source = Source { out = try tx, inbox = inbox }
   let offer, result = channel opt Profile
   var h = HomeWork { }
@@ -404,21 +404,21 @@ fn main = {
     recover = true
     h.worker = Some (go homes channelin records std.quic.Service { clone q.out } commands out (clone queue))
   }
-  let unlocking = go unlock (try setup) offer recover
+  let _ = go unlock (try setup) offer recover
   var t = Transfer { }
   var ready = false
   while !ready {
     select {
-      recv result value => { if let unlocked = value then { ready = true } else return }
+      recv result value => { if let _ = value then { ready = true } else return }
       recv source.inbox chunk => {
         let command = fragment source chunk
         if source.closed then return
-        let chosen = choose t source command
+        let _ = choose t source command
       }
     }
   }
   print "Garden AP profile unlocked\n"
-  if recover then { let sent = send notifyhome (copy "") }
+  if recover then { let _ = send notifyhome (copy "") }
   var failures = 0
   while true {
     while t.mode == 0 || failures >= 3 || source.epoch != epoch {
@@ -426,7 +426,7 @@ fn main = {
       if source.closed then return
       if choose t source command then failures = 0
       if !active.enrolled && t.mode != 0 then {
-        let failed = notify source FAILED t.attempt
+        let _ = notify source FAILED t.attempt
         t = Transfer { }
       }
     }
@@ -482,15 +482,15 @@ fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, input 
           job.worker = None
           dest = tx
           job.worker = Some (go homeaccount std.quic.Service { clone q.out } rx (clone dest) (clone wake))
-          if ready then { let sent = send dest (status ()) }
+          if ready then { let _ = send dest (status ()) }
         }
       }
       recv updates message => {
         if message.len == 0 then {
           ready = true
-          let sent = send dest (status ())
+          let _ = send dest (status ())
         } else {
-          let sent = send dest message
+          let _ = send dest message
         }
       }
     }

@@ -112,7 +112,7 @@ fn reader slot int, gen u32, rx rchan arr byte, tx wchan Event -> int = {
     if packet.len <= std.clipboard.MAX_PACKET then handle (ref liveports) slot packet
   }
   disconnect (ref liveports) slot
-  let sent = send tx Event { peer = slot, generation = gen + 1 }
+  let _ = send tx Event { peer = slot, generation = gen + 1 }
   0
 }
 
@@ -135,7 +135,7 @@ fn sendto ports ref arr PEERS Port, slot int, h std.clipboard.Head, body str -> 
       ports[slot].give = Some g
       ports[slot].take = Some t
       let packet = std.clipboard.packet h body
-      let turn = try recv take
+      let _ = try recv take
       let sent = send out packet
       try send give true
       return sent
@@ -238,7 +238,7 @@ fn message ports ref arr PEERS Port, slot int, original std.clipboard.Head, op b
 }
 
 fn done ports ref arr PEERS Port, slot int, h std.clipboard.Head, status byte = {
-  let sent = message ports slot h std.clipboard.DONE (encode status)
+  let _ = message ports slot h std.clipboard.DONE (encode status)
 }
 
 fn route ports ref arr PEERS Port, source int, dest int, h std.clipboard.Head, offer u64 -> int = {
@@ -529,7 +529,7 @@ fn pull ports ref arr PEERS Port, peer int, h std.clipboard.Head = {
     let f = offers[current].formats[i]
     if !f.promised then {
       let bank = current
-      let sent = bytes ports peer h bank f
+      let _ = bytes ports peer h bank f
       return
     }
     dest = offers[current].owner
@@ -595,7 +595,7 @@ fn relay ports ref arr PEERS Port, peer int, h std.clipboard.Head, body str -> b
           routes[i].used = false
           receipt ports dest reply clipboard.LIMIT
           let notice = clipboard.Head { op = clipboard.RELEASE, offer = h.offer }
-          if !post ports HOST notice 0 then { let sent = sendto ports HOST notice "" }
+          if !post ports HOST notice 0 then { let _ = sendto ports HOST notice "" }
           return true
         }
       }
@@ -669,7 +669,7 @@ fn handle ports ref arr PEERS Port, peer int, packet str = {
   if peer == HOST && h.op != clipboard.READ then {
     if h.op == clipboard.BEGIN && h.offer != 0 then {
       let notice = clipboard.Head { op = clipboard.RELEASE, offer = h.offer }
-      if !post ports HOST notice 0 then { let sent = sendto ports HOST notice "" }
+      if !post ports HOST notice 0 then { let _ = sendto ports HOST notice "" }
     }
     return
   }
@@ -689,7 +689,7 @@ fn handle ports ref arr PEERS Port, peer int, packet str = {
     } else if offers[current].id != 0 then {
       ports[peer].local = offers[current].id
       let bank = current
-      let sent = manifest ports peer h.request bank false
+      let _ = manifest ports peer h.request bank false
     } else done ports peer h clipboard.GONE
   } else if h.op == clipboard.READ && body.len == 0 then pull ports peer h else if peer != HOST then stage ports peer h body
 }

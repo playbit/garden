@@ -96,7 +96,7 @@ def main():
         (tree / "payload").write_bytes(bytes(512 * 1024))
         (tree / "heavy.g").write_text(
             ''.join(f'resource R{i} "payload"\n' for i in range(120))
-            + 'fn main = {\n  let out, inbox = endpoint int\n'
+            + 'fn main = {\n  let out, _ = endpoint int\n'
             + ''.join(f'  assert R{i}.len == 524288\n' for i in range(120))
             + '  try send out 1\n}\n')
         garden("src", "import", tree)
@@ -137,18 +137,18 @@ def main():
             (tree / "other.g").write_text(
                 'resource DATA "empty"\nfn main = {\n  assert DATA.len == 0\n}\n')
             (tree / "kid.g").write_text(
-                'persist calls int\nfn main = {\n  let out, inbox = endpoint int\n'
+                'persist calls int\nfn main = {\n  let out, _ = endpoint int\n'
                 '  calls = calls + 1\n  try send out (int gradient.GRADIENT[1])\n}\n')
             (tree / "parent.g").write_text(
                 'fn main = {\n  let out, inbox = channel int\n'
-                '  let child = try spawn (prog kid.main) "reader" out\n'
+                '  let _ = try spawn (prog kid.main) "reader" out\n'
                 '  assert (try recv inbox) == 64\n  print "parent: named child read @\\n"\n}\n')
 
             (tree / "full.g").write_text(
                 'fn main = {\n  let m = try memcreate 2097152\n  drop m\n}\n')
             (tree / "charged.g").write_text(
                 'fn main = {\n  assert gradient.GRADIENT.len == 530\n'
-                '  if let m = memcreate 2097152 then panic "uncharged startup memory\\n"\n'
+                '  if let _ = memcreate 2097152 then panic "uncharged startup memory\\n"\n'
                 '  let m = try memcreate 1048576\n  drop m\n}\n')
 
             def probe(payload):

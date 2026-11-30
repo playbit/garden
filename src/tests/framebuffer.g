@@ -17,7 +17,7 @@
 -- run: ... the input records of tests/framebuffer.input, then the summary
 
 fn main = {
-  let out, boot = endpoint Boot
+  let _, boot = endpoint Boot
   let shown = frames Shown
   let records = inputs sys.InputRecord
   let dm = try recv boot

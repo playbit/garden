@@ -33,7 +33,7 @@ fn draw g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.Te
   canvas.begin g renderer batch canvas.Screen { w, h, 2, 0 }
   let clip = canvas.clipto (canvas.clipto canvas.Clip { 0, 0, int w, int h } 1 0 6 1) 2 0 4 1
   let texel = canvas.Clip { 0, 0, 1, 1 }
-  for i in 0..canvas.INSTANCES - 2 { canvas.rect batch clip 2 0 1 1 0x3C003C0000000000 0 }
+  for _ in 0..canvas.INSTANCES - 2 { canvas.rect batch clip 2 0 1 1 0x3C003C0000000000 0 }
   canvas.image batch clip 1 0 3 1 texel red 0
   canvas.image batch clip 4 0 1 1 texel blue 0
   canvas.part g renderer batch red view
@@ -366,7 +366,7 @@ fn checkbows pixels str = {
 fn scanx edge std.outline.Curve, y f32 -> f32 = {
   var low = f32 0
   var high = f32 1
-  for k in 0..18 {
+  for _ in 0..18 {
     let t = 0.5 * (low + high)
     if 2 * (1 - t) * t * edge.b.y + 4 * t * t < y then low = t else high = t
   }

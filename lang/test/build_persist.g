@@ -16,9 +16,9 @@ fn bump = { count = count + 1; commit count }
 fn worker = { bump () }
 fn idle = { print "idle\n" }
 fn main = {
-  let a = try spawn worker
-  let b = try spawn idle "x"
-  let c = try spawn worker "fred-and_anne2"
+  let _ = try spawn worker
+  let _ = try spawn idle "x"
+  let _ = try spawn worker "fred-and_anne2"
   push doc.items (first () + 1)
   exit 0
 }

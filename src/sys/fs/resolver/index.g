@@ -18,7 +18,7 @@ fn rebuild rows view Row -> buffer Binding = {
 fn below rows view Row, file File, scope File -> bool = {
   if file.fs != scope.fs then return false
   var i = rowof rows file
-  for depth in 0..rows.len {
+  for _ in 0..rows.len {
     if i < 0 then break
     if samefile rows[i].file scope then return true
     i = rowof rows File { file.fs, rows[i].parent }
@@ -42,7 +42,7 @@ fn refs rows view Row, bindings view Binding, scopes slice File, blob str -> buf
   var hits = buffer File
   if blob.len == 0 then return hits
   for b in bindings { if equal b.blob blob && allowed rows b.file scopes then push hits b.file }
-  for depth in 0..bindings.len {
+  for _ in 0..bindings.len {
     let n = hits.len
     for b in bindings {
       if b.active && contains hits b.target && !contains hits b.file && allowed rows b.file scopes then push hits b.file

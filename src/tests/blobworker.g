@@ -69,7 +69,7 @@ fn run request ref Request -> sys.fs.blobs.Status = {
 }
 
 fn main = {
-  let out, inbox = endpoint Request
+  let _, inbox = endpoint Request
   for job in inbox {
     var request = job
     let status = run request

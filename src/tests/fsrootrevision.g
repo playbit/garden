@@ -9,7 +9,7 @@ fn initial info std.fs.FileInfo = {
 -- through an alias, and recover both the earlier and later receipts.
 fn main = {
   use std.fs
-  let tx, unused = endpoint fs.Attach
+  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var s = fsclient.connected (ref service)
   let root = fs.lookup s 1
@@ -17,7 +17,7 @@ fn main = {
   let prior = fs.recover s (fsclient.id 51)
   if prior.status == fs.Missing then {
     initial root.info
-    let link = fsaliases.metadata (ref s) "root-link" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target root.info) 50
+    fsaliases.metadata (ref s) "root-link" (fs.WRITE + fs.EXCLUSIVE) (fsaliases.target root.info) 50
     let unchanged = fsaliases.metadata (ref s) "root-link" fs.EDIT_INFO (fsaliases.kind "") 51
     assert unchanged.file == 1 && fs.same root.info.revision unchanged.revision
     print "fs: retained the root's initial revision\n"

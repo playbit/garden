@@ -35,7 +35,7 @@ fn main = {
     panic "restart harness did not stop the VM"
   } else {
     let cover = try openobj draft.cover
-    if let unexpected = openobj draft.text then panic "move left two owners"
+    if let _ = openobj draft.text then panic "move left two owners"
     let text = try openobj saved.text
     assert (objref cover).number == 33
     assert (objref text).number == 22

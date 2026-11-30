@@ -12,7 +12,7 @@
 type Msg = arr byte
 type Entry = rec n int, main prog Msg
 fn client = {
-  let out, inbox = endpoint Msg
+  let _, _ = endpoint Msg
   exit 0
 }
 fn silent = exit 0
@@ -29,7 +29,7 @@ fn main = {
     let b = try decode Entry (encode a)
     print b.n " " (encode b.main).len "\n"
   }
-  if let q = decode prog arr byte "short" then print "some\n" else print "none\n"
+  if let _ = decode prog arr byte "short" then print "some\n" else print "none\n"
   let z = Entry { n = 0 }
   print (encode z.main)[31] "\n"
   exit 0

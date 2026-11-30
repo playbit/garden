@@ -11,5 +11,5 @@ fn box value T -> buffer T = {
 fn main = {
   let task = go pair ()
   let held = await task
-  let boxes = box held
+  let _ = box held
 }

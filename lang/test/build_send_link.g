@@ -20,7 +20,7 @@ fn main = {
   push s.list Item { 2, None }
   s.head = push s.list Item { 3, None }
   if s.list.len == 7 then {
-    let c = try spawn shelve s
+    let _ = try spawn shelve s
     let e = encode s
     let m = try memcreate 4096
     let bytes = try map m

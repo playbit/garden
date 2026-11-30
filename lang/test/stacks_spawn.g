@@ -9,4 +9,4 @@
 -- spawned; a spawn's record sits beside the calls (lang/check.c).
 fn fill n int -> int = { var v = buffer int; for i in 0..n { push v i }; v.len }
 fn helper n int = { var v = buffer int; push v n; var w = buffer int; push w n; print (fill n) v.len w.len "\n" }
-fn main = { let t = go helper 3; let ok = await t; let c = try spawn helper 4; exit 0 }
+fn main = { let t = go helper 3; let _ = await t; let _ = try spawn helper 4; exit 0 }

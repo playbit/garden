@@ -11,7 +11,7 @@
 -- run: cogrow: 1048576 pushes with the pages mapped: <ticks> ticks, <ns> ns, <n.nn> ns each
 -- run: cogrow: ok
 
-fn fill xs ref buffer byte, n int = { for i in 0..n { push xs 1 } }
+fn fill xs ref buffer byte, n int = { for _ in 0..n { push xs 1 } }
 
 fn grow n int, freq int -> int = {
   var xs = buffer byte

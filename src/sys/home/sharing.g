@@ -227,7 +227,7 @@ fn view = {
       return
     }
   }
-  let shade = ui.press 752 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
+  ui.press 752 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
   ui.open ui.Box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE }
   ui.text (if author then "Share program" else "Add by hash") look.BLACK
   if phase == Entry then {

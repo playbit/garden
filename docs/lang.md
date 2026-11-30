@@ -37,6 +37,7 @@ on one thread. For a first program and build commands, see the [G primer](lang-p
 | Values, functions, fields, primitive type words | `[a-z][a-zA-Z0-9_]*` |
 | Namespaces | `[a-z][a-z0-9_]*`. A namespace names a file, and some file systems ignore case. |
 | User types, variants, constants | `[A-Z][a-zA-Z0-9_]*`. Constants conventionally use `UPPER_CASE`. A constant used as a [unit](#units) may be a lower word. |
+| Blank local binding | `_` |
 | Absolute name | `@` immediately followed by a name, as in `@std.scene.put`. A detached `@` is `E002`. |
 | Integer | Decimal digits or `0x` followed by hexadecimal digits. |
 | Decimal | Digits, `.`, digits. Numeric literals take their type from context. Without a numeric context, integer literals default to `int` and decimals to `float`. An integer literal can supply a floating-point value. |
@@ -377,9 +378,21 @@ declaration order. An omitted field without a zero is `E009`.
 | `assert c`, `panic msg` | Check a condition at run time, or end the cell with the given bytes. |
 | `ref place`, `copy r` | Borrow a writable place, or copy its referenced value. `copy` of a slice or view produces a sized array. |
 
-A discarded `bool`, `opt` or value containing a handle is `E013`. Bind it,
-branch on it, or use `try` when failure should end the cell. Other ordinary
-values can be discarded.
+Every named local must be used within its scope (`E038`). This includes
+each name in a destructuring, loop, pattern, receive case or trailing block.
+Reassigning a variable alone does not count as using it. Reading it, borrowing
+it, writing through its reference, moving it or explicitly dropping it does.
+Function parameters and the implicit block parameter `it` may go unused.
+
+Write `_` in a local binding position to leave the value unnamed, as in
+`let _, inbox = endpoint Msg` or `for _ in 0..4 { tick () }`. Each blank
+binding evaluates and owns its value for the usual lifetime. It can appear
+more than once in a scope and cannot be referenced.
+
+A discarded `bool`, `opt` or value containing a handle is `E013`. Branch on
+the result, use `try` when failure should end the cell, or bind the value.
+A call returning an ordinary value such as a number or byte array can stand
+alone when only its effects matter.
 
 **Operators.** Application binds more tightly than prefix words (`try f x`
 means `try (f x)`). Prefix words and unary `!` and `-` bind more tightly
@@ -1356,7 +1369,7 @@ fn counter out wchan int = {
 
 fn main = {
   let out, inbox = channel int
-  let child = try spawn counter "fred" out
+  let _ = try spawn counter "fred" out
   print (try recv inbox) "\n"
 }
 ```
@@ -1426,6 +1439,7 @@ failures use the function’s bare name and statement index.
 | E035 | Timer | `sleep` is rejected. |
 | E036 | Prog | Program reads a record constant as executable code. |
 | E037 | Deprecated | Write, mutable borrow or construction sets a deprecated field. |
+| E038 | Unused | A named local is never used. |
 
 For checkable examples, search by code in the [compiler fixtures](../lang/test).
 

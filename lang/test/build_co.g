@@ -34,7 +34,7 @@ fn main = {
   print "co: " (try x) " " (try y) "\n"
   let r = try await t
   print "co: " r "\n"
-  { let w = go waiter (clone rx) }
+  { let _ = go waiter (clone rx) }
   var u = go square 1
   u = go square 2
   let s = try await u

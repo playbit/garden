@@ -136,7 +136,7 @@ fn verify root ref std.fs.Root, s ref std.fs.Session, work std.fs.FileInfo = {
 
 fn main = {
   use std.fs
-  let tx, unused = endpoint fs.Attach
+  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fsclient.connected (ref root)
   let work = fs.recover s (fsclient.id 1)

@@ -10,7 +10,7 @@ fn main = {
     commit rows
   }
   let tx, rx = channel int
-  let child = try spawn reader.observe "reader" tx in shared
+  let _ = try spawn reader.observe "reader" tx in shared
   assert try recv rx == rows[0].note.len
   print "upgraded row: " rows[0].name ", " rows[0].note "\n"
 }

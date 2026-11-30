@@ -32,7 +32,7 @@ fn result link ref std.clipboard.Link, request u32, status byte = {
 
 fn quiet link ref std.clipboard.Link = {
   select {
-    recv link.inbox unexpected => panic "unexpected clipboard message"
+    recv link.inbox _ => panic "unexpected clipboard message"
     default => { }
   }
 }
@@ -72,12 +72,12 @@ fn capacity bus ref clipboardsnapshots.Bus, host ref std.clipboard.Link, old ref
     let forwarded = try recv host.inbox
     requests[i] = clipboard.header forwarded
   }
-  for i in 0..8 { assert clipboard.emit next clipboard.Head { } "earlier reply" }
+  for _ in 0..8 { assert clipboard.emit next clipboard.Head { } "earlier reply" }
   let begin = clipboard.Head { op = clipboard.BEGIN, request = 21, offer = 22 }
   clipboardsnapshots.input bus 2 (clipboard.packet begin (encode (u16 0)))
   let signal, started = channel bool 1
   let refused = go commitblocked signal
-  let waiting = try recv started
+  let _ = try recv started
   quiet host
   quiet old
   finish bus requests[0] clipboard.DENIED
@@ -90,7 +90,7 @@ fn capacity bus ref clipboardsnapshots.Bus, host ref std.clipboard.Link, old ref
   let retired = try recv old.inbox
   assert retired[0] == clipboard.RELEASE && (clipboard.header retired).offer == 11
   result old 25 clipboard.OK
-  for i in 0..8 {
+  for _ in 0..8 {
     let prior = try recv next.inbox
     assert std.ap.equal prior[clipboard.HEADER..prior.len] "earlier reply"
   }
@@ -141,14 +141,14 @@ fn cancel bus ref clipboardsnapshots.Bus, host ref std.clipboard.Link, owner ref
     let request = try recv host.inbox
     assert request[0] == clipboard.IMPORT
   }
-  for i in 0..8 { assert clipboard.emit reader clipboard.Head { } "waiting" }
+  for _ in 0..8 { assert clipboard.emit reader clipboard.Head { } "waiting" }
   clipboardsnapshots.input bus 0 ""
-  for i in 0..8 {
+  for _ in 0..8 {
     let filler = try recv reader.inbox
     assert std.ap.equal filler[clipboard.HEADER..filler.len] "waiting"
   }
   var gone = u32 0
-  for i in 0..8 {
+  for _ in 0..8 {
     let packet = try recv reader.inbox
     let q = clipboard.header packet
     assert q.op == clipboard.DONE && q.request >= 60 && q.request < 68 && packet[clipboard.HEADER] == clipboard.GONE
@@ -161,7 +161,7 @@ fn main = {
   use std.clipboard
   let tx, rx = channel clipboardsnapshots.Frame 1
   let ack, ready = channel bool 1
-  let worker = go clipboardsnapshots.dispatch rx ack
+  let _ = go clipboardsnapshots.dispatch rx ack
   var bus = clipboardsnapshots.Bus { tx = tx, ready = ready }
   let a, b = channel arr byte 8
   let c, d = channel arr byte 8

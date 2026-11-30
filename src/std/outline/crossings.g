@@ -49,7 +49,7 @@ fn roots p arr 5 float -> buffer 4 float = {
       if va != 0 && vb != 0 && va < 0 != (vb < 0) then {
         var left = a
         var right = b
-        for step in 0..36 {
+        for _ in 0..36 {
           let mid = (left + right) * 0.5
           if value q degree mid < 0 == (va < 0) then left = mid else right = mid
         }

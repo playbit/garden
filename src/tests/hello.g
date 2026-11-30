@@ -17,7 +17,7 @@ fn main = {
   let n = 1000000
   let c0 = monotime ()
   let t0 = ticks ()
-  for i in 0..n { assert nop () == 0 }
+  for _ in 0..n { assert nop () == 0 }
   let t1 = ticks ()
   let c1 = monotime ()
   report "sync" n (t1 - t0) freq (c1 - c0) "per round trip"
@@ -25,7 +25,7 @@ fn main = {
   let size = 1000
   let c2 = monotime ()
   let t2 = ticks ()
-  for b in 0..batches { for i in 0..size { nop () } }
+  for _ in 0..batches { for _ in 0..size { nop () } }
   let t3 = ticks ()
   let c3 = monotime ()
   report "batched" (batches * size) (t3 - t2) freq (c3 - c2) "per op"

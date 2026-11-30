@@ -160,7 +160,7 @@ fn bindingcheck scope int, node int, parent int, occupied int, mode int -> std.f
   if parent < 0 then return fs.Ok
   let destination = access scope parent
   if destination != fs.Ok then return destination
-  if let to = (infoat parent history.len).alias then if visible nodes[parent].child history.len == 0 then return fs.Invalid
+  if let _ = (infoat parent history.len).alias then if visible nodes[parent].child history.len == 0 then return fs.Invalid
   if access node parent == fs.Ok then return fs.Cycle
   if occupied >= 0 && (mode == fs.EXCLUSIVE || occupied != node && visible nodes[occupied].child history.len != 0) then return fs.Occupied
   fs.Ok
@@ -171,7 +171,7 @@ fn sametarget a opt std.fs.FileRef, b opt std.fs.FileRef -> bool = {
     if let y = b then return x.file == y.file && blobs.same x.filesystem y.filesystem
     return false
   }
-  if let y = b then return false
+  if let _ = b then return false
   true
 }
 

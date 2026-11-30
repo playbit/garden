@@ -40,8 +40,8 @@ fn h = { let x = buffer N; }
 fn k = { let tx, rx = channel arr Item N Item; drop tx; drop rx; }
 fn m1 = { let buffer = 7; var b = buffer int; }
 type D = rec xs arr n byte
-fn p = { let n = 3; let tx, rx = channel arr n Item; drop tx; drop rx; }
-fn q = { let n = 3; var a = arr n Item; }
+fn p = { let n = 3; let tx, rx = channel arr n Item; drop tx; drop rx; assert n == 3; }
+fn q = { let n = 3; var a = arr n Item; assert n == 3; }
 fn r = { let tx, rx = channel arr ZERO Item; drop tx; drop rx; }
-fn s = { let item = 3; let tx, rx = channel arr item DEPTH; drop tx; drop rx; }
-fn t = { let n = 3; var a = arr n str; }
+fn s = { let item = 3; let tx, rx = channel arr item DEPTH; drop tx; drop rx; assert item == 3; }
+fn t = { let n = 3; var a = arr n str; assert n == 3; }

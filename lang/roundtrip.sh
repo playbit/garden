@@ -123,11 +123,12 @@ graph a.store import uses "$OUT/short" >/dev/null
 [ "$(graph a.store list uses app)" = "$deep" ] || fail "deep draft changed on reimport"
 
 # A local introduced by an unbraced else reaches the following block.
+# Its unused name makes this a draft. Compare the stored definitions across the edit.
 "$lang" full lang/test/tree_use app.branch | graph a.store put uses app >/dev/null
-before=$(graph a.store hash uses app.branch)
+before=$(graph a.store list uses app)
 graph a.store export uses "$OUT/short"
 graph a.store import uses "$OUT/short" >/dev/null
-[ "$(graph a.store hash uses app.branch)" = "$before" ] || fail "branch binding captured on reimport"
+[ "$(graph a.store list uses app)" = "$before" ] || fail "branch binding captured on reimport"
 
 # A unit of the number 0 keeps its value where its shortest name would make
 # the two a hexadecimal number: committed, exported and imported again.

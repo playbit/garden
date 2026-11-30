@@ -146,7 +146,7 @@ fn parameters = {
   for i in 0..32 { server[6 + i] = hrr[i] }
   var alert = 0
   var resumed = false
-  if let accepted = std.quic.tls.serverhello server[4..server.len] (arr 32 byte) (arr 32 byte) false resumed alert then assert false
+  if std.quic.tls.serverhello server[4..server.len] (arr 32 byte) (arr 32 byte) false resumed alert then assert false
   assert alert == 47
 }
 
@@ -218,7 +218,7 @@ fn prefixcredit = {
       let body = sent[o.offset..o.offset + o.length]
       var p = 0
       assert std.quic.packet.number body p == 2
-      for i in 0..4 { assert std.quic.packet.number body p == 0 }
+      for _ in 0..4 { assert std.quic.packet.number body p == 0 }
       assert std.quic.packet.number body p == 14
       assert std.quic.packet.number body p == 0
       assert std.quic.packet.number body p == 0
@@ -240,8 +240,8 @@ fn firstopen = {
   scope[0] = 1
   let status, conn, stream = std.quic.connectopen service (arr 4 byte) 443 "localhost" "test" "ca" scope "prefix"
   assert status == std.quic.Ok
-  let c = try conn
-  let s = try stream
+  let _ = try conn
+  let _ = try stream
   assert try await peer
 }
 
@@ -258,8 +258,8 @@ fn latecredit requests rchan std.quic.Request -> bool = {
     if i == 0 then {
       assert send replies (std.quic.StreamOffer { head = std.quic.Header { std.quic.Open, std.quic.Again } })
     } else {
-      let out, rx = channel arr byte
-      let tx, inbox = channel arr byte
+      let out, _ = channel arr byte
+      let _, inbox = channel arr byte
       assert send replies (std.quic.StreamOffer { head = std.quic.Header { op = std.quic.Open }, out = Some out, inbox = Some inbox })
     }
   }

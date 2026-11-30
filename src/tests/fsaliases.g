@@ -80,8 +80,8 @@ fn pathandpins s ref std.fs.Session, root std.fs.Result, scope std.fs.FileInfo =
   fsnamespace.release s targethandle.file
   let pending = fsclient.opened s "chain" fs.WRITE (fs.any ())
   let deep = fsclient.opened s "chain/new-child" fs.WRITE (fs.any ())
-  let a = metadata s "chain" fs.EDIT_INFO (target bytes) 11
-  let b = metadata s "chain" fs.EDIT_INFO (target link) 12
+  metadata s "chain" fs.EDIT_INFO (target bytes) 11
+  metadata s "chain" fs.EDIT_INFO (target link) 12
   assert (fs.close s pending fs.SYNC (fsclient.id 13)).status == fs.Conflict
   assert (fs.close s deep fs.SYNC (fsclient.id 13)).status == fs.Conflict
   let p = fsclient.opened s "chain" fs.EDIT_INFO (fs.any ())
@@ -107,7 +107,7 @@ fn pathandpins s ref std.fs.Session, root std.fs.Result, scope std.fs.FileInfo =
 fn errors service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result, team std.fs.FileInfo = {
   use std.fs
   let out = fsclient.save s "outside" "private" 18
-  let link = metadata s "team/link" fs.EDIT_INFO (target out) 19
+  metadata s "team/link" fs.EDIT_INFO (target out) 19
   var narrow = fsnamespace.delegated service team.file
   assert (fs.open narrow "link" fs.READ (fs.any ())).status == fs.Denied
   assert (fs.open narrow "link/private" fs.WRITE (fs.any ())).status == fs.Denied
@@ -121,9 +121,9 @@ fn errors service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result, tea
   assert (fs.setinfo narrow p fs.Alias { None }).status == fs.Ok
   let cleared = fsclient.closeok (ref narrow) p fs.SYNC 20
   fsclient.body (ref narrow) "link" "dormant"
-  let again = metadata s "team/link" fs.EDIT_INFO (target team) 21
+  metadata s "team/link" fs.EDIT_INFO (target team) 21
   let staging = fsclient.opened (ref narrow) "link/link" fs.WRITE (fs.any ())
-  let saved = metadata s "team/link" fs.EDIT_INFO (target out) 22
+  metadata s "team/link" fs.EDIT_INFO (target out) 22
   assert (fs.close narrow staging fs.SYNC (fsclient.id 23)).status == fs.Conflict
   let dest = fsmoves.reader s "outside"
   assert (fs.delete s dest.file (fsclient.id 24)).status == fs.Ok
@@ -132,7 +132,7 @@ fn errors service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result, tea
   let recovered = metadata s "team/link" fs.EDIT_INFO fs.Alias { None } 25
   assert fsmoves.samebody recovered cleared
   let c = inspect s root.file "chain"
-  let cycle = metadata s "team/link" fs.EDIT_INFO (target c.info) 26
+  metadata s "team/link" fs.EDIT_INFO (target c.info) 26
   assert (fs.open s "chain" fs.READ (fs.any ())).status == fs.AliasLoop
   assert (fs.open s "chain/missing" fs.WRITE (fs.any ())).status == fs.AliasLoop
   fsnamespace.release s c.file
@@ -154,7 +154,7 @@ fn errors service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result, tea
 
 fn main = {
   use std.fs
-  let tx, unused = endpoint fs.Attach
+  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var s = fsclient.connected (ref service)
   let root = fs.lookup s 1

@@ -19,5 +19,6 @@ fn g = {
   let n = push doc.nodes Node { 1, None, None }
   push doc.nodes Node { 2, None, None }
   let local = Node { 3, n, None }
+  print local.key
 }
 fn h = { let n = push doc.nodes Node { 1, None, None }; doc.head = n; }

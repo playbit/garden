@@ -328,6 +328,8 @@ contexts:
       push: binding-names
 
   binding-names:
+    - match: '_{{wordend}}'
+      scope: variable.language.glang
     - match: '{{lower}}{{wordend}}'
       scope: variable.other.readwrite.glang
     - match: ','
@@ -383,7 +385,7 @@ contexts:
       scope: constant.language.boolean.glang
     - match: '\b(?:Some|None){{wordend}}'
       scope: constant.language.option.glang
-    - match: '\bit{{wordend}}'
+    - match: '\b(?:it|_){{wordend}}'
       scope: variable.language.glang
 
   words:

@@ -202,7 +202,7 @@ fn witnesses base Fields, input Fields, stamp Stamp -> bool = {
 -- rejects the group before it can poison an independent rooted snapshot.
 fn rootedchange rows view Row, changes view Fact, rooted view bool, fs int, id int -> bool = {
   var parent = id
-  for depth in 0..rows.len + changes.len {
+  for _ in 0..rows.len + changes.len {
     if parent == 1 then return true
     var placed = false
     for k in 0..changes.len {
@@ -239,7 +239,7 @@ fn fallbacks rows view Row, changes view Fact, fs int -> bool = {
       if m.op != Move then continue
       let old = rows[rowof rows File { fs, m.id }].parent
       var dest = m.parent
-      for depth in 0..changes.len {
+      for _ in 0..changes.len {
         let k = effect changes dest
         if k < 0 || changes[k].op != Birth then break
         dest = changes[k].parent
@@ -255,7 +255,7 @@ fn fallbacks rows view Row, changes view Fact, fs int -> bool = {
 
 fn validbase rows view Row, changes view Fact, edit Edit -> bool = {
   var rooted = buffer bool
-  for f in changes { push rooted false }
+  for _ in changes { push rooted false }
   for entry in 0..changes.len {
     let f = changes[entry]
     let i = rowof rows File { edit.fs, f.id }
@@ -335,7 +335,7 @@ fn admission groups view Group, facts view Fact, status view Admission, g Group,
 -- it. Unrelated complete groups remain publishable. Delivery can leave
 -- either group or its prerequisites in transit across a projection.
 fn admitted groups view Group, facts view Fact, status view Admission, work ref Work = {
-  for pass in 0..groups.len {
+  for _ in 0..groups.len {
     var changed = false
     for i in 0..groups.len {
       if status[i] != Pending then continue
@@ -388,7 +388,7 @@ fn preferred a Edge, b Edge -> bool = a.rank > b.rank || a.rank == b.rank && (a.
 fn parents rows view Row, edges view Edge, work ref Work -> bool = {
   var choice = buffer int
   var rooted = buffer bool
-  for r in rows {
+  for _ in rows {
     push choice (-1)
     push rooted false
   }
@@ -400,7 +400,7 @@ fn parents rows view Row, edges view Edge, work ref Work -> bool = {
     }
     if choice[i] < 0 then return false
   }
-  for pass in 1..rows.len {
+  for _ in 1..rows.len {
     var changed = false
     for i in 1..rows.len {
       if rooted[i] then continue
@@ -412,7 +412,7 @@ fn parents rows view Row, edges view Edge, work ref Work -> bool = {
     }
     if !changed then break
   }
-  for pass in 1..rows.len {
+  for _ in 1..rows.len {
     var best = -1
     var child = -1
     for k in 0..edges.len {
@@ -517,7 +517,7 @@ fn snapshot fs int, groups view Group, facts view Fact, status view Admission, o
   for j in 1..rows.len {
     if !live[j] then continue
     var i = j
-    for depth in 0..rows.len {
+    for _ in 0..rows.len {
       if rows[i].parent == 0 then break
       i = rowof rows File { fs, rows[i].parent }
       if live[i] then break
@@ -542,7 +542,7 @@ fn snapshot fs int, groups view Group, facts view Fact, status view Admission, o
 
 fn project fs int, groups view Group, facts view Fact, out ref buffer Row, revisions ref buffer Head, work ref Work -> bool = {
   var status = buffer Admission
-  for g in groups { push status Pending }
+  for _ in groups { push status Pending }
   work = Work { }
   admitted groups facts status work
   snapshot fs groups facts status out revisions work

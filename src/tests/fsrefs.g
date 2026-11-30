@@ -45,7 +45,7 @@ fn single s ref std.fs.Session, info std.fs.FileInfo, parent int, name str = {
 
 fn original s ref std.fs.Session, iter std.fs.Token, source std.fs.FileInfo, left int, right int, gate int, tail int, link int = {
   var seen = u32 0
-  for i in 0..4 {
+  for _ in 0..4 {
     use sys.fs.blobs std.fs
     var r = fs.next s iter
     assert r.status == fs.Ok
@@ -150,7 +150,7 @@ fn finalview root ref std.fs.Root, s ref std.fs.Session = {
 
 fn main = {
   use std.fs
-  let endpointroot, unused = endpoint fs.Attach
+  let endpointroot, _ = endpoint fs.Attach
   var root = fs.Root { endpointroot }
   var s = fsclient.connected (ref root)
   let phase = fs.recover s (fsclient.id 13)

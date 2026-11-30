@@ -208,6 +208,9 @@ fn main = {
 --             ^^ constant.numeric.base.glang
 --               ^^ constant.numeric.integer.hexadecimal.glang
 --                  ^^^ constant.numeric.float.decimal.glang
+  let _, right = pair ();
+--    ^ variable.language.glang
+--       ^^^^^ variable.other.readwrite.glang
   var pool = buffer Node;
 --^^^ keyword.declaration.variable.glang
 --    ^^^^ variable.other.readwrite.glang

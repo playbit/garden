@@ -6,5 +6,5 @@
 type Doc = rec items buffer int
 fn reads r ref int = { }
 fn takes d Doc = { }
-fn f = { var n = 1; let c = try spawn reads n; }
-fn g = { let c = try spawn takes Doc { buffer int }; }
+fn f = { var n = 1; let _ = try spawn reads n; }
+fn g = { let _ = try spawn takes Doc { buffer int }; }

@@ -296,7 +296,7 @@ fn expire s ref State, alarm Alarm, now int, e ref Events = {
   if current.time < 0 || current.time != alarm.time || alarm.space != current.space || alarm.loss != current.loss || now < current.time then return
   s.activity = now
   if alarm.loss then {
-    let collapsed = losses s alarm.space now e
+    let _ = losses s alarm.space now e
   } else {
     s.backoff = smaller (s.backoff + 1) 62
     e.probe = true

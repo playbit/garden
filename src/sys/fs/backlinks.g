@@ -75,7 +75,7 @@ fn matches index ref Index, cursor ref arr BUCKETS int, node int, key opt std.fs
       if !blobs.same expected actual then return false
     } else return false
     cursor[b] = row.next
-  } else if let extra = row.key then return false
+  } else if let _ = row.key then return false
   true
 }
 

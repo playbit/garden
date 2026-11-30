@@ -69,7 +69,7 @@ fn ranges body str, cursor ref int, out ref buffer 728 recovery.Range -> int = {
   if p < 0 || first > hi || n >= 728 || n > (body.len - p) / 2 then return -1
   var lo = hi - first
   push out recovery.Range { lo, hi }
-  for i in 0..n {
+  for _ in 0..n {
     let gap = packet.number body p
     let length = packet.number body p
     if p < 0 || gap > lo - 2 then return -1

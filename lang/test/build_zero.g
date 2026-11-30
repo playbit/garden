@@ -35,7 +35,7 @@ fn main = {
   let t = Text { id = 1 }
   let it = Items { id = 2 }
   let p = Packed { id = 3 }
-  print t.s.len " " it.xs.len " " (match p.p { Circle r => r; Rect w h => w; Dot => 9 }) "\n"
+  print t.s.len " " it.xs.len " " (match p.p { Circle r => r; Rect w _ => w; Dot => 9 }) "\n"
   var x = Fixed { a = 5, k = 6 }
   x = Fixed { a = int x.k }
   print x.a " " x.k "\n"

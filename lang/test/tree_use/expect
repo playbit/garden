@@ -155,10 +155,8 @@ fn initializer -> int = {
   fs
 }
 $ check app.branch
-= 0
-stacks 0
-fn app.branch none
-fn lib.fs.scale none
+= 1
+E038 app.branch:1 Unused fs
 $ check
 = 1
 E007 app.before:1 Unresolved fs.SIZE

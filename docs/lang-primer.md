@@ -102,6 +102,7 @@ beside their callers or related definitions.
 |---|---|
 | A parse error or wrong argument count (`E001`, `E009`) | Check the preceding newline and the call's grouping. [Line endings](lang.md#semicolons) · [Arity examples](../lang/test/err_arity.g) |
 | Unresolved name (`E007`) or type mismatch (`E008`) | Inspect the callee with `lang show` and check for a local hiding a namespace. [Name lookup](lang.md#namespaces-and-files) · [Types](lang.md#types) |
+| Unused local (`E038`) | Use the name, omit the binding for an ordinary result, or bind `_` to hold an unnamed value until scope exit. |
 | Discarded result (`E013`) or immutable place (`E014`) | [Discarded results](../lang/test/err_discard.g) · [Immutable bindings](../lang/test/err_immutable.g) |
 | A borrow escapes (`E021`), storage shrinks under a borrow (`E022`), or a handle moved (`E027`) | [Returning a local reference](../lang/test/err_root_return.g) · [Shrinking through a parameter](../lang/test/err_ref_shrinks.g) · [Handle moves](../lang/test/err_moved.g) |
 | Keep data across starts | [A persistent counter](../src/tests/counter.g) · [Persistent roots and commit](lang.md#persistent-roots) |

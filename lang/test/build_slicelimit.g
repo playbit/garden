@@ -5,7 +5,7 @@
 type Bits = rec flags slice bool
 type Text = rec name str
 fn reject bytes str = {
-  if let v = decode Bits bytes then panic "accepted malformed flags"
+  if let _ = decode Bits bytes then panic "accepted malformed flags"
 }
 fn main = {
   var flags = arr 16 bool
@@ -26,7 +26,7 @@ fn main = {
   reject short
   print "slicelimit: malformed forms, counts and elements rejected\n"
   var data = arr 3985 byte
-  let tx, rx = channel Text 4
+  let tx, _ = channel Text 4
   try send tx Text { name = data }
   panic "sent 4001 bytes"
 }

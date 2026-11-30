@@ -16,11 +16,11 @@ type Record = rec
   time u64
 type Boot = rec kind u32, input opt cap Input
 fn main = {
-  let out, boot = endpoint Boot
+  let _, boot = endpoint Boot
   let records = inputs Record
   let m = try recv boot
   assert m.input
-  for i in 0..2 {
+  for _ in 0..2 {
     let r = try recv records
     print r.kind " " r.code " " r.value " " r.x " " r.y "\n"
   }

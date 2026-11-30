@@ -16,7 +16,7 @@ fn hold src rchan int -> int = {
 }
 
 fn main = {
-  let tx, rx = channel int
+  let _, rx = channel int
   var tasks = buffer task int
   print "stacksout: 64 stacks, 1 static\n"
   loop {

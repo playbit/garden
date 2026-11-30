@@ -1177,7 +1177,9 @@ void flag_declare(struct emitter* em, uint32_t b) {
     if (!eb->owns || eb->mflag[0] != 0) {
         return;
     }
-    if (eb->word == NULL) {
+    if (em->ck->u->toks[eb->tok].kind == T_BLANK) {
+        snprintf(base, sizeof base, "_%u", b);
+    } else if (eb->word == NULL) {
         tok_cstr(em, eb->tok, base);
     } else {
         snprintf(base, sizeof base, "%s", eb->word);
@@ -1257,7 +1259,9 @@ struct eframe* frame_top(struct emitter* em) {
 
 const char* local_name(struct emitter* em, uint32_t tok, const char* word, char* buf) {
     char name[40];
-    if (word == NULL) {
+    if (em->ck->u->toks[tok].kind == T_BLANK) {
+        snprintf(name, sizeof name, "_%u", em->bind_count);
+    } else if (word == NULL) {
         tok_cstr(em, tok, name);
     } else {
         snprintf(name, sizeof name, "%s", word);

@@ -24,14 +24,14 @@ fn main = {
   for i in 0..20 {
     let tx, rx = channel int
     let t0 = ticks ()
-    let c = try spawn idle tx
+    let _ = try spawn idle tx
     let t = ns (ticks () - t0) freq
     if i == 0 then first = t else if i == 1 then second = t else {
       rest = rest + t
       if t > worst then worst = t
     }
     assert try recv rx == 0
-    for v in rx { }
+    for _ in rx { }
   }
   print "spawnbench: unnamed: the first " (first / 1000) " us, the next " (second / 1000) " us, then 18 of " (rest / 18000) " us on average, the longest " (worst / 1000) " us\n"
   rest = 0
@@ -39,14 +39,14 @@ fn main = {
   for i in 0..20 {
     let tx, rx = channel int
     let t0 = ticks ()
-    let c = try spawn reader "fred" tx
+    let _ = try spawn reader "fred" tx
     let t = ns (ticks () - t0) freq
     if i == 0 then first = t else {
       rest = rest + t
       if t > worst then worst = t
     }
     assert try recv rx == 1
-    for v in rx { }
+    for _ in rx { }
   }
   print "spawnbench: named: the first " (first / 1000) " us, then 19 of " (rest / 19000) " us on average, the longest " (worst / 1000) " us\n"
   count = 1
@@ -56,16 +56,16 @@ fn main = {
   for i in 0..21 {
     let a, ra = channel int
     let ta = ticks ()
-    let ca = try spawn reader "fred" a
+    let _ = try spawn reader "fred" a
     if i > 0 then plain = plain + ns (ticks () - ta) freq
     assert try recv ra == 1
-    for v in ra { }
+    for _ in ra { }
     let b, rb = channel int
     let tb = ticks ()
-    let cb = try spawn snapshot.reader "fred" b in shared
+    let _ = try spawn snapshot.reader "fred" b in shared
     if i > 0 then bound = bound + ns (ticks () - tb) freq
     assert try recv rb == 1
-    for v in rb { }
+    for _ in rb { }
   }
   print "spawnbench: 20 pairs through STARTED, named " (plain / 20000) " us, bound " (bound / 20000) " us\n"
   exit 0

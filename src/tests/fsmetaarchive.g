@@ -10,7 +10,7 @@ fn mounted input sys.fs.Mount = {
 -- The alias entry is in scope; its proposed immediate target is outside.
 fn main = {
   use sys.fs
-  let admin, boot = endpoint fs.Mount
+  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then {
     assert recordmount archive == 0
@@ -61,7 +61,7 @@ fn main = {
   let external = clone m.root
   let sendroot, requests = channel std.fs.Attach 1
   m.root = requests
-  let worker = go mounted m
+  let _ = go mounted m
   var root = std.fs.Root { sendroot }
   let admission, session = std.fs.session (ref root)
   if variant == 0 then {
@@ -73,7 +73,7 @@ fn main = {
     let item = fs.tree.infoat (fs.tree.byid 7001) 1
     let parent = fs.tree.infoat (fs.tree.byid 7000) 1
     assert item.kind.len == 0 && parent.kind.len == 0
-    if let leaked = item.alias then panic "partial alias"
+    if let _ = item.alias then panic "partial alias"
     assert fs.blobs.same item.blob first[72..104] && fs.blobs.same item.descriptor first[104..168]
     assert fs.receipt 1 (fsclient.id 2) == 0 && fs.receipt 7001 (fsclient.id 2) == 0
     print "fs: rejected v5 record left the original generation intact\n"

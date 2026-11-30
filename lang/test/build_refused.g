@@ -6,7 +6,7 @@
 -- written through the view that if let binds.
 fn main = {
   match memcreate 4097 {
-    Some m => print "made\n"
+    Some _ => print "made\n"
     None => print "refused"
   }
   if let m = memcreate 4096 then {

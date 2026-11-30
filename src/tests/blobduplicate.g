@@ -7,14 +7,14 @@ fn main = {
   let n = 268435456
   for attempt in 0..2 {
     assert blobs.begin n == blobs.Ok
-    for i in 0..n / zeros.len { assert blobs.append zeros == blobs.Ok }
+    for _ in 0..n / zeros.len { assert blobs.append zeros == blobs.Ok }
     let result = blobs.seal 0 1
     assert result.status == blobs.Ok
     if attempt == 0 then id = result.pin.id else { assert blobs.same id result.pin.id }
   }
   let max = 536870848
   assert blobs.begin max == blobs.Ok
-  for i in 0..max / zeros.len { assert blobs.append zeros == blobs.Ok }
+  for _ in 0..max / zeros.len { assert blobs.append zeros == blobs.Ok }
   assert blobs.append zeros[0..max % zeros.len] == blobs.Ok
   let limit = blobs.seal 0 0
   assert limit.status == blobs.Ok

@@ -72,7 +72,7 @@ fn receive s ref State, phase bool, pn int, header str, body view byte, now int,
     if !crypto.open s.read (u64 pn) header body || pn <= s.largestold then return false
   } else if s.first == -1 && s.retained || s.first >= 0 && pn < s.first then {
     if !s.retained then {
-      let discard = crypto.open s.nextread (u64 pn) header body
+      let _ = crypto.open s.nextread (u64 pn) header body
       return false
     }
     let ok = crypto.open s.previous (u64 pn) header body

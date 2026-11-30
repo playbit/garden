@@ -2,7 +2,7 @@
 type Owner = rec display cap Display
 
 fn main = {
-  let out, boot = endpoint std.scene.host.Boot
+  let _, boot = endpoint std.scene.host.Boot
   var dm = try recv boot
   if let d = dm.display then {
     var owner = Owner { d }
@@ -92,8 +92,8 @@ fn run g ref std.wgpu.Gpu, owner ref Owner = {
         }
       }
     }
-    let frame = try displaypresent owner.display slot
-    let event = try recv shown
+    try displaypresent owner.display slot
+    try recv shown
   }
   print "colrv1: presented 24 and 128 px/em on black, white and alpha\n"
 }

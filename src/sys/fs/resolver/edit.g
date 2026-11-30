@@ -21,7 +21,7 @@ fn move rows view Row, file File, parent File, name str, stamp Stamp -> buffer F
   push changes Fact { op = Move, id = file.id, fields = r.fields, parent = parent.id, name = name, rank = r.maxrank + 1, origin = stamp }
   for path in 0..2 {
     var j = if path == 0 then rowof rows File { file.fs, r.parent } else p
-    for depth in 0..rows.len {
+    for _ in 0..rows.len {
       let ancestor = rows[j]
       if ancestor.parent == 0 then break
       if ancestor.fallback then {
