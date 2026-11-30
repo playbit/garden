@@ -1,7 +1,7 @@
 -- expect: E022 f:4 Shrunk xs under r
 -- expect: E022 g:3 Shrunk xs under r
 -- expect: E022 h:3 Shrunk m under bytes
--- expect: E022 m:3 Shrunk xs under r
+-- expect: E022 m1:3 Shrunk xs under r
 -- expect: E022 p:3 Shrunk m under bytes
 -- expect: E022 u:3 Shrunk m under bytes
 -- expect: E022 w:3 Shrunk o under bytes
@@ -57,7 +57,7 @@ fn f = { var xs = buffer Item; push xs Item { 1, 0 }; let r = ref xs[0]; trim xs
 fn g = { var xs = buffer Item; let r = push xs Item { 1, 0 }; trim xs; }
 fn h = { let m = try memcreate 4096; let bytes = try map m; drop m; }
 fn k = { var xs = buffer Item; { let r = push xs Item { 1, 0 }; r.w = 1; }; trim xs; }
-fn m = { var xs = buffer Item; let r = push xs Item { 1, 0 }; xs = buffer Item; r.w = 2; }
+fn m1 = { var xs = buffer Item; let r = push xs Item { 1, 0 }; xs = buffer Item; r.w = 2; }
 fn p tx wchan cap Memory = { let m = try memcreate 4096; let bytes = try map m; try send tx m; }
 fn q ch cap Channel = { let m = try memcreate 4096; let bytes = try map m; try sendraw ch bytes (Some m); }
 fn r tx wchan int, text view byte -> wchan int = { let v = text; let other = tx; other; }

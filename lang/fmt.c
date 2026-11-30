@@ -741,6 +741,12 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
     switch (e->kind) {
         case N_INT:
         case N_DEC:
+            put_tok(f, e->tok);
+            if (e->a != 0) {
+                /* its unit, a reference directly after it: 12ms, 12@ms */
+                put_ref(f, e->a, at(f, e->a)->tok, at(f, e->a)->a);
+            }
+            break;
         case N_STR:
         case N_BOOL: put_tok(f, e->tok); break;
         case N_NAME: put_ref(f, n, e->tok, e->a); break;

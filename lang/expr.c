@@ -104,13 +104,80 @@ static int made_field(const struct checker* ck, uint32_t fields, uint32_t f) {
 /* ---- literals ---------------------------------------------------------- */
 
 /* An integer or decimal literal, with or without a minus (lang.md 2,
- * "Lexical": typed by context). */
+ * "Lexical": typed by context). A number with a unit is none: its unit
+ * types it. */
 static int is_literal(const struct checker* ck, uint32_t n) {
     const struct node* e = at(ck, n);
     if (e->kind == N_INT || e->kind == N_DEC) {
-        return 1;
+        return e->a == 0;
     }
     return e->kind == N_UNARY && tok_kind(ck, e->tok) == T_MINUS && is_literal(ck, e->a);
+}
+
+static int all_literal(const struct checker* ck, uint32_t n);
+
+/* One value of a branching form to all_literal: 1 when it is all literal,
+ * 0 when it is not, and 2 when it never arrives, a return or a panic,
+ * which says nothing of the form's value. */
+static int literal_arm(const struct checker* ck, uint32_t n) {
+    if (n == 0) {
+        return 0;
+    }
+    return ck->ntype[n] == TY_NEVER ? 2 : all_literal(ck, n);
+}
+
+/* Whether every value the checked expression n may have is a literal's:
+ * literals under minus and the operators, or an if, a block, a match or a
+ * select of such. It is then a number of no type of its own, which a
+ * product may give the named type its place expects (check_binary).
+ * Decision: anything not listed here is not all literal, which only ever
+ * refuses: a product that is taken for one becomes a quantity with no
+ * unit near. Bound: as deep as the parser nested the expression. */
+static int all_literal(const struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    uint8_t            op = tok_kind(ck, e->tok);
+    int                some = 0;
+    switch (e->kind) {
+        case N_INT:
+        case N_DEC:   return e->a == 0;
+        case N_UNARY: return op == T_MINUS && all_literal(ck, e->a);
+        case N_BINARY:
+            return op != T_ANDAND && op != T_OROR && op != T_EQEQ && op != T_NE && op != T_LT
+                && op != T_LE && op != T_GT && op != T_GE && all_literal(ck, e->a)
+                && all_literal(ck, e->b);
+        case N_BLOCK: {
+            uint32_t last = e->b;
+            while (last != 0 && at(ck, last)->next != 0) {
+                last = at(ck, last)->next;
+            }
+            return e->a == 0 && last != 0 && all_literal(ck, last);
+        }
+        case N_IF:
+        case N_IFLET: {
+            int then = literal_arm(ck, e->b);
+            int other = literal_arm(ck, e->c);
+            return then != 0 && other != 0 && (then == 1 || other == 1);
+        }
+        case N_MATCH:
+            for (uint32_t arm = e->b; arm != 0; arm = at(ck, arm)->next) {
+                int v = literal_arm(ck, at(ck, arm)->b);
+                if (v == 0) {
+                    return 0;
+                }
+                some |= v == 1;
+            }
+            return some;
+        case N_SELECT:
+            for (uint32_t c = e->a; c != 0; c = at(ck, c)->next) {
+                int v = literal_arm(ck, at(ck, c)->c);
+                if (v == 0) {
+                    return 0;
+                }
+                some |= v == 1;
+            }
+            return some;
+        default: return 0;
+    }
 }
 
 /* The type a literal takes from what is expected: through an opt, since a
@@ -122,6 +189,21 @@ static int is_literal(const struct checker* ck, uint32_t n) {
 static uint32_t literal_target(const struct checker* ck, uint32_t expected) {
     if (ck->types[expected].kind == TY_OPT) {
         expected = ck->types[expected].a;
+    }
+    return type_is_numeric(type_scalar(ck, expected)) ? expected : 0;
+}
+
+/* The number type an operator's operands are expected to be, from what is
+ * expected of its result; none when that is no number. An opt of a named
+ * number is that named number: "2 + 3" where an opt Count is wanted was an
+ * int that fitted the Count across its name, and a number does not fit
+ * where its named number is wanted (lang/types.c across), so the operands take the name as
+ * a single literal there does (literal_target). Decision: only of a named
+ * number, so that an opt of a plain one is typed as it was. */
+static uint32_t number_hint(const struct checker* ck, uint32_t expected) {
+    const struct type* x = &ck->types[expected];
+    if (x->kind == TY_OPT && ck->types[x->a].name != 0 && type_is_numeric(type_scalar(ck, x->a))) {
+        return x->a;
     }
     return type_is_numeric(type_scalar(ck, expected)) ? expected : 0;
 }
@@ -250,6 +332,18 @@ static uint32_t check_name(struct checker* ck, uint32_t n, uint32_t expected, st
                 return ck->defs[d].type;
             case D_FN:
                 check_error(ck, 15, "Escape", "%.*s is a function, not a value", len, text);
+                return TY_ERR;
+            case D_CONST:
+                /* a constant of a lower word (lang.md 2, "Units") */
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "%.*s is a unit, named after a number: 1%.*s",
+                    len,
+                    text,
+                    len,
+                    text);
                 return TY_ERR;
             default:
                 check_error(ck, 8, "Type", "%.*s is a type, not a value", len, text);
@@ -491,6 +585,27 @@ static void check_cond(struct checker* ck, uint32_t n) {
     }
 }
 
+/* join_types for the next value of a branching form, the checked node arm
+ * of type t, with the type so far. A value that is all literal is a number
+ * of no type of its own (all_literal): beside a value of a named number of
+ * its scalar it is that named number, whichever came first. It is typed as
+ * the scalar where the form is an operand of a product (check_binary), and
+ * "(if c then n else 3) * 2" is still a Count for n a Count. lit: whether
+ * every value so far is all literal, 1 before the first. */
+static uint32_t join_arm(struct checker* ck, uint32_t so_far, int* lit, uint32_t t, uint32_t arm) {
+    int was = *lit;
+    int is = all_literal(ck, arm);
+    if (t != TY_NEVER) {
+        *lit = was && is;
+    }
+    if (so_far != t && was != is && type_is_numeric(type_scalar(ck, t))
+        && type_scalar(ck, so_far) == type_scalar(ck, t))
+    {
+        return was ? t : so_far;
+    }
+    return join_types(ck, so_far, t);
+}
+
 static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     const struct node* e = at(ck, n);
     uint32_t           mark = ck->scope_len;
@@ -514,7 +629,8 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
         return TY_UNIT;
     }
     uint32_t et = check_expr(ck, e->c, expected != 0 ? expected : stmt ? 0 : tt, stmt, NULL);
-    return stmt ? TY_UNIT : join_types(ck, tt, et);
+    int      lit = 1;
+    return stmt ? TY_UNIT : join_arm(ck, join_arm(ck, TY_NONE, &lit, tt, e->b), &lit, et, e->c);
 }
 
 /* One arm's bound names against the fields of a variant, or of Some. */
@@ -558,6 +674,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
     uint8_t covered[VARIANTS_MAX];
     memset(covered, 0, sizeof covered);
     uint32_t result = TY_NONE;
+    int      lit = 1; /* every arm's value so far is all literal (join_arm) */
     for (uint32_t arm = e->b; arm != 0; arm = at(ck, arm)->next) {
         const struct node* a = at(ck, arm);
         uint32_t           mark = ck->scope_len;
@@ -638,7 +755,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
         uint32_t t = check_expr(ck, a->b, expected != 0 ? expected : stmt ? 0 : result, stmt, NULL);
         scope_pop(ck, mark);
         if (!stmt) {
-            result = join_types(ck, result, t);
+            result = join_arm(ck, result, &lit, t, a->b);
         }
     }
     /* Exhaustive (lang.md 4): every variant has an arm. */
@@ -677,6 +794,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
 static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     uint32_t stmt = flags & X_STMT;
     uint32_t result = TY_NONE;
+    int      lit = 1; /* every arm's value so far is all literal (join_arm) */
     char     buf[TYPE_STR_MAX];
     if (at(ck, n)->a == 0) {
         /* Decision: a select with no cases would wait for nothing forever;
@@ -722,7 +840,7 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
             NULL);
         scope_pop(ck, mark);
         if (!stmt) {
-            result = join_types(ck, result, t);
+            result = join_arm(ck, result, &lit, t, cs->c);
         }
     }
     return stmt ? TY_UNIT : result == TY_NONE ? TY_UNIT : result;
@@ -1072,16 +1190,26 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
     int bits = op == T_AMP || op == T_BAR || op == T_CARET || op == T_SHL || op == T_SHR;
     int arith =
         bits || op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH || op == T_PERCENT;
-    uint32_t hint = arith && type_is_numeric(type_scalar(ck, expected)) ? expected : 0;
+    uint32_t hint = arith ? number_hint(ck, expected) : 0;
     uint32_t l;
     uint32_t r;
-    /* The literal side takes the other side's type (lang.md 2, "Lexical"). */
+    /* The literal side takes the other side's type (lang.md 2, "Lexical").
+     * Decision: an operand of a product or a quotient is expected to be a
+     * number of the scalar, never the named number expected of the whole or
+     * found on the other side (lang.md 2, "Units"). A literal has no type
+     * but its context's, so one that took a quantity's name from there, in
+     * a branch, an arm or wherever a form hands its context on, could not
+     * be told from the quantity: "10 / t" would pass as how many t go into
+     * a Duration, and "t / (if c then 2 else 5)" be a count. With the scalar
+     * expected, an operand has a named type only when it is one. */
+    int      scale = op == T_STAR || op == T_SLASH;
+    uint32_t want = scale ? type_scalar(ck, hint) : hint;
     if (is_literal(ck, e->a) && !is_literal(ck, e->b)) {
-        r = check_expr(ck, e->b, hint, 0, NULL);
-        l = check_expr(ck, e->a, r, 0, NULL);
+        r = check_expr(ck, e->b, want, 0, NULL);
+        l = check_expr(ck, e->a, scale ? type_scalar(ck, r) : r, 0, NULL);
     } else {
-        l = check_expr(ck, e->a, hint, 0, NULL);
-        r = check_expr(ck, e->b, l, 0, NULL);
+        l = check_expr(ck, e->a, want, 0, NULL);
+        r = check_expr(ck, e->b, scale ? type_scalar(ck, l) : l, 0, NULL);
     }
     if (l == TY_ERR || r == TY_ERR) {
         return arith ? TY_ERR : TY_BOOL;
@@ -1114,8 +1242,48 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
             type_str(ck, l, buf));
         return arith ? TY_ERR : TY_BOOL;
     }
+    /* A named number is a quantity (lang.md 2, "Units"): a number of its
+     * scalar scales it and it stays what it is, two of one name divide into
+     * a number, and their product has no type. */
+    int ln = ck->types[l].name != 0 && type_is_numeric(ls);
+    int rn = ck->types[r].name != 0 && type_is_numeric(type_scalar(ck, r));
     if (r != l) {
+        if (scale && ln != rn && ls == type_scalar(ck, r)) {
+            if (ln || op == T_STAR) {
+                return ln ? l : r;
+            }
+            check_error(ck, 8, "Type", "a number / %s has no type", type_str(ck, r, buf));
+            return TY_ERR;
+        }
+        /* A side that is all literal is the quantity the other side is, as
+         * a literal there is: "(1 + 2) + k" inside a product, where the
+         * sum's literals were expected to be the scalar. */
+        if (!scale && ln != rn && ls == type_scalar(ck, r) && all_literal(ck, ln ? e->b : e->a)) {
+            return arith ? (ln ? l : r) : TY_BOOL;
+        }
         type_error(ck, l, r);
+        return arith ? l : TY_BOOL;
+    }
+    if (scale && ln) {
+        if (op == T_SLASH) {
+            return ls; /* how many of one are in the other */
+        }
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%s * %s has no type: one side is a number",
+            type_str(ck, l, buf),
+            type_str(ck, l, buf));
+        return TY_ERR;
+    }
+    /* A product of literals alone is a number of no type of its own, as a
+     * literal is: it is the named number its place expects, "const DAY
+     * Count = 24 * 60". */
+    if (scale && hint != l && type_scalar(ck, hint) == l && all_literal(ck, e->a)
+        && all_literal(ck, e->b))
+    {
+        return hint;
     }
     return arith ? l : TY_BOOL;
 }
@@ -1140,8 +1308,7 @@ static uint32_t check_unary(struct checker* ck, uint32_t n, uint32_t expected) {
         }
         return check_literal(ck, inner, expected, negative);
     }
-    uint32_t v = check_expr(
-        ck, e->a, type_is_numeric(type_scalar(ck, expected)) ? expected : 0, 0, NULL);
+    uint32_t v = check_expr(ck, e->a, number_hint(ck, expected), 0, NULL);
     if (v != TY_ERR && !type_is_numeric(type_scalar(ck, v))) {
         check_error(ck, 8, "Type", "- on %s", type_str(ck, v, buf));
         return TY_ERR;
@@ -1157,7 +1324,7 @@ static int one_token(const struct checker* ck, uint32_t n) {
     switch (e->kind) {
         case N_NAME: return e->a == 0 && !ck->u->toks[e->tok].full;
         case N_INT:
-        case N_DEC:
+        case N_DEC:  return e->a == 0; /* a number with a unit is two tokens or more */
         case N_STR:
         case N_BOOL: return 1;
         default:     return 0;
@@ -1320,7 +1487,7 @@ uint32_t check_expr(
     uint32_t           t;
     switch (e->kind) {
         case N_INT:
-        case N_DEC:   t = check_literal(ck, n, expected, 0); break;
+        case N_DEC:   t = e->a != 0 ? check_unit(ck, n) : check_literal(ck, n, expected, 0); break;
         case N_STR:   t = type_new(ck, TY_SLICE, TY_BYTE, 0); break; /* a str (lang.md 3) */
         case N_BOOL:  t = TY_BOOL; break;
         case N_NAME:  t = check_name(ck, n, expected, pl); break;

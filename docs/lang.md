@@ -7,7 +7,7 @@ on one thread. For a first program and build commands, see the [G primer](lang-p
 | To look up | Section |
 |---|---|
 | Tokens, line endings and name lookup | [Lexical](#lexical) · [Semicolons](#semicolons) · [Namespaces and files](#namespaces-and-files) |
-| Declarations, values and control flow | [Types](#types) · [Definitions](#definitions) · [Expressions and statements](#expressions-and-statements) |
+| Declarations, values and control flow | [Types](#types) · [Definitions](#definitions) · [Expressions and statements](#expressions-and-statements) · [Units](#units) |
 | Mutation and lifetime | [Evaluation order](#the-order-of-evaluation) · [Binding and references](#binding-and-references) · [Links](#links) · [Slices](#slices) |
 | System operations and data exchange | [Builtins](#the-abi-generated) · [Message layout](#messages-are-flat) · [Persistent roots](#persistent-roots) |
 | Concurrency and ownership | [Coroutines](#coroutines) · [Handles](#handles) · [Channels](#channels) · [Actors](#actors) |
@@ -35,10 +35,11 @@ on one thread. For a first program and build commands, see the [G primer](lang-p
 | Token | Spelling |
 |---|---|
 | Values, functions, fields, namespaces, primitive type words | `[a-z][a-z0-9]*` |
-| User types, variants, constants | `[A-Z][a-zA-Z0-9_]*`. Constants conventionally use `UPPER_CASE`. |
+| User types, variants, constants | `[A-Z][a-zA-Z0-9_]*`. Constants conventionally use `UPPER_CASE`. A constant used as a [unit](#units) may be a lower word. |
 | Absolute name | `@` immediately followed by a name, as in `@std.scene.put`. A detached `@` is `E002`. |
-| Integer | Decimal digits or `0x` followed by hexadecimal digits. No suffix. |
+| Integer | Decimal digits or `0x` followed by hexadecimal digits. |
 | Decimal | Digits, `.`, digits. Numeric literals take their type from context. Without a numeric context, integer literals default to `int` and decimals to `float`. An integer literal can supply a floating-point value. |
+| Unit | A constant's name directly after a decimal integer or a decimal, as in `12ms`, `2.5cm` and `4KB`. [Units](#units) |
 | Boolean | `true`, `false` |
 | String | Double-quoted bytes on one line. Escapes are `\n`, `\r`, `\t`, `\0`, `\"` and `\\`. Type `str`. UTF-8 is a convention. |
 | Comment | `--` through the end of the line. Write `a - -b` to subtract a negation. |
@@ -279,11 +280,17 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   tag and a valid active payload.
 - **Named type.** `type Name = T` creates a distinct type. `T` cannot itself
   name a record, enum or named type. A named value and its underlying type
-  fit each other at the outermost level of a type comparison.
-  Two distinct names never fit each other. `wchan Msg` and `wchan arr byte` differ even for `type Msg = arr byte`.
-  Named numbers retain their operators and accept fitting literals. Both
-  nonliteral operands must agree. Generics distinguish the name from the
-  underlying type. Emission uses the underlying representation.
+  fit each other at the outermost level of a type comparison, unless `T` is
+  a number, which fits one way (next). Two distinct names never fit each other. `wchan Msg` and
+  `wchan arr byte` differ even for `type Msg = arr byte`. Generics
+  distinguish the name from the underlying type. Emission uses the
+  underlying representation.
+- **Named number.** `type Px = int` declares a quantity. A `Px` fits where
+  an `int` is wanted, as an argument, an index or a result. An `int` does
+  not fit where a `Px` is wanted. Fitting literals supply a `Px`. A number
+  becomes one through a [unit](#units). An operator takes no `Px` beside an
+  `int` but as [Units](#units) says, and the branches of an `if` or a
+  `match` are not a `Px` and an `int`: write `int p` there.
 - **Global.** `global name T` optionally takes `= expr`. Each cell has its own
   storage. Initializers of reachable globals run after persistent roots open
   and before entry. An initializer may start a coroutine but cannot suspend.
@@ -293,7 +300,8 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   a named scalar), fold literals, constants and operators with checked
   arithmetic. Overflow, zero division and invalid shifts are `E010`. A `str`
   constant takes a string literal. Constant dependencies must be acyclic,
-  including paths through globals.
+  including paths through globals. A constant with a lower-case name, such
+  as `ms`, can be named only as a [unit](#units).
 - **Record constant.** Each field must be scalar, `buffer n byte` or `prog T`.
   Supply a foldable scalar, a string literal or string constant of at most
   `n` bytes, or `prog f`, respectively. Named construction may omit fields
@@ -388,6 +396,77 @@ type (`byte`, `u16`, `u32`, `u64`). `f & mask != 0` tests `(f & mask) != 0`.
 Right shift is logical. Left shift discards bits beyond the width. A count
 at least the width fails at run time or during constant folding. Use XOR
 with an all-ones mask for complement.
+
+### Units
+
+A unit is a numeric constant named directly after a number. `12ms` is twelve
+times the constant `ms`, in the constant's type whatever the context expects.
+The compiler folds the product.
+
+```
+type Px = int
+const px Px = 1
+
+fn margin w Length -> Length = (w - 2 * 1inch) / 2
+fn columns w Length, gutter Length -> int = w / (4cm + gutter)
+fn main = {
+  assert 12.2cm == 122.0mm
+  let page = 21cm
+  let rule = 2px
+  let cache = 64MiB
+  print (margin page / 1mm) " mm, " (columns page 5mm) " columns, " (int rule) " px\n"
+  print (cache / 1KiB) " KiB, " (1500ms / 1sec) " s\n"
+}
+```
+
+`Px` and `px` are the program's own. `Length`, `FileSize`, `Duration` and
+their units are the prelude's:
+
+| Type | Stored as | Units |
+|---|---|---|
+| `Duration` | `int` nanoseconds | `ns` `us` `ms` `sec` `minute` `hour` |
+| `Length` | `int` nanometres | `nm` `um` `mm` `cm` `m` `km` `inch` `foot` |
+| `FileSize` | `int` bytes | `byte` `KiB` `MiB` `GiB` `TiB` |
+
+These are root definitions. A local of the same name hides none of them
+after a number. A definition in a namespace may take any of the names and
+hides the prelude's there. A standalone text cannot define one (`E006`),
+and no top-level namespace can have a lower-case unit's name (`E028`).
+
+- **Name.** The unit follows a decimal integer or a decimal with nothing
+  between them. It resolves by the [namespace rule](#namespaces-and-files),
+  and no local hides it. A nearer definition of the same name does: write
+  `5@ms` for the root's. It may be qualified or absolute, as in `2len.cm`
+  and `5@ms`. The qualifier may be a name that `use` bound; a unit of one
+  word is never such a name. It must name a constant of a number (`E010`). A hexadecimal
+  literal takes no unit (`E002`), and neither does a count, an enum tag or
+  an alignment. A constant with a lower-case name can be named only this
+  way (`E008`), and hides nothing anywhere else: with the prelude's unit
+  `byte` in sight, `byte` is still the type and the conversion, and a
+  function `m` of an outer namespace is still called under a unit `m`.
+- **Value.** A unit of an integer type multiplies exactly in decimal. With
+  `Length` counting nanometres, `2.54cm` is 25,400,000. A product that is not
+  whole, such as `46.2px`, or that exceeds the type is `E010`. So is a
+  number before such a unit whose digits exceed 64 bits or 18 decimal
+  places. A minus applies to the folded value, so the least value of a
+  signed type has no such spelling. A unit of a float type multiplies in
+  binary64, as `2.54 * CM` would.
+- **Quantities.** Let `Q` name a number of scalar type `T`. `+`, `-`, `%`
+  and comparisons take two `Q`. `Q * T`, `T * Q` and `Q / T` give `Q`.
+  `Q / Q` gives `T`. `Q * Q` and `T / Q` have no type (`E008`). An operand
+  of a product or quotient is expected to be `T`, so a literal there is a
+  number: `t / (if c then 2 else 5)` is a `Q` and `10 / t` has no type. A
+  literal that is added to a `Q`, compared with one or shares an `if` or
+  a `match` with one is that `Q`, there as anywhere: `t / (if c then 2
+  else u)` divides by a `Q`. A product or quotient whose values are all
+  literals is the named number its place expects, as in
+  `const DAY Count = 24 * 60`.
+- **In and out.** `n * 1cm` makes a `Length` of an `int`; an `int` is no
+  `Length` by being passed or returned as one. `w / 1mm` counts
+  millimetres. A `Length` is read as its stored number wherever an `int`
+  is wanted, and by `int w`. A division of two
+  integer quantities drops the remainder, so scale before dividing:
+  `w * permm / 1mm`.
 
 ### The order of evaluation
 
@@ -1353,6 +1432,7 @@ In the graph it also preserves the bound source hash and tree root.
 | Constant | Its type and folded value. Record constants use field order and referenced program instances. Counts use their numeric value. |
 | Function | Bare name and body, including the placement of runtime checks. A template has no standalone code hash (`-`). |
 | Global, persistent root | Full name and type, plus a global’s initializer or the root’s storage namespace and schema hash. The latter includes field and variant names, excluding the type’s own name. |
+| Number with a unit | Its type and folded value, so `5ms` and `5000us` are one code. A non-negative `int` hashes as the integer literal of that value. |
 | Other tokens | Language words and operators by spelling, integer literals by value, decimal and string literals as written. Comments contribute nothing. |
 
 A function move generally preserves its code hash. A spawn without an

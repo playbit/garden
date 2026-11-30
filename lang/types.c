@@ -562,10 +562,21 @@ static uint32_t unnamed(const struct checker* ck, uint32_t t) {
 }
 
 /* Whether a value of from fits where to is wanted across a name at the top:
- * one of the two a named type and the other its structure. */
-static int across(const struct checker* ck, uint32_t from, uint32_t to) {
-    return (ck->types[from].name != 0) != (ck->types[to].name != 0)
-        && unnamed(ck, from) == unnamed(ck, to);
+ * one of the two a named type and the other its structure. A named number
+ * is a quantity (lang.md 2, "Units"), and fits one way only: it is read as
+ * the number it is, a Count where an int is wanted, and a number becomes
+ * one by a unit alone, so that an int which counts something else is no
+ * Count by passing it. wanted: to is what a place wants of the value. The
+ * branches of an if or a match want nothing of each other, and there a
+ * quantity and its number fit neither way: read as an int, the branch of
+ * "t * (if c then u else n)" would let two quantities be multiplied. */
+static int across(const struct checker* ck, uint32_t from, uint32_t to, int wanted) {
+    if ((ck->types[from].name != 0) == (ck->types[to].name != 0)
+        || unnamed(ck, from) != unnamed(ck, to))
+    {
+        return 0;
+    }
+    return (wanted && ck->types[from].name != 0) || !type_is_numeric(unnamed(ck, from));
 }
 
 /* Whether a value of type from may stand where to is expected, with the
@@ -573,8 +584,8 @@ static int across(const struct checker* ck, uint32_t from, uint32_t to) {
  * value as a view of the whole, a T as opt T, a ref T stored into a link T,
  * any capability as cap Any, a wchan or rchan as cap Channel, a variant into packed.
  * Decision: never a reference as its value, whatever its size: that is
- * copy, so a bare ref int in arithmetic is an error. */
-int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
+ * copy, so a bare ref int in arithmetic is an error. wanted is across's. */
+static int fits(struct checker* ck, uint32_t from, uint32_t to, int is_place, int wanted) {
     if (from == to || from == TY_ERR || from == TY_NEVER || to == TY_ERR || to == TY_NONE) {
         return 1;
     }
@@ -590,15 +601,15 @@ int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
     if (f->name != 0 && t->name != 0) {
         return 0;
     }
-    if (across(ck, from, to)) {
+    if (across(ck, from, to, wanted)) {
         return 1;
     }
     switch (t->kind) {
         case TY_OPT:
             if (f->kind == TY_OPT) {
-                return type_fits(ck, f->a, t->a, 0);
+                return fits(ck, f->a, t->a, 0, wanted);
             }
-            return type_fits(ck, from, t->a, is_place);
+            return fits(ck, from, t->a, is_place, wanted);
         case TY_LINK: return (f->kind == TY_REF || f->kind == TY_LINK) && f->a == t->a;
         case TY_REF:  return f->kind == TY_REF ? f->a == t->a : is_place && from == t->a;
         case TY_VIEW: {
@@ -625,7 +636,7 @@ int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
             uint32_t b = t->a;
             /* Bound: both lists are finite. */
             while (a != 0 && b != 0) {
-                if (!type_fits(ck, ck->types[a].a, ck->types[b].a, 0)) {
+                if (!fits(ck, ck->types[a].a, ck->types[b].a, 0, wanted)) {
                     return 0;
                 }
                 a = ck->types[a].b;
@@ -635,6 +646,10 @@ int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
         }
         default: return 0;
     }
+}
+
+int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
+    return fits(ck, from, to, is_place, 1);
 }
 
 /* fits with variables in pat, which unification binds: bindings[k] is the
@@ -671,7 +686,7 @@ static int unify_var(struct checker* ck, uint32_t k, uint32_t actual, uint32_t* 
         bindings[k] = actual;
         return 1;
     }
-    if (bindings[k] == actual || (top && across(ck, actual, bindings[k]))) {
+    if (bindings[k] == actual || (top && across(ck, actual, bindings[k], 1))) {
         return 1;
     }
     ck->conflict = k + 1;
@@ -817,7 +832,8 @@ const char* cap_word(uint32_t kind) {
 
 /* ---- the unification of branches -------------------------------------- */
 
-/* The type of two branches: what both fit. */
+/* The type of two branches: what both fit. Neither branch is a place that
+ * wants the other's type, so a quantity and its number make no join. */
 uint32_t join_types(struct checker* ck, uint32_t a, uint32_t b) {
     if (a == TY_NEVER || a == TY_NONE) {
         return b;
@@ -825,10 +841,10 @@ uint32_t join_types(struct checker* ck, uint32_t a, uint32_t b) {
     if (b == TY_NEVER || b == TY_NONE) {
         return a;
     }
-    if (type_fits(ck, b, a, 0)) {
+    if (fits(ck, b, a, 0, 0)) {
         return a;
     }
-    if (type_fits(ck, a, b, 0)) {
+    if (fits(ck, a, b, 0, 0)) {
         return b;
     }
     char x[TYPE_STR_MAX];

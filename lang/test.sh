@@ -681,6 +681,25 @@ else
   fail hashes "named: the C of app.main is not its twin's"
 fi
 
+# A number with a unit is its folded value to the code (docs/lang.md 2,
+# "Units"): a program written with units and its twin written with the
+# numbers they fold to have one code hash and emit one C, byte for byte;
+# the same text under a unit of another value, or of another type, is
+# another code.
+differ "units: text of app.main" "$(text_of hash_units_a app.main)" "$(text_of hash_units_b app.main)"
+same "units: code of app.main" "$(code_of hash_units_a app.main)" "$(code_of hash_units_b app.main)"
+same "units: code of app.wait" "$(code_of hash_units_a app.wait)" "$(code_of hash_units_b app.wait)"
+differ "units: a unit's value" "$(code_of hash_units_a app.wait)" "$(code_of hash_units_a other.wait)"
+differ "units: a unit's type" "$(code_of hash_units_a narrow.f)" "$(code_of hash_units_a wide.f)"
+"$lang" build lang/test/hash_units_a app.main > "$OUT/hash_units_a.c" 2>&1 || true
+"$lang" build lang/test/hash_units_b app.main > "$OUT/hash_units_b.c" 2>&1 || true
+if cmp -s "$OUT/hash_units_a.c" "$OUT/hash_units_b.c"; then
+  passed=$((passed + 1))
+else
+  diff "$OUT/hash_units_a.c" "$OUT/hash_units_b.c" >&2 || true
+  fail hashes "units: the C of app.main is not its twin's"
+fi
+
 # prog f is the code hash of f's program (docs/source.md 11): what holds
 # one changes with what the program reaches and keeps its text, and a
 # program's own code hash is the same whether or not a prog names it.

@@ -48,13 +48,31 @@ static uint8_t word_kind(const char* src, uint32_t off, uint32_t len) {
     return T_LOWER;
 }
 
-/* A number: digits, 0x and hex digits, or digits "." digits. Letters right
- * after it make the whole run one T_ERROR, so that 12ab is reported rather
- * than read as 12 applied to ab. */
+/* Whether the letters at src[i..) may be a unit's name directly after a
+ * decimal number (lang.md 2, "Lexical"): an upper word, or a lower word
+ * that is no keyword and runs into no capital. */
+static int unit_word(const char* src, uint32_t len, uint32_t i) {
+    uint32_t n = 0;
+    if (is_upper(src[i])) {
+        return 1;
+    }
+    while (i + n < len && (is_lower(src[i + n]) || is_digit(src[i + n]))) {
+        n++;
+    }
+    return n != 0 && !(i + n < len && is_upper(src[i + n])) && word_kind(src, i, n) == T_LOWER;
+}
+
+/* A number: digits, 0x and hex digits, or digits "." digits. A word right
+ * after a decimal number is its unit, a token of its own that the parser
+ * reads with the number, "12ms". Letters that are no unit's name, a keyword
+ * or anything after hex digits, make the whole run one T_ERROR, so that
+ * 12then is reported rather than read as 12 and then. */
 static uint32_t lex_number(const char* src, uint32_t len, uint32_t i, uint8_t* kind) {
     uint32_t start = i;
+    int      hex = 0;
     *kind = T_INT;
     if (src[i] == '0' && i + 1 < len && src[i + 1] == 'x') {
+        hex = 1;
         i += 2;
         uint32_t digits = i;
         while (i < len && is_hex(src[i])) {
@@ -75,7 +93,7 @@ static uint32_t lex_number(const char* src, uint32_t len, uint32_t i, uint8_t* k
             }
         }
     }
-    if (i < len && is_alnum(src[i])) {
+    if (i < len && is_alnum(src[i]) && (hex || !unit_word(src, len, i))) {
         *kind = T_ERROR;
         while (i < len && is_alnum(src[i])) {
             i++;

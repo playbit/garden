@@ -1,5 +1,5 @@
 -- expect: ok
--- build: E025 m:2 Schema task int stays in its cell
+-- build: E025 m1:2 Schema task int stays in its cell
 -- build: E029 p:2 Actor a variable-size message across cells, Doc
 -- build: E029 f:1 Actor a variable-size message across cells, Doc
 -- build: E025 g:1 Schema Held holds task int, which stays in its cell
@@ -25,8 +25,8 @@ fn f = { let a, b = endpoint Doc }
 fn g = { let a, b = endpoint Held }
 fn h b str = { let d = decode Doc b }
 fn k b str = { let g = decode Gift b }
-fn m = { let t = go one; let c = try spawn held t }
+fn m1 = { let t = go one; let c = try spawn held t }
 fn p = { let tx, rx = channel Doc; let c = try spawn far rx }
 fn q = { let a, b = endpoint int }
 fn r = { let a, b = endpoint bool }
-fn main = { f (); g (); h "x"; k "x"; m (); p (); q (); r (); exit 0 }
+fn main = { f (); g (); h "x"; k "x"; m1 (); p (); q (); r (); exit 0 }

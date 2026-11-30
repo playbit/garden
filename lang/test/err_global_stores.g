@@ -66,7 +66,7 @@ fn f c bool = { var it = Item { 1, 0 }; push gxs Item { 1, 0 }; let r = if c the
 fn g = { push gxs Item { 1, 0 }; let h = mk gxs[0]; trim gxs; h.r.w = 2; }
 fn h = { push gxs Item { 1, 0 }; push gxs Item { 2, 0 }; var r = ref gxs[0]; r = ref gxs[1]; r.w = 2; }
 fn k c bool = { push gbytes 1; let s = if c then gbytes[0..1] else "x"; print s; }
-fn m = { push gns Node { 1, None }; let n = push gns Node { 2, None }; gns[0].next = n; }
+fn m1 = { push gns Node { 1, None }; let n = push gns Node { 2, None }; gns[0].next = n; }
 fn n = { let h = H { ref gfix[0] }; h.r.w = 2; }
 fn p = { var it = Item { 1, 0 }; let h = H { ref it }; trim gxs; h.r.w = 2; }
 fn q c bool, a ref Item -> ref Item = { if c then return ref gxs[0]; a; }

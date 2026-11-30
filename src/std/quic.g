@@ -115,8 +115,8 @@ fn connectopen q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca st
 
 -- First-stream credit can arrive after the handshake.
 fn firststream c ref Connection -> Status, opt Stream = {
-  let deadline = clock () + 10000000000
-  while clock () < deadline {
+  let deadline = clock () * 1ns + 10sec
+  while clock () * 1ns < deadline {
     let status, ready = open c
     if status != Again then return status, ready
   }

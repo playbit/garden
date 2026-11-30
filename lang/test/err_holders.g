@@ -26,7 +26,7 @@ fn o x opt str = { }
 fn e x Tag = { }
 fn a x arr str = { }
 fn b x buffer 4 str = { }
-fn m x Mixed = { }
+fn m1 x Mixed = { }
 fn r x ref str = { }
 fn s = { let tx, rx = channel str; }
 fn ptr = { let tx, rx = channel WithRef; }

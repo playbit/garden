@@ -33,4 +33,4 @@ fn f m cap Memory -> cap Memory = { let t = go readv (try map m); m; }
 fn g = { var xs = buffer Item; push xs Item { 1, 0 }; let t = go run 3 { i => xs[0].w = 1; true; }; trim xs; let x = await t; }
 fn h = { var xs = buffer Item; push xs Item { 1, 0 }; let t = go copyi xs[0]; trim xs; let x = await t; }
 fn k = { let m = try memcreate 4096; let t = go readc (clone m); drop m; let x = await t; }
-fn m = { let t = go readm (keep (try memcreate 4096)); let x = await t; }
+fn m1 = { let t = go readm (keep (try memcreate 4096)); let x = await t; }

@@ -55,7 +55,7 @@ fn f rx rchan int = { let v = try map gm; let x = try recv rx; store v 0 (u32 1)
 fn g rx rchan int = { let s = gxs[0..1]; let x = try recv rx; s[0].w = 2; }
 fn h rx rchan int = { let r = ref gxs[0]; waits rx; r.w = 2; }
 fn k rx rchan int = { holds gxs[0] rx; }
-fn m rx rchan int = { each 1 { i => let x = try recv rx; true; }; }
+fn m1 rx rchan int = { each 1 { i => let x = try recv rx; true; }; }
 fn n = { let t = go reads (gxs[0]); let x = await t; }
 fn p = { let t = go readv (try map gm); let x = await t; }
 fn q rx rchan int = { let r = ref pxs[0]; let x = try recv rx; r.w = 2; }

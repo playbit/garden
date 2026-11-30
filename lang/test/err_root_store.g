@@ -18,4 +18,4 @@ fn h pool ref buffer Item = {
 }
 fn fetch -> arr byte = copy "abc"
 fn k = { let s = (fetch ())[0..1]; }
-fn m = { var x = Item { 1, 0 }; var p = Pair { ref base }; p.a = ref x; }
+fn m1 = { var x = Item { 1, 0 }; var p = Pair { ref base }; p.a = ref x; }

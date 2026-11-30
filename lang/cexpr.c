@@ -159,7 +159,7 @@ void xoperand(struct emitter* em, uint32_t n, int later_runs, char* out) {
 static int is_literal(const struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
     if (e->kind == N_INT || e->kind == N_DEC) {
-        return 1;
+        return e->a == 0; /* a number with a unit is folded, not written out (xunit) */
     }
     return e->kind == N_UNARY && tok_kind(em, e->tok) == T_MINUS && is_literal(em, e->a);
 }
@@ -302,6 +302,37 @@ static void xzero(struct emitter* em, uint32_t t, uint32_t tag, char* out) {
     }
 }
 
+/* A folded scalar of type t, its bits as a constant keeps them (struct
+ * def.value), as a C literal of that type. */
+static void xscalar(struct emitter* em, uint32_t t, uint64_t bits, char* out) {
+    char cb[CX_MAX];
+    ctype(em, t, cb);
+    if (type_is_float(t)) {
+        double f;
+        char   g[NUM_G17_MAX];
+        memcpy(&f, &bits, sizeof f);
+        num_g17(f, g); /* "%.17g", by lang's own code (lang/num.h) */
+        snprintf(out, CX_MAX, "(%s)%s", cb, g);
+        if (strpbrk(g, ".en") == NULL) {
+            strcat(out, ".0"); /* an integral double stays a floating literal */
+        }
+        return;
+    }
+    if (t == TY_BYTE || t == TY_U16 || t == TY_U32 || t == TY_U64) {
+        snprintf(out, CX_MAX, "(%s)%lluULL", cb, (unsigned long long)bits);
+        return;
+    }
+    int64_t i;
+    memcpy(&i, &bits, sizeof i);
+    if (t == TY_BOOL) {
+        snprintf(out, CX_MAX, "(%s)%d", cb, i != 0);
+    } else if (i == INT64_MIN) {
+        strcpy(out, "(-9223372036854775807LL - 1)");
+    } else {
+        snprintf(out, CX_MAX, "(%s)%lldLL", cb, (long long)i);
+    }
+}
+
 /* A constant where its name stands: the folded value as a C literal of its
  * type, since a constant has no storage (lang.md 2; lang/const.c); a
  * string constant is its literal, emitted as the literal would be. A
@@ -310,7 +341,6 @@ static void xzero(struct emitter* em, uint32_t t, uint32_t tag, char* out) {
 static void xconst(struct emitter* em, uint32_t d, char* out) {
     const struct def* def = &em->ck->defs[d];
     uint32_t          t = def->type;
-    char              cb[CX_MAX];
     if (t == TY_ERR) {
         strcpy(out, "0");
         return;
@@ -330,31 +360,13 @@ static void xconst(struct emitter* em, uint32_t d, char* out) {
         xstr(em, (uint32_t)def->value, out); /* a string constant: its literal */
         return;
     }
-    ctype(em, t, cb);
-    if (type_is_float(t)) {
-        double f;
-        char   g[NUM_G17_MAX];
-        memcpy(&f, &def->value, sizeof f);
-        num_g17(f, g); /* "%.17g", by lang's own code (lang/num.h) */
-        snprintf(out, CX_MAX, "(%s)%s", cb, g);
-        if (strpbrk(g, ".en") == NULL) {
-            strcat(out, ".0"); /* an integral double stays a floating literal */
-        }
-        return;
-    }
-    if (t == TY_BYTE || t == TY_U16 || t == TY_U32 || t == TY_U64) {
-        snprintf(out, CX_MAX, "(%s)%lluULL", cb, (unsigned long long)def->value);
-        return;
-    }
-    int64_t i;
-    memcpy(&i, &def->value, sizeof i);
-    if (t == TY_BOOL) {
-        snprintf(out, CX_MAX, "(%s)%d", cb, i != 0);
-    } else if (i == INT64_MIN) {
-        strcpy(out, "(-9223372036854775807LL - 1)");
-    } else {
-        snprintf(out, CX_MAX, "(%s)%lldLL", cb, (long long)i);
-    }
+    xscalar(em, t, def->value, out);
+}
+
+/* A number with a unit, "12ms": the folded product as a C literal of the
+ * unit's type (lang.md 2, "Units"; lang/const.c). */
+static void xunit(struct emitter* em, uint32_t n, char* out) {
+    xscalar(em, ntype(em, n), unit_bits(em->ck, n), out);
 }
 
 static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
@@ -1261,7 +1273,13 @@ void xemit(struct emitter* em, uint32_t n, char* out) {
     out[0] = 0;
     switch (e->kind) {
         case N_INT:
-        case N_DEC:  xliteral(em, n, out); return;
+        case N_DEC:
+            if (at(em, n)->a != 0) {
+                xunit(em, n, out);
+            } else {
+                xliteral(em, n, out);
+            }
+            return;
         case N_STR:  xstr(em, n, out); return;
         case N_BOOL: snprintf(out, CX_MAX, "(uint8_t)%u", tok_kind(em, e->tok) == T_TRUE); return;
         case N_NAME: xname(em, n, out, 1); return;

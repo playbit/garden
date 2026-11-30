@@ -285,13 +285,191 @@ static int fold_binary(struct checker* ck, uint32_t n, struct cval* out) {
     }
 }
 
+/* ---- units -------------------------------------------------------------- */
+
+/* The decimal a number's token writes, digits / 10^places, without the
+ * zeros a fraction ends in. 0 when it passes 64 bits or 18 places. */
+static int decimal(const struct checker* ck, uint32_t tok, uint64_t* digits, uint32_t* places) {
+    const struct tok* tk = &ck->u->toks[tok];
+    const char*       s = ck->u->src + tk->off;
+    uint32_t          len = tk->len;
+    uint32_t          dot = len;
+    uint64_t          v = 0;
+    for (uint32_t i = 0; i < len; i++) {
+        if (s[i] == '.') {
+            dot = i;
+        }
+    }
+    while (dot < len && s[len - 1] == '0') {
+        len--;
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        if (i != dot
+            && (__builtin_mul_overflow(v, 10ull, &v)
+                || __builtin_add_overflow(v, (uint64_t)(s[i] - '0'), &v)))
+        {
+            return 0;
+        }
+    }
+    *digits = v;
+    *places = dot < len ? len - dot - 1 : 0;
+    return *places <= 18;
+}
+
+/* Bound: Euclid's steps, fewer than 100 for 64 bits. */
+static uint64_t gcd(uint64_t a, uint64_t b) {
+    while (b != 0) {
+        uint64_t r = a % b;
+        a = b;
+        b = r;
+    }
+    return a;
+}
+
+enum unit_result { UNIT_OK, UNIT_PARTIAL, UNIT_OVERFLOW, UNIT_DIGITS };
+
+/* The number with a unit at n, which the checker passed (check_unit): the
+ * number times the unit's constant, in the constant's type (lang.md 2,
+ * "Units"). For an integer the product is taken in decimal and exactly, so
+ * 2.5ms is 2,500,000 of a Duration that counts nanoseconds and 0.5ns is no
+ * Duration: UNIT_PARTIAL. Decision: the factors shared with the power of ten
+ * are divided out before the product, so that it needs no more than 64
+ * bits and no division the cell's lang would have to bring (lang/cell).
+ * The number's own digits are read in 64 bits, with at most 18 after the
+ * point: UNIT_DIGITS past that, whatever the product would be.
+ * A float is the two rounded and multiplied, as "1.5 * UNIT" would be. */
+static enum unit_result unit_fold(struct checker* ck, uint32_t n, struct cval* out) {
+    const struct node* e = at(ck, n);
+    const struct def*  def = &ck->defs[names_lookup(ck, at(ck, e->a)->tok)];
+    const struct tok*  tk = &ck->u->toks[e->tok];
+    uint64_t           digits = 0;
+    uint32_t           places = 0;
+    memset(out, 0, sizeof *out);
+    out->type = type_scalar(ck, def->type);
+    if (type_is_float(out->type)) {
+        double scale;
+        memcpy(&scale, &def->value, sizeof scale);
+        /* the nearest double of the digits, however many, with or without a point */
+        out->f = scale * num_parse(ck->u->src + tk->off, tk->len);
+        return __builtin_isinf(out->f) ? UNIT_OVERFLOW : UNIT_OK;
+    }
+    if (!decimal(ck, e->tok, &digits, &places)) {
+        return UNIT_DIGITS;
+    }
+    int      negative = 0;
+    uint64_t scale = def->value;
+    if (is_signed(out->type)) {
+        int64_t i;
+        memcpy(&i, &def->value, sizeof i);
+        negative = i < 0;
+        scale = negative ? 0 - (uint64_t)i : (uint64_t)i;
+    }
+    uint64_t den = 1;
+    for (uint32_t k = 0; k < places; k++) {
+        den *= 10; /* at most 10^18 (decimal) */
+    }
+    uint64_t g = gcd(scale, den);
+    scale /= g;
+    den /= g;
+    g = gcd(digits, den);
+    digits /= g;
+    den /= g;
+    if (den != 1) {
+        return UNIT_PARTIAL;
+    }
+    uint64_t mag;
+    if (__builtin_mul_overflow(digits, scale, &mag)) {
+        return UNIT_OVERFLOW;
+    }
+    if (!is_signed(out->type)) {
+        out->u = mag;
+    } else if (mag > (negative ? 1ull << 63 : (uint64_t)INT64_MAX)) {
+        return UNIT_OVERFLOW;
+    } else {
+        out->i = negative ? (mag == 1ull << 63 ? INT64_MIN : -(int64_t)mag) : (int64_t)mag;
+    }
+    return in_range(out) ? UNIT_OK : UNIT_OVERFLOW;
+}
+
+/* A number with a unit, "12ms": the name directly after it is a constant
+ * of a number, and the value is the number of them, typed as the constant
+ * is, whatever the context expects. */
+uint32_t check_unit(struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    uint32_t           tok = at(ck, e->a)->tok;
+    const struct tok*  first = &ck->u->toks[e->tok];
+    int                len = (int)(ck->u->toks[tok].off + ck->u->toks[tok].len - first->off);
+    const char*        text = ck->u->src + first->off; /* the number and its unit, as written */
+    uint32_t           d = names_lookup(ck, tok);
+    char               buf[TYPE_STR_MAX];
+    char               scalar[TYPE_STR_MAX];
+    if (d == 0) {
+        check_error(ck, 7, "Unresolved", "%.*s", tok_len(ck, tok), tok_text(ck, tok));
+        return TY_ERR;
+    }
+    if (ck->defs[d].kind == D_CONST && ck->defs[d].state == DS_CHECKING) {
+        const_cycle(ck, d);
+        return TY_ERR;
+    }
+    if (ck->defs[d].kind == D_CONST) {
+        check_def(ck, d);
+    }
+    uint32_t t = ck->defs[d].kind == D_CONST ? ck->defs[d].type : 0;
+    if (t == TY_ERR) {
+        return TY_ERR; /* reported where it failed */
+    }
+    if (t == 0 || !type_is_numeric(type_scalar(ck, t))) {
+        /* by its full name: it may hide the unit meant, the prelude's ns
+         * under a function ns of this namespace, which is then "@ns" */
+        char name[DEF_STR_MAX];
+        check_error(
+            ck,
+            10,
+            "Literal",
+            "%s is no unit: a unit is a constant of a number",
+            def_str(ck, d, name));
+        return TY_ERR;
+    }
+    struct cval cv;
+    switch (unit_fold(ck, n, &cv)) {
+        case UNIT_OK: return t;
+        case UNIT_PARTIAL:
+            check_error(
+                ck,
+                10,
+                "Literal",
+                "%.*s is not whole: %s is %s",
+                len,
+                text,
+                type_str(ck, t, buf),
+                type_str(ck, cv.type, scalar));
+            return TY_ERR;
+        case UNIT_DIGITS:
+            check_error(
+                ck,
+                10,
+                "Literal",
+                "%.*s has more digits than a unit takes: 64 bits of them, 18 after the point",
+                len,
+                text);
+            return TY_ERR;
+        default:
+            check_error(ck, 10, "Literal", "%.*s does not fit %s", len, text, type_str(ck, t, buf));
+            return TY_ERR;
+    }
+}
+
 /* The value of n, an expression the checker typed: literals, constants and
  * the operators fold; anything else is not constant. */
 static int fold(struct checker* ck, uint32_t n, struct cval* out) {
     const struct node* e = at(ck, n);
     switch (e->kind) {
         case N_INT:
-        case N_DEC: return fold_literal(ck, n, ck->ntype[n], out);
+        case N_DEC:
+            if (e->a != 0) {
+                return unit_fold(ck, n, out) == UNIT_OK; /* check_unit said what is wrong */
+            }
+            return fold_literal(ck, n, ck->ntype[n], out);
         case N_BOOL:
             memset(out, 0, sizeof *out);
             out->type = TY_BOOL;
@@ -305,7 +483,9 @@ static int fold(struct checker* ck, uint32_t n, struct cval* out) {
             while (at(ck, inner)->kind == N_UNARY) {
                 inner = at(ck, inner)->a;
             }
-            if (at(ck, inner)->kind == N_INT || at(ck, inner)->kind == N_DEC) {
+            if ((at(ck, inner)->kind == N_INT || at(ck, inner)->kind == N_DEC)
+                && at(ck, inner)->a == 0)
+            {
                 return fold_literal(ck, n, ck->ntype[n], out);
             }
             return fold_unary(ck, n, out);
@@ -329,6 +509,12 @@ static uint64_t cval_bits(const struct checker* ck, uint32_t t, const struct cva
         memcpy(&bits, &cv->i, sizeof bits);
     }
     return bits;
+}
+
+uint64_t unit_bits(struct checker* ck, uint32_t n) {
+    struct cval cv;
+    unit_fold(ck, n, &cv); /* the checker saw that it folds */
+    return cval_bits(ck, cv.type, &cv);
 }
 
 /* ---- strings ------------------------------------------------------------ */
@@ -631,7 +817,7 @@ int const_is_count(struct checker* ck, uint32_t n) {
         return 0;
     }
     if (at(ck, n)->kind == N_INT) {
-        return 1;
+        return 1; /* with a unit too, which const_count refuses by name */
     }
     if (at(ck, n)->kind != N_NAME || ck->u->toks[at(ck, n)->tok].kind != T_UPPER) {
         return 0;
@@ -670,7 +856,7 @@ uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
     uint64_t v = 0;
     int      ok = 0;
     if (n != 0 && at(ck, n)->kind == N_INT) {
-        ok = tok_u64(ck->u, at(ck, n)->tok, &v);
+        ok = at(ck, n)->a == 0 && tok_u64(ck->u, at(ck, n)->tok, &v);
     } else if (n != 0 && at(ck, n)->kind == N_NAME && ck->u->toks[at(ck, n)->tok].kind == T_UPPER) {
         uint32_t d = names_lookup(ck, at(ck, n)->tok);
         if (d != 0 && ck->defs[d].kind == D_CONST) {
@@ -692,7 +878,14 @@ uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
         }
     }
     if (!ok || v == 0 || v > max) {
-        if (n != 0) {
+        if (n != 0 && at(ck, n)->kind == N_INT && at(ck, n)->a != 0) {
+            check_error(
+                ck,
+                10,
+                "Literal",
+                "a count from 1 to %llu takes no unit: a literal or a constant",
+                (unsigned long long)max);
+        } else if (n != 0) {
             check_error(
                 ck,
                 10,

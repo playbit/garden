@@ -194,23 +194,54 @@ static uint32_t is_local(const struct resolver* rs, const char* s, uint32_t len)
     return local_index(rs, s, len, 0);
 }
 
-/* The definition named s, from the namespace being walked outward. */
-static uint32_t lookup_up(struct resolver* rs, const char* s, uint32_t len) {
+/* Whether d is a unit and nothing else: a constant with a lower-case name,
+ * which is named only after a number (lang.md 2, "Units"). */
+static int unit_alone(const struct resolver* rs, uint32_t d) {
+    return rs->ck->defs[d].kind == D_CONST && rs->u->toks[rs->ck->defs[d].tok].kind == T_LOWER;
+}
+
+/* The definition named s, from the namespace being walked outward. unit:
+ * the name stands after a number. Anywhere else a unit alone is passed
+ * over, so that it hides nothing there: with the prelude's unit byte in
+ * sight, "byte" is still the type and the conversion, and a function m
+ * of an outer namespace is still called under a unit m. */
+static uint32_t lookup_up(struct resolver* rs, const char* s, uint32_t len, int unit) {
     for (uint32_t ns = rs->ns; ns != 0; ns = rs->u->nss[ns].parent) {
         uint32_t d = names_find(rs->ck, ns, s, len);
-        if (d != 0) {
+        if (d != 0 && (unit || !unit_alone(rs, d))) {
             return d;
         }
     }
     return 0;
 }
 
+/* What the name at tok names with no qualifier before it, where it
+ * stands: after a number (unit) or not. Where no number stands and
+ * nothing else has the name, no builtin and no type word either, it is
+ * the unit of that name, for the checker to say that a unit is named
+ * after a number (lang/expr.c check_name). The reader, plain_name and
+ * unit_ref, and the writer of the short form, keep_of, both ask here, so
+ * that a short form reads back as what was written. */
+static uint32_t plain_lookup(struct resolver* rs, uint32_t tok, int unit) {
+    const char* s = text(rs, tok);
+    uint32_t    len = length(rs, tok);
+    uint32_t    d = lookup_up(rs, s, len, unit);
+    if (d == 0 && !unit && rs->u->toks[tok].kind == T_LOWER && sys_lookup(s, len) == 0
+        && !type_word_at(rs->ck, tok))
+    {
+        d = lookup_up(rs, s, len, 1);
+    }
+    return d;
+}
+
 enum head { HEAD_NONE, HEAD_DEF, HEAD_NS };
 
-/* Lookup without input aliases, also the baseline for short projection. */
+/* Lookup without input aliases, also the baseline for short projection. A
+ * unit alone is no definition here: it has no fields to name. */
 static enum head ordinary_head(struct resolver* rs, const char* s, uint32_t len, uint32_t* ns_out) {
     for (uint32_t ns = rs->ns; ns != 0; ns = rs->u->nss[ns].parent) {
-        if (names_find(rs->ck, ns, s, len) != 0) {
+        uint32_t d = names_find(rs->ck, ns, s, len);
+        if (d != 0 && !unit_alone(rs, d)) {
             return HEAD_DEF;
         }
         uint32_t child = ns_child(rs->u, ns, s, len);
@@ -253,11 +284,13 @@ static uint8_t keep_prefix(struct resolver* rs, uint32_t ns, int lower) {
  * the name could be a field, so a local hides a first word of its name.
  * fields: a field follows the name, "count.n", so the bare name is read
  * as the first word of a dotted name, where a namespace named count
- * nearer than the definition would win. The full form writes every word. */
-static uint8_t keep_of(struct resolver* rs, uint32_t d, uint32_t tok, int lower, int fields) {
+ * nearer than the definition would win. unit: the name stands after a
+ * number, which decides what the bare name would be read as, whatever d
+ * is. The full form writes every word. */
+static uint8_t keep_of(
+    struct resolver* rs, uint32_t d, uint32_t tok, int lower, int fields, int unit) {
     uint32_t other = 0;
-    if (lookup_up(rs, text(rs, tok), length(rs, tok)) == d
-        && !(lower && is_local(rs, text(rs, tok), length(rs, tok)))
+    if (plain_lookup(rs, tok, unit) == d && !(lower && is_local(rs, text(rs, tok), length(rs, tok)))
         && !(fields && ordinary_head(rs, text(rs, tok), length(rs, tok), &other) != HEAD_DEF))
     {
         return 0;
@@ -276,16 +309,24 @@ static void reach(struct resolver* rs, uint32_t d) {
 
 /* The name at tok of node n names d by the rule. hidden: a local of that
  * name is in scope, so the name is the local's and refers to nothing: d is
- * recorded and not reached. fields: a field of its value follows it. */
+ * recorded and not reached. fields: a field of its value follows it.
+ * unit: the name stands after a number. */
 static void refer(
-    struct resolver* rs, uint32_t n, uint32_t tok, uint32_t d, int hidden, int lower, int fields) {
+    struct resolver* rs,
+    uint32_t         n,
+    uint32_t         tok,
+    uint32_t         d,
+    int              hidden,
+    int              lower,
+    int              fields,
+    int              unit) {
     rs->u->tok_def[tok] = d;
     if (d == 0 || hidden) {
         return;
     }
     reach(rs, d);
     rs->u->ref_ns[n] = rs->ck->defs[d].ns;
-    rs->u->ref_keep[n] = keep_of(rs, d, tok, lower, fields);
+    rs->u->ref_keep[n] = keep_of(rs, d, tok, lower, fields, unit);
 }
 
 /* print expands to the prelude's printers, which no text names
@@ -311,9 +352,9 @@ static void plain_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields
     int         lower = rs->u->toks[tok].kind == T_LOWER;
     uint32_t    local = lower ? is_local(rs, s, len) : 0;
     int         hidden = local != 0;
-    uint32_t    d = lookup_up(rs, s, len);
+    uint32_t    d = plain_lookup(rs, tok, 0);
     rs->u->tok_local[tok] = local;
-    refer(rs, n, tok, d, hidden, lower, fields);
+    refer(rs, n, tok, d, hidden, lower, fields, 0);
     if (d == 0 && !hidden && len == 5 && memcmp(s, "print", 5) == 0) {
         reach_printers(rs);
     }
@@ -414,7 +455,7 @@ static void bind_use(struct resolver* rs, uint32_t decl) {
 static void root_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields) {
     uint32_t d = names_find(rs->ck, NS_ROOT, text(rs, tok), length(rs, tok));
     rs->u->toks[tok].qual = 1;
-    refer(rs, n, tok, d, 0, rs->u->toks[tok].kind == T_LOWER, fields);
+    refer(rs, n, tok, d, 0, rs->u->toks[tok].kind == T_LOWER, fields, 0);
     if (d == 0) {
         unresolved(rs, 0, tok, 0);
     }
@@ -432,8 +473,33 @@ static void name_ref(struct resolver* rs, uint32_t n, uint32_t tok, uint32_t qua
     }
     uint32_t ns = qualifier_ns(rs, qual);
     uint32_t d = ns != 0 ? names_find(rs->ck, ns, text(rs, tok), length(rs, tok)) : 0;
-    refer(rs, n, tok, d, 0, rs->u->toks[tok].kind == T_LOWER, 0);
+    refer(rs, n, tok, d, 0, rs->u->toks[tok].kind == T_LOWER, 0, 0);
     if (d == 0) {
+        unresolved(rs, qual, tok, 0);
+    }
+}
+
+/* The unit of a number, "12ms" (lang.md 2, "Units"): a name by the rule
+ * that no local hides, since nothing but a definition's name stands
+ * directly after a number; qualified or full as any reference is. What it
+ * names, a constant or not, is the checker's to say. */
+static void unit_ref(struct resolver* rs, uint32_t n) {
+    uint32_t tok = at(rs, n)->tok;
+    uint32_t qual = at(rs, n)->a;
+    uint32_t d;
+    int      named = qual != 0 || rs->u->toks[tok].full;
+    if (qual != 0) {
+        uint32_t ns = qualifier_ns(rs, qual);
+        d = ns != 0 ? names_find(rs->ck, ns, text(rs, tok), length(rs, tok)) : 0;
+    } else if (rs->u->toks[tok].full) {
+        d = names_find(rs->ck, NS_ROOT, text(rs, tok), length(rs, tok));
+        rs->u->toks[tok].qual = 1;
+    } else {
+        d = plain_lookup(rs, tok, 1);
+    }
+    rs->u->tok_local[tok] = 0;
+    refer(rs, n, tok, d, 0, 0, 0, 1);
+    if (d == 0 && named) {
         unresolved(rs, qual, tok, 0);
     }
 }
@@ -468,7 +534,7 @@ static uint32_t builtin_at(struct resolver* rs, uint32_t head) {
     const struct node* h = at(rs, head);
     if (h->kind != N_NAME || h->a != 0 || rs->u->toks[h->tok].kind != T_LOWER
         || rs->u->toks[h->tok].full || is_local(rs, text(rs, h->tok), length(rs, h->tok))
-        || lookup_up(rs, text(rs, h->tok), length(rs, h->tok)) != 0)
+        || lookup_up(rs, text(rs, h->tok), length(rs, h->tok), 0) != 0)
     {
         return 0;
     }
@@ -539,7 +605,7 @@ static int miscount_arg(struct resolver* rs, uint32_t a) {
     if (kind == T_UPPER) {
         uint32_t d =
             y->a == 0 && !rs->u->toks[y->tok].full
-                ? lookup_up(rs, text(rs, y->tok), length(rs, y->tok))
+                ? lookup_up(rs, text(rs, y->tok), length(rs, y->tok), 0)
                 : 0;
         return d == 0 || rs->ck->defs[d].kind != D_CONST;
     }
@@ -571,7 +637,8 @@ static uint32_t type_run(struct resolver* rs, uint32_t a, int counted) {
         if (counted) {
             counted = 0;
             if (at(rs, a)->kind == N_INT) {
-                a = next; /* the count; the element type follows */
+                walk(rs, a); /* a unit after it, which the checker refuses of a count */
+                a = next;    /* the count; the element type follows */
                 continue;
             }
             if (miscount_arg(rs, a)) {
@@ -706,7 +773,7 @@ static void walk_chain(struct resolver* rs, uint32_t n) {
         rs->u->nodes[f].kind = N_NAME;
         rs->u->nodes[f].a = qual;
         rs->u->toks[tok].qual = 1;
-        refer(rs, f, tok, d, 0, 1, i < depth);
+        refer(rs, f, tok, d, 0, 1, i < depth, 0);
         if (d == 0) {
             unresolved(rs, qual, tok, 0);
         }
@@ -769,7 +836,7 @@ static int unary_callback(struct resolver* rs, uint32_t callee, uint32_t param) 
         uint32_t d =
             type->a || absolute
                 ? names_find(rs->ck, ns, text(rs, tok), length(rs, tok))
-                : lookup_up(rs, text(rs, tok), length(rs, tok));
+                : lookup_up(rs, text(rs, tok), length(rs, tok), 0);
         if (!d || rs->ck->defs[d].kind != D_TYPE)
             break;
         rs->ns = rs->ck->defs[d].ns;
@@ -912,7 +979,13 @@ static void walk(struct resolver* rs, uint32_t n) {
         case N_ASSERT:
         case N_PANIC:
         case N_PARAM:  walk(rs, e->a); break;
-        default:       break; /* literals, a primitive type, break, continue */
+        case N_INT:
+        case N_DEC:
+            if (e->a != 0) {
+                unit_ref(rs, e->a);
+            }
+            break;
+        default: break; /* the other literals, a primitive type, break, continue */
     }
 }
 

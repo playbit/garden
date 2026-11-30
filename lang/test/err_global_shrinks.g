@@ -82,7 +82,7 @@ fn f = { push gxs Item { 1, 0 }; tt gxs[0]; }
 fn g = { push pxs Item { 1, 0 }; let r = ref pxs[0]; tp (); r.w = 2; }
 fn h = { push gxs Item { 1, 0 }; let r = ref gxs[0]; tr gxs; r.w = 2; }
 fn k = { push gxs Item { 1, 0 }; each 3 { i => trim gxs; true; }; }
-fn m = { push gxs Item { 1, 0 }; tg (); push gxs Item { 1, 0 }; let r = ref gxs[0]; r.w = 2; }
+fn m1 = { push gxs Item { 1, 0 }; tg (); push gxs Item { 1, 0 }; let r = ref gxs[0]; r.w = 2; }
 fn n = { push gxs Item { 1, 0 }; let r = ref gxs[0]; ty (); r.w = 2; }
 fn p = { push gxs Item { 1, 0 }; let r = ref gxs[0]; pg (); r.w = 2; }
 fn useg r ref Item, x int = { r.w = 2; }

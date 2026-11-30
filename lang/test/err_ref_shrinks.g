@@ -6,7 +6,7 @@
 -- expect: E022 g:4 Shrunk xs under r
 -- expect: E022 h:4 Shrunk xs under r
 -- expect: E022 k:3 Shrunk t under v
--- expect: E022 m:3 Shrunk t.b under v
+-- expect: E022 m1:3 Shrunk t.b under v
 -- expect: E022 n:3 Shrunk o under v
 -- expect: E022 p:3 Shrunk b under v
 -- expect: E022 q:3 Shrunk b under v
@@ -82,7 +82,7 @@ fn g = { var xs = buffer Item; push xs Item { 1, 0 }; let r = ref xs[0]; tr xs; 
 fn h = { var xs = buffer Item; push xs Item { 1, 0 }; let r = ref xs[0]; re xs; r.w = 2; }
 fn j = { var t = Two { try memcreate 4096, try memcreate 4096 }; let v = try map t.b; pass t; store v 0 (u32 1); }
 fn k = { var t = Two { try memcreate 4096, try memcreate 4096 }; let v = try map t.a; pass t; store v 0 (u32 1); }
-fn m = { var t = Two { try memcreate 4096, try memcreate 4096 }; let v = try map t.b; setm t.b; store v 0 (u32 1); }
+fn m1 = { var t = Two { try memcreate 4096, try memcreate 4096 }; let v = try map t.b; setm t.b; store v 0 (u32 1); }
 fn n = { var o = Outer { Two { try memcreate 4096, try memcreate 4096 }, 1 }; let v = try map o.two.b; deep o; store v 0 (u32 1); }
 fn p = { var b = Both { try memcreate 4096, 1 }; let v = try map b.m; maybe (Some (ref b)); store v 0 (u32 1); }
 fn q = { var b = Both { try memcreate 4096, 1 }; let v = try map b.m; visit b { x => true; }; store v 0 (u32 1); }

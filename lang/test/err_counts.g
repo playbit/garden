@@ -5,7 +5,7 @@
 -- expect: E005 g:1 UnknownType "DEPTH" is not a type
 -- expect: E008 h:1 Type expected a type
 -- expect: E009 k:1 Arity channel has too many arguments
--- expect: E008 m:2 Type buffer is not a function
+-- expect: E008 m1:2 Type buffer is not a function
 -- expect: E010 D:0 Literal n is not a count from 1 to 4294967295: a literal or a constant
 -- expect: E010 p:2 Literal n is not a count from 1 to 4294967295: a literal or a constant
 -- expect: E010 q:2 Literal n is not a count from 1 to 4294967295: a literal or a constant
@@ -38,7 +38,7 @@ fn f = { let x = arr Item; }
 fn g = { let tx, rx = channel arr N DEPTH; drop tx; drop rx; }
 fn h = { let x = buffer N; }
 fn k = { let tx, rx = channel arr Item N Item; drop tx; drop rx; }
-fn m = { let buffer = 7; var b = buffer int; }
+fn m1 = { let buffer = 7; var b = buffer int; }
 type D = rec xs arr n byte
 fn p = { let n = 3; let tx, rx = channel arr n Item; drop tx; drop rx; }
 fn q = { let n = 3; var a = arr n Item; }

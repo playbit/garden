@@ -303,6 +303,31 @@ static uint32_t leaf(struct parser* p, uint8_t k) {
     return n;
 }
 
+/* Whether token b begins where token a ends, with nothing between. */
+static int adjacent(const struct parser* p, uint32_t a, uint32_t b) {
+    return p->u->toks[a].off + p->u->toks[a].len == p->u->toks[b].off;
+}
+
+/* Whether a unit's name begins at the cursor, directly after the number at
+ * token lit (lang.md 2, "Units"): a word or an "@" with nothing between. */
+static int unit_follows(const struct parser* p, uint32_t lit) {
+    return p->pos == lit + 1 && adjacent(p, lit, p->pos)
+        && (kind(p) == T_FULL || kind(p) == T_LOWER || kind(p) == T_UPPER);
+}
+
+/* A number where no expression stands, a count, a tag or an alignment: a
+ * leaf of the current token. It takes no unit, so a word directly after it
+ * is refused rather than read as what follows, "arr 4Foo". */
+static uint32_t leaf_number(struct parser* p) {
+    uint32_t lit = p->pos;
+    uint32_t n = leaf(p, N_INT);
+    if (n != 0 && unit_follows(p, lit)) {
+        report(p, 2, "Lexical", "a number takes a unit in an expression alone");
+        return 0;
+    }
+    return n;
+}
+
 static int enter(struct parser* p) {
     if (p->depth == PARSE_DEPTH_MAX) {
         report(p, 3, "Nesting", "deeper than %u", PARSE_DEPTH_MAX);
@@ -471,7 +496,7 @@ static int at_count(const struct parser* p) {
  * which the checker resolves. */
 static uint32_t parse_count(struct parser* p) {
     if (kind(p) == T_INT) {
-        return leaf(p, N_INT);
+        return leaf_number(p);
     }
     accept_full(p);
     uint32_t q = 0;
@@ -701,6 +726,10 @@ static uint32_t parse_variant(struct parser* p, int tagged, uint32_t index) {
             report_token(p, 10, "Literal", "", lit, " does not fit u32");
             return 0;
         }
+        if (unit_follows(p, lit)) {
+            report(p, 2, "Lexical", "a number takes a unit in an expression alone");
+            return 0;
+        }
         p->u->nodes[v].b = node(p, N_INT, lit);
         p->u->nodes[v].d = (uint32_t)tag;
     } else {
@@ -788,7 +817,10 @@ static uint32_t parse_global(struct parser* p, uint32_t d) {
             unexpected(p, "an alignment");
             return 0;
         }
-        p->u->nodes[a].a = leaf(p, N_INT);
+        p->u->nodes[a].a = leaf_number(p);
+        if (p->u->nodes[a].a == 0) {
+            return 0;
+        }
         append(p, &attrs, &tail, a);
     }
     if (kind(p) == T_SECTION) {
@@ -817,13 +849,17 @@ static uint32_t parse_global(struct parser* p, uint32_t d) {
 
 /* const NAME T = e (lang.md 2, "Definitions"): a named constant. The name
  * is an upper word, since it shares the top-level namespace with types and
- * variants; the type and the value are the checker's to judge. */
+ * variants, or a lower word for a unit written as it is spoken, "ms", which
+ * is named only after a number (lang.md 2, "Units"); the type and the
+ * value are the checker's to judge. */
 static uint32_t parse_const(struct parser* p, uint32_t d) {
     advance(p); /* const */
-    uint32_t name = expect(p, T_UPPER, "a constant name");
-    if (name == 0) {
+    if (kind(p) != T_UPPER && kind(p) != T_LOWER) {
+        unexpected(p, "a constant name");
         return 0;
     }
+    uint32_t name = p->pos;
+    advance(p);
     p->u->nodes[d].tok = name;
     uint32_t type = parse_type(p);
     if (type == 0 || expect(p, T_EQ, "\"=\"") == 0) {
@@ -953,6 +989,49 @@ static uint32_t parse_cons(struct parser* p, uint32_t name) {
     return c;
 }
 
+/* The unit of the number at token lit (lang.md 2, "Units"): the name of a
+ * constant written directly after it, "12ms", as any reference to a
+ * definition is written, "12@ms", "12lib.KB", with nothing between the
+ * words. An N_NAME with its qualifier. The words are a name whatever local
+ * has one of them: nothing else can stand there. */
+static uint32_t parse_unit(struct parser* p, uint32_t lit) {
+    uint32_t head = 0;
+    uint32_t tail = 0;
+    uint32_t count = 0;
+    uint32_t prev = lit;
+    if (kind(p) == T_FULL) {
+        prev = p->pos;
+        accept_full(p);
+    }
+    /* Bound: every turn consumes a word, NS_DEPTH_MAX of them at most. */
+    for (;;) {
+        uint32_t w = p->pos;
+        if ((kind(p) != T_LOWER && kind(p) != T_UPPER) || !adjacent(p, prev, w)) {
+            unexpected(p, "a unit's name");
+            return 0;
+        }
+        uint32_t after = w + 2;
+        int      more = kind(p) == T_LOWER && kind_at(p, w + 1) == T_DOT && adjacent(p, w, w + 1)
+                     && (kind_at(p, after) == T_LOWER || kind_at(p, after) == T_UPPER)
+                     && adjacent(p, w + 1, after);
+        if (!more) {
+            p->u->toks[w].qual = head != 0;
+            uint32_t n = leaf(p, N_NAME);
+            if (n != 0) {
+                p->u->nodes[n].a = head;
+            }
+            return n;
+        }
+        if (++count > NS_DEPTH_MAX) {
+            report(p, 4, "Limit", "a name of more than %u namespaces", NS_DEPTH_MAX);
+            return 0;
+        }
+        append(p, &head, &tail, leaf(p, N_NAME));
+        prev = p->pos;
+        advance(p); /* . */
+    }
+}
+
 /* A literal, a name, a construction, a parenthesized expression or a block,
  * with any number of .field and [index] after it. */
 static uint32_t parse_atom(struct parser* p) {
@@ -962,8 +1041,25 @@ static uint32_t parse_atom(struct parser* p) {
         return 0;
     }
     switch (kind(p)) {
-        case T_INT:   n = leaf(p, N_INT); break;
-        case T_DEC:   n = leaf(p, N_DEC); break;
+        case T_INT:
+        case T_DEC: {
+            uint32_t lit = p->pos;
+            n = leaf(p, kind(p) == T_INT ? N_INT : N_DEC);
+            if (n != 0 && unit_follows(p, lit)) {
+                /* The lexer refused a word run into hex digits, which may be
+                 * digits themselves; an "@" is none, so it is refused here. */
+                if (p->u->toks[lit].len > 1 && p->u->src[p->u->toks[lit].off + 1] == 'x') {
+                    report(p, 2, "Lexical", "a hexadecimal number takes no unit");
+                    return 0;
+                }
+                uint32_t unit = parse_unit(p, lit);
+                if (unit == 0) {
+                    return 0;
+                }
+                p->u->nodes[n].a = unit;
+            }
+            break;
+        }
         case T_STR:   n = leaf(p, N_STR); break;
         case T_TRUE:
         case T_FALSE: n = leaf(p, N_BOOL); break;

@@ -160,6 +160,8 @@ enum {
     X_PROGRAM_START = 45, /* a program value and its boot interface */
     X_BOUND_START = 44,   /* a spawn with explicit namespace bindings */
     X_PROG = 43,          /* prog f: a reference to f's instance */
+    X_UNIT = 47,          /* a number with a unit: its type and the folded value's bits,
+                             u64; an int that is not negative is the X_INT of its value */
 };
 
 /* ---- the hasher's tables ------------------------------------------------ */
@@ -741,6 +743,29 @@ static int put_leaf(struct hasher* h, uint32_t n) {
     struct checker*    ck = h->ck;
     const struct node* e = at(h, n);
     uint64_t           v = 0;
+    if ((e->kind == N_INT || e->kind == N_DEC) && e->a != 0) {
+        /* Decision: the folded value and its type, as a constant is its
+         * type and value to the code: 5ms and 5000us are one code, a unit
+         * whose constant changes in value or in type changes what is
+         * written with it. A literal's type is its place's, which the
+         * code around it hashes; a unit's is the constant's and stands
+         * nowhere else, so it is written here. An int that is not
+         * negative is the one case a literal with no context writes, and
+         * is hashed as that literal: the 5000000 of a twin written without
+         * units, with Time as its structure, is the same code. */
+        uint32_t t = type_scalar(ck, ck->ntype[n]);
+        int64_t  i;
+        v = unit_bits(ck, n);
+        memcpy(&i, &v, sizeof i);
+        if (t == TY_INT && i >= 0) {
+            put_u8(h, X_INT);
+        } else {
+            put_u8(h, X_UNIT);
+            put_type(h, ck->ntype[n]);
+        }
+        put_u64(h, v);
+        return 1;
+    }
     switch (e->kind) {
         case N_INT:
             if (!tok_u64(ck->u, e->tok, &v)) {

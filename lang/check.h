@@ -406,6 +406,12 @@ int str_escape(char c);
 uint32_t str_decode(const struct checker* ck, uint32_t n, uint8_t* out, uint32_t max);
 /* A constant named where one being checked is: the cycle, reported once. */
 void const_cycle(struct checker* ck, uint32_t d);
+/* A number with a unit, the N_INT or N_DEC at n whose a names a constant
+ * (lang.md 2, "Units"): its type, the constant's, or TY_ERR, said. */
+uint32_t check_unit(struct checker* ck, uint32_t n);
+/* The value of a number with a unit that check_unit passed, as a constant
+ * of its type keeps its bits (struct def.value). */
+uint64_t unit_bits(struct checker* ck, uint32_t n);
 /* The count a literal or a constant names where an arr, a buffer or a
  * channel takes one: 1 to max, else E010 and 0. n is 0 when nothing stands there. */
 uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max);

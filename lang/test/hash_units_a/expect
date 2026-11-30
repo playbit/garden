@@ -1,0 +1,14 @@
+$ check
+= 0
+13 definitions, 1 programs
+$ cc app.main
+= 0
+$ hash app.main
+= 0
+0a9adf95ebaf430140724fd1edea395e9851458a34d9f3fe80e209094997896f f4394cb38775cdfc40957cccdd4a2973e1f8692d88b1a48238e2fb9b8420e5a1 app.main
+$ hash app.wait
+= 0
+7b595a6a2c68a9e06d8c53b977828426838dfc19ba2cf669882a056c154f5e85 65bdf926fdf86467a9c30689fbf39873f2fab1d34e93b1f45175f7d11afd2726 app.wait
+$ hash other.wait
+= 0
+6370de8c6dba8fe9bb62b9d50eeddcc5fb4cc5f2bbb9b8ce4e358ab53057e245 3e5d36ccf909f2a6770391901e83dc0d95358e1fa615ae8d1c32f4ed9d75db38 other.wait

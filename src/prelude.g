@@ -1,6 +1,7 @@
 -- The root namespace, the prelude: the definitions every program has
 -- (docs/lang.md 2, "Namespaces and files"), which are the printers that
--- print expands to.
+-- print expands to, the App record, and Duration, Length and FileSize with
+-- their units.
 
 -- The size of print's buffer. Decision: a page, SYS_PAGE_SIZE of
 -- cell/sys.h, since one WRITE carries up to a page from RAM and cell_write
@@ -123,3 +124,39 @@ fn udigit d u64 -> byte = if d == 0 then 48 else if d == 1 then 49 else if d == 
 -- 11), a compositor's client, and what the list shows of it. A constant of
 -- this type names one; the graph's app index holds each, folded.
 type App = rec name buffer 64 byte, about buffer 256 byte, main prog std.scene.Msg
+
+-- A span of time in nanoseconds, the step of clock and walltime. A number
+-- becomes a Duration by its unit, 5ms or n * 1ns, and leaves it by a
+-- division, t / 1ms (docs/lang.md 2, "Units"). The name Time is left for a
+-- point in time.
+type Duration = int
+
+const ns Duration = 1
+const us Duration = 1000ns
+const ms Duration = 1000us
+const sec Duration = 1000ms
+const minute Duration = 60sec
+const hour Duration = 60minute
+
+-- A length in nanometres, so that an inch and a foot are whole: an int
+-- reaches 9.2 million kilometres.
+type Length = int
+
+const nm Length = 1
+const um Length = 1000nm
+const mm Length = 1000um
+const cm Length = 10mm
+const m Length = 1000mm
+const km Length = 1000m
+const inch Length = 25.4mm
+const foot Length = 12inch
+
+-- The size of a file or of memory in bytes. The units are the binary ones,
+-- 1024 of the one before.
+type FileSize = int
+
+const byte FileSize = 1
+const KiB FileSize = 1024byte
+const MiB FileSize = 1024KiB
+const GiB FileSize = 1024MiB
+const TiB FileSize = 1024GiB
