@@ -33,9 +33,7 @@ the author.
   git worktree add --detach ~/playbit/garden.review-<N> FETCH_HEAD
   ```
 
-  The worktree starts without `_build/`: copy `_build/linux/Image` and
-  `_build/linux/gen_init_cpio` in from a built checkout, or the first
-  `make` rebuilds the kernel (about a minute and a 160 MB download).
+  The first build in the worktree fetches the pinned Linux package.
   Remove the worktree when the review is posted.
 - A PR you review as its reviewer (section 1): before anything else, label
   it, so that the person sees a review is running. Note which of the

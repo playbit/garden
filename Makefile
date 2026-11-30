@@ -3,6 +3,7 @@
 #   make                         the whole build: the formatter over the
 #                                sources, then `make build`
 #   make build                   whatever below is out of date
+#   make test                    host tests and, on macOS, guest tests
 #
 # For Garden itself. One app's binary, from its source, is tools/build-app.sh's
 # (AGENTS.md section 4), which runs none of this and builds with what the
@@ -23,9 +24,8 @@
 #                            _build/vzrun and _build/garden link to two
 #
 # sv and the binaries build anywhere with clang, lld and llvm-objcopy (Homebrew
-# LLVM on macOS): sv includes no host headers. The kernel they boot on comes
-# from linux/build.sh, which runs when the kernel is missing or
-# linux/garden.config changed. Intermediates go to _build/.
+# LLVM on macOS): sv includes no host headers. The kernel they boot on is
+# fetched from the pin in linux/package. Intermediates go to _build/.
 #
 # Every object lists the headers it read (-MMD) and this file, so that a
 # changed header or flag rebuilds what used it. `make -j` is safe.
@@ -170,20 +170,34 @@ endef
 # rewrote after its C was made, by a build that formats nothing, has lang
 # run again by the next build, which finds the same C. Run when clang-format
 # is there and the source is managed by git (.git as any file, not just a
-# directory, to support worktrees). `make build` formats nothing: FORMAT_G
-# is empty in it.
+# directory, to support worktrees). CI always checks formatting without
+# writing sources. `make build` formats nothing: FORMAT_G is empty in it.
+ifeq ($(CI),true)
+FORMAT := true
+FORMAT_FLAGS := --dry-run
+else
 FORMAT := [ -e .git ] && command -v clang-format >/dev/null
+endif
 
-.PHONY: all build format-g clean
+.PHONY: all build test test-host format-g clean
 all:
-	@if $(FORMAT); then echo "format .c .h"; NO_GLANG_FMT=1 bash tools/format.sh; fi
+	@if $(FORMAT); then echo "format .c .h"; NO_GLANG_FMT=1 bash tools/format.sh $(FORMAT_FLAGS); fi
 	@$(MAKE) --no-print-directory build FORMAT_G=format-g
 
 format-g: _build/lang
-	@if $(FORMAT); then echo "format .g"; NO_CLANG_FMT=1 bash tools/format.sh; fi
+	@if $(FORMAT); then echo "format .g"; NO_CLANG_FMT=1 bash tools/format.sh $(FORMAT_FLAGS); fi
 
 clean:
-	umount _build/linux/src || true
+ifneq ($(MACOS),)
+	@set -eu; for dir in _build/linux/src _build/linux-build/src; do \
+	  [ -d "$$dir" ] || continue; \
+	  device=$$(/usr/bin/stat -f %d "$$dir"); \
+	  parent_device=$$(/usr/bin/stat -f %d "$${dir%/*}"); \
+	  if [ "$$device" != "$$parent_device" ]; then \
+	    /usr/sbin/diskutil eject "$$dir"; \
+	  fi; \
+	done
+endif
 	rm -rf _build || trash _build
 
 # ---- the app language ----------------------------------------------------
@@ -319,7 +333,7 @@ C_APPS := $(patsubst %.c,%,$(sort $(wildcard apps/*.c tests/*.c)))
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
-ifneq ($(filter build release-sdk $(B)/initramfs.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build test quic-vectors release-sdk $(B)/initramfs.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE)
@@ -551,8 +565,10 @@ sv-reachable:
 	@python3 tools/sv-reachable.py $(patsubst $(B)/obj/%.o,%.c,$(filter-out $(SV_S_OBJS),$(SV_OBJS))) \
 	    $(patsubst $(B)/obj/%.o,%.S,$(SV_S_OBJS)) -- $(CC) $(SV_FLAGS)
 
-build: $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/app.env $(APP_BINS) $(B)/src.ok $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/sv \
-    $(B)/ostoretest.ok
+test: test-host
+test-host: $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
+    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok
+build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
 
 # The trusted Linux launcher executes the flat Garden binary after confinement.
 $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sys.h sv/linux.h Makefile
@@ -571,7 +587,18 @@ else ifeq ($(MACOS),)
 build:
 	@echo "Makefile: not macOS: skipping $(B)/initramfs.cpio and $(B)/Garden.app"
 else
-build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img $(B)/paste-shortcut.ok
+build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
+test-host: $(B)/paste-shortcut.ok
+
+quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
+test: quic-vectors $(B)/tests/hello.bin
+	@set -eu; log=$(B)/hello.log; \
+	if ! ./run.sh incognito=1 $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	cat "$$log"; \
+	if ! grep -q '^hello from cell[[:space:]]*$$' "$$log" || ! grep -q '^sync: ' "$$log" || \
+	   ! grep -q '^batched: ' "$$log" || ! grep -q '^sv: cell 0: exit 0:' "$$log"; then \
+	  echo "make test: hello did not report its greeting, timings and successful exit" >&2; exit 1; \
+	fi
 
 # Isolated AppKit pasteboard acceptance. The helper supplies and reads data
 # in separate processes while the production adapter serves port frames.
@@ -601,19 +628,26 @@ $(B)/paste-shortcut.ok: host/macos/keyboard.swift tests/macos/paste-shortcut.swi
 	@$(B)/paste-shortcut
 	@touch $@
 
-# The kernel, and the initramfs writer with it, are linux/build.sh's: the one
-# script that knows about the kernel (docs/m1.md 1.1). It runs GNU make 4 of
-# its own, which must not inherit this make's flags or its job server.
-# One run writes both files, the kernel first. The writer's rule looks for
-# its file itself: make saw that it was missing before the kernel's rule
-# ran and does not look again, so a recipe that only ran the script would
-# run it a second time.
-KERNEL := env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL linux/build.sh
-_build/linux/Image: linux/garden.config linux/build.sh linux/task-map.inc linux/task-map.h
-	@echo "Makefile: no kernel, or linux/garden.config changed: running linux/build.sh"
-	@$(KERNEL)
-_build/linux/gen_init_cpio: _build/linux/Image
-	@[ -x $@ ] || { echo "Makefile: no $@: running linux/build.sh"; $(KERNEL); }
+# linux/build.sh makes the two prebuilts. Cache the verified archive by
+# digest and extract either file on demand at the path the runner uses.
+LINUX_URL := $(shell sed -n 's/^url=//p' linux/package)
+LINUX_SUM := $(shell sed -n 's/^sha256=//p' linux/package)
+LINUX_ARCHIVE := _build/deps/linux-$(LINUX_SUM).tar.xz
+
+$(LINUX_ARCHIVE):
+	@test -n "$(LINUX_URL)" && test -n "$(LINUX_SUM)"
+	@echo "fetch $(LINUX_URL)"
+	@mkdir -p $(@D)
+	@set -eu; tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' EXIT; \
+	  curl -fsSL --retry 2 --connect-timeout 20 --max-time 300 -o "$$tmp" "$(LINUX_URL)"; \
+	  printf '%s  %s\n' "$(LINUX_SUM)" "$$tmp" | shasum -a 256 -c -; \
+	  mv "$$tmp" "$@"
+
+_build/linux/Image _build/linux/gen_init_cpio: _build/linux/%: linux/package $(LINUX_ARCHIVE)
+	@mkdir -p $(@D)
+	@set -eu; tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' EXIT; \
+	  tar -xOJf "$(LINUX_ARCHIVE)" "$*" > "$$tmp"; \
+	  test -s "$$tmp"; chmod 755 "$$tmp"; mv "$$tmp" "$@"
 
 # /init is sv; the binaries are under /apps and /tests, as under _build;
 # /garden is where sv mounts the virtio-fs share. /dev/console is static

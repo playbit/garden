@@ -8,8 +8,8 @@ milestone. [Development environment](project.md#9-dev-environment)
 
 | What you're building | Tools on the Mac |
 |---|---|
-| Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make gnu-sed` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. |
-| Linux kernel | GNU make and sed, flex, bison, curl, shasum, hdiutil. The [kernel build script](../linux/build.sh) checks them, makes a case-sensitive volume and applies Garden's configuration and mapping interface. |
+| Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. The build downloads the pinned [Linux](../linux/package) and [Dawn](../deps/dawn/package) packages. |
+| A new Linux kernel package | GNU make and GNU sed (`brew install gnu-sed`), flex, bison, curl, shasum and hdiutil. The [kernel build script](../linux/build.sh) checks them, makes a case-sensitive volume and applies Garden's configuration and mapping interface. |
 | Garden in a browser tab | `gmake TARGET=web`, after one `gmake`. Node, and a Chromium with WebGPU and JSPI. unkernel itself is built once in a Lima VM (`brew install lima`) by [host/web/vm.sh](../host/web/vm.sh): its build is Linux only and outside the Makefile. [Web host](web.md) |
 | Host compiler and model tests | Apple's `xcrun clang` with ASan and UBSan. Homebrew LLVM cross-compiles the guest. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
@@ -25,6 +25,13 @@ Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
 `deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
 Publish the tested archive and replace the local URL with its download URL.
 
+To update the Linux package, run `linux/build.sh` on Apple silicon. It writes
+the binary and corresponding source archives under `_build/linux-build/`.
+Set `url=file:///absolute/path/to/the/binary.tar.xz` and its printed
+`sha256` in [linux/package](../linux/package), then run `gmake test`.
+Publish both archives and put their addresses
+in the pin as `url` and `source`.
+
 ## Build and boot
 
 ```sh
@@ -33,8 +40,11 @@ gmake
 ```
 
 `gmake -j` is supported. The default build formats sources, builds the
-supervisor, launcher, apps, tests and Mac tools, runs host tests, and creates
-the kernel, initramfs and a sparse 16 GiB store. Later builds reuse them.
+supervisor, launcher, apps, test binaries and Mac tools, and runs host tests.
+It fetches the kernel and creates the initramfs and a sparse 16 GiB store.
+Later builds reuse them. `gmake test` runs the same host tests and boots
+disposable Garden instances for `hello` and the native QUIC vectors on macOS.
+CI checks formatting with `--dry-run` before running that target.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
 one-app builds even if another app prevents a full build.
