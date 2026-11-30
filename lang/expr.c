@@ -1176,6 +1176,83 @@ static uint32_t check_await(struct checker* ck, uint32_t n) {
 
 /* ---- operators ----------------------------------------------------------- */
 
+static int is_compare(uint8_t op) {
+    return op == T_EQEQ || op == T_NE || op == T_LT || op == T_LE || op == T_GT || op == T_GE;
+}
+
+/* What an operand of op is expected to be where t is expected of the whole
+ * or is the other operand's type: the scalar in a product or a quotient,
+ * and in arithmetic a point's span, never the point (lang.md 2, "Points").
+ * Decision: a literal has no type but its context's, so literals that took
+ * a point's name from there could not be told from a point: "(1 + 1) + d"
+ * where a point is wanted would be a point plus a span, a timeout made a
+ * deadline with no point written. With the span expected, an operand of
+ * arithmetic has a point's type only when it is one, and the 5 of "t + 5"
+ * is five of the span. Two points are compared, so there a literal beside
+ * a point is the point. */
+static uint32_t beside(const struct checker* ck, uint8_t op, uint32_t t) {
+    if (op == T_STAR || op == T_SLASH) {
+        return type_scalar(ck, t);
+    }
+    if (!is_compare(op) && type_span(ck, t) != 0) {
+        return type_span(ck, t);
+    }
+    return t;
+}
+
+/* An operator with a point on a side (lang.md 2, "Points"), the sides'
+ * types l and r. A point is a place on a line and its span a distance
+ * along it: two points subtract into a span and compare, a span added to a
+ * point or taken from it is a point, and nothing else has a type, so that
+ * a deadline is never handed a timeout nor two moments added.
+ * A side that is all literal and was typed with no point in sight, as the
+ * left of "(1 + 2) + t" is, is what a literal there would be: the span in
+ * a sum, the point in a comparison. */
+static uint32_t point_binary(struct checker* ck, uint32_t n, uint8_t op, uint32_t l, uint32_t r) {
+    const struct node* e = at(ck, n);
+    int                sum = op == T_PLUS || op == T_MINUS;
+    int                compare = is_compare(op);
+    uint32_t           p = type_span(ck, l) != 0 ? l : r;
+    uint32_t           s = type_span(ck, p);
+    uint32_t           lt = l;
+    uint32_t           rt = r;
+    if (sum || compare) {
+        if (lt != p && lt == type_scalar(ck, p) && all_literal(ck, e->a)) {
+            lt = sum ? s : p;
+        }
+        if (rt != p && rt == type_scalar(ck, p) && all_literal(ck, e->b)) {
+            rt = sum ? s : p;
+        }
+    }
+    if (compare && lt == rt) {
+        return TY_BOOL;
+    }
+    if (op == T_MINUS && lt == rt) {
+        return s; /* how far apart */
+    }
+    if (sum && lt == p && rt == s) {
+        return p;
+    }
+    if (op == T_PLUS && lt == s && rt == p) {
+        return p;
+    }
+    char a[TYPE_STR_MAX];
+    char b[TYPE_STR_MAX];
+    char c[TYPE_STR_MAX];
+    check_error(
+        ck,
+        8,
+        "Type",
+        "%s %.*s %s has no type: a point takes its span, %s, added or taken away, and another of "
+        "it taken away or compared",
+        type_str(ck, lt, a),
+        tok_len(ck, e->tok),
+        tok_text(ck, e->tok),
+        type_str(ck, rt, b),
+        type_str(ck, s, c));
+    return compare ? TY_BOOL : TY_ERR;
+}
+
 static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) {
     const struct node* e = at(ck, n);
     uint8_t            op = tok_kind(ck, e->tok);
@@ -1207,16 +1284,19 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
      * a Duration, and "t / (if c then 2 else 5)" be a count. With the scalar
      * expected, an operand has a named type only when it is one. */
     int      scale = op == T_STAR || op == T_SLASH;
-    uint32_t want = scale ? type_scalar(ck, hint) : hint;
+    uint32_t want = beside(ck, op, hint);
     if (is_literal(ck, e->a) && !is_literal(ck, e->b)) {
         r = check_expr(ck, e->b, want, 0, NULL);
-        l = check_expr(ck, e->a, scale ? type_scalar(ck, r) : r, 0, NULL);
+        l = check_expr(ck, e->a, beside(ck, op, r), 0, NULL);
     } else {
         l = check_expr(ck, e->a, want, 0, NULL);
-        r = check_expr(ck, e->b, scale ? type_scalar(ck, l) : l, 0, NULL);
+        r = check_expr(ck, e->b, beside(ck, op, l), 0, NULL);
     }
     if (l == TY_ERR || r == TY_ERR) {
         return arith ? TY_ERR : TY_BOOL;
+    }
+    if (type_span(ck, l) != 0 || type_span(ck, r) != 0) {
+        return point_binary(ck, n, op, l, r);
     }
     /* Decision: the bit operators take the unsigned integers alone, both
      * operands of one type as every operator's, the count of a shift too:
@@ -1289,6 +1369,13 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
     {
         return hint;
     }
+    /* So is any arithmetic of literals alone where a point is expected:
+     * they were typed as its span, and are the point as one literal is. */
+    if (arith && type_span(ck, hint) != 0 && l == type_span(ck, hint) && all_literal(ck, e->a)
+        && all_literal(ck, e->b))
+    {
+        return hint;
+    }
     return arith ? l : TY_BOOL;
 }
 
@@ -1315,6 +1402,11 @@ static uint32_t check_unary(struct checker* ck, uint32_t n, uint32_t expected) {
     uint32_t v = check_expr(ck, e->a, number_hint(ck, expected), 0, NULL);
     if (v != TY_ERR && !type_is_numeric(type_scalar(ck, v))) {
         check_error(ck, 8, "Type", "- on %s", type_str(ck, v, buf));
+        return TY_ERR;
+    }
+    if (v != TY_ERR && type_span(ck, v) != 0 && !all_literal(ck, e->a)) {
+        /* "-(1 + 2)" is a literal's number, which a point may be, as -3 is */
+        check_error(ck, 8, "Type", "- on %s: a point has no opposite", type_str(ck, v, buf));
         return TY_ERR;
     }
     return v;

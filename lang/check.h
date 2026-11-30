@@ -135,6 +135,8 @@ struct def {
     uint32_t type;       /* D_TYPE: a named type's structure, 0 for a rec or an enum, whose type is
                             made where it is named (type_of_def); D_GLOBAL, D_PERSIST, D_CONST: the
                             type; D_FN: the TY_FN signature, with TY_VARs; TY_ERR when it failed */
+    uint32_t span;       /* D_TYPE: a point's span, the named number that two of it differ by
+                            (lang.md 2, "Points"); 0 for every other type */
     uint64_t value;      /* D_CONST: the folded value's bits (lang/const.c): a signed integer or a
                             bool as its int64_t, an unsigned one as its uint64_t, a float as its
                             double; for an arr byte the N_STR node; for a rec the index in
@@ -529,6 +531,11 @@ uint32_t type_plain(struct checker* ck, uint32_t t);
 /* The scalar t is to an operator: a scalar's own id, a named type's of a
  * scalar, or t itself for any other type. */
 uint32_t type_scalar(const struct checker* ck, uint32_t t);
+/* The span of a point type: the named number two of it differ by, as its
+ * definition says, "type MonoTime = point Duration" (lang.md 2, "Points");
+ * 0 for a type that is no point. Asked while checking, of types with their
+ * names: after a clean check the types are their structures alone. */
+uint32_t type_span(const struct checker* ck, uint32_t t);
 /* The word a type of this kind is written with, "int", "arr", "buffer", "cap";
  * NULL for a kind no word writes. And a capability kind's, "Memory",
  * NULL for no kind: every kind of enum cap_kind has its word. */

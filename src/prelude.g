@@ -1,7 +1,7 @@
 -- The root namespace, the prelude: the definitions every program has
 -- (docs/lang.md 2, "Namespaces and files"), which are the printers that
--- print expands to, the App record, and Duration, Length and FileSize with
--- their units.
+-- print expands to, the App record, Duration, Length and FileSize with
+-- their units, and MonoTime.
 
 -- The size of print's buffer. Decision: a page, SYS_PAGE_SIZE of
 -- cell/sys.h, since one WRITE carries up to a page from RAM and cell_write
@@ -137,6 +137,14 @@ const ms Duration = 1000us
 const sec Duration = 1000ms
 const minute Duration = 60sec
 const hour Duration = 60minute
+
+-- A reading of the cell's own clock: a moment on a line that never goes
+-- back and whose start is not said, so it means something only beside
+-- another reading of the same cell. Two readings differ by a Duration, and
+-- a Duration from a reading is a reading: a deadline is now + 10sec, and
+-- due when now >= deadline (docs/lang.md 2, "Points"). What is stored or
+-- sent to another cell is no MonoTime.
+type MonoTime = point Duration
 
 -- A length in nanometres, so that an inch and a foot are whole: an int
 -- reaches 9.2 million kilometres.

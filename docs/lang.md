@@ -298,6 +298,10 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   becomes one through a [unit](#units). An operator takes no `Px` beside an
   `int` but as [Units](#units) says, and the branches of an `if` or a
   `match` are not a `Px` and an `int`: write `int p` there.
+- **Point.** `type MonoTime = point Duration` declares a named number whose
+  values are places on a line that `Duration` measures. [Points](#points)
+  has its operators. `point` is a word here alone, directly after the `=`
+  of a type definition. Everywhere else it is a name.
 - **Global.** `global name T` optionally takes `= expr`. Each cell has its own
   storage. Initializers of reachable globals run after persistent roots open
   and before entry. An initializer may start a coroutine but cannot suspend.
@@ -474,6 +478,50 @@ and no top-level namespace can have a lower-case unit's name (`E028`).
   is wanted, and by `int w`. A division of two
   integer quantities drops the remainder, so scale before dividing:
   `w * permm / 1mm`.
+
+### Points
+
+A point is a named number that says where, and its span the named number
+that says how far. `type P = point S` declares `P` with the scalar of `S`,
+which must be a named number that is no point (`E008`).
+
+```
+fn due deadline MonoTime, now MonoTime -> bool = now >= deadline
+fn left deadline MonoTime, now MonoTime -> Duration = deadline - now
+fn retry now MonoTime -> MonoTime = now + 250ms
+```
+
+| Written | Is |
+|---|---|
+| `P - P` | `S` |
+| `P + S`, `S + P`, `P - S` | `P` |
+| `P == P`, `<` and the other comparisons | `bool` |
+| Any other operator with a `P` | no type (`E008`) |
+
+So `P + P`, `2 * P`, `-P`, `S - P` and a `P` beside another point's type
+are errors, and so is an `S` where a `P` is wanted or a `P` where an `S` is:
+a timeout is no deadline.
+
+- **Literals.** An operand of arithmetic is expected to be of `S` wherever
+  a `P` is expected of the whole or stands on the other side, and never to
+  be the `P`. So a literal beside a `P` in a sum is of `S`: `t + 5` is five
+  of the span's step later. Literals beside a span are of the span too,
+  where a `P` is wanted as anywhere: `(1 + 1) + d` is an `S` and no `P`.
+  Arithmetic of literals alone is, where a `P` is wanted, that `P`, as one
+  literal is: `const THIRD P = 5 - 2`. A literal compared with a `P`, or where a `P`
+  is wanted, is that `P`: `deadline == 0`, `const START P = 0`. A literal
+  that shares an `if` or a `match` with a `P` is that `P` too, so
+  `t - (if c then 5 else u)` takes a point away, and with two literal
+  arms it takes a span.
+- **In and out.** A `P` comes from a function that returns one or from a
+  `P` and a span, `START + d`. Two of it leave as their span, `t - START`,
+  and one is read as its stored number wherever the scalar is wanted, as
+  any named number is. A constant of a `P` is no [unit](#units) (`E010`).
+
+The prelude declares `MonoTime` as a `point Duration`: a reading of the
+cell's own clock, whose start is not said. It means something beside
+another reading of the same cell, and what a program stores or sends to
+another cell is no `MonoTime`.
 
 ### The order of evaluation
 

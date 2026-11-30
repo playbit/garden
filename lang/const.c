@@ -430,6 +430,19 @@ uint32_t check_unit(struct checker* ck, uint32_t n) {
             def_str(ck, d, name));
         return TY_ERR;
     }
+    if (type_span(ck, t) != 0) {
+        /* five of a moment is no moment: a point is reached by a span from
+         * another (lang.md 2, "Points") */
+        char name[DEF_STR_MAX];
+        check_error(
+            ck,
+            10,
+            "Literal",
+            "%s is no unit: it is a %s, a point, which has none",
+            def_str(ck, d, name),
+            type_str(ck, t, buf));
+        return TY_ERR;
+    }
     struct cval cv;
     switch (unit_fold(ck, n, &cv)) {
         case UNIT_OK: return t;

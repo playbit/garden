@@ -163,12 +163,42 @@ static void check_fields(struct checker* ck, uint32_t fields, int rec) {
     }
 }
 
+/* A point, "type MonoTime = point Duration" (lang.md 2, "Points"): a named
+ * number of its span's scalar, which the operators hold to a point's rule
+ * (lang/expr.c point_binary). Its span is a named number that is no point:
+ * a difference of two points is a quantity, and a plain number would be
+ * one with no name to keep it from the point. */
+static void check_point(struct checker* ck, uint32_t d, uint32_t tn) {
+    uint32_t s = resolve_type(ck, ck->u->nodes[tn].a);
+    if (s == TY_ERR) {
+        ck->defs[d].type = TY_ERR;
+        return;
+    }
+    if (ck->types[s].name == 0 || !type_is_numeric(type_scalar(ck, s)) || type_span(ck, s) != 0) {
+        char buf[TYPE_STR_MAX];
+        check_error(
+            ck,
+            8,
+            "Type",
+            "a point is of a named number that is no point, got %s",
+            type_str(ck, s, buf));
+        ck->defs[d].type = TY_ERR;
+        return;
+    }
+    ck->defs[d].span = s;
+    ck->defs[d].type = type_scalar(ck, s);
+}
+
 /* A named type, "type Msg = arr byte;": its structure, which is any type
  * but the name of one (lang.md 2, "Definitions"). A named type of a rec,
  * an enum or another named type would be a second name for a nominal
  * type. Types built from names are fine: "type L = opt link Node;". */
 static void check_named(struct checker* ck, uint32_t d) {
     uint32_t tn = ck->u->nodes[ck->defs[d].node].a;
+    if (ck->u->nodes[tn].kind == N_TCON && tok_is(ck, ck->u->nodes[tn].tok, "point")) {
+        check_point(ck, d, tn);
+        return;
+    }
     uint32_t t = resolve_type(ck, tn);
     if (t != TY_ERR && ck->u->nodes[tn].kind == N_TNAME) {
         const struct type* x = &ck->types[t];

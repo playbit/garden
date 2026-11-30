@@ -784,6 +784,22 @@ static uint32_t parse_type_def(struct parser* p, uint32_t d) {
             }
         } while (accept(p, T_BAR));
         p->u->nodes[body].a = head;
+    } else if (
+        kind(p) == T_LOWER && tok_is_word(p, p->pos, "point") && kind_at(p, p->pos + 1) != T_DOT
+        && type_at(p, code_after(p, p->pos)))
+    {
+        /* A point: "type MonoTime = point Duration" (lang.md 2, "Points"),
+         * the word with a type after it; alone it is the name it was.
+         * Decision: point is a word here alone, directly after a type
+         * definition's "=", and no type word anywhere else, so that it
+         * stays a name for everything else; "point.T" is still T of a
+         * namespace point. The checker says what a point is of. */
+        body = leaf(p, N_TCON);
+        uint32_t span = body != 0 ? parse_type(p) : 0;
+        if (span == 0) {
+            return 0;
+        }
+        p->u->nodes[body].a = span;
     } else {
         body = parse_type(p); /* a named type: "type Msg = arr byte" */
         if (body == 0) {

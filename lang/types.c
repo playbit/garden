@@ -803,6 +803,11 @@ uint32_t type_scalar(const struct checker* ck, uint32_t t) {
     return ty->name != 0 && ty->kind <= TY_CELL ? ty->kind : t;
 }
 
+uint32_t type_span(const struct checker* ck, uint32_t t) {
+    uint32_t d = ck->types[t].name;
+    return d != 0 ? ck->defs[d].span : 0;
+}
+
 const char* type_word(uint8_t kind) {
     static const char* const words[TY_KIND_COUNT] = {
         [TY_ARR] = "arr",     [TY_VEC] = "buffer", [TY_VIEW] = "view",     [TY_REF] = "ref",
