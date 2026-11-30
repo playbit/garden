@@ -333,7 +333,7 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
     if epoch != version then return
     let written = quic.write s request
     if written == quic.Ok then break
-    if written != quic.Again || clock () >= r.deadline then return
+    if written != quic.Again || monotime () >= r.deadline then return
   }
   if ap.welcome r s state != ap.Admitted || epoch != version then return
   if !ap.snapshot r s state || epoch != version then return
@@ -360,7 +360,7 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
       } else if piece.status != quic.Again then return
     }
     if r.begin != r.end && epoch == version then {
-      r.deadline = clock () + 10000000000
+      r.deadline = monotime () + 10sec
       var frame = ap.readframe r s
       if epoch != version || frame.len == 0 || !network t state s source frame then return
     }

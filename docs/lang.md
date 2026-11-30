@@ -250,9 +250,9 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   a stored declaration use its binding. Before initialization each reachable resource becomes a read-only
   slice of the exact bound bytes. [Executable resources](file_system.md#g-source-assets-and-resource).
 - **Function.** `fn f p T, q U -> R = expr`. Commas separate parameters and
-  result types. Omit `->` for no result. A function declaration may omit its
-  body. Reaching an undefined function during emission is `E032`. A program
-  entry has a body, no parameters and no result.
+  result types. Omit `->` for no result. A function has a body. Only the
+  prelude's [declaration of a builtin](#the-abi-generated) omits it
+  (`E032` anywhere else). A program entry has no parameters and no result.
 - **Generic function.** An untyped parameter introduces a type variable.
   An unbound upper-case type name in a function signature can name one
   explicitly. Arguments must determine a consistent binding for each
@@ -529,7 +529,7 @@ a timeout is no deadline.
 The prelude declares `MonoTime` as a `point Duration`: a reading of the
 cell's own clock, whose start is not said. It means something beside
 another reading of the same cell, and what a program stores or sends to
-another cell is no `MonoTime`.
+another cell is no `MonoTime`. [`monotime ()`](#the-abi-generated) gives one.
 
 ### The order of evaluation
 
@@ -592,9 +592,8 @@ rejects a shrink with a live borrow into the affected storage (`E022`).
 - A shrink through `ref` propagates to every caller. The check distinguishes
   top-level fields of a binding. A nested field counts as its outer field.
   A `var` reference or a reference read from a value can cover the whole
-  binding. A call through a block parameter or a declaration without a body
-  conservatively shrinks every `ref` argument that can grow or holds Memory.
-  Shrinking through a block call’s returned value is forbidden.
+  binding. A call through a block parameter conservatively shrinks every
+  `ref` argument that can grow or holds Memory. Shrinking through a block call’s returned value is forbidden.
 - A reference that may point to either of two roots protects both. It cannot
   be a link target, shrink its referent, or store another rooted reference
   through it. Storing, passing or incorporating a joined reference protects
@@ -669,13 +668,50 @@ after the builtin name. Numeric opcodes, rights, record layouts and limits
 are defined by the [cell ABI](../cell/sys.h). Channel, task and cell operations
 are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-cells).
 
+**Declarations.** The prelude declares each builtin whose signature G can
+write, as a function without a body and with a comment:
+
+```text
+-- The monotonic clock.
+fn monotime -> MonoTime
+```
+
+`lang list src` lists them with the root namespace, `lang show src monotime`
+prints one, and `lang find src monotime` lists its callers. The compiler's
+own table types the call. A declaration that states a different signature
+is `E008`. A prelude that declares one builtin and omits another is `E032`.
+A tree whose prelude declares none still has every builtin. There `monotime`
+gives an `int` when the prelude has no `MonoTime`. A prelude’s `MonoTime`
+must be a [point](#points) stored as an `int` (`E008`). A check or build of
+a program or a tree reports these. Reading a tree, or a `put` into a
+session, does not, so a prelude can gain its declarations one at a time.
+
+A declaration is an entry of the prelude and not a name. A definition in a
+namespace still hides the builtin there, and `@monotime` names no definition.
+Three errors are reported wherever the tree is read: a function without a
+body anywhere else, or under any other name (`E032`); a prelude that holds
+a declaration and a definition of one name (`E006`); and a top-level
+namespace with a declared builtin's name (`E028`).
+
+A declaration's signature reads the prelude alone. A standalone text's own
+`type T` is not the `T` of `fn send ch wchan T, v T -> bool`. A caller of
+`monotime` depends on the prelude's `MonoTime` as if it named it, so a
+program [shared by hash](source.md) carries that type.
+
+The builtins that take a type or any number of arguments have no
+declaration: `print`, `channel`, `endpoint`, `decode`, `load`,
+`displayinfo`, `frames`, `inputs`, `push`, `trim`, `drop`, `clone`,
+`sleep`, `commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
+empty values `arr` and `buffer`, and the numeric conversions.
+
 | Call | Result | Effect |
 |---|---|---|
 | `nop ()` | `int` | Returns the slot result, zero. Reading it makes the call synchronous. |
 | `write bytes` | none | Write a `str` to the console. |
 | `print args…` | none | Statement. Evaluate up to 32 arguments, format numbers, booleans and bytes in order with no implicit separator or newline, and flush. A suspension inside an argument precedes all output. |
 | `exit code` | never returns | End this cell with the given `int` status. |
-| `clock ()`, `ticks ()`, `hz ()` | `int` | Monotonic time in nanoseconds, architectural counter, counter frequency. `ticks` and `hz` read registers. |
+| `monotime ()` | `MonoTime` | The monotonic clock: a reading of the cell’s own clock, whose start is not said. Subtract two readings for the `Duration` between them. Add a `Duration` to one for a deadline. |
+| `ticks ()`, `hz ()` | `int` | Architectural counter and its frequency, both read from registers. |
 | `memcreate size` | `opt cap Memory` | Size is a positive whole number of pages up to `SYS_MEMORY_SIZE_MAX`. Invalid size or exhausted memory, share or slots yields `None`. |
 | `memsize m` | `int` | Byte size of the Memory object. Queries the held capability without mapping the object. An invalid handle returns a negative supervisor error. |
 | `map m` | `opt view byte` | Ask the supervisor to map a Memory object. Window space or mapping-count exhaustion yields `None`. A page-table allocation beyond the cell’s RAM share ends the cell. Each call maps again. Keep the view to reuse it. |
@@ -1376,7 +1412,7 @@ failures use the function’s bare name and statement index.
 | E029 | Actor | Unsupported variable-size type in cross-cell transport or `decode`. |
 | E030 | Persistent | Invalid spawn name or namespace binding, including a missing name or a commit through a read-only binding. |
 | E031 | Raw | Emitter reached a [raw code](#raw-code) construct. |
-| E032 | Undefined | A called function has no body. |
+| E032 | Undefined | A function has no body and is not the prelude's declaration of a builtin, or the prelude declares some builtins and not all. |
 | E033 | Persist | Persistent key, zero value, schema size/depth, entry size or object-root limit violated. |
 | E034 | Select | `select` has no cases. |
 | E035 | Timer | `sleep` is rejected. |
@@ -1419,8 +1455,8 @@ the leading `@`.
 | Command | Result |
 |---|---|
 | `lang list src [namespace]` | Entries in author order, followed by children. Definitions show their heads and first comment sentence. Free comments print in full, except an empty namespace header. |
-| `lang show src name [columns]` | Definition and comment, then each directly referenced definition’s comment and head in first-reference order. Optional width is 20–400 columns. |
-| `lang find src name` | Definitions matching a full name or dotted suffix, then referring definitions and statement indices. Matches resolved references. A variant reference also counts for its enum. |
+| `lang show src name [columns]` | Definition and comment, then each directly referenced definition’s comment and head in first-reference order. A call of a declared builtin refers to its declaration. Optional width is 20–400 columns. |
+| `lang find src name` | Definitions matching a full name or dotted suffix, then referring definitions and statement indices. Matches resolved references and calls of a declared builtin. A variant reference also counts for its enum. |
 | `lang fmt src` | Paths of files differing from canonical short form. |
 | `lang fmt src file-or-name`, `lang full src file-or-name` | Print a file (using the listed path) or a definition in short or full form. |
 | `lang fmt src directory/`, `lang full src directory/` | Print every file under a directory of the tree in short or full form, in one run. The directory is a listed path up to a `/`, `src/` for the whole tree. Each file follows a line with its line count, a space and its listed path. |
@@ -1454,7 +1490,7 @@ references in source order. This determines function, global and stack order. A 
    as a program, including memory, suspension and emitter checks.
 3. Run memory and suspension checks on otherwise unreached definitions.
    A template is type-checked at instantiation. An unused template is checked
-   for syntax and qualified names. A bodyless declaration may remain unused.
+   for syntax and qualified names.
    The last two passes stop at the first failing root.
 
 A standalone `.g` text supplies root-namespace definitions alongside the

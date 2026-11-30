@@ -1,5 +1,5 @@
 $ check
 = 1
-E032 a.worker:1 Undefined helper has no body
+E031 a.worker:1 Raw raw fn helper (A9)
 $ fmt
 = 0

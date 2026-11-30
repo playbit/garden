@@ -911,9 +911,6 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         [TY_OBJ] = "obj ",       [TY_OPEN] = "opened ", [TY_PROG] = "prog ",
         [TY_SLICE] = "slice ",
     };
-    static const char* const cap_names[] = {
-        "cap Memory", "cap Channel", "cap Any", "cap Display", "cap Input", "cap Clipboard"
-    };
     const struct type* ty = &ck->types[t];
     if (depth > PARSE_DEPTH_MAX) {
         tw_puts(w, "...");
@@ -962,7 +959,10 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
             tw_puts(w, con_names[ty->kind]);
             tw_type(ck, w, ty->a, depth + 1);
             break;
-        case TY_CAP: tw_puts(w, cap_names[ty->a]); break;
+        case TY_CAP:
+            tw_puts(w, "cap ");
+            tw_puts(w, cap_word(ty->a));
+            break;
         case TY_FN:
             tw_puts(w, "(fn");
             if (ty->a != 0) {

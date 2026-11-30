@@ -1,6 +1,6 @@
 -- tree_prog_build without its prog: worker is no program, and its call of
--- a declaration is fine until one reaches it.
+-- a raw fn is fine until one reaches it.
 
-fn helper
+raw fn helper = asm "dsb ishst"
 fn worker = { helper () }
 fn starter = { }

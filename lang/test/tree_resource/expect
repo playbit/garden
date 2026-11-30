@@ -8,9 +8,6 @@ E008 z.parameter:0 Type a program's root is a function with no parameters, no re
 $ assets z.result
 = 1
 E008 z.result:0 Type a program's root is a function with no parameters, no result and a body
-$ assets z.nobody
-= 1
-E008 z.nobody:0 Type a program's root is a function with no parameters, no result and a body
 $ assets z.SECOND
 = 1
 E008 z.SECOND:0 Type a program's root is a function with no parameters, no result and a body

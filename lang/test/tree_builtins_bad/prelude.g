@@ -1,0 +1,47 @@
+-- What a prelude's declarations refuse. When the names are built, and so
+-- of anything that reads the tree, a list included: one declared twice,
+-- write; a fn without a body that names no builtin, helper, or one that
+-- has no signature to declare, print; a definition beside the declaration
+-- of its name, nop; and a namespace of a declared name, map. When a check
+-- starts: a signature that is not the builtin's, exit's rec of a rec,
+-- monotime's span and send's second variable; a builtin left out, hz; and
+-- a qualified name of nothing that the checker alone would read as a type
+-- variable, map.T. One program's check says those. The tree's own stops
+-- at the name of nothing, which its walk of every definition says first.
+
+type Duration = int
+type MonoTime = point Duration
+type Code = rec a Inner
+type Inner = rec x int
+
+fn write bytes str
+fn write text str
+fn exit code Code
+fn monotime -> Duration
+fn walltime -> int
+fn randombytes udp wchan arr byte, dst view byte -> bool
+fn nop -> int
+fn nop -> int = 0
+fn ticks -> int
+fn memcreate size int -> opt cap Memory
+fn memsize m cap Memory -> int
+fn map m cap Memory -> opt view byte
+fn trunc x float -> int
+fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
+fn displaymap d cap Display, k int -> opt view byte
+fn displaypresent d cap Display, k int -> opt int
+fn clipboardopen device ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte
+fn encode v map.T -> arr byte
+fn store bytes view byte, off int, v T
+fn recordmount space cap Space -> int
+fn recordstage size int -> int
+fn recordwrite off int, bytes str -> int
+fn recordread key str, off int, dst view byte -> int
+fn recordhash key str, off int, size int -> int, arr 32 byte
+fn recordfinish key str -> int
+fn recordpublish key str -> int
+fn sha256 bytes str -> arr 32 byte
+fn send ch wchan T, v U -> bool
+fn recv ch rchan T -> opt T
+fn helper x int -> int
+fn print x int

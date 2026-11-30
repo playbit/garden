@@ -30,8 +30,8 @@ fn report label str, pinned ref sys.fs.blobs.Pin = {
 }
 
 fn stop = {
-  let deadline = clock () + 60000000000
-  while clock () < deadline { }
+  let deadline = monotime () + 60sec
+  while monotime () < deadline { }
   panic "power cut missed"
 }
 

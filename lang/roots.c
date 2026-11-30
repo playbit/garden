@@ -2329,11 +2329,11 @@ static uint32_t ref_target(const struct stacks* st, uint32_t t) {
 /* The shrinks a call makes through its reference parameters, at the
  * arguments' places (lang.md 2, "Binding and references"): what instance
  * g's summary says of each (shrink_note), per field when the argument is
- * its root's whole. A callee with no summary, a block or a declaration
- * (g 0), shrinks the whole of what each reaches that holds a Memory
- * capability or grows. First the arguments held for the call are let go
- * (walk_args): each shrink is checked against the other arguments
- * instead, and nothing after the call. */
+ * its root's whole. A callee with no summary, a block (g 0), shrinks the
+ * whole of what each reaches that holds a Memory capability or grows.
+ * First the arguments held for the call are let go (walk_args): each
+ * shrink is checked against the other arguments instead, and nothing
+ * after the call. */
 static void call_shrinks(
     struct stacks*   st,
     uint32_t         args,
@@ -2526,9 +2526,7 @@ static int result_refs(struct stacks* st, uint32_t t) {
 }
 
 /* A call of a function of the program, through the instance check left on
- * the node; a declaration's reference result is rooted in static data.
- * Decision: that is the one trust the checker extends, to a function
- * defined elsewhere. */
+ * the node. */
 static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t args, struct xr* out) {
     uint32_t  sig = fn_sig(st->ck, d);
     uint32_t  g = st->ck->ninst[n];
@@ -2539,9 +2537,8 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
         tuple_operands(st, args, list, st->ck->gnodes[g].bindings, 1);
     }
     uint32_t na = walk_args(st, args, list, xa, 1, held);
-    int      body = g != 0 && at(st, st->ck->defs[d].node)->c != 0;
-    call_shrinks(st, args, list, xa, na, body ? g : 0, held);
-    if (body && st->ginfo[g].globals != 0) {
+    call_shrinks(st, args, list, xa, na, g, held);
+    if (g != 0 && st->ginfo[g].globals != 0) {
         call_globals(st, d, g, list, xa, na);
     }
     if (g != 0 && st->co->suspends[g]) {
@@ -2551,7 +2548,7 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
     if (!result_refs(st, out->type)) {
         return;
     }
-    if (g == 0 || at(st, st->ck->defs[d].node)->c == 0) {
+    if (g == 0) {
         out->root = root_of(R_STATIC, 0);
     } else {
         out->root = call_root(st, g, xa, na, out);

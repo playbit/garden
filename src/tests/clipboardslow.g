@@ -1,7 +1,7 @@
 -- The driver can pause one reader of a large offer while a second reads it.
-fn delay ms int = {
-  let until = clock () + ms * 1000000
-  while clock () < until { }
+fn delay d Duration = {
+  let until = monotime () + d
+  while monotime () < until { }
 }
 
 fn main = {
@@ -9,7 +9,7 @@ fn main = {
   var client = try clipboard.open ()
   assert clipboard.paste (ref client.clipboard) 1 0
   print "clipboard-slow: waiting before enumeration\n"
-  delay 700
+  delay 700ms
   var id = u64 0
   var count = 0
   loop {
@@ -32,7 +32,7 @@ fn main = {
     let fmt = u16 (n * 31)
     let read = clipboard.Head { op = clipboard.READ, request = u32 (n + 2), offer = id, format = fmt }
     assert clipboard.emit (ref client.clipboard) read ""
-    delay 120
+    delay 120ms
     var offset = 0
     loop {
       let packet = try recv client.clipboard.inbox

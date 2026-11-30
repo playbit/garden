@@ -2,8 +2,9 @@ $ check a.main
 = 0
 stacks 0
 fn a.main none
+fn a.flush none
 $ check
 = 1
-E032 a.main:1 Undefined declared has no body
+E031 a.main:1 Raw raw fn flush (A9)
 $ fmt
 = 0

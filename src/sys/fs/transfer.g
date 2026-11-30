@@ -11,9 +11,9 @@ const END byte = 55
 const MISSING byte = 56
 const CHUNK int = 16384
 const MAX int = 4194304
-const TIMEOUT int = 120000000000
+const TIMEOUT Duration = 120sec
 
-fn beginput stream ref std.quic.Stream, pin ref blobs.Pin, deadline int -> bool = {
+fn beginput stream ref std.quic.Stream, pin ref blobs.Pin, deadline MonoTime -> bool = {
   var body = arr 96 byte
   store body 0 pin.id
   store body 32 pin.descriptor
@@ -33,7 +33,7 @@ fn offset frame str, size int -> int = {
 
 fn retained frame str, id std.fs.Digest -> bool = frame.len == 33 && frame[0] == RETAINED && std.ap.equal frame[1..33] id
 
-fn sendchunk stream ref std.quic.Stream, pin ref blobs.Pin, pos int, n int, deadline int -> bool = {
+fn sendchunk stream ref std.quic.Stream, pin ref blobs.Pin, pos int, n int, deadline MonoTime -> bool = {
   var buf = arr 16384 byte
   if n < 1 || n > CHUNK then return false
   if blobs.read pin pos buf[0..n] != blobs.Ok then return false
@@ -44,7 +44,7 @@ fn readfailure r ref std.ap.Reader -> blobs.Status = if r.malformed then blobs.I
 
 fn fetch stream ref std.quic.Stream, id std.fs.Digest -> blobs.Status = {
   use std.ap
-  var r = ap.Reader { deadline = clock () + TIMEOUT }
+  var r = ap.Reader { deadline = monotime () + TIMEOUT }
   if !ap.writeframeuntil stream GET id r.deadline then return blobs.Unavailable
   let header = ap.readframe r stream
   if header.len == 0 then return readfailure r

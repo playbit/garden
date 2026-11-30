@@ -83,6 +83,15 @@ uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len
     return slot != NULL ? *slot : 0;
 }
 
+uint32_t names_entry(struct checker* ck, uint32_t ns, const char* s, uint32_t len) {
+    uint32_t d = names_find(ck, ns, s, len);
+    if (d == 0 && ns == NS_ROOT) {
+        uint32_t b = sys_declarable(s, len);
+        return b != 0 ? ck->sys_decl[b - 1] : 0;
+    }
+    return d;
+}
+
 uint32_t names_lookup(struct checker* ck, uint32_t tok) {
     uint32_t d = ck->u->tok_def[tok];
     if (d == UINT32_MAX) {
@@ -108,7 +117,7 @@ uint32_t names_full(struct checker* ck, const char* s) {
         }
         s = dot + 1;
     }
-    uint32_t d = names_find(ck, ns, s, (uint32_t)strlen(s));
+    uint32_t d = names_entry(ck, ns, s, (uint32_t)strlen(s));
     return d != 0 && ck->defs[d].kind != D_VARIANT ? d : 0;
 }
 
@@ -168,6 +177,27 @@ static void names_enter(struct checker* ck, uint32_t d) {
     *slot = d;
 }
 
+/* A fn without a body, d: in the prelude, the declaration of the builtin
+ * of its name (lang.md 2, "The ABI, generated"), which says the builtin's
+ * signature and what it does where a reader looks for a function. It is
+ * kept beside the names and not among them, so that it hides nothing: the
+ * name still finds no definition, which is how every pass knows a builtin.
+ * Anywhere else, and of any other name, a fn has a body. */
+static void declare(struct checker* ck, uint32_t d) {
+    uint32_t tok = ck->defs[d].tok;
+    uint32_t s =
+        def_is_prelude(ck, d) ? sys_declarable(tok_text(ck, tok), ck->u->toks[tok].len) : 0;
+    if (s == 0) {
+        names_enter(ck, d);
+        check_error(ck, 32, "Undefined", "%.*s has no body", tok_len(ck, tok), tok_text(ck, tok));
+    } else if (ck->sys_decl[s - 1] != 0) {
+        check_error(
+            ck, 6, "Duplicate", "%.*s is declared twice", tok_len(ck, tok), tok_text(ck, tok));
+    } else {
+        ck->sys_decl[s - 1] = d;
+    }
+}
+
 /* Every definition of the unit, file by file, and every variant of every
  * enum, then the namespaces that share a name with a definition (E028):
  * scene.put must not be both a field of a value named scene and a
@@ -179,6 +209,7 @@ static void names_enter(struct checker* ck, uint32_t d) {
 void names_build(struct checker* ck) {
     memset(ck->names, 0, sizeof ck->names);
     memset(ck->bare, 0, sizeof ck->bare);
+    memset(ck->sys_decl, 0, sizeof ck->sys_decl);
     ck->def_count = 1; /* index 0 is none */
     ck->prog_count = 0;
     ck->root = 0;
@@ -205,7 +236,11 @@ void names_build(struct checker* ck) {
             }
             ck->def = d;
             ck->stmt = 0;
-            names_enter(ck, d);
+            if (kind == D_FN && def->c == 0) {
+                declare(ck, d);
+            } else {
+                names_enter(ck, d);
+            }
             if (kind == D_TYPE && u->nodes[def->a].kind == N_ENUM) {
                 for (uint32_t v = u->nodes[def->a].a; v != 0; v = u->nodes[v].next) {
                     uint32_t dv = def_new(ck, D_VARIANT, v, u->nodes[v].tok, d, f);
@@ -217,9 +252,26 @@ void names_build(struct checker* ck) {
             }
         }
     }
+    /* A declaration and a definition of one name in the prelude would be
+     * two entries of the root that one name finds (names_entry). */
+    for (uint32_t i = 0; i < SYS_MAX; i++) {
+        uint32_t decl = ck->sys_decl[i];
+        if (decl == 0) {
+            continue;
+        }
+        uint32_t tok = ck->defs[decl].tok;
+        uint32_t d = names_find(ck, NS_ROOT, tok_text(ck, tok), u->toks[tok].len);
+        if (d != 0 && def_is_prelude(ck, d)) {
+            ck->def = d;
+            check_error(
+                ck, 6, "Duplicate", "%.*s is defined twice", tok_len(ck, tok), tok_text(ck, tok));
+        }
+    }
     for (uint32_t ns = NS_ROOT + 1; ns < u->ns_count; ns++) {
         const char* name = u->paths + u->nss[ns].name;
-        uint32_t    d = names_find(ck, u->nss[ns].parent, name, (uint32_t)strlen(name));
+        /* a declaration too: the root's object holds one entry of a name
+         * (lang/graph.c ns_entries) */
+        uint32_t d = names_entry(ck, u->nss[ns].parent, name, (uint32_t)strlen(name));
         if (d != 0) {
             ck->def = d;
             check_error(ck, 28, "Namespace", "%s is a namespace and a definition", name);

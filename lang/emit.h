@@ -15,7 +15,7 @@
  * the stacks a coroutine owns and any value over a channel; A8a and A8b
  * the persistent roots (lang/croot.c). What is not built yet is refused
  * with a diagnostic naming the step that brings it (lang.md 5, E029 to
- * E032). */
+ * E031). */
 #ifndef LANG_EMIT_H
 #define LANG_EMIT_H
 
@@ -58,12 +58,11 @@ _Static_assert(
 /* ---- the refusals (lang.md 5) ----------------------------------------- */
 
 #define E_ACTOR 29 /* Actor: a variable-size message across cells or decoded */
-#define E_PERSISTENT                                                                            \
-    30                 /* Persistent: a spawn's name where its cell has none, or none to be had \
-                        */
-#define E_RAW       31 /* Raw: raw fn, asm, at, align, section (A9) */
-#define E_UNDEFINED 32 /* Undefined: a function declared without a body is called */
-#define E_PROG      36 /* Prog: prog f (until A8g and G4) or a constant of a rec in a program */
+#define E_PERSISTENT                                                                       \
+    30            /* Persistent: a spawn's name where its cell has none, or none to be had \
+                   */
+#define E_RAW  31 /* Raw: raw fn, asm, at, align, section (A9) */
+#define E_PROG 36 /* Prog: prog f (until A8g and G4) or a constant of a rec in a program */
 
 /* ---- the scope ----------------------------------------------------------- */
 

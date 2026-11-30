@@ -428,8 +428,8 @@ void check_def(struct checker* ck, uint32_t d) {
         case D_FN: {
             /* Decision: a function with type variables or block parameters
              * is checked once per use, as an instance, so one never called
-             * is not checked; a function without a body is a declaration,
-             * which check accepts and A4 will want defined. */
+             * is not checked; a function without a body is a builtin's
+             * declaration (lang/names.c declare), which has no instance. */
             uint32_t sig = fn_sig(ck, d);
             if (sig != TY_ERR && def->nvars == 0 && sig_blocks(ck, sig) == 0
                 && ck->u->nodes[def->node].c != 0)
@@ -832,8 +832,12 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
         memset(u->tok_local, 0, sizeof(uint32_t) * u->tok_count);
     }
     types_init(ck);
-    sys_init(ck);
     names_build(ck);
+    /* the builtins' signatures are made when a check starts (check): they
+     * read the prelude's MonoTime, and a tree may be begun to be read or
+     * edited while that does not check yet */
+    ck->sys_ready = false;
+    memset(ck->sys_sig, 0, sizeof ck->sys_sig);
     return ck->errors;
 }
 
@@ -871,6 +875,10 @@ uint32_t check_executable(struct checker* ck, uint32_t root, int whole_text) {
 }
 
 uint32_t check(struct checker* ck) {
+    if (!ck->sys_ready) {
+        ck->sys_ready = true;
+        sys_init(ck);
+    }
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         check_def(ck, ck->prog[i]);
         drain(ck);
@@ -898,6 +906,11 @@ void check_structural(struct checker* ck) {
     for (uint32_t d = 1; d < ck->def_count; d++) {
         if (ck->defs[d].type != 0) {
             ck->defs[d].type = type_plain(ck, ck->defs[d].type);
+        }
+    }
+    for (uint32_t i = 0; i < SYS_MAX; i++) {
+        if (ck->sys_sig[i] != 0) {
+            ck->sys_sig[i] = type_plain(ck, ck->sys_sig[i]); /* monotime's MonoTime */
         }
     }
     memset(ck->gnode_buckets, 0, sizeof ck->gnode_buckets);

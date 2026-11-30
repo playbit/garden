@@ -2,19 +2,23 @@
  * op of cell/sys.h (docs/lang.md section 2, "The ABI, generated"), and the
  * language's own builtins beside it: the words that are calls rather than
  * syntax. A table from name to signature; the checker resolves a name here
- * after the program's own definitions. Every number stays in cell/sys.h:
- * the emitter (A4) names the ops, this file only types them. */
+ * after the program's own definitions. The prelude declares each one that
+ * has a signature, "fn monotime -> MonoTime", for a reader of the source.
+ * Every number stays in cell/sys.h: the emitter (A4) names the ops, this
+ * file only types them. */
 #include <string.h>
 #include "lang/check.h"
 
-/* The signature is written as in lang.md's table, without the names: the
- * parameter types separated by commas, then "->" and the result. T and U
- * are type variables. The ones that a signature cannot say are special. */
+/* The signature is written as its declaration in the prelude writes it,
+ * without the names: the parameter types separated by commas, then "->"
+ * and the results. T and U are type variables. sys_init holds the
+ * prelude's declaration to it. The ones that a signature cannot say are
+ * special, and the prelude declares none of them. */
 static const struct builtin builtins[] = {
     /* the sys surface */
     { "write", "str", SB_NONE },
     { "exit", "int", SB_NONE },
-    { "clock", "-> int", SB_NONE },
+    { "monotime", "-> MonoTime", SB_NONE },
     { "walltime", "-> int", SB_NONE },
     { "randombytes", "wchan arr byte, view byte -> bool", SB_NONE },
     { "nop", "-> int", SB_NONE }, /* Decision: the slot's result, 0, so that a program can read
@@ -105,6 +109,15 @@ const struct builtin* sys_at(uint32_t i) {
     return &builtins[i - 1];
 }
 
+uint32_t sys_declarable(const char* s, uint32_t len) {
+    uint32_t i = sys_lookup(s, len);
+    return i != 0 && builtins[i - 1].special == SB_NONE ? i : 0;
+}
+
+const char* sys_named(uint32_t i) {
+    return strstr(builtins[i - 1].sig, "MonoTime") != NULL ? "MonoTime" : NULL;
+}
+
 /* ---- the signature strings -------------------------------------------- */
 
 /* The next word of a signature: letters, or "->", or ","; empty at the end. */
@@ -126,6 +139,31 @@ static uint32_t sig_word(const char** s, const char** word) {
 
 static int word_is(const char* word, uint32_t len, const char* what) {
     return strlen(what) == len && memcmp(word, what, len) == 0;
+}
+
+/* MonoTime in a signature: the prelude's type of that name, a point stored
+ * as an int (src/prelude.g), so that monotime gives a reading of the clock
+ * and no span (lang.md 2, "Points"). A tree whose root has no such type, a
+ * test's, gets the int it is stored as. One that names something else
+ * MonoTime has no monotime: TY_ERR, said. */
+static uint32_t sig_monotime(struct checker* ck) {
+    uint32_t d = names_find(ck, NS_ROOT, "MonoTime", 8);
+    if (d == 0) {
+        return TY_INT;
+    }
+    uint32_t t = TY_ERR;
+    if (type_def_named(ck, d)) {
+        resolve_quiet(ck, d);
+        check_def(ck, d);
+        t = type_of_def(ck, d);
+    }
+    if (t == TY_ERR || ck->types[t].kind != TY_INT || ck->defs[d].span == 0) {
+        ck->def = d;
+        check_error(ck, 8, "Type", "MonoTime is the point of an int the builtin monotime gives");
+        ck->def = 0;
+        return TY_ERR;
+    }
+    return t;
 }
 
 /* One type of a signature, a prefix word and its argument. Bounded by the
@@ -163,6 +201,9 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
     if (word_is(word, len, "str")) {
         return type_new(ck, TY_SLICE, TY_BYTE, 0);
     }
+    if (word_is(word, len, "MonoTime")) {
+        return sig_monotime(ck);
+    }
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (word_is(word, len, cons[i].word)) {
             return type_new(ck, cons[i].kind, sig_type(ck, s), 0);
@@ -190,41 +231,95 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
     return TY_ERR; /* a typo in this file; the table is checked by the tests */
 }
 
-/* The signature types of the builtins, into ck->sys_sig. */
+/* The signature type of builtin i from its string, or TY_ERR. */
+static uint32_t sig_parse(struct checker* ck, uint32_t i) {
+    const char* s = builtins[i].sig;
+    uint32_t    items[FN_PARAMS_MAX];
+    uint32_t    count = 0;
+    uint32_t    params = 0;
+    /* Bound: every turn consumes a word. */
+    while (*s != 0) {
+        const char* word;
+        const char* at = s;
+        uint32_t    len = sig_word(&at, &word);
+        if (len == 0) {
+            break;
+        }
+        if (word_is(word, len, ",")) {
+            s = at;
+            continue;
+        }
+        if (word_is(word, len, "->")) {
+            params = type_list(ck, items, count);
+            count = 0;
+            s = at;
+            continue;
+        }
+        items[count++] = sig_type(ck, &s);
+    }
+    if (strstr(builtins[i].sig, "->") != NULL) {
+        return type_new(ck, TY_FN, params, type_list(ck, items, count));
+    }
+    return type_new(ck, TY_FN, type_list(ck, items, count), 0);
+}
+
+/* ---- the declarations ------------------------------------------------- */
+
+/* Holds the declaration d of builtin i to the signature sig: the same
+ * types, which are one type when they are (lang/types.c intern), the
+ * named number included. */
+static void declared(struct checker* ck, uint32_t i, uint32_t d, uint32_t sig) {
+    char x[TYPE_STR_MAX];
+    char y[TYPE_STR_MAX];
+    resolve_quiet(ck, d);
+    uint32_t said = fn_sig(ck, d);
+    if (said == TY_ERR || sig == TY_ERR || said == sig) {
+        return; /* said, or the same */
+    }
+    ck->def = d;
+    check_error(
+        ck,
+        8,
+        "Type",
+        "the builtin %s is %s, declared %s",
+        builtins[i].name,
+        type_str(ck, sig, y), /* as this tree has it: an int where it has no MonoTime */
+        type_str(ck, said, x));
+    ck->def = 0;
+}
+
+/* The signature types of the builtins, into ck->sys_sig, from the table:
+ * the emitted C and the runtime are written for exactly these
+ * (lang/ccall.c), whatever a tree's prelude says. Then the prelude's
+ * declarations (lang/names.c declare) are held to them, so that what a
+ * reader finds declared is what the compiler does: a declaration that says
+ * another signature is refused, and a prelude that declares one builtin
+ * declares every one that has a signature. A tree whose root declares
+ * none, a test's, has the builtins all the same.
+ * Decision: at the start of a check (lang/check.c check) and not when the
+ * names are built, so that what only reads or edits a tree, a session's
+ * put, takes a prelude between two edits: one declaration put before the
+ * next, or MonoTime before its Duration (docs/source.md 6, "A put may
+ * leave a session that does not check"). */
 void sys_init(struct checker* ck) {
+    _Static_assert(BUILTIN_COUNT <= SYS_MAX, "the builtins fit the checker's tables");
+    uint32_t first = 0;
     for (uint32_t i = 0; i < BUILTIN_COUNT; i++) {
-        const char* s = builtins[i].sig;
-        uint32_t    items[FN_PARAMS_MAX];
-        uint32_t    count = 0;
-        uint32_t    params = 0;
         ck->sys_sig[i] = 0;
         if (builtins[i].special != SB_NONE) {
             continue;
         }
-        /* Bound: every turn consumes a word. */
-        while (*s != 0) {
-            const char* word;
-            const char* at = s;
-            uint32_t    len = sig_word(&at, &word);
-            if (len == 0) {
-                break;
-            }
-            if (word_is(word, len, ",")) {
-                s = at;
-                continue;
-            }
-            if (word_is(word, len, "->")) {
-                params = type_list(ck, items, count);
-                count = 0;
-                s = at;
-                continue;
-            }
-            items[count++] = sig_type(ck, &s);
+        ck->sys_sig[i] = sig_parse(ck, i);
+        if (ck->sys_decl[i] != 0) {
+            declared(ck, i, ck->sys_decl[i], ck->sys_sig[i]);
+            first = first != 0 ? first : ck->sys_decl[i];
         }
-        if (strstr(builtins[i].sig, "->") != NULL) {
-            ck->sys_sig[i] = type_new(ck, TY_FN, params, type_list(ck, items, count));
-        } else {
-            ck->sys_sig[i] = type_new(ck, TY_FN, type_list(ck, items, count), 0);
+    }
+    for (uint32_t i = 0; first != 0 && i < BUILTIN_COUNT; i++) {
+        if (builtins[i].special == SB_NONE && ck->sys_decl[i] == 0) {
+            ck->def = first;
+            check_error(ck, 32, "Undefined", "the prelude declares no %s", builtins[i].name);
+            ck->def = 0;
         }
     }
 }

@@ -203,8 +203,8 @@ fn draw g ref std.wgpu.Gpu, r Renderer, target std.wgpu.TextureView, w u32, h u3
 fn live g ref std.wgpu.Gpu, r Renderer, s std.wgpu.Surface, input rchan sys.InputRecord = {
   var w = u32 0
   var h = u32 0
-  let start = clock ()
-  let cycle = 6000000000
+  let start = monotime ()
+  let cycle = 6sec
   var drawn = 0
   var grid = 1
   print "textwave: Space toggles 1 or 16 specimens, Escape exits\n"
@@ -236,7 +236,7 @@ fn live g ref std.wgpu.Gpu, r Renderer, s std.wgpu.Surface, input rchan sys.Inpu
     }
     if let t = wgpu.ticked g then {
       if t.drawable && w == g.window.width && h == g.window.height then {
-        let phase = f32 ((clock () - start) % cycle) / f32 cycle
+        let phase = f32 ((monotime () - start) % cycle) / f32 cycle
         layout phase grid
         let tex = wgpu.surface.getcurrenttexture g s
         let view = wgpu.texture.createview g tex

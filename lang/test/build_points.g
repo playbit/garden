@@ -25,10 +25,10 @@ fn lits c bool -> Beat = 5 - (if c then 1 else 2)
 fn under c bool -> Beat = (if c then 6 else 7) - -(1 + 2)
 fn rem -> Beat = 7 % 4
 fn main = {
-  let now = ORIGIN + clock () * 1ns
+  let now = monotime ()
   let deadline = 1.5sec + now
   let left = deadline - now
-  assert deadline != 0 && sooner now true - now == 1ns
+  assert deadline != 0 && now >= ORIGIN && sooner now true - now == 1ns
   assert lits true == 4 && under true - FIRST == 9tick && FIRST > -(1 + 2)
   assert rem () - FIRST == 3tick
   print (left / 1ms) " " (due deadline (deadline + 1ns)) " " ((now + 250ms - now) / 1ms) " " ((now + 5 - now) / 1ns) "\n"

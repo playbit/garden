@@ -12,7 +12,13 @@ type Event = rec
   body arr 2056 byte
 
 type Port = rec reader opt task int, gen int
-type Stream = rec port Port, reply opt wchan arr byte, readdeadline int
+
+-- The reading 0 of the clock, which stands for no deadline. The transport
+-- and the timer's packet hold a deadline as its nanoseconds from here, and
+-- ZERO + n * 1ns is that deadline again.
+const ZERO MonoTime = 0
+
+type Stream = rec port Port, reply opt wchan arr byte, readdeadline MonoTime
 
 type Connection = rec
   live bool,
@@ -162,7 +168,7 @@ fn start connections ref arr 4 Connection, g ref std.quic.device.Grants, q ref s
         connections[i].cachekey = cachekey q b
         cached = taketicket connections[i].cachekey
       }
-      let result = quic.transport.start states[i] q.body[0..n] q.body[n..a] q.body[a..b] seed (clock ()) (walltime () / 1000000000) cached q.body[offset..offset + size]
+      let result = quic.transport.start states[i] q.body[0..n] q.body[n..a] q.body[a..b] seed (monotime ()) (walltime () / 1000000000) cached q.body[offset..offset + size]
       cached = quic.handshake.Ticket { }
       seed = arr 120 byte
       if result != quic.Ok && result != quic.Again then {
@@ -222,7 +228,7 @@ fn release connections ref arr 4 Connection, c int, s int = {
 }
 
 -- A refused UDP send is a dropped packet. Recovery retransmits.
-fn flush connections ref arr 4 Connection, g ref std.quic.device.Grants, c int, now int -> bool = {
+fn flush connections ref arr 4 Connection, g ref std.quic.device.Grants, c int, now MonoTime -> bool = {
   for i in 0..10 {
     let p = std.quic.transport.drive states[c] now
     if p.len == 0 then return false
@@ -234,14 +240,14 @@ fn flush connections ref arr 4 Connection, g ref std.quic.device.Grants, c int, 
 fn close connections ref arr 4 Connection, g ref std.quic.device.Grants, c int = {
   for s in 0..8 { release connections c s }
   std.quic.transport.close states[c]
-  let sent = flush connections g c (clock ())
+  let sent = flush connections g c (monotime ())
   states[c] = std.quic.transport.State { }
   connections[c] = Connection { }
 }
 
-fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, events wchan Event -> int = {
-  let now = clock ()
-  var next = 0
+fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, events wchan Event -> MonoTime = {
+  let now = monotime ()
+  var next = ZERO
   for c in 0..4 {
     if connections[c].live then {
       use std.quic
@@ -249,7 +255,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, events w
         if states[c].hs.verified then saveticket connections[c].cachekey states[c].hs.newticket
         states[c].hs.newticket = quic.handshake.Ticket { }
       }
-      if flush connections g c now && (next == 0 || next > now + 1000000) then next = now + 1000000
+      if flush connections g c now && (next == 0 || next > now + 1ms) then next = now + 1ms
       let status = quic.transport.status states[c]
       if status != quic.Again then {
         if let out = connections[c].pending then {
@@ -273,7 +279,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, events w
             } else if next == 0 || until < next then next = until
           }
         }
-        let due = quic.transport.deadline states[c]
+        let due = ZERO + quic.transport.deadline states[c] * 1ns
         if due > 0 && (next == 0 || due < next) then next = due
       }
     }
@@ -355,7 +361,7 @@ fn data connections ref arr 4 Connection, c int, s int, e ref Event -> bool = {
     var header = h
     let result = command c s header e.body[8..e.size]
     if h.op == std.quic.WaitRead && result.status == std.quic.Again then {
-      connections[c].streams[s].readdeadline = clock () + 200000000
+      connections[c].streams[s].readdeadline = monotime () + 200ms
       return true
     }
     return respond connections c s h.op result
@@ -378,7 +384,7 @@ fn incoming connections ref arr 4 Connection, bytes str = {
   if let hdr = decode quic.device.Datagram bytes[0..8] then {
     var d = hdr
     if d.kind != 1 then return
-    let now = clock ()
+    let now = monotime ()
     for c in 0..4 {
       if connections[c].live && quic.device.same connections[c].peer d && quic.transport.owns states[c] bytes[8..bytes.len] then {
         quic.transport.input states[c] bytes[8..bytes.len] now (walltime () / 1000000000)
@@ -396,7 +402,7 @@ fn main = {
   let service = go listen (clone g.calls) forward (clone events)
   var connections = arr 4 Connection
   var serviceclosed = false
-  var armed = 0
+  var armed = ZERO
   loop {
     let next = pump connections g (clone events)
     if serviceclosed then {
@@ -415,7 +421,7 @@ fn main = {
       }
       recv g.packets pkt => {
         if pkt.len == 16 && load u16 pkt 0 == 2 then {
-          if int (load u64 pkt 8) == armed then armed = 0
+          if ZERO + int (load u64 pkt 8) * 1ns == armed then armed = 0
         } else incoming connections pkt
       }
       recv inbox event => {

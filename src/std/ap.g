@@ -24,7 +24,7 @@ type Reader = rec
   pending arr 2048 byte,
   begin int,
   end int,
-  deadline int,
+  deadline MonoTime,
   malformed bool
 
 fn header op byte, size int -> arr 5 byte = {
@@ -41,12 +41,12 @@ fn identify account arr 16 byte -> buffer 21 byte = {
   data
 }
 
-fn writebytes s ref quic.Stream, data str -> bool = writebytesuntil s data (clock () + 10000000000)
+fn writebytes s ref quic.Stream, data str -> bool = writebytesuntil s data (monotime () + 10sec)
 
-fn writebytesuntil s ref quic.Stream, data str, deadline int -> bool = {
+fn writebytesuntil s ref quic.Stream, data str, deadline MonoTime -> bool = {
   var pos = 0
   while pos < data.len {
-    if clock () >= deadline then return false
+    if monotime () >= deadline then return false
     let end = if data.len < pos + 2048 then data.len else pos + 2048
     let status = quic.write s data[pos..end]
     if status == quic.Ok then pos = end else if status != quic.Again then return false
@@ -54,9 +54,9 @@ fn writebytesuntil s ref quic.Stream, data str, deadline int -> bool = {
   true
 }
 
-fn writeframe s ref quic.Stream, op byte, body str -> bool = writeframeuntil s op body (clock () + 10000000000)
+fn writeframe s ref quic.Stream, op byte, body str -> bool = writeframeuntil s op body (monotime () + 10sec)
 
-fn writeframeuntil s ref quic.Stream, op byte, body str, deadline int -> bool = {
+fn writeframeuntil s ref quic.Stream, op byte, body str, deadline MonoTime -> bool = {
   if body.len > 16440 then return false
   var data = buffer 16445 byte
   for b in header op body.len { push data b }
@@ -69,7 +69,7 @@ fn writeframeuntil s ref quic.Stream, op byte, body str, deadline int -> bool = 
 fn take r ref Reader, s ref quic.Stream, dest view byte -> bool = {
   var used = 0
   while used < dest.len {
-    if r.deadline != 0 && clock () >= r.deadline then return false
+    if r.deadline != 0 && monotime () >= r.deadline then return false
     if r.begin == r.end then {
       let result = quic.waitread s
       if result.status == quic.Again then continue
@@ -154,7 +154,7 @@ type Session = rec
 type Admission = enum u32 Unreachable#0 | Refused#1 | Admitted#2
 
 fn challenge r ref Reader, s ref quic.Stream -> arr byte = {
-  r.deadline = clock () + 10000000000
+  r.deadline = monotime () + 10sec
   let frame = readframe r s
   if frame.len != 33 || frame[0] != CHALLENGE then return copy ""
   copy frame[1..33]
@@ -205,7 +205,7 @@ fn loginemail r ref Reader, s ref quic.Stream, name str, email str, seed str, st
 }
 
 fn snapshot r ref Reader, s ref quic.Stream, state ref Session -> bool = {
-  r.deadline = clock () + 10000000000
+  r.deadline = monotime () + 10sec
   let snap = readframe r s
   if snap.len == 0 || snap[0] != SNAPSHOT || (snap.len - 1) % 32 != 0 || snap.len > 993 then return false
   for i in 0..(snap.len - 1) / 32 {

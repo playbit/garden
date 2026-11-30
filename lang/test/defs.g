@@ -34,7 +34,7 @@ type Every = rec
   n cell
 fn mul a int, b int -> int = a * b
 fn send ch cap Channel, msg view byte, gift opt cap Any
-fn clock -> int
+fn monotime -> MonoTime
 fn divmod a int, b int -> int, int = a / b, a % b
 fn each xs, n int
 fn filter xs view T, keep (fn T -> bool) -> buffer T

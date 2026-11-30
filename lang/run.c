@@ -348,8 +348,8 @@ static uint32_t every_definition(struct checker* ck, uint32_t* defs) {
  * 3. Every definition that no root so far reached is a root of its own,
  *    in the order written, for the stacks pass and the coroutine pass:
  *    what those say of a function (a root that escapes, a handle moved
- *    twice) is as wrong in one nothing calls yet. Not the emitter: a
- *    declaration without a body is fine until a program reaches it.
+ *    twice) is as wrong in one nothing calls yet. Not the emitter: what
+ *    it refuses, a raw fn, is fine until a program reaches it.
  *
  * Decision: the roots of steps 2 and 3 are checked one at a time, each
  * from check_begin, since those passes read the program from the

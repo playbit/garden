@@ -134,10 +134,6 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     root_name(em, g, rn);
     ck->def = d;
     ck->stmt = 0;
-    if (fn->c == 0) {
-        refuse(em, E_UNDEFINED, "Undefined", "%.*s has no body", len, name);
-        return;
-    }
     if (fn->flags & NF_RAW) {
         refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", len, name);
         return;
@@ -276,13 +272,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
     }
     uint32_t           d = ck->gnodes[g].def;
     const struct node* fn = at(em, ck->defs[d].node);
-    if (fn->c == 0) {
-        uint32_t tok = ck->defs[d].tok;
-        refuse(
-            em, E_UNDEFINED, "Undefined", "%.*s has no body", tok_len(ck, tok), tok_text(ck, tok));
-        return;
-    }
-    uint32_t tag = root_tag(em, g);
+    uint32_t           tag = root_tag(em, g);
     root_name(em, g, rn);
     uint32_t l = ty(em, ck->defs[d].type)->a;
     uint32_t k = 0;
@@ -519,14 +509,7 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
         spawn_program(em, n, out);
         return;
     }
-    uint32_t           d = ck->gnodes[g].def;
-    const struct node* fn = at(em, ck->defs[d].node);
-    if (fn->c == 0) {
-        uint32_t tok = ck->defs[d].tok;
-        refuse(
-            em, E_UNDEFINED, "Undefined", "%.*s has no body", tok_len(ck, tok), tok_text(ck, tok));
-        return;
-    }
+    uint32_t d = ck->gnodes[g].def;
     em->spawns = 1;
     char word[SPAWN_WORD_MAX + 1];
     char wc[SPAWN_WORD_MAX + 3];

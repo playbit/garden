@@ -1406,10 +1406,6 @@ static void emit_function(struct emitter* em, uint32_t g) {
     const char*         name = tok_text(ck, ck->defs[d].tok);
     ck->def = d;
     ck->stmt = 0;
-    if (fn->c == 0) {
-        refuse(em, E_UNDEFINED, "Undefined", "%.*s has no body", len, name);
-        return;
-    }
     if (fn->flags & NF_RAW) {
         refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", len, name);
         return;

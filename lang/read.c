@@ -17,30 +17,37 @@
 
 typedef void ref_fn(void* arg, uint32_t d);
 
-static void refs_list(const struct unit* u, uint32_t n, ref_fn* fn, void* arg);
+static void refs_list(const struct checker* ck, uint32_t n, ref_fn* fn, void* arg);
 
 /* Calls fn with the definition each reference of the subtree at n refers
  * to, in the order written. Every a, b and c of a node is a node or a list
  * of nodes or 0 (lang/ast.h) but a field's b, the token of the name its
  * view is "in", and a resource's binding index. A resource's literal path
- * and a definition's comments, d, name no definitions. */
-static void refs_node(const struct unit* u, uint32_t n, ref_fn* fn, void* arg) {
+ * and a definition's comments, d, name no definitions. A call of a builtin the prelude declares is
+ * a reference to its declaration here, though its name refers to no definition (lang/names.c
+ * declare): a reader of the call is shown what the builtin is. */
+static void refs_node(const struct checker* ck, uint32_t n, ref_fn* fn, void* arg) {
+    const struct unit* u = ck->u;
     const struct node* e = &u->nodes[n];
     if (e->kind == N_USE || e->kind == N_RESOURCE)
         return; /* neither contains a reference to a definition */
     if (u->ref_ns[n] != 0) {
         fn(arg, u->tok_def[e->tok]);
     }
-    refs_list(u, e->a, fn, arg);
-    if (e->kind != N_PARAM) {
-        refs_list(u, e->b, fn, arg);
+    uint32_t s = e->kind == N_CALL ? builtin_of(ck, n) : 0;
+    if (s != 0 && ck->sys_decl[s - 1] != 0) {
+        fn(arg, ck->sys_decl[s - 1]);
     }
-    refs_list(u, e->c, fn, arg);
+    refs_list(ck, e->a, fn, arg);
+    if (e->kind != N_PARAM) {
+        refs_list(ck, e->b, fn, arg);
+    }
+    refs_list(ck, e->c, fn, arg);
 }
 
-static void refs_list(const struct unit* u, uint32_t n, ref_fn* fn, void* arg) {
-    for (; n != 0; n = u->nodes[n].next) {
-        refs_node(u, n, fn, arg);
+static void refs_list(const struct checker* ck, uint32_t n, ref_fn* fn, void* arg) {
+    for (; n != 0; n = ck->u->nodes[n].next) {
+        refs_node(ck, n, fn, arg);
     }
 }
 
@@ -78,7 +85,7 @@ int read_show(struct checker* ck, const char* name, uint32_t columns) {
     }
     memset(reach_seen, 0, sizeof reach_seen);
     fmt_shown(u, ck->defs[r.self].node, columns);
-    refs_node(u, ck->defs[r.self].node, reach_add, &r);
+    refs_node(ck, ck->defs[r.self].node, reach_add, &r);
     /* An empty line after the definition, and around a head that has a
      * comment: a run of heads without one, a table of constants, stays
      * together, as in a file. */
@@ -121,9 +128,9 @@ static int refers(const struct checker* ck, uint32_t n, int list, uint32_t targe
         return 0;
     }
     if (list) {
-        refs_list(ck->u, n, hit_test, &h);
+        refs_list(ck, n, hit_test, &h);
     } else {
-        refs_node(ck->u, n, hit_test, &h);
+        refs_node(ck, n, hit_test, &h);
     }
     return h.found;
 }

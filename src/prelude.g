@@ -1,7 +1,7 @@
 -- The root namespace, the prelude: the definitions every program has
 -- (docs/lang.md 2, "Namespaces and files"), which are the printers that
 -- print expands to, the App record, Duration, Length and FileSize with
--- their units, and MonoTime.
+-- their units, MonoTime, and the declarations of the builtins.
 
 -- The size of print's buffer. Decision: a page, SYS_PAGE_SIZE of
 -- cell/sys.h, since one WRITE carries up to a page from RAM and cell_write
@@ -125,8 +125,8 @@ fn udigit d u64 -> byte = if d == 0 then 48 else if d == 1 then 49 else if d == 
 -- this type names one; the graph's app index holds each, folded.
 type App = rec name buffer 64 byte, about buffer 256 byte, main prog std.scene.Msg
 
--- A span of time in nanoseconds, the step of clock and walltime. A number
--- becomes a Duration by its unit, 5ms or n * 1ns, and leaves it by a
+-- A span of time in nanoseconds, the step of a MonoTime and of walltime. A
+-- number becomes a Duration by its unit, 5ms or n * 1ns, and leaves it by a
 -- division, t / 1ms (docs/lang.md 2, "Units"). The name Time is left for a
 -- point in time.
 type Duration = int
@@ -168,3 +168,138 @@ const KiB FileSize = 1024byte
 const MiB FileSize = 1024KiB
 const GiB FileSize = 1024MiB
 const TiB FileSize = 1024GiB
+
+-- The builtins: the functions the compiler supplies, each declared with
+-- its signature and no body. The compiler holds every declaration to its
+-- own table (lang/sys.c): one that says another signature is refused, and
+-- so is this file with one left out. A declaration hides nothing: a
+-- definition of the same name in a namespace is still the one called
+-- there. The builtins that take a type or any number of arguments have no
+-- declaration, since a signature cannot say them: print, channel,
+-- endpoint, decode, load, displayinfo, frames, inputs, push, trim, drop,
+-- clone, sleep, commit, prog, the object words newobj, openobj, moveobj
+-- and objref, the empty values arr and buffer, and the conversions int,
+-- byte, float, i8, i16, i32, u16, u32, u64 and f32 (docs/lang.md 2, "The
+-- ABI, generated").
+
+-- Writes bytes to the console.
+fn write bytes str
+
+-- Ends this cell with the status code. It does not return.
+fn exit code int
+
+-- The monotonic clock: a reading of this cell's own clock, whose start is
+-- not said. Subtract two readings for the Duration between them, and add a
+-- Duration to one for a deadline. It does not say the date: walltime does.
+fn monotime -> MonoTime
+
+-- The wall clock from the supervisor, in nanoseconds since 1970 UTC. It can
+-- step when the host's clock is set.
+fn walltime -> int
+
+-- Fills dst, 1 to 256 bytes, with random bytes through the UDP device udp.
+-- False leaves dst untouched.
+fn randombytes udp wchan arr byte, dst view byte -> bool
+
+-- Does nothing in the supervisor and gives 0. Reading the result makes the
+-- call synchronous.
+fn nop -> int
+
+-- The architectural counter, read from its register. It counts hz () a
+-- second.
+fn ticks -> int
+
+-- The frequency of the counter ticks reads, in ticks a second.
+fn hz -> int
+
+-- Makes a Memory object of size bytes, a positive whole number of pages.
+-- None for a size that is not one, or when memory, the cell's share or its
+-- capability slots are used up.
+fn memcreate size int -> opt cap Memory
+
+-- The size of the Memory object in bytes, without mapping it. A negative
+-- supervisor error for a handle that is not valid.
+fn memsize m cap Memory -> int
+
+-- Maps the Memory object into this cell and gives its bytes. Each call maps
+-- again, so keep the view. None when the window or the mappings are used up.
+fn map m cap Memory -> opt view byte
+
+-- The integer part of x, toward zero. A value an int cannot hold ends the
+-- cell.
+fn trunc x float -> int
+
+-- Sends bytes on a channel to another cell, with a Memory gift or None.
+-- False when the direction is closed, the peer's queue is full, a device
+-- write failed or a port was sent an empty message.
+fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
+
+-- Maps buffer k, 0 or 1, of the display and gives its bytes. The same view
+-- each time. None for another index or without the rights.
+fn displaymap d cap Display, k int -> opt view byte
+
+-- Presents buffer k of the display and gives the frame's number. None while
+-- the present before it is outstanding, or on a refusal.
+fn displaypresent d cap Display, k int -> opt int
+
+-- Opens one session on the clipboard device: an end to write to it and an
+-- end to read from it. Both None on a refusal.
+fn clipboardopen device ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte
+
+-- The bytes of a flat value without handles, copied: the inverse of decode.
+fn encode v T -> arr byte
+
+-- Writes the flat value v, which holds no handles, into bytes at offset
+-- off. Out of bounds ends the cell.
+fn store bytes view byte, off int, v T
+
+-- Takes a Space capability with READ, WRITE and DUPLICATE as the archive the
+-- record calls below use. 0, or a negative error that leaves the archive as
+-- it was.
+fn recordmount space cap Space -> int
+
+-- Makes the one unpublished record of the archive, the stage: size zero
+-- bytes, up to 512 MiB. 0 or a negative error.
+fn recordstage size int -> int
+
+-- Copies bytes into the stage at offset off. 0 or a negative error.
+fn recordwrite off int, bytes str -> int
+
+-- Copies into dst from offset off of the stage, for an empty key, or of the
+-- record with the 32-byte key. The record's length or a negative error.
+fn recordread key str, off int, dst view byte -> int
+
+-- The SHA-256 of size bytes at offset off of the stage or of a record, named
+-- as recordread names it, after the record's length or a negative error.
+fn recordhash key str, off int, size int -> int, arr 32 byte
+
+-- Ends the stage. A 32-byte key publishes it and its index entry under
+-- that key with a commit that is durable when the call returns, and gives
+-- the commit's generation, which is above 0, or a negative error for a
+-- duplicate key or a failure of the store. An empty key discards the stage
+-- and gives 0. The stage is gone in each of these cases. A key of another
+-- length, or a call with no stage, gives a negative error and leaves the
+-- stage as it was.
+fn recordfinish key str -> int
+
+-- As recordfinish, with an ordinary local commit, which is not yet durable
+-- when the call returns: the commit's generation, above 0, for a 32-byte
+-- key, 0 for an empty one, or a negative error.
+fn recordpublish key str -> int
+
+-- The SHA-256 of bytes.
+fn sha256 bytes str -> arr 32 byte
+
+-- Sends v on the channel and waits until a receiver takes it or a buffer
+-- has room. False when no receiver remains. A channel that has crossed to
+-- another cell does not wait for room: false also when its 16 slots are
+-- taken, or the value holds a handle that may not cross. In a cancelled
+-- coroutine it does not wait at all (docs/lang.md 4, "Channels across
+-- cells" and the cancelling of a task).
+fn send ch wchan T, v T -> bool
+
+-- Waits for the next value of the channel. None once the last writer has
+-- dropped its end and what was buffered is read. In a cancelled coroutine
+-- it gives None without waiting, and a value can still arrive for a later
+-- recv (docs/lang.md 4).
+fn recv ch rchan T -> opt T

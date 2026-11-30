@@ -31,7 +31,7 @@ Only some of these are the language. Each item names its layer:
 
 ## 6) The wall clock and the time zone
 
-**Today.** `clock` is `SYS_OP_CLOCK`, the monotonic clock in
+**Today.** `monotime` is `SYS_OP_CLOCK`, the monotonic clock in
 nanoseconds. `SYS_OP_TIME`, the wall clock in nanoseconds since 1970
 UTC and, given an address, the zone in force (`struct sys_zone`,
 docs/time.md), is not in the sys surface; C has `cell_time` and

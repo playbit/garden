@@ -61,7 +61,8 @@
  * namespace named "it" referred to from a block of no parameters is the
  * one case left, and it is then an unresolved name, said.
  *
- * Bounded recursion (Tier B): as deep as the tree the parser bounded. */
+ * Bounded recursion (Tier B): as deep as the tree the parser bounded. A
+ * walk never enters another definition's. */
 #include <stdio.h>
 #include <string.h>
 #include "lang/check.h"
@@ -74,6 +75,8 @@ struct resolver {
     resolve_edge_fn edge;
     void*           edge_arg;
     int             report;            /* a qualified name of nothing is an error, said */
+    int             quiet;             /* a reference adds nothing to the program */
+    bool            declaration;       /* the definition walked is a builtin's declaration */
     uint32_t        ns;                /* the namespace of the definition being walked */
     uint32_t        locals[SCOPE_MAX]; /* each visible binding node, in order */
     uint32_t        local_count;
@@ -208,6 +211,12 @@ static int unit_alone(const struct resolver* rs, uint32_t d) {
 static uint32_t lookup_up(struct resolver* rs, const char* s, uint32_t len, int unit) {
     for (uint32_t ns = rs->ns; ns != 0; ns = rs->u->nss[ns].parent) {
         uint32_t d = names_find(rs->ck, ns, s, len);
+        if (d != 0 && rs->declaration && !def_is_prelude(rs->ck, d)) {
+            /* a builtin's declaration reads the prelude alone: a text's
+             * own type T, in the one root with it, is not the T of
+             * "fn send ch wchan T, v T -> bool" */
+            continue;
+        }
         if (d != 0 && (unit || !unit_alone(rs, d))) {
             return d;
         }
@@ -298,8 +307,30 @@ static uint8_t keep_of(
     return keep_prefix(rs, rs->ck->defs[d].ns, lower);
 }
 
+/* What a quiet walk resolves (resolve_quiet): its work list, each
+ * definition marked resolved as it is added and so added once, DEFS_MAX at
+ * most. One compile at a time, so the table is static. */
+static uint32_t quiet_defs[DEFS_MAX];
+static uint32_t quiet_count;
+
+static void quiet_add(struct checker* ck, uint32_t d) {
+    if (ck->defs[d].kind == D_VARIANT) {
+        d = ck->defs[d].owner;
+    }
+    if (!ck->defs[d].resolved) {
+        ck->defs[d].resolved = 1;
+        quiet_defs[quiet_count++] = d;
+    }
+}
+
 /* Both an explicit name and the implicit printers are program dependencies. */
 static void reach(struct resolver* rs, uint32_t d) {
+    if (rs->quiet) {
+        /* what d names is resolved too, since the checker reads through
+         * it: a type's structure, a count's constant */
+        quiet_add(rs->ck, d);
+        return;
+    }
     if (rs->edge != NULL) {
         uint32_t owner = rs->ck->defs[d].owner;
         rs->edge(rs->edge_arg, rs->ck->def, owner != 0 ? owner : d);
@@ -868,6 +899,16 @@ static void walk(struct resolver* rs, uint32_t n) {
             int      types = types_follow(s);
             uint32_t a = e->b;
             walk(rs, e->a);
+            /* A call of monotime depends on the prelude's MonoTime, which
+             * its text does not name: without the type, in a tree made of
+             * what the caller reaches (lang/share.c), the builtin would
+             * give an int (lang/sys.c sig_monotime). */
+            const char* named = s != 0 ? sys_named(s) : NULL;
+            uint32_t    t =
+                named != NULL ? names_find(rs->ck, NS_ROOT, named, (uint32_t)strlen(named)) : 0;
+            if (t != 0) {
+                reach(rs, t);
+            }
             if (rs->ck->executable && s && sys_at(s)->special == SB_PROG)
                 break; /* already resolved, but its implementation runs in another cell */
             if (types != 0) {
@@ -993,18 +1034,25 @@ static void walk(struct resolver* rs, uint32_t n) {
 
 /* Walks definition d. The statement index for a message is the checker's:
  * 0 in a header, the statement of a function's outermost block, 1 for a
- * body or a value that is one expression. */
+ * body or a value that is one expression. quiet: d is of resolve_quiet's
+ * work list, marked there, and what it refers to is added to that list
+ * and not to the program. */
 static void resolve_def(
-    struct checker* ck, uint32_t d, int report, resolve_edge_fn edge, void* arg) {
+    struct checker* ck, uint32_t d, int report, resolve_edge_fn edge, void* arg, int quiet) {
     struct resolver rs;
     struct def*     def = &ck->defs[d];
-    if (def->resolved || def->kind == D_VARIANT) {
-        return;
+    if (!quiet) {
+        if (def->resolved || def->kind == D_VARIANT) {
+            return;
+        }
+        def->resolved = 1;
     }
-    def->resolved = 1;
     rs.ck = ck;
     rs.u = ck->u;
     rs.report = report;
+    rs.quiet = quiet;
+    /* the prelude's fn without a body is one (lang/names.c declare) */
+    rs.declaration = def->kind == D_FN && ck->u->nodes[def->node].c == 0 && def_is_prelude(ck, d);
     rs.edge = edge;
     rs.edge_arg = arg;
     rs.ns = def->ns;
@@ -1059,13 +1107,28 @@ uint32_t program_reach(struct checker* ck) {
     uint32_t errors = ck->errors;
     /* Bound: prog_count grows by a definition once each, DEFS_MAX at most. */
     for (uint32_t i = 0; i < ck->prog_count; i++) {
-        resolve_def(ck, ck->prog[i], 1, NULL, NULL);
+        resolve_def(ck, ck->prog[i], 1, NULL, NULL, 0);
     }
     return ck->errors - errors;
 }
 
+void resolve_quiet(struct checker* ck, uint32_t d) {
+    quiet_count = 0;
+    quiet_add(ck, d);
+    /* Bound: the list grows by a definition once each. A qualified name
+     * of nothing is said here, since no program's walk may come to a
+     * declaration and the checker would read "lib.T" as a type variable;
+     * a tree's check then says it a second time. */
+    for (uint32_t i = 0; i < quiet_count; i++) {
+        resolve_def(ck, quiet_defs[i], 1, NULL, NULL, 1);
+    }
+    for (uint32_t i = 0; i < quiet_count; i++) {
+        ck->defs[quiet_defs[i]].resolved = 0;
+    }
+}
+
 void resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg) {
     for (uint32_t d = 1; d < ck->def_count; d++) {
-        resolve_def(ck, d, 0, edge, arg);
+        resolve_def(ck, d, 0, edge, arg, 0);
     }
 }

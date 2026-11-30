@@ -6,6 +6,4 @@ fn parameter n int = { assert SECOND.len == n }
 
 fn result -> int = SECOND.len
 
-fn nobody
-
 fn main = parameter 7

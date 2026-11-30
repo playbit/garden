@@ -150,7 +150,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       if let t = std.wgpu.ticked g then {
         quiet = if host.dirty || inflight then 0 else quiet + 1
         for k in 0..host.CLIENTS { host.clients[k].heard = false }
-        if inflight then onframe c host.Shown { u64 host.composited, u64 (clock ()), host.mode.period }
+        if inflight then onframe c host.Shown { u64 host.composited, u64 (monotime ()), host.mode.period }
         ready = t.drawable
         if u64 quiet * host.mode.period >= REST then rest = true
       }
@@ -763,7 +763,7 @@ fn hiddenroutes previous ref std.scene.host.Snapshot, displayed ref std.scene.ho
 -- hears.
 fn onframe c ref Caps, f std.scene.host.Shown = {
   use std.scene.host
-  let now = u64 (clock ())
+  let now = u64 (monotime ())
   let turn = if now > f.when then int ((now - f.when) / 1000) else 0
   add turnus turn
   if frameinputns != 0 then {
@@ -799,7 +799,7 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
 fn composite c ref Caps, t0 int, t1 int = {
   use std.scene.host
   if inputdirtyns != 0 then {
-    let now = u64 (clock ())
+    let now = u64 (monotime ())
     add inputpresentus (if now > inputdirtyns then int ((now - inputdirtyns) / 1000) else 0)
   }
   inflight = true

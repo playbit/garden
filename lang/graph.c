@@ -1328,7 +1328,7 @@ static int ns_entries(struct graph* g, uint32_t f, uint32_t* len, uint32_t* coun
             continue;
         }
         const struct tok* t = &u->toks[u->nodes[e].tok];
-        uint32_t          d = names_find(g->ck, u->files[f].ns, u->src + t->off, t->len);
+        uint32_t          d = names_entry(g->ck, u->files[f].ns, u->src + t->off, t->len);
         head[0] = TAG_DEF;
         head[1] = (uint8_t)t->len;
         if (!obj_add(g, len, head, 2) || !obj_add(g, len, u->src + t->off, t->len)) {
@@ -1462,7 +1462,7 @@ int graph_read_loaded(struct graph* g, int resolve) {
             if (e->kind != GE_DEF) {
                 continue;
             }
-            uint32_t d = names_find(
+            uint32_t d = names_entry(
                 g->ck, g->u.files[ns->file - 1].ns, g->m->text + e->name, e->name_len);
             if (!d || memcmp(graph_source_id(g, d), e->source, 32)) {
                 out_put(g->err, "lang: stored source references disagree with the namespace\n");

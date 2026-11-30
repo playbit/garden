@@ -12,6 +12,7 @@
 #ifndef LANG_CHECK_H
 #define LANG_CHECK_H
 
+#include <stdbool.h>
 #include "lang/ast.h"
 
 /* ---- limits ----------------------------------------------------------- */
@@ -241,8 +242,11 @@ struct checker {
     uint8_t     object_types; /* an object or open handle occurs in this program */
     uint32_t    type_count;
     uint32_t    type_buckets[TYPES_MAX];
-    uint32_t    sys_sig[SYS_MAX]; /* the TY_FN of each builtin that has one */
-    uint32_t    conflict;         /* unify: the variable bound twice, plus one; 0 for none */
+    uint32_t    sys_sig[SYS_MAX];  /* the TY_FN of each builtin that has one */
+    uint32_t    sys_decl[SYS_MAX]; /* its declaration in the prelude, a definition no name finds; 0
+                                      for none */
+    bool     sys_ready;            /* sys_init ran for this check: sys_sig holds the signatures */
+    uint32_t conflict;             /* unify: the variable bound twice, plus one; 0 for none */
     uint32_t var_def; /* type_str: the definition whose variables TY_VAR names, 0 for a builtin */
     uint8_t  structural; /* check_structural ran: a named type is made as its structure */
     /* scopes and frames */
@@ -447,6 +451,11 @@ uint32_t names_lookup(struct checker* ck, uint32_t tok);
 uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len);
 /* The definition with the full name s, "tests.hello.main"; 0 for none. */
 uint32_t names_full(struct checker* ck, const char* s);
+/* The definition that is the entry named s of namespace ns: what
+ * names_find gives, or in the root the declaration of the builtin s, which
+ * is an entry of the prelude and among no names (lang/names.c declare).
+ * For what reads a tree entry by entry, never for what a name refers to. */
+uint32_t names_entry(struct checker* ck, uint32_t ns, const char* s, uint32_t len);
 /* A definition's full name, for the compiler's own messages. */
 uint32_t asset_slots(struct checker* ck, uint32_t slots[RESOURCES_MAX]);
 int asset_binding_hash(struct checker* ck, const uint32_t* defs, uint32_t count, uint8_t out[32]);
@@ -479,6 +488,11 @@ uint32_t program_reach(struct checker* ck);
 /* Resolves every definition of the unit, for the renderers. */
 typedef void (*resolve_edge_fn)(void* arg, uint32_t from, uint32_t to);
 void resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg);
+/* Resolves d, a builtin's declaration or the type MonoTime, for the
+ * builtins' signatures (lang/sys.c sys_init), and adds nothing to the
+ * program: no program reaches these by it, and a later walk of d is a
+ * whole one. */
+void resolve_quiet(struct checker* ck, uint32_t d);
 
 /* ---- lang/read.c ------------------------------------------------------ */
 
@@ -580,11 +594,20 @@ enum sys_special {
 
 struct builtin {
     const char* name;
-    const char* sig; /* the signature as in lang.md's ABI table, without the names */
+    const char* sig; /* the signature as a declaration writes it, without the names */
     uint8_t     special;
 };
 
-void                  sys_init(struct checker* ck);
+/* At the start of a check (check): the signature of each builtin that has
+ * one, and the prelude's declarations held to them. */
+void sys_init(struct checker* ck);
+/* The root type that builtin i's signature names, "MonoTime" for monotime,
+ * or NULL: a caller depends on that definition though its text names only
+ * the builtin (lang/resolve.c). */
+const char* sys_named(uint32_t i);
+/* Whether the bodiless fn named s may stand in the prelude: the name of a
+ * builtin that has a signature. Index plus one, or 0. */
+uint32_t              sys_declarable(const char* s, uint32_t len);
 uint32_t              sys_lookup(const char* s, uint32_t len); /* index plus one, or 0 */
 const struct builtin* sys_at(uint32_t i);
 

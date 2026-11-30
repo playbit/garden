@@ -1,0 +1,5 @@
+$ check
+= 0
+1 definitions, 1 programs
+$ cc a.main
+= 0

@@ -31,7 +31,7 @@ enum node_kind {
     N_COMMENT,  /* tok = the comment */
     N_TYPE,     /* tok = name, a = N_REC, N_ENUM or a type (a named type), d = comments */
     N_FN,       /* tok = name, a = params (N_PARAM), b = result types, c = body or
-                   0 for a declaration, d = comments, flags & NF_RAW */
+                   0 for a builtin's declaration, d = comments, flags & NF_RAW */
     N_GLOBAL,   /* tok = name, a = type, b = initializer or 0, c = attributes
                    (N_ALIGN, N_SECTION), d = comments */
     N_RESOURCE, /* tok = name, a = logical path literal, b = index in unit.assets */

@@ -19,11 +19,11 @@ fn main = {
   var broadcast = device.Address { port = 443 }
   for i in 0..4 { broadcast.ip[i] = 255 }
   assert !device.sendpacket grants broadcast "x"
-  let due = clock () + 5000000
+  let due = monotime () + 5ms
   try device.timer grants due
   let record = try recv grants.packets
   let timer = try decode device.Timer record
-  assert timer.kind == 2 && timer.reserved == 0 && timer.zero == 0 && int timer.deadline == due
-  assert clock () >= due && walltime () > 0
+  assert timer.kind == 2 && timer.reserved == 0 && timer.zero == 0 && int timer.deadline == int due
+  assert monotime () >= due && walltime () > 0
   print "quicdevice: bounded entropy, refused broadcast and monotonic expiry\n"
 }

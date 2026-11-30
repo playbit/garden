@@ -27,10 +27,10 @@ fn main = {
   print "spawncount: main " count "\n"
   let hold, wait = channel int
   let tx, rx = channel int
-  var t = clock ()
+  var began = monotime ()
   let fred = try spawn counter "fred" tx wait
-  t = clock () - t
-  print "spawncount: fred " (try recv rx) ", spawned in " (t / 1000) " us\n"
+  var t = monotime () - began
+  print "spawncount: fred " (try recv rx) ", spawned in " (t / 1us) " us\n"
   let hold2, wait2 = channel int
   let tx2, rx2 = channel int
   if let again = spawn counter "fred" tx2 wait2 then {
@@ -40,27 +40,27 @@ fn main = {
   for v in rx { panic "spawncount: fred sent twice\n" }
   let hold3, wait3 = channel int
   let tx3, rx3 = channel int
-  t = clock ()
+  began = monotime ()
   let fred2 = try spawn counter "fred" tx3 wait3
-  t = clock () - t
-  print "spawncount: fred " (try recv rx3) " after the first ended, spawned in " (t / 1000) " us\n"
+  t = monotime () - began
+  print "spawncount: fred " (try recv rx3) " after the first ended, spawned in " (t / 1us) " us\n"
   drop hold3
   let ktx, krx = channel int
-  t = clock ()
+  began = monotime ()
   let k = try spawn keeper ktx
-  t = clock () - t
+  t = monotime () - began
   let n = try recv krx
-  print "spawncount: keeper's log holds " n ", spawned in " (t / 1000) " us\n"
+  print "spawncount: keeper's log holds " n ", spawned in " (t / 1us) " us\n"
   let done, results = channel int 8
-  t = clock ()
+  began = monotime ()
   let w1 = try spawn worker 1 (clone done)
   let w2 = try spawn worker 2 (clone done)
   let w3 = try spawn worker 3 (clone done)
   let w4 = try spawn worker 4 done
-  t = clock () - t
+  t = monotime () - began
   var sum = 0
   for v in results { sum = sum + v }
-  print "spawncount: 4 workers, sum " sum ", spawned in " (t / 4000) " us\n"
+  print "spawncount: 4 workers, sum " sum ", spawned in " (t / 4us) " us\n"
   exit 0
 }
 

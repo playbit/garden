@@ -36,7 +36,7 @@ variables:
     (?x:arr|buffer|view|slice|link|opt|packed|cap|wchan|rchan|task|prog|obj
     |opened)
   builtin: >-
-    (?x:write|exit|clock|walltime|randombytes|nop|ticks|hz|memcreate|memsize
+    (?x:write|exit|monotime|walltime|randombytes|nop|ticks|hz|memcreate|memsize
     |map|drop|trunc|sendraw|displayinfo|displaymap|displaypresent
     |clipboardopen|frames|inputs|encode|store|load|recordmount|recordstage
     |recordwrite|recordread|recordhash|recordfinish|recordpublish|sha256

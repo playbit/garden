@@ -1,6 +1,6 @@
 $ check
 = 0
-6 definitions, 2 programs
+5 definitions, 2 programs
 $ check b.main
 = 0
 stacks 0

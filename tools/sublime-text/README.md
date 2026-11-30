@@ -35,7 +35,7 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
   push trim recv send ...`) without its type words, but for `prog`, which
   is both. A builtin is the head of a call, so its word is shown as one only
   with an argument after it on its line, as in `load u32 bytes 8` and
-  `clock ()`, and not where the word is itself an argument, directly after
+  `monotime ()`, and not where the word is itself an argument, directly after
   a name, a literal or a closing bracket (`print "drew " frames "\n"`). It
   is a name anywhere else (`frames = frames + 1`). An argument that is a
   block is not looked for, since a `{` there may be the body of a `for`.

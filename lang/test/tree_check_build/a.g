@@ -1,9 +1,9 @@
 -- A function named main is held to what a build of it refuses, beyond
 -- what lang check dir a.main says.
 
-fn declared -> int
+raw fn flush = asm "dsb ishst"
 
 fn main = {
-  let x = declared ()
-  exit x
+  flush ()
+  exit 0
 }

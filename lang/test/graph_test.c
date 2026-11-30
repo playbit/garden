@@ -2426,6 +2426,36 @@ static void recursive_source_case(void) {
     expect(graph_diff(&ga, "cycle", "stale"), 2, "diff refuses contradictory source bindings");
 }
 
+/* A program that reads the clock names no MonoTime, and its closure holds
+ * the prelude's all the same: monotime gives that type, and a tree made of
+ * the closure without it would give an int, which is no Duration when two
+ * readings are subtracted. Then a prelude between two edits: a session
+ * takes the declaration of one builtin, and only its check asks for the
+ * rest (docs/source.md 6, "A put may leave a session that does not
+ * check"). */
+static void clock_source_case(void) {
+    uint8_t key[32] = { 49 }, root[32];
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    expect(graph_open(&ga, "main", "clock"), 0, "open the clock's session");
+    const char types[] =
+        "type Duration = int\nconst ms Duration = 1000000\n"
+        "type MonoTime = point Duration";
+    expect(graph_put(&ga, "clock", "", types, sizeof types - 1, NULL), 0, "the clock's types");
+    const char prog[] =
+        "fn span d Duration -> int = d / 1ms\n"
+        "fn main = { let a = monotime ()\n let b = monotime ()\n exit (span (b - a)) }";
+    expect(graph_put(&ga, "clock", "app", prog, sizeof prog - 1, NULL), 0, "a clock's reader");
+    source_hash("clock", "app.main", root);
+    need(
+        share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_OK && closure.count == 10,
+        "main, span, ms, Duration and the MonoTime that only monotime names, a text each");
+    expect(graph_check(&ga, "clock"), 0, "the clock's tree checks");
+    const char one[] = "fn nop -> int";
+    expect(graph_put(&ga, "clock", "", one, sizeof one - 1, NULL), 0, "one declaration, a draft");
+    expect(graph_check(&ga, "clock"), 1, "a prelude that declares one builtin of them");
+    expect(graph_commit(&ga, "clock", "Clock", ""), 1, "and is not committed so");
+}
+
 /* Two independent text-only heads with fixed clocks. Their automatic merge
  * must keep the commit identity of a writer that knows only kinds 1 to 3. */
 static void legacy_merge_case(void) {
@@ -2734,6 +2764,7 @@ int main(void) {
     meet_case();
     pong_case();
     recursive_source_case();
+    clock_source_case();
     import_base_case();
     resource_path_case();
     resource_tree_case();

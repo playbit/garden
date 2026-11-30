@@ -1,0 +1,33 @@
+$ check
+= 1
+E032 a.sha256:0 Undefined sha256 has no body
+E032 a.later:0 Undefined later has no body
+E006 write:0 Duplicate write is declared twice
+E032 helper:0 Undefined helper has no body
+E032 print:0 Undefined print has no body
+E006 nop:0 Duplicate nop is defined twice
+E028 map:0 Namespace map is a namespace and a definition
+E007 encode:0 Unresolved map.T
+$ check a.main
+= 1
+E032 a.sha256:0 Undefined sha256 has no body
+E032 a.later:0 Undefined later has no body
+E006 write:0 Duplicate write is declared twice
+E032 helper:0 Undefined helper has no body
+E032 print:0 Undefined print has no body
+E006 nop:0 Duplicate nop is defined twice
+E028 map:0 Namespace map is a namespace and a definition
+E008 exit:0 Type the builtin exit is (fn int), declared (fn Code)
+E008 monotime:0 Type the builtin monotime is (fn -> MonoTime), declared (fn -> Duration)
+E007 encode:0 Unresolved map.T
+E008 send:0 Type the builtin send is (fn wchan T, T -> bool), declared (fn wchan T, U -> bool)
+E032 write:0 Undefined the prelude declares no hz
+$ list map
+= 1
+E032 a.sha256:0 Undefined sha256 has no body
+E032 a.later:0 Undefined later has no body
+E006 write:0 Duplicate write is declared twice
+E032 helper:0 Undefined helper has no body
+E032 print:0 Undefined print has no body
+E006 nop:0 Duplicate nop is defined twice
+E028 map:0 Namespace map is a namespace and a definition

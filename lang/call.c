@@ -907,6 +907,9 @@ static uint32_t call_builtin(
     char                  buf[TYPE_STR_MAX];
     switch (bi->special) {
         case SB_NONE: {
+            if (ck->sys_sig[s - 1] == TY_ERR) {
+                return TY_ERR; /* monotime without its MonoTime: said (lang/sys.c) */
+            }
             uint32_t bindings[FN_VARS_MAX] = { 0 };
             uint32_t saved_var_def = ck->var_def;
             ck->var_def = 0;

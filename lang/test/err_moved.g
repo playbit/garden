@@ -50,7 +50,7 @@
 -- somechoice).
 type Holder = rec h wchan int
 type Maybe = rec o opt wchan int
-fn take t wchan int
+fn take t wchan int = { }
 fn sink r rchan int = { let v = recv r; }
 global g opt wchan int = None
 fn bind = { let tx, rx = channel int; let t = tx; try send tx 1; }

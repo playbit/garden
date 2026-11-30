@@ -40,7 +40,7 @@ const CALLED Card = Card { name = mk () }
 const FIX Fixed = Fixed { n = 1 }
 const NEST Nest = Nest { }
 const WIDE Wide = Wide { }
-const CALL Card = Card { n = i8 (clock ()) }
+const CALL Card = Card { n = i8 (monotime ()) }
 const GLOB Card = Card { n = count }
 const OVER Card = Card { n = 100 + 100 }
 const NOPROG Card = Card { main = 3 }

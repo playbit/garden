@@ -191,10 +191,6 @@ static void xcall_fn(struct emitter* em, uint32_t n, uint32_t d, char* out) {
     char               args[FN_PARAMS_MAX][CX_MAX];
     char               call[FN_PARAMS_MAX * CX_MAX + CX_MAX];
     out[0] = 0;
-    if (fn->c == 0) {
-        refuse(em, E_UNDEFINED, "Undefined", "%.*s has no body", len, name);
-        return;
-    }
     if (fn->flags & NF_RAW) {
         refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", len, name);
         return;
@@ -300,7 +296,7 @@ static const char* sys_op_name(const char* name) {
     if (strcmp(name, "exit") == 0) {
         return "SYS_OP_EXIT";
     }
-    if (strcmp(name, "clock") == 0) {
+    if (strcmp(name, "monotime") == 0) {
         return "SYS_OP_CLOCK";
     }
     if (strcmp(name, "walltime") == 0) {
@@ -396,7 +392,7 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
         eclose(em);
         return;
     }
-    strcpy(out, r); /* nop, clock: the slot's result */
+    strcpy(out, r); /* nop, monotime: the slot's result */
 }
 
 uint32_t sys_stmt(struct emitter* em, uint32_t n) {

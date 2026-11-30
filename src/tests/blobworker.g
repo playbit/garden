@@ -16,7 +16,7 @@ const CHECKDENIAL byte = 7
 
 fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status = {
   use sys.fs sys.fs.transfer sys.fs.blobs std.ap
-  var r = ap.Reader { deadline = clock () + transfer.TIMEOUT }
+  var r = ap.Reader { deadline = monotime () + transfer.TIMEOUT }
   var opened = blobs.pin request.id
   if opened.status != blobs.Ok then return opened.status
   let size = load int opened.pin.descriptor 8

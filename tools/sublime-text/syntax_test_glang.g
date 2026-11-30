@@ -237,15 +237,15 @@ fn main = {
 --                                                 ^^^^^ support.function.builtin.glang
 --                                                                  ^^^^^ support.function.builtin.glang
 --                                                                                ^^^^^^ support.function.builtin.glang
-  for f in 0..frames { frames = frames + load; f store, clock; if store then s.load 1; };
+  for f in 0..frames { frames = frames + load; f store, monotime; if store then s.load 1; };
 --            ^^^^^^ variable.other.glang
 --                     ^^^^^^ variable.other.glang
 --                              ^^^^^^ variable.other.glang
 --                                       ^^^^ variable.other.glang
 --                                               ^^^^^ variable.other.glang
---                                                      ^^^^^ variable.other.glang
---                                                                ^^^^^ variable.other.glang
---                                                                             ^^^^ variable.other.member.glang
+--                                                      ^^^^^^^^ variable.other.glang
+--                                                                   ^^^^^ variable.other.glang
+--                                                                                ^^^^ variable.other.member.glang
   print "drew " frames " at " load "\n"; ns ticks n; f (a) store b; if load b 0 then store b 1;
 --              ^^^^^^ variable.other.glang
 --                            ^^^^ variable.other.glang

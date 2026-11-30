@@ -19,7 +19,7 @@ fn sendpacket g ref Grants, peer ref Address, bytes str -> bool = {
   sendraw g.udp pkt[0..8 + bytes.len] None
 }
 
-fn timer g ref Grants, deadline int -> bool = sendraw g.udp (encode Timer { kind = 2, deadline = u64 deadline }) None
+fn timer g ref Grants, deadline MonoTime -> bool = sendraw g.udp (encode Timer { kind = 2, deadline = u64 deadline }) None
 
 fn same a ref Address, d ref Datagram -> bool = {
   if a.port != d.port then return false

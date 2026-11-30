@@ -5,7 +5,7 @@ fn ops a int, b int, c int -> bool = a * b / c % 2 + a - b == c && !(a < b) || a
 fn unary a int -> int = -a - -a
 fn bits a u32, b u32 -> bool = a & b | (a ^ b) << (2 >> 1) == a && (a | b) & 1 != 0 && a + b << 1 == (a + b) * 2
 fn ranges xs view int, i int, n int -> int = xs[i] + xs[i + 1..n][0] + xs[0..n - 1][i]
-fn calls f int -> int = f (g a) b + clock () + f (if a then b else c) (match a { Some x => x })
+fn calls f int -> int = f (g a) b + monotime () + f (if a then b else c) (match a { Some x => x })
 fn names s Item, r ref Item -> int = s.w + r.f.g + xs[i].w + (f x).y + Item { 1, 0 }.id
 fn cons -> Item = Item { id = 1, w = 0 }
 fn variants s Shape -> Shape = Circle { 1 }
