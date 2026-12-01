@@ -23,6 +23,9 @@ type Profile = rec
   seed arr 16 byte,
   unlock arr 32 byte,
   display buffer 254 byte,
+  email buffer 254 byte,
+  token arr 32 byte,
+  scope arr 32 byte,
   enrolled bool
 
 -- A variable-sized persistent root lives in a profile-local space. Its
@@ -74,7 +77,7 @@ fn portrecord input rchan arr byte, closed ref bool, carry ref buffer 8000 byte 
 -- A restored disk can receive a new host key. Only a fresh proof confirmed
 -- by Home may replace the unreadable credential. Headless unlock stays strict.
 fn profile record str, home bool -> opt Profile = {
-  if record.len < 44 || record[2] != 1 then return None
+  if record.len < 44 || record[2] != 1 && record[2] != 3 then return None
   var p = Profile { }
   for i in 0..4 { p.ip[i] = record[3 + i] }
   p.port = u16 record[7] << 8 | u16 record[8]
@@ -86,42 +89,64 @@ fn profile record str, home bool -> opt Profile = {
   for i in 0..n { p.name[i] = record[12 + i] }
   for i in 0..p.casize { p.ca[i] = record[12 + n + i] }
   var tail = record.len - end - 32
-  if tail == 2 || tail == 82 then {
+  if record[2] == 3 then {
+    if tail < 2 then return None
     p.blobport = u16 record[record.len - 2] << 8 | u16 record[record.len - 1]
     if p.blobport == 0 then return None
     tail = tail - 2
   }
-  if tail != 0 && tail != 80 then return None
+  if tail != 0 && (tail < 80 || tail > 589) then return None
   let unlock = record[end..end + 32]
   for i in 0..32 { p.unlock[i] = unlock[i] }
   if credential.len != 0 && !decryptcredential credential unlock p && (!home || tail != 0) then return None
-  if tail == 80 then {
+  if tail >= 80 then {
     var provided = Profile { }
     if !decryptcredential record[end + 32..end + 32 + tail] unlock provided then return None
     if p.enrolled && (!std.ap.equal provided.account p.account || !std.ap.equal provided.seed p.seed) then return None
     if !p.enrolled then {
+      trim credential
       for b in record[end + 32..end + 32 + tail] { push credential b }
       commit credential
       p.account = provided.account
+      p.display = provided.display
+      p.email = provided.email
       p.seed = provided.seed
       p.enrolled = true
+    } else if provided.email.len > 0 && !std.ap.equal provided.email p.email then {
+      p.email = provided.email
+      account.save p record[end + 32..end + 48]
     }
   }
   Some p
 }
 
+-- Ordinary v1 Home records displayed the confirmed email. The canonical
+-- ID is checked again when using that selector on a cold relay sign-in.
 fn decryptcredential record str, unlock str, p ref Profile -> bool = {
   use std.ap.crypto
-  if record.len < 80 || record.len > 334 || unlock.len != 32 then return false
+  if record.len < 80 || record.len > 589 || unlock.len != 32 then return false
   let secret = std.quic.crypto.hmac unlock record[0..32]
   var keys = crypto.Keys { crypto.schedule secret }
   var body = copy record[32..record.len]
   if !crypto.open keys 1 "garden.ap.profile.v1" body then return false
+  var split = 32
+  let end = body.len - 16
+  while split < end && body[split] != 0 { split = split + 1 }
+  if split - 32 > 254 || end - split - 1 > 254 then return false
   for i in 0..16 {
     p.account[i] = body[i]
     p.seed[i] = body[16 + i]
   }
-  for i in 32..body.len - 16 { push p.display body[i] }
+  for i in 32..split { push p.display body[i] }
+  if split == end then {
+    for b in p.display {
+      if b == 64 then {
+        for c in p.display { push p.email c }
+        break
+      }
+    }
+  }
+  if split < end then { for i in split + 1..end { push p.email body[i] } }
   p.enrolled = true
   true
 }
@@ -249,19 +274,28 @@ fn choose t ref Transfer, source ref Source, data str -> bool = {
   true
 }
 
-fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, data str -> bool = {
-  use std.ap
+-- A full recipient queue refuses a directed Send after consuming it. Keep
+-- one source record until Accepted so a retry stays ahead of later records.
+type PendingRecord = rec
+  peer arr 16 byte,
+  seq u64,
+  deadline MonoTime,
+  data buffer 4096 byte
+
+fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, version int, data str, pending ref PendingRecord -> bool = {
   let zero = arr 16 byte
   if data.len == 33 && data[0] == DROP then return true
   if data.len < 11 || data[0] != RECORD || data[1] != 2 then return false
-  if ap.equal t.peer zero then return true
+  if std.ap.equal t.peer zero then return true
   let id = data[3..11]
   let op = data[2]
   if t.mode == FETCH && op == GET then {
-    if data.len != 43 || !ap.equal t.root data[11..43] then return true
+    if data.len != 43 || !std.ap.equal t.root data[11..43] then return true
     for i in 0..8 { t.request[i] = id[i] }
-  } else if !ap.equal id t.request then return true
-  if !ap.transmit state s t.peer data[1..data.len] then return false
+  } else if !std.ap.equal id t.request then return true
+  if !transmit state s version t.peer data[1..data.len] then return false
+  pending = PendingRecord { peer = t.peer, seq = state.seq, deadline = monotime () + 5sec }
+  for b in data[1..data.len] { push pending.data b }
   if t.mode == PUBLISH && (op == END || op == REFUSED) then {
     t.peer = zero
     t.request = arr 8 byte
@@ -271,11 +305,11 @@ fn outbound t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, dat
 
 -- The discovery query and offer name the source-pack version.
 -- Every source-pack frame, including GET, is directed.
-fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, source ref Source, event ref std.ap.Delivery -> bool = {
+fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, version int, source ref Source, event ref std.ap.Delivery -> bool = {
   use std.ap
   let empty = arr 16 byte
   if event.data.len == 2 then {
-    if t.mode == PUBLISH && ap.equal event.data "?2" && !event.direct then return ap.transmit state s event.sender "H2"
+    if t.mode == PUBLISH && ap.equal event.data "?2" && !event.direct then return transmit state s version event.sender "H2"
     if t.mode == FETCH && ap.equal event.data "H2" && event.direct && ap.equal t.peer empty then {
       t.peer = event.sender
       return notify source READY t.attempt
@@ -291,7 +325,7 @@ fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, so
       var refused = arr 10 byte
       for i in 0..10 { refused[i] = event.data[i] }
       refused[1] = REFUSED
-      return ap.transmit state s event.sender refused
+      return transmit state s version event.sender refused
     }
     t.peer = event.sender
     for i in 0..8 { t.request[i] = event.data[2 + i] }
@@ -302,31 +336,50 @@ fn delivered t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, so
   notify source RECORD event.data
 }
 
-fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, source ref Source, frame view byte -> bool = {
+fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, version int, pending ref PendingRecord, r ref std.ap.Reader, frame view byte -> bool = {
   use std.ap
   let op = frame[0]
   let empty = arr 16 byte
-  if op == ap.PRESENT && frame.len == 33 then {
-    if !ap.present state frame[1..17] then return false
-    if t.mode == FETCH && ap.equal t.peer empty then { return ap.transmit state s empty "?2" }
+  if op == ap.TOKEN then {
+    for i in 0..32 { active.token[i] = frame[i + 1] }
     return true
   }
-  if op == ap.GONE && frame.len == 17 then {
-    let index = ap.locate state frame[1..17]
-    if index < 0 || ap.equal empty frame[1..17] then return false
+  if op == ap.PRESENCE && ap.equal state.room frame[1..33] then {
+    let id = frame[33..49]
+    if frame[65] == 1 then {
+      if !ap.present state frame[33..65] then {
+        r.malformed = true
+        return false
+      }
+      if t.mode == FETCH && ap.equal t.peer empty then return transmit state s version empty "?2"
+      return true
+    }
+    let index = ap.locate state id
+    if frame[65] != 0 || index < 0 || ap.equal empty id || !ap.equal state.peers[index].account frame[49..65] then {
+      r.malformed = true
+      return false
+    }
     state.peers[index] = ap.Member { }
-    return !ap.equal t.peer frame[1..17]
+    return !ap.equal t.peer id
   }
   if (op == ap.ACCEPTED || op == ap.UNAVAILABLE) && frame.len == 9 then {
     let seq = std.quic.crypto.paddedword frame 1
-    if seq == 0 || seq > state.seq || seq != state.ack + 1 then return false
+    if seq == 0 || seq > state.seq || seq != state.ack + 1 then {
+      r.malformed = true
+      return false
+    }
     state.ack = seq
-    return op == ap.ACCEPTED
+    if seq != pending.seq then return op == ap.ACCEPTED
+    if op == ap.ACCEPTED then {
+      pending = PendingRecord { }
+      return true
+    }
+    if monotime () >= pending.deadline || ap.locate state pending.peer < 0 then return false
+    if !transmit state s version pending.peer pending.data then return false
+    pending.seq = state.seq
+    return true
   }
-  if op == ap.DELIVERY then if let event = ap.delivery state frame then {
-    var e = event
-    return delivered t state s source e
-  }
+  r.malformed = true
   false
 }
 
@@ -341,45 +394,107 @@ fn writecurrent s ref std.quic.Stream, bytes str, version int, deadline MonoTime
   false
 }
 
-fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source, joined ref bool = {
+fn transmit state ref std.ap.Session, s ref std.quic.Stream, version int, dest str, data str -> bool = std.ap.sendstream state dest data.len { bytes =>
+  writecurrent s bytes version (monotime () + 10sec)
+} { pos chunk =>
+  for i in 0..chunk.len { chunk[i] = data[pos + i] }
+  true
+}
+
+fn openrelay p ref Profile, q ref std.quic.Service, room str, earlyjoin bool -> opt std.quic.Connection, opt std.quic.Stream = {
   use std.ap std.quic
+  let name = p.name[0..p.namesize]
+  if ap.equal p.token (arr 32 byte) then {
+    let _, connection = quic.connect q p.ip p.port name ap.ALPN p.ca[0..p.casize]
+    if let opened = connection then {
+      var c = opened
+      let _, stream = quic.firststream c
+      return Some c, stream
+    }
+    return None, None
+  }
+  var prefix = buffer 74 byte
+  for b in ap.header ap.RESUME 32 { push prefix b }
+  for b in p.token { push prefix b }
+  if earlyjoin then {
+    for b in ap.header ap.JOIN 32 { push prefix b }
+    for b in room { push prefix b }
+  }
+  let _, c, stream = quic.connectopen q p.ip p.port name ap.ALPN p.ca[0..p.casize] p.scope prefix
+  c, stream
+}
+
+-- Source records top out at 4096 bytes. Authenticate and skip larger
+-- application messages without growing the source owner's buffer.
+fn session t ref Transfer, profile Profile, q ref std.quic.Service, source ref Source, earlyjoin bool, joined ref bool, retrycold ref bool = {
   let version = epoch
-  let prefix = ap.identify p.account
-  var binding = buffer 64 byte
-  for b in "garden.ap.resumption.v1" { push binding b }
-  for b in p.account { push binding b }
-  var generation = arr 8 byte
-  quic.crypto.putbe generation (u64 version)
-  for b in generation { push binding b }
-  let scope = quic.crypto.hmac p.seed binding
-  let status, conn, stream = quic.connectopen q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize] scope prefix
-  if status != quic.Ok || epoch != version then return
-  let _ = try conn
-  var s = try stream
-  var r = ap.Reader { }
-  var state = ap.Session { root = t.root, room = ap.topic t.root }
-  let nonce = ap.challenge r s
-  if nonce.len != 32 || epoch != version then return
-  var request = buffer 106 byte
-  for b in ap.proof p.name[0..p.namesize] p.account p.seed ap.RelayLogin nonce { push request b }
-  for b in ap.header ap.JOIN 32 { push request b }
-  for b in state.room { push request b }
-  if !writecurrent s request version r.deadline then return
-  if ap.welcome r s state != ap.Admitted || epoch != version then return
+  var p = profile
+  var state = std.ap.Session { root = t.root, room = std.ap.topic t.root, token = p.token }
+  let conn, stream = openrelay p q state.room earlyjoin
+  if let connected = conn then {
+    var c = connected
+    if let opened = stream then {
+      var s = opened
+      var r = std.ap.Reader { deadline = monotime () + 10sec }
+      conversation t p s r state source version earlyjoin joined retrycold
+      if r.malformed && version == epoch then std.quic.closewitherror c 1
+    }
+  }
+}
+
+fn conversation t ref Transfer, p ref Profile, s ref std.quic.Stream, r ref std.ap.Reader, state ref std.ap.Session, source ref Source, version int, earlyjoin bool, joined ref bool, retrycold ref bool = {
+  use std.ap std.quic
+  if epoch != version then return
+  if ap.equal p.token (arr 32 byte) then {
+    if p.email.len == 0 then return
+    let nonce = ap.emailchallenge r s p.email
+    if nonce.len != 32 || epoch != version then return
+    let request = ap.proof p.name[0..p.namesize] p.email p.seed ap.EmailLogin nonce
+    if !writecurrent s request version r.deadline || ap.signedin r s state != ap.Admitted || epoch != version || !ap.equal state.account p.account then return
+    active.token = state.token
+    if ap.equal p.scope (arr 32 byte) then active.scope = quic.crypto.hmac p.seed state.token
+  } else {
+    let n, op = ap.prefix r s
+    if epoch != version then return
+    if n == 1 && op == ap.DENIED then {
+      active.token = arr 32 byte
+      retrycold = true
+      return
+    }
+    if n != 17 || op != ap.RESUMED then {
+      if n != 0 then r.malformed = true
+      return
+    }
+    if !ap.take r s state.id then return
+    if ap.equal state.id (arr 16 byte) then {
+      r.malformed = true
+      return
+    }
+  }
+  if ap.equal p.token (arr 32 byte) || !earlyjoin then {
+    var join = buffer 37 byte
+    for b in ap.header ap.JOIN 32 { push join b }
+    for b in state.room { push join b }
+    if !writecurrent s join version r.deadline then return
+  }
   if !ap.snapshot r s state || epoch != version then return
+  active.token = state.token
   if t.mode == PUBLISH && !notify source READY t.attempt then return
   joined = true
   print "Garden AP joined\n"
   if t.mode == FETCH then {
     let empty = arr 16 byte
-    if !ap.transmit state s empty "?2" then return
+    if !transmit state s version empty "?2" then return
   }
+  var pending = PendingRecord { }
   while epoch == version {
-    let local = incoming source false
+    if pending.seq != 0 && monotime () >= pending.deadline then return
+    var local = copy ""
+    if pending.seq == 0 then local = incoming source false
     if source.closed then return
     if local.len > 0 then {
       if choose t source local then return
-      if !outbound t state s local then return
+      if !outbound t state s version local pending then return
     }
     if r.begin == r.end then {
       let piece = if local.len == 0 then quic.waitread s else quic.read s
@@ -391,8 +506,27 @@ fn session t ref Transfer, p Profile, q ref std.quic.Service, source ref Source,
     }
     if r.begin != r.end && epoch == version then {
       r.deadline = monotime () + 10sec
-      var frame = ap.readframe r s
-      if epoch != version || frame.len == 0 || !network t state s source frame then return
+      let n, op = ap.prefix r s
+      if n == 0 || epoch != version then return
+      if op == ap.MESSAGE then {
+        var body = arr 4096 byte
+        let message = ap.readmessage state r s n { pos bytes =>
+          if epoch != version || pending.seq != 0 && monotime () >= pending.deadline then return false
+          if n <= 89 + 4096 then { for i in 0..bytes.len { body[pos + i] = bytes[i] } }
+          true
+        }
+        if let verified = message then {
+          if epoch != version then return
+          if n <= 89 + 4096 then {
+            var event = verified
+            event.data = copy body[0..n - 89]
+            if !delivered t state s version source event then return
+          }
+        } else return
+      } else {
+        var frame = ap.control r s n op
+        if epoch != version || frame.len == 0 || !network t state s version pending r frame then return
+      }
     }
   }
 }
@@ -511,7 +645,9 @@ fn main = {
     }
     let version = epoch
     var joined = false
-    session t active q source joined
+    var retrycold = false
+    session t active q source (!recover) joined retrycold
+    if retrycold then continue
     if source.closed then return
     if epoch != version then {
       failures = 0

@@ -238,6 +238,10 @@ fn fail s ref State, code int, frame int = {
   s.result = if s.hs.failedverify then Verify else Lost
 }
 
+-- APPLICATION_CLOSE omits the triggering transport frame type.
+const NO_TRIGGER int = -1
+
+fn applicationclose s ref State, code int = { if s.result == Ok then fail s code NO_TRIGGER }
 fn close s ref State = { if s.result == Ok || s.result == Again then fail s 0 0 }
 
 fn control s ref State, kind int, n int -> bool = {
@@ -576,9 +580,9 @@ fn drive s ref State, now int -> arr byte = {
     let space = if s.hs.verified then 2 else if s.hs.hsready then 1 else 0
     var b = arr 18 byte
     var p = 0
-    packet.put b p 28
+    packet.put b p (if s.closeframe < 0 then 29 else 28)
     packet.put b p s.closecode
-    packet.put b p s.closeframe
+    if s.closeframe >= 0 then packet.put b p s.closeframe
     packet.put b p 0
     return seal s space s.loss.spaces[space].next b[0..p] false
   }

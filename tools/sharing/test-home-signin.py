@@ -205,6 +205,37 @@ def run(host, native):
         label("bob")
         local()
         print("Second account admitted after reconnect in the same Home", flush=True)
+        # Warm this profile, then sign out while its next connection waits for TLS.
+        pong.src(name, "publish", root)
+        routes = private / "routes"
+        deadline = time.monotonic() + 12
+        while not any(line.startswith("bob ") for line in routes.read_text().splitlines()):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Bob did not join before the sign-out test")
+            time.sleep(.03)
+        previous = routes.read_bytes()
+        click("bob")
+        gate = private / "hold-handshake"
+        gate.touch()
+        pong.src(name, "publish", root)
+        deadline = time.monotonic() + 12
+        while not (private / "hold-handshake.seen").exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("warm handshake did not reach the fixture")
+            time.sleep(.03)
+        click("Sign out")
+        label("Sign in")
+        gate.unlink()
+        deadline = time.monotonic() + 10
+        while not (private / "hold-handshake.closed").exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("old-account handshake did not retire")
+            time.sleep(.03)
+        assert routes.read_bytes() == previous, "old account joined after sign-out"
+        print("Sign-out retired a pending warm reconnect without publishing presence", flush=True)
+        form("bob")
+        key(28)
+        label("bob")
         saved_unlock = unlock.read_bytes()
         replacement = secrets.token_bytes(32)
         halt()

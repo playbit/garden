@@ -25,7 +25,8 @@ enum quic_op {
     QUIC_FIN,
     QUIC_RESET,
     QUIC_WAIT_READ, /* READ with a 200 ms deadline for checking other local work */
-    QUIC_CONNECT_OPEN
+    QUIC_CONNECT_OPEN,
+    QUIC_CLOSE /* connection: little-endian u64 application error code, less than 2^62 */
 };
 
 enum quic_status {

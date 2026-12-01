@@ -108,7 +108,7 @@ def run(host, private, evidence):
         args = ["node", repo / "host/macos/profile.mjs", build / (name + ".account"),
                 host, rport + "," + port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
-            args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed")]
+            args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]
         subprocess.run(args, check=True, timeout=15)
         adapter.wait_log(name, b"Garden AP profile unlocked")
 

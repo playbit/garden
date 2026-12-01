@@ -11,29 +11,36 @@ fn prove service std.quic.Service, p Profile, key arr 16 byte, email arr byte, s
   var q = service
   var answer = Candidate { serial = serial, status = std.account.OFFLINE }
   if p.casize != 0 && !ap.equal p.ip (arr 4 byte) then {
-    let _, conn = std.quic.connect q p.ip p.port p.name[0..p.namesize] "garden-ap/1" p.ca[0..p.casize]
+    let _, conn = std.quic.connect q p.ip p.port p.name[0..p.namesize] ap.ALPN p.ca[0..p.casize]
     if let accepted = conn then {
       var connection = accepted
-      let _, stream = std.quic.open connection
+      let _, stream = std.quic.firststream connection
       if let ready = stream then {
         var s = ready
-        var reader = ap.Reader { }
+        var reader = ap.Reader { deadline = monotime () + 10sec }
         var session = ap.Session { }
-        let admission = ap.loginemail reader s p.name[0..p.namesize] email key session
-        if admission == ap.Refused then answer.status = std.account.REFUSED
-        if admission == ap.Admitted then {
-          let identity = ap.readframe reader s
-          if identity.len >= 18 && identity.len <= 271 && identity[0] == ap.IDENTITY then {
-            answer.profile = p
-            answer.profile.seed = key
-            answer.profile.enrolled = true
-            trim answer.profile.display
-            for i in 0..16 { answer.profile.account[i] = identity[i + 1] }
-            for b in identity[17..identity.len] { push answer.profile.display b }
-            answer.peer = session.id
-            answer.status = std.account.OFFER
+        let nonce = ap.emailchallenge reader s email
+        if nonce.len == 32 then {
+          let proof = ap.proof p.name[0..p.namesize] email key ap.EmailLogin nonce
+          if ap.writebytes s proof then {
+            let admission = ap.signedin reader s session
+            if admission == ap.Refused then answer.status = std.account.REFUSED
+            if admission == ap.Admitted then {
+              answer.profile = p
+              answer.profile.seed = key
+              answer.profile.enrolled = true
+              answer.profile.account = session.account
+              answer.profile.display = session.display
+              answer.profile.token = session.token
+              answer.profile.scope = std.quic.crypto.hmac key session.token
+              trim answer.profile.email
+              for b in email { push answer.profile.email b }
+              answer.peer = session.id
+              answer.status = std.account.OFFER
+            }
           }
         }
+        if reader.malformed then std.quic.closewitherror connection 1
       }
     }
   }
@@ -41,18 +48,20 @@ fn prove service std.quic.Service, p Profile, key arr 16 byte, email arr byte, s
   0
 }
 
--- Bind the salt to the fresh WELCOME and plaintext. Distinct plaintexts
--- get distinct keys even if a relay repeats a peer ID.
-fn save candidate ref Candidate = {
+-- Use the SignedIn peer ID or 16 bytes of the CLI enrollment salt.
+-- Including the plaintext keeps distinct records under distinct keys.
+fn save p ref Profile, nonce str = {
   use std.ap.crypto
-  let p = candidate.profile
-  var body = buffer 302 byte
+  assert nonce.len == 16
+  var body = buffer 557 byte
   for b in p.account { push body b }
   for b in p.seed { push body b }
   for b in p.display { push body b }
-  var material = buffer 352 byte
+  push body 0
+  for b in p.email { push body b }
+  var material = buffer 610 byte
   for b in "garden.ap.profile.salt.v1" { push material b }
-  for b in candidate.peer { push material b }
+  for b in nonce { push material b }
   for b in body { push material b }
   let salt = std.quic.crypto.hmac p.unlock material
   let secret = std.quic.crypto.hmac p.unlock salt
@@ -95,10 +104,13 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
             }
           } else if op == account.CONFIRM && generation == serial && pending && candidate.status == account.OFFER then {
             pending = false
-            save candidate
+            save candidate.profile candidate.peer
             active.account = candidate.profile.account
             active.seed = candidate.profile.seed
             active.display = candidate.profile.display
+            active.email = candidate.profile.email
+            active.token = candidate.profile.token
+            active.scope = candidate.profile.scope
             active.enrolled = true
             candidate = Candidate { }
             accountchanged ()
@@ -115,6 +127,9 @@ fn serve q std.quic.Service, rx rchan arr byte, tx wchan arr byte, wake wchan ar
               active.seed = arr 16 byte
               active.account = arr 16 byte
               trim active.display
+              trim active.email
+              active.token = arr 32 byte
+              active.scope = arr 32 byte
               active.enrolled = false
               accountchanged ()
               let _ = send tx (account.packet account.STATUS generation "")

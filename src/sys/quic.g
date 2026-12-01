@@ -297,13 +297,21 @@ fn open c int, op std.quic.Op -> std.quic.Status, int = {
 
 fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Event -> bool = {
   use std.quic
-  if e.size != 8 then return false
+  if e.size < 8 then return false
   if let h = decode quic.Header e.body[0..8] then {
-    if h.op != quic.Open && h.op != quic.Accept then return false
+    if h.op == quic.Close then {
+      if e.size == 16 && h.status == quic.Ok then {
+        let code = load u64 e.body 8
+        if code < 0x4000000000000000 then {
+          quic.transport.applicationclose states[c] (int code)
+          return false
+        }
+      }
+    } else if e.size != 8 || h.op != quic.Open && h.op != quic.Accept then return false
     if let out = connections[c].reply then {
       var status = quic.Invalid
       var s = -1
-      if h.status == quic.Ok then {
+      if h.status == quic.Ok && h.op != quic.Close then {
         let result, id = open c h.op
         status = result
         s = id

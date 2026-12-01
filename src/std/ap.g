@@ -1,22 +1,23 @@
--- The Garden access point protocol. These functions encode and read garden-ap/1
--- frames on an authenticated QUIC stream. The system client lives in sys.ap.
+-- Relay v2 control frames and the shared blob v1 framing primitives.
+const ALPN str = "garden-ap/2"
 
--- garden-ap/1, one framed conversation per authenticated stream.
--- Keep unread bytes across calls because one QUIC read may span frames.
 const IDENTIFY byte = 1
-
+const WELCOME byte = 4
+const SIGNIN byte = 1
 const CHALLENGE byte = 2
 const PROOF byte = 3
-const WELCOME byte = 4
-const EMAIL byte = 5
-const IDENTITY byte = 6
+const SIGNEDIN byte = 4
+const RESUME byte = 5
+const RESUMED byte = 6
 const DENIED byte = 7
+const TOKEN byte = 8
 const JOIN byte = 16
-const SNAPSHOT byte = 17
-const PRESENT byte = 18
-const GONE byte = 19
+const JOINED byte = 17
+const PRESENCE byte = 18
+const LEAVE byte = 20
+const LEFT byte = 21
 const SEND byte = 32
-const DELIVERY byte = 33
+const MESSAGE byte = 33
 const ACCEPTED byte = 34
 const UNAVAILABLE byte = 35
 
@@ -112,7 +113,7 @@ fn topic root str -> arr 32 byte = {
 
 fn key root str, sender str -> crypto.Keys = {
   assert root.len == 32 && sender.len == 16
-  let prk = quic.crypto.hmac "garden.ap.source.key.v1" root
+  let prk = quic.crypto.hmac "garden.ap.source.key.v2" root
   var info = buffer 17 byte
   for b in sender { push info b }
   push info 1
@@ -120,10 +121,10 @@ fn key root str, sender str -> crypto.Keys = {
   crypto.Keys { crypto.schedule secret }
 }
 
-fn aad room str, sender str, dest str, seq u64 -> buffer 94 byte = {
+fn aad room str, sender str, dest str, seq u64, total int -> buffer 98 byte = {
   assert room.len == 32 && sender.len == 16 && dest.len == 16
-  var data = buffer 94 byte
-  for b in "garden.ap.envelope.v1" { push data b }
+  var data = buffer 98 byte
+  for b in "garden.ap.envelope.v2" { push data b }
   push data 0
   for b in room { push data b }
   for b in sender { push data b }
@@ -131,6 +132,7 @@ fn aad room str, sender str, dest str, seq u64 -> buffer 94 byte = {
   var counter = arr 8 byte
   quic.crypto.putbe counter seq
   for b in counter { push data b }
+  for i in 0..4 { push data (byte (u32 total >> u32 (8 * (3 - i)) & 255)) }
   data
 }
 
@@ -140,10 +142,13 @@ fn equal a str, b str -> bool = {
   true
 }
 
-type Member = rec peer arr 16 byte, seq u64
+type Member = rec peer arr 16 byte, account arr 16 byte, seq u64
 
 type Session = rec
   id arr 16 byte,
+  account arr 16 byte,
+  token arr 32 byte,
+  display buffer 254 byte,
   root arr 32 byte,
   room arr 32 byte,
   seq u64,
@@ -160,7 +165,7 @@ fn challenge r ref Reader, s ref quic.Stream -> arr byte = {
   copy frame[1..33]
 }
 
-type Login = enum u32 RelayLogin#0 | EmailLogin#1 | BlobLogin#2
+type Login = enum u32 EmailLogin#1 | BlobLogin#2
 
 -- The caller can check that it still owns the account after reading the
 -- challenge and before offering this signed request to the transport.
@@ -168,8 +173,7 @@ fn proof name str, identity str, seed str, login Login, nonce str -> buffer 69 b
   assert nonce.len == 32
   var message = buffer 576 byte
   let domain = match login {
-    RelayLogin => "garden.ap.login.v1\0"
-    EmailLogin => "garden.ap.email.v1\0"
+    EmailLogin => "garden.ap.email.v2\0"
     BlobLogin => "garden.blob.login.v1\0"
   }
   for b in domain { push message b }
@@ -194,26 +198,101 @@ fn welcome r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
   Admitted
 }
 
-fn loginemail r ref Reader, s ref quic.Stream, name str, email str, seed str, state ref Session -> Admission = {
-  if !writeframe s EMAIL email then return Unreachable
-  let nonce = challenge r s
-  if nonce.len == 32 then {
-    let request = proof name email seed EmailLogin nonce
-    if writebytes s request then return welcome r s state
+-- A relay control body is bounded by its opcode before reading any bytes.
+fn prefix r ref Reader, s ref quic.Stream -> int, byte = {
+  var h = arr 5 byte
+  if !take r s h[0..4] then return 0, 0
+  var length = 0
+  for b in h[0..4] { length = 256 * length + int b }
+  if length == 0 then {
+    r.malformed = true
+    return 0, 0
   }
-  Unreachable
+  if !take r s h[4..5] then return 0, 0
+  length, h[4]
+}
+
+fn control r ref Reader, s ref quic.Stream, size int, op byte -> arr byte = {
+  let ok = (op == CHALLENGE || op == TOKEN || op == LEFT) && size == 33 || op == RESUMED && size == 17 || op == SIGNEDIN && size >= 66 && size <= 319 || op == DENIED && size == 1 || op == JOINED && size >= 33 && size <= 1056 && size % 33 == 0 || op == PRESENCE && size == 66 || (op == ACCEPTED || op == UNAVAILABLE) && size == 9
+  if !ok then {
+    r.malformed = true
+    return copy ""
+  }
+  var f = arr 1056 byte
+  f[0] = op
+  if !take r s f[1..size] then return copy ""
+  copy f[0..size]
+}
+
+fn signedin r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
+  let n, op = prefix r s
+  if op == DENIED && n == 1 then return Refused
+  if op != SIGNEDIN then {
+    if n > 0 then r.malformed = true
+    return Unreachable
+  }
+  let f = control r s n op
+  if f.len == 0 then return Unreachable
+  if equal f[17..33] (arr 16 byte) then {
+    r.malformed = true
+    return Unreachable
+  }
+  var pos = 65
+  while pos < n {
+    let cp, width = text.codepoint f pos
+    if cp < 32 || cp >= 127 && cp <= 159 || cp == 0xffffffff then {
+      r.malformed = true
+      return Unreachable
+    }
+    pos = pos + width
+  }
+  for i in 0..16 {
+    state.account[i] = f[1 + i]
+    state.id[i] = f[17 + i]
+  }
+  for i in 0..32 { state.token[i] = f[33 + i] }
+  for b in f[65..n] { push state.display b }
+  Admitted
+}
+
+fn emailchallenge r ref Reader, s ref quic.Stream, email str -> arr byte = {
+  if !writeframe s SIGNIN email then return copy ""
+  let n, op = prefix r s
+  if n != 33 || op != CHALLENGE then {
+    if n > 0 then r.malformed = true
+    return copy ""
+  }
+  var nonce = arr 32 byte
+  if !take r s nonce then return copy ""
+  copy nonce[0..32]
 }
 
 fn snapshot r ref Reader, s ref quic.Stream, state ref Session -> bool = {
   r.deadline = monotime () + 10sec
-  let snap = readframe r s
-  if snap.len == 0 || snap[0] != SNAPSHOT || (snap.len - 1) % 32 != 0 || snap.len > 993 then return false
-  for i in 0..(snap.len - 1) / 32 {
-    let off = 1 + 32 * i
-    if !present state snap[off..off + 16] then return false
+  loop {
+    let n, op = prefix r s
+    if n == 0 then return false
+    let f = control r s n op
+    if f.len == 0 then return false
+    if op == TOKEN then {
+      for i in 0..32 { state.token[i] = f[i + 1] }
+      continue
+    }
+    if op != JOINED || !equal state.room f[1..33] then {
+      r.malformed = true
+      return false
+    }
+    for i in 0..(n - 33) / 33 {
+      let off = 33 + 33 * i
+      if f[off + 32] != 1 || !present state f[off..off + 32] then {
+        r.malformed = true
+        return false
+      }
+    }
+    r.deadline = 0
+    return true
   }
-  r.deadline = 0
-  true
+  false
 }
 
 fn locate state ref Session, id str -> int = {
@@ -221,45 +300,107 @@ fn locate state ref Session, id str -> int = {
   -1
 }
 
-fn present state ref Session, id str -> bool = {
+fn present state ref Session, record str -> bool = {
+  let id = record[0..16]
   let zero = arr 16 byte
   let slot = locate state zero
   if slot < 0 || equal id zero || equal id state.id || locate state id >= 0 then return false
-  for i in 0..16 { state.peers[slot].peer[i] = id[i] }
+  for i in 0..16 {
+    state.peers[slot].peer[i] = id[i]
+    state.peers[slot].account[i] = record[16 + i]
+  }
   state.peers[slot].seq = 0
   true
 }
 
-fn transmit state ref Session, s ref quic.Stream, dest str, data str -> bool = {
-  if dest.len != 16 || data.len > 16384 || state.seq == 0xffffffffffffffff then return false
+-- The producer fills aligned chunks. A short final chunk is padded only by
+-- GHASH. One nonce, length block and tag cover the entire message.
+fn sendstream state ref Session, dest str, size int, write (fn str -> bool), fill (fn int, view byte -> bool) -> bool = {
+  if dest.len != 16 || size < 0 || size > 4294967206 || state.seq == 0xffffffffffffffff then return false
   state.seq = state.seq + 1
-  var frame = arr 16424 byte
-  for i in 0..16 { frame[i] = dest[i] }
-  quic.crypto.putbe frame[16..24] state.seq
-  for i in 0..data.len { frame[24 + i] = data[i] }
+  var seq = arr 8 byte
+  quic.crypto.putbe seq state.seq
+  var head = buffer 61 byte
+  for b in header SEND (size + 72) { push head b }
+  for b in state.room { push head b }
+  for b in dest { push head b }
+  for b in seq { push head b }
   var keys = key state.root state.id
-  let auth = aad state.room state.id dest state.seq
-  let end = 40 + data.len
-  if !crypto.seal keys state.seq auth frame[24..end] then return false
-  writeframe s SEND frame[0..end]
+  let auth = aad state.room state.id dest state.seq size
+  var gcm = crypto.start keys auth
+  var chunk = arr 2048 byte
+  if size <= 1971 then {
+    var packet = buffer 2048 byte
+    for b in head { push packet b }
+    if !fill 0 chunk[0..size] then return false
+    crypto.update gcm keys state.seq 0 chunk[0..size] false
+    for b in chunk[0..size] { push packet b }
+    for b in crypto.finish gcm keys state.seq auth.len size { push packet b }
+    return write packet
+  }
+  if !write head then return false
+  var pos = 0
+  while pos < size {
+    let n = if size - pos < 2048 then size - pos else 2048
+    if !fill pos chunk[0..n] then return false
+    crypto.update gcm keys state.seq pos chunk[0..n] false
+    if !write chunk[0..n] then return false
+    pos = pos + n
+  }
+  write (crypto.finish gcm keys state.seq auth.len size)
 }
 
 type Delivery = rec sender arr 16 byte, direct bool, data arr byte
 
-fn delivery state ref Session, frame view byte -> opt Delivery = {
-  if frame.len < 57 || frame.len > 16441 || frame[0] != DELIVERY then return None
-  let zero = arr 16 byte
-  let sender = frame[1..17]
-  let dest = frame[17..33]
+-- Stage is private to the caller until this function returns Some. A caller
+-- can write each piece to an unpublished record and discard it on failure.
+fn readmessage state ref Session, r ref Reader, s ref quic.Stream, n int, stage (fn int, str -> bool) -> opt Delivery = {
+  if n < 89 then {
+    r.malformed = true
+    return None
+  }
+  var fields = arr 72 byte
+  if !take r s fields then return None
+  if !equal state.room fields[0..32] then {
+    r.malformed = true
+    return None
+  }
+  let sender = fields[32..48]
+  let dest = fields[48..64]
   let direct = equal dest state.id
-  if equal sender zero || !direct && !equal dest zero then return None
-  let n = locate state sender
-  if n < 0 then return None
-  let seq = quic.crypto.paddedword frame 33
-  if seq <= state.peers[n].seq then return None
+  if equal sender (arr 16 byte) || !direct && !equal dest (arr 16 byte) then {
+    r.malformed = true
+    return None
+  }
+  let slot = locate state sender
+  let seq = quic.crypto.paddedword fields 64
+  if slot < 0 || seq <= state.peers[slot].seq then {
+    r.malformed = true
+    return None
+  }
+  let size = n - 89
   var keys = key state.root sender
-  let auth = aad state.room sender dest seq
-  if !crypto.open keys seq auth frame[41..frame.len] then return None
-  state.peers[n].seq = seq
-  Some Delivery { state.peers[n].peer, direct, copy frame[41..frame.len - 16] }
+  let auth = aad state.room sender dest seq size
+  var gcm = crypto.start keys auth
+  var pos = 0
+  var chunk = arr 2048 byte
+  while pos < size {
+    let sizehere = if size - pos < 2048 then size - pos else 2048
+    r.deadline = monotime () + 10sec
+    if !take r s chunk[0..sizehere] then return None
+    crypto.update gcm keys seq pos chunk[0..sizehere] true
+    if !stage pos chunk[0..sizehere] then return None
+    pos = pos + sizehere
+  }
+  var tag = arr 16 byte
+  if !take r s tag then return None
+  let expected = crypto.finish gcm keys seq auth.len size
+  var diff = byte 0
+  for i in 0..16 { diff = diff | tag[i] ^ expected[i] }
+  if diff != 0 then {
+    r.malformed = true
+    return None
+  }
+  state.peers[slot].seq = seq
+  Some Delivery { sender = state.peers[slot].peer, direct = direct }
 }

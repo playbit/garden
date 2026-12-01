@@ -1,5 +1,5 @@
-// Independent Node implementation of the public AP v1 examples.
-// Run from ap: node testdata/vectors.mjs > testdata/v1.json
+// Independent Node implementation of the public AP v2 examples.
+// Run from ap: node testdata/vectors.mjs > testdata/v2.json
 import { createHash, createPrivateKey, createPublicKey, hkdfSync, sign, createCipheriv } from "node:crypto";
 const hex = bytes => Buffer.from(bytes).toString("hex");
 const buf = (...parts) => Buffer.concat(parts.map(p => Buffer.from(p)));
@@ -17,22 +17,32 @@ function accountKey(seed) {
   return createPrivateKey({key:buf(Buffer.from("302e020100300506032b657004220420","hex"),raw),type:"pkcs8",format:"der"});
 }
 const publicKey = seed => hex(createPublicKey(accountKey(seed)).export({type:"spki",format:"der"}).subarray(-32));
-const login=buf("garden.ap.login.v1\0localhost\0",a,nonce);
+const email="alice@example.invalid", token=bytes(32,160);
+const login=buf("garden.ap.email.v2\0localhost\0",email,[0],nonce);
 const topic=createHash("sha256").update(buf("garden.ap.source.topic.v1\0",root)).digest();
-const msgKey=key(root,"garden.ap.source.key.v1",alice);
+const msgKey=key(root,"garden.ap.source.key.v2",alice);
 function message(destination,n,plain) {
   const seq=Buffer.alloc(8); seq.writeBigUInt64BE(BigInt(n));
-  const ad=buf("garden.ap.envelope.v1\0",topic,alice,destination,seq);
+  const size=Buffer.alloc(4); size.writeUInt32BE(Buffer.byteLength(plain));
+  const ad=buf("garden.ap.envelope.v2\0",topic,alice,destination,seq,size);
   const cipher=createCipheriv("aes-256-gcm",msgKey,buf(Buffer.alloc(4),seq));
   cipher.setAAD(ad);
   const sealed=buf(cipher.update(plain),cipher.final(),cipher.getAuthTag());
-  return {plaintext:plain,ad:hex(ad),send:frame(0x20,destination,seq,sealed),
-    delivery:frame(0x21,alice,destination,seq,sealed),accepted:frame(0x22,seq)};
+  return {plaintext:plain,ad:hex(ad),send:frame(0x20,topic,destination,seq,sealed),
+    message:frame(0x21,topic,alice,destination,seq,sealed),accepted:frame(0x22,seq)};
 }
+// Digest a large binary example so the committed vector stays small.
+const size = 2*1024*1024+17;
+const largePlain = Buffer.alloc(size);
+for (let i=0; i<size; i++) largePlain[i]=i%251;
+const largeSend = Buffer.from(message(bob,1,largePlain).send,"hex");
+const digest = data => createHash("sha256").update(data).digest("hex");
 console.log(JSON.stringify({account:hex(a),other_account:hex(b),seed:hex(seed),other_seed:hex(bytes(16,32)),public_key:publicKey(seed),
   other_public_key:publicKey(bytes(16,32)),root:hex(root),topic:hex(topic),message_key:hex(msgKey),
   sender:hex(alice),recipient:hex(bob),login:hex(login),
-  identify:frame(1,a),challenge:frame(2,nonce),proof:frame(3,sign(null,login,accountKey(seed))),
-  welcome:frame(4,alice),join:frame(0x10,topic),snapshot:frame(0x11,bob,b),
-  present:frame(0x12,alice,a),gone:frame(0x13,alice),leave:frame(0x14),left:frame(0x15),
+  signIn:frame(1,email),challenge:frame(2,nonce),proof:frame(3,sign(null,login,accountKey(seed))),
+  signedIn:frame(4,a,alice,token,email),resume:frame(5,token),resumed:frame(6,bob),denied:frame(7),token:frame(8,token),join:frame(0x10,topic),joined:frame(0x11,topic,bob,b,[1]),
+  present:frame(0x12,topic,alice,a,[1]),absent:frame(0x12,topic,alice,a,[0]),leave:frame(0x14,topic),left:frame(0x15,topic),
+  large:{size,send_sha256:digest(largeSend),plaintext_sha256:digest(largePlain)},
+  emptyJoined:frame(0x11,topic),unavailable:frame(0x23,[0,0,0,0,0,0,0,3]),
   broadcast:message(Buffer.alloc(16),1,"any holder?"),direct:message(bob,2,"sample pack")},null,2));

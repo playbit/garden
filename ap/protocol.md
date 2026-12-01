@@ -1,203 +1,263 @@
-# Garden AP wire protocol 1
+# Garden AP wire protocol
 
-Negotiate exactly `garden-ap/1` over server-authenticated QUIC with TLS 1.3.
-Use a configured lowercase ASCII DNS name, verify its certificate and send
-that name in SNI. The server accepts its configured name only. A new
-incompatible protocol selects a new ALPN, independently of Garden images,
-Pong records and Playbit AP versions. Client bidirectional stream 0 carries the entire session. Its framed
-Identify can travel in QUIC 0-RTT on reconnect. All other client frames
-require a verified handshake. Additional streams and datagrams are unused.
+Garden uses separate QUIC listeners for source sharing and retained blobs.
+Each listener negotiates its protocol by exact ALPN.
 
-Every frame is a four-byte unsigned big-endian length, then one opcode byte
-and its body. Length includes the opcode. Admit 1 through 16,441 bytes before
-allocating. All integers are big-endian, fields below are raw bytes in order,
-and an opcode admits only the stated lengths and state. A parser must handle
-fragmented and coalesced frames. Malformed frames, unexpected operations,
-stream end, reset and connection loss end the session. There is one topic per
-connection at a time. Use Leave to switch or another connection for parallel
-subscriptions.
+## Relay, `garden-ap/2`
 
-| Operation | Direction | Body |
+Use server-authenticated QUIC v1 with TLS 1.3. The client sends the configured
+lowercase ASCII DNS name in SNI and verifies its certificate. The relay
+accepts its configured name. Client bidirectional stream 0 carries the session.
+A connection has one active topic. Parallel subscriptions use separate connections.
+
+### Frames
+
+A four-byte unsigned big-endian length counts the opcode byte and its body.
+Integers below are unsigned big-endian. Numbers in parentheses are byte
+widths. Parse fragmented and coalesced frames. Check the opcode, state and
+opcode-specific length before allocating. A malformed frame, unexpected
+operation or topic mismatch closes the connection with application code 1.
+
+| Opcode | Direction | Operation and body, in wire order |
 | --- | --- | --- |
-| `0x01` Identify | C → AP | account ID (16) |
-| `0x02` Challenge | AP → C | random nonce (32) |
-| `0x03` Proof | C → AP | Ed25519 signature (64) |
-| `0x04` Welcome | AP → C | fresh random nonzero peer ID (16) |
-| `0x05` IdentifyEmail | C → AP | normalized email (1–254) |
-| `0x06` Identity | AP → C | canonical account ID (16), display label (1–254) |
-| `0x07` Denied | AP → C | empty |
-| `0x10` Join | C → AP | topic (32) |
-| `0x11` Snapshot | AP → C | zero or more (peer ID 16, account ID 16) pairs |
-| `0x12` Present | AP → C | peer ID (16), account ID (16) |
-| `0x13` Gone | AP → C | peer ID (16) |
-| `0x14` Leave | C → AP | empty |
-| `0x15` Left | AP → C | empty |
-| `0x20` Send | C → AP | destination (16), sequence (8), ciphertext and tag (16 to 16,400) |
-| `0x21` Delivery | AP → C | authenticated sender peer ID (16), followed by the complete Send body |
-| `0x22` Accepted | AP → C | sequence (8) |
-| `0x23` Unavailable | AP → C | sequence (8) |
+| 0x01 | C → AP | SignIn(email 1–254) |
+| 0x02 | AP → C | Challenge(nonce 32) |
+| 0x03 | C → AP | Proof(Ed25519 signature 64) |
+| 0x04 | AP → C | SignedIn(account ID 16, peer ID 16, token 32, display label 1–254) |
+| 0x05 | C → AP | Resume(token 32) |
+| 0x06 | AP → C | Resumed(peer ID 16) |
+| 0x07 | AP → C | Denied() |
+| 0x08 | AP → C | Token(token 32), after a fresh account check |
+| 0x10 | C → AP | Join(topic 32) |
+| 0x11 | AP → C | Joined(topic 32, zero or more member records) |
+| 0x12 | AP → C | Presence(topic 32, one member record) |
+| 0x14 | C → AP | Leave(topic 32) |
+| 0x15 | AP → C | Left(topic 32) |
+| 0x20 | C → AP | Send(topic 32, destination 16, sequence 8, ciphertext, GCM tag 16) |
+| 0x21 | AP → C | Message(topic 32, sender peer ID 16, destination 16, sequence 8, ciphertext, GCM tag 16) |
+| 0x22 | AP → C | Accepted(sequence 8) |
+| 0x23 | AP → C | Unavailable(sequence 8) |
 
-## Authentication
+### Email sign-in
 
-The client sends Identify first. Every well-formed ID gets the same 32-byte
-challenge shape. The AP holds it on that connection for one proof. Sign the
-exact concatenation below. Quoted labels are ASCII, and `00` is one zero byte.
+On a verified handshake, send the Playbit email as UTF-8, folding ASCII A–Z
+to a–z. Every well-formed email gets the same Challenge shape. Generate a
+fresh random nonce, bound to one proof on this connection. The client signs
+the following bytes with its Playbit account signing key. Labels are ASCII,
+and `00` is one zero byte.
 
 ```text
-"garden.ap.login.v1" || 00 || verified DNS name || 00 || account ID || nonce
+"garden.ap.email.v2" || 00 || verified DNS name || 00 || normalized email || 00 || nonce
 ```
 
-The client derives the 32-byte Ed25519 seed using HKDF-SHA256 with the raw
-16-byte Playbit account secret as input, salt `app.playbit.account-key.v1`
-and info `app.playbit.account.signing.v1` (both ASCII without terminator).
-Verify under the active account key. Reject wrong, inactive or absent keys
-with the same application close 2. One authentication attempt, with a
-10-second deadline including stream opening, consumes the challenge. Welcome
-binds the account to this peer for this connection. Reconnecting always
-requires a fresh challenge. The AP closes the connection with code 5 if admission expires or is revoked.
-The client retains its own account key.
+Derive the 32-byte Ed25519 seed with HKDF-SHA256 from the raw 16-byte
+Playbit account secret, salt `app.playbit.account-key.v1` and info
+`app.playbit.account.signing.v1`. Both labels are ASCII without terminators.
+Apply the [account authority checks](#sign-in-from-home). Allow one
+admission attempt within ten seconds of connection arrival. On success,
+SignedIn gives Home the canonical account ID, display label, a fresh random
+nonzero peer ID and a resume token. Only a complete success reply confirms
+the identity. Unknown email, bad proof and failed account checks yield the
+same terminal Denied reply. Wait for SignedIn before joining.
 
-### Reconnecting to a shared topic
+Both guest providers expose the same connection and stream operations to
+the AP cell. Neither exposes a TLS exporter. A server Challenge supplies
+freshness using that existing interface.
+[C caller ABI](../cell/quic.h) · [G caller bindings](../src/std/quic.g) ·
+[C provider](../apps/quic.c) · [G provider](../src/sys/quic.g)
 
-Home remembers the signed-in account locally. To resume publishing or
-fetching, Garden uses its canonical account ID and the topic it wishes to
-join. A cached early-data ticket lets the first flight carry the framed
-Identify (21 bytes, including its length prefix).
+### Token lifetime and reconnect
+
+A token is 32 cryptographically random bytes. Treat it as a bearer credential.
+Scope cached tokens and QUIC tickets to the AP identity, trust anchor, ALPN
+and local account. Signing out clears the client's resumption credentials.
+A token can expire, be evicted or become invalid when the AP restarts.
+
+The grant expires at the earlier of the account admission deadline or 60
+seconds from the start of the last successful account check. Resume never
+extends that deadline. A missing, expired or invalid token gets terminal
+Denied. For live sessions, recheck at 45 seconds from the start of the previous
+check. A fresh account check may renew a live session and issue a replacement
+Token. Earlier tokens retain their original expiry. Clients keep the most
+recent token for the account and AP. A revoked account,
+replaced key, expired grant or failed recheck closes affected sessions with
+code 5. After Denied, a client can try a fresh email proof.
+
+With a valid token and a TLS early-data ticket, the first flight can carry
+Resume and, optionally, one Join. The two framed requests together are 74
+bytes, within the providers' 256-byte prefix. These are the only permitted
+early operations, in that order. Stage the request privately. After the
+server verifies the client Finished, revalidate the token and its expiry,
+assign a fresh peer ID, send Resumed and process the staged Join exactly
+once on this connection. Early bytes alone cannot publish presence, consume
+a token, route a message or produce an authenticated reply. A replay that
+never finishes the handshake has no observable room effects.
 
 ```mermaid
 sequenceDiagram
-    participant G as Garden
-    participant R as Garden AP
-    participant D as Account authority
-    G->>R: ClientHello + 0-RTT Identify
-    R-->>G: Server handshake flight + fresh Challenge
-    G->>R: Finished, then Proof + Join in one stream write
-    R->>D: Read current public key and status
-    D-->>R: Account records
-    R-->>G: Welcome (new peer ID), then Snapshot
+    participant C as Garden
+    participant R as Relay
+    participant P as Other topic members
+    C->>R: ClientHello + early Resume and Join
+    R-->>C: Server handshake flight
+    C->>R: Finished
+    R-->>C: Resumed, Joined(topic, members)
+    R-->>P: Presence(topic, joining member)
 ```
 
-| Path | Client flights through the first Snapshot | Ideal client–AP round trips |
-| --- | --- | --- |
-| Early Identify accepted | ClientHello + Identify, then Finished + Proof/Join | 2 |
-| Cold connection or declined early data | Handshake, Identify, then Proof/Join | 3 |
-| Client that waits for Welcome before sending Join | Handshake, Identify, Proof, then Join | 4 |
+The token also works after a full handshake. The native G provider delivers
+the prefix in 1-RTT when early data is declined. The temporary C provider
+always sends the prefix after verification. Let the provider deliver the
+prefix once. On terminal Denied, discard the rejected token and sign in on
+a fresh connection. A successful reconnect always starts a new sequence and
+needs a fresh membership view. Any gap requires application reconciliation.
+[Provider behavior](../docs/quic.md#caller-contract) ·
+[QUIC early-data replay](https://www.rfc-editor.org/rfc/rfc9001.html#section-9.2)
 
-These counts assume a lossless path without a QUIC Retry or a new DNS lookup.
-The database read and endpoint processing add elapsed time within those
-flights. The AP also supports clients that send Join after receiving Welcome.
+### Topic membership
 
-Only the ID-form Identify is replay-safe. An early Identify elicits one
-fresh random challenge on that connection. The AP waits for the handshake
-before reading the proof or looking up an account. It verifies the signature
-and admits the account before processing the queued Join. A TLS ticket
-grants transport resumption alone. Each admission still receives a fresh
-peer ID, current revocation checks, and a new membership snapshot.
-After Welcome, Garden gives the Snapshot its own ten-second read deadline.
-IdentifyEmail uses a fresh, fully handshaken connection.
+A member record is exactly `peerID[16] || accountID[16] || state_u8`.
+State 1 means present and 0 means absent. Reject other values.
+Joined and Presence use the same record. Joined carries the topic once for
+its entire list. Its length is exactly `33 + 33 × memberCount`, including
+the opcode. An empty room returns Joined with just the topic.
 
-When the AP declines early data, Garden sends Identify on stream 0 after
-the handshake. This delivers one Identify to the application. Loss recovery
-uses QUIC stream offsets to suppress duplicates. The native provider's
-tickets live in bounded memory and are scoped to the server identity, trust
-anchor, protocol, and caller's account context. Restarting the provider
-starts with a cold connection. [QUIC early data](https://www.rfc-editor.org/rfc/rfc9001.html#section-4.6)
+Join is valid while outside a topic. In one ordered relay operation, capture
+the other current members and add the joining peer. Send Joined with those
+members, unordered, unique by peer ID and all present. Existing members
+receive Presence with the joining member's record. Two connections for one
+account have different peer IDs. Queue Joined before subsequent events for
+that subscriber. Introduce a sender via Joined or Presence before its first
+Message. Only members of this topic observe its presence changes.
 
-## Membership and routing
+Leave names the active topic. Remove the peer, publish its absent record to
+the remaining members, and send Left to the departing peer after its last
+frame for that membership. Disconnect also removes the peer. Wait for Left
+before joining again, even when rejoining the same topic. A room admits up to 32 peers, so Joined carries at most 31 other
+members. A full room closes with code 1. A relay at connection capacity
+closes with code 4.
 
-A Join atomically enqueues the joining peer's snapshot and adds its
-membership. The snapshot excludes self. Its entries are unordered and unique
-by peer. Every later presence change and delivery follows it in relay order.
-A peer sees Present before the first delivery from that identity. Two
-connections for one account have distinct IDs. Leave or disconnect removes
-the peer. Left acknowledges removal and delimits the old topic on the
-leaving stream. A full room or invalid request ends the session (close 1).
+### Messages and streaming fan-out
 
-```mermaid
-sequenceDiagram
-    participant A as Alice
-    participant R as Garden AP
-    participant B as Bob
-    A->>R: Join
-    R-->>A: Snapshot (empty)
-    B->>R: Join
-    R-->>B: Snapshot (Alice)
-    R-->>A: Present (Bob)
-    A->>R: Send to all
-    R-->>B: Delivery from Alice
-    R-->>A: Accepted
-    B->>R: Send to Alice
-    R-->>A: Delivery from Bob
-    R-->>B: Accepted
-```
+Expect most pub/sub payloads to be under 100 bytes. A live update can
+occasionally carry a few megabytes inline, for example when the update is
+a complete structured document. For bulk data, store the object in the
+global blob store and publish its 32-byte Blob ID. Once the publisher has
+a retention receipt, subscribers can fetch the object independently, even
+after the publisher goes offline. [Storage-limited blobs](blob-handoff.md)
 
-Destination zero fans out to every other member. A nonzero destination selects
-one other current peer on the sender's topic. Self, absent peers and a full
-destination queue yield Unavailable. The AP supplies the sender from the
-connection. The send sequence starts at 1 and increases by exactly one per
-Send on the connection, including refusals and topic switches. Close before
-overflow. Gaps in the observed sequence can be sends to other recipients.
-Accepted for a broadcast permits zero recipients and synchronously queues
-delivery or evicts a lagging recipient. It never promises receipt or storage.
-The sender gets one result per valid Send, in order.
+One logical message occupies one Send frame and one Message frame per
+recipient. Write the length prefix and routing fields once, followed by the
+ciphertext and one 16-byte tag. An empty message still carries the tag.
+QUIC delivers an ordered byte stream. Any field, including the tag, can
+straddle reads. The sender, relay and receiver can each choose their own
+I/O buffer size. [QUIC stream semantics](https://www.rfc-editor.org/rfc/rfc9000.html#section-2.2)
 
-A relay may refuse new connections at capacity (close 4) or disconnect a slow
-receiver (close 3). Any close, EOF, reset or timeout is a gap for the
-application. Stop applying the old conversation, authenticate again, obtain a
-new snapshot and reconcile. Restart loses all membership and queued messages.
+Let `total` be the plaintext length, also the ciphertext length. Derive it
+from the frame prefix. Send has length `73 + total`. Message has length
+`89 + total` because the AP adds the authenticated sender's 16-byte peer ID.
+Both must fit in u32. The common payload range is **0 through 4,294,967,206
+bytes** (`UINT32_MAX − 89`). Reject a Send outside this range before routing.
+Check the minimum length before subtraction and do frame-size arithmetic in
+u64, including the four-byte prefix when counting bytes on the stream.
 
-## Source-hash envelopes
+The sender starts its u64 sequence at 1 and increments it once per Send,
+including refused sends and across topic switches. Close before sequence
+wrap or after an uncertain write. The sender/sequence pair identifies the
+message, supplies the nonce and correlates the send result. Gaps at a
+receiver can be sends to other peers.
 
-Let R be the **raw** 32 bytes of the main source hash.
+After checking the Send header, the relay captures its recipients and reserves
+the Message's place on their streams in one ordered relay operation. Destination
+zero selects all other current members. A nonzero destination selects one
+other peer in the topic. Later joins, including rejoins by the same peer,
+receive none of this message. For each selected writer, emit the Message
+header and forward exactly `total + 16` envelope bytes as they arrive.
+Finish the frame before writing any later message, presence change or
+control reply on that stream.
+
+Bound queued bytes per recipient and use QUIC flow control when a forwarding
+budget is exhausted. At most eight frames may be queued after the active
+frame for a recipient. A recipient that stalls an active write for five
+seconds closes with code 3. A wait for bytes from the sender is separate
+from this deadline.
+
+Refuse a unicast to self, an absent peer or a full destination queue with
+Unavailable. For broadcast, evict a recipient with a full queue and continue
+for the others. Drain even a refused Send through its tag before parsing
+another frame. Once a Message has begun on an output stream, either finish
+it or terminate that stream. For example, if the sender disconnects mid-body,
+drop untouched reservations and terminate sessions whose writers have already
+started that incomplete frame. A later Presence or Left cannot interrupt its
+body. A recipient requesting Leave gets Left after any Message already in
+progress for that membership.
+
+Return one result per complete Send in sequence order. A unicast that loses
+its recipient before the relay queues the complete frame gets Unavailable.
+Accepted means the relay queued the complete Message for the remaining
+recipients. A broadcast can succeed with none. A relay restart loses
+membership and queued bytes.
+
+### Source-hash envelope and QUIC packet protection
+
+Let R be the raw 32-byte main source hash. Source topics and signing keys
+keep their existing derivations. Use the following bytes for v2 messages.
 
 ```text
 topic = SHA256("garden.ap.source.topic.v1" || 00 || R)
-key = HKDF-SHA256(IKM=R, salt="garden.ap.source.key.v1", info=senderPeerID, L=32)
+key = HKDF-SHA256(IKM=R, salt="garden.ap.source.key.v2", info=senderPeerID, L=32)
 nonce = 00000000 || sequence_u64be
-AAD = "garden.ap.envelope.v1" || 00 || topic || senderPeerID || destination || sequence_u64be
-body = AES-256-GCM(key, nonce, plaintext, AAD) ciphertext || 16-byte tag
+AAD = "garden.ap.envelope.v2" || 00 || topic || senderPeerID || destination || sequence_u64be || total_u32be
+ciphertext, tag = AES-256-GCM(key, nonce, plaintext, AAD)
 ```
 
-The nonce prefix is four zero bytes. A message's identity is the sender peer
-ID and sequence. The sender advances the counter once per encryption and
-terminates the connection on an uncertain write. Fresh peer IDs separate
-sender keys across connections and restarts. The receiver verifies topic,
-sender, destination, sequence and tag before consuming up to 16 KiB of
-plaintext. Only a root holder can derive the key. All root holders can read
-a captured conversation. Peer attribution comes from the authenticated AP.
-The relay sees identities, membership, sizes, sequence and timing. Root and
-payload bytes stay at the endpoints. The source-hash derivation is for public
-source sharing. A private store needs its own invitation secret.
+The nonce starts with four zero bytes. Use one GCM context for the message.
+The sender supplies the AAD, encrypts successive input bytes, writes the
+ciphertext as it becomes available, then appends the final tag. The relay
+only reads the routing fields and copies the envelope. The receiver checks
+the topic, sender and destination (self or zero), then incrementally decrypts
+the declared ciphertext into private staging, such as a temporary file.
+Publish the staged result only after verifying the final tag. Discard it
+on truncation or tag failure. Neither endpoint needs a message-sized RAM
+buffer. An endpoint using a one-shot AEAD API needs an incremental GCM
+implementation to support this path. [AES-GCM](https://csrc.nist.gov/pubs/sp/800/38/d/final)
 
-The fixed [v1 examples](testdata/v1.json) include all prefixes, a login
-transcript and signature, a join cut, both routes and authenticated ciphertext.
-Their [Node generator](testdata/vectors.mjs) runs independently of the Go
-client and service.
+Fresh peer IDs separate keys across sessions.
+All holders of R can read captured envelopes. Sender attribution comes from
+the relay. A private store needs its own invitation secret.
 
-## Sign in from Home
+QUIC v1 encrypts and authenticates packets carrying STREAM data. There is
+no per-stream plaintext mode. The relay removes incoming QUIC protection
+while the application envelope stays encrypted. With N members including
+the sender, a broadcast has N−1 outgoing connections, each with its own
+packet keys, packet numbers and loss recovery. The relay can reuse the
+envelope bytes across all of them. Each outgoing QUIC packet still needs
+protection for its destination. Linux `io_uring` zero-copy sends can avoid
+a user-to-kernel copy of a finished UDP buffer where supported. Reuse that
+buffer only after its completion notification. This optimization is local
+to a transport implementation.
+[QUIC packet protection](https://www.rfc-editor.org/rfc/rfc9001.html#section-5) ·
+[Linux zero-copy sends](https://man7.org/linux/man-pages/man3/io_uring_prep_send_zc.3.html)
 
-An email sign-in uses IdentifyEmail (05) in place of Identify. Its body is
-the normalized Playbit email (1–254 UTF-8 bytes, folding ASCII A–Z to a–z).
-The relay issues
-the same Challenge for every well-formed email. The client signs
-`"garden.ap.email.v1" || 00 || verified DNS name || 00 || email || 00 || nonce`
-with the existing account signing key and sends Proof. On success the ordinary
-Welcome is followed by Identity (06), the canonical 16-byte account ID and
-1–254 bytes of display name or the confirmed email. Unknown email, wrong key
-and expired or missing verifier all receive Denied (07, empty). A stream loss
-before both success frames leaves the profile untouched. No topic is joined.
+The [wire vectors](testdata/v2.json) include complete frames, the login
+transcript, both envelope routes and a multi-megabyte example. The
+[Node generator](testdata/vectors.mjs) is independent of the Go and G codecs.
+
+### Sign in from Home
 
 The AP verifies the signed challenge against the current account key. It closes
 active sessions with code 5 if the key is revoked, changes, or can no longer be
-verified. Reconnecting requires proof of a fresh challenge.
+verified. Reconnect with a valid resume token. Without one, or after Denied,
+open a fresh connection and sign a new challenge.
 
 
 ## Retained blobs over `garden-blob/1`
 
 A dedicated listener negotiates `garden-blob/1` over fully handshaken,
 server-authenticated QUIC. One bidirectional stream 0 carries one operation.
-It uses the same frame prefix and TLS name checks as the relay. The first frame is GET or an ordinary AP
-Identify by account ID. For PUT the client uses its existing account key to
+It uses the frame prefix and TLS name checks above. The first frame is GET or an ordinary AP
+Identify (01, 16-byte account ID). Challenge (02, 32 bytes), Proof (03,
+64 bytes) and Welcome (04, 16-byte peer ID) retain their blob v1 bodies. For PUT the client uses its existing account key to
 sign `"garden.blob.login.v1" || 00 || verified DNS name || 00 || account ID || nonce`.
 The provider verifies this blob-specific transcript before sending Welcome.
 Email sign-in belongs to the relay. Account expiry and rechecks cover this connection.

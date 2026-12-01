@@ -327,17 +327,21 @@ static int datagram(struct connection* c, struct sys_udp_datagram* d, size_t n) 
     return r >= 0 || r == SYS_E_FULL ? 0 : -1;
 }
 
+static void send_connection_close(struct connection* c, const ngtcp2_ccerr* error) {
+    struct sys_udp_datagram d;
+    ngtcp2_ssize            n = ngtcp2_conn_write_connection_close(
+        c->transport, NULL, NULL, d.data, 1200, error, now());
+    if (n > 0)
+        (void)datagram(c, &d, (size_t)n);
+}
+
 static void finish_connection(struct connection* c, unsigned reason, int send_close) {
     if (c->transport && send_close) {
         ngtcp2_ccerr error;
         ngtcp2_ccerr_default(&error);
         if (reason != QUIC_OK)
             ngtcp2_ccerr_set_transport_error(&error, NGTCP2_INTERNAL_ERROR, NULL, 0);
-        struct sys_udp_datagram d;
-        ngtcp2_ssize            n = ngtcp2_conn_write_connection_close(
-            c->transport, NULL, NULL, d.data, 1200, &error, now());
-        if (n > 0)
-            (void)datagram(c, &d, (size_t)n);
+        send_connection_close(c, &error);
     }
     if (c->reply)
         (void)respond(c->reply, c->connect_op, reason, NULL, 0);
@@ -748,7 +752,17 @@ static void client_event(const struct sys_event* e) {
                 cell_msg_recv(ep, 1);
                 if (!m.status && !len && (m.op == QUIC_OPEN || m.op == QUIC_ACCEPT))
                     open_stream(c, m.op);
-                else
+                else if (!m.status && m.op == QUIC_CLOSE && len == sizeof(uint64_t)) {
+                    uint64_t code;
+                    memcpy(&code, e->payload + sizeof m, sizeof code);
+                    if (code < (UINT64_C(1) << 62)) {
+                        ngtcp2_ccerr error;
+                        ngtcp2_ccerr_set_application_error(&error, code, NULL, 0);
+                        send_connection_close(c, &error);
+                        finish_connection(c, QUIC_OK, 0);
+                    } else
+                        (void)respond(ep, m.op, QUIC_INVALID, NULL, 0);
+                } else
                     (void)respond(ep, m.op, QUIC_INVALID, NULL, 0);
             }
             return;

@@ -43,21 +43,21 @@ def start_relay(private, host, port, cut_size=0, binary=BUILD / "adapter-relay")
 
 def check_capture(path):
     frames = [bytes.fromhex(line) for line in path.read_text().splitlines()]
-    if not any(f[0] == 32 and any(f[1:17]) for f in frames):
+    if not any(f[0] == 32 and any(f[33:49]) for f in frames):
         raise RuntimeError("no directed send captured")
     for f in frames:
         if any(bytes.fromhex(root) in f for root in pong.ROOTS) or b"app.pong" in f:
             raise RuntimeError("relay captured source plaintext")
-        if f[0] == 32 and len(f) != 43 and not any(f[1:17]):
+        if f[0] == 32 and len(f) != 75 and not any(f[33:49]):
             raise RuntimeError("source record was broadcast")
     print("Verified directed source records and opaque capture", flush=True)
 
 
 def check_routes(path, *wanted):
-    routes = set(path.read_text().splitlines())
+    routes = {" ".join(line.split()[:2]) for line in path.read_text().splitlines()}
     expected = {f"{actor} {route}" for actor in ("alice", "bob") for route in wanted}
     if not expected.issubset(routes):
-        raise RuntimeError(f"expected same-connection proof and Join for {sorted(expected)}, saw {sorted(routes)}")
+        raise RuntimeError(f"expected authenticated Join for {sorted(expected)}, saw {sorted(routes)}")
     print("Verified authenticated connection routes:", ", ".join(sorted(expected)), flush=True)
 
 
@@ -95,11 +95,11 @@ def run():
         pong.garden("halt", instance)
         live.remove(instance)
 
-    def profile(instance, actor, enroll, valid=True):
+    def profile(instance, actor, enroll, valid=True, email=None):
         command = ["node", "host/macos/profile.mjs", BUILD / (instance + ".account"),
                    args.host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
-            command += [(private / (actor + ".id")).read_text(), private / (actor + ".seed")]
+            command += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), email or actor + "@example.invalid"]
         subprocess.run(command, check=True, timeout=15)
         wait_log(instance, b"Garden AP profile unlocked" if valid else b"Garden AP profile locked")
 
@@ -115,9 +115,12 @@ def run():
         fixture = pong.REPO / "lang/test/source-pack-v2.hex"
         packs = [bytes.fromhex(line[2:]) for line in fixture.read_text().splitlines()
                  if line.startswith("< 0204")]
-        relay, port = start_relay(private, args.host, "0", 41 + len(packs[1]))
+        relay, port = start_relay(private, args.host, "0", 73 + len(packs[1]))
         boot(author)
         boot(recipient)
+        profile(author, "alice", True, email="typo@example.invalid")
+        halt(author)
+        boot(author)
         profile(author, "alice", True)
         profile(recipient, "bob", True)
         pong.author(author)
@@ -138,6 +141,12 @@ def run():
         print("cut", pong.status(recipient, old, "fetching", 4, 462), flush=True)
         if pong.src(recipient, "collect") != "0 cached objects collected":
             raise RuntimeError("collection reclaimed pending objects")
+        deadline = time.monotonic() + 12
+        while not (private / "cut-disconnected").exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("publisher kept waiting for a withheld send result")
+            time.sleep(.025)
+        print("Publisher recovered from a withheld send result", flush=True)
         relay.terminate()
         relay.wait(timeout=5)
         relay, port = start_relay(private, args.host, port)
@@ -149,16 +158,16 @@ def run():
         print("cold", pong.status(recipient, old, "installed", 10, 776), flush=True)
         if args.provider == "g":
             early = (private / "early").read_text().splitlines()
-            if not early or set(early) != {"0 0 21 false"}:
-                raise RuntimeError(f"expected only the 21-byte Identify on early stream 0, saw {early}")
-            print("Verified native 0-RTT Identify on stream 0", flush=True)
+            if not early or set(early) != {"0 0 74 false"}:
+                raise RuntimeError(f"expected only the 74-byte Resume and Join on early stream 0, saw {early}")
+            print("Verified native 0-RTT Resume and Join on stream 0", flush=True)
             routes = private / "routes"
             # Rejoin the same topic to force a new warm connection for the
             # author even if initial publish commands were coalesced.
-            authors = routes.read_text().splitlines().count("alice accept")
+            authors = sum(line.startswith("alice accept ") for line in routes.read_text().splitlines())
             pong.src(author, "publish", old)
             deadline = time.monotonic() + 15
-            while routes.read_text().splitlines().count("alice accept") == authors:
+            while sum(line.startswith("alice accept ") for line in routes.read_text().splitlines()) == authors:
                 if time.monotonic() >= deadline:
                     raise RuntimeError("author did not authenticate with accepted early data")
                 time.sleep(.03)
@@ -173,7 +182,23 @@ def run():
         print("edit", pong.status(recipient, new, "installed", 3, 355), flush=True)
         if args.provider == "g":
             check_routes(private / "routes", "decline")
+        joins = [line.split() for line in (private / "routes").read_text().splitlines()]
+        for actor in ("alice", "bob"):
+            admissions = [j for j in joins if j[0] == actor]
+            if {j[3] for j in admissions} != {"0", "1"}:
+                raise RuntimeError(f"{actor} needs a cold lookup and a locally resumed Join")
+            if len({j[2] for j in admissions}) != len(admissions):
+                raise RuntimeError(f"{actor} reused a peer ID across connections")
+        print("Verified fresh peer IDs and zero authority reads on reconnect", flush=True)
         check_capture(private / "capture")
+        (private / "unexpected-left").touch()
+        pong.src(author, "publish", old)
+        deadline = time.monotonic() + 15
+        while not (private / "unexpected-left.closed").exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("guest did not report application close 1 for an unexpected Left")
+            time.sleep(.03)
+        print("Verified guest protocol close 1", flush=True)
         relay.terminate()
         relay.wait(timeout=5)
         missing = secrets.token_hex(32)
