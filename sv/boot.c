@@ -11,6 +11,7 @@
  * the life it starts powers off when its own hash is still not the
  * slot's. */
 #include "sv/boot.h"
+#include "linux/dhcp.h"
 
 #include "cell/sys.h"
 #include "sv/cap.h"
@@ -578,6 +579,10 @@ void boot_root_choose(void) {
     }
     if (boot_build_port())
         power_off("another supervisor requires a VM without the build port");
+    /* The selected OS may predate deferred DHCP. It can also boot another
+     * root in this VM. Leave address acquisition to the initial image. */
+    if (word("dhcp="))
+        dhcp_request();
     execute_slot_sv(k);
 }
 

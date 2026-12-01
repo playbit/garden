@@ -38,6 +38,11 @@
 #define LINUX_NR_rt_sigaction           134
 #define LINUX_NR_reboot                 142
 #define LINUX_NR_getpid                 172
+#define LINUX_NR_socket                 198
+#define LINUX_NR_bind                   200
+#define LINUX_NR_sendto                 206
+#define LINUX_NR_recvfrom               207
+#define LINUX_NR_setsockopt             208
 #define LINUX_NR_clone                  220 /* sv/start.S, linux_clone_thread */
 #define LINUX_NR_execve                 221
 #define LINUX_NR_munmap                 215
@@ -88,6 +93,7 @@
 #define LINUX_ENOENT          2       /* <asm-generic/errno-base.h> */
 #define LINUX_ENXIO           6 /* <asm-generic/errno-base.h>: a console port that is the console */
 #define LINUX_EAGAIN          11 /* <asm-generic/errno-base.h> */
+#define LINUX_EPIPE           32 /* <asm-generic/errno-base.h> */
 #define LINUX_MADV_DONTNEED   4  /* <asm-generic/mman-common.h>: the pages go, zero next time */
 #define LINUX_SA_RESTORER     0x04000000 /* <asm-generic/signal.h>: sa_restorer is set */
 #define LINUX_EINTR           4          /* <asm-generic/errno-base.h> */
@@ -97,6 +103,7 @@
 #define LINUX_EBUSY           16         /* <asm-generic/errno-base.h>: mounted already */
 #define LINUX_ENOSYS          38         /* <asm-generic/errno.h> */
 #define LINUX_ENOBUFS         105        /* <asm-generic/errno.h> */
+#define LINUX_ECANCELED       125        /* <asm-generic/errno.h> */
 #define LINUX_ENOMEM          12         /* <asm-generic/errno-base.h> */
 #define LINUX_EINVAL          22         /* <asm-generic/errno-base.h> */
 /* <linux/fs.h>: _IOR(0x12, 114, size_t), a block device's size in bytes. */
@@ -114,6 +121,17 @@
 #define LINUX_REBOOT_MAGIC1        0xfee1dead
 #define LINUX_REBOOT_MAGIC2        672274793
 #define LINUX_REBOOT_CMD_POWER_OFF 0x4321FEDC
+
+/* IPv4 UDP, <linux/in.h>, <linux/socket.h>, <asm-generic/socket.h>. */
+#define LINUX_AF_INET    2
+#define LINUX_SOCK_DGRAM 2
+#define LINUX_MSG_TRUNC  0x20
+struct linux_sockaddr_in {
+    uint16_t family, port;
+    uint32_t ip;
+    uint8_t  pad[8];
+};
+_Static_assert(sizeof(struct linux_sockaddr_in) == 16, "Linux sockaddr_in");
 
 struct linux_timespec { /* struct __kernel_timespec, <linux/time_types.h> */
     int64_t sec;

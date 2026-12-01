@@ -590,6 +590,7 @@ QUIC boots, `./run.sh quic=0 quic_client=1 mac=<address> ...` applies
 that address to the NAT device.
 
 ```sh
+python3 tests/quic/offline-home.py
 gmake quic-echo QUIC_CASE=echo
 gmake quic-echo
 ```

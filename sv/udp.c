@@ -3,48 +3,46 @@
 #include "cell/sys.h"
 #include "sv/cap.h"
 #include "sv/cell.h"
+#include "linux/dhcp.h"
 #include "sv/linux.h"
 #include "sv/mem.h"
 #include "sv/sv.h"
 
 /* Linux arm64 UAPI: asm-generic/unistd.h, linux/in.h, asm-generic/socket.h,
  * linux/time_types.h. MSG_TRUNC returns the original length via recvfrom(2)
- * even when the caller's buffer is smaller. */
-#define NR_SOCKET   198
-#define NR_BIND     200
-#define NR_SENDTO   206
-#define NR_RECVFROM 207
-#define AF_INET     2
-#define SOCK_DGRAM  2
-#define MSG_TRUNC   0x20
-struct sockaddr_in {
-    uint16_t family;
-    uint16_t port;
-    uint8_t  addr[4];
-    uint8_t  pad[8];
-};
-_Static_assert(sizeof(struct sockaddr_in) == 16, "Linux sockaddr_in");
-
-/* Linux fds are nonnegative signed ints. These epoll data keys cannot
+ * even when the caller's buffer is smaller.
+ *
+ * Linux fds are nonnegative signed ints. These epoll data keys cannot
  * coincide with a descriptor, including after the kernel reuses one. */
 #define UDP_INPUT_KEY (UINT64_C(1) << 32)
 #define UDP_TIMER_KEY (UDP_INPUT_KEY + 1)
+#define ENETUNREACH   101 /* Linux asm-generic/errno.h */
 static int64_t  sock = -1, timer = -1;
 static uint32_t endpoint = UINT32_MAX, peer = UINT32_MAX;
 static uint64_t deadline;
 static int      paused;
-static int      bound; /* the socket has a local port after the first datagram send */
+static int      bound;    /* the socket has a local port after the first datagram send */
+static int      deferred; /* the DHCP task configures the address and route after boot */
 
-void udp_open(uint32_t ep, uint32_t other) {
+void udp_open(uint32_t ep, uint32_t other, int dhcp) {
     if (sock != -1 || timer != -1 || ep == other) {
         sv_die("bug: UDP Channel opened twice or with one endpoint");
     }
     sock = linux_call6(
-        NR_SOCKET, AF_INET, SOCK_DGRAM | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC, 0, 0, 0, 0);
+        LINUX_NR_socket,
+        LINUX_AF_INET,
+        LINUX_SOCK_DGRAM | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC,
+        0,
+        0,
+        0,
+        0);
     timer = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_O_NONBLOCK | LINUX_TFD_CLOEXEC);
     if (sock < 0 || timer < 0) {
         sv_die("quic=: could not open the UDP socket or monotonic timer");
     }
+    deferred = dhcp;
+    if (deferred)
+        dhcp_request();
     endpoint = ep;
     peer = other;
     sv_watch_event(sock, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN, UDP_INPUT_KEY);
@@ -73,7 +71,7 @@ void udp_closed(uint32_t ep) {
         sv_die("could not close the UDP socket or timer");
     }
     sock = timer = -1;
-    paused = bound = 0;
+    paused = bound = deferred = 0;
     deadline = 0;
 }
 
@@ -119,25 +117,35 @@ int64_t udp_send(const uint8_t* bytes, uint64_t size) {
     if (msg.port == 0) {
         return SYS_E_INVALID;
     }
-    struct sockaddr_in addr = { .family = AF_INET, .port = __builtin_bswap16(msg.port) };
-    memcpy(addr.addr, msg.address, sizeof addr.addr);
+    if (msg.address[0] == 255 && msg.address[1] == 255 && msg.address[2] == 255
+        && msg.address[3] == 255)
+        return SYS_E_IO; /* The cell socket has no SO_BROADCAST, even before a route exists. */
+    struct linux_sockaddr_in addr = {
+        .family = LINUX_AF_INET, .port = __builtin_bswap16(msg.port)
+    };
+    memcpy(&addr.ip, msg.address, sizeof addr.ip);
     if (!bound) {
         /* Bind an ephemeral port before sending, so even a failed sendto
          * leaves an unambiguous answer to the scheduler's wakeup check. */
-        struct sockaddr_in local = { .family = AF_INET };
-        if (linux_call6(NR_BIND, sock, (intptr_t)&local, sizeof local, 0, 0, 0) < 0) {
+        struct linux_sockaddr_in local = { .family = LINUX_AF_INET };
+        if (linux_call6(LINUX_NR_bind, sock, (intptr_t)&local, sizeof local, 0, 0, 0) < 0) {
             return SYS_E_IO;
         }
         bound = 1;
     }
     int64_t n = linux_call6(
-        NR_SENDTO,
+        LINUX_NR_sendto,
         sock,
         (intptr_t)(bytes + header),
         (int64_t)(size - header),
         0,
         (intptr_t)&addr,
         sizeof addr);
+    /* The DHCP task has no route yet, or lost its lease. The datagram is
+     * lost as on the wire and the transport retransmits it. Delivering it
+     * late instead would give the transport the wait as its round trip. */
+    if (deferred && n == -ENETUNREACH)
+        return 0;
     if (n == -LINUX_EAGAIN || n == -LINUX_ENOBUFS) {
         return SYS_E_FULL;
     }
@@ -154,15 +162,15 @@ static void push(struct queue* q, const void* bytes, uint64_t size) {
  * checks, so a busy peer cannot keep the supervisor lock. */
 static void receive(struct queue* q) {
     for (uint32_t i = 0; i < SYS_CHANNEL_DEPTH && q->count < SYS_CHANNEL_DEPTH; i++) {
-        struct sockaddr_in      addr;
-        uint32_t                len = sizeof addr;
-        struct sys_udp_datagram d;
-        int64_t                 n = linux_call6(
-            NR_RECVFROM,
+        struct linux_sockaddr_in addr;
+        uint32_t                 len = sizeof addr;
+        struct sys_udp_datagram  d;
+        int64_t                  n = linux_call6(
+            LINUX_NR_recvfrom,
             sock,
             (intptr_t)d.data,
             SYS_UDP_MAX,
-            MSG_TRUNC,
+            LINUX_MSG_TRUNC,
             (intptr_t)&addr,
             (intptr_t)&len);
         if (n < 0) {
@@ -171,12 +179,12 @@ static void receive(struct queue* q) {
              * loss or an unreachable peer is the transport's to time out. */
             break;
         }
-        if (n > SYS_UDP_MAX || len != sizeof addr || addr.family != AF_INET) {
+        if (n > SYS_UDP_MAX || len != sizeof addr || addr.family != LINUX_AF_INET) {
             continue;
         }
         d.kind = SYS_UDP_DATAGRAM;
         d.port = __builtin_bswap16(addr.port);
-        memcpy(d.address, addr.addr, sizeof d.address);
+        memcpy(d.address, &addr.ip, sizeof d.address);
         push(q, &d, offsetof(struct sys_udp_datagram, data) + (uint64_t)n);
     }
 }

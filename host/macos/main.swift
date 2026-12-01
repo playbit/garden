@@ -35,7 +35,8 @@
 // with fullscreen=1 it is before the VM starts: the surface is then the
 // screen's size (docs/vzrun.md 2). A virtio entropy device is
 // always attached: sv's ids are random. With network=1 a virtio NIC
-// uses NAT and the guest gets an address by DHCP. With agent=<path>, a second port of the console device carries
+// uses NAT. A guest with a QUIC role acquires its address in the background.
+// With agent=<path>, a second port of the console device carries
 // the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
 // which any number of the Mac's garden processes connect to at once, their
 // requests taking turns (agentport.swift); the run then has no timeout but
@@ -246,7 +247,7 @@ for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPa
 // Put runner-owned words before the guest binary arguments. The build
 // marker is first, and the complete trusted line (including its NUL) must
 // fit the arm64 Linux UAPI's COMMAND_LINE_SIZE (asm/setup.h).
-let guestOptions = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " ip=dhcp" : "")
+let guestOptions = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " dhcp=1" : "")
 let ordinaryLine: String
 if let dashes = args[3].range(of: " -- ") {
     ordinaryLine = args[3].replacingCharacters(in: dashes, with: " \(guestOptions) -- ")

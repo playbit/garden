@@ -40,9 +40,32 @@ sequenceDiagram
 
 A test boot names the provider with `quic=` and one caller with
 `quic_client=`. Both values are binary indices on the boot line. The
-runner attaches a NAT virtio NIC for this boot and asks Linux to configure
-IPv4 by DHCP. Init moves the UDP Channel to the provider and connects
-the caller to that provider with a separate Channel. The provider holds
+Mac runner attaches a NAT virtio NIC and puts `dhcp=1` on the line. With
+that word, a Linux DHCP task for `eth0` sleeps until the boot line or a
+stored root requests QUIC. Init immediately receives
+the UDP Channel. A datagram sent before the address and default route
+exist is lost, as on the wire, and the transport retransmits it. A
+connection that reaches its handshake timeout first is lost, and its
+caller connects again. Timers continue to run.
+
+The task owns the NIC across supervisor restarts. Time spent paused counts
+toward finite leases. If the VM resumes after expiry, it reacquires the
+address. Routine clock corrections preserve the remaining lease.
+Before executing a different stored supervisor, the loader wakes the task
+so earlier system versions can use networking too. A Home-only boot with
+the bundled supervisor leaves the NIC unconfigured.
+
+```mermaid
+flowchart LR
+    Loader[Initial Linux image] --> Init --> Home
+    Loader --> DHCP[Sleeping DHCP task]
+    Grant[QUIC role or stored supervisor handoff] -->|Wake| DHCP
+    DHCP -->|Address and default route| NIC[NAT NIC]
+    UDP[UDP device] -->|Datagrams once a route exists| NIC
+```
+
+Init moves the UDP Channel to the provider and connects the caller to it
+with a separate Channel. The provider holds
 RECV on the service and the caller holds SEND. Each CONNECT carries its
 own reply Channel. A caller may delegate its service capability.
 Connection and stream handles may also move

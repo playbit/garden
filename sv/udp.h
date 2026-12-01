@@ -4,7 +4,7 @@
 #define SV_UDP_H
 #include <stdint.h>
 
-void udp_open(uint32_t endpoint, uint32_t peer);
+void udp_open(uint32_t endpoint, uint32_t peer, int dhcp);
 void udp_closed(uint32_t endpoint);
 /* Whether the watched socket or timer can wake a waiting cell. */
 int     udp_pending(void);

@@ -536,7 +536,7 @@ $(B)/app.env: $(B)/app-backend $(APP_LANG) $(B)/lang.ok $(B)/lang-link.ok $(LIB_
 # sv takes from lib/ what it uses: the content address and the object
 # store's core. The key-value store, lib/kv.c, is the cells' and the Mac
 # test's; sv never reads a store a cell keeps (docs/kv.md 5).
-SV_C_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(sort $(wildcard sv/*.c)))
+SV_C_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(sort $(wildcard sv/*.c) linux/dhcp.c))
 SV_S_OBJS := $(patsubst %.S,$(B)/obj/%.o,$(sort $(wildcard sv/*.S)))
 SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
 

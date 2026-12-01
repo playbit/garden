@@ -38,6 +38,7 @@
 #include "sv/display.h"
 #include "sv/gpu.h"
 #include "sv/input.h"
+#include "linux/dhcp.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/room.h"
@@ -60,7 +61,7 @@ _Noreturn void sv_exit(int64_t code) {
     if (code != SV_EXIT_SV_ERROR) { /* not after a bug in sv: its table may be the bug */
         (void)store_flush();        /* no cell is told: the run is over */
     }
-    if (is_init) {
+    if (linux_getpid() == 1) { /* The DHCP task can report its own failure. */
         (void)linux_reboot_power_off();
         print_str(SV_STDERR, "sv: reboot(POWER_OFF) returned\n");
     }
@@ -541,7 +542,7 @@ static void give_line(void) {
 /* A UDP socket is unbound until its holder's first send and its timer
  * disarmed until the first deadline. No input can race init's handoff.
  * Put the capability beside SYSTEM to keep every boot within 16 messages. */
-static void give_system(uint32_t ep, uint32_t object, int network) {
+static void give_system(uint32_t ep, uint32_t object, int network, int dhcp) {
     struct sys_boot_message msg = { .kind = SYS_BOOT_SYSTEM };
     struct msg_cap          caps[2] = {
         { .object = object, .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE }
@@ -551,7 +552,7 @@ static void give_system(uint32_t ep, uint32_t object, int network) {
         uint32_t cell;
         object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &device, &cell);
         sv_holds(device);
-        udp_open(cell, device);
+        udp_open(cell, device, dhcp);
         caps[1] = (struct msg_cap){
             .object = cell, .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE
         };
@@ -636,7 +637,7 @@ static void give_init(
         };
         sv_send(b1, &pub, public_assets, SYS_RIGHT_READ);
     }
-    give_system(b1, (uint32_t)sys, network);
+    give_system(b1, (uint32_t)sys, network, env_value(envp, "dhcp=") != NULL);
     if (clipboard_probe()) {
         int64_t clipboard = object_create_clipboard();
         if (clipboard < 0) {
@@ -2730,6 +2731,13 @@ static void refuse_from_here(const char** envp) {
  * mounts, the store, and with no binary the root to boot (sv/boot.h). */
 static void init_start(uint64_t argc, const char** envp) {
     console_open();
+    const char* dhcp = env_value(envp, "dhcp=");
+    if (dhcp) {
+        if (dhcp[0] != '1' || dhcp[1] != 0)
+            sv_die("dhcp= expects 1");
+        if (!env_value(envp, "restart="))
+            dhcp_boot();
+    }
     vm_reap_previous();
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
     boot_build_check();
