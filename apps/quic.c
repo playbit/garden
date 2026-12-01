@@ -47,6 +47,7 @@ struct connection {
 static struct connection connections[CONNECTIONS];
 static int64_t           udp, udp_recv, service;
 static uint64_t          armed;
+static int               routed; /* the UDP device said datagrams have somewhere to go */
 
 static uint64_t now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
@@ -566,6 +567,11 @@ static void packet(const struct sys_event* e) {
         }
         return;
     }
+    if (d.kind == SYS_UDP_ROUTE) {
+        if (e->size == sizeof(struct sys_udp_route))
+            routed = 1;
+        return;
+    }
     if (d.kind != SYS_UDP_DATAGRAM)
         return;
     ngtcp2_version_cid ids;
@@ -862,7 +868,10 @@ static int drive(void) {
             if (!c->transport)
                 continue;
         }
-        if (transmit(c, ts) < 0) {
+        /* A first flight written before the address is there is lost and
+         * sent again a second later. Nothing is written until the UDP
+         * device has a route. The handshake's timeout still runs above. */
+        if (routed && transmit(c, ts) < 0) {
             finish_connection(c, QUIC_LOST, 1);
             continue;
         }
@@ -922,6 +931,11 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_event_done();
     if (wolfSSL_Init() != WOLFSSL_SUCCESS) {
         cell_write("quic: TLS initialization failed\n", 32);
+        cell_exit(1);
+    }
+    const struct sys_udp_route ask = { .kind = SYS_UDP_ROUTE };
+    if (cell_msg_send(udp, &ask, sizeof ask, NULL, 0, SYS_MSG_NOW) < 0) {
+        cell_write("quic: the UDP device took no route question\n", 44);
         cell_exit(1);
     }
     cell_msg_recv(service, 1);

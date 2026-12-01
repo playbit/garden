@@ -1128,6 +1128,7 @@
 #define SYS_BOOT_GPU_CELL      17
 #define SYS_UDP_DATAGRAM       1
 #define SYS_UDP_TIMER          2
+#define SYS_UDP_ROUTE          3
 #define SYS_UDP_MAX            1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
@@ -1356,6 +1357,18 @@ struct sys_udp_timer {
     uint64_t deadline_ns; /* absolute SYS_OP_CLOCK */
 };
 _Static_assert(sizeof(struct sys_udp_timer) == 16, "UDP timer");
+
+/* Sent, it asks when datagrams have somewhere to go. The answer is this
+ * message back, once: at once when the address and route are in place,
+ * else when they arrive, which on a network that is asked for its address
+ * is some time after boot. A datagram sent before the answer may be lost.
+ * SYS_E_FULL when the Channel has no room for the answer: ask again. */
+struct sys_udp_route {
+    uint16_t kind; /* SYS_UDP_ROUTE */
+    uint16_t reserved;
+    uint32_t zero;
+};
+_Static_assert(sizeof(struct sys_udp_route) == 8, "UDP route");
 
 struct sys_slot { /* 64 bytes */
     uint32_t op;

@@ -245,18 +245,23 @@ fn close connections ref arr 4 Connection, g ref std.quic.device.Grants, c int =
   connections[c] = Connection { }
 }
 
-fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, events wchan Event -> MonoTime = {
+-- A first flight written before the address is there is lost and sent again
+-- a second later. Nothing is written until the device has a route.
+fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed bool, events wchan Event -> MonoTime = {
   let now = monotime ()
   var next = ZERO
   for c in 0..4 {
     if connections[c].live then {
-      use std.quic
+      use std.quic std.quic.transport
       if connections[c].prefixed && states[c].hs.newticket.size > 0 then {
         if states[c].hs.verified then saveticket connections[c].cachekey states[c].hs.newticket
         states[c].hs.newticket = quic.handshake.Ticket { }
       }
-      if flush connections g c now && (next == 0 || next > now + 1ms) then next = now + 1ms
-      let status = quic.transport.status states[c]
+      var wait = 0
+      if routed then {
+        if flush connections g c now && (next == 0 || next > now + 1ms) then next = now + 1ms
+      } else wait = transport.held states[c] now
+      let status = transport.status states[c]
       if status != quic.Again then {
         if let out = connections[c].pending then {
           if status == quic.Ok then {
@@ -272,14 +277,14 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, events w
         for s in 0..8 {
           let until = connections[c].streams[s].readdeadline
           if until != 0 then {
-            let r = quic.transport.read states[c] s
+            let r = transport.read states[c] s
             if r.status != quic.Again || now >= until then {
               connections[c].streams[s].readdeadline = 0
               if !respond connections c s quic.WaitRead r then release connections c s
             } else if next == 0 || until < next then next = until
           }
         }
-        let due = ZERO + quic.transport.deadline states[c] * 1ns
+        let due = ZERO + (if routed then transport.deadline states[c] else wait) * 1ns
         if due > 0 && (next == 0 || due < next) then next = due
       }
     }
@@ -403,23 +408,26 @@ fn incoming connections ref arr 4 Connection, bytes str = {
 }
 
 fn main = {
-  let _, boot = endpoint std.quic.device.Grants
+  use std.quic.device
+  let _, boot = endpoint device.Grants
   var g = try recv boot
   let events, inbox = channel Event
   let forward, pending = channel std.quic.Request
   let _ = go listen (clone g.calls) forward (clone events)
+  try device.route g
+  var routed = false
   var connections = arr 4 Connection
   var serviceclosed = false
   var armed = ZERO
   loop {
-    let next = pump connections g (clone events)
+    let next = pump connections g routed (clone events)
     if serviceclosed then {
       var live = false
       for c in 0..4 { live = live || connections[c].live }
       if !live then break
     }
     if next != armed then {
-      try std.quic.device.timer g next
+      try device.timer g next
       armed = next
     }
     select {
@@ -430,7 +438,7 @@ fn main = {
       recv g.packets pkt => {
         if pkt.len == 16 && load u16 pkt 0 == 2 then {
           if ZERO + int (load u64 pkt 8) * 1ns == armed then armed = 0
-        } else incoming connections pkt
+        } else if pkt.len == 8 && load u16 pkt 0 == 3 then routed = true else incoming connections pkt
       }
       recv inbox event => {
         if event.c == -1 then serviceclosed = true else {

@@ -562,6 +562,17 @@ fn wake s ref State -> int = {
   idle
 }
 
+-- For a connection whose packets wait for a route: the handshake's five
+-- seconds still end it, as drive would. The time to look again, 0 for none.
+fn held s ref State, now int -> int = {
+  if s.result != Again then return 0
+  if now >= wake s then {
+    s.result = Lost
+    return 0
+  }
+  wake s
+}
+
 fn deadline s ref State -> int = {
   if s.result != Again && s.result != Ok then return 0
   var due = wake s

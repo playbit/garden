@@ -21,6 +21,12 @@ fn sendpacket g ref Grants, peer ref Address, bytes str -> bool = {
 
 fn timer g ref Grants, deadline MonoTime -> bool = sendraw g.udp (encode Timer { kind = 2, deadline = u64 deadline }) None
 
+type Route = rec kind u16, reserved u16, zero u32
+
+-- Asks the device to say when datagrams have somewhere to go. Its answer is
+-- the same eight bytes among the packets, once.
+fn route g ref Grants -> bool = sendraw g.udp (encode Route { kind = 3 }) None
+
 fn same a ref Address, d ref Datagram -> bool = {
   if a.port != d.port then return false
   for i in 0..4 { if a.ip[i] != d.ip[i] then return false }

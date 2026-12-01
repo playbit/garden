@@ -13,16 +13,23 @@
  * even when the caller's buffer is smaller.
  *
  * Linux fds are nonnegative signed ints. These epoll data keys cannot
- * coincide with a descriptor, including after the kernel reuses one. */
+ * coincide with a descriptor, including after the kernel reuses one. The
+ * clipboard has + 2 and the build port + 3 (sv/clipboard.c, sv/port.c),
+ * and the main loop offers an event to the clipboard before this device. */
 #define UDP_INPUT_KEY (UINT64_C(1) << 32)
 #define UDP_TIMER_KEY (UDP_INPUT_KEY + 1)
-#define ENETUNREACH   101 /* Linux asm-generic/errno.h */
+#define UDP_LEASE_KEY (UDP_INPUT_KEY + 4)
+#define ENETUNREACH   101                 /* Linux asm-generic/errno.h */
+#define EPOLLET       (UINT32_C(1) << 31) /* Linux eventpoll.h */
 static int64_t  sock = -1, timer = -1;
+static int64_t  lease = -1; /* the DHCP task's FIFO, readable while it holds a lease */
 static uint32_t endpoint = UINT32_MAX, peer = UINT32_MAX;
 static uint64_t deadline;
 static int      paused;
 static int      bound;    /* the socket has a local port after the first datagram send */
 static int      deferred; /* the DHCP task configures the address and route after boot */
+static int      asked;    /* a SYS_UDP_ROUTE question waits for the lease */
+static int      owed;     /* the lease came while the Channel had no room for the answer */
 
 void udp_open(uint32_t ep, uint32_t other, int dhcp) {
     if (sock != -1 || timer != -1 || ep == other) {
@@ -41,8 +48,14 @@ void udp_open(uint32_t ep, uint32_t other, int dhcp) {
         sv_die("quic=: could not open the UDP socket or monotonic timer");
     }
     deferred = dhcp;
-    if (deferred)
+    if (deferred) {
+        lease = linux_openat(
+            LINUX_AT_FDCWD, DHCP_ACQUIRED, LINUX_O_RDONLY | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
+        if (lease < 0)
+            sv_die("could not watch for the DHCP lease");
+        sv_watch_event(lease, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN | EPOLLET, UDP_LEASE_KEY);
         dhcp_request();
+    }
     endpoint = ep;
     peer = other;
     sv_watch_event(sock, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN, UDP_INPUT_KEY);
@@ -70,8 +83,10 @@ void udp_closed(uint32_t ep) {
     if (linux_close(sock) < 0 || linux_close(timer) < 0) {
         sv_die("could not close the UDP socket or timer");
     }
-    sock = timer = -1;
-    paused = bound = deferred = 0;
+    if (lease >= 0 && linux_close(lease) < 0)
+        sv_die("could not close the lease watch");
+    lease = sock = timer = -1;
+    paused = bound = deferred = asked = owed = 0;
     deadline = 0;
 }
 
@@ -96,6 +111,68 @@ static int64_t arm_timer(const uint8_t* bytes, uint64_t size) {
     return 0;
 }
 
+static void push(struct queue* q, const void* bytes, uint64_t size) {
+    if (queue_push(q, bytes, size, NULL, 0, UINT32_MAX, 0, 0) == NULL) {
+        sv_die("bug: UDP push to a queue with no room");
+    }
+}
+
+/* Whether the DHCP task holds a lease: its byte is in the FIFO. */
+static int lease_held(void) {
+    struct linux_timespec zero = { 0 };
+    struct linux_pollfd   p = { .fd = (int32_t)lease, .events = LINUX_POLLIN };
+    int64_t               n;
+    do { /* Bound: a zero timeout is not interrupted twice */
+        n = linux_ppoll(&p, 1, &zero);
+    } while (n == -LINUX_EINTR);
+    if (n < 0)
+        sv_die("could not poll the DHCP lease");
+    return n == 1 && (p.revents & LINUX_POLLIN) != 0;
+}
+
+static void route_answer(struct queue* q) {
+    struct sys_udp_route m = { .kind = SYS_UDP_ROUTE };
+    push(q, &m, sizeof m);
+    asked = 0;
+    cell_offer(endpoint);
+}
+
+/* Without a lease to wait for, the address and route are whatever the boot
+ * gave, so the answer is at once. A full Channel refuses the question: it
+ * is asked again. */
+static int64_t ask_route(const uint8_t* bytes, uint64_t size) {
+    struct sys_udp_route msg;
+    if (size != sizeof msg) {
+        return SYS_E_INVALID;
+    }
+    memcpy(&msg, bytes, sizeof msg);
+    if (msg.reserved != 0 || msg.zero != 0) {
+        return SYS_E_INVALID;
+    }
+    struct queue* q = object_queue(endpoint);
+    if (q->count == SYS_CHANNEL_DEPTH) {
+        return SYS_E_FULL;
+    }
+    asked = 1;
+    if (lease < 0 || lease_held()) {
+        route_answer(q);
+    }
+    return 0;
+}
+
+/* The lease arrived, or the Channel has room after it did. */
+static void lease_edge(void) {
+    struct queue* q = object_queue(endpoint);
+    if (!asked || !lease_held()) {
+        return;
+    }
+    if (q->count == SYS_CHANNEL_DEPTH) {
+        owed = 1; /* udp_resume raises this edge again */
+        return;
+    }
+    route_answer(q);
+}
+
 int64_t udp_send(const uint8_t* bytes, uint64_t size) {
     const uint64_t header = offsetof(struct sys_udp_datagram, data);
     if (!sv_locked() || endpoint == UINT32_MAX) {
@@ -108,6 +185,9 @@ int64_t udp_send(const uint8_t* bytes, uint64_t size) {
     memcpy(&kind, bytes, sizeof kind);
     if (kind == SYS_UDP_TIMER) {
         return arm_timer(bytes, size);
+    }
+    if (kind == SYS_UDP_ROUTE) {
+        return ask_route(bytes, size);
     }
     if (kind != SYS_UDP_DATAGRAM || size < header || size > header + SYS_UDP_MAX) {
         return SYS_E_INVALID;
@@ -152,12 +232,6 @@ int64_t udp_send(const uint8_t* bytes, uint64_t size) {
     return n == (int64_t)(size - header) ? 0 : SYS_E_IO;
 }
 
-static void push(struct queue* q, const void* bytes, uint64_t size) {
-    if (queue_push(q, bytes, size, NULL, 0, UINT32_MAX, 0, 0) == NULL) {
-        sv_die("bug: UDP push to a queue with no room");
-    }
-}
-
 /* At most one queue's worth per wake, including datagrams lost to length
  * checks, so a busy peer cannot keep the supervisor lock. */
 static void receive(struct queue* q) {
@@ -190,6 +264,14 @@ static void receive(struct queue* q) {
 }
 
 void udp_resume(void) {
+    if (endpoint != UINT32_MAX && owed && object_queue(endpoint)->count < SYS_CHANNEL_DEPTH) {
+        /* EPOLL_CTL_MOD polls the descriptor and queues its event when it
+         * is ready, edge-triggered or not (Linux fs/eventpoll.c, ep_modify):
+         * the main loop answers, as it does when the lease arrives. Before
+         * the socket's watch, so that the answer is not behind its backlog. */
+        owed = 0;
+        sv_watch_event(lease, LINUX_EPOLL_CTL_MOD, LINUX_EPOLLIN | EPOLLET, UDP_LEASE_KEY);
+    }
     if (endpoint != UINT32_MAX && paused && object_queue(endpoint)->count < SYS_CHANNEL_DEPTH) {
         paused = 0;
         sv_watch_event(sock, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN, UDP_INPUT_KEY);
@@ -198,6 +280,14 @@ void udp_resume(void) {
 }
 
 int udp_readable(uint64_t key) {
+    if (key == UDP_LEASE_KEY) {
+        sv_lock();
+        if (endpoint != UINT32_MAX) {
+            lease_edge();
+        }
+        sv_unlock();
+        return 1;
+    }
     if (key != UDP_INPUT_KEY && key != UDP_TIMER_KEY) {
         return 0;
     }

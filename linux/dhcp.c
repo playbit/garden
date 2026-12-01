@@ -54,7 +54,7 @@ static int      fd;
 static int64_t  alarm_fd;
 static uint8_t  mac[6];
 static uint32_t xid;
-static int64_t  demand;
+static int64_t  demand, acquired;
 
 static struct linux_sockaddr_in addr(uint32_t ip, uint16_t port) {
     return (struct linux_sockaddr_in){
@@ -371,10 +371,15 @@ static void run_client(void) {
                 && receive_until(deadline, &ack, ACK, offer.server) == ACK && ack.ip == offer.ip
                 && configure(&ack))
             {
+                uint8_t signal = 1;
+                if (linux_write(acquired, &signal, 1) != 1)
+                    sv_die("could not signal the DHCP lease");
                 print_str(SV_STDERR, "sv: DHCP: eth0 address and route ready\n");
                 do {
                     began = renew_lease(&ack, began);
                 } while (began);
+                if (linux_read(acquired, &signal, 1) != 1)
+                    sv_die("could not withdraw the DHCP lease");
                 backoff = 1;
                 deadline = lease_now();
             }
@@ -410,22 +415,28 @@ static void worker(void* unused) {
     }
 }
 
-/* The FIFO lives on the initramfs. Keeping both ends open in the worker
- * lets supervisors come and go.
+/* Both FIFOs live on the initramfs. Keeping both ends open in the worker
+ * lets supervisors come and go. Only the worker takes the acquired byte
+ * back: that pipe is readable exactly while the lease is held, which is
+ * how the UDP device answers a SYS_UDP_ROUTE question (sv/udp.c).
  * Linux fifo(7), mknodat(2), and wait(2), __WCLONE: a clone with exit
  * signal zero is outside the wait4(-1, 0) set of init's cell processes.
  * Fork before opening the store, mapping cells or starting any threads. */
 void dhcp_boot(void) {
     const int64_t mode = 0010000 | 0600; /* S_IFIFO, owner-only */
-    if (linux_call6(33 /* mknodat */, LINUX_AT_FDCWD, (intptr_t)DHCP_DEMAND, mode, 0, 0, 0) < 0)
-        sv_die("could not create the DHCP pipe");
+    if (linux_call6(33 /* mknodat */, LINUX_AT_FDCWD, (intptr_t)DHCP_DEMAND, mode, 0, 0, 0) < 0
+        || linux_call6(33, LINUX_AT_FDCWD, (intptr_t)DHCP_ACQUIRED, mode, 0, 0, 0) < 0)
+        sv_die("could not create the DHCP pipes");
     demand = linux_openat(
         LINUX_AT_FDCWD, DHCP_DEMAND, LINUX_O_RDWR | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
+    acquired = linux_openat(
+        LINUX_AT_FDCWD, DHCP_ACQUIRED, LINUX_O_RDWR | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
     static uint8_t stack[16384] __attribute__((aligned(16)));
-    if (demand < 0 || linux_clone_thread(0, stack + sizeof stack, 0, worker, NULL) < 0)
+    if (demand < 0 || acquired < 0
+        || linux_clone_thread(0, stack + sizeof stack, 0, worker, NULL) < 0)
         sv_die("could not start the DHCP task");
-    if (linux_close(demand) < 0)
-        sv_die("could not release the DHCP pipe");
+    if (linux_close(demand) < 0 || linux_close(acquired) < 0)
+        sv_die("could not release the DHCP pipes");
 }
 
 /* Linux fifo(7) and pipe(7): with no process holding the FIFO open for

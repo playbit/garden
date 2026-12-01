@@ -43,10 +43,17 @@ A test boot names the provider with `quic=` and one caller with
 Mac runner attaches a NAT virtio NIC and puts `dhcp=1` on the line. With
 that word, a Linux DHCP task for `eth0` sleeps until the boot line or a
 stored root requests QUIC. Init immediately receives
-the UDP Channel. A datagram sent before the address and default route
-exist is lost, as on the wire, and the transport retransmits it. A
-connection that reaches its handshake timeout first is lost, and its
-caller connects again. Timers continue to run.
+the UDP Channel. The lease comes later: the Mac's DHCP server gave one
+tens to hundreds of milliseconds after boot, and within milliseconds only
+when another VM already had it running.
+
+So a provider asks the UDP device for its route when it starts, and
+writes no packet until the device answers. It takes connection requests
+meanwhile, and a connection's handshake timeout runs from its request. The
+device answers at once when no lease is awaited or one is held, and
+otherwise when the task's lease arrives. A datagram sent with no route is
+still lost, as on the wire, and the transport retransmits it: that is what
+a lease lost later costs. Timers continue to run.
 
 The task owns the NIC across supervisor restarts. Time spent paused counts
 toward finite leases. If the VM resumes after expiry, it reacquires the
@@ -61,7 +68,11 @@ flowchart LR
     Loader --> DHCP[Sleeping DHCP task]
     Grant[QUIC role or stored supervisor handoff] -->|Wake| DHCP
     DHCP -->|Address and default route| NIC[NAT NIC]
-    UDP[UDP device] -->|Datagrams once a route exists| NIC
+    DHCP -->|Holds a lease| UDP[UDP device]
+    Provider[QUIC provider] -->|Asks for the route| UDP
+    UDP -->|Answers once the lease is held| Provider
+    Caller -->|Connection request| Provider
+    Provider -->|First flight, after the answer| NIC
 ```
 
 Init moves the UDP Channel to the provider and connects the caller to it
@@ -78,7 +89,9 @@ datagram. Oversized incoming packets are discarded whole. A full supervisor
 mailbox pauses reception. A full Linux send buffer returns `SYS_E_FULL`.
 A `sys_udp_timer` replaces the endpoint's one-shot monotonic deadline.
 Zero disarms it. Expiration echoes the armed deadline, so the caller can
-recognize an event already queued before a replacement. Every cell can read up to 256 bytes of kernel entropy per `SYS_OP_RANDOM` call.
+recognize an event already queued before a replacement. A `sys_udp_route`
+asks when datagrams have somewhere to go, and the same eight bytes come
+back once as the answer. Every cell can read up to 256 bytes of kernel entropy per `SYS_OP_RANDOM` call.
 The final receive capability's release closes the socket and timer.
 
 ## Caller contract
