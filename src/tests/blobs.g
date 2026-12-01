@@ -73,6 +73,26 @@ fn readlarge id std.fs.Digest -> bool = {
   true
 }
 
+-- Exercise both sides of the first manifest block and an absent index
+-- block without hashing terabytes of holes. The record is opened again
+-- by key on the next boot.
+fn manifest created bool = {
+  use sys.fs.blobs
+  let key = sha256 "multi-block extent ID table"
+  let boundary = (2097152 / 16 - 5) * blobs.EXTENT + blobs.HEADER
+  let last = boundary + 2 * (2097152 / 16) * blobs.EXTENT
+  if created then {
+    assert recordedit 0 (boundary - 1) "ab" == 0
+    assert recordedit 0 last "z" == 0
+    assert recordadopt 0 (last + 1) == 0
+    assert recordfinish key >= 0
+  }
+  var word = arr 2 byte
+  assert recordread key (boundary - 1) word == last + 1 && blobs.same word "ab"
+  assert recordread key (last - 1) word == last + 1 && word[0] == 0 && word[1] == 122
+  assert recordread key (boundary + 131072 * blobs.EXTENT) word == last + 1 && word[0] == 0 && word[1] == 0
+}
+
 fn limits pinned ref sys.fs.blobs.Pin = {
   use sys.fs.blobs
   var dest = arr 3 byte
@@ -135,6 +155,10 @@ fn damage = {
   assert recordwrite 0 d == 0 && recordwrite 64 "axc" == 0
   assert recordfinish (sha256 d) >= 0
   assert (blobs.pin (sha256 d)).status == blobs.Integrity
+  assert recordedit 0 blobs.HEADER "abc" == 0
+  let checked, retained = blobs.prepare 0 3 100 200
+  assert checked.status == blobs.Integrity && !retained
+  assert recordadopt 0 0 == 0
   assert recordstage 66 == 0
   assert recordwrite 0 wrong == 0 && recordwrite 64 "ab" == 0
   assert recordfinish (sha256 wrong) >= 0
@@ -197,6 +221,7 @@ fn main = {
   assert blobs.same bytes "abc"
   print "blobs: small read complete\n"
   if readlarge largeid then {
+    manifest false
     let payload = digest "597af32dac9b55da5b5868e0b37323166adc37c2663028a33019efbfdf07c643"
     for attempt in 0..64 {
       let recovery = sha256 (fs.blobinfo 1 0 attempt (sha256 "!"))
@@ -209,6 +234,7 @@ fn main = {
     }
     panic "missing post-exhaustion seal"
   }
+  manifest true
   limits small.pin
   damage ()
   assert blobs.begin 3 == blobs.Ok

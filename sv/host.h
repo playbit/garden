@@ -30,6 +30,7 @@ enum room_use {
     ROOM_RAM,    /* a unit of a cell's RAM at its first touch (sv/cell.c, ram_access) */
     ROOM_STACK,  /* mapping metadata for a stack alias (sv/cell.c, stack_mapping) */
     ROOM_TABLE,  /* a step of a cell's capability table (sv/cell.c, cell_cap_grow) */
+    ROOM_STORE,  /* additional record metadata and flush space */
     ROOM_USES,
 };
 

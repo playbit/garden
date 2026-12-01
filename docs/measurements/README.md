@@ -8,7 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| `tests/hello`, one synchronous NOP / batched NOP | 27.988 µs / 31 ns, medians of three boots on the shared Mac (27.449–32.028 µs / 29–32 ns). | [Nov 30, G resource launch with starter-supplied grants](g-resource-b1.md) |
+| `tests/hello`, one synchronous NOP / batched NOP | 26.520 µs / 36 ns, medians of three boots on the shared Mac (26.518–38.241 µs / 31–43 ns). | [Dec 1, growing store records and bulk file ranges](store-record-growth.md) |
 | Same benchmark, larger reference series | 22.044 µs / 26 ns, medians across 82 boots (21.503–23.367 µs / 25–30 ns). | [Nov 27, huge pages off](huge-pages-off.md#testshello) |
 | Browser synchronous / batched NOP | 9.78 µs / 122.5 ns, medians of 16 runs, measured by the host clock in headless Chromium 149. | [Nov 29, unkernel](unkernel-df6d726.md) |
 | Two-cell request/reply, one doorbell per side | 50.28 µs median (48.46–52.32), six boots, 10 GiB guest. | [Nov 20, EL0](el0-cells.md) |
@@ -27,9 +27,9 @@ For a subsystem change, go directly to the relevant series.
 
 | Subsystem | Measurements |
 |---|---|
-| Store and files | [Page I/O and write amplification](store-v3.md) · [Store limits](store-limits.md) · [Deletion](store-3c.md) · [Blob seal and pin](local-blobs.md) · [Offline file resolver](fs-offline-resolver.md) |
+| Store and files | [Page I/O and write amplification](store-v3.md) · [Store limits](store-limits.md) · [Growing record tables](store-record-growth.md) · [Deletion](store-3c.md) · [Blob seal and pin](local-blobs.md) · [Retained blob storage and memory](blob-retention.md) · [Offline file resolver](fs-offline-resolver.md) |
 | KV, trees and replication | [KV workloads](k1-step-4-numbers.md) · [Tree diff and merge](k2-step-4-numbers.md) · [Peer sync](k3-step-4-numbers.md) · [Replicator](k4-step-5-numbers.md) · [Snapshot costs](k6-snapshots.md) |
-| Cells and G | [C0 clone/drop pair](sv-c0-cap-pair.md) · [Stack growth](stack-growth-costs.md) · [Coroutine buffers](coroutine-buffer-scope.md) · [Bound roots](lang-a8e-review.md) · [Capability loans](capability-loans.md) |
+| Cells and G | [C0 clone/drop pair](sv-c0-cap-pair.md) · [Stack growth](stack-growth-costs.md) · [Coroutine buffers](coroutine-buffer-scope.md) · [Filesystem close and coroutine scheduling](fs-seal-yield.md) · [Bound roots](lang-a8e-review.md) · [Capability loans](capability-loans.md) |
 | Graphics | [GPU buffer transfers](m7-a2-wgpu.md) · [Presentation modes](surface-presentation.md) · [Home UI kit](home-kit.md) · [Changing text](changing-text.md) |
 | Networking and tools | [Native QUIC](quic-native.md) · [AP reconnect](ap-reconnect.md) · [Packaged compiler](bundled-compiler.md) · [Compiler tests](lang-test-full-form.md) |
 

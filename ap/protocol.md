@@ -144,7 +144,7 @@ occasionally carry a few megabytes inline, for example when the update is
 a complete structured document. For bulk data, store the object in the
 global blob store and publish its 32-byte Blob ID. Once the publisher has
 a retention receipt, subscribers can fetch the object independently, even
-after the publisher goes offline. [Storage-limited blobs](blob-handoff.md)
+after the publisher goes offline. [Retained blob protocol](#retained-blobs-over-garden-blob2)
 
 One logical message occupies one Send frame and one Message frame per
 recipient. Write the length prefix and routing fields once, followed by the
@@ -251,24 +251,26 @@ verified. Reconnect with a valid resume token. Without one, or after Denied,
 open a fresh connection and sign a new challenge.
 
 
-## Retained blobs over `garden-blob/1`
+## Retained blobs over `garden-blob/2`
 
-A dedicated listener negotiates `garden-blob/1` over fully handshaken,
+A dedicated listener negotiates `garden-blob/2` over fully handshaken,
 server-authenticated QUIC. One bidirectional stream 0 carries one operation.
-It uses the frame prefix and TLS name checks above. The first frame is GET or an ordinary AP
-Identify (01, 16-byte account ID). Challenge (02, 32 bytes), Proof (03,
-64 bytes) and Welcome (04, 16-byte peer ID) retain their blob v1 bodies. For PUT the client uses its existing account key to
-sign `"garden.blob.login.v1" || 00 || verified DNS name || 00 || account ID || nonce`.
+It uses the frame prefix and TLS name checks above. The first frame is GET or Identify by account ID. For PUT the client uses its existing account key to
+sign `"garden.blob.login.v2" || 00 || verified DNS name || 00 || account ID || nonce`.
 The provider verifies this blob-specific transcript before sending Welcome.
 Email sign-in belongs to the relay. Account expiry and rechecks cover this connection.
 A first-frame PUT receives Denied. A reader supplies only the 32-byte Blob ID.
 
 | Opcode | Direction | Body |
 | --- | --- | --- |
+| 01 Identify | C → P | 16-byte account ID |
+| 02 Challenge | P → C | fresh 32-byte nonce |
+| 03 Proof | C → P | 64-byte Ed25519 signature |
+| 04 Welcome | P → C | 16-byte peer ID |
+| 07 Denied | P → C | empty |
 | 30 GET | C → P | Blob ID |
 | 31 PUT | C → P after Welcome | Blob ID, canonical 64-byte descriptor |
 | 32 OFFSET | P → C | next payload byte offset, unsigned 64-bit big-endian |
-| 33 DATA | either | next 16,384 bytes, or exactly the shorter final chunk |
 | 34 COMMIT | C → P | empty |
 | 35 RETAINED | P → C | verified and durably retained Blob ID |
 | 36 DESCRIPTOR | P → C | canonical descriptor |
@@ -276,7 +278,9 @@ A first-frame PUT receives Denied. A reader supplies only the 32-byte Blob ID.
 | 38 MISSING, 39 INTEGRITY, 3a FULL, 3b BUSY | P → C | empty, terminal |
 
 Opcodes are hexadecimal. The descriptor retains its canonical little-endian
-fields. V1 verifies a whole object. OFFSET resumes a PUT on a new connection.
+fields. A PUT sends exactly length minus OFFSET raw bytes and then a framed COMMIT.
+A GET receives exactly length raw bytes after DESCRIPTOR and then a framed END.
+An empty body has no intervening bytes. OFFSET resumes a PUT on a new connection.
 GET has no range operation. The provider knows the ID, descriptor, cleartext
 bytes and upload account. Namespace information stays with the filesystem.
 [Descriptor layout and vectors](../docs/store.md#private-records-and-local-blobs)
@@ -290,10 +294,7 @@ sequenceDiagram
     U->>U: Seal local copy and sync pending job
     U->>P: Identify, fresh proof, then PUT(id, descriptor)
     P-->>U: OFFSET from account's partial record
-    loop Until descriptor length
-        U->>P: DATA
-        P-->>U: OFFSET
-    end
+    U->>P: Remaining raw payload bytes
     U->>P: COMMIT
     P->>D: Verify and durably publish the complete record
     P-->>U: RETAINED(id)
@@ -301,21 +302,23 @@ sequenceDiagram
     Note over U,P: Publisher stops and provider restarts
     R->>P: GET(id)
     P->>D: Open and verify whole retained record
-    P-->>R: DESCRIPTOR, DATA frames, END(id)
+    P-->>R: DESCRIPTOR, raw payload, END(id)
     R->>R: Verify ID, length and digest before local seal
 ```
 
-**Publication.** A matching PUT may resume at a complete chunk boundary or at
-the end of the body. OFFSET reports progress. After a restart the client must
-accept a smaller offset, including zero. COMMIT is valid at the declared length.
-The provider verifies the canonical descriptor, Blob ID, payload length and
-digest and makes the object durable before replying RETAINED. Retrying a
-completed PUT is safe. GET serves only verified, committed objects.
+**Durable publication.** Resume a matching PUT from the prefix indicated by
+OFFSET. A retry can start at a smaller offset, including zero. COMMIT requires
+the complete declared payload. Verify the canonical descriptor, Blob ID,
+payload length and digest, and durably publish the complete object before
+replying RETAINED. A matching completed PUT is safe to retry. GET serves a
+verified, committed object. The reader checks ID, length, digest and END
+before publishing a local seal.
 
-**Limits.** Each payload is at most 4 MiB. A busy writer can return BUSY and a
-provider at capacity can return FULL. The guest applies one two-minute deadline
-across the transfer, including the final receipt. A gap or failure before
-RETAINED leaves the upload obligation pending.
+The descriptor has a 64-bit payload length. A provider can return FULL when
+storage is exhausted or BUSY when competing work prevents admission. A lost
+connection before RETAINED leaves the upload pending. The guest applies
+network idle deadlines and allows a responding provider time to verify and
+commit a large object. The upload requires continued account authorization.
 
 The Garden fixture tracks one job, bound to the ID, account, provider TLS
 name, port and trust anchor. It seals the bytes first and synchronously

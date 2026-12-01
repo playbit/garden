@@ -12,6 +12,10 @@ fn main = {
     assert result.status == blobs.Ok
     if attempt == 0 then id = result.pin.id else { assert blobs.same id result.pin.id }
   }
+  assert recordedit 0 (blobs.HEADER + n - 1) zeros[0..1] == 0
+  let verified, retained = blobs.prepare 0 n 0 1
+  assert retained && verified.status == blobs.Ok && blobs.same id verified.pin.id
+  assert recordadopt 0 0 == 0
   let max = 536870848
   assert blobs.begin max == blobs.Ok
   for _ in 0..max / zeros.len { assert blobs.append zeros == blobs.Ok }

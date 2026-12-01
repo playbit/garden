@@ -240,6 +240,11 @@ fn main = {
 --                                                 ^^^^^ support.function.builtin.glang
 --                                                                  ^^^^^ support.function.builtin.glang
 --                                                                                ^^^^^^ support.function.builtin.glang
+  memread m 0 b; memwrite m 0 b; recordhashstep slot key 0 n state; yield ();
+--^^^^^^^ support.function.builtin.glang
+--               ^^^^^^^^ support.function.builtin.glang
+--                               ^^^^^^^^^^^^^^ support.function.builtin.glang
+--                                                                  ^^^^^ support.function.builtin.glang
   for f in 0..frames { frames = frames + load; f store, monotime; if store then s.load 1; };
 --            ^^^^^^ variable.other.glang
 --                     ^^^^^^ variable.other.glang

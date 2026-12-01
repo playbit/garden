@@ -6,6 +6,8 @@
 struct draft {
     struct record_entry     entry; /* size is the end of the highest successful write */
     int64_t                 parent;
+    uint64_t                blocks;
+    struct record_window    ids;
     struct record_manifest* manifest;
     int64_t                 extent;
     int64_t                 index;
@@ -155,6 +157,7 @@ static int64_t open_draft(struct draft* d, int slot) {
         return r;
     }
     d->parent = h;
+    d->blocks = 1;
     return 0;
 }
 
@@ -174,17 +177,58 @@ static int64_t checkpoint(struct draft* d) {
     return d->error;
 }
 
+/* Beyond the first 2 MiB of IDs, the manifest is a sparse multi-block
+ * Space. A second handle moves its window without unmapping the header. */
+static int64_t grow_manifest(struct draft* d, uint64_t blocks) {
+    if (blocks <= d->blocks)
+        return 0;
+    int64_t r = cell_space_grow(d->parent, blocks - d->blocks);
+    if (r < 0)
+        return r;
+    cell_assert((uint64_t)r == blocks);
+    d->blocks = blocks;
+    return 0;
+}
+
+static int64_t draft_ids(struct draft* d, uint64_t block) {
+    if (d->ids.data && d->ids.block == block)
+        return 0;
+    int64_t r = grow_manifest(d, block + 1);
+    if (r < 0)
+        return r;
+    if (!d->ids.handle) {
+        r = cell_space_open(record_owner(), d->entry.id);
+        if (r < 0)
+            return r;
+        d->ids.handle = r;
+    } else if (d->ids.data) {
+        cell_space_unmap(d->ids.handle);
+    }
+    d->ids.data = cell_space_map(d->ids.handle, block, 1);
+    d->ids.block = block;
+    return d->ids.data ? 0 : SYS_E_FULL;
+}
+
 static int64_t select_extent(struct draft* d, int64_t i) {
     if (d->extent && d->index == i)
         return 0;
     int64_t r = checkpoint(d);
     if (r < 0)
         return r;
-    uint64_t* id = d->manifest->ids[i];
+    uint64_t slot = (uint64_t)i + RECORD_HEADER_IDS;
+    uint64_t block = slot / RECORD_PAGE_IDS;
+    void*    page = d->manifest;
+    if (block) {
+        r = draft_ids(d, block);
+        if (r < 0)
+            return r;
+        page = d->ids.data;
+    }
+    uint64_t* id = (uint64_t*)page + 2 * (slot % RECORD_PAGE_IDS);
     if (id[0] || id[1]) {
         r = cell_space_open(d->parent, id);
     } else {
-        r = cell_space_prepare(d->manifest);
+        r = cell_space_prepare(page);
         if (r >= 0) {
             uint64_t child[2];
             r = cell_space_create(d->parent, RECORD_EXTENT_BLOCKS, SYS_SPACE_PRIVATE, child);
@@ -206,7 +250,8 @@ int64_t record_draft_adopt(int slot, int64_t size) {
         return d->error;
     if (size < d->entry.size)
         return SYS_E_BOUNDS;
-    return d->parent ? 0 : open_draft(d, slot);
+    int64_t r = d->parent ? 0 : open_draft(d, slot);
+    return r < 0 ? r : grow_manifest(d, record_manifest_blocks(size));
 }
 
 int64_t record_draft_write(int slot, int64_t offset, const uint8_t* bytes, int64_t size) {
@@ -266,6 +311,8 @@ static const uint8_t zeros[4096];
 
 int64_t record_extent_read(
     int64_t                       parent,
+    const uint64_t                parent_id[2],
+    uint64_t                      blocks,
     const struct record_manifest* m,
     struct extent_reader*         cursor,
     int64_t                       offset,
@@ -279,8 +326,23 @@ int64_t record_extent_read(
             src = m->prefix + offset;
             n = RECORD_PREFIX - offset;
         } else {
-            int64_t         pos = offset - RECORD_PREFIX, i = pos / RECORD_EXTENT_SIZE;
-            const uint64_t* id = m->ids[i];
+            int64_t     pos = offset - RECORD_PREFIX, i = pos / RECORD_EXTENT_SIZE;
+            uint64_t    slot = (uint64_t)i + RECORD_HEADER_IDS;
+            uint64_t    block = slot / RECORD_PAGE_IDS;
+            const void* page = m;
+            if (block) {
+                if (!cursor->ids.handle) {
+                    int64_t h = cell_space_open(record_owner(), parent_id);
+                    if (h < 0)
+                        return h;
+                    cursor->ids.handle = h;
+                }
+                int64_t r = record_block(&cursor->ids, block, blocks);
+                if (r < 0)
+                    return r;
+                page = cursor->ids.data;
+            }
+            const uint64_t* id = (const uint64_t*)page + 2 * (slot % RECORD_PAGE_IDS);
             if (!id[0] && !id[1]) {
                 src = zeros;
                 n = RECORD_EXTENT_SIZE - pos % RECORD_EXTENT_SIZE;
@@ -319,14 +381,20 @@ int64_t record_extent_read(
     return 0;
 }
 
+int64_t record_draft_size(int slot) {
+    return drafts[slot].parent ? drafts[slot].entry.size : KV_E_NOTFOUND;
+}
+
 int64_t record_draft_read(int slot, int64_t off, int64_t size, uint8_t* dst, struct sha256* hash) {
     struct draft* d = &drafts[slot];
     int64_t       r = checkpoint(d);
     if (r < 0)
         return r;
     struct extent_reader cursor = { 0 };
-    r = record_extent_read(d->parent, d->manifest, &cursor, off, size, dst, hash);
+    r = record_extent_read(
+        d->parent, d->entry.id, d->blocks, d->manifest, &cursor, off, size, dst, hash);
     record_close(&cursor.window);
+    record_close(&cursor.ids);
     return r;
 }
 
@@ -344,6 +412,7 @@ int64_t record_draft_drop(int slot) {
     } else {
         if (d->extent)
             cell_assert(cell_space_close(d->extent) == 0);
+        record_close(&d->ids);
         r = retire_slot(slot, d->parent);
         memset(d, 0, sizeof *d);
     }
@@ -359,6 +428,9 @@ int64_t record_draft_finish(int slot, const uint8_t* key, int64_t size, uint32_t
         r = cell_space_prepare(d->manifest);
     if (r >= 0) {
         struct record_entry entry = d->entry;
+        cell_assert(d->blocks == record_manifest_blocks(size));
+        if (d->blocks > 1)
+            memcpy(d->manifest->magic, "GRDNEXT2", 8);
         d->manifest->size = size;
         entry.size = -size;
         r = set_slot(slot, empty);
@@ -372,6 +444,7 @@ int64_t record_draft_finish(int slot, const uint8_t* key, int64_t size, uint32_t
         record_draft_drop(slot);
         return r;
     }
+    record_close(&d->ids);
     cell_assert(cell_space_close(d->parent) == 0);
     memset(d, 0, sizeof *d);
     return r;

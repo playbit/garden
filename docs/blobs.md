@@ -6,7 +6,7 @@ SHA-256 of the canonical descriptor, which includes the payload digest.
 then serves bounded range reads. Local records are retained permanently.
 [Seal and read](file_system.md#local-seal-and-read) · [Stored format](store.md#private-records-and-local-blobs)
 
-The local provider accepts signed-in uploads up to 4 MiB and issues a
+The provider streams signed-in uploads to its backing volume and issues a
 retention receipt after syncing the verified contents. Committing the receipt
 releases the upload pin. Reader and offline-use pins have separate lifetimes. Large media also need a way
 to fetch and verify ranges without first reading the whole object. Representation

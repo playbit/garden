@@ -214,6 +214,12 @@ fn memcreate size int -> opt cap Memory
 -- supervisor error for a handle that is not valid.
 fn memsize m cap Memory -> int
 
+-- Copy up to 65536 bytes at offset without mapping the object. False on a
+-- refused range or insufficient rights. A refused copy leaves its target intact.
+fn memread m cap Memory, offset int, dst view byte -> bool
+
+fn memwrite m cap Memory, offset int, src str -> bool
+
 -- Maps the Memory object into this cell and gives its bytes. Each call maps
 -- again, so keep the view. None when the window or the mappings are used up.
 fn map m cap Memory -> opt view byte
@@ -230,6 +236,9 @@ fn encode v T -> arr byte
 -- off. Out of bounds ends the cell.
 fn store bytes view byte, off int, v T
 
+-- Poll incoming events and let ready coroutines run.
+fn yield
+
 -- Takes a Space capability with READ, WRITE and DUPLICATE as the archive the
 -- record calls below use. 0, or a negative error that leaves the archive as
 -- it was.
@@ -239,7 +248,7 @@ fn recordmount space cap Space -> int
 -- bytes, up to 512 MiB. 0 or a negative error.
 fn recordstage size int -> int
 
--- Write a range to private growable edit slot 0..16. A refused write can
+-- Write a range to private growable edit slot 0..17. A refused write can
 -- poison that edit. Discard it with recordadopt slot 0.
 fn recordedit slot int, off int, bytes str -> int
 
@@ -258,6 +267,10 @@ fn recordread key str, off int, dst view byte -> int
 -- The SHA-256 of size bytes at offset off of the stage or of a record, named
 -- as recordread names it, after the record's length or a negative error.
 fn recordhash key str, off int, size int -> int, arr 32 byte
+
+-- Hash up to one block per call. Start with 40 zero bytes. The result is
+-- the cumulative byte count, with the final SHA-256 in state[0..32].
+fn recordhashstep slot int, key str, off int, size int, state view byte -> int
 
 -- Ends the stage. A 32-byte key publishes it and its index entry under
 -- that key with a commit that is durable when the call returns, and gives

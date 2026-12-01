@@ -554,7 +554,7 @@ fn blobstream q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
   let version = epoch
   if p.blobport == 0 || open.upload && !p.enrolled then return false
   let name = p.name[0..p.namesize]
-  let _, connected = std.quic.connect q p.ip p.blobport name "garden-blob/1" p.ca[0..p.casize]
+  let _, connected = std.quic.connect q p.ip p.blobport name "garden-blob/2" p.ca[0..p.casize]
   if let c = connected then {
     var conn = c
     let _, ready = std.quic.firststream conn

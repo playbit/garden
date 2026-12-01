@@ -11,6 +11,9 @@ type Operation = rec
   memory opt cap Memory,
   reply wchan std.fs.Reply
 
+-- Source-pack slot payloads occupy one mapped Memory object (docs/source-pack.md).
+const ASSET_MAX int = 4194304
+
 type Client = rec out opt wchan Operation
 
 fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
@@ -53,7 +56,7 @@ fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Statu
       var answer = received
       if let tx = answer.tx then if let rx = answer.rx then {
         var stream = std.quic.Stream { tx, rx }
-        let result = if !upload then transfer.fetch stream pin.id else if transfer.upload stream pin then blobs.Ok else blobs.Unavailable
+        let result = if !upload then transfer.fetch stream pin.id else transfer.upload stream pin
         let _ = send done true
         return result
       }
@@ -64,7 +67,7 @@ fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Statu
 
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
-  if q.count < 0 || q.count > transfer.MAX then return fs.Reply { status = fs.Invalid }
+  if q.count < 0 || q.count > ASSET_MAX then return fs.Reply { status = fs.Invalid }
   let digest = q.digest
   let descriptor = fs.blobinfo q.count 0 0 digest
   var pin = blobs.Pin { sha256 descriptor, descriptor }

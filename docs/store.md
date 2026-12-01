@@ -1,4 +1,4 @@
-# The store on disk: format version 5
+# The store on disk, format version 6
 
 This is the compatibility contract for `_build/store.img` and for any block
 device `sv` keeps a store on. AGENTS.md's rule that superseded unreleased
@@ -13,8 +13,17 @@ reads and counts the attempts of, the source graph's entries, which
 schemas and objects, which the code `lang/croot.c` emits into the
 program writes with `lib/schema.c`.
 
+Version 6 permits full-volume geometry above 64 GiB and object 0 above
+1,024 pages. A freshly formatted disk larger than 64 GiB starts at v6.
+On a smaller volume the first record requiring another page upgrades the store. Before admitting it, the supervisor
+checks that both saved current and good roots are empty or can open v6.
+The flush fences both superblock pairs. Older volumes retain their versions
+until an operation requires a newer one. The record, index and tree encodings
+are identical across this transition.
+
 Version 5 adds bit 6 to spaces excluded from general replication. Versions
-3 and 4 have this bit clear. An ordinary new store starts as version 4.
+3 and 4 have this bit clear. An ordinary new store of up to 64 GiB
+starts as version 4.
 An existing store retains its format for ordinary writes, including a boot
 attempt. Creating a child with explicit retirement authority requires at
 least v4. Creating the first private child requires v5. A format upgrade
@@ -64,16 +73,14 @@ otherwise. A hash is SHA-256, 32 bytes. A **page** is 4,096 bytes. A
 The device is pages numbered from 0. A **place** is a page number in the
 low 60 bits of 64, with a **form** in the top four (below); a place of 0
 is no place. An **extent** is 512 pages of the device from a multiple of
-512. A device is a whole number of extents, P pages. `sv` takes for P
-the device's size in whole extents, at most 16,777,216 pages (64 GiB):
-the first 64 GiB of a larger device, whose pages after them it does not
-touch. It refuses a device of fewer than 65,536 pages (256 MiB). That
-bound is `sv`'s, which holds the bitmap in memory whole at a fixed size:
-nothing below depends on it, and the layout follows from P whatever it
-is. A superblock's `pages` must be the P `sv` takes, so a device larger
-than the bound that was formatted under it is refused by an `sv` with a
-higher one: growing a store is not built. The `Makefile` and `garden`
-make store images of 16 GiB.
+512. A fresh device uses every whole extent. The minimum is 65,536 pages
+(256 MiB). The free-space tree supports up to three hash levels of fanout 102
+above its bitmap leaves. Startup needs RAM for the corresponding
+bitmaps, extent free counts and flush workspace. On reopen, an authenticated
+superblock supplies P, including on a larger physical device. Old supervisors
+formatted only the first 64 GiB of a larger disk. Its original trailing
+superblock pair remains a recovery location. The Makefile and `garden`
+create 16 GiB images by default.
 
 | pages | what |
 |---|---|
@@ -93,7 +100,7 @@ I is the count of the free-space area's **items**, which follows from P
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNSTOR`, which is the integer `0x524F54534E445247` |
-| 8 | 8 | version | 5 (the reader also accepts 3 and 4) |
+| 8 | 8 | version | 3 through 6, as required by the recorded objects |
 | 16 | 8 | generation | the store's generation: greater than the previous flush's whenever anything changed, at least 1 |
 | 24 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed, never zero |
 | 40 | 8 | pages | P, the device's size in pages |
@@ -288,11 +295,12 @@ in a row.
 
 Object 0's table pages hold **records** of 256 bytes, sixteen a page:
 record n is at byte 256 (n mod 16) of table page n / 16. Its top node
-is what the superblock points to. `sv` holds objects 0 and 1 in memory
-whole and takes at most 16,384 records, 1,024 table pages, and the 517
-buckets they need, so at most 16,382 objects; a store with more it
-refuses. That bound is `sv`'s, as the device's is: the format holds
-306 million records at height 4. Record 0 is the head:
+is what the superblock points to. The supervisor reserves virtual addresses
+for the two metadata trees and a flush snapshot. It backs their prefixes as
+the record high-water mark grows, in increments of 1,024 records. A create
+reuses a free record first. Concurrent creates retain the addresses of every
+page captured by a flush. The four-level tree addresses 306,184,192 records.
+Record 0 is the head:
 
 | offset | size | field | contents |
 |---|---|---|---|
@@ -427,8 +435,11 @@ records being deleted too.
 
 ## Reading
 
-1. Read the four superblock pages. If all are zero the device is empty
-   and `sv` formats it. Otherwise keep the copies that verify, report
+1. Read the superblock copies, including the legacy trailing pair on a
+   larger device. If all are zero, check both front homes of the first
+   bitmap page and the two possible superblock pages at each legal earlier
+   end. Only if these are also zero does `sv` format the device. This
+   one-time scan protects an expanded disk whose entire front was erased. Otherwise keep the copies that verify, report
    those that do not, and take the highest generation, A before B and
    the front before the end among equals. If none verifies, refuse: a
    copy whose magic is right and whose version is 2 is a version 2
@@ -694,18 +705,21 @@ available to the owner. The length selects the local placement.
 | Length | Child |
 | --- | --- |
 | Positive, up to 512 MiB | Flat record. The original on-disk representation stores exactly these logical bytes. For a blob they are the v1 descriptor followed by its payload. |
-| Negative | `GRDNEXT1` manifest. The magnitude is the logical record length, up to 64 GiB plus 64 bytes. |
+| Negative | Extent manifest. The magnitude is the logical record length, including the 64-byte prefix. |
 
-A manifest occupies one 2 MiB space block. Offset 0 holds the eight ASCII
-bytes `GRDNEXT1`. Offset 8 holds the positive logical record length as a
-little-endian i64, or zero while editing. Offset 16 holds the first 64
-logical bytes, the v1 descriptor for a blob. Starting at offset 80 are
-4,096 ordered 16-byte child IDs. Entry *i* covers payload offsets
-[*i* × 16 MiB, (*i* + 1) × 16 MiB). A zero ID denotes a hole. Each
-allocated extent is an eight-block PRIVATE space owned by this manifest.
-Readers predating this layout reject the negative index length.
-The logical length limits reads from the final extent. Disk and object
-capacity can cause an earlier `Full`.
+A one-block manifest starts with the eight ASCII bytes `GRDNEXT1`. A larger
+manifest starts with `GRDNEXT2`. Offset 8 holds the positive logical length
+as a little-endian i64, or zero while editing. Offset 16 holds the first
+64 logical bytes, the v1 descriptor for a blob. Ordered 16-byte child IDs
+start at offset 80 and continue across consecutive 2 MiB blocks of the
+same PRIVATE space. Entry *i* covers payload offsets [*i* × 16 MiB,
+(*i* + 1) × 16 MiB). A zero ID denotes a hole. Each extent is an eight-block
+PRIVATE space owned by the manifest. The manifest has the minimum number
+of logical blocks for the record length. Readers check that geometry and
+map one ID block at a time. The largest possible manifest indexes nearly
+4 PiB of payload, beyond the largest supported volume. A dense 100 GiB blob
+uses 6,400 extents and one manifest. Both layouts expose the same descriptor
+and Blob ID.
 
 One archive row can also locate a PRIVATE edit directory. Its record key is
 ASCII `GRDNDRF1` padded with zeros to 32 bytes. The ordinary 24-byte
@@ -715,8 +729,8 @@ this key and are zero when the key holds only a directory. In either order
 an immutable record and a directory can coexist at this key.
 
 The directory occupies one 2 MiB block. Offset 0 holds the eight ASCII
-bytes `GRDNJNL1`. At offset 8 are 17 consecutive 16-byte manifest IDs,
-one per private edit slot. A zero slot is empty. Creation commits a new
+bytes `GRDNJNL1`. At offset 8 are 18 consecutive 16-byte manifest IDs,
+for sixteen filesystem writers, the sequential stage and the receiving stream. A zero slot is empty. Creation commits a new
 manifest together with its slot. A checkpoint commits a written extent and
 its manifest entry together. Rewrites go through the same owner. Publication
 sets the manifest length, installs the immutable index entry and clears the

@@ -563,13 +563,19 @@
                             /* (SYS_OBJECTS_SHARE, SYS_MEMORY_SIZE_MAX), or  */
                             /* with less memory left in the machine than the */
                             /* object (docs/m6.md 5, "How many cells").      */
-#define SYS_MAP_FROZEN 1    /* MEM_MAP c: require every writable capability to have been released */
-#define SYS_OP_MEM_MAP 6    /* a = Memory handle, b = IPA of a struct        */
-                            /* sys_mem_info that sv fills. result = IPA of   */
-                            /* the window the object is now visible at, with */
-                            /* the handle's rights. Mapping a handle again   */
-                            /* returns the same IPA. With b = 0, return the  */
-                            /* object's byte size without mapping it.        */
+/* Copy between a Memory capability and cell RAM without consuming a window.
+ * a = handle, b = byte offset in the object, c = cell buffer IPA, d = bytes,
+ * e = SYS_RIGHT_READ (object to RAM) or SYS_RIGHT_WRITE, f = 0.
+ * Bound one copy under the supervisor lock to a filesystem transfer chunk. */
+#define SYS_OP_MEM_COPY  39
+#define SYS_MEM_COPY_MAX 65536
+#define SYS_MAP_FROZEN   1 /* MEM_MAP c: require every writable capability to have been released */
+#define SYS_OP_MEM_MAP   6 /* a = Memory handle, b = IPA of a struct        */
+                           /* sys_mem_info that sv fills. result = IPA of   */
+                           /* the window the object is now visible at, with */
+                           /* the handle's rights. Mapping a handle again   */
+                           /* returns the same IPA. With b = 0, return the  */
+                           /* object's byte size without mapping it.        */
 #define SYS_OP_CHANNEL_CREATE 7 /* a = IPA of a uint64_t, b = the depth, 0 to */
                                 /* SYS_CHANNEL_DEPTH, c = endpoint 0's rights,*/
                                 /* d = endpoint 1's, each a nonzero subset of */

@@ -3,11 +3,12 @@
 type Status = enum u32 Ok#0 | Unavailable#1 | Integrity#2 | Bounds#3 | Full#4 | Busy#5 | Io#6
 
 type Pin = rec id std.fs.Digest, descriptor std.fs.BlobInfo
+type Preparation = rec pin opt Pin, retained bool
 type Result = rec status Status, pin Pin
 type Stage = rec active bool, length int, written int
 
 const HEADER int = 64
-const CAPACITY int = 68719476736 + HEADER
+const CAPACITY int = (2048 * (2097152 / 16) - 5) * EXTENT + HEADER
 const CHUNK int = 65536
 const EXTENT int = 16777216
 const STREAM int = 16
@@ -24,20 +25,71 @@ fn same a str, b str -> bool = {
 -- each block in the supervisor before a byte reaches this cell.
 fn failure code int -> Status = if code == -5 || code == -67 then Full else if code == -66 then Unavailable else if code == -68 || code == -7 then Busy else Integrity
 
-fn verify key str, id std.fs.Digest -> Result = {
+fn descriptor key str, id std.fs.Digest -> Result = {
   var d = arr 64 byte
   let extent = recordread key 0 d
   if extent < 0 then return Result { status = failure extent }
   if !same id (sha256 d) || !same d[0..8] "GRDNBLB1" then return Result { status = Integrity }
-  let size = load int d 8
-  if size != extent - HEADER then return Result { status = Integrity }
-  let code, digest = recordhash key HEADER size
+  if load int d 8 != extent - HEADER then return Result { status = Integrity }
+  Result { Ok, Pin { id, d } }
+}
+
+fn verify key str, id std.fs.Digest -> Result = {
+  let r = descriptor key id
+  if r.status != Ok then return r
+  let code, sum = recordhash key HEADER (load int r.pin.descriptor 8)
   if code < 0 then return Result { status = failure code }
-  if !same d[32..64] digest then return Result { status = Integrity }
-  Result { status = Ok, pin = Pin { id, d } }
+  if !same r.pin.descriptor[32..64] sum then return Result { status = Integrity }
+  r
 }
 
 fn pin id std.fs.Digest -> Result = verify id id
+
+-- OPEN has already selected an immutable revision for its new handle.
+fn openpin id std.fs.Digest -> Result = {
+  let r = descriptor id id
+  if r.status != Ok then return r
+  let checked, sum = digest (-1) id (load int r.pin.descriptor 8)
+  if checked != Ok then return Result { status = checked }
+  if !same r.pin.descriptor[32..64] sum then return Result { status = Integrity }
+  r
+}
+
+-- While a session seals its own draft other sessions may publish through
+-- the shared stage. Only immutable keys or this writer's slot cross a yield.
+fn digest slot int, key str, size int -> Status, std.fs.Digest = {
+  var state = arr 40 byte
+  loop {
+    let done = recordhashstep slot key HEADER size state
+    if done < 0 then return failure done, arr 32 byte
+    if done == size then {
+      var sum = arr 32 byte
+      for i in 0..32 { sum[i] = state[i] }
+      return Ok, sum
+    }
+    yield ()
+  }
+}
+
+-- Return the candidate ID and whether a previously retained copy verifies.
+fn prepare slot int, size int, created int, modified int -> Result, bool = {
+  let checked, sum = digest slot "" size
+  if checked != Ok then return Result { status = checked }, false
+  let d = std.fs.blobinfo size created modified sum
+  let p = Pin { sha256 d, d }
+  var stored = arr 64 byte
+  let extent = recordread p.id 0 stored
+  if extent < 0 then {
+    let err = failure extent
+    if err == Unavailable then return Result { Ok, p }, false
+    return Result { status = err }, false
+  }
+  if extent != HEADER + size || !same stored d then return Result { status = Integrity }, false
+  let verified, retained = digest (-1) p.id size
+  if verified != Ok then return Result { status = verified }, false
+  if !same retained sum then return Result { status = Integrity }, false
+  Result { Ok, p }, true
+}
 
 fn begin length int -> Status = {
   if stage.active then return Busy
@@ -80,7 +132,9 @@ fn seal created int, modified int -> Result = finish created modified true
 
 -- Hash the private stage's stored payload, then write and verify its
 -- disjoint descriptor prefix before publishing.
-fn finish created int, modified int, sync bool -> Result = {
+fn finish created int, modified int, sync bool -> Result = finishchecked created modified sync ""
+
+fn finishchecked created int, modified int, sync bool, expected str -> Result = {
   if !stage.active || stage.written != stage.length then return Result { status = Bounds }
   let code, payload = recordhash "" HEADER stage.length
   if code < 0 then {
@@ -89,28 +143,36 @@ fn finish created int, modified int, sync bool -> Result = {
   }
   let d = std.fs.blobinfo stage.length created modified payload
   let id = sha256 d
+  if expected.len != 0 && !same expected id then {
+    discard ()
+    return Result { status = Integrity }
+  }
   let old = pin id
   if old.status != Unavailable then {
     let dropped = discard ()
     if dropped != Ok then return Result { status = dropped }
     return old
   }
-  let write = recordwrite 0 d
+  install Pin { id, d } sync
+}
+
+fn install p Pin, sync bool -> Result = {
+  let write = recordwrite 0 p.descriptor
   if write < 0 then {
     discard ()
     return Result { status = failure write }
   }
   var stored = arr 64 byte
   let extent = recordread "" 0 stored
-  if extent != HEADER + stage.length || !same stored d then {
+  if extent != HEADER + stage.length || !same stored p.descriptor then {
     discard ()
     return Result { status = (if extent < 0 then failure extent else Integrity) }
   }
-  let committed = if sync then recordfinish id else recordpublish id
+  let committed = if sync then recordfinish p.id else recordpublish p.id
   stage = Stage { }
   if committed == -4 then return Result { status = Io }
   if committed < 0 then return Result { status = failure committed }
-  Result { status = Ok, pin = Pin { id, d } }
+  Result { status = Ok, pin = p }
 }
 
 fn read pinned ref Pin, offset int, dest view byte -> Status = {

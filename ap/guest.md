@@ -78,7 +78,7 @@ The source store remains usable when the adapter closes.
 An explicit profile can name the two listener ports as
 `RELAY-PORT,PUBLIC-BLOB-PORT`. A profile with a public blob port uses opcode 3
 and appends the port as a big-endian u16. A relay-only profile uses opcode 1. With that port configured, the AP cell opens
-`garden-blob/1` streams for the filesystem. Upload uses a blob login proof.
+`garden-blob/2` streams for the filesystem. Upload uses a blob login proof.
 Download is anonymous. The filesystem receives stream endpoints while the
 AP cell keeps the account credential. It closes the upload connection on
 account replacement or sign-out.

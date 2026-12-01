@@ -284,7 +284,7 @@ $(LIB_TESTS_OK): %.ok: %
 	@touch $@
 
 # ---- the object store's test ---------------------------------------------
-# lib/ostore.c is the store of format version 5 (lib/ostore.h), which sv
+# lib/ostore.c is the store of format version 6 (lib/ostore.h), which sv
 # keeps its store with (sv/store.c embeds it). Its model test runs under
 # ASan and UBSan, and a core that fails it builds no sv.
 $(B)/storeverify: tools/verify-store.c lib/ostore.c lib/sha256.c lib/ostore.h lib/sha256.h Makefile
@@ -453,6 +453,11 @@ $(APPS:%=$(B)/elf_app/%.elf): $(B)/elf_app/%.elf: $(B)/obj/%.o $(APP_OBJS) cell/
 	  exit 1; \
 	fi
 
+$(B)/obj/tests/blob/clock.o: tests/blob/clock.c Makefile
+	$(call compile,$(CELL_FLAGS))
+$(B)/elf_app/tests/blobworker.g.elf: $(B)/obj/tests/blob/clock.o
+$(B)/elf_app/tests/blobworker.g.elf: private APP_MORE := -Wl,--wrap=hcall $(B)/obj/tests/blob/clock.o
+
 include tests/quic/echo.mk
 
 # ---- the source cell ------------------------------------------------------
@@ -579,7 +584,7 @@ $(SV_S_OBJS): $(B)/obj/%.o: %.S Makefile
 $(B)/sv: $(SV_OBJS) $(B)/ostoretest.ok
 	@echo "link $@"
 	@$(CC) $(SV_TARGET) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $(SV_OBJS) -o $@
-	@printf 'GRDNSV01\003\000\000\000\005\000\000\000' >> $@
+	@printf 'GRDNSV01\003\000\000\000\006\000\000\000' >> $@
 	@if $(READELF) -l $@ | grep -q -E 'INTERP|DYNAMIC'; then \
 	  echo "Makefile: sv has an interpreter or dynamic section" >&2; \
 	  exit 1; \
@@ -943,7 +948,7 @@ include host/macos/package.mk
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
 # and sv keeps its own layout on (docs/store.md): 16 GiB, 8192 extents of
-# 2 MiB; the store's core takes up to 64 GiB. Created empty once; sv formats
+# 2 MiB. Created empty once; sv formats
 # it on the first boot; deleting it wipes the store.
 $(B)/store.img:
 	@echo "create $@ (sparse, 8192 extents of 2 MiB)"

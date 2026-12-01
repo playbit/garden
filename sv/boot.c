@@ -239,7 +239,7 @@ static const char slot_incompatible[] = "its supervisor cannot open this store f
  * binary. Earlier supervisors have no trailer and cannot open version 5.
  * The slot's hash covers the trailer along with the executable. */
 static int slot_supports(uint32_t version) {
-    _Static_assert(OSTORE_VERSION == 5, "update the Makefile's supervisor reader trailer");
+    _Static_assert(OSTORE_VERSION == 6, "update the Makefile's supervisor reader trailer");
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
     if (s->sv_size < 16)
         return 0;
@@ -329,7 +329,8 @@ static const char* slot_load(uint32_t space, uint32_t k) {
 /* Called under the supervisor lock before the one-way format change.
  * The root has already started by the time a cell can create a space.
  * The slot generation caches a refusal while an old fallback is staged. */
-int boot_allows_private(void) {
+int boot_allows_format(uint32_t version) {
+    static uint32_t checked_version;
     static uint64_t checked;
     static int      allowed;
     uint64_t        id[2], blocks, generation, flags;
@@ -338,13 +339,14 @@ int boot_allows_private(void) {
     if (space < 0)
         return 1; /* line-of-binaries store, with no saved root */
     store_space_info((uint32_t)space, id, &blocks, &generation, &flags);
-    if (generation && generation == checked)
+    if (generation && generation == checked && version == checked_version)
         return allowed;
     checked = generation;
+    checked_version = version;
     allowed = 0;
     for (uint32_t k = SYS_BOOT_SLOT_CURRENT; k <= SYS_BOOT_SLOT_GOOD; k++) {
         const char* why = slot_load((uint32_t)space, k);
-        if (why != slot_empty && (why || !slot_supports(5)))
+        if (why != slot_empty && (why || !slot_supports(version)))
             return 0;
     }
     allowed = 1;

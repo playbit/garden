@@ -1,10 +1,10 @@
 # Object store design and scaling limits
 
 The [stored-data contract](store.md) defines every disk field, supported
-version and upgrade rule. The current supervisor reads v3 through v5.
-A fresh store starts at v4. Creating a private child requires v5.
+version and upgrade rule. The current supervisor reads v3 through v6.
+A fresh store starts at v4 up to 64 GiB, then v6 on larger volumes. Creating a private child requires v5.
 This note covers implementation choices, recovery and the remaining
-work to scale beyond 64 GiB or 16,382 user objects.
+work to page the in-memory metadata.
 
 ## 1) The layers
 
@@ -35,9 +35,8 @@ in the cell over one object, its pages as docs/store.md has them.
 ## 2) The device
 
 The supervisor opens one page-addressed device. The superblock records
-the size chosen at format time. Devices above the implementation limit
-use only their first 64 GiB. Raising that limit alone cannot grow an
-existing store. [Physical layout](store.md#the-device)
+the size chosen at format time. Earlier supervisors used at most 64 GiB. The reader
+reopens an existing volume at its recorded size. [Physical layout](store.md#the-device)
 
 ## 3) An object: the hash tree
 
@@ -144,14 +143,15 @@ releases their backing while existing snapshots stay valid.
   is eight runs. A pointer carries an eight-byte check of its stored node
   alongside its content hash. Metadata changes are charged at admission.
 - Decisions 19–21. The current core holds the records and index in RAM
-  and bounds device and table size. Larger tables introduced within v3
+  and bounds the table size. Larger tables introduced within v3
   remain readable subject to the reader's capacity. [Compatibility](store.md)
 
 ## 12) Debt: memory paid for the limits, not for the store
 
 The core holds a full device bitmap, pending-release maps, the records
-and index, and flush buffers sized to their limits. The supervisor
-counts those static tables against RAM available to cells. At the
+and index. Device bitmap, release, extent and flush tables are now sized
+from the recorded volume geometry at startup. The supervisor
+counts the allocated tables against RAM available to cells. At the
 64 GiB / 16,384-record limit the tables and fixed buffers measured
 23.7 MiB. A sparse 16 GiB store needed about 5 MiB of their contents.
 The store can reclaim records and backing pages. Growing an existing
@@ -161,11 +161,9 @@ device remains open. [Memory and open-cost breakdown](measurements/store-limits.
 drive as pages hashed one by one under a tree, and the records as
 trees of pages.
 
-1. **The tables sized when the store is opened**, from the device and
-   from the records there are, mapped by `sv` then and grown with the
-   records, and counted by sv/room.c as what they are. A limit then
-   costs nothing, the device's can be the format's, and this debt is
-   paid. It is the first to do.
+1. **Object tables now grow with record use.** The live table, ID index,
+   flush snapshot and supervisor state retain stable virtual addresses.
+   Room admission backs each new prefix before a create can use it.
 2. **One bit a page**: the released pages as lists or by the bitmap's
    page, and the flush's copies bounded, with a flush that outruns
    them written in parts or under the lock.
@@ -218,13 +216,13 @@ What each may add to what the next flush is owed (section 5):
 
 | | pages of object 0 it may change | of object 1 | owed, at most |
 |---|---|---|---|
-| a create under an owner | record 0's, the record's, the owner's, the owner's former first's | the bucket, two of a split | 36, where it is 28 without an owner |
-| a birth | the record's | | 8 |
-| a delete | the record's, record 1's, the owner's or that of the one before it among the owner's, that of the one after it | its bucket | 28 |
-| a step that marks a new record, or sheds an owned one | as a delete | its bucket | 28 |
-| a step that takes a born record off the list | the record's, the one before it on the list | | 12 |
-| a step that lets go of nodes | the record's | | 8 |
-| a step that frees the record | the record's, record 0's, the one before it in its family's ring, the one before it on the list | | 20 |
+| a create under an owner | record 0's, the record's, the owner's, the owner's former first's | the bucket, two of a split | 60, or 44 without an owner |
+| a birth | the record's | | 10 |
+| a delete | the record's, record 1's, the owner's or that of the one before it among the owner's, that of the one after it | its bucket | 44 |
+| a step that marks a new record, or sheds an owned one | as a delete | its bucket | 44 |
+| a step that takes a born record off the list | the record's, the one before it on the list | | 18 |
+| a step that lets go of nodes | the record's | | 10 |
+| a step that frees the record | the record's, record 0's, the one before it in its family's ring, the one before it on the list | | 34 |
 
 A birth, delete or reclamation step leaves the next flush's debt plus
 a floor of 513 free pages. This leaves room for second copies outside

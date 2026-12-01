@@ -37,10 +37,10 @@ variables:
     |opened)
   builtin: >-
     (?x:write|exit|monotime|walltime|randombytes|nop|cpuTicks|cpuHz|memcreate|memsize
-    |map|drop|sendraw
+    |memread|memwrite|map|drop|sendraw
     |encode|store|load|recordmount|recordstage
-    |recordedit|recordadopt|recordwrite|recordread|recordhash|recordfinish|recordpublish|sha256
-    |send|recv|clone|channel|endpoint|sleep|print|push|trim|newobj|openobj
+    |recordedit|recordadopt|recordwrite|recordread|recordhash|recordhashstep|recordfinish|recordpublish|sha256
+    |yield|send|recv|clone|channel|endpoint|sleep|print|push|trim|newobj|openobj
     |moveobj|objref|commit|decode|prog)
   # Where a call may begin: not directly after a name, a literal or a
   # closing bracket, where a word is an argument, but after a keyword that

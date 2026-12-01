@@ -2125,7 +2125,7 @@ static void walk(void) {
     /* Permit one whole pass even when the sole unheld record is behind
      * more than WALK_STEPS batches of held records. Productive work
      * schedules a flush, whose end continues any unfinished pass. */
-    uint32_t limit = WALK_STEPS + OSTORE_RECORDS_MAX / OSTORE_STEP_RECORDS + 1;
+    uint32_t limit = WALK_STEPS + store_space_end() / OSTORE_STEP_RECORDS + 1;
     for (uint32_t k = 0; k < limit && work < WALK_STEPS; k++) {
         if (k != 0) {
             sv_unlock();
@@ -2154,7 +2154,6 @@ static void walk(void) {
  * a few steps, its tree's let go of in one when it is zeros, as a new
  * space's is; a walk longer than WALK_OPEN_STEPS, or one with no room,
  * goes on at the flush ends. Under the setup's lock. */
-#define WALK_OPEN_STEPS (4 * OSTORE_RECORDS_MAX)
 static void walk_open(void) {
     uint64_t listed = store_dying();
     if (listed == 0) {
@@ -2162,7 +2161,7 @@ static void walk_open(void) {
     }
     uint64_t t0 = sv_now_ns();
     uint64_t steps = 0;
-    while (steps < WALK_OPEN_STEPS && store_step() > 0) {
+    while (steps < 4ull * (store_space_end() + 2) && store_step() > 0) {
         steps++;
     }
     uint64_t us = (sv_now_ns() - t0) / 1000u; /* the steps', not the line's */
@@ -2748,6 +2747,7 @@ static void init_start(uint64_t argc, const char** envp) {
     mount_share(envp);
     mount_dev();
     mount_proc();
+    room_init(auxv_get(envp, LINUX_AT_PAGESZ));
     /* The disk vzrun attaches, or the one store=<path> names on a host
      * whose disk is another device (unkernel's kwblk, /dev/wda). */
     const char* disk = env_value(envp, "store=");
@@ -2801,7 +2801,6 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (vm_init() < 0 || objects_init() < 0 || cap_tables_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
-    room_init(auxv_get(envp, LINUX_AT_PAGESZ));
     if (chunk_make(0) < 0) { /* the line's slots, and the next 56 or more */
         sv_die("the host refused the cells' table its first chunk");
     }

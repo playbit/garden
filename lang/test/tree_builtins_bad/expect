@@ -20,6 +20,7 @@ E028 map:0 Namespace map is a namespace and a definition
 E008 exit:0 Type the builtin exit is (fn int), declared (fn Code)
 E008 monotime:0 Type the builtin monotime is (fn -> MonoTime), declared (fn -> Duration)
 E007 encode:0 Unresolved map.T
+E008 yield:0 Type the builtin yield is (fn), declared (fn int -> int)
 E008 send:0 Type the builtin send is (fn wchan T, T -> bool), declared (fn wchan T, U -> bool)
 E032 write:0 Undefined the prelude declares no cpuHz
 $ list map

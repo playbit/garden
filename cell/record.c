@@ -240,6 +240,7 @@ static int64_t open_reader(const uint8_t key[32]) {
     if (reader.root.handle && !memcmp(key, reader.key, 32))
         return 0;
     record_close(&reader.extent.window);
+    record_close(&reader.extent.ids);
     record_close(&reader.root);
     reader.manifest = NULL;
     int64_t r = lookup_record(key, &reader.entry);
@@ -257,9 +258,11 @@ static int64_t open_reader(const uint8_t key[32]) {
         return r;
     reader.root.handle = r;
     if (size < 0) {
-        r = record_block(&reader.root, 0, 1);
+        uint64_t blocks = record_manifest_blocks(-size);
+        r = record_block(&reader.root, 0, blocks);
         const struct record_manifest* m = (const void*)reader.root.data;
-        if (r < 0 || memcmp(m->magic, "GRDNEXT1", 8) || m->size != -size) {
+        if (r < 0 || memcmp(m->magic, blocks == 1 ? "GRDNEXT1" : "GRDNEXT2", 8) || m->size != -size)
+        {
             record_close(&reader.root);
             return r < 0 ? r : KV_E_FORMAT;
         }
@@ -302,7 +305,15 @@ static int64_t read_bytes(
         return SYS_E_BOUNDS;
     if (reader.manifest) {
         r = record_extent_read(
-            reader.root.handle, reader.manifest, &reader.extent, offset, size, dst, hash);
+            reader.root.handle,
+            reader.entry.id,
+            record_manifest_blocks(reader.entry.size),
+            reader.manifest,
+            &reader.extent,
+            offset,
+            size,
+            dst,
+            hash);
         return r < 0 ? r : reader.entry.size;
     }
     while (size > 0) { /* at most KV_BLOCKS_MAX blocks */
@@ -339,6 +350,54 @@ int64_t cell_record_hash(const uint8_t* key, int64_t k, int64_t off, int64_t n, 
     else
         memset(out, 0, 32);
     return r;
+}
+
+/* Between calls the caller holds only SHA-256's chaining words and the byte
+ * count. Each unfinished step ends at a compression-block boundary. */
+int64_t cell_record_hash_step(
+    int64_t        slot,
+    const uint8_t* key,
+    int64_t        k,
+    int64_t        off,
+    int64_t        size,
+    uint8_t*       state,
+    int64_t        state_size) {
+    if (state_size != 40 || !fits(RECORD_LIMIT, off, size))
+        return SYS_E_BOUNDS;
+    if (slot == -1 ? k != 32 : (slot < 0 || slot >= RECORD_DRAFTS || k != 0))
+        return SYS_E_INVALID;
+    int64_t done;
+    memcpy(&done, state + 32, sizeof done);
+    if (done < 0 || done > size || (done && (done % SYS_BLOCK_SIZE || done == size)))
+        return SYS_E_BOUNDS;
+    struct sha256 hash;
+    sha256_init(&hash);
+    if (done) {
+        memcpy(hash.state, state, sizeof hash.state);
+        hash.length = (uint64_t)done;
+    }
+    int64_t n = size - done;
+    if (n > (int64_t)SYS_BLOCK_SIZE)
+        n = SYS_BLOCK_SIZE;
+    int64_t r;
+    if (slot == -1) {
+        r = read_bytes(key, k, off + done, n, NULL, &hash);
+    } else {
+        r = record_draft_size((int)slot);
+        if (r >= 0 && !fits(r, off, size))
+            return SYS_E_BOUNDS;
+        if (r >= 0)
+            r = record_draft_read((int)slot, off + done, n, NULL, &hash);
+    }
+    if (r < 0)
+        return r;
+    done += n;
+    if (done == size)
+        sha256_final(&hash, state);
+    else
+        memcpy(state, hash.state, sizeof hash.state);
+    memcpy(state + 32, &done, sizeof done);
+    return done;
 }
 
 static int64_t put_index(

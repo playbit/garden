@@ -1,4 +1,4 @@
-/* sv/store.c: the store on a block device, format version 5
+/* sv/store.c: the store on a block device, format version 6
  * (docs/store.md): sv's embedding of the core, lib/ostore.c, which keeps
  * the format. Here: the device and the core's functions over it, sv's lock
  * around every change, the flush's three steps with the futex a flush
@@ -7,6 +7,8 @@
  * docs/store_plan.md and docs/revisions.md are the reasons. */
 #include "sv/store.h"
 
+#include "sv/boot.h"
+
 #include <stdbool.h>
 
 #include "cell/sys.h"
@@ -14,6 +16,7 @@
 #include "sv/linux.h"
 #include "sv/mem.h"
 #include "sv/print.h"
+#include "sv/room.h"
 #include "sv/sha256.h"
 #include "sv/sv.h"
 
@@ -36,11 +39,8 @@ static void locked(void) {
 
 static int64_t     fd = -1;
 static const char* device = ""; /* the path store_open was given */
-/* The core's state: the free-space bitmap and objects 0 and 1 in memory
- * whole, a transaction's path and a flush's pages, its buffers. Its tables
- * are sized for a device of 64 GiB and 16,384 records whatever the device
- * and the records are, 25 MiB of sv's data, which sv/room.c counts as
- * promised whole (docs/store_plan.md 12). */
+/* The record table and transaction buffers live here. The free-space
+ * and flush tables are allocated from recorded geometry during open. */
 static struct ostore st;
 static uint8_t       zero_hash[SHA256_SIZE]; /* of a page of zeros, at open */
 /* A flush (docs/store.md, "Writing"; docs/m3.md 3) is three steps, so that
@@ -163,6 +163,49 @@ void ostore_host_report(void* dev, uint32_t kind, uint64_t place, const char* wh
     print_str(SV_STDERR, "\n");
 }
 
+void* ostore_host_resize(void* old, uint64_t old_size, uint64_t size) {
+    /* One recorded geometry for the lifetime of the supervisor. */
+    if (old || old_size)
+        sv_die("store: device geometry changed during startup");
+    uint64_t page = room_page();
+    uint64_t bytes = (size + page - 1) & ~(page - 1);
+    if (bytes > room_now())
+        sv_die("store: insufficient RAM for device tables");
+    int64_t p = linux_mmap(
+        bytes, LINUX_PROT_READ | LINUX_PROT_WRITE, LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS, -1);
+    if (p < 0)
+        sv_die("store: cannot map device tables");
+    room_own((void*)(uintptr_t)p, bytes, false);
+    return (void*)(uintptr_t)p;
+}
+
+const uint64_t ostore_host_record_size = sizeof(struct store_space_state);
+
+void* ostore_host_reserve(void* old, uint64_t old_size, uint64_t size) {
+    if (old || old_size)
+        sv_die("store: record arena geometry changed during startup");
+    /* Linux mmap(2), MAP_NORESERVE. Only ranges admitted below are touched. */
+    int64_t p = linux_mmap(
+        size,
+        LINUX_PROT_READ | LINUX_PROT_WRITE,
+        LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS | LINUX_MAP_NORESERVE,
+        -1);
+    return p < 0 ? NULL : (void*)(uintptr_t)p;
+}
+
+int ostore_host_room(uint64_t bytes) {
+    return room_has(bytes, ROOM_STORE);
+}
+
+void ostore_host_back(void* at, uint64_t bytes) {
+    /* Give every admitted private page physical backing before releasing
+     * the lock. MemAvailable then includes the entire cost. */
+    volatile uint8_t* p = at;
+    uint64_t          page = room_page();
+    for (uint64_t i = 0; i < bytes; i += page)
+        p[i] = p[i];
+}
+
 /* A rule of the core broken: a bug in sv or the core, or a node on a
  * written block's path gone since the block was read. Its messages begin
  * with "store:". */
@@ -173,21 +216,23 @@ _Noreturn void ostore_host_fail(void* dev, const char* what) {
 
 /* A spawn remembers its admitted record without holding a capability.
  * Unlink invalidates that identity even when the index and id are reused. */
-static uint64_t incarnations[OSTORE_RECORDS_MAX];
+struct store_space_state* store_space_state(uint32_t space) {
+    if ((uint64_t)space + 2 >= st.table.head->count)
+        sv_die("store: invalid space state index");
+    return &((struct store_space_state*)st.table.host)[space];
+}
 
 uint64_t store_space_incarnation(uint32_t space) {
-    if (space >= OSTORE_RECORDS_MAX - 2)
-        sv_die("store: space incarnation index");
-    return incarnations[space];
+    return store_space_state(space)->incarnation;
 }
 
 void store_space_expire(uint32_t space) {
-    if (space >= OSTORE_RECORDS_MAX - 2 || ++incarnations[space] == 0)
+    if (++store_space_state(space)->incarnation == 0)
         sv_die("store: invalid space incarnation");
 }
 
 void ostore_host_unlinked(void* dev, uint64_t rec) {
-    if (rec < 2 || rec >= OSTORE_RECORDS_MAX)
+    if (rec < 2 || rec >= st.table.head->count)
         sv_die("store: invalid unlinked record");
     store_space_expire((uint32_t)(rec - 2));
     (void)dev;
@@ -335,7 +380,7 @@ static _Noreturn void refuse(void) {
             print_u64(SV_STDERR, front[c][1]);
             print_str(
                 SV_STDERR,
-                " image; this sv reads versions 3, 4 and 5 (docs/store.md): delete the image, "
+                " image; this sv reads versions 3 through 6 (docs/store.md): delete the image, "
                 "which "
                 "wipes "
                 "the store, and the Makefile or garden boot makes a new one\n");
@@ -369,15 +414,7 @@ void store_open(const char* path, uint64_t hwcap) {
     print_str(SV_STDERR, ", ");
     print_u64(SV_STDERR, size);
     print_str(SV_STDERR, " bytes\n");
-    /* The device in whole extents, at most what the core's bitmap holds:
-     * the first 64 GiB of a larger one (docs/store.md, "The device"). */
     uint64_t pages = size / SYS_BLOCK_SIZE * STORE_PAGES;
-    if (pages > OSTORE_DEVICE_MAX) {
-        pages = OSTORE_DEVICE_MAX;
-        print_str(SV_STDERR, "sv: store: its first ");
-        print_u64(SV_STDERR, pages * SYS_PAGE_SIZE);
-        print_str(SV_STDERR, " bytes are the store\n");
-    }
     if (pages < OSTORE_DEVICE_MIN) {
         sv_die("store: the device is smaller than the format's 268435456 bytes");
     }
@@ -389,13 +426,18 @@ void store_open(const char* path, uint64_t hwcap) {
     if (e == OSTORE_E_EMPTY) {
         uint64_t id[2];
         store_random_id(id);
-        if (ostore_format(&st, &fd, pages, id) < 0) {
+        e = ostore_format(&st, &fd, pages, id);
+        if (e == OSTORE_E_FULL)
+            sv_die("store: insufficient RAM for initial store tables");
+        if (e < 0) {
             sv_die("store: the format refused the device");
         }
         flushed = 1;
         print_str(SV_STDERR, "sv: store: formatted\n");
         return;
     }
+    if (e == OSTORE_E_FULL)
+        sv_die("store: insufficient RAM for the recorded object table");
     if (e == OSTORE_E_CORRUPT) {
         refuse();
     }
@@ -456,6 +498,13 @@ int64_t store_space_find(const uint64_t id[2]) {
     return (r->flags & OSTORE_REC_NEW) && r->owner == 0 ? -1 : space;
 }
 
+/* Crossing the old table size changes which supervisors can boot the
+ * entire disk. Include pending multi-object starts in the preflight. */
+static int records_allowed(uint32_t n) {
+    return st.version >= 6 || st.table.head->used + 2 + n <= OSTORE_V5_RECORDS
+        || boot_allows_format(6);
+}
+
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
     locked();
     require_store();
@@ -481,6 +530,8 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
         oflags |= OSTORE_REC_NEW;
         orec = rec_of((uint32_t)owner);
     }
+    if (!records_allowed(1))
+        return SYS_E_BUSY;
     int64_t rec = ostore_create(&st, id, blocks * STORE_PAGES, oflags, orec);
     if (rec == OSTORE_E_FULL) {
         return SYS_E_FULL;
@@ -615,7 +666,7 @@ int store_space_room(const uint64_t* ids, uint32_t n, uint32_t owned) {
     if (owned > n) {
         sv_die("store: space_room arguments not checked by the caller");
     }
-    return ostore_room(&st, ids, n, owned);
+    return records_allowed(n) && ostore_room(&st, ids, n, owned);
 }
 
 int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
@@ -625,6 +676,8 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
     if (id[0] == 0 && id[1] == 0) {
         sv_die("store: space_fork arguments not checked by the caller");
     }
+    if (!records_allowed(1))
+        return SYS_E_BUSY;
     int64_t rec = ostore_clone(&st, rec_of(parent), id, 1);
     if (rec == OSTORE_E_FULL) {
         return SYS_E_FULL;

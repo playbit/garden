@@ -394,7 +394,7 @@ The design:
   A bare development start can fork the heap and store together.
   [Starts and spawns](mailbox.md#6-spawn-and-the-cell-object)
 - Spaces live in `sv`'s own layout on a block device (a virtio-blk image
-  now, NVMe later), format version 5 ([docs/store.md](store.md)): a space
+  now, NVMe later), format version 6 ([docs/store.md](store.md)): a space
   is an object, a hash tree of its pages shaped like a page table whose
   top hash names its state; the table of objects and the index of their
   ids are objects too, written twice, and free space is a bit a page. A
@@ -482,8 +482,7 @@ and global graph beyond today's linked instances.
 
     Open choices include the unit size beyond block 0, the 20 KiB
     level-1 node per sparse unit, eviction order without access bits,
-    tracking only writable windows at commit, and scaling beyond 16,382
-    objects. Persistent roots share the source namespace under the
+    and tracking only writable windows at commit. Persistent roots share the source namespace under the
     started label. [Persistent roots](lang.md#persistent-roots) ·
     [Storage limits](store_plan.md#12-debt-memory-paid-for-the-limits-not-for-the-store) ·
     [On-disk contract](store.md)

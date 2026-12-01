@@ -348,6 +348,7 @@ void room_report(void) {
         [ROOM_CELL] = "a cell's start",           [ROOM_MEMORY] = "a Memory object",
         [ROOM_UNIT] = "a unit of the block pool", [ROOM_RAM] = "a unit of a cell's RAM",
         [ROOM_STACK] = "a data stack's mapping",  [ROOM_TABLE] = "a step of a capability table",
+        [ROOM_STORE] = "store record metadata",
     };
     for (uint32_t use = 0; use < ROOM_USES; use++) {
         if (refused[use].count == 0) {

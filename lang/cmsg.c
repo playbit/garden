@@ -1400,6 +1400,16 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
     eline(em, "memcpy(%s + 1, %s, (size_t)%s->len);", dst, src, dst);
 }
 
+void xmemcopy(struct emitter* em, uint32_t n, char* out, const char* right) {
+    uint32_t h = at(em, n)->b, off = at(em, h)->next, bytes = at(em, off)->next;
+    char     handle[CX_MAX], offset[CX_MAX], v[CX_MAX];
+    xoperand(em, h, may_run_list(em, off), handle);
+    xoperand(em, off, may_run(em, bytes), offset);
+    view_arg(em, bytes, v);
+    temp_new(em, TY_BOOL, out);
+    eline(em, "%s = cell_mem_copy(%s, %s, %s.data, %s.len, %s);", out, handle, offset, v, v, right);
+}
+
 /* sv accepts only cell RAM as the target. G views may live in a mapped
  * stack, so the synchronous call fills the runtime's bounce buffer. */
 void xrandombytes(struct emitter* em, uint32_t n, char* out) {

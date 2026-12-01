@@ -214,7 +214,7 @@ one outstanding local upload and recover without evicting the only copy.
 
 The local provider and dedicated G fixture implement this acceptance case.
 [Run the two-store acceptance](../ap/README.md#run-the-retained-blob-provider) ·
-[Wire format and retention contract](../ap/protocol.md#retained-blobs-over-garden-blob1)
+[Wire format and retention contract](../ap/protocol.md#retained-blobs-over-garden-blob2)
 
 ## 7. Share an encrypted filesystem between accounts
 

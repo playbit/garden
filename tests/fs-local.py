@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the local file protocol in Garden, stop its service, cut power, and fork its disk."""
 from pathlib import Path
+import hashlib
 import mmap
 import re
 import struct
@@ -42,8 +43,17 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
         released = False
         try:
             until = time.monotonic() + timeout
+            recent = ""
+            offset = 0
             while time.monotonic() < until:
-                log = Path(console.name).read_text(errors="replace")
+                # The VM writes through a separate file description. Follow
+                # new bytes so monitoring a long transfer stays linear.
+                with open(console.name, "rb") as tail:
+                    tail.seek(offset)
+                    recent += tail.read().decode(errors="replace")
+                    offset = tail.tell()
+                log = recent
+                recent = recent[-6000:]
                 if restart and not stopped and "fs: waiting for service restart" in log:
                     # Gateway, fs, its client and init own four of nine slots.
                     for slot in range(3, 8):
@@ -58,12 +68,13 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
                 if (released and "power cut ready" in log) or (cut is not None and cut in log):
                     vm.kill()
                     assert vm.wait(10) == -signal.SIGKILL, log[-6000:]
-                    return log
+                    return Path(console.name).read_text(errors="replace")
                 if "assert failed" in log or re.search(r"sv: cell [01]: fault:", log):
                     raise RuntimeError(log[-6000:])
                 if vm.poll() is not None:
                     if cut is not None or restart:
                         raise RuntimeError(f"guest exited before power cut {cut or 'power cut ready'}\n{log[-6000:]}")
+                    log = Path(console.name).read_text(errors="replace")
                     if vm.returncode or "sv: cell 1: exit 0:" not in log:
                         raise RuntimeError(log[-6000:])
                     return log
@@ -122,6 +133,20 @@ def staged_roots(disk):
 def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as path:
         tmp = Path(path)
+        sparse = tmp / "concurrent-seal.img"
+        with sparse.open("wb") as disk:
+            disk.truncate(256 << 20)
+        log = boot(sparse, "fsids=2-20", program="fsseal")
+        digest = hashlib.sha256()
+        zeros = bytes(1 << 20)
+        for _ in range(1024):
+            digest.update(zeros)
+        digest.update(b"x")
+        assert "fs: sparse close digest " + digest.hexdigest() in log, log[-5000:]
+        assert "concurrent closes preserved file IDs and receipts" in log, log[-5000:]
+        assert "observer ran during read and write opens" in log, log[-5000:]
+        assert "stale close and occupied exclusive close refused before hashing" in log, log[-5000:]
+        subprocess.run([BUILD / "storeverify", sparse], check=True)
         a, b = tmp / "replica-a", tmp / "replica-b"
         reserve(a, "init", 1000, 1099)
         reserve(b, "init", 2000, 2099)

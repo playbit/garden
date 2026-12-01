@@ -57,6 +57,7 @@ uint64_t cell_ticks_per_second(void); /* CNTFRQ_EL0 */
 /* sv installs a Memory object's window with the capability's rights. Repeated
  * maps of one handle return the same address. On success info receives the
  * size and rights. An unavailable mapping returns NULL. */
+int         cell_mem_copy(int64_t h, int64_t offset, uint8_t* data, int64_t size, uint32_t right);
 int64_t     cell_mem_create(uint64_t size);
 void*       cell_mem_map(int64_t handle, struct sys_mem_info* info);
 const void* cell_mem_frozen(int64_t handle, struct sys_mem_info* info);
@@ -305,6 +306,14 @@ int64_t cell_record_read(
     const uint8_t* key, int64_t key_size, int64_t offset, uint8_t* dst, int64_t size);
 int64_t cell_record_hash(
     const uint8_t* key, int64_t key_size, int64_t offset, int64_t size, uint8_t out[32]);
+int64_t cell_record_hash_step(
+    int64_t        slot,
+    const uint8_t* key,
+    int64_t        key_size,
+    int64_t        offset,
+    int64_t        size,
+    uint8_t*       state,
+    int64_t        state_size);
 int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags);
 void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store */
 /* The sync Channel (docs/kvr.md 5, cell/sync.h): with a replicator in the

@@ -129,7 +129,7 @@ static void walk_call(struct co* co, uint32_t n) {
         return;
     }
     const char* name = sys_at(s)->name;
-    if (strcmp(name, "send") == 0 || strcmp(name, "recv") == 0) {
+    if (!strcmp(name, "send") || !strcmp(name, "recv") || !strcmp(name, "yield")) {
         co->direct[co->gnode] = 1;
         co->conc = 1;
     } else if (strcmp(name, "channel") == 0 || strcmp(name, "clone") == 0) {

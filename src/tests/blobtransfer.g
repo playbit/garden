@@ -17,7 +17,7 @@ fn call worker wchan blobworker.Request, op byte, id std.fs.Digest, stream opt s
 fn exchange q ref std.quic.Service, p ref sys.ap.Profile, worker wchan blobworker.Request, op byte, id std.fs.Digest -> sys.fs.blobs.Status = {
   use sys.fs.blobs
   let name = p.name[0..p.namesize]
-  let _, connected = std.quic.connect q p.ip p.port name "garden-blob/1" p.ca[0..p.casize]
+  let _, connected = std.quic.connect q p.ip p.port name "garden-blob/2" p.ca[0..p.casize]
   if let c = connected then {
     var conn = c
     let _, ready = std.quic.firststream conn
@@ -87,12 +87,22 @@ fn main = {
   while !closed {
     if let record = ap.portrecord (clone port) closed carry then {
       use sys.fs.blobs
+      if record.len == 267 && record[2] == 7 then {
+        assert p.enrolled
+        let done, reply = channel blobs.Status
+        var model = blobworker.Request { op = blobworker.MODEL, length = load int record 3, reply = done }
+        for i in 0..256 { model.header[i] = record[11 + i] }
+        try send worker model
+        assert try recv reply == blobs.Ok
+        continue
+      }
       assert record.len == 35
       let op = record[2]
       var id = arr 32 byte
       for i in 0..32 { id[i] = record[i + 3] }
-      if op == 1 then {
-        assert p.enrolled && call (clone worker) blobworker.SEED id None == blobs.Ok
+      if op == 1 || op == 8 then {
+        assert p.enrolled
+        if op == 1 then assert call (clone worker) blobworker.SEED id None == blobs.Ok
         assert uploads.queue id p.account (provider p)
         retry q p (clone worker) blobworker.CUT
       } else if op == 2 then {

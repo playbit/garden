@@ -712,11 +712,20 @@ The tree reader rejects a bodyless function outside a recognized builtin name
 (`E032`), a duplicate definition in the prelude (`E006`) and a top-level
 namespace with a declared builtin's name (`E028`).
 
-Before upgrading a stored tree that contains the previous standard prelude,
-export `main` and each open session you want to keep with the previous
-build. The retired declarations cause `E032` even when personal code calls
-only `exit`. Update the exported source and import it with the new build.
-[Source-graph upgrade procedure](source.md#7-the-mirror)
+To upgrade a stored tree whose prelude still names retired builtins, export
+`main` and each open session you want to keep with the previous build.
+The retired declarations cause `E032` even when personal code calls only
+`exit`. Update the exported prelude and its callers, then import with the
+new build. [Source-graph upgrade procedure](source.md#7-the-mirror)
+
+If the tree already uses the current device bindings and its prelude lacks
+only `memread`, `memwrite`, `yield` and `recordhashstep`, copy those four
+declarations from `src/prelude.g` into the working ref and commit the edit.
+For a historical commit with that prelude, export a G source copy with
+`lang graph STORE export COMMIT DIR --source`, add the declarations to
+`DIR/prelude.g` and build the directory. To include bound resource files,
+use the [Garden source mirror](running.md#local-g-source-resources).
+The matching compiler can build the original revision directly.
 
 Device bindings are bodyless functions in `std.display`, `std.input` and
 `std.clipboard.device`. They resolve, render and travel with a program like
@@ -745,6 +754,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `cpuTicks ()`, `cpuHz ()` | `int` | Architectural counter and its frequency, both read from registers. |
 | `memcreate size` | `opt cap Memory` | Size is a positive whole number of pages up to `SYS_MEMORY_SIZE_MAX`. Invalid size or exhausted memory, share or slots yields `None`. |
 | `memsize m` | `int` | Byte size of the Memory object. Queries the held capability without mapping the object. An invalid handle returns a negative supervisor error. |
+| `memread m off dst` / `memwrite m off src` | `bool` | Copy up to 65,536 bytes at a byte offset using READ or WRITE rights. These calls consume no mapping addresses. A rejected copy leaves the destination intact. |
 | `map m` | `opt view byte` | Ask the supervisor to map a Memory object. Window space or mapping-count exhaustion yields `None`. A page-table allocation beyond the cell’s RAM share ends the cell. Each call maps again. Keep the view to reuse it. |
 | `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. A direction the starter did not grant is closed. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
@@ -756,11 +766,12 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
 | `recordmount space` | `int` | Consume a `cap Space` with READ, WRITE and DUPLICATE, and select its plain KV as the private record index before first use. Return zero on success or a negative error. A refused grant leaves the selected archive unchanged. |
 | `recordstage size` | `int` | Create one unpublished, zero-filled child of the selected archive. Positive sizes up to 512 MiB. The default archive is the cell's named single-writer store. Persistent roots use a separate program. |
-| `recordedit slot off bytes` | `int` | Write to one of 17 independent private edits. Large offsets leave zero-filled gaps. A checkpoint failure marks the edit failed. |
-| `recordadopt slot size` | `int` | Make the edit the current stage at a positive logical size covering all bytes written (at most 64 GiB + 64). A shorter size returns a bounds error and leaves the edit available. Zero discards the edit and retries any deferred retirement in that slot. Read, hash and finish use the ordinary stage API. |
+| `recordedit slot off bytes` | `int` | Write to one of 18 independent private edits (slots 0–17). Large offsets leave zero-filled gaps. A checkpoint failure marks the edit failed. |
+| `recordadopt slot size` | `int` | Make the edit the current stage at a positive logical size covering all bytes written (within the recorded extent manifest and available storage). A shorter size returns a bounds error and leaves the edit available. Zero discards the edit and retries any deferred retirement in that slot. Read, hash and finish use the ordinary stage API. |
 | `recordwrite off bytes` | `int` | Copy bytes into the unpublished stage at a checked offset. Returns zero or a negative error. |
 | `recordread key off dst` | `int` | Copy a checked range from the stage (empty key) or a retained record (32-byte key). Returns the logical record length or a negative space/KV error. |
 | `recordhash key off size` | `int, arr 32 byte` | SHA-256 of a checked range, with the same length/error result as `recordread`. Reads retained bytes through bounded committed snapshots. |
+| `recordhashstep slot key off size state` | `int` | Hash up to 2 MiB of the range per call. Use a private edit slot and empty key, or slot −1 and a retained key. Start with 40 zero bytes and keep the source and range fixed between calls. Returns cumulative bytes hashed or a negative error. At completion the first 32 state bytes hold the digest. |
 | `recordpublish key` | `int` | Publish the private stage and its index entry with an ordinary local commit. A 32-byte key selects the record. |
 | `recordfinish key` | `int` | Empty key discards the stage. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
@@ -1161,7 +1172,10 @@ frees its frame, another await yields `None` or `false`. A direct call to a
 suspending function runs inside its caller. `go` also accepts a function
 that never suspends.
 
-The suspension points are `await`, `recv`, `send`, `spawn`, `select` without
+`yield ()` polls incoming events once and places the current coroutine at
+the end of the ready queue.
+
+The suspension points are `yield`, `await`, `recv`, `send`, `spawn`, `select` without
 `default`, `for` over a channel and calls that transitively suspend. A
 function’s signature does not declare suspension. Each coroutine runs on one
 vCPU until it waits or returns. Its frame contains the resume point,
@@ -1297,7 +1311,7 @@ send still receives its completion after the capability moves.
   is no wakeup when sending becomes possible. A blocking select waits on its
   other cases. A receive case with `default` polls the completion queue and
   issues a receive request if needed.
-- **Completion queue.** Apart from polling and spawn completion, the scheduler
+- **Completion queue.** Apart from polling, explicit yields and spawn completion, the scheduler
   services incoming events when no coroutine is runnable. A message waits at
   the queue head if there is no room to stash it or import its handles. If
   the cell can then only wait on other cells, it ends with a diagnostic.

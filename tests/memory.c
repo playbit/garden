@@ -114,8 +114,25 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("MEM_MAP took handle 0");
     }
 
-    int64_t ro = cell_cap_clone(h, SYS_RIGHT_READ);
-    if (ro < 0 || cell_mem_frozen(ro, NULL) != NULL)
+    int64_t        ro = cell_cap_clone(h, SYS_RIGHT_READ);
+    static uint8_t copy[8];
+    uint64_t       end = SIZE - sizeof copy;
+    if (ro < 0 || !cell_mem_copy(ro, (int64_t)end, copy, sizeof copy, SYS_RIGHT_READ)
+        || memcmp(copy, (const void*)&p[words - 1], sizeof copy))
+        fail("bounded read from a read-only grant failed");
+    copy[0] ^= 1;
+    if (cell_mem_copy(ro, (int64_t)end, copy, sizeof copy, SYS_RIGHT_WRITE)
+        || !cell_mem_copy(h, (int64_t)end, copy, sizeof copy, SYS_RIGHT_WRITE)
+        || memcmp(copy, (const void*)&p[words - 1], sizeof copy))
+        fail("bounded write ignored its rights or changed the wrong bytes");
+    if (hcall(SYS_OP_MEM_COPY, h, UINT64_MAX, (uintptr_t)copy, 8, SYS_RIGHT_READ, 0) != SYS_E_BOUNDS
+        || hcall(SYS_OP_MEM_COPY, h, end + 1, (uintptr_t)copy, 8, SYS_RIGHT_READ, 0) != SYS_E_BOUNDS
+        || hcall(SYS_OP_MEM_COPY, h, 0, SYS_WINDOW_IPA, 8, SYS_RIGHT_READ, 0) != SYS_E_BOUNDS
+        || hcall(SYS_OP_MEM_COPY, h, 0, (uintptr_t)copy, SYS_MEM_COPY_MAX + 1, SYS_RIGHT_READ, 0)
+               != SYS_E_INVALID
+        || hcall(SYS_OP_MEM_COPY, h, 0, (uintptr_t)copy, 8, 0, 0) != SYS_E_INVALID)
+        fail("bounded copy admitted an invalid range or direction");
+    if (cell_mem_frozen(ro, NULL) != NULL)
         fail("frozen map admitted a writable alias");
     uint64_t marker = p[0];
     if (cell_cap_drop(h) != 0)

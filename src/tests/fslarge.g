@@ -22,6 +22,7 @@ fn stream s ref std.fs.Session, file std.fs.Token, length int, salt int -> std.f
     for p in 0..(n + 4095) / 4096 { store data (p * 4096) (offset + p * 4096 + salt) }
     let status, count = fs.writememory s file offset (clone mem) n
     if status != fs.Ok then {
+      print "fs: write refused at " offset " status " (u32 status) "\n"
       assert count == 0
       return status
     }
@@ -54,8 +55,14 @@ fn readall s ref std.fs.Session, file std.fs.Token, size int, salt int = {
     var reply = fs.maprange s file offset fs.WINDOW
     assert reply.status == fs.Ok && reply.count == n
     if let body = reply.memory then {
-      let bytes = try map body
-      assert sys.fs.blobs.same (sha256 bytes[0..n]) (sha256 expected[0..n])
+      var bytes = arr sys.fs.blobs.CHUNK byte
+      var p = 0
+      while p < n {
+        let end = if n - p < bytes.len then n else p + bytes.len
+        assert memread body p bytes[0..end - p]
+        assert sys.fs.blobs.same (sha256 bytes[0..end - p]) (sha256 expected[p..end])
+        p = end
+      }
     } else panic "missing window"
     offset = offset + n
   }
@@ -70,7 +77,10 @@ fn check s ref std.fs.Session, name str, length int, salt int, request u64, whol
   assert f.status == fs.Ok && load int f.info.descriptor 8 == length
   let receipt = fs.recover s (fsclient.id request)
   assert receipt.status == fs.Ok && fs.same receipt.info.revision f.info.revision
-  assert sys.fs.blobs.same f.info.blob (sha256 f.info.descriptor)
+  assert sys.fs.blobs.same receipt.info.blob f.info.blob && sys.fs.blobs.same f.info.blob (sha256 f.info.descriptor)
+  print "fs: blob " name " "
+  blobs.hex f.info.blob
+  print "\n"
   if whole then readall s f.file length salt
   range s f.file length (EXTENT - 5) salt
   if length > 7 * EXTENT then range s f.file length (7 * EXTENT - 7) salt

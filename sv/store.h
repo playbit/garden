@@ -1,5 +1,5 @@
 /* sv/store.h: the store, sv's own layout on a block device: format
- * version 5 (docs/store.md), kept by the core, lib/ostore.c, which
+ * version 6 (docs/store.md), kept by the core, lib/ostore.c, which
  * sv/store.c embeds with the device, sv's lock and sv's lines.
  * docs/store_plan.md and docs/revisions.md are the reasons. A space is an
  * object of the store, named here by its index, its record's number less
@@ -39,8 +39,14 @@ int64_t store_space_find(const uint64_t id[2]);
 int64_t store_space_lookup(const uint64_t id[2]);
 /* Unlink, or the last close of a NEW record whose unlink must wait,
  * expires any admitted grant before the record can be used again. */
-uint64_t store_space_incarnation(uint32_t space);
-void     store_space_expire(uint32_t space);
+struct store_space_state {
+    uint64_t incarnation;
+    uint32_t units, dirty, discarded;
+    uint32_t object; /* discard bitmap row while discarded is nonzero */
+};
+struct store_space_state* store_space_state(uint32_t space);
+uint64_t                  store_space_incarnation(uint32_t space);
+void                      store_space_expire(uint32_t space);
 /* A new space of blocks blocks with this id (nonzero, the caller's) and
  * flags (SYNCED, PRIVATE or 0 with optional DELETABLE, or NEW for a
  * pending start root), owned by the space owner, or by none for

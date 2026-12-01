@@ -27,6 +27,8 @@ static const struct builtin builtins[] = {
      * pool, or the size of an object another cell sent, must not end this
      * one; try is the fatal form (lang.md 4, "Failure is explicit") */
     { "memcreate", "int -> opt cap Memory", SB_NONE },
+    { "memread", "cap Memory, int, view byte -> bool", SB_NONE },
+    { "memwrite", "cap Memory, int, str -> bool", SB_NONE },
     { "memsize", "cap Memory -> int", SB_NONE },
     { "map", "cap Memory -> opt view byte", SB_NONE },
     { "drop", "", SB_DROP }, /* the early drop of a cap, wchan, rchan or task (lang.md 4) */
@@ -54,12 +56,14 @@ static const struct builtin builtins[] = {
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
     { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
     { "recordmount", "cap Space -> int", SB_NONE },
+    { "yield", "", SB_NONE },
     { "recordstage", "int -> int", SB_NONE },
     { "recordedit", "int, int, str -> int", SB_NONE },
     { "recordadopt", "int, int -> int", SB_NONE },
     { "recordwrite", "int, str -> int", SB_NONE },
     { "recordread", "str, int, view byte -> int", SB_NONE },
     { "recordhash", "str, int, int -> int, arr 32 byte", SB_NONE },
+    { "recordhashstep", "int, str, int, int, view byte -> int", SB_NONE },
     { "recordfinish", "str -> int", SB_NONE },
     { "recordpublish", "str -> int", SB_NONE },
     { "sha256", "str -> arr 32 byte", SB_NONE }, /* lib/sha256.c: the content address */
@@ -308,7 +312,7 @@ void sys_init(struct checker* ck) {
     uint32_t first = 0;
     for (uint32_t i = 0; i < BUILTIN_COUNT; i++) {
         ck->sys_sig[i] = 0;
-        if (!builtins[i].sig[0]) {
+        if (!builtins[i].sig[0] && builtins[i].special != SB_NONE) {
             continue;
         }
         ck->sys_sig[i] = sig_parse(ck, i);

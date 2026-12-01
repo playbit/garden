@@ -793,6 +793,7 @@ gmake
 gmake _build/storeverify
 python3 tests/blobs.py
 python3 tests/blobs.py --large
+python3 tests/blobs.py --object-growth   # 257 GiB file, 272 GiB disposable guest disk
 ```
 
 The large run creates a disposable 32 GiB sparse disk under `_build`.

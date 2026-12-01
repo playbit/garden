@@ -2,6 +2,8 @@
 type Request = rec
   op byte,
   id std.fs.Digest,
+  length int,
+  header arr 256 byte,
   tx opt wchan arr byte,
   rx opt rchan arr byte,
   reply wchan sys.fs.blobs.Status
@@ -13,15 +15,105 @@ const CUT byte = 4
 const FETCH byte = 5
 const CHECK byte = 6
 const CHECKDENIAL byte = 7
+const MODEL byte = 8
+
+global verified sys.fs.blobs.Result
+
+-- OFFSET and the provider's terminal reply may arrive in one stream read.
+fn bufferederror = {
+  use std.quic sys.fs std.ap
+  let commands, _ = channel arr byte 1
+  let replies, inbox = channel arr byte 1
+  assert send replies (encode quic.Header { quic.Read, quic.Again })
+  var stream = quic.Stream { commands, inbox }
+  var r = ap.Reader { begin = 13, end = 18 }
+  store r.pending 13 (ap.header fs.transfer.FULL 0)
+  assert fs.transfer.pollerror r stream false == fs.blobs.Full && r.begin == r.end
+  let commands2, _ = channel arr byte 2
+  let replies2, inbox2 = channel arr byte 2
+  var commits = quic.Stream { commands2, inbox2 }
+  var pin = fs.blobs.Pin { }
+  assert send replies2 (encode quic.Header { quic.Write, quic.StreamReset })
+  r.begin = 13
+  assert fs.transfer.finishput r commits pin 0 == fs.blobs.Full
+  assert send replies2 (encode quic.Header { quic.Write, quic.Ok })
+  var malformed = ap.Reader { end = 4 }
+  assert fs.transfer.finishput malformed commits pin 0 == fs.blobs.Integrity
+}
+
+-- The ordinary file client and service share this worker's named archive.
+fn mounted inbox rchan std.fs.Attach = {
+  var mount = sys.fs.Mount { root = inbox, first = 2, last = 100 }
+  mount.filesystem[0] = 1
+  mount.epoch[0] = 1
+  sys.fs.run mount std.fs.Ok
+}
+
+fn model request ref Request = {
+  use std.fs
+  let tx, rx = channel fs.Attach 1
+  let _ = go mounted rx
+  var root = fs.Root { tx }
+  var s = fsclient.connected root
+  let file = fsclient.opened s "model.safetensors" (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+  let mem = try memcreate fs.WINDOW
+  let bytes = try map mem
+  for i in 0..fs.WINDOW { bytes[i] = byte (1 + i % 251) }
+  for i in 0..request.header.len { bytes[i] = request.header[i] }
+  var pos = 0
+  while pos < request.length {
+    let n = if request.length - pos < fs.WINDOW then request.length - pos else fs.WINDOW
+    if pos > 0 then store bytes 0 pos
+    let status, count = fs.writememory s file pos (clone mem) n
+    assert status == fs.Ok && count == n
+    if pos == 0 then for i in 0..request.header.len { bytes[i] = byte (1 + i % 251) }
+    pos = pos + n
+    if pos % 1073741824 == 0 then print "model wrote " pos "\n"
+  }
+  let info = fsclient.closeok s file fs.SYNC 1
+  print "model sealed "
+  blobs.hex info.descriptor
+  print " "
+  blobs.hex info.blob
+  print "\n"
+}
+
+fn checkmodel opened ref sys.fs.blobs.Result = {
+  use sys.fs
+  let n = load int opened.pin.descriptor 8
+  var bytes = arr 32 byte
+  assert fs.blobs.read opened.pin 0 bytes == fs.blobs.Ok && load int bytes 0 == 248
+  var ranges = arr 4 int
+  ranges[0] = fs.blobs.EXTENT - 7
+  ranges[1] = 4294967296 - 7
+  ranges[2] = 4294967296 + 31
+  ranges[3] = n - 32
+  for start in ranges {
+    if start + 32 <= n then {
+      assert fs.blobs.read opened.pin start bytes == fs.blobs.Ok
+      for i in 0..32 {
+        let pos = start + i
+        let k = pos % std.fs.WINDOW
+        let expected = if k < 8 then byte (u64 (pos - k) >> u64 (8 * k) & 255) else byte (1 + k % 251)
+        assert bytes[i] == expected
+      }
+    }
+  }
+  print "model fetched "
+  blobs.hex opened.pin.descriptor
+  print " "
+  blobs.hex opened.pin.id
+  print "\n"
+}
 
 fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status = {
-  use sys.fs sys.fs.transfer sys.fs.blobs std.ap
-  var r = ap.Reader { deadline = monotime () + transfer.TIMEOUT }
-  var opened = blobs.pin request.id
-  if opened.status != blobs.Ok then return opened.status
+  use sys.fs.transfer sys.fs sys.fs.blobs std.ap
+  var r = ap.Reader { idle = transfer.TIMEOUT }
+  var opened = verified
+  if opened.status != blobs.Ok || !blobs.same opened.pin.id request.id then return blobs.Unavailable
   let size = load int opened.pin.descriptor 8
-  if size > transfer.MAX || !transfer.beginput stream opened.pin r.deadline then return blobs.Unavailable
-  let answer = ap.readframe r stream
+  let answer = transfer.beginput r stream opened.pin
+  if answer.len == 0 then return transfer.readfailure r
   if request.op == CHECKDENIAL then {
     assert answer.len == 1 && answer[0] == ap.DENIED
     return blobs.Ok
@@ -31,33 +123,48 @@ fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status
     return blobs.Ok
   }
   let pos = transfer.offset answer size
-  if pos < 0 then return blobs.Unavailable
+  if pos < 0 then return transfer.terminal answer
   print "upload starts at " pos "\n"
   if request.op == CUT then {
     assert pos == 0 && size > transfer.CHUNK
-    try transfer.sendchunk stream opened.pin pos transfer.CHUNK r.deadline
-    assert transfer.offset (ap.readframe r stream) size == transfer.CHUNK
-    print "upload interrupted at " transfer.CHUNK "\n"
+    let cut = if size > 4294967296 + 65536 then 4294967296 + 65536 else 65536
+    var sent = pos
+    while sent < cut {
+      assert transfer.sendchunk r stream opened.pin sent transfer.CHUNK == blobs.Ok
+      sent = sent + transfer.CHUNK
+    }
+    print "upload prefix sent " cut "\n"
+    r.deadline = monotime () + transfer.TIMEOUT
+    assert (ap.readframe r stream).len == 0
+    print "upload interrupted at " cut "\n"
     return blobs.Unavailable
   }
-  if transfer.finishput r stream opened.pin pos then blobs.Ok else blobs.Unavailable
+  transfer.finishput r stream opened.pin pos
 }
 
 fn run request ref Request -> sys.fs.blobs.Status = {
   use sys.fs
+  if request.op == MODEL then {
+    model request
+    return fs.blobs.Ok
+  }
   if request.op == SEED then {
     blobs.large ()
     assert (fs.blobs.pin request.id).status == fs.blobs.Ok
     return fs.blobs.Ok
   }
-  if request.op == PIN then return (fs.blobs.pin request.id).status
+  if request.op == PIN then {
+    verified = fs.blobs.pin request.id
+    return verified.status
+  }
   if request.op == CHECK then {
-    var opened = fs.blobs.pin request.id
+    verified = fs.blobs.pin request.id
+    var opened = verified
     if opened.status != fs.blobs.Ok then return opened.status
     if load int opened.pin.descriptor 8 == 3 then {
       var body = arr 3 byte
       assert fs.blobs.read opened.pin 0 body == fs.blobs.Ok && fs.blobs.same body "abc"
-    } else assert blobs.readlarge request.id
+    } else if load int opened.pin.descriptor 8 == blobs.LARGE then assert blobs.readlarge request.id else checkmodel opened
     return fs.blobs.Ok
   }
   if let tx = request.tx then if let rx = request.rx then {
@@ -69,6 +176,7 @@ fn run request ref Request -> sys.fs.blobs.Status = {
 }
 
 fn main = {
+  bufferederror ()
   let _, inbox = endpoint Request
   for job in inbox {
     var request = job

@@ -561,6 +561,7 @@ void xdisplaymap(struct emitter* em, uint32_t n, char* out);
 void xdisplaypresent(struct emitter* em, uint32_t n, char* out);
 void xencode(struct emitter* em, uint32_t n, const char* dst); /* into the arr byte at dst */
 void xsendraw(struct emitter* em, uint32_t n, char* out);
+void xmemcopy(struct emitter* em, uint32_t n, char* out, const char* right);
 void xrandombytes(struct emitter* em, uint32_t n, char* out);
 void xstore(struct emitter* em, uint32_t n);
 void xload(struct emitter* em, uint32_t n, char* out);

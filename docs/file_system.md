@@ -134,7 +134,10 @@ A fixed directory tracks each spilled writer's manifest.
 The file's old revision stays visible throughout the edit.
 
 At close, a buffered writer copies its payload into a flat private record.
-A spilled writer uses its checkpointed extents. Both paths hash the stored
+A spilled writer uses its checkpointed extents. When its body exceeds one
+extent, the writer hashes 2 MiB per turn while other sessions can publish.
+It checks the request ID, grant and namespace again before taking the
+shared publication stage. Both paths hash the stored
 payload in logical order, write the v1 descriptor into the first 64 logical
 bytes and check it before publication. A new Blob ID indexes the flat child
 or its extent manifest under the descriptor's SHA-256. Publishing a manifest
@@ -146,7 +149,8 @@ and their descendants, including incomplete or damaged edits.
 A pin checks the descriptor ID, length and complete raw digest before
 serving ranges. `std.fs.read` copies small ranges. `std.fs.maprange`
 returns up to 2 MiB of a pinned body in one Memory object and reports
-the exact byte count at EOF. A caller can reuse a 2 MiB input window with
+the exact byte count at EOF. Long-lived readers can use `memread` on each
+reply without consuming mapping addresses. A caller can reuse a 2 MiB input window with
 `std.fs.writememory`. `sys.fs.blobs` retains its 64 KiB sequential append
 and range interfaces, and reads flat records created by earlier versions.
 [Descriptor and local placement](store.md#private-records-and-local-blobs)
@@ -170,13 +174,13 @@ flowchart LR
 
 ### Remote retention
 
-The local `garden-blob/1` provider accepts signed-in uploads up to 4 MiB.
+The `garden-blob/2` provider streams signed-in uploads into its backing volume.
 Its retention receipt covers a verified descriptor and payload synced to its
 volume. An outstanding upload pins the local bytes across restart. After the
 receipt is committed, the upload pin can be released. Local namespace, reader
 and offline-use pins have their own lifetimes. A fresh signed-out Garden can
 fetch by ID and verify the whole body after the publisher stops.
-[Protocol, limits and durability](../ap/protocol.md#retained-blobs-over-garden-blob1)
+[Protocol, limits and durability](../ap/protocol.md#retained-blobs-over-garden-blob2)
 
 ### G source assets and `resource`
 

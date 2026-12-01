@@ -341,16 +341,6 @@ fn turn c ref Caps = {
 -- 14 = 254 capabilities, two steps of a table, which grows a step at a
 -- time to SYS_CAP_SLOTS where its slot's share of RAM has room.
 
--- Every coroutine that is ready runs before this returns: the forwarders
--- woken by what the completion queue brought put it into the one channel
--- main takes it from, the run queue being first in, first out (lang.md 4).
-fn yield = {
-  let t = go nothing ()
-  let _ = await t
-}
-
-fn nothing -> int = 0
-
 const BOOT_DISPLAY_STAY u32 = 1
 const BOOT_DISPLAY_GPU u32 = 2
 const BUTTON_RIGHT u32 = 3

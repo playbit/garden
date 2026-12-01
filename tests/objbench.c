@@ -4,10 +4,10 @@
  * object of one page, into an object of one full block, and into an
  * object of 1 GiB with a page in every block and the written block full;
  * then objects of one page, a word written in each, created and committed
- * 64 to a commit until the store refuses one, their ids kept in the heap.
+ * 64 to a commit until the sample is complete or the store is full.
  * The next boot opens each by id and reads its word, which loads its
  * block, timed; sv's line at that boot's start says what opening the
- * store with them took. A first boot fills the store's records: run it
+ * store with them took. A first boot retains the sample: run it
  * with incognito=1, or on an image of its own for the second boot. */
 #include "cell/cell.h"
 
@@ -135,7 +135,7 @@ static void commits(void) {
     rounds(h, p + SYS_BLOCK_SIZE / 8 + 7 * WORDS, "an object of 1 GiB, its block full");
 }
 
-/* Objects of one page until the store refuses one, BATCH to a commit. */
+/* Sample up to OBJECTS_MAX one-page objects, BATCH to a commit. */
 static void objects(struct record* rec, int64_t heap) {
     uint64_t t0 = cell_ticks();
     uint64_t commit_ticks = 0;
@@ -174,9 +174,14 @@ static void objects(struct record* rec, int64_t heap) {
     put_u64(us(cell_ticks() - t0) / 1000);
     SAY(" ms, of which the commits ");
     put_u64(us(commit_ticks) / 1000);
-    SAY(" ms; the next refused with ");
-    put_u64((uint64_t)-refused);
-    SAY(" (SYS_E_FULL is 5)\n");
+    if (refused) {
+        SAY(" ms, next create refused with ");
+        put_u64((uint64_t)-refused);
+        SAY("\n");
+        expect(refused == SYS_E_FULL, "expected store capacity refusal");
+    } else {
+        SAY(" ms, reached benchmark sample limit\n");
+    }
 }
 
 /* Each object opened by id and its word read, the read loading its

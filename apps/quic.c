@@ -12,8 +12,8 @@
 #include <wolfssl/quic.h>
 
 #define CONNECTIONS 4
-#define STREAMS     8    /* four local and four remote bidirectional streams */
-#define WINDOW      8192 /* per direction per stream, retained through ACK or READ */
+#define STREAMS     8     /* four local and four remote bidirectional streams */
+#define WINDOW      65536 /* per direction per stream, retained through ACK or READ */
 #define CID_LEN     12
 #define DUPLEX      (SYS_RIGHT_SEND | SYS_RIGHT_RECV)
 

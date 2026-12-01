@@ -284,7 +284,7 @@ What else was considered is in parentheses.
    never written has no node and no pages there. (Storing zero pages:
    2 MiB for the first byte of every block.)
 6. **Store compatibility follows the [on-disk contract](store.md).** The
-   supervisor reads versions 3–5 and upgrades the format when an operation
+   supervisor reads versions 3–6 and upgrades the format when an operation
    needs a newer feature. Version 2 is refused at open.
 7. **Whole past `OSTORE_WHOLE_PAGES`, 256 pages.** Past half a block
    changed, a node and its pages buy nothing over a block written whole

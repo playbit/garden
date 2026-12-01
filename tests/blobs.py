@@ -107,11 +107,10 @@ def filesystem_boot():
     return module.boot
 
 
-def expected_files():
+def expected_files(sizes):
     # A page's offset occupies the low eight bytes, including above 4 GiB.
     page = bytes(i % 251 for i in range(4096))
     window = bytearray(page * 512)
-    sizes = {3 << 30: "three", 20 << 30: "twenty"}
     hashes = {}
     digest = hashlib.sha256()
     for offset in range(0, max(sizes), len(window)):
@@ -197,20 +196,24 @@ def extent_recovery(temp):
         print(f"extent replacement {name}: {expected}", flush=True)
 
 
-def large_files():
+def large_files(growth=False):
     start = time.monotonic()
     boot = filesystem_boot()
-    expected = expected_files()
+    sizes = {257 << 30: "capacity"} if growth else {3 << 30: "three", 20 << 30: "twenty"}
+    expected = expected_files(sizes)
+    disk_gib = 272 if growth else 32
+    program = "fsobjectgrowth" if growth else "fslarge"
     with tempfile.TemporaryDirectory(dir=BUILD) as path:
         image = Path(path) / "large.img"
         with image.open("wb") as f:
-            f.truncate(32 << 30)
+            f.truncate(disk_gib << 30)
+        sealed = {}
         for grant in ("fsids=12000-12001", ""):
-            log = boot(image, grant, program="fslarge", timeout=3600)
+            log = boot(image, grant, program=program, timeout=14400 if growth else 3600)
             print("\n".join(line for line in log.splitlines() if line.startswith("fs: ")), flush=True)
             if not grant:
                 compared = list(map(int, re.findall(r"fs: compared (\d+) returned bytes", log)))
-                assert compared == [3 << 30, 20 << 30], log[-6000:]
+                assert compared == list(sizes), log[-6000:]
             if grant:
                 dirty = max(map(int, re.findall(r"sv: commit \d+: (\d+) blocks", log)))
                 assert dirty <= 9, dirty
@@ -218,11 +221,17 @@ def large_files():
                 pool = re.search(r"sv: pool: writes not yet committed: ([^;]+)", log)
                 assert pool
                 print(pool[0], flush=True)
+            identifiers = dict(re.findall(r"fs: blob (\w+) ([0-9a-f]{64})", log))
+            assert identifiers.keys() == expected.keys()
+            if grant:
+                sealed = identifiers
+            else:
+                assert identifiers == sealed
             actual = {name: (int(size), digest) for name, size, digest in
                       re.findall(r"fs: digest (\w+) (\d+) ([0-9a-f]{64})", log)}
             assert actual == expected and "large files verified" in log, log[-6000:]
             subprocess.run([BUILD / "storeverify", image], check=True)
-    print(f"32 GiB disk, two boots and both stopped-disk verifications in {time.monotonic() - start:.1f}s")
+    print(f"{disk_gib} GiB disk, two boots and both stopped-disk verifications in {time.monotonic() - start:.1f}s")
 
 
 def main():
@@ -319,7 +328,9 @@ def main():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--large", action="store_true", help="stream 3 and 20 GiB through the G filesystem client")
-    if parser.parse_args().large:
-        large_files()
+    parser.add_argument("--object-growth", action="store_true", help="write and reopen one dense 257 GiB file")
+    args = parser.parse_args()
+    if args.large or args.object_growth:
+        large_files(args.object_growth)
     else:
         main()

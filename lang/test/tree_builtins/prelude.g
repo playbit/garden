@@ -29,6 +29,8 @@ fn cpuTicks -> int
 fn cpuHz -> int
 fn memcreate size int -> opt cap Memory
 fn memsize m cap Memory -> int
+fn memread m cap Memory, offset int, dst view byte -> bool
+fn memwrite m cap Memory, offset int, src str -> bool
 fn map m cap Memory -> opt view byte
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
 
@@ -36,6 +38,7 @@ fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
 fn encode value X -> arr byte
 
 fn store bytes view byte, off int, v T
+fn yield
 fn recordmount space cap Space -> int
 fn recordstage size int -> int
 fn recordedit slot int, off int, bytes str -> int
@@ -43,6 +46,7 @@ fn recordadopt slot int, size int -> int
 fn recordwrite off int, bytes str -> int
 fn recordread key str, off int, dst view byte -> int
 fn recordhash key str, off int, size int -> int, arr 32 byte
+fn recordhashstep slot int, key str, off int, size int, state view byte -> int
 fn recordfinish key str -> int
 fn recordpublish key str -> int
 fn sha256 bytes str -> arr 32 byte

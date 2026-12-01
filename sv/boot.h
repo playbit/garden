@@ -24,7 +24,7 @@ void boot_programs_load(void);
 /* The boot space's index in the store, created with SYS_BOOT_SLOTS blocks
  * when the store has none. Terminates sv when the store has no room. */
 uint32_t boot_space_index(void);
-int      boot_allows_private(void); /* current and good can reopen the first private-space write */
+int      boot_allows_format(uint32_t version); /* current and good can reopen the newer store */
 /* Whether id is the boot space's: SPACE_OPEN refuses it, since whoever
  * writes the boot space chooses the sv that runs as PID 1; init has it
  * from sv's WORDS message, the replicator, which watches every space,

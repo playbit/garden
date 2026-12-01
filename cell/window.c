@@ -7,6 +7,23 @@ int64_t cell_mem_create(uint64_t size) {
     return hcall(SYS_OP_MEM_CREATE, size, 0, 0, 0, 0, 0);
 }
 
+/* The supplied slice can live on a G data stack or in another mapping.
+ * Only fixed cell RAM crosses the ABI. No view into this buffer escapes. */
+int cell_mem_copy(int64_t h, int64_t offset, uint8_t* data, int64_t size, uint32_t right) {
+    static _Alignas(SYS_MEM_COPY_MAX) uint8_t buf[SYS_MEM_COPY_MAX];
+    if (offset < 0 || size < 0 || size > SYS_MEM_COPY_MAX)
+        return 0;
+    if (right == SYS_RIGHT_WRITE)
+        memcpy(buf, data, (size_t)size);
+    else
+        *(volatile uint8_t*)buf = 0; /* back the aligned cell RAM before sv checks it */
+    int64_t r = hcall(
+        SYS_OP_MEM_COPY, h, (uint64_t)offset, (uintptr_t)buf, (uint64_t)size, right, 0);
+    if (r == 0 && right == SYS_RIGHT_READ)
+        memcpy(data, buf, (size_t)size);
+    return r == 0;
+}
+
 static void* map_memory(int64_t handle, struct sys_mem_info* info, uint64_t flags) {
     int64_t r = hcall(
         SYS_OP_MEM_MAP, (uint64_t)handle, (uint64_t)(uintptr_t)&map_info, flags, 0, 0, 0);

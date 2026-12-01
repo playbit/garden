@@ -1,4 +1,4 @@
--- Relay v2 control frames and the shared blob v1 framing primitives.
+-- Control framing for garden-ap/2 and garden-blob/2.
 const ALPN str = "garden-ap/2"
 
 const IDENTIFY byte = 1
@@ -26,6 +26,7 @@ type Reader = rec
   begin int,
   end int,
   deadline MonoTime,
+  idle Duration,
   malformed bool
 
 fn header op byte, size int -> arr 5 byte = {
@@ -75,6 +76,7 @@ fn take r ref Reader, s ref quic.Stream, dest view byte -> bool = {
       let result = quic.waitread s
       if result.status == quic.Again then continue
       if result.status != quic.Ok then return false
+      if r.idle != 0 then r.deadline = monotime () + r.idle
       for i in 0..result.bytes.len { r.pending[i] = result.bytes[i] }
       r.begin = 0
       r.end = result.bytes.len
@@ -174,7 +176,7 @@ fn proof name str, identity str, seed str, login Login, nonce str -> buffer 69 b
   var message = buffer 576 byte
   let domain = match login {
     EmailLogin => "garden.ap.email.v2\0"
-    BlobLogin => "garden.blob.login.v1\0"
+    BlobLogin => "garden.blob.login.v2\0"
   }
   for b in domain { push message b }
   for b in name { push message b }

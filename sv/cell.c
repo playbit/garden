@@ -940,6 +940,25 @@ static uint64_t window_place(const struct cell* c, const uint8_t* host, uint64_t
     return ipa;
 }
 
+static int64_t op_mem_copy(struct cell* c, const struct sys_slot* s) {
+    if (s->f || (s->e != SYS_RIGHT_READ && s->e != SYS_RIGHT_WRITE) || s->d > SYS_MEM_COPY_MAX)
+        return SYS_E_INVALID;
+    struct cap* cap = cap_lookup(&c->caps, s->a, SYS_OBJ_MEMORY);
+    if (!cap)
+        return SYS_E_INVALID;
+    if (!(cap->rights & s->e))
+        return SYS_E_RIGHTS;
+    struct object* o = object_at(cap->object);
+    if (s->b > o->size || s->d > o->size - s->b || !cell_in_ram(c, s->c, s->d))
+        return SYS_E_BOUNDS;
+    uint8_t* buf = cell_ram_at(c, s->c);
+    if (s->e == SYS_RIGHT_READ)
+        memcpy(buf, o->host + s->b, s->d);
+    else
+        memcpy(o->host + s->b, buf, s->d);
+    return 0;
+}
+
 /* MEM_MAP: the object behind a becomes visible at an IPA in the window, as a
  * shared mapping with the capability's rights; size and rights are written at b for
  * the cell runtime. A handle already mapped gets its IPA again. */
@@ -3504,6 +3523,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
             }
             return op_panic(c, s);
         case SYS_OP_MEM_CREATE:      return op_mem_create(c, s);
+        case SYS_OP_MEM_COPY:        return op_mem_copy(c, s);
         case SYS_OP_MEM_MAP:         return op_mem_map(c, s);
         case SYS_OP_CLIPBOARD_OPEN:  return clipboard_open(c, s);
         case SYS_OP_CHANNEL_CREATE:  return op_channel_create(c, s);

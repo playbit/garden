@@ -150,7 +150,7 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
   }
   if !fs.same expected (fs.any ()) && (node < 0 || !fs.same expected reply.info.revision && (mode != fs.EDIT_INFO || target < 0 || !fs.same expected (tree.infoat target history.len).revision)) then reply.status = fs.Conflict
   if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then {
-    reply.status = status (blobs.pin reply.info.blob).status
+    reply.status = status (blobs.openpin reply.info.blob).status
     f.verified = reply.status == fs.Ok
   }
   if reply.status != fs.Ok then f.owner = 0 else reply.file = f.token
@@ -243,15 +243,39 @@ fn writeat i int, offset int, bytes str -> std.fs.Reply = {
   fs.Reply { count = bytes.len }
 }
 
+global putwindow arr std.fs.WINDOW byte
+
+-- Cloned Memory gifts are short-lived. Copy each window before changing the
+-- draft so a rejected gift leaves the file untouched.
+fn putmemory i int, offset int, mem cap Memory, count int -> std.fs.Reply = {
+  var p = 0
+  while p < count {
+    let end = if count - p > blobs.CHUNK then p + blobs.CHUNK else count
+    if !memread mem p putwindow[p..end] then return std.fs.Reply { status = std.fs.Denied }
+    p = end
+  }
+  writeat i offset putwindow[0..count]
+}
+
 fn release i int -> std.fs.Status = {
   let code = if files[i].spilled then recordadopt i 0 else 0
   files[i].owner = 0
   if code < 0 then status (blobs.failure code) else std.fs.Ok
 }
 
-fn sealstage i int, info ref std.fs.FileInfo, sync bool -> std.fs.Status = {
+fn sealstage i int, info ref std.fs.FileInfo, sync bool, preparation blobs.Preparation -> std.fs.Status = {
+  use std.fs
   let f = ref files[i]
-  if f.writeerror != std.fs.Ok then return f.writeerror
+  if f.writeerror != fs.Ok then return f.writeerror
+  if preparation.retained then {
+    let code = recordadopt i 0
+    if code < 0 then return status (blobs.failure code)
+    f.spilled = false
+    let p = try preparation.pin
+    info.blob = p.id
+    info.descriptor = p.descriptor
+    return fs.Ok
+  }
   if f.spilled then {
     let adopted = blobs.adopt i f.size
     if adopted != blobs.Ok then return status adopted
@@ -270,37 +294,35 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool -> std.fs.Status = {
       pos = end
     }
   }
-  let now = walltime ()
-  let created = if std.fs.hasblob (copy info) then load int info.descriptor 16 else now
-  let sealed = blobs.finish created now sync
+  let sealed = if let p = preparation.pin then blobs.install p sync else {
+    let now = walltime ()
+    let created = if fs.hasblob (copy info) then load int info.descriptor 16 else now
+    blobs.finish created now sync
+  }
   if sealed.status != blobs.Ok then {
     blobs.discard ()
     return status sealed.status
   }
   info.blob = sealed.pin.id
   info.descriptor = sealed.pin.descriptor
-  std.fs.Ok
+  fs.Ok
 }
 
-fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str -> std.fs.Reply = {
+-- Validate the current namespace and choose the metadata and IDs for publication.
+fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -> std.fs.Status = {
   use std.fs
-  let f = ref files[i]
-  if f.writeerror != fs.Ok then return fs.Reply { status = f.writeerror }
-  let sync = flags == fs.SYNC || flags == fs.SYNC_SAVE
   let physical = f.fields == archive.ALIAS || f.fields == 0
   let access = current scope f physical
-  if access == fs.Missing then return fs.Reply { status = fs.Conflict }
-  if access != fs.Ok then return fs.Reply { status = access }
+  if access == fs.Missing then return fs.Conflict
+  if access != fs.Ok then return access
   let node = if physical then f.node else f.target
-  var info = fs.FileInfo { filesystem = filesystem }
-  var first = 0
   if node >= 0 then {
     let n = ref tree.nodes[node]
     let conditional = !fs.same f.expected (fs.any ())
     info = tree.infoat node history.len
-    if conditional && !fs.same f.expected info.revision || n.content > f.generation then return fs.Reply { status = fs.Conflict }
+    if conditional && !fs.same f.expected info.revision || n.content > f.generation then return fs.Conflict
     if f.fields == archive.ALIAS then if let _ = f.alias then {
-      if tree.visible n.child history.len != 0 then return fs.Reply { status = fs.Occupied }
+      if tree.visible n.child history.len != 0 then return fs.Occupied
     }
     if node != 0 then {
       let binding = ref tree.bindings[n.binding]
@@ -309,28 +331,51 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
       for c in binding.name { push f.path c }
     }
   } else {
-    if tree.nodes[f.parent].aliasversion > f.generation then return fs.Reply { status = fs.Conflict }
+    if tree.nodes[f.parent].aliasversion > f.generation then return fs.Conflict
     let anchor, child, _ = tree.locate f.parent f.path
-    if f.mode == fs.WRITE + fs.EXCLUSIVE && child >= 0 then return fs.Reply { status = fs.Occupied }
-    if anchor != f.parent || child >= 0 then return fs.Reply { status = fs.Conflict }
+    if f.mode == fs.WRITE + fs.EXCLUSIVE && child >= 0 then return fs.Occupied
+    if anchor != f.parent || child >= 0 then return fs.Conflict
     let count = tree.components f.path
-    if count > tree.NODES - tree.nodes.len || nextid < 2 || nextid > lastid || count - 1 > lastid - nextid then return fs.Reply { status = fs.Full }
+    if count > tree.NODES - tree.nodes.len || nextid < 2 || nextid > lastid || count - 1 > lastid - nextid then return fs.Full
     first = nextid
-    info.file = first + (count - 1)
+    info.file = nextid + (count - 1)
   }
-  if history.len == GENERATIONS then return fs.Reply { status = fs.Full }
+  if history.len == GENERATIONS then return fs.Full
   if f.fields == archive.ALIAS then {
     let allowed = archive.targetaccess scope f.alias
-    if allowed != fs.Ok then return fs.Reply { status = allowed }
+    if allowed != fs.Ok then return allowed
     info.alias = f.alias
   }
   if f.fields & archive.KIND != 0 then info.kind = f.kind
+  fs.Ok
+}
+
+fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str -> std.fs.Reply = {
+  use std.fs
+  let f = ref files[i]
+  if f.writeerror != fs.Ok then return fs.Reply { status = f.writeerror }
+  let sync = flags == fs.SYNC || flags == fs.SYNC_SAVE
+  var info = fs.FileInfo { filesystem = filesystem }
+  var first = 0
+  let allowed = checkclose scope f info first
+  if allowed != fs.Ok then return fs.Reply { status = allowed }
+  if body.len != 0 then {
+    let copied = writeat i 0 body
+    if copied.status != fs.Ok then return copied
+  }
+  var preparation = blobs.Preparation { }
+  if f.spilled && f.size > blobs.EXTENT then {
+    let now = walltime ()
+    let created = if fs.hasblob info then load int info.descriptor 16 else now
+    let checked, exists = blobs.prepare i f.size created now
+    if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
+    preparation = blobs.Preparation { Some checked.pin, exists }
+    if receipt tree.nodes[scope].id id != 0 then return fs.Reply { status = fs.Conflict }
+    let fresh = checkclose scope f info first
+    if fresh != fs.Ok then return fs.Reply { status = fresh }
+  }
   if f.fields & archive.BODY != 0 then {
-    if body.len != 0 then {
-      let copied = writeat i 0 body
-      if copied.status != fs.Ok then return copied
-    }
-    let sealed = sealstage i info sync
+    let sealed = sealstage i info sync preparation
     if sealed != fs.Ok then return fs.Reply { status = sealed }
   }
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
@@ -352,13 +397,15 @@ fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
   if count > 0 && offset >= n then return fs.Reply { info = info }
   let size = if count == 0 || count > n - offset then n - offset else count
   let pages = if size == 0 then 1 else (size + 4095) / 4096
-  if let mem = memcreate (pages * 4096) then if let dest = map mem then {
+  if let mem = memcreate (pages * 4096) then {
+    var chunk = arr blobs.CHUNK byte
     var pin = blobs.Pin { info.blob, info.descriptor }
     var p = 0
     while p < size {
       let end = if size - p > blobs.CHUNK then p + blobs.CHUNK else size
-      let result = blobs.read pin (offset + p) dest[p..end]
+      let result = blobs.read pin (offset + p) chunk[0..end - p]
       if result != blobs.Ok then return fs.Reply { status = status result }
+      if !memwrite mem p chunk[0..end - p] then return fs.Reply { status = fs.Full }
       p = end
     }
     return fs.Reply { info = info, count = (if count == 0 then 0 else size), memory = Some (clone mem) }
@@ -632,12 +679,9 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
     if access != fs.Ok then return fs.Reply { status = access }
     if q.offset > 9223372036854775807 - q.count then return fs.Reply { status = fs.Invalid }
     if let mem = q.memory then {
-      if q.count > fs.WINDOW || memsize mem > fs.WINDOW then return fs.Reply { status = fs.Invalid }
-      if let bytes = map mem then {
-        if q.count > bytes.len then return fs.Reply { status = fs.Invalid }
-        return writeat i q.offset bytes[0..q.count]
-      }
-      return fs.Reply { status = fs.Full }
+      let size = memsize mem
+      if q.count > size || size > fs.WINDOW then return fs.Reply { status = fs.Invalid }
+      return putmemory i q.offset mem q.count
     }
     if q.count > fs.CHUNK then return fs.Reply { status = fs.Invalid }
     return writeat i q.offset q.data[0..q.count]

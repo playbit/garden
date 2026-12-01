@@ -2,13 +2,43 @@
  * metadata. This tool can also inspect a disk left by a killed guest. */
 #include "lib/ostore.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static struct ostore store;
+
+void* ostore_host_resize(void* old, uint64_t old_size, uint64_t size) {
+    (void)old_size;
+    return realloc(old, size);
+}
+
+const uint64_t ostore_host_record_size = 0;
+
+void* ostore_host_reserve(void* old, uint64_t old_size, uint64_t size) {
+    void* p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (p == MAP_FAILED)
+        return NULL;
+    if (old && munmap(old, old_size))
+        abort();
+    return p;
+}
+
+int ostore_host_room(uint64_t bytes) {
+    (void)bytes;
+    return 1;
+}
+
+void ostore_host_back(void* at, uint64_t bytes) {
+    (void)at;
+    (void)bytes;
+}
 
 _Noreturn void ostore_host_fail(void* dev, const char* what) {
     (void)dev;
@@ -43,6 +73,24 @@ void ostore_host_unlinked(void* dev, uint64_t rec) {
     ostore_host_fail(dev, "verify attempted an unlink");
 }
 
+/* Reserve backing before mmap: writing through a sparse mapping on a
+ * full temporary volume can raise SIGBUS instead of returning ENOSPC. */
+static int allocate_workspace(int fd, off_t size) {
+#ifdef F_PREALLOCATE
+    fstore_t request = {
+        .fst_flags = F_ALLOCATEALL, .fst_posmode = F_PEOFPOSMODE, .fst_length = size
+    };
+    if (fcntl(fd, F_PREALLOCATE, &request) < 0)
+        return -1;
+    return ftruncate(fd, size);
+#else
+    int error = posix_fallocate(fd, 0, size);
+    if (error)
+        errno = error;
+    return error ? -1 : 0;
+#endif
+}
+
 int main(int argc, char** argv) {
     int ids = argc == 3 && strcmp(argv[2], "--cell-ids") == 0;
     int roots = argc == 3 && strcmp(argv[2], "--root-ids") == 0;
@@ -56,20 +104,30 @@ int main(int argc, char** argv) {
         perror(argv[1]);
         return 1;
     }
-    /* Match store_open: a partial 2 MiB extent contributes no pages,
-     * and the guest uses at most the first 64 GiB of a larger device. */
     uint64_t pages = (uint64_t)sb.st_size / OSTORE_PAGE_SIZE;
     pages -= pages % OSTORE_BLOCK_PAGES;
-    if (pages > OSTORE_DEVICE_MAX)
-        pages = OSTORE_DEVICE_MAX;
     if (ostore_open(&store, f, pages) != 0) {
         fprintf(stderr, "cannot open store\n");
         return 1;
     }
-    struct ostore_reach* reach = calloc(pages, sizeof *reach);
-    if (!reach || ostore_verify(&store, reach, 1) != 0)
+    /* Reachability is random access. Let the OS page it to a temporary
+     * file while walking a volume larger than available RAM. */
+    FILE*  backing = tmpfile();
+    size_t size = store.pages * sizeof(struct ostore_reach);
+    if (!backing || allocate_workspace(fileno(backing), (off_t)size)) {
+        perror("verify workspace");
         return 1;
-    free(reach);
+    }
+    struct ostore_reach* reach = mmap(
+        NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fileno(backing), 0);
+    if (reach == MAP_FAILED) {
+        perror("map verify workspace");
+        return 1;
+    }
+    if (ostore_verify(&store, reach, 1) != 0)
+        return 1;
+    if (munmap(reach, size) || fclose(backing))
+        return 1;
     struct ostore_stats stats;
     ostore_stats(&store, &stats);
     printf(
@@ -80,7 +138,7 @@ int main(int argc, char** argv) {
         stats.dying,
         stats.free_pages);
     if (ids || roots) {
-        for (uint64_t i = 2; i < store.table.head.count; i++) {
+        for (uint64_t i = 2; i < store.table.head->count; i++) {
             const struct ostore_record* r = &store.table.rec[i];
             if (!(r->flags & OSTORE_REC_USED)
                 || (r->flags & (OSTORE_REC_NEW | OSTORE_REC_DELETING)))

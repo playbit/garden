@@ -111,7 +111,7 @@ streams. Loss of the connection closes all its endpoint pairs and releases
 transport state. Closing the service leaves established connections usable.
 
 The temporary provider limits each cell to four connections, each with four
-outgoing and four incoming streams and 8 KiB of send and receive storage per
+outgoing and four incoming streams and 64 KiB of send and receive storage per
 stream. It transmits packets of at most 1,200 bytes. The handshake deadline
 is five seconds and the advertised idle timeout is thirty seconds. No early
 data is sent. Certificate dates use the guest's host-synchronized wall clock.

@@ -120,18 +120,6 @@ static uint32_t*            dirty_units;
 static uint32_t             dirty_count;
 static struct list          blocks_list[2];  /* by kind: huge, small */
 static struct list          shadows_list[2]; /* likewise */
-/* What each space holds of the pool, by the store's index of it, below its
- * records' count: its units, so that its last capability can check that
- * its discard left none (space_discard), where that was a walk of every
- * unit. SPACE_DIRTY_MAX bounds the dirty units and pending block discards
- * together. */
-static struct {
-    uint32_t units;
-    uint32_t dirty;
-    uint32_t discarded;
-    uint32_t object; /* bitmap row while discarded is nonzero */
-} space_held_units[OSTORE_RECORDS_MAX];
-
 /* At most one Space capability object names a store record. Its working
  * zero blocks need one bit each and no pool unit. Cleared on last hold. */
 #define DISCARD_WORDS (SYS_SPACE_BLOCKS_MAX / 64)
@@ -142,15 +130,15 @@ static bool marked(const uint64_t* bits, uint32_t index) {
 }
 
 static bool block_discarded(uint32_t space, uint32_t index) {
-    return space_held_units[space].discarded
-        && marked(discards[space_held_units[space].object], index);
+    return store_space_state(space)->discarded
+        && marked(discards[store_space_state(space)->object], index);
 }
 
 static void discard_forget(uint32_t space, uint32_t index) {
     if (!block_discarded(space, index))
         sv_die("bug: unlisted block discard");
-    discards[space_held_units[space].object][index / 64] &= ~(SYS_U64(1) << (index % 64));
-    space_held_units[space].discarded--;
+    discards[store_space_state(space)->object][index / 64] &= ~(SYS_U64(1) << (index % 64));
+    store_space_state(space)->discarded--;
 }
 
 static uint8_t*            pool_huge;  /* the huge units, from a block boundary */
@@ -498,10 +486,10 @@ static void unit_release(uint32_t u) {
         table_remove(u);
     }
     list_remove(u);
-    if (space_held_units[units[u].space].units == 0) {
+    if (store_space_state(units[u].space)->units == 0) {
         sv_die("bug: a space's units below zero");
     }
-    space_held_units[units[u].space].units--;
+    store_space_state(units[u].space)->units--;
     units[u].space = NONE;
     free_map[u / 64] |= SYS_U64(1) << (u % 64);
     if (!unit_small(u)) {
@@ -764,9 +752,7 @@ static uint32_t unit_take(int small, uint32_t keep) {
  * block's unit (unit_block) or a shadow (unit_shadow_of). */
 static void unit_set(uint32_t s, uint32_t space, uint32_t index) {
     uint64_t bit = SYS_U64(1) << (s % 64);
-    if (units[s].space != NONE || units[s].list != LIST_NONE || (free_map[s / 64] & bit) == 0
-        || space >= OSTORE_RECORDS_MAX)
-    {
+    if (units[s].space != NONE || units[s].list != LIST_NONE || (free_map[s / 64] & bit) == 0) {
         sv_die("bug: a unit taken that is not free, or for no space of the store");
     }
     free_map[s / 64] &= ~bit;
@@ -778,7 +764,7 @@ static void unit_set(uint32_t s, uint32_t space, uint32_t index) {
         small_owed[k] = (uint32_t)room_shared_absent(unit_pages(s), SYS_BLOCK_SIZE);
         pool_owed += small_owed[k];
     }
-    space_held_units[space].units++;
+    store_space_state(space)->units++;
     uint32_t left = units[s].left; /* the pages' own, whatever block they hold next */
     memset(&units[s], 0, sizeof units[s]);
     units[s].left = left;
@@ -807,7 +793,7 @@ _Static_assert(
 static void unit_charge(struct cell* c, uint32_t u) {
     struct share* share = cell_share(c);
     uint32_t      k = (uint32_t)unit_small(u);
-    uint32_t*     space = &space_held_units[units[u].space].dirty;
+    uint32_t*     space = &store_space_state(units[u].space)->dirty;
     if (units[u].dirt || units[u].charged != NONE || share->dirty[k] >= SYS_DIRTY_SHARE
         || *space >= SPACE_DIRTY_MAX || dirty_count >= units_all)
     {
@@ -834,7 +820,7 @@ static void unit_clean(uint32_t u) {
     }
     struct share* share = &sv_cell(units[u].charged)->share;
     uint32_t      k = (uint32_t)unit_small(u);
-    uint32_t*     space = &space_held_units[units[u].space].dirty;
+    uint32_t*     space = &store_space_state(units[u].space)->dirty;
     if (share->dirty[k] == 0 || *space == 0) {
         sv_die("bug: a share's or a space's dirty units below zero");
     }
@@ -1334,11 +1320,11 @@ static void discard_windows(uint32_t space, const uint64_t bits[DISCARD_WORDS]) 
 }
 
 static void discard_abandon(uint32_t space) {
-    if (space_held_units[space].discarded) {
-        uint64_t* bits = discards[space_held_units[space].object];
+    if (store_space_state(space)->discarded) {
+        uint64_t* bits = discards[store_space_state(space)->object];
         discard_windows(space, bits);
         memset(bits, 0, sizeof discards[0]);
-        space_held_units[space].discarded = 0;
+        store_space_state(space)->discarded = 0;
     }
 }
 
@@ -1353,7 +1339,7 @@ static void discard_abandon(uint32_t space) {
  * pool. */
 void space_discard(uint32_t space) {
     locked();
-    if (space >= OSTORE_RECORDS_MAX) {
+    if (space >= store_space_end()) {
         sv_die("bug: a discard of no space of the store");
     }
     for (uint32_t k = dirty_count; k-- > 0;) { /* Bound: the dirty units */
@@ -1370,7 +1356,7 @@ void space_discard(uint32_t space) {
         fills.discards++;
     }
     discard_abandon(space);
-    if (space_held_units[space].units != 0 || space_held_units[space].dirty != 0) {
+    if (store_space_state(space)->units != 0 || store_space_state(space)->dirty != 0) {
         sv_die("bug: a unit left of a space without a capability");
     }
 }
@@ -1479,7 +1465,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (objects_room(cell_share(c)) == 0 || cell_cap_reserve(c, 1) < 0) {
         return SYS_E_FULL; /* before the store has an entry nobody holds */
     }
-    if (s->b == SYS_SPACE_PRIVATE && store_format_version() < 5 && !boot_allows_private())
+    if (s->b == SYS_SPACE_PRIVATE && store_format_version() < 5 && !boot_allows_format(5))
         return SYS_E_BUSY; /* preserve boot and rollback until their supervisors can open v5 */
     uint64_t id[2];
     store_random_id(id);
@@ -1806,7 +1792,7 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
             uint32_t u = unit_find(space, b);
             if (!pages_none(pages)) {
                 needed[b / 64] |= bit;
-                if (++added > SPACE_DIRTY_MAX - space_held_units[space].discarded)
+                if (++added > SPACE_DIRTY_MAX - store_space_state(space)->discarded)
                     return SYS_E_FULL;
             } else if (u == NONE || !units[u].dirt) {
                 continue;
@@ -1815,16 +1801,16 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
             removed += u != NONE && units[u].dirt;
         }
     }
-    if (space_held_units[space].dirty - removed + space_held_units[space].discarded + added
+    if (store_space_state(space)->dirty - removed + store_space_state(space)->discarded + added
         > SPACE_DIRTY_MAX)
         return SYS_E_FULL;
     if (!removed && !added)
         return 0;
     discard_windows(space, selected);
-    space_held_units[space].object = cap->object;
+    store_space_state(space)->object = cap->object;
     for (uint32_t i = 0; i < DISCARD_WORDS; i++)
         discards[cap->object][i] |= needed[i];
-    space_held_units[space].discarded += added;
+    store_space_state(space)->discarded += added;
     return 0;
 }
 
@@ -1867,11 +1853,11 @@ void space_cap_gone(uint32_t object) {
     locked();
     const struct object* o = object_at(object);
     const struct cell*   r = sv_replicator_cell;
-    if (o->space >= OSTORE_RECORDS_MAX) {
+    if (o->space >= store_space_end()) {
         sv_die("bug: a Space object of no space of the store");
     }
     if ((!r && !o->snapshot_holds) || !o->holds
-        || !(space_held_units[o->space].dirty || space_held_units[o->space].discarded))
+        || !(store_space_state(o->space)->dirty || store_space_state(o->space)->discarded))
     {
         return;
     }
@@ -1928,8 +1914,8 @@ static int64_t commit_handles(
             tx->consume[tx->deletes++] = cap;
         } else {
             tx->count++;
-            tx->discarded += space_held_units[space].discarded;
-            tx->dirty += space_held_units[space].dirty + space_held_units[space].discarded;
+            tx->discarded += store_space_state(space)->discarded;
+            tx->dirty += store_space_state(space)->dirty + store_space_state(space)->discarded;
             tx->births += (flags & SYS_SPACE_NEW) && store_space_owner(space) != STORE_NO_OWNER;
         }
         tx->spaces[end] = space;
@@ -1973,7 +1959,7 @@ static bool unit_dirty(struct cell* c, uint32_t u) {
  * asked for a unit another window loaded only at a full share or space. */
 static int dirt_refused(struct cell* c, const struct window* win) {
     if (cell_share(c)->dirty[block_small(win->index)] < SYS_DIRTY_SHARE
-        && (space_held_units[win->space].dirty + space_held_units[win->space].discarded
+        && (store_space_state(win->space)->dirty + store_space_state(win->space)->discarded
                 < SPACE_DIRTY_MAX
             || block_discarded(win->space, win->index)))
     {
@@ -2123,9 +2109,9 @@ static void say_limit(const struct cell* c, uint32_t space, int small) {
         print_str(SV_STDERR, " is clean, and a store would exceed the space's COMMIT limit of ");
         print_u64(SV_STDERR, SPACE_DIRTY_MAX);
         print_str(SV_STDERR, " blocks (");
-        print_u64(SV_STDERR, space_held_units[space].dirty);
+        print_u64(SV_STDERR, store_space_state(space)->dirty);
         print_str(SV_STDERR, " dirty, ");
-        print_u64(SV_STDERR, space_held_units[space].discarded);
+        print_u64(SV_STDERR, store_space_state(space)->discarded);
         print_str(SV_STDERR, " staged for discard)\n");
         return;
     }
@@ -2317,9 +2303,9 @@ static uint32_t commit_list(const uint32_t* spaces, uint32_t n) {
     }
     for (uint32_t i = 0; i < n; i++) {
         uint32_t space = spaces[i];
-        if (!space_held_units[space].discarded)
+        if (!store_space_state(space)->discarded)
             continue;
-        const uint64_t* bits = discards[space_held_units[space].object];
+        const uint64_t* bits = discards[store_space_state(space)->object];
         for (uint32_t j = 0; j < DISCARD_WORDS; j++) {
             for (uint64_t word = bits[j]; word; word &= word - 1) {
                 uint32_t b = j * 64 + (uint32_t)__builtin_ctzll(word);

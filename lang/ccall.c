@@ -722,6 +722,11 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             out);
         return;
     }
+    if (!strcmp(bi->name, "yield")) {
+        eline(em, "g_yield();");
+        suspend_point(em);
+        return;
+    }
     if (strcmp(bi->name, "recordmount") == 0) {
         xoperand(em, args, 0, v);
         temp_new(em, TY_INT, out);
@@ -730,7 +735,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         return;
     }
     if (strncmp(bi->name, "record", 6) == 0) {
-        char     values[3][CX_MAX];
+        char     values[5][CX_MAX];
         uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
         uint32_t sig = ty(em, em->ck->sys_sig[s - 1])->a;
         uint32_t i = 0;
@@ -764,6 +769,18 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 b,
                 c,
                 c);
+        else if (strcmp(bi->name, "recordhashstep") == 0)
+            eline(
+                em,
+                "%s = cell_record_hash_step(%s, %s.data, %s.len, %s, %s, %s.data, %s.len);",
+                out,
+                a,
+                b,
+                b,
+                c,
+                values[3],
+                values[4],
+                values[4]);
         else if (strcmp(bi->name, "recordhash") == 0)
             eline(
                 em,
@@ -817,6 +834,10 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     }
     if (strcmp(bi->name, "std.display.present") == 0) {
         xdisplaypresent(em, n, out);
+        return;
+    }
+    if (!strcmp(bi->name, "memread") || !strcmp(bi->name, "memwrite")) {
+        xmemcopy(em, n, out, !strcmp(bi->name, "memread") ? "SYS_RIGHT_READ" : "SYS_RIGHT_WRITE");
         return;
     }
     if (strcmp(bi->name, "randombytes") == 0) {
