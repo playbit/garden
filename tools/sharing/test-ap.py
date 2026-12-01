@@ -28,10 +28,13 @@ def wait_log(instance, text, seconds=15):
     raise RuntimeError(f"{instance} did not report {text!r}, see {path}")
 
 
-def start_relay(private, host, port, cut_size=0, binary=BUILD / "adapter-relay"):
+def start_relay(private, host, port, cut_size=0):
     env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
            "GARDEN_TEST_LISTEN": f"{host}:{port}", "GARDEN_TEST_CUT_BYTES": str(cut_size)}
-    proc = subprocess.Popen([binary, "-test.run=^TestGardenProfiles$"],
+    fixture = os.environ.get("GARDEN_AP_FIXTURE")
+    if not fixture:
+        raise SystemExit("Set GARDEN_AP_FIXTURE to the AP test peer (see ap/guest.md).")
+    proc = subprocess.Popen([fixture, "-test.run=^TestGardenProfiles$"],
                             env=env, stdout=subprocess.PIPE, text=True)
     line = proc.stdout.readline().strip()
     if not line.startswith(host + ":"):
@@ -111,7 +114,6 @@ def run():
                         "-nodes", "-days", "1", "-subj", "/CN=garden.test",
                         "-addext", "subjectAltName=DNS:garden.test",
                         "-keyout", private / "tls.key", "-out", private / "tls.crt"], check=True)
-        subprocess.run(["go", "-C", "ap", "test", "-c", "-o", "../_build/adapter-relay", "."], check=True)
         fixture = pong.REPO / "lang/test/source-pack-v2.hex"
         packs = [bytes.fromhex(line[2:]) for line in fixture.read_text().splitlines()
                  if line.startswith("< 0204")]

@@ -44,7 +44,8 @@ supervisor, launcher, apps, test binaries and Mac tools, and runs host tests.
 It fetches the kernel and creates the initramfs and a sparse 16 GiB store.
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
-CI checks formatting with `--dry-run` before running that target.
+CI checks formatting and runs `gmake test-host` on a hosted Mac. Run
+`gmake test` on a virtualization-capable Mac for the guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
 one-app builds even if another app prevents a full build.
@@ -328,7 +329,8 @@ executable with the direct GPU role. Success includes 1,200 measured frames, `gp
 ### Share a program between two Gardens
 
 The Home acceptance uses two named development profiles, an isolated AP and
-the repository SDK. By default the tests boot offscreen. A Garden cell
+the repository SDK. Set `GARDEN_AP_FIXTURE` as described in the
+[AP client test recipe](../ap/guest.md#run-two-gardens). By default the tests boot offscreen. A Garden cell
 publishes eager text to the session clipboard. A second cell reads back the
 author’s full base58 hash before the friend pastes it into Add by hash.
 
@@ -432,7 +434,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | RAM, stacks and sharing | `ramtouch`, `stack`, `guard`, `membench`, `boundary`. Use `hog` with `neighbour`. [Promise accounting](../tests/promise.c) · [Stack growth after a refusal](../tests/swell.c) · [Large objects](../tests/large.c) |
 | Store ownership and crash recovery | `space`, `owner`, `header`, `share`, `counter`, `uncommitted`, `notes`, `board`, `bench`. Boot `owner` three times on one disk to check birth, retirement and recovery. Boot `reclaim` three times alongside `stall` for the page and GiB reclamation timings. Check the stopped disk with `gmake _build/storeverify` and `_build/storeverify disk.img`. Boot `race` twice on the same test store to verify committed revisions. For deliberate damage, use [corrupt.sh](../tools/corrupt.sh) between boots on a disposable disk. |
 | Local immutable blobs | After `gmake` and `gmake _build/storeverify`, run `python3 tests/blobs.py`. Four boots share a disposable 256 MiB disk. The harness cuts VM power before and after seal, verifies the disk after each boot, checks canonical fixtures independently, and exercises corruption, truncation, offset overflow and storage exhaustion. An additional boot reads a physically damaged copy. A fresh 1 GiB disk exercises a repeated 256 MiB seal, the former flat-record limit, and 70 distinct empty blobs. The harness then stores a valid KV-tree backup in a private record, reboots with the replicator, checks that an ordinary raw child remains watched as it becomes a tree, and links two journals. Both converge while the private backup stays outside discovery. |
-| Global blob retention | Run the [local provider and two-store guest acceptance](../ap/README.md#run-the-retained-blob-provider) for authenticated PUT, interruption and signed-out verified GET after publisher shutdown and provider restart. |
+| Global blob retention | Run the [local provider and two-store guest acceptance](../ap/guest.md#retained-blob-acceptance) for authenticated PUT, interruption and signed-out verified GET after publisher shutdown and provider restart. |
 | Persistent G object fields | After `gmake` and `gmake _build/storeverify`, run `python3 tests/objfields.py`. Eight boots share a disposable disk. Two power cuts bracket replacement. The test compares live child ids, checks field values across a schema upgrade, and verifies refusal of a duplicate writable open and a partial move commit. Two more boots exercise 34 growing children in a variable-size document. |
 | Persistent G slices | After `gmake`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
 | Offline file namespace (M13) | After `gmake`, run `./run.sh _build/tests/fsresolver.g.bin`. Look for `fsresolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fsresolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |

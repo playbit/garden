@@ -26,5 +26,5 @@ jobs:
         run: |
           gmake _build/lang
           ./tools/format.sh --dry-run
-      - name: Run tests
-        run: gmake -j"$(getconf _NPROCESSORS_ONLN)" test
+      - name: Run host tests
+        run: gmake -j"$(getconf _NPROCESSORS_ONLN)" test-host

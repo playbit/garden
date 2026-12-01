@@ -6,7 +6,7 @@ and each window carries its own offset. The timestamps are fixed. An
 independent Python generator hashes all payload bytes and the 64-byte
 descriptor. The authenticated publisher and signed-out reader boot from
 separate disks. The Go provider runs on the same Mac, over VZ NAT.
-[Run the fixture](../../ap/README.md#run-the-retained-blob-provider)
+[Run the fixture](../../ap/guest.md#retained-blob-acceptance)
 
 One measured run per size on the [M5 Max Garden VM](README.md#november-2026-mac-setups),
 with four vCPUs, 2 GiB RAM and EL0 cells. Disk figures are allocated bytes

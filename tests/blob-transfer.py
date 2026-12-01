@@ -101,8 +101,11 @@ def provider(private, host, port, damaged=False, cut=False):
         env["GARDEN_TEST_CUT_GET"] = "1"
     if damaged:
         env["GARDEN_TEST_DAMAGED_READS"] = "1"
-    with process([BUILD / "blob-test-ap", "-test.run=^TestGardenProfiles$"],
-                 cwd=ROOT / "ap", env=env, stdout=subprocess.PIPE, text=True) as proc:
+    fixture = os.environ.get("GARDEN_AP_FIXTURE")
+    if not fixture:
+        raise SystemExit("Set GARDEN_AP_FIXTURE to the AP test peer (see ap/guest.md).")
+    with process([fixture, "-test.run=^TestGardenProfiles$"],
+                 env=env, stdout=subprocess.PIPE, text=True) as proc:
         line = proc.stdout.readline().strip()
         if not line.startswith(host + ":"):
             raise RuntimeError(f"provider failed to start: {line}")
@@ -269,8 +272,6 @@ def main():
     if size and (size < 1 << 20 or shutil.disk_usage(args.volume).free < size * 3 + (2 << 30)):
         parser.error("the test requires space for three payloads and store metadata")
     os.umask(0o077)
-    subprocess.run(["go", "-C", str(ROOT / "ap"), "test", "-c", "-o", str(BUILD / "blob-test-ap"), "."],
-                   check=True)
     private = Path(tempfile.mkdtemp(prefix="garden-blob-", dir=args.volume))
     print(f"Private test data at {private}", flush=True)
     try:

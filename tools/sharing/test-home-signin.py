@@ -39,7 +39,6 @@ def run(host, native):
         (private / (actor + ".id")).write_text(secrets.token_hex(16))
     unlock = private / "profile.unlock"
     unlock.write_bytes(secrets.token_bytes(32))
-    subprocess.run(["go", "-C", "ap", "test", "-c", "-o", "../_build/adapter-relay", "."], check=True)
     subprocess.run([os.environ.get("OPENSSL", "/opt/homebrew/opt/openssl@3/bin/openssl"), "req", "-x509",
                     "-newkey", "ed25519", "-nodes", "-days", "1", "-subj", "/CN=garden.test",
                     "-addext", "subjectAltName=DNS:garden.test", "-keyout", private / "tls.key",

@@ -171,7 +171,7 @@ relevant lines, pinned to the reviewed head, as a comment: approve nothing,
 request no changes.
 
 ```sh
-gh api repos/rsms/garden/pulls/<N>/reviews --method POST --input review.json
+gh api repos/playbit/garden/pulls/<N>/reviews --method POST --input review.json
 ```
 
 with `commit_id` the reviewed head, `event` `COMMENT`, the report as `body`
@@ -330,7 +330,7 @@ that fixed it and what ran or the evidence against it, and mark the thread
 resolved, in the same round:
 
 ```sh
-gh api repos/rsms/garden/pulls/<number>/comments/<databaseId>/replies \
+gh api repos/playbit/garden/pulls/<number>/comments/<databaseId>/replies \
   --method POST -f body='[review-bot-reply] <what became of it>'
 gh api graphql -f id=<thread id> -f query='
 mutation($id: ID!) {

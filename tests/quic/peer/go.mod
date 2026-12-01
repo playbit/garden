@@ -1,4 +1,4 @@
-module github.com/rsms/garden/tests/quic/peer
+module github.com/playbit/garden/tests/quic/peer
 
 go 1.26.0
 

@@ -79,6 +79,7 @@ See the [build dependencies and run recipes](docs/running.md) for other setups.
 | [docs/project.md](docs/project.md) | the vision, the architecture, the decisions and the milestones |
 | [docs/source.md](docs/source.md) | the source graph, boot by hash and apps |
 | [G primer](docs/lang-primer.md) · [language spec](docs/lang.md) | writing a G program and looking up the full rules |
+| [Access point protocol](ap/protocol.md) · [Garden client](ap/guest.md) | the open wire protocol, interoperability vectors and client integration |
 | [docs/store.md](docs/store.md) | what is on the disk, byte for byte |
 | [docs/concurrency.md](docs/concurrency.md) | many cores, and what keeps cells and data movable between machines |
 | [docs/m1.md](docs/m1.md) to [docs/m7.md](docs/m7.md) | each milestone's specification |

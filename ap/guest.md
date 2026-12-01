@@ -18,7 +18,18 @@ flowchart LR
 
 ## Run two Gardens
 
-Build with `gmake`. Run the acceptance with the Mac's IPv4 address on the
+Build Garden with `gmake`. The AP integration tests take a standalone test
+peer in `GARDEN_AP_FIXTURE`. It supplies disposable accounts and lets the
+harness interrupt and resume the connection. To use the Playbit fixture,
+run these commands in a garden-ap checkout:
+
+```sh
+mkdir -p _build
+go test -c -o _build/ap-fixture .
+export GARDEN_AP_FIXTURE="$PWD/_build/ap-fixture"
+```
+
+Back in the Garden checkout, run the acceptance with the Mac's IPv4 address on the
 interface reachable by VZ NAT and OpenSSL 3. Each run starts a test AP
 with fresh identities and an ephemeral port, and creates two named stores.
 
@@ -174,3 +185,15 @@ stores a random unlock key and provides it at boot without a guest password
 prompt. The Playbit credential lives inside the unlocked vault in both
 forms. Disk layout, hardware KDF tuning, recovery and rotation remain
 design work. [Argon2 specification](https://www.rfc-editor.org/rfc/rfc9106.html)
+
+## Retained blob acceptance
+
+With the same test peer, run the two-store acceptance from Garden:
+
+```sh
+OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
+  python3 tests/blob-transfer.py --host "$(ipconfig getifaddr en0)"
+```
+
+It interrupts a PUT, restarts the provider, shuts down the publisher and
+checks that a fresh signed-out Garden can fetch and verify the bytes.

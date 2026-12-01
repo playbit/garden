@@ -128,7 +128,7 @@ def run(host, private, evidence):
     try:
         blob.profiles(private)
         with ExitStack() as services:
-            relay, rport = adapter.start_relay(private, host, "0", binary=build / "blob-test-ap")
+            relay, rport = adapter.start_relay(private, host, "0")
             services.callback(relay.wait, 5)
             services.callback(relay.terminate)
             with blob.provider(private, host, "0") as port:
@@ -219,7 +219,6 @@ if __name__ == "__main__":
     parser.add_argument("--capture", type=Path, help="PNG of the offline recipient's GPU window")
     args = parser.parse_args()
     os.umask(0o077)
-    subprocess.run(["go", "-C", repo / "ap", "test", "-c", "-o", build / "blob-test-ap", "."], check=True)
     # Both listeners run TestGardenProfiles with their own ALPN and port.
     with tempfile.TemporaryDirectory(prefix="garden-resource-", dir="/tmp") as tmp:
         run(args.host, Path(tmp), args.capture)
