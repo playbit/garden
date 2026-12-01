@@ -14,7 +14,7 @@ they made to each other by a hash.
 - **A substrate, not a desktop with apps on it.** Garden's compositor
   and its home are programs like any other, and a person's own can take
   their place:
-  [rsms/garden#89](https://github.com/rsms/garden/pull/89) is an
+  [Historical PR 89](https://playbit.garden/historical/pr89.md) is an
   experiment that does: a desktop in the look of Mac OS 9, its
   applications cells of their own.
 - **Source and data are an account's, not a computer's.** The source
@@ -76,6 +76,7 @@ See the [build dependencies and run recipes](docs/running.md) for other setups.
 
 | document | what it holds |
 |---|---|
+| [Historical pull requests](https://playbit.garden/historical/pr.md) | decisions and review context from the original Garden repository |
 | [docs/project.md](docs/project.md) | the vision, the architecture, the decisions and the milestones |
 | [docs/source.md](docs/source.md) | the source graph, boot by hash and apps |
 | [G primer](docs/lang-primer.md) · [language spec](docs/lang.md) | writing a G program and looking up the full rules |
