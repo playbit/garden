@@ -77,7 +77,7 @@ fn save id int, paints str, words str, end int = {
 
 fn flush -> int = {
   if putpages == 0 then return 0
-  let start = ticks ()
+  let start = cpuTicks ()
   commit index
-  ticks () - start
+  cpuTicks () - start
 }

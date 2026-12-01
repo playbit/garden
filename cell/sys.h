@@ -921,8 +921,8 @@
  * No first message. Successful admission returns the ordinary Cell handle. */
 #define SYS_OP_SPAWN_PROG 35
 #define SYS_PROGRAM_MAGIC "GRNPRG1" /* version of the G binary interface trailer */
-/* Cryptographic entropy. a = the UDP Channel (SEND), b = output IPA, c =
- * 1..SYS_RANDOM_MAX bytes, d..f = 0. Returns 0 after filling every byte. */
+/* Cryptographic entropy for any cell. a = output IPA, b = 1..SYS_RANDOM_MAX
+ * bytes, c..f = 0. Returns 0 after filling every byte. */
 #define SYS_OP_RANDOM  33
 #define SYS_RANDOM_MAX 256 /* Linux getrandom(2) guarantees a small read once seeded. */
 

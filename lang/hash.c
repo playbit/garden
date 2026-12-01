@@ -549,6 +549,13 @@ static void put_call(struct hasher* h, uint32_t n) {
     const struct node* e = at(h, n);
     const struct node* head = at(h, e->a);
     uint32_t           d = head->kind == N_NAME ? named_def(h, head->tok) : 0;
+    if (d && ck->defs[d].builtin) {
+        const char* name = sys_at(ck->defs[d].builtin)->name;
+        put_u8(h, X_CALL);
+        put_word(h, name);
+        put_list(h, e->b);
+        return;
+    }
     if (d != 0 && ck->defs[d].kind == D_FN) {
         put_u8(h, X_CALLFN);
         put_instance(h, n);

@@ -154,9 +154,9 @@ fn contour batch ref Batch, k Clip, x int, y int, w int, h int, ink u64, group w
 -- Keep the integral scene translation separate from the fractional local
 -- box; feed the shader the distance from the (clipped) quad to its origin.
 fn placedcontour batch ref Batch, k Clip, x int, y int, box outline.Bounds, ink u64, group wgpu.BindGroup, dim u32 = {
-  let lo = x + trunc (float box.x) - 1
-  let top = y + trunc (float box.y) - 1
-  let b = clipto k lo top (x + trunc (float (box.x + box.w)) + 2 - lo) (y + trunc (float (box.y + box.h)) + 2 - top)
+  let lo = x + int box.x - 1
+  let top = y + int box.y - 1
+  let b = clipto k lo top (x + int (box.x + box.w) + 2 - lo) (y + int (box.y + box.h) + 2 - top)
   if b.x0 >= b.x1 || b.y0 >= b.y1 || box.w <= 0 || box.h <= 0 then return
   let sx = f32 (b.x0 - x) - box.x
   let sy = f32 (b.y0 - y) - box.y

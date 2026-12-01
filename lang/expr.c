@@ -201,6 +201,8 @@ static uint32_t literal_target(const struct checker* ck, uint32_t expected) {
  * a single literal there does (literal_target). Decision: only of a named
  * number, so that an opt of a plain one is typed as it was. */
 static uint32_t number_hint(const struct checker* ck, uint32_t expected) {
+    if (ck->types[expected].kind == TY_INT_OPERAND)
+        return expected;
     const struct type* x = &ck->types[expected];
     if (x->kind == TY_OPT && ck->types[x->a].name != 0 && type_is_numeric(type_scalar(ck, x->a))) {
         return x->a;
@@ -224,9 +226,11 @@ static int int_fits(uint32_t t, int negative, uint64_t mag) {
 
 static uint32_t check_literal(struct checker* ck, uint32_t n, uint32_t expected, int negative) {
     const struct node* e = at(ck, n);
-    uint32_t           t = literal_target(ck, expected);
-    const char*        text = tok_text(ck, e->tok);
-    int                len = tok_len(ck, e->tok);
+    if (ck->types[expected].kind == TY_INT_OPERAND)
+        expected = e->kind == N_DEC ? TY_FLOAT : ck->types[expected].a;
+    uint32_t    t = literal_target(ck, expected);
+    const char* text = tok_text(ck, e->tok);
+    int         len = tok_len(ck, e->tok);
     if (e->kind == N_DEC) {
         if (t == 0 || type_is_float(type_scalar(ck, t))) {
             return t == 0 ? TY_FLOAT : t;
@@ -613,6 +617,14 @@ static uint32_t join_arm(struct checker* ck, uint32_t so_far, int* lit, uint32_t
     return join_types(ck, so_far, t);
 }
 
+/* An integer conversion lets a known numeric arm type the following arms.
+ * Before the first value its context can still infer a generic result. */
+static uint32_t arm_hint(const struct checker* ck, uint32_t expected, uint32_t prior, int stmt) {
+    if (prior && prior != TY_NEVER && ck->types[expected].kind == TY_INT_OPERAND)
+        return prior;
+    return expected ? expected : stmt ? 0 : prior;
+}
+
 static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     const struct node* e = at(ck, n);
     uint32_t           mark = ck->scope_len;
@@ -635,7 +647,7 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
     if (e->c == 0) {
         return TY_UNIT;
     }
-    uint32_t et = check_expr(ck, e->c, expected != 0 ? expected : stmt ? 0 : tt, stmt, NULL);
+    uint32_t et = check_expr(ck, e->c, arm_hint(ck, expected, tt, stmt), stmt, NULL);
     int      lit = 1;
     return stmt ? TY_UNIT : join_arm(ck, join_arm(ck, TY_NONE, &lit, tt, e->b), &lit, et, e->c);
 }
@@ -759,7 +771,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
                 bind_arm(ck, a->a, v != 0 ? at(ck, v)->a : 0, opt_elem);
             }
         }
-        uint32_t t = check_expr(ck, a->b, expected != 0 ? expected : stmt ? 0 : result, stmt, NULL);
+        uint32_t t = check_expr(ck, a->b, arm_hint(ck, expected, result, stmt), stmt, NULL);
         scope_pop(ck, mark);
         if (!stmt) {
             result = join_arm(ck, result, &lit, t, a->b);
@@ -837,14 +849,7 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
                 }
             }
         }
-        uint32_t t = check_expr(
-            ck,
-            cs->c,
-            expected != 0 ? expected
-            : stmt        ? 0
-                          : result,
-            stmt,
-            NULL);
+        uint32_t t = check_expr(ck, cs->c, arm_hint(ck, expected, result, stmt), stmt, NULL);
         scope_pop(ck, mark);
         if (!stmt) {
             result = join_arm(ck, result, &lit, t, cs->c);

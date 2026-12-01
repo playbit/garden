@@ -48,7 +48,7 @@ fn main = {
     let im = try recv boot
     assert im.kind == u32 sys.BootInput
     assert im.input
-    let input = inputs sys.InputRecord
+    let input = std.input.events sys.InputRecord
     var gpu = try recv boot
     while gpu.kind != u32 sys.BootGpuCell { gpu = try recv boot }
     if let tx = gpu.gpusend then {
@@ -87,7 +87,7 @@ fn start g ref std.wgpu.Gpu -> Renderer = {
 fn atlas g ref std.wgpu.Gpu, dev std.wgpu.Device, q std.wgpu.Queue -> std.wgpu.TextureView = {
   use std.wgpu std.outline
   assert wgpu.queue.onsubmittedworkdone g q
-  let t = ticks ()
+  let t = cpuTicks ()
   let mem = try memcreate 2097152
   let words = try map mem
   var end = 0
@@ -103,7 +103,7 @@ fn atlas g ref std.wgpu.Gpu, dev std.wgpu.Device, q std.wgpu.Queue -> std.wgpu.T
   let size = rows * outline.WIDTH * 4
   wgpu.queue.writetexture g q wgpu.TexelCopyTextureInfo { texture = tex } words[0..size] wgpu.TexelCopyBufferLayout { 0, extent.width * 4 } extent
   assert wgpu.queue.onsubmittedworkdone g q
-  print "textwave: prepared " STEPS " weights and uploaded " size " atlas bytes in " ((ticks () - t) * 1000 / hz ()) " ms\n"
+  print "textwave: prepared " STEPS " weights and uploaded " size " atlas bytes in " ((cpuTicks () - t) * 1000 / cpuHz ()) " ms\n"
   wgpu.texture.createview g tex
 }
 
@@ -121,9 +121,9 @@ fn cache text str, step int, words view byte, end ref int = {
 
 -- A smooth periodic wave in turns, with its crest at 1/4 and trough at 3/4.
 fn weight turns f32 -> int = {
-  let x = (turns - f32 (trunc (float turns))) * 2 - 1
+  let x = (turns - f32 (int turns)) * 2 - 1
   let y = -4 * x * (1 - (if x < 0 then -x else x))
-  trunc (float ((1 + y) * f32 (STEPS - 1) * 0.5 + 0.5))
+  int ((1 + y) * f32 (STEPS - 1) * 0.5 + 0.5)
 }
 
 -- Shape the complete same-weight span, including the zero-advance marks.
@@ -265,22 +265,22 @@ fn measure g ref std.wgpu.Gpu, r Renderer, view std.wgpu.TextureView, w u32, h u
   var total = 0
   var slowest = 0
   for i in 0..FRAMES {
-    let start = ticks ()
+    let start = cpuTicks ()
     let phase = f32 i / f32 FRAMES
     layout phase grid
-    cpu = cpu + (ticks () - start)
+    cpu = cpu + (cpuTicks () - start)
     draw g r view w h phase
     assert std.wgpu.queue.onsubmittedworkdone g r.queue
-    let elapsed = ticks () - start
+    let elapsed = cpuTicks () - start
     total = total + elapsed
     if elapsed > slowest then slowest = elapsed
   }
-  print "textwave: " w "x" h ", " FRAMES " frames, " count " glyph quads/frame; shape+place mean " (cpu * 1000000 / hz () / FRAMES) " us, frame through queue completion mean " (total * 1000000 / hz () / FRAMES) " us, max " (slowest * 1000000 / hz ()) " us\n"
+  print "textwave: " w "x" h ", " FRAMES " frames, " count " glyph quads/frame; shape+place mean " (cpu * 1000000 / cpuHz () / FRAMES) " us, frame through queue completion mean " (total * 1000000 / cpuHz () / FRAMES) " us, max " (slowest * 1000000 / cpuHz ()) " us\n"
 }
 
 fn bench g ref std.wgpu.Gpu, r Renderer, owner ref Owner = {
-  use std.wgpu std.text std.scene.host
-  let m = try displayinfo host.Mode owner.display
+  use std.wgpu std.text std.scene.host std.display
+  let m = try display.info host.Mode owner.display
   assert m.pitch == m.w * 4 && m.pitch % 256 == 0
   let extent = wgpu.Extent3D { m.w, m.h, 1 }
   let tex = wgpu.device.createtexture g r.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_COPY_SRC + wgpu.TEXTURE_RENDER_ATTACHMENT }
@@ -288,7 +288,7 @@ fn bench g ref std.wgpu.Gpu, r Renderer, owner ref Owner = {
   measure g r view m.w m.h 1
   measure g r view m.w m.h 4
   let buf = wgpu.device.createbuffer g r.device wgpu.BufferDescriptor { u64 m.pitch * u64 m.h, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
-  let shown = frames host.Shown
+  let shown = display.frames host.Shown
   let lead = try text.truetype.glyph text.inter.FONT text.face (u32 WORD[0])
   let next = try text.truetype.glyph text.inter.FONT text.face (u32 WORD[1])
   var first = arr 32 byte
@@ -302,7 +302,7 @@ fn bench g ref std.wgpu.Gpu, r Renderer, owner ref Owner = {
     }
     draw g r view m.w m.h phase
     let slot = i % 2
-    let bytes = try displaymap owner.display slot
+    let bytes = try display.map owner.display slot
     let enc = wgpu.device.createcommandencoder g r.device
     wgpu.commandencoder.copytexturetobuffer g enc wgpu.TexelCopyTextureInfo { texture = tex } wgpu.TexelCopyBufferInfo { buf, 0, m.pitch, m.h } extent
     let cmd = wgpu.commandencoder.finish g enc
@@ -326,7 +326,7 @@ fn bench g ref std.wgpu.Gpu, r Renderer, owner ref Owner = {
         assert same == (i == 72)
       }
     }
-    try displaypresent owner.display slot
+    try display.present owner.display slot
     try recv shown
   }
   print "textwave: both densities drew ink, weight crests and troughs passed and loop endpoints matched\n"

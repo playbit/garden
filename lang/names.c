@@ -177,16 +177,22 @@ static void names_enter(struct checker* ck, uint32_t d) {
     *slot = d;
 }
 
-/* A fn without a body, d: in the prelude, the declaration of the builtin
- * of its name (lang.md 2, "The ABI, generated"), which says the builtin's
- * signature and what it does where a reader looks for a function. It is
- * kept beside the names and not among them, so that it hides nothing: the
- * name still finds no definition, which is how every pass knows a builtin.
- * Anywhere else, and of any other name, a fn has a body. */
+/* Bodyless functions declare compiler builtins. Root declarations stay
+ * outside ordinary name lookup. Device declarations enter their namespace
+ * so references and dependencies resolve to the declared definition. */
 static void declare(struct checker* ck, uint32_t d) {
     uint32_t tok = ck->defs[d].tok;
     uint32_t s =
         def_is_prelude(ck, d) ? sys_declarable(tok_text(ck, tok), ck->u->toks[tok].len) : 0;
+    if (ck->defs[d].ns != NS_ROOT) {
+        char full[DEF_STR_MAX];
+        def_str(ck, d, full);
+        s = sys_lookup(full, (uint32_t)strlen(full));
+        if (s) {
+            names_enter(ck, d);
+            ck->defs[d].builtin = (uint8_t)s;
+        }
+    }
     if (s == 0) {
         names_enter(ck, d);
         check_error(ck, 32, "Undefined", "%.*s has no body", tok_len(ck, tok), tok_text(ck, tok));
@@ -256,7 +262,7 @@ void names_build(struct checker* ck) {
      * two entries of the root that one name finds (names_entry). */
     for (uint32_t i = 0; i < SYS_MAX; i++) {
         uint32_t decl = ck->sys_decl[i];
-        if (decl == 0) {
+        if (decl == 0 || ck->defs[decl].builtin) {
             continue;
         }
         uint32_t tok = ck->defs[decl].tok;

@@ -115,9 +115,8 @@ static int dir_entries(
 
 /* One entry of the directory of namespace ns: the directory of a child
  * namespace, the file of one, the root's own file, or nothing of the
- * language's. With shallow only the root's own file is read. */
-static int tree_entry(
-    struct unit* u, uint32_t ns, const char* dir_path, const char* entry, int shallow) {
+ * language's. */
+static int tree_entry(struct unit* u, uint32_t ns, const char* dir_path, const char* entry) {
     char        path[PATH_BYTES];
     struct stat sb;
     uint32_t    len = (uint32_t)strlen(entry);
@@ -135,9 +134,6 @@ static int tree_entry(
         return 0;
     }
     if (S_ISDIR(sb.st_mode)) {
-        if (shallow) {
-            return 1;
-        }
         uint32_t child = tree_ns(u, ns, entry, len, path);
         if (child == 0) {
             return 0;
@@ -154,15 +150,22 @@ static int tree_entry(
         out_printf(u->err, "lang: %s: not a file\n", path);
         return 0;
     }
-    int own = ns == NS_ROOT && strcmp(entry, "prelude.g") == 0;
-    if (shallow && !own) {
-        return 1;
-    }
+    int      own = ns == NS_ROOT && strcmp(entry, "prelude.g") == 0;
     uint32_t in = own ? ns : tree_ns(u, ns, entry, len - 2, path);
     if (in == 0) {
         return 0;
     }
     return file_read(u, in, path) != NULL;
+}
+
+/* Standalone texts load the root prelude and the standard device bindings. */
+static int standalone_entry(const char* sub, const char* entry) {
+    if (sub[0] == 0)
+        return strcmp(entry, "prelude.g") == 0 || strcmp(entry, "std") == 0;
+    if (strcmp(sub, "std") == 0)
+        return strcmp(entry, "display.g") == 0 || strcmp(entry, "input.g") == 0
+            || strcmp(entry, "clipboard") == 0;
+    return strcmp(sub, "std/clipboard") == 0 && strcmp(entry, "device.g") == 0;
 }
 
 int tree_load(struct unit* u, const char* dir, int shallow) {
@@ -197,7 +200,10 @@ int tree_load(struct unit* u, const char* dir, int shallow) {
             return 0;
         }
         for (uint32_t i = 0; i < count; i++) {
-            if (!tree_entry(u, ns, path, names[i], shallow)) {
+            const char* entry = names[i];
+            if (shallow && !standalone_entry(sub, entry))
+                continue;
+            if (!tree_entry(u, ns, path, entry)) {
                 return 0;
             }
         }

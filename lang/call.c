@@ -296,7 +296,12 @@ static uint32_t call_result(
     uint32_t r = type_subst(ck, result, bindings);
     if (ck->types[r].has_var && expected != 0) {
         ck->conflict = 0;
-        type_unify(ck, result, expected, bindings, 0);
+        type_unify(
+            ck,
+            result,
+            ck->types[expected].kind == TY_INT_OPERAND ? ck->types[expected].a : expected,
+            bindings,
+            0);
         r = type_subst(ck, result, bindings);
     }
     if (ck->types[r].has_var) {
@@ -468,9 +473,8 @@ static void check_gift(struct checker* ck, uint32_t args) {
 /* A scalar's name as a function is the checked conversion to it (lang.md 2):
  * int e, u32 e, float e. Decision: the name rather than a word like "as",
  * since it reads as Go's uint32(x) and costs no keyword; the value must be
- * in the target's range or the cell ends. The argument takes the target as
- * its context, so a literal is typed by it; a float becomes an integer only
- * through trunc. */
+ * in range after truncation or the cell ends. An integer target types
+ * integer literals and leaves decimal literals floating point. */
 static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
     uint32_t to = resolve_type_name(ck, name);
     char     buf[TYPE_STR_MAX];
@@ -485,7 +489,8 @@ static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
             count_list(ck, args));
         return TY_ERR;
     }
-    uint32_t from = check_expr(ck, args, to, 0, NULL);
+    uint32_t hint = type_is_integer(to) ? type_new(ck, TY_INT_OPERAND, to, 0) : to;
+    uint32_t from = check_expr(ck, args, hint, 0, NULL);
     if (from == TY_ERR || to == TY_ERR) {
         return TY_ERR;
     }
@@ -501,16 +506,6 @@ static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
             tok_len(ck, name),
             tok_text(ck, name),
             type_str(ck, from, buf));
-        return TY_ERR;
-    }
-    if (type_is_float(type_scalar(ck, from)) && !type_is_float(to)) {
-        check_error(
-            ck,
-            8,
-            "Type",
-            "%.*s of a float: trunc is the conversion",
-            tok_len(ck, name),
-            tok_text(ck, name));
         return TY_ERR;
     }
     return to;
@@ -599,13 +594,16 @@ static uint32_t endpoint_type(struct checker* ck, uint32_t n) {
     return r;
 }
 
-/* (lang/resolve.c builtin_at) */
+/* The builtin named by a resolved call head, including a device declaration. */
 uint32_t builtin_of(const struct checker* ck, uint32_t n) {
     const struct node* h = at(ck, at(ck, n)->a);
     const struct unit* u = ck->u;
-    if (h->kind != N_NAME || h->a != 0 || u->toks[h->tok].kind != T_LOWER || u->toks[h->tok].full
-        || u->tok_local[h->tok] != 0 || u->tok_def[h->tok] != 0)
-    {
+    if (h->kind != N_NAME || u->toks[h->tok].kind != T_LOWER || u->tok_local[h->tok])
+        return 0;
+    uint32_t d = u->tok_def[h->tok];
+    if (d && d != UINT32_MAX)
+        return ck->defs[d].builtin;
+    if (h->a || u->toks[h->tok].full || d == UINT32_MAX) {
         return 0;
     }
     return sys_lookup(tok_text(ck, h->tok), u->toks[h->tok].len);
@@ -828,7 +826,7 @@ static uint32_t prog_fn(struct checker* ck, uint32_t args) {
     uint32_t    f = names_lookup(ck, a->tok);
     if (scope_find(ck, a->tok) != 0) {
         check_error(ck, 8, "Type", "prog takes a function, and %.*s is a local", len, text);
-    } else if (f == 0 && sys_lookup(text, ck->u->toks[a->tok].len) != 0) {
+    } else if ((f == 0 && sys_lookup(text, ck->u->toks[a->tok].len) != 0) || ck->defs[f].builtin) {
         check_error(
             ck, 8, "Type", "prog takes a function of the tree, and %.*s is a builtin", len, text);
     } else if (f == 0) {
@@ -1039,7 +1037,7 @@ static uint32_t call_builtin(
                 /* the type its report is read as, then the Display: used in
                  * place, as map uses a Memory capability */
                 if (c == 0) {
-                    check_error(ck, 9, "Arity", "displayinfo takes a type and the Display");
+                    check_error(ck, 9, "Arity", "std.display.info takes a type and the Display");
                     return TY_ERR;
                 }
                 uint32_t want = type_new(ck, TY_CAP, CAP_DISPLAY, 0);
@@ -1291,6 +1289,9 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
         check_error(ck, 8, "Type", "%.*s is not a function", len, text);
         return TY_ERR;
     }
+    uint32_t s = builtin_of(ck, n);
+    if (s)
+        return call_builtin(ck, s, n, expected, flags);
     uint32_t d = names_lookup(ck, tok);
     if (d != 0) {
         if (ck->defs[d].kind == D_FN) {
@@ -1298,10 +1299,6 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
         }
         check_error(ck, 8, "Type", "%.*s is not a function", len, text);
         return TY_ERR;
-    }
-    uint32_t s = sys_lookup(text, (uint32_t)len);
-    if (s != 0) {
-        return call_builtin(ck, s, n, expected, flags);
     }
     check_error(ck, 7, "Unresolved", "%.*s", len, text);
     return TY_ERR;
@@ -1365,7 +1362,9 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
         }
         args = at(ck, word)->next;
     }
-    if (d == 0 || ck->defs[d].kind != D_FN || ck->u->tok_local[at(ck, head)->tok]) {
+    if (d == 0 || ck->defs[d].kind != D_FN || ck->defs[d].builtin
+        || ck->u->tok_local[at(ck, head)->tok])
+    {
         if (!spawn) {
             check_error(ck, 8, "Type", "go starts a function of the program");
             return TY_ERR;

@@ -30,8 +30,8 @@ fn main = {
       }
       assert k != scene.MsgRefused
     }
-    let until = ticks () + hz () / 250
-    while ticks () < until { }
+    let until = cpuTicks () + cpuHz () / 250
+    while cpuTicks () < until { }
     scene.put bytes scene.Node { id = 1, kind = scene.Rect, w = 40, h = 40, x = i32 (turn + 10), color = 0x3c00000000003c00 } ""
     let second = load u64 bytes 8
     try send out (encode scene.Up { kind = scene.MsgPresent })

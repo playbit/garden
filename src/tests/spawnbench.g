@@ -16,16 +16,16 @@
 persist count int
 
 fn main = {
-  let freq = hz ()
+  let freq = cpuHz ()
   var first = 0
   var second = 0
   var rest = 0
   var worst = 0
   for i in 0..20 {
     let tx, rx = channel int
-    let t0 = ticks ()
+    let t0 = cpuTicks ()
     let _ = try spawn idle tx
-    let t = ns (ticks () - t0) freq
+    let t = ns (cpuTicks () - t0) freq
     if i == 0 then first = t else if i == 1 then second = t else {
       rest = rest + t
       if t > worst then worst = t
@@ -38,9 +38,9 @@ fn main = {
   worst = 0
   for i in 0..20 {
     let tx, rx = channel int
-    let t0 = ticks ()
+    let t0 = cpuTicks ()
     let _ = try spawn reader "fred" tx
-    let t = ns (ticks () - t0) freq
+    let t = ns (cpuTicks () - t0) freq
     if i == 0 then first = t else {
       rest = rest + t
       if t > worst then worst = t
@@ -55,15 +55,15 @@ fn main = {
   var bound = 0
   for i in 0..21 {
     let a, ra = channel int
-    let ta = ticks ()
+    let ta = cpuTicks ()
     let _ = try spawn reader "fred" a
-    if i > 0 then plain = plain + ns (ticks () - ta) freq
+    if i > 0 then plain = plain + ns (cpuTicks () - ta) freq
     assert try recv ra == 1
     for _ in ra { }
     let b, rb = channel int
-    let tb = ticks ()
+    let tb = cpuTicks ()
     let _ = try spawn snapshot.reader "fred" b in shared
-    if i > 0 then bound = bound + ns (ticks () - tb) freq
+    if i > 0 then bound = bound + ns (cpuTicks () - tb) freq
     assert try recv rb == 1
     for _ in rb { }
   }

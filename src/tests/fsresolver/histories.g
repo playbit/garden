@@ -89,9 +89,9 @@ fn measure distinct bool = {
     checkout mask
     move (edit mask 1 "Owner") 2 (10 + (if distinct then i else i % 2)) "item"
   }
-  let start = ticks ()
+  let start = cpuTicks ()
   assert resolver.project 1 log facts rows heads work
-  let ns = (ticks () - start) * 1000000000 / hz ()
+  let ns = (cpuTicks () - start) * 1000000000 / cpuHz ()
   var context = 0
   for g in log { context = context + (resolver.expanded log g).context.len }
   assert work.facts == 247 && work.edges == (if distinct then 25 else 15)

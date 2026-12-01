@@ -77,7 +77,7 @@ fn main = {
     let im = try recv boot
     assert im.kind == u32 sys.BootInput
     assert im.input
-    let input = inputs sys.InputRecord
+    let input = std.input.events sys.InputRecord
     var gpu = try recv boot
     while gpu.kind != u32 sys.BootGpuCell { gpu = try recv boot }
     if let tx = gpu.gpusend then {
@@ -288,12 +288,12 @@ fn read g ref std.wgpu.Gpu, r Room, tex std.wgpu.Texture, m Mode, d Depth, rever
 }
 
 fn proof g ref std.wgpu.Gpu, r Room, owner ref Owner = {
-  use std.wgpu
-  let m = try displayinfo Mode owner.display
+  use std.wgpu std.display
+  let m = try display.info Mode owner.display
   assert m.pitch == 4 * m.w && m.pitch % 256 == 0
-  let a = try displaymap owner.display 0
-  let b = try displaymap owner.display 1
-  let shown = frames Shown
+  let a = try display.map owner.display 0
+  let b = try display.map owner.display 1
+  let shown = display.frames Shown
   let extent = wgpu.Extent3D { m.w, m.h, 1 }
   let tex = wgpu.device.createtexture g r.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_COPY_SRC + wgpu.TEXTURE_RENDER_ATTACHMENT }
   let buf = wgpu.device.createbuffer g r.device wgpu.BufferDescriptor { u64 m.pitch * u64 m.h, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
@@ -314,7 +314,7 @@ fn proof g ref std.wgpu.Gpu, r Room, owner ref Owner = {
   assert far.right - far.left < front.right - front.left && far.bottom - far.top < front.bottom - front.top
   assert oblique.right - oblique.left < front.right - front.left
   assert side.left < front.left && side.left - side.edge != front.left - front.edge
-  try displaypresent owner.display 0
+  try display.present owner.display 0
   let first = try recv shown
   eye.opening = 0.52
   let half = read g r tex m d false buf b
@@ -347,7 +347,7 @@ fn proof g ref std.wgpu.Gpu, r Room, owner ref Owner = {
   read g r tex m d true buf b
   let reversed = sha256 b[0..count]
   for i in 0..32 { assert hash[i] == reversed[i] }
-  try displaypresent owner.display 1
+  try display.present owner.display 1
   let second = try recv shown
   print "worldtext: depth in both draw orders, mask, occlusion and perspective passed in frames " first.frame " and " second.frame "\n"
 }

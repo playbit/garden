@@ -558,21 +558,7 @@ static int tok_word(const struct resolver* rs, uint32_t tok, const char* word) {
     return length(rs, tok) == strlen(word) && memcmp(text(rs, tok), word, strlen(word)) == 0;
 }
 
-/* The builtin a call's head names, index plus one as sys_lookup gives it:
- * the name of one that is no local and no definition; 0 for any other
- * head. */
-static uint32_t builtin_at(struct resolver* rs, uint32_t head) {
-    const struct node* h = at(rs, head);
-    if (h->kind != N_NAME || h->a != 0 || rs->u->toks[h->tok].kind != T_LOWER
-        || rs->u->toks[h->tok].full || is_local(rs, text(rs, h->tok), length(rs, h->tok))
-        || lookup_up(rs, text(rs, h->tok), length(rs, h->tok), 0) != 0)
-    {
-        return 0;
-    }
-    return sys_lookup(text(rs, h->tok), length(rs, h->tok));
-}
-
-/* Whether the builtin s, which a call's head names (builtin_at), reads a
+/* Whether the builtin s, which a call's head names, reads a
  * type from its arguments, as the checker's type_from_exprs does
  * (lang/call.c): channel, endpoint, decode, load and the empty values
  * buffer and arr. 0 for no, 1 when the type is the first argument, 2 when
@@ -895,10 +881,10 @@ static void walk(struct resolver* rs, uint32_t n) {
             }
             break;
         case N_CALL: {
-            uint32_t s = builtin_at(rs, e->a);
+            walk(rs, e->a);
+            uint32_t s = builtin_of(rs->ck, n);
             int      types = types_follow(s);
             uint32_t a = e->b;
-            walk(rs, e->a);
             /* A call of monotime depends on the prelude's MonoTime, which
              * its text does not name: without the type, in a tree made of
              * what the caller reaches (lang/share.c), the builtin would
@@ -1052,7 +1038,8 @@ static void resolve_def(
     rs.report = report;
     rs.quiet = quiet;
     /* the prelude's fn without a body is one (lang/names.c declare) */
-    rs.declaration = def->kind == D_FN && ck->u->nodes[def->node].c == 0 && def_is_prelude(ck, d);
+    rs.declaration = def->kind == D_FN && ck->u->nodes[def->node].c == 0
+                  && (def_is_prelude(ck, d) || def->builtin);
     rs.edge = edge;
     rs.edge_arg = arg;
     rs.ns = def->ns;

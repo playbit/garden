@@ -251,9 +251,7 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   a stored declaration use its binding. Before initialization each reachable resource becomes a read-only
   slice of the exact bound bytes. [Executable resources](file_system.md#g-source-assets-and-resource).
 - **Function.** `fn f p T, q U -> R = expr`. Commas separate parameters and
-  result types. Omit `->` for no result. A function has a body. Only the
-  prelude's [declaration of a builtin](#the-abi-generated) omits it
-  (`E032` anywhere else). A program entry has no parameters and no result.
+  result types. Omit `->` for no result. A function has a body. A [builtin declaration](#the-abi-generated) omits it. A program entry has no parameters and no result.
 - **Generic function.** An untyped parameter introduces a type variable.
   An unbound upper-case type name in a function signature can name one
   explicitly. Arguments must determine a consistent binding for each
@@ -416,9 +414,18 @@ Logical operators take booleans. `&&` and `||` short-circuit. Comparisons
 take numbers of the same type. Booleans and two values of the same fieldless
 `enum u32` also support `==` and `!=`.
 Integer arithmetic checks overflow and
-division by zero. Numeric type names convert explicitly (`u32 n`,
-`float x`). Out-of-range conversions end the cell. `trunc x` converts a
-`float` to `int` toward zero.
+division by zero. Numeric type names convert explicitly (`u32 n`, `float x`).
+An integer-to-integer conversion ends the cell if the value is outside the
+target type’s range.
+`byte`, `i8`, `i16`, `i32`, `int`, `u16`, `u32`, and `u64` each truncate
+a `float` or `f32` operand toward zero. NaN, either infinity, or a truncated
+result outside the destination range ends the cell. For example, `byte 255.75`
+gives 255, `u32 (-0.5)` gives zero, and `byte 256.0` ends the cell.
+The operand follows the ordinary
+literal typing rules. For example, `int (5 / 2 * 2)` gives 4 using integer
+division. To evaluate a mixed-literal expression in floating point, give
+it a floating-point context, as in `int (float (1 / 0.5))`, or write
+`int (1.0 / 0.5)`. Both give 2.
 
 Bitwise operands, including shift counts, must have the same unsigned
 type (`byte`, `u16`, `u32`, `u64`). `f & mask != 0` tests `(f & mask) != 0`.
@@ -681,7 +688,7 @@ after the builtin name. Numeric opcodes, rights, record layouts and limits
 are defined by the [cell ABI](../cell/sys.h). Channel, task and cell operations
 are specified in [section 4](#4-concurrency-coroutines-in-a-cell-actors-across-cells).
 
-**Declarations.** The prelude declares each builtin whose signature G can
+**Declarations.** The prelude declares each root builtin whose signature G can
 write, as a function without a body and with a comment:
 
 ```text
@@ -693,27 +700,38 @@ fn monotime -> MonoTime
 prints one, and `lang find src monotime` lists its callers. The compiler's
 own table types the call. A declaration that states a different signature
 is `E008`. A prelude that declares one builtin and omits another is `E032`.
-A tree whose prelude declares none still has every builtin. There `monotime`
+A tree whose prelude declares none still has every root builtin. There `monotime`
 gives an `int` when the prelude has no `MonoTime`. A prelude’s `MonoTime`
 must be a [point](#points) stored as an `int` (`E008`). A check or build of
 a program or a tree reports these. Reading a tree, or a `put` into a
 session, does not, so a prelude can gain its declarations one at a time.
 
-A declaration is an entry of the prelude and not a name. A definition in a
+A root builtin declaration is an entry of the prelude. A definition in a
 namespace still hides the builtin there, and `@monotime` names no definition.
-Three errors are reported wherever the tree is read: a function without a
-body anywhere else, or under any other name (`E032`); a prelude that holds
-a declaration and a definition of one name (`E006`); and a top-level
+The tree reader rejects a bodyless function outside a recognized builtin name
+(`E032`), a duplicate definition in the prelude (`E006`) and a top-level
 namespace with a declared builtin's name (`E028`).
+
+Before upgrading a stored tree that contains the previous standard prelude,
+export `main` and each open session you want to keep with the previous
+build. The retired declarations cause `E032` even when personal code calls
+only `exit`. Update the exported source and import it with the new build.
+[Source-graph upgrade procedure](source.md#7-the-mirror)
+
+Device bindings are bodyless functions in `std.display`, `std.input` and
+`std.clipboard.device`. They resolve, render and travel with a program like
+ordinary namespace definitions. The declarations describe the value
+parameters and result. Calls to `std.display.info`, `std.display.frames`
+and `std.input.events` supply the result's record type `T` first.
 
 A declaration's signature reads the prelude alone. A standalone text's own
 `type T` is not the `T` of `fn send ch wchan T, v T -> bool`. A caller of
 `monotime` depends on the prelude's `MonoTime` as if it named it, so a
 program [shared by hash](source.md) carries that type.
 
-The builtins that take a type or any number of arguments have no
+The root builtins that take a type or any number of arguments have no
 declaration: `print`, `channel`, `endpoint`, `decode`, `load`,
-`displayinfo`, `frames`, `inputs`, `push`, `trim`, `drop`, `clone`,
+`push`, `trim`, `drop`, `clone`,
 `sleep`, `commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
 empty values `arr` and `buffer`, and the numeric conversions.
 
@@ -724,13 +742,13 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `print args…` | none | Statement. Evaluate up to 32 arguments, format numbers, booleans and bytes in order with no implicit separator or newline, and flush. A suspension inside an argument precedes all output. |
 | `exit code` | never returns | End this cell with the given `int` status. |
 | `monotime ()` | `MonoTime` | The monotonic clock: a reading of the cell’s own clock, whose start is not said. Subtract two readings for the `Duration` between them. Add a `Duration` to one for a deadline. |
-| `ticks ()`, `hz ()` | `int` | Architectural counter and its frequency, both read from registers. |
+| `cpuTicks ()`, `cpuHz ()` | `int` | Architectural counter and its frequency, both read from registers. |
 | `memcreate size` | `opt cap Memory` | Size is a positive whole number of pages up to `SYS_MEMORY_SIZE_MAX`. Invalid size or exhausted memory, share or slots yields `None`. |
 | `memsize m` | `int` | Byte size of the Memory object. Queries the held capability without mapping the object. An invalid handle returns a negative supervisor error. |
 | `map m` | `opt view byte` | Ask the supervisor to map a Memory object. Window space or mapping-count exhaustion yields `None`. A page-table allocation beyond the cell’s RAM share ends the cell. Each call maps again. Keep the view to reuse it. |
 | `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. A direction the starter did not grant is closed. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
-| `randombytes udp dst` | `bool` | Fill a writable byte view of length 1 through 256 using the UDP device’s SEND capability. Failure leaves the destination untouched. |
+| `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None` or a Memory gift with READ, DUPLICATE and TRANSFER. The receiver gets a clone with those three rights. Failure to clone ends the sending cell. The gift binding moves and its original mapping stays valid. A closed direction, full peer queue, failed device write or empty message to a port returns `false`. |
 | `decode T bytes` | `opt T` | Copy and validate a fixed-size value or a record with a slice tail. Both must be flat and handle-free. Invalid size or contents gives `None`. |
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
@@ -746,14 +764,14 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `recordpublish key` | `int` | Publish the private stage and its index entry with an ordinary local commit. A 32-byte key selects the record. |
 | `recordfinish key` | `int` | Empty key discards the stage. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
-| `displayinfo T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
-| `clipboardopen (ref device)` | `opt wchan arr byte, opt rchan arr byte` | Open one binary protocol session on a `cap Clipboard`. Both directional ends inherit the grant’s delegation rights. On refusal both are `None`. |
-| `displaymap d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
-| `displaypresent d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
-| `frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
-| `inputs T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 32-byte `sys_input` layout. |
+| `std.display.info T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
+| `std.clipboard.device.open (ref device)` | `opt wchan arr byte, opt rchan arr byte` | Open one binary protocol session on a `cap Clipboard`. Both directional ends inherit the grant’s delegation rights. On refusal both are `None`. |
+| `std.display.map d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
+| `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
+| `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
+| `std.input.events T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 32-byte `sys_input` layout. |
 
-`frames` and `inputs` each require one type per program and return handles to
+`std.display.frames` and `std.input.events` each require one type per program and return handles to
 a cell-lifetime channel initialized before entry. Overflow drops the oldest
 record. Frame capacity is `SYS_CQ_ENTRIES`. Input capacity is `SYS_INPUT_QUEUE`,
 including pointer moves, so a burst of moves can displace a button or key.
@@ -1435,7 +1453,7 @@ failures use the function’s bare name and statement index.
 | E029 | Actor | Unsupported variable-size type in cross-cell transport or `decode`. |
 | E030 | Persistent | Invalid spawn name or namespace binding, including a missing name or a commit through a read-only binding. |
 | E031 | Raw | Emitter reached a [raw code](#raw-code) construct. |
-| E032 | Undefined | A function has no body and is not the prelude's declaration of a builtin, or the prelude declares some builtins and not all. |
+| E032 | Undefined | A bodyless function has an unrecognized builtin name, or the prelude declares only some root builtins. |
 | E033 | Persist | Persistent key, zero value, schema size/depth, entry size or object-root limit violated. |
 | E034 | Select | `select` has no cases. |
 | E035 | Timer | `sleep` is rejected. |
@@ -1518,7 +1536,7 @@ references in source order. This determines function, global and stack order. A 
    The last two passes stop at the first failing root.
 
 A standalone `.g` text supplies root-namespace definitions alongside the
-prelude and sees no other namespace. `lang fmt file.g` renders its text.
+prelude and the standard device bindings. `lang fmt file.g` renders its text.
 `lang check file.g [name]` checks every definition or the specified one and
 its reach. `lang build file.g` uses `main` as entry and includes all text
 definitions, even an unreferenced global’s initializer. `lang hash file.g main`

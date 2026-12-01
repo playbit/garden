@@ -77,11 +77,11 @@ fn run g ref std.wgpu.Gpu, owner ref Owner = {
       assert bytes[(((if size == 0 then 0 else 150) * WIDTH + col * 160) * 3 + 2) * 4] == 0
     }
   }
-  let mode = try displayinfo host.Mode owner.display
+  let mode = try std.display.info host.Mode owner.display
   assert int mode.w >= WIDTH && int mode.h >= 3 * HEIGHT
-  let shown = frames host.Shown
+  let shown = std.display.frames host.Shown
   for slot in 0..2 {
-    let dst = try displaymap owner.display slot
+    let dst = try std.display.map owner.display slot
     for row in 0..3 {
       for y in 0..HEIGHT {
         let base = ((int mode.h - 3 * HEIGHT) / 2 + row * HEIGHT + y) * int mode.pitch + (int mode.w - WIDTH) / 2 * 4
@@ -92,7 +92,7 @@ fn run g ref std.wgpu.Gpu, owner ref Owner = {
         }
       }
     }
-    try displaypresent owner.display slot
+    try std.display.present owner.display slot
     try recv shown
   }
   print "colrv1: presented 24 and 128 px/em on black, white and alpha\n"

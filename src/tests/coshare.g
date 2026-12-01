@@ -115,8 +115,8 @@ fn requestsize -> int = {
 -- WAIT can race the arrival of the ready message. Only the borrower
 -- wakes the owner after the allocation has succeeded.
 fn acquire n int -> cap Memory = {
-  let deadline = ticks () + hz ()
-  while ticks () < deadline { if let m = memcreate n then return m }
+  let deadline = cpuTicks () + cpuHz ()
+  while cpuTicks () < deadline { if let m = memcreate n then return m }
   try memcreate n
 }
 

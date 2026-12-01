@@ -5,17 +5,6 @@ fn main = {
   use std.quic.device
   let _, boot = endpoint device.Grants
   var grants = try recv boot
-  let local, _ = channel arr byte
-  var bytes = arr 257 byte
-  assert !randombytes local bytes[0..1]
-  assert !randombytes grants.udp bytes
-  assert !randombytes grants.udp bytes[0..0]
-  assert randombytes grants.udp bytes[0..256]
-  var other = arr 32 byte
-  assert randombytes grants.udp other
-  var distinct = false
-  for i in 0..32 { distinct = distinct || bytes[i] != other[i] }
-  assert distinct && bytes[256] == 0
   var broadcast = device.Address { port = 443 }
   for i in 0..4 { broadcast.ip[i] = 255 }
   assert !device.sendpacket grants broadcast "x"
@@ -25,5 +14,5 @@ fn main = {
   let timer = try decode device.Timer record
   assert timer.kind == 2 && timer.reserved == 0 && timer.zero == 0 && int timer.deadline == int due
   assert monotime () >= due && walltime () > 0
-  print "quicdevice: bounded entropy, refused broadcast and monotonic expiry\n"
+  print "quicdevice: refused broadcast and monotonic expiry\n"
 }

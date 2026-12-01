@@ -24,7 +24,7 @@ fn work rows int, seed int, release bool -> int = {
 fn bench rows int, calls int, release bool, label str, freq int = {
   var start = 0
   for i in 0..calls + 1 {
-    if i == 1 then start = ticks ()
+    if i == 1 then start = cpuTicks ()
     if rows == 0 then {
       let t = go empty i
       let result = try await t
@@ -35,13 +35,13 @@ fn bench rows int, calls int, release bool, label str, freq int = {
       assert result == i + rows - 1
     }
   }
-  let elapsed = ticks () - start
+  let elapsed = cpuTicks () - start
   let ns = elapsed / freq * 1000000000 + elapsed % freq * 1000000000 / freq
   print "cocache: " label " calls " calls " ns " ns "\n"
 }
 
 fn main = {
-  let freq = hz ()
+  let freq = cpuHz ()
   bench 0 4096 false "empty" freq
   bench 4 128 false "2KiB" freq
   bench 2048 32 false "1MiB" freq

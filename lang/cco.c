@@ -1032,16 +1032,16 @@ void try_fail(struct emitter* em, uint32_t v) {
         emit_fail(em, "map failed");
         return;
     }
-    if (is_builtin_call(em, v, "displayinfo")) {
-        emit_fail(em, "displayinfo failed");
+    if (is_builtin_call(em, v, "std.display.info")) {
+        emit_fail(em, "std.display.info failed");
         return;
     }
-    if (is_builtin_call(em, v, "displaymap")) {
-        emit_fail(em, "displaymap failed");
+    if (is_builtin_call(em, v, "std.display.map")) {
+        emit_fail(em, "std.display.map failed");
         return;
     }
-    if (is_builtin_call(em, v, "displaypresent")) {
-        emit_fail(em, "displaypresent failed");
+    if (is_builtin_call(em, v, "std.display.present")) {
+        emit_fail(em, "std.display.present failed");
         return;
     }
     if (op == NULL || em->co_root == 0) {

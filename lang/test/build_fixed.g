@@ -6,7 +6,7 @@
 -- with match, opt narrowed by if, assert, if let and match, two results,
 -- globals with and without an initializer, arr n T with indexing, a slice and
 -- a view parameter, while, loop, break, continue, a block as a value,
--- short-circuit bools, the narrow widths, print of every kind, trunc.
+-- short-circuit bools, the narrow widths, print of every kind, and float-to-int conversion.
 type Item = rec id int, w float
 type Shape = enum Circle r float | Rect w float, h float | Dot
 type Pair = rec a Item, b opt int
@@ -20,7 +20,13 @@ fn narrow o opt int -> int = { if o then return o; assert o; o + 1 }
 fn widths a byte, b i8, c u64, d f32 -> f32 = d
 fn sum xs view int -> int = { var n = 0; for x in xs { n = n + x }; n }
 fn fill buf ref arr 4 int = { for i in 0..4 { buf[i] = i * 10 } }
+fn missing -> T = { panic "unreachable" }
 fn main = {
+  assert int (if false then missing () else 4) == 4
+  assert int (5 / 2 * 2) == 4 && int (float (1 / 0.5)) == 2 && int (1.0 / 0.5) == 2
+  assert int (float (if false then 0 else 2.75)) == 2
+  assert int (-2.75) == -2 && int (f32 3.75) == 3
+  assert int (-9223372036854775808.0) == -9223372036854775808
   let q, r = divmod 7 2
   let s = area (Rect { w = 2, h = 3 })
   let item = Item { id = q, w = 0 }
@@ -43,6 +49,6 @@ fn main = {
   let inner = { let x = p.a.id; x * 2 }
   flag = inner > 1 && !(i == 1) || false
   print q " " r " " s " " n " " z " " item.w " " w " " both " " total " " part " " count " " inner " " flag "\n"
-  print buf[3] " " buf.len " " (trunc 2.5) " " (-7 / 2) " " (255 + 0) " " origin.id "\n"
+  print buf[3] " " buf.len " " (int 2.5) " " (-7 / 2) " " (255 + 0) " " origin.id "\n"
   exit 0
 }

@@ -36,9 +36,9 @@ variables:
     (?x:arr|buffer|view|slice|link|opt|packed|cap|wchan|rchan|task|prog|obj
     |opened)
   builtin: >-
-    (?x:write|exit|monotime|walltime|randombytes|nop|ticks|hz|memcreate|memsize
-    |map|drop|trunc|sendraw|displayinfo|displaymap|displaypresent
-    |clipboardopen|frames|inputs|encode|store|load|recordmount|recordstage
+    (?x:write|exit|monotime|walltime|randombytes|nop|cpuTicks|cpuHz|memcreate|memsize
+    |map|drop|sendraw
+    |encode|store|load|recordmount|recordstage
     |recordedit|recordadopt|recordwrite|recordread|recordhash|recordfinish|recordpublish|sha256
     |send|recv|clone|channel|endpoint|sleep|print|push|trim|newobj|openobj
     |moveobj|objref|commit|decode|prog)

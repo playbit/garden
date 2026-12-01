@@ -20,21 +20,17 @@ fn exit code int
 fn monotime -> MonoTime
 
 fn walltime -> int
-fn randombytes udp wchan arr byte, dst view byte -> bool
+fn randombytes dst view byte -> bool
 
 -- Does nothing and gives 0.
 fn nop -> int
 
-fn ticks -> int
-fn hz -> int
+fn cpuTicks -> int
+fn cpuHz -> int
 fn memcreate size int -> opt cap Memory
 fn memsize m cap Memory -> int
 fn map m cap Memory -> opt view byte
-fn trunc x float -> int
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
-fn displaymap d cap Display, k int -> opt view byte
-fn displaypresent d cap Display, k int -> opt int
-fn clipboardopen device ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte
 
 -- A signature's own names for its type variable and parameters.
 fn encode value X -> arr byte

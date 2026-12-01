@@ -122,7 +122,7 @@ fn cl = { push gn2 Node2 { None, 1 }; push gn2 Node2 { Some (ref gn2[0]), shn2 (
 type Dg = rec d cap Display, n int
 global gds buffer Dg
 fn trgd -> int = { trim gds; 0; }
-fn dg d cap Display = { push gds Dg { d, 0 }; let _ = displaymap gds[0].d (trgd ()); }
+fn dg d cap Display = { push gds Dg { d, 0 }; let _ = std.display.map gds[0].d (trgd ()); }
 type W1 = rec tx wchan int, n int
 global gw buffer W1
 fn setgw n wchan int -> int = { gw[0].tx = n; 5; }

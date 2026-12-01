@@ -1625,16 +1625,6 @@ static void emit_prologue(struct emitter* em) {
         "        n -= k;\n"
         "    }\n"
         "}\n"
-        "\n"
-        "static inline __attribute__((unused)) int64_t g_trunc(double x, const char* msg, int64_t "
-        "n) {\n"
-        "    if (!(x > -9223372036854775808.0 && x < 9223372036854775808.0)) {\n"
-        "        g_write(msg, n);\n"
-        "        __asm__ volatile(\"brk #0\");\n"
-        "        __builtin_unreachable();\n"
-        "    }\n"
-        "    return (int64_t)x;\n"
-        "}\n"
         "\n",
         em->path);
     ebuf_put(

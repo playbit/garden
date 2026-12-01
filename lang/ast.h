@@ -347,9 +347,8 @@ const char* ns_str(const struct unit* u, uint32_t ns, char* buf, uint32_t max);
 
 /* Reads the text at path as files[0], in the root namespace. */
 int tree_text(struct unit* u, const char* path);
-/* Reads the tree at dir: every namespace, or with shallow the root's file
- * alone, which is what a text sees of it. Both print what is wrong and
- * return 0. */
+/* Reads the tree at dir. Standalone texts use shallow to read the prelude
+ * and standard device bindings. Returns 0 and reports an error on failure. */
 int tree_load(struct unit* u, const char* dir, int shallow);
 
 #endif

@@ -50,13 +50,13 @@ fn printfloat x float = {
     y = -y
   }
   if y < 9000000000000 then {
-    let scaled = trunc (y * 1000000)
+    let scaled = int (y * 1000000)
     printint (scaled / 1000000)
     printfrac scaled
     return
   }
   if y < 9000000000000000000 then {
-    printint (trunc y)
+    printint (int y)
     return
   }
   printbytes "big"
@@ -169,18 +169,11 @@ const MiB FileSize = 1024KiB
 const GiB FileSize = 1024MiB
 const TiB FileSize = 1024GiB
 
--- The builtins: the functions the compiler supplies, each declared with
--- its signature and no body. The compiler holds every declaration to its
--- own table (lang/sys.c): one that says another signature is refused, and
--- so is this file with one left out. A declaration hides nothing: a
--- definition of the same name in a namespace is still the one called
--- there. The builtins that take a type or any number of arguments have no
--- declaration, since a signature cannot say them: print, channel,
--- endpoint, decode, load, displayinfo, frames, inputs, push, trim, drop,
--- clone, sleep, commit, prog, the object words newobj, openobj, moveobj
--- and objref, the empty values arr and buffer, and the conversions int,
--- byte, float, i8, i16, i32, u16, u32, u64 and f32 (docs/lang.md 2, "The
--- ABI, generated").
+-- The compiler checks root builtin declarations against its signature
+-- table in lang/sys.c. A namespace may define a function with the same
+-- name. Device functions are declared in their standard namespaces.
+-- For special forms and numeric conversions, see docs/lang.md section 2,
+-- "The ABI, generated".
 
 -- Writes bytes to the console.
 fn write bytes str
@@ -197,20 +190,20 @@ fn monotime -> MonoTime
 -- step when the host's clock is set.
 fn walltime -> int
 
--- Fills dst, 1 to 256 bytes, with random bytes through the UDP device udp.
+-- Fills dst, 1 to 256 bytes, with cryptographic random bytes.
 -- False leaves dst untouched.
-fn randombytes udp wchan arr byte, dst view byte -> bool
+fn randombytes dst view byte -> bool
 
 -- Does nothing in the supervisor and gives 0. Reading the result makes the
 -- call synchronous.
 fn nop -> int
 
--- The architectural counter, read from its register. It counts hz () a
+-- The architectural counter, read from its register. It counts cpuHz () a
 -- second.
-fn ticks -> int
+fn cpuTicks -> int
 
--- The frequency of the counter ticks reads, in ticks a second.
-fn hz -> int
+-- The architectural timer frequency in ticks per second.
+fn cpuHz -> int
 
 -- Makes a Memory object of size bytes, a positive whole number of pages.
 -- None for a size that is not one, or when memory, the cell's share or its
@@ -225,26 +218,10 @@ fn memsize m cap Memory -> int
 -- again, so keep the view. None when the window or the mappings are used up.
 fn map m cap Memory -> opt view byte
 
--- The integer part of x, toward zero. A value an int cannot hold ends the
--- cell.
-fn trunc x float -> int
-
 -- Sends bytes on a channel to another cell, with a Memory gift or None.
 -- False when the direction is closed, the peer's queue is full, a device
 -- write failed or a port was sent an empty message.
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
-
--- Maps buffer k, 0 or 1, of the display and gives its bytes. The same view
--- each time. None for another index or without the rights.
-fn displaymap d cap Display, k int -> opt view byte
-
--- Presents buffer k of the display and gives the frame's number. None while
--- the present before it is outstanding, or on a refusal.
-fn displaypresent d cap Display, k int -> opt int
-
--- Opens one session on the clipboard device: an end to write to it and an
--- end to read from it. Both None on a refusal.
-fn clipboardopen device ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte
 
 -- The bytes of a flat value without handles, copied: the inverse of decode.
 fn encode v T -> arr byte

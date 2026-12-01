@@ -71,7 +71,7 @@ fn render shader str = std.wgpu.runsurface { g s =>
 -- which the next is drawn: the last frame's tick is waited for too.
 fn gradient g ref std.wgpu.Gpu, it std.wgpu.Surface, shader str = {
   use std.wgpu std.wgpu.device
-  let freq = hz ()
+  let freq = cpuHz ()
   surface = g.window
   print "gpugradient: the surface is "
   size ()
@@ -107,7 +107,7 @@ fn gradient g ref std.wgpu.Gpu, it std.wgpu.Surface, shader str = {
   var gaps = 0
   var longest = 0
   var where = arr 8 int
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   for k in 0..FRAMES {
     draw g scene (start + k)
     let tick = ticktodraw g scene
@@ -124,7 +124,7 @@ fn gradient g ref std.wgpu.Gpu, it std.wgpu.Surface, shader str = {
     }
     last = tick
   }
-  let ms = (ticks () - t0) * 1000 / freq
+  let ms = (cpuTicks () - t0) * 1000 / freq
   print "gpugradient: " start " frames first, not counted; then " FRAMES " frames in " ms " ms, " (if ms == 0 then 0 else FRAMES * 1000 / ms) " a second; the screen ticked " (last - first + 1) " times meanwhile, " (last - first + 1 - FRAMES) " of them without a frame; the surface configured anew " resizes " times; the display slept " sleeps " times\n"
   print "gpugradient: " gaps " gaps, the longest of " longest " ticks; the first before counted frames"
   for i in 0..gaps { if i < 8 then print " " where[i] }

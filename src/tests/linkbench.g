@@ -39,7 +39,7 @@ type Batch = rec items arr 240 Item
 type Flat = rec items arr 240 Twin
 
 fn main = {
-  let freq = hz ()
+  let freq = cpuHz ()
   if freq == 0 then panic "linkbench: CNTFRQ_EL0 is zero\n"
   for i in 0..64999 {
     chain.items[i].key = i
@@ -56,9 +56,9 @@ fn main = {
   for r in 0..rounds {
     for j in 0..3 {
       let k = (r + j) % 3
-      let t0 = ticks ()
+      let t0 = cpuTicks ()
       if k == 0 then { commit chain } else if k == 1 then { commit plain } else { commit again }
-      let dt = ticks () - t0
+      let dt = cpuTicks () - t0
       sums[k] = sums[k] + dt
       if dt < best[k] then best[k] = dt
     }
@@ -84,17 +84,17 @@ fn main = {
   let n = 20000
   var got = 0
   for _ in 0..3 {
-    let t3 = ticks ()
+    let t3 = cpuTicks ()
     for _ in 0..n {
       try send bw b
       if let _ = recv br then got = got + 1
     }
-    let t4 = ticks ()
+    let t4 = cpuTicks ()
     for _ in 0..n {
       try send fw f
       if let _ = recv fr then got = got + 1
     }
-    let t5 = ticks ()
+    let t5 = cpuTicks ()
     sends "links" n (t4 - t3) freq
     sends "numbers" n (t5 - t4) freq
   }
@@ -115,18 +115,18 @@ fn commits what str, mean int, best int, freq int = {
 -- on the C stack and not in a coroutine's frame.
 fn longs bytes view byte, n int -> int = {
   var got = 0
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   for _ in 0..n { if decode Long bytes then got = got + 1 }
-  let t1 = ticks ()
+  let t1 = cpuTicks ()
   assert got == n
   return t1 - t0
 }
 
 fn wides bytes view byte, n int -> int = {
   var got = 0
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   for _ in 0..n { if decode Wide bytes then got = got + 1 }
-  let t1 = ticks ()
+  let t1 = cpuTicks ()
   assert got == n
   return t1 - t0
 }

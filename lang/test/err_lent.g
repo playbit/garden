@@ -207,21 +207,21 @@ fn lrawb = { var qs = buffer Qs; let w, _ = channel int 1; push qs Qs { w, 0 }; 
 type Ds = rec d cap Display, n int
 fn trd xs ref buffer Ds -> int = { trim xs; 0; }
 fn consumed d cap Display -> int = { drop d; 0; }
-fn ldm d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = displaymap ds[0].d (trd ds); }
-fn ldp d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = displaypresent ds[0].d (trd ds); }
-fn ldmv d cap Display = { let _ = displaymap d (consumed d); }
-fn ldax d1 cap Display, d2 cap Display = { var d = d1; let _ = displaymap d (if true then { d = d2; 0; } else 1); }
-fn ldc c bool, d1 cap Display, d2 cap Display = { let _ = displaymap (if c then d1 else d2) (consumed d2); }
-fn ldcs c bool, x cap Display, y cap Display = { var ds1 = buffer Ds; var ds2 = buffer Ds; push ds1 Ds { x, 0 }; push ds2 Ds { y, 0 }; let _ = displaymap (if c then ds1[0].d else ds2[0].d) (trd ds2); }
+fn ldm d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = std.display.map ds[0].d (trd ds); }
+fn ldp d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = std.display.present ds[0].d (trd ds); }
+fn ldmv d cap Display = { let _ = std.display.map d (consumed d); }
+fn ldax d1 cap Display, d2 cap Display = { var d = d1; let _ = std.display.map d (if true then { d = d2; 0; } else 1); }
+fn ldc c bool, d1 cap Display, d2 cap Display = { let _ = std.display.map (if c then d1 else d2) (consumed d2); }
+fn ldcs c bool, x cap Display, y cap Display = { var ds1 = buffer Ds; var ds2 = buffer Ds; push ds1 Ds { x, 0 }; push ds2 Ds { y, 0 }; let _ = std.display.map (if c then ds1[0].d else ds2[0].d) (trd ds2); }
 type RC = rec m cap Memory, w wchan int
 type RX = rec m cap Memory, w wchan cap Memory
 fn takerc r RC -> int = 0
 fn lchc c bool, r1 RC, r2 RC = { let _ = send (if c then r1 else r2).w (takerc r2); }
-fn kdo c bool, d1 cap Display, d2 cap Display, o cap Display = { let _ = displaymap (if c then d1 else d2) (consumed o); }
+fn kdo c bool, d1 cap Display, d2 cap Display, o cap Display = { let _ = std.display.map (if c then d1 else d2) (consumed o); }
 fn kcho c bool, r1 RX, r2 RX, x cap Memory = { let _ = send (if c then r1 else r2).w x; }
 fn consumeo o opt cap Display -> int = 0
 fn takeo o opt RC -> int = 0
-fn ldct c bool, o1 opt cap Display, o2 opt cap Display -> opt int = { let _ = displaymap (try (if c then o1 else o2)) (consumeo o2); Some 0; }
+fn ldct c bool, o1 opt cap Display, o2 opt cap Display -> opt int = { let _ = std.display.map (try (if c then o1 else o2)) (consumeo o2); Some 0; }
 fn lcht c bool, o1 opt RC, o2 opt RC -> opt int = { let _ = send (try (if c then o1 else o2)).w (takeo o2); Some 0; }
 fn idrc r ref RC -> ref RC = r
 fn lchr c bool, r1 RC, r2 RC = { var a = r1; var b = r2; let _ = send (if c then ref a else idrc b).w (takerc b); }
@@ -240,7 +240,7 @@ fn setqc p ref RW, n wchan int -> int = { p.ow = n; 5; }
 fn lsc l wchan int, l2 wchan int = { var w = l; let _ = send w (setwc (ref w) l2); }
 fn lsq l wchan int, l2 wchan int = { var q = RW { 0, l }; let _ = send q.ow (setqc (ref q) l2); }
 fn ksw l wchan int, l2 wchan int, l3 wchan int = { var w = l; var x = l3; let _ = send w (if true then { x = l2; 5; } else 6); w = x; }
-fn ldk d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = displaypresent ds[0].d 0; trim ds; }
+fn ldk d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = std.display.present ds[0].d 0; trim ds; }
 type Wm = rec tx wchan int, m cap Memory
 fn sinkm x Wm -> int = 1
 fn lmw c bool = { let w, _ = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let _ = send (if c then a else b).tx (sinkm b); }

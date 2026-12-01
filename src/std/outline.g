@@ -107,8 +107,8 @@ fn monotone path ref Path, out ref buffer 256 Curve -> bool = {
 }
 
 fn pointword p Point, b Bounds -> u32 = {
-  let x = u32 (trunc (float ((p.x - b.x) / b.w * 65535.0 + 0.5)))
-  let y = u32 (trunc (float ((p.y - b.y) / b.h * 65535.0 + 0.5)))
+  let x = u32 ((p.x - b.x) / b.w * 65535.0 + 0.5)
+  let y = u32 ((p.y - b.y) / b.h * 65535.0 + 0.5)
   x | y << 16
 }
 

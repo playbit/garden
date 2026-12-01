@@ -3,7 +3,7 @@
 -- run: 2 1 1 100 80
 -- The Input (lang.md 2, "The ABI, generated"): a capability that came in
 -- a message, held for as long as the cell is to hear what a person does,
--- and the records on the channel inputs gives, each a struct sys_input.
+-- and the records from std.input.events, each a struct sys_input.
 -- Its run needs the Input in a slot of a message, as init's boot message
 -- carries it to tests.framebuffer, and a script on sv's line.
 type Record = rec
@@ -17,7 +17,7 @@ type Record = rec
 type Boot = rec kind u32, input opt cap Input
 fn main = {
   let _, boot = endpoint Boot
-  let records = inputs Record
+  let records = std.input.events Record
   let m = try recv boot
   assert m.input
   for _ in 0..2 {

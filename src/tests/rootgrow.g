@@ -22,35 +22,35 @@ fn fill xs ref buffer byte, n int = { for _ in 0..n { push xs 1 } }
 
 -- the header's 64 bytes and the length's 8 before the first element
 fn main = {
-  let freq = hz ()
+  let freq = cpuHz ()
   if freq == 0 then panic "rootgrow: CNTFRQ_EL0 is zero\n"
   let n = 1048576
   let head = 2097152 - 72
   xs = buffer byte
   fill xs head
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   fill xs n
-  let t1 = ticks ()
+  let t1 = cpuTicks ()
   report "pushes on fresh blocks" n (t1 - t0) freq
-  let t2 = ticks ()
+  let t2 = cpuTicks ()
   commit xs
-  let t3 = ticks ()
+  let t3 = cpuTicks ()
   once "commit of them with block 0" (t3 - t2) freq
   xs = buffer byte
   fill xs head
-  let t4 = ticks ()
+  let t4 = cpuTicks ()
   fill xs n
-  let t5 = ticks ()
+  let t5 = cpuTicks ()
   report "pushes on mapped blocks, clean since the commit" n (t5 - t4) freq
   xs = buffer byte
   fill xs head
-  let t8 = ticks ()
+  let t8 = cpuTicks ()
   fill xs n
-  let t9 = ticks ()
+  let t9 = cpuTicks ()
   report "pushes on mapped blocks, written since the commit" n (t9 - t8) freq
-  let t6 = ticks ()
+  let t6 = cpuTicks ()
   commit xs
-  let t7 = ticks ()
+  let t7 = cpuTicks ()
   once "commit of them" (t7 - t6) freq
   assert xs.len == head + n
   print "rootgrow: ok\n"

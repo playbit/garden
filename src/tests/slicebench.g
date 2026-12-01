@@ -27,13 +27,13 @@ fn args bytes str, a arr byte, copying bool, n int -> int = {
   var best = 0
   var sum = 0
   for run in 0..3 {
-    let t0 = ticks ()
+    let t0 = cpuTicks ()
     if copying then {
       for i in 0..n { sum = sum + copied a i }
     } else {
       for i in 0..n { sum = sum + borrowed bytes i }
     }
-    let t = ticks () - t0
+    let t = cpuTicks () - t0
     if run == 0 || t < best then best = t
   }
   assert sum > 0
@@ -71,17 +71,17 @@ fn copies records int, long bool, freq int = {
   var best = 0
   var check = 0
   for run in 0..3 {
-    let t0 = ticks ()
+    let t0 = cpuTicks ()
     let c = people
-    let t = ticks () - t0
+    let t = cpuTicks () - t0
     check = check + c[records - 1].name.len
     if run == 0 || t < best then best = t
   }
   var bestf = 0
   for run in 0..3 {
-    let t0 = ticks ()
+    let t0 = cpuTicks ()
     let c = fixed
-    let t = ticks () - t0
+    let t = cpuTicks () - t0
     check = check + c[records - 1].name.len
     if run == 0 || t < bestf then bestf = t
   }
@@ -92,7 +92,7 @@ fn copies records int, long bool, freq int = {
 }
 
 fn main = {
-  let freq = hz ()
+  let freq = cpuHz ()
   if freq == 0 then panic "slicebench: CNTFRQ_EL0 is zero\n"
   argument 16 1000000 freq
   argument 256 1000000 freq

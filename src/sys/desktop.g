@@ -19,7 +19,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
   stay = first.flags & BOOT_DISPLAY_STAY != 0
   let fwdtx, fwdrx = channel host.Fwd
   if let d = first.display then {
-    var caps = Caps { display = d, boot = boot, ready = ready, shown = frames host.Shown, records = inputs InputRecord, fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
+    var caps = Caps { display = d, boot = boot, ready = ready, shown = std.display.frames host.Shown, records = std.input.events InputRecord, fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
     if first.flags & BOOT_DISPLAY_GPU == 0 then host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.bin"
     if let grants = local then {
       var ui = grants
@@ -76,7 +76,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
 -- is presented on it. The first frame says how long after the cell's
 -- start it was presented: a cell's counter starts when sv makes its
 -- vCPU (KVM sets the virtual counter's offset then: Linux,
--- arch/arm64/kvm/arch_timer.c, kvm_timer_vcpu_init), so ticks () is the
+-- arch/arm64/kvm/arch_timer.c, kvm_timer_vcpu_init), so cpuTicks () is the
 -- time since. It is drawn at the first tick that says a drawable, with
 -- whatever a client has presented by then, which on a desktop booted
 -- with no client is nothing; in a window that opens covered, that tick
@@ -104,14 +104,14 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
 -- Without a window each frame is drawn into a linear P3 texture. The
 -- final pass converts it to the SDR Display, whose frame event is the clock.
 fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
-  use std.scene.host
-  host.mode = try displayinfo host.Mode c.display
+  use std.scene.host std.display
+  host.mode = try display.info host.Mode c.display
   displayw = int host.mode.w
   displayh = int host.mode.h
   pixelw = displayw
   pixelh = displayh
-  let b0 = try displaymap c.display 0
-  let b1 = try displaymap c.display 1
+  let b0 = try display.map c.display 0
+  let b1 = try display.map c.display 1
   print "compositor: the display is " host.mode.w "x" host.mode.h "\n"
   let window = g.window.width != 0
   if !window && (int host.mode.pitch != int host.mode.w * 4 || host.mode.pitch % 256 != 0) then host.fail "a Display whose rows are not a multiple of 256 bytes, which a copy of a texture to a buffer wants"
@@ -167,7 +167,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       let k = host.composited % BUFFERS
       let offscreenpicture = !window && treeheld && fits ()
       if capturing then beginpicture c visible.w visible.h else if offscreenpicture then beginpicture c host.mode.w host.mode.h
-      var t0 = ticks ()
+      var t0 = cpuTicks ()
       if draw then {
         gpu.sync g c.peers c.fonts ((host.composited + 1) % 2)
         host.compose (host.composited + 1) (rawx * int host.mode.w / displayw) (rawy * int host.mode.h / displayh) cursorshown (u32 halves) treeheld
@@ -185,21 +185,21 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
         gpu.frame g c.fonts host.snapshots[snap] target
         if picture then {
           takepicture c g target host.snapshots[snap].id
-          pictured host.snapshots[snap].id t0 (ticks ())
+          pictured host.snapshots[snap].id t0 (cpuTicks ())
         } else {
           if !window then gpu.display g (if k == 0 then b0 else b1)
-          let t1 = ticks ()
-          if !window then { try displaypresent c.display k }
+          let t1 = cpuTicks ()
+          if !window then { try display.present c.display k }
           host.composited = host.composited + 1
           if host.composited == 1 then { let _ = send c.ready host.Boot { } }
           ready = false
           composite c t0 t1
           if window && host.composited == 1 then print "compositor: frame 1 presented " (host.us t1) " us after the cell's start\n"
           if offscreenpicture then {
-            t0 = ticks ()
+            t0 = cpuTicks ()
             if halves == 2 then {
               takepicture c g gpu.DisplayTarget host.composited
-              pictured host.composited t0 (ticks ())
+              pictured host.composited t0 (cpuTicks ())
             }
           }
         }
@@ -603,9 +603,9 @@ fn samehit a std.scene.host.Hit, b std.scene.host.Hit -> bool = a.slot == b.slot
 -- Physical motion and the shown frame both route to the grab or the hit.
 fn pointerhit -> std.scene.host.Hit = {
   if grab.slot >= 0 then return grab
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   let h = std.scene.host.pick pointerx pointery (-1)
-  add hitus (std.scene.host.us (ticks () - t0))
+  add hitus (std.scene.host.us (cpuTicks () - t0))
   h
 }
 
@@ -820,7 +820,7 @@ fn composite c ref Caps, t0 int, t1 int = {
   inputdirtyns = 0
   host.dirty = host.stillmoving != 0
   let took = host.us (t1 - t0)
-  framecompositens = (t1 - t0) * 1000000000 / hz ()
+  framecompositens = (t1 - t0) * 1000000000 / cpuHz ()
   add compositeus took
   if host.composited <= REPORTED then print "compositor: frame " host.composited " composited in " took " us\n"
 }
@@ -889,12 +889,12 @@ fn routingheader f ref std.scene.host.Snapshot -> std.scene.host.TreeHeader = {
 -- visible and of no tile (TREE_NO_TILE).
 fn treewrite v view byte, f ref std.scene.host.Snapshot = {
   use std.scene.host
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   store v 0 (u64 0)
   let count = host.min f.rows.len host.TREE_NODES_MAX
   for i in 0..count { store v (128 + i * 424) f.rows[i].tree }
   store v (128 + count * 424) (u64 f.id)
-  let took = host.us (ticks () - t0)
+  let took = host.us (cpuTicks () - t0)
   var header = headers[f.id % 2]
   header.count = u32 count
   header.truncated = if count < f.rows.len then 1 else 0

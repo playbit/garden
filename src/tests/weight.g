@@ -40,7 +40,7 @@ fn points weight int, coord int, cp u32 = {
   var vs = text.truetype.Vertices { }
   assert text.truetype.flatten text.inter.FONT text.face id coord vs
   print "points " weight " " id
-  for v in vs.points { print " " (trunc (float v.p.x * 1024.0)) "," (trunc (float v.p.y * 1024.0)) }
+  for v in vs.points { print " " (int (float v.p.x * 1024.0)) "," (int (float v.p.y * 1024.0)) }
   print "\n"
 }
 

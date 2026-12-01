@@ -74,12 +74,12 @@ fn main = std.wgpu.run { g => test g }
 
 fn test g ref std.wgpu.Gpu = {
   use std.wgpu std.wgpu.device
-  let freq = hz ()
+  let freq = cpuHz ()
   if freq == 0 then fail "CNTFRQ_EL0 is zero"
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   let adapter = try wgpu.requestadapter g
   let dev = try wgpu.adapter.requestdevice g adapter
-  print "wgputest: an adapter and a device over the wire in " (ms (ticks () - t0) freq) " ms\n"
+  print "wgputest: an adapter and a device over the wire in " (ms (cpuTicks () - t0) freq) " ms\n"
   let nothing = adapter.backend == wgpu.BACKEND_NULL
   if nothing then print "wgputest: on Dawn's Null backend, which runs nothing and keeps no contents: what comes back is not checked\n"
   let queue = device.getqueue g dev
@@ -114,7 +114,7 @@ fn test g ref std.wgpu.Gpu = {
 -- The compute job.
 fn squares g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothing bool, freq int = {
   use std.wgpu std.wgpu.device std.wgpu.computepass std.wgpu.buffer
-  let t = ticks ()
+  let t = cpuTicks ()
   let bytes = u64 (COUNT * 4)
   let module = device.createshadermodule g dev SQUARE
   let pipeline = device.createcomputepipeline g dev module "main"
@@ -144,7 +144,7 @@ fn squares g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothin
   var wrong = 0
   for i in 0..COUNT { if int (load u32 out (i * 4)) != i * i % 4294967296 then wrong = wrong + 1 }
   buffer.unmap g readback
-  print "wgputest: " COUNT " numbers written, squared by a compute shader compiled now, and read back in " (ms (ticks () - t) freq) " ms: "
+  print "wgputest: " COUNT " numbers written, squared by a compute shader compiled now, and read back in " (ms (cpuTicks () - t) freq) " ms: "
   if nothing then print "not checked\n" else if wrong == 0 then print "every one right\n" else print wrong " WRONG\n"
   wgpu.commandbuffer.release g commands
   computepass.release g pass
@@ -163,7 +163,7 @@ fn squares g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothin
 -- The render job.
 fn triangle g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothing bool, freq int = {
   use std.wgpu std.wgpu.device std.wgpu.renderpass std.wgpu.buffer
-  let t = ticks ()
+  let t = cpuTicks ()
   let module = device.createshadermodule g dev TRIANGLE
   var entries = arr 1 wgpu.BindGroupLayoutEntry
   entries[0] = wgpu.BindGroupLayoutEntry { 0, wgpu.STAGE_FRAGMENT, wgpu.BINDING_UNIFORM }
@@ -215,7 +215,7 @@ fn triangle g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothi
     if p == TRIANGLE_RGBA then drawn = drawn + 1 else if p != CLEAR_RGBA then other = other + 1
   }
   let hash = sha256 pixels[0..PIXELS]
-  print "wgputest: a triangle drawn into a texture of " SIDE " by " SIDE ", copied and read back in " (ms (ticks () - t) freq) " ms: "
+  print "wgputest: a triangle drawn into a texture of " SIDE " by " SIDE ", copied and read back in " (ms (cpuTicks () - t) freq) " ms: "
   if nothing then print "not checked\n" else print drawn " pixels the triangle's and " (if other == 0 then "the rest cleared" else "SOME NEITHER") ", SHA-256 " (hex hash) "\n"
   wgpu.commandbuffer.release g commands
   renderpass.release g pass
@@ -263,7 +263,7 @@ type Quad = rec
 -- was cleared to, by the quarter it is in.
 fn quads g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothing bool, freq int = {
   use std.wgpu std.wgpu.device std.wgpu.renderpass std.wgpu.buffer
-  let t = ticks ()
+  let t = cpuTicks ()
   let module = device.createshadermodule g dev QUADS
   var buffers = arr 1 wgpu.VertexBufferLayout
   buffers[0] = wgpu.VertexBufferLayout { 24, wgpu.STEP_INSTANCE, 2 }
@@ -317,7 +317,7 @@ fn quads g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothing 
     let want = if x < 16 then RED_RGBA else if x < 48 then BLUE_OVER_RED_RGBA else BLUE_OVER_BLACK_RGBA
     if load u32 pixels[0..PIXELS] (i * 4) != want then wrong = wrong + 1
   }
-  print "wgputest: two quads in the colors of a texture written here, one blended over the other, read back in " (ms (ticks () - t) freq) " ms: "
+  print "wgputest: two quads in the colors of a texture written here, one blended over the other, read back in " (ms (cpuTicks () - t) freq) " ms: "
   if nothing then print "not checked\n" else if wrong == 0 then print "every pixel right\n" else print wrong " WRONG\n"
   wgpu.commandbuffer.release g commands
   renderpass.release g pass

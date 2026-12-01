@@ -35,7 +35,7 @@ static void refs_node(const struct checker* ck, uint32_t n, ref_fn* fn, void* ar
         fn(arg, u->tok_def[e->tok]);
     }
     uint32_t s = e->kind == N_CALL ? builtin_of(ck, n) : 0;
-    if (s != 0 && ck->sys_decl[s - 1] != 0) {
+    if (s != 0 && ck->sys_decl[s - 1] != 0 && !u->ref_ns[e->a]) {
         fn(arg, ck->sys_decl[s - 1]);
     }
     refs_list(ck, e->a, fn, arg);

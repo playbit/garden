@@ -21,23 +21,23 @@ fn main = std.wgpu.run { g => bench g }
 
 fn bench g ref std.wgpu.Gpu = {
   use std.wgpu std.wgpu.device std.wgpu.buffer
-  let freq = hz ()
+  let freq = cpuHz ()
   if freq == 0 then fail "CNTFRQ_EL0 is zero"
   let adapter = try wgpu.requestadapter g
   if adapter.backend == wgpu.BACKEND_NULL then fail "on Dawn's Null backend, which runs nothing and keeps no contents, there is nothing to time: run it without wgpu=null"
   let dev = try wgpu.adapter.requestdevice g adapter
   let queue = device.getqueue g dev
   for _ in 0..10 { empty g dev queue }
-  var t = ticks ()
+  var t = cpuTicks ()
   for _ in 0..ROUNDS { empty g dev queue }
-  print "wgpubench: an empty submit and its work done, back to back: " (ns (ticks () - t) freq / ROUNDS) " ns a round trip, " ROUNDS " rounds\n"
+  print "wgpubench: an empty submit and its work done, back to back: " (ns (cpuTicks () - t) freq / ROUNDS) " ns a round trip, " ROUNDS " rounds\n"
   var spent = 0
   for _ in 0..ROUNDS {
-    let p = ticks ()
-    while ns (ticks () - p) freq < PAUSE_US * 1000 { }
-    let s = ticks ()
+    let p = cpuTicks ()
+    while ns (cpuTicks () - p) freq < PAUSE_US * 1000 { }
+    let s = cpuTicks ()
     empty g dev queue
-    spent = spent + (ticks () - s)
+    spent = spent + (cpuTicks () - s)
   }
   print "wgpubench: the same with " PAUSE_US " us between: " (ns spent freq / ROUNDS) " ns a round trip, " ROUNDS " rounds\n"
   let bytes = u64 SIZE
@@ -49,10 +49,10 @@ fn bench g ref std.wgpu.Gpu = {
   let outmem = try memcreate SIZE
   let out = try map outmem
   for _ in 0..3 {
-    t = ticks ()
+    t = cpuTicks ()
     wgpu.queue.writebuffer g queue storage 0 data
     if !wgpu.queue.onsubmittedworkdone g queue then fail "the write's work done"
-    rate "written" (ticks () - t) freq "\n"
+    rate "written" (cpuTicks () - t) freq "\n"
   }
   for _ in 0..3 {
     let encoder = device.createcommandencoder g dev
@@ -63,9 +63,9 @@ fn bench g ref std.wgpu.Gpu = {
     wgpu.commandbuffer.release g commands
     wgpu.commandencoder.release g encoder
     for i in 0..SIZE / 4 { store out (i * 4) (u32 0) }
-    t = ticks ()
+    t = cpuTicks ()
     if !buffer.mapasync g readback wgpu.MAP_READ 0 bytes out then fail "the readback buffer was not mapped"
-    let took = ticks () - t
+    let took = cpuTicks () - t
     buffer.unmap g readback
     var wrong = 0
     for i in 0..SIZE / 4 { if int (load u32 out (i * 4)) != i * 7 + 3 then wrong = wrong + 1 }

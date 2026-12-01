@@ -55,8 +55,7 @@ datagram. Oversized incoming packets are discarded whole. A full supervisor
 mailbox pauses reception. A full Linux send buffer returns `SYS_E_FULL`.
 A `sys_udp_timer` replaces the endpoint's one-shot monotonic deadline.
 Zero disarms it. Expiration echoes the armed deadline, so the caller can
-recognize an event already queued before a replacement. The SEND right on
-the UDP endpoint authorizes `SYS_OP_RANDOM` for up to 256 bytes per call.
+recognize an event already queued before a replacement. Every cell can read up to 256 bytes of kernel entropy per `SYS_OP_RANDOM` call.
 The final receive capability's release closes the socket and timer.
 
 ## Caller contract
@@ -108,8 +107,7 @@ as an AP client. The harness fills them in for each boot.
 The G provider is `sys.quic.main`. It receives the same service requests
 and returns the same connection and stream capabilities as the temporary
 provider. Init delivers three typed handles at startup. In wire order these are SEND on UDP,
-RECV on UDP, and RECV on the service. The first handle also supplies
-entropy. There is one receive coroutine per issued endpoint. The dispatcher
+RECV on UDP, and RECV on the service. The provider reads kernel entropy with `randombytes`. There is one receive coroutine per issued endpoint. The dispatcher
 alone changes connection state. A generation on each receive event keeps a
 closed endpoint's last event from acting on the next user of its slot.
 

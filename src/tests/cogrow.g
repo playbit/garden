@@ -15,25 +15,25 @@ fn fill xs ref buffer byte, n int = { for _ in 0..n { push xs 1 } }
 
 fn grow n int, freq int -> int = {
   var xs = buffer byte
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   fill xs n
-  let t1 = ticks ()
+  let t1 = cpuTicks ()
   report "pushes on fresh RAM" n (t1 - t0) freq
   trim xs
-  let t2 = ticks ()
+  let t2 = cpuTicks ()
   fill xs n
-  let t3 = ticks ()
+  let t3 = cpuTicks ()
   report "pushes after a trim, the page-ins alone" n (t3 - t2) freq
   xs = buffer byte
-  let t4 = ticks ()
+  let t4 = cpuTicks ()
   fill xs n
-  let t5 = ticks ()
+  let t5 = cpuTicks ()
   report "pushes with the pages mapped" n (t5 - t4) freq
   xs.len
 }
 
 fn main = {
-  let freq = hz ()
+  let freq = cpuHz ()
   if freq == 0 then panic "cogrow: CNTFRQ_EL0 is zero\n"
   let n = 1048576
   let t = go grow n freq

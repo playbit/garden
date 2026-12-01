@@ -3443,22 +3443,15 @@ static int64_t space_unmap_handle(struct cell* c, const struct sys_slot* s) {
 }
 
 static int64_t op_random(struct cell* c, const struct sys_slot* s) {
-    if ((s->d | s->e | s->f) != 0 || s->c == 0 || s->c > SYS_RANDOM_MAX) {
+    if ((s->c | s->d | s->e | s->f) != 0 || s->b == 0 || s->b > SYS_RANDOM_MAX) {
         return SYS_E_INVALID;
     }
-    struct cap* ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
-    if (ep == NULL || !udp_peer(object_at(ep->object)->peer)) {
-        return SYS_E_INVALID;
-    }
-    if ((ep->rights & SYS_RIGHT_SEND) == 0) {
-        return SYS_E_RIGHTS;
-    }
-    if (!cell_in_ram(c, s->b, s->c)) {
+    if (!cell_in_ram(c, s->a, s->b)) {
         return SYS_E_BOUNDS;
     }
     /* The kernel generator was initialized when sv made the store IDs. */
-    int64_t got = linux_getrandom(cell_ram_at(c, s->b), s->c);
-    return got == (int64_t)s->c ? 0 : SYS_E_IO;
+    int64_t got = linux_getrandom(cell_ram_at(c, s->a), s->b);
+    return got == (int64_t)s->b ? 0 : SYS_E_IO;
 }
 
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {

@@ -132,8 +132,8 @@ fn assets ch wchan std.scene.Msg = {
   }
   let name, b = vector.send ch label
   let scale = 11.0 / f32 face.units
-  let w = trunc (float (b.w * scale + 0.5))
-  let h = trunc (float (b.h * scale + 0.5))
+  let w = int (b.w * scale + 0.5)
+  let h = int (b.h * scale + 0.5)
   labelname = name
   labelw = w
   labelh = h

@@ -251,10 +251,10 @@ fn drawrun g ref std.wgpu.Gpu, font ref Font, fontdata str, r ref std.scene.host
     let right = outline.low u.x1 (u.x + b.right * scale + 1.0)
     let bottom = outline.low u.y1 (u.y - b.bottom * scale + 1.0)
     if right <= left || bottom <= top then continue
-    u.left = u32 (trunc (float left))
-    u.top = u32 (trunc (float top))
-    u.w = u32 (trunc (float right)) + 1 - u.left
-    u.h = u32 (trunc (float bottom)) + 1 - u.top
+    u.left = u32 left
+    u.top = u32 top
+    u.w = u32 right + 1 - u.left
+    u.h = u32 bottom + 1 - u.top
     let rightedge = u.left + u.w
     let bottomedge = u.top + u.h
     let origin = u.left

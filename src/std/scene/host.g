@@ -373,7 +373,7 @@ global dirty bool = false
 global refusals int = 0
 global stillmoving int = 0
 
-fn us t int -> int = t * 1000000 / hz ()
+fn us t int -> int = t * 1000000 / cpuHz ()
 
 fn live -> int = {
   var n = 0
@@ -981,9 +981,9 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
 -- in all, at most (cell/scene.h): one more is refused as no room.
 fn hold c ref PeerCaps, k int, r Resource, o Mapped = {
   use text.color
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   let hash = sha256 o.bytes[0..int r.size]
-  let took = us (ticks () - t0)
+  let took = us (cpuTicks () - t0)
   print "compositor: cell " clients[k].cell " resource " (hex16 r.hash)
   if !samename hash r.hash then {
     print ": the bytes do not hash to the name, refused\n"

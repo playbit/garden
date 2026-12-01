@@ -17,9 +17,10 @@
 -- run: ... the input records of tests/framebuffer.input, then the summary
 
 fn main = {
+  use std.display
   let _, boot = endpoint Boot
-  let shown = frames Shown
-  let records = inputs sys.InputRecord
+  let shown = display.frames Shown
+  let records = std.input.events sys.InputRecord
   let dm = try recv boot
   if dm.kind != u32 sys.BootDisplay then fail "the first message is not the Display"
   assert dm.display
@@ -27,21 +28,21 @@ fn main = {
   if im.kind != u32 sys.BootInput then fail "the second message is not the Input"
   assert im.input
   print "framebuffer: the Display and the Input are held\n"
-  let m = try displayinfo Mode dm.display
-  let b0 = try displaymap dm.display 0
-  let b1 = try displaymap dm.display 1
+  let m = try display.info Mode dm.display
+  let b0 = try display.map dm.display 0
+  let b1 = try display.map dm.display 1
   print "framebuffer: " m.w "x" m.h ", a frame every " (m.period / 1000) " us, pitch " m.pitch "\n"
-  let freq = hz ()
+  let freq = cpuHz ()
   var last = u64 0
   var intervals = Stat { }
   var paints = Stat { }
   var presents = Stat { }
   for f in 0..FRAMES {
-    let t0 = ticks ()
+    let t0 = cpuTicks ()
     if f % 2 == 0 then paint b0 m f else paint b1 m f
-    let t1 = ticks ()
-    let n = try displaypresent dm.display (f % 2)
-    let t2 = ticks ()
+    let t1 = cpuTicks ()
+    let n = try display.present dm.display (f % 2)
+    let t2 = cpuTicks ()
     var s = Shown { }
     var got = false
     while !got {
@@ -164,10 +165,10 @@ fn paint p view byte, m Mode, f int = {
   let cy = h / 2
   let big = h / 3
   let small = h / 6
-  let sx = cx + trunc (float (f32 big * cosine slow))
-  let sy = cy + trunc (float (f32 big * sine slow))
+  let sx = cx + int (f32 big * cosine slow)
+  let sy = cy + int (f32 big * sine slow)
   disc p m sx sy (h / 12) 0x40 0xC0 0xF0
-  disc p m (sx + trunc (float (f32 small * cosine fast))) (sy + trunc (float (f32 small * sine fast))) (h / 24) 0xF0 0xC0 0x40
+  disc p m (sx + int (f32 small * cosine fast)) (sy + int (f32 small * sine fast)) (h / 24) 0xF0 0xC0 0x40
 }
 
 -- A disc of radius r at (cx, cy) in the colour blue, green, red, over

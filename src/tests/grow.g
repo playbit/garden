@@ -16,33 +16,33 @@
 fn fill xs ref buffer byte, n int = { for _ in 0..n { push xs 1 } }
 
 fn main = {
-  let freq = hz ()
+  let freq = cpuHz ()
   if freq == 0 then panic "grow: CNTFRQ_EL0 is zero\n"
   let n = 1048576
   var xs = buffer byte
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   fill xs n
-  let t1 = ticks ()
+  let t1 = cpuTicks ()
   report "pushes on fresh RAM" n (t1 - t0) freq
   trim xs
-  let t2 = ticks ()
+  let t2 = cpuTicks ()
   fill xs n
-  let t3 = ticks ()
+  let t3 = cpuTicks ()
   report "pushes after a trim, the page-ins alone" n (t3 - t2) freq
   xs = buffer byte
-  let t4 = ticks ()
+  let t4 = cpuTicks ()
   fill xs n
-  let t5 = ticks ()
+  let t5 = cpuTicks ()
   report "pushes with the pages mapped" n (t5 - t4) freq
   var c = 0
-  let t6 = ticks ()
+  let t6 = cpuTicks ()
   for i in 0..n { if xs[i] == 1 then c = c + 1 }
-  let t7 = ticks ()
+  let t7 = cpuTicks ()
   report "reads by index, a bounds check each" n (t7 - t6) freq
   var d = 0
-  let t8 = ticks ()
+  let t8 = cpuTicks ()
   for b in xs { if b == 1 then d = d + 1 }
-  let t9 = ticks ()
+  let t9 = cpuTicks ()
   report "reads by for, no check" n (t9 - t8) freq
   assert c == n && d == n && xs.len == n
   print "grow: ok\n"

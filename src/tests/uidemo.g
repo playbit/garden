@@ -177,7 +177,7 @@ fn bench w ref std.ui.Window = {
   }
 }
 
-fn us t int -> int = t * 1000000 / hz ()
+fn us t int -> int = t * 1000000 / cpuHz ()
 
 -- A column of 666 pressable rows, each an icon and a text: 1 + 1 + 666 * 3
 -- elements with the root. From round 11 on, row 7's text changes every

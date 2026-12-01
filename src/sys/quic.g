@@ -137,7 +137,7 @@ fn saveticket key arr 32 byte, value ref std.quic.handshake.Ticket = {
 
 -- P-256 scalars are sampled uniformly from [1,n). A rejection
 -- resamples only this group's independent random bytes.
-fn start connections ref arr 4 Connection, g ref std.quic.device.Grants, q ref std.quic.Request = {
+fn start connections ref arr 4 Connection, q ref std.quic.Request = {
   use std.quic
   if !valid q then {
     connectreply (clone q.reply) q.head.op quic.Invalid
@@ -146,10 +146,10 @@ fn start connections ref arr 4 Connection, g ref std.quic.device.Grants, q ref s
   for i in 0..4 {
     if !connections[i].live then {
       var seed = arr 120 byte
-      var good = randombytes g.udp seed
+      var good = randombytes seed
       for _ in 0..4 {
         if !good || quic.p256dh.valid seed[88..120] then break
-        good = randombytes g.udp seed[88..120]
+        good = randombytes seed[88..120]
       }
       if !good || !quic.p256dh.valid seed[88..120] then {
         seed = arr 120 byte
@@ -417,7 +417,7 @@ fn main = {
     select {
       recv pending request => {
         var req = request
-        start connections g req
+        start connections req
       }
       recv g.packets pkt => {
         if pkt.len == 16 && load u16 pkt 0 == 2 then {

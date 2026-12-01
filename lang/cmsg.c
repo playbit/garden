@@ -1238,7 +1238,7 @@ static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
     return 1;
 }
 
-/* frames T and inputs T -> rchan T: the record the runtime feeds with the
+/* std.display.frames T and std.input.events T -> rchan T: the record the runtime feeds with the
  * cell's FRAME or INPUT events (cell/sys.h: a FRAME's payload is the frame,
  * when it was shown and the period, three uint64_t; an INPUT's a struct
  * sys_input), each verified as a T as a message is, which the C compiler
@@ -1249,8 +1249,8 @@ static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
  * does not make another and the drops of its handles reach nothing. */
 void xevents(struct emitter* em, uint32_t n, char* out) {
     uint32_t    t = ntype(em, n);
-    int         input = tok_is(em->ck, at(em, at(em, n)->a)->tok, "inputs");
-    const char* word = input ? "inputs" : "frames";
+    int         input = sys_at(builtin_of(em->ck, n))->special == SB_INPUTS;
+    const char* word = sys_at(builtin_of(em->ck, n))->name;
     uint32_t*   tag = input ? &em->inputs_tag : &em->frames_tag;
     uint32_t*   type = input ? &em->inputs_type : &em->frames_type;
     char        cb[CX_MAX];
@@ -1282,20 +1282,22 @@ void xevents(struct emitter* em, uint32_t n, char* out) {
     if (input) {
         eline(
             em,
-            "_Static_assert(sizeof(%s) == sizeof(struct sys_input), \"inputs T: T is not the size "
+            "_Static_assert(sizeof(%s) == sizeof(struct sys_input), \"std.input.events T: T is not "
+            "the size "
             "of struct sys_input\");",
             ctype(em, msg, cb));
     } else {
         eline(
             em,
-            "_Static_assert(sizeof(%s) == 3 * sizeof(uint64_t), \"frames T: a frame event is three "
+            "_Static_assert(sizeof(%s) == 3 * sizeof(uint64_t), \"std.display.frames T: a frame "
+            "event is three "
             "uint64_t (cell/sys.h SYS_EVENT_FRAME)\");",
             ctype(em, msg, cb));
     }
     temp_c(em, "int64_t", input ? "g_inputs_chan" : "g_frames_chan", out);
 }
 
-/* displayinfo T d -> opt T: DISPLAY_INFO's report, struct sys_display_info,
+/* std.display.info T d -> opt T: DISPLAY_INFO's report, struct sys_display_info,
  * read as a T the way decode reads bytes, copied and then checked, which
  * the C compiler holds to the report's size; None when sv refused, which a
  * Display that is the sender's word and none brings about. */
@@ -1311,7 +1313,7 @@ void xdisplayinfo(struct emitter* em, uint32_t n, char* out) {
         return;
     }
     uint32_t elem = ty(em, t)->a;
-    if (!sys_record_ok(em, elem, "displayinfo")) {
+    if (!sys_record_ok(em, elem, "std.display.info")) {
         return;
     }
     while (a != 0 && at(em, a)->next != 0) { /* the type's words, then the Display */
@@ -1324,7 +1326,8 @@ void xdisplayinfo(struct emitter* em, uint32_t n, char* out) {
     check_fn(em, elem, fn);
     eline(
         em,
-        "_Static_assert(sizeof(%s) == sizeof(struct sys_display_info), \"displayinfo T: T is not "
+        "_Static_assert(sizeof(%s) == sizeof(struct sys_display_info), \"std.display.info T: T is "
+        "not "
         "the size of struct sys_display_info\");",
         ctype(em, elem, cb));
     temp_c(em, "struct sys_display_info", NULL, info);
@@ -1400,12 +1403,9 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
 /* sv accepts only cell RAM as the target. G views may live in a mapped
  * stack, so the synchronous call fills the runtime's bounce buffer. */
 void xrandombytes(struct emitter* em, uint32_t n, char* out) {
-    uint32_t ch = at(em, n)->b;
-    uint32_t dst = at(em, ch)->next;
-    char     c[CX_MAX], v[CX_MAX], init[CX_MAX * 3 + 64];
-    xoperand(em, ch, may_run(em, dst), c);
-    view_arg(em, dst, v);
-    snprintf(init, sizeof init, "g_randombytes(%s, %s.data, %s.len)", c, v, v);
+    char v[CX_MAX], init[CX_MAX * 2 + 64];
+    view_arg(em, at(em, n)->b, v);
+    snprintf(init, sizeof init, "g_randombytes(%s.data, %s.len)", v, v);
     temp_init(em, TY_BOOL, init, out);
 }
 

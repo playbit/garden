@@ -6,7 +6,7 @@ fn wide a int, b int, c int, d int, e int, f int, g int, h int -> int = a + b + 
 fn body = {
   let n = 1000000
   for i in 0..n { nop () }
-  print "sync " ((t1 - t0) * 1000000000 / (hz () * n)) " ns per round trip\n"
+  print "sync " ((t1 - t0) * 1000000000 / (cpuHz () * n)) " ns per round trip\n"
   exit 0
 }
 fn deep a int -> int = {

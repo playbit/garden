@@ -21,7 +21,7 @@ fn main = {
   var nodes = 0
   let warm = 8
   for f in 0..warm + FRAMES {
-    let start = ticks ()
+    let start = cpuTicks ()
     ui.frame (ref w) {
       ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, row = true, color = PAPER }
       for col in 0..2 {
@@ -38,9 +38,9 @@ fn main = {
       }
       ui.close ()
     }
-    let sent = ticks ()
+    let sent = cpuTicks ()
     while ui.inflight { ui.handle (try recv w.inbox) }
-    let shown = ticks ()
+    let shown = cpuTicks ()
     if f < warm then continue
     build = build + ui.buildticks
     reconcile = reconcile + ui.layoutticks + ui.reconcileticks
@@ -53,7 +53,7 @@ fn main = {
   }
   assert ui.latin.shapes == (warm + FRAMES) * ROWS * 2 + 2
   print "textfeed: " FRAMES " presented frames, " (ROWS * 2) " changed lines/frame, " glyphs " positioned glyphs, " nodes " puts\n"
-  print "textfeed: mean build including shaping " (build * 1000000 / hz () / FRAMES) " us, layout+reconcile " (reconcile * 1000000 / hz () / FRAMES) " us, client frame " (preparation * 1000000 / hz () / FRAMES) " us, frame through display acknowledgement " (elapsed * 1000000 / hz () / FRAMES) " us\n"
+  print "textfeed: mean build including shaping " (build * 1000000 / cpuHz () / FRAMES) " us, layout+reconcile " (reconcile * 1000000 / cpuHz () / FRAMES) " us, client frame " (preparation * 1000000 / cpuHz () / FRAMES) " us, frame through display acknowledgement " (elapsed * 1000000 / cpuHz () / FRAMES) " us\n"
 }
 
 -- A timestamp, a changing operation or result and a changing count. The

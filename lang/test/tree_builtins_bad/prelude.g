@@ -4,7 +4,7 @@
 -- has no signature to declare, print; a definition beside the declaration
 -- of its name, nop; and a namespace of a declared name, map. When a check
 -- starts: a signature that is not the builtin's, exit's rec of a rec,
--- monotime's span and send's second variable; a builtin left out, hz; and
+-- monotime's span and send's second variable; a builtin left out, cpuHz; and
 -- a qualified name of nothing that the checker alone would read as a type
 -- variable, map.T. One program's check says those. The tree's own stops
 -- at the name of nothing, which its walk of every definition says first.
@@ -19,18 +19,14 @@ fn write text str
 fn exit code Code
 fn monotime -> Duration
 fn walltime -> int
-fn randombytes udp wchan arr byte, dst view byte -> bool
+fn randombytes dst view byte -> bool
 fn nop -> int
 fn nop -> int = 0
-fn ticks -> int
+fn cpuTicks -> int
 fn memcreate size int -> opt cap Memory
 fn memsize m cap Memory -> int
 fn map m cap Memory -> opt view byte
-fn trunc x float -> int
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
-fn displaymap d cap Display, k int -> opt view byte
-fn displaypresent d cap Display, k int -> opt int
-fn clipboardopen device ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte
 fn encode v map.T -> arr byte
 fn store bytes view byte, off int, v T
 fn recordmount space cap Space -> int

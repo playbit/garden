@@ -191,9 +191,9 @@ struct emitter {
     uint8_t  argsdone[GNODES_MAX]; /* its arguments' record was declared */
     uint32_t boot_tag;             /* the message type of the program's endpoint T, 0 for none */
     uint32_t boot_type;
-    uint32_t frames_tag; /* the message type of the program's frames T, 0 for none */
+    uint32_t frames_tag; /* the message type of the program's std.display.frames T, 0 for none */
     uint32_t frames_type;
-    uint32_t inputs_tag; /* the same of its inputs T */
+    uint32_t inputs_tag; /* the same of its std.input.events T */
     uint32_t inputs_type;
     uint8_t  cross_open; /* a type being computed met one still open (lang/cmsg.c) */
     uint32_t cross_depth;

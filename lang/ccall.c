@@ -588,10 +588,20 @@ static const struct irange* irange_of(uint32_t t) {
     return NULL;
 }
 
-/* int e, u32 e, float e: the number as the named type. Between integer
- * types the value must be in the target's range, checked as the source's
- * signedness reads it, and the cell ends at the site when it is not; to a
- * float it is the nearest value, no check. */
+/* A C float-to-integer cast truncates toward zero. Its result must fit
+ * before casting. For signed int, neither float type represents a value
+ * between -2^63 - 1 and -2^63. All other lower cutoffs are exact doubles. */
+static void float_range_test(const struct irange* t, const char* v, char* test, size_t size) {
+    char lower[48];
+    if (t->lo_v == INT64_MIN)
+        strcpy(lower, ">= -0x1p63");
+    else
+        snprintf(lower, sizeof lower, "> %lld.0", (long long)(t->lo_v - 1));
+    unsigned bits = 64u - (unsigned)__builtin_clzll(t->hi_v);
+    snprintf(test, size, "%s %s && %s < 0x1p%u", v, lower, v, bits);
+}
+
+/* Integer destinations check the range before casting. */
 static void xconv(struct emitter* em, uint32_t n, char* out) {
     uint32_t a = at(em, n)->b;
     uint32_t to = ntype(em, n);
@@ -604,7 +614,7 @@ static void xconv(struct emitter* em, uint32_t n, char* out) {
         return;
     }
     uint32_t from = ntype(em, a);
-    xemit(em, a, v);
+    xoperand(em, a, type_is_float(type_scalar(em->ck, from)) && type_is_integer(to), v);
     ctype(em, to, cb);
     if (type_is_enum_u32(em->ck, from) && to == TY_U32) {
         snprintf(out, CX_MAX, "%s%stag", v, varsize(em, from) ? "->" : ".");
@@ -614,18 +624,13 @@ static void xconv(struct emitter* em, uint32_t n, char* out) {
         strcpy(out, v);
         return;
     }
-    if (type_is_float(to) || type_is_float(from)) {
-        snprintf(init, sizeof init, "(%s)%s", cb, v);
-        temp_init(em, to, init, out);
-        return;
-    }
+    from = type_scalar(em->ck, from);
     const struct irange* f = irange_of(from);
     const struct irange* t = irange_of(to);
-    if (f == NULL || t == NULL) {
-        return; /* reported by the checker */
-    }
     test[0] = 0;
-    if (f->lo_v < 0) {
+    if (t && type_is_float(from)) {
+        float_range_test(t, v, test, sizeof test);
+    } else if (f && t && f->lo_v < 0) {
         /* a signed source: below the target's floor, or above its ceiling */
         if (t->lo_v > f->lo_v) {
             snprintf(test, sizeof test, "(int64_t)%s >= %s", v, t->lo);
@@ -641,7 +646,7 @@ static void xconv(struct emitter* em, uint32_t n, char* out) {
                 t->hi_v <= (uint64_t)INT64_MAX ? t->hi : "9223372036854775807");
             strncat(test, more, sizeof test - strlen(test) - 1);
         }
-    } else if (t->hi_v < f->hi_v) {
+    } else if (f && t && t->hi_v < f->hi_v) {
         snprintf(test, sizeof test, "(uint64_t)%s <= %s", v, t->hi);
     }
     if (test[0] != 0) {
@@ -672,7 +677,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     const struct builtin* bi = sys_at(s);
     uint32_t              args = at(em, n)->b;
     char                  v[CX_MAX];
-    char                  init[CX_MAX + 96];
     out[0] = 0;
     switch (bi->special) {
         case SB_PRINT:   xprint(em, n); return;
@@ -708,30 +712,14 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xsys(em, bi->name, n, out);
         return;
     }
-    if (strcmp(bi->name, "ticks") == 0 || strcmp(bi->name, "hz") == 0) {
+    if (strcmp(bi->name, "cpuTicks") == 0 || strcmp(bi->name, "cpuHz") == 0) {
         temp_init(
             em,
             TY_INT,
-            strcmp(bi->name, "ticks") == 0
+            strcmp(bi->name, "cpuTicks") == 0
                 ? "(int64_t)cell_ticks()"
                 : "(int64_t)cell_ticks_per_second()",
             out);
-        return;
-    }
-    if (strcmp(bi->name, "trunc") == 0) {
-        uint32_t tok = em->ck->defs[em->ck->def].tok;
-        int      len = tok_len(em->ck, tok);
-        xemit(em, args, v);
-        snprintf(
-            init,
-            sizeof init,
-            "g_trunc(%s, \"%.*s:%u trunc out of range\\n\", %u)",
-            v,
-            len,
-            tok_text(em->ck, tok),
-            em->ck->stmt,
-            (unsigned)(len + 21 + (em->ck->stmt >= 10 ? 2 : 1) + (em->ck->stmt >= 100 ? 1 : 0)));
-        temp_init(em, TY_INT, init, out);
         return;
     }
     if (strcmp(bi->name, "recordmount") == 0) {
@@ -800,7 +788,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xmap(em, n, out);
         return;
     }
-    if (strcmp(bi->name, "clipboardopen") == 0) {
+    if (strcmp(bi->name, "std.clipboard.device.open") == 0) {
         uint32_t bytes = type_new(em->ck, TY_ARR, TY_BYTE, 0);
         uint32_t tag = msg_tag(em, bytes);
         char     rx[CX_MAX], tx[CX_MAX], call[CX_MAX];
@@ -823,11 +811,11 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         eclose(em);
         return;
     }
-    if (strcmp(bi->name, "displaymap") == 0) {
+    if (strcmp(bi->name, "std.display.map") == 0) {
         xdisplaymap(em, n, out);
         return;
     }
-    if (strcmp(bi->name, "displaypresent") == 0) {
+    if (strcmp(bi->name, "std.display.present") == 0) {
         xdisplaypresent(em, n, out);
         return;
     }
@@ -879,13 +867,14 @@ void xcall(struct emitter* em, uint32_t n, char* out) {
         }
         return;
     }
+    uint32_t s = builtin_of(em->ck, n);
+    if (s) {
+        xbuiltin(em, s, n, out);
+        return;
+    }
     uint32_t d = names_lookup(em->ck, tok);
     if (d != 0) {
         xcall_fn(em, n, d, out);
         return;
-    }
-    uint32_t s = sys_lookup(tok_text(em->ck, tok), (uint32_t)tok_len(em->ck, tok));
-    if (s != 0) {
-        xbuiltin(em, s, n, out);
     }
 }

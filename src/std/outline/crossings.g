@@ -100,7 +100,7 @@ fn pair p Edge, q Edge, marks ref buffer 255 u32 -> bool = {
       let u = cross (sub pt q.a) f / g
       if u <= 0 || u >= 1 then continue
     }
-    let word = u32 (trunc (pt.x + 0.5)) | u32 (trunc (pt.y + 0.5)) << 16
+    let word = u32 (pt.x + 0.5) | u32 (pt.y + 0.5) << 16
     var found = false
     for mark in marks {
       if mark == word then {

@@ -24,18 +24,18 @@ fn main = {
   let atx, arx = channel int
   let btx, brx = channel int
   let _ = try spawn pong (clone mem) arx btx
-  let freq = hz ()
+  let freq = cpuHz ()
   if freq == 0 then panic "ping: CNTFRQ_EL0 is zero\n"
   try send atx 0
   assert try recv brx == 1
   print "ping: pong has the pattern\n"
   var sum = 0
-  let t0 = ticks ()
+  let t0 = cpuTicks ()
   for i in 0..ROUNDS {
     try send atx i
     sum = sum + try recv brx
   }
-  let t = ns (ticks () - t0) freq
+  let t = ns (cpuTicks () - t0) freq
   print "ping: " ROUNDS " round trips in " (t / 1000000) " ms: " (t / ROUNDS) " ns per round trip\n"
   assert sum == ROUNDS * (ROUNDS + 1) / 2
   drop atx

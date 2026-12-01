@@ -256,7 +256,8 @@ static void rt_xfer(struct emitter* em) {
         "    ch->readers = G_HELD_FOR_LIFE;\n"
         "}\n"
         "\n"
-        "/* The record of the cell's frame or input events (frames T, inputs T,\n"
+        "/* The record of the cell's frame or input events (std.display.frames T, std.input.events "
+        "T,\n"
         " * lang.md 2), made before main runs when the program has one: a record\n"
         " * of sv's with no capability, fed by the FRAME or INPUT events of the\n"
         " * queue as an endpoint's is by its messages, and the cell's for its life,\n"
@@ -720,10 +721,9 @@ static void rt_send(struct emitter* em) {
         "    return 2;\n"
         "}\n"
         "\n"
-        "G_RT uint8_t g_randombytes(int64_t h, void* dst, int64_t n) {\n"
-        "    struct g_chan* ch = g_chan_at(h);\n"
-        "    if (!ch->sv || !ch->sv_w || n < 1 || n > SYS_RANDOM_MAX) return 0;\n"
-        "    if (hcall(SYS_OP_RANDOM, ch->sv_w, (uintptr_t)g_bounce, (uint64_t)n, 0, 0, 0) != 0) "
+        "G_RT uint8_t g_randombytes(void* dst, int64_t n) {\n"
+        "    if (n < 1 || n > SYS_RANDOM_MAX) return 0;\n"
+        "    if (hcall(SYS_OP_RANDOM, (uintptr_t)g_bounce, (uint64_t)n, 0, 0, 0, 0) != 0) "
         "return 0;\n"
         "    memcpy(dst, g_bounce, (size_t)n);\n"
         "    memset(g_bounce, 0, (size_t)n);\n"
@@ -1280,7 +1280,7 @@ void emit_runtime_enter(struct emitter* em) {
      * from sv's queue: with another record's SYS_CQ_ENTRIES, a move and 25
      * wheel steps in one write left the compositor the move and the last
      * 16. 10 KiB of the arena, before main makes a buffer, in a program
-     * with inputs T. */
+     * with std.input.events T. */
     if (em->inputs_tag != 0) {
         ebuf_printf(b, "    g_inputs_chan = g_events_open(%u, SYS_INPUT_QUEUE);\n", em->inputs_tag);
     }

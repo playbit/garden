@@ -2835,7 +2835,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         wait_check(st, 0, NULL, 0);
     }
     if ((strcmp(bi->name, "map") == 0 && na == 1)
-        || (strcmp(bi->name, "displaymap") == 0 && na == 2))
+        || (strcmp(bi->name, "std.display.map") == 0 && na == 2))
     {
         /* Decision: a view of a mapped object is rooted at the handle it
          * was mapped through, a place, one a returned reference reaches or
@@ -2867,12 +2867,16 @@ static void walk_call(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
         walk_call_block(st, n, b, e->b, out);
         return;
     }
+    uint32_t s = builtin_of(st->ck, n);
+    if (s) {
+        walk_builtin(st, n, s, out);
+        return;
+    }
     uint32_t d = names_lookup(st->ck, tok);
     if (d != 0) {
         walk_call_fn(st, n, d, e->b, out);
         return;
     }
-    walk_builtin(st, n, sys_lookup(tok_text(st->ck, tok), (uint32_t)tok_len(st->ck, tok)), out);
 }
 
 /* The field of a construction's argument a: a named one's by its name, a

@@ -55,7 +55,7 @@ static uint64_t now(void) {
 int quic_seed(unsigned char* bytes, unsigned int count) {
     while (count != 0) {
         unsigned int n = count > SYS_RANDOM_MAX ? SYS_RANDOM_MAX : count;
-        if (hcall(SYS_OP_RANDOM, udp, (uintptr_t)bytes, n, 0, 0, 0) != 0)
+        if (hcall(SYS_OP_RANDOM, (uintptr_t)bytes, n, 0, 0, 0, 0) != 0)
             return -1;
         bytes += n;
         count -= n;

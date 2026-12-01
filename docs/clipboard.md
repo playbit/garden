@@ -2,7 +2,7 @@
 
 A clipboard offer lists items in order. Each item lists its representations in order. A representation has an exact UTF-8 type identifier and either eager bytes or a provider that can produce those bytes. Reading the offer's types never runs a provider. An offer with zero items clears the clipboard. Each item must declare at least one format. An empty representation completes successfully with zero bytes. A provider that has exited returns a failure.
 
-The desktop's clipboard cell owns eager bytes in session RAM. The compositor routes copy and paste actions to the client with focus. On a Mac, init retains the root clipboard grant and gives the service a clone. The service opens its own channel session with `clipboardopen` and holds the typed device while serving clients. The Mac runner exposes that device on virtio console port 7, named `garden-clipboard`. On physical hardware the same desktop protocol works locally.
+The desktop's clipboard cell owns eager bytes in session RAM. The compositor routes copy and paste actions to the client with focus. On a Mac, init retains the root clipboard grant and gives the service a clone. The service opens its own channel session with `std.clipboard.device.open` and holds the typed device while serving clients. The Mac runner exposes that device on virtio console port 7, named `garden-clipboard`. On physical hardware the same desktop protocol works locally.
 
 The optional `virt clipboard` grant accepts `READ`, `WRITE`, or both.
 `READ` authorizes native import and reading a representation from that

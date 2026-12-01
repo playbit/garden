@@ -75,11 +75,9 @@
  *
  * A program is its root and what the root reaches (lang/resolve.c); only
  * that is checked and emitted, whatever else the tree holds.
- * Decision: a text sees the root namespace of the tree beside the
- * compiler and no other: the file prelude.g of ../src from the binary's
- * directory, which the Makefile puts at _build/lang; run as a bare name,
- * the current directory is taken as the repository. That file is the
- * prelude, which every program has. A test of qualified names is a tree.
+ * A standalone text loads the prelude and standard device bindings from
+ * ../src beside the compiler (src under the current directory for a bare
+ * command name). Other library definitions belong to a source tree.
  * Decision: a file of the tree is told from a definition's name by its
  * "/", which the list's paths have and no name has, and a directory from a
  * file by the "/" at its end.

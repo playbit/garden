@@ -438,6 +438,10 @@ void check_def(struct checker* ck, uint32_t d) {
              * is not checked; a function without a body is a builtin's
              * declaration (lang/names.c declare), which has no instance. */
             uint32_t sig = fn_sig(ck, d);
+            if (def->builtin) {
+                sys_check_decl(ck, def->builtin - 1, d, sig);
+                break;
+            }
             if (sig != TY_ERR && def->nvars == 0 && sig_blocks(ck, sig) == 0
                 && ck->u->nodes[def->node].c != 0)
             {

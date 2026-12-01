@@ -219,9 +219,9 @@ _build/lang: $(LANG_SOURCES) Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
-# The tests read the root namespace of src/, the prelude in src/prelude.g, and
-# nothing below it: a text sees no other namespace (lang/main.c).
-$(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(wildcard src/prelude.g) \
+# Standalone compiler tests load the prelude and the device bindings.
+G_BINDINGS := src/prelude.g src/std/display.g src/std/input.g src/std/clipboard/device.g
+$(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
     docs/lang.md docs/lang_research.md $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
 	@CELL_CC="$(APP_CC)" lang/test.sh
@@ -369,7 +369,7 @@ APP_START := 0000000040000000
 # What the script refuses to run after a change of: this file, the sources
 # of the runtime and the compiler, and what the compiler's tests read
 # beside them (_build/lang.ok).
-APP_WATCH := Makefile tools/app-backend.c cell lib lang src/prelude.g docs/lang.md docs/lang_research.md
+APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS) docs/lang.md docs/lang_research.md
 APP_BACKEND := $(B)/app-backend
 APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH
 # When this make began, for the record to say: a source saved while the
@@ -638,7 +638,8 @@ build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/g
 test-host: $(B)/paste-shortcut.ok
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
-test: quic-vectors $(B)/tests/hello.bin
+test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
+	@python3 tests/float-integer.py
 	@set -eu; log=$(B)/hello.log; \
 	if ! ./run.sh incognito=1 $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \

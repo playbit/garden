@@ -256,10 +256,10 @@ fn main = {
 --                                                         ^^^^^ variable.other.glang
 --                                                                     ^^^^ support.function.builtin.glang
 --                                                                                   ^^^^^ support.function.builtin.glang
-  spawn (prog cell.main) "a"; frames Shown; decode buffer a.b.T c;
+  spawn (prog cell.main) "a"; std.display.frames Shown; decode buffer a.b.T c;
 --       ^^^^ support.function.builtin.glang
---                            ^^^^^^ support.function.builtin.glang
---                                                 ^^^^^^ storage.type.glang
+--                                        ^^^^^^ variable.other.member.glang
+--                                                             ^^^^^^ storage.type.glang
   resource = resource c + resource DAY;
 --^^^^^^^^ variable.other.glang
 --           ^^^^^^^^ variable.other.glang

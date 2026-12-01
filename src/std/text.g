@@ -286,7 +286,7 @@ type GlyphBounds = rec
 global boundsbyid arr inter.GLYPHS GlyphBounds
 
 fn floorunit x f32 -> int = {
-  let i = trunc (float x)
+  let i = int x
   if f32 i > x then i - 1 else i
 }
 

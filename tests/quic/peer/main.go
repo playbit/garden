@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"syscall"
 	"time"
 )
@@ -122,10 +123,14 @@ func run(test, provider, address, mac string) error {
 	}
 	// The runner also powers off after a fault. A caller PASS can precede a
 	// teardown failure, so check the exits of both roles and their init.
-	for _, id := range []int{0, 1, 7} {
-		exit := fmt.Sprintf("sv: cell %d: exit 0:", id)
+	init := regexp.MustCompile(`(?m)^sv: cell ([0-9]+) is init:`).FindSubmatch(out)
+	if init == nil {
+		return fmt.Errorf("missing init cell (console %s)", log.Name())
+	}
+	for _, id := range []string{"0", "1", string(init[1])} {
+		exit := fmt.Sprintf("sv: cell %s: exit 0:", id)
 		if !bytes.Contains(out, []byte(exit)) {
-			return fmt.Errorf("missing clean exit for cell %d (console %s)", id, log.Name())
+			return fmt.Errorf("missing clean exit for cell %s (console %s)", id, log.Name())
 		}
 	}
 	select {

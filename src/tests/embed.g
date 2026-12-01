@@ -44,12 +44,12 @@ fn main = {
         frames = frames + 1
         if frames == 1 then print "embed: on screen\n"
         if next then step (ref w)
-        if state == 1 && !taken && ticks () - since >= hz () * 16 / 10 then {
+        if state == 1 && !taken && cpuTicks () - since >= cpuHz () * 16 / 10 then {
           ui.takekeys (ref w)
           taken = true
           print "embed: the keys back to the home\n"
         }
-        if state == 2 && ticks () - since >= hz () * 4 then {
+        if state == 2 && cpuTicks () - since >= cpuHz () * 4 then {
           print "embed: done\n"
           exit 0
         }
@@ -81,7 +81,7 @@ global taken bool = false
 fn step w ref std.ui.Window = {
   next = false
   state = state + 1
-  since = ticks ()
+  since = cpuTicks ()
   if state == 0 then {
     std.ui.givekeys w CLICKER
     print "embed: showing cell 2, the keys to it\n"

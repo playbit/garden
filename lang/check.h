@@ -70,19 +70,20 @@ enum type_kind {
     TY_LINK,
     TY_OPT,
     TY_PACKED,
-    TY_WCHAN, /* a = element: the sending handle of a channel (lang.md 4) */
-    TY_RCHAN, /* a = element: the receiving handle */
-    TY_TASK,  /* a = element; task of a function without a result has TY_UNIT */
-    TY_CAP,   /* a = enum cap_kind */
-    TY_FN,    /* a = parameter list, b = result list */
-    TY_TUPLE, /* a = list: the two or more results of a function */
-    TY_LIST,  /* a = head, b = tail: a cons cell of a type list; 0 is the empty list */
-    TY_RANGE, /* 0..n */
-    TY_VAR,   /* a = the variable's index in its function or builtin */
-    TY_PROG,  /* a = element: a program's code hash, typed by what it speaks on its boot
-                 endpoint (docs/source.md 11); 32 bytes, whatever the element */
-    TY_OBJ,   /* a = payload, a persistent field owning a space by id */
-    TY_OPEN,  /* a = payload, a live handle lending a reference to it */
+    TY_WCHAN,       /* a = element: the sending handle of a channel (lang.md 4) */
+    TY_RCHAN,       /* a = element: the receiving handle */
+    TY_TASK,        /* a = element; task of a function without a result has TY_UNIT */
+    TY_CAP,         /* a = enum cap_kind */
+    TY_FN,          /* a = parameter list, b = result list */
+    TY_TUPLE,       /* a = list: the two or more results of a function */
+    TY_LIST,        /* a = head, b = tail: a cons cell of a type list; 0 is the empty list */
+    TY_RANGE,       /* 0..n */
+    TY_VAR,         /* a = the variable's index in its function or builtin */
+    TY_PROG,        /* a = element: a program's code hash, typed by what it speaks on its boot
+                       endpoint (docs/source.md 11); 32 bytes, whatever the element */
+    TY_OBJ,         /* a = payload, a persistent field owning a space by id */
+    TY_OPEN,        /* a = payload, a live handle lending a reference to it */
+    TY_INT_OPERAND, /* a = conversion target for integer literals and unbound results */
     TY_KIND_COUNT
 };
 
@@ -119,6 +120,7 @@ enum def_state { DS_NEW, DS_CHECKING, DS_DONE };
 struct def {
     uint8_t kind;
     uint8_t state;
+    uint8_t builtin; /* qualified device declaration, index plus one in the builtin table */
     uint8_t
         nvars; /* D_FN: type variables: the letters of the signature and the untyped parameters */
     uint8_t  rooted;     /* D_FN: an instance with no bindings was made as a root */
@@ -244,10 +246,9 @@ struct checker {
     uint32_t    type_count;
     uint32_t    type_buckets[TYPES_MAX];
     uint32_t    sys_sig[SYS_MAX];  /* the TY_FN of each builtin that has one */
-    uint32_t    sys_decl[SYS_MAX]; /* its declaration in the prelude, a definition no name finds; 0
-                                      for none */
-    bool     sys_ready;            /* sys_init ran for this check: sys_sig holds the signatures */
-    uint32_t conflict;             /* unify: the variable bound twice, plus one; 0 for none */
+    uint32_t    sys_decl[SYS_MAX]; /* the root or namespace declaration of each builtin, or 0 */
+    bool        sys_ready;         /* sys_init ran for this check: sys_sig holds the signatures */
+    uint32_t    conflict;          /* unify: the variable bound twice, plus one; 0 for none */
     uint32_t var_def; /* type_str: the definition whose variables TY_VAR names, 0 for a builtin */
     uint8_t  structural; /* check_structural ran: a named type is made as its structure */
     /* scopes and frames */
@@ -590,9 +591,9 @@ enum sys_special {
     SB_MOVEOBJ,
     SB_OBJREF,
     SB_COMMIT,      /* commit a b: persistent roots written back, durable (lang.md 3) */
-    SB_DISPLAYINFO, /* displayinfo T d -> opt T: the Display's mode and last frame */
-    SB_FRAMES,      /* frames T -> rchan T: the cell's frame events, typed */
-    SB_INPUTS,      /* inputs T -> rchan T: the cell's input events, typed */
+    SB_DISPLAYINFO, /* std.display.info T d -> opt T: the Display's mode and last frame */
+    SB_FRAMES,      /* std.display.frames T -> rchan T: the cell's frame events, typed */
+    SB_INPUTS,      /* std.input.events T -> rchan T: the cell's input events, typed */
     SB_PROG         /* prog f: the program rooted at f, its code hash (docs/source.md 8, 11) */
 };
 
@@ -605,6 +606,7 @@ struct builtin {
 /* At the start of a check (check): the signature of each builtin that has
  * one, and the prelude's declarations held to them. */
 void sys_init(struct checker* ck);
+void sys_check_decl(struct checker* ck, uint32_t i, uint32_t d, uint32_t said);
 /* The root type that builtin i's signature names, "MonoTime" for monotime,
  * or NULL: a caller depends on that definition though its text names only
  * the builtin (lang/resolve.c). */

@@ -79,9 +79,8 @@ int is_builtin_call(struct emitter* em, uint32_t n, const char* name) {
     if (e->kind != N_CALL || at(em, e->a)->kind != N_NAME) {
         return 0;
     }
-    uint32_t tok = at(em, e->a)->tok;
-    return tok_kind(em, tok) == T_LOWER && tok_is(em->ck, tok, name) && bind_find(em, tok) == 0
-        && names_lookup(em->ck, tok) == 0;
+    uint32_t s = builtin_of(em->ck, n);
+    return s && strcmp(sys_at(s)->name, name) == 0;
 }
 
 /* Whether evaluating n may run code that writes what an operand before it

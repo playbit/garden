@@ -4,9 +4,9 @@
 -- expect: E008 timeout:1 Type expected MonoTime, got Duration
 -- expect: E008 mixed:1 Type MonoTime + int has no type: a point takes its span, Duration, added or taken away, and another of it taken away or compared
 -- expect: E008 twice:1 Type MonoTime + MonoTime has no type: a point takes its span, Duration, added or taken away, and another of it taken away or compared
--- A fn without a body is a builtin's declaration, and the prelude's alone
--- (lang.md 2, "The ABI, generated"): a text's own has a body, whatever its
--- name. And monotime gives a MonoTime, a reading and no span: a timeout is
+-- A standalone text supplies bodies for its own functions. Builtin
+-- declarations live in the prelude and standard device namespaces
+-- (lang.md 2, "The ABI, generated"). And monotime gives a MonoTime, a reading and no span: a timeout is
 -- no deadline, a reading is no number to add to one, and two readings do
 -- not add.
 fn stub x int -> int

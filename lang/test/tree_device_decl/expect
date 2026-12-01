@@ -1,0 +1,8 @@
+$ cc app.main
+= 0
+$ check app.draw
+= 1
+E008 std.display.present:0 Type the builtin std.display.present is (fn cap Display, int -> opt int), declared (fn cap Display, int -> bool)
+$ check
+= 1
+E008 std.display.present:0 Type the builtin std.display.present is (fn cap Display, int -> opt int), declared (fn cap Display, int -> bool)

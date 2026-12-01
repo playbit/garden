@@ -771,7 +771,7 @@ void xmap(struct emitter* em, uint32_t n, char* out) {
     eline(em, "%s.len = %s == (void*)0 ? 0 : (int64_t)%s.size;", out, p, info);
 }
 
-/* displaymap d k -> opt view byte: the Display's frame buffer k mapped as
+/* std.display.map d k -> opt view byte: the Display's frame buffer k mapped as
  * a Memory object is (cell/window.c), at the address and size sv
  * reported, the same address again for a buffer mapped before; None when
  * sv refused: a buffer that is not 0 or 1, or a Display that is the
@@ -801,7 +801,7 @@ void xdisplaymap(struct emitter* em, uint32_t n, char* out) {
     eline(em, "%s.len = %s == (void*)0 ? 0 : (int64_t)%s.size;", out, p, info);
 }
 
-/* displaypresent d k -> opt int: buffer k is the next frame, its number
+/* std.display.present d k -> opt int: buffer k is the next frame, its number
  * the result; None when sv refused: the frame before it is not on screen
  * yet (SYS_E_FULL), which a frame event says when it is, a buffer that is
  * not 0 or 1, or a Display that is none or holds no WRITE. */

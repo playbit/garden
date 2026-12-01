@@ -79,10 +79,10 @@ fn run g ref std.wgpu.Gpu, owner ref Owner = {
   r.table = device.createbindgroup g dev layout entries
   let rm = try memcreate ((MAX_BYTES + 4095) / 4096 * 4096)
   let readback = try map rm
-  let mode = try displayinfo host.Mode owner.display
-  let first = try displaymap owner.display 0
-  let second = try displaymap owner.display 1
-  let shown = frames host.Shown
+  let mode = try std.display.info host.Mode owner.display
+  let first = try std.display.map owner.display 0
+  let second = try std.display.map owner.display 1
+  let shown = std.display.frames host.Shown
   var frame = 0
   for i in 0..1 + (page.count + 5) / 6 {
     let start = if i == 0 then 0 else (i - 1) * 6
@@ -96,7 +96,7 @@ fn run g ref std.wgpu.Gpu, owner ref Owner = {
     draw g r Sheet { u32 start, u32 n, u32 em, u32 cols } w h bytes
     let slot = i % 2
     if slot == 0 then present first bytes mode w h else present second bytes mode w h
-    frame = try displaypresent owner.display slot
+    frame = try std.display.present owner.display slot
     try recv shown
   }
   print "noto: " page.count " base glyphs at 32 and 128 px/em, " atlas.pieces " pieces, " atlas.bytes " atlas bytes, " paints.len " paint bytes, last frame " frame "\n"

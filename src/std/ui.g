@@ -1319,10 +1319,10 @@ fn present w ref Window = {
 }
 
 fn describe body (fn) = {
-  var t0 = ticks ()
+  var t0 = cpuTicks ()
   for _ in 0..4 {
     begin ()
-    t0 = ticks ()
+    t0 = cpuTicks ()
     body ()
     if current != 0 || sunk != 0 then panic "ui: FAILED: a box left open at the end of a description\n"
     if !redo then break
@@ -1332,16 +1332,16 @@ fn describe body (fn) = {
   saidlost = lost > 0
   if poolcut && !saidpool then print "ui: more than 262144 bytes of text in a description: the rest is cut\n"
   saidpool = poolcut
-  let t1 = ticks ()
+  let t1 = cpuTicks ()
   layout ()
   keyn = 0
   buildticks = t1 - t0
-  layoutticks = ticks () - t1
+  layoutticks = cpuTicks () - t1
 }
 
 -- Deliver changed nodes in order to a local tree or to the scene writer.
 fn changes write (fn bool, u32, scene.Node, str) = {
-  let started = ticks ()
+  let started = cpuTicks ()
   stamp = stamp + 1
   nout = 0
   puts = 0
@@ -1376,7 +1376,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
   if held != 0 && find (mix held 1) == 0 then held = 0
   records = puts + deletes
-  reconcileticks = ticks () - started
+  reconcileticks = cpuTicks () - started
 }
 
 fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placements[o.off..o.off + o.len] else pool[o.off..o.off + o.len]

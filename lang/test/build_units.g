@@ -56,7 +56,7 @@ fn main = {
   let total = n * 1cm
   print (int w) " " (d / 1mm) " " (total / 1cm) " " (half 1m / 1mm) "\n"
   print (area 2mm 3mm) " " PAGE " " (-5mm / 1mm) " " (int FRAME) "\n"
-  print (float 3quad) " " (HOUR / 1sec) " " (trunc (2turn / 1quad)) "\n"
+  print (float 3quad) " " (HOUR / 1sec) " " (int (2turn / 1quad)) "\n"
   let ms = 3
   let deadline = later 5sec (10 * 1sec)
   print (deadline / 1ms) " " (deadline > 14sec && deadline % 1sec == 0ns) " " ms "\n"

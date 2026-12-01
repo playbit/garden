@@ -30,8 +30,8 @@ fn main = {
       assert (objref cover).number == 11
       print "objfields: old child survived restart, committed replacement and move\n"
     }
-    let deadline = ticks () + 10 * hz ()
-    while ticks () < deadline { }
+    let deadline = cpuTicks () + 10 * cpuHz ()
+    while cpuTicks () < deadline { }
     panic "restart harness did not stop the VM"
   } else {
     let cover = try openobj draft.cover

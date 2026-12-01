@@ -33,9 +33,9 @@ fn verify xs ref buffer Record, n int, first int, seed int -> int = {
 fn ns t int, freq int -> int = t / freq * 1000000000 + t % freq * 1000000000 / freq
 
 fn sample xs ref buffer Record, label str, seed int, freq int = {
-  let start = ticks ()
+  let start = cpuTicks ()
   fill xs COUNT 0 seed
-  let elapsed = ticks () - start
+  let elapsed = cpuTicks () - start
   let sum = verify xs COUNT 0 seed
   print "recordappend: " label " ns " (ns elapsed freq) " checksum " sum "\n"
 }
@@ -46,10 +46,10 @@ fn frames xs ref buffer Record, release bool, freq int = {
   for b in 0..COUNT / BATCH {
     let first = b * BATCH
     let seed = b % 4 + 1
-    let start = ticks ()
+    let start = cpuTicks ()
     if release then trim xs else xs = buffer Record
     fill xs BATCH first seed
-    elapsed = elapsed + (ticks () - start)
+    elapsed = elapsed + (cpuTicks () - start)
     sum = sum + verify xs BATCH first seed
   }
   let label = if release then "batches-trim" else "batches-reuse"
@@ -57,7 +57,7 @@ fn frames xs ref buffer Record, release bool, freq int = {
 }
 
 fn main = {
-  let freq = hz ()
+  let freq = cpuHz ()
   var xs = buffer Record
   sample xs "fresh" 1 freq
   trim xs

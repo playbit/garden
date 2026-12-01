@@ -125,8 +125,9 @@ independent of adding Pong by hash. [Tree pull](kvts.md) · [Replicator and live
 
 Linux supplies UDP. A networked test boot attaches a virtio NIC and passes complete IPv4
 datagrams and peer addresses over a Channel.
-Init grants this capability to the `quic` system cell. It owns UDP, timers,
-TLS peer verification, entropy, flow control and connection state. A caller
+Init grants the UDP channel to the `quic` system cell. The cell manages timers,
+TLS peer verification, flow control and connection state. Any cell can read
+kernel entropy with `randombytes`. A caller
 with a connection capability can open streams and receive incoming streams.
 A stream carries ordered bytes in both directions, reports backpressure,
 supports a clean end to one direction and reports reset or connection loss.

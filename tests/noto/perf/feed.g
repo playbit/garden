@@ -18,7 +18,7 @@ fn main mode int, frames int, changed bool = {
   let bold = std.text.variation.coord 650
   var samples = arr 80 Sample
   for f in 0..frames {
-    let start = ticks ()
+    let start = cpuTicks ()
     ui.frame (ref w) {
       ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, color = tests.textfeed.PAPER }
       for col in 0..2 {
@@ -49,14 +49,14 @@ fn main mode int, frames int, changed bool = {
       }
       ui.close ()
     }
-    let sent = ticks ()
+    let sent = cpuTicks ()
     var composite = 0
     while ui.inflight {
       let m = try recv w.inbox
       if let k = scene.kind m then if k == scene.MsgFrame then composite = int (try decode scene.Frame m).composite
       ui.handle m
     }
-    let acknowledged = ticks ()
+    let acknowledged = cpuTicks ()
     assert composite > 0 && ui.dropped == 0 && ui.lost == 0
     var glyphs = 0
     for i in 0..ui.nout {
@@ -76,4 +76,4 @@ fn main mode int, frames int, changed bool = {
 }
 
 type Sample = rec build int, client int, composite int, ack int, glyphs int
-fn us t int -> int = t * 1000000 / hz ()
+fn us t int -> int = t * 1000000 / cpuHz ()

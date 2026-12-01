@@ -1,5 +1,5 @@
 -- Private init grant for the provider. The UDP send and receive handles
--- refer to the same datagram device. Only the provider can use its entropy.
+-- refer to the same datagram device.
 type Grants = rec udp wchan arr byte, packets rchan arr byte, calls rchan Request
 
 type Address = rec port u16, ip arr 4 byte

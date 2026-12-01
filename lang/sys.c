@@ -2,29 +2,27 @@
  * op of cell/sys.h (docs/lang.md section 2, "The ABI, generated"), and the
  * language's own builtins beside it: the words that are calls rather than
  * syntax. A table from name to signature; the checker resolves a name here
- * after the program's own definitions. The prelude declares each one that
- * has a signature, "fn monotime -> MonoTime", for a reader of the source.
+ * after the program's own definitions. The prelude and standard device namespaces
+ * declare builtins with signatures for a reader of the source.
  * Every number stays in cell/sys.h: the emitter (A4) names the ops, this
  * file only types them. */
 #include <string.h>
 #include "lang/check.h"
 
-/* The signature is written as its declaration in the prelude writes it,
- * without the names: the parameter types separated by commas, then "->"
- * and the results. T and U are type variables. sys_init holds the
- * prelude's declaration to it. The ones that a signature cannot say are
- * special, and the prelude declares none of them. */
+/* The signature lists value parameter types separated by commas, then "->"
+ * and the results. T and U are type variables. sys_init checks declarations
+ * against these signatures. Special forms can also take type arguments. */
 static const struct builtin builtins[] = {
     /* the sys surface */
     { "write", "str", SB_NONE },
     { "exit", "int", SB_NONE },
     { "monotime", "-> MonoTime", SB_NONE },
     { "walltime", "-> int", SB_NONE },
-    { "randombytes", "wchan arr byte, view byte -> bool", SB_NONE },
+    { "randombytes", "view byte -> bool", SB_NONE },
     { "nop", "-> int", SB_NONE }, /* Decision: the slot's result, 0, so that a program can read
                                      it, which makes the call synchronous (lang/ccall.c) */
-    { "ticks", "-> int", SB_NONE },
-    { "hz", "-> int", SB_NONE },
+    { "cpuTicks", "-> int", SB_NONE },
+    { "cpuHz", "-> int", SB_NONE },
     /* Decision: opt, None for any refusal of sv's: another cell's use of sv's
      * pool, or the size of an object another cell sent, must not end this
      * one; try is the fatal form (lang.md 4, "Failure is explicit") */
@@ -32,20 +30,25 @@ static const struct builtin builtins[] = {
     { "memsize", "cap Memory -> int", SB_NONE },
     { "map", "cap Memory -> opt view byte", SB_NONE },
     { "drop", "", SB_DROP }, /* the early drop of a cap, wchan, rchan or task (lang.md 4) */
-    { "trunc", "float -> int", SB_NONE }, /* Decision: the one numeric conversion, the integer part
-                                             toward zero, since the prelude's float printer needs
-                                             it; out of range ends the cell */
     { "sendraw", "cap Channel, str, opt cap Any -> bool", SB_NONE },
     /* the Display (cell/sys.h DISPLAY_INFO, DISPLAY_MAP, DISPLAY_PRESENT;
      * docs/m4.md 2). Decision: opt, None for sv's refusal, as map's: a
      * capability that arrived is the sender's word, and a present before
      * the last is on screen is the program's pacing to meet */
-    { "displayinfo", "", SB_DISPLAYINFO }, /* displayinfo T d -> opt T: sys_display_info */
-    { "displaymap", "cap Display, int -> opt view byte", SB_NONE },
-    { "displaypresent", "cap Display, int -> opt int", SB_NONE }, /* the frame's number */
-    { "clipboardopen", "ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte", SB_NONE },
-    { "frames", "", SB_FRAMES }, /* frames T -> rchan T: the cell's FRAME events, typed */
-    { "inputs", "", SB_INPUTS }, /* inputs T -> rchan T: the cell's INPUT events, typed */
+    { "std.display.info",
+      "cap Display -> opt T",
+      SB_DISPLAYINFO }, /* std.display.info T d -> opt T: sys_display_info */
+    { "std.display.map", "cap Display, int -> opt view byte", SB_NONE },
+    { "std.display.present", "cap Display, int -> opt int", SB_NONE }, /* the frame's number */
+    { "std.clipboard.device.open",
+      "ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte",
+      SB_NONE },
+    { "std.display.frames",
+      "-> rchan T",
+      SB_FRAMES }, /* frames T -> rchan T: the cell's FRAME events, typed */
+    { "std.input.events",
+      "-> rchan T",
+      SB_INPUTS }, /* inputs T -> rchan T: the cell's INPUT events, typed */
     /* bytes (lang.md 2, "The ABI, generated"; docs/lang_plan.md A6c) */
     { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
@@ -267,14 +270,11 @@ static uint32_t sig_parse(struct checker* ck, uint32_t i) {
 
 /* ---- the declarations ------------------------------------------------- */
 
-/* Holds the declaration d of builtin i to the signature sig: the same
- * types, which are one type when they are (lang/types.c intern), the
- * named number included. */
-static void declared(struct checker* ck, uint32_t i, uint32_t d, uint32_t sig) {
-    char x[TYPE_STR_MAX];
-    char y[TYPE_STR_MAX];
-    resolve_quiet(ck, d);
-    uint32_t said = fn_sig(ck, d);
+/* Check the declaration's signature against the intrinsic's, named types included. */
+void sys_check_decl(struct checker* ck, uint32_t i, uint32_t d, uint32_t said) {
+    char     x[TYPE_STR_MAX];
+    char     y[TYPE_STR_MAX];
+    uint32_t sig = ck->sys_sig[i];
     if (said == TY_ERR || sig == TY_ERR || said == sig) {
         return; /* said, or the same */
     }
@@ -308,17 +308,22 @@ void sys_init(struct checker* ck) {
     uint32_t first = 0;
     for (uint32_t i = 0; i < BUILTIN_COUNT; i++) {
         ck->sys_sig[i] = 0;
-        if (builtins[i].special != SB_NONE) {
+        if (!builtins[i].sig[0]) {
             continue;
         }
         ck->sys_sig[i] = sig_parse(ck, i);
-        if (ck->sys_decl[i] != 0) {
-            declared(ck, i, ck->sys_decl[i], ck->sys_sig[i]);
-            first = first != 0 ? first : ck->sys_decl[i];
+        uint32_t d = ck->sys_decl[i];
+        if (d && !ck->defs[d].builtin) {
+            resolve_quiet(ck, d);
+            sys_check_decl(ck, i, d, fn_sig(ck, d));
+            if (!first)
+                first = d;
         }
     }
     for (uint32_t i = 0; first != 0 && i < BUILTIN_COUNT; i++) {
-        if (builtins[i].special == SB_NONE && ck->sys_decl[i] == 0) {
+        if (builtins[i].special == SB_NONE && !strchr(builtins[i].name, '.')
+            && ck->sys_decl[i] == 0)
+        {
             ck->def = first;
             check_error(ck, 32, "Undefined", "the prelude declares no %s", builtins[i].name);
             ck->def = 0;
