@@ -456,6 +456,17 @@ fn admit g ref Grant, opening rchan bool = {
   }
 }
 
+-- Every grant after the first: a client's compartment, or Home's control
+-- Channel, which a new Home replaces.
+fn grants boot rchan Grant, waiting rchan bool = {
+  for grant in boot {
+    var g = grant
+    if g.kind == GRANT_CLIENT then admit g (clone waiting) else if g.kind == GRANT_CONTROL then {
+      if let tx = g.tx then if let rx = g.rx then controller = Some (go control rx tx (clone waiting))
+    }
+  }
+}
+
 fn main = {
   let _, boot = endpoint Grant
   let opening, waiting = channel bool
@@ -470,10 +481,5 @@ fn main = {
     state = Shut
     gate = None
   }
-  for grant in boot {
-    var g = grant
-    if g.kind == GRANT_CLIENT then admit g (clone waiting) else if g.kind == GRANT_CONTROL then {
-      if let tx = g.tx then if let rx = g.rx then controller = Some (go control rx tx (clone waiting))
-    }
-  }
+  grants boot waiting
 }

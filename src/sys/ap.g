@@ -517,6 +517,7 @@ fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment -> bool
 -- which a headless Garden cannot do without. With Home, a locked vault
 -- leaves this cell signed out, and Home asks the person about a reset.
 -- The first identity read is no account change: no session ran before it.
+-- Only a Home reads notify: without one, a send there would never end.
 fn unlock provision rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var q = service
   var v = keeper
@@ -544,7 +545,7 @@ fn unlock provision rchan arr byte, service std.quic.Service, keeper std.vault.L
         if ready && changed then {
           accountchanged ()
           let _ = send wake (copy "\0")
-          let _ = send notify (copy "")
+          if home then { let _ = send notify (copy "") }
         }
         if !open then print "Garden AP profile locked\n" else if !unlocked then {
           unlocked = true

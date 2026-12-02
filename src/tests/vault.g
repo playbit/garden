@@ -110,8 +110,8 @@ fn clamped -> arr 32 byte = {
   scalar
 }
 
--- A key item is used by reference. No read returns it.
--- Another compartment sees neither, under the same names.
+-- Data items read back. A key item is used by reference and no read
+-- returns it. Another compartment sees neither, under the same names.
 fn items = {
   use std.vault
   assert status 0 vault.Get "note" "" == vault.Absent
@@ -144,8 +144,8 @@ fn items = {
 }
 
 -- A row whose kind and use say data would give a key item to get. The
--- tag binds both, and the name.
--- Another compartment's row under this one's name opens with no key here.
+-- tag binds both, and the name. Another compartment's sealed bytes under
+-- this one's name open with no key here.
 fn tampered = {
   use sys.vault
   let signer = row 0 "signer"
