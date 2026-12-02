@@ -17,36 +17,32 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Identify missing Homebrew tools
+      - name: Check Homebrew toolchain
         id: brew
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
           prefix=$(brew --prefix)
           echo "$prefix/opt/make/bin" >> "$GITHUB_PATH"
-          formulae=$(brew deps --union make llvm lld)
-          formulae=$(printf '%s\n' make llvm lld $formulae | sort -u)
-          missing=()
-          for formula in $formulae; do
-            if [[ ! -d "$prefix/opt/$formula" ]]; then
-              missing+=("$formula")
-            fi
-          done
-          if (( ${#missing[@]} )); then
-            # The image supplies the other dependencies. Keep each installed keg
-            # and its opt link, including those used by the tools' dylibs.
-            brew info --json=v2 "${missing[@]}" > "$RUNNER_TEMP/formulae.json"
-            bottles=$(jq -cS '[.formulae[] | [.name, .bottle.stable]] | sort' "$RUNNER_TEMP/formulae.json" | shasum -a 256)
-            echo "key=brew-${{ runner.arch }}-$ImageOS-$ImageVersion-${bottles%% *}" >> "$GITHUB_OUTPUT"
-            {
-              echo 'paths<<END'
-              for formula in "${missing[@]}"; do
-                echo "$prefix/Cellar/$formula"
-                echo "$prefix/opt/$formula"
-              done
-              echo END
-            } >> "$GITHUB_OUTPUT"
+          if [[ -x "$prefix/opt/make/bin/gmake" && -x "$prefix/opt/llvm/bin/clang" &&
+                -x "$prefix/opt/lld/bin/ld.lld" ]]; then
+            exit 0
           fi
+          # Installing lld can upgrade an existing LLVM. Cache the complete
+          # runtime dependency set so the restored dylibs match the tools.
+          deps=$(brew deps --union make llvm lld)
+          formulae=$(printf '%s\n' make llvm lld $deps | sort -u)
+          brew info --json=v2 $formulae > "$RUNNER_TEMP/formulae.json"
+          bottles=$(jq -cS '[.formulae[] | [.name, .bottle.stable]] | sort' "$RUNNER_TEMP/formulae.json" | shasum -a 256)
+          echo "key=brew-${{ runner.arch }}-$ImageOS-$ImageVersion-${bottles%% *}" >> "$GITHUB_OUTPUT"
+          {
+            echo 'paths<<END'
+            for formula in $formulae; do
+              echo "$prefix/Cellar/$formula"
+              echo "$prefix/opt/$formula"
+            done
+            echo END
+          } >> "$GITHUB_OUTPUT"
       - name: Restore Homebrew tools
         if: steps.brew.outputs.key != ''
         uses: actions/cache@v6
