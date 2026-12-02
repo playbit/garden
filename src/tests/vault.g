@@ -92,6 +92,8 @@ fn used -> int = {
 fn format = {
   use sys.vault
   let saved = vault.instance
+  let held = vault.device
+  for i in 0..32 { vault.device[i] = byte (1 + i) }
   var slot = vault.Slot { kind = vault.DEVICE }
   for i in 0..32 { slot.salt[i] = byte (160 + i) }
   unhex "04d811c1df79a69e66dd51371d7463ef8fe4da356979bd3fdb351c830acebc3999f96e1733d8fd9f4a2e20bb6b59882b" slot.wrapped[0..48]
@@ -110,6 +112,7 @@ fn format = {
   var value = arr 14 byte
   assert vault.unseal c item value[0..14] && vault.same value "a stored value"
   vault.instance = saved
+  vault.device = held
 }
 
 -- A deposit is a key of 16 to 64 bytes for the account's compartment,
