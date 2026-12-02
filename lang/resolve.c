@@ -425,41 +425,60 @@ static bool ns_within(const struct unit* u, uint32_t m, uint32_t n) {
     return false;
 }
 
+/* What a name of nothing is read as (unresolved): a reference; a use
+ * path, all of whose words name namespaces and whose first word a local
+ * hides (bind_use); or a word that no name resolves, "cap @Memory"
+ * (kind_word). */
+enum unresolved_as { AS_NAME, AS_USE, AS_NEVER };
+
 /* Whether a definition of the namespace being walked, or of one under it,
  * can still supply the name of nothing at tok with its qualifier qual and
  * the namespace its alias stands for, prefix (lang.md 5, E007). It reads
  * lookup as it resolves today: a namespace the writer could add to shadow
- * one the name already reaches is not counted. The first word, the head,
- * decides where the walk begins: an alias's namespace; for a full name
- * the root's child, or for a word of the root itself the root; otherwise
- * what the word names by the rule, where a definition, or in a use path a
- * local, can take no namespace and makes the name final, and nothing yet
- * makes it pending,
- * since a namespace under the walked one can still be made. From there the
- * qualifier's words are walked as far as namespaces exist, a word that
- * names a definition there making the name final, as does a use path's
- * last word that does, and the name is pending when the walk ends in the
- * walked namespace or under it. */
+ * what the first word reaches is not counted. Every rule below is E028's:
+ * a namespace and a definition, a unit among them, never share a name.
+ * - Never, for a word no name resolves, or a qualified name in a text,
+ *   which can make no namespace.
+ * - The first word decides where the walk begins: an alias's namespace;
+ *   for a full name the root's child, or the root for a word of the root
+ *   itself; otherwise what the word names by the rule. A definition, or
+ *   in a use path a local, makes the name final. A word that names nothing
+ *   yet is pending unless a definition of the walked namespace has its
+ *   name, and for a full name unless the walk is in the root.
+ * - The qualifier's words are walked as far as namespaces exist; a word
+ *   that names a definition there makes the name final.
+ * - The last word: a use path's that names a definition, or another
+ *   name's that names a namespace, makes the name final.
+ * - Else the name is pending when the walk ends in the walked namespace or
+ *   under it. */
 static bool unresolved_pending(
-    struct resolver* rs, uint32_t qual, uint32_t tok, uint32_t prefix, bool use_path) {
+    struct resolver* rs, uint32_t qual, uint32_t tok, uint32_t prefix, enum unresolved_as as) {
     uint32_t    head = qual != 0 ? at(rs, qual)->tok : tok;
     uint32_t    q = qual != 0 ? at(rs, qual)->next : 0;
     const char* s = text(rs, head);
     uint32_t    len = length(rs, head);
     uint32_t    ns = 0;
+    if (as == AS_NEVER || (qual != 0 && rs->u->has_text)) {
+        return false; /* no name resolves there; a text can make no namespace */
+    }
     if (prefix != 0) {
         ns = prefix;
     } else if (rs->u->toks[head].full) {
         ns = qual != 0 ? ns_child(rs->u, NS_ROOT, s, len) : NS_ROOT;
         if (ns == 0) {
-            return rs->ns == NS_ROOT; /* a namespace of the root's still to be made */
+            /* a namespace of the root's still to be made, unless a root
+             * definition has its name (E028) */
+            return rs->ns == NS_ROOT && names_entry(rs->ck, NS_ROOT, s, len) == 0;
         }
     } else if (
-        (use_path && local_index(rs, s, len, 1) != 0) || ordinary_head(rs, s, len, &ns) == HEAD_DEF)
+        (as == AS_USE && local_index(rs, s, len, 1) != 0)
+        || ordinary_head(rs, s, len, &ns) == HEAD_DEF)
     {
         return false;
     } else if (ns == 0) {
-        return true;
+        /* a namespace under the walked one still to be made, unless one of
+         * its definitions, a unit among them, has the name (E028) */
+        return names_find(rs->ck, rs->ns, s, len) == 0;
     }
     /* Bound: one turn per word of the qualifier. */
     for (; q != 0; q = at(rs, q)->next) {
@@ -467,30 +486,28 @@ static bool unresolved_pending(
         uint32_t    wlen = length(rs, at(rs, q)->tok);
         uint32_t    child = ns_child(rs->u, ns, w, wlen);
         if (child == 0) {
-            /* a word of ns's definitions can take no namespace (E028) */
-            uint32_t d = names_find(rs->ck, ns, w, wlen);
-            if (d != 0 && !unit_alone(rs, d)) {
-                return false;
-            }
-            return ns_within(rs->u, ns, rs->ns);
+            /* a word of ns's definitions, a unit's too, takes no namespace (E028) */
+            return names_find(rs->ck, ns, w, wlen) == 0 && ns_within(rs->u, ns, rs->ns);
         }
         ns = child;
     }
-    if (use_path && qual != 0) {
-        /* a use path's last word is a namespace's too */
-        uint32_t d = names_find(rs->ck, ns, text(rs, tok), length(rs, tok));
-        if (d != 0 && !unit_alone(rs, d)) {
-            return false;
-        }
+    const char* last = text(rs, tok);
+    uint32_t    last_len = length(rs, tok);
+    if (as == AS_USE ? names_find(rs->ck, ns, last, last_len) != 0
+                     : ns_child(rs->u, ns, last, last_len) != 0)
+    {
+        /* a use path's last word names a namespace, which a definition of
+         * that name forbids; a name's names a definition, which a namespace
+         * of that name forbids (E028) */
+        return false;
     }
     return ns_within(rs->u, ns, rs->ns);
 }
 
-/* E007 for the qualified or full name at tok, which names no definition.
- * use_path: it is a use path (bind_use), all of whose words name
- * namespaces, and whose first word a local hides. */
+/* E007 for the qualified or full name at tok, which names no definition,
+ * read as as says (enum unresolved_as). */
 static void unresolved(
-    struct resolver* rs, uint32_t qual, uint32_t tok, int required, bool use_path) {
+    struct resolver* rs, uint32_t qual, uint32_t tok, int required, enum unresolved_as as) {
     uint32_t qual0 = qual; /* the loop below moves qual past an alias */
     uint32_t prefix = 0;
     if (qual && !rs->u->toks[at(rs, qual)->tok].full) {
@@ -529,7 +546,7 @@ static void unresolved(
     }
     check_unresolved(
         rs->ck,
-        unresolved_pending(rs, qual0, tok, prefix, use_path),
+        unresolved_pending(rs, qual0, tok, prefix, as),
         "%s%.*s",
         name,
         tok_len(rs->ck, tok),
@@ -551,7 +568,7 @@ static void bind_use(struct resolver* rs, uint32_t decl) {
                          : namespace_head(rs, tok);
         }
         if (!ns) {
-            unresolved(rs, path->a, tok, 1, true);
+            unresolved(rs, path->a, tok, 1, AS_USE);
             continue;
         }
         if (local_index(rs, name, len, 1) || alias_ns(rs, name, len)) {
@@ -571,7 +588,7 @@ static void root_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields)
     rs->u->toks[tok].qual = 1;
     refer(rs, n, tok, d, 0, rs->u->toks[tok].kind == T_LOWER, fields, 0);
     if (d == 0) {
-        unresolved(rs, 0, tok, 0, false);
+        unresolved(rs, 0, tok, 0, AS_NAME);
     }
 }
 
@@ -589,7 +606,7 @@ static void name_ref(struct resolver* rs, uint32_t n, uint32_t tok, uint32_t qua
     uint32_t d = ns != 0 ? names_find(rs->ck, ns, text(rs, tok), length(rs, tok)) : 0;
     refer(rs, n, tok, d, 0, rs->u->toks[tok].kind == T_LOWER, 0, 0);
     if (d == 0) {
-        unresolved(rs, qual, tok, 0, false);
+        unresolved(rs, qual, tok, 0, AS_NAME);
     }
 }
 
@@ -614,7 +631,7 @@ static void unit_ref(struct resolver* rs, uint32_t n) {
     rs->u->tok_local[tok] = 0;
     refer(rs, n, tok, d, 0, 0, 0, 1);
     if (d == 0 && named) {
-        unresolved(rs, qual, tok, 0, false);
+        unresolved(rs, qual, tok, 0, AS_NAME);
     }
 }
 
@@ -633,7 +650,7 @@ static void kind_word(struct resolver* rs, uint32_t n) {
      * "cap buffer T", is the checker's to refuse. */
     int name = at(rs, n)->kind == N_TNAME || at(rs, n)->kind == N_NAME;
     if (name && rs->u->toks[at(rs, n)->a != 0 ? at(rs, at(rs, n)->a)->tok : at(rs, n)->tok].full) {
-        unresolved(rs, at(rs, n)->a, at(rs, n)->tok, 0, false);
+        unresolved(rs, at(rs, n)->a, at(rs, n)->tok, 0, AS_NEVER);
     }
 }
 
@@ -875,7 +892,7 @@ static void walk_chain(struct resolver* rs, uint32_t n) {
         rs->u->toks[tok].qual = 1;
         refer(rs, f, tok, d, 0, 1, i < depth, 0);
         if (d == 0) {
-            unresolved(rs, qual, tok, 0, false);
+            unresolved(rs, qual, tok, 0, AS_NAME);
         }
         return;
     }

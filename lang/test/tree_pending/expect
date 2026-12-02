@@ -64,3 +64,24 @@ E007 probe.usedef:1 Unresolved probe.sub.one (final)
 $ check probe.slotuse
 = 1
 E007 probe.slotuse:1 Unresolved it (pending)
+$ check probe.unitq
+= 1
+E007 probe.unitq:0 Unresolved ms.T (final)
+$ check probe.unitfull
+= 1
+E007 probe.unitfull:0 Unresolved probe.ms.T (final)
+$ check probe.usems
+= 1
+E007 probe.usems:1 Unresolved ms (final)
+$ check probe.nsval
+= 1
+E007 probe.nsval:1 Unresolved probe.sub (final)
+$ check fulldef
+= 1
+E007 fulldef:0 Unresolved @rootdef.T (final)
+$ check fullns
+= 1
+E007 fullns:1 Unresolved @probe (final)
+$ check capk
+= 1
+E007 capk:0 Unresolved @Memory (final)

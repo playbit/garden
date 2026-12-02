@@ -1512,15 +1512,18 @@ root for a line that names none (`?`).
     directly under N, which no definition there may take
   - a name whose qualifier reaches N or a namespace under N, as far as its
     namespaces exist, as lookup resolves it today
-  - a name whose first word names no namespace yet, or, for a full name,
-    one written in the root
+  - a name whose first word names no namespace yet, unless a definition of
+    N has that name; for a full name, only when it is written in the root
   - a text's missing `fn main`
 - **`(final)`:** no definition of N can supply it. That covers:
   - a name of another namespace
-  - a qualified name one of whose words names a definition, which can take
-    no namespace (E028)
+  - a qualified name one of whose words names a definition, a unit among
+    them, which can take no namespace (E028), or whose last word names a
+    namespace, which no definition can take
   - a `use` path whose first word is a local, or whose last word names a
     definition
+  - a qualified name in a standalone text, which can make no namespace
+  - a full name after `cap`, which no kind has
   - a missing asset revision
   - a printer that `print` expands to
 

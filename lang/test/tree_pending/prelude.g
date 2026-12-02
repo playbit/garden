@@ -4,3 +4,11 @@
 fn top -> int = @newtop.x
 
 fn toptype x @newtop.Item -> int = 1
+
+fn rootdef -> int = 1
+
+fn fulldef x @rootdef.T -> int = 1
+
+fn fullns -> int = @probe
+
+fn capk c cap @Memory -> int = 1

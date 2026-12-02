@@ -62,3 +62,16 @@ fn slotuse -> int = take {
   use it
   1
 }
+
+const ms int = 1000
+
+fn unitq v ms.T -> int = 1
+
+fn unitfull v probe.ms.T -> int = 1
+
+fn usems -> int = {
+  use ms
+  1
+}
+
+fn nsval -> int = probe.sub
