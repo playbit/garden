@@ -17,7 +17,7 @@ type Save = rec
 type Close = rec head std.fs.Digest, members slice Key
 
 type Selection = rec head std.fs.Digest, admitted slice Key, open slice Key
-type Outcome = enum u32 Applied#0 | Waiting#1 | Invalid#2
+type Outcome = enum#u32 Applied#0 | Waiting#1 | Invalid#2
 
 fn same a Key, b Key -> bool = std.fs.same a.publication b.publication && resolver.equal a.digest b.digest
 
