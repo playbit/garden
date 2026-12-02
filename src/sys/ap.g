@@ -38,7 +38,7 @@ global epoch int = 0
 
 -- True once main has the profile. Until then no session runs and no
 -- upload signs in: the account read from the vault may yet be replaced by
--- the first record's enrollment, and that change advances no epoch.
+-- a record's enrollment, and that change advances no epoch.
 global serving bool = false
 
 -- Account changes close the parent of the stream on loan to the filesystem.

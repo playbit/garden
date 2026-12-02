@@ -320,9 +320,9 @@ the email on the profile socket. The AP client signs in through the relay
 and puts the identity when the relay admits the account the host named.
 It keeps no token from that connection. An enrollment may replace a
 credential in use, or an identity that no longer reads, as a confirmation
-from Home does. Until a start's first profile record is dealt with, no
-sharing session runs and no blob upload signs in, so neither can hold an
-account that the record's enrollment replaces. A tool that ends between its deposit and its profile
+from Home does. Until the AP client's profile is ready, no sharing
+session runs and no blob upload signs in, so neither can hold an account
+that an enrollment in that time replaces. A tool that ends between its deposit and its profile
 record leaves a key the AP client forgets at the first profile record
 after its next start.
 [Running two Gardens](../ap/guest.md#run-two-gardens)
