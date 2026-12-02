@@ -936,7 +936,8 @@ sequenceDiagram
 - **C programs are leaves.** `make` writes an entry of kind
   `binary` per C program into `src/c/`, which git ignores, since the
   bytes depend on the machine that built them:
-  `src/c/compositor.binary.g` holds the binary's content hash. A root names
+  `src/c/compositor.binary.g` holds the binary's content hash. A one-app
+  C build refreshes its own leaf. A root names
   `c.compositor` as it names a function, and the entry becomes a
   function when the program is ported.
 

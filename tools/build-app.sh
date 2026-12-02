@@ -15,7 +15,8 @@
 #
 # It runs what the whole build runs for that binary: for a program the app
 # language's compiler, then the C compiler, the link with the cell runtime
-# and llvm-objcopy; and prints the binary's path. With what, it reads from
+# and llvm-objcopy. A repository C build refreshes its binary leaf. The
+# script prints the binary's path. With what, it reads from
 # _build/app.env, which make writes (Makefile, "the record"): no flag is
 # written here. It builds nothing else, not the compiler, not the runtime,
 # not sv, and refuses when one of them is missing, or when the Makefile, a
@@ -237,5 +238,8 @@ mv -f "$tmp/app.bin" "$binary"
 if [ -z "$sdk" ]; then
   elf=$b/elf_app/${binary#"$b"/}
   rm -f "${elf%.bin}.elf"
+  if [ -z "$program" ]; then
+    python3 tools/c-entries.py --one "$b/c-entries.ok" "$binary"
+  fi
 fi
 echo "$binary"
