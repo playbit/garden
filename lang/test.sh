@@ -940,6 +940,71 @@ if limit_graph 0 open main w && limit_graph 0 import w "$LIMITS/base" &&
   fi
 fi
 
+# The cursor (docs/lang.md 6): no cut of a definition of src/, at a token's
+# end or middle or a line's end, is final, and each definition whole is
+# complete; and the texts of lang/test/cursor.txt get their verdicts.
+say "the cursor"
+if "$lang" cursor src > "$OUT/cursor.out" 2>&1; then
+  passed=$((passed + 1))
+else
+  fail cursor "$(tail -5 "$OUT/cursor.out")"
+fi
+# A definition that ends in a quoted word ends past its last token.
+rm -rf "$OUT/cursor-tree"
+mkdir -p "$OUT/cursor-tree"
+printf 'fn f `use` int -> int = `use`\n\nfn g -> int = 1\n' > "$OUT/cursor-tree/a.g"
+if "$lang" cursor "$OUT/cursor-tree" > "$OUT/cursor-tree.out" 2>&1; then
+  passed=$((passed + 1))
+else
+  fail cursor "$(tail -3 "$OUT/cursor-tree.out")"
+fi
+tab=$(printf '\t')
+while IFS="$tab" read -r want text; do
+  case "$want" in '' | '#'*) continue ;; esac
+  body=$(printf '%b' "$text"; printf x)
+  body=${body%x}
+  bytes=$(printf '%s' "$body" | wc -c | tr -d ' ')
+  got=$({ printf '%s\n' "$bytes"; printf '%s' "$body"; } | "$lang" cursor | cut -d ' ' -f 1)
+  if [ "$got" = "$want" ]; then
+    passed=$((passed + 1))
+  else
+    fail cursor "'$text' is $got, not $want"
+  fi
+done < lang/test/cursor.txt
+# The protocol: a text longer than a unit holds is refused and the next
+# request is answered; a line that is no length and a newline ends the
+# process with status 2.
+got=$({
+  printf '8\nfn f = 1'
+  printf '3200000\n'
+  head -c 3200000 /dev/zero | tr '\0' x
+  printf '8\nfn f = 1'
+} | "$lang" cursor | tr '\n' ' ')
+if [ "$got" = "complete refused complete " ]; then
+  passed=$((passed + 1))
+else
+  fail cursor "an oversized text between two: '$got', not 'complete refused complete '"
+fi
+# refused comes before the text is read: with no text after the length, the
+# answer is said and then the process ends, status 2. (That it is flushed at
+# once, while stdin stays open, this does not show.)
+st=0
+got=$(printf '3200000\n' | "$lang" cursor 2> /dev/null) || st=$?
+if [ "$got" = refused ] && [ "$st" = 2 ]; then
+  passed=$((passed + 1))
+else
+  fail cursor "an oversized length with no text said '$got', status $st, not refused and 2"
+fi
+for line in -1 ' 3' 99999999999999999999999; do
+  st=0
+  printf '%s\nfn f = 1' "$line" | "$lang" cursor > /dev/null 2>&1 || st=$?
+  if [ "$st" = 2 ]; then
+    passed=$((passed + 1))
+  else
+    fail cursor "the length line '$line' ended with status $st, not 2"
+  fi
+done
+
 # The text hash is SHA-256 over 0x01 and the full form.
 same "text: the full form" "$(text_of hash_full scene.draw)" \
   "$({ printf '\001'; "$lang" full lang/test/hash_full scene.draw; } | shasum -a 256 | cut -d ' ' -f 1)"

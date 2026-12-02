@@ -1514,7 +1514,7 @@ static int answer_ends(const uint8_t* m, uint32_t n) {
  * Once the Channel closed, events of it may still come, and they are
  * passed over: sv names no handle in those it delivers after the drop
  * (above), but those that were on the completion queue already name the
- * handles the gateway dropped (sv/cell.c, sends_forget, changes its own
+ * handles the gateway dropped (sv/mailbox.c, sends_forget, changes its own
  * notes and not the queue). A home that ends with several of the
  * gateway's sends pending leaves a CLOSED for each, and a message it sent
  * last may stand behind the first of them. */

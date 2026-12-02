@@ -2,8 +2,8 @@
 
 The capability table and the ring's ops are the core. They make no Linux
 call and run on the Mac over a model host, in seeded tests that gate the
-build and under a fuzzer (A0–A2). Init supplies starts with data grants
-(B1). A3, the order of delivery, is next.
+build and under a fuzzer (A0–A3). Init supplies starts with data grants
+(B1). Mapping lifetimes (A4) are next.
 
 [Project design](project.md) · [Shared ABI](../cell/sys.h) ·
 [Mailbox Channels](mailbox.md) · [The store's model test](../lib/test/ostore_test.c)
@@ -38,8 +38,8 @@ delivery of a message. Run `gmake sv-reachable` for the count by file.
 A supervisor lock serializes the core between calls that release the
 lock. The Linux shell implements the host interface used by the core.
 The Mac model links the same capability and ring code and checks its
-invariants under ASan and UBSan before `sv` links. The order of mailbox
-delivery and mapping lifetimes still need model coverage (A3–A4).
+invariants under ASan and UBSan before `sv` links. The mailbox trace checks delivery order and send completions. Mapping
+lifetimes still need model coverage (A4).
 [Capability test](../sv/test/cap_test.c) · [Ring test](../sv/test/ring_test.c) · [Reachability baseline](measurements/sv-host-seam.md#reachability-baseline) · [Reachable lines with A2](measurements/sv-a2-ring-bytes.md#reachable-lines)
 
 Both the Mac VM and the browser host run the Linux supervisor. It opens
@@ -75,18 +75,14 @@ files, `SV_CORE`, and three checks hold them to the seam:
 - The host tests link the core with the model alone, so a call the model
   does not define fails the build.
 
-The core leaves 109 symbols for the shell, which a build lists in
-`_build/sv-core.names`. `sv/host.h` declares 19 of them, the host's own.
-The rest are the shell's modules': 24 of `main.c`'s in `sv/sv.h`, its
-table, states, starts and lock; the spaces' 17; the task's 11 in
-`sv/vm.h`; and 38 of the devices', the store's, the room's and the
-printing's.
+The build lists the core's 110 unresolved symbols in `_build/sv-core.names`.
+They cover the host interface, the shell's tables, states, starts and lock,
+spaces, tasks, devices, storage, memory and printing.
 
 Named debt: `SV_SEAM` lists whole headers, so the second check admits
 more than the core uses. The exact list is what the model defines.
-Moving the other 90 declarations into `sv/host.h` would make the header
-the list. It waits for A3 and A4, which take the spaces' 17 and others
-off it.
+Moving the remaining declarations into `sv/host.h` would make the header
+the list. A4 will bring the spaces' mapping mechanism into the core.
 
 ## Track A: the core under test
 
@@ -96,7 +92,8 @@ before and after, turn and turn about (AGENTS.md 2.5). Record the host and guest
 **A0. Host interface and reachability count.** Run `gmake sv-reachable`
 for the count by file. The build checks every unresolved symbol of the
 core against the seam, [the host interface](../sv/host.h) first. The
-core's files are [`sv/cap.c`](../sv/cap.c) and [`sv/cell.c`](../sv/cell.c).
+core includes [capabilities](../sv/cap.c), [ring and cell lifecycle](../sv/cell.c)
+and [mailbox delivery](../sv/mailbox.c).
 
 **A1. Capabilities and objects.** The [seeded host test](../sv/test/cap_test.c)
 compiles the same core under ASan and UBSan. After every operation it
@@ -105,7 +102,7 @@ receiver lists and per-slot charges. Its four-byte input records and
 answer hash also define a replay format for fuzzing and the G port.
 
 **A2. The ring as bytes.** The [ring test](../sv/test/ring_test.c) runs
-`sv/cell.c` whole over a model of the shell: the doorbell, the fault and
+the ring core over a model of the shell: the doorbell, the fault and
 the fault slot, every op's argument checks, delivery, and a cell's start
 and end. This is the fuzz target that decision 9 promises.
 
@@ -132,8 +129,7 @@ flowchart LR
   object, whole receiver lists, a cell ended for a ring out of protocol,
   no wake lost and no pause uncounted, a parked WAIT served before its
   cell runs, and at a run's end no object, promise or charge left.
-  `cell.c` calls `sv_die` 98 times, and no bytes of a cell's may reach
-  one.
+  No bytes of a cell's may reach a core invariant failure.
 - **Shared memory changes under `sv`.** While a step runs, the tasks
   that other threads are inside write Memory objects they hold with
   WRITE, a binary's words among them, and release events. They write wherever the core
@@ -167,14 +163,34 @@ unseen. And a check sees only where its inputs go: the build's streams
 do not reach four of the places a wake is made, which are the fuzzer's
 to reach. [Which four](measurements/sv-a2-ring-bytes.md#the-host-tests)
 
-**A3. Channels and delivery.** The mailbox code moves out of `cell.c`
-into a file of its own (`holder_enter` to `op_msg_recv`, about 1,300
-lines). It runs under A2's test already, which checks its counts and
-not yet its order. After every op: a message sent is
-taken once or discarded under the close rule; a taker gets its messages
-in send order; a credit is never spent twice; a pending sender hears
-`TAKEN` or `CLOSED` once; capabilities in transit are conserved; a
-completion queue never holds more than `SYS_CQ_ENTRIES`.
+**A3. Channels and delivery.** The ring dispatches mailbox operations to
+[`sv/mailbox.c`](../sv/mailbox.c). On the same model host, a second boot
+reads the seed as a trace of single-slot doorbells. Two senders share both sending
+endpoints, and two takers receive on both the rendezvous and the buffered
+channel. The model tracks numbered payloads and their Space capabilities, chooses the oldest eligible
+message for each taker, and records the completions owed as messages enter
+the buffer, rendezvous or are discarded. After every op it checks credits,
+queue contents, the sender's backlog and every unread CQ entry. The trace
+fills the CQs, closes each side with work pending and reuses a sender's slot.
+It checks offers after independent CQ tail releases and after another
+taker's pull, each taker's MESSAGE followed by CLOSED when the last SEND
+drops with queued messages, close notification after a later take,
+and a deferred TAKEN ahead of its reply when a bidirectional cell frees
+a single CQ entry.
+The mixed ring streams also check pending counts and FIFO sequence numbers.
+Paired hello measurements for the [extraction](measurements/sv-a3-mailbox.md),
+[taker rotation](measurements/sv-mailbox-cursor.md),
+[per-message offers](measurements/sv-mailbox-offers.md) and the
+[last SEND drop](measurements/sv-mailbox-close.md).
+
+```mermaid
+flowchart LR
+  bytes["Trace bytes"] --> op["One ring operation"]
+  op --> core["Production mailbox"]
+  op --> model["Expected queues, credits and completions"]
+  core --> check["Compare after the operation"]
+  model --> check
+```
 
 **A4. Grants.** The model host records every `task_map` and
 `task_unmap`. After every op, each grant in each task is its RAM, its
@@ -197,7 +213,7 @@ builds and boots Garden, and a target that lacks its tool says so.
 
 | Run | When | Needs |
 |---|---|---|
-| The invariant tests, `captest` and `ringtest`: fixed seeds, the checks of A1 and A2 after every op, under ASan and UBSan. A3's and A4's checks join them | in `gmake`, when a core file changed: they are regression tests, and `sv` is not linked unless they pass | nothing new |
+| The invariant tests, `captest` and `ringtest`: fixed seeds, capabilities, ring and mailbox delivery under ASan and UBSan. A4 adds grant checks | in `gmake`, when a core file changed: they are regression tests, and `sv` is not linked unless they pass | nothing new |
 | `gmake fuzz`: the ring test's harness under libFuzzer, for `FUZZ_SECONDS`, 300 unless given. [Recipes](running.md#tests-by-subsystem) | on occasion | Homebrew LLVM, which the build has (`libclang_rt.fuzzer_osx.a`) |
 | `gmake conform`: the same op streams through the Lean model and the core, their results compared | on occasion | Lean |
 | `gmake prove`: the theorems about the Lean model | on occasion, and when the model changes | Lean |
@@ -235,9 +251,8 @@ find under the fuzzer until then.
 written, section 6 gets this work as an item, and docs/running.md gets
 the recipes.
 
-A0, A1, A2 and the C0 trial are complete. Next are the order of channel
-delivery (A3) and grants (A4). The optional Lean emitter (C1) depends on
-a decision to port the core.
+A0 through A3 and the C0 trial are complete. Grants (A4) are next. The optional
+Lean emitter (C1) depends on a decision to port the core.
 
 ## Track B: what leaves `sv`
 

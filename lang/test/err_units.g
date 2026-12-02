@@ -13,7 +13,7 @@
 -- expect: E008 plain:1 Type expected Length, got int
 -- expect: E008 bare:1 Type cm is a unit, named after a number: 1cm
 -- expect: E008 call:1 Type cm is not a function
--- expect: E007 none:1 Unresolved furlong
+-- expect: E007 none:1 Unresolved furlong (pending)
 -- expect: E010 fun:1 Literal wantint is no unit: a unit is a constant of a number
 -- expect: E010 word:1 Literal NAME is no unit: a unit is a constant of a number
 -- expect: E010 count:1 Literal a count from 1 to 4294967295 takes no unit: a literal or a constant

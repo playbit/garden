@@ -1002,7 +1002,7 @@ static void rt_events(struct emitter* em) {
         " * (g_sv_dispatch returned 1), whose receiver may be the spawner. What is\n"
         " * handed so takes no entry of the queue, which sv needs for what it owes\n"
         " * this cell next. 1 when the queue has room after it, which sv fills with\n"
-        " * the cell's own events before any message (sv/cell.c deliver_one), at\n"
+        " * the cell's own events before any message (sv/mailbox.c deliver_one), at\n"
         " * the next doorbell, a WAIT that returns at once behind the message; 0\n"
         " * when it is full of others, messages that came unasked and have no\n"
         " * room, where no start can come. Bound: the queue's entries, and four\n"

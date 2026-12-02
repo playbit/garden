@@ -180,6 +180,17 @@ static int64_t clone_moves(int64_t a, int64_t b, int64_t mem, volatile uint64_t*
     EXPECT(cell_msg_send(a, NULL, 0, &a, 1, 0) == SYS_E_INVALID, "the endpoint through itself");
     EXPECT(
         cell_msg_send(a, NULL, 0, &b, 1, 0) == SYS_E_INVALID, "the endpoint the message lands at");
+    int64_t peer = cell_cap_clone(b, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER);
+    EXPECT(peer > 0 && cell_msg_send(a, NULL, 0, &peer, 1, 0) == SYS_E_INVALID, "a peer clone");
+    EXPECT(cell_cap_drop(peer) == 0, "the refused peer clone stays in the table");
+    int64_t sender = cell_cap_clone(a, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
+    EXPECT(sender > 0 && pull(b, 1) == 1, "a sending clone and a credit to receive it");
+    EXPECT(cell_msg_send(a, NULL, 0, &sender, 1, 0) == 0, "send a clone of the sending endpoint");
+    e = event(SYS_EVENT_MESSAGE, b, "the message carrying the sending clone");
+    EXPECT(e->ncaps == 1, "one attached sending clone");
+    int64_t moved = (int64_t)e->caps[0];
+    cell_event_done();
+    EXPECT(cell_cap_drop(sender) == SYS_E_INVALID && cell_cap_drop(moved) == 0, "the clone moved");
     EXPECT(cell_msg_send(a, NULL, 0, &rc, 1, 0) == SYS_E_INVALID, "a handle that left");
     EXPECT(cell_msg_send(a, NULL, 0, NULL, 1, 0) == SYS_E_INVALID, "a count with no handles");
     SAY("channel: the refusals\n");

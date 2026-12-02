@@ -173,7 +173,7 @@ struct object {
     uint32_t cell;
     uint64_t incarnation;
     /* What the holder of its capability is told (cell/sys.h,
-     * SYS_EVENT_STARTED and SYS_EVENT_ENDED; sv/cell.c, cell_tell): the
+     * SYS_EVENT_STARTED and SYS_EVENT_ENDED; sv/mailbox.c, cell_tell): the
      * slot of the cell whose table holds the capability, OBJECT_NO_HOLDER
      * while it is in transit, and its handle there, which the events name;
      * whether the cell rang STARTED, whether it has ended, and its code;
@@ -229,7 +229,7 @@ struct queue {
 /* A slot of a cell's table. Free, generation 0, it is on the table's free
  * list, object naming the next free slot. In use, two words are the kind's
  * own: a Memory capability's mapping, a Space capability's REVISION
- * waiting for the cell (sv/cell.c, "REVISION events"), and a Channel
+ * waiting for the cell (sv/mailbox.c, "REVISION events"), and a Channel
  * capability's place in its record's list of slots with RECV, with a separate
  * return claim for a loan. */
 struct cap {

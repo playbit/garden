@@ -100,7 +100,7 @@ struct cell {
     bool in_task; /* under sv's lock: vm_run may resume this task outside the lock */
     /* CELL_PAUSE (cell/sys.h, "Pausing a cell"), under the lock: paused,
      * the cell runs no instruction until a resume, and an event does not
-     * make it runnable from WAIT (sv/cell.c, wake_if_waiting); parked, it
+     * make it runnable from WAIT (sv/cell.c, cell_wake_if_waiting); parked, it
      * is runnable and its thread sleeps for the pause, counted as a cell
      * that cannot run (sv/main.c, sv_cell_park), which only a paused
      * cell's thread sets and a resume or a stop clears. */
@@ -122,7 +122,7 @@ struct cell {
     uint32_t input_reads;    /* Input and with WRITE on the System, one object each  */
     uint32_t system_writes;  /* for the run: counted as slots enter and leave, so   */
                              /* that whether it holds one asks no walk of its table */
-                             /* (sv/cell.c, holder_enter and holder_leave)          */
+                             /* (sv/mailbox.c, holder_enter and holder_leave)          */
     uint64_t table[2];       /* named: its table's id, the key of the tables it names */
                              /* (sv/space.c, space_table_id)                         */
     struct vm vm;
@@ -225,7 +225,7 @@ struct cell {
      * sleeps meanwhile. A cell never has both: a hand-off does not chain. */
     struct cell* lent;
     struct cell* borrower;
-    /* The queue of a delivery (sv/cell.c, deliver), under the lock: whether
+    /* The queue of a delivery (sv/mailbox.c, mailbox_deliver), under the lock: whether
      * the cell is in it, and the cell asked for after it. Clear in every
      * cell whenever no delivery runs. */
     uint32_t     deliver_queued;
@@ -464,9 +464,9 @@ uint64_t cell_input_dropped(const struct cell* c);
 /* Messages were queued at an endpoint c holds (docs/m6.md 2, the port's):
  * onto its CQ while it has room, and c woken if it waits. Under the lock. */
 void cell_deliver(struct cell* c);
-/* Messages were queued at an endpoint: to its takers, the one after the
- * last served first (docs/mailbox.md 4), each woken if it waits. Under
- * the lock. */
+/* Offer queued messages in receiver rotation, including on the last SEND
+ * drop. A drained, closed endpoint wakes credited takers for CLOSED. Under
+ * the lock (docs/mailbox.md 2, 4). */
 void cell_offer(uint32_t endpoint);
 
 /* Complete the oldest pending send on a device channel. */

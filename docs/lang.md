@@ -1475,7 +1475,7 @@ failures use the function’s bare name and statement index.
 | E004 | Limit | A bounded compiler table, source unit, layout or app index exceeded its limit. |
 | E005 | UnknownType | Type name does not resolve to a type. |
 | E006 | Duplicate | Duplicate or reserved definition, constructor or binding. |
-| E007 | Unresolved | Unresolved value, constructor or qualified reference. |
+| E007 | Unresolved | Unresolved value, constructor or qualified reference, ending in `(pending)` or `(final)` (below). |
 | E008 | Type | Type mismatch or invalid operation, declaration, field annotation or boot message type. |
 | E009 | Arity | Wrong number of arguments, results, fields or bindings, or a missing field without a zero value. |
 | E010 | Literal | Literal, count, constant expression, string field or spawn word is invalid or out of range. |
@@ -1506,6 +1506,55 @@ failures use the function’s bare name and statement index.
 | E036 | Prog | Program reads a record constant as executable code. |
 | E037 | Deprecated | Write, mutable borrow or construction sets a deprecated field. |
 | E038 | Unused | A named local is never used. |
+
+An E007 line ends in what the name waits for. The label is relative to N,
+the namespace of the definition the line names before its colon, or the
+root for a line that names none (`?`).
+
+- **`(pending)`:** a definition of N, or of a namespace under N, can still
+  supply the name. That covers:
+  - a name with no qualifier, unless it is `it` or the name of a namespace
+    directly under N, which no definition there may take
+  - a name whose qualifier reaches N or a namespace under N, as far as its
+    namespaces exist, as lookup resolves it today
+  - a name whose first word names no namespace yet, unless a definition of
+    N has that name; for a full name, only when it is written in the root
+  - a text's missing `fn main`
+- **`(final)`:** no definition of N can supply it. That covers:
+  - a name of another namespace
+  - a qualified name one of whose words names a definition of the
+    namespace it would have to be made in, a unit or a declared builtin
+    among them, which can take no namespace (E028), or whose last word
+    names a namespace, which no definition can take
+  - a `use` path whose first word is a local, or whose last word names a
+    definition
+  - a qualified name or a `use` path in a standalone text, which can make
+    no namespace
+  - a full name after `cap`, which no kind has
+  - a missing asset revision
+  - a printer that `print` expands to
+
+  A local does not hide a namespace in a type or a unit, so `sub.T` there
+  stays pending. A namespace the writer could add under N to shadow what
+  the name's first word reaches today, a namespace or a definition, is not
+  counted: by that reading nearly every qualified name would be pending,
+  and an invented name could not be told from a missing one.
+
+A model writing N can put off the `(pending)` lines of its own definitions
+until N is complete, and must fix the `(final)` ones. A line naming
+another namespace's definition is that namespace's to fix. The label reads
+one check, and it assumes the writer adds only to N or below.
+
+- **A stale label:** a name that resolves outward today, to a definition
+  of an enclosing namespace, is checked against that definition. A later
+  definition of the same name in N makes such an error stale.
+- **No label:** an unknown type written with no qualifier is E005, which
+  has none.
+- **Known mislabels:** a bare name that a block's `use` binds to a
+  namespace, and a name in the root whose first word is `prelude`, read as
+  `(pending)`, though nothing can supply them: no definition is found for
+  the first, and the tree reader keeps the second's namespace name for the
+  root's file.
 
 For checkable examples, search by code in the [compiler fixtures](../lang/test).
 
@@ -1554,6 +1603,8 @@ the leading `@`.
 | `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips stack, coroutine and emission checks. |
 | `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |
 | `lang apps src` | Scan and fold app constants in the directory and print the app listing. |
+| `lang cursor` | Answer [cursor](#the-cursor) requests on stdin, one line each on stdout. |
+| `lang cursor src` | Cut every definition of the tree at each token's end and middle and each line's end, and print how many cuts were judged wrong. Status 1 when any was. |
 
 A **head** is one line. Omit function bodies and global initializers. Keep
 types and constant values complete. In `show` and `find`, qualify the head’s
@@ -1596,6 +1647,50 @@ variant or namespace, eight namespace levels, 4,096 definitions and free
 comments per file, and parser nesting depth 64. The bounded compiler tables
 define other enforced limits.
 [Source limits](../lang/ast.h) · [Type-checker limits](../lang/check.h)
+
+### The cursor
+
+A model that writes G can be stopped at the first token after which its
+text can no longer parse. `lang cursor` answers that of a text that ends
+where the model is writing, read as root-namespace definitions with no
+tree:
+
+| Answer | Meaning |
+|---|---|
+| `complete` | The text parses as it stands. |
+| `viable` | It does not parse yet, and some continuation of it may. |
+| `final` and the first error | No continuation parses. |
+| `refused` | The text does not fit a unit. The process says so at once, before the text arrives, then reads past it and goes on. |
+
+A request is a line with the text's length in bytes and a newline, then the
+text's bytes. The process answers until stdin ends, so a decoder can ask
+once per token. A line that is not a length and a newline ends the process
+with status 2.
+
+- **The edge** is the first token a continuation can change.
+  - **A token that can grow:** a word, a number, an operator that begins a
+    longer one (`-` of `->`), or what the lexer could not finish that more
+    text may: a string, a number (`0x`), a quote of `` `use` `` or a full
+    name's `@`. When such a token touches the text's end it is the edge,
+    or the number it runs on from is (`12m` can become `12ms`), or the
+    quote while the text is still a prefix of `` `use` ``. Some of these
+    stay errors whatever follows (`0xg`) and read as viable: a miss, never
+    a false refusal.
+  - **Otherwise:** the semicolon that the end of input supplied after the
+    last token (`if c` can go on `then`), or the end of the text.
+  - **Never:** `_`, or a character that begins no token, which more text
+    cannot make valid. A newline the text wrote supplies a semicolon that stays
+    (lang.md 2, "Semicolons").
+- **Final or viable:** the parser notes when it reads the edge or anything
+  after it. The first error is final when it is reported before that,
+  since every token it rests on stays as it is. An error after that can
+  come from a lookahead, `fn f a scene` before its `.`, or a word still
+  being written, `let rec` before `rect`, so it is not final.
+- **The sweep:** `lang cursor src` checks that rule against the tree. No cut
+  of a definition may be final, and each whole definition must be
+  complete. `lang/test.sh` runs it at token ends, token middles and line
+  ends: on `src/` about 544,000 cuts, in under 4 seconds at -O2 on an M5
+  Max.
 
 ### The two hashes
 

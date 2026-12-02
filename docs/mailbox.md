@@ -82,15 +82,15 @@ that reaches zero stays there, since a capability can only be made from a
 capability (`CAP_CLONE`) or at creation, so a close is final.
 
 - **Closed for receivers:** no capability with SEND on F exists. The
-  messages already queued at E are still delivered; then a pull
-  (`MSG_RECV`, section 4) on E with the queue empty returns `SYS_E_CLOSED`
-  and its credits become one `SYS_EVENT_CLOSED` on the CQ, so that a pull
-  pushed with a `WAIT`, whose result nobody reads, ends the `WAIT`; and
-  every cell with credits outstanding on E gets one `SYS_EVENT_CLOSED`
-  event (endpoint = the handle its last pull named, size 8, the payload
-  0) and its credits are cleared. A standing cell gets no event: it never
-  asked for a message, and its `WAIT` goes on waiting for whatever else
-  it holds, which is what the compositor and `tests/wait` do. This is
+  last SEND drop offers the messages queued at E in the same receiver
+  rotation as a send. Any message that nobody can take stays queued.
+  Once the queue drains, every cell with credits outstanding on E gets one
+  `SYS_EVENT_CLOSED` and its credits are cleared. The event names the
+  handle of its last pull and carries an eight-byte zero. A new pull
+  (`MSG_RECV`, section 4) on E returns `SYS_E_CLOSED` and produces the
+  same event, so a pull pushed with a `WAIT` ends the `WAIT` even when
+  nobody reads the result. A standing cell's `WAIT` continues until
+  another event arrives, as in the compositor and `tests/wait`. This is
   lang.md 4's drain-then-None.
 - **Closed for senders:** no capability with RECV on E exists. `MSG_SEND`
   on F returns `SYS_E_CLOSED`, and the messages queued at E at that moment
@@ -231,7 +231,7 @@ sequenceDiagram
   and the message's seq, so a runtime that parks a coroutine on a pending
   send finds it by the seq. The handle is the one the send named while it
   is in the sender's table; once it has left, by a drop, a move or the
-  cell's end, the event names 0 (`sv/cell.c`, `sends_forget`), since a
+  cell's end, the event names 0 (`sv/mailbox.c`, `sends_forget`), since a
   later capability of the table may have its value after the table has
   gone round its generations (cell/sys.h, `SYS_HANDLE`), and the seq alone
   says which send it was. An event already on the CQ when the handle
@@ -240,10 +240,11 @@ sequenceDiagram
   incarnation (section 6) in the message; a sender that has ended, or
   whose slot runs another cell by then, is told nothing. A message `sv`
   itself queues, a boot message, has no sender and never pends.
-- **Neither the endpoint sent on nor its peer, where the message lands,
-  may be among the handles sent**, and the handles must be distinct:
-  `SYS_E_INVALID`. A direction's last RECV parked in its own queue could
-  never be taken, so the direction would never close. The rule does not
+- **Attachment handles must be distinct.** Attaching the handle used to
+  send, or any handle to the peer endpoint where the message lands,
+  returns `SYS_E_INVALID`. A separate transferable handle to the sending
+  endpoint may travel in the message. A direction's last RECV parked in its
+  own queue could never be taken, so the direction would never close. The rule does not
   reach a cycle through two Channels, each direction's last RECV sitting
   in the other's queue: nobody can take either message, the counts stay
   at one for the capabilities in transit, and neither direction closes;
@@ -308,7 +309,10 @@ sequenceDiagram
   after the last one served, a cursor per endpoint. A message nobody can
   take waits in the queue until a taker has room or a credit; a cell that
   frees CQ entries or adds credits takes what it may at its next doorbell,
-  as `deliver` fills a CQ.
+  as delivery fills a CQ. Each message taken advances its endpoint's
+  cursor, including a take on a pull or after freeing CQ entries. If two
+  takers release several entries without ringing, a subsequent send
+  rotates between them for each queued message.
 - **A record for a cell and an endpoint**, `struct receiver` in
   `sv/cap.h`: how many of the cell's slots hold RECV on the endpoint,
   whether the cell is counted there, its credits, and the handle the
@@ -332,15 +336,13 @@ sequenceDiagram
 - **The endpoint lists its receivers' records**, in the order of the
   cells' indices, linked both ways through the records, with their
   count. A slot that enters a table finds its cell's record, or the
-  place of a new one, by a walk of that list. An offer walks it from the
-  first record of a cell above the cursor, to the end and then from the
-  start up to the cursor's cell, each once: the cells that hold RECV on
-  the endpoint, not the cells there are. A delivery may give a cell a
-  capability, to the same endpoint too, and so change the list under the
-  walk: the walk holds no record across a delivery and goes on from the
-  index of the cell it just served, found again in the list, so a cell
-  that comes to hold the endpoint meanwhile is asked if its index is
-  still ahead.
+  place of a new one, by a walk of that list. For each offered message,
+  start just after the cursor and wrap once. Each candidate takes its
+  higher-priority events and older eligible messages first. When it takes
+  the offered message, the next message starts a new turn. A complete
+  pass without a take leaves the message queued. A delivery may add a
+  receiver, so the walk looks up the next record by cell index after
+  each delivery.
 
 ```mermaid
 flowchart LR
@@ -701,22 +703,24 @@ flowchart TB
   counts; a helper decrements an endpoint's counts for a capability's
   rights and returns which directions closed, and `object_create_channel`
   takes the depth.
-- **`sv/cell.c`.** `op_channel_create`, `op_msg_send` (the validation of
+- **`sv/mailbox.c`.** `op_channel_create`, `op_msg_send` (the validation of
   every handle before the move, the array, NOW, position against depth,
-  the pending count, the port's end), `op_msg_recv`,
-  `op_cap_clone`, `op_spawn`, `op_cap_drop` and `cell_finish` (the counts,
-  the close rule, a Cell's drop stopping a cell). `deliver` takes, for
+  the pending count, the port's end) and `op_msg_recv`. Clones, spawns, drops
+  and cell exit in `sv/cell.c` use the same holder and close rules.
+  `mailbox_deliver` takes, for
   the cell, the oldest message among the endpoints it is a taker of with
   room, consumes a credit, records the completion (the message now at
   position depth − 1, or the taken one for depth 0) as a TAKEN note for
   its sender and wakes that cell, and emits a CLOSED for a credited,
-  closed, drained endpoint. `op_msg_send` wakes E's takers in cursor
-  order until the queue is empty or none can take, a walk of E's list
-  (section 4). A cell's TAKEN and
+  closed, drained endpoint. Both `op_msg_send` and the last SEND drop
+  offer E's queue in cursor order until it is empty or none can take
+  (section 4). Draining a closed queue schedules every remaining credited
+  receiver for delivery, including when a later doorbell takes the last
+  message. A cell's TAKEN and
   CLOSED notes wait in a ring of `SYS_SENDS_PENDING_MAX` in `struct cell`,
   bounded by the pending count they come from; the CLOSED of a credited
   receiver needs no note, since the endpoint's state (closed, empty, a
-  credit) is the event until `deliver` emits it. The walk of the cell's
+  credit) is the event until delivery emits it. The walk of the cell's
   records at a doorbell is measured (section 10, and
   docs/measurements/cap-table-growth.md).
 - **The cascade.** A count reaching zero for RECV on E marks E for
@@ -779,7 +783,7 @@ flowchart TB
 
 ## 10) Measurements
 
-AGENTS.md 2.5: the ring's event path and `deliver` are under every
+AGENTS.md 2.5: the ring's event path and mailbox delivery are under every
 cell. Before, three boots each: `./run.sh _build/tests/ping.bin
 _build/tests/pong.bin` (ns per round trip, exits per cell) and `./run.sh
 _build/tests/hello.bin` (sync and batched), with the machine, kernel,
@@ -791,7 +795,7 @@ docs/measurements/lang-b2-mailbox.md:
 |---|---|
 | ping and pong, standing | the 1,000 round trips, both cells standing on the boot Channel |
 | ping and pong, counted | the same with `cell_msg_recv(ep, 1)` pushed before each `cell_wait` in both: the pull costs no exit, which the exit counts show |
-| hello | sync and batched, three boots, against the before numbers: `deliver`'s scan at every doorbell is the path |
+| hello | sync and batched, three boots, against the before numbers: the delivery scan at every doorbell is the path |
 | the clicker | `./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250 _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin`, the transcript word for word and frame 200's hash against the C clicker on the same binary |
 | `tests/spawn` | the time from `SPAWN` to the spawned cell's first line, for the record |
 

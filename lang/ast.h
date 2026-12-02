@@ -20,6 +20,7 @@
 #ifndef LANG_AST_H
 #define LANG_AST_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "lang/lex.h"
 #include "lang/out.h"
@@ -196,10 +197,18 @@ struct unit {
     struct file* files;
     uint32_t     file_count;
     int          has_text; /* files[0] is the text of the command line */
-    struct ns*   nss;
-    uint32_t     ns_count;
-    char*        paths;
-    uint32_t     paths_len;
+    /* A cursor query (cursor_viable, lang/parse.c): the first token that a
+     * continuation of the text can change, as its index plus 1, or 0
+     * outside a query; whether the parser has read that token or one after
+     * it; and whether the first error came before that read, so that no
+     * continuation can undo the error. */
+    uint32_t   cursor_edge;
+    bool       cursor_read;
+    bool       cursor_final;
+    struct ns* nss;
+    uint32_t   ns_count;
+    char*      paths;
+    uint32_t   paths_len;
     /* Logical declarations in this unit. Stored drafts carry their raw identities. */
     uint32_t             asset_count;
     struct asset_binding assets[RESOURCES_MAX];
@@ -236,6 +245,14 @@ struct unit {
  * u->err in the format of lang.md section 5 and returns the error count;
  * after an error inside a definition it resumes at the next one. */
 uint32_t parse(struct unit* u);
+
+/* What a text that ends where a model is writing can still become
+ * (docs/lang.md 6, "The cursor"): definitions of the root namespace that
+ * parse as they stand, a prefix of such definitions, or neither, its first
+ * error before anything a continuation can change. The text becomes the
+ * unit's one file; its errors are said on u->err. */
+enum cursor_verdict { CURSOR_COMPLETE, CURSOR_VIABLE, CURSOR_FINAL, CURSOR_REFUSED };
+enum cursor_verdict cursor_viable(struct unit* u, const char* text, uint32_t len);
 int asset_path(const struct unit* u, const struct node* resource, char out[ASSET_PATH_MAX + 1]);
 int tok_u64(const struct unit* u, uint32_t tok, uint64_t* v);
 /* The tag of the variant node v: its position in an ordinary enum, the

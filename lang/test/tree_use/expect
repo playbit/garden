@@ -159,10 +159,10 @@ $ check app.branch
 E038 app.branch:1 Unused fs
 $ check
 = 1
-E007 app.before:1 Unresolved fs.SIZE
-E007 app.outside:2 Unresolved fs.SIZE
-E007 app.draft:1 Unresolved @lib.fs.absent
-E007 app.draft:2 Unresolved @lib.fs.deep.Missing
+E007 app.before:1 Unresolved fs.SIZE (pending)
+E007 app.outside:2 Unresolved fs.SIZE (pending)
+E007 app.draft:1 Unresolved @lib.fs.absent (final)
+E007 app.draft:2 Unresolved @lib.fs.deep.Missing (final)
 $ fmt calls.bare
 = 0
 fn bare -> int = {
