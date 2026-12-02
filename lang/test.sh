@@ -946,6 +946,15 @@ if "$lang" cursor src > "$OUT/cursor.out" 2>&1; then
 else
   fail cursor "$(tail -5 "$OUT/cursor.out")"
 fi
+# A definition that ends in a quoted word ends past its last token.
+rm -rf "$OUT/cursor-tree"
+mkdir -p "$OUT/cursor-tree"
+printf 'fn f `use` int -> int = `use`\n\nfn g -> int = 1\n' > "$OUT/cursor-tree/a.g"
+if "$lang" cursor "$OUT/cursor-tree" > "$OUT/cursor-tree.out" 2>&1; then
+  passed=$((passed + 1))
+else
+  fail cursor "$(tail -3 "$OUT/cursor-tree.out")"
+fi
 tab=$(printf '\t')
 while IFS="$tab" read -r want text; do
   case "$want" in '' | '#'*) continue ;; esac
@@ -973,7 +982,9 @@ if [ "$got" = "complete refused complete " ]; then
 else
   fail cursor "an oversized text between two: '$got', not 'complete refused complete '"
 fi
-# refused comes before the text is read: a client that miscounts hears it.
+# refused comes before the text is read: with no text after the length, the
+# answer is said and then the process ends, status 2. (That it is flushed at
+# once, while stdin stays open, this does not show.)
 st=0
 got=$(printf '3200000\n' | "$lang" cursor 2> /dev/null) || st=$?
 if [ "$got" = refused ] && [ "$st" = 2 ]; then
