@@ -90,18 +90,22 @@ private func buildCacheKey() throws -> Data {
     }
     let path = profile.appendingPathComponent("build-cache.key").path
     let flags = O_NOFOLLOW | O_CLOEXEC
-    let created = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | flags, 0o600)
-    if created >= 0 {
-        let wrote = PortBridge.writeAll(created, random, random.count) && fsync(created) == 0
-        let closed = close(created) == 0
-        guard wrote && closed else {
-            unlink(path)
-            throw BuildFailure(1, "cannot persist build-cache key")
+    var fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | flags)
+    if fd < 0 && errno == ENOENT {
+        let temp = profile.appendingPathComponent(".build-cache-" + UUID().uuidString).path
+        let writer = Darwin.open(temp, O_WRONLY | O_CREAT | O_EXCL | flags, 0o600)
+        guard writer >= 0 else { throw BuildFailure(1, "cannot create temporary build-cache key") }
+        defer { unlink(temp) }
+        let wrote = PortBridge.writeAll(writer, random, random.count) && fsync(writer) == 0
+        let closed = close(writer) == 0
+        guard wrote && closed else { throw BuildFailure(1, "cannot persist build-cache key") }
+        // Both creators read the winner. A crash before publication leaves
+        // only a private temporary file, never a short key at the final path.
+        guard link(temp, path) == 0 || errno == EEXIST else {
+            throw BuildFailure(1, "cannot publish build-cache key")
         }
-        return Data(random)
+        fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | flags)
     }
-    guard errno == EEXIST else { throw BuildFailure(1, "cannot create build-cache key") }
-    let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | flags)
     guard fd >= 0 else { throw BuildFailure(1, "cannot open build-cache key") }
     defer { close(fd) }
     var st = stat()

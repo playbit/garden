@@ -237,7 +237,8 @@ Collection authenticates edges before marking children as well.
 
 Persistent hits require a trust anchor outside the cached store.
 The trusted runner generates 32 random bytes. For a persistent profile's
-`disk.img`, it keeps them in its own owner-only `build-cache.key`. Incognito,
+`disk.img`, it syncs an owner-only temporary file and links it into place
+as `build-cache.key`. Concurrent first boots read the same complete key. Incognito,
 other disks and profiles exposed by the guest share get a volatile key.
 An unverified boot never receives this port. The host sends eight bytes
 `GRNG2K1\0`, the secret and H, and waits for a one-byte acknowledgement
