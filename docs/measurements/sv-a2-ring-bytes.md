@@ -86,16 +86,18 @@ the share of lines given below.
 ## The host tests
 
 `_build/ringtest` runs its 32 streams of 16,384 bytes twice each in
-0.35 s under ASan and UBSan, and `_build/captest` its four seeds as
+0.36 s under ASan and UBSan, and `_build/captest` its four seeds as
 before, with the same four answers as on main.
 
 Line coverage of the core by the 32 streams, measured with a build of the
 same four files under `-fprofile-instr-generate -fcoverage-mapping`:
-`sv/cell.c` 74.7% of lines and 69.8% of branches, `sv/cap.c` 67.1% and
-60.1%. Of `cell.c`'s 188 functions 18 are not entered: the boot's own
+`sv/cell.c` 73.6% of lines and 68.3% of branches, `sv/cap.c` 67.1% and
+60.1%. Of `cell.c`'s 188 functions 19 are not entered: the boot's own
 loaders and reports, the program catalog's, a device's completion and
-offer, a recount of RAM, and a table too full for a message's
-capabilities. The eviction of stack aliases in `cell_share_fits` is not
+offer, a recount of RAM, a delivery queued behind another, and a table
+too full for a message's capabilities. The figure moves by a point or
+two with any change to how the streams are read, 71.6% to 74.7% over
+this change's revisions. The eviction of stack aliases in `cell_share_fits` is not
 reached either. Nor are four of the places a wake is made, found by an
 independent review with a trap planted at each: the second cell a
 doorbell that ends in a WAIT makes runnable (`wake_if_waiting`), a

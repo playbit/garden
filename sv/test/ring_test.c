@@ -107,7 +107,7 @@ enum {
     CELLS = 4,        /* the slots, all of the table's first chunk that exist */
     STEPS = 4096,     /* a run's most steps */
     GRANTS = 1024,    /* the grants of one task the model records at once */
-    SHARED = 16,      /* the Memory objects a step's other tasks may write */
+    SHARED = 16,      /* the capabilities a step's other tasks may write through */
     SHARE_BLOCKS = 8, /* a slot's share of memory */
     IMAGE = 4096,     /* a binary's bytes */
     SEEDS = 32,       /* the streams a build runs */
@@ -122,10 +122,10 @@ enum {
 struct grant {
     uint64_t va, size;
 };
+/* A capability through which a running task may write a Memory object. */
 struct shared {
-    struct object* o;
-    uint8_t*       host;
-    uint64_t       size;
+    uint32_t cell, slot;
+    uint64_t generation, incarnation;
 };
 
 static struct sv_slot slots[CELLS];
@@ -935,47 +935,64 @@ void space_snapshot(struct cell* c) {
 
 /* ---- The other cells' tasks, which run while sv serves one -------------- */
 
-/* The Memory objects a live cell holds with WRITE: what a task may write
- * at any moment through a mapping, whatever sv is reading there. */
+/* Whether k's task may be running while this step goes on: a cell that
+ * can run and has run, but the one whose exit the step serves, which is
+ * stopped. A cell that waits is stopped in its doorbell, and a paused one
+ * out of its task. */
+static bool runs(const struct cell* k) {
+    if (m.thread != NO_THREAD && (k->index == m.thread || k == sv_cell(m.thread)->lent))
+        return false;
+    return k->state == CELL_RUNNABLE && !k->parked && !k->stopping && !k->paused && k->vm_made
+        && k->exit_count != 0;
+}
+
+/* The slot of h's that a shared entry names, if it still gives h's task a
+ * writable Memory object: NULL once the capability left, was lent, or the
+ * cell is another or no longer runs. */
+static const struct cap* shared_cap(const struct shared* s) {
+    const struct cell* h = sv_cell(s->cell);
+    if (!runs(h) || h->incarnation != s->incarnation || s->slot >= h->caps.top)
+        return NULL;
+    const struct cap* k = &h->caps.slots[s->slot];
+    if (k->generation != s->generation || k->dormant || !(k->rights & SYS_RIGHT_WRITE)
+        || object_at(k->object)->kind != SYS_OBJ_MEMORY)
+        return NULL;
+    return k;
+}
+
+/* The Memory objects a running task holds with WRITE: what it may write
+ * at any moment through a mapping, whatever sv is reading there. Called
+ * with the step's thread set, so that the cell it serves is left out. */
 static void shared_gather(void) {
     m.nshared = 0;
-    for (uint32_t i = 0; i < CELLS && m.nshared < SHARED; i++) {
-        struct cell* c = sv_cell(i);
-        if (!live(c))
-            continue;
-        for (uint32_t s = 1; s < c->caps.top && m.nshared < SHARED; s++) {
-            const struct cap* k = &c->caps.slots[s];
-            if (k->generation == 0 || !(k->rights & SYS_RIGHT_WRITE))
-                continue;
-            struct object* o = object_at(k->object);
-            if (o->kind == SYS_OBJ_MEMORY)
-                m.shared[m.nshared++] = (struct shared){ o, o->host, o->size };
+    for (uint32_t i = 0; i < CELLS; i++) {
+        const struct cell* c = sv_cell(i);
+        for (uint32_t slot = 1; runs(c) && slot < c->caps.top && m.nshared < SHARED; slot++) {
+            const struct cap* k = &c->caps.slots[slot];
+            m.shared[m.nshared] = (struct shared){ i, slot, k->generation, c->incarnation };
+            if (k->generation != 0 && shared_cap(&m.shared[m.nshared]) != NULL)
+                m.nshared++;
         }
     }
 }
 
 /* One write by another task: a bit of such an object, in its first bytes
- * where a binary's words are, if the object is what it was; or a cell that
- * runs releases an event. The cell being served is stopped and writes
- * nothing. */
+ * where a binary's words are, if its holder still has it and still runs;
+ * or a cell that runs releases an event. The cell being served is stopped
+ * and writes nothing. */
 static void other_tasks(void) {
     if (m.writes == 0)
         return;
     m.writes--;
     uint32_t r = rnd();
     if (m.nshared != 0 && (r & 3) != 0) {
-        const struct shared* s = &m.shared[(r >> 2) % m.nshared];
-        if (s->o->kind == SYS_OBJ_MEMORY && s->o->host == s->host && s->o->size == s->size
-            && s->o->writers != 0)
-            s->host[(r >> 8) % 256] ^= (uint8_t)(1u << (r >> 28 & 7));
+        const struct cap* k = shared_cap(&m.shared[(r >> 2) % m.nshared]);
+        if (k != NULL)
+            object_at(k->object)->host[(r >> 8) % 256] ^= (uint8_t)(1u << (r >> 28 & 7));
         return;
     }
     struct cell* k = sv_cell((r >> 2) % CELLS);
-    if (k->index == m.thread || (m.thread != NO_THREAD && k == sv_cell(m.thread)->lent)
-        || k->state != CELL_RUNNABLE || k->parked || k->stopping || k->paused || !k->vm_made
-        || k->exit_count == 0) /* it has not run yet: a start may be writing it */
-        return;
-    if (k->ring->cq_tail != k->cq_head)
+    if (runs(k) && k->ring->cq_tail != k->cq_head)
         k->ring->cq_tail = k->ring->cq_tail + 1;
 }
 
@@ -1250,7 +1267,7 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             const uint64_t all = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
             uint8_t        rights = next();
             s->a = out(sizeof(uint64_t));
-            s->b = b % 19;
+            s->b = b < 96 ? 0 : b % 19u; /* often no buffer: a send waits for its take */
             s->c = (rights & 64) != 0 ? all : (uint64_t)(rights & 63);
             s->d = (rights & 128) != 0 ? all : (uint64_t)(next() & 63);
             break;
@@ -1271,8 +1288,8 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             break;
         case SYS_OP_MSG_RECV:
             s->a = handle(c, SYS_OBJ_CHANNEL);
-            s->b = b >= 232 ? SYS_CQ_ENTRIES + (b & 1u) : 1 + b % 4u;
-            if (b >= 240) {
+            s->b = b >= 216 ? SYS_CQ_ENTRIES + (b & 1u) : 1 + b % 4u;
+            if (b >= 224) { /* counted and without a credit: what is sent to it waits */
                 s->b = 0;
                 s->flags = SYS_RECV_CANCEL;
             }
@@ -1863,9 +1880,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
             } else {
                 host_refuse = b >> 2 == 63 ? 1 + next() % 8u : 0;
                 m.writes = b >> 2 == 62 ? next() % 8u : 0;
+                m.thread = i;
                 if (m.writes != 0)
                     shared_gather();
-                m.thread = i;
                 m.asleep[i] = cell_step(sv_cell(i));
                 m.seen[i] = sv_cell(i)->wake;
                 m.thread = NO_THREAD;
