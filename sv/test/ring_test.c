@@ -2149,6 +2149,19 @@ static bool can_take(const struct inbox* box, uint32_t t) {
     return box->recv[t] && (!box->counted[t] || box->credits[t]);
 }
 
+/* The trace has already dropped RECV on its other direction. Each taker
+ * with a remaining credit and a free slot is now owed just one CLOSED. */
+static void finish_pulls(struct inbox* b) {
+    for (uint32_t t = 0; t < TAKERS; t++) {
+        uint32_t                slot = SENDERS + t;
+        const struct event_log* log = &mail.cq[slot];
+        if (b->recv[t] && b->credits[t] && log->count - log->tail < SYS_CQ_ENTRIES) {
+            expect_event(slot, SYS_EVENT_CLOSED, b->recv[t], 0);
+            b->credits[t] = 0;
+        }
+    }
+}
+
 /* The globally oldest eligible letter, regardless of the endpoint that
  * prompted delivery. A take completes the send previously at position
  * depth, which for a rendezvous is the taken letter itself. */
@@ -2182,6 +2195,8 @@ static void take_mail(uint32_t t, uint32_t offered) {
         if (b->count > b->depth)
             complete_send(best, b->queue[b->depth], SYS_EVENT_TAKEN);
         memmove(b->queue, b->queue + 1, --b->count * sizeof b->queue[0]);
+        if (!b->count && !b->send[0] && !b->send[1])
+            finish_pulls(b);
         if (best == offered && b->count)
             break;
     }
@@ -2333,10 +2348,12 @@ static void close_send(uint32_t d, uint32_t from) {
     for (uint32_t i = posted(log); i < log->count; i++)
         if (log->events[i].handle == handle)
             log->events[i].handle = 0;
-    if (!b->send[1 - from])
-        for (uint32_t t = 0; t < TAKERS; t++)
-            if (b->credits[t])
-                take_mail(t, DIRECTIONS);
+    if (!b->send[1 - from]) {
+        if (b->count)
+            offer_mail(d);
+        else
+            finish_pulls(b);
+    }
     check_mail();
 }
 
@@ -2359,6 +2376,46 @@ static void credit_both_before_close(uint32_t d) {
     pull_mail(d, 0, 1);
     const struct inbox* b = &mail.inbox[d];
     CHECK(b->count == 0 && b->credits[0] == 1 && b->credits[1] == 1);
+}
+
+/* Fill one CQ from the backlog, the other with fresh sends. Each taker
+ * expects one MESSAGE and one CLOSED. With room on both CQs the last drop
+ * posts all four events. With only one slot the other letter stays queued. */
+static void close_with_two_queued(uint32_t d, uint32_t first, bool delayed) {
+    struct inbox* b = &mail.inbox[d];
+    CHECK(b->count == SYS_CHANNEL_DEPTH && !b->credits[0] && !b->credits[1]);
+    for (uint32_t t = 0; t < TAKERS; t++)
+        read_mail(SENDERS + t, SYS_CQ_ENTRIES);
+    pull_mail(d, first, SYS_CQ_ENTRIES);
+    pull_mail(d, 1 - first, SYS_CQ_ENTRIES);
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++)
+        send_mail(d, i % SENDERS, false);
+    for (uint32_t t = 0; t < TAKERS; t++) {
+        const struct event_log* log = &mail.cq[SENDERS + t];
+        CHECK(posted(log) - log->tail == SYS_CQ_ENTRIES);
+        pull_mail(d, t, 2);
+    }
+    send_mail(d, 0, false);
+    send_mail(d, 1, false);
+    CHECK(b->count == 2 && b->next_taker == first);
+    for (uint32_t t = 0; t < TAKERS; t++) {
+        release_mail(SENDERS + t, delayed ? (uint32_t)(t == first) : 2);
+        check_mail();
+    }
+    close_send(d, 0);
+    close_send(d, 1);
+    if (delayed) {
+        CHECK(b->count == 1);
+        release_mail(SENDERS + first, 1);
+        check_mail();
+        read_mail(SENDERS + 1 - first, 2); /* the last take also wakes the first taker for CLOSED */
+    }
+    for (uint32_t i = 0; i < TAKERS; i++) {
+        struct cell*            c = sv_cell(SENDERS + (first + i) % TAKERS);
+        const struct sys_event* msg = mail_event(c, c->cq_head - 2);
+        CHECK(msg->kind == SYS_EVENT_MESSAGE && msg->seq == mail.sent[mail.last - 1 + i].seq);
+        CHECK(mail_event(c, c->cq_head - 1)->kind == SYS_EVENT_CLOSED);
+    }
 }
 
 /* On a bidirectional channel, a pending send's TAKEN and a peer's reply
@@ -2510,10 +2567,14 @@ static void mailbox_trace(void) {
     close_recv(discard, 0);
     close_recv(discard, 1);
     send_mail(discard, discard, false);
-    if (how & 64)
-        credit_both_before_close(drain);
-    close_send(drain, 0);
-    close_send(drain, 1);
+    if (how & 32) {
+        close_with_two_queued(drain, (how >> 4) & 1u, (how & 8) != 0);
+    } else {
+        if (how & 64)
+            credit_both_before_close(drain);
+        close_send(drain, 0);
+        close_send(drain, 1);
+    }
     if (how & 128) { /* the queued letters survive their sender and the reuse of its slot */
         mail_op(drain, (struct sys_slot){ .op = SYS_OP_EXIT });
         mail.sender_ended[drain] = true;

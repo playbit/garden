@@ -296,30 +296,6 @@ int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to) {
 
 static void deliver_and_wake(struct cell* k);
 
-/* The endpoint peer is closed for receivers: what is queued there is still
- * delivered, and a cell with credits there hears CLOSED once there is
- * nothing to take (deliver_message), each such cell in the order of the
- * indices. A delivery may give a cell a capability, and so change the
- * list: no record is held across one, and the walk goes on by the index
- * of the cell just served, found again in the list. */
-static void closed_tell(struct object* peer) {
-    struct receiver* r = peer->recv_first;
-    /* Bound: every turn's record is of a cell above the last turn's, so
-     * the turns are at most the cells, asserted. */
-    for (uint32_t turns = 0; r != NULL; turns++) {
-        if (turns == sv_cell_count) {
-            sv_die("bug: an endpoint's list went on past the cells there are");
-        }
-        if (r->recv_held == 0 || !r->counted || r->credit == 0) {
-            r = r->next; /* nothing ran: the list is as it was */
-            continue;
-        }
-        uint32_t cell = r->cell;
-        deliver_and_wake(sv_cell(cell));
-        r = endpoint_receiver_from(peer, (uint64_t)cell + 1);
-    }
-}
-
 /* The endpoints whose queues are to be discarded (docs/mailbox.md 2): a
  * worklist, not recursion, since releasing a queued message's capabilities
  * may close other directions. An endpoint is listed once. */
@@ -353,7 +329,7 @@ static void cap_release(uint32_t object, uint32_t rights) {
     }
     uint32_t closed = object_release(object, rights);
     if ((closed & ENDPOINT_NO_SENDERS) != 0) {
-        closed_tell(object_at(o->peer));
+        cell_offer(o->peer);
     }
     if ((closed & ENDPOINT_NO_RECEIVERS) != 0 && !o->discarded) {
         o->discarded = 1; /* closed for senders: nobody can ever take its queue */
@@ -653,6 +629,23 @@ void cell_device_complete(struct queue* q, uint32_t kind) {
     note_push(m, kind); /* queue_pop leaves the message bytes until the next push */
 }
 
+static void deliver_later(struct cell* c);
+
+/* The queue is empty. If its last sender is gone, every outstanding pull
+ * is owed CLOSED. Schedule all of them before delivery resumes, so the
+ * receiver list stays stable throughout this walk. */
+static void tell_if_closed(const struct object* o) {
+    if (object_at(o->peer)->senders != 0)
+        return;
+    uint32_t n = 0;
+    for (const struct receiver* r = o->recv_first; r != NULL; r = r->next) {
+        if (n++ == sv_cell_count)
+            sv_die("bug: an endpoint lists more receivers than cells");
+        if (r->recv_held && r->counted && r->credit)
+            deliver_later(sv_cell(r->cell));
+    }
+}
+
 /* The oldest message at endpoint e leaves its queue into a taker, and the
  * send it completes is told (docs/mailbox.md 3): with depth 0 the taken
  * message's, else the one now entering the buffer, which the take moved
@@ -679,6 +672,8 @@ static void queue_take(uint32_t e, uint32_t taker_index) {
         }
     }
     sv_queue_left(e);
+    if (!q->count)
+        tell_if_closed(o); /* the last queued message can be taken after the last SEND drop */
 }
 
 /* The next event's page on c's CQ, and a header into it. */
@@ -911,8 +906,6 @@ static int deliver_message(struct cell* c, struct sys_event* e) {
     return 1;
 }
 
-static void deliver_later(struct cell* c);
-
 /* Appends the cell's events to its CQ while it has room (cell/sys.h,
  * "Protocol"): its own, then the notes it is owed, then messages, oldest
  * first, or a CLOSED for an endpoint it pulls from. The cell may be
@@ -1030,6 +1023,10 @@ static bool offer_cells(struct object* o, struct queue* q, uint64_t lo, uint32_t
 static void offer(uint32_t e) {
     struct object* o = object_at(e);
     struct queue*  q = object_queue(e);
+    if (!q->count) {
+        tell_if_closed(o); /* a last SEND drop with no messages to offer */
+        return;
+    }
     for (uint32_t n = 0; q->count; n++) {
         if (n > SYS_CHANNEL_DEPTH + sv_cell_count)
             sv_die("bug: more messages offered than queued and owed");

@@ -464,9 +464,9 @@ uint64_t cell_input_dropped(const struct cell* c);
 /* Messages were queued at an endpoint c holds (docs/m6.md 2, the port's):
  * onto its CQ while it has room, and c woken if it waits. Under the lock. */
 void cell_deliver(struct cell* c);
-/* Messages were queued at an endpoint: to its takers, the one after the
- * last served first (docs/mailbox.md 4), each woken if it waits. Under
- * the lock. */
+/* Offer queued messages in receiver rotation, including on the last SEND
+ * drop. A drained, closed endpoint wakes credited takers for CLOSED. Under
+ * the lock (docs/mailbox.md 2, 4). */
 void cell_offer(uint32_t endpoint);
 
 /* Complete the oldest pending send on a device channel. */

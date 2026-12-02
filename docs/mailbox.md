@@ -82,15 +82,15 @@ that reaches zero stays there, since a capability can only be made from a
 capability (`CAP_CLONE`) or at creation, so a close is final.
 
 - **Closed for receivers:** no capability with SEND on F exists. The
-  messages already queued at E are still delivered; then a pull
-  (`MSG_RECV`, section 4) on E with the queue empty returns `SYS_E_CLOSED`
-  and its credits become one `SYS_EVENT_CLOSED` on the CQ, so that a pull
-  pushed with a `WAIT`, whose result nobody reads, ends the `WAIT`; and
-  every cell with credits outstanding on E gets one `SYS_EVENT_CLOSED`
-  event (endpoint = the handle its last pull named, size 8, the payload
-  0) and its credits are cleared. A standing cell gets no event: it never
-  asked for a message, and its `WAIT` goes on waiting for whatever else
-  it holds, which is what the compositor and `tests/wait` do. This is
+  last SEND drop offers the messages queued at E in the same receiver
+  rotation as a send. Any message that nobody can take stays queued.
+  Once the queue drains, every cell with credits outstanding on E gets one
+  `SYS_EVENT_CLOSED` and its credits are cleared. The event names the
+  handle of its last pull and carries an eight-byte zero. A new pull
+  (`MSG_RECV`, section 4) on E returns `SYS_E_CLOSED` and produces the
+  same event, so a pull pushed with a `WAIT` ends the `WAIT` even when
+  nobody reads the result. A standing cell's `WAIT` continues until
+  another event arrives, as in the compositor and `tests/wait`. This is
   lang.md 4's drain-then-None.
 - **Closed for senders:** no capability with RECV on E exists. `MSG_SEND`
   on F returns `SYS_E_CLOSED`, and the messages queued at E at that moment
@@ -712,9 +712,11 @@ flowchart TB
   room, consumes a credit, records the completion (the message now at
   position depth − 1, or the taken one for depth 0) as a TAKEN note for
   its sender and wakes that cell, and emits a CLOSED for a credited,
-  closed, drained endpoint. `op_msg_send` wakes E's takers in cursor
-  order until the queue is empty or none can take, a walk of E's list
-  (section 4). A cell's TAKEN and
+  closed, drained endpoint. Both `op_msg_send` and the last SEND drop
+  offer E's queue in cursor order until it is empty or none can take
+  (section 4). Draining a closed queue schedules every remaining credited
+  receiver for delivery, including when a later doorbell takes the last
+  message. A cell's TAKEN and
   CLOSED notes wait in a ring of `SYS_SENDS_PENDING_MAX` in `struct cell`,
   bounded by the pending count they come from; the CLOSED of a credited
   receiver needs no note, since the endpoint's state (closed, empty, a
