@@ -22,13 +22,14 @@ SHA-512, Ed25519 signing and `randombytes`.
 | Mac runner, or `sv`'s Linux side on hardware | The device secret | Items |
 | `sv` | Every cell's memory. It copies the device secret's bytes to the vault's Channel and parses none. | A decision about items |
 | Init | Which cell gets which compartment | Keys |
+| Home | The control Channel, and an account key or password while the person types it | Items, the instance key |
 | `sys.vault` | The instance key, compartment keys and the secrets of key items | A network Channel, an access list |
 | A client cell | Its compartment Channel and the data items it reads | The instance key, another compartment, a key item's secret |
 
 ```mermaid
 flowchart LR
     U["Unlock source · Mac runner or sv on hardware"] -->|device secret| V["sys.vault"]
-    H["Home"] -->|optional password| V
+    H["Home"] -->|account key, reset, optional password| V
     I["init"] -->|client end and data label| V
     I -->|compartment Channel| A["sys.ap"]
     I -->|compartment Channel| C["Another cell"]
@@ -46,8 +47,9 @@ flowchart LR
 ```
 
 `sv`, init, the kernel and the host stay in the trust set, as they are for
-everything. Steps 1 and 3 change cell authority, and step 1 adds a console
-port to `sv`. Flag both for review.
+everything. Steps 1 and 3 change cell authority. Step 1 also adds a console
+port to `sv` and raises the boot line's binary limit in the shared ABI.
+Flag each for review.
 
 ## Keys
 
@@ -122,36 +124,65 @@ item has one use, fixed when it is kept.
 | `keep name secret use` | Key item | Stored for `sign` or for `derive` |
 | `sign name message` | Key item kept for `sign` | An Ed25519 signature |
 | `derive name context` | Key item kept for `derive` | HMAC-SHA256 of the context |
-| `move from to` | Either | `to` replaced by `from` in one commit |
+| `expand from salt info to use` | Key item kept for `derive` | A new key item `to`, for `use`, holding HKDF-SHA256 of `from` |
 | `forget name` | Either | Removed |
+
+Each operation is one commit. A cell that must change several items
+together writes the new ones under new names and then puts the one data
+item that names them.
+
+Home holds a control Channel that selects no compartment. It has two
+operations until step 4 adds the password's.
+
+| Control operation | Result |
+| --- | --- |
+| `deposit name secret` | A `derive` key item in the account's compartment. It replaces nothing. |
+| `reset` | A new instance key and an empty vault |
 
 Every request and reply is a fixed-layout message with fixed limits on
 name, value and message length and on a compartment's items and bytes.
 Choose the limits with the first client and record them with the format.
-A locked vault answers every request with Locked. For large data a cell
-derives a key and seals in its own store. Encrypting whole spaces in `sv`
-waits for a caller that needs it, since the plaintext would sit in the
-cell's memory either way.
+A locked vault answers every request but `reset` with Locked. For large
+data a cell derives a key and seals in its own store. Encrypting whole
+spaces in `sv` waits for a caller that needs it, since the plaintext would
+sit in the cell's memory either way.
+[HKDF](https://www.rfc-editor.org/rfc/rfc5869.html)
 
 ## 1. Serve one compartment and move the account key
 
-Add `sys.vault`, the client library `std.vault` and a `vault=` role. Init
-starts the vault before the AP cell and gives the AP cell its compartment
-Channel. Give the device secret a console port of its own, bound to the
-vault's Channel. The profile port then carries the relay's address, name
-and trust anchor and no key. Headless enrollment sends the fields Home
-sends, on the profile port, and takes the same path.
+Add `sys.vault`, the client library `std.vault` and a `vault=` role. The AP
+desktop with the clipboard already fills the boot line's eight binaries, so
+raise `SYS_BOOT_BINARIES_MAX` and give the vault a root slot. Init starts
+the vault before the AP cell. It gives the AP cell its compartment Channel
+and Home the control Channel, and names the AP cell's compartment as the
+account's in the vault's boot message. Give the device secret a console
+port of its own, bound to the vault's Channel. The profile port then
+carries the relay's address, name and trust anchor and no key. Headless
+enrollment sends the account key on the vault's port and its other fields
+on the profile port, and takes the same path.
 [Console ports](../sv/port.h) · [Roles](../apps/init.c) ·
-[Profile record](../host/macos/profile.mjs)
+[Boot line limit](../cell/sys.h) · [Profile record](../host/macos/profile.mjs)
 
-`sys.ap` keeps the typed account key as a `derive` item and the Ed25519
-seed it yields as a `sign` item, under pending names, and zeroes its copy.
-The vault signs the login proof. Confirmation moves the pending items into
-place. Cancel and a refused proof forget them. The account ID, display
-label and email become one data item. `sys.ap` loses its `credential` root,
+The account key never reaches `sys.ap`. A cell's event queue and frames
+keep a message's bytes after the cell has read them, so a copy the AP cell
+zeroed would not be its only one. Home deposits the key the person typed
+with the vault, under a name the attempt fixes, and sends the AP cell the
+email and the attempt. The AP cell has the vault expand the deposited key
+into the Ed25519 seed, a `sign` item, and the vault signs the login proof.
+
+The account ID, display label and email become one data item, which also
+names the attempt whose two keys are in use. Confirmation is therefore one
+`put`. The AP cell then forgets the pair it replaced, and at each start it
+forgets any pair the data item does not name. Cancel and a refused proof
+forget the attempt's pair. `sys.ap` loses its `credential` root,
 `decryptcredential`, `save`, the seed and unlock fields of its profile and
 its use of `std.ap.sign`. The blob login proof and the ticket scope go
 through `sign` and `derive`.
+
+When the device secret does not open the vault, it stays locked and Home
+opens signed out. Home asks the person before it resets the vault, and a
+sign-in can follow. Until a reset the right device secret still opens the
+earlier items.
 
 An instance signed in before this step signs in again. Nothing reads or
 converts the old record, and its description leaves the stored-data
@@ -165,17 +196,18 @@ sequenceDiagram
     participant AP as sys.ap
     participant Vault as sys.vault
     participant Relay as Garden relay
-    Home->>AP: Email, account key, attempt
-    AP->>Vault: keep pending sign and derive items
+    Home->>Vault: deposit the account key for this attempt
+    Home->>AP: Email, attempt
+    AP->>Vault: expand the deposited key into a sign item
     AP->>Relay: SignIn
     Relay-->>AP: Fresh challenge
-    AP->>Vault: sign pending, transcript
+    AP->>Vault: sign, transcript
     Vault-->>AP: Signature
     AP->>Relay: Signed proof
     Relay-->>AP: SignedIn
     AP-->>Home: Offer for this attempt
     Home->>AP: Confirm current attempt
-    AP->>Vault: move pending into place
+    AP->>Vault: put the identity item naming this attempt
     AP-->>Home: Display identity
 ```
 
@@ -183,14 +215,16 @@ sequenceDiagram
 two-account AP transfer on both QUIC providers. The fixture account key
 and email appear nowhere in the disk image. The `sys.ap` binary links no
 signing code. Where the inspector can read a cell's memory, the AP cell's
-holds no account key after the proof. A `get` of a key item's name returns
-absent, and a stored row whose kind byte is flipped fails to open. Cancel
-and a refused sign-in leave the earlier credential in use. With a wrong
-device secret the vault stays locked, Home opens signed out and a confirmed
-sign-in replaces the unreadable items. Cut power on either side of the
-move and find the old credential or the new one. End the vault cell while
-the AP cell runs and lose no item. Record the signing round trip beside
-today's in-cell signature.
+holds neither the fixture's account key nor its signing seed during a
+sign-in or after it. A `get` of a key item's name returns absent, and a
+stored row whose kind byte is flipped fails to open. A deposit onto a name
+in use is refused. Cancel and a refused sign-in leave the earlier
+credential in use. With a wrong device secret the vault stays locked and
+Home opens signed out. Boot again with the right secret and find the
+earlier credential. Reset from Home and sign in. Cut power on either side
+of the confirming `put` and find the old credential or the new one, whole.
+End the vault cell while the AP cell runs and lose no item. Record the
+signing round trip beside today's in-cell signature.
 [AP fixture](../tools/sharing/test-ap.py) · [Guest AP client](../ap/guest.md)
 
 ## 2. Keep the Mac's device secret in the Keychain
@@ -198,7 +232,7 @@ today's in-cell signature.
 Garden.app creates the device secret as a Keychain item that stays on this
 Mac and that only the app's signing identity reads. Nothing imports an
 existing `~/.garden/account.unlock`. A profile made before this step opens
-signed out, and its next sign-in starts a new vault. Development instances
+locked, and a reset from Home starts a new vault. Development instances
 keep their file.
 [Runner's unlock key](../host/macos/account.swift) · [Runner](vzrun.md)
 
@@ -224,9 +258,10 @@ client frees its place for the next.
 
 Add Argon2id and BLAKE2b in G with the RFC 9106 vectors. Measure the hash
 on a Pi 5 and record the chosen cost in the slot. Home sets, changes and
-removes the password over a Channel only it holds, and asks for it at
-boot when a password slot exists. Until then the vault is locked and Home
-is signed out. The vault delays repeated wrong attempts.
+removes the password over its control Channel, and asks for it at boot
+when a password slot exists. Until then the vault is locked and Home is
+signed out. The vault delays repeated wrong attempts. A person who has
+forgotten the password resets the vault.
 
 The hashed password wraps the instance key, so a change rewrites one slot
 and keeps the key. An old password therefore still opens an earlier copy
@@ -261,16 +296,18 @@ gain that mark in this step. A local item is sealed under the instance key
 and stays in the vault's local root. A marked item is sealed under the
 account tier key and stored as a ciphertext row in a tree store, which the
 replicator carries without a key. With no account signed in, the vault
-refuses the mark. Sign-out drops the tier key and removes the synced rows
-from this instance. Rows merge as other tree stores do, the last writer
-winning by row.
+refuses the mark. Rows merge as other tree stores do, the last writer
+winning by row. Sign-out drops the tier key and discards this instance's
+replica of that store whole. It deletes no row, since a deletion is a
+tombstone the replicator would carry to every instance.
 
 The account tier key is derived from the account key, so every signed-in
 instance computes the same key without a message. The relay holds a public
-verifier and cannot. The account key is therefore always local: init
-names its item in the vault's boot message and the vault refuses the mark
-on it. The derivation is one `derive` cannot compute, so the AP cell, which
-holds the account key as a `derive` item, cannot ask for the tier key.
+verifier and cannot. The account's compartment is therefore always local,
+and the vault refuses the mark there. The AP cell names the account key in
+use when a sign-in is confirmed and at each start, and only a key Home
+deposited qualifies. The derivation uses a salt the vault refuses from a
+client, so neither `derive` nor `expand` reaches the tier key.
 
 The account key is the only factor. Signing in on a new instance opens the
 account's items, and so does a stolen account key. This step therefore
@@ -290,14 +327,16 @@ item. That is debt, and a wrapped random tier key is the cure.
 **Accept** two instances signed in to one account. An item put with the
 mark on one is read on the other after sync, and a key item kept with it
 on one signs on the other. An item without the mark never leaves its
-instance. The vault refuses the mark on the account key, and on any item
-while signed out. A `derive` of the tier key's label on the account key
-gives a key that opens no synced row. Nothing the account authority stores
-for the account opens one. The relay and the link between the instances
-carry no plaintext, name or key. A third instance signed in to another
-account receives rows it cannot open. Edit one item on both instances
-offline and find the same value on both after sync. After sign-out an
-instance holds no synced row and cannot open a saved copy of one.
+instance. The vault refuses the mark in the account's compartment, and in
+any compartment while signed out. An `expand` with the tier's salt is
+refused, and a `derive` over it gives a key that opens no synced row. Sign
+out on one instance and read every synced item on the other. Nothing the
+account authority stores for the account opens a synced row. The relay and
+the link between the instances carry no plaintext, name or key. A third
+instance signed in to another account receives rows it cannot open. Edit
+one item on both instances offline and find the same value on both after
+sync. After sign-out an instance holds no synced row and cannot open a
+saved copy of one.
 
 ## After the account tier
 
@@ -319,6 +358,9 @@ instance holds no synced row and cannot open a saved copy of one.
 - The vault cell's memory while it runs, which holds the instance key.
 - A client that is compromised while it runs. It can use its key items and
   read its data items for as long as it runs. It cannot take a key away.
+- A secret while it is typed. Home and the input path see the account key
+  and the password, and a copy can stay in Home's memory until it is
+  written over.
 - An old copy of a row or of the whole disk written back. Nothing counts
   generations outside the disk.
 - Hardware without a password, until a device secret exists (step 4).
