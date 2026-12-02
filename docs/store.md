@@ -1088,9 +1088,9 @@ of entry, told apart by the key's first byte:
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
 
 The `i` is the letter of a binary's earlier name, image; the byte is
-stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. Pins are written
-only by a person's or an agent's PIN and deleted by UNPIN; a start pins
-nothing. A store holds 64 pins at most: init refuses a 65th, and a store
+stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. PIN sets a named pin. A successful START sets
+`app/<label>` to the requested code or byte hash. UNPIN removes either kind.
+A cell exiting leaves its label pin in place. A store holds 64 pins at most: init refuses a 65th, and a store
 with more is not one init wrote, which init's collection and listing
 refuse. A pin may name a hash the cache does not hold. The entry:
 
@@ -1106,11 +1106,11 @@ copies out of an entry to start a cell and refuses the start, deleting
 the entry, when they are not the key's binary, and a push of the binary
 replaces an entry under its hash unless the entry holds those bytes. An
 entry whose version, flags or size is not as the table says is not one
-of this version: init does not list or start it, and a collection
-deletes it whatever names its hash, with every entry no pin names, no
-running cell was started from and no slot of the boot space (below)
-names, the newest build of an app that has exited included; a load
-pushes it again. The 65-byte compiled key selects this layout. Offsets are bytes.
+of this version. Init skips it when listing and refuses to start it.
+Collection deletes malformed rows and follows the roots and edges below
+for valid rows. After an app exits, its last successful start is still reachable
+through its label pin until the pin changes or is removed.
+The 65-byte compiled key selects this layout. Offsets are bytes.
 
 | Offset | Bytes | Value |
 |---:|---:|---|
@@ -1316,10 +1316,18 @@ variant (docs/lang.md 3, "What the emitter settled"). `lib/schema.c`
 lays it out, and the compiler holds that layout to C's by a static
 assertion per type and field of every root.
 
-## A persistent root's object
+## The vault's root
 
-The Garden AP client keeps its encrypted profile credential in a local object root.
-The [AP credential record](../ap/guest.md#account-custody-and-vault-direction) specifies its bytes and unlock procedure.
+The vault's cell keeps one fixed-size root, `kept`, in its own table: a
+version, four slots that hold the instance key wrapped, and 64 sealed
+rows. Its record is 72,520 bytes. The offsets of its fields, the labels
+of its key derivations and both AES-256-GCM sealings are
+[the vault's](vault.md#the-stored-root), and are part of this contract.
+A root whose version this vault does not know stays locked until the
+person resets it. The Garden AP client keeps no root: its identity is a
+row here.
+
+## A persistent root's object
 
 A root whose type is not fixed-size is a space of its own
 (docs/lang_plan.md A8b), whose id its entry holds. The space is this
@@ -1792,7 +1800,7 @@ digits: `compositor=`, `gateway=`, `replicator=`, `source=`, `gpu=`,
 hashes are 435 bytes. An AP desktop additionally names `quic=` and
 `gardenap=` together, with `source=` present. The QUIC provider occupies the
 replicator slot and Garden AP takes slot 6. The optional `clipboard=`
-role names the session clipboard service in slot 7. Its offers live in RAM. Optional `fs=` and `fsclient=` roles take free slots after the fixed roles. A root with `fsclient=` also names `fs=`. A root can omit both.
+role names the session clipboard service in slot 7. Its offers live in RAM. A root that names `gardenap=` also names `vault=`, the [vault](vault.md), in slot 8, and no other root does. `vault=` came with no new version, and unlike `gpu=` it is required: this init refuses an AP line from before it, one with `gardenap=` and no `vault=`. Such a root still boots with its own init. While it sits in a slot, this init cannot read that slot whole, so the cache's collection deletes nothing and a push into a full cache is refused, until an activation replaces it. Optional `fs=` and `fsclient=` roles take free slots after the fixed roles. A root with `fsclient=` also names `fs=`. A root can omit both.
 A root may use either the AP profile port or the replicator peer port. Earlier roots keep their slot
 numbers and hashes. The binaries the line names live in the binary cache, above, whose
 collection keeps every hash a slot names, and deletes nothing when it

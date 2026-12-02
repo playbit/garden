@@ -86,12 +86,13 @@ struct cell {
     struct launch launch; /* the exact binary and label for a desktop restart */
     uint8_t       used;
     uint8_t       live;        /* wired, and its EXITED not heard yet */
+    uint8_t       replacing;   /* the gateway's start requested this incarnation's stop */
     uint8_t       client;      /* the compositor knows it: it hears GONE */
     uint8_t       gpu_client;  /* the GPU's cell hears its GONE (docs/m7.md 4) */
     uint8_t       from;        /* 1 + the binary object it was started from, or 0 */
     uint32_t      index;       /* the key */
-    uint32_t      incarnation; /* of the live cell */
-    uint32_t      latest;      /* of the latest cell init started there, live or pending */
+    uint64_t      incarnation; /* full CELL_START result for incarnation-bound stops */
+    uint64_t      latest;      /* of the latest cell init started there, live or pending */
 };
 _Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every binary of the line");
 
@@ -125,17 +126,21 @@ static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its
 static int64_t       home_account;                        /* Private Channel to the AP client. */
 static int64_t       quic = NONE, quic_client = NONE;
 static int           ap_client;
-static int64_t       ap_source;          /* local end of the codec channel for a Garden AP client */
-static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) */
-static int64_t       home_cell = NONE;   /* the home, home=: the compositor's client that is on */
-                                         /* screen when nothing else is (start_home) */
-static int64_t source_end;               /* the gateway's end of the source cell's Channel */
+/* The vault (docs/vault.md): its cell, the unlock source's Channel from sv,
+ * init's end of its boot Channel, on which every later grant goes, and the
+ * ends of the Channels it serves, each until it is sent to its holder. */
+static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault;
+static int64_t ap_source;          /* local end of the codec channel for a Garden AP client */
+static int64_t source_cell = NONE; /* the source cell (docs/source.md 6) */
+static int64_t home_cell = NONE;   /* the home, home=: the compositor's client that is on */
+                                   /* screen when nothing else is (start_home) */
+static int64_t source_end;         /* the gateway's end of the source cell's Channel */
 static int64_t gateway_home; /* gateway's end, delivered after all desktop clients have started */
 static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
                              /* sent (start_gateway, start_home) */
 #define ROLES                                                                                      \
-    11 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
-          clipboard */
+    12 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
+          clipboard, vault */
 static int64_t to_display, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
@@ -152,7 +157,8 @@ static struct cell cells[INIT_CELLS_MAX];
  * each replacement starts. An unrelated incarnation can reuse any old slot. */
 struct restart {
     struct launch launch;
-    uint32_t      index, incarnation;
+    uint32_t      index;
+    uint64_t      incarnation;
     int           waiting, home;
 };
 static struct restart desktop[INIT_CELLS_MAX];
@@ -188,10 +194,11 @@ static const char* display_name;
 struct pending {
     int      used;
     uint32_t slot;
-    uint32_t incarnation; /* its own cell's */
-    uint32_t waits;       /* the incarnation whose EXITED it waits for */
+    uint64_t incarnation; /* its own cell's */
+    uint64_t waits;       /* the incarnation whose EXITED it waits for */
     uint32_t flags;
-    uint32_t object; /* 1 + the binary object it was started from (below) */
+    uint32_t object;            /* 1 + the binary object it was started from (below) */
+    uint8_t  hash[SHA256_SIZE]; /* the requested identity to pin after wiring */
     uint64_t ram_share;
     int64_t  e0; /* the compositor's end of a client's Channel, or 0 */
     int64_t  o1; /* the replicator's end of an owner's Channel, or 0 */
@@ -267,7 +274,7 @@ static int cell_room(void) {
 
 /* A record for the cell of incarnation inc that sv just started under
  * index k, where init has none: NULL with the table full. */
-static struct cell* cell_add(int64_t k, uint32_t inc) {
+static struct cell* cell_add(int64_t k, uint64_t inc) {
     if (k < 0 || k > UINT32_MAX || cell_of(k) != NULL) {
         fail("bug: a record for an index that is none, or that has one");
     }
@@ -291,11 +298,18 @@ static struct cell* cell_add(int64_t k, uint32_t inc) {
  * language holds as a wchan and an rchan, and the end itself is dropped
  * once they went. */
 static int64_t tell(
-    int64_t endpoint, uint32_t kind, int64_t cell, uint32_t flags, const char* path, int64_t cap) {
+    int64_t     endpoint,
+    uint32_t    kind,
+    int64_t     cell,
+    uint32_t    flags,
+    const char* path,
+    int64_t     cap,
+    uint64_t    inc) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = kind;
     m.cell = (uint32_t)cell;
+    m.code = (int64_t)inc;
     m.flags = flags;
     if (path != NULL) {
         memcpy(m.path, path, length(path, sizeof m.path - 1));
@@ -341,7 +355,7 @@ static int64_t tell(
 
 static void tell_or_fail(
     int64_t endpoint, uint32_t kind, int64_t cell, uint32_t flags, const char* path, int64_t cap) {
-    if (tell(endpoint, kind, cell, flags, path, cap) < 0) {
+    if (tell(endpoint, kind, cell, flags, path, cap, 0) < 0) {
         fail("a boot message to a cell init wires");
     }
 }
@@ -410,6 +424,18 @@ static int64_t boot_channel(int64_t* child) {
 static void lifecycle(const struct sys_event* e);
 static int  target_request(const struct sys_event*, uint32_t, int);
 static int  request(const struct sys_event* e, uint32_t index, int allow_start);
+
+/* Only init's starts participate. Spawned cells can have the same printable
+ * name and a different table of their own. START validates and pads name. */
+static struct cell* live_label(const char* name) {
+    for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+        if (cells[i].live && !memcmp(cells[i].launch.name, name, SYS_BOOT_PATH_MAX))
+            return &cells[i];
+    }
+    return NULL;
+}
+
+static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]);
 
 /* Each reply endpoint belongs to this one launch. A timeout or service
  * restart cannot deliver stale bytes to a later start. */
@@ -583,16 +609,17 @@ static void catalog_assets(uint32_t entries) {
  * on success, its slot's share of RAM ram_share bytes or 0 for the
  * default: the index and *inc the cell's incarnation, or sv's error. */
 static int64_t cell_start(
-    uint64_t    slot,
-    uint32_t    flags,
-    int64_t     mem,
-    uint64_t    size,
-    const char* name,
-    int64_t     boot,
-    int64_t     sync,
-    uint64_t    ram_share,
-    uint32_t*   inc,
-    bool*       resource_refused) {
+    uint64_t       slot,
+    uint32_t       flags,
+    int64_t        mem,
+    uint64_t       size,
+    const char*    name,
+    int64_t        boot,
+    int64_t        sync,
+    uint64_t       ram_share,
+    uint64_t*      inc,
+    bool*          resource_refused,
+    const uint8_t* replace_hash) {
     struct sys_cell_start a;
     memset(&a, 0, sizeof a);
     a.binary = (uint64_t)mem;
@@ -623,29 +650,46 @@ static int64_t cell_start(
         SAY("init: required executable resources unavailable\n");
         return assets;
     }
-    int64_t heap = hcall(
-        SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
-    if (heap < 0) {
-        drop(assets);
-        return heap;
-    }
-    int64_t store = hcall(
-        SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_DEFAULT_STORE, 0, 0);
-    if (store < 0) {
-        drop(heap);
-        drop(assets);
-        return store;
-    }
-    a.heap = (uint64_t)heap;
-    a.store = (uint64_t)store;
-    int64_t r = hcall(
-        SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, sizeof a, (uint64_t)assets, 0, 0);
-    drop(assets);
-    if (r < 0) {
+    bool    check = replace_hash && live_label(name);
+    int64_t r = 0;
+    if (replace_hash && !check)
+        r = retire_label(name, replace_hash);
+    while (r == 0) {
+        int64_t heap = hcall(
+            SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
+        if (heap < 0) {
+            r = heap;
+            break;
+        }
+        int64_t store = hcall(
+            SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_DEFAULT_STORE, 0, 0);
+        if (store < 0) {
+            drop(heap);
+            r = store;
+            break;
+        }
+        a.heap = (uint64_t)heap;
+        a.store = (uint64_t)store;
+        r = hcall(
+            SYS_OP_CELL_START,
+            system_,
+            (uint64_t)&a,
+            sizeof a,
+            assets,
+            check ? SYS_START_CHECK_IMAGE : 0,
+            0);
+        if (!check && r >= 0)
+            break; /* sv moved the two grants. */
         drop(store);
         drop(heap);
+        if (!check || r < 0)
+            break;
+        /* Last close on EXITED discards the outgoing writer's uncommitted pages. */
+        check = false;
+        r = retire_label(name, replace_hash);
     }
-    *inc = (uint32_t)a.incarnation;
+    drop(assets);
+    *inc = a.incarnation;
     return r;
 }
 
@@ -654,18 +698,18 @@ static int64_t cell_start(
  * o1, and the cell live in its record c. The index, or the error of what
  * could not be sent, the cell then stopped and its EXITED handled as any. */
 static int64_t finish(
-    struct cell* c, uint32_t flags, uint32_t inc, int64_t e0, int64_t o1, const char* name) {
+    struct cell* c, uint32_t flags, uint64_t inc, int64_t e0, int64_t o1, const char* name) {
     int     is_client = (flags & SYS_CELL_CLIENT) != 0;
     int64_t k = c->index;
     int64_t r = 0;
     if (e0 != 0) {
-        r = to_display == 0 ? SYS_E_CLOSED : tell(to_display, SYS_BOOT_CLIENT, k, 0, name, e0);
+        r = to_display == 0 ? SYS_E_CLOSED : tell(to_display, SYS_BOOT_CLIENT, k, 0, name, e0, inc);
         if (r >= 0) {
             e0 = 0; /* moved */
         }
     }
     if (r >= 0 && o1 != 0 && to_replicator != 0) {
-        r = tell(to_replicator, SYS_BOOT_OWNER, k, 0, name, o1);
+        r = tell(to_replicator, SYS_BOOT_OWNER, k, 0, name, o1, 0);
         if (r >= 0) {
             o1 = 0;
         }
@@ -679,8 +723,7 @@ static int64_t finish(
     if (r < 0) {
         /* The cell just started, by its incarnation: one that ended already
          * left its slot to whoever sv started there next, a spawned cell
-         * among them, which is not init's to stop. The low 32 bits init
-         * keeps are the whole of it for a slot's first 2^32 cells. */
+         * among them, which is not init's to stop. */
         (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)k, (uint64_t)inc, 0, 0, 0);
         return r;
     }
@@ -704,8 +747,9 @@ static void tell_or_say(
 static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     int64_t o0 = 0;
     int64_t o1 = 0;
-    /* The local clipboard has no replication owner channel. */
-    if (to_replicator != 0 && k != clipboard) {
+    /* The local clipboard has no replication owner channel, and neither has
+     * the vault, whose root another instance's device secret does not open. */
+    if (to_replicator != 0 && k != clipboard && k != vault) {
         pair_or_fail(&o0, &o1);
     }
     /* Public allocations can become available between two boot-line parents.
@@ -713,7 +757,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     uint32_t public_entries = pending_program_assets & ~private_program_assets;
     if (public_entries)
         catalog_assets(public_entries);
-    uint32_t inc;
+    uint64_t inc;
     bool     resource_refused;
     int64_t  r = cell_start(
         (uint64_t)k,
@@ -725,7 +769,8 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         o0,
         0,
         &inc,
-        &resource_refused);
+        &resource_refused,
+        NULL);
     if ((r == SYS_E_BUSY || resource_refused) && plain(k)) {
         if (resource_refused && !first_code)
             first_code = 1;
@@ -842,6 +887,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
         case SYS_BOOT_CLIPBOARD: clipboard_device = cap; return;
         case SYS_BOOT_AGENT:     agent = cap; return;
         case SYS_BOOT_PEER:      peer = cap; return;
+        case SYS_BOOT_VAULT:     vault_port = cap; return;
         case SYS_BOOT_GPU_RING:  gpu_ring = cap; return;
         case SYS_BOOT_GPU:       gpu = cap; return;
         case SYS_BOOT_WORDS:
@@ -977,6 +1023,7 @@ static void roles(void) {
         fail("sourceassets= needs source= and fs=");
     quic = role("quic=");
     quic_client = role("quic_client=");
+    vault = role("vault=");
     home_cell = role("home="); /* a root's too, as root_binaries wrote the words */
     if (source_cell != NONE) { /* its label, before system_labels takes the names (start_source) */
         memset(binaries[source_cell].path, 0, sizeof binaries[source_cell].path);
@@ -987,10 +1034,14 @@ static void roles(void) {
     ap_client = peer_cell != NONE && peer_cell == quic_client;
     if (ap_client && source_cell == NONE)
         fail("the Garden AP client needs a source owner");
+    /* The AP client keeps its credential in the vault and nowhere else, and
+     * is the one cell with a compartment (docs/vault.md). */
+    if ((vault != NONE) != ap_client)
+        fail("vault= and the Garden AP client come together");
     int64_t plain_peer = peer_cell == source_cell || ap_client ? NONE : peer_cell;
     int64_t r[ROLES] = {
-        display_owner, gateway,     plain_peer, replicator, gpu_cell, source_cell,
-        quic,          quic_client, clipboard,  fs,         fs_client
+        display_owner, gateway,     plain_peer, replicator, gpu_cell,  source_cell,
+        quic,          quic_client, clipboard,  fs,         fs_client, vault
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
@@ -1062,8 +1113,8 @@ static void system_labels(void) {
         fail("bug: the system's names before init's own");
     }
     int64_t r[ROLES] = {
-        display_owner, gateway,     peer_cell, replicator, gpu_cell, source_cell,
-        quic,          quic_client, clipboard, fs,         fs_client
+        display_owner, gateway,     peer_cell, replicator, gpu_cell,  source_cell,
+        quic,          quic_client, clipboard, fs,         fs_client, vault
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
@@ -1146,7 +1197,7 @@ static void start_replicator(void) {
 static int plain(int64_t k) {
     return binaries[k].present && k != display_owner && k != gateway && k != peer_cell
         && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client
-        && k != clipboard && k != fs && k != fs_client;
+        && k != clipboard && k != fs && k != fs_client && k != vault;
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
@@ -1495,7 +1546,7 @@ static int64_t offer_clipboard(int64_t boot, int home) {
     result = clipboard_grant(server, slot);
     if (result >= 0) {
         clipboard_busy[slot] = 1;
-        result = tell(boot, SYS_BOOT_CLIENT, clipboard, SYS_BOOT_CLIENT_CLIPBOARD, NULL, client);
+        result = tell(boot, SYS_BOOT_CLIENT, clipboard, SYS_BOOT_CLIENT_CLIPBOARD, NULL, client, 0);
     }
     if (result < 0)
         drop(client);
@@ -1509,7 +1560,7 @@ static int64_t clipboard_boot(int64_t* scene) {
     int64_t result = pair(&mine, &child);
     if (result < 0)
         return result;
-    result = tell(mine, SYS_BOOT_CLIENT, display_owner, 0, NULL, *scene);
+    result = tell(mine, SYS_BOOT_CLIENT, display_owner, 0, NULL, *scene, 0);
     if (result >= 0) {
         *scene = 0;
         result = offer_clipboard(mine, 0);
@@ -1547,7 +1598,8 @@ static void start_clipboard(void) {
  * gives a direct Home its display control and acknowledgement channels, or gives
  * a separate Home its scene channel. The second names the gateway and carries Home's
  * end of that channel (start_gateway), or no capability when there is no gateway.
- * Optional CLIENT grants carry the private session clipboard and the Garden AP account channel.
+ * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel and
+ * the vault's control channel.
  * Init then drops its end, which never takes: what the home sends on its boot endpoint is refused.
  * All are sent before the start, into the queue of the cell's end, on which init is counted with
  * no credit so that it never takes them, as sv gives init a port's end (sv/main.c, give_port):
@@ -1586,6 +1638,10 @@ static int64_t make_home_boot(int64_t end, int direct) {
             mine, SYS_BOOT_CLIENT, quic_client, 0, binaries[quic_client].path, home_account);
         home_account = 0;
     }
+    if (home_vault != 0) {
+        tell_or_fail(mine, SYS_BOOT_CLIENT, vault, SYS_BOOT_CLIENT_VAULT, NULL, home_vault);
+        home_vault = 0;
+    }
     drop(mine);
     return child;
 }
@@ -1601,6 +1657,109 @@ static void start_home(void) {
         home_cell,
         gateway != NONE ? "is the home: the compositor's client, with a Channel to the gateway"
                         : "is the home: the compositor's client, with no gateway");
+}
+
+/* A grant to the vault, on its boot Channel (src/sys/vault.g, Grant): the
+ * unlock source's Channel, a client's compartment or Home's control
+ * Channel, as the vault's two directions of its end. */
+struct vault_grant {
+    int64_t             kind, account;
+    struct sys_cap_slot tx, rx;
+    char                label[SYS_BOOT_PATH_MAX];
+};
+#define VAULT_GRANT_PORT    1
+#define VAULT_GRANT_CLIENT  2
+#define VAULT_GRANT_CONTROL 3
+
+/* end goes to the vault as a clone with SEND and one with RECV and is
+ * dropped; 0 sends the grant bare, which says of the port that there is
+ * none. 0, or the error with end dropped all the same. */
+static int64_t vault_grant(int64_t kind, int64_t end, const char* label, int account) {
+    struct vault_grant g = { .kind = kind, .account = account };
+    int64_t            caps[2] = { 0, 0 };
+    int64_t            r = 0;
+    if (label != NULL)
+        memcpy(g.label, label, length(label, sizeof g.label - 1));
+    if (end != 0) {
+        g.tx.tag = g.rx.tag = 1;
+        caps[0] = cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        caps[1] = cell_cap_clone(end, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        r = caps[0] < 0 ? caps[0] : caps[1] < 0 ? caps[1] : 0;
+    }
+    if (r == 0)
+        r = cell_msg_send(to_vault, &g, sizeof g, end != 0 ? caps : NULL, end != 0 ? 2 : 0, 0);
+    if (r < 0) {
+        if (caps[0] > 0)
+            drop(caps[0]);
+        if (caps[1] > 0)
+            drop(caps[1]);
+    }
+    drop(end);
+    return r < 0 ? r : 0;
+}
+
+/* Home's control Channel to the vault: Home's end in home_vault until its
+ * boot carries it (make_home_boot). A vault that has ended gives none, and
+ * neither does one whose boot endpoint is closed: its cell ended and its
+ * EXITED is still queued. The run goes on without it, as after role_ended.
+ * Any other error is init's own, and ends it. */
+static void vault_control(void) {
+    int64_t end;
+    if (to_vault == 0)
+        return;
+    pair_or_fail(&home_vault, &end);
+    int64_t r = vault_grant(VAULT_GRANT_CONTROL, end, NULL, 0);
+    if (r == SYS_E_CLOSED) {
+        SAY("init: the vault has ended: Home has no control Channel to it\n");
+        drop(home_vault);
+        home_vault = 0;
+    } else if (r < 0)
+        fail("the vault's control grant");
+}
+
+/* The vault, before the AP client: its first message is the unlock source's
+ * Channel, or says that the host has none, and then the AP client's
+ * compartment, named by that cell's data label and marked as the
+ * account's. The vault gets no other capability: no network, no System. */
+static void start_vault(void) {
+    int64_t child, end;
+    to_vault = boot_channel(&child);
+    if (uncounted(child) < 0)
+        fail("MSG_RECV with no credit on the vault's boot endpoint");
+    start_binary(vault, 0, child);
+    if (vault_grant(VAULT_GRANT_PORT, vault_port, NULL, 0) < 0)
+        fail("the vault's unlock source");
+    vault_port = 0;
+    pair_or_fail(&ap_vault, &end);
+    if (vault_grant(VAULT_GRANT_CLIENT, end, binaries[quic_client].path, 1) < 0)
+        fail("the AP client's compartment");
+    if (home_cell != NONE)
+        vault_control();
+    say_cell(vault, "is the vault: the unlock source and one compartment");
+}
+
+/* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
+ * Channel's two directions, the profile port, Home's account Channel's two
+ * and the blob requests in its boot message, then its compartment Channel's
+ * two in a message of their own. A message moves SYS_MSG_CAPS capabilities,
+ * and the nine are one too many for it. */
+#define AP_GRANTS       9
+#define AP_VAULT_GRANTS 2
+_Static_assert(
+    AP_GRANTS - AP_VAULT_GRANTS <= SYS_MSG_CAPS, "the AP client's boot message moves its grants");
+
+/* The second message of the AP client's boot: its compartment Channel. */
+static void ap_compartment(int64_t boot) {
+    struct sys_cap_slot slots[AP_GRANTS] = { [7].tag = 1, [8].tag = 1 };
+    int64_t             ends[AP_VAULT_GRANTS] = {
+        cell_cap_clone(ap_vault, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(ap_vault, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
+    };
+    if (ends[0] < 0 || ends[1] < 0
+        || cell_msg_send(boot, slots, sizeof slots, ends, AP_VAULT_GRANTS, 0) < 0)
+        fail("the AP client's compartment Channel");
+    drop(ap_vault);
+    ap_vault = 0;
 }
 
 static void start_quic(void) {
@@ -1635,8 +1794,10 @@ static void start_quic(void) {
     int64_t inbox;
     boot = boot_channel(&inbox);
     start_binary(quic_client, 0, inbox);
-    struct sys_cap_slot slots[7] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
-    int64_t             grants[7] = {
+    struct sys_cap_slot slots[AP_GRANTS] = {
+        { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }
+    };
+    int64_t grants[AP_GRANTS - AP_VAULT_GRANTS] = {
         client,
         cell_cap_clone(ap_source, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
         cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
@@ -1664,6 +1825,7 @@ static void start_quic(void) {
     }
     if (cell_msg_send(boot, slots, sizeof slots, grants, count, 0) < 0)
         fail("AP client boot");
+    ap_compartment(boot);
     drop(ap_source);
     drop(peer);
     if (home_cell != NONE)
@@ -1794,6 +1956,9 @@ static void wire(void) {
     if (gpu_cell != NONE) {
         start_gpu();
     }
+    if (vault != NONE) {
+        start_vault();
+    }
     if (quic != NONE) {
         start_quic();
     }
@@ -1880,9 +2045,8 @@ _Static_assert(INIT_BINARY_MAX <= INIT_TRANSFER_SIZE, "a binary fits the transfe
  * one block more (docs/kv.md 3, room), and the store may grow past the cap
  * for a compaction's copy, so a compaction always has room. */
 #define BINARY_CACHE_BLOCKS 32
-/* Pins, which only PIN and UNPIN write: the binaries the person keeps; the
- * collection's roots with the running cells and the boot space's slots,
- * held in RAM. */
+/* Explicit pins and the app/<label> pin written by START share this table.
+ * They root cached binaries alongside running cells and boot slots. */
 #define PINS_MAX 64
 /* The binary objects: a pool of Memory objects of INIT_TRANSFER_SIZE, so
  * that the largest binary fits any, made at their first use and reused,
@@ -2288,6 +2452,61 @@ static int64_t pin_del(const char* name, uint32_t len) {
     int64_t r = cache_write(key, 1 + len, NULL, 0);
     garbage |= r == 0;
     return r == KV_E_NOTFOUND ? INIT_E_NOBINARY : r;
+}
+
+static uint32_t app_pin(char pin[INIT_PIN_NAME_MAX], const char* label) {
+    _Static_assert(4 + SYS_BOOT_PATH_MAX - 1 <= INIT_PIN_NAME_MAX, "every label has a pin");
+    uint32_t n = (uint32_t)length(label, SYS_BOOT_PATH_MAX - 1);
+    memcpy(pin, "app/", 4);
+    memcpy(pin + 4, label, n);
+    return 4 + n;
+}
+
+/* Check that the label pin fits before stopping a writer. The boot line can
+ * name a plain binary twice. Retire each exact incarnation and notify its
+ * peers before wiring a replacement. */
+static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]) {
+    if (desktop_count)
+        return SYS_E_BUSY;
+    char     pin[INIT_PIN_NAME_MAX];
+    uint32_t n = app_pin(pin, name);
+    int64_t  r = pins_read(cell_store());
+    if (r < 0)
+        return r;
+    int64_t at = pin_find(pin, n);
+    if (at < 0 && pin_count == PINS_MAX)
+        return SYS_E_FULL;
+    if (at < 0 || memcmp(pins[at].hash, hash, SHA256_SIZE)) {
+        r = room();
+        if (r < 0)
+            return r;
+    }
+    for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+        struct cell* c = &cells[i];
+        if (c->live && !memcmp(c->launch.name, name, SYS_BOOT_PATH_MAX)) {
+            r = hcall(SYS_OP_CELL_STOP, system_, c->index, c->incarnation, 0, 0, 0);
+            if (r < 0 && r != SYS_E_INVALID)
+                return r;
+            c->replacing |= r == 0; /* an ended cell can still have its EXITED in flight */
+        }
+    }
+    uint64_t until = cell_ticks() + 5 * cell_ticks_per_second();
+    while (live_label(name)) {
+        if (desktop_count || cell_ticks() >= until)
+            return SYS_E_BUSY;
+        const struct sys_event* e = cell_event_next();
+        if (!e) {
+            cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
+            continue;
+        }
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)requests) {
+            request(e, 0, 0);
+        } else if (!target_request(e, 0, 0)) {
+            lifecycle(e);
+            cell_event_done();
+        }
+    }
+    return desktop_count ? SYS_E_BUSY : 0;
 }
 
 /* How many live or waiting cells init started from object o: counted
@@ -2976,14 +3195,14 @@ static int64_t pin_request(const struct init_request* q) {
  * binary that is on screen when nothing else is (src/sys/home.g), the
  * compositor's client as a plain binary is, with a Channel to the gateway
  * (start_home); a test run's line names it with the same word. */
-#define ROOT_ROLES 11
+#define ROOT_ROLES 12
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=",  "replicator=", "source=", "gpu=",     "home=",
-    "quic=",       "gardenap=", "clipboard=",  "fs=",     "fsclient="
+    "compositor=", "gateway=",  "replicator=", "source=", "gpu=",      "home=",
+    "quic=",       "gardenap=", "clipboard=",  "fs=",     "fsclient=", "vault="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway",  "replicator", "source", "gpu",     "home",
-    "quic",       "gardenap", "clipboard",  "fs",     "fsclient"
+    "compositor", "gateway",  "replicator", "source", "gpu",      "home",
+    "quic",       "gardenap", "clipboard",  "fs",     "fsclient", "vault"
 };
 #define ROLE_COMPOSITOR 0
 #define ROLE_GATEWAY    1
@@ -2995,6 +3214,7 @@ static const char* const root_labels[ROOT_ROLES] = {
 #define ROLE_GARDENAP   7
 #define ROLE_FS         9
 #define ROLE_FS_CLIENT  10
+#define ROLE_VAULT      11
 
 struct root_line {
     uint8_t has[ROOT_ROLES];
@@ -3048,6 +3268,7 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
     if (count > SYS_BOOT_BINARIES_MAX || (r->has[ROLE_FS_CLIENT] && !r->has[ROLE_FS]))
         return SYS_E_INVALID;
     if (i != len || !r->has[ROLE_GATEWAY] || r->has[ROLE_QUIC] != r->has[ROLE_GARDENAP]
+        || r->has[ROLE_VAULT] != r->has[ROLE_GARDENAP]
         || (r->has[ROLE_GARDENAP] && (r->has[ROLE_REPLICATOR] || !r->has[ROLE_SOURCE])))
         return SYS_E_INVALID;
     return 0;
@@ -3088,9 +3309,14 @@ static int slot_root(uint32_t k) {
  * cell's record (start_binary). */
 /* An AP root uses the replicator's slot for its QUIC provider. The two
  * topologies are mutually exclusive and share one logical peer Channel.
- * Keep the six original role slots stable when booting older roots. */
-static const uint8_t root_slot_for_role[ROOT_ROLES] = { 0, 1, 2, 3, 4, 5, 2, 6, 7 };
-_Static_assert(SYS_BOOT_BINARIES_MAX >= 8, "the AP desktop and the clipboard occupy eight slots");
+ * Keep the six original role slots stable when booting older roots. The
+ * filesystem's two roles take the lowest slots that no role of the line
+ * with a slot of its own has, so they come last. */
+#define ROOT_SLOT_FREE 255
+static const uint8_t root_slot_for_role[ROOT_ROLES] = {
+    0, 1, 2, 3, 4, 5, 2, 6, 7, ROOT_SLOT_FREE, ROOT_SLOT_FREE, 8
+};
+_Static_assert(SYS_BOOT_BINARIES_MAX >= 11, "nine slots of fixed roles and the filesystem's two");
 static void root_binaries(void) {
     if (slots_map() == NULL || !slot_root(root_slot)) {
         fail("the slot sv booted is not a root in the boot space");
@@ -3102,8 +3328,9 @@ static void root_binaries(void) {
     }
     memset(words, 0, sizeof words);
     uint64_t n = 0;
-    for (uint32_t k = 0; k < ROOT_ROLES; k++) {
-        if (!r.has[k]) {
+    for (uint32_t i = 0; i < 2 * ROOT_ROLES; i++) { /* Bound: the fixed roles, then the free */
+        uint32_t k = i % ROOT_ROLES;
+        if (!r.has[k] || (root_slot_for_role[k] == ROOT_SLOT_FREE) != (i >= ROOT_ROLES)) {
             continue;
         }
         int64_t o = object_for(r.hash[k]);
@@ -3114,7 +3341,7 @@ static void root_binaries(void) {
             cell_exit(1);
         }
         uint32_t slot = root_slot_for_role[k];
-        if (k >= ROLE_FS) {
+        if (slot == ROOT_SLOT_FREE) {
             for (slot = 0; slot < SYS_BOOT_BINARIES_MAX && binaries[slot].present; slot++) {}
             if (slot == SYS_BOOT_BINARIES_MAX)
                 fail("no binary slot for fs role");
@@ -3128,7 +3355,9 @@ static void root_binaries(void) {
         const char* word = k == ROLE_GARDENAP ? "quic_client=" : root_keys[k];
         memcpy(words + n, word, length(word, 16));
         n += length(word, 16);
-        words[n++] = (char)('0' + slot);
+        if (slot >= 10)
+            words[n++] = (char)('0' + slot / 10);
+        words[n++] = (char)('0' + slot % 10);
         words[n++] = ' ';
         if (k == ROLE_GARDENAP) {
             memcpy(words + n, "peer=6 ", 7);
@@ -3419,11 +3648,12 @@ static int64_t roots_request(void) {
 
 /* The reply to a request of the gateway's, with the listing's READ clone
  * on the first BINARIES that succeeds. A gateway that ended hears none. */
-static void reply(uint32_t kind, int64_t result, const uint8_t* hash) {
+static void reply(uint32_t kind, int64_t result, const uint8_t* hash, uint64_t inc) {
     struct init_start_error answer = { 0 };
     struct init_reply       r = { 0 };
     r.kind = kind;
     r.result = result;
+    r.incarnation = result >= 0 ? inc : 0;
     if (hash != NULL) {
         memcpy(r.hash, hash, SHA256_SIZE);
     }
@@ -3449,7 +3679,7 @@ static void reply(uint32_t kind, int64_t result, const uint8_t* hash) {
 static void tell_or_say(
     int64_t endpoint, uint32_t kind, int64_t cell, const struct sys_boot_message* m) {
     int64_t r = m != NULL ? cell_msg_send(endpoint, m, sizeof *m, NULL, 0, 0)
-                          : tell(endpoint, kind, cell, 0, NULL, 0);
+                          : tell(endpoint, kind, cell, 0, NULL, 0, 0);
     if (r < 0) {
         SAY("init: a message to the ");
         put_str(
@@ -3469,6 +3699,8 @@ static void tell_or_say(
 static void role_ended(int64_t k, int64_t code) {
     if (code < 0 && ap_client && (k == quic || k == quic_client)) {
         say_cell(k, "stopped serving Garden AP, local source stays available");
+    } else if (code < 0 && k == vault) {
+        say_cell(k, "was the vault: its items stay sealed until the next boot");
     } else if (code < 0) {
         say_cell(
             k,
@@ -3513,6 +3745,10 @@ static void role_ended(int64_t k, int64_t code) {
         drop(clipboard_admin);
         clipboard_admin = 0;
         clipboard = NONE;
+    } else if (k == vault) {
+        drop(to_vault);
+        to_vault = 0;
+        vault = NONE;
     } else if (k == home_cell) {
         home_cell = NONE; /* the compositor heard GONE, as of any client */
     } else {
@@ -3525,14 +3761,15 @@ static void role_ended(int64_t k, int64_t code) {
 /* A started cell wired (finish) and marked as started from object o: the
  * index, or the error, the cell then stopped. */
 static int64_t finish_start(
-    struct cell* c,
-    uint32_t     flags,
-    uint32_t     inc,
-    int64_t      e0,
-    int64_t      o1,
-    const char*  name,
-    uint32_t     o,
-    uint64_t     ram_share) {
+    struct cell*  c,
+    uint32_t      flags,
+    uint64_t      inc,
+    int64_t       e0,
+    int64_t       o1,
+    const char*   name,
+    const uint8_t hash[SHA256_SIZE],
+    uint32_t      o,
+    uint64_t      ram_share) {
     c->launch = (struct launch){
         .mem = objects[o].mem,
         .size = objects[o].size,
@@ -3543,11 +3780,20 @@ static int64_t finish_start(
     memcpy(c->launch.name, name, length(name, sizeof c->launch.name - 1));
     int64_t r = finish(c, flags, inc, e0, o1, name); /* live in its record either way */
     c->from = (uint8_t)(o + 1);
-    return r;
+    if (r < 0)
+        return r;
+    char     pin[INIT_PIN_NAME_MAX];
+    uint32_t n = app_pin(pin, name);
+    r = pin_put(pin, n, hash);
+    if (r < 0) {
+        (void)hcall(SYS_OP_CELL_STOP, system_, c->index, inc, 0, 0, 0);
+        return r;
+    }
+    return c->index;
 }
 
 /* The start that waits for the end of incarnation inc in slot k, or NULL. */
-static struct pending* pending_behind(int64_t k, uint32_t inc) {
+static struct pending* pending_behind(int64_t k, uint64_t inc) {
     for (uint32_t i = 0; i < PENDING_MAX; i++) {
         if (pending[i].used && pending[i].slot == k && pending[i].waits == inc) {
             return &pending[i]; /* one waits for each incarnation */
@@ -3636,7 +3882,7 @@ static void retire_desktop(struct cell* comp) {
 /* Prefer the original slot. If another cell or one of its shares still
  * occupies it, walk possible slots. Skip cells whose EXITED is in init's
  * inbox so this start never overtakes another incarnation's accounting. */
-static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint32_t* inc) {
+static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint64_t* inc) {
     uint32_t next = 0;
     uint32_t k = r->index;
     for (;;) {
@@ -3644,7 +3890,7 @@ static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint
         if (cell_of(k) == NULL) {
             struct launch* b = &r->launch;
             result = cell_start(
-                k, b->flags, b->mem, b->size, b->name, boot, owner, b->ram_share, inc, NULL);
+                k, b->flags, b->mem, b->size, b->name, boot, owner, b->ram_share, inc, NULL, NULL);
             if (result >= 0)
                 return result;
             if (result != SYS_E_INVALID && result != SYS_E_FULL)
@@ -3671,7 +3917,7 @@ static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint
     }
 }
 
-static int record_restart(struct restart* r, int64_t k, uint32_t inc, int64_t owner) {
+static int record_restart(struct restart* r, int64_t k, uint64_t inc, int64_t owner) {
     struct cell* c = cell_add(k, inc);
     if (c == NULL)
         fail("no record for a restarted cell");
@@ -3682,7 +3928,7 @@ static int record_restart(struct restart* r, int64_t k, uint32_t inc, int64_t ow
 
 /* Init handles one event at a time. Check tracking room immediately before
  * starting; a gateway request may have used the last record since a retry. */
-static int64_t try_restart_fs(uint32_t* inc) {
+static int64_t try_restart_fs(uint64_t* inc) {
     if (desktop_count || !cell_room())
         return SYS_E_FULL;
     if (!fs_restarting.boot) {
@@ -3728,7 +3974,7 @@ static void renew_source_assets(void) {
 static void restore_fs(void) {
     if (!fs_restarting.deadline || cell_ticks() < fs_restarting.next)
         return;
-    uint32_t inc;
+    uint64_t inc;
     int64_t  k = try_restart_fs(&inc);
     if ((k == SYS_E_FULL || k == SYS_E_BUSY) && cell_ticks() < fs_restarting.deadline) {
         if (!fs_restarting.next)
@@ -3763,7 +4009,7 @@ static void restore_fs(void) {
 }
 
 static int64_t restart_cell(struct restart* r) {
-    uint32_t inc;
+    uint64_t inc;
     int64_t  k = restart_slot(r, restarting.boot, restarting.sync, &inc);
     if (k == SYS_E_BUSY && to_replicator) {
         uint64_t now = cell_ticks();
@@ -3796,7 +4042,7 @@ static void rebind_account(void) {
         return;
     int64_t account;
     pair_or_fail(&home_account, &account);
-    struct sys_cap_slot slots[7] = { [4].tag = 1, [5].tag = 1 };
+    struct sys_cap_slot slots[AP_GRANTS] = { [4].tag = 1, [5].tag = 1 };
     int64_t             ends[] = { cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
                                    cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) };
     if (ends[0] < 0 || ends[1] < 0 || cell_msg_send(to_ap, slots, sizeof slots, ends, 2, 0) < 0)
@@ -3826,6 +4072,7 @@ static void prepare_restart(struct restart* r) {
         if (to_gateway && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
             fail("new Home gateway Channel");
         rebind_account();
+        vault_control();
         restarting.boot = make_home_boot(restarting.boot, desktop_next == 0);
     } else if ((r->launch.flags & INIT_START_CLIPBOARD) && clipboard_boot(&restarting.boot) < 0) {
         fail("could not restore a client clipboard port");
@@ -3886,9 +4133,11 @@ static void restore_desktop(void) {
 static void exited(const struct sys_boot_message* m) {
     int64_t      k = m->cell;
     struct cell* c = cell_of(k);
-    int          ours = c != NULL && c->live && m->incarnation == c->incarnation;
+    int          ours = c != NULL && c->live && m->incarnation == (uint32_t)c->incarnation;
     if (to_gateway != 0 && !(ours && k == gateway)) {
-        tell_or_say(to_gateway, 0, k, m);
+        struct init_exited end = { .event = *m, .incarnation = ours ? c->incarnation : 0 };
+        if (cell_msg_send(to_gateway, &end, sizeof end, NULL, 0, 0) < 0)
+            SAY("init: a message to the gateway dropped\n");
     }
     if (!ours) {
         if (to_replicator != 0 && (c == NULL || !c->live) && spawned_named(m)) {
@@ -3930,9 +4179,12 @@ static void exited(const struct sys_boot_message* m) {
         previous_fs = (struct restart){ .index = c->index, .launch = c->launch };
         recovering = 1;
     }
-    if (!recovering && m->code != 0 && first_code == 0) {
+    if (!recovering && !(c->replacing && m->code == SYS_EXIT_STOPPED) && m->code != 0
+        && first_code == 0)
+    {
         first_code = m->code < 0 ? 1 : m->code;
     }
+    c->replacing = 0;
     if (c->client && to_display != 0) {
         tell_or_say(to_display, SYS_BOOT_GONE, k, NULL);
     }
@@ -3957,12 +4209,12 @@ static void exited(const struct sys_boot_message* m) {
     }
     if (!recovering
         && (k == display_owner || k == gateway || k == replicator || k == gpu_cell
-            || k == source_cell || k == home_cell || k == quic || k == quic_client
-            || k == clipboard))
+            || k == source_cell || k == home_cell || k == quic || k == quic_client || k == clipboard
+            || k == vault))
     {
         role_ended(k, m->code);
     }
-    struct pending* p = pending_behind(k, m->incarnation);
+    struct pending* p = pending_behind(k, c->incarnation);
     if (p == NULL) {
         cell_forget(c);
     } else {
@@ -3970,8 +4222,17 @@ static void exited(const struct sys_boot_message* m) {
         reply(
             INIT_START,
             finish_start(
-                c, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1, p->ram_share),
-            NULL);
+                c,
+                p->flags,
+                p->incarnation,
+                p->e0,
+                p->o1,
+                p->name,
+                p->hash,
+                p->object - 1,
+                p->ram_share),
+            NULL,
+            p->incarnation);
     }
     if (replace_fs) {
         fs_restarting.previous = previous_fs;
@@ -3983,14 +4244,15 @@ static void exited(const struct sys_boot_message* m) {
  * heard end yet, parked behind the latest cell there: 0, or with the
  * table full the cell stopped, what was made dropped, and SYS_E_FULL. */
 static int64_t park(
-    struct cell* c,
-    uint32_t     flags,
-    uint32_t     inc,
-    int64_t      e0,
-    int64_t      o1,
-    const char*  name,
-    uint32_t     o,
-    uint64_t     ram_share) {
+    struct cell*  c,
+    uint32_t      flags,
+    uint64_t      inc,
+    int64_t       e0,
+    int64_t       o1,
+    const char*   name,
+    const uint8_t hash[SHA256_SIZE],
+    uint32_t      o,
+    uint64_t      ram_share) {
     for (uint32_t i = 0; i < PENDING_MAX; i++) {
         struct pending* p = &pending[i];
         if (!p->used) {
@@ -4000,6 +4262,7 @@ static int64_t park(
             p->waits = c->latest;
             p->flags = flags;
             p->object = o + 1;
+            memcpy(p->hash, hash, SHA256_SIZE);
             p->ram_share = ram_share;
             p->e0 = e0;
             p->o1 = o1;
@@ -4024,8 +4287,7 @@ static int64_t park(
  * a named cell's table is chained from its start's name and its words
  * (sv/space.c, space_table_id); a
  * system cell's label is refused, since its heap and store are the
- * system's. A start pins nothing: a running cell roots its binary, and
- * pins are the person's. */
+ * system's. */
 static int64_t start_prepare(const struct init_request* q) {
     uint64_t n = length(q->name, sizeof q->name);
     int      hash_sign = 0;
@@ -4047,7 +4309,7 @@ static int64_t start_prepare(const struct init_request* q) {
     if ((q->flags & SYS_CELL_CLIENT) != 0 && to_display == 0) {
         return SYS_E_INVALID; /* a client of nobody would wait forever */
     }
-    if (!cell_room()) {
+    if (!cell_room() && !live_label(q->name)) {
         return SYS_E_FULL; /* INIT_CELLS_MAX cells of init's run: no record for one more */
     }
     int64_t             o = object_for(q->hash);
@@ -4058,7 +4320,7 @@ static int64_t start_prepare(const struct init_request* q) {
 /* START: a cell from the cached binary hash, wired as at boot. The result,
  * or 1 in *later when the slot's last cell has not been heard to end yet:
  * the reply comes once it has (exited). */
-static int64_t start_request(const struct init_request* q, int* later) {
+static int64_t start_request(const struct init_request* q, int* later, uint64_t* incarnation) {
     if (desktop_count != 0) /* reserve the vacated records for the whole desktop */
         return SYS_E_BUSY;
     int64_t o = start_prepare(q);
@@ -4075,7 +4337,7 @@ static int64_t start_request(const struct init_request* q, int* later) {
     if (r == 0 && to_replicator != 0) {
         r = pair(&o0, &o1);
     }
-    uint32_t inc = 0;
+    uint64_t inc = 0;
     if (r == 0) {
         bool resource_refused;
         r = cell_start(
@@ -4088,7 +4350,8 @@ static int64_t start_request(const struct init_request* q, int* later) {
             o0,
             q->size,
             &inc,
-            &resource_refused);
+            &resource_refused,
+            q->hash);
         if (resource_refused)
             r = INIT_E_ASSETS;
     }
@@ -4101,7 +4364,7 @@ static int64_t start_request(const struct init_request* q, int* later) {
     }
     struct cell* c = cell_of(r);
     if (c != NULL) { /* its latest cell's EXITED is queued behind this request */
-        int64_t parked = park(c, q->flags, inc, e0, o1, q->name, (uint32_t)o, q->size);
+        int64_t parked = park(c, q->flags, inc, e0, o1, q->name, q->hash, (uint32_t)o, q->size);
         *later = parked == 0;
         return parked;
     }
@@ -4109,7 +4372,8 @@ static int64_t start_request(const struct init_request* q, int* later) {
     if (c == NULL) {
         fail("bug: no record for a started cell after start_prepare found one");
     }
-    return finish_start(c, q->flags, inc, e0, o1, q->name, (uint32_t)o, q->size);
+    *incarnation = inc;
+    return finish_start(c, q->flags, inc, e0, o1, q->name, q->hash, (uint32_t)o, q->size);
 }
 
 /* Whether cell holds a role of the root's that the gateway may neither
@@ -4119,8 +4383,8 @@ static int holds_role(uint64_t cell) {
     int64_t c = (int64_t)cell;
     return c >= 0
         && (c == display_owner || c == gateway || c == replicator || c == gpu_cell
-            || c == source_cell || c == home_cell || c == quic || c == quic_client
-            || c == clipboard);
+            || c == source_cell || c == home_cell || c == quic || c == quic_client || c == clipboard
+            || c == vault);
 }
 
 /* Whether the fields the request's kind does not use are zero, and a used
@@ -4184,22 +4448,23 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
                     0,
                     0);
         }
-        reply(q.kind, r, NULL);
+        reply(q.kind, r, NULL, 0);
         return 1;
     }
     if (!allow_start && held) {
         diagnostic_size = 0;
-        reply(q.kind, kind ? SYS_E_BUSY : SYS_E_INVALID, NULL);
+        reply(q.kind, kind ? SYS_E_BUSY : SYS_E_INVALID, NULL, 0);
         return 1;
     }
-    uint8_t hash[SHA256_SIZE] = { 0 };
-    int64_t result = SYS_E_INVALID;
-    int     later = 0;
+    uint8_t  hash[SHA256_SIZE] = { 0 };
+    int64_t  result = SYS_E_INVALID;
+    int      later = 0;
+    uint64_t incarnation = 0;
     held = q.kind == INIT_START || q.kind == INIT_PIN ? q.hash : NULL; /* a PUSH sets its own */
     collected_held = 0;
     diagnostic_size = 0;
     switch (kind) {
-        case INIT_START:    result = start_request(&q, &later); break;
+        case INIT_START:    result = start_request(&q, &later, &incarnation); break;
         case INIT_PUSH:     result = push(&q, hash); break;
         case INIT_PIN:
         case INIT_UNPIN:    result = pin_request(&q); break;
@@ -4209,7 +4474,7 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
         case INIT_ACTIVATE:
             result = activate(q.hash);
             if (result == 0) { /* the reply, then the restart: the run's end by design */
-                reply(q.kind, 0, NULL);
+                reply(q.kind, 0, NULL, 0);
                 SAY("init: a root is current: the run restarts\n");
                 hcall(SYS_OP_HALT, (uint64_t)system_, SYS_HALT_RESTART, 0, 0, 0, 0);
                 fail("HALT returned");
@@ -4223,7 +4488,9 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
         fail("bug: the roots after a stage"); /* the listing and the map were made before it */
     }
     held = NULL;
-    if (result < 0 && collected_held && (q.kind == INIT_PIN || q.kind == INIT_PUSH)) {
+    if (result < 0 && collected_held
+        && (q.kind == INIT_START || q.kind == INIT_PIN || q.kind == INIT_PUSH))
+    {
         /* A collection ran inside this request and kept what is under the
          * request's hash as the request's own, and the request was then
          * refused. If the store holds an entry there that nothing else
@@ -4231,13 +4498,14 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
          * was to replace), it is garbage the collection did not count,
          * and the flag it cleared is set again. Only then: a refused
          * request that left none must not make the next one collect. */
-        const uint8_t* h = q.kind == INIT_PIN ? q.hash : hash;
+        const uint8_t* h = q.kind == INIT_PUSH ? hash : q.hash;
         if (cache_keyed(h) && !rooted(h)) {
             garbage = 1;
         }
     }
     if (!later) {
-        reply(q.kind, result, q.kind == INIT_PUSH || q.kind == INIT_STAGE ? hash : NULL);
+        reply(
+            q.kind, result, q.kind == INIT_PUSH || q.kind == INIT_STAGE ? hash : NULL, incarnation);
     }
     return 1;
 }

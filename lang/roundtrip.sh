@@ -35,6 +35,18 @@ list() {
 graph a.store open main mirror >/dev/null
 root=$(graph a.store import mirror "$TREE" --source)
 graph a.store commit mirror "the import of $TREE" >/dev/null
+# Reuse the committed mirror to check the complete app index against a scan.
+"$lang" apps "$TREE" >"$OUT/apps.scan"
+graph a.store apps main >"$OUT/apps.index"
+diff -u "$OUT/apps.scan" "$OUT/apps.index" || fail "the committed app index differs from the source scan"
+if [ "$TREE" = src ]; then
+  hash=$("$lang" hash "$TREE" tests.clicker.main | cut -d ' ' -f 2)
+  grep -qxF "tests.clicker.APP $hash Clicker -- Twelve rects that turn on and off at a click" "$OUT/apps.index" ||
+    fail "Clicker's index entry differs from its program and metadata"
+  if grep -q '^tests\.hello\.' "$OUT/apps.index"; then
+    fail "tests.hello has no App"
+  fi
+fi
 graph a.store export main "$OUT/export" --source
 
 list "$TREE" >"$OUT/tree.list"

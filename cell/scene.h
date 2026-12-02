@@ -153,7 +153,7 @@ struct scene_tree_header { /* 128 bytes */
     uint8_t  pad[48];
 };
 
-struct scene_tree_node {   /* 424 bytes */
+struct scene_tree_node {   /* 432 bytes */
     uint32_t cell;         /* the client's cell */
     uint32_t tile;         /* its tile, or SCENE_TREE_NO_TILE */
     int32_t  x, y;         /* the node's origin on the display */
@@ -165,6 +165,7 @@ struct scene_tree_node {   /* 424 bytes */
     uint32_t          reserved;
     struct scene_node node; /* as the client put it; payload: text_size bytes in text */
     uint8_t           text[SCENE_TEXT_MAX];
+    uint64_t          incarnation; /* dynamic CLIENT from init, zero for a boot client */
 };
 
 /* ---- The picture (docs/m7.md 7) ------------------------------------------
@@ -427,7 +428,7 @@ _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
 _Static_assert(sizeof(struct scene_tree_header) == 128, "the tree's header is 128 bytes");
-_Static_assert(sizeof(struct scene_tree_node) == 424, "a tree record is 424 bytes");
+_Static_assert(sizeof(struct scene_tree_node) == 432, "a tree record is 432 bytes");
 _Static_assert(
     sizeof(struct scene_tree_header)
             + (uint64_t)SCENE_TREE_NODES_MAX * sizeof(struct scene_tree_node) + 8

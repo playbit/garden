@@ -738,7 +738,8 @@
 #define SYS_OP_CELL_START 21      /* a = System WRITE, b = start struct IPA,    */
                                   /* c = sizeof(struct sys_cell_start), d =     */
                                   /* optional frozen resource Memory (READ and  */
-                                  /* DUPLICATE), e = f = 0. The child gets READ */
+                                  /* DUPLICATE), e = 0 or SYS_START_CHECK_IMAGE, */
+                                  /* f = 0. The child gets READ                 */
                                   /* and the starter keeps the handle. A cell   */
                                   /* in its slot, or the lowest free one, runs  */
                                   /* the binary. Heap, store, boot and sync    */
@@ -1090,8 +1091,11 @@
  * Memory object holding it, READ, for CELL_START. */
 #define SYS_BOOT_BINARY 12
 /* Init takes its root grants into its CQ before sv queues the binary
- * messages. Eight binary slots accommodate the desktop's clipboard and AP. */
-#define SYS_BOOT_BINARIES_MAX 8
+ * messages. 11: a slot for each role a root's line can name at once, the
+ * twelve of apps/init.c less one, since the QUIC provider and the
+ * replicator share a slot and no line names both. Init's own slot is the
+ * next (sv/main.c, SV_INIT_SLOT). */
+#define SYS_BOOT_BINARIES_MAX 11
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
  * records are cell/init.h's: the starts, stops and halts the agent asks for. */
 #define SYS_BOOT_INIT 13
@@ -1132,13 +1136,18 @@
           that grant. */
 #define SYS_BOOT_SYSTEM_ASSETS 23 /* immutable public asset catalog, code is the byte length */
 #define SYS_BOOT_FS_PEER       24 /* path: NUL-terminated paired test grants, validated by init */
-#define SYS_BOOT_FS_PAYLOAD    21 /* restrict fsclient to this hex descriptor ID */
-#define SYS_BOOT_CLIPBOARD     18 /* untagged capability for init, when a host offers a clipboard */
-#define SYS_BOOT_GPU_CELL      17
-#define SYS_UDP_DATAGRAM       1
-#define SYS_UDP_TIMER          2
-#define SYS_UDP_ROUTE          3
-#define SYS_UDP_MAX            1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
+/* VAULT, to init on a line or root that names vault=, when the host has an
+ * unlock source: the cell's end of the Channel whose peer is the vault
+ * port, SEND and RECV, which init moves to the vault's cell and to no
+ * other (docs/vault.md). Its bytes are the device secret's records. */
+#define SYS_BOOT_VAULT      26
+#define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
+#define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
+#define SYS_BOOT_GPU_CELL   17
+#define SYS_UDP_DATAGRAM    1
+#define SYS_UDP_TIMER       2
+#define SYS_UDP_ROUTE       3
+#define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
@@ -1146,9 +1155,10 @@
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
 #define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang STARTED */
 #define SYS_BOOT_CLIENT_CLIPBOARD \
-    (1u << 31)                 /* CLIENT to Home: its private clipboard service channel */
-#define SYS_BOOT_INPUT_WRITE 1 /* INPUT: the capability has WRITE, not READ */
-#define SYS_BOOT_WORDS_ROOT  1 /* WORDS: a boot from the boot space; cell is the slot */
+    (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
+#define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
+#define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
+#define SYS_BOOT_WORDS_ROOT   1          /* WORDS: a boot from the boot space; cell is the slot */
 
 /* ---- The boot space (docs/store.md, "The boot space") -------------------
  *
@@ -1479,15 +1489,16 @@ struct sys_cap_slot {
 /* The payload of a boot message, which sv sends on init's boot endpoint
  * and init on the boot endpoints of the cells it wires. */
 struct sys_boot_message {
-    uint32_t kind;                /* SYS_BOOT_* */
-    uint32_t cell;                /* CLIENT, GONE, EXITED, OWNER, PEER, BINARY: the cell's index; */
-                                  /* WORDS with SYS_BOOT_WORDS_ROOT: the slot booted */
-    int64_t code;                 /* EXITED: its exit code, or SYS_EXIT_*; BINARY: its */
-                                  /* bytes; WORDS: the BINARY messages that follow;   */
-                                  /* GPU, from init: the CLIENT messages that follow  */
-    uint32_t flags;               /* SYS_BOOT_*_* of the kind, or 0 */
-    uint32_t incarnation;         /* EXITED: the low 32 bits of the ended cell's incarnation, */
-                                  /* which tells it from a later cell in the same slot */
+    uint32_t kind;        /* SYS_BOOT_* */
+    uint32_t cell;        /* CLIENT, GONE, EXITED, OWNER, PEER, BINARY: the cell's index; */
+                          /* WORDS with SYS_BOOT_WORDS_ROOT: the slot booted */
+    int64_t code;         /* CLIENT to the display owner: dynamic cell incarnation, 0 at boot; */
+                          /* EXITED: its exit code, or SYS_EXIT_*; BINARY: its */
+                          /* bytes; WORDS: the BINARY messages that follow;   */
+                          /* GPU, from init: the CLIENT messages that follow  */
+    uint32_t flags;       /* SYS_BOOT_*_* of the kind, or 0 */
+    uint32_t incarnation; /* EXITED: the low 32 bits of the ended cell's incarnation, */
+                          /* which tells it from a later cell in the same slot */
     char path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED, OWNER, BINARY: its binary; WORDS: */
                                   /* a test run's role words; NUL-terminated */
     /* The capability, in the slot of its kind (sys_boot_slots): the
@@ -1576,6 +1587,12 @@ struct sys_boot_slot {
      * (SYS_DIRTY_SHARE), whose writes the started cell would be charged
      * with. */
     #define SYS_CELL_ANY (~SYS_U64(0))
+    /* CELL_START with e = SYS_START_CHECK_IMAGE checks the ordinary start arguments,
+     * the direct-entry image on this CPU, its resources and its requested RAM share.
+     * Success returns zero. It moves no handles, claims no slot and reserves no
+     * machine memory. Init uses this before retiring a label's current writer.
+     * The subsequent start repeats admission on the bytes that will run. */
+    #define SYS_START_CHECK_IMAGE 1
 /* A nonzero CELL_START d must be the sole capability to frozen startup Memory.
  * After admission the allocation is charged to the new slot. */
 struct sys_cell_start {     /* 328 bytes */

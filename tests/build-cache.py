@@ -102,6 +102,7 @@ def main(measure):
             new = code("g2edit.main")
             assert new != edited and new not in garden("binaries")
             start(new, "revision-two")
+            garden("unpin", "app/revision-two")  # this revision must be collectible below
             assert "G2 revision two" in console.read_text(errors="replace")
             parent, child = code("tests.progspawn.main"), code("tests.progreader.main")
             start(parent, "g2-parent")
@@ -166,7 +167,7 @@ def main(measure):
             refusal = garden("start", hello, "corrupt", ok=False)
             assert hello in refusal and "corrupt cache entry" in refusal, refusal
             listing = garden("binaries")
-            assert len([line for line in listing.splitlines() if hello in line]) == 1, listing
+            assert f"binary {hello}:" not in listing and f"pin g2-corrupt-bytes: {hello}" in listing, listing
             start(hello, "rebuilt")
             garden("push", BUILD / "tests/hello.bin")
             start(b, "byte-hash")

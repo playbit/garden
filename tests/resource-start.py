@@ -28,7 +28,7 @@ def main():
         return (r.stdout + r.stderr).strip()
 
     def boot(*opts, grant=True, compiler=False, renderer=None, extra=None):
-        screen = ["offscreen=1"] if renderer is None else ["display=640x400", "gpu=3"]
+        screen = ["offscreen=1"] if renderer is None else ["display=640x400", "background=1", "gpu=3"]
         binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/fs.g.bin"]
         if renderer is not None:
             binaries += ["_build/apps/gpu.bin", renderer.resolve().relative_to(ROOT)]

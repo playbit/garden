@@ -18,11 +18,9 @@
 # and llvm-objcopy. A repository C build refreshes its binary leaf. The
 # script prints the binary's path. With what, it reads from
 # _build/app.env, which make writes (Makefile, "the record"): no flag is
-# written here. It builds nothing else, not the compiler, not the runtime,
-# not sv, and refuses when one of them is missing, or when the Makefile, a
-# source under cell/, lib/ or lang/, the prelude or the language's
-# document, whose examples are the compiler's tests, changed since the
-# whole build that made them began: make is what builds Garden itself.
+# written here. The repository build supplies the compiler and runtime.
+# The script requires a fresh build record when the Makefile, compiler
+# or runtime sources, or compiler test inputs change.
 #
 # A Garden.app that runs by itself has no repository (docs/vzrun.md 9).
 # There this script is its SDK's, Contents/Resources/sdk/build-app.sh,
@@ -63,6 +61,7 @@ program_paths() {
       boot["sys.compositor"] = "compositor"
       boot["sys.ap"] = "gardenap"
       boot["sys.quic"] = "quicprovider"
+      boot["sys.vault"] = "vault"
     }
     NF {
       ns = $0

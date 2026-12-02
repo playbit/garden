@@ -222,7 +222,7 @@ _build/lang: $(LANG_SOURCES) Makefile
 # Standalone compiler tests load the prelude and the device bindings.
 G_BINDINGS := src/prelude.g src/std/display.g src/std/input.g src/std/clipboard/device.g
 $(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
-    docs/lang.md $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
+    $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
 	@CELL_CC="$(APP_CC)" lang/test.sh
 	@touch $@
@@ -375,7 +375,7 @@ APP_START := 0000000040000000
 # What the script refuses to run after a change of: this file, the sources
 # of the runtime and the compiler, and what the compiler's tests read
 # beside them (_build/lang.ok).
-APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS) docs/lang.md
+APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS)
 APP_BACKEND := $(B)/app-backend
 APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH
 # When this make began, for the record to say: a source saved while the
@@ -517,6 +517,14 @@ $(B)/lang-link.ok: $(B)/lang.ok $(APP_OBJS) cell/cell.ld
 	  exit 1; \
 	}
 	@touch $@
+
+# Documentation examples are checked separately from the build and app tests.
+.PHONY: test-lang-docs
+test-lang-docs: $(APP_LANG) $(APP_OBJS) cell/cell.ld
+	@CELL_CC="$(APP_CC)" lang/test.sh --docs
+	@while read -r o; do \
+	    $(APP_LD) $(APP_OBJS) "$$o" -o "$${o%.o}.elf" || exit 1; \
+	done < $(B)/lang-docs-test/objects
 
 # The record tools/build-app.sh builds one app with: the variables above as
 # a shell's assignments, so that no flag is written in the script. Every
@@ -664,7 +672,12 @@ $(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile
 	@mv $@.tmp $@
 
 test: test-host
-test-host: $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
+$(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
+	@mkdir -p $(@D)
+	@python3 tests/fetch-blob.py
+	@touch $@
+
+test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
     $(B)/captest.ok $(B)/ringtest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
@@ -740,13 +753,7 @@ LINUX_SUM := $(shell sed -n 's/^sha256=//p' linux/package)
 LINUX_ARCHIVE := _build/deps/linux-$(LINUX_SUM).tar.xz
 
 $(LINUX_ARCHIVE):
-	@test -n "$(LINUX_URL)" && test -n "$(LINUX_SUM)"
-	@echo "fetch $(LINUX_URL)"
-	@mkdir -p $(@D)
-	@set -eu; tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' EXIT; \
-	  curl -fsSL --retry 2 --connect-timeout 20 --max-time 300 -o "$$tmp" "$(LINUX_URL)"; \
-	  printf '%s  %s\n' "$(LINUX_SUM)" "$$tmp" | shasum -a 256 -c -; \
-	  mv "$$tmp" "$@"
+	@python3 tools/fetch-blob.py "$(LINUX_URL)" "$(LINUX_SUM)" "$@"
 
 _build/linux/Image _build/linux/gen_init_cpio: _build/linux/%: linux/package $(LINUX_ARCHIVE)
 	@mkdir -p $(@D)
@@ -821,13 +828,7 @@ DAWN_FRAMEWORKS := -framework Metal -framework QuartzCore -framework IOSurface -
 # unpack that was cut short is done again. curl gives up on a server that
 # does not answer in 20 s or a download that takes more than 5 minutes.
 $(DAWN)/package.ok:
-	@[ -n "$(DAWN_URL)" ] && [ -n "$(DAWN_SUM)" ] || { echo "Makefile: deps/dawn/package names no url= or no sha256=" >&2; exit 1; }
-	@echo "fetch $(DAWN_URL)"
-	@mkdir -p $(B)/deps
-	@curl -fsSL --connect-timeout 20 --max-time 300 -o $(B)/deps/dawn.part "$(DAWN_URL)" \
-	  || { echo "Makefile: cannot fetch the Dawn package (deps/dawn/package; docs/m7.md 2)" >&2; rm -f $(B)/deps/dawn.part; exit 1; }
-	@echo "$(DAWN_SUM)  $(B)/deps/dawn.part" | shasum -a 256 -c - >/dev/null \
-	  || { echo "Makefile: the Dawn package fetched is not the one deps/dawn/package names" >&2; rm -f $(B)/deps/dawn.part; exit 1; }
+	@python3 tools/fetch-blob.py "$(DAWN_URL)" "$(DAWN_SUM)" "$(B)/deps/dawn.part"
 	@mkdir -p $(DAWN)
 	@tar -xJf $(B)/deps/dawn.part -C $(DAWN)
 	@rm -f $(B)/deps/dawn.part

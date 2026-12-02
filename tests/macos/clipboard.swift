@@ -68,7 +68,6 @@ private func check(_ board: NSPasteboard, _ operation: String) {
 }
 
 private func sendKey(_ command: String, board: String, pid: pid_t) {
-    guard let app = NSRunningApplication(processIdentifier: pid) else { fatalError("no Garden instance with this PID") }
     let center = DistributedNotificationCenter.default()
     let channel = "garden.test.clipboard." + board + ".key." + String(pid)
     let request = UUID().uuidString
@@ -78,11 +77,6 @@ private func sendKey(_ command: String, board: String, pid: pid_t) {
         reply.status = note.object as? String
     }
     defer { center.removeObserver(observer) }
-    _ = app.activate(options: [.activateAllWindows])
-    let activating = Date(timeIntervalSinceNow: 2)
-    while !app.isActive && Date() < activating {
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
-    }
     center.postNotificationName(.init(channel), object: command, userInfo: ["request": request], deliverImmediately: true)
     let deadline = Date(timeIntervalSinceNow: 6)
     while reply.status == nil && Date() < deadline {
@@ -99,7 +93,7 @@ private func sendKey(_ command: String, board: String, pid: pid_t) {
     static func main() {
         let args = CommandLine.arguments
         guard args.count >= 3, UUID(uuidString: args[2]) != nil else { exit(2) }
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         let board = NSPasteboard(name: .init("garden.test.clipboard." + args[2]))
         switch args[1] {
         case "source": source(board)
@@ -114,24 +108,9 @@ private func sendKey(_ command: String, board: String, pid: pid_t) {
             }
         case "completed":
             precondition(board.data(forType: .init("app.garden.test.completed")) == Data("complete".utf8))
-        case "focus", "paste", "enter":
+        case "blur", "paste", "enter":
             guard args.count == 4, let pid = Int32(args[3]), pid > 0 else { exit(2) }
             sendKey(args[1], board: args[2], pid: pid)
-        case "blur":
-            // Put keyboard focus in a different native window long enough
-            // for Garden to receive didResignKey before resuming the test.
-            precondition(NSApp.setActivationPolicy(.regular))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 80),
-                                  styleMask: [.titled], backing: .buffered, defer: false)
-            window.title = "Clipboard focus test"
-            _ = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
-                                                      object: window, queue: .main) { _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { exit(0) }
-            }
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(1) }
-            NSApp.run()
         case "write-text":
             let bytes = FileHandle.standardInput.readDataToEndOfFile()
             board.clearContents()

@@ -95,9 +95,9 @@ void boot_start(const char** envp, const char* path) {
  * that say something only without one. cells=, the limit of cells
  * (sv/main.c), is of neither kind, and no test's: a restart keeps it. */
 static const char* const line_words[] = {
-    "first=",    "compositor=", "gateway=",  "peer=",        "replicator=", "gpu=",
-    "source=",   "home=",       "quic=",     "quic_client=", "clipboard=",  "fs=",
-    "fsclient=", "fork=",       "snapshot=", "refuse=",      "discard=",
+    "first=",    "compositor=", "gateway=", "peer=",        "replicator=", "gpu=",
+    "source=",   "home=",       "quic=",    "quic_client=", "clipboard=",  "fs=",
+    "fsclient=", "vault=",      "fork=",    "snapshot=",    "refuse=",     "discard=",
 };
 static const char* const root_words[] = { "system=", "slot=" };
 
@@ -630,9 +630,9 @@ uint32_t boot_root_init(uint64_t* size) {
  * life boots the boot space; system= and slot= with them, since a restart
  * boots current. */
 static const char* const test_words[] = {
-    "first=",    "compositor=", "gateway=",     "peer=",      "replicator=", "gpu=",      "source=",
-    "home=",     "quic=",       "quic_client=", "clipboard=", "fs=",         "fsclient=", "fork=",
-    "snapshot=", "input=",      "frames=",      "system=",    "refuse=",     "discard=",
+    "first=", "compositor=", "gateway=",     "peer=",      "replicator=", "gpu=",      "source=",
+    "home=",  "quic=",       "quic_client=", "clipboard=", "fs=",         "fsclient=", "vault=",
+    "fork=",  "snapshot=",   "input=",       "frames=",    "system=",     "refuse=",   "discard=",
 };
 #define TEST_WORDS (sizeof test_words / sizeof test_words[0])
 

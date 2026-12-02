@@ -2,6 +2,7 @@
 # lang/test.sh: the compiler's tests (docs/lang_plan.md 1, "Tests are
 # programs"). Run by the Makefile after _build/lang is built, with CELL_CC set
 # to the cell compiler and its flags; a failing test fails the build.
+# The separate test-lang-docs target invokes --docs to check the examples.
 #
 #   lang/test/<name>.g   a program and, in comments at its top, what the
 #                        compiler must do with it, one of:
@@ -53,7 +54,7 @@
 #   the two hashes       the relations of docs/source.md 3 between the
 #                        hash trees lang/test/hash_*/ (acceptance 2), as
 #                        assertions: which hashes are one and which differ
-#   docs/lang.md
+#   docs/lang.md (--docs only)
 #                        every fenced code example (a block with no info
 #                        string whose first line begins a definition or a
 #                        comment) checks clean and renders as a fixed point;
@@ -66,11 +67,13 @@
 # own tests are shapes of syntax whose names resolve to nothing, and
 # "-- fmt:" keeps them out of check.
 #
-# Intermediates go to _build/lang-test/. Every object compiled is listed in
+# The compiler suite writes to _build/lang-test/. Every object is listed in
 # _build/lang-test/objects, and the Makefile's _build/lang-link.ok links each
 # with the runtime: C that needs what the runtime lacks, such as a function
 # the C compiler calls on its own, fails there. The link is the Makefile's,
 # so that a change of the runtime relinks them without running these again.
+# The documentation checks write to _build/lang-docs-test/ and test-lang-docs
+# links the objects listed there.
 #
 # Each part prints a line as it starts. The programs, the trees and the
 # trees that read back are run by as many shells at once as there are CPUs
@@ -79,7 +82,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 lang=_build/lang
-OUT=${GARDEN_BUILD:-_build}/lang-test
+case "$#:${1-}" in
+    0:) OUT=${GARDEN_BUILD:-_build}/lang-test ;;
+    1:--docs) OUT=${GARDEN_BUILD:-_build}/lang-docs-test ;;
+    *) echo "usage: lang/test.sh [--docs]" >&2; exit 2 ;;
+esac
 : "${CELL_CC:?lang/test.sh: CELL_CC is the cell compiler and its flags (run make)}"
 mkdir -p "$OUT"
 : > "$OUT/objects"
@@ -276,6 +283,61 @@ compiles() {
     passed=$((passed + 1))
   fi
 }
+
+finish() {
+    # The shells append to the list as they compile: sorted, it is the same list
+    # every run, and the Makefile links the runtime whole with its first.
+    LC_ALL=C sort -o "$OUT/objects" "$OUT/objects"
+
+    if [ "$failed" != 0 ]; then
+        echo "lang/test.sh: $failed failed, $passed passed" >&2
+        exit 1
+    fi
+    echo "lang/test.sh: $passed passed"
+    trap - EXIT
+}
+
+docs_examples() {
+    # The documentation's examples: fenced blocks with no info string whose
+    # first line begins a definition or a comment. Each becomes a unit.
+    say "the examples of docs/lang.md"
+    rm -f "$OUT"/doc_*.g
+    awk -v out="$OUT" '
+        /^```/ {
+            if (inblock) { inblock = 0; next }
+            inblock = 1; keep = ($0 == "```"); first = 1; n++
+            file = sprintf("%s/doc_lang_%02d.g", out, n); next
+        }
+        inblock && keep {
+            if (first && $0 !~ /^[ \t]*$/) {
+                first = 0
+                if ($0 !~ /^(fn|type|global|persist|raw) / && $0 !~ /^--/) keep = 0
+            }
+            if (keep) print > file
+        }' docs/lang.md
+    for file in "$OUT"/doc_*.g; do
+        [ -e "$file" ] || continue
+        name="$(basename "$file" .g)"
+        clean "$name" "$file" && render "$name" "$file" ok || continue
+        grep -q '^fn main' "$file" || continue
+        status=0
+        "$lang" build "$file" > "$OUT/$name.c" 2> "$OUT/$name.build" || status=$?
+        if [ "$status" = 0 ] && [ ! -s "$OUT/$name.build" ]; then
+            compiles "$name"
+        elif [ "$status" = 1 ] && ! grep -q -v '^E0\(29\|3[0-2]\) ' "$OUT/$name.build"; then
+            passed=$((passed + 1)) # refused by a later step, every line a refusal
+        else
+            cat "$OUT/$name.build" >&2
+            fail "$name" "expected build to emit C or to refuse with a later step's lines"
+        fi
+    done
+}
+
+if [ "${1-}" = --docs ]; then
+    docs_examples
+    finish
+    exit 0
+fi
 
 # builds <test> <file> [<refusal lines>]: build emits C that compiles, or
 # prints exactly the refusal lines
@@ -767,84 +829,55 @@ else
   fail mains "expected only rsms.pong.main"
 fi
 
-# The app index (docs/source.md 11; docs/source_plan.md L5), of src/ in a
-# graph of its own: after the import, the line of tests.clicker.APP, whose
-# hash is the code hash of tests.clicker.main, its prog's value, beside the
-# lines of the tree's other apps, which lang apps src prints and no edit
-# below changes, and no line of tests.hello; lang apps src the same. The
-# program edited and committed: the line's hash changes and nothing else
-# in it; the about edited: the line changes and the hash does not. A ref
-# branched by a fast-forward lists the same lines, and a ref with no commit
-# is refused. The reader of lang/apps.c decodes src/prelude.g's App: its
-# APP_SCHEMA is that App's code hash, so that App changed without its
-# reader fails here.
-say "the app index of src/"
+# App-index updates (docs/source.md 11). The other app keeps its entry
+# through each edit and the branch. roundtrip.sh checks the real src/ index.
+say "the app index fixture"
 APPS="$OUT/apps"
 rm -rf "$APPS"
-mkdir -p "$APPS"
-app_graph() { # <operation> [arguments]: lang graph on the store, its stdout in $APPS/out
-  "$lang" graph "$APPS/store" "$@" > "$APPS/out" 2> "$APPS/err" || {
-    cat "$APPS/err" >&2
-    return 1
-  }
+mkdir -p "$APPS/src/std"
+cp src/prelude.g "$APPS/src/prelude.g"
+echo 'type Msg = arr byte' > "$APPS/src/std/scene.g"
+cat > "$APPS/src/demo.g" <<'G'
+fn main = { let _, _ = endpoint std.scene.Msg; exit 0 }
+const APP App = App { name = "Demo", about = "Original", main = prog main }
+fn other = { let _, _ = endpoint std.scene.Msg; exit 2 }
+const OTHER App = App { name = "Other", about = "Stable", main = prog other }
+G
+app_graph() {
+  "$lang" graph "$APPS/store" "$@"
 }
-app_lines() { # <what> <ref> <expected line>: apps of the ref prints the line and the others'
-  { printf '%s\n' "$3" && cat "$APPS/others"; } | sort > "$APPS/want"
-  if ! app_graph apps "$2"; then
-    fail apps "$1: lang graph apps $2 failed"
-  elif ! sort "$APPS/out" | cmp -s "$APPS/want" -; then
-    diff "$APPS/want" "$APPS/out" >&2 || true
-    fail apps "$1: the lines of apps $2 differ"
-  else
+app_lines() { # <ref> <program hash> <about>
+  printf '%s\n' "demo.APP $2 Demo -- $3" "demo.OTHER $other_hash Other -- Stable" > "$APPS/want"
+  app_graph apps "$1" > "$APPS/out"
+  if diff -u "$APPS/want" "$APPS/out"; then
     passed=$((passed + 1))
+  else
+    fail apps "unexpected index of $1"
   fi
 }
-about="Twelve rects that turn on and off at a click"
-hash_src="$("$lang" hash src tests.clicker.main 2> /dev/null | cut -d ' ' -f 2)"
-line="tests.clicker.APP $hash_src Clicker -- $about"
-"$lang" apps src > "$APPS/scan" 2>&1 || true
-grep -v '^tests\.clicker\.APP ' "$APPS/scan" > "$APPS/others" || true
-if grep -q '^tests\.hello\.' "$APPS/scan"; then
-  fail apps "lang apps src printed a line of tests.hello, which is no app"
-fi
-if app_graph open main w && app_graph import w src --source && app_graph commit w "src"; then
-  app_lines "the import" main "$line"
-  if grep -qxF "$line" "$APPS/scan"; then
-    passed=$((passed + 1))
-  else
-    fail apps "lang apps src printed '$(cat "$APPS/scan")', expected '$line' among its lines"
-  fi
-  # one statement more in main
-  "$lang" fmt src tests.clicker.main |
-    awk '/^  exit 0$/ { print "  print \"edited\\n\"" } { print }' > "$APPS/main.g"
-  if app_graph put w tests.clicker < "$APPS/main.g" && app_graph commit w "main edited" &&
-    app_graph hash main tests.clicker.main; then
-    hash_edited="$(cut -d ' ' -f 2 "$APPS/out")"
-    differ "apps: the program's hash, edited" "$hash_src" "$hash_edited"
-    app_lines "main edited" main "tests.clicker.APP $hash_edited Clicker -- $about"
-  else
-    fail apps "the edit of tests.clicker.main was not committed"
-  fi
-  "$lang" fmt src tests.clicker.APP | sed "s/about = \"$about\"/about = \"Twelve rects, edited\"/" > "$APPS/app.g"
-  if app_graph put w tests.clicker < "$APPS/app.g" && app_graph commit w "about edited"; then
-    app_lines "the about edited" main "tests.clicker.APP ${hash_edited:-} Clicker -- Twelve rects, edited"
-  else
-    fail apps "the edit of tests.clicker.APP was not committed"
-  fi
-  if app_graph merge other main; then
-    app_lines "a ref branched" other "tests.clicker.APP ${hash_edited:-} Clicker -- Twelve rects, edited"
-  else
-    fail apps "the ref other was not branched from main"
-  fi
-  status=0
-  "$lang" graph "$APPS/store" apps nothing > /dev/null 2> "$APPS/err" || status=$?
-  if [ "$status" = 2 ] && [ "$(cat "$APPS/err")" = "lang: no ref is named nothing" ]; then
-    passed=$((passed + 1))
-  else
-    fail apps "apps of a ref with no commit: status $status, $(cat "$APPS/err")"
-  fi
+original=$("$lang" hash "$APPS/src" demo.main | cut -d ' ' -f 2)
+other_hash=$("$lang" hash "$APPS/src" demo.other | cut -d ' ' -f 2)
+app_graph open main w > /dev/null
+app_graph import w "$APPS/src" --source > /dev/null
+app_graph commit w initial > /dev/null
+app_lines main "$original" Original
+echo 'fn main = { let _, _ = endpoint std.scene.Msg; exit 1 }' | app_graph put w demo > /dev/null
+app_graph commit w "program edited" > /dev/null
+edited=$(app_graph hash main demo.main | cut -d ' ' -f 2)
+differ "apps: the edited program's hash" "$original" "$edited"
+app_lines main "$edited" Original
+echo 'const APP App = App { name = "Demo", about = "Edited", main = prog main }' |
+  app_graph put w demo > /dev/null
+app_graph commit w "about edited" > /dev/null
+app_lines main "$edited" Edited
+app_graph merge other main > /dev/null
+app_lines other "$edited" Edited
+status=0
+app_graph apps nothing > /dev/null 2> "$APPS/err" || status=$?
+if [ "$status" = 2 ] && [ "$(cat "$APPS/err")" = "lang: no ref is named nothing" ]; then
+  passed=$((passed + 1))
 else
-  fail apps "src/ was not imported and committed"
+  fail apps "apps of a missing ref: status $status, $(cat "$APPS/err")"
 fi
 same "apps: APP_SCHEMA, the code hash of src's App" \
   "$(tr -d '\n' < lang/apps.c | sed -n 's/.*APP_SCHEMA\[\] = *"\([0-9a-f]*\)".*/\1/p')" \
@@ -908,50 +941,7 @@ fi
 same "text: the full form" "$(text_of hash_full scene.draw)" \
   "$({ printf '\001'; "$lang" full lang/test/hash_full scene.draw; } | shasum -a 256 | cut -d ' ' -f 1)"
 
-# The documentation's examples: fenced blocks with no info string whose
-# first line begins a definition or a comment. Each becomes a unit.
-say "the examples of docs/lang.md"
-rm -f "$OUT"/doc_*.g
-awk -v out="$OUT" '
-    /^```/ {
-        if (inblock) { inblock = 0; next }
-        inblock = 1; keep = ($0 == "```"); first = 1; n++
-        file = sprintf("%s/doc_lang_%02d.g", out, n); next
-    }
-    inblock && keep {
-        if (first && $0 !~ /^[ \t]*$/) {
-            first = 0
-            if ($0 !~ /^(fn|type|global|persist|raw) / && $0 !~ /^--/) keep = 0
-        }
-        if (keep) print > file
-    }' docs/lang.md
-for file in "$OUT"/doc_*.g; do
-  [ -e "$file" ] || continue
-  name="$(basename "$file" .g)"
-  clean "$name" "$file" && render "$name" "$file" ok || continue
-  grep -q '^fn main' "$file" || continue
-  status=0
-  "$lang" build "$file" > "$OUT/$name.c" 2> "$OUT/$name.build" || status=$?
-  if [ "$status" = 0 ] && [ ! -s "$OUT/$name.build" ]; then
-    compiles "$name"
-  elif [ "$status" = 1 ] && ! grep -q -v '^E0\(29\|3[0-2]\) ' "$OUT/$name.build"; then
-    passed=$((passed + 1)) # refused by a later step, every line a refusal
-  else
-    cat "$OUT/$name.build" >&2
-    fail "$name" "expected build to emit C or to refuse with a later step's lines"
-  fi
-done
-
 wait "$reads_back_pid" || true # collect says whether it ended early
 collect reads_back
 
-# The shells append to the list as they compile: sorted, it is the same list
-# every run, and the Makefile links the runtime whole with its first.
-LC_ALL=C sort -o "$OUT/objects" "$OUT/objects"
-
-if [ "$failed" != 0 ]; then
-  echo "lang/test.sh: $failed failed, $passed passed" >&2
-  exit 1
-fi
-echo "lang/test.sh: $passed passed"
-trap - EXIT
+finish

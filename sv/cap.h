@@ -255,9 +255,9 @@ struct cap {
 _Static_assert(sizeof(struct cap) == 64, "a slot and its return claim fit a cache line");
 
 /* The endpoints a cell may be counted on at once before it holds them
- * (endpoint_count_ahead). 4: the ports' ends, which init is counted on at
+ * (endpoint_count_ahead). 5: the ports' ends, which init is counted on at
  * boot (sv/main.c, give_port, which asserts that the ports are no more). */
-#define CAP_AHEAD_MAX 4
+#define CAP_AHEAD_MAX 5
 
 /* What a table grows by: slots, and records with them. 128 slots are
  * 8 KiB and their records 6 KiB: a cell of a few capabilities,

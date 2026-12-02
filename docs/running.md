@@ -14,8 +14,15 @@ milestone. [Development environment](project.md#9-dev-environment)
 | Host compiler and model tests | Apple's `xcrun clang` with ASan and UBSan. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
-| Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It downloads the pinned Mac LLVM package, verifies its SHA-256 and caches it under `_build/deps`. A clean release build downloads it once. |
+| Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
+
+On self-hosted GitHub Actions runners, Garden caches blobs in `$HOME/ci/blobs`.
+Builds using that directory share the Linux, Dawn and release LLVM archives
+from `blob.playbit.app` across checkouts on the same machine. Each archive
+is locked and verified by SHA-256. On APFS, each workspace gets a
+copy-on-write clone. Set `GARDEN_BLOB_CACHE` to choose a directory on a
+runner or opt in locally. The normal host-test targets do not fetch these packages.
 
 To update the release compiler, change its version, upstream source SHA-256,
 patch, helper or cell flags, then run `gmake llvm-package` on arm64 macOS
@@ -44,8 +51,17 @@ supervisor, launcher, apps, test binaries and Mac tools, and runs host tests.
 It fetches the kernel and creates the initramfs and a sparse 16 GiB store.
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
-CI checks formatting and runs `gmake test-host` on a hosted Mac. Run
-`gmake test` on a virtualization-capable Mac for the guest tests.
+CI checks formatting and runs `gmake test-host test-lang-docs`. Pushes to
+main, default manual runs and same-repository pull requests use Garden's
+`playbit-mac` runners with GNU make, LLVM and lld preinstalled. Pull requests
+from forks use GitHub-hosted macOS and the Homebrew toolchain cache.
+To run Tests on `mbm1` or `mb-air-m3`, choose **secondary** under **Runner
+pool** in the manual workflow, or run
+`gh workflow run tests.yml --ref main -f pool=secondary`. The default
+**primary** pool uses the two slots on `pbmini2`.
+Run `gmake test-lang-docs` locally to check the G examples in
+`docs/lang.md`, or `gmake test` on a virtualization-capable Mac for the
+guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
 one-app builds even if another app prevents a full build.
@@ -61,7 +77,8 @@ A personal program such as `rsms.pong.main` builds to
 `_build/programs/rsms/pong.g.bin`. The full build includes it in the image.
 Existing `apps.paint.main` and `tests.hello.main` keep their paths in
 `_build/apps` and `_build/tests`. A binary’s path supplies its default cell
-name and private store when loaded. The four renamed system programs
+name and private store when loaded. The vault, `sys.vault.main`, builds
+to `_build/apps/vault.g.bin`. The four renamed system programs
 (Home, compositor, Garden AP client and native QUIC provider) keep their
 original paths too. If a tree defines both the new and old name of one of
 these four, the system program uses the original path and the other uses
@@ -79,6 +96,8 @@ retry, the worker's filesystem boundary and boot without the port.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit and damaged entry recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
+Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
+full-name G and C starts, label pins and collection across a reboot.
 
 To boot a root with another supervisor in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
@@ -163,8 +182,8 @@ _build/garden halt
 ```
 
 To exercise compositor recovery, run `python3 tests/desktop/recovery.py` after
-the build. It opens a private named instance in the foreground so the Mac
-window receives drawables. Leave its window visible for the test.
+the build. It opens a private named instance in the background. Leave part
+of its window visible so macOS continues supplying drawables.
 The test links a fault injector into the production compositor binary. F12
 traps after Home and UI demo have drawn. It checks the Display loan slot and
 object, each restarted cell's incarnation, the replacement's first frame,
@@ -453,6 +472,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `pingpong`, `cogrow`. Run `ask` with `answer`. `panic`, `closed`, `stacksout` and `startfail` have expected faults in their headers. |
 | Coroutine stack reuse and quota | `cocache` measures repeated workers, `coshare` checks a sibling's quota, and `cotail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. Pass `--help` for the historical-disk checks. |
+| The vault | Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vaultbench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`, `snaproots`. The C test `spawnbinding` exercises the snapshot Space and supervisor refusals. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G program spawn | Build `tests.progreader.main` and `tests.progspawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has resource slots, init enrolls its public resources. Resource-free runs keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/progreader.g.bin _build/tests/progspawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
@@ -480,7 +500,7 @@ Inter at weights 400 and 650. The emphasized rows change every 24 frames.
 The two column headings stay in the UI kit’s shaped-run cache.
 
 ```sh
-./run.sh display=800x600 incognito=1 compositor=0 gpu=2 \
+./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=2 \
   _build/apps/compositor.g.bin _build/tests/textfeed.g.bin _build/apps/gpu.bin
 ./run.sh incognito=1 compositor=0 gpu=2 input=tests/textfeed-scale.input frames=81 \
   _build/apps/compositor.g.bin _build/tests/textfeed.g.bin _build/apps/gpu.bin
@@ -503,7 +523,7 @@ their OpenType positioning. Space toggles between one specimen and a
 four-by-four sheet with a different wave phase in every tile. Escape exits.
 
 ```sh
-./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
+./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=1 \
   _build/tests/textwave.g.bin _build/apps/gpu.bin
 ./run.sh incognito=1 compositor=0 gpu=1 frames=74 \
   _build/tests/textwave.g.bin _build/apps/gpu.bin
@@ -528,9 +548,9 @@ W/S move forward and back, A/D strafe, Q/E turn, and Space slides the door.
 Walk through the opening to finish. R resets the room and Escape exits.
 
 ```sh
-./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
+./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=1 \
   _build/tests/worldtext.g.bin _build/apps/gpu.bin
-./run.sh display=800x600 incognito=1 compositor=0 gpu=1 input=tests/worldtext.input \
+./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=1 input=tests/worldtext.input \
   _build/tests/worldtext.g.bin _build/apps/gpu.bin
 ./run.sh incognito=1 compositor=0 gpu=1 frames=2 \
   _build/tests/worldtext.g.bin _build/apps/gpu.bin

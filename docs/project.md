@@ -446,14 +446,15 @@ and global graph beyond today's linked instances.
 12. **The source graph and boot by hash.** The graph stores programs,
     sessions, commits and merges. Init can stage a root, activate it and
     fall back. A trusted Mac can build a graph revision through the source
-    cell. Init-driven builds on cache miss, replacement by label and a G
-    root function remain open. [Source graph](source.md) · [Plan](source_plan.md)
+    cell. Init builds on a cache miss and replaces the running cell at its
+    label. A root function written in G remains open. [Source graph](source.md) · [Plan](source_plan.md)
 13. **Accounts, the global source graph and "Add by hash...".**
     Home can publish, fetch and pin a function by source hash through the
     Garden AP. A recipient can build and run the pin with the author
     offline. The [sharing plan](sharing_plan.md) tracks release qualification.
-    The [vault plan](vault_plan.md) covers custody of the account key and
-    other cell secrets. The replicator pairs two instances explicitly. Account-wide discovery,
+    The [vault](vault.md) keeps the account key and signs its proofs. Its
+    [plan](vault_plan.md) covers the Mac's Keychain, other cells' secrets,
+    a password on hardware and sync. The replicator pairs two instances explicitly. Account-wide discovery,
     selection of stores, published symbols and the account index remain open.
     Two paired filesystems can already sync complete edit groups. Encrypted
     membership between accounts is [filesystem step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts).
