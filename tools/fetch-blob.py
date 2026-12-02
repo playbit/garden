@@ -52,8 +52,9 @@ def cached_blob(cache, url, expected):
 
 
 url, expected, target = sys.argv[1:]
+expected = expected.lower()
 if not re.fullmatch(r"[0-9a-f]{64}", expected):
-    sys.exit("fetch-blob: expected a lowercase SHA-256 digest")
+    sys.exit("fetch-blob: expected a SHA-256 digest")
 target = Path(target)
 target.parent.mkdir(parents=True, exist_ok=True)
 cache = os.environ.get("GARDEN_BLOB_CACHE")
