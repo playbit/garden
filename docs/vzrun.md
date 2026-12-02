@@ -815,8 +815,7 @@ none, whatever the Finder shows for it.
   filesystem grant. For reachable resources the SDK registers the binary's
   manifest against that same source tree. Init retrieves the pinned bytes
   under the source cell's filesystem grant at launch. System cells and tests keep their
-  paths under `_build/apps` and `_build/tests`. A typical build takes about a third of a
-  second on an M5 Max, the export of every file some 35 ms of it. Two builds never
+  paths under `_build/apps` and `_build/tests`. Two builds never
   share the directory: each takes its lock (`src.lock`) for the export
   and the build, since garden processes run side by side on one
   instance. `<profile>/src` is the build's,
@@ -862,8 +861,8 @@ flowchart LR
   E --> T["(profile)/src"]
   T --> L["the bundle's lang build"]
   L --> C["garden-llvm: Clang compiles#59; LLD links the SDK runtime#59;<br/>cell.ld checks _start and LLD writes the flat cell"]
-  C --> B["(profile)/_build/apps/(name).g.bin"]
-  B -- "garden_load, client" --> I["init starts it as<br/>/garden/_build/apps/(name).g.bin"]
+  C --> B["(profile)/_build/programs/rsms/pong.g.bin"]
+  B -- "garden_load, client" --> I["init starts the verified binary"]
 ```
 
 The programs are built for macOS 27.0 and later (`MACOS_MIN` in the
@@ -872,6 +871,6 @@ device. The Dawn package they link was built for the Mac that made it,
 27.2: until the package is made again for 27.0 (deps/dawn/build.sh),
 nothing here says the app runs on 27.0 or 27.1.
 
-Not built: anything that brings a disk a person has to a newer root
-than the one it was made with, short of replacing it; a build with no
-LLVM on the person's Mac, which waits for a compiler in Garden.
+Garden.app can build a pinned program with its bundled Mac compiler.
+Updating a person's existing disk to a newer packaged root still requires
+the backup-and-replace flow. [Compiler qualification](measurements/bundled-compiler.md)

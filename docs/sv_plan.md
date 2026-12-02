@@ -1,8 +1,7 @@
 # A small supervisor: a checked core, and what leaves `sv`
 
 The capability core has a checked host interface and a seeded host test
-(A0–A1). Init supplies starts with data grants (B1). The reachability
-baseline below identifies its commit so the count can be reproduced.
+(A0–A1). Init supplies starts with data grants (B1). A2, the ring model, is next.
 
 [Project design](project.md) · [Shared ABI](../cell/sys.h) ·
 [Mailbox Channels](mailbox.md) · [The store's model test](../lib/test/ostore_test.c)
@@ -34,55 +33,16 @@ delivery of a message. Run `gmake sv-reachable` for the count by file.
 
 ## Where `sv` stands
 
-At `ad29d046`, **13,154 of 24,533 lines** are reachable from the cell
-roots. The host roots reach **5,223 of 24,533** lines. The columns
-overlap. Each counts physical lines from the start of a reachable
-function's definition through its closing brace, including comments
-and blank lines. For assembly the span is the entry label through
-`.size`. An inline function in a header counts once across all callers.
+A supervisor lock serializes the core between calls that release the
+lock. The Linux shell implements the host interface used by the core.
+The Mac model links the same capability code and checks its invariants
+under ASan and UBSan before `sv` links. Ring parsing, mailbox delivery
+and mapping lifetimes still need model coverage (A2–A4).
+[Capability test](../sv/test/cap_test.c) · [Reachability baseline](measurements/sv-host-seam.md#reachability-baseline)
 
-| Part | Files (a stem includes its `.c` and `.h`) | Total lines | Cell roots | Host roots |
-|---|---|---:|---:|---:|
-| Capabilities, objects, endpoints, queues | `cap` | 1,913 | 1,092 | 463 |
-| The ring's ops, delivery, RAM and stacks, a cell's thread | `cell` | 5,008 | 3,494 | 819 |
-| Spaces in memory | `space` | 3,381 | 2,260 | 130 |
-| The store | `store`, `lib/ostore.c` | 5,064 | 2,965 | 1,459 |
-| Starts, spawns, exits, the flush, the lock, PID 1's work | `main.c`, `sv.h`, `start.S` | 3,152 | 1,166 | 619 |
-| The machine's memory | `room` | 460 | 201 | 176 |
-| The task, confinement and grants | `task.c`, `task_mem.c`, `vm.h` | 590 | 374 | 58 |
-| The boot space and the restart | `boot` | 772 | 233 | 111 |
-| Devices | `port`, `udp`, `clipboard`, `time`, `display`, `input`, `input_abi.h`, `input_script.c`, `gpu`, `png` | 3,151 | 847 | 1,103 |
-| The inspector | `inspect` | 286 | 208 | 0 |
-| Linux calls, memory primitives, printing | `linux.h`, `mem`, `print` | 579 | 227 | 198 |
-| Hashing | `sha256`, `lib/sha256.c` | 177 | 87 | 87 |
-| **Sum** | | **24,533** | **13,154** | **5,223** |
-
-The cell roots are `serve`, `cell_access` and `cell_fault_call`.
-On a doorbell, `cell_run` calls `cell_drain` to check for an empty ring
-before `serve`. A parked WAIT resumes directly at `serve` in `cell_turn`.
-The host roots are the calls in `sv_main`'s loop over ready descriptors
-and the flush thread's entry. The count follows possible source calls
-from each group, including each clone site's own child entry.
-
-What the plan rests on:
-
-- **One lock serializes everything `sv` does for a cell** (docs/m3.md 1).
-  Between two points where the lock is given up, `sv` is a sequential
-  state machine, which is what a model test can drive.
-- **`sv` has no host test and the tree has no fuzzer.** The libraries
-  have model tests under ASan and UBSan that gate the build
-  (`$(B)/ostoretest.ok` gates `sv`'s link). docs/project.md decision 9
-  and section 8 name fuzzing of what `sv` parses, and nothing does it.
-- **`cap.c` is nearly pure already.** It makes 13 distinct calls out of
-  itself: prints, three questions to `room.c`, two allocations and a
-  discard in `task_mem.c`, three direct Linux calls for the pool, and
-  four into `main.c` and `cell.c`.
-- **`sv` runs on two kernels now**, Linux under vzrun and unkernel in a
-  browser tab (docs/web.md). A written seam toward the host serves both.
-- **`sv` boots a root out of the store before any cell exists**
-  (`boot_root_choose`). This is what makes the store hard to move.
-- **A cell has no timer** but the one on the UDP Channel
-  (`struct sys_udp_timer`). Several moves in track B would need one.
+Both the Mac VM and the browser host run the Linux supervisor. It opens
+the store to select a root before starting any cell. These boot and
+mapping requirements constrain a future move of the store to a cell.
 
 ## The shape
 
@@ -110,8 +70,7 @@ symbol that `sv/host.h` does not declare.
 ## Track A: the core under test
 
 A step that moves code on the doorbell's path measures `tests/hello`
-before and after, turn and turn about (AGENTS.md 2.5). The batched op
-is 26 ns, and code placement alone has moved it by a nanosecond before.
+before and after, turn and turn about (AGENTS.md 2.5). Record the host and guest configuration with the paired results.
 
 **A0. Host interface and reachability count.** Run `gmake sv-reachable`
 for the count by file. The build checks every unresolved symbol of the
@@ -155,8 +114,8 @@ two calls of the core, a begin and an end, so that the test can run
 other cells' ops between them.
 
 **A5. What runs when.** One harness turns a byte string into ops on the
-core over the model host. Verification and fuzzing run on occasion and
-their tools are optional (Rasmus, 2026-11-29): a Mac without Lean builds
+core over the model host. The planned verification and fuzz targets run on occasion and
+their tools are optional: a Mac without Lean builds
 and boots Garden, and a target that lacks its tool says so.
 
 | Run | When | Needs |
@@ -166,9 +125,9 @@ and boots Garden, and a target that lacks its tool says so.
 | `gmake conform`: the same op streams through the Lean model and the core, their results compared | on occasion | Lean |
 | `gmake prove`: the theorems about the Lean model | on occasion, and when the model changes | Lean |
 
-**A6. The specification in Lean.** Written by hand if C0 finds that the
-compiler cannot make it (C1). A model of the core's state and one
-transition for each op, with machine integers where the code has them.
+**A6. The specification in Lean.** Model the core state and one
+transition per op using the implementation's integer widths. A hand-written
+model can precede C1. Generating a model depends on the port decision.
 It then grows a part for each of A1 to A4. It is kept in the tree,
 under `sv/spec/`, with its toolchain pinned beside it.
 
@@ -199,20 +158,9 @@ find under the fuzzer until then.
 written, section 6 gets this work as an item, and docs/running.md gets
 the recipes.
 
-The order is A0, A1, then C0, then A2, A3 and A4. A1 is the smallest.
-A2 has the most value for its size, since it is where a cell's bytes
-are parsed. The C0 hand translation identified the subset a Lean emitter
-would need. Building that emitter (C1) still depends on a decision to
-port the core.
-
-| Assignment (one owner per row) | Owns | State |
-|---|---|---|
-| The count (A0) | the tool under `tools/`, its target, the numbers in this file | done, [PR 335](https://playbit.garden/historical/pr335.md) |
-| The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | merged in [#337](https://playbit.garden/historical/pr337.md) and [#338](https://playbit.garden/historical/pr338.md) |
-| B1's note | B1's section of this file | done, [PR 339](https://playbit.garden/historical/pr339.md) |
-| B1, built | `struct sys_cell_start`, the open by label, `op_cell_start` and `sv_cell_start`, init's `cell_start`, B1's tests | starter-supplied grants and writer exclusion by object built; 13,295 cell-reachable lines |
-| The capability table in G (C0) | G replay, hand translation, measurements and findings | Complete. [Results and reproduction](#c0-a-trial-of-the-capability-table-in-g) · [Reviewed experiment](https://playbit.garden/historical/pr363.md) |
-| The ring as bytes (A2) | the ring's ops in `cell.c`, their part of `sv/test/` | A1 merged. A2 shares `cell.c` with B1. |
+A0, A1 and the C0 trial are complete. Next exercise ring parsing (A2),
+then channel delivery (A3) and grants (A4). The optional Lean emitter
+(C1) depends on a decision to port the core.
 
 ## Track B: what leaves `sv`
 
@@ -255,7 +203,7 @@ hold the sole capability, with READ and DUPLICATE and no writers. Admission
 checks the target slot’s budget. A successful start transfers the memory
 charge to that slot and grants the child READ. Failed starts preserve the grants. Bare development runs still use bootstrap selection.
 Same-binary and program spawns resolve their heap and named table locally.
-C2 can reuse init's common start path. [Start and spawn contract](mailbox.md#6-spawn-and-the-cell-object) · [ABI](../cell/sys.h)
+The [G root milestone](source_plan.md#g4-the-root-function-in-the-language) can reuse init's common start path. [Start and spawn contract](mailbox.md#6-spawn-and-the-cell-object) · [ABI](../cell/sys.h)
 
 For a one-writer start, count WRITE holders of the actual default store,
 excluding the incoming grant and the replicator's holdings. A queued WRITE
@@ -272,9 +220,10 @@ named descendants. [Ownership and recovery](store.md#object-0-the-records)
 · [Start measurements](measurements/sv-b1-start-grants.md)
 · [Writer checks](measurements/sv-b1-store-writer.md) · [Guest tests](running.md#tests-by-subsystem)
 
-**B2. The clipboard to its cell.** `clipboard.c` keeps device framing
-and each session's rights, 389 lines of which a cell reaches 207.
-`sys.clipboard` exists. `sv` would keep a port and the cell the rest.
+**B2. Clipboard device framing.** The clipboard cell serves desktop
+clients. The supervisor still frames device traffic and checks each
+session's rights. The proposed split leaves the port in the supervisor.
+[Clipboard authority and protocol](clipboard.md)
 
 **B3. Test facilities.** The frame dump (`png.c` and the hashes in
 `display.c`) can be a cell that reads frames through `INSPECT`, which
@@ -283,40 +232,30 @@ cell. The UDP Channel's deadline is one caller of such a thing and the
 script would be the second, so a general one-shot deadline on a Channel
 is justified only when both use it.
 
-**B4. The store: a gate, not a step.** The store and the spaces are
-5,225 of the cell-reachable lines at `ad29d046`, so `sv` cannot become
-small while it holds them. Track A puts under test the files that hold
-7,421 of the reachable lines: `cap`, `cell`, `space`, `room` and the
-task's. It does not make `sv` small. B1 moves a choice and books no
-lines until it is built and counted, B2's file has 207 reachable lines
-and B3's two have 111, so with B1 to B3 done about 12,800 lines are
-still reachable. The store is not moved in this plan:
+**B4. Store placement.** Keep the `sv/store.h` interface while A4
+exercises the supervisor side of mapping and revocation. Three constraints
+govern a later placement trial.
 
 - `sv` reads the boot space out of the store to find init, before any
   cell runs.
-- A first store to a closed window costs 83 µs today
-  (docs/measurements/el0-cells.md), and a store behind a cell adds a
-  message round trip to a block's load and to a commit.
-- `lib/ostore.c` has the strongest test in the tree, crashes included.
+- Serving storage from a cell adds a message round trip to a block load
+  and to a commit. [First-access measurements](measurements/el0-cells.md)
+- The existing store model exercises crash recovery. [Model test](../lib/test/ostore_test.c)
 
-What the plan does instead is keep `sv/store.h` as the seam, 186 lines
-today, and put the mechanism on `sv`'s side of it under A4's model. A
-trial then answers three questions before anyone decides: whether a
-read-only core is enough for `sv` to boot a root, what a commit and a
+The trial must establish whether a read-only core is enough for `sv` to boot a root, what a commit and a
 first access cost through a cell, and what `sv` must still check of what
 the store cell says.
 
 **B5. The small devices stay.** The ports, UDP, time, input, the
-display's tick and the GPU ring's set-up are about 2,000 lines of which
-a cell's bytes reach about 530, and each needs a host call a confined
-cell cannot make. The count by device is available from `gmake sv-reachable`.
+display's tick and the GPU ring's setup each require host calls available
+only to the supervisor. The count by device is available from `gmake sv-reachable`.
 
 ## Track C: the core in G
 
 G is where `sv` is to end up (docs/project.md section 7), and
 docs/lang_plan.md section 5 leaves the rewrite as a decision of its own.
 This track says what the language lacks for it and how track A prepares
-it. It schedules one trial and no port.
+it. C0 is complete. Starting a production port remains an open decision.
 
 What G already gives the core: no recursion and no function pointers,
 which Tier A asks for; checked arithmetic and no unchecked mode; and
@@ -347,51 +286,13 @@ is accepted when it answers the streams as the C core and the model do.
 
 ### C0. A trial of the capability table in G
 
-The G cell matched the C harness on all 4,096 operation results and all
-four A1 seed hashes. The [measurement entry](measurements/sv-c0-cap-pair.md)
-records six alternating pairs of boots. The G timer covers local table
-and object operations. The C timer includes a ring submission for each
-operation and one doorbell per 500 clone/drop pairs.
-
-CBMC 6.11.0 checked the emitted C for one clone or move, followed on
-success by lookup and drop. All four cases passed for every rights-mask
-byte, including same-table moves and a destination at generation wrap.
-A broader check of one arbitrary four-byte operation from a populated
-fixture reached its 120 CPU-second limit without a verdict.
-
-The hand translation covered all nine G table functions. Lean 4.36.0
-checked rights and slot counts on that model.
-For a successful clone or move, the child’s rights are a subset of the
-source’s. A clone adds one slot for its object and uses one free slot.
-A move preserves every object’s slot count and the total free count,
-including when both handles belong to the same table. These proofs cover
-tables of 384 slots. Counts for queued capabilities, free-list integrity
-across restart and growth, general trap freedom and equivalence with
-the emitted C remain open.
-
-**Implication for C1.** A move installs its child before removing its
-source. When both indices refer to the same table, removal must read the
-table produced by installation. A Lean emitter for this subset can return
-the updated array for the whole borrowed view and represent a trap
-separately from an operation’s normal refusal. The other constructs needed
-here were records, fixed arrays, checked arithmetic and indexing, early
-returns and bounded loops. Links, retargeting references, growable
-buffers and coroutines fell outside the table subset. If a port is
-approved, this subset gives C1 a first target. [Language proposals](lang_proposals.md#10-explicit-modular-multiplication-for-hash-functions)
-
-**Reproduction.** The runnable cells, CBMC harness and pinned Lean model were
-part of [historical PR 363](https://playbit.garden/historical/pr363.md).
-The trial closed without merging. These commands require a checkout of the
-original experiment at `4e7221f04e270b92002503a09aba0cb4f3e68591`.
-
-```sh
-gmake
-sv/test/c0/compare.sh
-```
-
-For the optional proof and bounded checks, run `sv/spec/c0/prove.sh` and
-`sv/test/c0/cbmc.sh table` in that checkout. Its `docs/sv-c0.md` gives
-the four hashes, checker assumptions and time-limited command.
+The trial matched the C harness on 4,096 operation results. Its hand-written
+Lean model checked rights and slot counts for the fixed table. Queued
+capabilities, general trap freedom and equivalence with emitted C remain
+open. If the core port goes ahead, C1 can begin with the fixed-array,
+bounded-loop subset exercised here. The model must return the updated
+borrowed table on a same-table move and distinguish traps from refusals.
+[Trial limits and reproduction](historical/sv-capability-trial.md) · [Paired timings](measurements/sv-c0-cap-pair.md)
 
 ### C1. Lean from G
 
@@ -424,27 +325,22 @@ functions.
 
 ### C2. Init in G, and checked
 
-`apps/init.c` is 3,611 lines of C and
-holds every root capability, and with B1 it decides which data a cell
-gets. It is one single-threaded cell, which is what G is for. G cannot
-start a cell yet: `lang/sys.c` has no System capability, so
-`CELL_START`, `CELL_STOP`, `HALT` and `INSPECT` are not in its surface.
-Once init is in G, C1 covers it too. What to prove of it first is B1's
-table: a name always gets the same spaces, and two names never share
-one.
+`apps/init.c` holds the root capabilities and chooses each cell's data
+grants. G programs can spawn children. Porting init also requires a G
+interface for its System capability, including `CELL_START`, `CELL_STOP`,
+`HALT` and `INSPECT`. Once C1 covers init, the first proof target is
+its grant policy. Reopening a data label must return the same spaces,
+and distinct labels must receive distinct spaces.
 
 ## Decisions
 
-Decided on 2026-11-29:
-
 - Track A first.
-- Verification and fuzzing run on occasion, and their tools are
+- The planned verification and fuzz targets run on occasion, and their tools are
   optional.
 - The invariant test runs in `gmake` and gates `sv`'s link.
 - G is the destination, for `sv` and for init.
-- B1: the starter decides which data a cell gets. It lands in
-  `apps/init.c` first and is ported with init (C2), and its ABI, as B1
-  writes it, is approved for implementation.
+- B1: the starter decides which data a cell gets. Init implements B1 in `apps/init.c`.
+  C2 carries this policy into the G root.
 
 Open:
 

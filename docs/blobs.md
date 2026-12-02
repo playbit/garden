@@ -3,7 +3,8 @@
 Garden seals a local blob from staged bytes and metadata. Its ID is the
 SHA-256 of the canonical descriptor, which includes the payload digest.
 `sys.fs` verifies the whole body when pinning a retained blob. A pin
-then serves bounded range reads. Local records are retained permanently.
+then serves bounded range reads. The current local record store keeps
+sealed blobs after a pin is released.
 [Seal and read](file_system.md#local-seal-and-read) · [Stored format](store.md#private-records-and-local-blobs)
 
 The provider streams signed-in uploads to its backing volume and issues a

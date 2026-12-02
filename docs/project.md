@@ -1,14 +1,8 @@
-# Garden — idea and plan
+# Garden architecture and milestones
 
-Garden is a substrate for software: a clean-slate operating system for
-aarch64 (Raspberry Pi 5, and virtualized on Apple silicon) on which people
-make everything from an "OS" of their own to full-screen games and little
-apps. Every app runs in its own EL0 address space, the kernel is
-capability-based in the same way as the Playbit runtime, the source of what
-runs is a graph of immutable parts named by their content hash that belongs
-to no one computer, the whole desktop is a queryable graph rather than
-pixels, and the software is written by AI tools for people who are both the
-users and the developers.
+Garden is an aarch64 operating system for building desktops, games and apps.
+It runs on Apple silicon through Virtualization.framework and in a browser
+through unkernel. Raspberry Pi 5 is a planned hardware target.
 
 ## The vision
 
@@ -88,10 +82,11 @@ flowchart TB
   libc. Small, focused, auditable.
 - Capability-based kernel, like Playbit's runtime (handle tables, rights masks,
   one scalar call convention, explicit errors).
-- Runs on a Raspberry Pi 5 (BCM2712, Cortex-A76, GIC-400, VideoCore VII) and
-  as a VM on a Mac.
+- Target Apple silicon VMs and Raspberry Pi 5 hardware. The Mac VM and
+  browser host run today. Pi boot and scanout remain open.
 - GPU API: WebGPU, remoted across the privilege boundary (decision 6).
-- Apps can interoperate. Apps hot reload.
+- Apps interoperate through capabilities. Replacing a running app under
+  its data label is a [source milestone](source_plan.md#g3-the-loop-end-to-end).
 
 ## 2) Architecture
 
@@ -128,8 +123,10 @@ flowchart TB
   the store it opened and the tree of cells it runs. The diagram above is
   one instance.
 - **Account**: what a person's index of the source graph and their data
-  are associated with, in place of a computer (the vision). Nothing
-  built knows an account yet.
+  are associated with in the design. Home and the AP client support Playbit
+  sign-in. Source pins are local to an instance. Account-wide indexes and
+  private filesystem membership are planned. [Sharing](sharing.md)
+
 - **Cell**: an app and its runtime running in one Linux address space.
   A cell starts cells, and one
   it started ends when its Cell capability is dropped, as the end of the
@@ -151,24 +148,19 @@ flowchart TB
 - **Capability**: a slot in a cell's handle table that names an object with a
   rights mask. A handle is an opaque positive 63-bit integer: slot index in
   bits 0..15, reuse generation in bits 16..62, bit 63 zero, index zero and
-  generation zero invalid. A table's generations go round: the generation
-  catches a use after a drop, which no correct program makes, so a table is
-  never out of them, whatever other cells send it (`cell/sys.h`,
-  `SYS_HANDLE`). Object kinds (`cell/sys.h`): Memory (mappable region with
-  rights), Channel (messages that carry capabilities), Space (persistent
-  blocks, section 5), Display, Input, System (READ is the inspector, WRITE
-  changes what runs) and Cell (a cell `SPAWN` started).
+  generation zero invalid. The [shared ABI](../cell/sys.h) defines
+  object kinds, rights and handle encoding.
+
 - **Memory object**: pages owned by the supervisor. A capability grants access to
   them. Two tasks can map the same pages with different permissions.
 - **Ring + doorbell**: a cell writes operation slots into shared RAM, sends one
   event on its response pipe, and waits for a reply on its command pipe.
   One doorbell can carry many operations.
-- **Scene graph**: apps never own pixels. An app owns a subtree of a retained
-  scene graph (rects, text, images, GPU-surface nodes) that it submits to the
-  compositor, a cell holding the Display, over a ring in a Memory object
-  (docs/m4.md). The compositor renders. The scene graph *is* the desktop, so
-  inspection is free. (Precedents: Fuchsia Scenic, Core Animation render
-  server.)
+- **Scene graph**: clients publish retained nodes and resources to the display
+  owner. Home and the standalone compositor render these trees through
+  WebGPU and expose their geometry to the inspector. A surface client can
+  also draw directly to the window. [Scene protocol](m4.md) · [WebGPU](m7.md)
+
 - **Inspector**: a capability that lets AI tools read the capability graph,
   memory objects, and the scene tree as one uniform tree of typed records with
   stable IDs.
@@ -220,8 +212,8 @@ flowchart TB
    and docs/m2.md.
 9. **Current language for the core.** `sv/` and `cell/` build with strict
    C11, assembly, clang and lld. The ABI is expressed as C structs.
-   Fuzzing and sanitizers exercise the supervisor's input parsing in
-   process mode. Section 7 records the intended move of guest C to G.
+   A seeded Mac test exercises the capability core under ASan and UBSan.
+   Ring parsing, delivery and mapping checks are [planned](sv_plan.md#track-a-the-core-under-test).
 10. **Third-party code policy.** Garden owns the foundation. The temporary
     [QUIC cell](sharing.md#the-quic-cell) is the one guest exception for its
     QUIC library and required TLS/crypto backend. When G takes over, remove
@@ -240,24 +232,8 @@ M0 measures the cost of one operation through the shared ring and of a
 batch. The same runtime and supervisor run ordinary apps and the benchmark.
 `cell/sys.h` defines the binary layout, the boot record and every operation.
 
-### Components
-
-```
-garden/
-  AGENTS.md
-  docs/project.md               this file
-  docs/concurrency.md   many cores, migration, replication, placement
-  docs/hypercell.md     trees of cells that move together: names, the revision guarantee, transfer protocol
-  cell/sys.h             the ABI, single source of truth, shared by sv and cell
-  sv/                   host supervisor for Linux, freestanding C + asm
-  cell/                 cell runtime, freestanding C + asm, linker script;
-                        cell/sys.h is the interface shared with sv
-  tests/hello.c          first app, links against cell/; tests.hello is its
-                        twin in the app language (docs/lang.md)
-  Makefile              clang + lld, produces sv and _build/tests/hello.bin
-  docs/measurements/    numbers: an entry per measurement, with machine
-                        and mode; README.md has what it costs now
-```
+The [repository guide](../AGENTS.md#1-project-overview) maps subsystems to
+source files.
 
 ### Cell memory map
 
@@ -274,19 +250,8 @@ in `x0`. Pointers passed to ring operations must name committed cell RAM.
 The supervisor checks each range. The cell's trusted launcher text, signal
 stack and pipe ends exist before any app code runs.
 
-The first five operations; the rest are in `cell/sys.h`, each with the
-document that specifies it:
-
-| op | name | args | result |
-|---|---|---|---|
-| 0 | NOP | — | 0 (used for the round-trip benchmark) |
-| 1 | WRITE | a = IPA of bytes, b = length | bytes written to sv's stdout, or negative error |
-| 2 | EXIT | a = exit code | does not return |
-| 3 | CLOCK | — | host CLOCK_MONOTONIC in nanoseconds |
-| 4 | PANIC | a = IPA of `sys_fault` | sv prints the record and terminates the cell |
-
-Every IPA argument is bounds-checked by `sv` against the cell's committed RAM before use.
-Unknown ops return a negative `Unsupported` error. Unused slots must be zero.
+The [ring ABI](../cell/sys.h) defines operations, argument ranges and
+error codes.
 
 ### Protocol
 
@@ -329,25 +294,13 @@ supervisor's monotonic clock and exits zero. [Measurement procedure](measurement
 
 ### Build
 
-- `sv`: `clang --target=aarch64-linux-gnu -std=c11 -ffreestanding -nostdlib
-  -nostdlibinc -fno-builtin -fno-stack-protector -fno-pic -O2 -Wall -Wextra
-  -Werror`, linked with `-nostdlib -static -fuse-ld=lld -Wl,--no-pie`.
-- `cell` + app, for the default target (`TARGET=web` compiles for less,
-  docs/web.md): `clang --target=aarch64-unknown-none-elf
-  -march=armv8.2-a+fp16+dotprod+rcpc+crypto -ffp-contract=off -std=c11
-  -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack-protector
-  -fno-pic -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections`,
-  `cell/`'s objects with `-mgeneral-regs-only` too, linked with `-nostdlib
-  -fuse-ld=lld -Wl,--gc-sections -T cell/cell.ld`, which keeps what
-  `_start` reaches, then `llvm-objcopy -O binary`.
-- The `Makefile` builds everything (AGENTS.md section 4). No cmake, no cargo.
-
-Everything builds on macOS directly with Homebrew LLVM (`clang`, `lld`,
-`llvm-objcopy`); nothing includes a host header. Running cells needs the Garden kernel and its task mapping interface.
+The [Makefile](../Makefile) builds the freestanding supervisor, launcher,
+runtime and flat cell binaries. The [build guide](running.md#build-and-boot)
+lists dependencies, target selection and boot commands.
 
 ### Acceptance
 
-1. `make` succeeds with `-Werror`.
+1. `gmake` succeeds with `-Werror`.
 2. `./run.sh _build/tests/hello.bin` prints the greeting and both latency
    numbers and exits 0, on the Garden image on the Mac. A Pi 5
    (native) waits for the Pi's milestone.
@@ -393,8 +346,8 @@ The design:
   share the admitted heap. Named workers receive their own durable table.
   A bare development start can fork the heap and store together.
   [Starts and spawns](mailbox.md#6-spawn-and-the-cell-object)
-- Spaces live in `sv`'s own layout on a block device (a virtio-blk image
-  now, NVMe later), format version 6 ([docs/store.md](store.md)): a space
+- Spaces live in `sv`'s own layout on a block device (a virtio-blk image on the Mac),
+  with [v3–v6 read compatibility](store.md#the-device): a space
   is an object, a hash tree of its pages shaped like a page table whose
   top hash names its state; the table of objects and the index of their
   ids are objects too, written twice, and free space is a bit a page. A
@@ -495,41 +448,24 @@ and global graph beyond today's linked instances.
     fall back. A trusted Mac can build a graph revision through the source
     cell. Init-driven builds on cache miss, replacement by label and a G
     root function remain open. [Source graph](source.md) · [Plan](source_plan.md)
-13. **Accounts, the global source graph and "Add by hash...".** What
-    the vision asks beyond item 12, with the source-reference design and
-    implementation in [source.md](source.md#sharing-source-by-hash).
-    The [sharing design](sharing.md) covers local retention, peer transfer
-    and the Garden access point. The [plan](sharing_plan.md) connects the
-    direct-link implementation to the AP and QUIC tracks. The
-    [vault plan](vault_plan.md) covers where an instance keeps the account
-    key and other secrets.
-    - **Sync.** The replicator keeps every tree store of an instance in
-      step with a second instance's, a store whose owner is not running
-      among them ([docs/kvr.md](kvr.md)). It pairs two instances by a
-      socket on one Mac, and knows no account and no third instance.
-    - **Content names.** A source object is named by the SHA-256 of its
-      bytes and hashed when it is read, so it can come from anywhere and
-      be checked ([docs/source.md](source.md) 4). A program is named by
-      its code hash, which covers all it reaches
-      ([docs/source.md](source.md) 3). A second Garden can fetch a
-      published program by its full source hash over `garden link`.
-      It pins the verified closure locally and builds and runs it with
-      the author offline. [Two-instance recipe](running.md#share-a-program-between-two-gardens).
-    - **A list of what can be started.** Each instance derives the apps
-      of its tree into an index ([docs/source.md](source.md) 11), which
-      a launcher is to read. An account's index, and what adding a hash
-      puts in it, is not that index yet.
-    - **Reload.** Init reopens a cell's data by label when it starts a new
-      build of the program (decision 7). The new build finds the same
-      state. The step that does it on one instance is source_plan.md G3.
+13. **Accounts, the global source graph and "Add by hash...".**
+    Home can publish, fetch and pin a function by source hash through the
+    Garden AP. A recipient can build and run the pin with the author
+    offline. The [sharing plan](sharing_plan.md) tracks release qualification.
+    The [vault plan](vault_plan.md) covers custody of the account key and
+    other cell secrets. The replicator pairs two instances explicitly. Account-wide discovery,
+    selection of stores, published symbols and the account index remain open.
+    Two paired filesystems can already sync complete edit groups. Encrypted
+    membership between accounts is [filesystem step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts).
+
 14. **Later, maybe:** a code generator of our own in the toolchain cell,
     so that nothing is compiled outside Garden.
 
 ## 7) Open questions
 
 - **What the vision leaves to design** (section 6, item 13).
-  - **Account and instance.** Garden will use an existing Playbit account
-    through its own access point. Device enrollment and the choice of which
+  - **Account and instance.** Home signs in with a Playbit account
+    through the Garden AP. Filesystem device enrollment and the choice of which
     stores an account shares remain open. A space is to say whether it is
     local or synced (section 5). Today's replicator syncs a store when its
     root 0 is a tree (docs/kvr.md 3). Init selects default stores by label.
@@ -563,9 +499,9 @@ and global graph beyond today's linked instances.
   Which language and tooling milestones make each conversion practical is
   open. The [QUIC plan](sharing_plan.md#the-quic-cell-and-the-g-replacement)
   gives one system cell a concrete replacement test.
-- **Multiple threads per cell** or one task with async rings. Start single;
-  see `docs/concurrency.md` for why and for what must stay true so that cells
-  can move between machines.
+- **Placement and movement.** Each cell runs in one single-threaded Linux
+  task. Moving running cells between hosts requires a portable snapshot and
+  a placement lease. [Movement invariants](concurrency.md)
 
 ## 8) Risks
 
@@ -594,7 +530,7 @@ and global graph beyond today's linked instances.
   supervisor and the launcher are static arm64 Linux executables.
 - **Raspberry Pi 5, later:** our kernel + initramfs on the SD card, named
   in `config.txt` (`kernel=` and `initramfs ... followkernel`), built from
-  the Raspberry Pi kernel tree with our own config. Not before M1 is done.
+  the Raspberry Pi kernel tree with a Pi-specific config.
 - **Toolchain:** clang, lld, llvm-objcopy. See the [build dependencies](running.md#build-dependencies)
   for the other tools used on the Mac.
 

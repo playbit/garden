@@ -1,31 +1,21 @@
 # Hypercells: trees of cells that move together
 
-Status: design direction. Nothing here is built. It extends
-[concurrency.md](concurrency.md) sections 2, 3 and 6 with the one
-guarantee that makes moving a tree of cells between machines safe, and
-the protocol that provides it.
+A hypercell is a proposed unit of migration: a tree of cells whose shared
+Memory objects and Channels move together under one lease. Live migration
+is unimplemented. [Process state needed for migration](concurrency.md#2-what-a-cell-is-so-that-it-can-move)
 
 ## 1) Names
 
-Proposal, to settle the "processes, threads or workers?" question:
-
-| Name | What it is | Why not the conventional word |
-|---|---|---|
-| **cell** | One hardware VM with one vCPU: its own address space, its own fault domain, single-threaded, driven by its ring. | "Thread" implies a shared address space by default; "process" implies host-OS baggage (file descriptors, fork, signals) that a cell does not have; "worker" implies it is subordinate to something. |
-| **hypercell** | A tree of cells that share Memory objects and Channels and are placed, suspended, transferred and leased as one unit. The root cell is what the user launched; the others are its workers and helpers. | "Process tree" is close, but a hypercell is also the unit of residence (where it runs) and of the lease that says it runs there, which process trees are not. |
-
-User-facing text can say "program" for a hypercell. In code and in these
-documents, cell and hypercell.
+A **cell** is an isolated, single-threaded EL0 process. A **hypercell**
+groups a program's root cell with its workers and helpers for placement,
+suspension and transfer.
 
 ## 2) The revision guarantee
 
-Normal operation already has this rule (concurrency.md section 5, and the
-persistence notes in docs/project.md section 5): an object a cell has mapped changes
-revision only between the cell's turns, and only with a message on the
-cell's ring saying so. Cells rely on it: they hold raw pointers and offsets
-into a revision's layout, they keep volatile state derived from a revision
-(indices, parsed structures, scene-graph subtrees), and under the
-all-input-through-the-ring invariant a revision change is an input event.
+A committed snapshot pins the revision a reader sees. Working mappings
+can still be shared by local writers. A transfer must therefore capture
+working pages as well as the committed revisions they came from.
+[Snapshot mappings](snapshots.md)
 
 **Invariant: a transfer preserves the revision guarantee.** When a hypercell
 resumes on another machine, every object any of its cells holds a capability
@@ -40,10 +30,6 @@ address, revision hash, clock) for its whole working set, and the destination
 materializes those hashes. Immutable revisions also mean the destination can
 fetch pages lazily after resume (post-copy) without violating the guarantee:
 a page fetched later is still a page of the pinned revision.
-
-Without this rule a cell would resume against a layout it has never seen, or
-one it had already moved past, and crash or go quietly wrong in a way no log
-explains. With it, migration is invisible to a cell except for one message.
 
 ## 3) The transfer protocol
 
@@ -62,8 +48,8 @@ sequenceDiagram
   D-->>M1: ok, M2 may acquire
   M1->>M2: prepare: cap tables + revision vector
   M2->>M2: reserve IPA windows, start fetching missing revisions (from M1 or any replica)
-  M1->>H: freeze (stop every vCPU, prefer turn boundaries)
-  M1->>M2: snapshot: registers, RAM pages, uncommitted private pages, ring contents, counter offset
+  M1->>H: freeze (stop every cell task, prefer turn boundaries)
+  M1->>M2: snapshot: registers, RAM pages, uncommitted private pages, ring contents, clock state
   M2->>M2: converge: every entry of the revision vector is materialized at its exact hash
   M2->>D: acquire lease for H
   D-->>M2: lease granted (M1's lease revoked)
@@ -79,12 +65,9 @@ sequenceDiagram
    baseline, reserves address windows, and starts fetching every revision
    it lacks, by hash, from `M1` or from any replica that has it. This is the
    long part and it happens while `H` is still running on `M1`.
-2. **Freeze** (`M1`). Every vCPU of `H` is stopped. Preferably at a turn
+2. **Freeze** (`M1`). Stop every task in `H`. Preferably at a turn
    boundary (the cell is parked in its wait hypercall), with a bounded wait
-   and then a forced stop for a cell in a long compute loop. A stopped cell
-   cannot open or map anything, so the working set is now fixed. Nothing
-   else is needed to "prevent it from opening new objects": the vCPU is not
-   running.
+   and then a forced stop for a cell in a long compute loop. Once all tasks stop, the working set is fixed.
 3. **Snapshot** (`M1 → M2`). Registers, RAM pages, the ring contents, the
    counter offset, and the *uncommitted* private pages of persistent objects
    `H` was writing. Those private pages are part of the hypercell's volatile
@@ -101,14 +84,13 @@ sequenceDiagram
    the rest of the world.
 5. **Acquire** (`M2 → directory`). `M2` takes the lease. From this moment
    `M1` may not resume `H` even if it never hears from `M2` again.
-6. **Resume** (`M2`). Memslots are built (RAM from the snapshot; persistent
-   objects at their pinned revisions, with the private pages applied on
-   top), registers restored, the counter offset set so the cell's clock
-   continues, vCPUs started. Before the first turn, `M2` delivers one
-   "host changed" message (device capabilities were re-resolved, GPU
-   resources are lost in the WebGPU sense), then any queued "object changed"
-   messages. Migration is an input event like any other, so determinism and
-   replay still hold.
+6. **Resume** (`M2`). Recreate the mappings at their original addresses.
+   Restore volatile pages, pinned persistent revisions and private writes,
+   then registers and supervisor protocol state. Before the first turn,
+   deliver the host-change event, including device loss, followed by queued
+   revision changes. Portable clock continuity is required. Continuity for
+   a native counter read remains open.
+
 7. **Release** (`M1`). On `resumed`, `M1` discards its copy. `M1` keeps the
    snapshot until then.
 
@@ -138,9 +120,8 @@ replicated to `M2`, converge is a hash comparison and the freeze lasts about
 as long as copying RAM. Large raw objects need not be fetched before resume
 at all; they are pinned by hash and faulted in later.
 
-The directory round trips (**request**, **acquire**) are small messages to
-the account's sync service, the same service that already knows every
-device the account is signed in to.
+The directory operations (**request**, **acquire**) would use the planned
+account sync service.
 
 ## 5) Obligations on the rest of the design
 

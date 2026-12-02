@@ -53,7 +53,7 @@
 #   the two hashes       the relations of docs/source.md 3 between the
 #                        hash trees lang/test/hash_*/ (acceptance 2), as
 #                        assertions: which hashes are one and which differ
-#   docs/lang.md, docs/lang_research.md
+#   docs/lang.md
 #                        every fenced code example (a block with no info
 #                        string whose first line begins a definition or a
 #                        comment) checks clean and renders as a fixed point;
@@ -910,23 +910,21 @@ same "text: the full form" "$(text_of hash_full scene.draw)" \
 
 # The documentation's examples: fenced blocks with no info string whose
 # first line begins a definition or a comment. Each becomes a unit.
-say "the examples of docs/lang.md and docs/lang_research.md"
+say "the examples of docs/lang.md"
 rm -f "$OUT"/doc_*.g
-for doc in docs/lang.md docs/lang_research.md; do
-  awk -v out="$OUT" -v stem="$(basename "$doc" .md)" '
+awk -v out="$OUT" '
     /^```/ {
-      if (inblock) { inblock = 0; next }
-      inblock = 1; keep = ($0 == "```"); first = 1; n++
-      file = sprintf("%s/doc_%s_%02d.g", out, stem, n); next
+        if (inblock) { inblock = 0; next }
+        inblock = 1; keep = ($0 == "```"); first = 1; n++
+        file = sprintf("%s/doc_lang_%02d.g", out, n); next
     }
     inblock && keep {
-      if (first && $0 !~ /^[ \t]*$/) {
-        first = 0
-        if ($0 !~ /^(fn|type|global|persist|raw) / && $0 !~ /^--/) keep = 0
-      }
-      if (keep) print > file
-    }' "$doc"
-done
+        if (first && $0 !~ /^[ \t]*$/) {
+            first = 0
+            if ($0 !~ /^(fn|type|global|persist|raw) / && $0 !~ /^--/) keep = 0
+        }
+        if (keep) print > file
+    }' docs/lang.md
 for file in "$OUT"/doc_*.g; do
   [ -e "$file" ] || continue
   name="$(basename "$file" .g)"

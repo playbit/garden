@@ -1204,8 +1204,8 @@ static uint32_t call_builtin(
             return TY_ERR;
         case SB_EMPTY: {
             /* Decision: a buffer, or an arr with a count, written as a
-             * value is its empty or zero value, as "var items = buffer
-             * Item;" in lang_research.md; an arr of a type with no zero
+             * value is its empty or zero value, as in "var items = buffer Item".
+             * An arr of a type with no zero
              * value has none, since its all-zero bytes are no value of it.
              * The count is read as type_from_exprs reads it. */
             uint32_t c = args;

@@ -222,7 +222,7 @@ _build/lang: $(LANG_SOURCES) Makefile
 # Standalone compiler tests load the prelude and the device bindings.
 G_BINDINGS := src/prelude.g src/std/display.g src/std/input.g src/std/clipboard/device.g
 $(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
-    docs/lang.md docs/lang_research.md $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
+    docs/lang.md $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
 	@CELL_CC="$(APP_CC)" lang/test.sh
 	@touch $@
@@ -369,7 +369,7 @@ APP_START := 0000000040000000
 # What the script refuses to run after a change of: this file, the sources
 # of the runtime and the compiler, and what the compiler's tests read
 # beside them (_build/lang.ok).
-APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS) docs/lang.md docs/lang_research.md
+APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS) docs/lang.md
 APP_BACKEND := $(B)/app-backend
 APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH
 # When this make began, for the record to say: a source saved while the

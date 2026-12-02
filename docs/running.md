@@ -810,11 +810,8 @@ reads across the following offsets. EOF returns zero bytes.
 | 3 GiB | 16,777,211 and 117,440,505 | 3,221,225,461 (11 bytes), then 3,221,225,472 |
 | 20 GiB | 16,777,211, 117,440,505 and 4,311,744,509 | 21,474,836,469 (11 bytes), then 21,474,836,480 |
 
-On arm64 macOS 27.2 with a 2 GiB, four-vCPU guest, the command took
-294.4 seconds including independent hashing, both boots and both stopped-disk
-verifications. The largest checkpoint had nine dirty 2 MiB blocks (18 MiB).
-The supervisor recorded per-slot peaks of seven huge dirty units and four
-small dirty units. Small units back block zero on demand.
+[Large-file timing and dirty-memory peaks](measurements/multi-extent-local-blobs.md)
+
 The writer holds one 16 MiB extent, one 2 MiB manifest block and a 2 MiB
 request window. The service also has
 one shared 2 MiB edit-directory block and a fixed 512 KiB inline buffer

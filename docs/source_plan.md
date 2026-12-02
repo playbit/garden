@@ -23,11 +23,12 @@ boots from a G root function (G4).
    Both reach the same frame and system definitions. See the
    [Pong acceptance test](../lang/test/graph_test.c) and
    [object formats](store.md#the-source-graph).
-2. **Publish and fetch.** [Pong over garden link](running.md#share-a-program-between-two-gardens)
-   implements the direct path. The [sharing plan](sharing_plan.md) adds
-   the AP client and the `quic` cell. Their joint acceptance
-   is an interrupted fetch by main hash between two accounts, followed by
-   an offline run in the recipient Garden.
+2. **Publish and fetch (implemented).** The source owner fetches by main
+   hash over a direct link or the Garden AP, resumes interrupted transfers,
+   and pins verified closures for offline use. Clean-Mac release qualification
+   is tracked in the [sharing plan](sharing_plan.md#first-acceptance-test).
+   [Two-instance recipe](running.md#share-a-program-between-two-gardens)
+
 3. **Publish a symbol.** Advance an owned name only after its target is
    available. Resolve it once for Add, and compare its head on a later pull.
 4. **Boot by root hash or symbol.** With G2–G4, resolve the selected root,
@@ -103,8 +104,6 @@ a program in an app record (L5). Executable `prog f`, `start` and
 
 ## Not in this plan
 
-What docs/source.md's scope leaves out. Of those, three are the next
-steps the design already leans toward: dropping a space, which lets a
-binary outgrow its entry; a cell replaced in place with its capabilities
-kept, which lets a new root restart only what changed; and a code
-generator of our own, which ends the build port.
+Later work includes storing binaries larger than one cache entry in
+owned spaces, replacing a cell in place while keeping its capabilities,
+and native code generation in Garden. [Source design](source.md)

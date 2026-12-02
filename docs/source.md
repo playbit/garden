@@ -63,16 +63,13 @@ lists what is open.
 - **Apps:** a program typed by what it speaks on its boot endpoint, an
   app as a constant that names one, and the index a person's or an
   agent's list of apps is read from (section 11).
-- **Out:** a code generator of our own, so the stopgap stays; an editor
-  inside Garden, which will speak section 6's operations; a launcher
-  inside Garden, which will read section 11's index; the cell
-  runtime and `sv` in the language (lang_plan.md A9, project.md decision
-  9); syncing binaries between Gardens; a binary larger than a key-value
-  entry holds; debug information; reclaiming unreferenced source objects;
-  accounts, a graph beyond the instances that are linked and "Add by
-  hash..." (project.md section 6, item 13), and with them any authority
-  over who may advance a ref; restarting only the cells a new root
-  changes; line-level merge inside a definition; the Pi.
+- [Home](home.md) covers the editor and launcher. The [sharing plan](sharing_plan.md)
+  covers accounts, discovery and Add by hash. The [language](lang_plan.md)
+  and [supervisor](sv_plan.md) plans cover porting the runtime and supervisor to G.
+- Other work outside this design includes native code generation, binary
+  sync, binaries larger than one cache entry, debug information, source
+  object collection, per-cell replacement on root change, line-level
+  merge within a definition and the Pi.
 
 ## 1) The model
 
@@ -344,13 +341,12 @@ and their containing namespaces up to the root. Both versions still share `app.p
 Reading 100 always gives the first tree. Diff and merge compare the canonical
 texts to identify the definitions a person edited.
 
-A published symbol such as `rsms/pong` points to a source hash. Publish the
-reachable objects before advancing the symbol. A person can pin the resolved
-hash or follow the symbol for updates. Read access to a symbol can govern
-discovery. Anyone holding the hash can read the source. Two Gardens can now fetch and run a published hash over
-`garden link`. The [two-instance recipe](running.md#share-a-program-between-two-gardens)
-uses independent stores. Internet discovery and published symbols follow
-in the [sharing plan](sharing_plan.md).
+A source hash can be fetched over a direct link or through the Garden AP
+from an online publisher. Published symbols such as `rsms/pong` are planned.
+A symbol would advance only after its reachable objects are available.
+A person could pin the resolved hash or follow the name for updates.
+[Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
+[Published symbols](source_plan.md#sharing-and-boot-from-a-source-root)
 
 The same rule applies to the planned system root. Given a source hash, or
 a symbol such as `garden/stable` resolved once to that hash, the root must
@@ -1441,8 +1437,8 @@ Open:
   supplies init’s cache store. Init selects the source cell’s store by
   label. Write access follows the Space grants. The replicator can open
   eligible spaces by id (docs/store_plan.md 13).
-- Transport and retention for objects fetched by source hash, and who may
-  advance published symbols (section 3, "Sharing source by hash").
+- Who serves a first fetch when all publishers are offline, and who may
+  advance published symbols. [Source availability](sharing.md#follow-one-hash)
 - What an account's index is. A ref is one tree of namespaces, and the
   app index lists that tree's apps (section 11). A cell added by its
   hash brings definitions under full names the account's tree may
@@ -1538,8 +1534,9 @@ Each of these is open to being overruled:
 22. **An allow-list for `asm`**, over a deny-list (section 10).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
-24. **Binaries larger than an entry are refused in the first version.**
-    Decision 7 is the design; it waits for the store to drop a space.
+24. **The binary cache refuses binaries larger than one entry.**
+    The store supports retiring owned spaces in a commit. Using one for a
+    large binary as proposed in decision 7 remains work for init's cache.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** `sv` stops knowing who the compositor and the gateway are.
     Its exclusion rule for the replicator has no capability to hang on

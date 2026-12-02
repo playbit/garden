@@ -1,8 +1,8 @@
 # G syntax measurements
 
-The [G specification](lang.md) defines the syntax. These comparisons use
+The [G specification](../lang.md) defines the syntax. These comparisons use
 the OpenAI `cl100k_base` and `o200k_base` encodings. The counts apply to
-the spellings shown, including explicit semicolons. The [parser fixtures](../lang/test/research.g)
+the spellings shown, including explicit semicolons. The [parser fixtures](../../lang/test/research.g)
 use the selected forms.
 
 ## 1) What the codec sees
@@ -74,4 +74,4 @@ function's result.
   target and `copy` reads out the value. A function's parameter type
   declares when a call takes a reference implicitly.
 - `wchan` and `rchan` each take two tokens following a space. They name
-  the capability's direction. [Channel semantics](lang.md)
+  the capability's direction. [Channel semantics](../lang.md)
