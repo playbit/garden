@@ -436,9 +436,10 @@ enum unresolved_as { AS_NAME, AS_USE, AS_NEVER };
  * the namespace its alias stands for, prefix (lang.md 5, E007). It reads
  * lookup as it resolves today: a namespace the writer could add to shadow
  * what the first word reaches is not counted. Every rule below is E028's:
- * a namespace and a definition, a unit among them, never share a name.
- * - Never, for a word no name resolves, or a qualified name in a text,
- *   which can make no namespace.
+ * a namespace and a definition of its parent, a unit or a root's declared
+ * builtin among them (names_entry), never share a name.
+ * - Never, for a word no name resolves, or a qualified name or a use path
+ *   in a text, which can make no namespace.
  * - The first word decides where the walk begins: an alias's namespace;
  *   for a full name the root's child, or the root for a word of the root
  *   itself; otherwise what the word names by the rule. A definition, or
@@ -458,7 +459,7 @@ static bool unresolved_pending(
     const char* s = text(rs, head);
     uint32_t    len = length(rs, head);
     uint32_t    ns = 0;
-    if (as == AS_NEVER || (qual != 0 && rs->u->has_text)) {
+    if (as == AS_NEVER || ((qual != 0 || as == AS_USE) && rs->u->has_text)) {
         return false; /* no name resolves there; a text can make no namespace */
     }
     if (prefix != 0) {
@@ -478,7 +479,7 @@ static bool unresolved_pending(
     } else if (ns == 0) {
         /* a namespace under the walked one still to be made, unless one of
          * its definitions, a unit among them, has the name (E028) */
-        return names_find(rs->ck, rs->ns, s, len) == 0;
+        return names_entry(rs->ck, rs->ns, s, len) == 0;
     }
     /* Bound: one turn per word of the qualifier. */
     for (; q != 0; q = at(rs, q)->next) {
@@ -487,13 +488,13 @@ static bool unresolved_pending(
         uint32_t    child = ns_child(rs->u, ns, w, wlen);
         if (child == 0) {
             /* a word of ns's definitions, a unit's too, takes no namespace (E028) */
-            return names_find(rs->ck, ns, w, wlen) == 0 && ns_within(rs->u, ns, rs->ns);
+            return names_entry(rs->ck, ns, w, wlen) == 0 && ns_within(rs->u, ns, rs->ns);
         }
         ns = child;
     }
     const char* last = text(rs, tok);
     uint32_t    last_len = length(rs, tok);
-    if (as == AS_USE ? names_find(rs->ck, ns, last, last_len) != 0
+    if (as == AS_USE ? names_entry(rs->ck, ns, last, last_len) != 0
                      : ns_child(rs->u, ns, last, last_len) != 0)
     {
         /* a use path's last word names a namespace, which a definition of

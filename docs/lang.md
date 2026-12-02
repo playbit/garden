@@ -1517,12 +1517,14 @@ root for a line that names none (`?`).
   - a text's missing `fn main`
 - **`(final)`:** no definition of N can supply it. That covers:
   - a name of another namespace
-  - a qualified name one of whose words names a definition, a unit among
-    them, which can take no namespace (E028), or whose last word names a
-    namespace, which no definition can take
+  - a qualified name one of whose words names a definition of the
+    namespace it would have to be made in, a unit or a declared builtin
+    among them, which can take no namespace (E028), or whose last word
+    names a namespace, which no definition can take
   - a `use` path whose first word is a local, or whose last word names a
     definition
-  - a qualified name in a standalone text, which can make no namespace
+  - a qualified name or a `use` path in a standalone text, which can make
+    no namespace
   - a full name after `cap`, which no kind has
   - a missing asset revision
   - a printer that `print` expands to
@@ -1543,8 +1545,11 @@ one check, and it assumes the writer adds only to N or below.
   definition of the same name in N makes such an error stale.
 - **No label:** an unknown type written with no qualifier is E005, which
   has none.
-- **A known mislabel:** a bare name that a block's `use` binds to a
-  namespace reads as `(pending)`, though nothing can supply it.
+- **Known mislabels:** a bare name that a block's `use` binds to a
+  namespace, and a name in the root whose first word is `prelude`, read as
+  `(pending)`, though nothing can supply them: no definition is found for
+  the first, and the tree reader keeps the second's namespace name for the
+  root's file.
 
 For checkable examples, search by code in the [compiler fixtures](../lang/test).
 
