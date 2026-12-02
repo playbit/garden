@@ -8,7 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| `tests/hello`, one synchronous NOP / batched NOP | 23.956 µs / 27 ns, medians of 14 boots on the shared Mac (22.144–32.984 µs / 26–41 ns). G3 single boot 78.997 µs / 231 ns. | [Dec 2, G3](g3-label-replacement.md#guest-hello) · [Dec 1, the ring as bytes](sv-a2-ring-bytes.md#testshello) |
+| `tests/hello`, one synchronous NOP / batched NOP | 23.956 µs / 27 ns, medians of 14 boots on the shared Mac (22.144–32.984 µs / 26–41 ns). G3 single boot 71.361 µs / 69 ns. | [Dec 2, G3](g3-label-replacement.md#guest-hello) · [Dec 1, the ring as bytes](sv-a2-ring-bytes.md#testshello) |
 | Same benchmark, larger reference series | 22.044 µs / 26 ns, medians across 82 boots (21.503–23.367 µs / 25–30 ns). | [Nov 27, huge pages off](huge-pages-off.md#testshello) |
 | Browser synchronous / batched NOP | 9.78 µs / 122.5 ns, medians of 16 runs, measured by the host clock in headless Chromium 149. | [Nov 29, unkernel](unkernel-df6d726.md) |
 | Two-cell request/reply, one doorbell per side | 50.28 µs median (48.46–52.32), six boots, 10 GiB guest. | [Nov 20, EL0](el0-cells.md) |
