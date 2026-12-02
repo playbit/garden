@@ -623,7 +623,7 @@ static int take(
 
 /* The children of the three sides, by name: those the heads hold alike or
  * one changed taken whole, the others queued at *count. 1, or 0 said. */
-static int merge_children(struct graph* g, uint32_t n, uint32_t* count) {
+static int merge_children(struct graph* g, uint32_t n, const char* path, uint32_t* count) {
     uint32_t       next[3];
     struct ns_item it[3];
     for (int k = 0; k < 3; k++) {
@@ -670,8 +670,14 @@ static int merge_children(struct graph* g, uint32_t n, uint32_t* count) {
             else if (tags[SIDE_HI] == tags[SIDE_BASE] && !memcmp(h[SIDE_HI], h[SIDE_BASE], 32))
                 side = SIDE_LO;
             if (side < 0) {
-                out_printf(g->err, "lang: conflicting binary leaf %.*s\n", (int)len, name);
-                return 0;
+                char full[FULL_BYTES];
+                full_name(full, path, name, len);
+                int     other = ours_side == SIDE_LO ? SIDE_HI : SIDE_LO;
+                uint8_t kind = !tags[ours_side] || !tags[other] ? CONFLICT_DELETED : CONFLICT_BOTH;
+                if (!conflict_add(
+                        g, kind, SUBJECT_BINARY, full, h[SIDE_BASE], h[ours_side], h[other]))
+                    return 0;
+                side = ours_side;
             }
             if (tags[side] == TAG_NS && !take(g, n, name, len, h[side]))
                 return 0;
@@ -865,7 +871,7 @@ int graph_merge_tree(struct graph* g, const uint8_t roots[3][32], int ours) {
             }
         }
         if (!merge_comment(g, m, t->n, path) || !merge_entries(g, t->n, path)
-            || !merge_children(g, t->n, &count))
+            || !merge_children(g, t->n, path, &count))
         {
             return 2;
         }
@@ -1009,7 +1015,10 @@ static void conflict_line(
         out,
         "%s%s %.*s %s %s %s\n",
         kind_word[kind <= CONFLICT_REBOUND ? kind : 0],
-        subject == SUBJECT_COMMENT ? " comment" : "",
+        subject == SUBJECT_COMMENT ? " comment"
+        : subject == SUBJECT_BINARY
+            ? " binary"
+            : "",
         len != 0 ? (int)len : (int)strlen("(the root)"),
         len != 0 ? name : "(the root)",
         s[0],
@@ -1242,7 +1251,8 @@ static int conflict_parse(const uint8_t* v, uint32_t len, struct conflict* c, co
     *name = (const char*)v + CONFLICT_HEAD;
     return c->kind >= CONFLICT_BOTH && c->kind <= CONFLICT_REBOUND
         && (c->subject == SUBJECT_DEF
-            || (c->subject == SUBJECT_COMMENT && c->kind != CONFLICT_REBOUND))
+            || ((c->subject == SUBJECT_COMMENT || c->subject == SUBJECT_BINARY)
+                && c->kind != CONFLICT_REBOUND))
         && len == CONFLICT_HEAD + c->name_len && c->name_len < FULL_BYTES
         && (c->name_len != 0 || c->subject == SUBJECT_COMMENT);
 }
@@ -1251,7 +1261,7 @@ static int conflict_parse(const uint8_t* v, uint32_t len, struct conflict* c, co
  * the path's and one more word, or the namespace's comment. */
 static int conflict_in(const struct conflict* c, const char* name, const char* path) {
     size_t plen = strlen(path);
-    if (c->subject == SUBJECT_COMMENT) {
+    if (c->subject == SUBJECT_COMMENT || c->subject == SUBJECT_BINARY) {
         return c->name_len == plen && memcmp(name, path, plen) == 0;
     }
     const char* dot = NULL;

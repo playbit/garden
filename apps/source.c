@@ -1100,7 +1100,7 @@ static int files_load(struct unit* u, void* arg) {
             };
             continue;
         }
-        int      binary = h.path_len > 7 && !memcmp(path + h.path_len - 7, ".binary", 7);
+        int      binary = h.path_len > 9 && !memcmp(path + h.path_len - 9, ".binary.g", 9);
         uint32_t ns = NS_ROOT;
         uint32_t start = 0;
         for (uint32_t i = 0; i <= h.path_len; i++) {
@@ -1122,7 +1122,7 @@ static int files_load(struct unit* u, void* arg) {
                 }
                 u->nss[ns].dir = 1;
             } else if (binary) {
-                if (n <= 7 || !tree_binary(u, ns, path + start, n - 7, bytes, h.len, path))
+                if (n <= 9 || !tree_binary(u, ns, path + start, n - 9, bytes, h.len, path))
                     return 0;
             } else if (!(ns == NS_ROOT && n == 9 && memcmp(path + start, "prelude.g", 9) == 0)) {
                 ns = tree_ns(u, ns, path + start, n - 2, path);

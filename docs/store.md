@@ -1613,7 +1613,7 @@ earlier name, image), the length of its
 name in 1 byte, the name, 1 to 64 bytes as a namespace's, and 32 bytes:
 the child namespace's hash, or for a binary the content hash it holds
 (docs/source.md 8). The mirror stores the binary digest as 64 lowercase hexadecimal
-digits and a line feed in `<name>.binary`. The build generates `src/c/` from
+digits and a line feed in `<name>.binary.g`. The build generates `src/c/` from
 the current target's C programs. No two
 definitions of a namespace share a name, and no definition and child
 do. The mark a file has at its top when the namespace has no comment
@@ -1665,12 +1665,14 @@ prefix on and no other's.
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 1 | kind | 1: both heads changed it, differently; 2: one changed it and the other deleted it; 3: rebound, the merged tree reads it otherwise than the text the merge took |
-| 1 | 1 | subject | 1: a definition; 2: a namespace's comment, of kind 1 or 2 |
+| 1 | 1 | subject | 1: a definition; 2: a namespace's comment; 3: a binary leaf. Comments and leaves use kind 1 or 2 |
 | 2 | 2 | name | the full name's bytes, 1 to 584; 0 for the root namespace's comment |
 | 4 | 32 | base | the base's text hash, zero for none |
 | 36 | 32 | ours | the text hash of the side the session holds, zero for none |
 | 68 | 32 | theirs | the other side's text hash, zero for none |
 | 100 | name | | the full name: `scene.put`, or a namespace's, `tests.clicker` |
+
+A binary conflict records the content hashes and can be resolved by importing the edited mirror or deleting the leaf.
 
 A comment's text hash is SHA-256 of its lines as the namespace object
 holds them, and zero means no comment. A rebound definition's three

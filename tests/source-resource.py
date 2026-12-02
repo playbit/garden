@@ -81,7 +81,10 @@ def canonical_frame_limit(garden, temp, parent_commit):
     text = "".join(f'resource A{i} "{path}"\n' for i, path in enumerate(paths))
     (directory / "sized.g").write_text(text)
     for i, path in enumerate(paths):
-        (directory / path).write_bytes(bytes([i]) * 1048528)
+        # The canonical asset frames fit on their own. Eight binary-leaf
+        # frames make the bound mirror exceed the limit after binding.
+        (directory / path).write_bytes(bytes([i]) * 1048400)
+        (directory / f"tool{i}.binary.g").write_text(f"{i:064x}\n")
     (directory / ".base").write_text(parent_commit + "\n")
     sessions = garden("src", "sessions")
     result = garden("src", "import", directory, success=False)
@@ -361,6 +364,8 @@ def main():
         old = shader.read_bytes()
         # POSIX treats the slash before a combining mark as its own separator.
         asset_path = "palette/\u0301shader.G"
+        binary_asset = src / "font.binary"
+        binary_asset.write_bytes(b"opaque resource")
         extra = src / asset_path
         extra.parent.mkdir()
         extra.write_bytes(b"palette")
@@ -368,10 +373,10 @@ def main():
         source = src / "gradient.g"
         (src / "album").write_bytes(b"cover")
         (src / "shader.G").write_bytes(b"raw shader")
-        source.write_bytes(source.read_bytes() + declaration + b'\nresource COVER "album"\nresource RAW "shader.G"\n')
+        source.write_bytes(source.read_bytes() + declaration + b'\nresource COVER "album"\nresource RAW "shader.G"\nresource FONT "font.binary"\n')
         saved = Path(temp) / "old"
         saved.mkdir()
-        keep = saved / "untouched.txt"
+        keep = saved / "untouched.binary"
         keep.write_bytes(b"local")
         try:
             boot("fsids=41000-41063", "sourceassets=1")
@@ -448,6 +453,7 @@ def main():
                 assert before_export[Path("shader.G")] == b"raw shader"
                 refused = garden("src", "export", code_revision, saved, success=False)
                 assert "different spelling" in refused and contents() == before_export
+            assert (saved / "font.binary").read_bytes() == binary_asset.read_bytes()
             # A raw .G file and an old .g can designate one APFS directory entry.
             # Preserve the original spelling on failure and the resource spelling on success.
             spelling = Path(temp) / "spelling"

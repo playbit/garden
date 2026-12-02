@@ -1684,7 +1684,7 @@ func sourcePayload(_ q: SourceRequest) throws -> [UInt8] {
 // relative, UTF-8 with no NUL, no component empty or beginning with "."
 // (so neither "." nor ".."), ending in ".g"; nil for one that is not.
 func sourceFilePath(_ b: ArraySlice<UInt8>, asset: Bool = false) -> String? {
-    guard !b.contains(0), let path = String(bytes: b, encoding: .utf8), !b.isEmpty, asset != isGraphFile(path) else { return nil }
+    guard !b.contains(0), let path = String(bytes: b, encoding: .utf8), !b.isEmpty, asset != b.suffix(2).elementsEqual(".g".utf8) else { return nil }
     let parts = b.split(separator: 47, omittingEmptySubsequences: false)
     if parts.contains(where: { $0.isEmpty || $0.first == 46 || $0.count > 255 }) { return nil }
     return path

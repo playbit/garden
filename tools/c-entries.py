@@ -8,7 +8,7 @@ directory = Path("src/c")
 directory.mkdir(exist_ok=True)
 entries = {}
 for binary in map(Path, sys.argv[2:]):
-    leaf = directory / (binary.stem + ".binary")
+    leaf = directory / (binary.stem + ".binary.g")
     if leaf in entries:
         sys.exit(f"two C programs name {leaf}")
     entries[leaf] = sha256(binary.read_bytes()).hexdigest() + "\n"
@@ -20,7 +20,7 @@ for path, content in entries.items():
         temporary.write_text(content)
         temporary.replace(path)
         changed = True
-for obsolete in directory.glob("*.binary"):
+for obsolete in directory.glob("*.binary.g"):
     if obsolete not in entries:
         obsolete.unlink()
         changed = True

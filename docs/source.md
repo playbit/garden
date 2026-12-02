@@ -131,7 +131,7 @@ flowchart TB
   named `prelude`. A type's
   variant constructors are names of its namespace, as they are
   top-level names today. An entry of the kind `binary` is not a
-  definition: a file `<name>.binary` in a namespace's directory holds
+  definition: a file `<name>.binary.g` in a namespace's directory holds
   the content hash of a program that is not written in the language
   (section 8).
 - **A file's order is the namespace's.** A namespace is a list of
@@ -590,7 +590,9 @@ flowchart LR
   `move` from it, a `replace` of its namespace or an `import`; a delete
   or a replace of a namespace names its comment and the definitions in
   it, not the namespaces under it. It commits with both parents once
-  none is left, and that commit may keep the base's root whole. There are no conflict markers
+  none is left, and that commit may keep the base's root whole. Binary leaf
+  conflicts record content hashes. Import the chosen mirror or delete the leaf
+  in the merge session to resolve one. There are no conflict markers
   and no merging inside a definition.
 - **When the replicator fills the store** the source cell hears the
   notice, a message on its sync endpoint once the runtime has applied a
@@ -931,7 +933,7 @@ sequenceDiagram
 - **C programs are leaves.** `make` writes an entry of kind
   `binary` per C program into `src/c/`, which git ignores, since the
   bytes depend on the machine that built them:
-  `src/c/compositor.binary` holds the binary's content hash. A root names
+  `src/c/compositor.binary.g` holds the binary's content hash. A root names
   `c.compositor` as it names a function, and the entry becomes a
   function when the program is ported.
 

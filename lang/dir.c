@@ -126,7 +126,7 @@ static int tree_entry(struct unit* u, uint32_t ns, const char* dir_path, const c
         return 0;
     }
     int named_g = len >= 3 && strcmp(entry + len - 2, ".g") == 0;
-    int binary = len > 7 && !strcmp(entry + len - 7, ".binary");
+    int binary = len > 9 && !strcmp(entry + len - 9, ".binary.g");
     if (stat(path, &sb) != 0) {
         if (!named_g && !binary) {
             return 1; /* a link to nothing that is no namespace's: not the language's */
@@ -159,7 +159,7 @@ static int tree_entry(struct unit* u, uint32_t ns, const char* dir_path, const c
         uint32_t size = (uint32_t)fread(buf, 1, sizeof buf, fp);
         int      ok = !ferror(fp);
         fclose(fp);
-        return ok && tree_binary(u, ns, entry, len - 7, buf, size, path);
+        return ok && tree_binary(u, ns, entry, len - 9, buf, size, path);
     }
     int      own = ns == NS_ROOT && strcmp(entry, "prelude.g") == 0;
     uint32_t in = own ? ns : tree_ns(u, ns, entry, len - 2, path);

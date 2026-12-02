@@ -29,7 +29,7 @@ graph() { # <store> <operation> [arguments]: what the operation printed
 # The .g files of a directory, as lang/dir.c reads them: no name that begins
 # with ".".
 list() {
-  (cd "$1" && find . -name '.?*' -prune -o \( -name '*.g' -o -name '*.binary' \) -type f -print | sort)
+  (cd "$1" && find . -name '.?*' -prune -o -name '*.g' -type f -print | sort)
 }
 
 graph a.store open main mirror >/dev/null
@@ -47,6 +47,32 @@ done <"$OUT/tree.list"
 graph b.store open main mirror >/dev/null
 again=$(graph b.store import mirror "$OUT/export" --source)
 [ "$root" = "$again" ] || fail "the export imported is the root $again, where $TREE is $root"
+
+# Divergent builds of a C leaf have a normal merge session. The exported
+# conflict keeps our bytes, and importing a selected digest resolves it.
+mkdir -p "$OUT/leaves/c"
+leaf="$OUT/leaves/c/tool.binary.g"
+printf '%064d\n' 1 > "$leaf"
+graph leaves.store open main w >/dev/null
+graph leaves.store import w "$OUT/leaves" --source >/dev/null
+graph leaves.store commit w base >/dev/null
+graph leaves.store merge other main >/dev/null
+printf '%064d\n' 2 > "$leaf"
+graph leaves.store import w "$OUT/leaves" --source >/dev/null
+graph leaves.store commit w ours >/dev/null
+graph leaves.store open other v >/dev/null
+printf '%064d\n' 3 > "$leaf"
+graph leaves.store import v "$OUT/leaves" --source >/dev/null
+graph leaves.store commit v theirs >/dev/null
+status=0
+"$lang" graph "$OUT/leaves.store" merge main other resolve >"$OUT/conflict" || status=$?
+[ "$status" = 3 ] && grep -q '^both binary c.tool ' "$OUT/conflict" || fail "missing binary conflict"
+graph leaves.store export resolve "$OUT/resolve" --source
+[ "$(cat "$OUT/resolve/c/tool.binary.g")" = "$(printf '%064d' 2)" ] || fail "merge lost our leaf"
+cp "$leaf" "$OUT/resolve/c/tool.binary.g"
+graph leaves.store import resolve "$OUT/resolve" --source >/dev/null
+graph leaves.store commit resolve selected >/dev/null
+graph leaves.store hash main c.tool | grep -q "$(printf '%064d' 3)" || fail "leaf not resolved"
 
 # A directory with no .g descendants disappears from the export. Creating
 # one must leave both the imported root and the resolution of foo unchanged.

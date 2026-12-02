@@ -1023,7 +1023,7 @@ static int model_load(struct graph* g, const uint8_t root[32]) {
 /* ---- the unit from the model ------------------------------------------------- */
 
 struct dir_entry {
-    char     name[NAME_MAX_BYTES + 8];
+    char     name[NAME_MAX_BYTES + sizeof ".binary.g"];
     uint32_t ns; /* the model's */
     uint8_t  file;
 };
@@ -1108,7 +1108,7 @@ static uint32_t dir_list(const struct graph_model* m, uint32_t mn, int root, str
             snprintf(
                 d[count].name,
                 sizeof d[count].name,
-                "%.*s.binary",
+                "%.*s.binary.g",
                 ns->name_len,
                 m->text + ns->name);
             d[count].ns = c;
@@ -1163,7 +1163,7 @@ static int unit_make(struct graph* g) {
             uint32_t len = (uint32_t)strlen(d[i].name);
             snprintf(path, sizeof path, "%s%s%s", dir, dir[0] != 0 ? "/" : "", d[i].name);
             if (d[i].file == 2) {
-                uint32_t b = tree_ns(u, un, d[i].name, len - 7, path);
+                uint32_t b = tree_ns(u, un, d[i].name, len - 9, path);
                 if (!b)
                     return 0;
                 model_of[b] = d[i].ns;
@@ -1535,8 +1535,7 @@ static int mirror_asset_path(const char* path) {
         part = slash + 1;
     }
     size_t len = strlen(part);
-    return len != 0 && part[0] != '.' && !(len >= 2 && strcmp(part + len - 2, ".g") == 0)
-        && !(len >= 7 && !strcmp(part + len - 7, ".binary"));
+    return len != 0 && part[0] != '.' && !(len >= 2 && strcmp(part + len - 2, ".g") == 0);
 }
 
 /* Host discovery counts every directory before tree_finish removes those
@@ -1571,13 +1570,21 @@ static int mirror_charge(uint64_t* total, size_t path, uint64_t bytes) {
     return *total <= SOURCE_IMPORT_MAX;
 }
 
+/* PATH_BYTES fits a full namespace. Reserve its mirror suffix separately. */
+static void binary_path(
+    const struct unit* u, uint32_t n, char path[PATH_BYTES + sizeof ".binary.g"]) {
+    ns_str(u, n, path, PATH_BYTES);
+    for (char* c = path; *c; c++)
+        if (*c == '.')
+            *c = '/';
+    strcat(path, ".binary.g");
+}
+
 /* A resource and a namespace can both need a directory of the same name.
  * Only leaves must be distinct from all directories. Two declarations for
  * the same leaf may coexist when they select the same bytes. */
 int graph_mirror_valid(struct graph* g, int exporting) {
     struct unit* u = &g->u;
-    if (!u->asset_count)
-        return 1;
     /* No rendering is live. Decode each declaration once into its own slot. */
     _Static_assert(RESOURCES_MAX * (ASSET_PATH_MAX + 1u) <= OUT_MAX, "asset path scratch");
     char (*paths)[ASSET_PATH_MAX + 1] = (void*)u->out;
@@ -1625,6 +1632,21 @@ int graph_mirror_valid(struct graph* g, int exporting) {
         if (!seen && !mirror_charge(&bytes, len, u->assets[i].length))
             goto large;
     }
+    for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
+        if (!u->nss[n].is_binary)
+            continue;
+        char file[PATH_BYTES + sizeof ".binary.g"];
+        binary_path(u, n, file);
+        for (uint32_t i = 0; i < u->asset_count; i++) {
+            size_t len = strlen(paths[i]);
+            if (!strncmp(file, paths[i], len) && file[len] == '/') {
+                out_printf(g->err, "source: mirror file %s is also a directory\n", paths[i]);
+                return 0;
+            }
+        }
+        if (!mirror_charge(&bytes, strlen(file), 65))
+            goto large;
+    }
     if (!mirror_directories(u, paths))
         return 0;
     /* The paths scratch is free. Render the same resolved text as export:
@@ -1648,8 +1670,15 @@ large:
  * Restore the fresh checker so run_tree can report unresolved names. */
 int graph_tree_for_commit(struct graph* g, const uint8_t root[32]) {
     int status = graph_tree_read(g, root, 0);
-    if (status || !g->u.asset_count)
+    if (status)
         return status;
+    if (!g->u.asset_count) {
+        uint32_t n = NS_ROOT + 1;
+        while (n < g->u.ns_count && !g->u.nss[n].is_binary)
+            n++;
+        if (n == g->u.ns_count)
+            return 0;
+    }
     resolve_all(g->ck, NULL, NULL);
     return !g->ck->errors && graph_mirror_valid(g, 0) && check_begin(g->ck, &g->u) == 0 ? 0 : 2;
 }
@@ -2263,7 +2292,10 @@ static int delete(struct graph* g, const char* session, const char* name) {
         return graph_conflicts_clear(g, &s, path, &one, 1, CLEAR_NAMES) ? 0 : 2;
     }
     uint32_t c = n != 0 ? model_child(g->m, n, last, (uint32_t)strlen(last)) : 0;
-    if (c == 0 && graph_conflict_held(g, &s, SUBJECT_COMMENT, path, one.s, one.len)) {
+    if (c == 0
+        && (graph_conflict_held(g, &s, SUBJECT_COMMENT, path, one.s, one.len)
+            || graph_conflict_held(g, &s, SUBJECT_BINARY, path, one.s, one.len)))
+    {
         /* a namespace the merge session does not hold, whose comment is a
          * conflict: kept gone, with what conflicted in it */
         if (!graph_conflicts_clear(g, &s, name, NULL, 0, CLEAR_NS)) {
@@ -2842,13 +2874,8 @@ int graph_export(
     for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
         if (!u->nss[n].is_binary)
             continue;
-        char path[PATH_BYTES + 8], digest[66];
-        ns_str(u, n, path, PATH_BYTES);
-        for (char* c = path; *c; c++)
-            if (*c == '.')
-                *c = '/';
-        size_t len = strlen(path);
-        memcpy(path + len, ".binary", 8);
+        char path[PATH_BYTES + sizeof ".binary.g"], digest[66];
+        binary_path(u, n, path);
         graph_hex(u->nss[n].digest, digest);
         digest[64] = '\n';
         if (file(arg, path, digest, 65))
