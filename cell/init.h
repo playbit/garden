@@ -88,7 +88,8 @@ _Static_assert(
                         /* the roots are the pins, the running cells and every hash a slot */
                         /* of the boot space names; SYS_E_INVALID, with nothing deleted, */
                         /* when a slot holds a root this init cannot read, another */
-                        /* version's or one whose line has a word it does not know */
+                        /* version's or one whose line it cannot read. INIT_E_COMPILER */
+                        /* when the trusted grant for compiled rows is absent. */
 #define INIT_STAGE 9    /* a root into the trial slot: hash the sv's binary, init_hash init's, */
                         /* name the line, each binary in the cache: 0 and the root's hash, the */
                         /* listing then ROOTS's; INIT_E_NOBINARY for a binary the cache does */
@@ -116,6 +117,8 @@ _Static_assert(
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
 /* Results of init's own, outside sv's (-1 to -8) and the store's (-65 to -71). */
+#define INIT_E_COMPILER (-36) /* no trusted source and SDK pair on this boot */
+#define INIT_E_BUILD    (-37) /* the checked build failed; diagnostic in the console */
 #define INIT_E_ASSETS   (-35) /* START: required executable resources could not be verified */
 #define INIT_E_NOBINARY (-32) /* START, STAGE: the cache holds no such hash; UNPIN: no such */
                               /* pin; ACTIVATE: no slot holds the root */
@@ -154,11 +157,18 @@ struct init_request {
                                      /* NUL-terminated */
 };
 
+#define INIT_DIAGNOSTIC_MAX 512u
 struct init_reply {
     uint32_t kind; /* the request's */
     uint32_t reserved;
     int64_t  result;            /* the op's result, as each request says, or a negative error */
     uint8_t  hash[SHA256_SIZE]; /* PUSH: the binary's; STAGE: the root's */
+};
+
+/* A failed checked START may append diagnostic bytes to the fixed reply. */
+struct init_start_error {
+    struct init_reply reply;
+    char              diagnostic[INIT_DIAGNOSTIC_MAX];
 };
 
 /* The listing of ROOTS and of a STAGE that succeeded. */

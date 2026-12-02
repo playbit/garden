@@ -48,6 +48,115 @@ graph b.store open main mirror >/dev/null
 again=$(graph b.store import mirror "$OUT/export" --source)
 [ "$root" = "$again" ] || fail "the export imported is the root $again, where $TREE is $root"
 
+# Divergent builds of a C leaf have a normal merge session. The exported
+# conflict keeps our bytes, and importing a selected digest resolves it.
+mkdir -p "$OUT/leaves/c"
+leaf="$OUT/leaves/c/tool.binary.g"
+printf '%064d\n' 1 > "$leaf"
+graph leaves.store open main w >/dev/null
+graph leaves.store import w "$OUT/leaves" --source >/dev/null
+graph leaves.store commit w base >/dev/null
+status=0
+"$lang" graph "$OUT/leaves.store" hash main c.tool. >/dev/null 2>&1 || status=$?
+[ "$status" = 2 ] || fail "binary hash accepted an empty final name"
+
+# A second C source claiming the name cannot change an installed binary
+# or its mirror leaf, through either publisher entry point.
+publisher=$PWD/tools/c-entries.py
+mkdir -p "$OUT/publisher"
+(
+  cd "$OUT/publisher"
+  mkdir -p src apps tests
+  touch apps/tool.c
+  echo original > built
+  python3 "$publisher" --one stamp built apps/tool.bin
+  cp src/c/tool.binary.g saved
+  touch tests/tool.c
+  echo other > tests/tool.bin
+  cp tests/tool.bin built
+  if python3 "$publisher" --one stamp built apps/tool.bin 2>/dev/null ||
+     python3 "$publisher" stamp tests/tool.bin apps/tool.bin 2>/dev/null; then
+    fail "two C programs published the same name"
+  fi
+  [ "$(cat apps/tool.bin)" = original ] && cmp saved src/c/tool.binary.g ||
+    fail "refused C publisher changed the binary or its leaf"
+  mv tests/tool.c tests/Tool.c
+  mv tests/tool.bin tests/Tool.bin
+  if python3 "$publisher" --one stamp built apps/tool.bin 2>/dev/null ||
+     python3 "$publisher" stamp apps/tool.bin tests/Tool.bin 2>/dev/null; then
+    fail "C publisher accepted a case-only collision"
+  fi
+  [ "$(cat apps/tool.bin)" = original ] && cmp saved src/c/tool.binary.g ||
+    fail "case-only collision changed the binary or its leaf"
+  rm tests/Tool.c tests/Tool.bin
+  for mode in one full; do
+    mv src/c/tool.binary.g src/c/tool.BINARY.G
+    if [ "$mode" = one ]; then
+      cp apps/tool.bin built
+      python3 "$publisher" --one stamp built apps/tool.bin
+    else
+      python3 "$publisher" stamp apps/tool.bin
+    fi
+    [ "$(find src/c -name tool.binary.g)" = src/c/tool.binary.g ] ||
+      fail "$mode publisher left an unimportable suffix"
+  done
+)
+graph published.store open main mirror >/dev/null
+graph published.store import mirror "$OUT/publisher/src" --source >/dev/null
+graph published.store hash mirror c.tool | grep -q "$(cat "$OUT/publisher/saved")" ||
+  fail "graph did not import the published C digest"
+graph leaves.store merge other main >/dev/null
+printf '%064d\n' 2 > "$leaf"
+graph leaves.store import w "$OUT/leaves" --source >/dev/null
+graph leaves.store commit w ours >/dev/null
+graph leaves.store open other v >/dev/null
+printf '%064d\n' 3 > "$leaf"
+graph leaves.store import v "$OUT/leaves" --source >/dev/null
+graph leaves.store commit v theirs >/dev/null
+status=0
+"$lang" graph "$OUT/leaves.store" merge main other resolve >"$OUT/conflict" || status=$?
+[ "$status" = 3 ] && grep -q '^both binary c.tool ' "$OUT/conflict" || fail "missing binary conflict"
+graph leaves.store export resolve "$OUT/resolve" --source
+[ "$(cat "$OUT/resolve/c/tool.binary.g")" = "$(printf '%064d' 2)" ] || fail "merge lost our leaf"
+cp "$leaf" "$OUT/resolve/c/tool.binary.g"
+graph leaves.store import resolve "$OUT/resolve" --source >/dev/null
+graph leaves.store commit resolve selected >/dev/null
+graph leaves.store hash main c.tool | grep -q "$(printf '%064d' 3)" || fail "leaf not resolved"
+
+# A port and a concurrent C rebuild change the same full name. Both
+# merge directions keep their own representation until the author resolves it.
+graph leaves.store merge port main >/dev/null
+graph leaves.store open port porting >/dev/null
+mkdir -p "$OUT/port"
+echo 'fn tool = {}' > "$OUT/port/c.g"
+graph leaves.store import porting "$OUT/port" --source >/dev/null
+graph leaves.store commit porting port >/dev/null
+printf '%064d\n' 4 > "$leaf"
+graph leaves.store open main rebuild >/dev/null
+graph leaves.store import rebuild "$OUT/leaves" --source >/dev/null
+graph leaves.store commit rebuild rebuilt >/dev/null
+for ours in main port; do
+  theirs=main
+  [ "$ours" = main ] && theirs=port
+  status=0
+  "$lang" graph "$OUT/leaves.store" merge "$ours" "$theirs" "m-$ours" >"$OUT/conflict" || status=$?
+  [ "$status" = 3 ] || fail "C-to-G conflict did not create a session on $ours"
+  graph leaves.store conflicts "m-$ours" >"$OUT/names"
+  [ "$(wc -l < "$OUT/names" | tr -d ' ')" = 1 ] && grep -q '^both .*c.tool ' "$OUT/names" || fail "expected one conflict at c.tool"
+  graph leaves.store export "m-$ours" "$OUT/$ours-result" --source
+  if [ "$ours" = main ]; then
+    cmp "$leaf" "$OUT/main-result/c/tool.binary.g"
+    [ ! -e "$OUT/main-result/c.g" ] || fail "also took the port"
+  else
+    [ ! -e "$OUT/port-result/c/tool.binary.g" ] || fail "also took the binary"
+    graph leaves.store show m-port c.tool | grep -q 'fn tool' || fail "lost the port"
+  fi
+done
+for ours in main port; do
+  graph leaves.store import "m-$ours" "$OUT/$ours-result" --source >/dev/null
+  graph leaves.store commit "m-$ours" resolved >/dev/null
+done
+
 # A directory with no .g descendants disappears from the export. Creating
 # one must leave both the imported root and the resolution of foo unchanged.
 mkdir -p "$OUT/shadow"

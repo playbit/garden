@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Exercise G2 on a disposable profile and disk. Run after gmake on macOS."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+HEX = r"[0-9a-f]{64}"
+
+
+def main(measure):
+    name = "g2" + uuid.uuid4().hex[:8]
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
+        profile = Path(tmp)
+        disk = profile / "disk.img"
+        link = BUILD / (name + ".store.img")
+        console = BUILD / (name + ".console")
+        with disk.open("xb") as f:
+            f.truncate(512 << 20)
+        link.symlink_to(disk)
+        env = dict(os.environ, GARDEN_PROFILE=str(profile))
+
+        def garden(op, *args, ok=True, stdin=None):
+            r = subprocess.run([BUILD / "garden", op, "-n", name, *args], cwd=ROOT,
+                               env=env, input=stdin, capture_output=True, text=True, timeout=240)
+            out = (r.stdout + r.stderr).strip()
+            assert (r.returncode == 0) == ok, (op, args, r.returncode, out)
+            return out
+
+        def boot(*options):
+            garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1",
+                   *options, "_build/apps/gateway.bin", "_build/apps/source.bin")
+
+        def code(program, where="main"):
+            return re.findall(HEX, garden("src", "hash", where, program))[1]
+
+        def start(p, label):
+            out = garden("start", "-w", "100", p, label)
+            assert "exited with 0" in out, out
+            print(label, out.splitlines()[0], flush=True)
+
+        def port_bytes():
+            matches = re.findall(r"sv: port: build: (\d+) bytes in, (\d+) out", console.read_text(errors="replace"))
+            assert matches, console.read_text(errors="replace")[-4000:]
+            return tuple(map(int, matches[-1]))
+
+        def bench():
+            for app in ["hello", "clicker"]:
+                program = "tests." + app + ".main"
+                for i in range(6):
+                    begin = time.monotonic_ns()
+                    a = Path(garden("src", "build", program).splitlines()[-1])
+                    middle = time.monotonic_ns()
+                    direct = subprocess.check_output([ROOT / "tools/build-app.sh", program],
+                                                     cwd=ROOT, text=True).strip()
+                    end = time.monotonic_ns()
+                    assert a.read_bytes() == Path(direct).read_bytes()
+                    if i:
+                        print("measurement", app, i, "flat", a.stat().st_size,
+                              "port-ms", round((middle-begin)/1e6, 2),
+                              "direct-ms", round((end-middle)/1e6, 2), flush=True)
+                print("export SDK", program, garden("build", program, "main"), flush=True)
+                export = BUILD / "at/main/src"
+                c = subprocess.check_output([BUILD / "lang", "build", export, program], cwd=ROOT)
+                sdk = BUILD / ("at/main/tests/" + app + ".g.bin")
+                assert sdk.read_bytes() == a.read_bytes()
+                print("C bytes", len(c), flush=True)
+                print("mirror text bytes", sum(p.stat().st_size for p in export.rglob("*")
+                                               if p.suffix == ".g"), flush=True)
+
+        try:
+            tree = profile / "src"
+            shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+            probe = tree / "g2edit.g"
+            probe.write_text('fn main = print "G2 revision one\\n"\n')
+            (tree / "g2font.g").write_text(
+                'fn main = {\n  assert std.text.inter.FONT.len == 78776\n'
+                '  print "verified G2 font\\n"\n}\n')
+            boot()
+            garden("src", "import", tree)
+            assert (profile / "build-cache.key").stat().st_mode & 0o777 == 0o600
+            b = hashlib.sha256((BUILD / "tests/hello.bin").read_bytes()).hexdigest()
+            assert code("c.hello") == b
+            hello = code("tests.hello.main")
+            edited = code("g2edit.main")
+            start(hello, "cold")
+            garden("pin", "g2-corrupt-bytes", hello)
+            start(hello, "warm")
+            start(code("g2font.main"), "resource-start")
+            assert "verified G2 font" in console.read_text(errors="replace")
+            start(edited, "revision-one")
+            probe.write_text('fn main = print "G2 revision two\\n"\n')
+            garden("src", "import", tree)
+            new = code("g2edit.main")
+            assert new != edited and new not in garden("binaries")
+            start(new, "revision-two")
+            assert "G2 revision two" in console.read_text(errors="replace")
+            parent, child = code("tests.progspawn.main"), code("tests.progreader.main")
+            start(parent, "g2-parent")
+            assert "progspawn: committed 41" in console.read_text(errors="replace")
+            assert child in garden("binaries")
+            garden("pin", "g2-parent", parent)
+            # Keep only the installed source root. Neither the parent nor the
+            # child is in a ref, commit or live edit session after abort.
+            garden("src", "open", "main", "offline")
+            garden("src", "put", "offline", "g2child", stdin=(
+                'fn main = {\n  let out, _ = endpoint int\n  try send out 59\n}\n'))
+            garden("src", "put", "offline", "g2parent", stdin=(
+                'fn stamp -> MonoTime = monotime ()\n'
+                'fn main = {\n  let w, r = channel int\n  let begin = monotime ()\n'
+                '  let clock = go stamp\n  let _ = try spawn (prog g2child.main) w\n'
+                '  let end = monotime ()\n  let tick = try await clock\n'
+                '  assert tick - begin < (end - begin) / 2\n  assert try recv r == 59\n'
+                '  print "installed child and concurrent sibling ran\\n"\n}\n'))
+            root, offline = re.findall(HEX, garden("src", "hash", "offline", "g2parent.main"))
+            assert "installed locally" in garden("src", "add", root)
+            garden("src", "abort", "offline")
+            start(offline, "installed-parent")
+            assert "installed child and concurrent sibling ran" in console.read_text(errors="replace")
+            # A type error in an independent function is a valid edit state.
+            garden("src", "open", "unfinished", "draft")
+            garden("src", "put", "draft", "working", stdin='fn main = print "draft works\\n"\n')
+            draft = code("working.main", "draft")
+            garden("src", "put", "draft", "broken", stdin='fn broken -> bool = 1234\n')
+            start(draft, "valid-draft")
+            garden("src", "abort", "draft")
+            if measure:
+                bench()
+            garden("halt")
+            print("first boot build port", port_bytes(), flush=True)
+            boot()
+            start(hello, "persistent")
+            garden("collect")
+            listing = garden("binaries")
+            assert child in listing and new not in listing, listing
+            garden("halt")
+            counts = port_bytes()
+            assert counts == (120, 1), counts  # private preface and INFO, one acknowledgement
+            print("persistent boot build port", counts, flush=True)
+
+            # A bare test cell uses an isolated share with the same logical
+            # store name. Its disk holds only this test's profile and pins.
+            target = profile / "share/_build/apps"
+            target.mkdir(parents=True)
+            subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
+                            ROOT / "tests/fixtures/g2-cache-damage.c", profile], check=True)
+            shutil.copyfile(profile / "app.bin", target / "init.bin")
+            result = subprocess.run([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                                     "console=hvc0 share=garden driver_async_probe=virtio-pci -- /garden/_build/apps/init.bin",
+                                     "2048", "4", "share=" + str(profile / "share"), "disk=" + str(disk)],
+                                    env=dict(env, GARDEN_BUILD_PORT="0"), cwd=ROOT,
+                                    capture_output=True, timeout=60)
+            assert b"g2: damaged disposable rows" in result.stdout + result.stderr, result
+            boot()
+            fake = "da" * 32
+            refusal = garden("start", fake, "misplaced", ok=False)
+            assert fake in refusal and "no checked local program" in refusal, refusal
+            refusal = garden("start", hello, "corrupt", ok=False)
+            assert hello in refusal and "corrupt cache entry" in refusal, refusal
+            listing = garden("binaries")
+            assert len([line for line in listing.splitlines() if hello in line]) == 1, listing
+            start(hello, "rebuilt")
+            garden("push", BUILD / "tests/hello.bin")
+            start(b, "byte-hash")
+            garden("halt")
+            boot("buildport=0")
+            refusal = garden("start", new, "unavailable", ok=False)
+            assert new in refusal and "compiler unavailable" in refusal, refusal
+            print(refusal, flush=True)
+            start(b, "byte-hash-without-compiler")
+            assert "authenticate" in garden("collect", ok=False)
+            garden("halt")
+            boot()
+            start(hello, "after-offline-collection")
+            assert child in garden("binaries")
+            garden("halt")
+            assert port_bytes() == (120, 1)
+        finally:
+            garden_halt = [BUILD / "garden", "halt", "-n", name]
+            subprocess.run(garden_halt, cwd=ROOT, env=env, capture_output=True, timeout=30)
+            link.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--measure", action="store_true")
+    main(parser.parse_args().measure)

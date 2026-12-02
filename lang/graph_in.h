@@ -323,6 +323,7 @@ int graph_merge_base(
 #define CONFLICT_REBOUND 3u /* the merged tree reads it otherwise than the text the merge took */
 #define SUBJECT_DEF      1u /* a definition */
 #define SUBJECT_COMMENT  2u /* a namespace's comment */
+#define SUBJECT_BINARY   3u /* a binary leaf, resolved by mirror import or deletion */
 
 /* The trees of the root namespaces roots[0], the base's (zero for the empty
  * namespace), roots[1], the head's of the lower commit hash, and roots[2],

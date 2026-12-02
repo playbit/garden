@@ -462,10 +462,15 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
     xemit(em, end, value);
     temp_init(em, ch, value, endpoint);
     consume(em, end);
+    char resolved[CX_MAX];
+    snprintf(init, sizeof init, "g_resolve_program(%s.a,(const uint8_t[32]){%s})", program, type);
+    temp_init(em, TY_INT, init, resolved);
+    park_glue(em, resolved, "co->task");
     snprintf(
         init,
         sizeof init,
-        "g_spawn_program(%s.a,(const uint8_t[32]){%s},%s,%s,%u,%s,%s)",
+        "g_spawn_program(%s,%s.a,(const uint8_t[32]){%s},%s,%s,%u,%s,%s)",
+        resolved,
         program,
         type,
         wc,

@@ -1083,7 +1083,8 @@ of entry, told apart by the key's first byte:
 
 | key | value |
 |---|---|
-| `0x69` (`i`) and the binary's hash, 33 bytes | the entry below |
+| `0x69` (`i`) and the binary's byte hash B, 33 bytes | version 1, below |
+| `0x69` (`i`), program code hash P and toolchain T, 65 bytes | version 2, below |
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
 
 The `i` is the letter of a binary's earlier name, image; the byte is
@@ -1109,9 +1110,33 @@ of this version: init does not list or start it, and a collection
 deletes it whatever names its hash, with every entry no pin names, no
 running cell was started from and no slot of the boot space (below)
 names, the newest build of an app that has exited included; a load
-pushes it again. A later version of the entry,
-with the toolchain id and the programs a binary starts of
-docs/source.md 9, takes the next version number.
+pushes it again. The 65-byte compiled key selects this layout. Offsets are bytes.
+
+| Offset | Bytes | Value |
+|---:|---:|---|
+| 0 | 32 | HMAC-SHA-256 |
+| 32 | 4 | Version 2 |
+| 36 | 4 | Flat binary size S, positive |
+| 40 | 4 | Edge count N, at most 64 |
+| 44 | 32 | SHA-256 of the executable bytes |
+| 76 | 32 | Required supervisor digest, zero for the current backend |
+| 108 | 33 × N | One kind byte and 32 hash bytes per direct edge. Kind 1 selects a code hash at this row's T. Kind 2 selects a version 1 byte hash. |
+| 108 + 33 × N | S | Flat executable |
+
+The complete value fits in 1 MiB. The tag covers ASCII `garden-g2-cache-v2`
+without a terminator, the full lookup key, and bytes 32 through the last edge,
+in order. Init authenticates that binding before using either the executable
+identity or the edges. On a fill it hashes the private executable and checks
+the code identity in a program trailer. A damaged fill deletes this exact row.
+The pin survives. A tag mismatch takes the build-on-miss path.
+[Build identity and key delivery](source-build.md)
+
+Collection starts from pins, boot slots, running and waiting cells, and the
+request being served. Published runtime targets stay live for their catalog's
+lifetime. Code edges carry their parent's T through the traversal. Init
+refuses a traversal over 4,096 distinct reachable keys before sweeping. A boot
+without the trusted grant also refuses the sweep when compiled rows exist,
+since it cannot authenticate their edges to other compiled or pushed binaries.
 
 The cache is capped at 32 blocks in use of the store, about 64 MiB. The
 cap refuses the writes that add, a push and a pin: at the cap init
@@ -1589,8 +1614,9 @@ then the children in the order of their names' bytes, each a tag, `0x6E`
 earlier name, image), the length of its
 name in 1 byte, the name, 1 to 64 bytes as a namespace's, and 32 bytes:
 the child namespace's hash, or for a binary the content hash it holds
-(docs/source.md 8). Nothing writes a binary before G2, and `lang`
-refuses a namespace that holds one where it reads it. No two
+(docs/source.md 8). The mirror stores the binary digest as 64 lowercase hexadecimal
+digits and a line feed in `<name>.binary.g`. The build generates `src/c/` from
+the current target's C programs. No two
 definitions of a namespace share a name, and no definition and child
 do. The mark a file has at its top when the namespace has no comment
 and begins with a heading is not stored: it is what an empty comment
@@ -1641,12 +1667,20 @@ prefix on and no other's.
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 1 | kind | 1: both heads changed it, differently; 2: one changed it and the other deleted it; 3: rebound, the merged tree reads it otherwise than the text the merge took |
-| 1 | 1 | subject | 1: a definition; 2: a namespace's comment, of kind 1 or 2 |
+| 1 | 1 | subject | 1: a definition; 2: a namespace's comment; 3: a binary leaf. Comments and leaves use kind 1 or 2 |
 | 2 | 2 | name | the full name's bytes, 1 to 584; 0 for the root namespace's comment |
-| 4 | 32 | base | the base's text hash, zero for none |
-| 36 | 32 | ours | the text hash of the side the session holds, zero for none |
-| 68 | 32 | theirs | the other side's text hash, zero for none |
+| 4 | 32 | base | the hash of the base's representation, zero for none |
+| 36 | 32 | ours | the hash of the representation in our input head, zero for none |
+| 68 | 32 | theirs | the hash of the representation in the other input head, zero for none |
 | 100 | name | | the full name: `scene.put`, or a namespace's, `tests.clicker` |
+
+Each side supplies its own hash. A definition supplies its text hash, a
+binary leaf supplies its executable content hash, and a namespace replacing
+a binary supplies its namespace object hash. When a C rebuild conflicts
+with a G port, the subject follows the representation kept in the session,
+1 for the G definition or 3 for the C binary. A deleted side contributes
+zero. Importing the selected mirror or deleting the conflicted name resolves
+the conflict.
 
 A comment's text hash is SHA-256 of its lines as the namespace object
 holds them, and zero means no comment. A rebound definition's three

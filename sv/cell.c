@@ -5,6 +5,7 @@
 #include "sv/port.h"
 #include "sv/udp.h"
 #include "cell/assets.h"
+#include "lib/sha256.h"
 #include "sv/cell.h"
 #include "sv/clipboard.h"
 
@@ -462,7 +463,7 @@ uint32_t cell_binary_blocks(uint32_t object, uint64_t size, uint32_t* flags) {
 }
 
 /* Bound the immutable Memory objects sv holds for boot-enrolled programs. */
-static struct program_binary programs[SYS_BOOT_PROGRAMS_MAX];
+static struct program_binary programs[SYS_PROGRAMS_MAX];
 static uint32_t              program_asset_mask;
 uint32_t                     cell_program_asset_mask(void) {
     return program_asset_mask;
@@ -476,28 +477,30 @@ static const struct program_binary* program_find(const uint8_t code[32]) {
     return NULL;
 }
 
+static bool program_read(struct program_binary* p) {
+    p->blocks = binary_blocks(p->object, p->size, NULL, false);
+    if (!p->blocks || p->size < sizeof p->interface)
+        return false;
+    const uint8_t* image = object_at(p->object)->host;
+    memcpy(&p->interface, image + p->size - sizeof p->interface, sizeof p->interface);
+    struct cell_asset_manifest manifest;
+    if (memcmp(p->interface.magic, SYS_PROGRAM_MAGIC, 8) || p->interface.named > 1
+        || p->interface.word[SYS_SPAWN_WORD_MAX - 1] || !cell_assets(image, p->size, &manifest))
+        return false;
+    if (manifest.count)
+        p->asset_size = cell_asset_memory_size(manifest.bytes);
+    return true;
+}
+
 void cell_program_load(const char* path) {
     if (program_count == SYS_BOOT_PROGRAMS_MAX)
         binary_dead(path, "program catalog full");
     struct program_binary* p = &programs[program_count];
     p->object = binary_load(path, &p->size);
-    p->blocks = binary_blocks(p->object, p->size, NULL, false);
-    if (!p->blocks || p->size < sizeof p->interface)
-        binary_dead(path, "invalid program image");
-    memcpy(
-        &p->interface,
-        object_at(p->object)->host + p->size - sizeof p->interface,
-        sizeof p->interface);
-    if (memcmp(p->interface.magic, SYS_PROGRAM_MAGIC, 8) || p->interface.named > 1
-        || p->interface.word[SYS_SPAWN_WORD_MAX - 1] != 0)
-        binary_dead(path, "invalid program interface");
-    struct cell_asset_manifest manifest;
-    if (!cell_assets(object_at(p->object)->host, p->size, &manifest))
-        binary_dead(path, "invalid resource layout");
-    if (manifest.count) {
-        p->asset_size = cell_asset_memory_size(manifest.bytes);
+    if (!program_read(p))
+        binary_dead(path, "invalid program interface or resource layout");
+    if (p->asset_size)
         program_asset_mask |= 1u << program_count;
-    }
     if (program_find(p->interface.key.code))
         binary_dead(path, "duplicate program code hash");
     object_hold(p->object, SYS_RIGHT_READ);
@@ -2481,6 +2484,19 @@ static int64_t program_bindings(
     return 0;
 }
 
+static int64_t op_program_resolve(struct cell* c, const struct sys_slot* s) {
+    if (s->b || s->c || s->d || s->e || s->f)
+        return SYS_E_INVALID;
+    if (!cell_in_ram(c, s->a, sizeof(struct sys_program_key)))
+        return SYS_E_BOUNDS;
+    struct sys_program_key key;
+    memcpy(&key, cell_ram_at(c, s->a), sizeof key);
+    const struct program_binary* p = program_find(key.code);
+    if (p)
+        return memcmp(p->interface.key.boot, key.boot, sizeof key.boot) ? SYS_E_INVALID : 0;
+    return sv_request_program(c, &key);
+}
+
 static int64_t op_spawn_program(struct cell* c, const struct sys_slot* s) {
     uint64_t direction = s->e & ~(uint64_t)SYS_RIGHT_DELEGATE;
     if (direction != SYS_RIGHT_SEND && direction != SYS_RIGHT_RECV)
@@ -2978,6 +2994,27 @@ static int64_t frozen_asset(struct cell* c, uint64_t handle) {
     return (int64_t)k->object + 1;
 }
 
+static int64_t program_asset_install(struct cell* c, struct program_binary* p, uint64_t handle) {
+    int64_t asset = frozen_asset(c, handle);
+    if (asset < 0)
+        return asset;
+    struct object* o = object_at((uint32_t)asset - 1);
+    if (o->size != p->asset_size)
+        return SYS_E_BOUNDS;
+    struct share* target = cell_share(c);
+    if (o->owner != c->charged
+        && (target->objects >= SYS_OBJECTS_SHARE
+            || !cell_share_fits(
+                target,
+                (uint64_t)cell_ram_limit(target) * SYS_BLOCK_SIZE,
+                object_memory_charge(o))))
+        return SYS_E_FULL;
+    object_adopt_memory(o, share_of(o->owner), c->charged, target);
+    p->assets = (uint32_t)asset;
+    object_hold(p->assets - 1, SYS_RIGHT_READ); /* catalog lives for this boot */
+    return 0;
+}
+
 static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
     struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
     if (!system || s->b >= program_count || !(program_asset_mask & (1u << s->b)) || s->e || s->f)
@@ -3000,24 +3037,48 @@ static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
         p->asset_error = (int32_t)status;
         return 0;
     }
-    int64_t asset = frozen_asset(c, s->c);
-    if (asset < 0)
-        return asset;
-    struct object* o = object_at((uint32_t)asset - 1);
-    if (o->size != p->asset_size)
-        return SYS_E_BOUNDS;
-    struct share* target = cell_share(c);
-    if (o->owner != c->charged
-        && (target->objects >= SYS_OBJECTS_SHARE
-            || !cell_share_fits(
-                target,
-                (uint64_t)cell_ram_limit(target) * SYS_BLOCK_SIZE,
-                object_memory_charge(o))))
+    return program_asset_install(c, p, s->c);
+}
+/* The immutable object is charged to init, retained for this boot. All
+ * checks run under the lock before the catalog exposes a new entry. */
+static int64_t op_program_publish(struct cell* c, const struct sys_slot* s) {
+    struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
+    if (!system || !(system->rights & SYS_RIGHT_WRITE) || c != sv_init_cell)
+        return SYS_E_RIGHTS;
+    if (s->f || !cell_in_ram(c, s->d, sizeof(struct sys_program_identity)))
+        return SYS_E_INVALID;
+    struct sys_program_identity want;
+    memcpy(&want, cell_ram_at(c, s->d), sizeof want);
+    int64_t frozen = frozen_asset(c, s->b);
+    if (frozen < 0)
+        return frozen;
+    struct program_binary p = { .object = (uint32_t)frozen - 1, .size = s->c };
+    if (object_at(p.object)->owner != c->charged || p.size > SYS_PROGRAM_SIZE_MAX
+        || !program_read(&p))
+        return SYS_E_INVALID;
+    uint8_t digest[32];
+    sha256(object_at(p.object)->host, p.size, digest);
+    if (memcmp(&want.key, &p.interface.key, sizeof want.key) || memcmp(digest, want.binary, 32))
+        return SYS_E_INVALID;
+    const struct program_binary* old = program_find(want.key.code);
+    if (old) {
+        if (memcmp(&old->interface.key, &want.key, sizeof want.key) || old->size != p.size
+            || memcmp(object_at(old->object)->host, object_at(p.object)->host, p.size))
+            return SYS_E_INVALID;
+        return old - programs;
+    }
+    if (program_count == SYS_PROGRAMS_MAX)
         return SYS_E_FULL;
-    object_adopt_memory(o, share_of(o->owner), c->charged, target);
-    p->assets = (uint32_t)asset;
-    object_hold(p->assets - 1, SYS_RIGHT_READ); /* catalog lives for this boot */
-    return 0;
+    if (!!s->e != !!p.asset_size)
+        return SYS_E_INVALID;
+    if (s->e) {
+        int64_t r = program_asset_install(c, &p, s->e);
+        if (r < 0)
+            return r;
+    }
+    programs[program_count] = p;
+    object_hold(p.object, SYS_RIGHT_READ);
+    return program_count++;
 }
 
 /* Check the size before reading the starter's struct. Resolve every input
@@ -3505,6 +3566,8 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_DISPLAY_PRESENT: return op_display_present(c, s);
         case SYS_OP_HALT:            return op_halt(c, s);
         case SYS_OP_INPUT_WRITE:     return op_input_write(c, s);
+        case SYS_OP_PROGRAM_RESOLVE: return op_program_resolve(c, s);
+        case SYS_OP_PROGRAM_PUBLISH: return op_program_publish(c, s);
         case SYS_OP_PROGRAM_ASSETS:  return op_program_assets(c, s);
         case SYS_OP_CELL_START:      return op_cell_start(c, s);
         case SYS_OP_CELL_STOP:       return op_cell_stop(c, s);

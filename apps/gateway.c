@@ -433,6 +433,16 @@ static int64_t ask_init(const struct init_request* q, int64_t cap, struct init_r
             fail("an event that is not a message");
         }
         if (e->endpoint == (uint64_t)init) {
+            if (q->kind == INIT_START && e->size > sizeof *r
+                && e->size <= sizeof(struct init_start_error) && !e->ncaps)
+            {
+                memcpy(r, e->payload, sizeof *r);
+                if (r->kind != INIT_START || r->result >= 0)
+                    fail("unexpected start diagnostic");
+                send(AGENT_SOURCE_ERR, e->payload + sizeof *r, e->size - sizeof *r);
+                cell_event_done();
+                return r->result;
+            }
             if (e->size != sizeof *r || e->ncaps > 1) {
                 fail("a reply from init that is not cell/init.h's");
             }

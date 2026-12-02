@@ -1,6 +1,7 @@
 // The compiler port belongs to one verified boot and one guest open at a time.
 import CryptoKit
 import Foundation
+import Security
 import Virtualization
 
 private struct BuildFailure: Error {
@@ -72,9 +73,53 @@ private func digest(_ file: URL) throws -> Data {
     return Data(hash.finalize())
 }
 
+// Only a trusted profile disk has a persistent key. A development runner
+// may select its own profile explicitly. The guest share must exclude it.
+private func buildCacheKey() throws -> Data {
+    var random = [UInt8](repeating: 0, count: 32)
+    guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else {
+        throw BuildFailure(1, "cannot generate build-cache key")
+    }
+    guard !incognito, let diskPath else { return Data(random) }
+    let profile = URL(fileURLWithPath: profileDirectory()).resolvingSymlinksInPath().standardizedFileURL
+    let disk = URL(fileURLWithPath: diskPath).resolvingSymlinksInPath().standardizedFileURL
+    guard disk == profile.appendingPathComponent("disk.img") else { return Data(random) }
+    if let shareDir {
+        let share = URL(fileURLWithPath: shareDir).resolvingSymlinksInPath().standardizedFileURL.path
+        guard share != "/", profile.path != share, !profile.path.hasPrefix(share + "/") else { return Data(random) }
+    }
+    let path = profile.appendingPathComponent("build-cache.key").path
+    let flags = O_NOFOLLOW | O_CLOEXEC
+    var fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | flags)
+    if fd < 0 && errno == ENOENT {
+        let temp = profile.appendingPathComponent(".build-cache-" + UUID().uuidString).path
+        let writer = Darwin.open(temp, O_WRONLY | O_CREAT | O_EXCL | flags, 0o600)
+        guard writer >= 0 else { throw BuildFailure(1, "cannot create temporary build-cache key") }
+        defer { unlink(temp) }
+        let wrote = PortBridge.writeAll(writer, random, random.count) && fsync(writer) == 0
+        let closed = close(writer) == 0
+        guard wrote && closed else { throw BuildFailure(1, "cannot persist build-cache key") }
+        // Both creators read the winner. A crash before publication leaves
+        // only a private temporary file, never a short key at the final path.
+        guard link(temp, path) == 0 || errno == EEXIST else {
+            throw BuildFailure(1, "cannot publish build-cache key")
+        }
+        fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | flags)
+    }
+    guard fd >= 0 else { throw BuildFailure(1, "cannot open build-cache key") }
+    defer { close(fd) }
+    var st = stat()
+    guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_uid == getuid(),
+          st.st_mode & 0o077 == 0, st.st_size == 32, read(fd, &random, 32) == 32 else {
+        throw BuildFailure(1, "invalid build-cache key")
+    }
+    return Data(random)
+}
+
 final class BuildPort {
     let root, kernel, initrd, snapshot, sdk, backend: URL
     let fingerprint: Data
+    private let cacheKey: Data
     private var connection: Int32 = -1 // VM queue only
     private var session: UInt64 = 0
 
@@ -151,6 +196,7 @@ final class BuildPort {
             field(Data(path.utf8)); field(try digest(file))
         }
         fingerprint = Data(h.finalize())
+        cacheKey = try buildCacheKey()
         keep = true
     }
 
@@ -213,7 +259,11 @@ final class BuildPort {
             try data.withUnsafeMutableBytes { try io($0, write: true, until: deadline) }
         }
         do {
-            try send(1, 0, fingerprint, ProcessInfo.processInfo.systemUptime + 60)
+            let until = ProcessInfo.processInfo.systemUptime + 60
+            var grant = Data("GRNG2K1".utf8) + Data([0]) + cacheKey + fingerprint
+            try grant.withUnsafeMutableBytes { try io($0, write: true, until: until) }
+            guard try receive(1, until) == Data([1]) else { return }
+            try send(1, 0, fingerprint, until)
             var id: UInt32 = 1
             while id != 0 {
                 var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)

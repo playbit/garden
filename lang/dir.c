@@ -126,8 +126,9 @@ static int tree_entry(struct unit* u, uint32_t ns, const char* dir_path, const c
         return 0;
     }
     int named_g = len >= 3 && strcmp(entry + len - 2, ".g") == 0;
+    int binary = len > 9 && !strcmp(entry + len - 9, ".binary.g");
     if (stat(path, &sb) != 0) {
-        if (!named_g) {
+        if (!named_g && !binary) {
             return 1; /* a link to nothing that is no namespace's: not the language's */
         }
         out_printf(u->err, "lang: cannot stat %s\n", path);
@@ -141,7 +142,7 @@ static int tree_entry(struct unit* u, uint32_t ns, const char* dir_path, const c
         u->nss[child].dir = 1;
         return 1;
     }
-    if (!named_g) {
+    if (!named_g && !binary) {
         return 1;
     }
     if (!S_ISREG(sb.st_mode)) {
@@ -149,6 +150,16 @@ static int tree_entry(struct unit* u, uint32_t ns, const char* dir_path, const c
          * for ever */
         out_printf(u->err, "lang: %s: not a file\n", path);
         return 0;
+    }
+    if (binary) {
+        char  buf[66];
+        FILE* fp = fopen(path, "rb");
+        if (!fp)
+            return 0;
+        uint32_t size = (uint32_t)fread(buf, 1, sizeof buf, fp);
+        int      ok = !ferror(fp);
+        fclose(fp);
+        return ok && tree_binary(u, ns, entry, len - 9, buf, size, path);
     }
     int      own = ns == NS_ROOT && strcmp(entry, "prelude.g") == 0;
     uint32_t in = own ? ns : tree_ns(u, ns, entry, len - 2, path);

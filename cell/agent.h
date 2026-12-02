@@ -39,8 +39,8 @@ struct agent_header {
 /* The binary cache (docs/source.md 9, cell/init.h), each asked of init. */
 #define AGENT_PUSH 10     /* the binary's bytes: a BINARY with its hash and size, then DONE, */
                           /* 0 stored, 1 held already, or INIT_E_TOOBIG, SYS_E_FULL */
-#define AGENT_START 11    /* a struct agent_start: DONE, its result the cell's index, or */
-                          /* INIT_E_NOBINARY when the cache does not hold the hash */
+#define AGENT_START 11    /* a struct agent_start: optional SOURCE_ERR on failure, then DONE */
+                          /* with the cell's index or the negative start error */
 #define AGENT_PIN      12 /* a struct agent_pin: DONE */
 #define AGENT_UNPIN    13 /* the name, 1 to INIT_PIN_NAME_MAX bytes, no NUL: DONE */
 #define AGENT_BINARIES 14 /* no payload: a BINARY per entry, a PINNED per pin, then DONE with */

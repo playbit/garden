@@ -76,6 +76,10 @@ Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
 retry, the worker's filesystem boundary and boot without the port.
+Run `python3 tests/build-cache.py` for init's hash-start path, including a
+persistent hit and damaged entry recovery on a disposable profile. Add
+`--measure` to compare Hello and Clicker with the one-app SDK.
+
 To boot a root with another supervisor in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
 without the compiler device in both a checkout and an installed Garden.
