@@ -1268,7 +1268,7 @@ static void int_tags(void) {
                 snprintf(
                     message,
                     sizeof message,
-                    "who holds %lld, not a declared enum u32 tag",
+                    "who holds %lld, not a declared enum#u32 tag",
                     (long long)values[i]);
                 CHECK(strcmp(why, message) == 0);
             }
@@ -1380,7 +1380,7 @@ static void int_tag_buffer(void) {
             why,
             &r)
         == SCHEMA_E_UNKNOWN);
-    CHECK(strcmp(why, "data.messages[1].who holds 1, not a declared enum u32 tag") == 0);
+    CHECK(strcmp(why, "data.messages[1].who holds 1, not a declared enum#u32 tag") == 0);
     char key[SCHEMA_WHY_MAX];
     memset(key, 'k', sizeof key - 1);
     key[sizeof key - 1] = 0;
@@ -1389,7 +1389,7 @@ static void int_tag_buffer(void) {
             &sa, (uint8_t*)messages, sizeof messages, &sb, NULL, sizeof messages, 0, key, why, &r)
         == SCHEMA_E_UNKNOWN);
     CHECK(strncmp(why, "...", 3) == 0);
-    CHECK(strstr(why, "[1].who holds 1, not a declared enum u32 tag"));
+    CHECK(strstr(why, "[1].who holds 1, not a declared enum#u32 tag"));
 }
 
 /* Map only through the live end, even when the allocation was once much

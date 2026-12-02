@@ -929,7 +929,8 @@ uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
  * its first variant with that variant's fields zero, whether or not the
  * variant has fields; a bare link has none, since 0 is no offset to a value
  * and the type has no None. Globals without an initializer historically allow
- * empty handles and links, but every live enum u32 still needs a zero tag. */
+ * empty handles and links, but every live explicitly tagged enum still needs a
+ * zero tag. */
 static int has_zero(struct checker* ck, uint32_t t, uint32_t depth, int global) {
     const struct type* ty = &ck->types[t];
     if (depth > PARSE_DEPTH_MAX) {

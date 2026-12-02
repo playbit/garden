@@ -112,10 +112,10 @@ host process able to control this VM, or to read both the disk and the
 device secret, can use the credential.
 [Keys, items and what is stored](../docs/vault.md)
 
-The standalone Mac app creates a mode-0600 device secret in its own
-profile. The vault opens offline, and the AP cell accepts DNS updates on
-the profile port. If a restored disk has lost its device secret, the
-vault stays locked and Home opens signed out. Home asks before it resets
+The signed standalone Mac app keeps the profile's device secret in its
+private macOS Keychain group. The vault opens offline, and the AP cell
+accepts DNS updates on the profile port. If a restored disk has lost its
+device secret, the vault stays locked and Home opens signed out. Home asks before it resets
 the vault, and a sign-in follows a reset. Until then the original device
 secret still opens the earlier credential.
 Only Home and the AP cell receive the account Channel. Home deposits the

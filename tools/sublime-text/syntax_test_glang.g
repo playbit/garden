@@ -30,7 +30,8 @@ type Shape = enum Circle r float | Rect w float, h float | Dot;
 --                                               ^ variable.other.member.glang
 --                                                         ^^^ entity.name.constant.variant.glang
 --                                                            ^ punctuation.terminator.glang
-type Kind = enum u32 First#100 | Last#0x200;
+type Kind = enum#u32 First#100 | Last#0x200;
+--              ^ punctuation.separator.tag.glang
 --               ^^^ storage.type.primitive.glang
 --                   ^^^^^ entity.name.constant.variant.glang
 --                        ^ punctuation.separator.tag.glang
@@ -38,13 +39,20 @@ type Kind = enum u32 First#100 | Last#0x200;
 --                             ^ punctuation.separator.variants.glang
 --                               ^^^^ entity.name.constant.variant.glang
 --                                    ^^^^^ constant.numeric.integer.hexadecimal.glang
-type Geometry = enum u32 Circle#100 r float | Rect#0x200 w float, h float | Dot#101;
+type Geometry = enum#u32 Circle#100 r float | Rect#0x200 w float, h float | Dot#101;
 --                                  ^ variable.other.member.glang
 --                                    ^^^^^ storage.type.primitive.glang
 --                                            ^^^^ entity.name.constant.variant.glang
 --                                                 ^^^^^ constant.numeric.integer.hexadecimal.glang
 --                                                                ^ variable.other.member.glang
 --                                                                          ^^^ entity.name.constant.variant.glang
+type Small = enum#byte A#1 | B#2;
+--                ^^^^ storage.type.primitive.glang
+--                     ^ entity.name.constant.variant.glang
+type Wide = enum # u64 A#1;
+--               ^ punctuation.separator.tag.glang
+--                 ^^^ storage.type.primitive.glang
+--                      ^ punctuation.separator.tag.glang
 fn mul a int, b int -> int = a * b;
 -- <- keyword.declaration.function.glang
 -- ^^^ entity.name.function.glang
@@ -181,7 +189,7 @@ resource NIGHT "night.png" = v1 "00ff" 7
 -- <- keyword.declaration.constant.glang
 --       ^^^^^ entity.name.constant.glang
 --                           ^^ variable.other.glang
-type Tag = enum u32 A # 1 resource Resource | B # 2 n byte
+type Tag = enum#u32 A # 1 resource Resource | B # 2 n byte
 --                        ^^^^^^^^ variable.other.member.glang
 resource LAST "last.png"
 -- <- keyword.declaration.constant.glang - meta.enum
@@ -191,7 +199,7 @@ fn mid = resource DAY "x"
 fn bodyless =
 resource DAY
 -- <- variable.other.glang
-type Reply = enum u32 C # 3 n byte,
+type Reply = enum#u32 C # 3 n byte,
 --                          ^ variable.other.member.glang
 resource Resource
 -- <- meta.enum.glang variable.other.member.glang

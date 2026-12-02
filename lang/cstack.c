@@ -539,7 +539,11 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
                 }
                 vzero(em, want, dst); /* None, or a fieldless variant */
                 if (d != 0 && !tok_is(em->ck, e->tok, "None")) {
-                    eline(em, "%s->tag = %u;", dst, at(em, em->ck->defs[d].node)->d);
+                    eline(
+                        em,
+                        "%s->tag = %lluu;",
+                        dst,
+                        (unsigned long long)variant_tag(em->ck->u, em->ck->defs[d].node));
                 }
                 return;
             }

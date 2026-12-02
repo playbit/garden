@@ -494,7 +494,7 @@ static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
     if (from == TY_ERR || to == TY_ERR) {
         return TY_ERR;
     }
-    if (to == TY_U32 && type_is_enum_u32(ck, from)) {
+    if (to == type_enum_tag(ck, from)) {
         return to;
     }
     if (!type_is_numeric(type_scalar(ck, from))) {

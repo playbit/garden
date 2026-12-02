@@ -1,10 +1,10 @@
 -- expect: ok
--- run: enum u32 fields: ok
-type Shape = enum u32 Circle#100 r float | Rect#0x200 w float, h float | Dot#101
-type Flag = enum u32 Enabled#0x101 on bool | Disabled#1
-type Mode = enum u32 Busy#9 | Idle#0 ticks int
+-- run: enum#u32 fields: ok
+type Shape = enum#u32 Circle#100 r float | Rect#0x200 w float, h float | Dot#101
+type Flag = enum#u32 Enabled#0x101 on bool | Disabled#1
+type Mode = enum#u32 Busy#9 | Idle#0 ticks int
 type Pick = rec shape packed Shape
-type Text = enum u32 Words#0xFFFFFFFF text arr byte | Number#0 n int
+type Text = enum#u32 Words#0xFFFFFFFF text arr byte | Number#0 n int
 global mode Mode
 persist saved Mode
 fn area s Shape -> float = match s { Rect w h => w * h; Dot => 0; Circle r => r * r }
@@ -38,6 +38,6 @@ fn main = {
   let words = Words { copy "hello" }
   assert (u32 words) == 0xFFFFFFFF
   assert (match words { Words s => s.len; Number n => n }) == 5
-  print "enum u32 fields: ok\n"
+  print "enum#u32 fields: ok\n"
   exit 0
 }

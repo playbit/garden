@@ -23,6 +23,7 @@ struct shape {
     uint32_t        open[SCHEMA_DEPTH_MAX]; /* the recs and enums the walk is inside of */
     uint32_t        open_count;
     uint32_t        depth;
+    uint32_t        refused; /* an enum whose tag type the schema has no kind for */
 };
 
 static void byte(struct shape* s, uint32_t v) {
@@ -109,7 +110,15 @@ static void node(struct shape* s, uint32_t t) {
                 byte(s, SCHEMA_REC);
                 fields(s, body->a);
             } else {
-                int tagged = type_is_enum_u32(s->ck, t);
+                /* Decision: the schema holds a four-byte tag and no other
+                 * (lib/schema.h, SCHEMA_ENUM_U32), so an enum#byte, #u16 or
+                 * #u64 does not persist until a root needs one. */
+                int tagged = type_enum_tag(s->ck, t) == TY_U32;
+                if (body->b != 0 && !tagged) {
+                    s->refused = t;
+                    s->bad = 1;
+                    return;
+                }
                 byte(s, tagged ? SCHEMA_ENUM_U32 : SCHEMA_ENUM);
                 u16(s, count(nodes, body->a));
                 for (uint32_t v = body->a; v != 0 && !s->bad; v = nodes[v].next) {
@@ -118,7 +127,7 @@ static void node(struct shape* s, uint32_t t) {
                     }
                     name(s, nodes[v].tok);
                     if (tagged) {
-                        u32(s, nodes[v].d);
+                        u32(s, (uint32_t)variant_tag(s->ck->u, v));
                     }
                     if (!tagged || nodes[v].a != 0) {
                         fields(s, nodes[v].a);
@@ -173,4 +182,13 @@ uint32_t shape_write(struct checker* ck, uint32_t t, uint8_t out[SCHEMA_BYTES_MA
     s.out = out;
     node(&s, t);
     return s.bad ? 0 : s.n;
+}
+
+uint32_t shape_refused_tag(struct checker* ck, uint32_t t, uint8_t out[SCHEMA_BYTES_MAX]) {
+    struct shape s;
+    memset(&s, 0, sizeof s);
+    s.ck = ck;
+    s.out = out;
+    node(&s, t);
+    return s.refused;
 }

@@ -1146,10 +1146,22 @@ Run the [opening history](#membership-and-epochs-step-7-design) on independent
 Garden stores through a recording relay and retention provider. This is the
 first implementation acceptance test. The paired harness supplies the model
 for controlling delivery and comparing rebooted stores. The local
-[resolver guest fixture](../src/tests/fsresolver/epochs.g) exercises the two
-delivery orders below with verified epoch evidence, including withdrawal,
-conditional revisions and reconstruction from received inputs. Run it with
+[guest fixture](../src/tests/fsresolver/epochs.g) gives
+[sys.fs.epochs](../src/sys/fs/epochs.g) verified statement keys, expanded
+edits and the membership chain. The filesystem validates each candidate in
+its exact causal base, requires successor edits to include every earlier
+close member, then passes the admitted groups to the namespace resolver.
+The guest exercises B1/B2/A2/C and both
+[ambiguous histories](../src/tests/fsresolver/forks.g) in opposite orders.
+It checks withdrawal, open evidence, body heads and rebuilt indexes, and
+reconstructs the view from the received inputs. Run it with
 `./run.sh _build/tests/fsresolver.g.bin` after `gmake`.
+
+The mounted step still has to authenticate those inputs, fence readers and
+writers while a close waits for missing records, install the generation and
+its conditional tokens atomically, and recover it from a durable archive.
+Key operations, transport and the independent-store scenario below remain
+part of that end-to-end test.
 
 1. Seed Team with Anne as owner, Ben as writer, and two enrolled devices of
    read-only member Ruth. Give a fourth account, Lee, only a ciphertext Blob

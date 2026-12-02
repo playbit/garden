@@ -204,10 +204,8 @@ or for USB.
   explicit binaries starts it; beside it in
   `Contents/MacOS`, `garden` (docs/m6.md 7), which launches the bundle
   it is in, with `_build/garden` a link to it; and `lang`, the app
-  language's compiler built from `_build/lang`'s sources without the
-  sanitizers, whose runtime is a library of the toolchain that built
-  it, for a `Garden.app` by itself to build programs with (section
-  9). The bundle's identifier
+  language's compiler built at `-O2` from the same sources as
+  `_build/lang`. Garden.app uses it to build programs (section 9). The bundle's identifier
   is `playbit.garden`, and its icon is `host/macos/Garden.icon`. `make`
   signs `garden` and `lang` ad hoc, then the bundle with the
   virtualization entitlement, which is
@@ -832,10 +830,12 @@ none, whatever the Finder shows for it.
   through `garden src apps`: each record's program, the namespace's
   `main` when that main's code hash is the one in the record, and
   whether its binary is built in the profile.
-- **For another Mac**, `host/macos/notarize.sh <identity> <profile>`
+- **For another Mac**, `host/macos/notarize.sh <identity> <notary-profile> <provisionprofile>`
   signs that app where it is with a Developer ID certificate and the
-  hardened runtime, under which `vzrun` needs no entitlement but the
-  virtualization one, sends it to Apple's notary service, staples the
+  hardened runtime. Supply the **Garden Developer ID** provisioning profile
+  for `playbit.garden` on team `KBJTKLMMGM`. The script embeds it and
+  signs the runner with its application identifier for the vault’s private
+  Keychain group. It sends the app to Apple’s notary service, staples the
   ticket and writes `_build/release/Garden.zip`. The zip is made
   without extended attributes: macOS puts `com.apple.provenance` on
   every file, a zip carries each as a `._` entry, and `unzip` on the

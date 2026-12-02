@@ -266,17 +266,19 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   mutable arguments, `push`, `trim`, positional construction and explicitly
   naming that field in a construction are `E037`. Whole-value copies carry
   the field.
-- **Explicit enum tags.** Each variant of an `enum u32` declares a unique
-  unsigned decimal or hexadecimal integer literal from 0 to 0xFFFFFFFF.
-  It may declare fields after the tag.
+- **Explicit enum tags.** `enum#T` names the tag’s type: `byte`, `u16`,
+  `u32` or `u64`. Each variant then declares a unique unsigned decimal or
+  hexadecimal integer literal that `T` holds. It may declare fields after
+  the tag. An ordinary `enum` writes neither.
 
   ```g
-  type Shape = enum u32 Circle#100 r float | Rect#0x200 w float, h float | Dot#101
+  type Shape = enum#u32 Circle#100 r float | Rect#0x200 w float, h float | Dot#101
+  type Kind = enum#byte Move#1 | Button#2 | Key#255
   ```
 
-  On aarch64, the four-byte little-endian tag comes first. A union holds
-  the variants’ fields at their natural alignment. Every `Shape` occupies
-  24 bytes with alignment 8. Bytes 4–7 are padding.
+  On aarch64, the little-endian tag comes first, at `T`’s size. A union
+  holds the variants’ fields at their natural alignment. Every `Shape`
+  occupies 24 bytes with alignment 8. Bytes 4–7 are padding.
 
   | Variant | Bytes 0–3 (tag) | Bytes 8–15 | Bytes 16–23 |
   |---|---|---|---|
@@ -286,9 +288,11 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
 
   `packed Shape` occupies 16 bytes for `Circle`, 24 for
   `Rect`, and 4 for `Dot`. An enum with only fieldless variants occupies
-  four bytes at alignment four. Use `match` to read fields or `u32 shape`
-  to read the tag. `decode Shape bytes` needs exactly 24 bytes, a known
-  tag and a valid active payload.
+  its tag alone, so a `Kind` is one byte. Use `match` to read fields. The
+  tag type’s conversion reads the tag: `u32 shape`, `byte kind`.
+  `decode Shape bytes` needs exactly 24 bytes, a known tag and a valid
+  active payload. A [persistent root](#persistent-roots) holds an explicit
+  tag of `u32` only (`E033`).
 - **Named type.** `type Name = T` creates a distinct type. `T` cannot itself
   name a record, enum or named type. A named value and its underlying type
   fit each other at the outermost level of a type comparison, unless `T` is
@@ -352,7 +356,7 @@ declaration order. An omitted field without a zero is `E009`.
 | `arr T`, either `buffer`, `slice T`, `str` | Empty |
 | `arr n T` | `n` zero elements if `T` has a zero |
 | Record | The zeros of all fields, if all exist |
-| `enum u32`, including `packed` | Variant tagged zero, if present and all its fields have zeros |
+| `enum#T`, including `packed` | Variant tagged zero, if present and all its fields have zeros |
 | Ordinary enum, including `packed` | First variant with its fields’ zeros, if all exist |
 | `prog T` | 32 zero bytes |
 | Bare `ref`, `view`, `link`, capability, channel end, `task`, `cell` | No zero |
@@ -412,7 +416,7 @@ than binary operators. The binary groups below run from tightest to loosest.
 `..` is non-associative. The other binary groups associate left.
 Logical operators take booleans. `&&` and `||` short-circuit. Comparisons
 take numbers of the same type. Booleans and two values of the same fieldless
-`enum u32` also support `==` and `!=`.
+`enum#T` also support `==` and `!=`.
 Integer arithmetic checks overflow and
 division by zero. Numeric type names convert explicitly (`u32 n`, `float x`).
 An integer-to-integer conversion ends the cell if the value is outside the
@@ -999,7 +1003,7 @@ roots use the same value checks.
 
 `persist name T` declares state private to a named cell instance. `T` must
 have a zero value, contain no borrow or handle at any depth, and fit the
-storage limits. Links must stay within the root. The key is the definition’s
+storage limits. An explicitly tagged enum inside it is an `enum#u32`. Links must stay within the root. The key is the definition’s
 name relative to the entry function’s namespace, or its full name if outside
 that namespace. For `apps.paint.main`, `apps.paint.settings.brush` has key
 `settings.brush`. Own-table keys are at most 510 bytes and must be unique within that table
@@ -1106,7 +1110,7 @@ per-program dirty share is 256 blocks (512 MiB). One space has a limit of
 A persistent type retains its meaning. At every nesting level a record or
 variant may append fields, and an enum may append variants. Existing fields
 and variants retain their names, order, types and any explicit tags, with
-one checked type upgrade. A stored `int` can become a fieldless `enum u32`
+one checked type upgrade. A stored `int` can become a fieldless `enum#u32`
 if every live value is between 0 and 0xFFFFFFFF inclusive and equals a
 declared tag. The reader checks the signed value before narrowing. During
 an object rewrite, a link's destination must have the same schema as its
@@ -1495,7 +1499,7 @@ failures use the function’s bare name and statement index.
 | E030 | Persistent | Invalid spawn name or namespace binding, including a missing name or a commit through a read-only binding. |
 | E031 | Raw | Emitter reached a [raw code](#raw-code) construct. |
 | E032 | Undefined | A bodyless function has an unrecognized builtin name, or the prelude declares only some root builtins. |
-| E033 | Persist | Persistent key, zero value, schema size/depth, entry size or object-root limit violated. |
+| E033 | Persist | Persistent key, zero value, enum tag type, schema size/depth, entry size or object-root limit violated. |
 | E034 | Select | `select` has no cases. |
 | E035 | Timer | `sleep` is rejected. |
 | E036 | Prog | Program reads a record constant as executable code. |
@@ -1608,7 +1612,7 @@ In the graph it also preserves the bound source hash and tree root.
 | Source component | Code-hash input |
 |---|---|
 | Local, parameter, block parameter, `it` | Position of the binding in scope |
-| Field, variant, type variable | Position in its type, enum or signature. An explicit enum’s type hash includes its tag numbers and ordered field types. |
+| Field, variant, type variable | Position in its type, enum or signature. An explicit enum’s type hash includes its tag type, tag numbers and ordered field types. |
 | Definition reference | Referenced code hash. Calls, `go` and `spawn` refer to the specialized function instance. `print` refers to the printers it uses. |
 | Named type | Underlying structure. Distinct names with identical structure can share a code hash. |
 | `prog T`, `prog f` | Type kind alone for `prog T`. The expression `prog f` includes the referenced program instance. |

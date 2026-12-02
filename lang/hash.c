@@ -75,8 +75,8 @@ enum {
     K_GLOBAL = 4,
     K_PERSIST = 5,
     K_FN = 6,
-    K_ENUM_U32 = 7,
-    K_ENUM_U32_FIELDS = 8,
+    K_ENUM_TAGS = 7,        /* explicitly tagged, no variant with fields */
+    K_ENUM_TAGS_FIELDS = 8, /* explicitly tagged, some variant with fields */
     K_BOUND_PERSIST = 9,
     K_RESOURCE = 10
 };
@@ -907,11 +907,14 @@ static void body_type(struct hasher* h, uint32_t d) {
         return;
     }
     int tag_only = type_is_tag_only(ck, type_of_def(ck, d));
-    put_u8(h, tag_only ? K_ENUM_U32 : body->b ? K_ENUM_U32_FIELDS : K_ENUM);
+    put_u8(h, tag_only ? K_ENUM_TAGS : body->b ? K_ENUM_TAGS_FIELDS : K_ENUM);
+    if (body->b) {
+        put_u8(h, type_byte[type_enum_tag(ck, type_of_def(ck, d))]);
+    }
     put_u32(h, list_count(h, body->a));
     for (uint32_t v = body->a; v != 0; v = at(h, v)->next) {
         if (body->b) {
-            put_u32(h, at(h, v)->d);
+            put_u64(h, variant_tag(h->ck->u, v));
             if (tag_only) {
                 continue;
             }

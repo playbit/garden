@@ -17,9 +17,9 @@ persist c cell
 persist node Node
 persist big arr 200000 int
 type Empty = rec;
-type Choice = enum u32 Have#0 items arr 1100000 Empty | Skip#331
+type Choice = enum#u32 Have#0 items arr 1100000 Empty | Skip#331
 persist choice Choice
-type Huge = enum u32 First#0 data arr 4294967292 byte | Last#331
+type Huge = enum#u32 First#0 data arr 4294967292 byte | Last#331
 persist huge Huge
 fn main = {
   commit cap held c node big choice huge

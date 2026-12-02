@@ -96,7 +96,7 @@ uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
     if (kind_has_elem(kind) && (a == TY_ERR || (kind_has_b(kind) && b == TY_ERR))) {
         return TY_ERR; /* what failed stays failed */
     }
-    /* A fieldless enum u32 occupies four bytes even when packed. */
+    /* A fieldless explicitly tagged enum is its tag even when packed. */
     if (kind == TY_PACKED && type_is_tag_only(ck, a)) {
         return a;
     }
@@ -160,17 +160,25 @@ uint32_t type_through(const struct checker* ck, uint32_t t) {
     return t;
 }
 
-int type_is_enum_u32(const struct checker* ck, uint32_t t) {
+static uint32_t scalar_of_word(const struct checker* ck, uint32_t tok);
+
+/* The tag type of an explicitly tagged enum, packed or not: byte, u16, u32
+ * or u64, as the parser admits. 0 for an ordinary enum and any other type. */
+uint32_t type_enum_tag(const struct checker* ck, uint32_t t) {
     const struct type* x = &ck->types[t];
     if (x->kind == TY_PACKED) {
         x = &ck->types[x->a];
     }
-    return x->kind == TY_ENUM && ck->u->nodes[ck->u->nodes[ck->defs[x->a].node].a].b != 0;
+    if (x->kind != TY_ENUM) {
+        return 0;
+    }
+    uint32_t tag = ck->u->nodes[ck->u->nodes[ck->defs[x->a].node].a].b;
+    return tag != 0 ? scalar_of_word(ck, ck->u->nodes[tag].tok) : 0;
 }
 
 /* Fieldless explicit enums support tag equality and have no payload to pack. */
 int type_is_tag_only(const struct checker* ck, uint32_t t) {
-    if (ck->types[t].kind != TY_ENUM || !type_is_enum_u32(ck, t)) {
+    if (ck->types[t].kind != TY_ENUM || type_enum_tag(ck, t) == 0) {
         return 0;
     }
     const struct node* nodes = ck->u->nodes;
@@ -185,7 +193,7 @@ int type_is_tag_only(const struct checker* ck, uint32_t t) {
 
 uint32_t enum_zero_variant(const struct unit* u, const struct node* body) {
     for (uint32_t v = body->a; v != 0; v = u->nodes[v].next) {
-        if (u->nodes[v].d == 0) {
+        if (variant_tag(u, v) == 0) {
             return v;
         }
     }

@@ -101,12 +101,8 @@ ifeq ($(wildcard $(LLVM_BIN)/clang),)
 $(error Makefile: $(LLVM_BIN)/clang not found (brew install llvm))
 endif
 CC := $(LLVM_BIN)/clang
-# The Mac tools and tests (HOST_FLAGS below) are built by the Mac's own
-# clang. ASan maps 20 TiB at a process's start, which the kernel makes and
-# frees as 164,000 map entries of 128 MiB unless the mapping asks for
-# VM_FLAGS_4GB_CHUNK. Apple's ASan runtime asks. LLVM's asks on x86_64
-# only, so a program Homebrew LLVM built pays 40 to 50 ms a run, and a
-# build runs lang 450 times (docs/measurements/host-asan-start.md).
+# Use Apple's clang for the Mac tools and native tests. Its ASan runtime
+# starts faster on Apple silicon (docs/measurements/host-asan-start.md).
 HOST_CC := xcrun clang
 HOST_CC_CHECK := xcrun -f clang >/dev/null || { echo "Makefile: xcrun finds no clang (xcode-select --install)" >&2; exit 1; }
 OBJCOPY := $(LLVM_BIN)/llvm-objcopy
@@ -150,8 +146,10 @@ SV_TARGET := --target=aarch64-linux-gnu
 # every object whole (docs/measurements/gc-sections.md).
 CELL_FLAGS := $(CELL_TARGET) $(COMMON) -ffunction-sections -fdata-sections
 SV_FLAGS := $(SV_TARGET) $(COMMON)
-# The Mac tools and tests: the host's compiler and libc, ASan and UBSan on.
-HOST_FLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.
+# Keep ASan and UBSan for the native C tests. The frequently launched G
+# compiler uses trapping UBSan so each launch needs only the system runtime.
+HOST_COMMON := -std=c11 -O1 -g -Wall -Wextra -Werror -I.
+HOST_FLAGS := $(HOST_COMMON) -fsanitize=address,undefined -fno-sanitize-recover=all
 
 # compile: the recipe of every object, $(1) its flags.
 define compile
@@ -217,7 +215,7 @@ _build/lang: $(LANG_SOURCES) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
 # Standalone compiler tests load the prelude and the device bindings.
 G_BINDINGS := src/prelude.g src/std/display.g src/std/input.g src/std/clipboard/device.g
@@ -888,12 +886,8 @@ $(GARDEN_BIN)/garden: $(wildcard host/macos/cli/*.swift) $(CLI_ASSET_HEADERS) Ma
 	@mkdir -p $(GARDEN_BIN)
 	@swiftc -O -target arm64-apple-macos$(MACOS_MIN) $(CLI_ASSET_FLAGS) host/macos/cli/*.swift -o $@
 
-# lang for a Garden.app that runs by itself, which builds a program with it
-# (docs/vzrun.md 9): _build/lang's sources, optimized and without the
-# sanitizers, whose runtime is a library of the Mac's toolchain and of no
-# Mac the app is given to. _build/lang, which the build and the compiler's
-# tests run, is not this one; host/macos/package.sh checks that this one
-# builds a program byte for byte as make does.
+# Garden.app builds programs with its own optimized compiler (docs/vzrun.md 9).
+# host/macos/package.sh checks its output against the repository build.
 $(GARDEN_BIN)/lang: $(LANG_SOURCES) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)

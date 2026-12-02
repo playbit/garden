@@ -1,7 +1,7 @@
 -- The hash belongs to this dialog. Neither a branch notification nor an
 -- account reply resolves the selected name again. A generation also keeps
 -- a late preview or transfer status out of a subsequently opened dialog.
-type Phase = enum u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Adding#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12
+type Phase = enum#u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Adding#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12
 
 global phase Phase = Closed
 global hasaccount bool

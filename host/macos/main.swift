@@ -138,7 +138,7 @@ let usage =
 // With no arguments in a Garden.app that holds a disk, the arguments are
 // standalone.swift's: Garden by itself (docs/vzrun.md 9).
 let standalone = CommandLine.arguments.count == 1 ? standaloneArguments() : nil
-let args = standalone ?? CommandLine.arguments
+let args = standalone?.arguments ?? CommandLine.arguments
 if args.count < 6 || args.count > 21 {
     fail(usage)
 }
@@ -373,7 +373,7 @@ do {
         peer = bridge
         consoleDevice.ports[2] = bridge.port("garden-peer")
     }
-    if standalone != nil {
+    if let standalone {
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-account"
         let input = Pipe()
@@ -390,7 +390,7 @@ do {
         unlock.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: secret.fileHandleForReading,
                                                              fileHandleForWriting: FileHandle(forWritingAtPath: "/dev/null"))
         consoleDevice.ports[9] = unlock
-        startVaultUnlock(secret.fileHandleForWriting)
+        startVaultUnlock(secret.fileHandleForWriting, account: standalone.vaultAccount)
     } else {
         if let path = accountPath {
             let bridge = PortBridge(label: "account", path: path)

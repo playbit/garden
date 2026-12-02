@@ -1079,7 +1079,11 @@ static void fmt_fields(struct fmt* f, uint32_t fields, int broken) {
  * broken variant whose line still passes the width has its fields after
  * the first a line each, one deeper again, as a function's parameters. */
 static void fmt_variants(struct fmt* f, const struct node* body, int broken) {
-    put_s(f, body->b ? "enum u32" : "enum");
+    put_s(f, "enum");
+    if (body->b) {
+        put_s(f, "#");
+        put_tok(f, at(f, body->b)->tok);
+    }
     for (uint32_t v = body->a; v != 0; v = at(f, v)->next) {
         if (broken) {
             newline(f, 1);
