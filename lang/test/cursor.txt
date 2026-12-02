@@ -35,3 +35,5 @@ final	fn f = {\n  let x = ``u
 # "_" and a character that begins no token stay what they are.
 final	fn _
 final	fn f = {\n  let x = $
+# A text's length is in bytes: "é" is two.
+complete	fn f -> str = "é"

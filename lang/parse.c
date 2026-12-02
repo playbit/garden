@@ -2196,7 +2196,7 @@ static uint32_t cursor_edge_of(const struct unit* u, const struct file* f) {
         const struct tok* n = &u->toks[e - 1];
         bool              quote = n->kind == T_ERROR && u->src[n->off] == '`' && end - n->off < 5
                                && memcmp(u->src + n->off, "`use`", end - n->off) == 0;
-        int               joins = n->kind == T_INT || n->kind == T_DEC || quote;
+        bool              joins = n->kind == T_INT || n->kind == T_DEC || quote;
         if (!joins || n->off + n->len != u->toks[e].off) {
             break;
         }

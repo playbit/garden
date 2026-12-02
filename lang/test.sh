@@ -973,6 +973,14 @@ if [ "$got" = "complete refused complete " ]; then
 else
   fail cursor "an oversized text between two: '$got', not 'complete refused complete '"
 fi
+# refused comes before the text is read: a client that miscounts hears it.
+st=0
+got=$(printf '3200000\n' | "$lang" cursor 2> /dev/null) || st=$?
+if [ "$got" = refused ] && [ "$st" = 2 ]; then
+  passed=$((passed + 1))
+else
+  fail cursor "an oversized length with no text said '$got', status $st, not refused and 2"
+fi
 for line in -1 ' 3' 99999999999999999999999; do
   st=0
   printf '%s\nfn f = 1' "$line" | "$lang" cursor > /dev/null 2>&1 || st=$?

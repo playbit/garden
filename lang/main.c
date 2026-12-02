@@ -414,9 +414,10 @@ static void cursor_cuts(
  * wrong; status 1 for any. cuts holds CURSOR_CUTS_MAX of them: a
  * definition of len bytes has at most a cut a byte at its tokens' ends and
  * middles (one for a token of one byte, two for a longer one), the last of
- * them the whole, and one a line, 2 * len, and len is at most
- * EDIT_BYTES_MAX, the room of a unit's text (lang/tree.c tree_room). */
-#define CURSOR_CUTS_MAX (2u * EDIT_BYTES_MAX)
+ * them the whole but for a closing quote, one a line and that whole,
+ * 2 * len + 1, and len is at most EDIT_BYTES_MAX, the room of a unit's text
+ * (lang/tree.c tree_room). */
+#define CURSOR_CUTS_MAX (2u * EDIT_BYTES_MAX + 1u)
 static int cursor_sweep(
     struct unit* u, char* arena, char* tree_arena, const char* dir, uint32_t* cuts) {
     struct unit t;
@@ -457,7 +458,13 @@ static int cursor_sweep(
             }
             const char* text = t.src + s->off;
             uint32_t    len = t.toks[z].off + t.toks[z].len - s->off;
-            uint32_t    count = 0;
+            uint32_t    end = file->src_off + file->src_len;
+            bool        quoted =
+                t.toks[z].off + t.toks[z].len < end && t.src[t.toks[z].off + t.toks[z].len] == '`';
+            if (quoted) {
+                len++; /* "`use`" is a word of 3 bytes between its quotes */
+            }
+            uint32_t count = 0;
             for (uint32_t j = k; j <= z; j++) {
                 uint32_t off = t.toks[j].off - s->off;
                 uint32_t n = t.toks[j].len;
@@ -473,7 +480,9 @@ static int cursor_sweep(
                     cuts[count++] = c + 1;
                 }
             }
-            /* The last token ends the text, so its end is the whole. */
+            if (quoted) {
+                cuts[count++] = len; /* the whole, past the last token's end */
+            }
             char where[256];
             snprintf(where, sizeof where, "%s:%u", t.paths + file->path, s->line);
             cursor_cuts(u, arena, text, len, cuts, count, where, &tried, &wrong);

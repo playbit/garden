@@ -1606,7 +1606,7 @@ tree:
 | `complete` | The text parses as it stands. |
 | `viable` | It does not parse yet, and some continuation of it may. |
 | `final` and the first error | No continuation parses. |
-| `refused` | The text does not fit a unit. The process reads past it and goes on. |
+| `refused` | The text does not fit a unit. The process says so at once, before the text arrives, then reads past it and goes on. |
 
 A request is a line with the text's length in bytes and a newline, then the
 text's bytes. The process answers until stdin ends, so a decoder can ask
