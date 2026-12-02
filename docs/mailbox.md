@@ -308,7 +308,8 @@ sequenceDiagram
   after the last one served, a cursor per endpoint. A message nobody can
   take waits in the queue until a taker has room or a credit; a cell that
   frees CQ entries or adds credits takes what it may at its next doorbell,
-  as delivery fills a CQ.
+  as delivery fills a CQ. Each message taken advances its endpoint's
+  cursor, including a take on a pull or after freeing CQ entries.
 - **A record for a cell and an endpoint**, `struct receiver` in
   `sv/cap.h`: how many of the cell's slots hold RECV on the endpoint,
   whether the cell is counted there, its credits, and the handle the

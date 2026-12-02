@@ -172,6 +172,9 @@ message for each taker, and records the completions owed as messages enter
 the buffer, rendezvous or are discarded. After every op it checks credits,
 queue contents, the sender's backlog and every unread CQ entry. The trace
 fills the CQs, closes each side with work pending and reuses a sender's slot.
+It checks the next offer after a pull by another taker, both credited
+takers' CLOSED events on the last SEND drop, and a deferred TAKEN ahead
+of its reply when a bidirectional cell frees a single CQ entry.
 The mixed ring streams also check pending counts and FIFO sequence numbers.
 [Paired hello measurements](measurements/sv-a3-mailbox.md)
 

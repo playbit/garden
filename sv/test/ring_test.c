@@ -2008,6 +2008,14 @@ static int64_t mail_op(uint32_t slot, struct sys_slot op) {
     CHECK(!cell_step(c));
     m.mailbox = false;
     m.thread = NO_THREAD;
+    audit(); /* count every capability in transit and in the live tables after each doorbell */
+    for (uint32_t i = 0; i < CELLS; i++) {
+        const struct cell* k = sv_cell(i);
+        if (live(k)) {
+            CHECK(k->cq_head == k->ring->cq_head);
+            CHECK(k->cq_head - k->ring->cq_tail <= SYS_CQ_ENTRIES);
+        }
+    }
     if (op.op == SYS_OP_EXIT) {
         CHECK(c->state == CELL_FREE);
         return 0;
@@ -2039,6 +2047,12 @@ static void check_seq(uint32_t id, uint64_t seq) {
     CHECK(l->seq == seq);
 }
 
+static const struct sys_event* mail_event(struct cell* c, uint32_t pos) {
+    CHECK(pos - c->ring->cq_tail < c->cq_head - c->ring->cq_tail);
+    return (const struct sys_event*)cell_ram_at(
+        c, SYS_CQ_IPA + (uint64_t)(pos % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE);
+}
+
 static void check_mail(void) {
     uint32_t pending[SENDERS] = { 0 };
     for (uint32_t slot = 0; slot < CELLS; slot++) {
@@ -2049,8 +2063,7 @@ static void check_mail(void) {
             continue;
         }
         uint32_t head = posted(log);
-        CHECK(c->cq_head == head && c->ring->cq_head == head && c->ring->cq_tail == log->tail);
-        CHECK(c->cq_head - c->ring->cq_tail <= SYS_CQ_ENTRIES);
+        CHECK(c->cq_head == head && c->ring->cq_tail == log->tail);
         for (uint32_t i = log->tail; i < log->count; i++) {
             const struct expected_event* want = &log->events[i];
             struct letter*               l = &mail.sent[want->letter];
@@ -2061,9 +2074,8 @@ static void check_mail(void) {
                 CHECK(n->kind == want->kind && n->handle == want->handle && n->seq == l->seq);
                 continue;
             }
-            const struct sys_event* e = (const struct sys_event*)cell_ram_at(
-                c, SYS_CQ_IPA + (uint64_t)(i % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE);
-            uint64_t word;
+            const struct sys_event* e = mail_event(c, i);
+            uint64_t                word;
             CHECK(e->kind == want->kind && e->endpoint == want->handle && e->size == sizeof word);
             memcpy(&word, e->payload, sizeof word);
             if (want->kind == SYS_EVENT_MESSAGE) {
@@ -2113,7 +2125,6 @@ static void check_mail(void) {
         if (live(sv_cell(from)))
             CHECK(sv_cell(from)->pending == pending[from] + log->count - posted(log));
     }
-    audit(); /* count every capability in transit and in the live tables */
 }
 
 static void complete_send(uint32_t d, uint32_t id, uint32_t kind) {
@@ -2156,6 +2167,7 @@ static void take_mail(uint32_t t) {
         }
         struct inbox* b = &mail.inbox[best];
         expect_event(slot, SYS_EVENT_MESSAGE, b->recv[t], b->queue[0]);
+        b->next_taker = (t + 1) % TAKERS;
         if (b->counted[t])
             b->credits[t]--;
         if (b->count > b->depth)
@@ -2197,11 +2209,8 @@ static void send_mail(uint32_t d, uint32_t from, bool now) {
         uint32_t start = b->next_taker;
         for (uint32_t n = 0; n < TAKERS && b->count; n++) {
             uint32_t t = (start + n) % TAKERS;
-            uint32_t before = b->count;
             if (can_take(b, t))
                 take_mail(t);
-            if (b->count < before)
-                b->next_taker = (t + 1) % TAKERS;
         }
         if (b->count > b->depth && b->queue[b->count - 1] == id) {
             if (now) {
@@ -2290,6 +2299,80 @@ static void close_send(uint32_t d, uint32_t from) {
     check_mail();
 }
 
+/* Drain the full direction. A takes an offered send, then B pulls a queued
+ * send. With a credit apiece, the next offer goes to A. Leave both credited
+ * with CQ room so the last SEND drop must notify both on that doorbell. */
+static void credit_both_before_close(uint32_t d) {
+    read_mail(SENDERS, SYS_CQ_ENTRIES);
+    pull_mail(d, 0, SYS_CQ_ENTRIES);
+    for (uint32_t t = 0; t < TAKERS; t++)
+        read_mail(SENDERS + t, SYS_CQ_ENTRIES);
+
+    pull_mail(d, 0, 1);
+    send_mail(d, 0, false);
+    send_mail(d, 1, false);
+    pull_mail(d, 1, 1);
+    pull_mail(d, 0, 1);
+    pull_mail(d, 1, 1);
+    send_mail(d, 0, false);
+    pull_mail(d, 0, 1);
+    const struct inbox* b = &mail.inbox[d];
+    CHECK(b->count == 0 && b->credits[0] == 1 && b->credits[1] == 1);
+}
+
+/* On a bidirectional channel, a pending send's TAKEN and a peer's reply
+ * compete for the next free slot on the same CQ (docs/mailbox.md 4).
+ * Start with empty CQs and retire one entry per doorbell. */
+static void reply_after_completion(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    uint32_t     left, right;
+    object_create_channel(0, 0, &a->share, &left, &right);
+    uint32_t        both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    uint64_t        ah = give(a, left, both), bh = give(b, right, both);
+    struct sys_slot request = { .op = SYS_OP_MSG_SEND, .a = ah };
+    struct sys_slot reply = { .op = SYS_OP_MSG_SEND, .a = bh };
+
+    uint32_t start = a->cq_head, peer_start = b->cq_head;
+    CHECK(start == a->ring->cq_tail && peer_start == b->ring->cq_tail);
+    CHECK(
+        mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .flags = SYS_RECV_CANCEL })
+        == 0);
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        CHECK(mail_op(1, reply) == 0);
+        const struct sys_event* e = mail_event(a, start + i);
+        CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == ah);
+    }
+    int64_t sent = mail_op(0, request);
+    CHECK(sent > 0 && b->cq_head == peer_start);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 1 }) == 0);
+    const struct sys_event* received = mail_event(b, peer_start);
+    CHECK(
+        received->kind == SYS_EVENT_MESSAGE && received->endpoint == bh
+        && received->seq == (uint64_t)sent);
+    int64_t  answer = mail_op(1, reply);
+    uint32_t full = start + SYS_CQ_ENTRIES;
+    CHECK(answer > sent && a->cq_head == full && a->note_count == 1);
+
+    a->ring->cq_tail++;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0 && a->cq_head == full + 1);
+    const struct sys_event* note = mail_event(a, full);
+    uint64_t                seq;
+    CHECK(note->kind == SYS_EVENT_TAKEN && note->endpoint == ah && note->size == sizeof seq);
+    memcpy(&seq, note->payload, sizeof seq);
+    CHECK(seq == (uint64_t)sent && a->pending == 0 && b->pending == 1);
+
+    a->ring->cq_tail++;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0 && a->cq_head == full + 2);
+    const struct sys_event* next = mail_event(a, full + 1);
+    CHECK(next->kind == SYS_EVENT_MESSAGE && next->endpoint == ah && next->seq == (uint64_t)answer);
+    CHECK(b->pending == 0 && b->cq_head == peer_start + 2);
+    const struct sys_event* done = mail_event(b, peer_start + 1);
+    CHECK(done->kind == SYS_EVENT_TAKEN && done->endpoint == bh && done->size == sizeof seq);
+    memcpy(&seq, done->payload, sizeof seq);
+    CHECK(seq == (uint64_t)answer);
+}
+
 static void mailbox_trace(void) {
     memset(&mail, 0, sizeof mail);
     for (uint32_t i = SENDERS; i < CELLS; i++)
@@ -2343,6 +2426,8 @@ static void mailbox_trace(void) {
     close_recv(discard, 0);
     close_recv(discard, 1);
     send_mail(discard, discard, false);
+    if (how & 64)
+        credit_both_before_close(drain);
     close_send(drain, 0);
     close_send(drain, 1);
     if (how & 128) { /* the queued letters survive their sender and the reuse of its slot */
@@ -2376,6 +2461,7 @@ static void run_start(const uint8_t* bytes, size_t size, uint32_t seed) {
 static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     run_start(bytes, size, seed);
     mailbox_trace();
+    reply_after_completion();
     world_end();
     run_start(bytes, size, seed);
     if (setjmp(m.halted) == 0) {

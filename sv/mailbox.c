@@ -660,13 +660,14 @@ void cell_device_complete(struct queue* q, uint32_t kind) {
  * reuses the taken message's slot: an EXITED owed to init into the room
  * the take made in init's boot queue (sv/main.c, sv_queue_left), the one
  * place a message leaves a queue for a completion queue. */
-static void queue_take(uint32_t e) {
+static void queue_take(uint32_t e, uint32_t taker_index) {
     struct object*  o = object_at(e);
     struct queue*   q = object_queue(e);
     struct message* m = queue_peek(q);
     uint32_t        taken_pending = o->depth == 0 && m->pending;
     m->pending = 0;
     queue_pop(q);
+    o->cursor = taker_index;
     if (taken_pending) {
         note_push(m, SYS_EVENT_TAKEN); /* m's slot holds its bytes until a push reuses it */
     }
@@ -906,7 +907,7 @@ static int deliver_message(struct cell* c, struct sys_event* e) {
         }
         r->credit--;
     }
-    queue_take(r->object);
+    queue_take(r->object, c->index);
     return 1;
 }
 
@@ -1050,11 +1051,7 @@ static void offer_cells(uint32_t e, uint64_t lo, uint64_t hi) {
             r = r->next; /* nothing ran: the list is as it was */
             continue;
         }
-        uint32_t before = q->count;
         deliver_and_wake(k);
-        if (q->count != before) {
-            o->cursor = cell;
-        }
         r = endpoint_receiver_from(o, (uint64_t)cell + 1);
     }
 }
