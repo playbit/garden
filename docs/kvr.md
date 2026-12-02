@@ -257,7 +257,9 @@ frame give `KVTS_E_STATE`.
   cannot begin (`KV_E_BUSY`); the runtime keeps the APPLY's two words as
   the one pending batch, releases the event, and retries at the next
   `cell_event_next` or `cell_event_wait` with that KV's writer closed, with no
-  notice to the program. The object's content stands until the ACK,
+  notice to the program. If the ACK send returns `SYS_E_FULL`, the runtime
+  retains its count and generation and retries the send at the next event poll.
+  The object's content stands until the ACK,
   and the replicator sends nothing before it. Closing an explicit binding drops
   its endpoint and batch Memory and cancels the pending APPLY. Closing
   the bound KV also closes the binding.

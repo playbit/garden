@@ -110,7 +110,7 @@ static struct sync_message receive_ack(int deferred) {
     return ack;
 }
 
-static void check_ack(uint64_t key, int deferred) {
+static uint64_t check_ack(uint64_t key, int deferred) {
     struct sync_message ack = receive_ack(deferred);
     struct kvt          tree;
     CHECK(ack.applied == 1);
@@ -118,6 +118,7 @@ static void check_ack(uint64_t key, int deferred) {
     kvt_attach(&tree, &committed);
     check_row(&tree, key, 1);
     CHECK(cell_kv_close(&committed) == 0);
+    return ack.generation;
 }
 
 static void no_message(void) {
@@ -161,17 +162,42 @@ static void full_child(void) {
     SAY("kvrowner: full child refused the batch\n");
 }
 
-static void retry_and_rebind(void) {
+/* Refuse the ACK after commit by filling the owner's pending-send table.
+ * Once room returns it can queue on the depth-zero sync Channel until the
+ * receiver grants a credit. Only the original commit may be acknowledged. */
+static void deferred_ack(void) {
     int64_t w = send_while_busy(1);
-    /* No credit on a depth-zero Channel: the successful ACK queues. */
     CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, sender, 0, 0, 0, 0, 0) == 0);
+    int64_t receivers[SYS_SENDS_PENDING_MAX / SYS_CHANNEL_DEPTH];
+    for (size_t i = 0; i < sizeof receivers / sizeof receivers[0]; i++) {
+        int64_t tx = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &receivers[i]);
+        CHECK(tx > 0);
+        CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, receivers[i], 0, 0, 0, 0, 0) == 0);
+        for (uint32_t j = 0; j < SYS_CHANNEL_DEPTH; j++)
+            CHECK(cell_msg_send(tx, NULL, 0, NULL, 0, 0) > 0);
+        CHECK(cell_cap_drop(tx) == 0);
+    }
+    CHECK(cell_msg_send(cell_sync_endpoint(), NULL, 0, NULL, 0, 0) == SYS_E_FULL);
+
     CHECK(kvt_abort(&selected, w) == 0);
     no_message();
-    cell_msg_recv(sender, 1);
-    check_ack(1, 1);
-    SAY("kvrowner: deferred leaf and ACK verified against the committed child\n");
+    uint64_t   generation = snapshot(child.host, &committed);
+    struct kvt disk;
+    kvt_attach(&disk, &committed);
+    check_row(&disk, 1, 1); /* committed even though its ACK could not queue */
+    CHECK(cell_kv_close(&committed) == 0);
 
-    w = send_while_busy(2);
+    for (size_t i = 0; i < sizeof receivers / sizeof receivers[0]; i++)
+        CHECK(cell_cap_drop(receivers[i]) == 0);
+    no_message();
+    cell_msg_recv(sender, 1);
+    CHECK(check_ack(1, 1) == generation);
+    SAY("kvrowner: deferred leaf and retried ACK verified against the committed child\n");
+}
+
+static void retry_and_rebind(void) {
+    deferred_ack();
+    int64_t w = send_while_busy(2);
     CHECK(cell_sync_close() == 0);
     CHECK(kvt_abort(&selected, w) == 0);
     check_row(&selected, 2, 0);

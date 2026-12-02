@@ -138,16 +138,15 @@ int64_t cell_sync_endpoint(void) {
     return sync.endpoint;
 }
 
-static void sync_ack(int64_t applied, uint64_t generation) {
-    struct sync_message m;
-    memset(&m, 0, sizeof m);
-    m.kind = SYNC_ACK;
-    m.applied = applied;
-    m.generation = generation;
-    /* A positive seq means the ACK is queued. A peer may have exited while
-     * its APPLY waited for the writer. The commit stands in either case. */
-    int64_t r = cell_msg_send(sync.endpoint, &m, sizeof m, NULL, 0, 0);
+/* A refused send keeps the completed ACK for the next event poll. A positive
+ * seq means the ACK is queued. Neither case calls for another merge. */
+static void sync_ack(void) {
+    cell_assert(sync.pending.kind == SYNC_ACK);
+    int64_t r = cell_msg_send(sync.endpoint, &sync.pending, sizeof sync.pending, NULL, 0, 0);
+    if (r == SYS_E_FULL)
+        return;
     cell_assert(r >= 0 || r == SYS_E_CLOSED);
+    sync.pending.kind = 0;
 }
 
 /* Entry i of the batch at *at: its key and entry bytes checked against
@@ -281,8 +280,9 @@ static int sync_take(const struct sync_message* m) {
         sync.pending = *m;
         return 2; /* no notice: it was not applied yet */
     }
-    sync.pending.kind = 0;
-    sync_ack(applied, generation);
+    sync.pending =
+        (struct sync_message){ .kind = SYNC_ACK, .applied = applied, .generation = generation };
+    sync_ack();
     return 1;
 }
 
@@ -314,7 +314,9 @@ int cell_sync_event(const struct sys_event* e) {
 }
 
 void cell_sync_idle(void) {
-    if (sync.pending.kind && !sync.store->writer.open)
+    if (sync.pending.kind == SYNC_ACK)
+        sync_ack();
+    else if (sync.pending.kind == SYNC_APPLY && !sync.store->writer.open)
         (void)sync_take(&sync.pending);
 }
 
