@@ -1903,9 +1903,8 @@ _Static_assert(INIT_BINARY_MAX <= INIT_TRANSFER_SIZE, "a binary fits the transfe
  * one block more (docs/kv.md 3, room), and the store may grow past the cap
  * for a compaction's copy, so a compaction always has room. */
 #define BINARY_CACHE_BLOCKS 32
-/* Pins, which only PIN and UNPIN write: the binaries the person keeps; the
- * collection's roots with the running cells and the boot space's slots,
- * held in RAM. */
+/* Explicit pins and the app/<label> pin written by START share this table.
+ * They root cached binaries alongside running cells and boot slots. */
 #define PINS_MAX 64
 /* The binary objects: a pool of Memory objects of INIT_TRANSFER_SIZE, so
  * that the largest binary fits any, made at their first use and reused,
