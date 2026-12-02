@@ -82,7 +82,7 @@ with its kind or use changed, fails the tag and gives no plaintext.
 
 | Host | Where the device secret lives |
 | --- | --- |
-| Provisioned Garden.app on a Mac | One device-only password item in the macOS user’s data protection Keychain, in the signed app’s private access group |
+| Provisioned Garden.app on a Mac | One device-only password item per profile directory in the macOS user’s data protection Keychain, in the signed app’s private access group |
 | Development instance on a Mac | A mode-0600 file the person names to `profile.mjs` |
 | Hardware, a browser tab | None. The vault stays locked. |
 
@@ -247,12 +247,15 @@ stateDiagram-v2
     Open --> Open: a reset
 ```
 
-Garden.app asks the Keychain for the `playbit.garden.vault` service's
-`device` item at VM startup. The signed application identifier selects the
-access group. An update provisioned for the same identifier can read the
-item. Each profile under that Mac user wraps its own instance key with the
-same device secret. The item is accessible while the Mac is unlocked and
-stays on that Mac.
+At VM startup, Garden.app reads the profile's item in the
+`playbit.garden.vault` Keychain service. The signed application identifier
+selects the access group. The volume UUID and the profile directory's
+persistent file ID select the item. An update provisioned for the same
+identifier can read it. Renaming the directory on the same volume keeps
+access. A copy in another directory gets its own secret. To restore a disk
+on this Mac, put it back in its original profile directory. The item is
+accessible while the Mac is unlocked and stays on that Mac.
+A volume without a persistent UUID or file IDs leaves the vault locked.
 
 Only a missing item causes Garden to generate 32 random bytes. If two
 launches race, the loser reads the winner’s item. A locked Keychain,
@@ -269,8 +272,9 @@ and starts with its vault locked.
 [Mac Keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 
 For a named development instance, `profile.mjs` sends the device secret
-to `<name>.vault`, waits for the answer and then tells the AP client where the relay is on
-`<name>.account`. It exits 2 when its secret does not open the vault.
+to `<name>.vault`, waits for the answer and then tells the AP client where
+the relay is on `<name>.account`. It exits 2 when its secret does not open
+the vault.
 [Runner](../host/macos/account.swift) · [Profile tool](../host/macos/profile.mjs) ·
 [Port](../sv/port.h)
 

@@ -22,12 +22,16 @@
 # and tried, and writes _build/release/Garden.zip, the app zipped to hand
 # over. Run by hand, never by make, after host/macos/package.sh.
 set -eu
-cd "$(dirname "$0")/../.."
 _err() { echo "$0: $*" >&2; exit 1; }
 
 [ $# -eq 3 ] || { echo "usage: $0 <identity> <notary-profile> <provisionprofile>" >&2; exit 1; }
 identity="$1"
 profile="$2"
+case "$3" in
+    /*) provision="$3" ;;
+    *) provision="$PWD/$3" ;;
+esac
+cd "$(dirname "$0")/../.."
 
 out=_build/release
 app=$out/Garden.app
@@ -41,7 +45,7 @@ rm -f "$zip" "$log"
 # group. Developer ID updates keep that group across certificate renewals.
 info=$out/provision.plist
 entitlements=$out/Garden.entitlements
-security cms -D -i "$3" -o "$info"
+security cms -D -i "$provision" -o "$info"
 plist=/usr/libexec/PlistBuddy
 team=$("$plist" -c 'Print :TeamIdentifier:0' "$info")
 prefix=$("$plist" -c 'Print :ApplicationIdentifierPrefix:0' "$info")
@@ -50,7 +54,7 @@ appID=$prefix.$bundle
 allowed=$("$plist" -c 'Print :Entitlements:com.apple.application-identifier' "$info")
 [ "$allowed" = "$appID" ] || [ "$allowed" = "$prefix.*" ] || _err "$3 authorizes $allowed, expected $appID"
 [ "$("$plist" -c 'Print :ProvisionsAllDevices' "$info")" = true ] || _err "$3 is not a Developer ID profile"
-cp "$3" "$app/Contents/embedded.provisionprofile"
+cp "$provision" "$app/Contents/embedded.provisionprofile"
 cp host/macos/Garden.entitlements "$entitlements"
 "$plist" -c "Add :com.apple.application-identifier string $appID" "$entitlements"
 "$plist" -c "Add :com.apple.developer.team-identifier string $team" "$entitlements"

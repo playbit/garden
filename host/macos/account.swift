@@ -12,21 +12,27 @@ private struct DeviceSecretError: Error {
     let status: OSStatus
 }
 
-// One device secret per Mac user and signed Garden app. The provisioned app
-// ID is its private access group, stable across Developer ID updates.
+// The signed app ID selects the private group. The profile directory's
+// persistent identity selects its item, including after a rename. A VM
+// started from another directory must never receive this profile's secret.
 private func deviceSecret() throws(DeviceSecretError) -> Data {
     guard let task = SecTaskCreateFromSelf(nil),
           let group = SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString,
                                                      nil) as? String else {
         throw DeviceSecretError(status: errSecMissingEntitlement)
     }
+    let directory = URL(fileURLWithPath: profileDirectory(), isDirectory: true).resolvingSymlinksInPath()
+    guard let ids = try? directory.resourceValues(forKeys: [.fileIdentifierKey, .volumeUUIDStringKey,
+                                                             .volumeSupportsPersistentIDsKey]),
+          ids.volumeSupportsPersistentIDs == true, let volume = ids.volumeUUIDString,
+          let inode = ids.fileIdentifier else { throw DeviceSecretError(status: errSecIO) }
     let context = LAContext()
     context.interactionNotAllowed = true
     let item: [CFString: Any] = [
         kSecClass: kSecClassGenericPassword,
         kSecAttrAccessGroup: group,
         kSecAttrService: "playbit.garden.vault",
-        kSecAttrAccount: "device",
+        kSecAttrAccount: "\(volume)/\(inode)",
         kSecUseDataProtectionKeychain: true,
         kSecAttrSynchronizable: false,
         kSecUseAuthenticationContext: context,
