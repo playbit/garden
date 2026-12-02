@@ -672,7 +672,12 @@ $(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile
 	@mv $@.tmp $@
 
 test: test-host
-test-host: $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
+$(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
+	@mkdir -p $(@D)
+	@python3 tests/fetch-blob.py
+	@touch $@
+
+test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
     $(B)/captest.ok $(B)/ringtest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
@@ -748,13 +753,7 @@ LINUX_SUM := $(shell sed -n 's/^sha256=//p' linux/package)
 LINUX_ARCHIVE := _build/deps/linux-$(LINUX_SUM).tar.xz
 
 $(LINUX_ARCHIVE):
-	@test -n "$(LINUX_URL)" && test -n "$(LINUX_SUM)"
-	@echo "fetch $(LINUX_URL)"
-	@mkdir -p $(@D)
-	@set -eu; tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' EXIT; \
-	  curl -fsSL --retry 2 --connect-timeout 20 --max-time 300 -o "$$tmp" "$(LINUX_URL)"; \
-	  printf '%s  %s\n' "$(LINUX_SUM)" "$$tmp" | shasum -a 256 -c -; \
-	  mv "$$tmp" "$@"
+	@python3 tools/fetch-blob.py "$(LINUX_URL)" "$(LINUX_SUM)" "$@"
 
 _build/linux/Image _build/linux/gen_init_cpio: _build/linux/%: linux/package $(LINUX_ARCHIVE)
 	@mkdir -p $(@D)
@@ -829,13 +828,7 @@ DAWN_FRAMEWORKS := -framework Metal -framework QuartzCore -framework IOSurface -
 # unpack that was cut short is done again. curl gives up on a server that
 # does not answer in 20 s or a download that takes more than 5 minutes.
 $(DAWN)/package.ok:
-	@[ -n "$(DAWN_URL)" ] && [ -n "$(DAWN_SUM)" ] || { echo "Makefile: deps/dawn/package names no url= or no sha256=" >&2; exit 1; }
-	@echo "fetch $(DAWN_URL)"
-	@mkdir -p $(B)/deps
-	@curl -fsSL --connect-timeout 20 --max-time 300 -o $(B)/deps/dawn.part "$(DAWN_URL)" \
-	  || { echo "Makefile: cannot fetch the Dawn package (deps/dawn/package; docs/m7.md 2)" >&2; rm -f $(B)/deps/dawn.part; exit 1; }
-	@echo "$(DAWN_SUM)  $(B)/deps/dawn.part" | shasum -a 256 -c - >/dev/null \
-	  || { echo "Makefile: the Dawn package fetched is not the one deps/dawn/package names" >&2; rm -f $(B)/deps/dawn.part; exit 1; }
+	@python3 tools/fetch-blob.py "$(DAWN_URL)" "$(DAWN_SUM)" "$(B)/deps/dawn.part"
 	@mkdir -p $(DAWN)
 	@tar -xJf $(B)/deps/dawn.part -C $(DAWN)
 	@rm -f $(B)/deps/dawn.part
