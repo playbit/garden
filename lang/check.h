@@ -343,6 +343,10 @@ uint32_t storage_mask(struct checker* ck, uint32_t tok);
  * into out, SCHEMA_BYTES_MAX bytes; its length, or 0 when it is longer or
  * deeper than a schema may be, or holds a type no root may have. */
 uint32_t shape_write(struct checker* ck, uint32_t t, uint8_t* out);
+/* The enum in t that made shape_write return 0 because its explicit tag is
+ * of a type other than u32, written over out as shape_write does; 0 when
+ * that was not the reason. */
+uint32_t shape_refused_tag(struct checker* ck, uint32_t t, uint8_t* out);
 void     edge_add(struct checker* ck, uint32_t from, uint32_t to, int go);
 void     spawn_add(struct checker* ck, uint32_t from, uint32_t to);
 /* A spawn's name, the string literal after its function (lang.md 4,
@@ -529,7 +533,7 @@ uint32_t type_through(const struct checker* ck, uint32_t t);
 uint32_t type_results(struct checker* ck, uint32_t list);
 int      type_is_tag_only(const struct checker* ck, uint32_t t);
 uint32_t enum_zero_variant(const struct unit* u, const struct node* body);
-int      type_is_enum_u32(const struct checker* ck, uint32_t t);
+uint32_t type_enum_tag(const struct checker* ck, uint32_t t);
 int      type_is_integer(uint32_t t);
 int      type_is_unsigned(uint32_t t);
 int      type_is_float(uint32_t t);

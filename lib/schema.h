@@ -114,7 +114,7 @@ int64_t schema_value_prefix(const struct schema* s, const uint8_t* v, uint64_t p
  * 3: the same kinds, counts and names at every node, either side's recs
  * and enums with more fields or variants at their end, a rec or variant
  * whose last field grows with more before that field. A stored int can
- * become a fieldless enum u32, with tag membership checked by conversion.
+ * become a fieldless enum#u32, with tag membership checked by conversion.
  * Returns 0 with *more the SCHEMA_MORE bits, or SCHEMA_E_SHAPE with why,
  * a line naming the path from key and what differs, where from is in
  * "its <what>" and to in the program. */

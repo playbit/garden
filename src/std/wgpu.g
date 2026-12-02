@@ -214,7 +214,7 @@ type Window = rec
 -- Each bit in Window.modes is a complete presentation mode. Headroom is
 -- the current screen maximum relative to SDR white. Both are zero without
 -- a surface. A headroom change updates g.window even with no tick requested.
-type PresentationMode = enum u32 SdrSrgb#1 | EdrLinearP3#2
+type PresentationMode = enum#u32 SdrSrgb#1 | EdrLinearP3#2
 
 -- A tick of the screen, as tick gives it (cell/gpu.h, struct gpu_vsync):
 -- count, the screen's refreshes so far, so that two ticks say how many
@@ -676,7 +676,7 @@ type Note = rec
   mine opt cap Memory,
   theirs opt cap Memory
 
-type NoteKind = enum u32 NoteQueue#1 | NoteMoved#2 | NoteRefused#3
+type NoteKind = enum#u32 NoteQueue#1 | NoteMoved#2 | NoteRefused#3
 
 -- cell/gpu.h, struct gpu_frame, the header before every payload, and the
 -- kinds a client sends and is sent.
@@ -1594,13 +1594,13 @@ type GetCurrentTexture = rec
   texture Handle
 
 -- The commands' numbers, WireCmd, counted from ChunkedCommand at 0.
-type Command = enum u32 CmdChunked#0 | CmdAdapterRequestDevice#1 | CmdBufferMapAsync#6 | CmdBufferUnmap#8 | CmdCommandEncoderBeginComputePass#11 | CmdCommandEncoderBeginRenderPass#12 | CmdCommandEncoderCopyBufferToBuffer#14 | CmdCommandEncoderCopyTextureToBuffer#16 | CmdCommandEncoderFinish#18 | CmdComputePassEncoderDispatchWorkgroups#27 | CmdComputePassEncoderEnd#29 | CmdComputePassEncoderSetBindGroup#33 | CmdComputePassEncoderSetPipeline#36 | CmdComputePipelineGetBindGroupLayout#39 | CmdDeviceCreateBindGroup#41 | CmdDeviceCreateBindGroupLayout#42 | CmdDeviceCreateBuffer#43 | CmdDeviceCreateCommandEncoder#44 | CmdDeviceCreateComputePipeline#45 | CmdDeviceCreatePipelineLayout#52 | CmdDeviceCreateRenderPipeline#55 | CmdDeviceCreateShaderModule#59 | CmdDeviceCreateTexture#60 | CmdDeviceDestroy#61 | CmdDeviceGetQueue#63 | CmdInstanceRequestAdapter#75 | CmdQueueOnSubmittedWorkDone#81 | CmdQueueSubmit#83 | CmdQueueWriteBuffer#84 | CmdQueueWriteTexture#86 | CmdRenderPassEncoderDraw#105 | CmdRenderPassEncoderEnd#109 | CmdRenderPassEncoderSetBindGroup#118 | CmdRenderPassEncoderSetPipeline#123 | CmdRenderPassEncoderSetVertexBuffer#127 | CmdRenderPipelineGetBindGroupLayout#130 | CmdSurfaceConfigure#139 | CmdSurfaceGetCurrentTexture#140 | CmdSurfacePresent#141 | CmdTextureCreateView#146 | CmdUnregisterObject#152
+type Command = enum#u32 CmdChunked#0 | CmdAdapterRequestDevice#1 | CmdBufferMapAsync#6 | CmdBufferUnmap#8 | CmdCommandEncoderBeginComputePass#11 | CmdCommandEncoderBeginRenderPass#12 | CmdCommandEncoderCopyBufferToBuffer#14 | CmdCommandEncoderCopyTextureToBuffer#16 | CmdCommandEncoderFinish#18 | CmdComputePassEncoderDispatchWorkgroups#27 | CmdComputePassEncoderEnd#29 | CmdComputePassEncoderSetBindGroup#33 | CmdComputePassEncoderSetPipeline#36 | CmdComputePipelineGetBindGroupLayout#39 | CmdDeviceCreateBindGroup#41 | CmdDeviceCreateBindGroupLayout#42 | CmdDeviceCreateBuffer#43 | CmdDeviceCreateCommandEncoder#44 | CmdDeviceCreateComputePipeline#45 | CmdDeviceCreatePipelineLayout#52 | CmdDeviceCreateRenderPipeline#55 | CmdDeviceCreateShaderModule#59 | CmdDeviceCreateTexture#60 | CmdDeviceDestroy#61 | CmdDeviceGetQueue#63 | CmdInstanceRequestAdapter#75 | CmdQueueOnSubmittedWorkDone#81 | CmdQueueSubmit#83 | CmdQueueWriteBuffer#84 | CmdQueueWriteTexture#86 | CmdRenderPassEncoderDraw#105 | CmdRenderPassEncoderEnd#109 | CmdRenderPassEncoderSetBindGroup#118 | CmdRenderPassEncoderSetPipeline#123 | CmdRenderPassEncoderSetVertexBuffer#127 | CmdRenderPipelineGetBindGroupLayout#130 | CmdSurfaceConfigure#139 | CmdSurfaceGetCurrentTexture#140 | CmdSurfacePresent#141 | CmdTextureCreateView#146 | CmdUnregisterObject#152
 
 -- The return commands' numbers, the same count.
-type ReplyCommand = enum u32 ReplyChunked#0 | ReplyAdapterRequestDevice#153 | ReplyBufferMapAsync#154 | ReplyDeviceLogging#157 | ReplyDeviceLost#158 | ReplyDeviceUncapturedError#160 | ReplyInstanceRequestAdapter#161 | ReplyQueueWorkDone#162
+type ReplyCommand = enum#u32 ReplyChunked#0 | ReplyAdapterRequestDevice#153 | ReplyBufferMapAsync#154 | ReplyDeviceLogging#157 | ReplyDeviceLost#158 | ReplyDeviceUncapturedError#160 | ReplyInstanceRequestAdapter#161 | ReplyQueueWorkDone#162
 
 -- The wire's ObjectType, for an id's kind and for release.
-type ObjectKind = enum u32 ObjAdapter#0 | ObjBindGroup#1 | ObjBindGroupLayout#2 | ObjBuffer#3 | ObjCommandBuffer#4 | ObjCommandEncoder#5 | ObjComputePipeline#6 | ObjDevice#7 | ObjPipelineLayout#10 | ObjQueue#12 | ObjRenderPipeline#14 | ObjShaderModule#17 | ObjTexture#20 | ObjTextureView#21 | ObjComputePassEncoder#22 | ObjRenderPassEncoder#24
+type ObjectKind = enum#u32 ObjAdapter#0 | ObjBindGroup#1 | ObjBindGroupLayout#2 | ObjBuffer#3 | ObjCommandBuffer#4 | ObjCommandEncoder#5 | ObjComputePipeline#6 | ObjDevice#7 | ObjPipelineLayout#10 | ObjQueue#12 | ObjRenderPipeline#14 | ObjShaderModule#17 | ObjTexture#20 | ObjTextureView#21 | ObjComputePassEncoder#22 | ObjRenderPassEncoder#24
 
 -- webgpu.h's values: the WGSL source's sType, and the success every
 -- status has as 1.

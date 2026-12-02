@@ -129,9 +129,9 @@ static void tinfo_scalar(struct tinfo* info, uint32_t size) {
     info->align = size;
 }
 
-/* A rec: its fields as a struct. An enum: a byte tag, then the largest
- * variant at the variants' alignment. Each holds at most one growable
- * part. */
+/* A rec: its fields as a struct. An enum: its tag, a byte or the type an
+ * explicitly tagged one names, then the largest variant at the variants'
+ * alignment. Each holds at most one growable part. */
 static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_t depth) {
     const struct node* body = at(st, at(st, st->ck->defs[ty(st, t)->a].node)->a);
     uint32_t           size = 0;
@@ -147,7 +147,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         }
         return;
     }
-    uint32_t tag_size = body->b ? 4 : 1;
+    uint32_t tag_size = body->b ? tinfo_get(st, type_enum_tag(st->ck, t), 0)->size : 1;
     uint32_t payload_align = 1;
     for (uint32_t v = body->a; v != 0; v = at(st, v)->next) {
         struct tinfo vi;
@@ -182,7 +182,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
 }
 
 /* The shape, flags and fixed layout of t, computed once. Decision: the
- * layout is C's with natural alignment, an enum is a byte or u32 tag followed by
+ * layout is C's with natural alignment, an enum is a byte or explicit tag followed by
  * the largest variant at the variants' alignment, an opt of a value is a
  * byte tag and the value, an opt of a reference is the reference with 0
  * for None; a handle (cap, wchan, rchan, cell, task) is 8 bytes as cell/sys.h
@@ -777,6 +777,17 @@ static void persist_check(struct stacks* st, uint32_t d) {
     }
     uint8_t  schema[SCHEMA_BYTES_MAX];
     uint32_t schema_len = shape_write(ck, t, schema);
+    uint32_t refused = schema_len == 0 ? shape_refused_tag(ck, t, schema) : 0;
+    if (refused != 0) {
+        check_error(
+            ck,
+            E_PERSIST,
+            "Persist",
+            "%s has a %s tag, and a persistent root holds an enum#u32 or an ordinary enum",
+            type_str(ck, refused, x),
+            type_str(ck, type_enum_tag(ck, refused), y));
+        return;
+    }
     if (schema_len == 0) {
         check_error(
             ck,

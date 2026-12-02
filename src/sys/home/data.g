@@ -13,7 +13,7 @@ global live bool = false
 
 -- What a part of the tables is while it comes from the gateway: not asked
 -- for yet, asked for, filled, or refused (its answer said why).
-type LoadState = enum u32 Unasked#0 | Asked#1 | Filled#2 | Refused#3
+type LoadState = enum#u32 Unasked#0 | Asked#1 | Filled#2 | Refused#3
 
 -- ---- Instances ----
 
@@ -21,11 +21,11 @@ type Machine = rec name buffer 64 byte, here bool
 
 -- A cell's state: runnable or running, ended, waiting for a message, or
 -- paused (cell/sys.h, "Pausing a cell").
-type CellState = enum u32 Running#0 | Stopped#1 | Idle#2 | Paused#3
+type CellState = enum#u32 Running#0 | Stopped#1 | Idle#2 | Paused#3
 
 -- Whether a cell shows on a display: NoScreen, a client or holder of one
 -- that does not hold it now (ScreenClient), or the holder (HoldsScreen).
-type ScreenState = enum u32 NoScreen#0 | ScreenClient#1 | HoldsScreen#2
+type ScreenState = enum#u32 NoScreen#0 | ScreenClient#1 | HoldsScreen#2
 
 -- A root role cannot be paused or stopped. An action names the cell's
 -- incarnation so a reused slot cannot receive it. Home itself has no embedded picture.
@@ -106,7 +106,7 @@ global capsowed bool = false
 -- ---- Source ----
 
 -- An entry's kind.
-type EntryKind = enum u32 Namespace#0 | Program#1 | Function#2 | Persistent#3 | TypeDef#4
+type EntryKind = enum#u32 Namespace#0 | Program#1 | Function#2 | Persistent#3 | TypeDef#4
 
 -- List gives the first sentence and source identity. Selecting the entry reads
 -- its full comment and body into nodecomment and nodetext.
@@ -264,7 +264,7 @@ fn add128 t ref buffer 128 byte, s str = { for c in s { if t.len < 128 then push
 
 -- A node's edges: a reference from it or to it, the other end's kind and
 -- full name.
-type Direction = enum u32 RefersTo#0 | ReferredBy#1
+type Direction = enum#u32 RefersTo#0 | ReferredBy#1
 
 type Ref = rec dir Direction, kind EntryKind, name buffer 128 byte
 
@@ -307,7 +307,7 @@ global oweshash bool = false
 
 -- A thread's state: a branch that is no conversation (main, stable), open,
 -- landed on main, or discarded.
-type ThreadState = enum u32 Branch#0 | Open#1 | Landed#2 | Discarded#3
+type ThreadState = enum#u32 Branch#0 | Open#1 | Landed#2 | Discarded#3
 
 -- A thread as Home keeps it: its name, its summary, its state and the
 -- branch it started from. Its number is its index, and the ref an agent
@@ -333,7 +333,7 @@ type Shown = rec
 -- person's message waits until an agent's follows it in its thread, which
 -- the conversation says under it (sys.home.panel). The numbers are kept
 -- in the store of threads; 1 is none of them.
-type MessageAuthor = enum u32 Person#0 | Agent#2 | Note#3 | Card#4
+type MessageAuthor = enum#u32 Person#0 | Agent#2 | Note#3 | Card#4
 
 -- A message: its thread, who wrote it, the cell of a card, the author's
 -- name and its text, texts[offset..offset + len].
@@ -803,7 +803,7 @@ fn reload id int, atmain bool = {
 
 -- Cell actions remain pending through DONE until the updated cells record
 -- arrives. Refusal sets cellnote. The sample updates its table directly.
-type CellAction = enum u32 NoAction#0 | Pausing#1 | Resuming#2 | Ending#3
+type CellAction = enum#u32 NoAction#0 | Pausing#1 | Resuming#2 | Ending#3
 
 global acting int = -1
 global action CellAction = NoAction
@@ -928,7 +928,7 @@ fn answer m int, yes bool = {
 -- One outstanding Run builds on the Mac and starts a compositor client.
 -- Track the gateway id through build and launch. Show service refusals and
 -- compiler diagnostics on the program's page (docs/home.md 7).
-type RunState = enum u32 RunIdle#0 | RunAsked#1 | RunBuilding#2 | RunFailed#3 | RunNoService#4 | RunBusy#5
+type RunState = enum#u32 RunIdle#0 | RunAsked#1 | RunBuilding#2 | RunFailed#3 | RunNoService#4 | RunBusy#5
 
 global runstate RunState = RunIdle
 global runprogram buffer 128 byte = buffer 128 byte

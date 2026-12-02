@@ -298,7 +298,7 @@ fn srcy i int, white bool -> int = (i / COLS + (if white then ROWS else 0)) * PX
 
 
 """
-icons_g += "type Icon = enum u32 " + icons.enumerated().map { "\(variantName($0.element.name))#\($0.offset)" }.joined(separator: " | ") + "\n"
+icons_g += "type Icon = enum#u32 " + icons.enumerated().map { "\(variantName($0.element.name))#\($0.offset)" }.joined(separator: " | ") + "\n"
 icons_g += """
 
 -- The atlas, straight RGBA8: its width and height in pixels, its

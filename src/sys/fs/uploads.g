@@ -1,7 +1,7 @@
 -- One durable job for the dedicated transfer client. The sealed record is
 -- already durable before queue. Only the worker handling the matching
 -- authenticated request can complete it after checking RETAINED(id).
-type State = enum u32 Pending#0 | Retained#1
+type State = enum#u32 Pending#0 | Retained#1
 
 type Job = rec
   state State,

@@ -384,12 +384,12 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
     }
     ebuf_printf(&em->types, "    switch (p->tag) {\n");
     for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
-        uint32_t tag = at(em, v)->d;
-        uint32_t last = last_field(em, at(em, v)->a);
+        unsigned long long tag = variant_tag(em->ck->u, v);
+        uint32_t           last = last_field(em, at(em, v)->a);
         tok_cstr(em, at(em, v)->tok, vn);
         if (last == 0) {
             if (packed) {
-                ebuf_printf(&em->types, "    case %u: return sizeof p->tag;\n", tag);
+                ebuf_printf(&em->types, "    case %lluu: return sizeof p->tag;\n", tag);
             }
             continue;
         }
@@ -398,7 +398,7 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
         if (varsize(em, lt)) {
             ebuf_printf(
                 &em->types,
-                "    case %u: return (int64_t)__builtin_offsetof(struct T_%s, u.%s.f_%s) + "
+                "    case %lluu: return (int64_t)__builtin_offsetof(struct T_%s, u.%s.f_%s) + "
                 "g_size_%s(&p->u.%s.f_%s);\n",
                 tag,
                 name,
@@ -410,7 +410,7 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
         } else if (packed) {
             ebuf_printf(
                 &em->types,
-                "    case %u: return (int64_t)__builtin_offsetof(struct T_%s, u) + "
+                "    case %lluu: return (int64_t)__builtin_offsetof(struct T_%s, u) + "
                 "(int64_t)sizeof(p->u.%s);\n",
                 tag,
                 name,
@@ -578,8 +578,9 @@ static void holder_fns(struct emitter* em, uint32_t t) {
 }
 
 /* A rec as a struct of its fields in declaration order, an enum as a byte
- * tag and a union of its variants' fields (lang.md 3, "What the compiler
- * settles"): C's natural alignment reproduces the layout of lang/stacks.c.
+ * tag, or a tag of the type it names, and a union of its variants' fields
+ * (lang.md 3, "What the compiler settles"): C's natural alignment
+ * reproduces the layout of lang/stacks.c.
  * Decision: a variant without fields has no union member, an enum whose
  * variants have none has no union, and a rec without fields gets one
  * padding byte, since C11 has no empty struct. A variable-size field is
@@ -622,7 +623,8 @@ static void type_decl_def(struct emitter* em, uint32_t t) {
         holder_fns(em, t);
         return;
     }
-    ebuf_printf(&em->types, "    %s tag;\n", body->b ? "uint32_t" : "uint8_t");
+    ebuf_printf(
+        &em->types, "    %s tag;\n", body->b ? ctype(em, type_enum_tag(em->ck, t), cb) : "uint8_t");
     int any = 0;
     for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
         any |= at(em, v)->a != 0;
@@ -2047,15 +2049,15 @@ static void drop_fn_def_body(struct emitter* em, struct ebuf* b, uint32_t e) {
     }
     ebuf_printf(b, "    switch (p->tag) {\n");
     for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
-        uint32_t tag = at(em, v)->d;
-        int      any = 0;
+        unsigned long long tag = variant_tag(em->ck->u, v);
+        int                any = 0;
         for (uint32_t p = at(em, v)->a; p != 0; p = at(em, p)->next) {
             any |= has_handle(em->st, field_type(em->ck, p));
         }
         if (!any) {
             continue;
         }
-        ebuf_printf(b, "    case %u:\n", tag);
+        ebuf_printf(b, "    case %lluu:\n", tag);
         snprintf(prefix, sizeof prefix, "p->u.%s.", tok_cstr(em, at(em, v)->tok, vn));
         drop_fields(em, b, "        ", at(em, v)->a, prefix);
         ebuf_printf(b, "        break;\n");
