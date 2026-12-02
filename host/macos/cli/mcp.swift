@@ -980,6 +980,21 @@ func apps() throws -> [AppInfo] {
     return list
 }
 
+// The SDK output path is shared between revisions. Read the size and the
+// sys_program trailer (cell/sys.h) from the same open file.
+private func graphBinarySize(_ path: String, code: String) -> Int? {
+    guard let file = FileHandle(forReadingAtPath: path) else { return nil }
+    defer { try? file.close() }
+    let trailerSize: UInt64 = 140
+    guard let size = try? file.seekToEnd(), size >= trailerSize,
+          (try? file.seek(toOffset: size - trailerSize)) != nil,
+          let trailer = try? file.read(upToCount: Int(trailerSize)), trailer.count == trailerSize,
+          trailer.prefix(8).elementsEqual("GRNPRG1\0".utf8),
+          let digest = try? parseHash(code), trailer[8..<40].elementsEqual(digest)
+    else { return nil }
+    return Int(exactly: size)
+}
+
 // By itself (docs/vzrun.md 9) the apps are the instance's graph's: the app
 // index of main's head, which the source cell answers (docs/source.md 11),
 // a line a constant of App: its full name, its program's hash, its name and
@@ -1019,7 +1034,8 @@ func graphApps(_ c: Connection) throws -> [AppInfo] {
             return system.status == 0 && system.lines.first(where: { !$0.hasPrefix("--") })?.split(separator: " ").first == "fn"
         }
         let binary = home + (standalone && !graphOnly ? "/_build/" : "/at/main/") + relative
-        list.append(AppInfo(source: program, binary: binary, bytes: (try? FileManager.default.attributesOfItem(atPath: binary))?[.size] as? Int,
+        let bytes = graphBinarySize(binary, code: w[1])
+        list.append(AppInfo(source: program, binary: bytes == nil ? "" : binary, bytes: bytes,
                             description: "\(about), the record \(w[0]), its program's hash \(w[1]).", record: w[0], hash: w[1]))
     }
     return list

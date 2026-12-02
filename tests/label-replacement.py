@@ -17,6 +17,7 @@ BUILD = ROOT / "_build"
 def main():
     name = "g3" + uuid.uuid4().hex[:8]
     label = "edited-clicker"
+    namespace = "tests." + name
     with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
         profile = Path(tmp)
         env = dict(os.environ, GARDEN_PROFILE=tmp)
@@ -26,6 +27,9 @@ def main():
             (tree / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "src" / path, tree / path)
         clicker = tree / "tests/clicker.g"
+        clicker = clicker.rename(tree / "tests" / (name + ".g"))
+        sdk_binary = BUILD / "at/main/tests" / (name + ".g.bin")
+        linked = False
         app = clicker.read_text().replace("4000000000 +", "400000000000 +")
         clicker.write_text(app.replace("  let ring =", '  visits = visits + 1\n  commit visits\n'
                                       '  print "edition " (revision ()) " visit " visits "\\n"\n  let ring =')
@@ -70,7 +74,7 @@ def main():
 
         def entry():
             apps = call("apps")["apps"]
-            assert len(apps) == 1 and apps[0]["record"] == "tests.clicker.APP", apps
+            assert len(apps) == 1 and apps[0]["record"] == namespace + ".APP", apps
             return apps[0]
 
         def start(digest, where=label, error=False, **kw):
@@ -97,22 +101,35 @@ def main():
             cli("src", "import", tree)
             print("import ms", round((time.monotonic() - t) * 1000, 2), flush=True)
             assert len(call("apps", instance=False)["apps"]) > 1
+            # A host SDK pathname can hold a previous revision's executable.
+            # Give this test a unique namespace and its own output file.
+            local = Path(cli("src", "build", namespace + ".main").strip().splitlines()[-1])
+            sdk_binary.parent.mkdir(parents=True, exist_ok=True)
+            os.link(local, sdk_binary)
+            linked = True
             first = entry()
+            assert first["built"] and first["binary"] == str(sdk_binary), first
             src("open", "main", "edit")
             run = start(first["hash"], client=True)
             assert "first_frame" in run and len(live()) == 1, run
-            # A failed resolution preserves the running writer and its pin.
+            # Unavailable code, a non-executable and an image too large for
+            # its requested share all leave the old writer in place.
             old = live()[0]
-            start("ed" * 32, error=True)
-            assert live()[0]["incarnation"] == old["incarnation"]
-            assert {"name": "app/" + label, "hash": first["hash"]} in call("binaries")["pins"]
+            text_hash = call("push", {"binary": "docs/source.md"})["hash"]
+            large = call("push", {"binary": "_build/tests/swell.bin"})["hash"]
+            for candidate, options in [("ed" * 32, {}), (text_hash, {}), (large, {"ram": 2})]:
+                start(candidate, error=True, **options)
+                assert live()[0]["incarnation"] == old["incarnation"]
+                assert {"name": "app/" + label, "hash": first["hash"]} in call("binaries")["pins"]
+            assert call("collect")["deleted"] == 2
             seen = {first["hash"]}
             elapsed = []
             for revision in range(1, 101):
                 t = time.monotonic()
-                src("put", "edit", "tests.clicker", text=f"fn revision -> int = {revision}\n")
+                src("put", "edit", namespace, text=f"fn revision -> int = {revision}\n")
                 src("commit", "edit", f"Revision {revision}")
                 app = entry()
+                assert not app["built"] and not app["binary"], app
                 digest = app["hash"]
                 assert digest not in seen and app["record"] == first["record"]
                 seen.add(digest)
@@ -127,7 +144,7 @@ def main():
                 if revision == 1 or revision % 10 == 0:
                     print("edit", revision, "loop ms", round(elapsed[-1], 2), "start us", run["us"], flush=True)
             # Editing only the app record leaves the executable identity alone.
-            src("put", "edit", "tests.clicker", text='const APP App = App { name = "Clicker", about = "Edited text", main = prog main }\n')
+            src("put", "edit", namespace, text='const APP App = App { name = "Clicker", about = "Edited text", main = prog main }\n')
             src("commit", "edit", "Describe the app")
             assert entry()["hash"] == digest and "Edited text" in entry()["description"]
             call("unpin", {"name": "app/" + label})
@@ -140,7 +157,7 @@ def main():
             assert live()[0]["incarnation"] == old["incarnation"]
             for i in range(64):
                 call("unpin", {"name": f"reserved-{i}"})
-            hit = start("tests.clicker.main", client=True)
+            hit = start(namespace + ".main", client=True)
             assert len(live()) == 1 and "first_frame" in hit
             wait_log("edition 100 visit 102\n")
             print("hit start us", hit["us"], "loop ms median/range", statistics.median(elapsed),
@@ -172,6 +189,8 @@ def main():
             subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, env=env,
                            capture_output=True, timeout=30)
             link.unlink(missing_ok=True)
+            if linked:
+                sdk_binary.unlink()
 
 
 if __name__ == "__main__":
