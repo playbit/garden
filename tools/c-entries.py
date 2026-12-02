@@ -3,6 +3,7 @@ from fcntl import flock, LOCK_EX
 from hashlib import sha256
 import os
 from pathlib import Path
+import re
 import sys
 from tempfile import TemporaryDirectory
 
@@ -23,16 +24,32 @@ try:
     flock(directory_fd, LOCK_EX)
     entries = {}
     for binary in binaries:
+        # A binary is a namespace component (lang/tree.c, NAME_MAX_BYTES).
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", binary.stem):
+            sys.exit(f"{binary.stem}: invalid C program name for the source graph")
         leaf = directory / (binary.stem + ".binary.g")
-        source = binary.with_suffix(".c").name
-        if leaf in entries or (single and all((Path(d) / source).is_file() for d in ("apps", "tests"))):
+        if leaf in entries:
             sys.exit(f"two C programs name {leaf}")
+        if single:
+            source = Path(binary.parent.name) / binary.with_suffix(".c").name
+            matches = [p for d in ("apps", "tests") for p in Path(d).glob("*.c")
+                       if p.name.casefold() == source.name]
+            if len(matches) > 1:
+                sys.exit(f"two C programs name {leaf}")
+            if matches != [source]:
+                sys.exit(f"{source}: no C program with this exact name")
         candidate = incoming if single else binary
         entries[leaf] = sha256(candidate.read_bytes()).hexdigest() + "\n"
 
     if single:
         incoming.replace(target)
     changed = False
+    for obsolete in directory.glob("*.binary.g"):
+        if single and obsolete.name.casefold() != target.stem + ".binary.g":
+            continue
+        if obsolete not in entries:
+            obsolete.unlink()
+            changed = True
     for leaf, content in entries.items():
         if leaf.exists() and leaf.read_text() == content:
             continue
@@ -41,11 +58,6 @@ try:
             staging.write_text(content)
             staging.replace(leaf)
         changed = True
-    if not single:
-        for obsolete in directory.glob("*.binary.g"):
-            if obsolete not in entries:
-                obsolete.unlink()
-                changed = True
     if changed or not stamp.exists():
         stamp.touch()
 finally:

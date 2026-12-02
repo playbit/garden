@@ -80,6 +80,14 @@ mkdir -p "$OUT/publisher"
   fi
   [ "$(cat apps/tool.bin)" = original ] && cmp saved src/c/tool.binary.g ||
     fail "refused C publisher changed the binary or its leaf"
+  mv tests/tool.c tests/Tool.c
+  mv tests/tool.bin tests/Tool.bin
+  if python3 "$publisher" --one stamp built apps/tool.bin 2>/dev/null ||
+     python3 "$publisher" stamp apps/tool.bin tests/Tool.bin 2>/dev/null; then
+    fail "C publisher accepted a case-only collision"
+  fi
+  [ "$(cat apps/tool.bin)" = original ] && cmp saved src/c/tool.binary.g ||
+    fail "case-only collision changed the binary or its leaf"
 )
 graph leaves.store merge other main >/dev/null
 printf '%064d\n' 2 > "$leaf"
