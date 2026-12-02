@@ -1135,7 +1135,7 @@ static uint64_t attachments(struct cell* c, uint64_t* count) {
     for (uint32_t i = 0; i < n; i++) {
         uint8_t rights = next(), how = next();
         a[i].handle = handle(c, 0);
-        a[i].rights = rights < 192 ? SYS_RIGHT_SAME : rights & 63u; /* below SNAPSHOT */
+        a[i].rights = rights < 128 ? SYS_RIGHT_SAME : rights & 127u; /* includes SNAPSHOT */
         a[i].disposition = how < 160 ? SYS_CAP_MOVE : how < 250 ? SYS_CAP_LEND : how;
     }
     *count = n;
@@ -1759,7 +1759,7 @@ static void boot(void) {
     give(
         root,
         made(object_create_space(m.spaces++, 0, &root->share)),
-        SYS_RIGHT_READ | SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE);
+        SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE);
     give(root, made(object_create_memory(IMAGE, 0, &root->share, SHARE_BLOCKS)), all);
     give(peer, made(object_create_memory(2 * IMAGE, 1, &peer->share, SHARE_BLOCKS)), all);
     give(peer, made(object_create_space(m.spaces++, 1, &peer->share)), all);

@@ -401,7 +401,7 @@ static int64_t create(struct fixture* f, uint32_t cell, uint32_t kind, uint8_t s
             id = object_create_space(f->next_space++, owner, s);
             CHECK(had_room ? id >= 0 : id == SYS_E_FULL);
             if (arg & 128)
-                rights = SYS_RIGHT_READ | SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE;
+                rights = SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE;
             break;
         }
         case SYS_OBJ_CELL:

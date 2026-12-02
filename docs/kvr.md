@@ -349,16 +349,15 @@ unsent hint, the peer can wait until the next change.
 ### One selected replica
 
 The proposed [same-account protocol](sharing.md#account-sync-for-one-selected-store)
-binds a conversation to one local grant. The owner supplies a committed,
-cell-created `PRIVATE` child containing only the selected KVT at root 0.
+uses the KVR handoff below to bind a conversation to one local grant. The owner
+supplies a committed, cell-created `PRIVATE` child containing only the selected KVT at root 0.
 This gives the owner a whole replica it can retire. The existing general
 scan skips it and `sv` refuses id-only opens of private spaces.
 
-The owner keeps WRITE. Extend `CAP_CLONE` on a Space to let a holder of
-READ and DUPLICATE substitute SNAPSHOT for READ when making a clone.
-Require SNAPSHOT as the clone's only access right and allow only delegation
-rights the source already has. The owner creates SNAPSHOT | DUPLICATE |
-TRANSFER and moves it on the selection Channel with the delivered rights
+The owner keeps WRITE. A Space holder with READ and DUPLICATE can
+substitute SNAPSHOT for READ on `CAP_CLONE`. SNAPSHOT is the clone's
+only access right, with delegation rights limited to those of the source.
+The owner creates SNAPSHOT | DUPLICATE | TRANSFER and moves it on the selection Channel with the delivered rights
 SNAPSHOT | DUPLICATE. KVR can clone a watch and a session handle. Neither
 can acquire READ or WRITE by cloning, opening a child or sending a handle.
 The existing map check requires a snapshot on every such handle. Test
@@ -394,20 +393,80 @@ already handles unheld stores on the explicit
 link in one transaction. The account path has only a snapshot grant and waits
 for its owner. [Runtime apply](../cell/kv.c) · [KVR scheduling](../apps/replicator.c)
 
-**Smallest first change.** `tests/kvrowner` exercises the owner binding with
-the existing `SYNC_HELLO`, `APPLY` and `ACK`. Boot it alone on a fresh
-store to check a busy writer, the ACK against the private child's committed
-snapshot, the default tree's original root and a rebind with a pending
-batch. For a two-way KVTS pull between selected children, boot two fresh
-instances with `gateway=0 peer=1 _build/apps/gateway.bin _build/tests/kvrowner.bin`
-and run `garden link` between them. Each owner checks both leaves and
-compares its root hash with its peer's.
+**Guest acceptance.** Boot `tests/kvrowner` alone on a fresh store for
+clone, transfer, child-open, live-map refusal, the busy writer, and owner
+retry. Run the fixture peer alongside the ordinary production KVR cell:
+
+```sh
+./run.sh incognito=1 _build/tests/kvrowner.bin _build/apps/replicator.bin
+```
+
+They pull in both directions across a reconnect with an outstanding owner
+ACK. The fixture compares committed roots and checks the second tree's
+sentinel after attempting to open its actual Space ID on the pair.
 
 For the production retry check, run `tests/kvrretry` as a live owner on
 both ends of a `replicator=` link. When each reports its first refusal,
 load `tests/hello` on the leader to trigger another round. Both owners
 must recover both rows with the extra capacity.
 [Batch contract](../cell/sync.h)
+
+#### Local selection and AP handoff
+
+```mermaid
+flowchart LR
+    Owner -->|Select generation, logical ID, snapshot grant, APPLY Channel| KVR
+    AP -->|Pair generation, account generation, peer IDs, data endpoint| KVR
+    KVR -->|clone watch and session| Snapshot[Committed private Space]
+    KVR -->|verified leaves via APPLY| Owner
+    AP -->|End generation| KVR
+```
+
+The ordinary KVR cell receives one empty bootstrap message from init with
+two RECV Channel ends, selection first and AP control second. The owner
+and AP each keep SEND on their respective Channel. All integers below are
+little endian. IDs are opaque 16-byte strings in AP byte order. Each
+control message begins with a 16-byte header: kind u32, reserved u32
+(zero), generation u64 (nonzero). Pair generations strictly increase on
+the control Channel. The owner can rebind the same logical store within
+one account generation. KVR discards earlier generations.
+
+| Channel | Message | Bytes after header | Moved capabilities, in order |
+|---|---|---|---|
+| Selection | Select (1) | logical store ID | private Space SNAPSHOT + DUPLICATE, owner APPLY endpoint SEND + RECV |
+| AP control | Pair (2) | local account generation u64, local peer ID, remote peer ID | new data endpoint SEND + RECV |
+| AP control | End (3) | none | none |
+
+The 56-byte Pair has its pair generation at byte 8, its nonzero local
+account generation at byte 16, and peer IDs at bytes 24 and 40. KVR
+requires the account generation to equal Select before mapping the watch,
+sending HELLO or starting either pull. A Pair for a later account waits
+for its Select. KVR drops a Pair for an older account without sending a
+frame. End names the pair generation it retires. An accepted replacement
+Pair retires its predecessor.
+
+Both data ends need SEND + RECV. Create the end to be moved with TRANSFER
+and attenuate on delivery. Local selection and Pair may arrive in either
+order. Replacing a selection retires any Pair bound to it. Closing the
+owner's APPLY Channel withdraws the selection.
+
+One data message carries exactly one complete KVR or KVTS frame. For 8
+through 4,000 bytes the message is the frame itself, with no attachment.
+For 4,001 through 1,050,118 bytes (`KVTS_FRAME_MAX`) the payload is just
+the frame length u32; move one READ Memory containing the complete frame
+at offset zero. The receiver copies that many bytes before parsing and
+drops the Memory. Both forms include the usual eight-byte frame header
+and its size must match. Paired HELLO is type 100, flags zero, sender AP
+peer ID followed by version 2 u16. Raw-link HELLO uses version 1.
+
+Fixture bytes for pair generation 7 and local account generation
+`0x0102030405060708`. The new endpoint accompanies Pair.
+
+```text
+Pair  02000000 00000000 0700000000000000 0807060504030201 000102030405060708090a0b0c0d0e0f 101112131415161718191a1b1c1d1e1f
+HELLO 1a000000 6400 0000 000102030405060708090a0b0c0d0e0f 0200
+End   03000000 00000000 0700000000000000
+```
 
 **Booting the packaged pair.** Today init's staged-root parser refuses
 `gardenap=` with `replicator=`, and both QUIC and the raw-link replicator
