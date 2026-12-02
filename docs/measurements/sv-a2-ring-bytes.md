@@ -86,7 +86,7 @@ the share of lines given below.
 ## The host tests
 
 `_build/ringtest` runs its 32 streams of 16,384 bytes twice each in
-0.33 s under ASan and UBSan, and `_build/captest` its four seeds as
+0.33 to 0.39 s under ASan and UBSan, by the Mac's load, and `_build/captest` its four seeds as
 before, with the same four answers as on main.
 
 Line coverage of the core by the 32 streams, measured with a build of the

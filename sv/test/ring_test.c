@@ -69,15 +69,18 @@
  * records, the program catalog (SPAWN_PROG, PROGRAM_ASSETS), init and its
  * EXITED messages, RAM past the first GiB, and every interleaving finer
  * than a step: no thread steps where the core gives the lock up inside
- * an op, around a task's reap and a large mapping's end (A4). A thread here always steps again, so
- * a kick that is not sent to a thread in its task goes unseen (cell_wake of a lender, cell_kick). A
- * named cell's table and the one-writer rule are the spaces' and the shell's, and not modelled. The
- * model's starts and spawns are its own, smaller than sv/main.c's.
+ * an op, around a task's reap and a large mapping's end (A4). A thread
+ * here always steps again, so a kick that is not sent to a thread in its
+ * task goes unseen (cell_wake of a lender, cell_kick). A named cell's
+ * table and the one-writer rule are the spaces' and the shell's, and not
+ * modelled. The model's starts and spawns are its own, smaller than
+ * sv/main.c's.
  *
  * A run's answer is a hash, FNV-1a-64, of every result sv wrote into a
  * slot, a pending send's seq relative to the run's first, and of each
  * cell's state and count of events after each step. What an event holds
- * is not in it, and no check here reads one (A3). A build runs SEEDS streams of
+ * is not in it, and no check here reads one (A3). A build runs SEEDS
+ * streams of
  * STREAM bytes, each twice, which must answer the same, and prints the
  * hash of the answers.
  */
@@ -1888,9 +1891,13 @@ static void waits_note(void) {
  * other thread steps between a cell's doorbell and what its own thread
  * makes of it, but where the core gives the lock up inside an op (a
  * task's reap, a large mapping's end), where the model takes no step.
- * Bound: a turn without a task ends a cell or a lend, parks for a pause,
- * or serves at least the WAIT of a parked drain, its cell's or the lent
- * cell's, of which two rings hold fewer than twice their slots. */
+ * Bound: turns without a sleep or a task go round at most three at a
+ * time: the lender's parked drain, which parks again and lends; the lent
+ * cell's parked drain; and the lend's end. A round takes at least two of
+ * the lender's pending slots, the WAIT it was parked at and the op that
+ * woke the other cell, and a ring holds fewer than SYS_RING_SLOT_COUNT
+ * pending. A stop, a pause, a task that ended or a free slot ends the
+ * turns in one or two. So fewer than twice a ring's slots. */
 static void thread_step(uint32_t i) {
     struct cell* c = sv_cell(i);
     m.entering = m.task[i] == 0;
