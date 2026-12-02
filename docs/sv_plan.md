@@ -165,9 +165,9 @@ to reach. [Which four](measurements/sv-a2-ring-bytes.md#the-host-tests)
 
 **A3. Channels and delivery.** The ring dispatches mailbox operations to
 [`sv/mailbox.c`](../sv/mailbox.c). On the same model host, a second boot
-reads the seed as a trace of single-slot doorbells. Two senders share two
-takers across a rendezvous and a buffered channel. The model tracks
-numbered payloads and their Space capabilities, chooses the oldest eligible
+reads the seed as a trace of single-slot doorbells. Two senders share both sending
+endpoints, and two takers receive on both the rendezvous and the buffered
+channel. The model tracks numbered payloads and their Space capabilities, chooses the oldest eligible
 message for each taker, and records the completions owed as messages enter
 the buffer, rendezvous or are discarded. After every op it checks credits,
 queue contents, the sender's backlog and every unread CQ entry. The trace
