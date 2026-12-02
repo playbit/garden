@@ -22,7 +22,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Window cadence, 120 Hz Studio Display XDR | 227 and 254 missed ticks per 1,200 frames at 2560 × 1600. Allowance is four. Input record to present averaged 1.60 ms in the input benchmark, with an estimated 16.4 ms to glass. | [Nov 25, cadence and input](linear-p3.md) |
 | Repeat foreground boot to Home's first Dawn present | Checkout under compiler load 492 ms (474–545 ms). Earlier packaged median 252 ms (242–260 ms). | [Nov 30, deferred DHCP](deferred-dhcp.md) · [Nov 21, Home startup](home-first-frame.md#the-runner-change) |
 | `sv` start through a QUIC caller's connection, one echo and its exit | 42 to 60 ms in ten boots, where it took 1,015 to 1,019 ms, with the DHCP lease some 30 to 45 ms in. 13 to 15 ms in eight when another VM keeps the Mac's DHCP server running. | [Dec 1, the provider waits for a route](udp-route.md) |
-| An Ed25519 login proof, signed in the caller's cell / through the vault | 1.49 ms / 1.64 ms, medians of three boots of 50 calls (1.47–1.71 / 1.60–1.90 ms). A vault `put`, one commit, 13.0 ms. | [Dec 2, the vault](vault-signing.md) |
+| An Ed25519 login proof, signed in the caller's cell / through the vault | 1.72 ms / 1.67 ms, medians of three boots of 50 calls (1.69–1.80 / 1.65–1.79 ms). The round trip alone, a `get` of an absent name, 0.10 ms. A vault `put`, one commit, 9.2 ms. | [Dec 2, the vault](vault-signing.md) |
 | One-app builds, Hello / Clicker | Development SDK: 273.1 / 373.5 ms direct, 373.1 / 484.7 ms via the source cell. Packaged: 208.0 / 435.7 ms direct, 336.1 / 569.0 ms via the cell. Medians of five. | [Nov 27, build workspace](g2-build-workspace.md) |
 
 For a subsystem change, go directly to the relevant series.

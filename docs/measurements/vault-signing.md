@@ -19,16 +19,26 @@ The message is 96 bytes, about a login transcript.
 
 | Operation | Boot 1 | Boot 2 | Boot 3 |
 |---|---|---|---|
-| Signature in the caller's cell, as before: two HMACs for the seed, then Ed25519 | 1,589 µs (1,480–1,665) | 1,492 µs (1,470–1,701) | 1,491 µs (1,476–1,711) |
-| `sign` through the vault | 1,697 µs (1,610–1,854) | 1,642 µs (1,604–1,896) | 1,637 µs (1,610–1,884) |
-| `derive` through the vault | 119 µs (107–182) | 136 µs (114–170) | 115 µs (107–192) |
-| `get` of an absent name | 118 µs (82–198) | 101 µs (75–294) | 109 µs (79–228) |
-| `put` of 528 bytes, one commit | 13,865 µs (7,759–20,053) | 12,978 µs (7,791–22,091) | 11,346 µs (7,769–20,095) |
+| Signature in the caller's cell, as before: two HMACs for the seed, then Ed25519 | 1,717 µs (1,693–1,798) | 1,715 µs (1,698–1,739) | 1,723 µs (1,710–1,736) |
+| `sign` through the vault | 1,683 µs (1,658–1,792) | 1,667 µs (1,647–1,691) | 1,668 µs (1,651–1,785) |
+| `derive` through the vault | 131 µs (119–152) | 129 µs (117–157) | 130 µs (116–182) |
+| `get` of an absent name | 102 µs (74–155) | 102 µs (73–166) | 97 µs (75–140) |
+| `put` of 528 bytes, one commit | 9,048 µs (7,820–11,015) | 9,281 µs (8,720–11,846) | 9,153 µs (7,921–11,828) |
 
-A signature through the vault takes 0.11 to 0.15 ms longer than one made
-in the caller's cell, 7 to 10 percent. That is the round trip, which the
-`get` of an absent name shows by itself, and opening the sealed seed. The
-vault no longer derives the seed at each signature, which the caller did.
+Signing through the vault costs one round trip, which the `get` of an
+absent name shows by itself: 0.1 ms, about 6 percent of a signature. The
+two HMACs the caller made for the seed at each signature take under 1 µs,
+and the vault opens a sealed seed in their place.
+
+The first two rows do not show that cost as their difference. The
+signature is one function in both cells of the benchmark, and it runs
+about 0.14 ms slower in the caller's cell here. In an earlier build of this
+change, with another client in `std.vault`, the medians were 1,491 to
+1,589 µs in the caller's cell and 1,637 to 1,697 µs through the vault:
+there the caller's cell was the faster by 0.11 to 0.15 ms. Repeating
+either loop after the others gave the same medians. Why one function's
+time differs by cell and by build was not found.
+
 A `put` is a synced commit, and each storing operation is one.
 
 A whole headless enrollment against a relay on the same Mac took 17 ms
@@ -71,8 +81,8 @@ call site cost several KiB a frame.
 
 With the records in frames, the blob transfer test's cell and its worker
 no longer fit one share, and `sv` refused the worker's spawn. As merged
-the AP client is 0.3 MiB smaller than before the vault, and the test's
-cell takes the same 48 blocks.
+the AP client is 0.2 MiB smaller than before the vault. The test's cell
+is 1.2 MiB larger, and its worker starts.
 
 ## Data stacks
 
