@@ -14,8 +14,15 @@ milestone. [Development environment](project.md#9-dev-environment)
 | Host compiler and model tests | Apple's `xcrun clang` with ASan and UBSan. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
-| Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It downloads the pinned Mac LLVM package, verifies its SHA-256 and caches it under `_build/deps`. A clean release build downloads it once. |
+| Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
+
+On self-hosted GitHub Actions runners, Garden caches blobs in `$HOME/ci/blobs`.
+Builds using that directory share the Linux, Dawn and release LLVM archives
+from `blob.playbit.app` across checkouts on the same machine. Each archive
+is locked and verified by SHA-256. On APFS, each workspace gets a
+copy-on-write clone. Set `GARDEN_BLOB_CACHE` to choose a directory on a
+runner or opt in locally. The normal host-test targets do not fetch these packages.
 
 To update the release compiler, change its version, upstream source SHA-256,
 patch, helper or cell flags, then run `gmake llvm-package` on arm64 macOS
@@ -89,6 +96,8 @@ retry, the worker's filesystem boundary and boot without the port.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit and damaged entry recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
+Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
+full-name G and C starts, label pins and collection across a reboot.
 
 To boot a root with another supervisor in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM

@@ -34,7 +34,7 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
     }
     var second = try recv caps.boot
     while second.kind != u32 BootGpuCell {
-      bootmsg caps second
+      bootmsg caps second false
       second = try recv caps.boot
     }
     if let tx = second.gpusend then {
@@ -290,7 +290,7 @@ fn waitgpu c ref Caps, g ref std.wgpu.Gpu = select {
   recv c.records r => oninput c r
   recv c.boot b => {
     var m = b
-    bootmsg c m
+    bootmsg c m true
   }
   recv c.fwd w => {
     var x = w
@@ -313,7 +313,7 @@ fn turn c ref Caps = {
         recv c.records r => oninput c r
         recv c.boot b => {
           var m = b
-          bootmsg c m
+          bootmsg c m true
           more = true
         }
         recv c.fwd w => {
@@ -352,6 +352,7 @@ type Caps = rec
   tree opt std.scene.host.Mapped,
   display cap Display,
   boot rchan std.scene.host.Boot,
+  heldboot opt rchan std.scene.host.Boot,
   ready wchan std.scene.host.Boot,
   shown rchan std.scene.host.Shown,
   records rchan InputRecord,
@@ -479,7 +480,9 @@ fn tellinput c ref Caps, k int, bytes arr byte = {
 -- its end; at the end the client is gone, after its last message.
 -- Nothing waits for the end, and the forwarder's drain is bounded
 -- (forward).
-fn bootmsg c ref Caps, m ref std.scene.host.Boot = {
+-- At capacity a GONE may still be draining its last messages. Finish that
+-- handoff before admitting the next CLIENT, in init's boot-channel order.
+fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
   use std.scene.host
   if m.kind == u32 BootInput then {
     if let i = m.input then c.input = Some i else host.fail "the Input"
@@ -500,6 +503,16 @@ fn bootmsg c ref Caps, m ref std.scene.host.Boot = {
   }
   host.attach c.peers m
   routes ()
+  if running && host.live () == host.CLIENTS then {
+    for k in 0..host.CLIENTS {
+      if host.clients[k].leaving && !host.clients[k].gone then {
+        let _, closed = channel host.Boot
+        c.heldboot = Some (clone c.boot)
+        c.boot = closed
+        break
+      }
+    }
+  }
 }
 
 const TREE_SIZE int = 37748736
@@ -533,7 +546,9 @@ fn forget k int, hiddenframe int = {
 -- One whose type is not struct scene_msg_client the runtime drops and
 -- counts before it is a value (docs/lang.md 3).
 fn clientmsg c ref Caps, w ref std.scene.host.Fwd = {
-  std.scene.host.receive c.peers w
+  use std.scene.host
+  host.receive c.peers w
+  if w.end && host.live () < host.CLIENTS then { if let boot = c.heldboot then c.boot = boot }
   routes ()
 }
 
@@ -882,8 +897,8 @@ fn treewrite v view byte, f ref std.scene.host.Snapshot = {
   let t0 = cpuTicks ()
   store v 0 (u64 0)
   let count = host.min f.rows.len host.TREE_NODES_MAX
-  for i in 0..count { store v (128 + i * 424) f.rows[i].tree }
-  store v (128 + count * 424) (u64 f.id)
+  for i in 0..count { store v (128 + i * 432) f.rows[i].tree }
+  store v (128 + count * 432) (u64 f.id)
   let took = host.us (cpuTicks () - t0)
   var header = headers[f.id % 2]
   header.count = u32 count

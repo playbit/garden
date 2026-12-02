@@ -106,6 +106,9 @@ static void move_and_retry(void) {
     a.store = (uint64_t)clone;
     cell_assert(start(&a) == SYS_E_INVALID && !a.incarnation);
     a.store = (uint64_t)store;
+    cell_assert(
+        hcall(SYS_OP_CELL_START, system_, (uintptr_t)&a, sizeof a, 0, SYS_START_CHECK_IMAGE, 0) == 0
+        && !a.incarnation);
     cell_msg_recv(sending, 1);
     cell_assert(start(&a) == 0 && a.incarnation);
     cell_assert(cell_cap_drop(heap) == SYS_E_INVALID && cell_cap_drop(store) == SYS_E_INVALID);
@@ -177,7 +180,7 @@ static void no_room(void) {
     char label[] = "no room A";
     for (char i = 'A'; i <= 'Z'; i++) {
         label[sizeof label - 2] = i;
-        uint32_t inc = 0;
+        uint64_t inc = 0;
         cell_assert(
             cell_start(
                 SYS_BOOT_BINARIES_MAX + 1,
@@ -189,6 +192,7 @@ static void no_room(void) {
                 0,
                 0,
                 &inc,
+                NULL,
                 NULL)
                 == SYS_E_FULL
             && !inc);

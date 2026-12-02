@@ -738,7 +738,8 @@
 #define SYS_OP_CELL_START 21      /* a = System WRITE, b = start struct IPA,    */
                                   /* c = sizeof(struct sys_cell_start), d =     */
                                   /* optional frozen resource Memory (READ and  */
-                                  /* DUPLICATE), e = f = 0. The child gets READ */
+                                  /* DUPLICATE), e = 0 or SYS_START_CHECK_IMAGE, */
+                                  /* f = 0. The child gets READ                 */
                                   /* and the starter keeps the handle. A cell   */
                                   /* in its slot, or the lowest free one, runs  */
                                   /* the binary. Heap, store, boot and sync    */
@@ -1488,15 +1489,16 @@ struct sys_cap_slot {
 /* The payload of a boot message, which sv sends on init's boot endpoint
  * and init on the boot endpoints of the cells it wires. */
 struct sys_boot_message {
-    uint32_t kind;                /* SYS_BOOT_* */
-    uint32_t cell;                /* CLIENT, GONE, EXITED, OWNER, PEER, BINARY: the cell's index; */
-                                  /* WORDS with SYS_BOOT_WORDS_ROOT: the slot booted */
-    int64_t code;                 /* EXITED: its exit code, or SYS_EXIT_*; BINARY: its */
-                                  /* bytes; WORDS: the BINARY messages that follow;   */
-                                  /* GPU, from init: the CLIENT messages that follow  */
-    uint32_t flags;               /* SYS_BOOT_*_* of the kind, or 0 */
-    uint32_t incarnation;         /* EXITED: the low 32 bits of the ended cell's incarnation, */
-                                  /* which tells it from a later cell in the same slot */
+    uint32_t kind;        /* SYS_BOOT_* */
+    uint32_t cell;        /* CLIENT, GONE, EXITED, OWNER, PEER, BINARY: the cell's index; */
+                          /* WORDS with SYS_BOOT_WORDS_ROOT: the slot booted */
+    int64_t code;         /* CLIENT to the display owner: dynamic cell incarnation, 0 at boot; */
+                          /* EXITED: its exit code, or SYS_EXIT_*; BINARY: its */
+                          /* bytes; WORDS: the BINARY messages that follow;   */
+                          /* GPU, from init: the CLIENT messages that follow  */
+    uint32_t flags;       /* SYS_BOOT_*_* of the kind, or 0 */
+    uint32_t incarnation; /* EXITED: the low 32 bits of the ended cell's incarnation, */
+                          /* which tells it from a later cell in the same slot */
     char path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED, OWNER, BINARY: its binary; WORDS: */
                                   /* a test run's role words; NUL-terminated */
     /* The capability, in the slot of its kind (sys_boot_slots): the
@@ -1585,6 +1587,12 @@ struct sys_boot_slot {
      * (SYS_DIRTY_SHARE), whose writes the started cell would be charged
      * with. */
     #define SYS_CELL_ANY (~SYS_U64(0))
+    /* CELL_START with e = SYS_START_CHECK_IMAGE checks the ordinary start arguments,
+     * the direct-entry image on this CPU, its resources and its requested RAM share.
+     * Success returns zero. It moves no handles, claims no slot and reserves no
+     * machine memory. Init uses this before retiring a label's current writer.
+     * The subsequent start repeats admission on the bytes that will run. */
+    #define SYS_START_CHECK_IMAGE 1
 /* A nonzero CELL_START d must be the sole capability to frozen startup Memory.
  * After admission the allocation is charged to the new slot. */
 struct sys_cell_start {     /* 328 bytes */

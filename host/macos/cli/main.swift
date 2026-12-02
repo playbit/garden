@@ -10,7 +10,7 @@
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [discard] [ram=<MiB>]
 //   garden push [-n <name>] <binary>
-//   garden start [-n <name>] [-w <seconds>] <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]
+//   garden start [-n <name>] [-w <seconds>] <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]
 //   garden binaries|collect [-n <name>]
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
@@ -230,11 +230,15 @@ func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: B
 
 // A started cell, for a client its first frame, and with -w its end if it
 // comes within the seconds.
-func followStart(_ c: Connection, cell: UInt32, client: Bool) throws {
+func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool) throws {
     if client {
-        if let f = try firstFrame(c, seconds: 2, cell: cell) { say("garden: " + f.line) } else { say("garden: no frame with cell \(cell) in it within 2 s") }
+        if let f = try firstFrame(c, seconds: 2, cell: cell, incarnation: incarnation) { say("garden: " + f.line) } else { say("garden: no frame with cell \(cell) in it within 2 s") }
     }
-    if watchSeconds > 0, let x = try watchExited(c, seconds: watchSeconds, cell: cell) { say("garden: " + x.line) }
+    // START and TREE print unsolicited exits as they arrive.
+    if watchSeconds > 0 && c.startEnd == nil,
+       let x = try watchExited(c, seconds: watchSeconds, cell: cell, incarnation: incarnation) {
+        say("garden: " + x.line)
+    }
 }
 
 // garden load <binary> [client] [clipboard] [discard] [ram=<MiB>]: a push and a start under
@@ -246,18 +250,18 @@ func loadCommand(_ instance: Instance) throws {
     defer { close(c.fd) }
     let r = try load(c, binary: path, client: w.client, discard: w.discard, clipboard: w.clipboard, ramMiB: w.ramMiB)
     say("garden: " + r.line)
-    try followStart(c, cell: r.cell, client: w.client)
+    try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
-// garden start <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]: a cell from the cache.
+// garden start <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]: a cell from the cache.
 func startCommand(_ instance: Instance) throws {
-    guard rest.count >= 2 else { throw Failure("garden start <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]") }
+    guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]") }
     let w = try startWords(rest.dropFirst(2))
     let c = try connect(instance)
     defer { close(c.fd) }
     let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard, clipboard: w.clipboard, ramMiB: w.ramMiB)
     say("garden: " + r.line)
-    try followStart(c, cell: r.cell, client: w.client)
+    try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
 // garden stop <cell>: the cell ends as if it had exited; its EXITED is
@@ -521,7 +525,7 @@ do {
         let r = try runAt(c, program: words[0], at: words.count == 2 ? words[1] : "main", client: client)
         say("garden: " + r.build.line)
         say("garden: " + r.start.line)
-        try followStart(c, cell: r.start.cell, client: client)
+        try followStart(c, cell: r.start.cell, incarnation: r.start.incarnation, client: client)
     case "stop": try stopCommand(instance)
     case "pause": try pauseCommand(instance, resume: false)
     case "resume": try pauseCommand(instance, resume: true)
