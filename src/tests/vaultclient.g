@@ -1,6 +1,10 @@
 -- Two builds share the same persistent witness in the program's default store.
 persist owner byte
 
+fn marked -> bool = if let _ = std.start.envelope std.gateway.Boot then true else false
+
+global initialgrant bool = marked ()
+
 fn secret tag byte -> arr 16 byte = {
   var key = arr 16 byte
   for i in 0..16 { key[i] = tag + byte i }
@@ -51,6 +55,7 @@ fn quotas v ref std.vault.Link = {
 fn exercise build byte = {
   use std.vault
   if let service = vault.open () then {
+    assert initialgrant
     var v = service
     if let _ = vault.open () then panic "vault grant opened twice"
     if build == 1 then {
@@ -72,5 +77,8 @@ fn exercise build byte = {
     contents v
     print "vault fixture build " (int build) " reads owner " (int owner) "\n"
     let _ = recv v.inbox
+  } else if initialgrant then {
+    let _ = try std.clipboard.open ()
+    print "vault fixture has clipboard only\n"
   } else print "vault fixture has no grant\n"
 }

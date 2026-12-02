@@ -6,6 +6,7 @@ global readboot bool
 
 type Grants = rec
   reading opt rchan bool,
+  waiters int,
   clip opt clipboard.Link,
   compartment opt clipboard.Link,
   sceneout opt wchan scene.Msg,
@@ -20,7 +21,8 @@ fn read = {
   let state = ref grants
   if let waiting = state.reading then {
     state.reading = Some (clone waiting)
-    let _ = recv waiting
+    state.waiters = state.waiters + 1
+    select { recv waiting _ => { } }
     return
   }
   if let boot = envelope gateway.Boot then {
@@ -45,8 +47,8 @@ fn read = {
         }
       }
     }
+    readboot = true
     state.reading = None
-    drop done
-  }
-  readboot = true
+    while state.waiters > 0 { select { send done true => { state.waiters = state.waiters - 1 } } }
+  } else readboot = true
 }

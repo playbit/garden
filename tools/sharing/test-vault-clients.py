@@ -67,6 +67,7 @@ def run(secret, alternate):
         a, b = "vault-fixture-a", "vault-fixture-b"
         start(other, "raw-parent", marker=b"vault fixture raw reader kept its channel")
         start(first, a, marker=b"vault fixture has no grant")
+        start(first, a, "clipboard", marker=b"vault fixture has clipboard only")
         refused("start", large, "too-large", "vault", "ram=2", code=-5)
         one = start(first, a, "vault", "clipboard", marker=b"vault fixture build 1 reads owner 1")
         adapter.wait_log(instance, b"vault fixture opened clipboard second")

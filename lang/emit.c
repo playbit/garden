@@ -1853,6 +1853,10 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     } else if (roots != 0) {
         eline(em, "g_roots_load();");
     }
+    /* A global initializer may take its startup endpoint. A function spawn
+     * takes its first argument message in g_enter and has no boot channel. */
+    if (em->co->conc)
+        eline(em, "if (boot->entry == 0) g_boot_start();");
     emit_globals(em);
     uint32_t g = inst_of_def(em, d);
     if (em->co->conc) {
@@ -1862,7 +1866,6 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
         eline(em, "g_enter(boot->entry);");
         eline(em, "return;");
         eclose(em);
-        eline(em, "g_boot_start();");
         eline(em, "cell_started();");
         eline(em, "g_sched(g_co_new(%u, 0));", tag); /* main: the static stacks */
     } else {
