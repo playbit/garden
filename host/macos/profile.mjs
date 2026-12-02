@@ -119,7 +119,8 @@ if (opened === OK && accountKey) {
   if (!slot) throw Error('both account key slots are in use: restart the instance to clear an abandoned attempt');
   enrollment[0] = slot;
 }
-vault.end();
+// Closed whole, as the profile socket is below.
+vault.destroy();
 if (opened === LOCKED) {
   // The AP cell hears where the relay is and reports its profile locked.
   console.error('the vault stayed locked: this device secret does not open it');
@@ -134,7 +135,11 @@ Buffer.from(ip.split('.').map(Number)).copy(header, 3);
 header.writeUInt16BE(+portText, 7);
 header[9] = name.length;
 header.writeUInt16BE(ca.length, 10);
+// The record is the kernel's once the write returns, and the runner reads it
+// from there. Close then. A half-close that waits for the runner to close in
+// turn hung about one run in a hundred, when the runner saw the bytes and
+// never the half-close, until this side's timer ended it ten seconds later.
 const port = createConnection(socket);
 port.setTimeout(10000, () => port.destroy(Error('profile socket timed out')));
 port.once('error', e => { console.error(e.message); process.exitCode = 1; });
-port.once('connect', () => port.end(Buffer.concat([header, Buffer.from(name), ca, enrollment, provider])));
+port.once('connect', () => port.write(Buffer.concat([header, Buffer.from(name), ca, enrollment, provider]), () => port.destroy()));
