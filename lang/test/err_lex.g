@@ -17,7 +17,7 @@ fn key = 12then
 fn hexunit = 0x12px
 fn hexfull = 0x12@px
 global count arr 4Foo
-type Tagged = enum u32 One#1x
+type Tagged = enum#u32 One#1x
 fn hex = 0x
 fn under = _leading
 fn tilde = ~a

@@ -42,8 +42,9 @@ enum node_kind {
      * "Namespaces and files"). */
     N_FREE,    /* tok = its first line, a = its lines (N_COMMENT) */
     N_REC,     /* a = fields (N_PARAM, each with a type) */
-    N_ENUM,    /* a = variants, b = u32 type node for an explicitly tagged enum */
-    N_VARIANT, /* tok = constructor, a = fields, b = N_INT of explicit tag or 0, d = numeric tag */
+    N_ENUM,    /* a = variants, b = the tag type's N_TPRIM for an explicitly tagged enum */
+    N_VARIANT, /* tok = constructor, a = fields, b = N_INT of explicit tag or 0,
+                  d = its position in an ordinary enum (variant_tag reads either) */
     N_PARAM,   /* tok = name, a = type, or 0 for a generic fn parameter;
                   b = a field's "in" name, a token, or 0 */
     N_ALIGN,   /* a = N_INT */
@@ -237,6 +238,9 @@ struct unit {
 uint32_t parse(struct unit* u);
 int asset_path(const struct unit* u, const struct node* resource, char out[ASSET_PATH_MAX + 1]);
 int tok_u64(const struct unit* u, uint32_t tok, uint64_t* v);
+/* The tag of the variant node v: its position in an ordinary enum, the
+ * number written after "#" in an explicitly tagged one, up to 64 bits. */
+uint64_t variant_tag(const struct unit* u, uint32_t v);
 
 /* Advance the statement or use list, whichever comes first in the source.
  * Only resolution and formatting need both. The executable passes use N_BLOCK.b. */

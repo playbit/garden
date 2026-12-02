@@ -149,6 +149,7 @@ contexts:
 
   # type Name = rec a int, b float
   # type Name = enum A x int | B | C y float, z float
+  # type Name = enum#u32 A#1 x int | B#2
   # A record's fields go on over the lines after rec, one a line with a ","
   # after each but the last.
   type-def:
@@ -220,8 +221,12 @@ contexts:
 
   enum-variant:
     - meta_scope: meta.type.glang meta.enum.glang
-    - match: '\bu32{{wordend}}'
-      scope: storage.type.primitive.glang
+    # enum#T: the tag's type, one of lang/parse.c's tag_types, then a
+    # "#" and a number after each variant's name
+    - match: '(#)\s*(byte|u16|u32|u64){{wordend}}'
+      captures:
+        1: punctuation.separator.tag.glang
+        2: storage.type.primitive.glang
       set: tagged-variants
     - match: ';'
       scope: punctuation.terminator.glang

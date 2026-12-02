@@ -15,7 +15,7 @@ global name buffer 254 byte = buffer 254 byte
 
 -- Locked asks the person whether to reset the vault. Unkept says that no
 -- reset can help: this Garden has no key to make a vault with.
-type Error = enum u32 Clear#0 | Missing#1 | Refused#2 | Offline#3 | Unconfirmed#4 | Locked#5 | Unkept#6
+type Error = enum#u32 Clear#0 | Missing#1 | Refused#2 | Offline#3 | Unconfirmed#4 | Locked#5 | Unkept#6
 
 global error Error = Clear
 global generation u64 = 0

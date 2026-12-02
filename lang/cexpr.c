@@ -287,7 +287,7 @@ static void xstr(struct emitter* em, uint32_t n, char* out) {
 /* The zero value of an opt or an enum constructor without fields: a
  * cleared temporary with the tag set (Decision: memset, so that no byte of
  * it is indeterminate). */
-static void xzero(struct emitter* em, uint32_t t, uint32_t tag, char* out) {
+static void xzero(struct emitter* em, uint32_t t, uint64_t tag, char* out) {
     const struct type* x = ty(em, t);
     char               cb[CX_MAX];
     if (x->kind == TY_OPT && (ty(em, x->a)->kind == TY_REF || ty(em, x->a)->kind == TY_LINK)) {
@@ -297,7 +297,7 @@ static void xzero(struct emitter* em, uint32_t t, uint32_t tag, char* out) {
     temp_new(em, t, out);
     eline(em, "memset(&%s, 0, sizeof %s);", out, out);
     if (x->kind == TY_ENUM) {
-        eline(em, "%s.tag = %u;", out, tag);
+        eline(em, "%s.tag = %lluu;", out, (unsigned long long)tag);
     }
 }
 
@@ -389,7 +389,7 @@ static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
             xzero(em, ntype(em, n), 0, out);
             return;
         }
-        uint32_t tag = d != 0 ? at(em, em->ck->defs[d].node)->d : 0;
+        uint64_t tag = d != 0 ? variant_tag(em->ck->u, em->ck->defs[d].node) : 0;
         xzero(em, ntype(em, n), tag, out);
         return;
     }
@@ -1070,7 +1070,7 @@ static void cons_zero(
 
 /* The definition the construction n builds, its fields and, for a
  * variant, its tag; 0 when the checker reported it. */
-static uint32_t cons_def(struct emitter* em, uint32_t n, uint32_t* fields, uint32_t* tag) {
+static uint32_t cons_def(struct emitter* em, uint32_t n, uint32_t* fields, uint64_t* tag) {
     const struct node* e = at(em, n);
     uint32_t           d = names_lookup(em->ck, e->tok);
     *fields = 0;
@@ -1079,7 +1079,7 @@ static uint32_t cons_def(struct emitter* em, uint32_t n, uint32_t* fields, uint3
         return 0;
     }
     if (em->ck->defs[d].kind == D_VARIANT) {
-        *tag = at(em, em->ck->defs[d].node)->d;
+        *tag = variant_tag(em->ck->u, em->ck->defs[d].node);
         *fields = at(em, em->ck->defs[d].node)->a;
     } else {
         *fields = at(em, at(em, em->ck->defs[d].node)->a)->a;
@@ -1100,7 +1100,7 @@ static uint32_t cons_def(struct emitter* em, uint32_t n, uint32_t* fields, uint3
  * (emit_assign, xpush), after the values ran. */
 void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
     uint32_t fields;
-    uint32_t tag;
+    uint64_t tag;
     char     vals[FN_PARAMS_MAX][CX_MAX];
     if (cons_def(em, n, &fields, &tag) == 0) {
         strcpy(out, "0");
@@ -1118,7 +1118,7 @@ void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
 int cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]) {
     const struct node* e = at(em, n);
     uint32_t           fields;
-    uint32_t           tag;
+    uint64_t           tag;
     uint32_t           count = 0;
     if (cons_def(em, n, &fields, &tag) == 0) {
         return 0;
@@ -1157,7 +1157,7 @@ int cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]) {
 void cons_store(struct emitter* em, uint32_t n, char vals[][CX_MAX], const char* dst) {
     const struct node* e = at(em, n);
     uint32_t           fields;
-    uint32_t           tag;
+    uint64_t           tag;
     uint32_t           d = cons_def(em, n, &fields, &tag);
     uint32_t           count = 0;
     char               prefix[CX_MAX];
@@ -1168,7 +1168,7 @@ void cons_store(struct emitter* em, uint32_t n, char vals[][CX_MAX], const char*
     if (em->ck->defs[d].kind == D_VARIANT) {
         snprintf(prefix, sizeof prefix, "%s.u.%s.", dst, tok_cstr(em, e->tok, name));
         eline(em, "memset(&%s, 0, sizeof %s);", dst, dst);
-        eline(em, "%s.tag = %u;", dst, tag);
+        eline(em, "%s.tag = %lluu;", dst, (unsigned long long)tag);
     } else {
         snprintf(prefix, sizeof prefix, "%s.", dst);
     }
@@ -1937,7 +1937,12 @@ static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_
             }
         } else {
             uint32_t d = names_lookup(em->ck, a->tok);
-            snprintf(test, sizeof test, "%s.tag == %uu", s, at(em, em->ck->defs[d].node)->d);
+            snprintf(
+                test,
+                sizeof test,
+                "%s.tag == %lluu",
+                s,
+                (unsigned long long)variant_tag(em->ck->u, em->ck->defs[d].node));
         }
         eline(em, "%sif (%s) {", arm == e->b ? "" : "} else ", test);
         em->indent++;

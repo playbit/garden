@@ -87,12 +87,12 @@ fn ends first ref Boot, second ref Boot -> opt Home = {
 -- The records of cell/agent.h: a header, then size bytes.
 type Header = rec kind MessageKind, size u32
 
-type MessageKind = enum u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgRun#27 | MsgPause#30 | MsgResume#31 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgRunOutcome#124 | MsgShareChanged#125
+type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgRun#27 | MsgPause#30 | MsgResume#31 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgRunOutcome#124 | MsgShareChanged#125
 
 -- A MsgError's reasons: a type the gateway does not know, a size not the
 -- type's, a request the gateway serves the port and not a home, a thread
 -- request with no home to answer it.
-type ErrorReason = enum u32 ErrorType#1 | ErrorSize#2 | ErrorHome#3 | ErrorNoHome#4
+type ErrorReason = enum#u32 ErrorType#1 | ErrorSize#2 | ErrorHome#3 | ErrorNoHome#4
 
 -- struct agent_done: the request's type and its result.
 type Done = rec kind u32, reserved u32, result int
@@ -117,7 +117,7 @@ type Cell = rec
   incarnation u64,
   name arr 216 byte
 
-type CellState = enum u32 Free#0 | Runnable#1 | Waiting#2 | Exited#3 | Paused#4
+type CellState = enum#u32 Free#0 | Runnable#1 | Waiting#2 | Exited#3 | Paused#4
 
 -- struct sys_inspect_cap: a capability of a cell's.
 type Cap = rec
@@ -223,7 +223,7 @@ const TEXT_MAX int = 2616
 
 -- The source graph's operations, a request's kind, and its flags
 -- (cell/source.h), which say which fields each uses.
-type SourceOp = enum u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplace#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourceApps#21 | SourcePublish#22 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29
+type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplace#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourceApps#21 | SourcePublish#22 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29
 
 const SOURCE_AFTER u32 = 1
 const SOURCE_SESSION u32 = 4
@@ -281,10 +281,10 @@ fn cellname c Cell -> arr byte = {
 -- and the home's answers (cell/agent.h).
 
 -- A thread's states, a message's authors, and what a Set changes.
-type ThreadState = enum u32 ThreadBranch#1 | ThreadOpen#2 | ThreadLanded#3 | ThreadDiscarded#4
+type ThreadState = enum#u32 ThreadBranch#1 | ThreadOpen#2 | ThreadLanded#3 | ThreadDiscarded#4
 
-type Author = enum u32 AuthorPerson#1 | AuthorAgent#2 | AuthorNote#3 | AuthorCard#4
-type ThreadField = enum u32 ThreadName#1 | ThreadSummary#2 | ThreadAgent#3 | ThreadActivity#4
+type Author = enum#u32 AuthorPerson#1 | AuthorAgent#2 | AuthorNote#3 | AuthorCard#4
+type ThreadField = enum#u32 ThreadName#1 | ThreadSummary#2 | ThreadAgent#3 | ThreadActivity#4
 
 -- A text of a thread at most, either way: what one message holds beside
 -- a MsgThreadMessage's header and fields, 4000 - 8 - 48 (cell/agent.h,
@@ -391,7 +391,7 @@ type Outcome = rec
   cell u32,
   reserved u32
 
-type RunStatus = enum u32 RunStarted#0 | RunFailed#1 | RunNoService#2
+type RunStatus = enum#u32 RunStarted#0 | RunFailed#1 | RunNoService#2
 
 -- A Ran's text at most: one message, 4000 bytes, less a record's header and
 -- the struct (cell/agent.h, AGENT_RAN_TEXT_MAX).

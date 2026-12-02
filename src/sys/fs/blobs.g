@@ -1,6 +1,6 @@
 -- The record layer keeps checkpointed extents private until seal. Both
 -- local layouts expose the same v1 descriptor followed by the raw bytes.
-type Status = enum u32 Ok#0 | Unavailable#1 | Integrity#2 | Bounds#3 | Full#4 | Busy#5 | Io#6
+type Status = enum#u32 Ok#0 | Unavailable#1 | Integrity#2 | Bounds#3 | Full#4 | Busy#5 | Io#6
 
 type Pin = rec id std.fs.Digest, descriptor std.fs.BlobInfo
 type Preparation = rec pin opt Pin, retained bool

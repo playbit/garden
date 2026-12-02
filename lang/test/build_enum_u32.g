@@ -1,11 +1,11 @@
 -- expect: ok
--- run: enum u32: ok
-type Shape = enum u32
+-- run: enum#u32: ok
+type Shape = enum#u32
   Circle#100
   | Rect#0x200
   | Dot#101
   | Last#0xFFFFFFFF
-type Mode = enum u32 Busy#9 | Idle#0
+type Mode = enum#u32 Busy#9 | Idle#0
 type Entry = rec lead byte, shape Shape, tail byte
 global chosen Shape = Rect
 global mode Mode
@@ -26,6 +26,6 @@ fn main = {
   if let _ = decode Shape b[1..5] then panic "unknown tag"
   if let _ = decode Shape b[1..2] then panic "short tag"
   assert Circle != Dot
-  print "enum u32: ok\n"
+  print "enum#u32: ok\n"
   exit 0
 }

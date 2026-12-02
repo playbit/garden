@@ -7,7 +7,7 @@ type File = rec fs int, id int
 type Value = rec stamp Stamp, bytes str
 type Alias = rec stamp Stamp, target File
 type Fields = rec body Value, kind Value, alias Alias
-type Op = enum u32 Birth#0 | Change#1 | Move#2 | Fallback#3 | Delete#4
+type Op = enum#u32 Birth#0 | Change#1 | Move#2 | Fallback#3 | Delete#4
 
 -- Direct facts carry their author's selected base with just changed fields
 -- restamped. A fallback only changes an edge's rank. Origin names the edit
@@ -301,7 +301,7 @@ fn validbase rows view Row, changes view Fact, edit Edit -> bool = {
   fallbacks rows changes edit.fs
 }
 
-type Admission = enum u32 Pending#0 | Ready#1 | Rejected#2
+type Admission = enum#u32 Pending#0 | Ready#1 | Rejected#2
 
 fn admission groups view Group, facts view Fact, status view Admission, g Group, work ref Work -> Admission = {
   let edit = expanded groups g

@@ -158,7 +158,7 @@ type Session = rec
   peers arr 31 Member
 
 -- Admission ends at WELCOME. Only an explicit share joins a source topic.
-type Admission = enum u32 Unreachable#0 | Refused#1 | Admitted#2
+type Admission = enum#u32 Unreachable#0 | Refused#1 | Admitted#2
 
 fn challenge r ref Reader, s ref quic.Stream -> arr byte = {
   r.deadline = monotime () + 10sec
@@ -167,7 +167,7 @@ fn challenge r ref Reader, s ref quic.Stream -> arr byte = {
   copy frame[1..33]
 }
 
-type Login = enum u32 EmailLogin#1 | BlobLogin#2
+type Login = enum#u32 EmailLogin#1 | BlobLogin#2
 
 -- What an account proves it owns its key by signing. The vault signs it
 -- (std.vault.sign), so the caller can check that it still owns the account

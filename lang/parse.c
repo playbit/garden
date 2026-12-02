@@ -706,12 +706,44 @@ static uint32_t parse_fn(struct parser* p, uint32_t d) {
     return d;
 }
 
-static uint32_t parse_variant(struct parser* p, int tagged, uint32_t index) {
+uint64_t variant_tag(const struct unit* u, uint32_t v) {
+    const struct node* n = &u->nodes[v];
+    uint64_t           tag = n->d;
+    if (n->b != 0) {
+        tok_u64(u, u->nodes[n->b].tok, &tag); /* parse_variant saw that it fits */
+    }
+    return tag;
+}
+
+/* The unsigned integer types an enum's tag may be (lang.md 2, "Explicit
+ * enum tags"), each with the largest tag it holds. */
+static const struct tag_type {
+    const char* word;
+    uint64_t    max;
+} tag_types[] = {
+    { "byte", UINT8_MAX },
+    { "u16", UINT16_MAX },
+    { "u32", UINT32_MAX },
+    { "u64", UINT64_MAX },
+};
+
+static const struct tag_type* tag_type_at(const struct parser* p, uint32_t i) {
+    for (uint32_t k = 0; k < sizeof tag_types / sizeof tag_types[0]; k++) {
+        if (tok_is_word(p, i, tag_types[k].word)) {
+            return &tag_types[k];
+        }
+    }
+    return NULL;
+}
+
+/* A variant of an enum: of an explicitly tagged one when tagged names its
+ * tag type, else the index'th of an ordinary one. */
+static uint32_t parse_variant(struct parser* p, const struct tag_type* tagged, uint32_t index) {
     uint32_t v = node(p, N_VARIANT, p->pos);
     if (expect(p, T_UPPER, "a variant") == 0) {
         return 0;
     }
-    if (tagged) {
+    if (tagged != NULL) {
         if (expect(p, T_HASH, "\"#\"") == 0) {
             return 0;
         }
@@ -720,8 +752,10 @@ static uint32_t parse_variant(struct parser* p, int tagged, uint32_t index) {
         if (lit == 0) {
             return 0;
         }
-        if (!tok_u64(p->u, lit, &tag) || tag > UINT32_MAX) {
-            report_token(p, 10, "Literal", "", lit, " does not fit u32");
+        if (!tok_u64(p->u, lit, &tag) || tag > tagged->max) {
+            char after[24];
+            snprintf(after, sizeof after, " does not fit %s", tagged->word);
+            report_token(p, 10, "Literal", "", lit, after);
             return 0;
         }
         if (unit_follows(p, lit)) {
@@ -729,7 +763,6 @@ static uint32_t parse_variant(struct parser* p, int tagged, uint32_t index) {
             return 0;
         }
         p->u->nodes[v].b = node(p, N_INT, lit);
-        p->u->nodes[v].d = (uint32_t)tag;
     } else {
         p->u->nodes[v].d = index;
     }
@@ -761,10 +794,16 @@ static uint32_t parse_type_def(struct parser* p, uint32_t d) {
         p->u->nodes[body].a = fields;
     } else if (kind(p) == T_ENUM) {
         body = leaf(p, N_ENUM);
-        uint32_t head = 0;
-        uint32_t tail = 0;
-        int      tagged = tok_is_word(p, p->pos, "u32");
-        if (tagged) {
+        uint32_t               head = 0;
+        uint32_t               tail = 0;
+        const struct tag_type* tagged = NULL;
+        if (accept(p, T_HASH)) {
+            /* enum#T: T is the tag's type and every variant writes its tag */
+            tagged = tag_type_at(p, p->pos);
+            if (tagged == NULL) {
+                unexpected(p, "a tag type, one of byte, u16, u32 and u64");
+                return 0;
+            }
             p->u->nodes[body].b = leaf(p, N_TPRIM);
             if (kind(p) == T_SEMI && tok_at(p, p->pos)->len == 0) {
                 advance(p);
