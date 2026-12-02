@@ -104,7 +104,7 @@ static int          owner_path;    /* the pull in progress goes through an owner
 static uint32_t     owner_cell;    /* which */
 static int          waiting_ack;   /* an APPLY is out */
 static int          leaf_waiting;  /* a leaf the batch had no room for waits in the engine */
-static int64_t      owner_applied; /* the ACKs' count over the pull */
+static int64_t      owner_applied; /* applied count, or the first refused batch's error */
 static uint64_t     session_t0;    /* the pull's OPEN, in ticks */
 
 static _Noreturn void fail(const char* what) {
@@ -608,6 +608,8 @@ static void pull_end(void) {
     if (owner_path) {
         owner_path = 0;
         EXPECT(cell_kv_close(&skv) == 0, "the pulled snapshot closes");
+        if (owner_applied < 0)
+            applied = owner_applied;
         if (applied >= 0) {
             memcpy(s->pulled, session_remote, 32);
             s->want = memcmp(s->remote, s->pulled, 32) != 0; /* a hint mid-session: again */
@@ -627,6 +629,7 @@ static void pull_end(void) {
             put_us_since(session_t0);
             SAY(" from OPEN to the last ACK\n");
         } else {
+            s->want = 1;
             SAY("replicator: a pull through cell ");
             put_u64(owner_cell);
             SAY(" ended in error ");
@@ -796,12 +799,14 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
         "an ACK for the APPLY out");
     waiting_ack = 0;
     if (m.applied < 0) {
+        if (owner_applied >= 0)
+            owner_applied = m.applied;
         SAY("replicator: cell ");
         put_u64(k);
         SAY(" refused a batch, error ");
         put_u64((uint64_t)-m.applied);
         SAY("\n");
-    } else {
+    } else if (owner_applied >= 0) {
         owner_applied += m.applied;
     }
     batch_count = 0;

@@ -1,7 +1,7 @@
 # 2026-12-02, M13 release qualification, Clicker by source hash
 
 The [clean physical Mac acceptance](../sharing_plan.md#first-acceptance-test)
-remains open. All three runs used the same signed, notarized and stapled
+remains open. The first three runs used the same signed, notarized and stapled
 `Garden.zip`. The author changed `tests.clicker.ON` to magenta after packaging
 and committed the edit on the author's Garden.
 
@@ -58,10 +58,54 @@ and showed `clicked: 10 at +2530 ms`. Clicker exited 0. A further offline
 replay confirmed the rendered pixel was sRGB `#FF00FF`. The recipient's
 `main` still pointed to `d24509b5ed76dc538f6333dbddb7a337dc59e828f947f8037185a67b91f2ac8c`.
 
+## 2026-12-02, post-vault release on the public AP
+
+| Identifier | Value |
+| --- | --- |
+| Garden revision at packaging | `686a9b115a445fea9598247bdef473c0d5c0e448` |
+| Stapled `Garden.zip` | 31,973,891 bytes, SHA-256 `28b3c73f3c2eeee10ec7b0867aab28cc73cece0df4f7a364bd9d016dedc53fe7` |
+| Author's Garden commit | `60bc7a91f50c843ad771b9dee6dd91f74db117ab172d7559e4a079f14aa169f7` |
+| Published `tests.clicker.main` | `9WXqeg38b6WtQ1HPsBViCC5PTV7GnLSYB1kSUMGyqgGH` |
+
+**Relay deployment.** The packaged client uses `ap.garden.playbit.app` for
+DNS and SNI, UDP 4433, Amazon Root CA 3 and ALPN `garden-ap/2`. The public
+listener at `35.81.97.199` accepted `garden-ap/1` and rejected v2. Its
+systemd unit selected binary `718c1ac2b74911b78f14b58bc041c20c37fca94a098e5247a34a9e7f1ef32625`.
+The operator installed AP revision `ec1a8c4` with the existing public TLS
+configuration and ordinary `-playbit` admission. [Deployed AP revision](https://github.com/playbit/garden-ap/commit/ec1a8c4fa5c7a91601e784ac8c5d9be6def4fe4a)
+The running binary's SHA-256 was `b88a2b79d13de4c95eadee641ff18e7087d5a8a6be552ccc22fda22159e34738`.
+A fresh QUIC v1 handshake offering only `garden-ap/2` negotiated it, verified
+the DNS name and validated the chain against the packaged root.
+
+**Author.** Apple accepted the notarization submission. Strict code-signature,
+staple and Gatekeeper checks passed on the app extracted from the final zip.
+On macOS 27.2 the author changed the on-colour of rectangle 10 alone to cyan
+(linear Display P3 `0x3C003C003C000000`) and committed the edit on Garden.
+Share in packaged Home prompted for an ordinary account, signed in, and
+displayed “Hash copied. Keep Garden online to serve this version.” The
+macOS clipboard and the committed source graph agreed on the hash above.
+
+**Clean macOS guest.** The disposable arm64 guest on mbm1 ran macOS 27.2
+(26B123). Its first probe returned `kern.hv_support=0`. It had a fresh
+profile and stock tools. Safari downloaded and expanded the exact zip,
+verified by SHA-256. Finder opened the quarantined app through Gatekeeper.
+After Open, Garden reported “Virtualization is not available on this
+hardware.” The guest stopped before Home.
+
+**Physical development Mac.** The M1 Max on mbm1 ran macOS 27.0 (26A428)
+with `kern.hv_support=1`, Xcode, Command Line Tools and Homebrew. The
+default Garden profile was absent before launch. Safari downloaded the
+same zip. The extracted app retained Safari quarantine and passed strict
+signature, staple and Gatekeeper assessment. Finder received the Open
+request while the desktop was locked. The profile and Home socket had yet
+to appear. Resume at first launch on the physical desktop, with the author
+online. Recipient transfer, build, click, repeat Add and offline replay
+remain open for this artifact.
+
 ## Rerun the open acceptance
 
-1. Verify the saved zip against the digest above. With the public AP accepting
-   `garden-ap/2`, share the recorded revision in the author's Home and keep it online.
+1. Verify the post-vault zip against its digest above. Share the cyan
+   revision in the author's Home and keep it online.
 2. On a clean, supported physical Apple silicon Mac with a fresh profile, open
    the same downloaded zip in Finder. Record the initial miss and `main` head.
    Paste the hash in Home, confirm Add and sign in with a different ordinary account.
