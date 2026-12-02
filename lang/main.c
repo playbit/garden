@@ -68,6 +68,15 @@
  *                             definition of the text, so it builds more
  *                             than its main's hash covers
  *
+ * Of a text a model is writing (docs/lang.md 6, "The cursor"):
+ *
+ *   lang cursor               a request on stdin, a length line and that many
+ *                             bytes, answered with a line: complete, viable,
+ *                             final and the first error, or refused
+ *   lang cursor src           every definition of the tree cut at its tokens'
+ *                             ends and middles and its lines' ends: none may
+ *                             be final, and each whole is complete
+ *
  * Of the source graph, a store in a file (lang/cmdgraph.c, docs/lang.md 2,
  * "The source graph"):
  *
@@ -88,6 +97,7 @@
  * lang/cmdgraph.c are the only ones of lang that name the process's
  * streams: the library says things through the two sinks main binds to
  * stdout and stderr (lang/out.h). */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,7 +127,7 @@ static int usage(void) {
         "lang mains dir | lang apps dir | lang assets dir [program]\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
-        "       lang graph store operation [arguments]\n",
+        "       lang graph store operation [arguments] | lang cursor [dir]\n",
         stderr);
     return 2;
 }
@@ -271,6 +281,251 @@ static int read_out(
     return status != 0 ? status : write_out(u, name != NULL ? name : "the root namespace");
 }
 
+/* ---- the cursor (docs/lang.md 6, "The cursor") -------------------------- */
+
+/* The first line said on a sink, the parser's first error. */
+struct first_line {
+    char     text[OUT_LINE_MAX];
+    uint32_t len;
+    bool     ended;
+};
+
+static void first_line_write(void* arg, const char* bytes, uint32_t len) {
+    struct first_line* l = arg;
+    for (uint32_t i = 0; i < len && !l->ended; i++) {
+        if (bytes[i] == '\n' || l->len + 1 == sizeof l->text) {
+            l->ended = true;
+        } else {
+            l->text[l->len++] = bytes[i];
+        }
+    }
+}
+
+static const char* const verdicts[] = { "complete", "viable", "final", "refused" };
+
+/* lang cursor: a request on stdin is a line of a length in bytes, then that
+ * many bytes of text; the answer a line on stdout: complete, viable, final
+ * and the first error, or refused when the text does not fit a unit. A
+ * line that is no length and a newline ends the process, status 2, since
+ * what follows it can no longer be told apart. */
+static int cursor_serve(struct unit* u, char* arena, char* text) {
+    char line[32];
+    /* Bound: one request per turn, until stdin ends. */
+    while (fgets(line, sizeof line, stdin) != NULL) {
+        char* end = NULL;
+        errno = 0;
+        unsigned long len = strtoul(line, &end, 10);
+        if (line[0] < '0' || line[0] > '9' || errno != 0 || *end != '\n') {
+            fputs(
+                "lang: cursor: a request begins with its length in bytes and a newline\n", stderr);
+            return 2;
+        }
+        bool refused = len > EDIT_BYTES_MAX; /* more than a unit holds */
+        if (refused && (printf("refused\n") < 0 || fflush(stdout) != 0)) {
+            return written(2); /* said before the text is read past */
+        }
+        /* Bound: the text a part at a time, each as much as the buffer holds;
+         * a text larger than that is read past. */
+        unsigned long left = len;
+        do {
+            size_t part = left < EDIT_BYTES_MAX ? left : EDIT_BYTES_MAX;
+            if (fread(text, 1, part, stdin) != part) {
+                fputs("lang: cursor: the text ended before its length\n", stderr);
+                return 2;
+            }
+            left -= part;
+        } while (left > 0);
+        if (!refused) {
+            struct first_line first = { .len = 0, .ended = false };
+            struct out        sink = { first_line_write, &first };
+            run_unit(u, arena, 0, &sink);
+            enum cursor_verdict v = cursor_viable(u, text, (uint32_t)len);
+            if (v == CURSOR_FINAL) {
+                printf("final %.*s\n", (int)first.len, first.text);
+            } else {
+                printf("%s\n", verdicts[v]);
+            }
+        }
+        if (fflush(stdout) != 0) {
+            return written(2);
+        }
+    }
+    return 0;
+}
+
+/* Whether off begins its line of the file whose text begins at start. A
+ * definition of the tree begins at column 0, as its canonical form writes
+ * it (lang/fmt.c); an indented keyword is inside a definition, a field or a
+ * nested function, which this scan of tokens could not tell from a
+ * definition's start. */
+static bool at_line_start(const char* src, uint32_t start, uint32_t off) {
+    return off == start || src[off - 1] == '\n';
+}
+
+/* A token that begins a definition, as lang/parse.c starts_def reads one. */
+static bool def_start(const struct unit* t, const struct tok* k) {
+    if (k->kind == T_LOWER && k->len == 8 && memcmp(t->src + k->off, "resource", 8) == 0) {
+        return true;
+    }
+    return k->kind == T_FN || k->kind == T_TYPE || k->kind == T_GLOBAL || k->kind == T_PERSIST
+        || k->kind == T_CONST || k->kind == T_RAW;
+}
+
+/* One definition's sweep: each cut of text[0..len) a continuation of which
+ * is the definition must not be final, and the whole must be complete. */
+static void cursor_cuts(
+    struct unit*    u,
+    char*           arena,
+    const char*     text,
+    uint32_t        len,
+    const uint32_t* cuts,
+    uint32_t        cut_count,
+    const char*     where,
+    uint64_t*       tried,
+    uint64_t*       wrong) {
+    for (uint32_t i = 0; i < cut_count; i++) {
+        struct first_line first = { .len = 0, .ended = false };
+        struct out        sink = { first_line_write, &first };
+        uint32_t          c = cuts[i];
+        run_unit(u, arena, 0, &sink);
+        enum cursor_verdict v = cursor_viable(u, text, c);
+        (*tried)++;
+        if (c == len ? v == CURSOR_COMPLETE : v != CURSOR_FINAL) {
+            continue;
+        }
+        if ((*wrong)++ < 20) {
+            uint32_t from = c > 40 ? c - 40 : 0;
+            printf(
+                "%s: %s at byte %u of %u, after \"%.*s\": %.*s\n",
+                where,
+                verdicts[v],
+                c,
+                len,
+                (int)(c - from),
+                text + from,
+                (int)first.len,
+                first.text);
+        }
+    }
+}
+
+/* lang cursor src: every definition of the tree cut at each token's end
+ * and middle and each line's end. Counts on stdout, then the cuts judged
+ * wrong; status 1 for any. cuts holds CURSOR_CUTS_MAX of them: a
+ * definition of len bytes has at most a cut a byte at its tokens' ends and
+ * middles (one for a token of one byte, two for a longer one), the last of
+ * them the whole but for a closing quote, one a line and that whole,
+ * 2 * len + 1, and len is at most EDIT_BYTES_MAX, the room of a unit's text
+ * (lang/tree.c tree_room). */
+#define CURSOR_CUTS_MAX (2u * EDIT_BYTES_MAX + 1u)
+static int cursor_sweep(
+    struct unit* u, char* arena, char* tree_arena, const char* dir, uint32_t* cuts) {
+    struct unit t;
+    struct out  wrong_out = { stream_write, stderr };
+    run_unit(&t, tree_arena, 0, &wrong_out);
+    if (!tree_load(&t, dir, 0)) {
+        return 2;
+    }
+    uint64_t tried = 0;
+    uint64_t wrong = 0;
+    uint32_t defs = 0;
+    for (uint32_t f = 0; f < t.file_count; f++) {
+        const struct file* file = &t.files[f];
+        uint32_t           last = f + 1 < t.file_count ? t.files[f + 1].tok_first : t.tok_count;
+        /* Bound: each turn takes one definition of the file's tokens. */
+        for (uint32_t k = file->tok_first; k < last; k++) {
+            const struct tok* s = &t.toks[k];
+            if (!def_start(&t, s) || !at_line_start(t.src, file->src_off, s->off)) {
+                continue;
+            }
+            uint32_t e = k + 1;
+            while (
+                e < last
+                && !(
+                    def_start(&t, &t.toks[e]) && at_line_start(t.src, file->src_off, t.toks[e].off))
+                && t.toks[e].kind != T_EOF)
+            {
+                e++;
+            }
+            /* The definition's text: to its last token that is no comment and
+             * no ";" a line's end supplied; one written stays. */
+            uint32_t z = e - 1;
+            while (z > k
+                   && (t.toks[z].kind == T_COMMENT
+                       || (t.toks[z].kind == T_SEMI && t.toks[z].len == 0)))
+            {
+                z--;
+            }
+            const char* text = t.src + s->off;
+            uint32_t    len = t.toks[z].off + t.toks[z].len - s->off;
+            uint32_t    end = file->src_off + file->src_len;
+            bool        quoted =
+                t.toks[z].off + t.toks[z].len < end && t.src[t.toks[z].off + t.toks[z].len] == '`';
+            if (quoted) {
+                len++; /* "`use`" is a word of 3 bytes between its quotes */
+            }
+            uint32_t count = 0;
+            for (uint32_t j = k; j <= z; j++) {
+                uint32_t off = t.toks[j].off - s->off;
+                uint32_t n = t.toks[j].len;
+                if (n >= 2) {
+                    cuts[count++] = off + n / 2;
+                }
+                if (n >= 1) {
+                    cuts[count++] = off + n;
+                }
+            }
+            for (uint32_t c = 0; c < len; c++) {
+                if (text[c] == '\n') {
+                    cuts[count++] = c + 1;
+                }
+            }
+            if (quoted) {
+                cuts[count++] = len; /* the whole, past the last token's end */
+            }
+            char where[256];
+            snprintf(where, sizeof where, "%s:%u", t.paths + file->path, s->line);
+            cursor_cuts(u, arena, text, len, cuts, count, where, &tried, &wrong);
+            defs++;
+            k = e - 1;
+        }
+    }
+    printf(
+        "cursor: %u definitions, %llu cuts, %llu judged wrong\n",
+        defs,
+        (unsigned long long)tried,
+        (unsigned long long)wrong);
+    return wrong != 0;
+}
+
+static int cursor_main(int argc, char** argv) {
+    if (argc > 3) {
+        return usage();
+    }
+    size_t unit = run_unit_bytes();
+    bool   sweep = argc == 3;
+    /* The text's unit and a buffer of one text to serve; a sweep's tree in a
+     * second unit, and its cuts. */
+    size_t text = sweep ? 0 : ((size_t)EDIT_BYTES_MAX + 1 + 15) & ~(size_t)15; /* aligned */
+    size_t cuts = sweep ? (size_t)CURSOR_CUTS_MAX * sizeof(uint32_t) : 0;
+    char*  arena = malloc(unit + text + (sweep ? unit : 0) + cuts);
+    if (arena == NULL) {
+        fputs("lang: out of memory\n", stderr);
+        return 2;
+    }
+    struct unit u;
+    int         status =
+        sweep
+            ? cursor_sweep(
+                  &u,
+                  arena,
+                  arena + unit + text,
+                  argv[2],
+                  (uint32_t*)(void*)(arena + unit + text + unit))
+            : cursor_serve(&u, arena, arena + unit);
+    return written(status);
+}
+
 int main(int argc, char** argv) {
     enum command cmd = C_FMT;
     struct stat  sb;
@@ -278,6 +533,9 @@ int main(int argc, char** argv) {
     struct out   wrong = { stream_write, stderr };
     if (argc >= 2 && strcmp(argv[1], "graph") == 0) {
         return written(graph_main(argc, argv, &answer, &wrong));
+    }
+    if (argc >= 2 && strcmp(argv[1], "cursor") == 0) {
+        return cursor_main(argc, argv);
     }
     if (argc < 3 || argc > 5 || (argc == 5 && strcmp(argv[1], "show") != 0)) {
         return usage();
