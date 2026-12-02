@@ -427,30 +427,33 @@ static bool ns_within(const struct unit* u, uint32_t m, uint32_t n) {
 
 /* Whether a definition of the namespace being walked, or of one under it,
  * can still supply the name of nothing at tok with its qualifier qual and
- * the namespace its alias stands for, prefix (lang.md 5, E007): the
- * qualifier reaches, as far as its namespaces exist, that namespace or one
- * under it; or its first word names no namespace, which one under the
- * walked namespace may still be. */
+ * the namespace its alias stands for, prefix (lang.md 5, E007). It reads
+ * lookup as it resolves today: a namespace the writer could add to shadow
+ * one the name already reaches is not counted. The first word, the head,
+ * decides where the walk begins: an alias's namespace; for a full name
+ * the root's child, or for a word of the root itself the root; otherwise
+ * what the word names by the rule, where a local or a definition can take
+ * no namespace and makes the name final, and nothing yet makes it pending,
+ * since a namespace under the walked one can still be made. From there the
+ * qualifier's words are walked as far as namespaces exist, and the name is
+ * pending when the walk ends in the walked namespace or under it. */
 static bool unresolved_pending(struct resolver* rs, uint32_t qual, uint32_t tok, uint32_t prefix) {
-    uint32_t ns = 0;
-    uint32_t q = qual;
+    uint32_t    head = qual != 0 ? at(rs, qual)->tok : tok;
+    uint32_t    q = qual != 0 ? at(rs, qual)->next : 0;
+    const char* s = text(rs, head);
+    uint32_t    len = length(rs, head);
+    uint32_t    ns = 0;
     if (prefix != 0) {
         ns = prefix;
-        q = at(rs, qual)->next;
-    } else if (qual == 0) {
-        if (!rs->u->toks[tok].full) {
-            return true;
-        }
-        ns = NS_ROOT;
-    } else {
-        uint32_t head = at(rs, qual)->tok;
-        ns = namespace_head(rs, head);
+    } else if (rs->u->toks[head].full) {
+        ns = qual != 0 ? ns_child(rs->u, NS_ROOT, s, len) : NS_ROOT;
         if (ns == 0) {
-            /* a namespace still to be made: under the walked one, or for a
-             * full name under the root */
-            return !rs->u->toks[head].full || rs->ns == NS_ROOT;
+            return rs->ns == NS_ROOT; /* a namespace of the root's still to be made */
         }
-        q = at(rs, qual)->next;
+    } else if (is_local(rs, s, len) || ordinary_head(rs, s, len, &ns) == HEAD_DEF) {
+        return false;
+    } else if (ns == 0) {
+        return true;
     }
     /* Bound: one turn per word of the qualifier. */
     for (; q != 0; q = at(rs, q)->next) {

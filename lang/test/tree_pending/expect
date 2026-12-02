@@ -37,3 +37,12 @@ E007 toptype:0 Unresolved @newtop.Item (pending)
 $ check probe.fulltype
 = 1
 E007 probe.fulltype:0 Unresolved @newtop.Item (final)
+$ check probe.deftype
+= 1
+E007 probe.deftype:0 Unresolved maker.T (final)
+$ check probe.defuse
+= 1
+E007 probe.defuse:1 Unresolved maker.zz (final)
+$ check probe.localuse
+= 1
+E007 probe.localuse:2 Unresolved y (final)

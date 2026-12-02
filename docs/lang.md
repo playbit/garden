@@ -1511,13 +1511,17 @@ root for a line that names none (`?`).
   - a name with no qualifier, unless it is `it` or the name of a namespace
     directly under N, which no definition there may take
   - a name whose qualifier reaches N or a namespace under N, as far as its
-    namespaces exist
+    namespaces exist, as lookup resolves it today
   - a name whose first word names no namespace yet, or, for a full name,
     one written in the root
   - a text's missing `fn main`
 - **`(final)`:** no definition of N can supply it. That covers a name of
-  another namespace, a missing asset revision, and a printer that `print`
-  expands to.
+  another namespace, a name whose first word is a local or a definition,
+  which can take no namespace, a missing asset revision, and a printer
+  that `print` expands to. A namespace the writer could add under N to
+  shadow one the name reaches today is not counted: by that reading
+  nearly every qualified name would be pending, and an invented name
+  could not be told from a missing one.
 
 A model writing N can put off the `(pending)` lines of its own definitions
 until N is complete, and must fix the `(final)` ones. A line naming
@@ -1529,10 +1533,8 @@ one check, and it assumes the writer adds only to N or below.
   definition of the same name in N makes such an error stale.
 - **No label:** an unknown type written with no qualifier is E005, which
   has none.
-- **Known mislabels:** some rare forms are labelled `(pending)` that
-  nothing can supply. These are a bare name that a block's `use` binds to
-  a namespace, a `use` of a local's name, and a unit or `use` path whose
-  first word names a definition.
+- **A known mislabel:** a bare name that a block's `use` binds to a
+  namespace reads as `(pending)`, though nothing can supply it.
 
 For checkable examples, search by code in the [compiler fixtures](../lang/test).
 

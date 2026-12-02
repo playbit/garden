@@ -23,3 +23,18 @@ fn param -> int = it
 fn fullnew -> int = @newtop.x
 
 fn fulltype x @newtop.Item -> int = 1
+
+fn maker -> int = 1
+
+fn deftype x maker.T -> int = 1
+
+fn defuse -> int = {
+  use maker.zz
+  1
+}
+
+fn localuse -> int = {
+  let y = 1
+  use y
+  y
+}
