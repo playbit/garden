@@ -2,8 +2,9 @@
 -- one cell (docs/vault.md). It calls sys.vault's own functions, so the
 -- root it writes is this test's and no vault cell's. Boot it twice on one
 -- store. The first boot makes the instance key and leaves items. The
--- second fails to open them with another device secret, opens them with
--- the first, resets, and leaves the root empty for the next pair of boots.
+-- second stays locked on a root of another version, fails to open the
+-- items with another device secret, opens them with the first, resets,
+-- and leaves the root empty for the next pair of boots.
 --   ./run.sh _build/tests/vault.g.bin
 -- run: vault: first boot passed
 -- run: vault: second boot passed, on the next boot
@@ -15,6 +16,13 @@ fn hexsame bytes str, hex str -> bool = {
     if digits[int (bytes[i] >> 4)] != hex[2 * i] || digits[int (bytes[i] & 15)] != hex[2 * i + 1] then return false
   }
   true
+}
+
+fn unhex hex str, out view byte = {
+  let digits = "0123456789abcdef"
+  for i in 0..hex.len {
+    for k in 0..16 { if digits[k] == hex[i] then out[i / 2] = out[i / 2] * 16 + byte k }
+  }
 }
 
 fn devicesecret seed byte -> arr 32 byte = {
@@ -69,6 +77,59 @@ fn expand slot int, source str, to str, purpose std.vault.Use -> std.vault.Statu
 }
 
 fn row slot int, name str -> int = sys.vault.find sys.vault.compartments[slot] (sys.vault.nametag sys.vault.compartments[slot] name)
+
+fn used -> int = {
+  var n = 0
+  for i in 0..sys.vault.ROWS { if sys.vault.kept.rows[i].used then n = n + 1 }
+  n
+}
+
+-- The stored root's keys and sealing, against what Node's crypto makes of
+-- docs/vault.md's table: a root written before a change of the vault must
+-- open after it. The device secret is 01 to 20, the slot's salt a0 to bf,
+-- the instance key 40 to 5f, the compartment "account", and the item
+-- "identity", data with the salt c0 to df and the value "a stored value".
+fn format = {
+  use sys.vault
+  let saved = vault.instance
+  var slot = vault.Slot { kind = vault.DEVICE }
+  for i in 0..32 { slot.salt[i] = byte (160 + i) }
+  unhex "04d811c1df79a69e66dd51371d7463ef8fe4da356979bd3fdb351c830acebc3999f96e1733d8fd9f4a2e20bb6b59882b" slot.wrapped[0..48]
+  assert vault.unwrap slot
+  for i in 0..32 { assert vault.instance[i] == byte (64 + i) }
+  var c = vault.Compartment { live = true }
+  for b in "account" { push c.label b }
+  vault.enter c
+  assert hexsame c.key "c092dda8c7f7a45c4e867b240189e0d8b14b33d69e8ca77b96351f14cb358d2f"
+  assert hexsame c.owner "dd4bebaa05a113206570e2e2fcdada19"
+  var item = vault.Row { used = true, kind = vault.DATA, size = 14 }
+  item.name = vault.nametag c "identity"
+  assert hexsame item.name "98e5a421480d5c7f538099da4007379390cc0f73e88c1abc3ae2214f77153b09"
+  for i in 0..32 { item.salt[i] = byte (192 + i) }
+  unhex "3ed848919eb4d53c9ed00c268b8b599436e596f56b71760b29aeb497820c" item.sealed[0..30]
+  var value = arr 14 byte
+  assert vault.unseal c item value[0..14] && vault.same value "a stored value"
+  vault.instance = saved
+}
+
+-- A deposit is a key of 16 to 64 bytes for the account's compartment,
+-- whichever that is, and for no other.
+fn deposits = {
+  use std.vault
+  let key = accountkey ()
+  var long = arr 65 byte
+  assert sys.vault.deposit "tiny" key[0..15] == vault.Invalid
+  assert sys.vault.deposit "long" long == vault.Invalid
+  sys.vault.compartments[0].account = false
+  assert sys.vault.deposit "moved" key == vault.Invalid
+  sys.vault.compartments[1].account = true
+  assert sys.vault.deposit "moved" key == vault.Ok
+  assert status 0 vault.Derive "moved" "context" == vault.Absent
+  assert status 1 vault.Derive "moved" "context" == vault.Ok
+  assert status 1 vault.Forget "moved" "" == vault.Ok
+  sys.vault.compartments[1].account = false
+  sys.vault.compartments[0].account = true
+}
 
 -- The account key becomes a signing seed inside the vault, and the proof
 -- is the one an independent signer made.
@@ -305,13 +366,87 @@ fn nosecret = {
   push record 5
   push record vault.PORT_DEVICE
   for b in "tag0" { push record b }
+  var oversize = buffer 8 byte
+  push oversize 0
+  push oversize (byte (vault.PORT_RECORD_MAX + 1))
+  push oversize vault.PORT_DEVICE
+  try send toport (copy oversize[0..oversize.len])
   yield ()
   assert vault.state == vault.Waiting
   try send toport (copy record[0..record.len])
+  yield ()
+  yield ()
+  assert vault.state == vault.Shut
   let answer = try recv fromport
   assert answer.len == 8 && answer[2] == vault.PORT_DEVICE && answer[3] == byte (u32 std.vault.Locked) && vault.same answer[4..8] "tag0"
+  assert try await held == std.vault.Locked
+}
+
+-- An unlock source that ends without a word: a waiting vault locks and
+-- answers the request it held.
+fn portends = {
+  use sys.vault
+  yield ()
+  yield ()
+  let toport, portin = channel arr byte 4
+  let portout, _ = channel arr byte 4
+  let opening, waiting = channel bool
+  vault.state = vault.Waiting
+  vault.gate = Some opening
+  let tovault, requests = channel arr byte 2
+  let replies, fromvault = channel arr byte 2
+  let _ = go vault.client 0 requests replies waiting
+  let _ = go vault.host portin portout
+  var link = std.vault.link tovault fromvault
+  let held = go waits (std.vault.share link)
+  yield ()
+  assert vault.state == vault.Waiting
+  drop toport
+  yield ()
+  yield ()
   assert vault.state == vault.Shut
   assert try await held == std.vault.Locked
+}
+
+fn grant label str, account int, tx wchan arr byte, rx rchan arr byte -> sys.vault.Grant = {
+  var g = sys.vault.Grant { kind = sys.vault.GRANT_CLIENT, account = account, tx = Some tx, rx = Some rx }
+  for i in 0..label.len { g.label[i] = label[i] }
+  g
+}
+
+-- Init's client grants. A label names one compartment, a grant with no
+-- label gets none, the slot of a client that ended is taken again, and
+-- the fifth client gets none. The scenarios before this one ended the
+-- first compartment's reader, so its slot and the fourth are free.
+fn admits = {
+  use sys.vault
+  yield ()
+  yield ()
+  assert !vault.compartments[0].live && vault.compartments[1].live && vault.compartments[2].live && !vault.compartments[3].live
+  let opening, waiting = channel bool
+  drop opening
+  let _, unread = channel arr byte 2
+  let unsent, _ = channel arr byte 2
+  var same = grant "other" 0 (clone unsent) (clone unread)
+  vault.admit same (clone waiting)
+  var unnamed = grant "" 0 (clone unsent) (clone unread)
+  vault.admit unnamed (clone waiting)
+  assert !vault.compartments[0].live && !vault.compartments[3].live
+  let tovault, requests = channel arr byte 2
+  let replies, fromvault = channel arr byte 2
+  var again = grant "again" 0 replies requests
+  vault.admit again (clone waiting)
+  assert vault.compartments[0].live && !vault.compartments[0].account && vault.same vault.compartments[0].label "again"
+  var fourth = grant "fourth" 1 (clone unsent) (clone unread)
+  vault.admit fourth (clone waiting)
+  assert vault.compartments[3].live && vault.compartments[3].account && vault.same vault.compartments[3].label "fourth"
+  var fifth = grant "fifth" 0 unsent unread
+  vault.admit fifth waiting
+  for i in 0..vault.CLIENTS {
+    assert vault.compartments[i].live && !vault.same vault.compartments[i].label "fifth"
+  }
+  var link = std.vault.link tovault fromvault
+  assert std.vault.put link "note" "x" == std.vault.Locked
 }
 
 fn waits v std.vault.Link -> std.vault.Status = {
@@ -327,35 +462,45 @@ fn first = {
   assert vault.fresh () == std.vault.Locked
   vault.unlock (devicesecret 1)
   assert vault.state == vault.Open && vault.kept.version == vault.VERSION
+  format ()
   items ()
   vector ()
+  deposits ()
   tampered ()
   limits ()
   channels (devicesecret 1)
   nosecret ()
+  portends ()
+  admits ()
   print "vault: first boot passed\n"
 }
 
 fn second = {
-  use std.vault
-  sys.vault.unlock (devicesecret 2)
-  assert sys.vault.state == sys.vault.Shut
-  assert status 0 vault.Get "note" "" == vault.Locked
-  assert status 0 vault.Forget "note" "" == vault.Locked
-  sys.vault.unlock (devicesecret 1)
-  assert sys.vault.state == sys.vault.Open
-  assert sys.vault.same (ask 0 vault.Get "note" "").data "the second value"
-  assert sys.vault.same (ask 1 vault.Get "note" "").data "theirs"
-  let signed = ask 0 vault.Sign "seed" (transcript ())
-  assert signed.status == vault.Ok && hexsame signed.data PROOF
-  var q = vault.Request { op = vault.Reset }
-  assert (sys.vault.govern q).status == vault.Ok
-  assert sys.vault.state == sys.vault.Open
-  assert status 0 vault.Get "note" "" == vault.Absent
-  assert status 0 vault.Sign "seed" "m" == vault.Absent
-  assert status 0 vault.Put "note" "after the reset" == vault.Ok
-  sys.vault.kept = sys.vault.Kept { }
-  commit sys.vault.kept
+  use sys.vault
+  vault.kept.version = vault.VERSION + 1
+  vault.unlock (devicesecret 1)
+  assert vault.state == vault.Shut
+  vault.kept.version = vault.VERSION
+  vault.unlock (devicesecret 2)
+  assert vault.state == vault.Shut
+  assert status 0 std.vault.Get "note" "" == std.vault.Locked
+  assert status 0 std.vault.Forget "note" "" == std.vault.Locked
+  vault.unlock (devicesecret 1)
+  assert vault.state == vault.Open
+  assert vault.same (ask 0 std.vault.Get "note" "").data "the second value"
+  assert vault.same (ask 1 std.vault.Get "note" "").data "theirs"
+  let signed = ask 0 std.vault.Sign "seed" (transcript ())
+  assert signed.status == std.vault.Ok && hexsame signed.data PROOF
+  var q = std.vault.Request { op = std.vault.Reset }
+  assert used () > 1
+  assert (vault.govern q).status == std.vault.Ok
+  assert vault.state == vault.Open && used () == 0
+  assert status 0 std.vault.Get "note" "" == std.vault.Absent
+  assert status 0 std.vault.Sign "seed" "m" == std.vault.Absent
+  assert status 0 std.vault.Put "note" "after the reset" == std.vault.Ok
+  assert used () == 1
+  vault.kept = vault.Kept { }
+  commit vault.kept
   print "vault: second boot passed\n"
 }
 
