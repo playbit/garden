@@ -1400,7 +1400,7 @@ let app = Application.shared
 // then has the keyboard. An accessory is activated all the same; one
 // that is prohibited is not, and it becomes a regular application once
 // the launch is over (below).
-app.setActivationPolicy(displaySize == nil ? .accessory : background ? .prohibited : .regular)
+app.setActivationPolicy(displaySize == nil || background ? .prohibited : .regular)
 timePort.observeClockChanges()
 
 // The window's surface, when there is a window: the layer
@@ -1455,7 +1455,12 @@ if let size = displaySize {
     NSEvent.isMouseCoalescingEnabled = false
     // Resizable: the surface is the window's size, whatever that becomes,
     // fullscreen as well.
-    let window = NSWindow(
+    #if GARDEN_CLIPBOARD_TEST
+    typealias Window = ClipboardTestWindow
+    #else
+    typealias Window = NSWindow
+    #endif
+    let window = Window(
         contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
         backing: .buffered, defer: false)
     window.title = "Garden"

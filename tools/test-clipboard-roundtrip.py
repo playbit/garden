@@ -47,14 +47,13 @@ def main():
         started = False
         try:
             wait_for(log, "ready")
-            garden("boot", "incognito=1", "service=0", "compositor=0", "gateway=1",
+            garden("boot", "background=1", "incognito=1", "service=0", "compositor=0", "gateway=1",
                    "home=2", "gpu=3", "clipboard=4", "_build/apps/compositor.g.bin",
                    "_build/apps/gateway.bin", "_build/tests/clipboard.g.bin",
                    "_build/apps/gpu.bin", "_build/apps/clipboard.g.bin")
             started = True
             wait_for(console, "clipboard-test: ready")
             pid = int((BUILD / (name + ".pid")).read_text().strip())
-            keys("focus", pid)
             until = time.monotonic() + 25
             while "Clipboard round trip" not in garden("tree", capture=True).stdout:
                 if time.monotonic() >= until:
@@ -73,7 +72,7 @@ def main():
             keys("paste", pid)
             wait_for(console, "clipboard-test: independent native snapshots")
             assert log.read_text().splitlines() == ["ready", "provided 1 0"]
-            read("blur")
+            keys("blur", pid)
             keys("enter", pid)
             wait_for(console, "clipboard-test: stale")
             assert log.read_text().splitlines() == ["ready", "provided 1 0"]
