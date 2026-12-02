@@ -60,8 +60,9 @@
  * A failure is a check here, a message through sv_die or the core's own
  * checks, or a sanitizer's report. No bytes of a cell's may reach one.
  * gmake fuzz writes a failing input under _build/fuzz. Replay one with
- * `_build/ringtest <file>`, which also shows what sv printed. `_build/ringtest seeds <dir>` writes
- * the build's streams as files, a fuzzer's first corpus (gmake fuzz).
+ * `_build/ringtest <file>`, which also shows what sv printed.
+ * `_build/ringtest seeds <dir>` writes the build's streams as files, a
+ * fuzzer's first corpus (gmake fuzz).
  *
  * What the model leaves out, so no run reaches the code behind it: the
  * spaces' ops and windows (A4; SPACE_CREATE makes a capability with
