@@ -346,7 +346,10 @@
 
 /* SPACE_OPEN with d != 0: booted init's System WRITE at a, label at b of
  * c bytes excluding NUL (1..SYS_BOOT_PATH_MAX-1), kind at d, e=f=0.
- * Returns the labelled root with READ, WRITE and DELEGATE. */
+ * Returns the labelled root with READ, WRITE and DELEGATE. With RETIRE,
+ * require an existing, unheld root and return only WRITE. Init can name
+ * that handle in COMMIT's deletion list while it is the sole holder. */
+#define SYS_SPACE_OPEN_RETIRE        4
 #define SYS_SPACE_OPEN_HEAP          1
 #define SYS_SPACE_OPEN_DEFAULT_STORE 2
 
@@ -695,8 +698,9 @@
 /* COMMIT: a/b are the IPA/count of WRITE handles to publish (at most
  * SYS_TX_SPACES_MAX), c/d those to retire (at most SYS_TX_DELETES_MAX).
  * At least one list is nonempty. Only SYS_COMMIT_SYNC is a flag.
- * Each retirement names a distinct SYS_SPACE_DELETABLE space outside the
- * publish list. Success consumes those handles. Other handles keep their
+ * Each retirement names a distinct space outside the publish list with
+ * SYS_SPACE_DELETABLE, or init's exclusive SYS_SPACE_OPEN_RETIRE grant.
+ * Success consumes those handles. Other handles keep their
  * mappings but the retired id no longer opens. Births, dirty blocks and
  * retirements publish in one generation. New owners must exist by then.
  * SYS_E_INVALID for a bad handle, owner or list, SYS_E_RIGHTS without
@@ -1155,7 +1159,8 @@
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
 #define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang STARTED */
 #define SYS_BOOT_CLIENT_CLIPBOARD \
-    (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
+    (1u << 31) /* CLIENT to Home: its private clipboard service channel */
+#define SYS_BOOT_CLIENT_COMPARTMENT (1u << 29) /* CLIENT to a program: its private vault port */
 #define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
 #define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
 #define SYS_BOOT_WORDS_ROOT   1          /* WORDS: a boot from the boot space; cell is the slot */
@@ -1538,8 +1543,10 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
         if (n != 2) {
             return -1;
         }
-        /* The byte-stream pair also carries the desktop clipboard channel. */
-        if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD) {
+        /* Byte-stream services use GPU_CELL's two byte-channel slots. */
+        if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD
+            && m->flags != SYS_BOOT_CLIENT_COMPARTMENT)
+        {
             m->send.tag = 1;
             m->recv.tag = 1;
         } else {

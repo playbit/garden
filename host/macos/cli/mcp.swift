@@ -263,6 +263,7 @@ let tools: [Tool] = [
              + "changed in a way their stored values cannot be read by: each such root starts as its zero value. Damage still "
              + "ends the cell. Loading under the same label replaces its previous cell and retains its heap and default store.",
          properties: ["binary": prop("string", "the binary, " + pathsAre), "client": prop("boolean", "a client of the compositor; false by default"),
+                      "vault": prop("boolean", "give this program its labeled compartment through std.vault.open"),
                       "clipboard": prop("boolean", "give a program using std.clipboard.open its own session clipboard channel"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
                       "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
@@ -281,6 +282,7 @@ let tools: [Tool] = [
          properties: ["hash": prop("string", "a program or binary hash (64 hexadecimal digits), or a full program name at main"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
                       "client": prop("boolean", "a client of the compositor; false by default"),
+                      "vault": prop("boolean", "give this program its labeled compartment through std.vault.open"),
                       "clipboard": prop("boolean", "give a program using std.clipboard.open its own session clipboard channel"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
                       "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
@@ -1145,7 +1147,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let c = try connection(try a.instance)
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let client = try a.bool("client") ?? false
-        let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, ramMiB: try ramMiB(a))
+        let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
                                structured: ["incarnation": Int(truncatingIfNeeded: r.incarnation), "cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
     case "garden_push":
@@ -1157,7 +1159,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let hash = try a.string("hash") else { throw RPCError(-32602, "hash: a digest or full program name") }
         guard let label = try a.string("label") else { throw RPCError(-32602, "label: the cell's name") }
         let client = try a.bool("client") ?? false
-        let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, ramMiB: try ramMiB(a))
+        let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
                                structured: ["incarnation": Int(truncatingIfNeeded: r.incarnation), "cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
     case "garden_binaries":

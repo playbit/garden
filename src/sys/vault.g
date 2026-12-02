@@ -49,6 +49,7 @@ global hasdevice bool
 
 type Compartment = rec
   live bool,
+  generation u64,
   account bool,
   label buffer 231 byte,
   key arr 32 byte,
@@ -95,7 +96,8 @@ fn mac key str, label str, data str -> arr 32 byte = {
 }
 
 fn enter c ref Compartment = {
-  c.key = mac instance "garden.vault.compartment.v1\0" c.label
+  let domain = if c.account then "garden.vault.compartment.v1\0" else "garden.vault.program.v1\0"
+  c.key = mac instance domain c.label
   let tag = mac c.key "garden.vault.owner.v1\0" ""
   for i in 0..16 { c.owner[i] = tag[i] }
 }
@@ -407,9 +409,10 @@ fn host inbox rchan arr byte, out wchan arr byte -> int = {
   0
 }
 
-fn client slot int, inbox rchan arr byte, out wchan arr byte, opening rchan bool -> int = {
+fn client slot int, generation u64, inbox rchan arr byte, out wchan arr byte, opening rchan bool -> int = {
   let _ = recv opening
   for packet in inbox {
+    if compartments[slot].generation != generation then return 0
     var reply = std.vault.Reply { status = std.vault.Invalid }
     if let decoded = decode std.vault.Request packet then {
       var q = decoded
@@ -417,7 +420,7 @@ fn client slot int, inbox rchan arr byte, out wchan arr byte, opening rchan bool
     }
     if !send out (encode reply) then break
   }
-  compartments[slot].live = false
+  if compartments[slot].generation == generation then compartments[slot].live = false
   0
 }
 
@@ -438,31 +441,58 @@ fn control inbox rchan arr byte, out wchan arr byte, opening rchan bool -> int =
 -- whether an unlock source exists, and carries its port's Channel.
 const GRANT_PORT int = 1
 
-const GRANT_CLIENT int = 2
+const GRANT_ACCOUNT int = 2
 const GRANT_CONTROL int = 3
+const GRANT_END int = 4
+const GRANT_ERASE int = 5
+const GRANT_PROGRAM int = 6
 
 type Grant = rec
   kind int,
-  account int,
+  slot int,
   tx opt wchan arr byte,
   rx opt rchan arr byte,
   label arr 232 byte
 
 fn admit g ref Grant, opening rchan bool = {
-  var slot = -1
+  let account = g.kind == GRANT_ACCOUNT
+  let slot = if account then 0 else g.slot
+  if slot < 0 || slot >= CLIENTS || compartments[slot].live then return
   var n = 0
   while n < 231 && g.label[n] != 0 { n = n + 1 }
-  for i in 0..CLIENTS {
-    if compartments[i].live && same compartments[i].label g.label[0..n] then return
-    if !compartments[i].live && slot < 0 then slot = i
-  }
-  if slot < 0 || n == 0 then return
+  if n == 0 then return
   if let tx = g.tx then if let rx = g.rx then {
-    compartments[slot] = Compartment { live = true, account = g.account != 0 }
+    let generation = compartments[slot].generation + 1
+    compartments[slot] = Compartment { live = true, account = account, generation = generation }
     for i in 0..n { push compartments[slot].label g.label[i] }
     if state == Open then enter compartments[slot]
-    compartments[slot].reader = Some (go client slot rx tx opening)
+    compartments[slot].reader = Some (go client slot generation rx tx opening)
   }
+}
+
+-- Init retires the inactive label before its heap and store can be reused.
+-- The AP compartment uses a different key derivation even if a boot changes roles.
+fn erase g ref Grant -> int = {
+  if state != Open then return -7
+  var c = Compartment { }
+  for b in g.label {
+    if b == 0 then break
+    push c.label b
+  }
+  if c.label.len == 0 then return -1
+  for i in 0..CLIENTS {
+    if compartments[i].live && !compartments[i].account && same compartments[i].label c.label then return -7
+  }
+  enter c
+  var dirty = false
+  for i in 0..ROWS {
+    if kept.rows[i].used && same kept.rows[i].owner c.owner then {
+      kept.rows[i] = Row { }
+      dirty = true
+    }
+  }
+  if dirty then commit kept
+  0
 }
 
 -- Every grant after the first: a client's compartment, or Home's control
@@ -470,7 +500,14 @@ fn admit g ref Grant, opening rchan bool = {
 fn grants boot rchan Grant, waiting rchan bool = {
   for grant in boot {
     var g = grant
-    if g.kind == GRANT_CLIENT then admit g (clone waiting) else if g.kind == GRANT_CONTROL then {
+    if g.kind == GRANT_ACCOUNT || g.kind == GRANT_PROGRAM then admit g (clone waiting) else if g.kind == GRANT_END then {
+      if g.slot >= 0 && g.slot < CLIENTS then {
+        let generation = compartments[g.slot].generation + 1
+        compartments[g.slot] = Compartment { generation = generation }
+      }
+    } else if g.kind == GRANT_ERASE then {
+      if let tx = g.tx then { let _ = send tx (encode (erase g)) }
+    } else if g.kind == GRANT_CONTROL then {
       if let tx = g.tx then if let rx = g.rx then controller = Some (go control rx tx (clone waiting))
     }
   }

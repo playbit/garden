@@ -1,8 +1,8 @@
 -- tests.vaultend: the vault's own code in a cell that ends badly when its
 -- unlock source says so. Init stops no role's cell for the gateway, so
 -- the end of the vault's cell has to come from inside it. A record of
--- kind 255 on the vault port is the word. The root is this program's,
--- under its binary's label, on every boot of the test that names it.
+-- kind 255 on the vault port is the word. The fixture uses the instance's
+-- recorded vault data label, just as the ordinary vault does.
 --   python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"
 -- run: vaultend: ended on its unlock source's word
 

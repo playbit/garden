@@ -2,8 +2,8 @@
 
 The vault keeps what a copy of an instance's disk must not reveal. Its
 cell, the account key's custody and a sign-in through it are built. The
-steps below are what is left: the Mac's Keychain, compartments for other
-cells, a password on hardware and items that sync across an account.
+remaining steps cover the Mac’s Keychain, a password on hardware and
+items that sync across an account. Ordinary program compartments are built.
 Remove this plan with its last step, after moving what is then true into
 the permanent documents.
 [The vault as built](vault.md) · [Accounts milestone](project.md#6-milestones-after-m0)
@@ -13,13 +13,12 @@ the permanent documents.
 ```mermaid
 flowchart LR
     A["Vault cell and the account key · built"] --> B["2 · Mac Keychain"]
-    A --> C["3 · A second cell's compartment"]
+    A --> C["Program compartments · built"]
     A --> D["4 · Password on hardware"]
     C --> E["5 · Account tier and sync"]
 ```
 
-`sv`, init, the kernel and the host stay in the trust set. Step 3 changes
-cell authority. Flag it for review.
+`sv`, init, the kernel and the host stay in the trust set.
 
 ## Owed by what is built
 
@@ -84,19 +83,6 @@ keep their file.
 user or Mac and find the vault locked and Home signed out. A process
 outside the app that runs as the same user cannot read the item without a
 prompt. An updated, notarized Garden.app still unlocks the profile.
-
-## 3. Give a second cell a compartment
-
-A start that asks for `vault`, as one asks for `clipboard`, gives the
-program its compartment Channel, and `std.vault.open` finds it. Bound the
-clients init admits and each compartment's items and bytes. Deleting a
-label's stored data removes its compartment, so no item outlives its app.
-
-**Accept** a fixture cell that stores a data item and a key item and uses
-both after reboot. A second fixture under another label finds neither,
-under the same names. A new build under the first label finds both. A
-compartment at its limit returns Full and keeps what it has. Ending a
-client frees its place for the next.
 
 ## 4. Unlock with a password on hardware
 

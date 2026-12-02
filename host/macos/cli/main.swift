@@ -8,12 +8,13 @@
 //   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<binary>...]
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
-//   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [discard] [ram=<MiB>]
+//   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [vault] [discard] [ram=<MiB>]
 //   garden push [-n <name>] <binary>
-//   garden start [-n <name>] [-w <seconds>] <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]
+//   garden start [-n <name>] [-w <seconds>] <hash-or-name> <label> [client] [clipboard] [vault] [discard] [ram=<MiB>]
 //   garden binaries|collect [-n <name>]
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
+//   garden retire [-n <name>] <data-label>
 //   garden stop [-n <name>] [-w <seconds>] <cell>
 //   garden pause|resume [-n <name>] <cell>
 //   garden build [-n <name>] <app> [<where>]
@@ -60,7 +61,7 @@
 // directory (docs/source.md 6 and 7; source.swift).
 import Foundation
 
-let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|stop|pause|resume|build|run|stage|roots|try|activate|good|src|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|activate|good|src|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -206,14 +207,17 @@ func inputCommand(_ instance: Instance) throws {
 // cell's slot, for it and the cells spawned under it, their RAM, their
 // Memory objects and their capability tables together, where the default
 // is an eighth of the machine (cell/sys.h, struct sys_cell_start).
-func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: Bool, clipboard: Bool, ramMiB: UInt32) {
+func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: Bool, clipboard: Bool, vault: Bool, ramMiB: UInt32) {
     var client = false
     var discard = false
     var clipboard = false
+    var vault = false
     var ramMiB: UInt32 = 0
     for a in words {
         if a == "client" {
             client = true
+        } else if a == "vault" {
+            vault = true
         } else if a == "clipboard" {
             clipboard = true
         } else if a == "discard" {
@@ -222,10 +226,10 @@ func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: B
             guard let n = UInt32(a.dropFirst(4)), ramShareValid(n) else { throw Failure("\(a): \(ramShareRule)") }
             ramMiB = n
         } else {
-            throw Failure("\(a): expected client, clipboard, discard or ram=<MiB>")
+            throw Failure("\(a): expected client, clipboard, vault, discard or ram=<MiB>")
         }
     }
-    return (client, discard, clipboard, ramMiB)
+    return (client, discard, clipboard, vault, ramMiB)
 }
 
 // A started cell, for a client its first frame, and with -w its end if it
@@ -241,25 +245,25 @@ func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Boo
     }
 }
 
-// garden load <binary> [client] [clipboard] [discard] [ram=<MiB>]: a push and a start under
+// garden load <binary> [client] [clipboard] [vault] [discard] [ram=<MiB>]: a push and a start under
 // /garden/<path>: the cell's index and, for a client, its first frame.
 func loadCommand(_ instance: Instance) throws {
-    guard let path = rest.first else { throw Failure("garden load <binary> [client] [clipboard] [discard] [ram=<MiB>]") }
+    guard let path = rest.first else { throw Failure("garden load <binary> [client] [clipboard] [vault] [discard] [ram=<MiB>]") }
     let w = try startWords(rest.dropFirst())
     let c = try connect(instance)
     defer { close(c.fd) }
-    let r = try load(c, binary: path, client: w.client, discard: w.discard, clipboard: w.clipboard, ramMiB: w.ramMiB)
+    let r = try load(c, binary: path, client: w.client, discard: w.discard, clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB)
     say("garden: " + r.line)
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
-// garden start <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]: a cell from the cache.
+// garden start <hash-or-name> <label> [client] [clipboard] [vault] [discard] [ram=<MiB>]: a cell from the cache.
 func startCommand(_ instance: Instance) throws {
-    guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]") }
+    guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [client] [clipboard] [vault] [discard] [ram=<MiB>]") }
     let w = try startWords(rest.dropFirst(2))
     let c = try connect(instance)
     defer { close(c.fd) }
-    let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard, clipboard: w.clipboard, ramMiB: w.ramMiB)
+    let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard, clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB)
     say("garden: " + r.line)
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
@@ -487,6 +491,17 @@ do {
         guard rest.count == 2 else { throw Failure("garden pin <name> <hash>") }
         try withConnection(instance) { c in try pin(c, name: rest[0], hash: rest[1]) }
         say("garden: \(rest[0]) pins \(rest[1])")
+    case "retire":
+        guard rest.count == 1 else { throw Failure("garden retire <data-label>") }
+        let label = Array(rest[0].utf8)
+        guard !label.isEmpty, label.count < BOOT_PATH_MAX, !label.contains(0) else { throw Failure("invalid data label") }
+        try withConnection(instance) { c in
+            try sendRecord(c, AGENT_RETIRE, label)
+            guard let r = try recvDone(c, for: AGENT_RETIRE, timeoutMs: 20000) else { throw Failure("no retirement reply", lost: true) }
+            if r == -38 { throw Failure("retirement pending (-38), unlock the vault and retry") }
+            guard r == 0 else { throw Failure("data retirement refused (\(r))") }
+        }
+        say("garden: retired \(rest[0])")
     case "unpin":
         guard rest.count == 1 else { throw Failure("garden unpin <name>") }
         try withConnection(instance) { c in try unpin(c, name: rest[0]) }

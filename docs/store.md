@@ -392,7 +392,9 @@ It stays on the dying list until the last capability closes or recovery
 runs. The walk also retires its children.
 
 A cell can submit up to 16 distinct WRITE handles of cell-created objects
-for retirement alongside the spaces to publish. Validation precedes changes.
+for retirement alongside the spaces to publish. Booted init can also
+retire existing, unheld label roots it opened with `SYS_SPACE_OPEN_RETIRE`.
+Validation precedes changes.
 A successful commit unlinks their ids and consumes the submitted handles.
 Other open handles keep their mappings until closed. Reclamation can span
 later flushes.
@@ -1325,7 +1327,15 @@ of its key derivations and both AES-256-GCM sealings are
 [the vault's](vault.md#the-stored-root), and are part of this contract.
 A root whose version this vault does not know stays locked until the
 person resets it. The Garden AP client keeps no root: its identity is a
-row here.
+row here. Ordinary programs’ rows use the same layout. Their compartment
+derivation uses the separate domain documented in the vault key table.
+
+Init’s C heap root is zero until the first boot with a vault, then points
+to two consecutive 232-byte NUL-terminated label fields. The first keeps
+the data label of that vault across later boot lines and staged roots.
+The second holds the ordinary label whose retirement is pending, or an
+empty string. Init clears it in the commit that retires the program’s
+heap and default store. See [vault compartments](vault.md#retiring-a-programs-stored-data).
 
 ## A persistent root's object
 
@@ -1800,7 +1810,7 @@ digits: `compositor=`, `gateway=`, `replicator=`, `source=`, `gpu=`,
 hashes are 435 bytes. An AP desktop additionally names `quic=` and
 `gardenap=` together, with `source=` present. The QUIC provider occupies the
 replicator slot and Garden AP takes slot 6. The optional `clipboard=`
-role names the session clipboard service in slot 7. Its offers live in RAM. A root that names `gardenap=` also names `vault=`, the [vault](vault.md), in slot 8, and no other root does. `vault=` came with no new version, and unlike `gpu=` it is required: this init refuses an AP line from before it, one with `gardenap=` and no `vault=`. Such a root still boots with its own init. While it sits in a slot, this init cannot read that slot whole, so the cache's collection deletes nothing and a push into a full cache is refused, until an activation replaces it. Optional `fs=` and `fsclient=` roles take free slots after the fixed roles. A root with `fsclient=` also names `fs=`. A root can omit both.
+role names the session clipboard service in slot 7. Its offers live in RAM. A root that names `gardenap=` also names `vault=`, the [vault](vault.md), in slot 8. Other roots may name the vault for ordinary programs. `vault=` came with no new version, and unlike `gpu=` it is required: this init refuses an AP line from before it, one with `gardenap=` and no `vault=`. Such a root still boots with its own init. While it sits in a slot, this init cannot read that slot whole, so the cache's collection deletes nothing and a push into a full cache is refused, until an activation replaces it. Optional `fs=` and `fsclient=` roles take free slots after the fixed roles. A root with `fsclient=` also names `fs=`. A root can omit both.
 A root may use either the AP profile port or the replicator peer port. Earlier roots keep their slot
 numbers and hashes. The binaries the line names live in the binary cache, above, whose
 collection keeps every hash a slot names, and deletes nothing when it

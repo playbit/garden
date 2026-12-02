@@ -1909,8 +1909,13 @@ static int64_t commit_handles(
         if (flags & SYS_SPACE_DELETING)
             return SYS_E_INVALID;
         if (deleting) {
-            if (!(flags & SYS_SPACE_DELETABLE))
-                return SYS_E_INVALID;
+            if (!(flags & SYS_SPACE_DELETABLE)) {
+                const struct object* o = object_at(cap->object);
+                if (c != sv_init_cell || !o->retiring_root || cap->rights != SYS_RIGHT_WRITE)
+                    return SYS_E_INVALID;
+                if (o->holds != 1)
+                    return SYS_E_BUSY;
+            }
             tx->consume[tx->deletes++] = cap;
         } else {
             tx->count++;
@@ -2690,7 +2695,8 @@ static int64_t label_space(struct cell* init, const char* name, int kind) {
 /* Only the booted init selects ownerless records by label. Check the full
  * index before creation: anonymous forks and pending roots occupy ids. */
 static int64_t open_root(struct cell* c, const struct sys_slot* s) {
-    if (c != sv_init_cell || (s->d != SYS_SPACE_OPEN_HEAP && s->d != SYS_SPACE_OPEN_DEFAULT_STORE)
+    uint64_t kind = s->d & ~(uint64_t)SYS_SPACE_OPEN_RETIRE;
+    if (c != sv_init_cell || (kind != SYS_SPACE_OPEN_HEAP && kind != SYS_SPACE_OPEN_DEFAULT_STORE)
         || !s->c || s->c >= SYS_BOOT_PATH_MAX)
         return SYS_E_INVALID;
     struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
@@ -2706,7 +2712,22 @@ static int64_t open_root(struct cell* c, const struct sys_slot* s) {
         if (!name[i])
             return SYS_E_INVALID;
     name[s->c] = 0;
-    int64_t space = label_space(c, name, (int)s->d);
+    if (s->d & SYS_SPACE_OPEN_RETIRE) {
+        uint64_t id[2];
+        boot_space_id(name, (int)kind, id);
+        int64_t space = store_space_find(id);
+        if (space < 0 || boot_space_is(id) || store_space_owner((uint32_t)space) != STORE_NO_OWNER
+            || (space_flags((uint32_t)space) & (SYS_SPACE_NEW | SYS_SPACE_PRIVATE)))
+            return SYS_E_INVALID;
+        if (object_find_space((uint32_t)space) >= 0)
+            return SYS_E_BUSY;
+        int64_t h = new_handle(c, (uint32_t)space, SYS_RIGHT_WRITE, 0);
+        if (h >= 0)
+            object_at(cap_lookup(&c->caps, (uint64_t)h, SYS_OBJ_SPACE)->object)->retiring_root =
+                true;
+        return h;
+    }
+    int64_t space = label_space(c, name, (int)kind);
     if (space < 0)
         return space;
     int64_t h = new_handle(c, (uint32_t)space, root_rights, 0);

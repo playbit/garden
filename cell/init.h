@@ -58,7 +58,8 @@ struct init_home_control {
 _Static_assert(
     sizeof(struct init_home_control) == sizeof(struct sys_boot_message), "Home boot record");
 
-#define INIT_START_CLIPBOARD 8 /* init-only: give the cell a session clipboard port at boot */
+#define INIT_START_VAULT     16 /* init-only: a private port for the program data label */
+#define INIT_START_CLIPBOARD 8  /* init-only: give the cell a session clipboard port at boot */
 
 #define INIT_START 1    /* CELL_START of the cached binary hash under name, a client of */
                         /* the compositor with SYS_CELL_CLIENT, a development start with */
@@ -115,11 +116,14 @@ _Static_assert(
  * incarnation. */
 #define INIT_PAUSE  13
 #define INIT_RESUME 14
+/* Erase the inactive data label and its ordinary vault compartment. */
+#define INIT_RETIRE 15
 
 /* ROOTS: the run was booted from no slot, a line of binaries. */
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
 /* Results of init's own, outside sv's (-1 to -8) and the store's (-65 to -71). */
+#define INIT_E_RETIRING (-38) /* retirement recorded; this label waits for completion */
 #define INIT_E_COMPILER (-36) /* no trusted source and SDK pair on this boot */
 #define INIT_E_BUILD    (-37) /* the checked build failed; diagnostic in the console */
 #define INIT_E_ASSETS   (-35) /* START: required executable resources could not be verified */
@@ -143,15 +147,15 @@ _Static_assert(
 #define INIT_PIN_NAME_MAX 240
 
 struct init_request {
-    uint32_t kind;        /* INIT_* */
-    uint32_t flags;       /* START: SYS_CELL_CLIENT, SYS_CELL_DISCARD, INIT_START_CLIPBOARD or 0 */
-    uint64_t cell;        /* STOP, PAUSE, RESUME: the cell's index */
-    uint64_t incarnation; /* STOP, PAUSE, RESUME: the one the cell must be, as */
-                          /* the inspector said it, or 0 for any (cell/sys.h, */
-                          /* CELL_STOP) */
-    uint64_t size;        /* PUSH: the binary's bytes; START: its slot's share */
-                          /* of RAM in bytes, 0 for the default (cell/sys.h, */
-                          /* struct sys_cell_start) */
+    uint32_t kind;  /* INIT_* */
+    uint32_t flags; /* START: SYS_CELL_CLIENT, SYS_CELL_DISCARD and/or init's service grants */
+    uint64_t cell;  /* STOP, PAUSE, RESUME: the cell's index */
+    uint64_t incarnation;            /* STOP, PAUSE, RESUME: the one the cell must be, as */
+                                     /* the inspector said it, or 0 for any (cell/sys.h, */
+                                     /* CELL_STOP) */
+    uint64_t size;                   /* PUSH: the binary's bytes; START: its slot's share */
+                                     /* of RAM in bytes, 0 for the default (cell/sys.h, */
+                                     /* struct sys_cell_start) */
     uint8_t hash[SHA256_SIZE];       /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
     uint8_t init_hash[SHA256_SIZE];  /* STAGE: init's binary's */
     char    name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */

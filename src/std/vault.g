@@ -127,6 +127,15 @@ fn link out wchan arr byte, inbox rchan arr byte -> Link = {
   Link { out, inbox, give, take }
 }
 
+-- The compartment init granted this program. For a graphical start,
+-- std.start also holds the scene ends for std.ui.windowon.
+fn open -> opt Link = {
+  start.read ()
+  let grants = ref start.grants
+  if let port = grants.compartment then return Some (link (clone port.out) (clone port.inbox))
+  None
+}
+
 fn share v ref Link -> Link = Link { clone v.out, clone v.inbox, clone v.give, clone v.take }
 
 -- A request out under the token, and its serial, or 0 with the token

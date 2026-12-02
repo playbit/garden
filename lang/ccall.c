@@ -712,6 +712,10 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xsys(em, bi->name, n, out);
         return;
     }
+    if (!strcmp(bi->name, "std.start.hasgrants")) {
+        temp_init(em, TY_BOOL, "g_boot->entry == 0 && g_boot->boot_rights == SYS_RIGHT_RECV", out);
+        return;
+    }
     if (strcmp(bi->name, "cpuTicks") == 0 || strcmp(bi->name, "cpuHz") == 0) {
         temp_init(
             em,

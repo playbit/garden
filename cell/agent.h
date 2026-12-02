@@ -144,6 +144,9 @@ struct agent_header {
 #define AGENT_RESUME 31 /* the same: INIT_RESUME of it, DONE the same, 1 when it was not */
                         /* paused */
 
+/* Operator port only. The payload is an inactive data label, 1..SYS_BOOT_PATH_MAX-1 bytes. */
+#define AGENT_RETIRE 32
+
 /* The cell a STOP, a PAUSE or a RESUME acts on as a record showed it: its
  * index and its incarnation, the CELL's (struct sys_inspect_cell), so that
  * a cell that started in the slot since is refused, SYS_E_INVALID. The
@@ -271,12 +274,12 @@ struct agent_rows {
 
 struct agent_start {
     uint8_t  hash[32];
-    uint32_t flags;   /* SYS_CELL_CLIENT, SYS_CELL_DISCARD, INIT_START_CLIPBOARD or 0 */
-    uint32_t ram_mib; /* its slot's share of memory in MiB, for the cell and */
-                      /* the cells spawned under it, their RAM, their Memory */
-                      /* objects and their capability tables; 0 for the */
-                      /* default, an eighth of the machine (cell/sys.h, */
-                      /* struct sys_cell_start) */
+    uint32_t flags;                /* cell and service flags accepted by INIT_START */
+    uint32_t ram_mib;              /* its slot's share of memory in MiB, for the cell and */
+                                   /* the cells spawned under it, their RAM, their Memory */
+                                   /* objects and their capability tables; 0 for the */
+                                   /* default, an eighth of the machine (cell/sys.h, */
+                                   /* struct sys_cell_start) */
     char label[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's and default store's */
                                    /* too; NUL-terminated, no '#' */
 };

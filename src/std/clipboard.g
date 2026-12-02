@@ -82,12 +82,8 @@ fn paste port ref Link, id u32, gesture u32 -> bool = emit port Head { op = IMPO
 type Client = rec clipboard Link, sceneout opt wchan scene.Msg, scenein opt rchan scene.Msg
 
 fn open -> opt Client = {
-  let _, boot = endpoint gateway.Boot
-  var scenegrant = try recv boot
-  var grant = try recv boot
-  if scenegrant.kind != u32 sys.BootClient || grant.kind != u32 sys.BootClient || grant.flags != 0x80000000 then return None
-  if let out = grant.gpusend then if let inbox = grant.gpurecv then {
-    return Some Client { clipboard = Link { out = out, inbox = inbox }, sceneout = scenegrant.send, scenein = scenegrant.recv }
-  }
+  start.read ()
+  let grants = ref start.grants
+  if let port = grants.clip then return Some Client { clipboard = port, sceneout = grants.sceneout, scenein = grants.scenein }
   None
 }
