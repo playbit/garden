@@ -2455,10 +2455,11 @@ static int cache_keyed(const uint8_t hash[SHA256_SIZE]) {
     if (t < 0) {
         return 0;
     }
-    const uint8_t* value;
-    int64_t        n = kv_get(s, t, key, BINARY_KEY, &value);
+    struct kv_cursor c;
+    int64_t          r = kv_seek(s, t, &c, key, sizeof key);
+    int              found = !r && c.key_len >= sizeof key && !memcmp(c.key, key, sizeof key);
     (void)kv_end_read(s, t);
-    return n >= 0;
+    return found || (r < 0 && r != KV_E_NOTFOUND);
 }
 
 /* PUSH: the bytes in the gateway's object copied out of its reach, hashed

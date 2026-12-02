@@ -103,6 +103,10 @@ static int64_t mark_compiled(struct kv* s, int64_t t) {
     for (uint64_t entries = 0; !r && c.key[0] == prefix; entries++) {
         if (entries == ENTRIES_MAX)
             return SYS_E_FULL;
+        /* Without the authenticated edges even v1 children may be live.
+         * Refuse before the sweep writes anything. A v1-only store still collects. */
+        if (c.key_len == COMPILED_KEY && !build_jobs)
+            return INIT_E_COMPILER;
         struct build_metadata m;
         if (c.key_len == COMPILED_KEY && authenticated(c.key, c.value, c.value_len, &m)
             && (((rooted(c.key + 1) || catalog_names(c.key + 1))

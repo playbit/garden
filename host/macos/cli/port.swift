@@ -1442,6 +1442,7 @@ func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
     if result == SYS_E_INVALID {
         throw Failure("the collection was refused (-1), and nothing was deleted: a slot of the boot space holds a root this init cannot read, another version's or one whose line has a word it does not know, and it cannot tell which binaries that root names")
     }
+    if result == -36 { throw Failure("collection needs the trusted compiler grant to authenticate cached dependencies") }
     if result < 0 { throw Failure("the collection was refused: \(result)") }
     return (result, (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }

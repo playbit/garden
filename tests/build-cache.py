@@ -28,9 +28,9 @@ def main(measure):
         link.symlink_to(disk)
         env = dict(os.environ, GARDEN_PROFILE=str(profile))
 
-        def garden(op, *args, ok=True):
+        def garden(op, *args, ok=True, stdin=None):
             r = subprocess.run([BUILD / "garden", op, "-n", name, *args], cwd=ROOT,
-                               env=env, capture_output=True, text=True, timeout=240)
+                               env=env, input=stdin, capture_output=True, text=True, timeout=240)
             out = (r.stdout + r.stderr).strip()
             assert (r.returncode == 0) == ok, (op, args, r.returncode, out)
             return out
@@ -39,8 +39,8 @@ def main(measure):
             garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1",
                    *options, "_build/apps/gateway.bin", "_build/apps/source.bin")
 
-        def code(program):
-            return re.findall(HEX, garden("src", "hash", "main", program))[1]
+        def code(program, where="main"):
+            return re.findall(HEX, garden("src", "hash", where, program))[1]
 
         def start(p, label):
             out = garden("start", "-w", "100", p, label)
@@ -74,7 +74,7 @@ def main(measure):
                 assert sdk.read_bytes() == a.read_bytes()
                 print("C bytes", len(c), flush=True)
                 print("mirror text bytes", sum(p.stat().st_size for p in export.rglob("*")
-                                               if p.suffix in (".g", ".binary")), flush=True)
+                                               if p.suffix == ".g"), flush=True)
 
         try:
             tree = profile / "src"
@@ -108,6 +108,30 @@ def main(measure):
             assert "progspawn: committed 41" in console.read_text(errors="replace")
             assert child in garden("binaries")
             garden("pin", "g2-parent", parent)
+            # Keep only the installed source root. Neither the parent nor the
+            # child is in a ref, commit or live edit session after abort.
+            garden("src", "open", "main", "offline")
+            garden("src", "put", "offline", "g2child", stdin=(
+                'fn main = {\n  let out, _ = endpoint int\n  try send out 59\n}\n'))
+            garden("src", "put", "offline", "g2parent", stdin=(
+                'fn stamp -> MonoTime = monotime ()\n'
+                'fn main = {\n  let w, r = channel int\n  let begin = monotime ()\n'
+                '  let clock = go stamp\n  let _ = try spawn (prog g2child.main) w\n'
+                '  let end = monotime ()\n  let tick = try await clock\n'
+                '  assert tick - begin < (end - begin) / 2\n  assert try recv r == 59\n'
+                '  print "installed child and concurrent sibling ran\\n"\n}\n'))
+            root, offline = re.findall(HEX, garden("src", "hash", "offline", "g2parent.main"))
+            assert "installed locally" in garden("src", "add", root)
+            garden("src", "abort", "offline")
+            start(offline, "installed-parent")
+            assert "installed child and concurrent sibling ran" in console.read_text(errors="replace")
+            # A type error in an independent function is a valid edit state.
+            garden("src", "open", "unfinished", "draft")
+            garden("src", "put", "draft", "working", stdin='fn main = print "draft works\\n"\n')
+            draft = code("working.main", "draft")
+            garden("src", "put", "draft", "broken", stdin='fn broken -> bool = 1234\n')
+            start(draft, "valid-draft")
+            garden("src", "abort", "draft")
             if measure:
                 bench()
             garden("halt")
@@ -152,7 +176,13 @@ def main(measure):
             assert new in refusal and "compiler unavailable" in refusal, refusal
             print(refusal, flush=True)
             start(b, "byte-hash-without-compiler")
+            assert "authenticate" in garden("collect", ok=False)
             garden("halt")
+            boot()
+            start(hello, "after-offline-collection")
+            assert child in garden("binaries")
+            garden("halt")
+            assert port_bytes() == (120, 1)
         finally:
             garden_halt = [BUILD / "garden", "halt", "-n", name]
             subprocess.run(garden_halt, cwd=ROOT, env=env, capture_output=True, timeout=30)

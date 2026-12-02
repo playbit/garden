@@ -8,7 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| `tests/hello`, one synchronous NOP / batched NOP | 35.925 µs / 42 ns in one boot. Previous three-boot median 26.520 µs / 36 ns. | [Dec 2, G2](g2-init-cache.md#guest-hello) · [Dec 1, store record growth](store-record-growth.md) |
+| `tests/hello`, one synchronous NOP / batched NOP | 38.428 µs / 45 ns in one boot. Previous three-boot median 26.520 µs / 36 ns. | [Dec 2, G2](g2-init-cache.md#guest-hello) · [Dec 1, store record growth](store-record-growth.md) |
 | Same benchmark, larger reference series | 22.044 µs / 26 ns, medians across 82 boots (21.503–23.367 µs / 25–30 ns). | [Nov 27, huge pages off](huge-pages-off.md#testshello) |
 | Browser synchronous / batched NOP | 9.78 µs / 122.5 ns, medians of 16 runs, measured by the host clock in headless Chromium 149. | [Nov 29, unkernel](unkernel-df6d726.md) |
 | Two-cell request/reply, one doorbell per side | 50.28 µs median (48.46–52.32), six boots, 10 GiB guest. | [Nov 20, EL0](el0-cells.md) |
@@ -22,7 +22,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Window cadence, 120 Hz Studio Display XDR | 227 and 254 missed ticks per 1,200 frames at 2560 × 1600. Allowance is four. Input record to present averaged 1.60 ms in the input benchmark, with an estimated 16.4 ms to glass. | [Nov 25, cadence and input](linear-p3.md) |
 | Repeat foreground boot to Home's first Dawn present | Checkout under compiler load 492 ms (474–545 ms). Earlier packaged median 252 ms (242–260 ms). | [Nov 30, deferred DHCP](deferred-dhcp.md) · [Nov 21, Home startup](home-first-frame.md#the-runner-change) |
 | `sv` start through a QUIC caller's connection, one echo and its exit | 42 to 60 ms in ten boots, where it took 1,015 to 1,019 ms, with the DHCP lease some 30 to 45 ms in. 13 to 15 ms in eight when another VM keeps the Mac's DHCP server running. | [Dec 1, the provider waits for a route](udp-route.md) |
-| One-app builds, Hello / Clicker | Development SDK: 335.1 / 441.5 ms direct, 538.3 / 635.1 ms via the source cell. Packaged: 208.0 / 435.7 ms direct, 336.1 / 569.0 ms via the cell. Medians of five. | [Dec 2, init cache and development SDK](g2-init-cache.md) · [Nov 27, packaged SDK](g2-build-workspace.md) |
+| One-app builds, Hello / Clicker | Development SDK: 299.7 / 397.9 ms direct, 492.3 / 592.5 ms via the source cell. Packaged: 208.0 / 435.7 ms direct, 336.1 / 569.0 ms via the cell. Medians of five. | [Dec 2, init cache and development SDK](g2-init-cache.md) · [Nov 27, packaged SDK](g2-build-workspace.md) |
 
 For a subsystem change, go directly to the relevant series.
 

@@ -1134,7 +1134,9 @@ The pin survives. A tag mismatch takes the build-on-miss path.
 Collection starts from pins, boot slots, running and waiting cells, and the
 request being served. Published runtime targets stay live for their catalog's
 lifetime. Code edges carry their parent's T through the traversal. Init
-refuses a traversal over 4,096 distinct reachable keys before sweeping.
+refuses a traversal over 4,096 distinct reachable keys before sweeping. A boot
+without the trusted grant also refuses the sweep when compiled rows exist,
+since it cannot authenticate their edges to other compiled or pushed binaries.
 
 The cache is capped at 32 blocks in use of the store, about 64 MiB. The
 cap refuses the writes that add, a push and a pin: at the cap init

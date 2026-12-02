@@ -985,7 +985,7 @@ sequenceDiagram
   programs it starts; what is not reached is deleted and the store
   compacted (`kv_compact`). Init collects when asked and when a write
   finds the store at its cap; the hashes the boot space's slots name
-  are roots too. The cap, 64 MiB, well
+  are roots too. On a boot without a trusted compiler grant, collection refuses before deleting anything if it encounters compiled rows whose edges it cannot authenticate. The cap, 64 MiB, well
   under the store's 512 MiB since a store is mapped whole, bounds every
   write init makes, a pin as much as a push: a store that fills to its
   last block cannot be compacted again.

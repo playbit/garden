@@ -13,12 +13,15 @@ compiler snapshot preparation and cell execution are outside these times.
 
 | Request | Elapsed |
 |---|---:|
-| Hello, cold build and start | 3,368.196 ms |
-| Hello, same instance | 0.796 ms |
-| Hello, authenticated fill after reboot | 1.823 ms |
-| Small program, first revision | 643.983 ms |
-| Small program, new code hash after edit | 670.574 ms |
-| Hello, rebuild after rejecting and deleting damaged executable | 2,458.317 ms |
+| Hello, cold build and start | 3,425.941 ms |
+| Hello, same instance | 0.654 ms |
+| Hello, authenticated fill after reboot | 1.535 ms |
+| Small program, first revision | 614.192 ms |
+| Small program, new code hash after edit | 615.662 ms |
+| Hello, rebuild after rejecting and deleting damaged executable | 2,353.201 ms |
+
+A compiler-disabled collection refused before sweeping. The next trusted boot
+started the pinned Hello in 1.877 ms and retained the parent's checked child.
 
 The persistent-hit boot transferred 120 bytes from the host and one
 acknowledgement byte from init over the build port. There was no BUILD record.
@@ -33,8 +36,8 @@ the same compiler and named root as the port.
 
 | Program | C to host (bytes) | Flat binary to cell (bytes) | Source build (ms) | Local SDK build (ms) |
 |---|---:|---:|---:|---:|
-| Hello | 104,500 | 46,836 | 538.32 (524.77–551.14) | 335.10 (331.67–340.55) |
-| Clicker | 221,629 | 75,860 | 635.13 (628.89–649.86) | 441.50 (433.67–459.18) |
+| Hello | 106,236 | 47,284 | 492.27 (491.66–494.42) | 299.71 (297.43–301.48) |
+| Clicker | 223,365 | 76,196 | 592.47 (590.27–593.65) | 397.87 (396.09–399.67) |
 
 GBD1 adds a 16-byte request header and 48 bytes of reply header and digest.
 The explicit source-build command also returns the flat bytes to the CLI.
@@ -43,7 +46,7 @@ command reads local source and transfers zero bytes across the VM boundary.
 
 The ref-qualified SDK command also built each program once. It exported
 1,667,260 bytes of source and C digest files across 370 files per command,
-excluding protocol framing. Hello took 589 ms and Clicker took 688 ms as
+excluding protocol framing. Hello took 529 ms and Clicker took 628 ms as
 reported by the SDK command, including export. Their binaries matched the
 port outputs. A subsequent push would transfer the flat binary back to init.
 
@@ -52,8 +55,7 @@ Run `python3 tests/build-cache.py --measure` after `gmake`.
 ## Guest Hello
 
 One incognito boot each of `./run.sh incognito=1 _build/tests/hello.bin`
-on the base and after the G2 acceptance VM shut down. The million synchronous
-NOPs averaged 27,942 ns before and 35,925 ns after. The million batched NOPs
-averaged 55 ns and 42 ns. Both cells exited zero. A separate after run that
-overlapped the acceptance VM measured 50,478 ns and 60 ns. These single-boot
-samples do not isolate the effect of the change.
+on the base and revised head, with the acceptance VM stopped. The million
+synchronous NOPs averaged 27,942 ns before and 38,428 ns after. The
+million batched NOPs averaged 55 ns and 45 ns. Both cells exited zero.
+These single-boot samples do not isolate the effect of the change.
