@@ -15,24 +15,20 @@ private struct DeviceSecretError: Error {
 // The signed app ID selects the private group. The profile directory's
 // persistent identity selects its item, including after a rename. A VM
 // started from another directory must never receive this profile's secret.
-private func deviceSecret() throws(DeviceSecretError) -> Data {
+private func deviceSecret(account: String?) throws(DeviceSecretError) -> Data {
+    guard let account else { throw DeviceSecretError(status: errSecIO) }
     guard let task = SecTaskCreateFromSelf(nil),
           let group = SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString,
                                                      nil) as? String else {
         throw DeviceSecretError(status: errSecMissingEntitlement)
     }
-    let directory = URL(fileURLWithPath: profileDirectory(), isDirectory: true).resolvingSymlinksInPath()
-    guard let ids = try? directory.resourceValues(forKeys: [.fileIdentifierKey, .volumeUUIDStringKey,
-                                                             .volumeSupportsPersistentIDsKey]),
-          ids.volumeSupportsPersistentIDs == true, let volume = ids.volumeUUIDString,
-          let inode = ids.fileIdentifier else { throw DeviceSecretError(status: errSecIO) }
     let context = LAContext()
     context.interactionNotAllowed = true
     let item: [CFString: Any] = [
         kSecClass: kSecClassGenericPassword,
         kSecAttrAccessGroup: group,
         kSecAttrService: "playbit.garden.vault",
-        kSecAttrAccount: "\(volume)/\(inode)",
+        kSecAttrAccount: account,
         kSecUseDataProtectionKeychain: true,
         kSecAttrSynchronizable: false,
         kSecUseAuthenticationContext: context,
@@ -68,10 +64,10 @@ private let resolverQueue = DispatchQueue(label: "Garden relay DNS")
 // repeats and the secret (src/sys/vault.g, host). With no secret the
 // record has none either, which tells the vault to stay locked: a vault
 // that hears nothing holds every request, and Home would never open.
-func startVaultUnlock(_ output: FileHandle) {
+func startVaultUnlock(_ output: FileHandle, account: String?) {
     accountQueue.async {
         do throws(DeviceSecretError) {
-            let secret = try deviceSecret()
+            let secret = try deviceSecret(account: account)
             try? output.write(contentsOf: Data([0, 37, 1, 0, 0, 0, 0]) + secret)
         } catch {
             let status = error.status
