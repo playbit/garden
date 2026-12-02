@@ -1550,7 +1550,7 @@ the leading `@`.
 | `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |
 | `lang apps src` | Scan and fold app constants in the directory and print the app listing. |
 | `lang cursor` | Answer [cursor](#the-cursor) requests on stdin, one line each on stdout. |
-| `lang cursor src [every]` | Cut every definition of the tree at each token's end and middle and each line's end, or at every byte, and print how many cuts were judged wrong. Status 1 when any was. |
+| `lang cursor src` | Cut every definition of the tree at each token's end and middle and each line's end, and print how many cuts were judged wrong. Status 1 when any was. |
 
 A **head** is one line. Omit function bodies and global initializers. Keep
 types and constant values complete. In `show` and `find`, qualify the head’s
@@ -1606,19 +1606,25 @@ tree:
 | `complete` | The text parses as it stands. |
 | `viable` | It does not parse yet, and some continuation of it may. |
 | `final` and the first error | No continuation parses. |
-| `refused` | The text does not fit a unit. |
+| `refused` | The text does not fit a unit. The process reads past it and goes on. |
 
-A request is a line with the text's length in bytes, then the text's bytes.
-The process answers until stdin ends, so a decoder can ask once per token.
+A request is a line with the text's length in bytes and a newline, then the
+text's bytes. The process answers until stdin ends, so a decoder can ask
+once per token. A line that is not a length and a newline ends the process
+with status 2.
 
-- **The edge** is the first token a continuation can change. A word, a
-  number, an unfinished string or literal, `_`, or an operator that begins
-  a longer one (`-` of `->`) can still grow when it touches the text's end.
-  Then it is the edge, or the number before it is (`12in` can become
-  `12inch`). Otherwise the edge is the semicolon that the end of input
-  supplied after the last token (`if c` can go on `then`), or the end of
-  the text. A newline the text wrote supplies a semicolon that stays
-  (lang.md 2, "Semicolons").
+- **The edge** is the first token a continuation can change.
+  - **A token that can grow:** a word, a number, an operator that begins a
+    longer one (`-` of `->`), or what the lexer could not finish but more
+    text can: a string, a number (`0x`), a quoted word (`` `use` ``) or a
+    full name's `@`. When such a token touches the text's end it is the
+    edge, or the number or quote it runs on from is (`12in` can become
+    `12inch`).
+  - **Otherwise:** the semicolon that the end of input supplied after the
+    last token (`if c` can go on `then`), or the end of the text.
+  - **Never:** `_`, or a character that begins no token, which more text
+    cannot change. A newline the text wrote supplies a semicolon that stays
+    (lang.md 2, "Semicolons").
 - **Final or viable:** the parser notes when it reads the edge or anything
   after it. The first error is final when it is reported before that,
   since every token it rests on stays as it is. An error after that can
@@ -1627,8 +1633,8 @@ The process answers until stdin ends, so a decoder can ask once per token.
 - **The sweep:** `lang cursor src` checks that rule against the tree. No cut
   of a definition may be final, and each whole definition must be
   complete. `lang/test.sh` runs it at token ends, token middles and line
-  ends. `every` cuts at every byte. On `src/` that is 1.3 million cuts and
-  about 9 seconds on an M5 Max.
+  ends: on `src/` about 550,000 cuts, in under 4 seconds at -O2 on an M5
+  Max.
 
 ### The two hashes
 

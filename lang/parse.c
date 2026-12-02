@@ -2129,17 +2129,19 @@ uint32_t parse(struct unit* u) {
 /* ---- the cursor ------------------------------------------------------- */
 
 /* Whether a token at the text's end can become another as the text goes
- * on: a word, a number, what the lexer could not finish, "_" ("_x"), and
- * an operator that begins a longer one ("-" of "->", "=" of "==" and
- * "=>"). A bracket, a comma or a closed string is final as it stands. */
-static int cursor_grows(uint8_t k) {
-    switch (k) {
+ * on: a word, a number, an operator that begins a longer one ("-" of "->",
+ * "=" of "==" and "=>"), and what the lexer could not finish but more text
+ * can: a string, a number ("0x"), a quoted word ("`use`") or a full name's
+ * "@". A bracket, a comma, "_", a closed string or a character that begins
+ * no token is final as it stands. */
+static int cursor_grows(const struct unit* u, const struct tok* t) {
+    char c = u->src[t->off];
+    switch (t->kind) {
+        case T_ERROR: return c == '"' || c == '`' || c == '@' || (c >= '0' && c <= '9');
         case T_LOWER:
         case T_UPPER:
         case T_INT:
         case T_DEC:
-        case T_ERROR:
-        case T_BLANK:
         case T_DOT:
         case T_EQ:
         case T_MINUS:
@@ -2148,13 +2150,14 @@ static int cursor_grows(uint8_t k) {
         case T_GT:
         case T_AMP:
         case T_BAR:   return 1;
-        default:      return k >= T_KW_FIRST && k < T_KW_END;
+        default:      return t->kind >= T_KW_FIRST && t->kind < T_KW_END;
     }
 }
 
 /* The first token of file f that a continuation of its text can change:
- * the last token when it touches the text's end and can grow, or the
- * number it runs on from ("12in" may become "12inch"); else the ";" the
+ * the last token when it touches the text's end and can grow, or what it
+ * runs on from and more text can join it to, a number ("12in" may become
+ * "12inch") or a quote ("`us" may become "`use`"); else the ";" the
  * end of input supplied after it ("if c" may go on "then"); else T_EOF. A
  * ";" of a newline and a comment the text wrote stay what they are. */
 static uint32_t cursor_edge_of(const struct unit* u, const struct file* f) {
@@ -2181,12 +2184,18 @@ static uint32_t cursor_edge_of(const struct unit* u, const struct file* f) {
         e--;
         t = &u->toks[e];
     }
-    if (t->off + t->len != end || !cursor_grows(t->kind)) {
+    if (t->off + t->len != end || !cursor_grows(u, t)) {
         return otherwise;
     }
-    const struct tok* n = &u->toks[e - (e > first)];
-    if (e > first && (n->kind == T_INT || n->kind == T_DEC) && n->off + n->len == t->off) {
-        return e - 1;
+    /* Bound: a quote and a number before the word at most. */
+    for (uint32_t i = 0; i < 2 && e > first; i++) {
+        const struct tok* n = &u->toks[e - 1];
+        int               joins =
+            n->kind == T_INT || n->kind == T_DEC || (n->kind == T_ERROR && u->src[n->off] == '`');
+        if (!joins || n->off + n->len != u->toks[e].off) {
+            break;
+        }
+        e--;
     }
     return e;
 }

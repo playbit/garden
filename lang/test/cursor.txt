@@ -25,3 +25,10 @@ final	fn f = {\n  if c then x = 1\n  else x = 2
 final	fn f = {\n  )
 # Complete: definitions that parse as they stand.
 complete	fn f x int -> int = {\n  x * 2\n}
+# A quoted word still being written is viable, and so is a hex number.
+viable	fn f = {\n  let x = `u
+viable	fn f = {\n  let x = `use
+viable	fn f = {\n  let x = 0x
+# "_" and a character that begins no token stay what they are.
+final	fn _
+final	fn f = {\n  let x = $
