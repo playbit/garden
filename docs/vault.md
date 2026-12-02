@@ -16,7 +16,7 @@ store do no cryptography. What comes next is in the
 | `sv` | Every cell's memory. It copies the vault port's bytes and parses none. | A decision about items |
 | Init | Which cell gets which compartment | Keys |
 | Home | The control Channel, and an account key while the person types it | Items, the instance key |
-| `sys.vault` | The instance key, compartment keys and the secrets of key items | A network Channel, the System, an access list |
+| `sys.vault` | The instance key, compartment keys, the secrets of key items, and the device secret it was given, kept for a reset | A network Channel, the System, an access list |
 | `sys.ap` | Its compartment Channel and its identity | The account key, the signing seed, the instance key |
 
 ```mermaid
@@ -223,20 +223,24 @@ left unread.
 
 | Record | Kind | Body |
 | --- | --- | --- |
-| Device secret | 1 | 32 bytes |
+| Device secret | 1 | 32 bytes, or none when the host has no secret |
 | Deposit, a headless enrollment's account key | 2 | The name's length, the name and the secret |
 
 The first device secret a new root sees makes the instance key. Later, a
 secret that opens no slot leaves the vault locked and stays held, and a
-further secret may still open it. Requests wait until the unlock source
-has spoken once. With no unlock source the vault is locked from the start.
+further secret may still open it. On an open vault a device secret is
+answered Ok when it is the one that opened the vault and Locked when it
+is another, and changes nothing. Requests wait until the unlock source
+has spoken once. A record with no secret is the host saying it has none:
+the vault stays locked and answers. With no unlock source the vault is
+locked from the start.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Waiting: an unlock port
     [*] --> Locked: no unlock port
     Waiting --> Open: a secret opens a slot, or the root is new
-    Waiting --> Locked: the secret opens no slot
+    Waiting --> Locked: the secret opens no slot, or the host has none
     Locked --> Open: the right secret, or a reset
     Open --> Open: a reset
 ```
@@ -244,7 +248,7 @@ stateDiagram-v2
 Garden.app writes its profile's device secret when the VM is made. For a
 named development instance, `profile.mjs` writes it to `<name>.vault`,
 waits for the answer and then tells the AP client where the relay is on
-`<name>.account`. It exits 2 when the vault stayed locked.
+`<name>.account`. It exits 2 when its secret does not open the vault.
 [Runner](../host/macos/account.swift) · [Profile tool](../host/macos/profile.mjs) ·
 [Port](../sv/port.h)
 
@@ -262,11 +266,12 @@ QUIC ticket scope.
 | `signing-key.1`, `signing-key.2` | Key, to sign | The seed: HKDF with salt `app.playbit.account-key.v1` and info `app.playbit.account.signing.v1` |
 | `identity` | Data | `01`, the slot in use, the 16-byte account ID, then the display label and the email, each after its length as one byte |
 
-An attempt uses the slot the credential in use does not. Confirming a
-sign-in is one `put` of `identity`, which names the new slot. The AP
-client then forgets the pair it replaced. At each start, and when a new
-Home takes over, it reads `identity` again and forgets every pair it does
-not name. Cancel, a refused proof and an unreachable relay forget the
+An attempt uses the slot the credential in use does not, and claims it
+until it ends. Confirming a sign-in is one `put` of `identity`, which
+names the new slot. The AP client then forgets the pair it replaced. At
+each start, and when a new Home takes over, it reads `identity` again and
+forgets every pair that `identity` does not name and no attempt has
+claimed. Cancel, a refused proof and an unreachable relay forget the
 attempt's pair, the account key first.
 
 ```mermaid

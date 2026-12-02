@@ -66,7 +66,7 @@ Mac and that only the app's signing identity reads. Nothing imports an
 existing `~/.garden/account.unlock`. A profile made before this step opens
 locked, and a reset from Home starts a new vault. Development instances
 keep their file.
-[Runner's unlock key](../host/macos/account.swift) · [Runner](vzrun.md)
+[Runner's device secret](../host/macos/account.swift) · [Runner](vzrun.md)
 
 **Accept** a fresh profile with no unlock file. Copy `~/.garden` to another
 user or Mac and find the vault locked and Home signed out. A process
