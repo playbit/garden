@@ -1670,8 +1670,8 @@ prefix on and no other's.
 | 1 | 1 | subject | 1: a definition; 2: a namespace's comment; 3: a binary leaf. Comments and leaves use kind 1 or 2 |
 | 2 | 2 | name | the full name's bytes, 1 to 584; 0 for the root namespace's comment |
 | 4 | 32 | base | the hash of the base's representation, zero for none |
-| 36 | 32 | ours | the hash of the representation the session keeps, zero for none |
-| 68 | 32 | theirs | the hash of the other side's representation, zero for none |
+| 36 | 32 | ours | the hash of the representation in our input head, zero for none |
+| 68 | 32 | theirs | the hash of the representation in the other input head, zero for none |
 | 100 | name | | the full name: `scene.put`, or a namespace's, `tests.clicker` |
 
 Each side supplies its own hash. A definition supplies its text hash, a

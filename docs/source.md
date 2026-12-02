@@ -579,10 +579,13 @@ flowchart LR
   agrees with an older Garden on the exact commit for that history.
 - **Anything else becomes a session** holding the merged namespace, with
   each conflict listed with its name and the hashes from the base and both
-  heads (docs/store.md, "A conflict entry"). The session keeps the value
-  or deletion from our side. For `merge` this is the ref's head. For a
-  `commit` that found its ref moved, it is the session's own new commit. The session's base is the ref's
-  head and its other the commit merged in. A person or a model
+  heads (docs/store.md, "A conflict entry"). When both sides changed a
+  name, or one changed it and the other deleted it, the session keeps our
+  side's value or deletion. A rebound definition reads as it does in the
+  merged tree. For `merge` our side is the ref's head. For a `commit`
+  that found its ref moved, it is the session's own new commit. The
+  session's base is the ref's head and its other the commit merged in.
+  A person or a model
   resolves each conflict by a write that names it, a `put` or a `delete`
   of the name (a delete of a definition, or of a namespace whose comment
   conflicted, that the session no longer holds keeps it deleted), a
