@@ -10,6 +10,8 @@ import shutil
 import struct
 from pathlib import Path
 import secrets
+import shlex
+import tarfile
 import socket
 import subprocess
 import tempfile
@@ -19,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 # Nanoseconds since the epoch, also supplied by tests/blob/clock.c.
 MODEL_TIME = 1796081973493784113
+# One byte in the unfinished part and one byte still unsent at revocation.
+LARGE_OFFSET = (4 << 30) + (16 << 20)
+LARGE_OFFSET_MODEL = LARGE_OFFSET + 2
 
 
 @contextmanager
@@ -93,40 +98,135 @@ def profiles(private):
                     "-keyout", private / "tls.key"], check=True)
 
 
+def blob_key(digest):
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    value = int.from_bytes(digest, "big")
+    result = ""
+    while value:
+        value, digit = divmod(value, 58)
+        result = alphabet[digit] + result
+    return "1" * (len(digest) - len(digest.lstrip(b"\0"))) + result
+
+
 @contextmanager
-def provider(private, host, port, damaged=False, cut=False):
+def origin(private, host, args):
+    if args.s3_bucket:
+        yield {"GARDEN_TEST_READ_BASE": args.read_base,
+               "GARDEN_TEST_S3_REGION": args.s3_region, "GARDEN_TEST_S3_BUCKET": args.s3_bucket}
+        return
+    if args.r2_bucket:
+        yield {"GARDEN_TEST_READ_BASE": args.read_base,
+               "GARDEN_TEST_R2_ACCOUNT": args.r2_account, "GARDEN_TEST_R2_BUCKET": args.r2_bucket,
+               "GARDEN_TEST_R2_CREDENTIAL": str(args.r2_credential if args.ap_ssh else args.r2_credential.resolve())}
+        return
+    public = Path(tempfile.mkdtemp(prefix="public-", dir=private))
     env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
-           "GARDEN_TEST_LISTEN": f"{host}:{port}", "GARDEN_TEST_BLOBS": str(private / "objects")}
-    if cut:
-        env["GARDEN_TEST_CUT_GET"] = "1"
-    if damaged:
-        env["GARDEN_TEST_DAMAGED_READS"] = "1"
-    fixture = os.environ.get("GARDEN_AP_FIXTURE")
-    if not fixture:
-        raise SystemExit("Set GARDEN_AP_FIXTURE to the AP test peer (see ap/guest.md).")
-    with process([fixture, "-test.run=^TestGardenProfiles$"],
+           "GARDEN_TEST_LISTEN": f"{host}:0", "GARDEN_TEST_PUBLIC_DIR": str(public)}
+    with process([os.environ["GARDEN_AP_FIXTURE"], "-test.run=^TestGardenBlobOrigin$"],
                  env=env, stdout=subprocess.PIPE, text=True) as proc:
         line = proc.stdout.readline().strip()
         if not line.startswith(host + ":"):
+            raise RuntimeError(f"HTTP/3 origin failed to start: {line}")
+        port = line.rsplit(":", 1)[1]
+        yield {"GARDEN_TEST_READ_BASE": f"https://garden.test:{port}/objects", "GARDEN_TEST_PUBLIC_DIR": str(public)}
+
+
+@contextmanager
+def ap_stage(private, args, size):
+    if not args.ap_ssh:
+        yield private, []
+        return
+    # Reuse the operator's initially authenticated SSH session across reboots
+    # of the fixture, including when the EC2 Instance Connect key has expired.
+    control = str(private / "ssh-control")
+    ssh = ["ssh", *(["-F", str(args.ap_ssh_config)] if args.ap_ssh_config else []), "-T", "-S", control, "-o", "StrictHostKeyChecking=yes",
+           "-o", "BatchMode=yes", args.ap_ssh]
+    subprocess.run([*ssh[:-1], "-MNf", ssh[-1]], check=True)
+    remote = None
+    complete = False
+    try:
+        def run(*cmd, **kwargs):
+            return subprocess.run([*ssh, shlex.join(str(arg) for arg in cmd)], check=True, **kwargs)
+
+        remote = Path(run("mktemp", "-d", "--tmpdir=" + str(args.ap_volume),
+                          "garden-blob-XXXXXXXX", capture_output=True, text=True).stdout.strip())
+        if remote.parent != args.ap_volume or not re.fullmatch(r"garden-blob-[a-zA-Z0-9]{8}", remote.name):
+            raise RuntimeError("unexpected remote test directory")
+        print(f"Private remote AP staging at {args.ap_ssh}:{remote}", flush=True)
+        run("mkdir", "-m", "700", remote / "objects")
+        # Send only generated test identities and the fixture TLS certificate.
+        # The production bucket credential is provisioned on the remote host.
+        archive = private / "ap-fixture.tar"
+        with tarfile.open(archive, "w") as tar:
+            for name in ("alice.id", "alice.seed", "bob.id", "bob.seed", "tls.crt", "tls.key"):
+                tar.add(private / name, arcname=name)
+        with archive.open("rb") as data:
+            run("tar", "-xf", "-", "-C", remote, stdin=data)
+        yield remote, ssh
+        complete = True
+    finally:
+        if remote is not None and remote.parent == args.ap_volume and re.fullmatch(r"garden-blob-[a-zA-Z0-9]{8}", remote.name):
+            if complete or size < 4 << 30:
+                run("rm", "-rf", "--", remote)
+            else:
+                print(f"Preserved remote stage at {args.ap_ssh}:{remote}", flush=True)
+        subprocess.run([*ssh[:-1], "-O", "exit", ssh[-1]], check=False)
+
+
+@contextmanager
+def provider(stage, bind, port, publication, ssh):
+    settings = {"GARDEN_TEST_PROFILES": str(stage), "GARDEN_TEST_LISTEN": f"{bind}:{port}",
+                "GARDEN_TEST_BLOBS": str(stage / "objects"), "GARDEN_TEST_BLOB_CONTROL": "1", **publication}
+    cmd = [os.environ["GARDEN_AP_FIXTURE"], "-test.run=^TestGardenProfiles$"]
+    env = {**os.environ, **settings}
+    if ssh:
+        cmd = [*ssh, shlex.join(["env", *(f"{k}={v}" for k, v in settings.items()), *cmd])]
+        env = None
+    with process(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        line = proc.stdout.readline().strip()
+        if not line.startswith(bind + ":"):
             raise RuntimeError(f"provider failed to start: {line}")
-        print(f"Blob provider listening on {line}, storing files in {private / 'objects'}", flush=True)
-        yield line.rsplit(":", 1)[1]
+        print(f"Blob provider listening on {line}, private state in {stage / 'objects'}", flush=True)
+
+        def control(command):
+            proc.stdin.write(command + "\n")
+            proc.stdin.flush()
+            return proc.stdout.readline().strip().split()
+
+        try:
+            yield line.rsplit(":", 1)[1], control
+        finally:
+            if ssh:
+                state = control("state")
+                if len(state) == 5:
+                    print(f"Remote AP peak RSS {state[4]} bytes", flush=True)
+                proc.stdin.close()
+                proc.wait(timeout=20)
 
 
-def acceptance(private, host, size=0):
+def acceptance(private, host, publication, args, stage, ssh, size=0):
     fixture = json.loads((ROOT / "tests/blob-v1.json").read_text())["large"]
     blob_id = bytes.fromhex(fixture["id"])
     timeout = max(90, size // (64 << 10))
-    cut = (4 << 30 if size > (4 << 30) + 65536 else 0) + 65536
-    objects = private / "objects"
-    profiles(private)
+    # Match the guest's cut inside a part. Only completed bucket parts survive.
+    cut = 65536
+    if size > (16 << 20) + cut:
+        cut += 16 << 20
+    if size > LARGE_OFFSET:
+        cut = LARGE_OFFSET + min(65536, size - LARGE_OFFSET - 1)
+    resume = cut
+    if "GARDEN_TEST_PUBLIC_DIR" not in publication:
+        part_size = max(16, (size + (10000 << 20) - 1) // (10000 << 20)) << 20
+        resume = cut // part_size * part_size
+    bind, port = args.ap_listen.rsplit(":", 1) if ssh else (host, "0")
 
     @contextmanager
     def garden(actor, port, enroll=False):
         disk = private / (actor + ".img")
         if not disk.exists():
             with disk.open("xb") as f:
-                f.truncate(max(1 << 30, size + size // 4 + (1 << 30)))
+                disk_size = size + size // 4 + (1 << 30)
+                f.truncate((disk_size + 4095) & ~4095)
         endpoint = private / (actor + ".account")
         endpoint.unlink(missing_ok=True)
         # profile.mjs finds the vault's socket beside the account's, by its suffix.
@@ -135,9 +235,10 @@ def acceptance(private, host, size=0):
         log = private / (actor + ".console")
         mac = bytearray(hashlib.sha256(f"blob test {private} {actor}".encode()).digest()[:6])
         mac[0] = (mac[0] & 0xfc) | 2
+        transport = "quic.bin" if args.provider == "c" else "quicprovider.g.bin"
         words = ("console=hvc0 driver_async_probe=virtio-pci first=5 "
                  "gateway=0 source=1 quic=2 quic_client=3 peer=3 vault=4 prog0=/tests/blobworker.g.bin "
-                 "-- /apps/gateway.bin /apps/source.bin /apps/quic.bin /tests/blobtransfer.g.bin "
+                 f"-- /apps/gateway.bin /apps/source.bin /apps/{transport} /tests/blobtransfer.g.bin "
                  "/apps/vault.g.bin /apps/init.bin")
         with ExitStack() as stack:
             # VZ releases a killed VM's disk attachment asynchronously.
@@ -156,12 +257,13 @@ def acceptance(private, host, size=0):
                         raise
                     stack.close()
                     time.sleep(0.5)
-            args = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
+            provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, f"{port},{port}", "garden.test",
                     private / "tls.crt", private / (actor + ".unlock")]
             if enroll:
                 # The vault takes the account key. The upload's proof is the vault's signature.
-                args += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
-            subprocess.run(args, check=True, timeout=25)
+                provision += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
+            env = {**os.environ, "GARDEN_BLOB_CA": str(args.read_ca)} if args.read_ca else os.environ
+            subprocess.run(provision, check=True, timeout=25, env=env)
             wait_for("blob profile enrolled=" + ("1" if actor == "alice" else "0"), log, vm)
 
             def command(op, identifier=None):
@@ -178,8 +280,7 @@ def acceptance(private, host, size=0):
                 peak = subprocess.check_output([private / "vm-footprint", pid], text=True).strip()
                 print(f"{actor} VM peak physical footprint {peak} bytes", flush=True)
 
-    retained = objects / blob_id.hex()
-    with provider(private, host, "0") as port:
+    with provider(stage, bind, port, publication, ssh) as (port, control):
         with garden("alice", port, enroll=True) as (command, wait):
             if size:
                 header = tensor_header(size)
@@ -198,85 +299,142 @@ def acceptance(private, host, size=0):
                 assert expected == descriptor
                 blob_id = hashlib.sha256(expected).digest()
                 assert blob_id.hex().encode() == match[2]
-                retained = objects / blob_id.hex()
                 print(f"sealed {size} bytes, SHA-256 {digest.hex()}, Blob ID {blob_id.hex()}", flush=True)
                 command(8)
             else:
                 command(1)
             wait(f"upload prefix sent {cut}")
-            partial = objects / ("partial-" + (private / "alice.id").read_text())
             until = time.monotonic() + 60
-            while partial.stat().st_size != 64 + cut:
+            while control("state")[:3] != ["state", str(resume), "1"]:
                 if time.monotonic() >= until:
                     raise RuntimeError("the provider did not receive the cut prefix")
                 time.sleep(0.1)
-            (private / "revoke").touch()
+            assert control("revoke") == ["revoked"]
             wait(f"upload interrupted at {cut}")
-            assert (private / "rechecked").is_file()
-            (private / "revoke").unlink()
+            assert control("state")[:4] == ["state", str(resume), "1", "true"]
+            assert control("restore") == ["restored"]
             wait("upload remains pending")
-            assert not retained.exists()
         # SIGKILL the VM, then the provider. Both reopen their own disk.
-    with provider(private, host, port):
+    with provider(stage, bind, port, publication, ssh) as (_, control):
         with garden("alice", port) as (command, wait):
             wait("pending upload pinned")
-            wait(f"upload starts at {cut}")
+            wait(f"upload starts at {resume}")
             wait("retained acknowledgment committed, upload pin released")
-            inode = retained.stat().st_ino
-            assert retained.stat().st_size == 64 + (size or fixture["length"])
-            if size:
-                with retained.open("rb") as stored:
-                    assert stored.read(64) == descriptor
-                    payload = hashlib.sha256()
-                    while chunk := stored.read(1 << 20):
-                        payload.update(chunk)
-                    assert payload.digest() == digest
-                print(f"provider occupied {retained.stat().st_blocks * 512} bytes", flush=True)
+            assert control("state")[:3] == ["state", "-1", "0"], "a published partial remains in private staging"
+            if "GARDEN_TEST_PUBLIC_DIR" in publication and size:
+                public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
+                assert (public / blob_key(blob_id)).read_bytes() == descriptor
+                with (public / blob_key(digest)).open("rb") as stored:
+                    assert hashlib.file_digest(stored, "sha256").digest() == digest
         with garden("alice", port) as (command, wait):
             wait("reopened retained receipt " + blob_id.hex())
             command(2)
             wait("existing retained copy verified")
             wait("retained acknowledgment committed, upload pin released")
-            assert retained.stat().st_ino == inode and list(objects.iterdir()) == [retained]
-    with provider(private, host, port):
+            assert control("state")[:3] == ["state", "-1", "0"]
         with garden("reader", port) as (command, wait):
-            command(3)
-            wait("signed-out reader verified original bytes")
-            if size:
-                wait("model fetched " + descriptor.hex() + " " + blob_id.hex())
+            command(9)
+            wait("discovered read base " + publication["GARDEN_TEST_READ_BASE"])
             command(4)
             wait("signed-out put denied")
+    # A new guest process reopens the signed-out profile while the AP is offline.
+    with garden("reader", port) as (command, wait):
+        command(10)
+        wait("cached read base " + publication["GARDEN_TEST_READ_BASE"])
+        command(3)
+        wait("signed-out reader verified original bytes")
+        if size:
+            wait("model fetched " + descriptor.hex() + " " + blob_id.hex())
     if size:
         for actor in ("alice", "reader"):
             disk = private / (actor + ".img")
             print(f"{actor} disk occupied {disk.stat().st_blocks * 512} bytes", flush=True)
         print(f"verified {size} bytes, Blob ID {blob_id.hex()}", flush=True)
         return
-    small = bytes.fromhex(json.loads((ROOT / "tests/blob-v1.json").read_text())["small"]["id"])
-    with provider(private, host, port, damaged=True):
+    if "GARDEN_TEST_PUBLIC_DIR" in publication:
+        small = json.loads((ROOT / "tests/blob-v1.json").read_text())["small"]
+        identifier = bytes.fromhex(small["id"])
+        descriptor = bytes.fromhex(small["descriptor"])
+        public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
+        meta = public / blob_key(identifier)
+        data = public / blob_key(descriptor[32:])
+        vectors = json.loads((ROOT / "tests/blob-v1.json").read_text())
+        with origin(private, host, args) as second:
+            with provider(stage, bind, "0", second, ssh) as (second_port, _):
+                assert second_port != port and second["GARDEN_TEST_READ_BASE"] != publication["GARDEN_TEST_READ_BASE"]
+                with garden("reader", second_port) as (command, wait):
+                    command(9)
+                    wait("discovered read base " + second["GARDEN_TEST_READ_BASE"])
         with garden("reader", port) as (command, wait):
-            for count in (1, 2, 3):
-                command(5, small)
+            command(10)
+            wait("cached read base " + publication["GARDEN_TEST_READ_BASE"])
+            for count, (raw, body) in enumerate(((bytes(64), b"abc"), (descriptor, b"ab"), (descriptor, b"bad")), 1):
+                meta.write_bytes(raw)
+                data.write_bytes(body)
+                command(5, identifier)
                 wait("damaged transfer refused, blob absent", count)
-            for count in (1, 2, 3):
-                command(6, small)
-                wait("interrupted fetch unavailable, blob absent", count)
-            command(3, small)
+            data.write_bytes(b"abc")
+            command(3, identifier)
             wait("signed-out reader verified original bytes")
+            for count, name in enumerate(("later", "empty"), 2):
+                vector = vectors[name]
+                record = bytes.fromhex(vector["descriptor"])
+                identifier = bytes.fromhex(vector["id"])
+                (public / blob_key(identifier)).write_bytes(record)
+                if name == "empty":
+                    (public / blob_key(record[32:])).write_bytes(b"")
+                command(3, identifier)
+                wait("signed-out reader verified original bytes", count)
     print(f"verified {fixture['length']} bytes, Blob ID {blob_id.hex()}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", required=True, help="Mac IPv4 address reachable by VZ NAT")
-    parser.add_argument("--size-mib", type=int, default=0,
-                        help="ordinary safetensors file size (102400 for 100 GiB)")
+    parser.add_argument("--host", required=True, help="AP IPv4 address reachable by the Garden VMs")
+    parser.add_argument("--ap-ssh", help="isolated Linux AP SSH destination (verified host key)")
+    parser.add_argument("--ap-ssh-config", type=Path, help="optional OpenSSH config for the AP host")
+    parser.add_argument("--ap-volume", type=Path, help="absolute remote AP staging mount")
+    parser.add_argument("--ap-listen", help="remote AP private bind IPv4:UDP-port")
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument("--size-mib", type=int, default=0, help="ordinary safetensors file size in MiB")
+    model.add_argument("--large-offset", action="store_true",
+                       help="smallest model that tests a torn part and a durable restart offset above 4 GiB")
     parser.add_argument("--volume", type=Path, default=Path("/tmp"),
                         help="provisioned local volume for the two Garden disks and provider")
+    parser.add_argument("--provider", choices=("c", "g"), default="c", help="guest QUIC provider")
+    parser.add_argument("--read-base", help="HTTP/3 custom domain of the object store")
+    parser.add_argument("--read-ca", type=Path, help="PEM trust root for the Garden read origin")
+    parser.add_argument("--s3-bucket", help="private S3 bucket writable by the test host's instance role")
+    parser.add_argument("--s3-region")
+    parser.add_argument("--r2-account")
+    parser.add_argument("--r2-bucket")
+    parser.add_argument("--r2-credential", type=Path, help="owner-only file with the bucket access key and secret")
     args = parser.parse_args()
-    size = args.size_mib << 20
-    if size and (size < 1 << 20 or shutil.disk_usage(args.volume).free < size * 3 + (2 << 30)):
-        parser.error("the test requires space for three payloads and store metadata")
+    settings = (args.r2_account, args.r2_bucket, args.r2_credential)
+    if any(settings) and (not all(settings) or not args.read_base or args.s3_bucket):
+        parser.error("supply the read base, R2 account, bucket and credential file together")
+    if (args.s3_bucket or args.s3_region) and not (args.s3_bucket and args.s3_region and args.read_base and args.ap_ssh):
+        parser.error("S3 runs require a remote instance role, S3 bucket, region, and read base")
+    if args.read_base and not (args.r2_bucket or args.s3_bucket):
+        parser.error("select an R2 or S3 backend for the read base")
+    if not os.environ.get("GARDEN_AP_FIXTURE"):
+        parser.error("set GARDEN_AP_FIXTURE to the AP test binary")
+    remote = (args.ap_ssh, args.ap_volume, args.ap_listen)
+    if any(remote) and (not all(remote) or not (args.r2_bucket or args.s3_bucket) or not args.ap_volume.is_absolute()
+                        or (args.r2_credential and not args.r2_credential.is_absolute()) or args.ap_ssh.startswith("-")):
+        parser.error("remote runs require SSH, an absolute stage mount, a bind IPv4:port, and absolute credential paths")
+    if args.ap_listen:
+        try:
+            bind, port = args.ap_listen.rsplit(":", 1)
+            socket.inet_pton(socket.AF_INET, bind)
+            if not 0 < int(port) < 65536:
+                raise ValueError()
+        except (OSError, ValueError):
+            parser.error("invalid AP bind IPv4:port")
+    size = LARGE_OFFSET_MODEL if args.large_offset else args.size_mib << 20
+    copies = 2 if args.read_base else 3
+    if size and (size < 1 << 20 or shutil.disk_usage(args.volume).free < size * copies + (2 << 30)):
+        parser.error("the Mac requires space for both Garden disks, metadata, and any local provider")
     os.umask(0o077)
     private = Path(tempfile.mkdtemp(prefix="garden-blob-", dir=args.volume))
     print(f"Private test data at {private}", flush=True)
@@ -284,7 +442,9 @@ def main():
         if size:
             subprocess.run(["xcrun", "clang", "-Wall", "-Wextra", "-Werror",
                             ROOT / "tests/blob/footprint.c", "-o", private / "vm-footprint"], check=True)
-        acceptance(private, args.host, size)
+        profiles(private)
+        with origin(private, args.host, args) as publication, ap_stage(private, args, size) as (stage, ssh):
+            acceptance(private, args.host, publication, args, stage, ssh, size)
     except BaseException:
         if size >= 4 << 30:
             print(f"Preserved provisioned disks and logs at {private}", flush=True)

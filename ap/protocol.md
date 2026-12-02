@@ -289,31 +289,56 @@ bytes and upload account. Namespace information stays with the filesystem.
 sequenceDiagram
     participant U as Signed-in Garden
     participant P as Provider
-    participant D as Local disk
+    participant D as Public HTTPS origin
     participant R as Signed-out Garden
     U->>U: Seal local copy and sync pending job
     U->>P: Identify, fresh proof, then PUT(id, descriptor)
-    P-->>U: OFFSET from account's partial record
+    P-->>U: OFFSET of the resumable prefix
     U->>P: Remaining raw payload bytes
+    Note over P,D: Bucket providers stream private multipart parts and checkpoint progress
     U->>P: COMMIT
-    P->>D: Verify and durably publish the complete record
+    P->>P: Verify exact length and whole SHA-256, recheck admission
+    P->>D: Publish payload by digest, then descriptor by ID
+    P->>D: Check descriptor and payload through advertised base
     P-->>U: RETAINED(id)
     U->>U: Sync receipt and release upload pin
-    Note over U,P: Publisher stops and provider restarts
-    R->>P: GET(id)
-    P->>D: Open and verify whole retained record
-    P-->>R: DESCRIPTOR, raw payload, END(id)
+    R->>P: Discover HTTPS base over garden-info/1
+    P-->>R: Read base
+    Note over P,R: Reader caches base and AP can stop
+    R->>D: GET descriptor by Base58 ID over HTTP/3
+    R->>D: GET payload by Base58 digest over HTTP/3
     R->>R: Verify ID, length and digest before local seal
 ```
 
-**Durable publication.** Resume a matching PUT from the prefix indicated by
-OFFSET. A retry can start at a smaller offset, including zero. COMMIT requires
-the complete declared payload. Verify the canonical descriptor, Blob ID,
-payload length and digest, and durably publish the complete object before
-replying RETAINED. A matching completed PUT is safe to retry. GET serves a
-verified, committed object. The reader checks ID, length, digest and END
-before publishing a local seal.
+**Discovery.** A provider configured for public reads also offers
+`garden-info/1` on its blob listener. Verify the AP certificate and use
+the first client-initiated bidirectional stream after the handshake.
+A request is `00 00 00 01 01`. The reply uses the same big-endian
+four-byte length prefix, opcode `02`, and 1–1024 ASCII bytes holding the
+absolute HTTPS base. The length includes the opcode. Discovery requires
+no account proof. Cache the last verified base by AP name, blob port and
+trust anchor. Garden source-sharing requests carry a payload digest and
+size. The recipient uses its configured provider's advertised base.
 
+**Anonymous reads.** Append a slash and the Garden Base58 encoding of the
+full 32-byte digest to the base, preserving its path prefix. Native clients
+use HTTP/3 and verify the origin's TLS name. Request the identity encoding.
+A Blob ID addresses the 64-byte canonical descriptor. Verify its magic
+and SHA-256, then fetch the payload under the descriptor's digest from the
+same base. Check its exact length and hash before sealing with the original
+timestamps. A client that already knows the payload digest can fetch it
+directly. The object namespace contains only complete, verified bytes.
+
+**Durable publication.** Resume a matching PUT from its reported OFFSET.
+A retry may start at a smaller offset, including zero. A bucket-backed AP
+hashes the incoming bytes as it uploads each private multipart part. After
+the bucket accepts a part, the AP saves its ETag, end offset and running
+SHA-256 state together. A restart resumes at that boundary. At COMMIT the
+AP checks the whole SHA-256, including the saved prefix, and the length.
+A disk-backed AP can rehash its private staging file at COMMIT. Publish the payload
+before the descriptor. Confirm both are available through the advertised
+base before replying RETAINED. A retry after a lost receipt returns the same
+ID. The rollout retains anonymous `garden-blob/2` GET for existing clients.
 The descriptor has a 64-bit payload length. A provider can return FULL when
 storage is exhausted or BUSY when competing work prevents admission. A lost
 connection before RETAINED leaves the upload pending. The guest applies

@@ -124,8 +124,23 @@ streams. Loss of the connection closes all its endpoint pairs and releases
 transport state. Closing the service leaves established connections usable.
 
 The temporary provider limits each cell to four connections, each with four
-outgoing and four incoming streams and 64 KiB of send and receive storage per
-stream. It transmits packets of at most 1,200 bytes. The handshake deadline
+outgoing and four incoming streams. Each stream has a 512 KiB receive ring.
+The connection advertises 4 MiB of receive credit and the four connections
+reserve 16 MiB in total. A READ returns up to 2,048 contiguous bytes and
+advances the ring without moving unread data.
+[Receive-window measurements](measurements/public-blob-reads.md#download-receive-window)
+
+Each stream can queue 64 KiB for transmission. Its send ring starts at 64 KiB and
+can grow fourfold at a time to hold up to 16 MiB through acknowledgment.
+The cell can map 48 MiB of additional send rings across all streams. This
+includes superseded mappings until the peer acknowledges every byte sent
+from them. A stream that reaches the budget uses its current ring and
+returns AGAIN while it is full. The transport libraries have a separate
+24 MiB arena for packet bookkeeping, TLS and recovery. The 16 MiB ceiling
+covers the 10.4 MiB in flight needed for 2.5 Gbit/s at a 35 ms round trip.
+[Send-window measurements](measurements/public-blob-reads.md#upload-send-window)
+
+The provider transmits packets of at most 1,200 bytes. The handshake deadline
 is five seconds and the advertised idle timeout is thirty seconds. No early
 data is sent. Certificate dates use the guest's host-synchronized wall clock.
 The provider accepts P-256 ECDSA and Ed25519 server credentials. DNS
@@ -193,10 +208,13 @@ The temporary C provider supports the same operation using 1-RTT.
 TLS HelloRetryRequest remains unsupported. [QUIC and TLS](https://www.rfc-editor.org/rfc/rfc9001.html#section-4.6)
 
 The native provider holds four connection slots, four locally initiated and
-four peer-initiated bidirectional streams per connection, and twelve
+four peer-initiated stream slots per connection, and twelve
 simultaneously issued stream endpoints across its dispatcher. The stream
-service reports AGAIN at the admission limit. Each direction has an 8 KiB
-window. RFC 9002 recovery tracks at most 128 in-flight packets per
+service reports AGAIN at the admission limit. Each stream buffers 8 KiB of
+incoming data and 8 KiB waiting to send. Once the packet engine accepts a
+STREAM frame it retains the bytes for retransmission. Each stream can track
+128 frame acknowledgments, covering 115.5 KiB with 924-byte payloads.
+RFC 9002 recovery tracks at most 128 in-flight packets per
 connection across three packet number spaces. The dispatcher sends at most
 ten packets per connection before scheduling its next wake.
 

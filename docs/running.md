@@ -466,7 +466,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused commit and measures reuse below 2,400 free pages. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
 | Source and binary cache under disk pressure | `python3 tests/store-services.py` runs a named disposable 256 MiB instance. It forces a source settlement to fail, reads the previous graph, collects 45 of 48 cached binaries, retries the edit in the same source cell and checks the pins and source after reboot. |
 | Key-value trees and sync | `kv`, `kvbench`, `kvt`, `kvtbench`. Run two copies of `kvsync` or `kvsyncbench` with `incognito=1 fork=1`. For two instances use `peer=` and `garden link`. Use `replicator=` with `journal` or `kvrbench` for [replication](kvr.md). |
-| Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [six test cells](../tests/quic/vectors) cover RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, and reordered streams. The target checks each exit and saves the console in `_build/quic-vectors.log`. |
+| Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [seven test cells](../tests/quic/vectors) cover RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, and HTTP/3 settings and headers. The target checks each exit and saves the console in `_build/quic-vectors.log`. |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpuring.c) · [Three GPU clients](../tests/gpuclient.c) · [WebGPU compute and readback](../src/tests/wgputest.g) |
 | G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `pingpong`, `cogrow`. Run `ask` with `answer`. `panic`, `closed`, `stacksout` and `startfail` have expected faults in their headers. |
@@ -622,7 +622,8 @@ gmake quic-echo QUIC_CASE=echo
 gmake quic-echo
 ```
 
-The full run checks C and G callers, P-256 and Ed25519 certificates,
+The full run checks C and G callers, a P-256 chain with a cross-signed root,
+Ed25519 certificates,
 rejection of an untrusted issuer, a wrong DNS name, a CN-only leaf, a partial
 wildcard and an expired leaf,
 Retry address validation, loss of an Initial and an application datagram, and

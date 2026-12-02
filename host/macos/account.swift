@@ -89,12 +89,14 @@ func startAccountProfile(_ output: FileHandle) {
         }
         let name = "ap.garden.playbit.app"
         do {
-            let length = 10 + name.utf8.count + anchor.count
-            var packet = Data([UInt8(length >> 8), UInt8(truncatingIfNeeded: length), 1])
+            // Profile opcode 3 appends the public blob listener to the relay profile.
+            let length = 10 + name.utf8.count + anchor.count + 2
+            var packet = Data([UInt8(length >> 8), UInt8(truncatingIfNeeded: length), 3])
             packet.append(contentsOf: [0, 0, 0, 0])
             packet.append(contentsOf: [17, 81, UInt8(name.utf8.count), UInt8(anchor.count >> 8), UInt8(truncatingIfNeeded: anchor.count)])
             packet.append(contentsOf: name.utf8)
             packet.append(anchor)
+            packet.append(contentsOf: [17, 82]) // UDP 4434
             try? output.write(contentsOf: packet)
         }
         func publish(_ ip: [UInt8]) {

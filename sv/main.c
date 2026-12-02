@@ -603,7 +603,9 @@ static void give_init(
     struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu, int vault) {
     int network =
         boot_root_slot() >= 0 ? boot_root_role("quic=", 5) : env_value(envp, "quic=") != NULL;
-    int build = 0;
+    bool root = boot_root_slot() >= 0;
+    bool filesystem = root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL;
+    int  build = 0;
     if (boot_build_port()) {
         uint8_t digest[32];
         sha256(object_at(c->binary_object)->host, c->binary_size, digest);
@@ -668,6 +670,10 @@ static void give_init(
     }
     if (peer) {
         give_port(PORT_PEER, SYS_BOOT_PEER);
+    } else if (
+        filesystem && !network && env_value(envp, "webblob=") != NULL && port_open_blob_read())
+    {
+        give_port(PORT_PEER, SYS_BOOT_BLOB_READ);
     }
     if (vault) {
         give_port(PORT_VAULT, SYS_BOOT_VAULT);
@@ -681,8 +687,7 @@ static void give_init(
         give_port(PORT_GPU, SYS_BOOT_GPU);
         gpu_ring_announce();
     }
-    bool root = boot_root_slot() >= 0;
-    if (root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL)
+    if (filesystem)
         give_fs_option(b1, env_value(envp, "fsids="), SYS_BOOT_FS_MOUNT);
     const char* pairing = env_value(envp, "fspeer=");
     if (pairing && vault) /* init refuses the pair beside the AP client, whose vault this is */

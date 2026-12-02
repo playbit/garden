@@ -55,6 +55,8 @@ fn main = {
   snapshots ()
   fragments ()
   dialogeof ()
+  profiles ()
+  httpstatuses ()
   print "Garden AP transcript and encryption vectors passed\n"
 }
 
@@ -284,4 +286,84 @@ fn retirewrite commands rchan arr byte, replies wchan arr byte, status std.quic.
     assert send replies (encode std.quic.Header { h.op, (if count == 3 then status else std.quic.Ok) })
   }
   count
+}
+
+-- The optional enrollment precedes the read CA, its length and the blob port.
+fn profiles = {
+  use sys.ap
+  var record = arr 40 byte
+  record[1] = 12
+  record[2] = 1
+  record[8] = 1
+  record[9] = 1
+  record[11] = 1
+  record[12] = 97
+  record[13] = 77
+  var e = ap.Enrollment { }
+  let relay = try ap.profile record[0..14] e
+  assert relay.casize == 1 && relay.ca[0] == 77 && relay.blobport == 0 && relay.readcasize == 0 && e.slot == 0
+  record[1] = 14
+  record[2] = 3
+  record[15] = 2
+  let blob = try ap.profile record[0..16] e
+  assert blob.blobport == 2 && blob.readcasize == 0 && e.slot == 0
+  record[1] = 18
+  record[2] = 4
+  record[14] = 88
+  record[15] = 99
+  record[17] = 2
+  record[19] = 3
+  let distinct = try ap.profile record[0..20] e
+  assert distinct.casize == 1 && distinct.readcasize == 2 && distinct.blobport == 3 && e.slot == 0
+  assert distinct.ca[0] == 77 && distinct.ca[1] == 88 && distinct.ca[2] == 99
+  record[17] = 4
+  if let _ = ap.profile record[0..20] e then panic "oversized read CA"
+  record[17] = 0
+  if let _ = ap.profile record[0..20] e then panic "empty read CA"
+  record[1] = 38
+  record[14] = 2
+  for i in 0..16 { record[15 + i] = byte i }
+  for i in 0..3 { record[31 + i] = "a@b"[i] }
+  record[34] = 88
+  record[35] = 99
+  record[37] = 2
+  record[39] = 3
+  let enrolled = try ap.profile record e
+  assert enrolled.blobport == 3 && enrolled.readcasize == 2 && enrolled.ca[1] == 88 && enrolled.ca[2] == 99
+  assert e.slot == 2 && e.account[15] == 15 && std.ap.equal e.email "a@b"
+}
+
+-- Preload one HTTP/3 HEADERS frame and check the native object's status
+-- before any error document reaches the filesystem.
+fn httpresult fields str -> int = {
+  let out, inbox = channel arr byte
+  var s = std.quic.Stream { out, inbox }
+  var body = std.http3.Body { }
+  body.reader.pending[0] = 1
+  body.reader.pending[1] = byte fields.len
+  for i in 0..fields.len { body.reader.pending[2 + i] = fields[i] }
+  body.reader.end = fields.len + 2
+  var data = arr 1 byte
+  std.http3.read body s data
+}
+
+-- Indexed 503 and 403, then literal 429 with gzip. The same encoding
+-- on a successful object is invalid, as is out-of-range status 999.
+fn httpstatuses = {
+  var fields = arr 12 byte
+  fields[2] = 220
+  assert httpresult fields[0..3] == -3
+  fields[2] = 255
+  fields[3] = 5
+  assert httpresult fields[0..4] == -3
+  fields[2] = 95
+  fields[3] = 10
+  fields[4] = 3
+  for i in 0..3 { fields[5 + i] = "429"[i] }
+  fields[8] = 235
+  assert httpresult fields[0..9] == -3
+  for i in 0..3 { fields[5 + i] = "200"[i] }
+  assert httpresult fields[0..9] == -2
+  for i in 0..3 { fields[5 + i] = "999"[i] }
+  assert httpresult fields[0..8] == -2
 }

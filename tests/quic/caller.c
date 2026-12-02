@@ -185,6 +185,42 @@ static void one_echo(struct endpoint s) {
     finish_echo(s, 0, QUIC_DATA_MAX);
 }
 
+/* The peer drops every full-size application packet until the second
+ * connection signals that the first stream accepted more than 64 KiB. */
+static void send_window(int64_t service, struct endpoint data) {
+    EXPECT(
+        connect_peer(service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
+            == QUIC_OK,
+        "window control connection");
+    struct endpoint control = received;
+    struct endpoint signal = stream(control, QUIC_OPEN);
+    uint32_t        sent = 0, read = 0;
+    while (sent < 68 * 1024) {
+        uint32_t r = write_bytes(data, sent, QUIC_DATA_MAX);
+        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "write during loss");
+        if (r == QUIC_OK)
+            sent += QUIC_DATA_MAX;
+    }
+    request.bytes[0] = '!';
+    EXPECT(command(signal, QUIC_WRITE, 1) == QUIC_OK, "signal window growth");
+    uint32_t r;
+    do {
+        r = command(signal, QUIC_READ, 0);
+    } while (r == QUIC_AGAIN);
+    EXPECT(r == QUIC_OK && reply_size == 1 && reply.bytes[0] == '!', "peer restored packets");
+    release(signal);
+    release(control);
+    while (sent < 1 << 20) {
+        r = write_bytes(data, sent, QUIC_DATA_MAX);
+        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "write after loss");
+        if (r == QUIC_OK)
+            sent += QUIC_DATA_MAX;
+        r = read_bytes(data, &read, sent);
+        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "read retransmitted data");
+    }
+    finish_echo(data, read, sent);
+}
+
 static void say_number(uint64_t n) {
     char     digits[20];
     unsigned start = sizeof digits;
@@ -234,7 +270,7 @@ static void slow_reader(struct endpoint conn, struct endpoint first) {
     } while (r == QUIC_AGAIN);
     EXPECT(r == QUIC_OK && reply_size == 1 && reply.bytes[0] == 'b', "peer write blocked");
     release(signal);
-    finish_echo(first, 0, 256 * 1024);
+    finish_echo(first, 0, (1 << 20) + 17);
 }
 
 static void streams(struct endpoint conn, struct endpoint first) {
@@ -414,7 +450,9 @@ void cell_main(const struct sys_boot_info* boot) {
         "authenticated connection");
     struct endpoint conn = received;
     struct endpoint s = stream(conn, CASE("implicit") ? QUIC_ACCEPT : QUIC_OPEN);
-    if (CASE("implicit")) {
+    if (CASE("sendwindow")) {
+        send_window(service, s);
+    } else if (CASE("implicit")) {
         implicit(conn, s);
     } else if (CASE("receive")) {
         slow_reader(conn, s);

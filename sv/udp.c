@@ -132,6 +132,12 @@ static int lease_held(void) {
 
 static void route_answer(struct queue* q) {
     struct sys_udp_route m = { .kind = SYS_UDP_ROUTE };
+    if (deferred) {
+        int64_t fd = linux_openat(LINUX_AT_FDCWD, DHCP_RESOLVER, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+        if (fd < 0 || linux_pread64(fd, &m.resolver, sizeof m.resolver, 0) != sizeof m.resolver
+            || linux_close(fd) < 0)
+            sv_die("could not read the DHCP resolver");
+    }
     push(q, &m, sizeof m);
     asked = 0;
     cell_offer(endpoint);
@@ -146,7 +152,7 @@ static int64_t ask_route(const uint8_t* bytes, uint64_t size) {
         return SYS_E_INVALID;
     }
     memcpy(&msg, bytes, sizeof msg);
-    if (msg.reserved != 0 || msg.zero != 0) {
+    if (msg.reserved != 0 || msg.resolver != 0) {
         return SYS_E_INVALID;
     }
     struct queue* q = object_queue(endpoint);

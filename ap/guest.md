@@ -94,13 +94,30 @@ mark an outstanding Publish or Add as failed and return the adapter to waiting f
 the next Publish or Add. A locked profile accepts another unlock attempt.
 The source store remains usable when the adapter closes.
 
-An explicit profile can name the two listener ports as
+Garden.app and the short-form profile use UDP 4433 for the public relay and
+4434 for its blob listener. An explicit profile can name the two ports as
 `RELAY-PORT,PUBLIC-BLOB-PORT`. A profile with a public blob port uses opcode 3
-and appends the port as a big-endian u16. A relay-only profile uses opcode 1. With that port configured, the AP cell opens
-`garden-blob/2` streams for the filesystem. Upload uses a blob login proof,
-which the vault signs. Download is anonymous. The filesystem receives
-stream endpoints and no credential. The AP cell closes the upload
-connection on account replacement or sign-out.
+and appends the port as a big-endian u16. A relay-only profile uses opcode 1.
+Set `GARDEN_BLOB_CA` to a PEM certificate when the read origin has its own
+trust anchor. The profile writer then emits opcode 4, with the read CA in DER,
+its big-endian u16 length, and the blob port appended in that order. Both
+anchors must fit in the same 3,980-byte profile record. With a blob port,
+the vault signs the upload proof for `garden-blob/2`. The AP cell closes the upload
+connection on account replacement or sign-out. It discovers the read base
+separately over `garden-info/1` at profile unlock and relay reconnect. Its
+profile space remembers up to eight providers, keyed by the verified TLS
+name, blob port and CA. A signed-out reader can use that base after reboot
+or while the AP is offline.
+
+For a cold read the native guest negotiates `h3` with the advertised HTTPS
+origin and requests the descriptor and payload without credentials. An
+origin at the profile's TLS name can use the configured IP. Other names
+resolve in the guest. The guest checks the TLS certificate
+against the read hostname and the independently configured read CA. Profiles that omit a separate
+read CA use the AP profile's CA for both hostnames. The browser host supplies anonymous read bodies
+over its dedicated port. Both paths use the filesystem's descriptor, length
+and SHA-256 checks before publishing the local record.
+[Discovery and object format](protocol.md#retained-blobs-over-garden-blob2)
 
 ## Account custody
 
@@ -192,5 +209,7 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tests/blob-transfer.py --host "$(ipconfig getifaddr en0)"
 ```
 
-It interrupts a PUT, restarts the provider, shuts down the publisher and
-checks that a fresh signed-out Garden can fetch and verify the bytes.
+It interrupts a PUT, restarts the provider, and reopens the receipt. A
+signed-out Garden discovers the independent read origin, reboots with the
+AP stopped, and fetches both immutable objects from its cached base. The
+fixture also exercises empty and shared payloads and failed verification.

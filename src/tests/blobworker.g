@@ -6,6 +6,7 @@ type Request = rec
   header arr 256 byte,
   tx opt wchan arr byte,
   rx opt rchan arr byte,
+  objects opt wchan sys.fs.transfer.Open,
   reply wchan sys.fs.blobs.Status
 
 const SEED byte = 1
@@ -110,14 +111,17 @@ fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status
   use sys.fs.transfer sys.fs sys.fs.blobs std.ap
   var r = ap.Reader { idle = transfer.TIMEOUT }
   var opened = verified
+  if request.op == CHECKDENIAL then {
+    let descriptor = std.fs.blobinfo 0 0 0 (sha256 "")
+    var empty = blobs.Pin { sha256 descriptor, descriptor }
+    let denied = transfer.beginput r stream empty
+    assert denied.len == 1 && denied[0] == ap.DENIED
+    return blobs.Ok
+  }
   if opened.status != blobs.Ok || !blobs.same opened.pin.id request.id then return blobs.Unavailable
   let size = load int opened.pin.descriptor 8
   let answer = transfer.beginput r stream opened.pin
   if answer.len == 0 then return transfer.readfailure r
-  if request.op == CHECKDENIAL then {
-    assert answer.len == 1 && answer[0] == ap.DENIED
-    return blobs.Ok
-  }
   if transfer.retained answer request.id then {
     print "existing retained copy verified\n"
     return blobs.Ok
@@ -127,11 +131,18 @@ fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status
   print "upload starts at " pos "\n"
   if request.op == CUT then {
     assert pos == 0 && size > transfer.CHUNK
-    let cut = if size > 4294967296 + 65536 then 4294967296 + 65536 else 65536
+    var cut = 65536
+    if size > 16777216 + cut then cut = cut + 16777216
+    let large = 4294967296 + 16777216
+    if size > large then {
+      let tail = size - large - 1
+      cut = large + (if tail < 65536 then tail else 65536)
+    }
     var sent = pos
     while sent < cut {
-      assert transfer.sendchunk r stream opened.pin sent transfer.CHUNK == blobs.Ok
-      sent = sent + transfer.CHUNK
+      let n = if cut - sent < transfer.CHUNK then cut - sent else transfer.CHUNK
+      assert transfer.sendchunk r stream opened.pin sent n == blobs.Ok
+      sent = sent + n
     }
     print "upload prefix sent " cut "\n"
     r.deadline = monotime () + transfer.TIMEOUT
@@ -164,12 +175,17 @@ fn run request ref Request -> sys.fs.blobs.Status = {
     if load int opened.pin.descriptor 8 == 3 then {
       var body = arr 3 byte
       assert fs.blobs.read opened.pin 0 body == fs.blobs.Ok && fs.blobs.same body "abc"
-    } else if load int opened.pin.descriptor 8 == blobs.LARGE then assert blobs.readlarge request.id else checkmodel opened
+    } else if load int opened.pin.descriptor 8 == blobs.LARGE then {
+      assert blobs.readlarge request.id
+    } else if load int opened.pin.descriptor 8 > 0 then checkmodel opened
     return fs.blobs.Ok
+  }
+  if request.op == FETCH then {
+    if let port = request.objects then return fs.transfer.fetchpublic port request.id ""
+    return fs.blobs.Unavailable
   }
   if let tx = request.tx then if let rx = request.rx then {
     var stream = std.quic.Stream { tx, rx }
-    if request.op == FETCH then return fs.transfer.fetch stream request.id
     return upload request stream
   }
   fs.blobs.Unavailable

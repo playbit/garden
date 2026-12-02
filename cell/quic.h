@@ -26,7 +26,9 @@ enum quic_op {
     QUIC_RESET,
     QUIC_WAIT_READ, /* READ with a 200 ms deadline for checking other local work */
     QUIC_CONNECT_OPEN,
-    QUIC_CLOSE /* connection: little-endian u64 application error code, less than 2^62 */
+    QUIC_CLOSE, /* connection: little-endian u64 application error code, less than 2^62 */
+    QUIC_OPEN_UNI,
+    QUIC_ACCEPT_UNI /* waits up to 200 ms for a peer unidirectional stream */
 };
 
 enum quic_status {
@@ -63,7 +65,8 @@ struct quic_offer {
 };
 
 /* Numeric fields are little endian. address is four IPv4 octets, port
- * is host order. The fixed-size data field starts with the DNS name
+ * is host order. An all-zero address asks for a guest DNS lookup.
+ * The fixed-size data field starts with the DNS name
  * (without NUL), ALPN token, and DER trust anchor, in order. CONNECT_OPEN
  * appends a two-byte prefix length, 32 private cache-scope bytes, and the
  * replay-safe prefix. The first OPEN claims the stream bearing that prefix. */

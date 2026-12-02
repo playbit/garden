@@ -436,12 +436,13 @@ flowchart LR
 
 ### Remote retention
 
-The `garden-blob/2` provider streams signed-in uploads into its backing volume.
-Its retention receipt covers a verified descriptor and payload synced to its
-volume. An outstanding upload pins the local bytes across restart. After the
-receipt is committed, the upload pin can be released. Local namespace, reader
-and offline-use pins have their own lifetimes. A fresh signed-out Garden can
-fetch by ID and verify the whole body after the publisher stops.
+The `garden-blob/2` provider stages signed-in uploads on private disk. A
+provider with a public read base publishes the verified payload and then its
+descriptor to disk, R2 or S3. Its receipt confirms that both are readable at
+the advertised base. An outstanding upload pins the local bytes across
+restart until the guest commits the receipt. Local namespace, reader and
+offline-use pins have their own lifetimes. A signed-out Garden with the
+read base can fetch and verify both objects after the publisher and AP stop.
 [Protocol, limits and durability](../ap/protocol.md#retained-blobs-over-garden-blob2)
 
 ### G source assets and `resource`

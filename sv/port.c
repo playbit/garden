@@ -84,6 +84,7 @@ static void interest(struct port* p) {
 #define SOCK_STREAM     1
 #define VMADDR_CID_HOST 2
 #define PORT_VSOCK      7000
+#define WEB_BLOB_VSOCK  10 /* browser-only listener, outside the native console ports 0..9 */
 struct sockaddr_vm {
     uint16_t family;
     uint16_t reserved;
@@ -115,8 +116,12 @@ static int64_t vsock_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE])
         }
         return -1;
     }
-    memcpy(path, "/dev/vsock0p0", PORT_NODE_SIZE);
-    path[PORT_NODE_SIZE - 2] = (char)('0' + k);
+    if (k == WEB_BLOB_VSOCK) {
+        memcpy(path, "/dev/blobread", sizeof "/dev/blobread");
+    } else {
+        memcpy(path, "/dev/vsock0p0", PORT_NODE_SIZE);
+        path[PORT_NODE_SIZE - 2] = (char)('0' + k);
+    }
     return fd;
 }
 
@@ -175,8 +180,13 @@ static int open_node(uint32_t which, uint32_t node) {
         sv_die("bug: a port opened twice");
     }
     char    path[PORT_NODE_SIZE];
-    int64_t r =
-        which == PORT_BUILD ? open_build(node, path) : port_node_open(node, LINUX_O_RDWR, path);
+    int64_t r;
+    if (node == WEB_BLOB_VSOCK)
+        r = vsock_open(node, LINUX_O_RDWR, path);
+    else if (which == PORT_BUILD)
+        r = open_build(node, path);
+    else
+        r = port_node_open(node, LINUX_O_RDWR, path);
     if (r < 0) {
         return 0;
     }
@@ -193,7 +203,7 @@ static int open_node(uint32_t which, uint32_t node) {
     print_str(SV_STDERR, "sv: port: ");
     print_str(SV_STDERR, path + 5);
     print_str(SV_STDERR, ": the ");
-    print_str(SV_STDERR, port_names[which]);
+    print_str(SV_STDERR, node == WEB_BLOB_VSOCK ? "blob read" : port_names[which]);
     print_str(SV_STDERR, " port\n");
     return 1;
 }
@@ -204,6 +214,10 @@ int port_open(uint32_t which) {
 
 int port_open_peer(int account) {
     return account ? open_node(PORT_PEER, 6) : port_open(PORT_PEER);
+}
+
+int port_open_blob_read(void) {
+    return open_node(PORT_PEER, WEB_BLOB_VSOCK);
 }
 
 void port_bind(uint32_t which, uint32_t endpoint, uint32_t port_endpoint) {

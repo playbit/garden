@@ -46,6 +46,9 @@ int port_open(uint32_t which);
 /* The AP profile uses port 6 in both windowed and headless runs.
  * A raw peer or replicator may only use port 2. */
 int port_open_peer(int account);
+/* A browser with no peer can use the same bounded port slot for anonymous
+ * reads. Its device number is distinct from both peer and profile. */
+int port_open_blob_read(void);
 /* The Channel of an open port: the cell side, where the port's bytes
  * queue as messages, held with RECV by a cell or in transit to one, and
  * the port's end, whose messages go out. Reading starts here. */

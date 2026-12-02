@@ -39,6 +39,7 @@ import { createKernel, checkSupport, VsockHost, decodeVsockHeader, VSOCK_HEADER_
 import { GpuHost, PORT_VSOCK, PORT_GPU } from "./gpu.js";
 import { bootArgs } from "./boot.mjs";
 import { InputHost } from "./input.js";
+import { readBase, serveBlobs } from "./blob.js";
 
 const params = new URLSearchParams(location.search);
 const names = (params.get("run") || "hello").split(",").filter(Boolean);
@@ -111,7 +112,8 @@ try {
 	const response = await fetch("./resource-programs");
 	if (!response.ok) throw new Error(`resource-programs: HTTP ${response.status}`);
 	const args = bootArgs(names, words, await response.text());
-	const cmdline = `console=hvc0 rdinit=/init store=/dev/wda ${args}`;
+	const base = readBase(params.get("blobReadBase") || "https://blob.garden");
+	const cmdline = `console=hvc0 rdinit=/init store=/dev/wda webblob=1 ${args}`;
 	// The guest's vsock packets come here inside the kernel's own call out
 	// (the SDK's vsock.raw), not on a stream: the SDK's protocol end takes
 	// each one, and a knock on the GPU port is served before the call
@@ -148,6 +150,7 @@ try {
 	});
 	gpu = new GpuHost({ vm, vsock, canvas, log: (text) => line(`page: ${text}`, false) });
 	if (canvas) new InputHost({ vsock, canvas });
+	vsock.listen(PORT_VSOCK + 10, (conn) => serveBlobs(conn, base).catch(() => {}));
 	// The agent port, port 1 (docs/m6.md 2): no agent speaks to this page,
 	// and sv starts no gateway without the port. What the gateway says is dropped.
 	vsock.listen(PORT_VSOCK + 1, (conn) => conn.readable.pipeTo(new WritableStream()).catch(() => {}));
