@@ -130,9 +130,9 @@ fn replay inputs slice Input -> Replica = {
 -- Restart at the visible B2 prefix from received records alone.
 -- Anne never receives the excluded save.
 fn cases = {
-  use sys.fs
+  use sys.fs.resolver
   reset ()
-  fs.filesystem[0] = 1
+  sys.fs.filesystem[0] = 1
   let draft = edit 0 10 "Ben"
   submit draft (birth draft REPORT 1 "report" (descriptor "draft"))
   checkout 1
@@ -167,7 +167,7 @@ fn cases = {
   var visible = project early
   let oldnotes = report visible "field notes"
   let earlyhits = refs "field notes"
-  assert visible.admitted.len == 2 && earlyhits.len == 1 && fs.resolver.samefile earlyhits[0] (file REPORT)
+  assert visible.admitted.len == 2 && earlyhits.len == 1 && resolver.samefile earlyhits[0] (file REPORT)
   var restarted = replay inputs
   equivalent early restarted
   receive restarted a2
@@ -176,11 +176,12 @@ fn cases = {
   equivalent late restarted
   var closed = project restarted
   let current = report closed "final"
+  assert resolver.equal current.membership successor && current.open.len == 1 && contains current.open (key 2 "A2")
   assert rows.len == 2 && closed.admitted.len == 2
   assert contains closed.admitted (key 0 "B1") && contains closed.admitted (key 2 "A2")
-  assert fs.resolver.same heads[0].body.stamp final.stamp
+  assert resolver.same heads[0].body.stamp final.stamp
   let hits = refs "final"
-  assert hits.len == 1 && fs.resolver.samefile hits[0] (file REPORT) && (refs "field notes").len == 0
+  assert hits.len == 1 && resolver.samefile hits[0] (file REPORT) && (refs "field notes").len == 0
   assert !matches oldnotes current
   push inputs a2
   push inputs c
@@ -208,12 +209,12 @@ fn cases = {
 -- A new-epoch alias passes the membership check. Its causal base
 -- still includes B2, so the resolver must hold it outside the view.
 fn withdrawal b1 Input, b2 Input, c Input, successor std.fs.Digest = {
-  use sys.fs.resolver.index sys.fs
+  use sys.fs.resolver std.fs
   checkout 3
   let e = edit 3 21 "Anne"
   var alias = birth e 3 1 "shortcut" ""
-  alias.fields.body = fs.resolver.Value { }
-  alias.fields.alias = fs.resolver.Alias { e.stamp, file REPORT }
+  alias.fields.body = resolver.Value { }
+  alias.fields.alias = resolver.Alias { e.stamp, file REPORT }
   submit e alias
   var replica = Replica { }
   receive replica b1
@@ -227,14 +228,17 @@ fn withdrawal b1 Input, b2 Input, c Input, successor std.fs.Digest = {
   receive replica (saved 3 (genesis ()) "shortcut")
   var edited = project replica
   let withalias = report edited "field notes"
-  assert std.fs.same oldnotes.selection withalias.selection && !matches oldnotes withalias
+  assert fs.same oldnotes.selection withalias.selection && !matches oldnotes withalias
   var hits = refs "field notes"
-  assert hits.len == 2 && index.contains hits (file REPORT) && index.contains hits (file 3)
+  assert hits.len == 2 && resolver.index.contains hits (file REPORT) && resolver.index.contains hits (file 3)
   receive replica c
   var restored = project replica
   let fresh = report restored "draft"
+  assert resolver.equal fresh.membership successor && fresh.open.len == 0
+  let draftrefs = refs "draft"
+  assert draftrefs.len == 1 && resolver.samefile draftrefs[0] (file REPORT)
   agree draftrows draftheads
-  assert std.fs.same olddraft.selection fresh.selection
+  assert fs.same olddraft.selection fresh.selection
   assert !matches olddraft fresh && !matches oldnotes fresh
   assert restored.admitted.len == 1 && bindings.len == 1 && (refs "field notes").len == 0
   var clean = Replica { }
