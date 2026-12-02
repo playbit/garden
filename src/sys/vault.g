@@ -339,23 +339,29 @@ fn govern q ref std.vault.Request -> std.vault.Reply = {
   reply
 }
 
--- The unlock source's records: a big-endian length, a kind and a body.
--- Each is answered on the port with 0, 2, the kind and a Status.
+-- The unlock source's records: a big-endian length, then a kind, a tag of
+-- four bytes and a body. Each is answered on the port with 0, 6, the kind,
+-- a Status and the tag, so a sender knows which of its records an answer
+-- is for. A device secret's body is its 32 bytes. A deposit's is a name's
+-- length, the name and the secret: a headless enrollment's account key.
 const PORT_DEVICE byte = 1
 
 const PORT_DEPOSIT byte = 2
 const PORT_RECORD_MAX int = 200
 
 fn hostrecord record str -> std.vault.Status = {
-  if record[0] == PORT_DEVICE && record.len == 33 then {
-    unlock record[1..33]
-    return if state == Open then std.vault.Ok else std.vault.Locked
+  use std.vault
+  if record.len < 5 then return vault.Invalid
+  let body = record[5..record.len]
+  if record[0] == PORT_DEVICE && body.len == 32 then {
+    unlock body
+    return if state == Open then vault.Ok else vault.Locked
   }
-  if record[0] == PORT_DEPOSIT && record.len > 2 then {
-    let n = int record[1]
-    if n >= 1 && n <= std.vault.NAME_MAX && record.len > 2 + n then return deposit record[2..2 + n] record[2 + n..record.len]
+  if record[0] == PORT_DEPOSIT && body.len > 1 then {
+    let n = int body[0]
+    if n >= 1 && n <= vault.NAME_MAX && body.len > 1 + n then return deposit body[1..1 + n] body[1 + n..body.len]
   }
-  std.vault.Invalid
+  vault.Invalid
 }
 
 fn host inbox rchan arr byte, out wchan arr byte -> int = {
@@ -374,16 +380,17 @@ fn host inbox rchan arr byte, out wchan arr byte -> int = {
         break
       }
       if carry.len < n + 2 then break
-      var answer = arr 4 byte
-      answer[1] = 2
+      var answer = arr 8 byte
+      answer[1] = 6
       answer[2] = carry[2]
       answer[3] = byte (u32 (hostrecord carry[2..n + 2]))
+      if n >= 5 then { for i in 0..4 { answer[4 + i] = carry[3 + i] } }
       if answer[2] == PORT_DEVICE then gate = None
       var rest = buffer 512 byte
       for i in n + 2..carry.len { push rest carry[i] }
       trim carry
       for b in rest { push carry b }
-      let _ = send out (copy answer[0..4])
+      let _ = send out (copy answer[0..8])
     }
   }
   if state == Waiting then state = Shut

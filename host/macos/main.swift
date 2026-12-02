@@ -5,7 +5,7 @@
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
 //         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
 //         [fullscreen=1]
-//         [agent=<socket> [service=1]] [peer=<socket>] [account=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
+//         [agent=<socket> [service=1]] [peer=<socket>] [account=<socket>] [vault=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
 //   vzrun
 //
 // With no arguments, in a Garden.app that holds a disk: Garden by itself,
@@ -134,7 +134,7 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [account=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [account=<socket>] [vault=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
 // With no arguments in a Garden.app that holds a disk, the arguments are
 // standalone.swift's: Garden by itself (docs/vzrun.md 9).
 let standalone = CommandLine.arguments.count == 1 ? standaloneArguments() : nil
@@ -162,6 +162,7 @@ var networkMAC: VZMACAddress?
 var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
 var accountPath: String? = nil // named development profile socket, physically separate from peer links
+var vaultPath: String? = nil // the vault port's socket: the device secret in, the vault's answers out (docs/vault.md)
 var clipboard: ClipboardPort? // belongs to this window and instance
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
 var wgpuNull = false // wgpu=null: every stream of the ring on Dawn's Null backend (docs/m7.md 6)
@@ -188,6 +189,8 @@ for arg in args.dropFirst(6) {
         peerPath = String(arg.dropFirst("peer=".count))
     } else if arg.hasPrefix("account=") {
         accountPath = String(arg.dropFirst("account=".count))
+    } else if arg.hasPrefix("vault=") {
+        vaultPath = String(arg.dropFirst("vault=".count))
     } else if arg == "gpu=1" {
         gpuPort = GPUPort()
     } else if arg == "wgpu=null" {
@@ -236,6 +239,7 @@ if wgpuNull && displaySize != nil { fail("wgpu=null runs without a window: not w
 if fullscreen && displaySize == nil { fail("fullscreen=1 needs display=") }
 if fullscreen && background { fail("fullscreen=1 takes the screen and the keyboard, which background=1 leaves alone") }
 if let accountPath, accountPath == peerPath { fail("account= and peer= need distinct sockets") }
+if let vaultPath, vaultPath == peerPath || vaultPath == accountPath { fail("vault= needs a socket of its own") }
 if incognito && diskPath == nil { fail("incognito=1 needs disk=") }
 if networkMAC != nil && !network { fail("mac= needs network=1") }
 if agentService && agentPath == nil { fail("service=1 needs agent=: the agent service speaks to the agent port") }
@@ -342,7 +346,9 @@ do {
     // Port 2, with peer=: another Garden's bytes both ways, /dev/vport<n>p2
     // (docs/kvts.md 5). Ports 3 and 5, with gpu=1: the GPU port and the
     // ring port (docs/m7.md 3). Port 4, always: the time port,
-    // /dev/vport<n>p4 (docs/time.md).
+    // /dev/vport<n>p4 (docs/time.md). Port 9, with vault= or by itself: the
+    // vault port, the device secret's records to the vault's cell and its
+    // answers back, /dev/vport<n>p9 (docs/vault.md).
     let consoleDevice = VZVirtioConsoleDeviceConfiguration()
     if displaySize != nil {
         let pipe = Pipe()
@@ -375,9 +381,23 @@ do {
                                                            fileHandleForWriting: nil)
         consoleDevice.ports[6] = port
         startAccountProfile(input.fileHandleForWriting)
-    } else if let path = accountPath {
-        let bridge = PortBridge(label: "account", path: path)
-        consoleDevice.ports[6] = bridge.port("garden-account")
+        // The vault's answers have no reader here: what it says is on the console.
+        let unlock = VZVirtioConsolePortConfiguration()
+        unlock.name = "garden-vault"
+        let secret = Pipe()
+        unlock.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: secret.fileHandleForReading,
+                                                             fileHandleForWriting: FileHandle.nullDevice)
+        consoleDevice.ports[9] = unlock
+        startVaultUnlock(secret.fileHandleForWriting)
+    } else {
+        if let path = accountPath {
+            let bridge = PortBridge(label: "account", path: path)
+            consoleDevice.ports[6] = bridge.port("garden-account")
+        }
+        if let path = vaultPath {
+            let bridge = PortBridge(label: "vault", path: path)
+            consoleDevice.ports[9] = bridge.port("garden-vault")
+        }
     }
     if displaySize != nil {
         #if GARDEN_CLIPBOARD_TEST

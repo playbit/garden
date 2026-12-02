@@ -169,9 +169,10 @@ fn challenge r ref Reader, s ref quic.Stream -> arr byte = {
 
 type Login = enum u32 EmailLogin#1 | BlobLogin#2
 
--- The caller can check that it still owns the account after reading the
--- challenge and before offering this signed request to the transport.
-fn proof name str, identity str, seed str, login Login, nonce str -> buffer 69 byte = {
+-- What an account proves it owns its key by signing. The vault signs it
+-- (std.vault.sign), so the caller can check that it still owns the account
+-- between the challenge and the signed request.
+fn transcript name str, identity str, login Login, nonce str -> buffer 576 byte = {
   assert nonce.len == 32
   var message = buffer 576 byte
   let domain = match login {
@@ -184,7 +185,11 @@ fn proof name str, identity str, seed str, login Login, nonce str -> buffer 69 b
   for b in identity { push message b }
   if login == EmailLogin then push message 0
   for b in nonce { push message b }
-  let signature = sign.signature seed message
+  message
+}
+
+fn proofframe signature str -> buffer 69 byte = {
+  assert signature.len == 64
   var request = buffer 69 byte
   for b in header PROOF 64 { push request b }
   for b in signature { push request b }

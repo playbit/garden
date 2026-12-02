@@ -1,12 +1,15 @@
-// The standalone AP cell receives a profile-local unlock key over its own
-// profile port. DNS runs off the AppKit and VM queues. The first packet also
-// unlocks a remembered identity when there is no route.
+// The standalone AP cell receives the relay's address, name and trust
+// anchor over its own profile port. DNS runs off the AppKit and VM queues.
+// The vault receives this profile's device secret over the vault port, so
+// a remembered identity opens with no route (docs/vault.md).
 import AppKit
 import Foundation
 import Network
 import Security
 
-private func profileKey() -> Data? {
+// The profile's device secret, 32 random bytes in a mode-0600 file of its
+// own, made at the first start.
+private func deviceSecret() -> Data? {
     let path = profileDirectory() + "/account.unlock"
     let flags = O_CLOEXEC | O_NOFOLLOW
     let created = open(path, O_WRONLY | O_CREAT | O_EXCL | flags, 0o600)
@@ -34,9 +37,21 @@ private let accountQueue = DispatchQueue(label: "Garden account profile")
 
 private let accountNetwork = NWPathMonitor()
 private let resolverQueue = DispatchQueue(label: "Garden relay DNS")
+// One record for the vault's cell: a length, the kind 1, a tag the answer
+// repeats and the secret (src/sys/vault.g, host).
+func startVaultUnlock(_ output: FileHandle) {
+    accountQueue.async {
+        guard let secret = deviceSecret() else {
+            FileHandle.standardError.write(Data("Garden device secret unavailable: the vault stays locked\n".utf8))
+            return
+        }
+        try? output.write(contentsOf: Data([0, 37, 1, 0, 0, 0, 0]) + secret)
+    }
+}
+
 func startAccountProfile(_ output: FileHandle) {
     accountQueue.async {
-        guard let key = profileKey(), let url = Bundle.main.url(forResource: "garden-ap", withExtension: "pem"),
+        guard let url = Bundle.main.url(forResource: "garden-ap", withExtension: "pem"),
               let pem = try? String(contentsOf: url, encoding: .ascii),
               let anchor = Data(base64Encoded: pem.components(separatedBy: .newlines).filter { !$0.hasPrefix("---") }.joined()),
               !anchor.isEmpty, anchor.count <= 3000 else {
@@ -45,13 +60,12 @@ func startAccountProfile(_ output: FileHandle) {
         }
         let name = "ap.garden.playbit.app"
         do {
-            let length = 10 + name.utf8.count + anchor.count + 32
+            let length = 10 + name.utf8.count + anchor.count
             var packet = Data([UInt8(length >> 8), UInt8(truncatingIfNeeded: length), 1])
             packet.append(contentsOf: [0, 0, 0, 0])
             packet.append(contentsOf: [17, 81, UInt8(name.utf8.count), UInt8(anchor.count >> 8), UInt8(truncatingIfNeeded: anchor.count)])
             packet.append(contentsOf: name.utf8)
             packet.append(anchor)
-            packet.append(key)
             try? output.write(contentsOf: packet)
         }
         func publish(_ ip: [UInt8]) {

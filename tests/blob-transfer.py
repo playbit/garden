@@ -129,12 +129,16 @@ def acceptance(private, host, size=0):
                 f.truncate(max(1 << 30, size + size // 4 + (1 << 30)))
         endpoint = private / (actor + ".account")
         endpoint.unlink(missing_ok=True)
+        # profile.mjs finds the vault's socket beside the account's, by its suffix.
+        unlock = private / (actor + ".vault")
+        unlock.unlink(missing_ok=True)
         log = private / (actor + ".console")
         mac = bytearray(hashlib.sha256(f"blob test {private} {actor}".encode()).digest()[:6])
         mac[0] = (mac[0] & 0xfc) | 2
-        words = ("console=hvc0 driver_async_probe=virtio-pci first=4 "
-                 "gateway=0 source=1 quic=2 quic_client=3 peer=3 prog0=/tests/blobworker.g.bin "
-                 "-- /apps/gateway.bin /apps/source.bin /apps/quic.bin /tests/blobtransfer.g.bin /apps/init.bin")
+        words = ("console=hvc0 driver_async_probe=virtio-pci first=5 "
+                 "gateway=0 source=1 quic=2 quic_client=3 peer=3 vault=4 prog0=/tests/blobworker.g.bin "
+                 "-- /apps/gateway.bin /apps/source.bin /apps/quic.bin /tests/blobtransfer.g.bin "
+                 "/apps/vault.g.bin /apps/init.bin")
         with ExitStack() as stack:
             # VZ releases a killed VM's disk attachment asynchronously.
             for attempt in range(12):
@@ -142,7 +146,8 @@ def acceptance(private, host, size=0):
                 vm = stack.enter_context(process(
                     [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", words, "2048", "4",
                      f"disk={disk}", "network=1", "mac=" + mac.hex(":"), "agent=" + str(private / "agent"),
-                     "peer=" + str(private / "peer"), f"account={endpoint}"], stdout=out, stderr=out))
+                     "peer=" + str(private / "peer"), f"account={endpoint}", f"vault={unlock}"],
+                    stdout=out, stderr=out))
                 try:
                     wait_for("is the source cell", log, vm)
                     break
@@ -154,8 +159,9 @@ def acceptance(private, host, size=0):
             args = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
                     private / "tls.crt", private / (actor + ".unlock")]
             if enroll:
-                args += [(private / "alice.id").read_text(), private / "alice.seed"]
-            subprocess.run(args, check=True, timeout=15)
+                # The vault takes the account key. The upload's proof is the vault's signature.
+                args += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
+            subprocess.run(args, check=True, timeout=25)
             wait_for("blob profile enrolled=" + ("1" if actor == "alice" else "0"), log, vm)
 
             def command(op, identifier=None):

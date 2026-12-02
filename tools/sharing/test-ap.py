@@ -18,14 +18,20 @@ spec.loader.exec_module(pong)
 BUILD = pong.BUILD
 
 
-def wait_log(instance, text, seconds=15):
+def count_log(instance, text):
+    path = BUILD / (instance + ".console")
+    return path.read_bytes().count(text) if path.exists() else 0
+
+
+def wait_log(instance, text, seconds=15, count=1):
+    """Wait until the console has the line count times: a boot's log keeps earlier ones."""
     path = BUILD / (instance + ".console")
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        if path.exists() and text in path.read_bytes():
+        if count_log(instance, text) >= count:
             return
         time.sleep(.03)
-    raise RuntimeError(f"{instance} did not report {text!r}, see {path}")
+    raise RuntimeError(f"{instance} did not report {text!r} {count} times, see {path}")
 
 
 def start_relay(private, host, port, cut_size=0):
@@ -89,8 +95,8 @@ def run():
             raw = bytearray(hashlib.sha256(f"Garden AP test {role} {pong.REPO}".encode()).digest()[:6])
             raw[0] = (raw[0] & 0xfc) | 2
             mac = os.environ.get("GARDEN_AP_" + role.upper() + "_MAC", raw.hex(":"))
-            cells += ["quic=2", "quic_client=3", "peer=3", "mac=" + mac]
-            binaries += ["_build/apps/" + transport, "_build/apps/gardenap.g.bin"]
+            cells += ["quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + mac]
+            binaries += ["_build/apps/" + transport, "_build/apps/gardenap.g.bin", "_build/apps/vault.g.bin"]
         live.append(instance)
         pong.garden("boot", instance, *cells, *binaries)
 
@@ -98,12 +104,22 @@ def run():
         pong.garden("halt", instance)
         live.remove(instance)
 
-    def profile(instance, actor, enroll, valid=True, email=None):
+    def profile(instance, actor, enroll, valid=True, email=None, refused=False):
+        """Send the device secret to the vault and the relay to the AP cell.
+
+        An enrollment deposits the account key with the vault and signs in
+        through the relay. The tool exits 2 when the vault stayed locked."""
         command = ["node", "host/macos/profile.mjs", BUILD / (instance + ".account"),
                    args.host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
             command += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), email or actor + "@example.invalid"]
-        subprocess.run(command, check=True, timeout=15)
+        outcome = b"Garden AP enrollment refused" if refused else b"Garden AP enrolled"
+        seen = count_log(instance, outcome)
+        status = subprocess.run(command, timeout=25).returncode
+        if status != (0 if valid else 2):
+            raise RuntimeError(f"profile.mjs exited {status} for {actor} on {instance}")
+        if enroll:
+            wait_log(instance, outcome, count=seen + 1)
         wait_log(instance, b"Garden AP profile unlocked" if valid else b"Garden AP profile locked")
 
     try:
@@ -120,7 +136,8 @@ def run():
         relay, port = start_relay(private, args.host, "0", 73 + len(packs[1]))
         boot(author)
         boot(recipient)
-        profile(author, "alice", True, email="typo@example.invalid")
+        # The relay knows no such address: the proof is refused and nothing is kept.
+        profile(author, "alice", True, email="typo@example.invalid", refused=True)
         halt(author)
         boot(author)
         profile(author, "alice", True)

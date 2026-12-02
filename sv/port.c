@@ -30,19 +30,25 @@ struct port {
     uint32_t endpoint;      /* the cell side of the Channel: the port's bytes queue here */
     uint32_t port_endpoint; /* the port's end: what is sent there goes out */
     uint8_t  in[SYS_MSG_MAX];
-    uint8_t  out[PORT_OUT_MAX]; /* a ring: bytes waiting for the port */
-    uint64_t out_head;          /* the oldest waiting byte */
+    uint8_t* out;      /* a ring of out_max bytes: bytes waiting for the port */
+    uint64_t out_max;  /* set when the port opens (open_node) */
+    uint64_t out_head; /* the oldest waiting byte */
     uint64_t out_len;
     uint64_t in_bytes;
     uint64_t out_bytes;
     uint64_t pauses;
 };
 
-static struct port ports[PORT_COUNT];       /* output rings in .bss */
+static struct port ports[PORT_COUNT];
+/* The output rings, in .bss: one of PORT_OUT_MAX for each port but the
+ * vault's, which is last and has its own of PORT_VAULT_OUT_MAX. */
+static uint8_t out_rings[PORT_VAULT][PORT_OUT_MAX];
+static uint8_t vault_ring[PORT_VAULT_OUT_MAX];
+_Static_assert(PORT_VAULT == PORT_COUNT - 1, "the vault port is the one without a whole ring");
 #define BUILD_KEY ((UINT64_C(1) << 32) + 3) /* independent of fd reuse after a close */
 static int build_eof; /* one empty message, after buffered input, when its queue has room */
 
-static const char* const port_names[PORT_COUNT] = { "agent", "peer", "GPU", "build" };
+static const char* const port_names[PORT_COUNT] = { "agent", "peer", "GPU", "build", "vault" };
 
 static struct port* port_at(uint32_t which) {
     if (which >= PORT_COUNT) {
@@ -176,6 +182,8 @@ static int open_node(uint32_t which, uint32_t node) {
     }
     p->open = 1;
     p->fd = r;
+    p->out = which == PORT_VAULT ? vault_ring : out_rings[which];
+    p->out_max = which == PORT_VAULT ? PORT_VAULT_OUT_MAX : PORT_OUT_MAX;
     p->endpoint = UINT32_MAX;
     p->port_endpoint = UINT32_MAX;
     if (which == PORT_BUILD)
@@ -191,7 +199,7 @@ static int open_node(uint32_t which, uint32_t node) {
 }
 
 int port_open(uint32_t which) {
-    return open_node(which, which == PORT_BUILD ? 8 : 1 + which);
+    return open_node(which, which == PORT_BUILD ? 8 : which == PORT_VAULT ? 9 : 1 + which);
 }
 
 int port_open_peer(int account) {
@@ -258,8 +266,8 @@ void port_closed(uint32_t endpoint) {
 static void flush_out(struct port* p) {
     while (p->out_len != 0) { /* Bound: a write takes bytes or ends the loop */
         uint64_t n = p->out_len;
-        if (p->out_head + n > PORT_OUT_MAX) {
-            n = PORT_OUT_MAX - p->out_head; /* up to the ring's end; the rest next time */
+        if (p->out_head + n > p->out_max) {
+            n = p->out_max - p->out_head; /* up to the ring's end; the rest next time */
         }
         int64_t w = linux_write(p->fd, p->out + p->out_head, n);
         if (w == -LINUX_EAGAIN) {
@@ -273,7 +281,7 @@ static void flush_out(struct port* p) {
         if (w <= 0) {
             sv_die("port: the console port could not be written");
         }
-        p->out_head = (p->out_head + (uint64_t)w) % PORT_OUT_MAX;
+        p->out_head = (p->out_head + (uint64_t)w) % p->out_max;
         p->out_len -= (uint64_t)w;
         p->out_bytes += (uint64_t)w;
     }
@@ -300,13 +308,13 @@ int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n) {
         sv_die("bug: a send to a port that is not bound"); /* port_of_endpoint names bound ports
                                                               only */
     }
-    if (n > PORT_OUT_MAX - p->out_len) {
+    if (n > p->out_max - p->out_len) {
         return SYS_E_FULL;
     }
-    uint64_t at = (p->out_head + p->out_len) % PORT_OUT_MAX;
+    uint64_t at = (p->out_head + p->out_len) % p->out_max;
     uint64_t first = n;
-    if (at + first > PORT_OUT_MAX) {
-        first = PORT_OUT_MAX - at;
+    if (at + first > p->out_max) {
+        first = p->out_max - at;
     }
     memcpy(p->out + at, bytes, first);
     memcpy(p->out, bytes + first, n - first);

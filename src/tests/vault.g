@@ -224,15 +224,16 @@ fn channels secret str = {
   let early = go waits (vault.share link)
   var record = buffer 64 byte
   push record 0
-  push record 33
+  push record 37
   push record sys.vault.PORT_DEVICE
+  for b in "tag1" { push record b }
   for b in secret { push record b }
   try send toport (copy record[0..9])
   yield ()
   assert sys.vault.state == sys.vault.Waiting
-  try send toport (copy record[9..35])
+  try send toport (copy record[9..39])
   let opened = try recv fromport
-  assert opened.len == 4 && opened[2] == sys.vault.PORT_DEVICE && opened[3] == 0
+  assert opened.len == 8 && opened[1] == 6 && opened[2] == sys.vault.PORT_DEVICE && opened[3] == 0 && sys.vault.same opened[4..8] "tag1"
   assert try await early
   assert vault.put link "wire" "over a Channel" == vault.Ok
   assert sys.vault.same (vault.get link "wire").data "over a Channel"
@@ -251,14 +252,15 @@ fn channels secret str = {
   assert refused.status == vault.Invalid
   var headless = buffer 64 byte
   push headless 0
-  push headless 22
+  push headless 26
   push headless sys.vault.PORT_DEPOSIT
+  for b in "tag2" { push headless b }
   push headless 4
   for b in "port" { push headless b }
   for b in accountkey () { push headless b }
   try send toport (copy headless[0..headless.len])
   let stored = try recv fromport
-  assert stored[2] == sys.vault.PORT_DEPOSIT && stored[3] == byte (u32 vault.Ok)
+  assert stored[2] == sys.vault.PORT_DEPOSIT && stored[3] == byte (u32 vault.Ok) && sys.vault.same stored[4..8] "tag2"
   try send toport (copy headless[0..headless.len])
   assert (try recv fromport)[3] == byte (u32 vault.Exists)
   assert (vault.derive link "port" "context").status == vault.Ok

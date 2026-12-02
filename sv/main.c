@@ -390,8 +390,11 @@ static void sv_holds(uint32_t endpoint) {
  * makes for it, or none for object UINT32_MAX (docs/mailbox.md 5): no
  * sender, never pending. The root grants through WORDS fit in one
  * queue and CQ. Init takes these before the binary messages are queued. */
+/* The most at once: DISPLAY, INPUT twice, SYSTEM_ASSETS, SYSTEM, CLIPBOARD,
+ * BUILD, AGENT, PEER, GPU_RING, GPU, FS_MOUNT, SOURCE_ASSETS, FS_PAYLOAD,
+ * WORDS and one of FS_PEER and VAULT (give_init). */
 _Static_assert(
-    14 <= SYS_CHANNEL_DEPTH && 14 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
+    16 <= SYS_CHANNEL_DEPTH && 16 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
 _Static_assert(SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "binary messages fit after the grants");
 static void sv_send_caps(
     uint32_t                       endpoint,
@@ -455,11 +458,13 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=", "gateway=", "peer=",        "replicator=", "gpu=", "source=",
-    "home=",       "quic=",    "quic_client=", "clipboard=",  "fs=",  "fsclient="
+    "compositor=", "gateway=",     "peer=",      "replicator=", "gpu=",      "source=", "home=",
+    "quic=",       "quic_client=", "clipboard=", "fs=",         "fsclient=", "vault="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
-_Static_assert(ROLE_WORDS * (12 + 6 + 1) < SYS_BOOT_PATH_MAX, "all role words fit");
+/* A role's number is a binary's place on the line, of two digits at most. */
+_Static_assert(SYS_BOOT_BINARIES_MAX <= 100, "a role's number has two digits");
+_Static_assert(ROLE_WORDS * (12 + 2 + 1) < SYS_BOOT_PATH_MAX, "all role words fit");
 
 /* The boot space's object (docs/store.md, "The boot space"), which WORDS
  * carries to init with READ and WRITE. */
@@ -476,8 +481,9 @@ static uint32_t boot_space_object(void) {
 }
 
 /* WORDS: the role words of the line, each a key, a number and a space;
- * binaries, the BINARY messages after it. Bound: ten words of at most
- * 12 + 6 + 1 bytes fit SYS_BOOT_PATH_MAX. */
+ * binaries, the BINARY messages after it. Bound: ROLE_WORDS words of at
+ * most 12 + 2 + 1 bytes fit SYS_BOOT_PATH_MAX, a number that names no
+ * binary of a line ending the boot here. */
 static void give_words(const char** envp, uint32_t binaries) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
@@ -490,7 +496,11 @@ static void give_words(const char** envp, uint32_t binaries) {
         if (v == NULL) {
             continue;
         }
-        (void)parse_u64(v, role_words[i]);
+        if (parse_u64(v, role_words[i]) >= SYS_BOOT_BINARIES_MAX || (v[1] != 0 && v[2] != 0)) {
+            print_str(SV_STDERR, "sv: ");
+            print_str(SV_STDERR, role_words[i]);
+            sv_die(" names no binary of the line");
+        }
         for (uint64_t k = 0; role_words[i][k] != 0; k++) {
             m.path[n++] = role_words[i][k];
         }
@@ -588,7 +598,7 @@ static void give_fs_option(uint32_t endpoint, const char* value, uint32_t kind) 
  * capability, and a test run's binaries. Init wires the rest with ordinary ops,
  * and hears EXITED for every other cell on this endpoint. */
 static void give_init(
-    struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu) {
+    struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu, int vault) {
     int network =
         boot_root_slot() >= 0 ? boot_root_role("quic=", 5) : env_value(envp, "quic=") != NULL;
     int build = 0;
@@ -600,7 +610,8 @@ static void give_init(
         else
             print_str(SV_STDERR, "sv: build port withheld: init differs from boot manifest\n");
     }
-    uint32_t objects = (build ? 13u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u);
+    uint32_t objects =
+        (build ? 13u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u) + (vault ? 2u : 0u);
     if (objects_room(NULL) < objects || cell_cap_reserve(c, 1) < 0) {
         sv_die("no room for init's objects");
     }
@@ -654,6 +665,9 @@ static void give_init(
     if (peer) {
         give_port(PORT_PEER, SYS_BOOT_PEER);
     }
+    if (vault) {
+        give_port(PORT_VAULT, SYS_BOOT_VAULT);
+    }
     if (gpu) {
         /* The GPU (docs/m7.md 3): the ring, then the port's Channel, and
          * where the ring is to vzrun on the ring port. */
@@ -667,6 +681,8 @@ static void give_init(
     if (root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL)
         give_fs_option(b1, env_value(envp, "fsids="), SYS_BOOT_FS_MOUNT);
     const char* pairing = env_value(envp, "fspeer=");
+    if (pairing && vault) /* init refuses the pair beside the AP client, whose vault this is */
+        sv_die("fspeer= and vault=: a filesystem pair has no vault");
     if (pairing)
         give_fs_option(b1, pairing, SYS_BOOT_FS_PEER);
     const char* assets = env_value(envp, "sourceassets=");
@@ -2391,6 +2407,17 @@ void sv_cell_stopped(void) {
     sv_exit(SV_EXIT_CELL_DEAD);
 }
 
+/* The vault's unlock source, where the host has one (docs/vault.md): the
+ * vault port, open when vzrun made it. A host without one is said, since
+ * the vault then stays locked: 1 when the port is open. */
+static int vault_port_open(void) {
+    int open = port_open(PORT_VAULT);
+    if (!open) {
+        print_str(SV_STDERR, "sv: vault=: no vault port: the vault has no unlock source\n");
+    }
+    return open;
+}
+
 /* first=<cell>: that binary is init, which holds every root capability
  * and wires the roles (docs/source.md 8); UINT64_MAX for the bare form. A
  * role word needs it. sv checks the ports the roles need, and reads the
@@ -2546,7 +2573,8 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
         binaries,
         env_value(envp, "gateway=") != NULL,
         env_value(envp, "peer=") != NULL || env_value(envp, "replicator=") != NULL,
-        env_value(envp, "gpu=") != NULL);
+        env_value(envp, "gpu=") != NULL,
+        env_value(envp, "vault=") != NULL && vault_port_open());
     cell_offer(init_endpoint); /* grants to init's CQ before queuing binaries */
     give_binaries(argc, argv, first);
 }
@@ -2568,6 +2596,7 @@ static void boot_root_cells(const char** envp) {
     /* and a GPU cell without the ring and its port, which are made for a
      * root that names one and for no other. */
     int gpu = boot_root_role("gpu=", 4) && port_open(PORT_GPU);
+    int vault = boot_root_role("vault=", 6) && vault_port_open();
     sv_cell_count = SV_INIT_SLOT + 1;
     for (uint32_t i = 0; i <= SV_INIT_SLOT; i++) {
         (void)slot_make(i);
@@ -2606,7 +2635,7 @@ static void boot_root_cells(const char** envp) {
     init->one_writer = !!flags;
     space_heap(init, root_init_name, 0);
     space_default_store(init, root_init_name, 0);
-    give_init(init, envp, 0, agent, peer, gpu);
+    give_init(init, envp, 0, agent, peer, gpu, vault);
 }
 
 /* The display and the input, before any cell exists to hold them. */

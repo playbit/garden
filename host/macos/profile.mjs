@@ -1,6 +1,8 @@
-// Enroll or unlock the AP cell in a named VM. Credentials travel only on
-// the profile's local Unix socket. The guest stores the encrypted record.
-import { createCipheriv, createHmac, randomBytes, X509Certificate } from 'node:crypto';
+// Unlock the vault of a named VM and tell its AP cell where the relay is,
+// and optionally enroll an account. The device secret and the account key
+// travel only on the vault's local Unix socket, to the vault's cell. The
+// profile socket carries no key (docs/vault.md).
+import { randomBytes, X509Certificate } from 'node:crypto';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve4 } from 'node:dns/promises';
 import { createConnection, isIPv4 } from 'node:net';
@@ -11,28 +13,31 @@ const [socket, ...profile] = args;
 const publicName = 'ap.garden.playbit.app';
 // The short form uses public DNS and a CA root that survives leaf renewal.
 // The explicit form also serves local relays with an independent TLS name.
-const [host, portPair, name, cert, keyPath, account, seedFile, email] =
-  [2, 4, 5].includes(args.length)
+const [host, portPair, name, cert, secretPath, account, seedFile, email] =
+  [2, 5].includes(args.length)
     ? [publicName, '4433', publicName, new URL('./amazon-root-ca-3.pem', import.meta.url), ...profile]
     : profile;
 const [portText, blobPort] = (portPair ?? '').split(',');
 const portNumber = s => /^[0-9]+$/.test(s) && +s > 0 && +s <= 65535;
 if ((portPair ?? '').split(',').length > 2 || (blobPort !== undefined && !portNumber(blobPort)) ||
-    ![2, 4, 5, 6, 8, 9].includes(args.length) ||
+    ![2, 5, 6, 9].includes(args.length) ||
     !/^[a-z0-9.-]{1,253}$/.test(name ?? '') ||
     !portNumber(portText)) {
-  throw Error('usage: node profile.mjs SOCKET [HOST RELAY-PORT[,PUBLIC-BLOB-PORT] TLS-NAME CA-PEM] HOST-UNLOCK-FILE [ACCOUNT-HEX SEED-FILE [EMAIL]]');
+  throw Error('usage: node profile.mjs SOCKET [HOST RELAY-PORT[,PUBLIC-BLOB-PORT] TLS-NAME CA-PEM] DEVICE-SECRET-FILE [ACCOUNT-HEX SEED-FILE EMAIL]');
 }
 if (!socket.endsWith('.account')) {
   throw Error('expected the named Garden account socket (<name>.account)');
 }
+const vaultSocket = socket.slice(0, -'.account'.length) + '.vault';
 const directory = lstatSync(dirname(socket));
 if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o022)) {
   throw Error('expected a socket directory writable only by its owner');
 }
-const endpoint = lstatSync(socket);
-if (!endpoint.isSocket() || endpoint.uid !== process.getuid()) {
-  throw Error('expected your local Garden profile socket');
+for (const path of [socket, vaultSocket]) {
+  const endpoint = lstatSync(path);
+  if (!endpoint.isSocket() || endpoint.uid !== process.getuid()) {
+    throw Error(`expected your local Garden socket at ${path}`);
+  }
 }
 function readPrivate(path) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -52,41 +57,78 @@ if (!isIPv4(ip)) throw Error('profile endpoint has no IPv4 address');
 const ca = new X509Certificate(readFileSync(cert)).raw;
 const provider = Buffer.alloc(blobPort ? 2 : 0);
 if (blobPort) provider.writeUInt16BE(+blobPort);
-const selector = email === undefined ? undefined : Buffer.from(email.replace(/[A-Z]/g, c => c.toLowerCase()));
-if (selector && (selector.length > 254 || !email.includes('@') || /[\s\p{Cc}]/u.test(email))) {
-    throw Error('invalid email');
-}
-const length = provider.length + 12 + name.length + ca.length + 32 + (account ? 80 : 0) + (selector ? 1 + selector.length : 0);
-if (length > 3980) throw Error('profile exceeds the guest limit');
-let identity;
+let enrollment = Buffer.alloc(0);
+let accountKey;
 if (account) {
+  const selector = Buffer.from(email.replace(/[A-Z]/g, c => c.toLowerCase()));
+  if (selector.length > 254 || !email.includes('@') || /[\s\p{Cc}]/u.test(email)) throw Error('invalid email');
   if (!/^[0-9a-f]{32}$/.test(account)) throw Error('expected a 16-byte account ID in hex');
   const seed = readPrivate(seedFile).toString().trim();
   if (!/^[0-9a-f]{32}$/.test(seed)) throw Error('expected a 16-byte Playbit account seed in hex');
-  identity = Buffer.from(account + seed, 'hex');
-  if (selector) identity = Buffer.concat([identity, Buffer.from([0]), selector]);
+  accountKey = Buffer.from(seed, 'hex');
+  // The key slot is filled in once the vault has taken the deposit.
+  enrollment = Buffer.concat([Buffer.from([0]), Buffer.from(account, 'hex'), selector]);
   try {
-    writeFileSync(keyPath, randomBytes(32), {flag: 'wx', mode: 0o600});
+    writeFileSync(secretPath, randomBytes(32), {flag: 'wx', mode: 0o600});
   } catch (e) {
     if (e.code !== 'EEXIST') throw e;
   }
 }
-const key = readPrivate(keyPath);
-if (key.length !== 32) throw Error('expected a 32-byte profile unlock key');
-let sealed = Buffer.alloc(0);
-if (identity) {
-  // Each random salt derives a new encryption key for this one record.
-  const salt = randomBytes(32);
-  const nonce = Buffer.alloc(12);
-  nonce[11] = 1;
-  const secret = createHmac('sha256', key).update(salt).digest();
-  const cipher = createCipheriv('aes-256-gcm', secret, nonce);
-  cipher.setAAD(Buffer.from('garden.ap.profile.v1'));
-  sealed = Buffer.concat([salt, cipher.update(identity), cipher.final(), cipher.getAuthTag()]);
+const secret = readPrivate(secretPath);
+if (secret.length !== 32) throw Error('expected a 32-byte device secret');
+const length = provider.length + 12 + name.length + ca.length + enrollment.length;
+if (length > 3980) throw Error('profile exceeds the guest limit');
+
+// The vault answers each record with 0, 6, the kind, a status and the
+// record's tag. An answer with another tag is one an earlier run left.
+const OK = 0, LOCKED = 2, EXISTS = 3;
+const vault = createConnection(vaultSocket);
+vault.setTimeout(10000, () => vault.destroy(Error('the vault did not answer: is vault= on the line?')));
+await new Promise((resolve, reject) => { vault.once('connect', resolve); vault.once('error', reject); });
+let pending = Buffer.alloc(0);
+let waiting;
+vault.on('data', chunk => { pending = Buffer.concat([pending, chunk]); waiting?.(); });
+vault.once('error', e => waiting?.(e));
+async function ask(kind, body) {
+  const tag = randomBytes(4);
+  const head = Buffer.alloc(3);
+  head.writeUInt16BE(5 + body.length);
+  head[2] = kind;
+  vault.write(Buffer.concat([head, tag, body]));
+  for (;;) {
+    while (pending.length >= 8) {
+      const answer = pending.subarray(0, 8);
+      pending = pending.subarray(8);
+      if (answer[0] === 0 && answer[1] === 6 && answer[2] === kind && answer.subarray(4).equals(tag)) return answer[3];
+    }
+    await new Promise((resolve, reject) => { waiting = e => e ? reject(e) : resolve(); });
+  }
+}
+
+const opened = await ask(1, secret);
+if (opened !== OK && opened !== LOCKED) throw Error(`the vault refused the device secret (status ${opened})`);
+if (opened === OK && accountKey) {
+  // Two names can hold an account key. An earlier credential holds one.
+  let slot = 0;
+  for (const candidate of [1, 2]) {
+    const keyName = Buffer.from(`account-key.${candidate}`);
+    const stored = await ask(2, Buffer.concat([Buffer.from([keyName.length]), keyName, accountKey]));
+    if (stored === OK) { slot = candidate; break; }
+    if (stored !== EXISTS) throw Error(`the vault refused the account key (status ${stored})`);
+  }
+  if (!slot) throw Error('both account key slots are in use: restart the instance to clear an abandoned attempt');
+  enrollment[0] = slot;
+}
+vault.end();
+if (opened === LOCKED) {
+  // The AP cell hears where the relay is and reports its profile locked.
+  console.error('the vault stayed locked: this device secret does not open it');
+  process.exitCode = 2;
+  enrollment = Buffer.alloc(0);
 }
 
 const header = Buffer.alloc(12);
-header.writeUInt16BE(length - 2);
+header.writeUInt16BE(provider.length + 10 + name.length + ca.length + enrollment.length);
 header[2] = blobPort ? 3 : 1;
 Buffer.from(ip.split('.').map(Number)).copy(header, 3);
 header.writeUInt16BE(+portText, 7);
@@ -95,4 +137,4 @@ header.writeUInt16BE(ca.length, 10);
 const port = createConnection(socket);
 port.setTimeout(10000, () => port.destroy(Error('profile socket timed out')));
 port.once('error', e => { console.error(e.message); process.exitCode = 1; });
-port.once('connect', () => port.end(Buffer.concat([header, Buffer.from(name), ca, key, sealed, provider])));
+port.once('connect', () => port.end(Buffer.concat([header, Buffer.from(name), ca, enrollment, provider])));

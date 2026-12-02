@@ -1,5 +1,7 @@
 -- Home owns the two editing buffers until submission. The private AP Channel
--- is carried separately from the gateway and thread traffic.
+-- is carried separately from the gateway and thread traffic. The account key
+-- goes to the vault alone, on Home's control Channel, and the AP client
+-- hears the email and the slot it was deposited under (docs/vault.md).
 global dialog bool = false
 
 global available bool = false
@@ -11,21 +13,46 @@ global second bool = false
 global pasting bool = false
 global name buffer 254 byte = buffer 254 byte
 
-type Error = enum u32 Clear#0 | Missing#1 | Refused#2 | Offline#3 | Unconfirmed#4
+-- Locked asks the person whether to reset the vault. Unkept says that no
+-- reset can help: this Garden has no key to make a vault with.
+type Error = enum u32 Clear#0 | Missing#1 | Refused#2 | Offline#3 | Unconfirmed#4 | Locked#5 | Unkept#6
 
 global error Error = Clear
 global generation u64 = 0
 global command buffer 300 byte = buffer 300 byte
+
+-- The vault's control Channel: whether Home holds one, the request that
+-- waits to be sent, and the one request that waits for its reply.
+global keeps bool = false
+
+global outgoing buffer 1536 byte = buffer 1536 byte
+global asked u32 = 0
+global depositing bool = false
+global resetting bool = false
+
+-- The attempt: its key slot, the decoded key until the vault has it, and
+-- the address the AP client signs in with.
+global slot byte = 0
+
+global secret arr 16 byte = arr 16 byte
+global address buffer 254 byte = buffer 254 byte
 
 fn request op byte, body str = {
   trim command
   for b in std.account.packet op generation body { push command b }
 }
 
+fn wipe = {
+  for i in 0..16 { secret[i] = 0 }
+  depositing = false
+  resetting = false
+}
+
 fn close = {
   use std.ui
   email = ui.Field { }
   key = ui.Field { }
+  wipe ()
   pending = false
   committing = false
   pasting = false
@@ -36,10 +63,78 @@ fn close = {
 }
 
 fn unavailable = {
+  wipe ()
   pending = false
   committing = false
   error = Offline
   std.ui.again ()
+}
+
+fn ask q std.vault.Request = {
+  var r = q
+  asked = asked + 1
+  if asked == 0 then asked = 1
+  r.serial = asked
+  trim outgoing
+  for b in encode r { push outgoing b }
+}
+
+fn deposit = {
+  depositing = true
+  if let q = std.vault.deposit (std.account.keyname slot) secret then ask q
+}
+
+-- Asked for by the person, from the Locked notice alone.
+fn reset = {
+  if error != Locked || pending then return
+  error = Clear
+  pending = true
+  resetting = true
+  ask (std.vault.reset ())
+  std.ui.again ()
+}
+
+-- The vault has the key under this slot's name: the AP client can start.
+fn begin = {
+  var body = buffer 255 byte
+  push body slot
+  for b in address { push body b }
+  wipe ()
+  generation = generation + 1
+  request std.account.BEGIN body
+}
+
+-- A reply on the control Channel. A name in use means an earlier pair
+-- holds that slot, so the other is tried once.
+fn kept packet str = {
+  use std.vault
+  if packet.len == 0 then {
+    keeps = false
+    if depositing || resetting then unavailable ()
+    return
+  }
+  if let reply = decode vault.Reply packet then {
+    if reply.serial != asked || !depositing && !resetting then return
+    if resetting then {
+      resetting = false
+      if reply.status == vault.Ok then {
+        slot = 1
+        deposit ()
+      } else {
+        wipe ()
+        pending = false
+        error = Unkept
+      }
+    } else if reply.status == vault.Ok then begin () else if reply.status == vault.Exists && slot == 1 then {
+      slot = 2
+      deposit ()
+    } else if reply.status == vault.Locked then {
+      depositing = false
+      pending = false
+      error = Locked
+    } else unavailable ()
+    std.ui.again ()
+  }
 }
 
 fn disconnected = {
@@ -50,8 +145,10 @@ fn disconnected = {
   if unconfirmed then error = Unconfirmed
 }
 
+-- A request the vault has not answered cannot be taken back. It answers
+-- in the time of one commit, and the dialog waits for that.
 fn cancel = {
-  if committing then return
+  if committing || depositing || resetting then return
   if pending then request std.account.CANCEL ""
   close ()
 }
@@ -86,9 +183,9 @@ fn reply packet str = {
 
 fn submit = {
   use std.ui
-  if pending || error == Unconfirmed then return
+  if pending || error == Unconfirmed || error == Locked then return
   pasting = false
-  if !available then {
+  if !available || !keeps && name.len == 0 then {
     unavailable ()
     return
   }
@@ -100,7 +197,6 @@ fn submit = {
     ui.again ()
     return
   }
-  var body = buffer 277 byte
   if key.len != 23 || email.len == 0 || email.len > 254 then {
     error = Missing
     ui.again ()
@@ -123,16 +219,23 @@ fn submit = {
     ui.again ()
     return
   }
-  for i in 0..key.len { push body key.text[i] }
+  trim address
   for i in start..end {
     let b = email.text[i]
-    push body (if b >= 65 && b <= 90 then b + 32 else b)
+    push address (if b >= 65 && b <= 90 then b + 32 else b)
   }
-  generation = generation + 1
-  request std.account.BEGIN body
+  let decoded = std.account.seed key.text[0..23]
   key = ui.Field { }
-  error = Clear
-  pending = true
+  if let bytes = decoded then {
+    secret = bytes
+    slot = 1
+    error = Clear
+    pending = true
+    deposit ()
+  } else {
+    error = Refused
+    second = true
+  }
   ui.again ()
 }
 
@@ -185,7 +288,7 @@ fn view = {
       cancel ()
       return
     }
-    if code == ui.KEY_ENTER then submit () else if !pending && name.len == 0 && error != Unconfirmed then {
+    if code == ui.KEY_ENTER then submit () else if !pending && name.len == 0 && error != Unconfirmed && error != Locked then {
       if available && code == 47 && ui.keymods[i] == std.scene.MOD_META then {
         clip.requestpaste ui.keygestures[i]
       } else if code == 15 then {
@@ -203,7 +306,7 @@ fn view = {
   }
   ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
   ui.open ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE }
-  if name.len > 0 then ui.para name look.BLACK else if error != Unconfirmed then {
+  if name.len > 0 then ui.para name look.BLACK else if error != Unconfirmed && error != Locked then {
     ui.text "Sign in to your Playbit account" look.BLACK
     ui.box ui.Box { h = 18 }
     entry 1 (ref email) "Email" false
@@ -215,10 +318,14 @@ fn view = {
     Refused => ui.para "Email or account key was refused." look.BLACK
     Offline => ui.para "Sign-in service is unreachable." look.BLACK
     Unconfirmed => ui.para "Reopen Garden to check your sign-in." look.BLACK
+    Locked => ui.para "This Garden cannot open its vault. Reset the vault to sign in. A reset forgets every secret the vault keeps." look.BLACK
+    Unkept => ui.para "This Garden has no key to keep a vault with." look.BLACK
   }
   ui.open ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End }
-  if !committing && look.button 3 "Cancel" true then cancel ()
-  if pending then ui.text (if name.len == 0 then "Signing in…" else "Signing out…") look.BLACK else if error != Unconfirmed && look.button 4 (if name.len == 0 then "Sign in" else "Sign out") true then submit ()
+  if !committing && !depositing && !resetting && look.button 3 "Cancel" true then cancel ()
+  if pending then ui.text (if name.len == 0 then "Signing in…" else "Signing out…") look.BLACK else if error == Locked then {
+    if look.button 4 "Reset vault" true then reset ()
+  } else if error != Unconfirmed && look.button 4 (if name.len == 0 then "Sign in" else "Sign out") true then submit ()
   ui.close ()
   ui.close ()
   ui.close ()
