@@ -20,7 +20,7 @@ sitting with `system_profiler SPDisplaysDataType`. Metal, Dawn chromium/7895
 package 3, cloned store per boot.
 Nobody at the Mac: the HID idle time grew across every run. Nothing in
 `sv` changed and nothing here is on the cell-to-`sv` path. The builds
-were rsms/garden#179's head with two things that are not in the tree:
+were [PR 179](https://playbit.garden/historical/pr179.md)'s head with two things that are not in the tree:
 
 - **A line a drawable** from `vzrun`'s presented handler: when the
   drawable was handed over, when Dawn presented it, when the handler

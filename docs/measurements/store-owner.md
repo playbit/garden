@@ -9,7 +9,7 @@ commit, a create, an open, a start that makes a root's object and the
 round trip.
 
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups). Before is
-rsms/garden#216 as it stood when this
+[PR 216](https://playbit.garden/historical/pr216.md) as it stood when this
 change was built on it, at 888a813, before #216's last review and its
 merge; after is this change then. Each was frozen as a
 kit, `vzrun.app`, the kernel, the initramfs and the binaries, and booted

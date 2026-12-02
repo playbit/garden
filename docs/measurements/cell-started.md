@@ -46,6 +46,6 @@ Each spawned child shows `exits=6` where it showed 5.
 ## Not measured here
 
 What the language's `spawn` will wait for once it parks until the
-child's `STARTED` or `ENDED` (rsms/garden#181, step 3), and a run of
+child's `STARTED` or `ENDED` ([PR 181](https://playbit.garden/historical/pr181.md), step 3), and a run of
 spawns back to back in one coroutine: that is a later step's change,
 and its entry.

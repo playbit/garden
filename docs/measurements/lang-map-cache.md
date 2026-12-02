@@ -10,7 +10,7 @@ table indexed by the handle's slot and keyed by the whole handle
 (lang/cstack.c `need_map`), and a map again is a lookup.
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), memory display,
 `incognito=1`. On
-`claude/m7-b0-twin` (the twin, rsms/garden#158) at 42ede52, its head
+`claude/m7-b0-twin` (the twin, [PR 158](https://playbit.garden/historical/pr158.md)) at 42ede52, its head
 before it was rebased onto main with #151, #153 and #156, before and
 after the change, the two builds booted turn and turn about in one
 sitting. `tests/hello` in the same sitting: 31,615 ns per synchronous
@@ -68,7 +68,7 @@ at a present is outside the composite's time; it was the 1 MiB row's
 62 µs a present, and with the maps of the text and image frames it is
 the 1,120 exits the twin no longer makes. What remains
 between the twin and the C one in a composite is its pixels, a byte at
-a time through a checked view (rsms/garden#158), which B2 replaces with
+a time through a checked view ([PR 158](https://playbit.garden/historical/pr158.md)), which B2 replaces with
 the GPU's.
 
 Not measured: the time a present takes beside a busy client, where

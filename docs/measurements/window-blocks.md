@@ -1,4 +1,4 @@
-# 2026-11-16, the window regions 256 GiB each and a Memory window mapped by blocks (the pools, step 1, rsms/garden#218): a map, a block's first access, tests/hello, the binaries and their start blocks against main
+# 2026-11-16, the window regions 256 GiB each and a Memory window mapped by blocks (the pools, step 1, [PR 218](https://playbit.garden/historical/pr218.md)): a map, a block's first access, tests/hello, the binaries and their start blocks against main
 
 A cell saw mapped Memory objects in 512 MiB of guest-physical addresses at 512
 GiB, installed as 4 KiB pages in 256 level-3 tables of every binary's `.bss`,
@@ -116,7 +116,7 @@ was a constant page of the binary and is now a zero page of `.bss`.
   `tests.sized` (3 to 2), `tests.linkbench` (8 to 7) and
   `tests.wgputest` (13 to 12). The other 23 named two blocks and name
   one; a start commits two at the least, so nothing changes for them.
-  rsms/garden#203 had four binaries cross the other way for its 256 KiB of
+  [PR 203](https://playbit.garden/historical/pr203.md) had four binaries cross the other way for its 256 KiB of
   `.bss` (docs/measurements/stacks-2g.md): three of them are back.
 
 ## Not measured

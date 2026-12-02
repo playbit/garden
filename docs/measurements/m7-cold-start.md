@@ -15,7 +15,7 @@ _build/apps/compositor.g.bin _build/tests/rects.bin
 _build/apps/gpu.bin`, whose client starts with the compositor, and
 `garden boot -n <name> offscreen=1 incognito=1 compositor=0 gateway=1
 gpu=2 ...` with `tests/inputbench` loaded as a client at once or 3 s
-later. The builds were rsms/garden#179's head and main at ec2e8ba, with
+later. The builds were [PR 179](https://playbit.garden/historical/pr179.md)'s head and main at ec2e8ba, with
 instruments that are not in the tree:
 
 - **Dawn's own timers.** `vzrun` gave Dawn's instance a
@@ -135,7 +135,7 @@ another build, whose directory is another.
   within those 230 ms: on a `run.sh` line, whose clients start with the
   compositor; at a `garden load` right after the boot; and with a
   window, where the compositor presents its first frame at its first
-  tick that says a drawable (rsms/garden#188), before any client.
+  tick that says a drawable ([PR 188](https://playbit.garden/historical/pr188.md)), before any client.
 - **The pipeline made asynchronously** (`createRenderPipelineAsync`,
   which Dawn's Metal backend makes on a thread of its own) would free
   the ring's thread for the 230 ms, and the compositor's first frame

@@ -1,4 +1,4 @@
-# 2026-11-17, the cache of spaces' blocks sized by the machine (the pools, step 2, rsms/garden#231): a first access, an eviction, a commit and tests/hello against step 1, what the tables cost the cells, and what sv's lock is held for at a cell's end and at a drop
+# 2026-11-17, the cache of spaces' blocks sized by the machine (the pools, step 2, [PR 231](https://playbit.garden/historical/pr231.md)): a first access, an eviction, a commit and tests/hello against step 1, what the tables cost the cells, and what sv's lock is held for at a cell's end and at a drop
 
 The block pool's huge units were 512, 1 GiB of blocks for every machine. With
 this step they are half of what the machine holds at startup, never fewer than
@@ -16,9 +16,9 @@ windows have more than four memslots ends its VM before they go (sv/cell.c,
 RAM overrides use `mem=`. Other sessions' VMs
 ran on the Mac throughout, more of them for the main set below, whose
 `tests/hello` reads 31 to 36 µs where a quiet Mac reads 29. "Before" is
-rsms/garden#218 at 0adc50e6, the pools' first step, whose `sv` is
+[PR 218](https://playbit.garden/historical/pr218.md) at 0adc50e6, the pools' first step, whose `sv` is
 main's at 228a8f52 and the step; "after" is this PR's code on main at
-228a8f52. Main gained rsms/garden#224, the store's step 3b, after the
+228a8f52. Main gained [PR 224](https://playbit.garden/historical/pr224.md), the store's step 3b, after the
 sets were run, and then #218 itself, as 5c89bff9, with its review's
 fixes; the PR was moved onto both. Neither build has them: of the paths
 measured here #224 adds a check of a COMMIT's owners, and #218's fixes
@@ -139,7 +139,7 @@ units after and 512 before.
   units left each cell about 256 such windows, 18 ms. By that rate a
   drop of a capability with 2,048 cached windows, which the larger pool
   allows, holds the lock about 150 ms. Named as debt in
-  rsms/garden#231.
+  [PR 231](https://playbit.garden/historical/pr231.md).
 - The other probe saw 33 ms too in a first set's build, where a
   reader's end released its windows the same way; with the change to
   `cell_finish` the reader's VM ends first, and that probe's longest is

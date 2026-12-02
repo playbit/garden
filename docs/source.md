@@ -768,7 +768,7 @@ to the port.
 - **A change of the language's words.** A definition is kept as its
   text (docs/store.md, "A definition"), which the build that reads the
   graph parses. After a change that retires a word, as A11 retired
-  `vec`, `fix` and `bound` (rsms/garden#208), a graph written before it
+  `vec`, `fix` and `bound` ([PR 208](https://playbit.garden/historical/pr208.md)), a graph written before it
   holds text the new build cannot read: every operation that reads a
   tree ends with `lang: the stored tree does not parse`. So the graph
   is exported with the build before the change, `garden src export src`

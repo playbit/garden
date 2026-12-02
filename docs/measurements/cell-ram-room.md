@@ -62,7 +62,7 @@ A first touch now asks the share and the room (`room_has`, a read of
 
 ## After main at fa0f894, and the recount
 
-Main moved under this change: rsms/garden#183 made `sv`'s static data
+Main moved under this change: [PR 183](https://playbit.garden/historical/pr183.md) made `sv`'s static data
 17.7 MiB larger, which `sv` counts as promised, so a slot's share, an
 eighth of what the machine holds at startup, is 220 MiB. The same
 machine, the same day, every boot with `incognito=1`, this change merged

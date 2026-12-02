@@ -21,7 +21,8 @@
  * there. A pointer that leads there, a record's or the root's own when the record reaches past the
  * mapped blocks, is not the runtime's to check: following it is a data abort. The start does not
  * end there (map_grown): a heap another cell grew while this one was starting is sound, and ending
- * the cell for it would be a failed start of a cell nothing is wrong with (rsms/garden#181). */
+ * the cell for it would be a failed start of a cell nothing is wrong with.
+ * https://playbit.garden/historical/pr181.md */
 #include "cell/cell.h"
 
 #define HEAP_MAGIC   SYS_U64(0x504145484E445247) /* "GRDNHEAP" read little-endian */

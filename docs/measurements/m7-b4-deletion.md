@@ -34,7 +34,7 @@ do not show the same thing in a window.
 
 ## The desktop's boot with a window
 
-2026-11-14, the change on main as of ec2e8ba (rsms/garden#188), on the
+2026-11-14, the change on main as of ec2e8ba ([PR 188](https://playbit.garden/historical/pr188.md)), on the
 MacBook's own display, the only one online, the Mac untouched: 186 s
 since its keyboard or trackpad was last touched before the first boot,
 194 s after the last. Twenty boots of the desktop, each halted before

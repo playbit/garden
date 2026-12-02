@@ -34,7 +34,7 @@ threads in it, and its main thread.
 
 Three `vzrun`s, booted turn and turn about, five runs each, in one
 sitting:
-- **Old**, main's as rsms/garden#136 left it: the ring's thread sleeps
+- **Old**, main's as [PR 136](https://playbit.garden/historical/pr136.md) left it: the ring's thread sleeps
   in `poll` for at most `LOOK_MS`, 1 ms, while Dawn says work is under
   way, and looks again.
 - **First**, the change's first version: the shim follows each submit

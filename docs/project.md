@@ -18,7 +18,7 @@ built.
 
 - **A substrate, not a desktop with apps on it.** People are expected to
   make everything on Garden: an "OS" of their own, full-screen games,
-  little apps. [rsms/garden#89](https://github.com/rsms/garden/pull/89)
+  little apps. [PR 89](https://playbit.garden/historical/pr89.md)
   did the first as an experiment: a desktop in the look of Mac OS 9
   that takes the compositor's place, its applications cells of their
   own. What Garden brings is what such software stands on, cells,

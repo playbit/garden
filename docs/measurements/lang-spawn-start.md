@@ -1,7 +1,7 @@
 # 2026-11-14, a spawn in the language waits for the cell's start: what a spawn takes
 
 A `spawn` in the language is now a suspension point (docs/lang.md 4,
-"Actors"; rsms/garden#181, step 3): the coroutine that spawns parks on
+"Actors"; [PR 181](https://playbit.garden/historical/pr181.md), step 3): the coroutine that spawns parks on
 the Cell capability until the cell rings `STARTED` at the end of its
 start, its globals' initializers and the check of its first message
 among it, or until its `ENDED`. Before, a spawn returned once `SPAWN`
@@ -10,7 +10,7 @@ had. What that wait costs a spawn, and a program of three.
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), one sitting,
 load average 4.1–4.5. They ran two builds of each program turn and turn
 about under one `sv` and one runtime: the program compiled by step 1's
-compiler (rsms/garden#181 at 369a06e, whose C rings `STARTED` from
+compiler ([PR 181](https://playbit.garden/historical/pr181.md) at 369a06e, whose C rings `STARTED` from
 `_start`, before the roots and the initializers, and whose spawn does not
 wait), and by this one (at 8038f29). Each on a clone of the store image.
 

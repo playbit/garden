@@ -30,8 +30,8 @@ then divide by 2,000,000 for ns per **pair**.
 
 ## Alternating boots
 
-Run these commands from the root of the [reviewed trial at `4e7221f0`](https://github.com/rsms/garden/commit/4e7221f04e270b92002503a09aba0cb4f3e68591).
-The [C0 results](../sv_plan.md#c0-a-trial-of-the-capability-table-in-g) give the checkout command.
+These commands were run from the original trial checkout at `4e7221f0`.
+The [C0 results](../sv_plan.md#c0-a-trial-of-the-capability-table-in-g) describe the experiment and the checks.
 
 ```sh
 gmake

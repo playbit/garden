@@ -10,7 +10,7 @@ about 62–64 µs in both.
 
 [Garden VM on the M5 Max](README.md#november-2026-mac-setups), 10,240 MiB guest
 RAM. Both
-images were built on [PR 248 at fb35bc41](https://github.com/rsms/garden/commit/fb35bc41c83c27a18496d893f9628e2f6b50e51a).
+images were built on the original head `fb35bc41` of [PR 248](https://playbit.garden/historical/pr248.md).
 KVM cells ran at guest EL1 under nested virtualization. Process cells
 ran at EL0 in that same Linux VM. Both had the same userspace supervisor
 channel, hand-off and store code, the same compiled workload object, the

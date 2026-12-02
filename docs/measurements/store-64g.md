@@ -7,7 +7,7 @@ on a larger one.
 
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups). The build is
 da8eb7d, the head that
-rsms/garden#183 merged; main has it as fa0f894. One build, no before:
+[PR 183](https://playbit.garden/historical/pr183.md) merged; main has it as fa0f894. One build, no before:
 main before it refuses the size. Other sessions' VMs on the Mac
 throughout, and busier than for that entry: ten opens of a store of
 16 GiB with 2 to 19 objects took 6.4 to 12.4 ms in this sitting, the

@@ -1,7 +1,7 @@
 # 2026-11-14, M7 B3, the compositor on the window's surface: a frame's turn, its tick to its present and its bytes on the ring, input to its frame's present and to the glass, and the first present
 
 docs/m7.md 8, acceptance 10, and docs/m7.md 7, "With a window the
-compositor draws on its surface". Measured for B3 (rsms/garden#188),
+compositor draws on its surface". Measured for B3 ([PR 188](https://playbit.garden/historical/pr188.md)),
 which has the compositor draw a frame as soon as its drawable is there,
 where it drew only at a tick, and added the lines these numbers are
 read from: `vzrun`'s at a surface stream's end, a tick to its frame's

@@ -749,7 +749,7 @@ gives the picture and `garden input -f tests/home-live.input` walks the
 screens; with no gateway on the line Home shows the sample, which
 `tests/home.input` walks. The shipping checks also exercised the layout
 at 2560 by 1600 logical units at half scale and at scales 3 and 4 on
-the 1280-wide display, where the sides collapse. [Home implementation and acceptance runs](https://github.com/rsms/garden/pull/248)
+the 1280-wide display, where the sides collapse. [Home implementation and acceptance runs](https://playbit.garden/historical/pr248.md)
 
 `tests.uiassets` draws the glyphs and icons, an unhinted 11-unit “Open”
 label, and the scalable magnifier in two sizes and inks. A kit client can

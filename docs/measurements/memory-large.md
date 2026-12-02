@@ -1,4 +1,4 @@
-# 2026-11-16, a large Memory object: made, mapped, filled, sent and dropped, and what the cells beside it wait (the pools, step 1, rsms/garden#218); and tests/hello, a map, the spaces' first accesses and a spawn against main
+# 2026-11-16, a large Memory object: made, mapped, filled, sent and dropped, and what the cells beside it wait (the pools, step 1, [PR 218](https://playbit.garden/historical/pr218.md)); and tests/hello, a map, the spaces' first accesses and a spawn against main
 
 The baseline had a 512 MiB pool, a 64 MiB per-slot share and a 512 MiB mapping
 region. The new path gives each object of a block or more a separate host
@@ -109,7 +109,7 @@ unmap start until the next event.
   would be a new VM for a cell that drops a large mapping and lives on:
   its registers and its other memslots moved over. Not tried.
 - **At 128 MiB too, once at each end.** The PR's posted review
-  (rsms/garden#218, its finding 7) timed the gaps between the turns of
+  ([PR 218](https://playbit.garden/historical/pr218.md), its finding 7) timed the gaps between the turns of
   a cell beside ends of 128 MiB to 1 GiB, with `NOP`s and with no call
   at all: one gap in each end, 4.4 to 4.9 ms at 128 MiB, 8.7 and 9.8 at
   256 MiB, 17.5 at 512 MiB and 30 to 36 ms at 1 GiB, about 34 ms a GiB,

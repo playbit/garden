@@ -49,7 +49,7 @@ Garden's process ABI are outside this measurement.
 RAM. EL0 runs directly inside that
 Linux guest. Both modes used the same experimental kernel and benchmark, with
 a fresh 16 GiB sparse disk per timed boot. The order alternated each round.
-Both modes used the merged ramfs storage change. [PR 249](https://github.com/rsms/garden/pull/249).
+Both modes used the merged ramfs storage change. [PR 249](https://playbit.garden/historical/pr249.md).
 
 Cell A wrote and verified one word per 4 KiB page and retained the backing
 through a second capability. While A continually loaded from the mapping,

@@ -58,7 +58,7 @@ batched op by no more than the boots differ.
 What the widths mean, at the pair's 86 ns: a cell that does nothing
 but clone and drop makes 2^47 - 1 handles, and so comes round to a
 generation its table gave before, in 140 days. Main's end at 2^31 is
-about three minutes of this cell (167 s in the run of rsms/garden#202,
+about three minutes of this cell (167 s in the run of [PR 202](https://playbit.garden/historical/pr202.md),
 `sv: bug: capability generations exhausted` and the kernel's panic);
 one run of it at the real width made 2,164,261,009 handles in 191 s,
 past that end, and exited 0, `sv` running on. Every capability a message brings takes a generation of

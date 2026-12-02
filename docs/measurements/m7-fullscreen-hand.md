@@ -5,8 +5,8 @@ one in 300, for a fullscreen window whose surface is the screen's size in
 pixels, which a client is told since the surface follows the window and which
 docs/measurements/m7-b1-surface-size.md did not measure (it measured fullscreen
 with the surface at the screen's size in points); and what a hand at the Mac
-does to such a run. Measured on main at ec5ffdb, after B4 (rsms/garden#190) and
-the restart of a run that made the GPU ring (rsms/garden#195).
+does to such a run. Measured on main at ec5ffdb, after B4 ([PR 190](https://playbit.garden/historical/pr190.md)) and
+the restart of a run that made the GPU ring ([PR 195](https://playbit.garden/historical/pr195.md)).
 
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), built-in
 3024x1964 display at 120 Hz only (verified with

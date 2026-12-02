@@ -9,8 +9,8 @@ over the view, and that the menu bar coming down over the window costs
 tens of ticks. This entry measures a build with the three answers to
 those findings: `tests.gpugradient` drawing 60 frames, half a second at
 120 Hz, before the 1,200 it counts, the Mac's pointer hidden when a
-stream takes the surface (rsms/garden#201 at 6ef2180), and no menu bar
-or Dock over a fullscreen window (rsms/garden#204).
+stream takes the surface ([PR 201](https://playbit.garden/historical/pr201.md) at 6ef2180), and no menu bar
+or Dock over a fullscreen window ([PR 204](https://playbit.garden/historical/pr204.md)).
 
 [Nested KVM on the M5 Max](README.md#november-2026-mac-setups), main at b84ad30
 with all three changes. Only the built-in 120 Hz display was connected.

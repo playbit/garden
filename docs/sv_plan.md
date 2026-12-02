@@ -207,11 +207,11 @@ port the core.
 
 | Assignment (one owner per row) | Owns | State |
 |---|---|---|
-| The count (A0) | the tool under `tools/`, its target, the numbers in this file | done, rsms/garden#335 |
-| The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | merged in [#337](https://github.com/rsms/garden/pull/337) and [#338](https://github.com/rsms/garden/pull/338) |
-| B1's note | B1's section of this file | done, rsms/garden#339 |
+| The count (A0) | the tool under `tools/`, its target, the numbers in this file | done, [PR 335](https://playbit.garden/historical/pr335.md) |
+| The seam and the capability test (A0, A1) | `sv/host.h`, the core list and the symbol check, `sv/test/`, what changes in `cap.c` | merged in [#337](https://playbit.garden/historical/pr337.md) and [#338](https://playbit.garden/historical/pr338.md) |
+| B1's note | B1's section of this file | done, [PR 339](https://playbit.garden/historical/pr339.md) |
 | B1, built | `struct sys_cell_start`, the open by label, `op_cell_start` and `sv_cell_start`, init's `cell_start`, B1's tests | starter-supplied grants and writer exclusion by object built; 13,295 cell-reachable lines |
-| The capability table in G (C0) | G replay, hand translation, measurements and findings | Complete. [Results and reproduction](#c0-a-trial-of-the-capability-table-in-g) · [Reviewed experiment](https://github.com/rsms/garden/pull/363) |
+| The capability table in G (C0) | G replay, hand translation, measurements and findings | Complete. [Results and reproduction](#c0-a-trial-of-the-capability-table-in-g) · [Reviewed experiment](https://playbit.garden/historical/pr363.md) |
 | The ring as bytes (A2) | the ring's ops in `cell.c`, their part of `sv/test/` | A1 merged. A2 shares `cell.c` with B1. |
 
 ## Track B: what leaves `sv`
@@ -379,20 +379,19 @@ returns and bounded loops. Links, retargeting references, growable
 buffers and coroutines fell outside the table subset. If a port is
 approved, this subset gives C1 a first target. [Language proposals](lang_proposals.md#10-explicit-modular-multiplication-for-hash-functions)
 
-**Reproduction.** The runnable cells, CBMC harness and pinned Lean model
-are in the [reviewed commit `4e7221f0`](https://github.com/rsms/garden/commit/4e7221f04e270b92002503a09aba0cb4f3e68591)
-from [PR #363](https://github.com/rsms/garden/pull/363). In a separate Garden checkout:
+**Reproduction.** The runnable cells, CBMC harness and pinned Lean model were
+part of [historical PR 363](https://playbit.garden/historical/pr363.md).
+The trial closed without merging. These commands require a checkout of the
+original experiment at `4e7221f04e270b92002503a09aba0cb4f3e68591`.
 
 ```sh
-git fetch origin refs/pull/363/head
-git switch --detach 4e7221f04e270b92002503a09aba0cb4f3e68591
 gmake
 sv/test/c0/compare.sh
 ```
 
 For the optional proof and bounded checks, run `sv/spec/c0/prove.sh` and
-`sv/test/c0/cbmc.sh table` in that checkout. The [trial write-up](https://github.com/rsms/garden/blob/4e7221f04e270b92002503a09aba0cb4f3e68591/docs/sv-c0.md)
-gives the four hashes, checker assumptions and time-limited command.
+`sv/test/c0/cbmc.sh table` in that checkout. Its `docs/sv-c0.md` gives
+the four hashes, checker assumptions and time-limited command.
 
 ### C1. Lean from G
 

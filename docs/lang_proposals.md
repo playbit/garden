@@ -40,7 +40,7 @@ The C0 replay multiplies by the FNV-1a prime modulo 2^64. Checked
 the prime and accumulator into limbs, discards high bits with shifts
 and recombines them. Consider an explicitly wrapping multiplication
 for unsigned operands. Checked `*` remains appropriate for slot and
-generation arithmetic. [C0 replay](https://github.com/rsms/garden/blob/4e7221f04e270b92002503a09aba0cb4f3e68591/src/tests/captrial.g#L354-L364)
+generation arithmetic. [C0 replay measurements](measurements/sv-c0-cap-pair.md)
 
 ## 11) A verifier target for bounded, non-suspending G functions
 
@@ -51,4 +51,4 @@ trap hook the checker can observe. Consider emitting a reachable
 function with its type declarations and explicit runtime requirements.
 A Lean emitter also needs the updated root of a mutable view as a
 result, including when source and destination indices coincide.
-[C0 translation and proof](https://github.com/rsms/garden/blob/4e7221f04e270b92002503a09aba0cb4f3e68591/docs/sv-c0.md#hand-translation-and-c1)
+[C0 translation and proof](sv_plan.md#c0-a-trial-of-the-capability-table-in-g)

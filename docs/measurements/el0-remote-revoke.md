@@ -102,7 +102,7 @@ All 18 cold reopens passed. Remote revoke took 5.98 ms end to end,
 5.95 ms inside the ioctl. The neighbor's median longest gap was
 34.81 µs (28.29–141.25 µs), against 39.15 µs in its control.
 Cooperative EL0 gave 32.67 µs and nested KVM 30.90 ms during revocation.
-[Storage PR #249](https://github.com/rsms/garden/pull/249).
+[Storage PR #249](https://playbit.garden/historical/pr249.md).
 
 ## The high address
 
