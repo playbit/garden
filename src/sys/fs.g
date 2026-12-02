@@ -27,6 +27,7 @@ type Handle = rec
   node int,
   parent int,
   generation int,
+  membership std.fs.Digest,
   expected std.fs.Token,
   target int,
   targetstatus std.fs.Status,
@@ -104,7 +105,7 @@ fn issue owner int, node int, mode int, generation int -> int = {
     if files[i].owner != 0 then continue
     if serial == 18446744073709551615 then break
     serial = serial + 1
-    files[i] = Handle { owner = owner, token = std.fs.Token { epoch, serial }, node = node, target = node, mode = mode, generation = generation }
+    files[i] = Handle { owner = owner, token = std.fs.Token { epoch, serial }, node = node, target = node, mode = mode, generation = generation, membership = epocharchive.selected.head }
     return i
   }
   -1
@@ -153,6 +154,7 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
     reply.status = status (blobs.openpin reply.info.blob).status
     f.verified = reply.status == fs.Ok
   }
+  if epocharchive.waiting then reply.status = if mode == fs.READ then fs.Unavailable else fs.Conflict
   if reply.status != fs.Ok then f.owner = 0 else reply.file = f.token
   reply
 }
@@ -311,6 +313,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, preparation blobs.Prepa
 -- Validate the current namespace and choose the metadata and IDs for publication.
 fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -> std.fs.Status = {
   use std.fs
+  if epocharchive.waiting || !blobs.same f.membership epocharchive.selected.head then return fs.Conflict
   let physical = f.fields == archive.ALIAS || f.fields == 0
   let access = current scope f physical
   if access == fs.Missing then return fs.Conflict
@@ -378,6 +381,14 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     let sealed = sealstage i info sync preparation
     if sealed != fs.Ok then return fs.Reply { status = sealed }
   }
+  finishclose f info first owner scope id flags sync
+}
+
+-- Sealing can yield. Build the publication command in the serialized part
+-- so a suspended session never reserves a data stack for it.
+fn finishclose f ref Handle, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, flags int, sync bool -> std.fs.Reply = {
+  use std.fs
+  var info = selected
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
   var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync, savepin = flags == fs.SYNC_SAVE }
   var command = publication.closecmd f.parent f.path first f.fields saved
@@ -510,6 +521,11 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
 
 fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
   use std.fs
+  if epocharchive.waiting then {
+    if q.op == fs.OPEN || q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else fs.Unavailable) }
+    if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
+    if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT || q.op == fs.GRANT_INFO || q.op == fs.RETAIN then return fs.Reply { status = fs.Unavailable }
+  }
   var path = buffer fs.PATH_MAX byte
   if q.op == fs.OPEN || q.op == fs.MOVE || q.op == fs.COPY || q.op == fs.COPY_PREPARE then {
     if q.path.len < 1 || q.path.len > fs.PART then return fs.Reply { status = fs.Invalid }
@@ -707,8 +723,10 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   var info = fs.FileInfo { }
   var scope = -1
   if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
-    scope = tree.byid port.scope
-    ready = tree.access 0 scope
+    if epocharchive.waiting && port.scope != 1 then ready = fs.Unavailable else {
+      scope = tree.byid port.scope
+      ready = tree.access 0 scope
+    }
   }
   if ready == fs.Ok && port.payload then {
     let verified = blobs.pin port.blob

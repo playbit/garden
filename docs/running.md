@@ -887,3 +887,28 @@ Each run checks the recovered and replayed projections. The expected
 fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
+
+### Mounted membership recovery
+
+```sh
+gmake
+gmake _build/storeverify
+python3 -B tests/fs-epochs.py
+```
+
+The harness clones a 256 MiB Team disk at genesis. The test owner supplies
+verified membership and statement evidence inside the mounted filesystem
+cell. A separate root client uses the ordinary file protocol. For deterministic
+cuts the harness builds a temporary owner that stops immediately before or
+after the synchronous journal finish. It also fixes the test save's descriptor
+times so the fixture can provide the exact verified body statement in advance.
+
+On the first disk C, A2 and B2 leave generation 1 fenced through reboot.
+Publishing B1 completes generation 2. The second disk reboots with B2 visible,
+then receives A2 and C. Losing power before acknowledgment reopens generation
+4. Both disks retain File ID 2, one “final” head and the same conditional
+token after duplicate delivery. With A2 withheld, C restores “draft” and
+withdraws the B2-dependent shortcut. The fixture checks both stale tokens
+at open and close, reads the pinned “field notes”, then conditionally saves
+“checked” and recovers its receipt on reboot. Each boot is followed by
+`storeverify`. An additional disk exercises refusal of an unknown version.

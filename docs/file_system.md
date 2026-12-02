@@ -1157,11 +1157,15 @@ It checks withdrawal, open evidence, body heads and rebuilt indexes, and
 reconstructs the view from the received inputs. Run it with
 `./run.sh _build/tests/fsresolver.g.bin` after `gmake`.
 
-The mounted step still has to authenticate those inputs, fence readers and
-writers while a close waits for missing records, install the generation and
-its conditional tokens atomically, and recover it from a durable archive.
-Key operations, transport and the independent-store scenario below remain
-part of that end-to-end test.
+The mounted service archives these verified inputs, fences current access
+while a close waits, and installs the completed view and its tokens in one
+generation. A disposable-disk fixture supplies verifier output privately
+and reboots the ordinary Garden filesystem at both publication boundaries.
+The paired peer and file-client protocols have no verified-evidence input.
+Device enrollment, wire verification, key wrapping and the recording relay
+remain part of the encrypted end-to-end test below.
+[Stored format and recovery](store.md#verified-membership-journal-grdnepc1) ·
+[Mounted acceptance](running.md#mounted-membership-recovery)
 
 1. Seed Team with Anne as owner, Ben as writer, and two enrolled devices of
    read-only member Ruth. Give a fourth account, Lee, only a ciphertext Blob

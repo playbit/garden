@@ -6,6 +6,7 @@ type Version = rec
   generation int,
   previous int,
   groups int,
+  heads slice Body,
   info std.fs.FileInfo
 
 global versions buffer Version
@@ -33,6 +34,10 @@ fn pin handle int, node int, generation int = {
     for head in currentheads {
       if head.id == id then push result Body { publication.token head.body.stamp, try decode std.fs.BlobInfo head.body.bytes }
     }
+    return
+  }
+  if epocharchive.active () then {
+    for head in versions[h - 1].heads { push result head }
     return
   }
   let count = versions[h - 1].groups
@@ -79,6 +84,7 @@ fn signature row resolver.Row, heads slice Body -> std.fs.Digest = {
 
 fn revision row resolver.Row, heads slice Body -> std.fs.Token = {
   use std.fs
+  if epocharchive.active () then return epocharchive.revision row heads
   if row.file.id == 1 && row.direct.clock == 0 then return fs.Token { try decode fs.Epoch filesystem, 18446744073709551615 }
   let digest = signature row heads
   for j in 0..witnesses.len {
@@ -180,7 +186,8 @@ fn install saved ref Saved, rows view resolver.Row, heads view resolver.Head, co
     if let alias = selected.alias then {
       backlinks.set (ref backlinks.inverse) n (Some (backlinks.refkey alias))
     } else backlinks.set (ref backlinks.inverse) n None
-    push versions Version { gen, h, count, selected }
+    let pinnedheads = if epocharchive.active () then bodies else buffer Body
+    push versions Version { gen, h, count, pinnedheads, selected }
     node.head = versions.len
   }
   push history (copy saved)

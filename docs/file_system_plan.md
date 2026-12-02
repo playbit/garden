@@ -28,6 +28,11 @@ the closure after the filesystem retains every exported asset.
 
 ## 7. Share an encrypted filesystem between accounts
 
+The mounted storage slice accepts verified membership evidence, persists
+pending closes, and replays the selected history through the file service.
+[Durable format](store.md#verified-membership-journal-grdnepc1) ·
+[Power-cut acceptance](running.md#mounted-membership-recovery)
+
 Use the existing account admission work to establish principals. Specify
 the membership and epoch protocol, reader and writer grants, device
 enrollment/recovery and authenticated encryption before enabling encrypted

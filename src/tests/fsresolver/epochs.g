@@ -141,10 +141,8 @@ fn replay inputs slice Input -> Replica = {
 -- Ben has remounted offline. Both he and Anne opened B1.
 -- Restart at the visible B2 prefix from received records alone.
 -- Anne never receives the excluded save.
-fn cases = {
-  use sys.fs sys.fs.epochs
+fn authorhistory = {
   reset ()
-  fs.filesystem[0] = 1
   let draft = edit 0 10 "Ben"
   submit draft (birth draft REPORT 1 "report" (descriptor "draft"))
   checkout 1
@@ -152,6 +150,12 @@ fn cases = {
   submit notes (writebody notes REPORT (descriptor "field notes"))
   let final = edit 1 20 "Anne"
   submit final (writebody final REPORT (descriptor "final"))
+}
+
+fn cases = {
+  use sys.fs sys.fs.epochs
+  fs.filesystem[0] = 1
+  authorhistory ()
   let first = genesis ()
   let successor = sha256 "Anne closes Team epoch 1 on B1"
   var base = buffer 12 epochs.Key
@@ -193,7 +197,7 @@ fn cases = {
   assert fs.resolver.equal current.membership successor && current.open.len == 1 && contains current.open (key 2 "A2")
   assert rows.len == 2 && closed.admitted.len == 2
   assert contains closed.admitted (key 0 "B1") && contains closed.admitted (key 2 "A2")
-  assert fs.resolver.same heads[0].body.stamp final.stamp
+  assert fs.resolver.same heads[0].body.stamp log[2].edit.stamp
   let hits = refs "final"
   assert hits.len == 1 && fs.resolver.samefile hits[0] (file REPORT) && (refs "field notes").len == 0
   assert !matches oldnotes current
