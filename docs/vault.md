@@ -271,11 +271,12 @@ QUIC ticket scope.
 An attempt uses the slot the credential in use does not, and claims it
 until it ends. Confirming a sign-in is one `put` of `identity`, which
 names the new slot. The AP client then forgets the pair it replaced. At
-each start, and when a new Home takes over, it reads `identity` again and
-forgets every pair that `identity` does not name and no attempt has
-claimed. An `identity` that does not read names none. Cancel, a refused
-proof and an unreachable relay forget the attempt's pair, the account key
-first.
+the first profile record after each start, and when a new Home takes
+over, it reads `identity` again and forgets every pair that `identity`
+does not name and no attempt has claimed. An `identity` that does not
+read names none, though a cell that is signed in keeps the pair it uses.
+Cancel, a refused proof and an unreachable relay forget the attempt's
+pair, the account key first.
 
 A claim starts when the AP client hears of the attempt, at BEGIN or at
 the profile record. The key is in the vault from its deposit, a moment
@@ -320,7 +321,8 @@ and puts the identity when the relay admits the account the host named.
 It keeps no token from that connection. An enrollment may replace a
 credential in use, or an identity that no longer reads, as a confirmation
 from Home does. A tool that ends between its deposit and its profile
-record leaves a key the AP client forgets at its next start.
+record leaves a key the AP client forgets at the first profile record
+after its next start.
 [Running two Gardens](../ap/guest.md#run-two-gardens)
 
 When Home restarts, the AP client tells the old Home's worker to stop

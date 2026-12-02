@@ -116,7 +116,7 @@ if (opened === OK && accountKey) {
     if (stored === OK) { slot = candidate; break; }
     if (stored !== EXISTS) throw Error(`the vault refused the account key (status ${stored})`);
   }
-  if (!slot) throw Error('both account key slots are in use: restart the instance to clear an abandoned attempt');
+  if (!slot) throw Error('both account key slots are in use: restart the instance and run this once without an account, which clears an abandoned attempt');
   enrollment[0] = slot;
 }
 // Closed whole, as the profile socket is below.
