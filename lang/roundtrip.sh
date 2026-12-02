@@ -88,7 +88,23 @@ mkdir -p "$OUT/publisher"
   fi
   [ "$(cat apps/tool.bin)" = original ] && cmp saved src/c/tool.binary.g ||
     fail "case-only collision changed the binary or its leaf"
+  rm tests/Tool.c tests/Tool.bin
+  for mode in one full; do
+    mv src/c/tool.binary.g src/c/tool.BINARY.G
+    if [ "$mode" = one ]; then
+      cp apps/tool.bin built
+      python3 "$publisher" --one stamp built apps/tool.bin
+    else
+      python3 "$publisher" stamp apps/tool.bin
+    fi
+    [ "$(find src/c -name tool.binary.g)" = src/c/tool.binary.g ] ||
+      fail "$mode publisher left an unimportable suffix"
+  done
 )
+graph published.store open main mirror >/dev/null
+graph published.store import mirror "$OUT/publisher/src" --source >/dev/null
+graph published.store hash mirror c.tool | grep -q "$(cat "$OUT/publisher/saved")" ||
+  fail "graph did not import the published C digest"
 graph leaves.store merge other main >/dev/null
 printf '%064d\n' 2 > "$leaf"
 graph leaves.store import w "$OUT/leaves" --source >/dev/null

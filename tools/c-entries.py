@@ -41,10 +41,28 @@ try:
         candidate = incoming if single else binary
         entries[leaf] = sha256(candidate.read_bytes()).hexdigest() + "\n"
 
+    existing = set(directory.iterdir())
+    aliases = []
+    for path in existing:
+        canonical = directory / path.name.casefold()
+        if (canonical in entries and canonical not in existing and not path.name.endswith(".binary.g")
+                and os.path.lexists(canonical) and os.path.samestat(canonical.lstat(), path.lstat())):
+            # An unreserved spelling can be a raw resource. Only normalize
+            # it when the existing file already contains the requested leaf.
+            if (path.is_symlink() or not path.is_file() or path.stat().st_size != 65
+                    or path.read_bytes() != entries[canonical].encode()):
+                sys.exit(f"{path} occupies the C leaf {canonical}")
+            aliases.append((path, canonical))
+
+    changed = False
+    for path, canonical in aliases:
+        path.rename(canonical)
+        changed = True
     if single:
         incoming.replace(target)
-    changed = False
-    for obsolete in directory.glob("*.binary.g"):
+    for obsolete in existing:
+        if not obsolete.name.endswith(".binary.g"):
+            continue
         if single and obsolete.name.casefold() != target.stem + ".binary.g":
             continue
         if obsolete not in entries:

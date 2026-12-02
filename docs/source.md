@@ -937,7 +937,12 @@ sequenceDiagram
   `binary` per C program into `src/c/`, which git ignores, since the
   bytes depend on the machine that built them:
   `src/c/compositor.binary.g` holds the binary's content hash. A one-app
-  C build refreshes its own leaf. A root names
+  C build refreshes its own leaf. A C basename must be a G namespace
+  component and be unique across `apps/` and `tests/`. On a
+  case-insensitive volume the publisher can restore the spelling of a
+  miscapitalized suffix when its bytes already match the expected digest.
+  Other contents at a conflicting suffix are refused before publication.
+  A root names
   `c.compositor` as it names a function, and the entry becomes a
   function when the program is ported.
 
