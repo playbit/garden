@@ -234,7 +234,11 @@ func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Boo
     if client {
         if let f = try firstFrame(c, seconds: 2, cell: cell, incarnation: incarnation) { say("garden: " + f.line) } else { say("garden: no frame with cell \(cell) in it within 2 s") }
     }
-    if watchSeconds > 0, let x = try watchExited(c, seconds: watchSeconds, cell: cell, incarnation: incarnation) { say("garden: " + x.line) }
+    // START and TREE print unsolicited exits as they arrive.
+    if watchSeconds > 0 && c.startEnd == nil,
+       let x = try watchExited(c, seconds: watchSeconds, cell: cell, incarnation: incarnation) {
+        say("garden: " + x.line)
+    }
 }
 
 // garden load <binary> [client] [clipboard] [discard] [ram=<MiB>]: a push and a start under
