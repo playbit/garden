@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   workflow_dispatch:
 
 permissions:
@@ -27,4 +30,4 @@ jobs:
           gmake _build/lang
           ./tools/format.sh --dry-run
       - name: Run host tests
-        run: gmake -j"$(getconf _NPROCESSORS_ONLN)" test-host
+        run: gmake -j"$(getconf _NPROCESSORS_ONLN)" test-host test-lang-docs
