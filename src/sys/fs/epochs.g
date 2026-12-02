@@ -44,30 +44,58 @@ fn conflict a ref Save, b ref Save, facts view resolver.Fact -> bool = {
   false
 }
 
--- Validate in the signed base alone. Two variants can even have identical
--- resolver stamps. Only their statement keys distinguish their witnesses.
-fn valid fs int, s ref Save, saves view Save, facts view resolver.Fact, checked slice int -> bool = {
+-- Slot numbers refer to independently validated statements in stamp order.
+-- A base is a set of these exact slots, including the full closed prefix.
+-- Rivals lists earlier slots with a competing publication or birth.
+type Checked = rec slot int, base slice u64, rivals slice int
+
+fn bitmap count int -> buffer u64 = {
+  var bits = buffer u64
+  for _ in 0..(count + 63) / 64 { push bits 0 }
+  bits
+}
+
+fn marked bits slice u64, slot int -> bool = bits[slot / 64] & u64 1 << u64 (slot % 64) != 0
+fn mark bits view u64, slot int = { bits[slot / 64] = bits[slot / 64] | u64 1 << u64 (slot % 64) }
+
+-- Match the two stamp-ordered histories in one pass. An ancestor's bits
+-- must already be present when its dependent is matched. The private
+-- resolver base contains exactly one statement per publication and birth.
+fn check fs int, slot int, saves view Save, facts view resolver.Fact, checked ref buffer Checked, past int, closed bool -> bool = {
+  let s = ref saves[slot]
   if s.edit.fs != fs || !std.fs.same s.key.publication (publication.token s.edit.stamp) || s.deps.len != s.edit.context.len || s.start < 0 || s.count <= 0 || s.start > facts.len - s.count then return false
   let changes = facts[s.start..s.start + s.count]
   if !resolver.wellformed s.edit changes then return false
-  var base = buffer int
+  var base = bitmap checked.len
+  var rivals = buffer int
   var groups = buffer resolver.Group
   var ready = buffer resolver.Admission
-  for k in 0..s.deps.len {
-    let i = find saves checked s.deps[k]
-    if i < 0 then return false
-    let dep = ref saves[i]
-    if !resolver.same dep.edit.stamp s.edit.context[k] || conflict s dep facts then return false
-    for ancestor in dep.deps { if !contains s.deps ancestor then return false }
-    for j in base { if conflict dep (ref saves[j]) facts then return false }
-    push base i
+  for i in 0..checked.len {
+    let earlier = ref checked[i]
+    let dep = ref saves[earlier.slot]
+    let k = groups.len
+    let observed = k < s.deps.len && same dep.key s.deps[k] && resolver.same dep.edit.stamp s.edit.context[k]
+    if i < past && !observed then return false
+    if conflict s dep facts then {
+      if closed || observed then return false
+      push rivals i
+    }
+    if !observed then continue
+    for w in 0..earlier.base.len {
+      if earlier.base[w] & base[w] != earlier.base[w] then return false
+    }
+    for j in earlier.rivals { if marked base j then return false }
+    mark base i
     push groups (group dep)
     push ready resolver.Ready
   }
+  if groups.len != s.deps.len then return false
   var rows = buffer resolver.Row
   var heads = buffer resolver.Head
   var work = resolver.Work { }
-  resolver.snapshot fs groups facts ready rows heads (ref work) && resolver.validbase rows changes s.edit
+  if !resolver.snapshot fs groups facts ready rows heads (ref work) || !resolver.validbase rows changes s.edit then return false
+  push checked Checked { slot, base, rivals }
+  true
 }
 
 -- Collect distinct records of this epoch in causal order. Every valid edit
@@ -98,7 +126,7 @@ fn ordered saves view Save, epoch std.fs.Digest, closes view Close, e int -> buf
 -- must be consistent. Open peers are compared after validation.
 fn project fs int, first std.fs.Digest, closes view Close, saves view Save, facts view resolver.Fact, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
   var epoch = first
-  var checked = buffer int
+  var checked = buffer Checked
   var past = 0
   for e in 0..closes.len + 1 {
     past = checked.len
@@ -113,31 +141,30 @@ fn project fs int, first std.fs.Digest, closes view Close, saves view Save, fact
       if order.len != members.len then return Waiting
     }
     for i in order {
-      let s = ref saves[i]
-      var ok = valid fs s saves facts checked
-      if ok then {
-        let n = if e < closes.len then checked.len else past
-        for j in checked[0..n] { if conflict s (ref saves[j]) facts then ok = false }
-      }
-      if ok then push checked i else if e < closes.len then return Invalid
+      let ok = check fs i saves facts checked past (e < closes.len)
+      if !ok && e < closes.len then return Invalid
     }
     if e < closes.len then epoch = closes[e].head
+  }
+  var suspended = bitmap checked.len
+  for i in past..checked.len {
+    for j in checked[i].rivals {
+      mark suspended i
+      mark suspended j
+    }
   }
   var groups = buffer resolver.Group
   var ready = buffer resolver.Admission
   var admitted = buffer Key
   var open = buffer Key
   for n in 0..checked.len {
-    let i = checked[n]
-    let s = ref saves[i]
+    let entry = ref checked[n]
+    let s = ref saves[entry.slot]
     if n >= past then {
       push open s.key
-      var suspended = false
-      for j in checked[past..checked.len] {
-        if i != j && conflict s (ref saves[j]) facts then suspended = true
-      }
-      for dep in s.deps { if !contains admitted dep then suspended = true }
-      if suspended then continue
+      var blocked = marked suspended n
+      for w in 0..entry.base.len { if entry.base[w] & suspended[w] != 0 then blocked = true }
+      if blocked then continue
     }
     push admitted s.key
     push groups (group s)

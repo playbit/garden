@@ -1149,8 +1149,9 @@ for controlling delivery and comparing rebooted stores. The local
 [guest fixture](../src/tests/fsresolver/epochs.g) gives
 [sys.fs.epochs](../src/sys/fs/epochs.g) verified statement keys, expanded
 edits and the membership chain. The filesystem validates each candidate in
-its exact causal base, then passes the admitted groups to the namespace
-resolver. The guest exercises B1/B2/A2/C and both
+its exact causal base, requires successor edits to include every earlier
+close member, then passes the admitted groups to the namespace resolver.
+The guest exercises B1/B2/A2/C and both
 [ambiguous histories](../src/tests/fsresolver/forks.g) in opposite orders.
 It checks withdrawal, open evidence, body heads and rebuilt indexes, and
 reconstructs the view from the received inputs. Run it with

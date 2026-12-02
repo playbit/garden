@@ -106,22 +106,33 @@ fn order a ref Branch, b ref Branch, right bool, kept epochs.Input, invalid epoc
   r
 }
 
--- A successor save names the excluded root by digest. Its new file would
--- pass structural and author-view validation with either root under that stamp.
-fn excluded r ref epochs.Replica, chosen ref Branch, other ref Branch, successor std.fs.Digest = {
-  let e = edit 1 50 "Editor"
+-- A successor must name the complete close. All three proposals have a
+-- structurally valid independent birth; only the last uses its exact base.
+fn successorbase r ref epochs.Replica, chosen ref Branch, other ref Branch, second bool, head std.fs.Digest, kept sys.fs.epochs.Key = {
   var deps = buffer 12 sys.fs.epochs.Key
-  push deps other.keys[0]
+  push deps chosen.keys[0]
+  let start = if second then 3 else 0
+  let short = edit (u64 1 << u64 start) 50 "Editor"
   let slot = log.len
+  push log sys.fs.resolver.Group { edit = short, start = facts.len, count = 1 }
+  push facts (birth short 10 1 "extra" (epochs.descriptor "extra"))
+  var partial = copy r
+  epochs.receive partial (epochs.saved slot head "incomplete close base" deps)
+  epochs.equivalent r partial
+  let e = edit (u64 7 << u64 start | u64 64) 50 "Editor"
+  let full = log.len
   push log sys.fs.resolver.Group { edit = e, start = facts.len, count = 1 }
   push facts (birth e 10 1 "extra" (epochs.descriptor "extra"))
-  var withsave = copy r
-  epochs.receive withsave (epochs.saved slot successor "successor based on excluded variant" deps)
-  epochs.equivalent r withsave
+  push deps kept
+  push deps chosen.keys[1]
+  push deps chosen.keys[2]
+  deps[0] = other.keys[0]
+  epochs.receive partial (epochs.saved full head "excluded variant" deps)
+  epochs.equivalent r partial
   deps[0] = chosen.keys[0]
-  epochs.receive withsave (epochs.saved slot successor "successor based on selected variant" deps)
-  let extended = epochs.project withsave
-  assert extended.admitted.len == 5 && extended.revisions[0].open.len == 1
+  epochs.receive partial (epochs.saved full head "complete close base" deps)
+  let extended = epochs.project partial
+  assert extended.admitted.len == 5 && extended.revisions[0].open.len == 1 && epochs.samekey extended.revisions[0].open[0] (epochs.key full "complete close base")
   expect 10 1 "extra" (epochs.descriptor "extra")
 }
 
@@ -171,7 +182,7 @@ fn cases samepublication bool = {
     epochs.equivalent first replay
     if samepublication then {
       var other = if choose == 1 then left else right
-      excluded replay b other successor
+      successorbase replay b other (choose == 1) successor keptkey
     }
   }
   print "fsresolver: competing " (if samepublication then "publication digests" else "births at distinct sequences") ", close and replay passed\n"
