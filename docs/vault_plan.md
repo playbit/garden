@@ -1,9 +1,9 @@
 # Implementing the Garden vault
 
 The vault keeps what a copy of an instance's disk must not reveal. Its
-cell, the account key's custody and a sign-in through it are built. The
-steps below are what is left: the Mac's Keychain, compartments for other
-cells, a password on hardware and items that sync across an account.
+cell, account-key custody, sign-in and Mac Keychain storage are built.
+The remaining steps cover compartments for other cells, a password on
+hardware and items that sync across an account.
 Remove this plan with its last step, after moving what is then true into
 the permanent documents.
 [The vault as built](vault.md) · [Accounts milestone](project.md#6-milestones-after-m0)
@@ -12,7 +12,7 @@ the permanent documents.
 
 ```mermaid
 flowchart LR
-    A["Vault cell and the account key · built"] --> B["2 · Mac Keychain"]
+    A["Vault cell and the account key · built"] --> B["Mac Keychain · built"]
     A --> C["3 · A second cell's compartment"]
     A --> D["4 · Password on hardware"]
     C --> E["5 · Account tier and sync"]
@@ -51,9 +51,9 @@ flowchart TB
     T --> F["Synced item key"]
 ```
 
-| Host | Where the device secret will live | Step |
+| Host | Where the device secret lives | Step |
 | --- | --- | --- |
-| Garden.app on a Mac | A Keychain item only the signed app can read | 2 |
+| Garden.app on a Mac | A device-only Keychain item in the signed app’s private access group | Built |
 | Development instance on a Mac | A mode-0600 file, as today. A rebuilt tool is a new code identity to the Keychain. | — |
 | Hardware | None at first. A password protects the vault, or nothing does. | 4 |
 | Browser tab | Not designed. The web host keeps no store between loads. | — |
@@ -71,14 +71,12 @@ For large data a cell derives a key and seals in its own store.
 Encrypting whole spaces in `sv` waits for a caller that needs it, since
 the plaintext would sit in the cell's memory either way.
 
-## 2. Keep the Mac's device secret in the Keychain
+## 2. Mac Keychain (built)
 
-Garden.app creates the device secret as a Keychain item that stays on this
-Mac and that only the app's signing identity reads. Nothing imports an
-existing `~/.garden/account.unlock`. A profile made before this step opens
-locked, and a reset from Home starts a new vault. Development instances
-keep their file.
-[Runner's device secret](../host/macos/account.swift) · [Runner](vzrun.md)
+The signed app creates a device-only item when the Keychain reports
+that the item is missing. An old file-backed standalone profile opens
+locked until the person resets it in Home. Development instances keep
+their file. [Unlocking](vault.md#unlocking) · [Signing Garden.app](vzrun.md#9-gardenapp-by-itself)
 
 **Accept** a fresh profile with no unlock file. Copy `~/.garden` to another
 user or Mac and find the vault locked and Home signed out. A process

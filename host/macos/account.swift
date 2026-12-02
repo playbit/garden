@@ -4,33 +4,54 @@
 // a remembered identity opens with no route (docs/vault.md).
 import AppKit
 import Foundation
+import LocalAuthentication
 import Network
 import Security
 
-// The profile's device secret, 32 random bytes in a mode-0600 file of its
-// own, made at the first start.
-private func deviceSecret() -> Data? {
-    let path = profileDirectory() + "/account.unlock"
-    let flags = O_CLOEXEC | O_NOFOLLOW
-    let created = open(path, O_WRONLY | O_CREAT | O_EXCL | flags, 0o600)
-    if created >= 0 {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        let ok = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess
-            && PortBridge.writeAll(created, bytes, bytes.count) && fsync(created) == 0
-        let closed = close(created) == 0
-        guard ok && closed else { unlink(path); return nil }
-        return Data(bytes)
+private struct DeviceSecretError: Error {
+    let status: OSStatus
+}
+
+// One device secret per Mac user and signed Garden app. The provisioned app
+// ID is its private access group, stable across Developer ID updates.
+private func deviceSecret() throws(DeviceSecretError) -> Data {
+    guard let task = SecTaskCreateFromSelf(nil),
+          let group = SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString,
+                                                     nil) as? String else {
+        throw DeviceSecretError(status: errSecMissingEntitlement)
     }
-    guard errno == EEXIST else { return nil }
-    let fd = open(path, O_RDONLY | O_NONBLOCK | flags)
-    guard fd >= 0 else { return nil }
-    defer { close(fd) }
-    var st = stat()
-    var bytes = [UInt8](repeating: 0, count: 32)
-    guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG,
-          st.st_uid == getuid(), st.st_mode & 0o077 == 0, st.st_size == 32,
-          read(fd, &bytes, 32) == 32 else { return nil }
-    return Data(bytes)
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    let item: [CFString: Any] = [
+        kSecClass: kSecClassGenericPassword,
+        kSecAttrAccessGroup: group,
+        kSecAttrService: "playbit.garden.vault",
+        kSecAttrAccount: "device",
+        kSecUseDataProtectionKeychain: true,
+        kSecAttrSynchronizable: false,
+        kSecUseAuthenticationContext: context,
+    ]
+    var query = item
+    query[kSecReturnData] = true
+    var result: CFTypeRef?
+    var status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard status == errSecSuccess else { throw DeviceSecretError(status: status) }
+        let secret = Data(bytes)
+        var add = item
+        add[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        add[kSecValueData] = secret
+        status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecSuccess { return secret }
+        guard status == errSecDuplicateItem else { throw DeviceSecretError(status: status) }
+        // A concurrent first launch won. Read its item once, even if it has since locked.
+        status = SecItemCopyMatching(query as CFDictionary, &result)
+    }
+    guard status == errSecSuccess else { throw DeviceSecretError(status: status) }
+    guard let secret = result as? Data, secret.count == 32 else { throw DeviceSecretError(status: errSecDecode) }
+    return secret
 }
 
 private let accountQueue = DispatchQueue(label: "Garden account profile")
@@ -43,12 +64,15 @@ private let resolverQueue = DispatchQueue(label: "Garden relay DNS")
 // that hears nothing holds every request, and Home would never open.
 func startVaultUnlock(_ output: FileHandle) {
     accountQueue.async {
-        guard let secret = deviceSecret() else {
-            FileHandle.standardError.write(Data("Garden device secret unavailable: the vault stays locked\n".utf8))
+        do throws(DeviceSecretError) {
+            let secret = try deviceSecret()
+            try? output.write(contentsOf: Data([0, 37, 1, 0, 0, 0, 0]) + secret)
+        } catch {
+            let status = error.status
+            let reason = SecCopyErrorMessageString(status, nil) as String? ?? "unknown error"
+            FileHandle.standardError.write(Data("Garden device secret unavailable (\(status), \(reason)): the vault stays locked\n".utf8))
             try? output.write(contentsOf: Data([0, 5, 1, 0, 0, 0, 0]))
-            return
         }
-        try? output.write(contentsOf: Data([0, 37, 1, 0, 0, 0, 0]) + secret)
     }
 }
 

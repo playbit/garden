@@ -82,7 +82,7 @@ with its kind or use changed, fails the tag and gives no plaintext.
 
 | Host | Where the device secret lives |
 | --- | --- |
-| Garden.app on a Mac | `account.unlock` in the profile, a mode-0600 file made at the first start |
+| Provisioned Garden.app on a Mac | One device-only password item in the macOS user’s data protection Keychain, in the signed app’s private access group |
 | Development instance on a Mac | A mode-0600 file the person names to `profile.mjs` |
 | Hardware, a browser tab | None. The vault stays locked. |
 
@@ -247,9 +247,29 @@ stateDiagram-v2
     Open --> Open: a reset
 ```
 
-Garden.app writes its profile's device secret when the VM is made. For a
-named development instance, `profile.mjs` writes it to `<name>.vault`,
-waits for the answer and then tells the AP client where the relay is on
+Garden.app asks the Keychain for the `playbit.garden.vault` service's
+`device` item at VM startup. The signed application identifier selects the
+access group. An update provisioned for the same identifier can read the
+item. Each profile under that Mac user wraps its own instance key with the
+same device secret. The item is accessible while the Mac is unlocked and
+stays on that Mac.
+
+Only a missing item causes Garden to generate 32 random bytes. If two
+launches race, the loser reads the winner’s item. A locked Keychain,
+denied access, a malformed item or another failure sends the empty unlock
+record. Home opens signed out and the vault keeps its stored items. The
+console records the failure’s OSStatus. Restarting Garden after restoring
+access retries the lookup.
+
+An older standalone profile’s `account.unlock` file is ignored. Its vault
+stays locked until the person chooses **Reset vault** while signing in
+through Home. Copying the profile to another Mac or macOS user also
+leaves it locked. An ad hoc standalone build lacks the provisioned app ID
+and starts with its vault locked.
+[Mac Keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+
+For a named development instance, `profile.mjs` sends the device secret
+to `<name>.vault`, waits for the answer and then tells the AP client where the relay is on
 `<name>.account`. It exits 2 when its secret does not open the vault.
 [Runner](../host/macos/account.swift) · [Profile tool](../host/macos/profile.mjs) ·
 [Port](../sv/port.h)
@@ -349,7 +369,7 @@ item.
   key, and a copy can stay in Home's memory until it is written over.
 - An old copy of a row or of the whole disk written back. Nothing counts
   generations outside the disk.
-- A disk copied together with the device secret's file.
+- A file-backed development disk or older standalone disk copied with its unlock file.
 - Hardware and the browser, which have no device secret.
 
 ## Tests
