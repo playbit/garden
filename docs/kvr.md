@@ -238,7 +238,8 @@ frame give `KVTS_E_STATE`.
   `generation`. A leaf of `KVT_VALUE_MAX` fits a batch alone; smaller
   leaves fill a batch together. The replicator sends the batches of a
   pull as the puller hands leaves over, and considers the tree at the
-  remote root once the last ACK is in.
+  remote root once every batch has a successful ACK. A refusal keeps the
+  store wanted for the next round.
 - **The runtime applies.** `cell_event_next` and `cell_event_wait` look at
   the oldest event before the program does. A message on the sync endpoint
   is the runtime's. The boot Channel selects the default store, opened at
@@ -401,6 +402,11 @@ batch. For a two-way KVTS pull between selected children, boot two fresh
 instances with `gateway=0 peer=1 _build/apps/gateway.bin _build/tests/kvrowner.bin`
 and run `garden link` between them. Each owner checks both leaves and
 compares its root hash with its peer's.
+
+For the production retry check, run `tests/kvrretry` as a live owner on
+both ends of a `replicator=` link. When each reports its first refusal,
+load `tests/hello` on the leader to trigger another round. Both owners
+must recover both rows with the extra capacity.
 [Batch contract](../cell/sync.h)
 
 **Booting the packaged pair.** Today init's staged-root parser refuses
