@@ -176,7 +176,8 @@ It checks the next offer after a pull by another taker, both credited
 takers' CLOSED events on the last SEND drop, and a deferred TAKEN ahead
 of its reply when a bidirectional cell frees a single CQ entry.
 The mixed ring streams also check pending counts and FIFO sequence numbers.
-[Paired hello measurements](measurements/sv-a3-mailbox.md)
+Paired hello measurements for the [extraction](measurements/sv-a3-mailbox.md)
+and [taker rotation](measurements/sv-mailbox-cursor.md).
 
 ```mermaid
 flowchart LR
