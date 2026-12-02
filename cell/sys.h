@@ -349,6 +349,10 @@
  * Returns the labelled root with READ, WRITE and DELEGATE. With RETIRE,
  * require an existing, unheld root and return only WRITE. Init can name
  * that handle in COMMIT's deletion list while it is the sole holder. */
+/* PRIVATE_STORE selects an ownerless PRIVATE store in its own ID domain.
+ * Only init can open one by label; a raw replicator cannot open it through
+ * either an ID or an owner. */
+#define SYS_SPACE_OPEN_PRIVATE_STORE 8
 #define SYS_SPACE_OPEN_RETIRE        4
 #define SYS_SPACE_OPEN_HEAP          1
 #define SYS_SPACE_OPEN_DEFAULT_STORE 2

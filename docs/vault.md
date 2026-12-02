@@ -247,9 +247,9 @@ a worker that ends.
 ## The stored root
 
 The vault's persistent root `kept` is one fixed-size entry of 72,520
-bytes in its own table. Init creates a PRIVATE child Space for this table and passes it to
-the vault as its default store. The raw replicator skips private spaces
-on every boot. See the
+bytes in its own table. Init opens an ownerless PRIVATE Space as the
+vault's default store. The raw replicator skips private spaces on every
+boot. See the
 [stored-data contract](store.md#the-vaults-root).
 
 | `kept` | Offset | Size |

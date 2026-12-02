@@ -147,9 +147,8 @@ static void    end_vault_client(int slot);
 /* The vault's data follows its first role label across binary paths and staged
  * roots. Erase must always reach the same rows as the grant that wrote them. */
 static struct init_data {
-    uint64_t vault_store[2];
-    char     vault_label[SYS_BOOT_PATH_MAX];
-    char     retiring[SYS_BOOT_PATH_MAX];
+    char vault_label[SYS_BOOT_PATH_MAX];
+    char retiring[SYS_BOOT_PATH_MAX];
 }*             init_data;
 static int64_t ap_source;          /* local end of the codec channel for a Garden AP client */
 static int64_t source_cell = NONE; /* the source cell (docs/source.md 6) */
@@ -659,7 +658,7 @@ static int64_t cell_start(
     bool*                 resource_refused,
     const uint8_t*        replace_hash,
     struct program_offer* reusable,
-    const uint64_t*       private_store) {
+    uint32_t              store_kind) {
     struct sys_cell_start a;
     memset(&a, 0, sizeof a);
     a.binary = (uint64_t)mem;
@@ -703,17 +702,7 @@ static int64_t cell_start(
             r = heap;
             break;
         }
-        int64_t store =
-            private_store
-                ? cell_space_open(cell_heap, private_store)
-                : hcall(
-                      SYS_OP_SPACE_OPEN,
-                      system_,
-                      (uint64_t)a.name,
-                      n,
-                      SYS_SPACE_OPEN_DEFAULT_STORE,
-                      0,
-                      0);
+        int64_t store = hcall(SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, store_kind, 0, 0);
         if (store < 0) {
             drop(heap);
             r = store;
@@ -853,7 +842,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         &resource_refused,
         NULL,
         NULL,
-        k == vault ? init_data->vault_store : NULL);
+        k == vault ? SYS_SPACE_OPEN_PRIVATE_STORE : SYS_SPACE_OPEN_DEFAULT_STORE);
     if ((r == SYS_E_BUSY || resource_refused) && plain(k)) {
         if (resource_refused && !first_code)
             first_code = 1;
@@ -4103,7 +4092,7 @@ static int64_t restart_slot(
                 NULL,
                 NULL,
                 offer,
-                NULL);
+                SYS_SPACE_OPEN_DEFAULT_STORE);
             if (result >= 0)
                 return result;
             if (result != SYS_E_INVALID && result != SYS_E_FULL)
@@ -4675,7 +4664,7 @@ static int64_t start_request(const struct init_request* q, int* later, uint64_t*
             &resource_refused,
             q->hash,
             NULL,
-            NULL);
+            SYS_SPACE_OPEN_DEFAULT_STORE);
         if (resource_refused)
             r = INIT_E_ASSETS;
     }
@@ -4996,15 +4985,8 @@ void cell_main(const struct sys_boot_info* boot) {
         if (!init_data) {
             init_data = cell_set_root(cell_palloc(sizeof *init_data));
             memcpy(init_data->vault_label, binaries[vault].path, SYS_BOOT_PATH_MAX);
-            uint64_t id[2];
-            int64_t  table = cell_space_create(cell_heap, 1, SYS_SPACE_PRIVATE, id);
-            if (table < 0)
-                fail("create the vault's private table");
-            memcpy(init_data->vault_store, id, sizeof id);
-            int64_t both[2] = { cell_heap, table };
-            if (cell_commit(both, 2, SYS_COMMIT_SYNC) < 0)
-                fail("record the vault's private table");
-            drop(table);
+            if (cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC) < 0)
+                fail("record the vault's data label");
         }
         memcpy(binaries[vault].path, init_data->vault_label, SYS_BOOT_PATH_MAX);
     }

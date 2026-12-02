@@ -26,15 +26,16 @@ Version 5 adds bit 6 to spaces excluded from general replication. Versions
 starts as version 4.
 An existing store retains its format for ordinary writes, including a boot
 attempt. Creating a child with explicit retirement authority requires at
-least v4. Creating the first private child requires v5. A format upgrade
-writes and syncs both superblock pairs before acknowledging durability.
+least v4. Creating the first PRIVATE space, including the vault’s labelled
+store, requires v5. A format upgrade writes and syncs both superblock pairs
+before acknowledging durability.
 When a restart finds an older valid pair, the next sync completes the
 fence at the selected version, including a mixed v3/v4 disk opened by v5.
 
 A supervisor that supports v5 carries a 16-byte trailer: ASCII `GRDNSV01`,
 then the lowest and highest readable store versions as four-byte little-endian
-integers. Saved root hashes include the trailer. Before the first private
-child, a saved current and good root must each be empty or contain a
+integers. Saved root hashes include the trailer. Before the first PRIVATE
+space, a saved current and good root must each be empty or contain a
 supervisor that can read v5. Otherwise stage creation returns `Busy` until
 the boot and fallback roots support the transition. On an upgraded disk,
 a current that cannot read its format falls back to compatible good. An
@@ -374,8 +375,9 @@ still until the walk passes it.
   it has nothing that lies wholly below its `progress`. It is whole while
   something holds it.
 
-When init first opens a missing heap or default-store label, its generated
-root is NEW and ownerless. Only a successful start given that grant gives
+When init first opens a missing heap or store label, its generated root
+is NEW and ownerless. The vault's store is also PRIVATE.
+Only a successful start given that grant gives
 it birth. Closing the last grant or recovering the disk reclaims an unused
 root. If the bounded walk leaves an unheld ownerless NEW record at the
 derived id, bootstrap and init's label open finish its unlink and acquire
@@ -1330,15 +1332,19 @@ person resets it. The Garden AP client keeps no root: its identity is a
 row here. Ordinary programs’ rows use the same layout. Their compartment
 derivation uses the separate domain documented in the vault key table.
 
-On the first vault boot, init creates a one-block PRIVATE child of its
-heap. It commits the child and the child's ID in its own heap together.
-Init's C heap root points to the 16-byte ID followed by two 232-byte
-NUL-terminated fields. The first holds the vault's heap label and the
-second holds the ordinary label whose retirement is pending, or an
-empty string. Init clears the pending label in the commit that retires
-both ordinary roots. The vault gets the private child as its default
-store on every boot. The AP compartment uses the stable role name
-`gardenap`. Start with a fresh development disk for this layout.
+The vault's default store is an ownerless PRIVATE labelled root. Its ID is
+the first 16 bytes of SHA-256 over `garden private store`, a NUL, and the
+vault's original role label. Init selects this root on vault starts.
+The PRIVATE bit excludes it from id-only replication, and an ownerless
+root cannot be opened through an owner handle. Ordinary default stores
+use the separate `garden store` domain.
+
+Init's C heap root points to two 232-byte NUL-terminated fields on its
+first vault boot. The first keeps the vault's original role label across
+binary paths and staged roots. The second holds the ordinary label whose
+retirement is pending, or an empty string. Init clears it in the commit
+that retires both ordinary roots. The AP account uses the stable role
+name `gardenap`. Start with a fresh development disk for this layout.
 See [vault compartments](vault.md#retiring-a-programs-stored-data).
 
 ## A persistent root's object

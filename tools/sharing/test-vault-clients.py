@@ -89,13 +89,13 @@ def run(secret, alternate):
         start(other, "fourth", "vault", marker=b"vault fixture build 2 reads owner 2")
         garden("stop", one)
         garden("stop", two)
-        # Identify the vault's owned store through the Space it actually holds.
-        objects = set(re.findall(r"^slot \d+: Space [^,]+, object (\d+),", garden("caps", "4").stdout, re.M))
-        tables = [space for space, obj in re.findall(
-            r"^space \d+: ([0-9a-f]{32}), [^\n]+, owned by [0-9a-f]{32}, object (\d+),",
-            garden("spaces").stdout, re.M) if obj in objects]
-        assert len(tables) == 1, tables
-        vault_id = tables[0]
+        # The private store is attached to the vault before this boot ends.
+        digest = hashlib.sha256(b"garden private store\0/garden/_build/apps/vault.g.bin").digest()
+        vault_id = "%016x%016x" % struct.unpack("<QQ", digest[:16])
+        table = next(line for line in garden("spaces").stdout.splitlines() if ": " + vault_id + "," in line)
+        assert "owned by" not in table, table
+        obj = re.search(r", object (\d+),", table)[1]
+        assert re.search(rf"^slot \d+: Space [^,]+, object {obj},", garden("caps", "4").stdout, re.M)
         garden("halt")
         # On a later replicator-only boot, the two ordinary tables are watched.
         # The inactive vault's existing table must remain unopened.
