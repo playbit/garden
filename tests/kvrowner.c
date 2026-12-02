@@ -442,12 +442,15 @@ static void refused_publication(void) {
 
 /* A fixture AP and KVTS peer on the other end of the production KVR cell.
  * Inspect every outgoing OPEN and CHANGED, including those between turns. */
-static int64_t    control, data;
-static uint8_t    wire[KVTS_FRAME_MAX];
-static struct kv  remote_db, sentinel_db;
-static struct kvt remote_tree, sentinel_tree;
-static uint64_t   sentinel_id[2];
-static int        hints;
+static int64_t         control, data;
+static uint8_t         wire[KVTS_FRAME_MAX];
+static const uint64_t  account_a = UINT64_C(0x0102030405060708);
+static const uint64_t  account_b = UINT64_C(0x0102030505060708);
+static const uint64_t* expected_id = logical_id;
+static struct kv       remote_db, sentinel_db;
+static struct kvt      remote_tree, sentinel_tree;
+static uint64_t        sentinel_id[2];
+static int             hints;
 
 static void send_data(const void* bytes, uint32_t n) {
     if (n <= SYS_MSG_MAX) {
@@ -475,6 +478,7 @@ static void control_frame(uint16_t type, const void* payload, uint32_t bytes) {
 static uint32_t receive_frame(void) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
+        CHECK(e->kind != SYS_EVENT_CLOSED || (int64_t)e->endpoint != data);
         if (e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint == cell_sync_endpoint()) {
             cell_event_done();
             continue;
@@ -499,7 +503,7 @@ static uint32_t receive_frame(void) {
         memcpy(&size, wire, 4);
         CHECK(n >= 8 && n == size);
         if (wire[4] == 101 || wire[4] == 105)
-            CHECK(n >= 24 && !memcmp(wire + 8, logical_id, 16));
+            CHECK(n >= 24 && !memcmp(wire + 8, expected_id, 16));
         if (wire[4] != 105)
             return n;
         CHECK(n == 56);
@@ -511,20 +515,26 @@ static void expect_frame(uint16_t type, uint32_t size) {
     CHECK(receive_frame() == size && wire[4] == type && !wire[5]);
 }
 
-static void pair(uint64_t generation, uint8_t claimed_peer) {
+/* Serialize at the AP fixture offsets independently of KVR's C struct. */
+static void pair(uint64_t generation, uint64_t account_generation) {
     int64_t  end;
     uint32_t both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
     data = cell_channel_create(4, both, both | SYS_RIGHT_TRANSFER, &end);
     CHECK(data > 0);
-    struct kvr_pair m = { .header = { KVR_PAIR, 0, generation } };
-    for (uint8_t i = 0; i < 16; i++) {
-        m.local[i] = i;
-        m.remote[i] = i + 16;
-    }
+    uint8_t m[56] = { KVR_PAIR };
+    memcpy(m + 8, &generation, 8);
+    memcpy(m + 16, &account_generation, 8);
+    for (uint8_t i = 0; i < 32; i++)
+        m[24 + i] = i;
     struct sys_attachment a = { (uint64_t)end, both, SYS_CAP_MOVE };
-    CHECK(cell_msg_send_attached(control, &m, sizeof m, &a, 1, 0) >= 0);
-    uint8_t hello[18] = { 0 };
-    memcpy(hello, m.remote, 16);
+    CHECK(cell_msg_send_attached(control, m, sizeof m, &a, 1, 0) >= 0);
+}
+
+static void peer_hello(uint8_t claimed_peer) {
+    uint8_t hello[18];
+    for (uint8_t i = 0; i < 16; i++)
+        hello[i] = i + 16;
+    hello[17] = 0;
     hello[0] = claimed_peer;
     hello[16] = 2;
     control_frame(100, hello, sizeof hello);
@@ -543,12 +553,13 @@ static void hello_open(void) {
     expect_frame(101, 24);
 }
 
-static void fixture_tree(struct kv* db, struct kvt* tree, uint64_t id[2]) {
+static void fixture_tree(
+    struct kv* db, struct kvt* tree, uint64_t id[2], const uint64_t logical[2]) {
     int64_t h = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, id);
     CHECK(h > 0 && !cell_kv_open(h, db));
     uint64_t replica;
     uint8_t  key[32];
-    cell_space_tree_key(logical_id, key, &replica);
+    cell_space_tree_key(logical, key, &replica);
     kvt_attach(tree, db);
     CHECK(!kvt_init(tree, 0, key, id[0], KVT_BRANCH_FACTOR));
 }
@@ -585,34 +596,76 @@ static void remote_pulls(void) {
     CHECK(cell_commit(&remote_db.host, 1, SYS_COMMIT_SYNC) > 0);
 }
 
-static void select_child(int64_t selection, uint64_t generation) {
-    int64_t grant = cell_cap_clone(child.host, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE);
+static void select_child(
+    int64_t selection, uint64_t generation, int64_t space, const uint64_t id[2]) {
+    int64_t               grant = cell_cap_clone(space, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE);
     struct sys_attachment caps[] = {
         { (uint64_t)grant, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE, SYS_CAP_MOVE },
         { (uint64_t)sender, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE }
     };
     struct kvr_select select = { .header = { KVR_SELECT, 0, generation } };
-    memcpy(select.id, logical_id, 16);
+    memcpy(select.id, id, 16);
+    expected_id = id;
     CHECK(grant > 0 && cell_msg_send_attached(selection, &select, sizeof select, caps, 2, 0) >= 0);
 }
 
-static void wait_closed(void) {
-    cell_msg_recv(data, 1);
+static void wait_closed(int64_t endpoint) {
+    cell_msg_recv(endpoint, 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        int closed = e->kind == SYS_EVENT_CLOSED && (int64_t)e->endpoint == data;
+        int closed = e->kind == SYS_EVENT_CLOSED && (int64_t)e->endpoint == endpoint;
         CHECK(e->kind != SYS_EVENT_MESSAGE);
         cell_event_done();
         if (closed)
             break;
     }
-    CHECK(!cell_cap_drop(data));
+    CHECK(!cell_cap_drop(endpoint));
+}
+
+/* B's admission arrives while A is selected. Closing A's owner must
+ * preserve the waiting B endpoint. A delayed admission for A after the
+ * switch has a fresh pair generation and must still close without HELLO. */
+static void replace_account(int64_t selection) {
+    static struct kv      replacement;
+    struct kvt            tree;
+    uint64_t              space_id[2];
+    static const uint64_t new_id[2] = { 3, 4 };
+    fixture_tree(&replacement, &tree, space_id, new_id);
+    write_row(&tree, 91);
+    CHECK(cell_commit(&replacement.host, 1, 0) > 0);
+
+    int64_t old = data;
+    pair(10, account_b);
+    peer_hello(16);
+    wait_closed(old); /* KVR installed 10 while A still owns the selection. */
+    old = data;
+    pair(11, account_b);
+    peer_hello(16);
+    wait_closed(old); /* 10 retired without sending a single frame. */
+
+    CHECK(!cell_sync_close());
+    sender = cell_sync_bind(&replacement);
+    CHECK(sender > 0);
+    select_child(selection, account_b, replacement.host, new_id);
+    hello_open(); /* 11 names B's logical store in its first OPEN. */
+
+    int64_t current = data;
+    pair(12, account_a);
+    wait_closed(data);
+    data = current;
+    control_frame(103, NULL, 0);
+    expect_frame(104, 8);
+    control_frame(104, NULL, 0);
+    end_pair(11);
+    wait_closed(data);
+    CHECK(!cell_kv_close(&replacement));
+    SAY("kvrowner: matching account generation required before HELLO across owner replacement\n");
 }
 
 static void paired(int64_t bootstrap) {
     uint64_t remote_id[2];
-    fixture_tree(&remote_db, &remote_tree, remote_id);
-    fixture_tree(&sentinel_db, &sentinel_tree, sentinel_id);
+    fixture_tree(&remote_db, &remote_tree, remote_id, logical_id);
+    fixture_tree(&sentinel_db, &sentinel_tree, sentinel_id, logical_id);
     write_row(&sentinel_tree, 77);
     CHECK(cell_commit(&sentinel_db.host, 1, 0) > 0);
     /* This leaf exercises the one-Memory frame in both directions. */
@@ -634,10 +687,15 @@ static void paired(int64_t bootstrap) {
     };
     CHECK(selection > 0 && control > 0);
     CHECK(cell_msg_send_attached(bootstrap, NULL, 0, ports, 2, 0) >= 0);
-    pair(6, 17); /* no selection yet, and HELLO contradicts the admitted peer */
-    wait_closed();
-    pair(7, 16);
-    select_child(selection, 1);
+    pair(5, account_a);
+    peer_hello(17); /* no selection yet, and HELLO contradicts the admitted peer */
+    wait_closed(data);
+    pair(6, account_a - 1);
+    peer_hello(16);
+    select_child(selection, account_a, child.host, logical_id);
+    wait_closed(data); /* Select overtook the pending Pair. */
+    pair(7, account_a);
+    peer_hello(16);
     hello_open();
     int64_t busy = kvt_begin_write(&selected, 0, kvt_now_ms(cell_time()));
     CHECK(busy == KV_WRITER);
@@ -659,7 +717,8 @@ static void paired(int64_t bootstrap) {
     }
     end_pair(7);
     CHECK(!cell_cap_drop(data));
-    pair(8, 16);
+    pair(8, account_a);
+    peer_hello(16);
     hello_open();
     end_pair(7); /* a stale End cannot retire the replacement */
     CHECK(!kvt_abort(&selected, busy));
@@ -713,17 +772,18 @@ static void paired(int64_t bootstrap) {
     /* With a new owner binding, a fresh Pair works at this same account
      * generation. Last round's endpoints and selection cannot advance it. */
     CHECK(!cell_sync_close());
-    wait_closed();
+    wait_closed(data);
     sender = cell_sync_bind(&child);
     CHECK(sender > 0);
-    select_child(selection, 1);
-    pair(9, 16);
+    select_child(selection, account_a, child.host, logical_id);
+    pair(9, account_a);
+    peer_hello(16);
     hello_open();
     remote_serves();
     expect_frame(104, 8);
     control_frame(104, NULL, 0);
-    end_pair(9);
-    CHECK(!cell_cap_drop(data) && !cell_cap_drop(selection) && !cell_cap_drop(control));
+    replace_account(selection);
+    CHECK(!cell_cap_drop(selection) && !cell_cap_drop(control));
     CHECK(!cell_kv_close(&remote_db) && !cell_kv_close(&sentinel_db));
     SAY("kvrowner: both selected pulls, pending ACK across Pair, equal committed roots and "
         "isolated sentinel\n");

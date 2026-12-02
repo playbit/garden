@@ -416,7 +416,7 @@ must recover both rows with the extra capacity.
 ```mermaid
 flowchart LR
     Owner -->|Select generation, logical ID, snapshot grant, APPLY Channel| KVR
-    AP -->|Pair generation, peer IDs, data endpoint| KVR
+    AP -->|Pair generation, account generation, peer IDs, data endpoint| KVR
     KVR -->|clone watch and session| Snapshot[Committed private Space]
     KVR -->|verified leaves via APPLY| Owner
     AP -->|End generation| KVR
@@ -434,14 +434,21 @@ one account generation. KVR discards earlier generations.
 | Channel | Message | Bytes after header | Moved capabilities, in order |
 |---|---|---|---|
 | Selection | Select (1) | logical store ID | private Space SNAPSHOT + DUPLICATE, owner APPLY endpoint SEND + RECV |
-| AP control | Pair (2) | local peer ID, remote peer ID | new data endpoint SEND + RECV |
+| AP control | Pair (2) | local account generation u64, local peer ID, remote peer ID | new data endpoint SEND + RECV |
 | AP control | End (3) | none | none |
 
-End names the Pair it retires. A replacement Pair retires its predecessor.
-Both data ends need SEND + RECV; create the end to be moved with TRANSFER
+The 56-byte Pair has its pair generation at byte 8, its nonzero local
+account generation at byte 16, and peer IDs at bytes 24 and 40. KVR
+requires the account generation to equal Select before mapping the watch,
+sending HELLO or starting either pull. A Pair for a later account waits
+for its Select. KVR drops a Pair for an older account without sending a
+frame. End names the pair generation it retires. An accepted replacement
+Pair retires its predecessor.
+
+Both data ends need SEND + RECV. Create the end to be moved with TRANSFER
 and attenuate on delivery. Local selection and Pair may arrive in either
-order. Replacing a selection retires its Pair. Closing the owner's APPLY
-Channel withdraws the selection.
+order. Replacing a selection retires any Pair bound to it. Closing the
+owner's APPLY Channel withdraws the selection.
 
 One data message carries exactly one complete KVR or KVTS frame. For 8
 through 4,000 bytes the message is the frame itself, with no attachment.
@@ -452,10 +459,11 @@ drops the Memory. Both forms include the usual eight-byte frame header
 and its size must match. Paired HELLO is type 100, flags zero, sender AP
 peer ID followed by version 2 u16. Raw-link HELLO uses version 1.
 
-Fixture bytes, with the new endpoint attached only to Pair:
+Fixture bytes for pair generation 7 and local account generation
+`0x0102030405060708`. The new endpoint accompanies Pair.
 
 ```text
-Pair  02000000 00000000 0700000000000000 000102030405060708090a0b0c0d0e0f 101112131415161718191a1b1c1d1e1f
+Pair  02000000 00000000 0700000000000000 0807060504030201 000102030405060708090a0b0c0d0e0f 101112131415161718191a1b1c1d1e1f
 HELLO 1a000000 6400 0000 000102030405060708090a0b0c0d0e0f 0200
 End   03000000 00000000 0700000000000000
 ```

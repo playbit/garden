@@ -18,10 +18,11 @@ struct kvr_select {
     uint64_t           id[2];
 };
 struct kvr_pair {
-    struct kvr_control header;
+    struct kvr_control header;             /* generation of this endpoint */
+    uint64_t           account_generation; /* local Select generation admitted by AP */
     uint8_t            local[16], remote[16];
 };
 _Static_assert(sizeof(struct kvr_control) == 16, "End layout");
 _Static_assert(sizeof(struct kvr_select) == 32, "Select layout");
-_Static_assert(sizeof(struct kvr_pair) == 48, "Pair layout");
+_Static_assert(sizeof(struct kvr_pair) == 56, "Pair layout");
 #endif

@@ -90,7 +90,7 @@ static uint8_t piece[KVTS_FRAME_MAX];
 static struct {
     int      enabled, failed, owner_closed, stale_ack, full, served_pull;
     int64_t  selection, control, grant;
-    uint64_t generation, pair, id[2];
+    uint64_t generation, pair, pair_account_generation, id[2];
 } account;
 /* INSPECT's buffer: a page of 256 spaces or of 341 capabilities. */
 static uint8_t inspect_buf[16384];
@@ -1046,6 +1046,21 @@ static void bad_frame(const char* reason) {
     SAY("\n");
 }
 
+static void start_peer_rounds(void) {
+    leader = memcmp(identity, peer_identity, 16) < 0;
+    if (leader) {
+        SAY("replicator: the lower identity: leading the rounds\n");
+    } else {
+        SAY("replicator: the higher identity: following\n");
+    }
+    for (uint32_t i = 0; i < store_count; i++) {
+        stores[i].want = stores[i].tree; /* the first round pulls everything */
+        stores[i].none = 0;
+    }
+    round_wanted = 1;
+    round_maybe();
+}
+
 /* A frame of the replicator's own, outside the engine's sessions. */
 static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
     if (type == R_HELLO) {
@@ -1058,19 +1073,10 @@ static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
         }
         if (!account.enabled)
             memcpy(peer_identity, p, 16);
-        leader = memcmp(identity, peer_identity, 16) < 0;
         heard_hello = 1;
-        if (leader) {
-            SAY("replicator: the lower identity: leading the rounds\n");
-        } else {
-            SAY("replicator: the higher identity: following\n");
-        }
-        for (uint32_t i = 0; i < store_count; i++) {
-            stores[i].want = stores[i].tree; /* the first round pulls everything */
-            stores[i].none = 0;
-        }
-        round_wanted = 1;
-        round_maybe();
+        /* The peer can speak first on a future account's pending endpoint. */
+        if (!account.enabled || said_hello)
+            start_peer_rounds();
         return;
     }
     if (!heard_hello || !said_hello) {
@@ -1331,6 +1337,7 @@ static void pair_end(void) {
     memset(&stores[0], 0, sizeof stores[0]);
     store_count = 0;
     peer = 0;
+    account.pair_account_generation = 0;
     /* The owner may not yet have copied the bytes. Its ACK still owns
      * this binding's batch, even if several more Pairs come and go. */
     account.stale_ack |= waiting_ack;
@@ -1342,7 +1349,9 @@ static void pair_end(void) {
 }
 
 static void selection_end(void) {
-    pair_end();
+    /* A later account's endpoint may already be waiting for its Select. */
+    if (account.pair_account_generation <= account.generation)
+        pair_end();
     if (owners[0].used)
         EXPECT(cell_cap_drop(owners[0].channel) == 0, "the old owner endpoint drops");
     memset(&owners[0], 0, sizeof owners[0]);
@@ -1358,6 +1367,12 @@ static void selection_end(void) {
 static void pair_ready(void) {
     if (!peer || !account.grant || said_hello)
         return;
+    if (account.pair_account_generation < account.generation) {
+        pair_end(); /* Select advanced past a Pair that was waiting. */
+        return;
+    }
+    if (account.pair_account_generation != account.generation)
+        return;
     store_add(account.id);
     if (!stores[0].tree) {
         pair_end();
@@ -1369,8 +1384,8 @@ static void pair_ready(void) {
     hello[17] = 0;
     send_frame(R_HELLO, hello, sizeof hello);
     said_hello = 1;
-    round_wanted = 1;
-    round_maybe();
+    if (heard_hello)
+        start_peer_rounds();
 }
 
 static void local_message(const struct sys_event* e) {
@@ -1399,7 +1414,7 @@ static void local_message(const struct sys_event* e) {
         if (account.grant < 0) {
             account.grant = 0;
             cell_cap_drop((int64_t)e->caps[1]);
-            pair_end();
+            selection_end();
             return;
         }
         owner_add(0, (int64_t)e->caps[1]);
@@ -1419,12 +1434,16 @@ static void local_message(const struct sys_event* e) {
             || h.generation <= account.pair)
             goto reject;
         memcpy(&m, e->payload, sizeof m);
+        if (!account.selection || !m.account_generation
+            || m.account_generation < account.generation)
+            goto reject;
         pair_end();
         account.pair = h.generation;
         if (!memcmp(m.local, m.remote, 16) || !memcmp(m.local, zero, 16)
             || !memcmp(m.remote, zero, 16))
             goto reject;
         peer = (int64_t)e->caps[0];
+        account.pair_account_generation = m.account_generation;
         memcpy(identity, m.local, sizeof identity);
         memcpy(peer_identity, m.remote, sizeof peer_identity);
         if (hcall(SYS_OP_MSG_RECV, peer, 1, 0, 0, 0, 0) < 0) {
@@ -1475,7 +1494,8 @@ static void account_event(const struct sys_event* e) {
     if (e->kind == SYS_EVENT_CLOSED) {
         if (endpoint && (endpoint == owners[0].channel || endpoint == account.selection))
             selection_end();
-        if (endpoint && (endpoint == peer || endpoint == account.control))
+        if (endpoint
+            && (endpoint == peer || endpoint == account.control || endpoint == account.selection))
             pair_end();
         if (endpoint && (endpoint == account.control || endpoint == account.selection)) {
             cell_cap_drop(endpoint);
