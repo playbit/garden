@@ -67,11 +67,13 @@
 # own tests are shapes of syntax whose names resolve to nothing, and
 # "-- fmt:" keeps them out of check.
 #
-# Intermediates go to _build/lang-test/. Every object compiled is listed in
+# The compiler suite writes to _build/lang-test/. Every object is listed in
 # _build/lang-test/objects, and the Makefile's _build/lang-link.ok links each
 # with the runtime: C that needs what the runtime lacks, such as a function
 # the C compiler calls on its own, fails there. The link is the Makefile's,
 # so that a change of the runtime relinks them without running these again.
+# The documentation checks write to _build/lang-docs-test/ and test-lang-docs
+# links the objects listed there.
 #
 # Each part prints a line as it starts. The programs, the trees and the
 # trees that read back are run by as many shells at once as there are CPUs
