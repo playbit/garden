@@ -8,6 +8,10 @@ Home takes the friend from that hash to a running compositor client.
 
 ## First acceptance test
 
+**Open.** The isolated relay passed the two-account Clicker run. The combined
+Finder-to-Home run on a clean physical Mac still needs a public AP that accepts
+the candidate's `garden-ap/2`. [December 1–2 qualification and rerun recipe](measurements/m13-clicker-release.md)
+
 1. Build the release zip. On the author's Garden, change Clicker's on-colour
    to a distinctive value **after** packaging. Commit the edit, select
    `tests.clicker.main` in Home and choose Share. Home publishes that exact
