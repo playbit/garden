@@ -1,18 +1,23 @@
 -- tests.spoil: stands where the AP client does, so in its compartment of
--- the vault, and leaves an identity there that does not read. The AP
--- client booted next at the same path must take an enrollment over it.
+-- the vault, and leaves there an identity that does not read and a key
+-- under each account-key name, as an abandoned attempt beside an earlier
+-- credential would. The AP client booted next at the same path must
+-- forget the keys and take an enrollment. The cell ends once its puts are
+-- stored.
 --   python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"
 -- run: spoil: the identity does not read
 
--- The grants stay held until the harness halts the Garden.
 fn main = {
-  let _, input = endpoint sys.ap.Boot
-  var service = try recv input
+  use std.vault sys.ap
+  let _, input = endpoint ap.Boot
+  let _ = try recv input
   var compartment = try recv input
   let tovault = compartment.tovault
   let fromvault = compartment.vault
-  var v = std.vault.link (try tovault) (try fromvault)
-  assert std.vault.put v sys.ap.account.IDENTITY "not an identity" == std.vault.Ok
+  var v = vault.link (try tovault) (try fromvault)
+  for slot in 1..std.account.KEYSLOTS + 1 {
+    assert vault.keep v (std.account.keyname (byte slot)) "an abandoned key" vault.Derives == vault.Ok
+  }
+  assert vault.put v ap.account.IDENTITY "not an identity" == vault.Ok
   print "spoil: the identity does not read\n"
-  if let _ = service.profile then { for _ in input { } }
 }

@@ -273,8 +273,9 @@ until it ends. Confirming a sign-in is one `put` of `identity`, which
 names the new slot. The AP client then forgets the pair it replaced. At
 each start, and when a new Home takes over, it reads `identity` again and
 forgets every pair that `identity` does not name and no attempt has
-claimed. Cancel, a refused proof and an unreachable relay forget the
-attempt's pair, the account key first.
+claimed. An `identity` that does not read names none. Cancel, a refused
+proof and an unreachable relay forget the attempt's pair, the account key
+first.
 
 A claim starts when the AP client hears of the attempt, at BEGIN or at
 the profile record. The key is in the vault from its deposit, a moment

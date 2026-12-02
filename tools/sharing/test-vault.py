@@ -289,6 +289,7 @@ def run(host, cuts):
         ending.halt()
         print("The vault's cell ended while the AP client ran on; the next boot found every item", flush=True)
 
+        # The device secret's file is the one the enrollments above made.
         shutil.copy(BUILD / "tests/spoil.g.bin", pong.REPO / spoiled.client)
         spoiled.boot()
         subprocess.run(spoiled.tool(), cwd=pong.REPO, check=True, timeout=25)
@@ -296,13 +297,16 @@ def run(host, cuts):
         spoiled.halt()
         shutil.copy(BUILD / "apps/gardenap.g.bin", pong.REPO / spoiled.client)
         spoiled.boot()
+        # Both key names are taken. The boot's first record has the AP client forget them.
+        subprocess.run(spoiled.tool(), cwd=pong.REPO, check=True, timeout=25)
+        adapter.wait_log(spoiled.name, b"Garden AP profile locked")
         spoiled.profile("alice")
         spoiled.author()
         assert spoiled.joined() == "alice"
         spoiled.halt()
         assert spoiled.reopen() == "alice"
         spoiled.halt()
-        print("An enrollment replaced an identity that did not read, and the next boot found it", flush=True)
+        print("An enrollment replaced an identity that did not read, beside two keys it did not name", flush=True)
     finally:
         relay.terminate()
         relay.wait(timeout=5)

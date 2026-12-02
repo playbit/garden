@@ -76,31 +76,31 @@ fn release v ref std.vault.Link, slot byte = {
 -- What the vault holds is what this cell is. Read after the vault's last
 -- put, so a confirmation whose reply was lost is seen, and then forget
 -- every pair that neither the identity names nor an attempt holds: a
--- depositor that ended before this cell heard of its key left one. A
--- change of the account advances the epoch before the next channel
--- operation, as confirm and signout do: a session or an upload of the
--- earlier account then writes nothing into the new one.
+-- depositor that ended before this cell heard of its key left one, and
+-- an identity that does not read names none. A change of the account
+-- advances the epoch before the next channel operation, as confirm and
+-- signout do: a session or an upload of the earlier account then writes
+-- nothing into the new one.
 fn reload v ref std.vault.Link, changed ref bool -> std.vault.Status = {
   use std.vault
   let status, kept = vault.get v IDENTITY
-  if status != vault.Ok && status != vault.Absent then return status
+  if status != vault.Ok && status != vault.Absent && status != vault.Damaged then return status
+  var result = status
   if status == vault.Ok then {
-    if kept.len < 20 then return vault.Damaged
-    let moved = !active.enrolled || active.slot != kept[1] || !std.ap.equal active.account kept[2..18]
-    if !held kept active then return vault.Damaged
-    if moved then {
+    let same = kept.len >= 20 && active.enrolled && active.slot == kept[1] && std.ap.equal active.account kept[2..18]
+    if !held kept active then result = vault.Damaged else if !same then {
       active.token = arr 32 byte
       active.scope = arr 32 byte
       changed = true
       accountchanged ()
     }
-  } else if active.enrolled then {
+  } else if status == vault.Absent && active.enrolled then {
     forgotten ()
     changed = true
     accountchanged ()
   }
   for slot in 1..std.account.KEYSLOTS + 1 { if !claimed[slot - 1] then retire v (byte slot) }
-  status
+  result
 }
 
 fn forgotten = {
