@@ -59,7 +59,9 @@ The task owns the NIC across supervisor restarts. Time spent paused counts
 toward finite leases. If the VM resumes after expiry, it reacquires the
 address. Routine clock corrections preserve the remaining lease.
 Before executing a different stored supervisor, the loader wakes the task
-so earlier system versions can use networking too. A Home-only boot with
+so earlier system versions can use networking too. When an older worker
+supplies only the route, the provider can still connect to explicit IP
+addresses. A Home-only boot with
 the bundled supervisor leaves the NIC unconfigured.
 
 ```mermaid

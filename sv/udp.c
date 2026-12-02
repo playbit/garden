@@ -14,15 +14,16 @@
  *
  * Linux fds are nonnegative signed ints. These epoll data keys cannot
  * coincide with a descriptor, including after the kernel reuses one. The
- * clipboard has + 2 and the build port + 3 (sv/clipboard.c, sv/port.c),
- * and the main loop offers an event to the clipboard before this device. */
+ * clipboard, build and browser blob ports reserve +2, +3 and +5
+ * (sv/clipboard.c, sv/port.c). The main loop offers them events first. */
 #define UDP_INPUT_KEY (UINT64_C(1) << 32)
 #define UDP_TIMER_KEY (UDP_INPUT_KEY + 1)
 #define UDP_LEASE_KEY (UDP_INPUT_KEY + 4)
 #define ENETUNREACH   101                 /* Linux asm-generic/errno.h */
 #define EPOLLET       (UINT32_C(1) << 31) /* Linux eventpoll.h */
 static int64_t  sock = -1, timer = -1;
-static int64_t  lease = -1; /* the DHCP task's FIFO, readable while it holds a lease */
+static int64_t  resolver = -1; /* optional: boot roots share the booting image's DHCP worker */
+static int64_t  lease = -1;    /* the DHCP task's FIFO, readable while it holds a lease */
 static uint32_t endpoint = UINT32_MAX, peer = UINT32_MAX;
 static uint64_t deadline;
 static int      paused;
@@ -51,8 +52,9 @@ void udp_open(uint32_t ep, uint32_t other, int dhcp) {
     if (deferred) {
         lease = linux_openat(
             LINUX_AT_FDCWD, DHCP_ACQUIRED, LINUX_O_RDONLY | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
-        if (lease < 0)
-            sv_die("could not watch for the DHCP lease");
+        resolver = linux_openat(LINUX_AT_FDCWD, DHCP_RESOLVER, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+        if (lease < 0 || (resolver < 0 && resolver != -LINUX_ENOENT))
+            sv_die("could not open the DHCP lease or resolver");
         sv_watch_event(lease, LINUX_EPOLL_CTL_ADD, LINUX_EPOLLIN | EPOLLET, UDP_LEASE_KEY);
         dhcp_request();
     }
@@ -85,7 +87,9 @@ void udp_closed(uint32_t ep) {
     }
     if (lease >= 0 && linux_close(lease) < 0)
         sv_die("could not close the lease watch");
-    lease = sock = timer = -1;
+    if (resolver >= 0 && linux_close(resolver) < 0)
+        sv_die("could not close the DHCP resolver");
+    resolver = lease = sock = timer = -1;
     paused = bound = deferred = asked = owed = 0;
     deadline = 0;
 }
@@ -132,12 +136,9 @@ static int lease_held(void) {
 
 static void route_answer(struct queue* q) {
     struct sys_udp_route m = { .kind = SYS_UDP_ROUTE };
-    if (deferred) {
-        int64_t fd = linux_openat(LINUX_AT_FDCWD, DHCP_RESOLVER, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
-        if (fd < 0 || linux_pread64(fd, &m.resolver, sizeof m.resolver, 0) != sizeof m.resolver
-            || linux_close(fd) < 0)
-            sv_die("could not read the DHCP resolver");
-    }
+    if (resolver >= 0
+        && linux_pread64(resolver, &m.resolver, sizeof m.resolver, 0) != sizeof m.resolver)
+        sv_die("could not read the DHCP resolver");
     push(q, &m, sizeof m);
     asked = 0;
     cell_offer(endpoint);
