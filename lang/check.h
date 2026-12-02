@@ -318,14 +318,16 @@ void check_error(struct checker* ck, int code, const char* kind, const char* fmt
 
 /* E007 for a name that resolves to nothing, with what it waits for at the
  * end of its details (lang.md 5): "(pending)" when a definition of the
- * namespace being checked, or of one under it, can still supply it, which
- * holds of a name with no qualifier; "(final)" when only another
- * namespace could. */
+ * namespace of the definition the line names, or of one under it, can
+ * still supply it; "(final)" when none can. */
 void check_unresolved(struct checker* ck, bool pending, const char* fmt, ...);
 
-/* Whether the name at tok is written with no qualifier and no "@": what a
- * definition of its own namespace can still supply (check_unresolved). */
-bool unqualified(const struct checker* ck, uint32_t tok);
+/* Whether a definition of the namespace of the definition being checked can
+ * still supply the name of nothing at tok (check_unresolved): it is written
+ * with no qualifier and no "@", and it is neither "it", a block's
+ * parameter, nor the name of a namespace under that namespace, which no
+ * definition there may take (E006, E028). */
+bool pending_name(const struct checker* ck, uint32_t tok);
 
 /* The text of a token, for messages: at most 32 characters. */
 int         tok_len(const struct checker* ck, uint32_t tok);

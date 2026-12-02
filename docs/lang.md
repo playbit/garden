@@ -1502,17 +1502,31 @@ failures use the function’s bare name and statement index.
 | E037 | Deprecated | Write, mutable borrow or construction sets a deprecated field. |
 | E038 | Unused | A named local is never used. |
 
-An E007 line ends in what the name waits for. `(pending)` means a
-definition of the namespace being checked, or of one under it, can still
-supply the name. That covers a name with no qualifier, one whose qualifier
-reaches that namespace or one under it as far as its namespaces exist, and
-one whose first word names no namespace yet. `(final)` means only another
-namespace could supply it. A model writing namespace N can put
-`(pending)` names off until N is complete, and must fix the `(final)`
-ones. It is a reading of one check, and it assumes the writer adds only to
-N or below. A name that resolves outward today, to a definition of an
-enclosing namespace, is checked against that definition. A later
-definition of the same name in N makes such an error stale.
+An E007 line ends in what the name waits for. The label is relative to N,
+the namespace of the definition the line names before its colon.
+
+- **`(pending)`:** a definition of N, or of a namespace under N, can still
+  supply the name. That covers:
+  - a name with no qualifier, unless it is `it` or the name of a namespace
+    under N, which no definition there may take
+  - a name whose qualifier reaches N or a namespace under N, as far as its
+    namespaces exist
+  - a name whose first word names no namespace yet, or, for a full name,
+    one written in the root
+  - a text's missing `fn main`
+- **`(final)`:** no definition of N can supply it. That covers a name of
+  another namespace, a missing asset revision, and a printer that `print`
+  expands to.
+
+A model writing N can put off the `(pending)` lines of its own definitions
+until N is complete, and must fix the `(final)` ones. A line naming
+another namespace's definition is that namespace's to fix. The label reads
+one check, and it assumes the writer adds only to N or below.
+
+- **A stale label:** a name that resolves outward today, to a definition
+  of an enclosing namespace, is checked against that definition. A later
+  definition of the same name in N makes such an error stale.
+- **No label:** an unknown type is E005, which has none.
 
 For checkable examples, search by code in the [compiler fixtures](../lang/test).
 

@@ -1,0 +1,27 @@
+$ check probe.bare
+= 1
+E007 probe.bare:1 Unresolved nope (pending)
+$ check probe.child
+= 1
+E007 probe.child:1 Unresolved sub.nope (pending)
+$ check probe.full
+= 1
+E007 probe.full:1 Unresolved @probe.nope (pending)
+$ check probe.deeper
+= 1
+E007 probe.deeper:1 Unresolved probe.sub.deeper (pending)
+$ check probe.alias
+= 1
+E007 probe.alias:1 Unresolved @probe.sub.gone (pending)
+$ check probe.sibling
+= 1
+E007 probe.sibling:1 Unresolved other.nope (final)
+$ check probe.space
+= 1
+E007 probe.space:1 Unresolved sub (final)
+$ check probe.param
+= 1
+E007 probe.param:1 Unresolved it (final)
+$ check probe.sub.up
+= 1
+E007 probe.sub.up:1 Unresolved probe.nope (final)

@@ -10,7 +10,7 @@ E007 typed:0 Unresolved lib.Nope (pending)
 E007 typed:0 Unresolved nolib.Item (pending)
 $ check alone
 = 1
-E007 alone:1 Unresolved lib (pending)
+E007 alone:1 Unresolved lib (final)
 $ check word
 = 1
 E005 word:1 UnknownType "buffer" is a definition here, not a type

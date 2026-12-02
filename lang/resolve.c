@@ -446,7 +446,9 @@ static bool unresolved_pending(struct resolver* rs, uint32_t qual, uint32_t tok,
         uint32_t head = at(rs, qual)->tok;
         ns = namespace_head(rs, head);
         if (ns == 0) {
-            return !rs->u->toks[head].full;
+            /* a namespace still to be made: under the walked one, or for a
+             * full name under the root */
+            return !rs->u->toks[head].full || rs->ns == NS_ROOT;
         }
         q = at(rs, qual)->next;
     }

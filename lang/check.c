@@ -69,8 +69,12 @@ static void check_line(
     out_char(err, '\n');
 }
 
-bool unqualified(const struct checker* ck, uint32_t tok) {
-    return !ck->u->toks[tok].qual && !ck->u->toks[tok].full;
+bool pending_name(const struct checker* ck, uint32_t tok) {
+    if (ck->u->toks[tok].qual || ck->u->toks[tok].full || tok_is(ck, tok, "it")) {
+        return false;
+    }
+    uint32_t ns = ck->def != 0 ? ck->defs[ck->def].ns : NS_ROOT;
+    return ns_child(ck->u, ns, tok_text(ck, tok), ck->u->toks[tok].len) == 0;
 }
 
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...) {
