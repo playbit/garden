@@ -335,7 +335,13 @@ static void skip_candidate_error(void* arg, const char* bytes, uint32_t len) {
 }
 
 int run_find_program(
-    struct checker* ck, char* after, const uint8_t want[32], char name[DEF_STR_MAX]) {
+    struct checker* ck,
+    char*           after,
+    const uint8_t   want[32],
+    char            name[DEF_STR_MAX],
+    int (*expired)(void)) {
+    if (expired())
+        return 0;
     struct out  quiet = { skip_candidate_error, NULL };
     struct out* err = ck->u->err;
     ck->u->err = &quiet;
@@ -344,7 +350,7 @@ int run_find_program(
     if (whole)
         check_structural(ck);
     int found = 0;
-    for (uint32_t d = 1; d < ck->def_count; d++) {
+    for (uint32_t d = 1; d < ck->def_count && !expired(); d++) {
         const struct node* f = &ck->u->nodes[ck->defs[d].node];
         if (ck->defs[d].kind != D_FN || f->a || f->b || !f->c)
             continue;

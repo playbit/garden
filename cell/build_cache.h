@@ -22,8 +22,12 @@ static inline void build_toolchain(
     sha256_final(&h, id);
 }
 
-struct build_request {
+struct build_identity {
     uint8_t program[32], toolchain[32];
+};
+struct build_request {
+    struct build_identity identity;
+    uint64_t              deadline; /* absolute guest counter ticks from init */
 };
 
 /* Counted edges follow the fixed header in the cache. Only these bytes,
@@ -42,7 +46,7 @@ struct build_error_reply {
     char    diagnostic[INIT_DIAGNOSTIC_MAX];
 };
 struct build_result {
-    struct build_request  identity;
+    struct build_identity identity;
     struct build_metadata meta;
     struct build_edge     edges[BUILD_EDGES_MAX];
 };

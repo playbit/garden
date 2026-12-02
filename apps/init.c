@@ -2723,12 +2723,12 @@ static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
     return o;
 }
 
-static void                     reply(uint32_t kind, int64_t result, const uint8_t* hash);
 static struct build_error_reply build_failure;
 static uint32_t                 diagnostic_size;
 static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
     struct build_request q;
-    memcpy(&q, key + 1, sizeof q);
+    memcpy(&q.identity, key + 1, sizeof q.identity);
+    q.deadline = cell_ticks() + 90 * cell_ticks_per_second();
     int64_t mine, reply_end;
     int64_t r = pair_of(1, &mine, &reply_end);
     if (r < 0)
@@ -2741,10 +2741,10 @@ static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
         return r == SYS_E_FULL ? SYS_E_BUSY : r == SYS_E_CLOSED ? INIT_E_COMPILER : r;
     }
     struct build_result built = { 0 };
-    uint64_t            until = cell_ticks() + 90 * cell_ticks_per_second();
     r = INIT_E_BUILD;
     for (;;) {
-        int expired = cell_ticks() >= until || !cell_of(source_cell) || !cell_of(source_cell)->live;
+        int source_gone = !cell_of(source_cell) || !cell_of(source_cell)->live;
+        int expired = cell_ticks() >= q.deadline || source_gone;
         if (expired && uncounted(mine) < 0)
             fail("cancel build reply credit");
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
@@ -2781,7 +2781,12 @@ static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
             goto finished;
         }
         if (expired) {
-            r = INIT_E_COMPILER;
+            static const char timeout[] = "source: build deadline expired";
+            r = source_gone ? INIT_E_COMPILER : INIT_E_BUILD;
+            if (!source_gone) {
+                memcpy(build_failure.diagnostic, timeout, sizeof timeout - 1);
+                diagnostic_size = sizeof timeout - 1;
+            }
             break;
         }
         hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
@@ -2793,7 +2798,8 @@ finished:
     uint32_t n = metadata_size(&built.meta);
     if (!n)
         return INIT_E_TOOBIG;
-    if (memcmp(&q, &built.identity, sizeof q) || memcmp(built.meta.supervisor, no_supervisor, 32))
+    if (memcmp(&q.identity, &built.identity, sizeof q.identity)
+        || memcmp(built.meta.supervisor, no_supervisor, 32))
         return INIT_E_BUILD;
     for (uint32_t i = 0; i < built.meta.count; i++)
         if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
@@ -2805,7 +2811,7 @@ finished:
     uint8_t digest[32];
     sha256(image, built.meta.size, digest);
     if (memcmp(digest, built.meta.binary, 32)
-        || !program_matches(image, built.meta.size, q.program))
+        || !program_matches(image, built.meta.size, q.identity.program))
         return INIT_E_BUILD;
     binding_tag(key, binary_copy + BUILD_TAG_SIZE, n, binary_copy);
     r = cache_write(key, COMPILED_KEY, binary_copy, BUILD_TAG_SIZE + n + built.meta.size);

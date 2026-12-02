@@ -109,7 +109,11 @@ int apps_print(struct apps* a, struct out* out, struct out* err);
  * run_hash: a definition's two hashes (RUN_HASH), one line on out. */
 int run_program(struct checker* ck, char* passes, const char* name, int build, struct out* out);
 int run_find_program(
-    struct checker* ck, char* after, const uint8_t want[32], char name[DEF_STR_MAX]);
+    struct checker* ck,
+    char*           after,
+    const uint8_t   want[32],
+    char            name[DEF_STR_MAX],
+    int (*expired)(void));
 int run_tree(struct checker* ck, char* passes, struct out* out, struct apps* apps);
 int run_apps(struct checker* ck, char* passes, struct apps* apps);
 int run_hash(

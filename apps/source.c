@@ -483,25 +483,48 @@ static int build_files(struct graph* g) {
     return parse(u) || check_begin(g->ck, u);
 }
 
-/* main first, then live edits, historical commits and retained installs.
- * Keep both readers through the host reply and resource binding. */
+/* Reserve the host's complete job and terminal-reply budget before sending
+ * any frame. Expiring a source search leaves the compiler available on retry. */
+static uint64_t lookup_deadline;
+static int      lookup_expired(void) {
+    return cell_ticks() >= lookup_deadline;
+}
+
+/* Keep both graph readers through the host reply and resource binding. */
 static int find_tree(struct graph* g, const uint8_t root[32], char name[DEF_STR_MAX]) {
     return !graph_tree_read(g, root, 0)
-        && run_find_program(g->ck, g->passes, job.identity.program, name);
+        && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
 }
 static int find_build(struct graph* g, char name[DEF_STR_MAX]) {
     uint8_t       head[32], main_root[32] = { 0 };
     struct commit commit;
+    /* Installed packages, including their checked children, are available
+     * independently of how much editing history this Garden has retained. */
+    struct kv_cursor local;
+    uint8_t          prefix = 'p';
+    for (int64_t r = kv_seek(g->s, g->r1, &local, &prefix, 1); !r && local.key[0] == prefix;
+         r = kv_next(g->s, &local))
+    {
+        if (lookup_expired())
+            return 2;
+        if (local.key_len == 33 && share_pinned(g, local.key + 1, SHARE_INSTALLED)
+            && share_walk(g, local.key + 1, &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
+            && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
+            return graph_read_loaded(g, 1);
+    }
+    if (lookup_expired())
+        return 2;
     if (graph_ref_get(g, g->r0, "main", head) > 0 && graph_commit_get(g, g->r0, head, &commit)) {
         memcpy(main_root, commit.root, 32);
         if (find_tree(g, main_root, name))
             return graph_tree_read(g, main_root, 1);
     }
-    struct kv_cursor local;
-    uint8_t          prefix = KEY_SESSION;
+    prefix = KEY_SESSION;
     for (int64_t r = kv_seek(g->s, g->r1, &local, &prefix, 1); !r && local.key[0] == prefix;
          r = kv_next(g->s, &local))
     {
+        if (lookup_expired())
+            return 2;
         if (local.key_len < 2 || local.key_len > 1 + GRAPH_NAME_MAX)
             continue;
         char label[GRAPH_NAME_MAX + 1] = { 0 };
@@ -516,19 +539,12 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX]) {
     for (int64_t r = kvt_seek(&g->t, g->r0, &c, &prefix, 1); !r && c.key[0] == prefix;
          r = kvt_next(&g->t, &c))
     {
+        if (lookup_expired())
+            return 2;
         if (c.key_len == 33 && !c.e.tombstone && c.e.value_len && c.e.value[0] == KIND_COMMIT
             && graph_commit_get(g, g->r0, c.key + 1, &commit) && memcmp(commit.root, main_root, 32)
             && find_tree(g, commit.root, name))
             return graph_tree_read(g, commit.root, 1);
-    }
-    prefix = 'p';
-    for (int64_t r = kv_seek(g->s, g->r1, &local, &prefix, 1); !r && local.key[0] == prefix;
-         r = kv_next(g->s, &local))
-    {
-        if (local.key_len == 33 && share_pinned(g, local.key + 1, SHARE_INSTALLED)
-            && share_walk(g, local.key + 1, &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
-            && run_find_program(g->ck, g->passes, job.identity.program, name))
-            return graph_read_loaded(g, 1);
     }
     out_put(g->err, "source: no checked local program has the requested code hash\n");
     return 2;
@@ -548,6 +564,8 @@ static int source_build(struct graph* g, const struct source_request* q) {
         : graph_where_get(g, q->where, &snapshot)
             ? graph_tree_read(g, snapshot.root, 1)
             : 2;
+    if (private_build && lookup_expired())
+        goto expired;
     if (status)
         return graph_end(g, status);
     build_buffer = graph_emit_buffer(g, BUILD_C_MAX);
@@ -556,6 +574,8 @@ static int source_build(struct graph* g, const struct source_request* q) {
         return graph_end(g, 2);
     }
     status = build_files(g);
+    if (private_build && lookup_expired())
+        goto expired;
     if (status)
         return graph_end(g, status);
     struct out sink = { emit_bytes, NULL };
@@ -602,6 +622,8 @@ static int source_build(struct graph* g, const struct source_request* q) {
         out_put(g->err, "source: emitted C exceeds build port bounds\n");
         return graph_end(g, 2);
     }
+    if (private_build && lookup_expired())
+        goto expired;
     uint64_t            until = build_now() + BUILD_SECONDS * UINT64_C(1000000000);
     struct build_header h = { BUILD_MAGIC, BUILD_C, ++build_id, unit_size };
     complete = 0;
@@ -622,6 +644,10 @@ static int source_build(struct graph* g, const struct source_request* q) {
         status = 2;
     }
     return graph_end(g, status);
+expired:
+    diagnostic_size = 0;
+    out_put(g->err, "source: deadline expired checking the requested program\n");
+    return graph_end(g, 2);
 }
 
 /* Each status read arms one wake. Changes before the next read coalesce.
@@ -1699,10 +1725,14 @@ void cell_main(const struct sys_boot_info* boot) {
             continue;
         }
         if (build_jobs && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)build_jobs) {
-            if (e->size != sizeof job.identity || e->ncaps != 1)
+            struct build_request q;
+            if (e->size != sizeof q || e->ncaps != 1)
                 fail("invalid private build request");
             memset(&job, 0, sizeof job);
-            memcpy(&job.identity, e->payload, sizeof job.identity);
+            memcpy(&q, e->payload, sizeof q);
+            job.identity = q.identity;
+            uint64_t reserve = (BUILD_SECONDS + 1) * cell_ticks_per_second();
+            lookup_deadline = q.deadline > reserve ? q.deadline - reserve : 0;
             int64_t reply = (int64_t)e->caps[0];
             cell_event_done();
             private_build = 1;
@@ -1710,10 +1740,11 @@ void cell_main(const struct sys_boot_info* boot) {
             struct kv_stat before;
             kv_stat(graph.s, &before);
             job.meta.version = 2;
-            int status =
-                wait_compiler(1, build_now() + UINT64_C(1000000000))
-                    ? source_build(&graph, NULL)
-                    : 2;
+            int status = 2;
+            if (lookup_expired())
+                out_put(&sink_err, "source: checked build request expired in the queue\n");
+            else if (wait_compiler(1, build_now() + UINT64_C(1000000000)))
+                status = source_build(&graph, NULL);
             if (!status)
                 status = store_settle(&before);
             private_build = 0;

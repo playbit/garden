@@ -207,8 +207,12 @@ a compositor client drew Clicker's first frame and exited 0.
    candidate out of use.
 3. **Miss.** The source cell resolves the requested P against a retained
    graph snapshot. For Clicker it follows the constant's `prog` reference
-   at the indexed commit. A hash-only request searches checked roots
-   available locally and fails visibly if none resolve. Recompute P before
+   at the indexed commit. A hash-only request checks installed closures
+   before main, live edit sessions and historical commits. Init gives Source
+   its absolute 90-second deadline. Source reserves the 60-second host job
+   and its one-second terminal reply allowance before submitting any C.
+   An expired lookup releases its graph readers and leaves the port available.
+   Recompute P before
    emission and retain the snapshot through completion. Source returns
    the checked program's direct start hashes alongside the successful
    result. It verifies the host's B. Init copies into private memory,
