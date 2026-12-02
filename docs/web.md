@@ -110,7 +110,8 @@ the fault's syndrome in the signal frame, which the launcher reads.
   self-hosted origin with an optional path prefix. The browser negotiates the
   transport and enforces CORS. Each request is an anonymous GET for a Base58
   key. The page streams the response under guest backpressure. The filesystem
-  verifies the descriptor, length and payload digest before sealing.
+  verifies the descriptor, length and payload digest before sealing. If the
+  page closes the blob socket, pending and subsequent reads return an error.
 
 Run the web reader fixture with `python3 tests/web/blob-objects.py OBJECTS`.
 Serve that new directory from a separate HTTPS origin supporting HTTP/3 and

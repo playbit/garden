@@ -72,7 +72,7 @@ uint32_t port_of_endpoint(uint32_t endpoint);
 int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n);
 /* Messages were taken: a port whose full queue paused its reading resumes
  * when the queue has room again. Return the endpoint of a newly queued
- * build EOF to offer, or UINT32_MAX. */
+ * build or browser blob EOF to offer, or UINT32_MAX. */
 uint32_t port_resume(void);
 /* Whether a port is open and bound, its endpoint held somewhere: the
  * deadlock rule keeps the run while one is. */

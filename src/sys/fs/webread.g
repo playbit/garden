@@ -1,4 +1,4 @@
--- Port 9 is a byte stream to the page. It accepts only Base58 keys under
+-- The browser vsock is a byte stream to the page. It accepts only Base58 keys under
 -- the base it advertises. Pulling one frame at a time bounds read-ahead.
 type Port = rec
   out wchan arr byte,

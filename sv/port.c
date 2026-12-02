@@ -26,6 +26,8 @@ struct port {
     int      open;
     int64_t  fd;
     int      reading;       /* EPOLLIN is armed: the endpoint's queue has room */
+    uint64_t close_key;     /* nonzero for ports that report a host disconnect as EOF */
+    int      eof;           /* one empty message after buffered input, once the queue has room */
     int      bound;         /* the endpoints are set: a capability with RECV on endpoint exists */
     uint32_t endpoint;      /* the cell side of the Channel: the port's bytes queue here */
     uint32_t port_endpoint; /* the port's end: what is sent there goes out */
@@ -46,7 +48,7 @@ static uint8_t out_rings[PORT_VAULT][PORT_OUT_MAX];
 static uint8_t vault_ring[PORT_VAULT_OUT_MAX];
 _Static_assert(PORT_VAULT == PORT_COUNT - 1, "the vault port is the one without a whole ring");
 #define BUILD_KEY ((UINT64_C(1) << 32) + 3) /* independent of fd reuse after a close */
-static int build_eof; /* one empty message, after buffered input, when its queue has room */
+#define BLOB_KEY  ((UINT64_C(1) << 32) + 5) /* the browser may close independently of sv */
 
 static const char* const port_names[PORT_COUNT] = { "agent", "peer", "GPU", "build", "vault" };
 
@@ -66,8 +68,8 @@ static void interest(struct port* p) {
     if (p->out_len != 0) {
         events |= LINUX_EPOLLOUT;
     }
-    if (p == &ports[PORT_BUILD])
-        sv_watch_event(p->fd, LINUX_EPOLL_CTL_MOD, events, BUILD_KEY);
+    if (p->close_key)
+        sv_watch_event(p->fd, LINUX_EPOLL_CTL_MOD, events, p->close_key);
     else
         sv_watch_set(p->fd, events);
 }
@@ -196,8 +198,9 @@ static int open_node(uint32_t which, uint32_t node) {
     p->out_max = which == PORT_VAULT ? PORT_VAULT_OUT_MAX : PORT_OUT_MAX;
     p->endpoint = UINT32_MAX;
     p->port_endpoint = UINT32_MAX;
-    if (which == PORT_BUILD)
-        sv_watch_event(p->fd, LINUX_EPOLL_CTL_ADD, 0, BUILD_KEY);
+    p->close_key = node == WEB_BLOB_VSOCK ? BLOB_KEY : which == PORT_BUILD ? BUILD_KEY : 0;
+    if (p->close_key)
+        sv_watch_event(p->fd, LINUX_EPOLL_CTL_ADD, 0, p->close_key);
     else
         sv_watch(p->fd);
     print_str(SV_STDERR, "sv: port: ");
@@ -235,27 +238,26 @@ void port_bind(uint32_t which, uint32_t endpoint, uint32_t port_endpoint) {
     interest(p);
 }
 
-static void build_close(struct port* p) {
-    if (p != &ports[PORT_BUILD] || !p->open || linux_close(p->fd) < 0)
-        sv_die("build port: close failed");
+static void close_port(struct port* p) {
+    if (!p->close_key || !p->open || linux_close(p->fd) < 0)
+        sv_die("port: close failed");
     p->open = 0;
     p->out_len = 0;
-    build_eof = p->bound;
+    p->eof = p->bound;
 }
 
-static uint32_t build_eof_queue(void) {
-    struct port* p = &ports[PORT_BUILD];
-    if (build_eof && object_queue(p->endpoint)->count < SYS_CHANNEL_DEPTH) {
-        build_eof = 0;
+static uint32_t queue_eof(struct port* p) {
+    if (p->eof && object_queue(p->endpoint)->count < SYS_CHANNEL_DEPTH) {
+        p->eof = 0;
         if (!queue_push(object_queue(p->endpoint), NULL, 0, NULL, 0, UINT32_MAX, 0, 0))
-            sv_die("build port: close notification did not fit");
+            sv_die("port: close notification did not fit");
         return p->endpoint;
     }
     return UINT32_MAX;
 }
 
-static void build_notify(void) {
-    uint32_t endpoint = build_eof_queue();
+static void notify_eof(struct port* p) {
+    uint32_t endpoint = queue_eof(p);
     if (endpoint != UINT32_MAX)
         cell_offer(endpoint);
 }
@@ -270,10 +272,10 @@ void port_closed(uint32_t endpoint) {
         p->endpoint = UINT32_MAX;
         p->port_endpoint = UINT32_MAX;
         p->reading = 0;
-        if (i == PORT_BUILD) {
+        if (p->close_key) {
             if (p->open)
-                build_close(p);
-            build_eof = 0;
+                close_port(p);
+            p->eof = 0;
             return;
         }
         interest(p);
@@ -294,9 +296,9 @@ static void flush_out(struct port* p) {
         if (w == -LINUX_EAGAIN) {
             break;
         }
-        if (w <= 0 && p == &ports[PORT_BUILD]) {
-            build_close(p);
-            build_notify();
+        if (w <= 0 && p->close_key) {
+            close_port(p);
+            notify_eof(p);
             return;
         }
         if (w <= 0) {
@@ -323,7 +325,7 @@ int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n) {
     if (!sv_locked()) {
         sv_die("bug: a send to a port without the lock");
     }
-    if (which == PORT_BUILD && p->bound && !p->open)
+    if (p->close_key && p->bound && !p->open)
         return SYS_E_CLOSED;
     if (!p->open || !p->bound) {
         sv_die("bug: a send to a port that is not bound"); /* port_of_endpoint names bound ports
@@ -356,11 +358,11 @@ static void read_in(struct port* p) {
         int64_t n = linux_read(p->fd, p->in, sizeof p->in);
         /* virtio_console fill_readbuf can consume an empty input buffer.
          * Only EPOLLHUP denotes a disconnected host (port_fops_poll). */
-        if (n == -LINUX_EAGAIN || n == 0) {
+        if (n == -LINUX_EAGAIN || (n == 0 && p->close_key != BLOB_KEY)) {
             break;
         }
-        if (n < 0 && p == &ports[PORT_BUILD]) {
-            build_close(p);
+        if (n <= 0 && p->close_key) {
+            close_port(p);
             break;
         }
         if (n < 0) {
@@ -383,22 +385,22 @@ static void read_in(struct port* p) {
 }
 
 int port_readable(int64_t which, uint32_t events) {
-    if ((uint64_t)which == BUILD_KEY) {
+    if ((uint64_t)which == BUILD_KEY || (uint64_t)which == BLOB_KEY) {
         sv_lock();
-        struct port* p = &ports[PORT_BUILD];
+        struct port* p = which == BUILD_KEY ? &ports[PORT_BUILD] : &ports[PORT_PEER];
         if (p->open && p->reading && (events & LINUX_EPOLLIN))
             read_in(p);
         if (p->open && (events & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)))
-            build_close(p);
+            close_port(p);
         if (p->open && (events & LINUX_EPOLLOUT))
             flush_out(p);
-        build_notify();
+        notify_eof(p);
         sv_unlock();
         return 1;
     }
     for (uint32_t i = 0; i < PORT_COUNT; i++) {
         struct port* p = &ports[i];
-        if (i == PORT_BUILD || !p->open || p->fd != which) {
+        if (p->close_key || !p->open || p->fd != which) {
             continue;
         }
         sv_lock();
@@ -417,6 +419,9 @@ int port_readable(int64_t which, uint32_t events) {
 uint32_t port_resume(void) {
     for (uint32_t i = 0; i < PORT_COUNT; i++) {
         struct port* p = &ports[i];
+        uint32_t     endpoint = queue_eof(p);
+        if (endpoint != UINT32_MAX)
+            return endpoint;
         if (!p->open || !p->bound || p->reading) {
             continue;
         }
@@ -425,7 +430,7 @@ uint32_t port_resume(void) {
             interest(p);
         }
     }
-    return build_eof_queue();
+    return UINT32_MAX;
 }
 
 int port_pending(void) {

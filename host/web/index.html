@@ -150,7 +150,7 @@ try {
 	});
 	gpu = new GpuHost({ vm, vsock, canvas, log: (text) => line(`page: ${text}`, false) });
 	if (canvas) new InputHost({ vsock, canvas });
-	vsock.listen(PORT_VSOCK + 10, (conn) => serveBlobs(conn, base).catch(() => {}));
+	vsock.listen(PORT_VSOCK + 10, (conn) => serveBlobs(conn, base).catch(() => conn.close()));
 	// The agent port, port 1 (docs/m6.md 2): no agent speaks to this page,
 	// and sv starts no gateway without the port. What the gateway says is dropped.
 	vsock.listen(PORT_VSOCK + 1, (conn) => conn.readable.pipeTo(new WritableStream()).catch(() => {}));
