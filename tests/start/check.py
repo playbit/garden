@@ -57,7 +57,7 @@ def run(directory, args):
 
     def starter(binary, *markers, options="", drive=disk):
         return boot(directory, drive, f"{options} first=1 -- {binary} /garden/init.bin",
-                    "sv: cell 8: exit 0:", *markers)
+                    "sv: cell 11: exit 0:", *markers)
 
     starter("/garden/worker.bin", "four grants moved on retry")
     for marker in ("birth and both retries passed", "both children reopened"):
@@ -69,13 +69,13 @@ def run(directory, args):
             "both named spawns retried after writer exit, inherited heap alias refused",
             "queued NEW store admitted until last close", options="prog0=/garden/admission.bin", drive=admission)
     boot(directory, admission, "first=1 -- /tests/spawncount.g.bin /garden/init.bin",
-         "sv: cell 8: exit 0:", '"fred": sv refused the spawn arguments or data spaces (SYS_E_INVALID)',
+         "sv: cell 11: exit 0:", '"fred": sv refused the spawn arguments or data spaces (SYS_E_INVALID)',
          fault_slot=0)
     starter("/tests/spawnbinding.bin", "parent WRITE retained")
     starter("/tests/snaproots.g.bin", "first child sees 1, second child sees 2")
 
     boot(directory, disk, "first=2 -- /tests/counter.g.bin /tests/counter.bin /garden/init.bin",
-         "cell 8 holds its store with WRITE", "capability with WRITE is held",
+         "cell 11 holds its store with WRITE", "capability with WRITE is held",
          "queued WRITE, unflagged start, READ clone and renamed retry passed")
 
     # Boot names include their terminating NUL in SYS_BOOT_PATH_MAX (232).
@@ -106,7 +106,8 @@ def run(directory, args):
         finally:
             vm.kill()
     for _ in range(2):
-        starter("/garden/full.bin", "reopened 53 unused grants as NEW", options="cells=9", drive=pressure)
+        # One more than init's slot (SYS_BOOT_BINARIES_MAX): no slot is left to start in.
+        starter("/garden/full.bin", "reopened 53 unused grants as NEW", options="cells=12", drive=pressure)
     starter("/garden/drain.bin", "recovered unused grants", drive=pressure)
     verified = subprocess.check_output([BUILD / "storeverify", pressure], text=True)
     assert ", 3 objects, 0 listed," in verified, verified

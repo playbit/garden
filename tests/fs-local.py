@@ -27,7 +27,7 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
         words = f"fs=0 fsclient=1 {grant} first={3 if restart else 2}"
         programs = f"{service} /tests/{program}.g.bin"
         if restart:
-            words += " gateway=2 cells=9"
+            words += " gateway=2 cells=12"
             programs += " /apps/gateway.bin"
         # Both copies of the filesystem binary share the parent's RAM budget.
         nested_mount = program == "fscross" or service == "/tests/fscopymounts.g.bin"
@@ -55,8 +55,9 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
                 log = recent
                 recent = recent[-6000:]
                 if restart and not stopped and "fs: waiting for service restart" in log:
-                    # Gateway, fs, its client and init own four of nine slots.
-                    for slot in range(3, 8):
+                    # Gateway, fs, its client and init own four of twelve slots:
+                    # cells=12 is init's slot, SYS_BOOT_BINARIES_MAX, and those below.
+                    for slot in range(3, 11):
                         loaded = subprocess.check_output([BUILD / "garden", "load", "-n", name,
                                                          "_build/tests/wait.bin"], cwd=ROOT, text=True)
                         assert f"cell {slot}" in loaded, loaded

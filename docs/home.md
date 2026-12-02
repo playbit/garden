@@ -602,7 +602,8 @@ and it is in one place, init's start of the home.
 A root with `home=` and `gpu=` gives Home the display when it omits
 `compositor=`. Init gives Home a receive end for display-owner grants and a send
 end for the first-frame acknowledgement. Next comes the gateway record,
-then a clipboard channel and an account channel for each configured service.
+then a clipboard channel, an account channel and the vault's control
+channel for each configured service.
 Init authenticates each scene client when it attaches it. Home
 borrows the Display and writable inspection object. The gateway keeps its
 read-only view. If Home faults, init recovers the loans and restarts Home
@@ -629,7 +630,7 @@ flowchart LR
 
 With an explicit `compositor=`, that cell runs the display loop and Home
 uses its remote scene channel. Either configuration preserves the home's
-store label. The gateway and account endpoints can be absent.
+store label. The gateway, account and vault endpoints can be absent.
 
 `sys.home.data` asks through `gateway` and holds the answers. Every
 request is asynchronous: Home asks, goes on drawing, and describes the
@@ -643,8 +644,8 @@ operation wrote the graph, naming the ref or the session it wrote
 of the threads that name it and, when the source it shows was read
 there, for that source.
 
-Home selects between scene, gateway and any granted account and clipboard
-channels. Source requests return
+Home selects between scene, gateway and any granted account, vault and
+clipboard channels. Source requests return
 `MsgSourceOut` and `MsgSourceErr` records followed by `MsgDone` with the
 status. Home pairs each reply with the oldest outstanding request.
 It handles thread requests (`std.gateway.asked`) and unsolicited events

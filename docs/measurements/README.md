@@ -22,6 +22,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Window cadence, 120 Hz Studio Display XDR | 227 and 254 missed ticks per 1,200 frames at 2560 × 1600. Allowance is four. Input record to present averaged 1.60 ms in the input benchmark, with an estimated 16.4 ms to glass. | [Nov 25, cadence and input](linear-p3.md) |
 | Repeat foreground boot to Home's first Dawn present | Checkout under compiler load 492 ms (474–545 ms). Earlier packaged median 252 ms (242–260 ms). | [Nov 30, deferred DHCP](deferred-dhcp.md) · [Nov 21, Home startup](home-first-frame.md#the-runner-change) |
 | `sv` start through a QUIC caller's connection, one echo and its exit | 42 to 60 ms in ten boots, where it took 1,015 to 1,019 ms, with the DHCP lease some 30 to 45 ms in. 13 to 15 ms in eight when another VM keeps the Mac's DHCP server running. | [Dec 1, the provider waits for a route](udp-route.md) |
+| An Ed25519 login proof, signed in the caller's cell / through the vault | 1.72 ms / 1.67 ms, medians of three boots of 50 calls (1.69–1.80 / 1.65–1.79 ms). The round trip alone, a `get` of an absent name, 0.10 ms. A vault `put`, one commit, 9.2 ms. | [Dec 2, the vault](vault-signing.md) |
 | One-app builds, Hello / Clicker | Development SDK: 299.7 / 397.9 ms direct, 492.3 / 592.5 ms via the source cell. Packaged: 208.0 / 435.7 ms direct, 336.1 / 569.0 ms via the cell. Medians of five. | [Dec 2, init cache and development SDK](g2-init-cache.md) · [Nov 27, packaged SDK](g2-build-workspace.md) |
 
 For a subsystem change, go directly to the relevant series.
@@ -32,7 +33,7 @@ For a subsystem change, go directly to the relevant series.
 | KV, trees and replication | [KV workloads](k1-step-4-numbers.md) · [Tree diff and merge](k2-step-4-numbers.md) · [Peer sync](k3-step-4-numbers.md) · [Replicator](k4-step-5-numbers.md) · [Snapshot costs](k6-snapshots.md) |
 | Cells and G | [C0 clone/drop pair](sv-c0-cap-pair.md) · [Ring test coverage and planted bugs](sv-a2-ring-bytes.md#the-host-tests) · [Stack growth](stack-growth-costs.md) · [Coroutine buffers](coroutine-buffer-scope.md) · [Filesystem close and coroutine scheduling](fs-seal-yield.md) · [Bound roots](lang-a8e-review.md) · [Capability loans](capability-loans.md) |
 | Graphics | [GPU buffer transfers](m7-a2-wgpu.md) · [Presentation modes](surface-presentation.md) · [Home UI kit](home-kit.md) · [Changing text](changing-text.md) |
-| Networking and tools | [Native QUIC](quic-native.md) · [AP reconnect](ap-reconnect.md) · [Packaged compiler](bundled-compiler.md) · [Compiler tests](lang-test-full-form.md) |
+| Networking and tools | [Native QUIC](quic-native.md) · [AP reconnect](ap-reconnect.md) · [Vault operations](vault-signing.md) · [Packaged compiler](bundled-compiler.md) · [Compiler tests](lang-test-full-form.md) |
 
 Find other entries by benchmark, symbol or title, for example
 `rg -il 'tests/kvbench' docs/measurements`. Read only the cited entry.

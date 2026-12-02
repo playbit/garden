@@ -102,9 +102,12 @@ or for USB.
   In a Garden window, Command-V follows the active Mac layout and sends
   the guest `KEY_V` with or without Caps Lock. Its key-up uses the code
   sent at key-down, even after a layout or modifier change. A named window
-  offers both the account port (6) and the peer port (2). The supervisor
-  opens the account port for the AP role in an explicit boot or a stored
-  root. The development profile socket (`<name>.account`) connects only to port 6.
+  offers the account port (6), the vault port (9) and the peer port (2).
+  The supervisor opens the account port for the AP role and the vault
+  port for the vault role, in an explicit boot or a stored root. The
+  development profile socket (`<name>.account`) connects only to port 6
+  and the vault's (`<name>.vault`) only to port 9. Garden.app by itself
+  writes its profile's [device secret](vault.md#unlocking) to port 9.
   The raw peer socket (`<name>.peer.sock`) connects only to port 2.
   The window exposes its [clipboard](clipboard.md) on port 7. A native Paste carries
   a one-use ticket to the focused Garden client.
@@ -851,7 +854,7 @@ flowchart TD
   Q -- "Quit" --> X
   Q -- "Backup & Replace" --> N["rename disk.img and disk.version<br/>to disk-backup-(time)"] --> U
   U --> B["boot: kernel, loader, disk#59;<br/>sv boots the root in slot current"]
-  B --> H["gateway, source, gpu, quic, gardenap,<br/>clipboard, home as display owner"]
+  B --> H["gateway, source, gpu, quic, gardenap, vault,<br/>clipboard, home as display owner"]
 ```
 
 ```mermaid

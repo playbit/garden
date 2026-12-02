@@ -19,7 +19,8 @@ pong = adapter.pong
 
 def run(host, native):
     os.umask(0o077)
-    name = "homeauth" + secrets.token_hex(4)
+    # Short: the instance's sockets are paths, and a worktree's _build is deep.
+    name = "hs" + secrets.token_hex(4)
     private = Path(tempfile.mkdtemp(prefix="garden-home-signin-"))
     clipboard = Clipboard(pong.BUILD, native)
     pong.CLI = clipboard.cli
@@ -49,20 +50,26 @@ def run(host, native):
 
     staged = None
 
-    def boot():
+    def boot(opens=True):
+        """Boot, give the vault the device secret and the AP cell the relay.
+
+        A secret that does not open the vault leaves it locked: the tool
+        exits 2, the AP cell says so, and Home opens signed out."""
         nonlocal live
         if staged:
             cli("boot", *clipboard.options, "service=0", "system=" + staged)
         else:
             cli("boot", *clipboard.options, "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
-                "quic=4", "quic_client=5", "peer=5", "clipboard=6", *["_build/apps/" + f + ".bin" for f in
-                ("home.g", "gateway", "source", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g")])
+                "quic=4", "quic_client=5", "peer=5", "clipboard=6", "vault=7", *["_build/apps/" + f + ".bin" for f in
+                ("home.g", "gateway", "source", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g", "vault.g")])
         live = True
         with socket.socket(socket.AF_UNIX) as raw:
             raw.connect(str(pong.BUILD / (name + ".peer.sock")))
-            subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
-                            host, port, "garden.test", private / "tls.crt", unlock], check=True)
-            adapter.wait_log(name, b"Garden AP profile unlocked")
+            status = subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
+                                     host, port, "garden.test", private / "tls.crt", unlock]).returncode
+            if status != (0 if opens else 2):
+                raise RuntimeError(f"profile.mjs exited {status}")
+            adapter.wait_log(name, b"Garden AP profile unlocked" if opens else b"Garden AP profile locked")
 
     def halt():
         nonlocal live
@@ -75,10 +82,11 @@ def run(host, native):
             raise RuntimeError("account key in scene")
         return s
 
-    def label(text, last=False, timeout=18):
+    def label(text, last=False, timeout=18, starts=False):
+        """Where Home drew this text, or a line that starts with it."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            matches = re.findall(r'text at (\d+),(\d+).* visible .* "' + re.escape(text) + '"', tree())
+            matches = re.findall(r'text at (\d+),(\d+).* visible .* "' + re.escape(text) + ('' if starts else '"'), tree())
             if matches:
                 return tuple(map(int, matches[-1 if last else 0]))
             time.sleep(.08)
@@ -127,7 +135,8 @@ def run(host, native):
         staged = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "sv=_build/sv",
             "init=_build/apps/init.bin", "gateway=_build/apps/gateway.bin",
             "source=_build/apps/source.bin", "gpu=_build/apps/gpu.bin", "home=_build/apps/home.g.bin",
-            "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin")).group(1)
+            "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin",
+            "vault=_build/apps/vault.g.bin")).group(1)
         cli("shot", "-f", str(private / "signed-out.png"))
         click("Sign in")
         label("Email")
@@ -166,11 +175,23 @@ def run(host, native):
         label("Email or account key was refused.")
         paste(keys["alice"])
         label("*" * 23)
+        # A profile record while the relay holds the proof has the AP client
+        # read the vault again. The attempt's key must still be there after.
+        (private / "hold-email.seen").unlink(missing_ok=True)
+        (private / "hold-email").touch()
         key(28)
+        deadline = time.monotonic() + 15
+        while not (private / "hold-email.seen").exists():
+            if time.monotonic() > deadline: raise RuntimeError("fixture did not receive the proof")
+            time.sleep(.05)
+        subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
+                        host, port, "garden.test", private / "tls.crt", unlock], check=True, timeout=25)
+        time.sleep(.5)
+        (private / "hold-email").unlink()
         label("alice")
         assert (private / "capture").stat().st_size == 0
         cli("shot", "-f", str(private / "signed-in.png"))
-        print("Wrong key refused. Corrected key admitted with no topic join", flush=True)
+        print("Wrong key refused. Corrected key admitted with no topic join, a profile record during its verification notwithstanding", flush=True)
         halt()
         boot()
         label("alice")
@@ -235,23 +256,31 @@ def run(host, native):
         form("bob")
         key(28)
         label("bob")
+        # Another device secret does not open the vault. Home opens signed
+        # out and asks before a reset. Until one, the first secret still
+        # opens what the vault kept.
         saved_unlock = unlock.read_bytes()
         replacement = secrets.token_bytes(32)
         halt()
         unlock.write_bytes(replacement)
-        boot()
+        boot(opens=False)
         label("Sign in")
-        form("alice", "bob")
+        form("alice")
         key(28)
-        label("Email or account key was refused.")
+        label("This Garden cannot open its vault.", starts=True)
+        cli("shot", "-f", str(private / "locked.png"))
+        key(28)  # Enter never resets
+        time.sleep(.3)
+        label("This Garden cannot open its vault.", starts=True)
         click("Cancel")
         halt()
         unlock.write_bytes(saved_unlock)
         boot()
-        label("bob")  # a canceled or refused recovery preserved the old ciphertext
+        label("bob")
+        print("A wrong device secret left the vault locked; the right one found the earlier credential", flush=True)
         halt()
         unlock.write_bytes(replacement)
-        boot()
+        boot(opens=False)
         click("Sign in")
         paste("xÁlïλce@example.invalid")
         key(102)  # Home, Delete x, move past Á, l and ï, Delete λ
@@ -261,13 +290,15 @@ def run(host, native):
         key(15)
         paste(keys["alice"])
         key(28)
+        label("This Garden cannot open its vault.", starts=True)
+        click("Reset vault")
         label("alice")
         local()
         halt()
         boot()
         label("alice")
         local()
-        print("Staged root admitted a UTF-8 email; confirmed recovery alone replaced the previous credential", flush=True)
+        print("Staged root admitted a UTF-8 email; a reset the person asked for made a new vault, and the sign-in followed", flush=True)
         console = (pong.BUILD / (name + ".console")).read_bytes()
         assert not any(key.encode() in console for key in keys.values())
         halt()
@@ -277,7 +308,8 @@ def run(host, native):
         paste()  # an injected shortcut in the field cannot read the native clipboard
         console = (pong.BUILD / (name + ".console")).read_bytes()
         assert re.search(rb"vport[0-9]+p6: the peer port", console)
-        print("Stored root received its profile on the dedicated account port", flush=True)
+        assert re.search(rb"vport[0-9]+p9: the vault port", console)
+        print("Stored root received its profile on the account port and its device secret on the vault port", flush=True)
         assert not any(key.encode() in console for key in keys.values())
         print("Synthetic screenshots:", private, flush=True)
     finally:

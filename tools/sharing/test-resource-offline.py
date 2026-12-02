@@ -89,14 +89,14 @@ def run(host, private, evidence):
         if online:
             raw = bytearray(hashlib.sha256(f"offline assets {repo} {name[:2]}".encode()).digest()[:6])
             raw[0] = (raw[0] & 0xfc) | 2
-            roles += ["quic=3", "quic_client=4", "peer=4", "mac=" + raw.hex(":")]
-            cells += ["quic.bin", "gardenap.g.bin"]
+            roles += ["quic=3", "quic_client=4", "peer=4", "vault=5", "mac=" + raw.hex(":")]
+            cells += ["quic.bin", "gardenap.g.bin", "vault.g.bin"]
         if name == author:
             roles += ["sourceassets=1", "fsids=45000-45400"]
         if stale_grant:
             roles += ["sourceassets=999999"]
         if renderer:
-            roles += ["display=640x400", "background=1", "gpu=3"]
+            roles += ["display=640x400", "background=1", f"gpu={len(cells)}"]
             cells += ["gpu.bin"]
         else:
             roles += ["offscreen=1"]
