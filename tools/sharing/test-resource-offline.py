@@ -96,7 +96,7 @@ def run(host, private, evidence):
         if stale_grant:
             roles += ["sourceassets=999999"]
         if renderer:
-            roles += ["display=640x400", "gpu=3"]
+            roles += ["display=640x400", "background=1", "gpu=3"]
             cells += ["gpu.bin"]
         else:
             roles += ["offscreen=1"]

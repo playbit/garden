@@ -95,7 +95,9 @@ Garden should have as few "moving parts" as possible, where each part combines w
    Fix nearby problems in separate commits and name each in the PR.
 3. Keep the patch minimal under section 2.
 4. Build, run `tests/hello` on the Garden image and exercise the acceptance
-   criteria that changed. Run on the Pi when available. Add a test only when
+   criteria that changed. Use `background=1` for tests that open a Garden
+   window on macOS so the current app keeps keyboard focus.
+   Run on the Pi when available. Add a test only when
    the confidence justifies its upkeep. Remove obsolete tests with the
    behavior. Update docs only for what became new or untrue.
 5. Keep every step buildable and runnable.

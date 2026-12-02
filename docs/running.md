@@ -480,7 +480,7 @@ Inter at weights 400 and 650. The emphasized rows change every 24 frames.
 The two column headings stay in the UI kit’s shaped-run cache.
 
 ```sh
-./run.sh display=800x600 incognito=1 compositor=0 gpu=2 \
+./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=2 \
   _build/apps/compositor.g.bin _build/tests/textfeed.g.bin _build/apps/gpu.bin
 ./run.sh incognito=1 compositor=0 gpu=2 input=tests/textfeed-scale.input frames=81 \
   _build/apps/compositor.g.bin _build/tests/textfeed.g.bin _build/apps/gpu.bin
@@ -503,7 +503,7 @@ their OpenType positioning. Space toggles between one specimen and a
 four-by-four sheet with a different wave phase in every tile. Escape exits.
 
 ```sh
-./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
+./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=1 \
   _build/tests/textwave.g.bin _build/apps/gpu.bin
 ./run.sh incognito=1 compositor=0 gpu=1 frames=74 \
   _build/tests/textwave.g.bin _build/apps/gpu.bin
@@ -528,9 +528,9 @@ W/S move forward and back, A/D strafe, Q/E turn, and Space slides the door.
 Walk through the opening to finish. R resets the room and Escape exits.
 
 ```sh
-./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
+./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=1 \
   _build/tests/worldtext.g.bin _build/apps/gpu.bin
-./run.sh display=800x600 incognito=1 compositor=0 gpu=1 input=tests/worldtext.input \
+./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=1 input=tests/worldtext.input \
   _build/tests/worldtext.g.bin _build/apps/gpu.bin
 ./run.sh incognito=1 compositor=0 gpu=1 frames=2 \
   _build/tests/worldtext.g.bin _build/apps/gpu.bin

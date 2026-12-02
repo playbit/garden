@@ -169,7 +169,8 @@ or for USB.
   it is not on the screen after this either, `vzrun` says so.
   `pid=<file>` writes the process id first thing, since `vzrun` is then
   launchd's child and not `garden`'s. Without `display=` there is no
-  window and `vzrun` is not in the Dock (`.accessory`).
+  window. Headless runs keep the `.prohibited` policy, and
+  `garden boot offscreen=1` also uses `open -g`.
 - A serial queue drives the VM and receives its start, pause, resume and
   stop callbacks. An ordinary boot starts the VM while the main thread
   initializes AppKit. The time-port reader starts before the VM so it can
