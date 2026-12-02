@@ -23,6 +23,7 @@
 #include "cell/cell.h"
 #include "cell/source.h"
 #include "cell/build.h"
+#include "cell/build_cache.h"
 #include "cell/system_assets.h"
 #include "lib/sha256.h"
 #include "lang/graph_in.h"
@@ -214,8 +215,18 @@ void lang_cell_last_words(void) {
 }
 
 /* lang's two sinks: a request's answer while one is served, else the log. */
-static void sink_write(void* arg, const char* bytes, uint32_t len) {
+static int                      private_build;
+static struct build_error_reply build_failure;
+static uint32_t                 diagnostic_size;
+static void                     sink_write(void* arg, const char* bytes, uint32_t len) {
     uint32_t type = (uint32_t)(uintptr_t)arg;
+    if (private_build && type == AGENT_SOURCE_ERR) {
+        uint32_t n = sizeof build_failure.diagnostic - diagnostic_size;
+        if (n > len)
+            n = len;
+        memcpy(build_failure.diagnostic + diagnostic_size, bytes, n);
+        diagnostic_size += n;
+    }
     if (serving) {
         answer_bytes(type, bytes, len);
     } else {
@@ -229,7 +240,11 @@ static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 /* Only verified emitter output enters the backend. The graph reader remains
  * open across the job. The gateway owns the request slot until DONE. */
 _Static_assert(BUILD_BINARY_MAX == INIT_BINARY_MAX, "wire and init agree on maximum binary");
-static int64_t  compiler;
+static int64_t             compiler, build_jobs;
+static uint8_t             sdk_digest[32], frontend[32];
+static uint8_t*            job_bytes;
+static struct build_result job;
+
 static uint64_t retired_compiler;
 static uint32_t build_id;
 /* The serialized build reuses the resolved tree's model for C, then its reply. */
@@ -277,6 +292,15 @@ static int reply_header(void) {
 static int compiler_event(const struct sys_event* e) {
     if (e->kind != SYS_EVENT_MESSAGE)
         return 0;
+    if (build_jobs && e->endpoint == (uint64_t)build_jobs) {
+        if (e->size != sizeof(struct build_request) || e->ncaps != 1)
+            fail("invalid competing build request");
+        int64_t reply = (int64_t)e->caps[0], busy = SYS_E_BUSY;
+        int64_t sent = cell_msg_send(reply, &busy, sizeof busy, NULL, 0, SYS_MSG_NOW);
+        if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
+            fail("busy build reply");
+        return 1;
+    }
     if (retired_compiler && e->endpoint == retired_compiler)
         return 1;
     if (!compiler || e->endpoint != (uint64_t)compiler)
@@ -295,13 +319,11 @@ static int compiler_event(const struct sys_event* e) {
         }
         int      header = received < sizeof build_reply;
         uint32_t offset = header ? received : received - sizeof build_reply;
-        uint8_t* dst = header ? (uint8_t*)&build_reply : build_buffer;
+        uint8_t* dst = header ? (uint8_t*)&build_reply : info_ready ? build_buffer : sdk_digest;
         uint32_t n = (header ? sizeof build_reply : build_reply.size) - offset;
         if (n > left)
             n = left;
-        /* INFO can arrive before any build. Its fingerprint is reserved for caching. */
-        if (header || info_ready)
-            memcpy(dst + offset, p, n);
+        memcpy(dst + offset, p, n);
         p += n;
         left -= n;
         received += n;
@@ -371,6 +393,18 @@ static int build_result(void) {
         uint32_t n = build_reply.size - sizeof digest;
         sha256(build_buffer + sizeof digest, n, digest);
         if (!memcmp(digest, build_buffer, sizeof digest)) {
+            if (private_build && graph.ck->defs[graph.ck->root].boot != TY_ERR) {
+                struct sys_program trailer;
+                if (n < sizeof trailer)
+                    return 2;
+                memcpy(&trailer, build_buffer + sizeof digest + n - sizeof trailer, sizeof trailer);
+                if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8)
+                    || memcmp(trailer.key.code, job.identity.program, 32))
+                {
+                    out_put(&sink_err, "source: compiler returned the wrong program trailer\n");
+                    return 2;
+                }
+            }
             struct cell_asset_manifest m;
             if (!cell_assets(build_buffer + sizeof digest, n, &m)) {
                 out_put(&sink_err, "source: malformed executable resource manifest\n");
@@ -384,7 +418,12 @@ static int build_result(void) {
                     manifest);
             if (!bind_binary(graph.ck, digest, manifest))
                 return 2;
-            answer_bytes(AGENT_SOURCE_OUT, (char*)build_buffer + sizeof digest, n);
+            if (private_build) {
+                job.meta.size = n;
+                memcpy(job.meta.binary, digest, 32);
+                memcpy(job_bytes, build_buffer + sizeof digest, n);
+            } else
+                answer_bytes(AGENT_SOURCE_OUT, (char*)build_buffer + sizeof digest, n);
             return 0;
         }
         out_put(&sink_err, "source: compiler returned a binary with the wrong digest\n");
@@ -444,14 +483,69 @@ static int build_files(struct graph* g) {
     return parse(u) || check_begin(g->ck, u);
 }
 
+/* main first, then live edits, historical commits and retained installs.
+ * Keep both readers through the host reply and resource binding. */
+static int find_tree(struct graph* g, const uint8_t root[32], char name[DEF_STR_MAX]) {
+    return !graph_tree_read(g, root, 0)
+        && run_find_program(g->ck, g->passes, job.identity.program, name);
+}
+static int find_build(struct graph* g, char name[DEF_STR_MAX]) {
+    uint8_t       head[32], main_root[32] = { 0 };
+    struct commit commit;
+    if (graph_ref_get(g, g->r0, "main", head) > 0 && graph_commit_get(g, g->r0, head, &commit)) {
+        memcpy(main_root, commit.root, 32);
+        if (find_tree(g, main_root, name))
+            return graph_tree_read(g, main_root, 1);
+    }
+    struct kv_cursor local;
+    uint8_t          prefix = KEY_SESSION;
+    for (int64_t r = kv_seek(g->s, g->r1, &local, &prefix, 1); !r && local.key[0] == prefix;
+         r = kv_next(g->s, &local))
+    {
+        if (local.key_len < 2 || local.key_len > 1 + GRAPH_NAME_MAX)
+            continue;
+        char label[GRAPH_NAME_MAX + 1] = { 0 };
+        memcpy(label, local.key + 1, local.key_len - 1);
+        struct session session;
+        if (graph_session_get(g, label, &session) > 0 && memcmp(session.root, main_root, 32)
+            && find_tree(g, session.root, name))
+            return graph_tree_read(g, session.root, 1);
+    }
+    struct kvt_cursor c;
+    prefix = KEY_OBJECT;
+    for (int64_t r = kvt_seek(&g->t, g->r0, &c, &prefix, 1); !r && c.key[0] == prefix;
+         r = kvt_next(&g->t, &c))
+    {
+        if (c.key_len == 33 && !c.e.tombstone && c.e.value_len && c.e.value[0] == KIND_COMMIT
+            && graph_commit_get(g, g->r0, c.key + 1, &commit) && memcmp(commit.root, main_root, 32)
+            && find_tree(g, commit.root, name))
+            return graph_tree_read(g, commit.root, 1);
+    }
+    prefix = 'p';
+    for (int64_t r = kv_seek(g->s, g->r1, &local, &prefix, 1); !r && local.key[0] == prefix;
+         r = kv_next(g->s, &local))
+    {
+        if (local.key_len == 33 && share_pinned(g, local.key + 1, SHARE_INSTALLED)
+            && share_walk(g, local.key + 1, &closure, name) == SHARE_OK
+            && !memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32))
+            return graph_read_loaded(g, 1);
+    }
+    out_put(g->err, "source: no checked local program has the requested code hash\n");
+    return 2;
+}
+
 static int source_build(struct graph* g, const struct source_request* q) {
     if (!compiler) {
         out_put(g->err, "source: build port unavailable\n");
         return 2;
     }
+    char         found[DEF_STR_MAX];
+    const char*  name = private_build ? found : q->name;
     struct where snapshot;
     int          status =
-        graph_begin(g) && graph_where_get(g, q->where, &snapshot)
+        !graph_begin(g) ? 2
+        : private_build ? find_build(g, found)
+        : graph_where_get(g, q->where, &snapshot)
             ? graph_tree_read(g, snapshot.root, 1)
             : 2;
     if (status)
@@ -467,15 +561,43 @@ static int source_build(struct graph* g, const struct source_request* q) {
     struct out sink = { emit_bytes, NULL };
     unit_size = 0;
     /* build-app.sh's Home size preference belongs to both emitters. */
-    int home = !strcmp(q->name, "sys.home.main");
+    int home = !strcmp(name, "sys.home.main");
     if (home)
         out_put(
             &sink, "#pragma clang attribute push(__attribute__((minsize)), apply_to=function)\n");
-    status = run_program(g->ck, g->passes, q->name, 1, &sink);
+    status = run_program(g->ck, g->passes, name, 1, &sink);
     if (home)
         out_put(&sink, "#pragma clang attribute pop\n");
     if (status)
         return graph_end(g, status);
+    if (private_build) {
+        uint8_t actual[32];
+        build_toolchain(frontend, sdk_digest, actual);
+        if (memcmp(actual, job.identity.toolchain, 32)
+            || memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32))
+        {
+            out_put(g->err, "source: checked program or active SDK changed\n");
+            return graph_end(g, 2);
+        }
+        /* The executable reach pass marks the prog references in this
+         * binary only. Pinned targets have their own separately checked edges. */
+        for (uint32_t d = 1; d < g->ck->def_count; d++) {
+            if (!g->ck->defs[d].named)
+                continue;
+            uint32_t i = 0;
+            while (i < job.meta.count && memcmp(job.edges[i].hash, g->ck->program_hash[d], 32))
+                i++;
+            if (i < job.meta.count)
+                continue;
+            if (i == BUILD_EDGES_MAX) {
+                out_put(g->err, "source: too many direct program dependencies\n");
+                return graph_end(g, 2);
+            }
+            job.edges[i].kind = BUILD_CODE;
+            memcpy(job.edges[i].hash, g->ck->program_hash[d], 32);
+            job.meta.count++;
+        }
+    }
     if (!unit_size || unit_size > BUILD_C_MAX) {
         out_put(g->err, "source: emitted C exceeds build port bounds\n");
         return graph_end(g, 2);
@@ -1559,6 +1681,51 @@ void cell_main(const struct sys_boot_info* boot) {
             }
             e = cell_event_wait();
         }
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway
+            && e->size == sizeof(struct sys_boot_message) && e->ncaps == 3 && !build_jobs)
+        {
+            struct sys_boot_message m;
+            memcpy(&m, e->payload, sizeof m);
+            if (m.kind != SYS_BOOT_BUILD)
+                fail("unexpected compiler grant");
+            compiler = (int64_t)e->caps[0];
+            build_jobs = (int64_t)e->caps[1];
+            struct sys_mem_info info;
+            job_bytes = cell_mem_map((int64_t)e->caps[2], &info);
+            if (!job_bytes || info.size < INIT_TRANSFER_SIZE)
+                fail("build result memory");
+            memcpy(frontend, m.path, 32);
+            cell_event_done();
+            continue;
+        }
+        if (build_jobs && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)build_jobs) {
+            if (e->size != sizeof job.identity || e->ncaps != 1)
+                fail("invalid private build request");
+            memset(&job, 0, sizeof job);
+            memcpy(&job.identity, e->payload, sizeof job.identity);
+            int64_t reply = (int64_t)e->caps[0];
+            cell_event_done();
+            private_build = 1;
+            diagnostic_size = 0;
+            struct kv_stat before;
+            kv_stat(graph.s, &before);
+            job.meta.version = 2;
+            int status =
+                wait_compiler(1, build_now() + UINT64_C(1000000000))
+                    ? source_build(&graph, NULL)
+                    : 2;
+            if (!status)
+                status = store_settle(&before);
+            private_build = 0;
+            build_failure.status = !compiler ? INIT_E_COMPILER : INIT_E_BUILD;
+            int64_t sent =
+                status ? cell_msg_send(
+                             reply, &build_failure, sizeof(int64_t) + diagnostic_size, NULL, 0, 0)
+                       : cell_msg_send(reply, &job, sizeof job, NULL, 0, 0);
+            if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
+                fail("private build completion");
+            continue;
+        }
         uint8_t digest[32];
         int64_t load = take_load_request(e, 0, digest);
         if (load) {
@@ -1604,11 +1771,6 @@ void cell_main(const struct sys_boot_info* boot) {
                 if (m.code <= 0
                     || !system_assets_open(&catalog, (int64_t)e->caps[0], (uint64_t)m.code))
                     fail("invalid public resource catalog");
-                cell_event_done();
-                continue;
-            }
-            if (m.kind == SYS_BOOT_BUILD && !compiler && !retired_compiler) {
-                compiler = (int64_t)e->caps[0];
                 cell_event_done();
                 continue;
             }

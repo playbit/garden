@@ -326,6 +326,30 @@ static uint32_t every_definition(struct checker* ck, uint32_t* defs) {
     return errors != 0 ? errors : check(ck);
 }
 
+/* Look up a start by code identity while the caller holds this tree. All
+ * candidates share the initial type check. Emission checks the selected
+ * closure again after canonical file rendering. */
+int run_find_program(
+    struct checker* ck, char* after, const uint8_t want[32], char name[DEF_STR_MAX]) {
+    uint32_t defs = 0;
+    if (every_definition(ck, &defs))
+        return 0;
+    check_structural(ck);
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        const struct node* f = &ck->u->nodes[ck->defs[d].node];
+        if (ck->defs[d].kind != D_FN || f->a || f->b || !f->c)
+            continue;
+        uint8_t digest[32];
+        if (hash_code((struct hasher*)(void*)after, ck, d, digest) == HASH_OK
+            && !memcmp(want, digest, 32))
+        {
+            def_str(ck, d, name);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* The tree's check, lang check dir: what docs/source.md 6 asks of a
  * namespace before a commit of it may advance a ref. Three steps, each
  * run only when the one before is clean:

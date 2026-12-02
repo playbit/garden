@@ -145,7 +145,9 @@ _Noreturn void sv_halt(int again);
  * from the boot space its end is a root's, which restarts from current
  * and powers off otherwise; in a test run nothing, and the caller ends the
  * run. Under the lock. */
-void sv_init_dead(void);
+struct sys_program_key;
+int64_t sv_request_program(struct cell* c, const struct sys_program_key* key);
+void    sv_init_dead(void);
 /* The flush (docs/m2.md 3, docs/m3.md 3) is the flush thread's: it writes
  * and syncs with the lock free, and gives each cell with a transaction
  * without SYNC that a flush made durable one COMMITTED event at that

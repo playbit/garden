@@ -132,6 +132,7 @@ int64_t cell_cap_drop(int64_t handle);
 /* SPAWN (docs/mailbox.md 6): a cell from this binary running cell_main
  * with boot->entry = entry, the payload and the handles its first message,
  * as cell_msg_send takes them; its Cell handle, WRITE, or an error. */
+int64_t cell_program_resolve(const struct sys_program_key* key);
 int64_t cell_spawn(
     uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count);
 /* CELL_PAUSE (cell/sys.h, "Pausing a cell"): the cell a Cell handle names,

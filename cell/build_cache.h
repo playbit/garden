@@ -1,0 +1,52 @@
+/* Init and its checked source role share one build at a time. The job
+ * endpoint is private. A per-request reply endpoint retires on timeout. */
+#ifndef CELL_BUILD_CACHE_H
+#define CELL_BUILD_CACHE_H
+#include "cell/init.h"
+#include "cell/sys.h"
+#include "lib/sha256.h"
+
+#define BUILD_KEY_MAGIC "GRNG2K1"
+struct build_grant {
+    char    magic[8];
+    uint8_t secret[32], sdk[32];
+};
+
+static inline void build_toolchain(
+    const uint8_t source[32], const uint8_t sdk[32], uint8_t id[32]) {
+    struct sha256 h;
+    sha256_init(&h);
+    sha256_update(&h, "garden-g2-v1", 12);
+    sha256_update(&h, source, 32);
+    sha256_update(&h, sdk, 32);
+    sha256_final(&h, id);
+}
+
+struct build_request {
+    uint8_t program[32], toolchain[32];
+};
+
+/* Counted edges follow the fixed header in the cache. Only these bytes,
+ * up to the count, enter its authenticator. */
+#define BUILD_EDGES_MAX 64
+enum build_edge_kind { BUILD_CODE = 1, BUILD_CONTENT };
+struct build_edge {
+    uint8_t kind, hash[32];
+};
+struct build_metadata {
+    uint32_t version, size, count;
+    uint8_t  binary[32], supervisor[32];
+};
+struct build_error_reply {
+    int64_t status;
+    char    diagnostic[INIT_DIAGNOSTIC_MAX];
+};
+struct build_result {
+    struct build_request  identity;
+    struct build_metadata meta;
+    struct build_edge     edges[BUILD_EDGES_MAX];
+};
+_Static_assert(sizeof(struct build_metadata) == 76, "cache metadata layout");
+_Static_assert(sizeof(struct build_edge) == 33, "typed cache edge");
+_Static_assert(sizeof(struct build_result) <= SYS_MSG_MAX, "one private build reply");
+#endif

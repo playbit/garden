@@ -1,7 +1,6 @@
 # Implementing the source graph and boot by hash
 
-Garden can build and run a graph revision. Remaining work connects build
-results to init's cache (G2), replaces a running app by label (G3), and
+Garden can build and run a graph revision. Init builds on a code-hash cache miss (G2). Remaining work replaces a running app by label (G3), and
 boots from a G root function (G4).
 
 ## Where it stands
@@ -48,13 +47,13 @@ it under its verified SHA-256. Home's Run can also export a tree, build
 on the Mac, push the binary to init and start it by byte hash.
 [Build protocol and authority](source-build.md) · [Measured builds](measurements/g2-build-workspace.md)
 
-Remaining work binds source and SDK identities into the toolchain key,
-records checked start edges, authenticates cache entries, builds on a
-cache miss and publishes verified targets for A8g. The build must also
-produce the C binary entries. Exercise a hit, an edit that changes the
-hash and misses, and a missing compiler that reports the hash and reason.
-Measure bytes transferred and elapsed time for Hello and Clicker through
-the port and through the one-app SDK.
+Init starts the requested P from the authenticated (P, T) cache or asks Source
+to build it against a retained graph revision. Runtime A8g publication and
+collection use the checked start identities. The build writes C binary leaves.
+Run `python3 tests/build-cache.py --measure` on the Mac for a cold start, a
+persistent hit, a changed source hash, collection, corruption and a boot
+without a compiler. [Cache contract](store.md#the-binary-cache) ·
+[Measured starts and builds](measurements/g2-init-cache.md)
 
 ### G3 The loop, end to end
 

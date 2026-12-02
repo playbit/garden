@@ -1959,10 +1959,11 @@ uint32_t emit(
      * no single concrete prog type can still be run as a standalone binary. */
     int     catalog = !ck->whole_text && ck->defs[d].boot != TY_ERR;
     uint8_t boot[32];
+    if (!ck->whole_text && !ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
+        return UINT32_MAX;
     if (catalog) {
         uint32_t t = type_plain(ck, ck->defs[d].boot);
-        if (hash_boot_type(hs, ck, t, boot) != HASH_OK
-            || (!ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK))
+        if (hash_boot_type(hs, ck, t, boot) != HASH_OK)
             return UINT32_MAX;
     }
     if (!out)

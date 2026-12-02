@@ -1083,7 +1083,8 @@ of entry, told apart by the key's first byte:
 
 | key | value |
 |---|---|
-| `0x69` (`i`) and the binary's hash, 33 bytes | the entry below |
+| `0x69` (`i`) and the binary's byte hash B, 33 bytes | version 1, below |
+| `0x69` (`i`), program code hash P and toolchain T, 65 bytes | version 2, below |
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
 
 The `i` is the letter of a binary's earlier name, image; the byte is
@@ -1109,9 +1110,31 @@ of this version: init does not list or start it, and a collection
 deletes it whatever names its hash, with every entry no pin names, no
 running cell was started from and no slot of the boot space (below)
 names, the newest build of an app that has exited included; a load
-pushes it again. A later version of the entry,
-with the toolchain id and the programs a binary starts of
-docs/source.md 9, takes the next version number.
+pushes it again. The 65-byte compiled key selects this layout. Offsets are bytes.
+
+| Offset | Bytes | Value |
+|---:|---:|---|
+| 0 | 32 | HMAC-SHA-256 |
+| 32 | 4 | Version 2 |
+| 36 | 4 | Flat binary size S, positive |
+| 40 | 4 | Edge count N, at most 64 |
+| 44 | 32 | SHA-256 of the executable bytes |
+| 76 | 32 | Required supervisor digest, zero for the current backend |
+| 108 | 33 × N | One kind byte and 32 hash bytes per direct edge. Kind 1 selects a code hash at this row's T. Kind 2 selects a version 1 byte hash. |
+| 108 + 33 × N | S | Flat executable |
+
+The complete value fits in 1 MiB. The tag covers ASCII `garden-g2-cache-v2`
+without a terminator, the full lookup key, and bytes 32 through the last edge,
+in order. Init authenticates that binding before using either the executable
+identity or the edges. On a fill it hashes the private executable and checks
+the code identity in a program trailer. A damaged fill deletes this exact row.
+The pin survives. A tag mismatch takes the build-on-miss path.
+[Build identity and key delivery](source-build.md)
+
+Collection starts from pins, boot slots, running and waiting cells, and the
+request being served. Published runtime targets stay live for their catalog's
+lifetime. Code edges carry their parent's T through the traversal. Init
+refuses a traversal over 4,096 distinct reachable keys before sweeping.
 
 The cache is capped at 32 blocks in use of the store, about 64 MiB. The
 cap refuses the writes that add, a push and a pin: at the cap init

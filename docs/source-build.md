@@ -2,7 +2,8 @@
 
 The source cell owns the graph, checks a requested G program and emits
 its C. The Mac supplies the last half of the existing SDK build. Init
-owns the cache and decides what runs. The explicit source build implements the first part of [source §10](source.md#10-building). The
+owns the cache and decides what runs. Both explicit builds and init-driven starts use this port.
+[Building](source.md#10-building). The
 [port trial](measurements/g2-build-port.md) exercises the transport.
 
 ## The one-app SDK path
@@ -68,9 +69,10 @@ sequenceDiagram
   participant I as Init
   participant S as Source cell
   participant H as vzrun
-  I->>S: Grant build endpoint after checking the executable against the manifest
-  H-->>S: INFO with SDK fingerprint
-  S-->>I: SDK fingerprint
+  H-->>I: Private boot preface with instance key and SDK fingerprint
+  I-->>H: Acknowledge complete preface
+  I->>S: Grant build endpoint, private reply memory and checked front-end identity
+  H-->>S: INFO with the public SDK fingerprint
   I->>I: Lookup code hash and active toolchain
   alt Cache miss
     I->>S: Build this code hash
@@ -179,9 +181,9 @@ a compositor client drew Clicker's first frame and exited 0.
    `libLLVM` and lld's `liblldELF` in the development SDK. Freeze the
    resolved images used by the worker with the rest of that snapshot.
    Replacing a library changes H even when the driver and version string
-   stay the same. Use SDK-relative names for SDK files. Init hashes the
-   actual source-cell binary it launched (S) and takes H from that
-   cell's INFO report. The active ID is
+   stay the same. Use SDK-relative names for SDK files. Init hashes the actual source-cell binary it launches (S) and
+   takes H from the trusted port's private preface. Source computes T
+   independently from S and its public INFO. The active ID is
    `T = SHA256("garden-g2-v1" || S || H)` (ASCII tag, no NUL, two
    32-byte digests). A different front end, SDK or recipe selects another
    cache key. A code start requires an established T.
@@ -234,14 +236,15 @@ private copy, and rejects a mismatch before using the bytes or edges.
 Collection authenticates edges before marking children as well.
 
 Persistent hits require a trust anchor outside the cached store.
-Propose a random 32-byte key per instance, kept by the trusted Mac
-runner in the protected profile and handed only to the designated init
-at trusted boot. This grant is new implementation work. The compiler
-worker, source cell, CLI, guest disk and ordinary snapshots must have
-no access to that secret. Arbitrary test images run with disposable
-keys. If boot supplies a fresh volatile key, a previous binding misses
-and the source cell must rebuild the program before it runs. A changed
-or lost profile key has the same effect.
+The trusted runner generates 32 random bytes. For a persistent profile's
+`disk.img`, it keeps them in its own owner-only `build-cache.key`. Incognito,
+other disks and profiles exposed by the guest share get a volatile key.
+An unverified boot never receives this port. The host sends eight bytes
+`GRNG2K1\0`, the secret and H, and waits for a one-byte acknowledgement
+before sending GBD1 INFO. Init reads the entire preface before moving the
+endpoint to the vouched-for Source. The key stays in init's transient RAM.
+It is independent of the account credentials. A changed profile key makes
+earlier bindings miss.
 This permits a warm or persistent hit without trusting a claim of B
 read from the same mutable cache value.
 
@@ -262,7 +265,7 @@ endpoint rights against the selected binary and the caller's capabilities.
 Publishing a target requires the boot operator's authority.
 [Lookup and admission](source.md#11-apps-what-a-person-or-an-agent-can-pick)
 
-**Proposed handoff.** Init looks up (P, T) under the active toolchain
+**Runtime publication.** Init looks up (P, T) under the active toolchain
 and asks the source cell to build on a miss. Init alone may supply a
 verified result to the running supervisor. Pass an immutable copy and
 the expected P, boot-type digest and B. The supervisor checks the copy
@@ -271,23 +274,26 @@ dependency, a cache hit and a trusted build all use A8g's admission
 checks. For a dynamic pin, resolve a miss while the spawn is pending.
 The G caller drops the offered end upon final refusal.
 
-**Decision to share.** A caller supplies P and the expected boot type.
-G2 must identify the active T internally. The proposed policy uses one
+**Catalog lifetime.** A caller supplies P and the expected boot type.
+Init selects T internally. Each boot has one
 active toolchain and one immutable binding per code hash. Publishing the
 same interface and B is idempotent. A different interface or B under a
 bound P is a conflict. Keep the first verified executable even when
 equivalent generated C could yield another B. Report capacity exhaustion,
 pin live entries through collection and start a new catalog on toolchain
-change. The eight-entry table serves A8g test boots. Runtime publication,
-its capacity and its lifetime belong to G2.
+change. A boot line may enroll eight targets. The combined catalog holds up to
+32 immutable targets until shutdown. The caller asks the supervisor to
+resolve a miss, waits on its own reply channel, then uses the ordinary
+`SPAWN_PROG` admission path. Init supplies the verified binary and any
+frozen resource allocation through `PROGRAM_PUBLISH`.
 
-**First production change.** `garden src build tests.hello.main` resolves
+**Explicit source build.** `garden src build tests.hello.main` resolves
 the name at `main` and holds that graph snapshot through the reply. An
 optional final argument selects another ref, session or commit. The source
 cell verifies the binary's SHA-256. The CLI writes the bytes atomically
 and prints the path. On failure it writes the diagnostic to stderr and
-returns a nonzero status. The proposed (P, T) build cache remains subsequent G2 work. Init's existing
-binary cache addresses the complete executable by its SHA-256.
+returns a nonzero status. An explicit build returns bytes to the operator. A start by P
+additionally authenticates and stores the entry in init's cache.
 
 ```mermaid
 sequenceDiagram

@@ -5,8 +5,8 @@ index. Linked instances exchange graph changes. On a trusted Mac,
 `garden src build` asks the cell to emit C and the host SDK to build it.
 Home can also export a revision to the Mac SDK and push the binary to
 init, which starts it by byte hash. Boot slots and fallback are in use.
-Building on an init cache miss, replacing a running app by label and
-booting a G root function remain open. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
+A start by code hash uses init's verified build cache and builds on a miss.
+Label replacement and booting a G root function remain open. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -1059,8 +1059,8 @@ sequenceDiagram
 
 On a trusted Mac boot, `garden src build <program> [<where>]` builds from
 the instance's graph and prints a local binary path named by SHA-256.
-The default revision is `main`. The init-driven cache and start in the
-diagram below are the remaining G2 design. [Explicit build and wire format](source-build.md)
+The default revision is `main`. A hash-only start looks in init's authenticated
+cache, then asks Source to find and build the checked program. [Explicit build and wire format](source-build.md)
 
 ```mermaid
 sequenceDiagram
@@ -1306,17 +1306,19 @@ flowchart LR
   A caller identifies the program by code hash. After resolving it to a
   trusted binary, the supervisor checks its boot type and namespace
   declaration before transferring the endpoint. A8g resolves the hash in
-  a private table. Only the boot operator can populate it, using
-  `run.sh prog=<binary>` to vouch for the compiler output. In G2, init
-  will look up the pair (code hash, toolchain ID), ask the source cell
-  to build on a miss, and supply the trusted binary to the same
-  admission checks during the run.
+  a private catalog. The boot operator can pre-enroll a binary with
+  `run.sh prog=<binary>`. For a runtime miss the supervisor asks init.
+  Init verifies the (code hash, toolchain ID) binding or builds it, then
+  publishes frozen executable and resource Memory. The supervisor checks
+  the program identity, expected boot type and binary hash before publication.
 
   ```mermaid
   flowchart LR
     F["G target"] --> B["Separately built binary and interface"]
     F --> P["Caller embeds code hash"]
-    B --> C["sv's A8g boot catalog"]
+    B --> C["Supervisor program catalog"]
+    P --> I["Init resolves P at the active toolchain"]
+    I -->|Verified publication| C
     P --> S["SPAWN_PROG resolves the code hash"]
     C --> S
     S --> V["Check the selected binary's boot type, endpoint rights and namespace names"]

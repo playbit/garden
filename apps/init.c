@@ -48,6 +48,7 @@
 #include "cell/gpu.h"
 #include "cell/quic.h"
 #include "cell/source.h"
+#include "cell/build_cache.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
@@ -407,6 +408,7 @@ static int64_t boot_channel(int64_t* child) {
 }
 
 static void lifecycle(const struct sys_event* e);
+static int  target_request(const struct sys_event*, uint32_t, int);
 static int  request(const struct sys_event* e, uint32_t index, int allow_start);
 
 /* Each reply endpoint belongs to this one launch. A timeout or service
@@ -450,6 +452,8 @@ static int64_t request_assets(const uint8_t binary[32]) {
                         break;
                     continue;
                 }
+                if (target_request(e, i, 0))
+                    break;
                 lifecycle(e);
                 cell_event_remove(i);
                 cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
@@ -1234,6 +1238,44 @@ static void start_display(void) {
  * every Garden, which is what the replicator pairs (cell_store_tree_key).
  * Under a replicator it is an owner, as every cell is: its sync Channel is
  * where the replicator's notice arrives (docs/kvr.md 5). */
+static int64_t        build_jobs;
+static const uint8_t* build_bytes;
+static uint8_t        cache_secret[32], active_toolchain[32];
+
+/* Consume the runner's entire private preface before moving the port.
+ * The host waits for our acknowledgement before sending public INFO. */
+static int receive_build_grant(void) {
+    struct build_grant grant;
+    uint32_t           at = 0;
+    uint64_t           until = cell_ticks() + 5 * cell_ticks_per_second();
+    cell_msg_recv(build_port, 1);
+    while (at < sizeof grant && cell_ticks() < until) {
+        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+            const struct sys_event* e = cell_event_peek(i);
+            if (!e)
+                break;
+            if (e->endpoint != (uint64_t)build_port)
+                continue;
+            if (e->kind != SYS_EVENT_MESSAGE || e->ncaps || !e->size || e->size > sizeof grant - at)
+                return 0;
+            memcpy((uint8_t*)&grant + at, e->payload, e->size);
+            at += e->size;
+            cell_event_remove(i);
+            if (at < sizeof grant)
+                cell_msg_recv(build_port, 1);
+            break;
+        }
+        hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
+    }
+    uint8_t ack = 1;
+    if (at != sizeof grant || memcmp(grant.magic, BUILD_KEY_MAGIC, 8)
+        || cell_msg_send(build_port, &ack, 1, NULL, 0, 0) < 0)
+        return 0;
+    memcpy(cache_secret, grant.secret, sizeof cache_secret);
+    build_toolchain(source_digest, grant.sdk, active_toolchain);
+    return 1;
+}
+
 static void start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
@@ -1266,20 +1308,33 @@ static void start_source(void) {
         uint8_t              digest[32];
         if (bytes && b->size <= info.size) {
             sha256(bytes, b->size, digest);
-            if (!memcmp(digest, source_digest, sizeof digest)) {
+            if (!memcmp(digest, source_digest, sizeof digest) && receive_build_grant()) {
                 struct sys_boot_message m = { .kind = SYS_BOOT_BUILD };
-                struct sys_attachment   a = {
-                    .handle = (uint64_t)build_port,
-                    .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV,
-                    .disposition = SYS_CAP_MOVE
+                memcpy(m.path, digest, 32);
+                int64_t jobs, writer = cell_mem_create(INIT_TRANSFER_SIZE);
+                pair_or_fail(&build_jobs, &jobs);
+                int64_t reader = writer < 0 ? writer : cell_cap_clone(writer, SYS_RIGHT_READ);
+                build_bytes = reader < 0 ? NULL : cell_mem_map(reader, NULL);
+                if (!build_bytes)
+                    fail("build result memory");
+                struct sys_attachment caps[] = {
+                    { .handle = (uint64_t)build_port,
+                      .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+                      .disposition = SYS_CAP_MOVE },
+                    { .handle = (uint64_t)jobs,
+                      .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+                      .disposition = SYS_CAP_MOVE },
+                    { .handle = (uint64_t)writer,
+                      .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE,
+                      .disposition = SYS_CAP_MOVE }
                 };
-                if (cell_msg_send_attached(source_end, &m, sizeof m, &a, 1, 0) < 0)
+                if (cell_msg_send_attached(source_end, &m, sizeof m, caps, 3, 0) < 0)
                     fail("could not grant the build port");
                 build_port = 0;
             }
         }
         if (build_port)
-            SAY("init: build port withheld: source differs from boot manifest\n");
+            SAY("init: build port withheld: source or runner grant failed verification\n");
     }
     start_binary(source_cell, 0, child); /* under source, which roles() made its path */
     if (peer_cell != NONE && peer_cell == quic_client) {
@@ -2271,16 +2326,26 @@ static uint32_t pins_naming(const uint8_t hash[SHA256_SIZE]) {
     return n;
 }
 
+static int64_t objects_held(void);
+static uint8_t object_held[OBJECTS_MAX];
 static int     slot_named(const uint8_t hash[SHA256_SIZE]);
 static int64_t slot_hashes_load(void);
 
 /* The collection's roots: a pin's hash, a running cell's, a hash a slot of
  * the boot space names, or the hash the request that runs the collection
  * is about. */
+static int running_binary(const uint8_t hash[SHA256_SIZE]) {
+    for (uint32_t i = 0; i < object_count; i++)
+        if (object_held[i] && objects[i].size && !memcmp(objects[i].hash, hash, 32))
+            return 1;
+    return cells_running(hash) != 0;
+}
 static int rooted(const uint8_t hash[SHA256_SIZE]) {
-    return pins_naming(hash) != 0 || cells_running(hash) != 0 || slot_named(hash)
+    return pins_naming(hash) != 0 || running_binary(hash) || slot_named(hash)
         || (held != NULL && memcmp(held, hash, SHA256_SIZE) == 0);
 }
+
+#include "apps/init_build.h"
 
 /* Every 'i' entry whose hash is no root deleted, in one transaction: the
  * count, or the error with the store as it was. An entry whose key is not
@@ -2290,6 +2355,11 @@ static int64_t sweep(struct kv* s) {
     int64_t w = kv_begin_write(s, 0);
     if (w < 0) {
         return w;
+    }
+    int64_t marked_ok = mark_compiled(s, w);
+    if (marked_ok < 0) {
+        (void)kv_abort(s, w);
+        return marked_ok;
     }
     uint8_t          at[KV_KEY_MAX + 1] = { 'i' };
     uint32_t         at_len = 1;
@@ -2302,7 +2372,10 @@ static int64_t sweep(struct kv* s) {
             break;
         }
         uint32_t n = c.key_len;
-        if (n == BINARY_KEY && entry_size(c.value, c.value_len) > 0 && rooted(c.key + 1)) {
+        if ((n == BINARY_KEY && entry_size(c.value, c.value_len) > 0
+             && (rooted(c.key + 1) || marked(c.key, n)))
+            || (n == COMPILED_KEY && marked(c.key, n)))
+        {
             memcpy(at, c.key, n);
             at[n] = 0; /* the least key after it */
             at_len = n + 1;
@@ -2337,6 +2410,8 @@ static int64_t collect(void) {
     if (r == 0) {
         r = pins_read(s);
     }
+    if (r == 0 && object_count)
+        r = objects_held();
     int64_t deleted = r < 0 ? r : sweep(s);
     if (deleted < 0) {
         return deleted;
@@ -2460,7 +2535,6 @@ static struct {
     uint32_t holds;
     uint32_t own;
 } binary_caps[OBJECTS_MAX];
-static uint8_t object_held[OBJECTS_MAX];
 
 /* One walk of init's own table, a page of INSPECT at a time: each binary
  * object's own record noted, its object and how many hold it, or with
@@ -2648,6 +2722,157 @@ static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
     return o;
 }
 
+static void                     reply(uint32_t kind, int64_t result, const uint8_t* hash);
+static struct build_error_reply build_failure;
+static uint32_t                 diagnostic_size;
+static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
+    struct build_request q;
+    memcpy(&q, key + 1, sizeof q);
+    int64_t mine, reply_end;
+    int64_t r = pair_of(1, &mine, &reply_end);
+    if (r < 0)
+        return r;
+    cell_msg_recv(mine, 1);
+    r = cell_msg_send(build_jobs, &q, sizeof q, &reply_end, 1, SYS_MSG_NOW);
+    if (r < 0) {
+        drop(mine);
+        drop(reply_end);
+        return r == SYS_E_FULL ? SYS_E_BUSY : r == SYS_E_CLOSED ? INIT_E_COMPILER : r;
+    }
+    struct build_result built = { 0 };
+    uint64_t            until = cell_ticks() + 90 * cell_ticks_per_second();
+    r = INIT_E_BUILD;
+    for (;;) {
+        int expired = cell_ticks() >= until || !cell_of(source_cell) || !cell_of(source_cell)->live;
+        if (expired && uncounted(mine) < 0)
+            fail("cancel build reply credit");
+        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+            const struct sys_event* e = cell_event_peek(i);
+            if (!e)
+                break;
+            if (e->endpoint != (uint64_t)mine) {
+                if (expired)
+                    continue;
+                if (target_request(e, i, 0))
+                    break;
+                if (requests && e->endpoint == (uint64_t)requests) {
+                    struct init_request waiting;
+                    if (e->kind == SYS_EVENT_MESSAGE && !e->ncaps && e->size == sizeof waiting) {
+                        memcpy(&waiting, e->payload, sizeof waiting);
+                        if (waiting.kind == INIT_START) {
+                            cell_event_remove(i);
+                            reply(INIT_START, SYS_E_BUSY, NULL);
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                lifecycle(e);
+                cell_event_remove(i);
+                break;
+            }
+            if (e->kind == SYS_EVENT_MESSAGE && !e->ncaps) {
+                if (e->size == sizeof built) {
+                    memcpy(&built, e->payload, sizeof built);
+                    r = 0;
+                } else if (e->size >= sizeof r && e->size <= sizeof build_failure) {
+                    memcpy(&build_failure, e->payload, e->size);
+                    diagnostic_size = e->size - sizeof r;
+                    r = build_failure.status;
+                    if (r >= 0)
+                        r = INIT_E_BUILD;
+                }
+            }
+            cell_event_remove(i);
+            goto finished;
+        }
+        if (expired) {
+            r = INIT_E_COMPILER;
+            break;
+        }
+        hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
+    }
+finished:
+    drop(mine);
+    if (r < 0)
+        return r;
+    uint32_t n = metadata_size(&built.meta);
+    if (!n)
+        return INIT_E_TOOBIG;
+    if (memcmp(&q, &built.identity, sizeof q) || memcmp(built.meta.supervisor, no_supervisor, 32))
+        return INIT_E_BUILD;
+    for (uint32_t i = 0; i < built.meta.count; i++)
+        if (built.edges[i].kind != BUILD_CODE && built.edges[i].kind != BUILD_CONTENT)
+            return INIT_E_BUILD;
+    memcpy(binary_copy + BUILD_TAG_SIZE, &built.meta, sizeof built.meta);
+    memcpy(binary_copy + BUILD_TAG_SIZE + sizeof built.meta, built.edges, n - sizeof built.meta);
+    uint8_t* image = binary_copy + BUILD_TAG_SIZE + n;
+    memcpy(image, build_bytes, built.meta.size);
+    uint8_t digest[32];
+    sha256(image, built.meta.size, digest);
+    if (memcmp(digest, built.meta.binary, 32)
+        || !program_matches(image, built.meta.size, q.program))
+        return INIT_E_BUILD;
+    binding_tag(key, binary_copy + BUILD_TAG_SIZE, n, binary_copy);
+    r = cache_write(key, COMPILED_KEY, binary_copy, BUILD_TAG_SIZE + n + built.meta.size);
+    garbage |= r >= 0;
+    return r;
+}
+
+/* Even a pool hit requires an authenticated P,T -> B lookup. A cold
+ * fill verifies the private executable before recording the pool identity. */
+static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_result* result) {
+    struct kv* s = cell_store();
+    int64_t    t = kv_begin_read(s, 0);
+    if (t < 0)
+        return t;
+    const uint8_t*         row;
+    int64_t                len = kv_get(s, t, key, COMPILED_KEY, &row);
+    struct build_metadata* m = &result->meta;
+    int64_t                o = INIT_E_NOBINARY;
+    if (len < 0)
+        o = len == KV_E_NOTFOUND ? INIT_E_NOBINARY : len;
+    else if (authenticated(key, row, len, m) && !memcmp(m->supervisor, no_supervisor, 32)) {
+        memcpy(result->edges, row + BUILD_TAG_SIZE + sizeof *m, m->count * sizeof *result->edges);
+        for (uint32_t i = 0; i < object_count; i++)
+            if (objects[i].size == m->size && !memcmp(objects[i].hash, m->binary, 32))
+                o = i;
+        if (o < 0 && (o = object_take()) >= 0) {
+            struct object* obj = &objects[o];
+            obj->size = 0;
+            memcpy(obj->bytes, row + len - m->size, m->size);
+            uint8_t digest[32];
+            sha256(obj->bytes, m->size, digest);
+            if (memcmp(digest, m->binary, 32) || !program_matches(obj->bytes, m->size, key + 1))
+                o = KV_E_CORRUPT;
+            else {
+                memcpy(obj->hash, digest, 32);
+                obj->size = m->size;
+            }
+        }
+    }
+    (void)kv_end_read(s, t);
+    if (o == KV_E_CORRUPT) {
+        int64_t removed = cache_write(key, COMPILED_KEY, NULL, 0);
+        return removed < 0 ? removed : KV_E_CORRUPT;
+    }
+    if (o >= 0)
+        objects[o].last_use = ++starts;
+    return o;
+}
+
+static int64_t resolve_code(const uint8_t hash[32], struct build_result* result) {
+    if (!build_jobs)
+        return INIT_E_COMPILER;
+    uint8_t key[COMPILED_KEY];
+    compiled_key(key, hash, active_toolchain);
+    int64_t o = compiled_object(key, result);
+    if (o != INIT_E_NOBINARY)
+        return o;
+    int64_t r = build_on_miss(key);
+    return r < 0 ? r : compiled_object(key, result);
+}
+
 /* The listing into init's object, made at the first BINARIES with its READ
  * clone for the reply: the count of binaries, or SYS_E_FULL when they do not
  * fit, or the error. An entry that is not this version's is not listed. */
@@ -2660,12 +2885,18 @@ static int64_t list_binaries(struct kv* s, int64_t t, uint64_t* at) {
         if (c.key[0] != 'i') {
             break;
         }
-        int64_t size = entry_size(c.value, c.value_len);
-        if (c.key_len == BINARY_KEY && size > 0) {
+        int64_t               size = entry_size(c.value, c.value_len);
+        struct build_metadata meta;
+        int                   compiled =
+            c.key_len == COMPILED_KEY && !memcmp(c.key + BINARY_KEY, active_toolchain, 32)
+            && authenticated(c.key, c.value, c.value_len, &meta);
+        if (compiled)
+            size = meta.size;
+        if ((c.key_len == BINARY_KEY || compiled) && size > 0) {
             struct init_binary m = { .size = (uint64_t)size };
             memcpy(m.hash, c.key + 1, SHA256_SIZE);
             m.pins = pins_naming(m.hash);
-            m.cells = cells_running(m.hash);
+            m.cells = cells_running(compiled ? meta.binary : m.hash);
             if (*at + sizeof m + pin_count * sizeof(struct init_pin) > INIT_TRANSFER_SIZE) {
                 return SYS_E_FULL;
             }
@@ -3188,8 +3419,8 @@ static int64_t roots_request(void) {
 /* The reply to a request of the gateway's, with the listing's READ clone
  * on the first BINARIES that succeeds. A gateway that ended hears none. */
 static void reply(uint32_t kind, int64_t result, const uint8_t* hash) {
-    struct init_reply r;
-    memset(&r, 0, sizeof r);
+    struct init_start_error answer = { 0 };
+    struct init_reply       r = { 0 };
     r.kind = kind;
     r.result = result;
     if (hash != NULL) {
@@ -3200,7 +3431,12 @@ static void reply(uint32_t kind, int64_t result, const uint8_t* hash) {
     if (requests == 0) {
         return;
     }
-    if (cell_msg_send(requests, &r, sizeof r, carry ? &listing_clone : NULL, carry ? 1 : 0, 0) < 0)
+    answer.reply = r;
+    uint32_t n = kind == INIT_START && result < 0 ? diagnostic_size : 0;
+    memcpy(answer.diagnostic, build_failure.diagnostic, n);
+    if (cell_msg_send(
+            requests, &answer, sizeof r + n, carry ? &listing_clone : NULL, carry ? 1 : 0, 0)
+        < 0)
     {
         SAY("init: a reply to the gateway dropped\n");
     } else if (carry) {
@@ -3813,7 +4049,9 @@ static int64_t start_prepare(const struct init_request* q) {
     if (!cell_room()) {
         return SYS_E_FULL; /* INIT_CELLS_MAX cells of init's run: no record for one more */
     }
-    return object_for(q->hash);
+    int64_t             o = object_for(q->hash);
+    struct build_result result;
+    return o == INIT_E_NOBINARY ? resolve_code(q->hash, &result) : o;
 }
 
 /* START: a cell from the cached binary hash, wired as at boot. The result,
@@ -3929,6 +4167,7 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
     int     later = 0;
     held = q.kind == INIT_START || q.kind == INIT_PIN ? q.hash : NULL; /* a PUSH sets its own */
     collected_held = 0;
+    diagnostic_size = 0;
     switch (request_fields(&q) ? q.kind : 0) {
         case INIT_START: result = start_request(&q, &later); break;
         case INIT_STOP:
@@ -3990,6 +4229,86 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
     if (!later) {
         reply(q.kind, result, q.kind == INIT_PUSH || q.kind == INIT_STAGE ? hash : NULL);
     }
+    return 1;
+}
+
+static int64_t publish_target(const struct sys_program_key* key) {
+    struct build_result result;
+    int64_t             o = resolve_code(key->code, &result);
+    if (o < 0)
+        return o;
+    struct object* obj = &objects[o];
+    if (obj->size < sizeof(struct sys_program))
+        return SYS_E_INVALID;
+    struct sys_program trailer;
+    memcpy(&trailer, obj->bytes + obj->size - sizeof trailer, sizeof trailer);
+    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(&trailer.key, key, sizeof *key))
+        return SYS_E_INVALID;
+    int64_t writer = cell_mem_create((obj->size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    if (writer < 0)
+        return writer;
+    void*   bytes = cell_mem_map(writer, NULL);
+    int64_t frozen = SYS_E_FULL;
+    if (bytes) {
+        memcpy(bytes, obj->bytes, obj->size);
+        frozen = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    }
+    drop(writer);
+    if (frozen < 0)
+        return frozen;
+    struct sys_program_identity identity = { .key = *key };
+    memcpy(identity.binary, obj->hash, 32);
+    uint64_t size = obj->size;
+    int64_t  assets = binary_assets(frozen, size, 0);
+    int64_t  slot =
+        assets < 0
+            ? assets
+            : hcall(
+                  SYS_OP_PROGRAM_PUBLISH,
+                  (uint64_t)system_,
+                  (uint64_t)frozen,
+                  size,
+                  (uintptr_t)&identity,
+                  (uint64_t)assets,
+                  0);
+    if (assets > 0)
+        drop(assets);
+    drop(frozen);
+    if (slot < 0)
+        return slot;
+    if ((uint64_t)slot >= SYS_PROGRAMS_MAX)
+        fail("supervisor returned an invalid program index");
+    if (!catalog_names(key->code)) {
+        if (published_count == SYS_PROGRAMS_MAX)
+            fail("more published identities than catalog slots");
+        memcpy(published[published_count++], key->code, 32);
+    }
+    return 0;
+}
+
+static int target_request(const struct sys_event* e, uint32_t index, int available) {
+    struct sys_boot_message m;
+    if (e->endpoint != (uint64_t)boot_cap || e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m)
+        return 0;
+    memcpy(&m, e->payload, sizeof m);
+    if (m.kind != SYS_BOOT_PROGRAM_REQUEST)
+        return 0;
+    if (e->ncaps != 1)
+        fail("invalid program lookup from supervisor");
+    int64_t reply = (int64_t)e->caps[0];
+    cell_event_remove(index);
+    struct sys_program_key key;
+    memcpy(&key, m.path, sizeof key);
+    int64_t r = SYS_E_BUSY;
+    if (available) {
+        held = key.code;
+        r = publish_target(&key);
+        held = NULL;
+    }
+    int64_t sent = cell_msg_send(reply, &r, sizeof r, NULL, 0, SYS_MSG_NOW);
+    if (sent < 0 && sent != SYS_E_CLOSED)
+        fail("program publication status");
+    drop(reply);
     return 1;
 }
 
@@ -4087,7 +4406,7 @@ void cell_main(const struct sys_boot_info* boot) {
         if (e) {
             if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
                 request(e, 0, 1); /* release the request before a start waits for source */
-            } else {
+            } else if (!target_request(e, 0, 1)) {
                 lifecycle(e);
                 cell_event_done();
             }
