@@ -5,8 +5,8 @@ index. Linked instances exchange graph changes. On a trusted Mac,
 `garden src build` asks the cell to emit C and the host SDK to build it.
 Home can also export a revision to the Mac SDK and push the binary to
 init, which starts it by byte hash. Boot slots and fallback are in use.
-Building on an init cache miss, replacing a running app by label and
-booting a G root function remain open. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
+A start by code hash uses init's verified build cache and builds on a miss.
+Label replacement and booting a G root function remain open. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -131,7 +131,7 @@ flowchart TB
   named `prelude`. A type's
   variant constructors are names of its namespace, as they are
   top-level names today. An entry of the kind `binary` is not a
-  definition: a file `<name>.binary` in a namespace's directory holds
+  definition: a file `<name>.binary.g` in a namespace's directory holds
   the content hash of a program that is not written in the language
   (section 8).
 - **A file's order is the namespace's.** A namespace is a list of
@@ -578,19 +578,24 @@ flowchart LR
   definitions too. A Garden upgraded to bound definitions therefore
   agrees with an older Garden on the exact commit for that history.
 - **Anything else becomes a session** holding the merged namespace, with
-  each conflict listed as a name and its three text hashes: base, ours,
-  theirs (docs/store.md, "A conflict entry"). A conflicted name holds
-  ours, its text or its absence, ours being the side the session's work
-  is on: the ref's head for `merge`, the session's own new commit for a
-  `commit` that found its ref moved. The session's base is the ref's
-  head and its other the commit merged in. A person or a model
+  each conflict listed with its name and the hashes from the base and both
+  heads (docs/store.md, "A conflict entry"). When both sides changed a
+  name, or one changed it and the other deleted it, the session keeps our
+  side's value or deletion. A rebound definition reads as it does in the
+  merged tree. For `merge` our side is the ref's head. For a `commit`
+  that found its ref moved, it is the session's own new commit. The
+  session's base is the ref's head and its other the commit merged in.
+  A person or a model
   resolves each conflict by a write that names it, a `put` or a `delete`
   of the name (a delete of a definition, or of a namespace whose comment
   conflicted, that the session no longer holds keeps it deleted), a
   `move` from it, a `replace` of its namespace or an `import`; a delete
   or a replace of a namespace names its comment and the definitions in
   it, not the namespaces under it. It commits with both parents once
-  none is left, and that commit may keep the base's root whole. There are no conflict markers
+  none is left, and that commit may keep the base's root whole. A merge
+  between a C rebuild and a G port records the executable digest from the C side and the definition's
+  text hash from the G side. Import the chosen mirror or delete the conflicted
+  name in the session to resolve it. There are no conflict markers
   and no merging inside a definition.
 - **When the replicator fills the store** the source cell hears the
   notice, a message on its sync endpoint once the runtime has applied a
@@ -931,7 +936,13 @@ sequenceDiagram
 - **C programs are leaves.** `make` writes an entry of kind
   `binary` per C program into `src/c/`, which git ignores, since the
   bytes depend on the machine that built them:
-  `src/c/compositor.binary` holds the binary's content hash. A root names
+  `src/c/compositor.binary.g` holds the binary's content hash. A one-app
+  C build refreshes its own leaf. A C basename must be a G namespace
+  component and be unique across `apps/` and `tests/`. On a
+  case-insensitive volume the publisher can restore the spelling of a
+  miscapitalized suffix when its bytes already match the expected digest.
+  Other contents at a conflicting suffix are refused before publication.
+  A root names
   `c.compositor` as it names a function, and the entry becomes a
   function when the program is ported.
 
@@ -983,7 +994,7 @@ sequenceDiagram
   programs it starts; what is not reached is deleted and the store
   compacted (`kv_compact`). Init collects when asked and when a write
   finds the store at its cap; the hashes the boot space's slots name
-  are roots too. The cap, 64 MiB, well
+  are roots too. On a boot without a trusted compiler grant, collection refuses before deleting anything if it encounters compiled rows whose edges it cannot authenticate. The cap, 64 MiB, well
   under the store's 512 MiB since a store is mapped whole, bounds every
   write init makes, a pin as much as a push: a store that fills to its
   last block cannot be compacted again.
@@ -1059,8 +1070,8 @@ sequenceDiagram
 
 On a trusted Mac boot, `garden src build <program> [<where>]` builds from
 the instance's graph and prints a local binary path named by SHA-256.
-The default revision is `main`. The init-driven cache and start in the
-diagram below are the remaining G2 design. [Explicit build and wire format](source-build.md)
+The default revision is `main`. A hash-only start looks in init's authenticated
+cache, then asks Source to find and build the checked program. [Explicit build and wire format](source-build.md)
 
 ```mermaid
 sequenceDiagram
@@ -1306,17 +1317,19 @@ flowchart LR
   A caller identifies the program by code hash. After resolving it to a
   trusted binary, the supervisor checks its boot type and namespace
   declaration before transferring the endpoint. A8g resolves the hash in
-  a private table. Only the boot operator can populate it, using
-  `run.sh prog=<binary>` to vouch for the compiler output. In G2, init
-  will look up the pair (code hash, toolchain ID), ask the source cell
-  to build on a miss, and supply the trusted binary to the same
-  admission checks during the run.
+  a private catalog. The boot operator can pre-enroll a binary with
+  `run.sh prog=<binary>`. For a runtime miss the supervisor asks init.
+  Init verifies the (code hash, toolchain ID) binding or builds it, then
+  publishes frozen executable and resource Memory. The supervisor checks
+  the program identity, expected boot type and binary hash before publication.
 
   ```mermaid
   flowchart LR
     F["G target"] --> B["Separately built binary and interface"]
     F --> P["Caller embeds code hash"]
-    B --> C["sv's A8g boot catalog"]
+    B --> C["Supervisor program catalog"]
+    P --> I["Init resolves P at the active toolchain"]
+    I -->|Verified publication| C
     P --> S["SPAWN_PROG resolves the code hash"]
     C --> S
     S --> V["Check the selected binary's boot type, endpoint rights and namespace names"]

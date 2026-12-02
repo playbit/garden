@@ -326,6 +326,57 @@ static uint32_t every_definition(struct checker* ck, uint32_t* defs) {
     return errors != 0 ? errors : check(ck);
 }
 
+/* During identity lookup diagnostics from an unrelated live edit do not
+ * belong to the selected program. Its final build reports its own errors. */
+static void skip_candidate_error(void* arg, const char* bytes, uint32_t len) {
+    (void)arg;
+    (void)bytes;
+    (void)len;
+}
+
+int run_find_program(
+    struct checker* ck,
+    char*           after,
+    const uint8_t   want[32],
+    char            name[DEF_STR_MAX],
+    int (*expired)(void)) {
+    if (expired())
+        return 0;
+    struct out  quiet = { skip_candidate_error, NULL };
+    struct out* err = ck->u->err;
+    ck->u->err = &quiet;
+    uint32_t defs = 0;
+    int      whole = every_definition(ck, &defs) == 0;
+    if (whole)
+        check_structural(ck);
+    int found = 0;
+    for (uint32_t d = 1; d < ck->def_count && !expired(); d++) {
+        const struct node* f = &ck->u->nodes[ck->defs[d].node];
+        if (ck->defs[d].kind != D_FN || f->a || f->b || !f->c)
+            continue;
+        if (!whole) {
+            /* A session can contain an unfinished sibling. Use the same
+             * reachable check as hashing one definition by name. */
+            if (check_begin(ck, ck->u))
+                break;
+            program_add(ck, d);
+            if (program_reach(ck) || check(ck))
+                continue;
+            check_structural(ck);
+        }
+        uint8_t digest[32];
+        if (hash_code((struct hasher*)(void*)after, ck, d, digest) == HASH_OK
+            && !memcmp(want, digest, 32))
+        {
+            def_str(ck, d, name);
+            found = 1;
+            break;
+        }
+    }
+    ck->u->err = err;
+    return found;
+}
+
 /* The tree's check, lang check dir: what docs/source.md 6 asks of a
  * namespace before a commit of it may advance a ref. Three steps, each
  * run only when the one before is clean:

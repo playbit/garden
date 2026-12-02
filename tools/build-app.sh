@@ -15,7 +15,8 @@
 #
 # It runs what the whole build runs for that binary: for a program the app
 # language's compiler, then the C compiler, the link with the cell runtime
-# and llvm-objcopy; and prints the binary's path. With what, it reads from
+# and llvm-objcopy. A repository C build refreshes its binary leaf. The
+# script prints the binary's path. With what, it reads from
 # _build/app.env, which make writes (Makefile, "the record"): no flag is
 # written here. It builds nothing else, not the compiler, not the runtime,
 # not sv, and refuses when one of them is missing, or when the Makefile, a
@@ -230,7 +231,11 @@ fi
 if [ -n "$sdk" ]; then record=app.env; fi
 "$APP_BACKEND" --direct "$record" "$source" "$tmp"
 mkdir -p "${binary%/*}"
-mv -f "$tmp/app.bin" "$binary"
+if [ -z "$program" ]; then
+  python3 tools/c-entries.py --one "$b/c-entries.ok" "$tmp/app.bin" "$binary"
+else
+  mv -f "$tmp/app.bin" "$binary"
+fi
 # The whole build made this binary from an executable it keeps, and takes
 # a binary newer than that for done. This binary is newer and may be of a
 # source that is put back later with the C it gives unchanged, which make

@@ -107,6 +107,8 @@ void tree_finish(struct unit* u) {
         kept[u->files[f].ns] = 1;
     }
     for (uint32_t n = u->ns_count; n-- > NS_ROOT + 1;) {
+        if (u->nss[n].is_binary)
+            kept[n] = 1;
         if (kept[n]) {
             kept[u->nss[n].parent] = 1;
         }
@@ -135,6 +137,10 @@ uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const
         return 0;
     }
     uint32_t child = ns_child(u, ns, s, len);
+    if (u->nss[ns].is_binary || (child && u->nss[child].is_binary)) {
+        out_printf(u->err, "lang: %s collides with a binary leaf\n", path);
+        return 0;
+    }
     if (child != 0) {
         return child;
     }
@@ -164,6 +170,34 @@ uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const
     }
     u->ns_count++;
     return child;
+}
+
+int tree_binary(
+    struct unit* u,
+    uint32_t     parent,
+    const char*  name,
+    uint32_t     len,
+    const char*  bytes,
+    uint32_t     size,
+    const char*  path) {
+    if (ns_child(u, parent, name, len) || size != 65 || bytes[64] != '\n') {
+        out_printf(u->err, "lang: %s: duplicate name or invalid binary digest\n", path);
+        return 0;
+    }
+    uint32_t n = tree_ns(u, parent, name, len, path);
+    if (!n)
+        return 0;
+    for (uint32_t i = 0; i < 64; i++) {
+        char c = bytes[i];
+        int  v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (v < 0) {
+            out_printf(u->err, "lang: %s: expected lowercase SHA-256\n", path);
+            return 0;
+        }
+        u->nss[n].digest[i / 2] |= (uint8_t)(v << (i % 2 ? 0 : 4));
+    }
+    u->nss[n].is_binary = 1;
+    return 1;
 }
 
 char* tree_room(struct unit* u, uint32_t* room) {

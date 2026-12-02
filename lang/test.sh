@@ -564,7 +564,7 @@ full_tree() {
   # What find could not read is not in the list, and the text that has it
   # is refused: find's own status ends nothing.
   list="$back/files"
-  (cd "$1" && find -L . -name '.?*' -prune -o -name '*.g' -print) > "$list" || true
+  (cd "$1" && find -L . -name '.?*' -prune -o -name '*.g' ! -name '*.binary.g' -print) > "$list" || true
   files_of "$name" full "$1" "$copy" "$list" "the tree is not rendered in full" &&
     files_of "$name" full "$copy" "$back/full" "$list" "the tree in its full form does not read back" &&
     alike "$name" "$1" "$copy" "$back/full" full "does not read back as itself" &&

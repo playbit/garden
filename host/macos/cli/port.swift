@@ -357,7 +357,7 @@ func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
 
 // The reply to a request: its DONE, with any EXITED on the way handled; nil
 // when none comes in time.
-func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int) throws -> Int64? {
+func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, diagnostic: (([UInt8]) -> Void)? = nil) throws -> Int64? {
     let deadline = portNow() + UInt64(timeoutMs + othersMs) * 1_000_000
     while true {
         let now = portNow()
@@ -371,6 +371,7 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int) throw
                 throw Failure("a DONE for another request", lost: true)
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
+        case AGENT_SOURCE_ERR where diagnostic != nil: diagnostic?(r.payload)
         case AGENT_ERROR: throw refused(c, r.payload)
         default: throw Failure("a reply that is not DONE: type \(r.type)", lost: true)
         }
@@ -637,7 +638,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     // The kernel's words are run.sh's, which says what each is for.
     let cmdline = "console=hvc0 share=garden driver_async_probe=virtio-pci" + options + (binaries.isEmpty ? "" : " --" + binaries)
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
-    argv += harnessEnv() + compilerEnv
+    argv += (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv() + compilerEnv
     if spec.background { argv.append("-g") }
     argv += ["-a", bundle, "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
              "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
@@ -1389,12 +1390,19 @@ func start(_ c: Connection, hash: String, label: String, client: Bool, discard: 
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_START, payload)
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
-    guard let result = try recvDone(c, timeoutMs: 120000) else { throw Failure("no DONE for the start within 120 s", lost: true) }
+    var reason = ""
+    guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 210000, diagnostic: {
+        reason = String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }) else { throw Failure("no DONE for the start within 210 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
+    case ..<0 where !reason.isEmpty: throw Failure("\(hash): \(reason)")
+    case -36: throw Failure("\(hash): compiler unavailable on this boot")
+    case -37: throw Failure("\(hash): checked build failed verification")
+    case INIT_E_TOOBIG: throw Failure("\(hash): compiled cache entry exceeds 1 MiB")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
-    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot or requested clipboard port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
-    case KV_E_CORRUPT: throw Failure("the binary cache's entry for \(hash) is not that binary, and was deleted: garden push it again")
+    case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot or requested clipboard port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
+    case KV_E_CORRUPT: throw Failure("corrupt cache entry for \(hash) deleted; retry the code start or push the binary again")
     case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
     case -35: throw Failure("the start was refused: required executable resources could not be verified")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with a flag at byte 4 this sv does not know, is -1)")
@@ -1436,6 +1444,7 @@ func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
     if result == SYS_E_INVALID {
         throw Failure("the collection was refused (-1), and nothing was deleted: a slot of the boot space holds a root this init cannot read, another version's or one whose line has a word it does not know, and it cannot tell which binaries that root names")
     }
+    if result == -36 { throw Failure("collection needs the trusted compiler grant to authenticate cached dependencies") }
     if result < 0 { throw Failure("the collection was refused: \(result)") }
     return (result, (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }

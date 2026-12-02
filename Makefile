@@ -330,13 +330,19 @@ $(CELL_LIB_OBJS): $(B)/obj/cell-lib/%.o: lib/%.c Makefile
 # C cells and tests keep their source path under _build. Every G namespace
 # that defines main builds its own .g.bin alongside the rest of the image.
 C_APPS := $(patsubst %.c,%,$(sort $(wildcard apps/*.c tests/*.c)))
+# The visible C leaves follow this build's target, including when switching
+# back to already-built binaries. Keep the stamp stable on an unchanged build.
+.PHONY: check-c-entries
+$(B)/c-entries.ok: $(C_APPS:%=$(B)/%.bin) tools/c-entries.py check-c-entries
+	@python3 tools/c-entries.py $@ $(filter %.bin,$^)
+
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
-SRC_TREE := $(shell find -L src -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
+SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
 ifneq ($(filter build test quic-vectors release-sdk $(B)/initramfs.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
-$(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE)
+$(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 	@tools/build-app.sh --list _build/lang src > $@.list
 	@awk '{ sub(/\.bin$$/, "", $$2); print "SRC_G_APPS += " $$2; print "$(B)/obj/" $$2 ".c.stamp: private G_MAIN := " $$1 }' $@.list > $@.tmp
 	@mv $@.tmp $@
@@ -427,7 +433,7 @@ $(G_APPS:%=$(B)/obj/%.c): %: %.stamp ;
 # docs/source.md 4 asks of the commit a ref points at, and until the graph
 # holds the source, src/ is that commit. After the binaries among build's
 # prerequisites: a program that does not check is said by its own build.
-$(B)/src.ok: $(SRC_TREE) $(APP_LANG) | $(B)/lang.ok $(FORMAT_G)
+$(B)/src.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) | $(B)/lang.ok $(FORMAT_G)
 	@echo "lang check $(APP_SRC)"
 	@$(APP_LANG) check $(APP_SRC)
 	@touch $@
@@ -435,7 +441,7 @@ $(B)/src.ok: $(SRC_TREE) $(APP_LANG) | $(B)/lang.ok $(FORMAT_G)
 # Acceptance 1 of docs/source.md 12, the mirror's round trip (lang/roundtrip.sh):
 # src/ imported into an empty graph, exported byte for byte, and the export
 # imported into a second empty graph for the same root.
-$(B)/roundtrip.ok: $(SRC_TREE) $(APP_LANG) lang/roundtrip.sh | $(B)/lang.ok $(FORMAT_G)
+$(B)/roundtrip.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) lang/roundtrip.sh | $(B)/lang.ok $(FORMAT_G)
 	@echo "test the graph's round trip of $(APP_SRC)"
 	@lang/roundtrip.sh $(APP_SRC)
 	@touch $@
@@ -553,7 +559,7 @@ SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
 # guest compiler whether its address is declared with only the seam in
 # scope. And no core file reads sv/linux.h, whose calls are inline and
 # leave no symbol to ask about.
-SV_CORE := sv/cap.c sv/cell.c
+SV_CORE := sv/cap.c sv/cell.c lib/sha256.c
 SV_SEAM := sv/host.h sv/sv.h sv/vm.h sv/space.h sv/store.h sv/display.h sv/input.h \
     sv/inspect.h sv/port.h sv/udp.h sv/clipboard.h sv/time.h sv/print.h sv/mem.h sv/room.h
 SV_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(SV_CORE))

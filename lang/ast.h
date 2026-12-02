@@ -141,10 +141,11 @@ struct node {
 /* A namespace: a file of the tree, a directory of it or both. The root's
  * name is empty. */
 struct ns {
-    uint32_t parent; /* 0 for the root */
-    uint32_t name;   /* its last word, an offset into unit.paths, NUL-terminated */
-    uint32_t depth;  /* 0 for the root */
-    uint8_t  dir;    /* it has a directory, where the namespaces under it are */
+    uint8_t  is_binary, digest[32]; /* a content-addressed C leaf */
+    uint32_t parent;                /* 0 for the root */
+    uint32_t name;                  /* its last word, an offset into unit.paths, NUL-terminated */
+    uint32_t depth;                 /* 0 for the root */
+    uint8_t  dir;                   /* it has a directory, where the namespaces under it are */
 };
 
 /* One file of the unit: the definitions of one namespace, any number of
@@ -327,6 +328,14 @@ void tree_finish(struct unit* u);
 /* The child of namespace ns named by the len bytes at s, made when ns has
  * none of the name. 0, said with path as what is at fault, when the name
  * is no namespace's or a limit is met. */
+int tree_binary(
+    struct unit* u,
+    uint32_t     parent,
+    const char*  name,
+    uint32_t     len,
+    const char*  bytes,
+    uint32_t     size,
+    const char*  path);
 uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path);
 /* Where the next file's bytes go, and in room how many fit; one byte more
  * may be written there, which is how a reader sees that a file is too

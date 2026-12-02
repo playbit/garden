@@ -52,7 +52,8 @@ struct sv_slot* sv_chunks[SV_CHUNKS_MAX];
 uint32_t        sv_cell_count;
 struct cell*    sv_display_holder;
 struct cell*    sv_input_holder;
-struct cell*    sv_init_cell;               /* first=<cell> or a root's; NULL for the bare form */
+struct cell*    sv_init_cell; /* first=<cell> or a root's; NULL for the bare form */
+static bool     build_granted;
 static uint32_t init_endpoint = UINT32_MAX; /* init's boot endpoint: EXITED goes here */
 static int      is_init;                    /* PID 1 of the Garden image */
 uint64_t        sv_start_ns;
@@ -658,8 +659,10 @@ static void give_init(
         m.kind = SYS_BOOT_CLIPBOARD;
         sv_send(b1, &m, (uint32_t)clipboard, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
     }
-    if (build)
+    if (build) {
+        build_granted = true;
         give_port(PORT_BUILD, SYS_BOOT_BUILD);
+    }
     if (agent) {
         give_port(PORT_AGENT, SYS_BOOT_AGENT);
     }
@@ -1919,6 +1922,29 @@ static void exits_report(void) {
  * is closed for receivers, which is for good (sv/cap.h, discarded). */
 static int init_hears(void) {
     return !object_at(init_endpoint)->discarded;
+}
+
+/* Each miss has its own reply, charged to the asking cell. Reserve one
+ * boot queue slot for lifecycle traffic. No caller-supplied capability
+ * enters init's table. */
+int64_t sv_request_program(struct cell* c, const struct sys_program_key* key) {
+    if (!build_granted || !sv_init_cell || !init_hears() || c == sv_init_cell)
+        return SYS_E_INVALID;
+    if (object_queue(init_endpoint)->count >= SYS_CHANNEL_DEPTH - 1)
+        return SYS_E_BUSY;
+    if (objects_room(cell_share(c)) < 2 || cell_cap_reserve(c, 1) < 0)
+        return SYS_E_FULL;
+    uint32_t rx, tx;
+    object_create_channel(1, c->charged, cell_share(c), &rx, &tx);
+    int64_t handle = cell_cap_give(c, rx, SYS_RIGHT_RECV);
+    if (handle < 0)
+        sv_die("reserved program lookup capability");
+    struct sys_boot_message m = { .kind = SYS_BOOT_PROGRAM_REQUEST };
+    memcpy(m.path, key, sizeof *key);
+    struct msg_cap reply = { .object = tx, .rights = SYS_RIGHT_SEND };
+    sv_send_caps(init_endpoint, &m, &reply, 1);
+    cell_deliver(sv_init_cell);
+    return handle;
 }
 
 /* c's EXITED into init's boot queue, from what the slot keeps of its cell

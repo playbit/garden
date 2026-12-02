@@ -461,7 +461,7 @@ final class AgentPort {
         switch type {
         case AGENT_THREADS...AGENT_THREAD_SET: return (threadSeconds * s, 0)
         case AGENT_SOURCE: return (sourceSeconds * s, sourceSeconds * s)
-        case AGENT_START: return (110 * s, 0) // nine 10 s guest lookups; the CLI allows 120 s
+        case AGENT_START: return (200 * s, 0) // build and up to nine resource lookups
         case AGENT_ACTIVATE: return (activateSeconds * s, 0)
         case AGENT_PING: return (pingSeconds * s, 0)
         default: return (otherSeconds * s, otherSeconds * s)

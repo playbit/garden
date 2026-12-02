@@ -53,6 +53,7 @@ struct graph_entry {
 };
 
 struct graph_ns {
+    uint8_t  is_binary, digest[32];
     uint32_t parent; /* 0 for the root, which is 1 */
     uint32_t name;   /* in the pool */
     uint8_t  name_len;

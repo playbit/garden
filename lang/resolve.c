@@ -895,8 +895,11 @@ static void walk(struct resolver* rs, uint32_t n) {
             if (t != 0) {
                 reach(rs, t);
             }
-            if (rs->ck->executable && s && sys_at(s)->special == SB_PROG)
-                break; /* already resolved, but its implementation runs in another cell */
+            if (rs->ck->executable && s && sys_at(s)->special == SB_PROG) {
+                /* Keep the checked direct edge. The target body belongs to its own binary. */
+                prog_named(rs, e->b);
+                break;
+            }
             if (types != 0) {
                 a = type_run(rs, a, types == 2);
             }

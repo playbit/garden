@@ -943,9 +943,18 @@
  * Its single allocation is charged to the catalog owner for the boot.
  * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
  * SPAWN_PROG returns for this entry until a successful bind. */
-#define SYS_OP_PROGRAM_ASSETS  38
-#define SYS_BOOT_PROGRAMS_MAX  8
-#define SYS_BOOT_PROGRAM_SHIFT 8 /* WORDS flags, one bit per catalog image needing slots */
+#define SYS_OP_PROGRAM_ASSETS 38
+/* RESOLVE(a=key IPA) returns zero for a resident matching target, otherwise
+ * a private reply endpoint. Its single int64 is zero on publication.
+ * PUBLISH(a=init System WRITE, b=frozen image, c=byte size, d=identity IPA,
+ * e=frozen verified assets or zero) returns the immutable catalog index. */
+#define SYS_OP_PROGRAM_RESOLVE   40
+#define SYS_OP_PROGRAM_PUBLISH   41
+#define SYS_PROGRAM_SIZE_MAX     0x100000u /* runtime publications fit one init cache entry */
+#define SYS_BOOT_PROGRAM_REQUEST 25        /* path: sys_program_key; one SEND-only reply */
+#define SYS_PROGRAMS_MAX         32        /* resource admission uses a 32-bit catalog mask */
+#define SYS_BOOT_PROGRAMS_MAX    8
+#define SYS_BOOT_PROGRAM_SHIFT   8 /* WORDS flags, one bit per catalog image needing slots */
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
@@ -1298,6 +1307,10 @@ _Static_assert(
 
 struct sys_program_key {
     uint8_t code[32], boot[32]; /* semantic code hash and structural boot type hash */
+};
+struct sys_program_identity {
+    struct sys_program_key key;
+    uint8_t                binary[32];
 };
 struct sys_program { /* compiler-built binary trailer */
     char                   magic[8];
