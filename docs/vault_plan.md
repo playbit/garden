@@ -21,6 +21,18 @@ flowchart LR
 `sv`, init, the kernel and the host stay in the trust set. Step 3 changes
 cell authority. Flag it for review.
 
+## Owed by what is built
+
+The AP client claims a sign-in's key slot when it hears of the attempt,
+which is after the key's deposit. A read of the vault between the two, at
+a tool's profile record or a new Home's start, forgets that key. The
+attempt then finds none, and a right key is refused once. Nothing is
+stored and the next attempt works. This is debt. The cure is one more
+word to the AP client before the deposit, naming the slot, from Home on
+its account Channel and from a tool on the profile socket, so that the
+claim comes first.
+[Claims](vault.md#the-account-key-and-the-garden-ap-client)
+
 ## Keys to come
 
 - **Password.** Optional. Argon2id stretches it with a salt and
