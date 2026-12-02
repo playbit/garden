@@ -69,12 +69,30 @@ and an already-running Garden into the same Add confirmation. Check Cancel,
 sign-in/resume and successful launch with an actual link delivered to a
 friend. The raw hash remains usable from the clipboard.
 
-Later milestones cover per-store subscriptions, live records and snapshot
-catch-up through KV merge. Exercise subscription during a write, duplicates,
-gaps and concurrent offline edits, then compare final roots on reconnect.
 Published symbols, boot by a system root and range-readable blobs have their
 own acceptance criteria.
 [Source milestones](source_plan.md#sharing-and-boot-from-a-source-root) · [Blobs](blobs.md)
+
+## Acceptance for one account store
+
+These are proposed milestone 13 checks for the [account sync protocol](sharing.md#account-sync-for-one-selected-store).
+Start with the [owner binding fixture](kvr.md#one-selected-replica), then
+use three fresh disks. Sign A and B into one disposable account and C into
+another. Record committed roots and envelope counts per destination. Use
+synthetic items and inspect their cleartext only at the calling endpoint.
+
+| Case | Exercise | Pass condition |
+| --- | --- | --- |
+| A and B select the same logical store | Start B with an empty account tree. On A mark a data item and a signing key. Commit another item during the first pull. | B reads both data items and signs a challenge verifiable with the original public key. Both committed roots agree. A repeated pull applies zero leaves. The relay sees directed envelopes and the replicator handles opaque row keys and ciphertext. |
+| Another account | Give C the topic ID so it can join the room. Have it request A's store and send a frame claiming A's account. Separately give C a saved ciphertext row. | A and B send C no inventory, hints or rows and accept no change from C. C cannot open the supplied row. |
+| Local-only item and unselected tree | Put an unmarked item on A. Put a sentinel in another root-0 tree present on both disks. Try opening that tree over the selected session. | The item works only on A. Neither it nor its name enters the selected inventory. The other store gets no hint or successful open, and B's sentinel tree keeps its original root. The vault refuses an account mark while signed out or in the account compartment. |
+| Disconnect and rejoin | Cut the connection mid-pull after one owner ACK and with a hint in flight. Edit different rows and the same row on A and B offline. Delete an existing marked row on one side. Restart the relay and rejoin without further writes. | Fresh membership starts both pulls. Disjoint edits survive, the conflicted row has the same clock/hash winner, and the tombstone survives. Repeated delivery changes no value. Both roots agree, including with a busy live owner. |
+| Sign-out | With a batch pending, sign A out offline. Reboot A, try a late batch or retry, then sign into C's account. Finally sign A back into the original account. | Before re-enrollment A has no old replica and cannot open a saved row. Its local-only item survives. B can still read and use every previously synced item with its original clocks and root. No tombstone was sent. The replacement account receives no old row. Re-enrollment fetches a fresh replica from B. |
+
+Vault step 5 also checks that a client cannot derive the tier key and that
+the production authority retains only a public verifier as key material.
+[Authority gate](sharing.md#sign-out-and-the-authority-gate) ·
+[Vault acceptance](vault_plan.md#5-add-the-account-tier-and-sync)
 
 ## The quic cell and the G replacement
 

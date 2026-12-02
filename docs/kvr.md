@@ -333,6 +333,54 @@ present only on one side, raw-space leases, pushed deltas, journaled
 pulls and multi-peer scheduling remain open. If a link drops with an
 unsent hint, the peer can wait until the next change.
 
+### One selected replica
+
+The proposed [same-account protocol](sharing.md#account-sync-for-one-selected-store)
+binds a conversation to one local grant. The owner supplies a committed,
+cell-created `PRIVATE` child containing only the selected KVT at root 0.
+This gives the owner a whole replica it can retire. The existing general
+scan skips it and `sv` refuses id-only opens of private spaces. The owner
+retains WRITE and grants READ with DUPLICATE for the replicator to clone
+its watch and session handles. No directory scan, `SYS_SPACE_SYNCED` flag
+or private-space exception is needed. [Space rights](../cell/sys.h) ·
+[Local retirement contract](store.md#object-0-the-records)
+
+Bind the local account generation, logical store ID, snapshot grant and
+owner apply Channel together. In this mode route outgoing hints and both
+sides of `OPEN` through that binding. Answer an unselected `OPEN` with
+`NONE` before looking up a space. Neither a wire ID nor a matching tree
+fingerprint grants access. Each owner initializes even an empty replica
+with `kvt_init` at root 0, `KVT_BRANCH_FACTOR` and
+`cell_space_tree_key(logicalID, …)`. That gives the two trees the same hash
+key and each disk its own replica ID. A tree with incompatible metadata
+refuses the session. The local space ID never needs to cross the link.
+
+Use the existing block-0 revision watch, consistent session snapshots,
+KVTS server and collect-mode puller on clones of the grant. Give this
+selection its own batch Memory object, visible only to its live owner and
+the replicator. Keep one batch outstanding on the bound Channel.
+Today's runtime calls `cell_store()` and commits the default store handle.
+For this caller it must validate the leaves, recheck each winner against
+the current tree, and commit the **bound** store handle. Defer a busy batch
+until the writer yields. A negative ACK or owner exit leaves catch-up
+pending. Drop the binding when the owner exits and resume after a new
+grant. The direct writer already handles unheld stores on the explicit
+link in one transaction. The account path has only a READ grant and waits
+for its owner. [Runtime apply](../cell/kv.c) · [KVR scheduling](../apps/replicator.c)
+
+**Smallest first change.** Exercise the owner binding locally with the
+existing `SYNC_HELLO`, `APPLY` and `ACK` batch format. Parameterize the
+runtime's apply and deferred retry by the selected open KV and its space
+handle. Give a test owner a populated default tree and a selected private
+child. Apply one fixture leaf while the child's writer is busy, then release
+the writer. Require a successful ACK naming the child's commit generation,
+the leaf in the child and the original root in the default tree. Closing
+the binding must invalidate a deferred retry before another store can bind.
+Then exercise one selected tree in both directions on the test link before
+wiring the AP adapter. Init will need to supply a local peer Channel to
+that adapter. Today `replicator=` binds the raw peer port and `sys.ap`
+serves the source owner. [Batch contract](../cell/sync.h) · [Boot wiring](../apps/init.c)
+
 ## 10) Decisions
 
 What else was considered is in parentheses.
