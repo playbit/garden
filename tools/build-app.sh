@@ -230,7 +230,11 @@ fi
 if [ -n "$sdk" ]; then record=app.env; fi
 "$APP_BACKEND" --direct "$record" "$source" "$tmp"
 mkdir -p "${binary%/*}"
-mv -f "$tmp/app.bin" "$binary"
+if [ -z "$program" ]; then
+  python3 tools/c-entries.py --one "$b/c-entries.ok" "$tmp/app.bin" "$binary"
+else
+  mv -f "$tmp/app.bin" "$binary"
+fi
 # The whole build made this binary from an executable it keeps, and takes
 # a binary newer than that for done. This binary is newer and may be of a
 # source that is put back later with the C it gives unchanged, which make
@@ -238,8 +242,5 @@ mv -f "$tmp/app.bin" "$binary"
 if [ -z "$sdk" ]; then
   elf=$b/elf_app/${binary#"$b"/}
   rm -f "${elf%.bin}.elf"
-  if [ -z "$program" ]; then
-    python3 tools/c-entries.py --one "$b/c-entries.ok" "$binary"
-  fi
 fi
 echo "$binary"

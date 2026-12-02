@@ -59,6 +59,28 @@ graph leaves.store commit w base >/dev/null
 status=0
 "$lang" graph "$OUT/leaves.store" hash main c.tool. >/dev/null 2>&1 || status=$?
 [ "$status" = 2 ] || fail "binary hash accepted an empty final name"
+
+# A second C source claiming the name cannot change an installed binary
+# or its mirror leaf, through either publisher entry point.
+publisher=$PWD/tools/c-entries.py
+mkdir -p "$OUT/publisher"
+(
+  cd "$OUT/publisher"
+  mkdir -p src apps tests
+  touch apps/tool.c
+  echo original > built
+  python3 "$publisher" --one stamp built apps/tool.bin
+  cp src/c/tool.binary.g saved
+  touch tests/tool.c
+  echo other > tests/tool.bin
+  cp tests/tool.bin built
+  if python3 "$publisher" --one stamp built apps/tool.bin 2>/dev/null ||
+     python3 "$publisher" stamp tests/tool.bin apps/tool.bin 2>/dev/null; then
+    fail "two C programs published the same name"
+  fi
+  [ "$(cat apps/tool.bin)" = original ] && cmp saved src/c/tool.binary.g ||
+    fail "refused C publisher changed the binary or its leaf"
+)
 graph leaves.store merge other main >/dev/null
 printf '%064d\n' 2 > "$leaf"
 graph leaves.store import w "$OUT/leaves" --source >/dev/null

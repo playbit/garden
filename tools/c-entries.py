@@ -7,24 +7,33 @@ import sys
 from tempfile import TemporaryDirectory
 
 single = sys.argv[1] == "--one"
-stamp = Path(sys.argv[2 if single else 1])
-binaries = sys.argv[3:] if single else sys.argv[2:]
+if single:
+    stamp, incoming, target = map(Path, sys.argv[2:])
+    binaries = [target]
+else:
+    stamp = Path(sys.argv[1])
+    binaries = list(map(Path, sys.argv[2:]))
 directory = Path("src/c")
 directory.mkdir(exist_ok=True)
 
-# Concurrent one-app builds rename their binaries before entering here. Read
-# the installed binary while holding the same lock as the whole-tree builder.
+# Check all names and read all candidates before changing any published
+# identity. The full mirror and one-app binary installations share this lock.
 directory_fd = os.open(directory, os.O_RDONLY)
 try:
     flock(directory_fd, LOCK_EX)
-    entries = set()
-    changed = False
-    for binary in map(Path, binaries):
+    entries = {}
+    for binary in binaries:
         leaf = directory / (binary.stem + ".binary.g")
-        if leaf in entries:
+        source = binary.with_suffix(".c").name
+        if leaf in entries or (single and all((Path(d) / source).is_file() for d in ("apps", "tests"))):
             sys.exit(f"two C programs name {leaf}")
-        entries.add(leaf)
-        content = sha256(binary.read_bytes()).hexdigest() + "\n"
+        candidate = incoming if single else binary
+        entries[leaf] = sha256(candidate.read_bytes()).hexdigest() + "\n"
+
+    if single:
+        incoming.replace(target)
+    changed = False
+    for leaf, content in entries.items():
         if leaf.exists() and leaf.read_text() == content:
             continue
         with TemporaryDirectory(dir=directory, prefix=".") as temp:
