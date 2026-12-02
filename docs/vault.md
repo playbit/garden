@@ -274,6 +274,12 @@ forgets every pair that `identity` does not name and no attempt has
 claimed. Cancel, a refused proof and an unreachable relay forget the
 attempt's pair, the account key first.
 
+A claim starts when the AP client hears of the attempt, at BEGIN or at
+the profile record. The key is in the vault from its deposit, a moment
+earlier. A read of the vault between the two forgets that key: the
+attempt finds none and is refused, and the next one works. Nothing is
+stored by such an attempt.
+
 ```mermaid
 sequenceDiagram
     participant Home

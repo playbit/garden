@@ -51,8 +51,11 @@ fn retire v ref std.vault.Link, slot byte = if slot != 0 && slot != active.slot 
 
 -- The key slots an attempt holds, the first at 0. The identity names
 -- neither pair while a sign-in runs, so reading the vault again would
--- forget them: it leaves a claimed slot's pair alone.
-global claimed arr 2 bool = arr 2 bool
+-- forget them: it leaves a claimed slot's pair alone. A claim starts when
+-- this cell hears of the attempt, which is after the key's deposit. A
+-- read of the vault between the two still forgets that key. The attempt
+-- then finds none and is refused, and the next one works.
+global claimed arr std.account.KEYSLOTS bool = arr std.account.KEYSLOTS bool
 
 -- Claims a slot for an attempt. Not one that an attempt holds or the
 -- identity names.

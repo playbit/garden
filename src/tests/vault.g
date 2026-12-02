@@ -211,11 +211,6 @@ fn channels secret str = {
   let portout, fromport = channel arr byte 4
   let opening, waiting = channel bool
   sys.vault.state = sys.vault.Waiting
-  var none = buffer 8 byte
-  push none sys.vault.PORT_DEVICE
-  for b in "tag0" { push none b }
-  assert sys.vault.hostrecord none[0..none.len] == vault.Locked && sys.vault.state == sys.vault.Shut
-  sys.vault.state = sys.vault.Waiting
   sys.vault.gate = Some opening
   let tovault, requests = channel arr byte 2
   let replies, fromvault = channel arr byte 2
@@ -286,6 +281,39 @@ fn channels secret str = {
   assert ported && vault.forget link "port" == vault.Ok
 }
 
+-- A device record with no secret, as a runner that has none writes it:
+-- the vault stays locked, says so, and answers the request it held. The
+-- coroutines of channels end first, since the port reader's end locks a
+-- waiting vault too.
+fn nosecret = {
+  use sys.vault
+  yield ()
+  yield ()
+  let toport, portin = channel arr byte 4
+  let portout, fromport = channel arr byte 4
+  let opening, waiting = channel bool
+  vault.state = vault.Waiting
+  vault.gate = Some opening
+  let tovault, requests = channel arr byte 2
+  let replies, fromvault = channel arr byte 2
+  let _ = go vault.client 0 requests replies waiting
+  let _ = go vault.host portin portout
+  var link = std.vault.link tovault fromvault
+  let held = go waits (std.vault.share link)
+  var record = buffer 8 byte
+  push record 0
+  push record 5
+  push record vault.PORT_DEVICE
+  for b in "tag0" { push record b }
+  yield ()
+  assert vault.state == vault.Waiting
+  try send toport (copy record[0..record.len])
+  let answer = try recv fromport
+  assert answer.len == 8 && answer[2] == vault.PORT_DEVICE && answer[3] == byte (u32 std.vault.Locked) && vault.same answer[4..8] "tag0"
+  assert vault.state == vault.Shut
+  assert !try await held
+}
+
 fn waits v std.vault.Link -> bool = {
   var link = v
   let status, _ = std.vault.get link "note"
@@ -304,6 +332,7 @@ fn first = {
   tampered ()
   limits ()
   channels (devicesecret 1)
+  nosecret ()
   print "vault: first boot passed\n"
 }
 
