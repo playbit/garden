@@ -36,8 +36,9 @@ flowchart LR
 `sv`, init, the kernel and the host are in the trust set, as they are for
 everything. Init starts the vault under the role `vault=`, before the AP
 client when present. A line or root can name the vault independently. The AP
-client requires it. Init holds the private boot Channel for binding and
-retiring compartments and granting Home its control Channel.
+client requires it. The raw replicator and vault cannot share a boot.
+Init holds the private boot Channel for binding and retiring compartments
+and granting Home its control Channel.
 [Init's wiring](../apps/init.c) · [Roles of a root](store.md#the-boot-space)
 
 ## Keys
@@ -105,11 +106,15 @@ message moves eight capabilities and the AP client can be granted nine.
 
 Start an ordinary program with `garden start HASH LABEL vault` or
 `garden load BINARY vault`. Its `std.vault.open ()` returns an optional
-`std.vault.Link`. With both services, `std.clipboard.open` and
+`std.vault.Link`. The first open takes the grant. Use `std.vault.share`
+to give another coroutine a link with the same request token.
+With both services, `std.clipboard.open` and
 `std.vault.open` can be called in either order. A graphical vault client
 can take `sceneout` and `scenein` from `std.start.grants` for
 `std.ui.windowon`. With clipboard, its client record carries those ends.
-Neither item requests nor client boot messages carry a compartment selector.
+Init marks the receive-only grant envelope with `SYS_CELL_GRANTS`. A
+spawned program’s own boot channel has its caller’s protocol and remains
+available to that program. Item requests have no compartment selector.
 
 Init admits four simultaneous compartments. The AP client takes one on
 an AP boot. A live replacement reuses the outgoing incarnation’s slot. An additional
@@ -146,7 +151,9 @@ The operator sees `retirement pending (-38)` once the intent is durable.
 Retry `garden retire LABEL` after unlock. A subsequent start at the
 label can also finish a pending retirement before opening fresh roots.
 Other labels keep their items. The store’s owner walk reclaims the
-retired roots’ children.
+retired roots’ owned children. On historical v3 disks a [named worker
+table created before ownership](store.md#objects) remains independently
+addressable. It holds no vault rows.
 
 ## Items and operations
 

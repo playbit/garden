@@ -52,6 +52,7 @@ fn exercise build byte = {
   use std.vault
   if let service = vault.open () then {
     var v = service
+    if let _ = vault.open () then panic "vault grant opened twice"
     if build == 1 then {
       if let _ = std.clipboard.open () then print "vault fixture opened clipboard second\n"
     }

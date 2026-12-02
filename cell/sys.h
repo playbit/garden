@@ -1360,6 +1360,7 @@ struct sys_boot_info {
     uint64_t binding;     /* snapshot-only Space for the bound namespaces, zero without a binding */
     uint64_t boot_rights; /* SEND and/or RECV supplied by the starter */
     uint64_t assets;      /* read-only Memory of the ordered resource payloads, or zero */
+    uint64_t boot_grants; /* 1 for init's service envelope, 0 for other boot channels */
 };
 
 /* Messages of the UDP Channel. The event size supplies the payload length.
@@ -1600,6 +1601,8 @@ struct sys_boot_slot {
      * machine memory. Init uses this before retiring a label's current writer.
      * The subsequent start repeats admission on the bytes that will run. */
     #define SYS_START_CHECK_IMAGE 1
+    /* Only booted init marks a receive-only service envelope on an actual start. */
+    #define SYS_CELL_GRANTS 32
 /* A nonzero CELL_START d must be the sole capability to frozen startup Memory.
  * After admission the allocation is charged to the new slot. */
 struct sys_cell_start {     /* 328 bytes */
@@ -1608,7 +1611,7 @@ struct sys_cell_start {     /* 328 bytes */
     uint64_t boot;          /* a Channel endpoint handle that becomes the cell's boot_cap, moved */
                             /* with its rights, or 0 */
     uint64_t sync;          /* one that becomes its sync word, moved, or 0 */
-    uint64_t flags;         /* SYS_CELL_CLIENT, SYS_CELL_REPLICATOR, SYS_CELL_DISCARD */
+    uint64_t flags;         /* CLIENT, REPLICATOR, DISCARD or GRANTS bits (SYS_CELL_*) */
     uint64_t slot;          /* the slot to run in, which must be free, or SYS_CELL_ANY */
     uint64_t incarnation;   /* out: 0 on entry; on success sv writes the new cell's */
                             /* incarnation, which its EXITED carries (low 32 bits) */
@@ -1774,7 +1777,7 @@ struct sys_ended {
 
 _Static_assert(
     SYS_CAP_SLOTS <= SYS_U64(1) << SYS_HANDLE_INDEX_BITS, "a slot's index fits a handle's");
-_Static_assert(sizeof(struct sys_boot_info) == 128, "boot info is 128 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 136, "boot info is 136 bytes");
 _Static_assert(
     SYS_BOOT_INFO_IPA + sizeof(struct sys_boot_info) <= SYS_FAULT_SLOT_IPA
         && SYS_FAULT_SLOT_IPA % SYS_SLOT_SIZE == 0,

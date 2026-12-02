@@ -713,7 +713,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         return;
     }
     if (!strcmp(bi->name, "std.start.hasgrants")) {
-        temp_init(em, TY_BOOL, "g_boot->entry == 0 && g_boot->boot_rights == SYS_RIGHT_RECV", out);
+        temp_init(em, TY_BOOL, "g_boot->boot_grants != 0", out);
         return;
     }
     if (strcmp(bi->name, "cpuTicks") == 0 || strcmp(bi->name, "cpuHz") == 0) {

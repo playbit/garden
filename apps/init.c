@@ -697,8 +697,10 @@ static int64_t cell_start(
         int64_t server = 0;
         if (!check && (flags & (INIT_START_CLIPBOARD | INIT_START_VAULT))) {
             r = program_boot(boot, flags, a.name, &vault_slot, &server);
-            if (r >= 0)
+            if (r >= 0) {
                 a.boot = (uint64_t)r;
+                a.flags |= SYS_CELL_GRANTS;
+            }
         }
         if (r >= 0)
             r = hcall(
@@ -1080,6 +1082,8 @@ static void roles(void) {
     ap_client = peer_cell != NONE && peer_cell == quic_client;
     if (ap_client && source_cell == NONE)
         fail("the Garden AP client needs a source owner");
+    if (vault != NONE && replicator != NONE)
+        fail("the vault needs a local store without the raw replicator");
     /* The AP client keeps its credential in the account compartment. */
     if (ap_client && vault == NONE)
         fail("the Garden AP client needs vault=");
@@ -1779,8 +1783,8 @@ static int64_t program_boot(
             return SYS_E_BUSY;
         *slot = place;
     }
-    /* Only grant envelopes are receive-only on an ordinary start. A no-grant
-     * program can probe for services without consuming its duplex scene channel. */
+    /* The child only reads this envelope. SYS_CELL_GRANTS distinguishes it
+     * from an ordinary boot channel with the same rights. */
     int64_t child;
     int64_t mine = cell_channel_create(
         SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &child);
@@ -3383,6 +3387,7 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
     if (count > SYS_BOOT_BINARIES_MAX || (r->has[ROLE_FS_CLIENT] && !r->has[ROLE_FS]))
         return SYS_E_INVALID;
     if (i != len || !r->has[ROLE_GATEWAY] || r->has[ROLE_QUIC] != r->has[ROLE_GARDENAP]
+        || (r->has[ROLE_VAULT] && r->has[ROLE_REPLICATOR])
         || (r->has[ROLE_GARDENAP] && !r->has[ROLE_VAULT])
         || (r->has[ROLE_GARDENAP] && (r->has[ROLE_REPLICATOR] || !r->has[ROLE_SOURCE])))
         return SYS_E_INVALID;
@@ -4440,7 +4445,8 @@ static int64_t retire_data(const char* name) {
     for (uint64_t i = 0; i < n; i++)
         if (name[i] == '#')
             return SYS_E_INVALID;
-    if (desktop_count || (init_data->retiring[0] && memcmp(init_data->retiring, name, n + 1)))
+    if (live_label(name) || desktop_count
+        || (init_data->retiring[0] && memcmp(init_data->retiring, name, n + 1)))
         return SYS_E_BUSY;
     int64_t roots[2] = { 0 };
     int64_t r = 0;

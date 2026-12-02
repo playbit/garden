@@ -377,7 +377,7 @@ void cell_report(void);
 
 /* Writes the handle of the Channel endpoint the cell gets at boot into its
  * boot info (docs/m1.md 2.1, boot_cap). Before the cell runs. */
-void cell_set_boot_cap(struct cell* c, int64_t handle);
+void cell_set_boot_cap(struct cell* c, int64_t handle, bool grants);
 /* The same for the handle of the cell's heap (docs/m2.md 1, heap). */
 void cell_set_heap(struct cell* c, int64_t handle);
 void cell_set_binding(struct cell* c, uint32_t object);

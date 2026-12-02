@@ -26,7 +26,8 @@ def run(secret, alternate):
 
     def boot(unlock=True, vault="_build/apps/vault.g.bin"):
         garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1", "quic=2",
-               "quic_client=3", "peer=3", "vault=4", "clipboard=5", "_build/apps/gateway.bin",
+               "quic_client=3", "peer=3", "vault=4", "clipboard=5",
+               "prog0=/garden/_build/tests/vaultclient/first.g.bin", "_build/apps/gateway.bin",
                "_build/apps/source.bin", "_build/apps/quic.bin", "_build/apps/gardenap.g.bin",
                vault, "_build/apps/clipboard.g.bin")
         if not unlock:
@@ -64,6 +65,7 @@ def run(secret, alternate):
         large = push("swell.bin")
         assert first != other
         a, b = "vault-fixture-a", "vault-fixture-b"
+        start(other, "raw-parent", marker=b"vault fixture raw reader kept its channel")
         start(first, a, marker=b"vault fixture has no grant")
         refused("start", large, "too-large", "vault", "ram=2", code=-5)
         one = start(first, a, "vault", "clipboard", marker=b"vault fixture build 1 reads owner 1")

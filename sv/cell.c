@@ -136,6 +136,7 @@ static void write_boot_state(struct cell* c) {
     boot->ring_ipa = SYS_RING_IPA;
     boot->ring_size = SYS_RING_SIZE;
     boot->boot_rights = 0;
+    boot->boot_grants = 0;
     boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
     boot->heap = 0;     /* cell_set_heap, before the cell runs */
     boot->assets = 0;
@@ -633,7 +634,7 @@ void cell_set_sync(struct cell* c, int64_t handle) {
     boot->sync = (uint64_t)handle;
 }
 
-void cell_set_boot_cap(struct cell* c, int64_t handle) {
+void cell_set_boot_cap(struct cell* c, int64_t handle, bool grants) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
     if (boot->boot_cap != 0) {
         sv_die("bug: a cell given a second boot capability");
@@ -642,6 +643,11 @@ void cell_set_boot_cap(struct cell* c, int64_t handle) {
     if (!k)
         sv_die("bug: boot capability is not a channel");
     boot->boot_rights = k->rights & (SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    if (grants) {
+        if (boot->boot_rights != SYS_RIGHT_RECV)
+            sv_die("bug: a service envelope requires a receive-only boot channel");
+        boot->boot_grants = 1;
+    }
     boot->boot_cap = (uint64_t)handle;
 }
 
@@ -2645,7 +2651,7 @@ void cell_program_endpoint(struct cell* c, const struct msg_cap* boot) {
     int64_t h = cap_enter(c, boot->object, boot->rights);
     if (h < 0)
         sv_die("bug: no slot for a spawned program's endpoint");
-    cell_set_boot_cap(c, h);
+    cell_set_boot_cap(c, h, false);
 }
 
 void cell_first_message(
@@ -3113,7 +3119,9 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     if (n == 0 || n == sizeof a.name) {
         return SYS_E_INVALID; /* an empty name, or no NUL within the limit */
     }
-    if ((a.flags & ~(uint64_t)(SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD)) != 0
+    if ((a.flags
+         & ~(uint64_t)(SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD | SYS_CELL_GRANTS))
+            != 0
         || (a.slot != SYS_CELL_ANY && a.slot >= SYS_CELL_INDEX_LIMIT) || a.incarnation != 0
         || a.ram_share % SYS_BLOCK_SIZE != 0 || a.ram_share > SYS_CELL_RAM_SIZE)
     {
@@ -3135,6 +3143,10 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     if (checked < 0) {
         return checked;
     }
+    if ((a.flags & SYS_CELL_GRANTS)
+        && (c != sv_init_cell || s->e != 0 || !boot
+            || (boot->rights & (SYS_RIGHT_SEND | SYS_RIGHT_RECV)) != SYS_RIGHT_RECV))
+        return SYS_E_INVALID;
     checked = start_handle(c, a.sync, &sync);
     if (checked < 0) {
         return checked;
