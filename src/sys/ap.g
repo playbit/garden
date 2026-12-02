@@ -552,9 +552,9 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
 -- before it.
 -- Only a Home reads notify: without one, a send there would never end.
 -- The word that the profile is ready goes to Home's side from here and not
--- from main. Main waits on no coroutine of this cell, so none that waits
--- on main to read its inbox, as a Home's worker does with its wake, can
--- close a ring of waits through it.
+-- from main. Main sends to no coroutine of this cell and awaits none: it
+-- only receives. So none that waits on main to read its inbox, as a Home's
+-- worker does with its wake, can close a ring of waits through it.
 fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var q = service
   var v = keeper
