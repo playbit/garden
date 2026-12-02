@@ -25,3 +25,15 @@ E007 probe.param:1 Unresolved it (final)
 $ check probe.sub.up
 = 1
 E007 probe.sub.up:1 Unresolved probe.nope (final)
+$ check top
+= 1
+E007 top:1 Unresolved @newtop (pending)
+$ check probe.fullnew
+= 1
+E007 probe.fullnew:1 Unresolved @newtop (final)
+$ check toptype
+= 1
+E007 toptype:0 Unresolved @newtop.Item (pending)
+$ check probe.fulltype
+= 1
+E007 probe.fulltype:0 Unresolved @newtop.Item (final)

@@ -19,3 +19,7 @@ fn sibling -> int = other.nope
 fn space -> int = sub
 
 fn param -> int = it
+
+fn fullnew -> int = @newtop.x
+
+fn fulltype x @newtop.Item -> int = 1

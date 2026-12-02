@@ -1503,12 +1503,13 @@ failures use the function’s bare name and statement index.
 | E038 | Unused | A named local is never used. |
 
 An E007 line ends in what the name waits for. The label is relative to N,
-the namespace of the definition the line names before its colon.
+the namespace of the definition the line names before its colon, or the
+root for a line that names none (`?`).
 
 - **`(pending)`:** a definition of N, or of a namespace under N, can still
   supply the name. That covers:
   - a name with no qualifier, unless it is `it` or the name of a namespace
-    under N, which no definition there may take
+    directly under N, which no definition there may take
   - a name whose qualifier reaches N or a namespace under N, as far as its
     namespaces exist
   - a name whose first word names no namespace yet, or, for a full name,
@@ -1526,7 +1527,12 @@ one check, and it assumes the writer adds only to N or below.
 - **A stale label:** a name that resolves outward today, to a definition
   of an enclosing namespace, is checked against that definition. A later
   definition of the same name in N makes such an error stale.
-- **No label:** an unknown type is E005, which has none.
+- **No label:** an unknown type written with no qualifier is E005, which
+  has none.
+- **Known mislabels:** some rare forms are labelled `(pending)` that
+  nothing can supply. These are a bare name that a block's `use` binds to
+  a namespace, a `use` of a local's name, and a unit or `use` path whose
+  first word names a definition.
 
 For checkable examples, search by code in the [compiler fixtures](../lang/test).
 

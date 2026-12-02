@@ -325,8 +325,9 @@ void check_unresolved(struct checker* ck, bool pending, const char* fmt, ...);
 /* Whether a definition of the namespace of the definition being checked can
  * still supply the name of nothing at tok (check_unresolved): it is written
  * with no qualifier and no "@", and it is neither "it", a block's
- * parameter, nor the name of a namespace under that namespace, which no
- * definition there may take (E006, E028). */
+ * parameter, nor the name of a namespace directly under that namespace,
+ * which no definition there may take (E006, E028). A name a block's use
+ * binds to a namespace is not told apart, and reads as pending (lang.md 5). */
 bool pending_name(const struct checker* ck, uint32_t tok);
 
 /* The text of a token, for messages: at most 32 characters. */
