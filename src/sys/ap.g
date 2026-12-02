@@ -504,32 +504,31 @@ fn conversation t ref Transfer, p ref Profile, s ref std.quic.Stream, r ref std.
 -- proof must name the account the host expects, and the host's word is
 -- the confirmation. Nothing of the proof's connection is kept: the first
 -- session signs in again, as after a boot.
-fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment, live bool -> bool = {
+fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment -> bool = {
   var candidate = account.attempt q v active e.slot e.email 0
   if candidate.status != std.account.OFFER || !std.ap.equal candidate.profile.account e.account then return false
   candidate.profile.token = arr 32 byte
   candidate.profile.scope = arr 32 byte
-  account.confirm v candidate live
+  account.confirm v candidate
 }
 
 -- What a profile record asks of the vault: the identity, read until this
 -- cell is enrolled, and a headless enrollment's sign-in. An identity that
 -- does not read is no bar to the enrollment, whose confirmation replaces
--- it as one from Home does. live is true once sessions may run. A
--- coroutine of its own, so that the stacks of a sign-in are held only
--- while one runs: a cell has 64, and the one that reads the port stays
--- for good.
+-- it as one from Home does. A coroutine of its own, so that the stacks
+-- of a sign-in are held only while one runs: a cell has 64, and the one
+-- that reads the port stays for good.
 type Provision = rec status std.vault.Status, changed bool
 
-fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollment, live bool -> Provision = {
+fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollment -> Provision = {
   var q = service
   var v = keeper
   var e = enrolling
   var done = Provision { }
   let mine = account.claim e.slot
-  if !active.enrolled then done.status = account.reload v live done.changed
+  if !active.enrolled then done.status = account.reload v done.changed
   if e.slot != 0 && (done.status == std.vault.Ok || done.status == std.vault.Absent || done.status == std.vault.Damaged) then {
-    if mine && e.slot != active.slot && enroll q v e live then {
+    if mine && e.slot != active.slot && enroll q v e then {
       done.changed = true
       done.status = std.vault.Ok
       print "Garden AP enrolled\n"
@@ -542,7 +541,8 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
 -- The profile port names the relay. The identity comes from the vault,
 -- which a headless Garden cannot do without. With Home, a locked vault
 -- leaves this cell signed out, and Home asks the person about a reset.
--- The first identity read is no account change: no session ran before it.
+-- An account change before the profile is ready wakes no one: main takes
+-- the epoch as it stands then.
 -- Only a Home reads notify: without one, a send there would never end.
 fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var q = service
@@ -558,7 +558,7 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
         if ready then { for i in 0..4 { active.ip[i] = record[3 + i] } }
       } else if let named = profile record enrolling then {
         if !ready then active = named
-        let work = go provision std.quic.Service { clone q.out } (std.vault.share v) enrolling ready
+        let work = go provision std.quic.Service { clone q.out } (std.vault.share v) enrolling
         var done = Provision { status = std.vault.Closed }
         if let ended = await work then done = ended
         let open = done.status == std.vault.Ok || done.status == std.vault.Absent
@@ -625,6 +625,8 @@ fn blobstreams q std.quic.Service, keeper std.vault.Link, requests rchan fs.tran
   0
 }
 
+-- What changed the account until now changed it under no session: the
+-- epoch as it stands is the source's.
 fn main = {
   use std.quic std.vault
   let _, channelin = endpoint Boot
@@ -666,6 +668,7 @@ fn main = {
       }
     }
   }
+  source.epoch = epoch
   if recover then { let _ = send notifyhome (copy "") }
   var failures = 0
   while true {
@@ -721,7 +724,7 @@ fn status -> arr byte = {
 fn refresh keeper std.vault.Link -> bool = {
   var v = keeper
   var changed = false
-  let _ = account.reload v true changed
+  let _ = account.reload v changed
   changed
 }
 
