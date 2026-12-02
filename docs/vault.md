@@ -98,8 +98,10 @@ A compartment belongs to a cell's data label, the name init uses to open
 that cell's heap and default store. Init makes one Channel per client,
 gives the client one end and sends the vault the other with the label. The
 vault keeps no access list. Its whole rule is that a request arriving on a
-Channel acts on that Channel's compartment. The AP client's compartment is
-also marked as the account's, which is where a deposit goes. The AP
+Channel acts on that Channel's compartment. Init saves the AP client's
+first compartment label before handing out the account grant. A direct
+boot and a staged root can then open the same account under different AP
+binary names. Home's deposits go to that account. The AP
 client's end comes in a boot message of its own after its other grants: a
 message moves eight capabilities and the AP client can be granted nine.
 [Starts by label](project.md#5-direction-volatile-and-persistent-halves-of-the-address-space)
@@ -120,8 +122,11 @@ available to that program. Item requests have no compartment selector.
 Init admits four simultaneous compartments. The AP client takes one on
 an AP boot. A live replacement reuses the outgoing incarnation’s slot. An additional
 label at capacity returns Full. Init revokes the slot on the owning
-incarnation’s exit, including a stopped cell. A refused start publishes no vault grant. Restart
-and replacement get a fresh Channel to the same items.
+incarnation’s exit, including a stopped cell. When the vault's queue is
+full, init keeps the slot until it can queue the end message. Init stages
+the binary pin before publishing a start's vault grant and commits the pin
+when the grant succeeds. Restart and replacement get a fresh Channel to the
+same items.
 
 ### Retiring a program’s stored data
 
@@ -151,6 +156,8 @@ the open vault confirms erasure and both roots retire in one commit.
 The operator sees `retirement pending (-38)` once the intent is durable.
 Retry `garden retire LABEL` after unlock. A subsequent start at the
 label can also finish a pending retirement before opening fresh roots.
+While waiting for the acknowledgement, init handles lifecycle events and
+answers competing cache operations with Busy.
 Other labels keep their items. The store’s owner walk reclaims the
 retired roots’ owned children. On historical v3 disks a [named worker
 table created before ownership](store.md#objects) remains independently
@@ -242,8 +249,9 @@ a worker that ends.
 ## The stored root
 
 The vault's persistent root `kept` is one fixed-size entry of 72,520
-bytes in its own table. Init gives the vault no replication Channel, so
-the entry stays on this instance. It is part of the
+bytes in its own table. Init records that table's exclusion from raw
+replication before starting the vault. The supervisor enforces the
+exclusion on subsequent boots, including boots without a vault. See the
 [stored-data contract](store.md#the-vaults-root).
 
 | `kept` | Offset | Size |
@@ -417,8 +425,10 @@ deposit and its BEGIN.
 
 When the vault's cell ends, init says so and the run goes on. The AP
 client's requests then get Closed, and what it holds in memory still
-serves: a resume token joins without a proof. The next boot finds every
-item.
+serves: a resume token joins without a proof. During desktop recovery,
+init skips a program whose requested vault grant is unavailable and
+continues restoring Home and the other programs. The next vault boot
+finds every item.
 
 ## What the vault does not protect
 

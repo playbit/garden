@@ -1337,6 +1337,20 @@ The second holds the ordinary label whose retirement is pending, or an
 empty string. Init clears it in the commit that retires the program’s
 heap and default store. See [vault compartments](vault.md#retiring-a-programs-stored-data).
 
+Before the first AP account grant, init stores the AP data label under
+`vault.account.1` in root 0 of its flat default store and commits it
+synchronously. The key and its 1–231 label bytes exclude the NUL.
+Later boots use these same bytes to derive the account compartment.
+
+The vault's table has a permanent exclusion from raw replication. Its
+marker is a one-block, sparse, ownerless space. Its 16-byte ID is the
+first 16 bytes of SHA-256 over `garden local store`, a NUL, and the
+16 ID bytes of the default store. The supervisor reports the marked
+table as private during inspection and refuses a replicator's open by ID.
+The original table retains its ID, record flags and contents on versions
+3–6. Saved supervisors that predate this marker can still read the
+original vault and apply their own replication rules.
+
 ## A persistent root's object
 
 A root whose type is not fixed-size is a space of its own

@@ -348,7 +348,10 @@
  * c bytes excluding NUL (1..SYS_BOOT_PATH_MAX-1), kind at d, e=f=0.
  * Returns the labelled root with READ, WRITE and DELEGATE. With RETIRE,
  * require an existing, unheld root and return only WRITE. Init can name
- * that handle in COMMIT's deletion list while it is the sole holder. */
+ * that handle in COMMIT's deletion list while it is the sole holder.
+ * EXCLUDE_STORE returns zero after recording a default store's permanent
+ * exclusion from id-only replication, before the replicator starts. */
+#define SYS_SPACE_EXCLUDE_STORE      8
 #define SYS_SPACE_OPEN_RETIRE        4
 #define SYS_SPACE_OPEN_HEAP          1
 #define SYS_SPACE_OPEN_DEFAULT_STORE 2

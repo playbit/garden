@@ -90,6 +90,18 @@ def run(secret, alternate):
         garden("stop", one)
         garden("stop", two)
         garden("halt")
+        # On a later replicator-only boot, the two ordinary tables are watched.
+        # The inactive vault's existing table must remain unopened.
+        garden("boot", "offscreen=1", "service=0", "gateway=0", "replicator=1",
+               "_build/apps/gateway.bin", "_build/apps/replicator.bin")
+        for label in (a, b):
+            table = hashlib.sha256(("garden store\0" + label).encode()).hexdigest()[:16]
+            adapter.wait_log(instance, ("replicator: store " + table + " is a tree").encode())
+        vault_id = hashlib.sha256(b"garden store\0/garden/_build/apps/vault.g.bin").digest()
+        vault_id = "%016x%016x" % struct.unpack("<QQ", vault_id[:16])
+        rows = [line for line in garden("spaces").stdout.splitlines() if ": " + vault_id + "," in line]
+        assert len(rows) == 1 and ", object " not in rows[0], rows
+        garden("halt")
         boot()
         one = start(first, a, "vault", marker=b"vault fixture build 1 reads owner 1")
         start(first, a, marker=b"vault fixture has no grant")

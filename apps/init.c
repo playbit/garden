@@ -139,7 +139,8 @@ static struct vault_client {
     int64_t  server; /* held here until finish wires this incarnation */
     char     label[SYS_BOOT_PATH_MAX];
 } vault_clients[VAULT_CLIENTS];
-static int64_t program_boot(
+static unsigned vault_ending; /* one unsent END per slot */
+static int64_t  program_boot(
     int64_t scene, uint32_t flags, const char* label, int* slot, int64_t* server);
 static int64_t wire_vault_client(int64_t cell, uint64_t incarnation);
 static void    end_vault_client(int slot);
@@ -198,9 +199,14 @@ static void                 fs_pairing(const char* p);
 static uint32_t desktop_count, desktop_next;
 /* One prepared start survives a busy reply: boot and sync have not moved,
  * and no duplicate grant is sent to Home, the gateway or the AP on retry. */
+struct program_offer {
+    int64_t boot, server;
+    int     slot;
+};
 static struct {
-    int64_t  boot, sync, owner, scene;
-    uint64_t retry_at, retry_delay, deadline;
+    int64_t              boot, sync, owner, scene;
+    struct program_offer offer;
+    uint64_t             retry_at, retry_delay, deadline;
 } restarting;
 static int         display_away, tree_away, awaiting_frame;
 static const char* display_name;
@@ -444,7 +450,8 @@ static int64_t boot_channel(int64_t* child) {
 
 static void lifecycle(const struct sys_event* e);
 static int  target_request(const struct sys_event*, uint32_t, int);
-static int  request(const struct sys_event* e, uint32_t index, int allow_start);
+enum request_mode { REQUEST_OUTER, REQUEST_LOOKUP, REQUEST_ERASE };
+static int request(const struct sys_event* e, uint32_t index, enum request_mode mode);
 
 /* Only init's starts participate. Spawned cells can have the same printable
  * name and a different table of their own. START validates and pads name. */
@@ -458,33 +465,22 @@ static struct cell* live_label(const char* name) {
 
 static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]);
 
-/* Each reply endpoint belongs to this one launch. A timeout or service
- * restart cannot deliver stale bytes to a later start. */
-static int64_t request_assets(const uint8_t binary[32]) {
-    if (!source_asset_updates || fs_restarting.deadline || source_cell == NONE
-        || !cell_of(source_cell) || !cell_of(source_cell)->live)
-        return SYS_E_RIGHTS;
-    int64_t mine, reply;
-    int64_t r = pair_of(1, &mine, &reply);
-    if (r < 0)
-        return r;
+/* Service replies have a fresh, depth-one endpoint. Arm the credit only once
+ * the request has been sent. A reply or closure already queued is still seen. */
+enum service_reply { ASSET_REPLY, ERASE_REPLY };
+static int64_t await_service(int64_t mine, enum service_reply kind) {
     cell_msg_recv(mine, 1);
-    r = cell_msg_send(source_asset_updates, binary, 32, &reply, 1, SYS_MSG_NOW);
-    if (r < 0) {
-        drop(mine); /* retire the receive credit before closing its peer */
-        drop(reply);
-        return r;
-    }
-    uint64_t deadline = cell_ticks() + 10 * cell_ticks_per_second();
+    uint64_t deadline = cell_ticks() + (kind == ASSET_REPLY ? 10 : 5) * cell_ticks_per_second();
     for (;;) {
         int64_t canceled = 0;
-        if (fs_restarting.deadline || source_cell == NONE)
+        if ((kind == ASSET_REPLY && (fs_restarting.deadline || source_cell == NONE))
+            || (kind == ERASE_REPLY && !to_vault))
             canceled = SYS_E_CLOSED;
         else if (cell_ticks() >= deadline)
             canceled = SYS_E_BUSY;
         /* Cancel credit, then consume any completion published before cancellation. */
         if (canceled && uncounted(mine) < 0)
-            fail("cancel resource reply credit");
+            fail("cancel service reply credit");
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
@@ -495,7 +491,7 @@ static int64_t request_assets(const uint8_t binary[32]) {
                 if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
                     /* A recovery lookup can overlap gateway control. A START
                      * that needs its own lookup stays queued for the outer loop. */
-                    if (request(e, i, 0))
+                    if (request(e, i, kind == ERASE_REPLY ? REQUEST_ERASE : REQUEST_LOOKUP))
                         break;
                     continue;
                 }
@@ -503,15 +499,15 @@ static int64_t request_assets(const uint8_t binary[32]) {
                     break;
                 lifecycle(e);
                 cell_event_remove(i);
-                cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
                 break;
             }
             int64_t status = SYS_E_CLOSED;
             if (canceled != SYS_E_CLOSED && e->kind == SYS_EVENT_MESSAGE
                 && e->size == sizeof status)
                 memcpy(&status, e->payload, sizeof status);
-            if (status == 0 && e->ncaps == 1)
-                r = (int64_t)e->caps[0];
+            int64_t r;
+            if (status == 0 && e->ncaps == (uint32_t)(kind == ASSET_REPLY))
+                r = kind == ASSET_REPLY ? (int64_t)e->caps[0] : 0;
             else {
                 for (uint32_t j = 0; j < e->ncaps; j++)
                     drop((int64_t)e->caps[j]);
@@ -525,7 +521,27 @@ static int64_t request_assets(const uint8_t binary[32]) {
             drop(mine);
             return canceled;
         }
+        cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
     }
+}
+
+/* Each reply endpoint belongs to this one launch. A timeout or service
+ * restart cannot deliver stale bytes to a later start. */
+static int64_t request_assets(const uint8_t binary[32]) {
+    if (!source_asset_updates || fs_restarting.deadline || source_cell == NONE
+        || !cell_of(source_cell) || !cell_of(source_cell)->live)
+        return SYS_E_RIGHTS;
+    int64_t mine, reply;
+    int64_t r = pair_of(1, &mine, &reply);
+    if (r < 0)
+        return r;
+    r = cell_msg_send(source_asset_updates, binary, 32, &reply, 1, SYS_MSG_NOW);
+    if (r < 0) {
+        drop(mine);
+        drop(reply);
+        return r;
+    }
+    return await_service(mine, ASSET_REPLY);
 }
 
 static struct system_assets catalog;
@@ -630,17 +646,18 @@ static void catalog_assets(uint32_t entries) {
  * on success, its slot's share of RAM ram_share bytes or 0 for the
  * default: the index and *inc the cell's incarnation, or sv's error. */
 static int64_t cell_start(
-    uint64_t       slot,
-    uint32_t       flags,
-    int64_t        mem,
-    uint64_t       size,
-    const char*    name,
-    int64_t        boot,
-    int64_t        sync,
-    uint64_t       ram_share,
-    uint64_t*      inc,
-    bool*          resource_refused,
-    const uint8_t* replace_hash) {
+    uint64_t              slot,
+    uint32_t              flags,
+    int64_t               mem,
+    uint64_t              size,
+    const char*           name,
+    int64_t               boot,
+    int64_t               sync,
+    uint64_t              ram_share,
+    uint64_t*             inc,
+    bool*                 resource_refused,
+    const uint8_t*        replace_hash,
+    struct program_offer* reusable) {
     struct sys_cell_start a;
     memset(&a, 0, sizeof a);
     a.binary = (uint64_t)mem;
@@ -693,12 +710,17 @@ static int64_t cell_start(
         }
         a.heap = (uint64_t)heap;
         a.store = (uint64_t)store;
-        int     vault_slot = -1;
-        int64_t server = 0;
+        struct program_offer  local = { 0 };
+        struct program_offer* offer = reusable ? reusable : &local;
         if (!check && (flags & (INIT_START_CLIPBOARD | INIT_START_VAULT))) {
-            r = program_boot(boot, flags, a.name, &vault_slot, &server);
+            if (!offer->boot) {
+                offer->slot = -1;
+                r = program_boot(boot, flags, a.name, &offer->slot, &offer->server);
+                if (r >= 0)
+                    offer->boot = r;
+            }
             if (r >= 0) {
-                a.boot = (uint64_t)r;
+                a.boot = (uint64_t)offer->boot;
                 a.flags |= SYS_CELL_GRANTS;
             }
         }
@@ -714,18 +736,20 @@ static int64_t cell_start(
         if (!check && r >= 0) {
             if (a.boot != (uint64_t)boot)
                 drop(boot);
-            if (vault_slot >= 0) {
-                struct vault_client* v = &vault_clients[vault_slot];
+            if (offer->server) {
+                struct vault_client* v = &vault_clients[offer->slot];
                 v->cell = r;
                 v->incarnation = a.incarnation;
-                v->server = server;
+                v->server = offer->server;
                 memcpy(v->label, a.name, n + 1);
             }
+            *offer = (struct program_offer){ 0 };
             break; /* sv moved the two roots and the boot channel. */
         }
-        if (a.boot != (uint64_t)boot)
-            drop((int64_t)a.boot);
-        drop(server);
+        if (!reusable) {
+            drop(offer->boot);
+            drop(offer->server);
+        }
         drop(store);
         drop(heap);
         if (!check || r < 0)
@@ -760,8 +784,6 @@ static int64_t finish(
             o1 = 0;
         }
     }
-    if (r >= 0 && (flags & INIT_START_VAULT))
-        r = wire_vault_client(k, inc);
     c->live = 1;
     c->incarnation = inc;
     c->client = is_client && e0 == 0; /* the compositor knows it: it hears GONE */
@@ -818,6 +840,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         0,
         &inc,
         &resource_refused,
+        NULL,
         NULL);
     if ((r == SYS_E_BUSY || resource_refused) && plain(k)) {
         if (resource_refused && !first_code)
@@ -1737,8 +1760,8 @@ static int vault_place(const char* label) {
     for (int i = ap_client && quic_client != NONE ? 1 : 0; i < VAULT_CLIENTS; i++) {
         if (vault_clients[i].label[0]
             && !memcmp(vault_clients[i].label, label, length(label, SYS_BOOT_PATH_MAX) + 1))
-            return i; /* replacement can reuse the outgoing incarnation’s place */
-        if (!vault_clients[i].label[0] && free < 0)
+            return vault_ending & (1u << i) ? SYS_E_BUSY : i;
+        if (!vault_clients[i].label[0] && !(vault_ending & (1u << i)) && free < 0)
             free = i;
     }
     return free < 0 ? SYS_E_FULL : free;
@@ -1751,9 +1774,14 @@ static void end_vault_client(int slot) {
         drop(vault_clients[slot].server);
     } else if (to_vault) {
         int64_t r = vault_grant(VAULT_GRANT_END, 0, NULL, slot);
+        if (r == SYS_E_FULL) {
+            vault_ending |= 1u << slot;
+            return;
+        }
         if (r < 0 && r != SYS_E_CLOSED)
             fail("ending a vault client");
     }
+    vault_ending &= ~(1u << slot);
     memset(&vault_clients[slot], 0, sizeof vault_clients[slot]);
 }
 
@@ -1776,6 +1804,8 @@ static int64_t wire_vault_client(int64_t cell, uint64_t incarnation) {
 static int64_t program_boot(
     int64_t scene, uint32_t flags, const char* label, int* slot, int64_t* server) {
     if (flags & INIT_START_VAULT) {
+        if (!to_vault)
+            return SYS_E_CLOSED;
         int place = vault_place(label);
         if (place < 0)
             return place;
@@ -1814,8 +1844,11 @@ static int64_t program_boot(
         }
     }
     drop(mine);
-    if (r < 0)
+    if (r < 0) {
         drop(child);
+        drop(*server);
+        *server = 0;
+    }
     return r < 0 ? r : child;
 }
 
@@ -1838,6 +1871,33 @@ static void vault_control(void) {
         fail("the vault's control grant");
 }
 
+/* Keep the compartment of the first AP grant even if a later root names
+ * its AP binary differently. The old label remains the key derivation input. */
+static void account_label(char label[SYS_BOOT_PATH_MAX]) {
+    static const uint8_t key[] = "vault.account.1";
+    struct kv*           db = cell_store();
+    int64_t              t = kv_begin_read(db, 0);
+    if (t < 0)
+        fail("open the vault account label");
+    const uint8_t* value;
+    int64_t        n = kv_get(db, t, key, sizeof key - 1, &value);
+    if (n > 0 && n < SYS_BOOT_PATH_MAX && length((const char*)value, (uint64_t)n) == (uint64_t)n) {
+        memcpy(label, value, (uint64_t)n);
+        label[n] = 0;
+    } else if (n != KV_E_NOTFOUND) {
+        fail("invalid stored vault account label");
+    }
+    cell_assert(kv_end_read(db, t) == 0);
+    if (n != KV_E_NOTFOUND)
+        return;
+    n = (int64_t)length(label, SYS_BOOT_PATH_MAX);
+    t = kv_begin_write(db, 0);
+    int64_t store = cell_store_handle();
+    if (t < 0 || kv_put(db, t, key, sizeof key - 1, (const uint8_t*)label, (uint32_t)n) < 0
+        || kv_commit(db, t) < 0 || cell_commit(&store, 1, SYS_COMMIT_SYNC) < 0)
+        fail("record the vault account label");
+}
+
 /* The vault, before the AP client: its first message is the unlock source's
  * Channel, or says that the host has none, and then the AP client's
  * compartment, named by that cell's data label and marked as the
@@ -1852,8 +1912,11 @@ static void start_vault(void) {
         fail("the vault's unlock source");
     vault_port = 0;
     if (ap_client) {
+        char label[SYS_BOOT_PATH_MAX];
+        memcpy(label, binaries[quic_client].path, sizeof label);
+        account_label(label);
         pair_or_fail(&ap_vault, &end);
-        if (vault_grant(VAULT_GRANT_ACCOUNT, end, binaries[quic_client].path, 1) < 0)
+        if (vault_grant(VAULT_GRANT_ACCOUNT, end, label, 1) < 0)
             fail("the AP client's compartment");
     }
     if (home_cell != NONE)
@@ -2545,9 +2608,9 @@ static int64_t cache_write(
     return r < 0 ? r : changed();
 }
 
-/* name, len bytes, pinned to hash in memory: 0, with nothing written when
- * the pin names hash already, or the error with the store as it was. */
-static int64_t pin_put(const char* name, uint32_t len, const uint8_t hash[SHA256_SIZE]) {
+/* Stage the pin before publishing a grant. Return its open writer, zero
+ * for an unchanged pin, or the error with the store as it was. */
+static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SHA256_SIZE]) {
     int64_t r = pins_read(cell_store());
     if (r < 0) {
         return r;
@@ -2562,9 +2625,32 @@ static int64_t pin_put(const char* name, uint32_t len, const uint8_t hash[SHA256
     uint8_t key[1 + INIT_PIN_NAME_MAX];
     key[0] = 'p';
     memcpy(key + 1, name, len);
-    r = cache_write(key, 1 + len, hash, SHA256_SIZE);
-    garbage |= r == 0 && i >= 0; /* the old hash may be no root now */
-    return r;
+    r = room();
+    if (r < 0)
+        return r;
+    struct kv* db = cell_store();
+    int64_t    writer = kv_begin_write(db, 0);
+    if (writer < 0)
+        return writer;
+    r = kv_put(db, writer, key, 1 + len, hash, SHA256_SIZE);
+    if (r < 0) {
+        cell_assert(kv_abort(db, writer) == 0);
+        return store_error(r);
+    }
+    garbage |= i >= 0;
+    return writer;
+}
+
+static int64_t finish_pin(int64_t writer, int64_t result) {
+    if (writer > 0) {
+        if (result < 0)
+            cell_assert(kv_abort(cell_store(), writer) == 0);
+        else {
+            cell_assert(kv_commit(cell_store(), writer) >= 0);
+            changed();
+        }
+    }
+    return writer < 0 ? writer : result;
 }
 
 /* The pin name deleted: 0, INIT_E_NOBINARY for no such pin, or the error. */
@@ -2623,7 +2709,7 @@ static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]) {
             continue;
         }
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)requests) {
-            request(e, 0, 0);
+            request(e, 0, REQUEST_LOOKUP);
         } else if (!target_request(e, 0, 0)) {
             lifecycle(e);
             cell_event_done();
@@ -3099,7 +3185,7 @@ static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
                 if (target_request(e, i, 0))
                     break;
                 if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
-                    if (request(e, i, 0))
+                    if (request(e, i, REQUEST_LOOKUP))
                         break;
                     continue;
                 }
@@ -3307,7 +3393,7 @@ static int64_t pin_request(const struct init_request* q) {
         return SYS_E_INVALID;
     }
     return q->kind == INIT_PIN
-             ? pin_put(q->name, (uint32_t)n, q->hash)
+             ? finish_pin(prepare_pin(q->name, (uint32_t)n, q->hash), 0)
              : pin_del(q->name, (uint32_t)n);
 }
 
@@ -3910,7 +3996,10 @@ static int64_t finish_start(
         return r;
     char     pin[INIT_PIN_NAME_MAX];
     uint32_t n = app_pin(pin, name);
-    r = pin_put(pin, n, hash);
+    int64_t  writer = prepare_pin(pin, n, hash);
+    if (writer >= 0 && (flags & INIT_START_VAULT))
+        r = wire_vault_client(c->index, inc);
+    r = finish_pin(writer, r);
     if (r < 0) {
         (void)hcall(SYS_OP_CELL_STOP, system_, c->index, inc, 0, 0, 0);
         return r;
@@ -4008,7 +4097,8 @@ static void retire_desktop(struct cell* comp) {
 /* Prefer the original slot. If another cell or one of its shares still
  * occupies it, walk possible slots. Skip cells whose EXITED is in init's
  * inbox so this start never overtakes another incarnation's accounting. */
-static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint64_t* inc) {
+static int64_t restart_slot(
+    struct restart* r, int64_t boot, int64_t owner, uint64_t* inc, struct program_offer* offer) {
     uint32_t next = 0;
     uint32_t k = r->index;
     for (;;) {
@@ -4016,7 +4106,18 @@ static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint
         if (cell_of(k) == NULL) {
             struct launch* b = &r->launch;
             result = cell_start(
-                k, b->flags, b->mem, b->size, b->name, boot, owner, b->ram_share, inc, NULL, NULL);
+                k,
+                b->flags,
+                b->mem,
+                b->size,
+                b->name,
+                boot,
+                owner,
+                b->ram_share,
+                inc,
+                NULL,
+                NULL,
+                offer);
             if (result >= 0)
                 return result;
             if (result != SYS_E_INVALID && result != SYS_E_FULL)
@@ -4070,7 +4171,7 @@ static int64_t try_restart_fs(uint64_t* inc) {
         }
         fs_restarting.boot = boot;
     }
-    return restart_slot(&fs_restarting.previous, fs_restarting.boot, fs_restarting.sync, inc);
+    return restart_slot(&fs_restarting.previous, fs_restarting.boot, fs_restarting.sync, inc, NULL);
 }
 
 /* The private endpoint can only renew the source owner's configured grant.
@@ -4136,7 +4237,7 @@ static void restore_fs(void) {
 
 static int64_t restart_cell(struct restart* r) {
     uint64_t inc;
-    int64_t  k = restart_slot(r, restarting.boot, restarting.sync, &inc);
+    int64_t  k = restart_slot(r, restarting.boot, restarting.sync, &inc, &restarting.offer);
     if (k == SYS_E_BUSY && to_replicator) {
         uint64_t now = cell_ticks();
         uint64_t second = cell_ticks_per_second();
@@ -4152,12 +4253,24 @@ static int64_t restart_cell(struct restart* r) {
             return k;
         }
     }
+    if (k == SYS_E_CLOSED && (r->launch.flags & INIT_START_VAULT))
+        return k;
     if (k < 0) {
         say_cell(r->index, "could not be restarted");
         leave(1);
     }
+    restarting.boot = restarting.sync = 0; /* moved into the new cell */
     if (!record_restart(r, k, inc, restarting.owner))
         leave(1);
+    restarting.owner = 0;
+    if (r->launch.flags & INIT_START_VAULT) {
+        int64_t wired = wire_vault_client(k, inc);
+        if (wired < 0) {
+            cell_of(k)->client = 0; /* no scene grant was announced */
+            (void)hcall(SYS_OP_CELL_STOP, system_, k, inc, 0, 0, 0);
+            return wired;
+        }
+    }
     return k;
 }
 
@@ -4216,17 +4329,34 @@ static void restore_desktop(void) {
     }
     while (desktop_next < desktop_count) {
         struct restart* r = &desktop[desktop_next];
-        if (!restarting.boot) {
-            if (((r->home && clipboard_admin) || (r->launch.flags & INIT_START_CLIPBOARD))
-                && clipboard_slot(r->home) < 0)
+        int64_t         k = SYS_E_CLOSED;
+        if (!(r->launch.flags & INIT_START_VAULT) || to_vault) {
+            if (!restarting.boot) {
+                if (((r->home && clipboard_admin) || (r->launch.flags & INIT_START_CLIPBOARD))
+                    && clipboard_slot(r->home) < 0)
+                    return;
+                if ((r->launch.flags & INIT_START_VAULT) && vault_ending)
+                    return;
+                prepare_restart(r);
+            }
+            if (restarting.retry_at && cell_ticks() < restarting.retry_at)
                 return;
-            prepare_restart(r);
+            k = restart_cell(r);
         }
-        if (restarting.retry_at && cell_ticks() < restarting.retry_at)
-            return;
-        int64_t k = restart_cell(r);
         if (k == SYS_E_BUSY)
             return;
+        if (k < 0) {
+            say_cell(r->index, "could not recover its vault grant; continuing the desktop restart");
+            drop(restarting.scene);
+            drop(restarting.boot);
+            drop(restarting.sync);
+            drop(restarting.owner);
+            drop(restarting.offer.boot);
+            drop(restarting.offer.server);
+            memset(&restarting, 0, sizeof restarting);
+            desktop_next++;
+            continue;
+        }
         if (r->home)
             home_cell = k;
         if (desktop_next == 0) {
@@ -4414,32 +4544,12 @@ static int64_t erase_compartment(const char* name) {
     int64_t r = pair_of(1, &mine, &other);
     if (r < 0)
         return r;
-    cell_msg_recv(mine, 1);
     r = vault_grant(VAULT_GRANT_ERASE, other, name, 0);
-    uint64_t deadline = cell_ticks() + 5 * cell_ticks_per_second();
-    while (r == 0) {
-        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
-            const struct sys_event* e = cell_event_peek(i);
-            if (!e)
-                break;
-            if (e->endpoint != (uint64_t)mine)
-                continue;
-            r = SYS_E_CLOSED;
-            if (e->kind == SYS_EVENT_MESSAGE && !e->ncaps && e->size == sizeof r)
-                memcpy(&r, e->payload, sizeof r);
-            for (uint32_t j = 0; j < e->ncaps; j++)
-                drop((int64_t)e->caps[j]);
-            cell_event_remove(i);
-            drop(mine);
-            return r;
-        }
-        if (cell_ticks() >= deadline)
-            r = SYS_E_BUSY;
-        else
-            (void)hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
+    if (r < 0) {
+        drop(mine);
+        return r;
     }
-    drop(mine);
-    return r;
+    return await_service(mine, ERASE_REPLY);
 }
 
 static int64_t retire_data(const char* name) {
@@ -4515,8 +4625,9 @@ static int64_t start_prepare(const struct init_request* q) {
     if (q->flags & INIT_START_VAULT) {
         if (!to_vault)
             return SYS_E_INVALID;
-        if (vault_place(q->name) < 0)
-            return SYS_E_FULL;
+        int place = vault_place(q->name);
+        if (place < 0)
+            return place;
     }
     if (q->flags & INIT_START_CLIPBOARD) {
         if (!clipboard_admin)
@@ -4567,7 +4678,8 @@ static int64_t start_request(const struct init_request* q, int* later, uint64_t*
             q->size,
             &inc,
             &resource_refused,
-            q->hash);
+            q->hash,
+            NULL);
         if (resource_refused)
             r = INIT_E_ASSETS;
     }
@@ -4623,7 +4735,7 @@ static int request_fields(const struct init_request* q) {
 
 /* A request of the gateway's, and its reply. The first PUSH carries the
  * gateway's transfer object; any other capability is dropped. */
-static int request(const struct sys_event* e, uint32_t index, int allow_start) {
+static int request(const struct sys_event* e, uint32_t index, enum request_mode mode) {
     struct init_request q;
     if (e->size != sizeof q) {
         SAY("init: a request that is not cell/init.h's, refused\n");
@@ -4634,7 +4746,7 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
     /* A recovery lookup between requests can leave a new START for the
      * outer loop. While a start or publication holds a cache root, answer
      * competing requests before their caller's deadline. */
-    if (!allow_start && !held && q.kind == INIT_START)
+    if (mode == REQUEST_LOOKUP && !held && (q.kind == INIT_START || q.kind == INIT_RETIRE))
         return 0;
     for (uint32_t i = 0; i < e->ncaps; i++) {
         if (i == 0 && e->ncaps == 1 && q.kind == INIT_PUSH && transfer == NULL) {
@@ -4668,7 +4780,7 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
         reply(q.kind, r, NULL, 0);
         return 1;
     }
-    if (!allow_start && held) {
+    if (mode == REQUEST_ERASE || (mode == REQUEST_LOOKUP && held)) {
         diagnostic_size = 0;
         reply(q.kind, kind ? SYS_E_BUSY : SYS_E_INVALID, NULL, 0);
         return 1;
@@ -4893,6 +5005,20 @@ void cell_main(const struct sys_boot_info* boot) {
         }
         memcpy(binaries[vault].path, init_data->vault_label, SYS_BOOT_PATH_MAX);
     }
+    if (init_data && (vault != NONE || replicator != NONE)) {
+        char label[SYS_BOOT_PATH_MAX];
+        memcpy(label, init_data->vault_label, sizeof label);
+        if (hcall(
+                SYS_OP_SPACE_OPEN,
+                system_,
+                (uint64_t)label,
+                length(label, sizeof label),
+                SYS_SPACE_EXCLUDE_STORE,
+                0,
+                0)
+            < 0)
+            fail("exclude the vault store from raw replication");
+    }
     system_labels();
     wire();
     for (;;) { /* Bound: every cell's end, or a HALT */
@@ -4906,17 +5032,21 @@ void cell_main(const struct sys_boot_info* boot) {
         /* Poll while a restart or catalog retry is pending. Between private
          * catalog lookups, let the outer loop take even a new START. */
         const struct sys_event* e =
-            restarting.retry_at || fs_restarting.deadline || recovery_program_assets
+            vault_ending || restarting.retry_at || fs_restarting.deadline || recovery_program_assets
                 ? cell_event_next()
                 : cell_event_wait();
         if (e) {
             if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
-                request(e, 0, 1); /* release the request before a start waits for source */
+                request(
+                    e, 0, REQUEST_OUTER); /* release the request before a start waits for source */
             } else if (!target_request(e, 0, 1)) {
                 lifecycle(e);
                 cell_event_done();
             }
         }
+        for (int i = 0; i < VAULT_CLIENTS; i++)
+            if (vault_ending & (1u << i))
+                end_vault_client(i);
         restore_fs();
         restore_desktop();
         if (recovery_program_assets && !fs_restarting.deadline) {

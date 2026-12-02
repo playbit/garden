@@ -1530,6 +1530,25 @@ static int held_by_other(const struct cell* c, uint32_t space) {
     return object_at((uint32_t)obj)->holds > caps_to(c, (uint32_t)obj, 0, 0);
 }
 
+/* An empty record marks the label's existing store without changing its
+ * id or flags: a saved supervisor can still open that store for the vault.
+ * Its id is in a separate domain from label roots and random object ids. */
+static void exclusion_id(const uint64_t store[2], uint64_t id[2]) {
+    static const char domain[] = "garden local store";
+    uint8_t           key[sizeof domain + 2 * sizeof(uint64_t)];
+    memcpy(key, domain, sizeof domain);
+    memcpy(key + sizeof domain, store, 2 * sizeof(uint64_t));
+    uint8_t digest[SHA256_SIZE];
+    sha256(key, sizeof key, digest);
+    memcpy(id, digest, 2 * sizeof(uint64_t));
+}
+
+bool space_excluded(const uint64_t store[2]) {
+    uint64_t id[2];
+    exclusion_id(store, id);
+    return store_space_find(id) >= 0;
+}
+
 /* SPACE_OPEN by the id alone, the replicator's, which watches eligible spaces
  * and writes those no live cell holds (docs/kvr.md 2): READ and WRITE, the
  * boot space READ, since whoever writes it chooses PID 1's sv
@@ -1539,7 +1558,7 @@ static int64_t replicator_open(struct cell* c, const uint64_t id[2]) {
         return SYS_E_INVALID;
     }
     int64_t space = store_space_find(id);
-    if (space < 0 || (space_flags((uint32_t)space) & SYS_SPACE_PRIVATE)) {
+    if (space < 0 || (space_flags((uint32_t)space) & SYS_SPACE_PRIVATE) || space_excluded(id)) {
         return SYS_E_INVALID;
     }
     uint32_t rights = boot_space_is(id) ? SYS_RIGHT_READ : SYS_RIGHT_READ | SYS_RIGHT_WRITE;
@@ -2696,7 +2715,9 @@ static int64_t label_space(struct cell* init, const char* name, int kind) {
  * index before creation: anonymous forks and pending roots occupy ids. */
 static int64_t open_root(struct cell* c, const struct sys_slot* s) {
     uint64_t kind = s->d & ~(uint64_t)SYS_SPACE_OPEN_RETIRE;
-    if (c != sv_init_cell || (kind != SYS_SPACE_OPEN_HEAP && kind != SYS_SPACE_OPEN_DEFAULT_STORE)
+    if (c != sv_init_cell
+        || (s->d != SYS_SPACE_EXCLUDE_STORE && kind != SYS_SPACE_OPEN_HEAP
+            && kind != SYS_SPACE_OPEN_DEFAULT_STORE)
         || !s->c || s->c >= SYS_BOOT_PATH_MAX)
         return SYS_E_INVALID;
     struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
@@ -2712,6 +2733,25 @@ static int64_t open_root(struct cell* c, const struct sys_slot* s) {
         if (!name[i])
             return SYS_E_INVALID;
     name[s->c] = 0;
+    if (s->d == SYS_SPACE_EXCLUDE_STORE) {
+        if (sv_replicator_cell)
+            return SYS_E_BUSY;
+        uint64_t store[2], marker[2];
+        boot_space_id(name, SYS_SPACE_OPEN_DEFAULT_STORE, store);
+        exclusion_id(store, marker);
+        if (!(marker[0] | marker[1]) || boot_space_is(marker))
+            return SYS_E_INVALID;
+        if (store_space_find(marker) < 0) {
+            /* An ordinary empty ownerless record works back to store v3. */
+            if (store_space_lookup(marker) >= 0)
+                return SYS_E_INVALID;
+            int64_t r = store_space_create(marker, 1, 0, STORE_NO_OWNER);
+            if (r < 0)
+                return r;
+            (void)sv_flush_wait();
+        }
+        return 0;
+    }
     if (s->d & SYS_SPACE_OPEN_RETIRE) {
         uint64_t id[2];
         boot_space_id(name, (int)kind, id);
