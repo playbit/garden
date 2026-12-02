@@ -978,6 +978,7 @@ static int files_load(struct unit* u, void* arg) {
             };
             continue;
         }
+        int      binary = h.path_len > 7 && !memcmp(path + h.path_len - 7, ".binary", 7);
         uint32_t ns = NS_ROOT;
         uint32_t start = 0;
         for (uint32_t i = 0; i <= h.path_len; i++) {
@@ -987,7 +988,7 @@ static int files_load(struct unit* u, void* arg) {
             uint32_t n = i - start;
             int      last = i == h.path_len;
             if (n == 0 || path[start] == '.'
-                || (last && (n < 3 || memcmp(path + i - 2, ".g", 2) != 0)))
+                || (last && !binary && (n < 3 || memcmp(path + i - 2, ".g", 2) != 0)))
             {
                 out_printf(u->err, "lang: %s: not a path of a tree's file\n", path);
                 return 0;
@@ -998,6 +999,9 @@ static int files_load(struct unit* u, void* arg) {
                     return 0;
                 }
                 u->nss[ns].dir = 1;
+            } else if (binary) {
+                if (n <= 7 || !tree_binary(u, ns, path + start, n - 7, bytes, h.len, path))
+                    return 0;
             } else if (!(ns == NS_ROOT && n == 9 && memcmp(path + start, "prelude.g", 9) == 0)) {
                 ns = tree_ns(u, ns, path + start, n - 2, path);
                 if (ns == 0) {
@@ -1006,6 +1010,8 @@ static int files_load(struct unit* u, void* arg) {
             }
             start = i + 1;
         }
+        if (binary)
+            continue;
         /* a directory holds one file a namespace, and so does a text */
         for (uint32_t i = 0; i < u->file_count; i++) {
             if (u->files[i].ns == ns) {

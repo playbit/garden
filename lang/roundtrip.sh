@@ -29,7 +29,7 @@ graph() { # <store> <operation> [arguments]: what the operation printed
 # The .g files of a directory, as lang/dir.c reads them: no name that begins
 # with ".".
 list() {
-  (cd "$1" && find . -name '.?*' -prune -o -name '*.g' -type f -print | sort)
+  (cd "$1" && find . -name '.?*' -prune -o \( -name '*.g' -o -name '*.binary' \) -type f -print | sort)
 }
 
 graph a.store open main mirror >/dev/null

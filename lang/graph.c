@@ -29,7 +29,7 @@
  * a directory alone, as src/tests is; every other namespace has a file,
  * an empty one when it holds nothing. A namespace with no file and no
  * child that has one, an empty directory, is not stored. An entry of the
- * kind binary is refused where it is read: nothing writes one before G2.
+ * Binary children carry a flat executable digest in place of a namespace hash.
  * A free comment's and a namespace comment's lines are stored as the
  * canonical file writes them (lang/fmt.c), so a file that is its own
  * canonical form exports as itself. */
@@ -838,6 +838,10 @@ static uint32_t model_ns_path(struct graph* g, const char* path, int create) {
             out_put3(g->err, "lang: no namespace is named ", path, "\n");
             return 0;
         }
+        if (m->ns[c].is_binary) {
+            out_put3(g->err, "lang: binary leaf is not a namespace: ", path, "\n");
+            return 0;
+        }
         n = c;
         s = dot != NULL ? dot + 1 : s + len;
         if (dot != NULL && *s == 0) {
@@ -928,7 +932,7 @@ int graph_def_get(struct graph* g, const uint8_t hash[32], const uint8_t** text,
 /* One namespace object into namespace n of the model: its comment, its
  * entries with their definitions' texts, its children made and their
  * hashes in queue. 1, or 0 said. */
-static int model_ns_load(struct graph* g, uint32_t n, uint8_t (*queue)[32], int skip_binaries) {
+static int model_ns_load(struct graph* g, uint32_t n, uint8_t (*queue)[32]) {
     struct graph_model* m = g->m;
     const uint8_t*      b = NULL;
     uint32_t            len = 0;
@@ -979,44 +983,34 @@ static int model_ns_load(struct graph* g, uint32_t n, uint8_t (*queue)[32], int 
     }
     for (uint32_t i = 0; i < o.children; i++, off += it.size) {
         graph_item_at(b, len, off, 1, &it);
-        if (it.tag == TAG_BINARY) {
-            if (skip_binaries) {
-                continue;
-            }
-            out_printf(
-                g->err,
-                "lang: the namespace %s holds a binary, which nothing reads before G2\n",
-                s);
-            return 0;
-        }
         uint32_t c = graph_model_ns_new(g, m, n, it.name, it.name_len);
-        if (c == 0) {
+        if (!c)
             return 0;
+        if (it.tag == TAG_BINARY) {
+            m->ns[c].is_binary = 1;
+            memcpy(m->ns[c].digest, it.hash, 32);
+            continue;
         }
         memcpy(queue[c], it.hash, 32);
     }
     return 1;
 }
 
-static int load_subtree(struct graph* g, uint32_t n, const uint8_t hash[32], int skip_binaries) {
+int graph_model_load(struct graph* g, uint32_t n, const uint8_t hash[32]) {
     static uint8_t queue[NS_MAX + 1][32];
     uint32_t       first = g->m->ns_count; /* the namespaces under n are made from here */
     memcpy(queue[n], hash, 32);
-    if (!model_ns_load(g, n, queue, skip_binaries)) {
+    if (!model_ns_load(g, n, queue)) {
         return 0;
     }
     /* Bound: each namespace made under n once; graph_model_ns_new stops at
      * NS_MAX. */
     for (uint32_t c = first; c < g->m->ns_count; c++) {
-        if (!model_ns_load(g, c, queue, skip_binaries)) {
+        if (!g->m->ns[c].is_binary && !model_ns_load(g, c, queue)) {
             return 0;
         }
     }
     return 1;
-}
-
-int graph_model_load(struct graph* g, uint32_t n, const uint8_t hash[32]) {
-    return load_subtree(g, n, hash, 0);
 }
 
 /* The tree of the root namespace object root into g->m, emptied. 1, or 0
@@ -1029,7 +1023,7 @@ static int model_load(struct graph* g, const uint8_t root[32]) {
 /* ---- the unit from the model ------------------------------------------------- */
 
 struct dir_entry {
-    char     name[NAME_MAX_BYTES + 3];
+    char     name[NAME_MAX_BYTES + 8];
     uint32_t ns; /* the model's */
     uint8_t  file;
 };
@@ -1110,6 +1104,17 @@ static uint32_t dir_list(const struct graph_model* m, uint32_t mn, int root, str
         if (ns->parent != mn || ns->gone) {
             continue;
         }
+        if (ns->is_binary) {
+            snprintf(
+                d[count].name,
+                sizeof d[count].name,
+                "%.*s.binary",
+                ns->name_len,
+                m->text + ns->name);
+            d[count].ns = c;
+            d[count++].file = 2;
+            continue;
+        }
         if (has_dir(m, c)) {
             snprintf(d[count].name, sizeof d[count].name, "%.*s", ns->name_len, m->text + ns->name);
             d[count].ns = c;
@@ -1157,6 +1162,15 @@ static int unit_make(struct graph* g) {
             char     path[2 * PATH_BYTES];
             uint32_t len = (uint32_t)strlen(d[i].name);
             snprintf(path, sizeof path, "%s%s%s", dir, dir[0] != 0 ? "/" : "", d[i].name);
+            if (d[i].file == 2) {
+                uint32_t b = tree_ns(u, un, d[i].name, len - 7, path);
+                if (!b)
+                    return 0;
+                model_of[b] = d[i].ns;
+                u->nss[b].is_binary = 1;
+                memcpy(u->nss[b].digest, m->ns[d[i].ns].digest, 32);
+                continue;
+            }
             uint32_t in =
                 d[i].ns == mn ? un : tree_ns(u, un, d[i].name, d[i].file ? len - 2 : len, path);
             if (in == 0) {
@@ -1286,6 +1300,8 @@ static int model_from_unit(struct graph* g, struct graph_model* m, enum fmt_form
         if (graph_model_ns_new(g, m, u->nss[n].parent, name, (uint32_t)strlen(name)) != n) {
             return 0;
         }
+        m->ns[n].is_binary = u->nss[n].is_binary;
+        memcpy(m->ns[n].digest, u->nss[n].digest, 32);
     }
     for (uint32_t n = NS_ROOT; n < u->ns_count; n++) {
         if (g->file_of[n] != 0 && !model_file(g, m, n, g->file_of[n] - 1, form)) {
@@ -1382,7 +1398,9 @@ static int ns_store(struct graph* g, uint32_t n) {
     }
     qsort(c, children, sizeof c[0], child_order);
     for (uint32_t i = 0; i < children; i++) {
-        uint8_t head[2] = { TAG_NS, (uint8_t)strlen(c[i].name) };
+        uint8_t head[2] = {
+            u->nss[c[i].ns].is_binary ? TAG_BINARY : TAG_NS, (uint8_t)strlen(c[i].name)
+        };
         if (!obj_add(g, &len, head, 2) || !obj_add(g, &len, c[i].name, head[1])
             || !obj_add(g, &len, g->ns_hash[c[i].ns], 32))
         {
@@ -1411,7 +1429,9 @@ int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32
     }
     files_of(g);
     for (uint32_t n = u->ns_count; n-- > NS_ROOT;) {
-        if (!ns_store(g, n)) {
+        if (u->nss[n].is_binary)
+            memcpy(g->ns_hash[n], u->nss[n].digest, 32);
+        else if (!ns_store(g, n)) {
             return 0;
         }
     }
@@ -1515,7 +1535,8 @@ static int mirror_asset_path(const char* path) {
         part = slash + 1;
     }
     size_t len = strlen(part);
-    return len != 0 && part[0] != '.' && !(len >= 2 && strcmp(part + len - 2, ".g") == 0);
+    return len != 0 && part[0] != '.' && !(len >= 2 && strcmp(part + len - 2, ".g") == 0)
+        && !(len >= 7 && !strcmp(part + len - 7, ".binary"));
 }
 
 /* Host discovery counts every directory before tree_finish removes those
@@ -2751,6 +2772,13 @@ int graph_hash(struct graph* g, const char* where, const char* name) {
     struct where w;
     int          status = graph_begin(g) ? where_tree(g, where, 0, &w) : 2;
     if (status == 0) {
+        uint32_t leaf = ns_at(g->m, name);
+        if (leaf && g->m->ns[leaf].is_binary) {
+            char hash[65];
+            graph_hex(g->m->ns[leaf].digest, hash);
+            out_printf(g->out, "%s %s %s\n", hash, hash, name);
+            return graph_end(g, 0);
+        }
         char           path[PATH_BYTES];
         const char*    bare;
         uint32_t       n = split_name(g, name, path, &bare) ? ns_at(g->m, path) : 0;
@@ -2810,6 +2838,21 @@ int graph_export(
         if (file(arg, u->paths + u->files[f].path, u->out, u->out_len) != 0) {
             return graph_end(g, 2);
         }
+    }
+    for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
+        if (!u->nss[n].is_binary)
+            continue;
+        char path[PATH_BYTES + 8], digest[66];
+        ns_str(u, n, path, PATH_BYTES);
+        for (char* c = path; *c; c++)
+            if (*c == '.')
+                *c = '/';
+        size_t len = strlen(path);
+        memcpy(path + len, ".binary", 8);
+        graph_hex(u->nss[n].digest, digest);
+        digest[64] = '\n';
+        if (file(arg, path, digest, 65))
+            return graph_end(g, 2);
     }
     return graph_end(g, 0);
 }
@@ -3052,7 +3095,7 @@ static int diff_ns(struct graph* g, struct diff_pair* p, struct diff_pair* stack
             j++;
         }
         if ((c <= 0 && ia.tag == TAG_BINARY) || (c >= 0 && ib.tag == TAG_BINARY)) {
-            if (c != 0 || memcmp(q->a, q->b, 32) != 0) {
+            if (c != 0 || ia.tag != ib.tag || memcmp(q->a, q->b, 32) != 0) {
                 out_printf(g->out, "%c %s\n", c < 0 ? '-' : c > 0 ? '+' : '~', q->path);
             }
             continue;
@@ -3079,7 +3122,7 @@ int graph_diff(struct graph* g, const char* a, const char* b) {
             break;
         }
         graph_model_clear(g->m);
-        if (!load_subtree(g, 1, roots[i], 1) || (g->m->bound_defs && graph_read_loaded(g, 1) != 0))
+        if (!graph_model_load(g, 1, roots[i]) || (g->m->bound_defs && graph_read_loaded(g, 1) != 0))
         {
             return graph_end(g, 2);
         }

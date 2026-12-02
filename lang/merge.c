@@ -636,11 +636,6 @@ static int merge_children(struct graph* g, uint32_t n, uint32_t* count) {
         for (int k = 0; k < 3; k++) {
             const struct ns_object* o = &mt->sides[k].o;
             has[k] = next[k] < o->len && graph_item_at(o->b, o->len, next[k], 1, &it[k]);
-            if (has[k] && it[k].tag == TAG_BINARY) {
-                out_put(
-                    g->err, "lang: a namespace holds a binary, which nothing reads before G2\n");
-                return 0;
-            }
             if (has[k]) {
                 struct name_ref x = { it[k].name, it[k].name_len };
                 struct name_ref y = {
@@ -654,15 +649,40 @@ static int merge_children(struct graph* g, uint32_t n, uint32_t* count) {
         if (least == NULL) {
             return 1;
         }
+        uint8_t        tags[3] = { 0 };
         uint8_t        h[3][32];
         const uint8_t* name = least->name;
         uint32_t       len = least->name_len;
         for (int k = 0; k < 3; k++) {
             memset(h[k], 0, 32);
             if (has[k] && it[k].name_len == len && memcmp(it[k].name, name, len) == 0) {
+                tags[k] = it[k].tag;
                 memcpy(h[k], it[k].hash, 32);
                 next[k] += it[k].size;
             }
+        }
+        if (tags[0] == TAG_BINARY || tags[1] == TAG_BINARY || tags[2] == TAG_BINARY) {
+            int side = -1;
+            if (tags[SIDE_LO] == tags[SIDE_HI] && !memcmp(h[SIDE_LO], h[SIDE_HI], 32))
+                side = SIDE_LO;
+            else if (tags[SIDE_LO] == tags[SIDE_BASE] && !memcmp(h[SIDE_LO], h[SIDE_BASE], 32))
+                side = SIDE_HI;
+            else if (tags[SIDE_HI] == tags[SIDE_BASE] && !memcmp(h[SIDE_HI], h[SIDE_BASE], 32))
+                side = SIDE_LO;
+            if (side < 0) {
+                out_printf(g->err, "lang: conflicting binary leaf %.*s\n", (int)len, name);
+                return 0;
+            }
+            if (tags[side] == TAG_NS && !take(g, n, name, len, h[side]))
+                return 0;
+            if (tags[side] == TAG_BINARY) {
+                uint32_t child = graph_model_ns_new(g, g->m, n, name, len);
+                if (!child)
+                    return 0;
+                g->m->ns[child].is_binary = 1;
+                memcpy(g->m->ns[child].digest, h[side], 32);
+            }
+            continue;
         }
         int side = three_way(h[SIDE_BASE], h[SIDE_LO], h[SIDE_HI]);
         if (side >= 0) {

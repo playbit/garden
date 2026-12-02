@@ -1690,7 +1690,7 @@ void fmt_list(struct unit* u, uint32_t ns, const uint8_t* hashes) {
             newline(&f, 0);
             gap = 0;
         }
-        put_s(&f, "namespace ");
+        put_s(&f, u->nss[child].is_binary ? "binary " : "namespace ");
         put_s(&f, ns_str(u, child, name, sizeof name));
         put_sentence(&f, ns_comment(u, child));
         newline(&f, 0);

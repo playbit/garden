@@ -1589,8 +1589,9 @@ then the children in the order of their names' bytes, each a tag, `0x6E`
 earlier name, image), the length of its
 name in 1 byte, the name, 1 to 64 bytes as a namespace's, and 32 bytes:
 the child namespace's hash, or for a binary the content hash it holds
-(docs/source.md 8). Nothing writes a binary before G2, and `lang`
-refuses a namespace that holds one where it reads it. No two
+(docs/source.md 8). The mirror stores the binary digest as 64 lowercase hexadecimal
+digits and a line feed in `<name>.binary`. The build generates `src/c/` from
+the current target's C programs. No two
 definitions of a namespace share a name, and no definition and child
 do. The mark a file has at its top when the namespace has no comment
 and begins with a heading is not stored: it is what an empty comment

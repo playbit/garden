@@ -329,7 +329,7 @@ func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportCont
 // files were written and how many removed.
 func mirrorWrite(_ root: Int32, _ files: [(path: String, bytes: [UInt8])], _ base: [UInt8]?) throws -> (written: Int, removed: Int) {
     let (targets, caseSensitive) = try resourceMirrorTargets(files.map { $0.path }, in: root)
-    let tx = files.contains { !isGSource($0.path) } ? ResourceMirror(root) : nil
+    let tx = files.contains { !isGraphFile($0.path) } ? ResourceMirror(root) : nil
 
     // Plain G mirrors retain their existing link-following write semantics.
     func write(_ path: String, _ bytes: [UInt8]) throws -> Bool {
@@ -372,10 +372,10 @@ func mirrorWrite(_ root: Int32, _ files: [(path: String, bytes: [UInt8])], _ bas
                         dirs.append(path)
                     } else if sb.st_mode & S_IFMT == S_IFREG {
                         if let target = kept[mirrorPathKey(path, caseSensitive)] {
-                            if let tx, !isGSource(target), !path.utf8.elementsEqual(target.utf8) {
+                            if let tx, !isGraphFile(target), !path.utf8.elementsEqual(target.utf8) {
                                 try tx.restoreSpelling(path, target)
                             }
-                        } else if isGSource(name) {
+                        } else if isGraphFile(name) {
                             if let tx { try tx.remove(path) }
                             else if unlinkat(parent, name, 0) != 0 { throw Failure("cannot remove " + path) }
                             removed += 1
@@ -418,8 +418,8 @@ func lowerWord(_ s: String) -> Bool {
     return !b.isEmpty && b.count <= 64 && b[0] >= 97 && b[0] <= 122 && b.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 95 }
 }
 
-private func isGSource(_ path: String) -> Bool {
-    path.utf8.suffix(2).elementsEqual(".g".utf8)
+func isGraphFile(_ path: String) -> Bool {
+    path.hasSuffix(".g") || path.hasSuffix(".binary")
 }
 
 private func mirrorPathKey(_ path: String, _ caseSensitive: Bool) -> String {
@@ -429,7 +429,7 @@ private func mirrorPathKey(_ path: String, _ caseSensitive: Bool) -> String {
 // Garden paths compare bytes. Refuse an export or import that would assign
 // two Garden files to one spelling on the selected Mac volume.
 private func resourceMirrorTargets(_ paths: [String], in root: Int32) throws -> (paths: [String], caseSensitive: Bool) {
-    let hasResources = paths.contains { !isGSource($0) }
+    let hasResources = paths.contains { !isGraphFile($0) }
     let sensitivity = fpathconf(root, _PC_CASE_SENSITIVE)
     guard sensitivity >= 0 else { throw Failure("cannot determine mirror filename comparison") }
     let sensitive = sensitivity != 0
@@ -443,7 +443,7 @@ private func resourceMirrorTargets(_ paths: [String], in root: Int32) throws -> 
     func checkSpelling(_ path: String) throws {
         guard !sensitive else { return }
         let parts = try mirrorComponents(path)
-        let names = isGSource(path) ? parts[...] : parts.dropLast()
+        let names = isGraphFile(path) ? parts[...] : parts.dropLast()
         for i in names.indices {
             let prefix = names[...i].joined(separator: "/")
             let fd = openat(root, prefix, O_EVTONLY | O_SYMLINK | O_CLOEXEC)
@@ -479,7 +479,7 @@ private func resourceMirrorTargets(_ paths: [String], in root: Int32) throws -> 
     let targets = try paths.map { path in
         try checkSpelling(path)
         var target = path
-        if hasResources && isGSource(path) {
+        if hasResources && isGraphFile(path) {
             // G namespace discovery follows links. Use the same physical file
             // on writeback and keep the link the author placed in the mirror.
             target = try sourceTarget(path)
@@ -692,7 +692,7 @@ func mirrorFiles(_ dir: String, _ rootFD: Int32) throws -> (text: [UInt8], count
         for name in names {
             let path = full + "/" + name
             let relPath = rel.isEmpty ? name : rel + "/" + name
-            let named = isGSource(name)
+            let named = isGraphFile(name)
             var sb = stat()
             if stat(path, &sb) != 0 {
                 if !named { continue } // a link to nothing that is no namespace's

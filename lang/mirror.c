@@ -122,7 +122,9 @@ static int sweep(const struct export* e) {
             if (S_ISDIR(sb.st_mode) && count < DIRS_MAX) {
                 snprintf(dirs[count++], PATH_BYTES, "%s", path);
             } else if (
-                S_ISREG(sb.st_mode) && len > 2 && strcmp(de->d_name + len - 2, ".g") == 0
+                S_ISREG(sb.st_mode)
+                && ((len > 2 && !strcmp(de->d_name + len - 2, ".g"))
+                    || (len > 7 && !strcmp(de->d_name + len - 7, ".binary")))
                 && !kept(e, path) && unlink(path) != 0)
             {
                 out_printf(e->err, "lang: cannot remove %s\n", path);
