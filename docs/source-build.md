@@ -271,7 +271,7 @@ verified result to the running supervisor. Pass an immutable copy and
 the expected P, boot-type digest and B. The supervisor checks the copy
 against these values before making it available to spawn. A preloaded
 dependency, a cache hit and a trusted build all use A8g's admission
-checks. For a dynamic pin, resolve a miss while the spawn is pending.
+checks. For a dynamic pin, resolve a miss while the spawning coroutine waits on its private reply. Sibling coroutines keep running.
 The G caller drops the offered end upon final refusal.
 
 **Catalog lifetime.** A caller supplies P and the expected boot type.

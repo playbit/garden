@@ -244,38 +244,6 @@ int64_t cell_cap_drop(int64_t handle) {
     return hcall(SYS_OP_CAP_DROP, (uint64_t)handle, 0, 0, 0, 0, 0);
 }
 
-/* Runtime lookup returns only a publication status. The caller still owns
- * the offered boot endpoint, and SPAWN_PROG repeats every admission check. */
-int64_t cell_program_resolve(const struct sys_program_key* key) {
-    int64_t reply = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)key, 0, 0, 0, 0, 0);
-    if (reply <= 0)
-        return reply;
-    uint64_t until = cell_ticks() + 95 * cell_ticks_per_second();
-    int64_t  status = SYS_E_BUSY;
-    while (cell_ticks() < until) {
-        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
-            const struct sys_event* e = cell_event_peek(i);
-            if (!e)
-                break;
-            if (e->endpoint != (uint64_t)reply)
-                continue;
-            status = SYS_E_INVALID;
-            if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status && !e->ncaps)
-                memcpy(&status, e->payload, sizeof status);
-            cell_event_remove(i);
-            goto done;
-        }
-        /* A full queue belongs to the scheduler; refuse without consuming
-         * other coroutines' messages. */
-        if (cell_event_peek(SYS_CQ_ENTRIES - 1))
-            break;
-        cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
-    }
-done:
-    cell_assert(cell_cap_drop(reply) == 0);
-    return status;
-}
-
 int64_t cell_spawn(
     uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count) {
     if (count > SYS_MSG_CAPS || (handles == NULL && count != 0)) {

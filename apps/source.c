@@ -526,8 +526,8 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX]) {
          r = kv_next(g->s, &local))
     {
         if (local.key_len == 33 && share_pinned(g, local.key + 1, SHARE_INSTALLED)
-            && share_walk(g, local.key + 1, &closure, name) == SHARE_OK
-            && !memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32))
+            && share_walk(g, local.key + 1, &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
+            && run_find_program(g->ck, g->passes, job.identity.program, name))
             return graph_read_loaded(g, 1);
     }
     out_put(g->err, "source: no checked local program has the requested code hash\n");
