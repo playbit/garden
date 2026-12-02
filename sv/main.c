@@ -964,7 +964,7 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * two or three a file read holds for a moment. Never below SV_LINE_BINARIES_MAX, what a line may
  * boot. The kernel's table of those descriptors sv has grown once, at startup (descriptors_table),
  * so that no start waits for it. cells=<n> on sv's line sets the limit instead, from the slots the
- * line boots (its binaries, or init's and the seven below it) to SYS_CELL_INDEX_LIMIT: for a test
+ * line boots (its binaries, or init's and every one below it) to SYS_CELL_INDEX_LIMIT: for a test
  * that wants a tree to stop at a number. It is a cap and nothing else: the memory is asked at every
  * start whatever the limit says. */
 #define SV_CELL_RAM    (SYS_U64(1) << 20)
@@ -1103,7 +1103,8 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
         uint64_t n = parse_u64(word, "cells=");
         if (n == 0 || n < line_slots || n > SYS_CELL_INDEX_LIMIT) {
             sv_die(
-                "cells=: from the slots the line boots, its binaries or 8 with init, to "
+                "cells=: from the slots the line boots, its binaries or init's and those below it, "
+                "to "
                 "SYS_CELL_INDEX_LIMIT");
         }
         cells_limit = (uint32_t)n;
