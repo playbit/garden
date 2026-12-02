@@ -97,6 +97,7 @@
  * lang/cmdgraph.c are the only ones of lang that name the process's
  * streams: the library says things through the two sinks main binds to
  * stdout and stderr (lang/out.h). */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -311,9 +312,10 @@ static int cursor_serve(struct unit* u, char* arena, char* text) {
     char line[32];
     /* Bound: one request per turn, until stdin ends. */
     while (fgets(line, sizeof line, stdin) != NULL) {
-        char*         end = NULL;
+        char* end = NULL;
+        errno = 0;
         unsigned long len = strtoul(line, &end, 10);
-        if (end == line || *end != '\n') {
+        if (line[0] < '0' || line[0] > '9' || errno != 0 || *end != '\n') {
             fputs(
                 "lang: cursor: a request begins with its length in bytes and a newline\n", stderr);
             return 2;
@@ -349,13 +351,21 @@ static int cursor_serve(struct unit* u, char* arena, char* text) {
     return 0;
 }
 
+/* Whether off begins its line. A definition of the tree begins at column 0,
+ * as its canonical form writes it (lang/fmt.c); an indented keyword is
+ * inside a definition, a field or a nested function, which this scan of
+ * tokens could not tell from a definition's start. */
 static int at_line_start(const char* src, uint32_t off) {
     return off == 0 || src[off - 1] == '\n';
 }
 
-static int def_keyword(uint8_t k) {
-    return k == T_FN || k == T_TYPE || k == T_GLOBAL || k == T_PERSIST || k == T_CONST
-        || k == T_RAW;
+/* A token that begins a definition, as lang/parse.c starts_def reads one. */
+static int def_start(const struct unit* t, const struct tok* k) {
+    if (k->kind == T_LOWER && k->len == 8 && memcmp(t->src + k->off, "resource", 8) == 0) {
+        return 1;
+    }
+    return k->kind == T_FN || k->kind == T_TYPE || k->kind == T_GLOBAL || k->kind == T_PERSIST
+        || k->kind == T_CONST || k->kind == T_RAW;
 }
 
 /* One definition's sweep: each cut of text[0..len) a continuation of which
@@ -399,10 +409,11 @@ static void cursor_cuts(
 /* lang cursor src: every definition of the tree cut at each token's end
  * and middle and each line's end. Counts on stdout, then the cuts judged
  * wrong; status 1 for any. cuts holds CURSOR_CUTS_MAX of them: a
- * definition of len bytes has at most two cuts a token of one byte or
- * more, one a line and the whole, 3 * len + 1, and len is at most
- * EDIT_BYTES_MAX. */
-#define CURSOR_CUTS_MAX (3u * EDIT_BYTES_MAX + 1u)
+ * definition of len bytes has at most a cut a byte at its tokens' ends and
+ * middles (one for a token of one byte, two for a longer one), one a line
+ * and the whole, 2 * len + 1, and len is at most EDIT_BYTES_MAX, the room
+ * of a unit's text (lang/tree.c tree_room). */
+#define CURSOR_CUTS_MAX (2u * EDIT_BYTES_MAX + 1u)
 static int cursor_sweep(
     struct unit* u, char* arena, char* tree_arena, const char* dir, uint32_t* cuts) {
     struct unit t;
@@ -420,18 +431,22 @@ static int cursor_sweep(
         /* Bound: each turn takes one definition of the file's tokens. */
         for (uint32_t k = file->tok_first; k < last; k++) {
             const struct tok* s = &t.toks[k];
-            if (!def_keyword(s->kind) || !at_line_start(t.src, s->off)) {
+            if (!def_start(&t, s) || !at_line_start(t.src, s->off)) {
                 continue;
             }
             uint32_t e = k + 1;
-            while (e < last && !(def_keyword(t.toks[e].kind) && at_line_start(t.src, t.toks[e].off))
+            while (e < last && !(def_start(&t, &t.toks[e]) && at_line_start(t.src, t.toks[e].off))
                    && t.toks[e].kind != T_EOF)
             {
                 e++;
             }
-            /* The definition's text: to its last token that is no comment. */
+            /* The definition's text: to its last token that is no comment and
+             * no ";" a line's end supplied; one written stays. */
             uint32_t z = e - 1;
-            while (z > k && (t.toks[z].kind == T_COMMENT || t.toks[z].kind == T_SEMI)) {
+            while (z > k
+                   && (t.toks[z].kind == T_COMMENT
+                       || (t.toks[z].kind == T_SEMI && t.toks[z].len == 0)))
+            {
                 z--;
             }
             const char* text = t.src + s->off;

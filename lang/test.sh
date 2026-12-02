@@ -958,6 +958,29 @@ while IFS="$tab" read -r want text; do
     fail cursor "'$text' is $got, not $want"
   fi
 done < lang/test/cursor.txt
+# The protocol: a text longer than a unit holds is refused and the next
+# request is answered; a line that is no length and a newline ends the
+# process with status 2.
+got=$({
+  printf '8\nfn f = 1'
+  printf '3200000\n'
+  head -c 3200000 /dev/zero | tr '\0' x
+  printf '8\nfn f = 1'
+} | "$lang" cursor | tr '\n' ' ')
+if [ "$got" = "complete refused complete " ]; then
+  passed=$((passed + 1))
+else
+  fail cursor "an oversized text between two: '$got', not 'complete refused complete '"
+fi
+for line in -1 ' 3' 99999999999999999999999; do
+  st=0
+  printf '%s\nfn f = 1' "$line" | "$lang" cursor > /dev/null 2>&1 || st=$?
+  if [ "$st" = 2 ]; then
+    passed=$((passed + 1))
+  else
+    fail cursor "the length line '$line' ended with status $st, not 2"
+  fi
+done
 
 # The text hash is SHA-256 over 0x01 and the full form.
 same "text: the full form" "$(text_of hash_full scene.draw)" \

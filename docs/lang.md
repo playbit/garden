@@ -1615,15 +1615,17 @@ with status 2.
 
 - **The edge** is the first token a continuation can change.
   - **A token that can grow:** a word, a number, an operator that begins a
-    longer one (`-` of `->`), or what the lexer could not finish but more
-    text can: a string, a number (`0x`), a quoted word (`` `use` ``) or a
-    full name's `@`. When such a token touches the text's end it is the
-    edge, or the number or quote it runs on from is (`12in` can become
-    `12inch`).
+    longer one (`-` of `->`), or what the lexer could not finish that more
+    text may: a string, a number (`0x`), a quote of `` `use` `` or a full
+    name's `@`. When such a token touches the text's end it is the edge,
+    or the number it runs on from is (`12m` can become `12ms`), or the
+    quote while the text is still a prefix of `` `use` ``. Some of these
+    stay errors whatever follows (`0xg`) and read as viable: a miss, never
+    a false refusal.
   - **Otherwise:** the semicolon that the end of input supplied after the
     last token (`if c` can go on `then`), or the end of the text.
   - **Never:** `_`, or a character that begins no token, which more text
-    cannot change. A newline the text wrote supplies a semicolon that stays
+    cannot make valid. A newline the text wrote supplies a semicolon that stays
     (lang.md 2, "Semicolons").
 - **Final or viable:** the parser notes when it reads the edge or anything
   after it. The first error is final when it is reported before that,

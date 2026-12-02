@@ -2130,10 +2130,12 @@ uint32_t parse(struct unit* u) {
 
 /* Whether a token at the text's end can become another as the text goes
  * on: a word, a number, an operator that begins a longer one ("-" of "->",
- * "=" of "==" and "=>"), and what the lexer could not finish but more text
- * can: a string, a number ("0x"), a quoted word ("`use`") or a full name's
- * "@". A bracket, a comma, "_", a closed string or a character that begins
- * no token is final as it stands. */
+ * "=" of "==" and "=>"), and what the lexer could not finish that more text
+ * may: a string, a number ("0x", or one run into a word still being
+ * written), a quote ("`" of "`use`") or a full name's "@". Of those some
+ * stay errors whatever follows ("0xg"), which read as viable: a miss, never
+ * a false refusal. A bracket, a comma, "_", a closed string or a character
+ * that begins no token is final as it stands. */
 static int cursor_grows(const struct unit* u, const struct tok* t) {
     char c = u->src[t->off];
     switch (t->kind) {
@@ -2156,8 +2158,8 @@ static int cursor_grows(const struct unit* u, const struct tok* t) {
 
 /* The first token of file f that a continuation of its text can change:
  * the last token when it touches the text's end and can grow, or what it
- * runs on from and more text can join it to, a number ("12in" may become
- * "12inch") or a quote ("`us" may become "`use`"); else the ";" the
+ * runs on from and more text can join it to, a number ("12m" may become
+ * "12ms") or a quote ("`us" may become "`use`"); else the ";" the
  * end of input supplied after it ("if c" may go on "then"); else T_EOF. A
  * ";" of a newline and a comment the text wrote stay what they are. */
 static uint32_t cursor_edge_of(const struct unit* u, const struct file* f) {
@@ -2187,11 +2189,14 @@ static uint32_t cursor_edge_of(const struct unit* u, const struct file* f) {
     if (t->off + t->len != end || !cursor_grows(u, t)) {
         return otherwise;
     }
-    /* Bound: a quote and a number before the word at most. */
+    /* Bound: a quote and a number before the word at most. A quote joins
+     * while what follows it to the end can still become "`use`", the one
+     * word the lexer reads quoted (lang/lex.c). */
     for (uint32_t i = 0; i < 2 && e > first; i++) {
         const struct tok* n = &u->toks[e - 1];
-        int               joins =
-            n->kind == T_INT || n->kind == T_DEC || (n->kind == T_ERROR && u->src[n->off] == '`');
+        int               quote = n->kind == T_ERROR && u->src[n->off] == '`' && end - n->off < 5
+                               && memcmp(u->src + n->off, "`use`", end - n->off) == 0;
+        int               joins = n->kind == T_INT || n->kind == T_DEC || quote;
         if (!joins || n->off + n->len != u->toks[e].off) {
             break;
         }
