@@ -806,6 +806,43 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xmap(em, n, out);
         return;
     }
+    if (strncmp(bi->name, "std.mailbox.", 12) == 0) {
+        char values[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
+        temp_new(em, ntype(em, n), out);
+        if (strcmp(bi->name, "std.mailbox.offer") == 0) {
+            eline(
+                em,
+                "%s.v = g_mail_offer(*%s, g_slice_data(&%s), g_slice_len(&%s));",
+                out,
+                values[0],
+                values[1],
+                values[1]);
+            eline(em, "%s.tag = %s.v > 0;", out, out);
+        } else if (strcmp(bi->name, "std.mailbox.read") == 0) {
+            eline(em, "%s.r1.v = 0;", out);
+            eline(
+                em,
+                "%s.r0 = g_mail_read(*%s, %s.data, %s.len, &%s.r1.v);",
+                out,
+                values[0],
+                values[1],
+                values[1],
+                out);
+            eline(em, "%s.r1.tag = %s.r1.v > 0;", out, out);
+        } else {
+            eline(
+                em,
+                "%s = g_mail_write(*%s, g_slice_data(&%s), g_slice_len(&%s), %s.tag ? %s.v : 0);",
+                out,
+                values[0],
+                values[1],
+                values[1],
+                values[2],
+                values[2]);
+        }
+        return;
+    }
     if (strcmp(bi->name, "std.clipboard.device.open") == 0) {
         uint32_t bytes = type_new(em->ck, TY_ARR, TY_BYTE, 0);
         uint32_t tag = msg_tag(em, bytes);

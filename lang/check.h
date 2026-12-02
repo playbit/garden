@@ -94,7 +94,8 @@ enum cap_kind {
     CAP_DISPLAY,
     CAP_INPUT,
     CAP_CLIPBOARD,
-    CAP_SPACE
+    CAP_SPACE,
+    CAP_MAILBOX
 };
 
 /* A named type, "type Msg = arr byte;" (lang.md 2, "Definitions"), is

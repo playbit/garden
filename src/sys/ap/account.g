@@ -179,7 +179,10 @@ fn prove service std.quic.Service, keeper std.vault.Link, p Profile, slot byte, 
 -- power cut on either side leaves an identity whose keys exist.
 fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   let replaced = active.slot
-  if std.vault.put v IDENTITY (identity c.profile) != std.vault.Ok then return false
+  if live then store.fence ()
+  let stored = std.vault.put v IDENTITY (identity c.profile)
+  if live then store.confirmed ()
+  if stored != std.vault.Ok then return false
   active.account = c.profile.account
   active.slot = c.profile.slot
   active.display = c.profile.display
@@ -193,7 +196,9 @@ fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
 }
 
 fn signout v ref std.vault.Link -> bool = {
+  store.fence ()
   let status = std.vault.forget v IDENTITY
+  store.confirmed ()
   if status != std.vault.Ok && status != std.vault.Absent then return false
   let slot = active.slot
   forgotten ()

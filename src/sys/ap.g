@@ -8,8 +8,8 @@
 -- later message names a new Home's two.
 type Boot = rec
   service opt wchan std.quic.Request,
-  tosource opt wchan arr byte,
-  source opt rchan arr byte,
+  out opt wchan arr byte,
+  inbox opt rchan arr byte,
   profile opt rchan arr byte,
   tohome opt wchan arr byte,
   home opt rchan arr byte,
@@ -46,6 +46,7 @@ global uploadconnection opt std.quic.Connection = None
 
 fn accountchanged = {
   epoch = epoch + 1
+  store.withdraw ()
   uploadconnection = None
 }
 
@@ -313,23 +314,14 @@ fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, vers
     for i in 0..32 { active.token[i] = frame[i + 1] }
     return true
   }
-  if op == ap.PRESENCE && ap.equal state.room frame[1..33] then {
-    let id = frame[33..49]
-    if frame[65] == 1 then {
-      if !ap.present state frame[33..65] then {
-        r.malformed = true
-        return false
-      }
-      if t.mode == FETCH && ap.equal t.peer empty then return transmit state s version empty "?2"
-      return true
-    }
-    let index = ap.locate state id
-    if frame[65] != 0 || index < 0 || ap.equal empty id || !ap.equal state.peers[index].account frame[49..65] then {
+  if op == ap.PRESENCE then {
+    if !ap.presence state frame then {
       r.malformed = true
       return false
     }
-    state.peers[index] = ap.Member { }
-    return !ap.equal t.peer id
+    if frame[65] == 0 then return !ap.equal t.peer frame[33..49]
+    if t.mode == FETCH && ap.equal t.peer empty then return transmit state s version empty "?2"
+    return true
   }
   if (op == ap.ACCEPTED || op == ap.UNAVAILABLE) && frame.len == 9 then {
     let seq = std.quic.crypto.paddedword frame 1
@@ -484,7 +476,7 @@ fn conversation t ref Transfer, p ref Profile, s ref std.quic.Stream, r ref std.
       if n == 0 || epoch != version then return
       if op == ap.MESSAGE then {
         var body = arr 4096 byte
-        let message = ap.readmessage state r s n { pos bytes =>
+        let message = ap.readmessage state r s n "" { pos bytes =>
           if epoch != version || pending.seq != 0 && monotime () >= pending.deadline then return false
           if n <= 89 + 4096 then { for i in 0..bytes.len { body[pos + i] = bytes[i] } }
           true
@@ -641,13 +633,20 @@ fn blobstreams q std.quic.Service, keeper std.vault.Link, requests rchan fs.tran
 }
 
 fn main = {
+  let _, input = endpoint Boot
+  var boot = try recv input
+  var compartment = try recv input
+  run boot compartment input
+}
+
+-- The first message's byte channels connect the source owner. In the
+-- second they optionally carry AP-to-KVR control and owner-to-AP selection.
+-- AP-only roots leave those two slots empty.
+fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   use std.quic std.vault
-  let _, channelin = endpoint Boot
-  var boot = try recv channelin
-  var compartment = try recv channelin
   let service = boot.service
-  let tx = boot.tosource
-  let rx = boot.source
+  let tx = boot.out
+  let rx = boot.inbox
   let setup = boot.profile
   var q = quic.Service { try service }
   let tovault = compartment.tovault
@@ -680,6 +679,10 @@ fn main = {
         let _ = choose t source command
       }
     }
+  }
+  var storework = HomeWork { }
+  if let control = compartment.out then if let selections = compartment.inbox then {
+    storework.worker = Some (go store.serve quic.Service { clone q.out } (vault.share v) selections control)
   }
   var failures = 0
   while true {
