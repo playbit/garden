@@ -2,6 +2,7 @@
 # lang/test.sh: the compiler's tests (docs/lang_plan.md 1, "Tests are
 # programs"). Run by the Makefile after _build/lang is built, with CELL_CC set
 # to the cell compiler and its flags; a failing test fails the build.
+# The separate test-lang-docs target invokes --docs to check the examples.
 #
 #   lang/test/<name>.g   a program and, in comments at its top, what the
 #                        compiler must do with it, one of:
@@ -53,7 +54,7 @@
 #   the two hashes       the relations of docs/source.md 3 between the
 #                        hash trees lang/test/hash_*/ (acceptance 2), as
 #                        assertions: which hashes are one and which differ
-#   docs/lang.md
+#   docs/lang.md (--docs only)
 #                        every fenced code example (a block with no info
 #                        string whose first line begins a definition or a
 #                        comment) checks clean and renders as a fixed point;
@@ -79,7 +80,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 lang=_build/lang
-OUT=${GARDEN_BUILD:-_build}/lang-test
+case "$#:${1-}" in
+    0:) OUT=${GARDEN_BUILD:-_build}/lang-test ;;
+    1:--docs) OUT=${GARDEN_BUILD:-_build}/lang-docs-test ;;
+    *) echo "usage: lang/test.sh [--docs]" >&2; exit 2 ;;
+esac
 : "${CELL_CC:?lang/test.sh: CELL_CC is the cell compiler and its flags (run make)}"
 mkdir -p "$OUT"
 : > "$OUT/objects"
@@ -276,6 +281,61 @@ compiles() {
     passed=$((passed + 1))
   fi
 }
+
+finish() {
+    # The shells append to the list as they compile: sorted, it is the same list
+    # every run, and the Makefile links the runtime whole with its first.
+    LC_ALL=C sort -o "$OUT/objects" "$OUT/objects"
+
+    if [ "$failed" != 0 ]; then
+        echo "lang/test.sh: $failed failed, $passed passed" >&2
+        exit 1
+    fi
+    echo "lang/test.sh: $passed passed"
+    trap - EXIT
+}
+
+docs_examples() {
+    # The documentation's examples: fenced blocks with no info string whose
+    # first line begins a definition or a comment. Each becomes a unit.
+    say "the examples of docs/lang.md"
+    rm -f "$OUT"/doc_*.g
+    awk -v out="$OUT" '
+        /^```/ {
+            if (inblock) { inblock = 0; next }
+            inblock = 1; keep = ($0 == "```"); first = 1; n++
+            file = sprintf("%s/doc_lang_%02d.g", out, n); next
+        }
+        inblock && keep {
+            if (first && $0 !~ /^[ \t]*$/) {
+                first = 0
+                if ($0 !~ /^(fn|type|global|persist|raw) / && $0 !~ /^--/) keep = 0
+            }
+            if (keep) print > file
+        }' docs/lang.md
+    for file in "$OUT"/doc_*.g; do
+        [ -e "$file" ] || continue
+        name="$(basename "$file" .g)"
+        clean "$name" "$file" && render "$name" "$file" ok || continue
+        grep -q '^fn main' "$file" || continue
+        status=0
+        "$lang" build "$file" > "$OUT/$name.c" 2> "$OUT/$name.build" || status=$?
+        if [ "$status" = 0 ] && [ ! -s "$OUT/$name.build" ]; then
+            compiles "$name"
+        elif [ "$status" = 1 ] && ! grep -q -v '^E0\(29\|3[0-2]\) ' "$OUT/$name.build"; then
+            passed=$((passed + 1)) # refused by a later step, every line a refusal
+        else
+            cat "$OUT/$name.build" >&2
+            fail "$name" "expected build to emit C or to refuse with a later step's lines"
+        fi
+    done
+}
+
+if [ "${1-}" = --docs ]; then
+    docs_examples
+    finish
+    exit 0
+fi
 
 # builds <test> <file> [<refusal lines>]: build emits C that compiles, or
 # prints exactly the refusal lines
@@ -908,50 +968,7 @@ fi
 same "text: the full form" "$(text_of hash_full scene.draw)" \
   "$({ printf '\001'; "$lang" full lang/test/hash_full scene.draw; } | shasum -a 256 | cut -d ' ' -f 1)"
 
-# The documentation's examples: fenced blocks with no info string whose
-# first line begins a definition or a comment. Each becomes a unit.
-say "the examples of docs/lang.md"
-rm -f "$OUT"/doc_*.g
-awk -v out="$OUT" '
-    /^```/ {
-        if (inblock) { inblock = 0; next }
-        inblock = 1; keep = ($0 == "```"); first = 1; n++
-        file = sprintf("%s/doc_lang_%02d.g", out, n); next
-    }
-    inblock && keep {
-        if (first && $0 !~ /^[ \t]*$/) {
-            first = 0
-            if ($0 !~ /^(fn|type|global|persist|raw) / && $0 !~ /^--/) keep = 0
-        }
-        if (keep) print > file
-    }' docs/lang.md
-for file in "$OUT"/doc_*.g; do
-  [ -e "$file" ] || continue
-  name="$(basename "$file" .g)"
-  clean "$name" "$file" && render "$name" "$file" ok || continue
-  grep -q '^fn main' "$file" || continue
-  status=0
-  "$lang" build "$file" > "$OUT/$name.c" 2> "$OUT/$name.build" || status=$?
-  if [ "$status" = 0 ] && [ ! -s "$OUT/$name.build" ]; then
-    compiles "$name"
-  elif [ "$status" = 1 ] && ! grep -q -v '^E0\(29\|3[0-2]\) ' "$OUT/$name.build"; then
-    passed=$((passed + 1)) # refused by a later step, every line a refusal
-  else
-    cat "$OUT/$name.build" >&2
-    fail "$name" "expected build to emit C or to refuse with a later step's lines"
-  fi
-done
-
 wait "$reads_back_pid" || true # collect says whether it ended early
 collect reads_back
 
-# The shells append to the list as they compile: sorted, it is the same list
-# every run, and the Makefile links the runtime whole with its first.
-LC_ALL=C sort -o "$OUT/objects" "$OUT/objects"
-
-if [ "$failed" != 0 ]; then
-  echo "lang/test.sh: $failed failed, $passed passed" >&2
-  exit 1
-fi
-echo "lang/test.sh: $passed passed"
-trap - EXIT
+finish

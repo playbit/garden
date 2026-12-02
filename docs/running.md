@@ -44,8 +44,10 @@ supervisor, launcher, apps, test binaries and Mac tools, and runs host tests.
 It fetches the kernel and creates the initramfs and a sparse 16 GiB store.
 Later builds reuse them. `gmake test` runs the same host tests and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
-CI checks formatting and runs `gmake test-host` on a hosted Mac. Run
-`gmake test` on a virtualization-capable Mac for the guest tests.
+CI checks formatting and runs `gmake test-host test-lang-docs` on a hosted
+Mac. Run `gmake test-lang-docs` locally to check the G examples in
+`docs/lang.md`, or `gmake test` on a virtualization-capable Mac for the
+guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
 one-app builds even if another app prevents a full build.
