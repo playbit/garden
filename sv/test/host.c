@@ -1,31 +1,71 @@
-/* The sequential host of the capability test. The room admits memory
- * and reports it resident. Only the share can run out. Extents can go
- * back immediately while there is only this thread. */
+/* The sequential host of the supervisor's tests on the Mac. The room
+ * reports memory resident and admits it unless a test has a call refused
+ * (sv/test/host.h). Extents can go back immediately while there is only
+ * this thread. A message through host_exit_group is a failed check of the
+ * core's: the test ends there. */
 #define _DEFAULT_SOURCE  1
 #define _DARWIN_C_SOURCE 1
 #include "sv/cap.h"
 #include "sv/host.h"
+#include "sv/sv.h"
+#include "sv/test/host.h"
 
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
+bool     host_quiet;
+uint32_t host_refuse;
+void (*host_between)(void);
+void (*host_failed)(void);
+
+/* The line the core is printing, kept while quiet. */
+static char   said[512];
+static size_t said_len;
+
+static void say(const char* s) {
+    if (!host_quiet) {
+        fputs(s, stderr);
+        return;
+    }
+    size_t n = strlen(s);
+    if (n > sizeof said - 1)
+        n = sizeof said - 1;
+    if ((said_len != 0 && said[said_len - 1] == '\n') || n > sizeof said - 1 - said_len)
+        said_len = 0; /* a new line, or a piece that would not fit: start anew with it */
+    memcpy(said + said_len, s, n);
+    said_len += n;
+    said[said_len] = 0;
+}
+
+bool host_refused(void) {
+    return host_refuse != 0 && --host_refuse == 0;
+}
+
 void print_str(int64_t fd, const char* s) {
     assert(fd == SV_STDERR);
-    fputs(s, stderr);
+    say(s);
 }
 
 void print_u64(int64_t fd, uint64_t v) {
     assert(fd == SV_STDERR);
-    fprintf(stderr, "%" PRIu64, v);
+    char digits[24];
+    snprintf(digits, sizeof digits, "%" PRIu64, v);
+    say(digits);
 }
 
 _Noreturn void host_exit_group(int64_t code) {
-    exit((int)code);
+    (void)code;
+    if (host_quiet)
+        fputs(said, stderr);
+    if (host_failed)
+        host_failed();
+    abort();
 }
 
 int64_t host_reserve(uint64_t size) {
@@ -59,11 +99,13 @@ uint64_t room_shared_absent(const uint8_t* at, uint64_t size) {
 
 int room_has(uint64_t bytes, enum room_use use) {
     (void)bytes;
-    assert(use == ROOM_MEMORY);
-    return 1;
+    (void)use;
+    return !host_refused();
 }
 
 int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
+    if (host_refused())
+        return -ENOMEM;
     int64_t p = host_reserve(size + SYS_BLOCK_SIZE);
     if (p < 0)
         return p;
@@ -93,10 +135,21 @@ int64_t task_discard(uint8_t* at, uint64_t size) {
     return host_discard(at, size);
 }
 
-int sv_locked(void) {
-    return 1;
+/* One thread: the lock is a flag, held but where the core lets go of it. */
+static int locked = 1;
+
+void sv_lock(void) {
+    assert(!locked);
+    locked = 1;
 }
 
-bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
-    return bytes <= limit && share_held(share) <= limit - bytes;
+void sv_unlock(void) {
+    assert(locked);
+    locked = 0;
+}
+
+int sv_locked(void) {
+    if (host_between)
+        host_between();
+    return locked;
 }

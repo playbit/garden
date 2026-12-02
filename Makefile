@@ -545,33 +545,75 @@ SV_C_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(sort $(wildcard sv/*.c) linux/dhcp.c)
 SV_S_OBJS := $(patsubst %.S,$(B)/obj/%.o,$(sort $(wildcard sv/*.S)))
 SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
 
+# The core (docs/sv_plan.md, Track A): the files that decide, which make no
+# Linux call and are compiled a second time for the Mac's tests. The seam
+# is sv/host.h and the headers of the shell's modules the core calls, each
+# named here though sv/sv.h reads some of them itself.
 # Resolve calls within the core first. For each remaining symbol, ask the
-# guest compiler whether its address is declared with only sv/host.h in scope.
-SV_CORE := sv/cap.c
+# guest compiler whether its address is declared with only the seam in
+# scope. And no core file reads sv/linux.h, whose calls are inline and
+# leave no symbol to ask about.
+SV_CORE := sv/cap.c sv/cell.c
+SV_SEAM := sv/host.h sv/sv.h sv/vm.h sv/space.h sv/store.h sv/display.h sv/input.h \
+    sv/inspect.h sv/port.h sv/udp.h sv/clipboard.h sv/time.h sv/print.h sv/mem.h sv/room.h
 SV_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(SV_CORE))
 
-$(B)/sv-core.ok: $(SV_CORE_OBJS) sv/host.h Makefile
+$(B)/sv-core.ok: $(SV_CORE_OBJS) $(SV_SEAM) Makefile
+	@if grep -l 'sv/linux\.h' $(SV_CORE_OBJS:.o=.d); then \
+	  echo "Makefile: a file of sv's core reads sv/linux.h: its host calls go through sv/host.h" >&2; \
+	  exit 1; \
+	fi
 	@$(CC) $(SV_TARGET) -nostdlib -static -fuse-ld=lld -Wl,-r $(SV_CORE_OBJS) -o $(B)/sv-core.o
 	@$(NM) --undefined-only --just-symbol-name $(B)/sv-core.o > $(B)/sv-core.names
 	@sed 's/.*/_Static_assert(sizeof(\&(&)) > 0, "host symbol");/' $(B)/sv-core.names > $(B)/sv-core.c
-	@$(CC) $(SV_FLAGS) -include sv/host.h -fsyntax-only $(B)/sv-core.c
+	@$(CC) $(SV_FLAGS) $(SV_SEAM:%=-include %) -fsyntax-only $(B)/sv-core.c
 	@touch $@
 
 $(B)/sv: $(B)/sv-core.ok
 
-# The same core, linked to the sequential test host under ASan and UBSan.
-$(B)/captest: $(SV_CORE) sv/test/host.c sv/test/cap_test.c sv/cap.h sv/host.h cell/sys.h Makefile
+# The core, linked to the sequential test host under ASan and UBSan: the
+# capability table alone, and the ring's ops over a model of the shell.
+SV_TEST_H := $(wildcard sv/*.h) sv/test/host.h cell/sys.h cell/assets.h lib/ostore.h lib/sha256.h
+$(B)/captest: sv/cap.c sv/test/host.c sv/test/cap_test.c $(SV_TEST_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
-$(B)/captest.ok: $(B)/captest
+$(B)/ringtest: $(SV_CORE) sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+
+$(B)/captest.ok $(B)/ringtest.ok: $(B)/%.ok: $(B)/%
 	@echo "test $<"
 	@$<
 	@touch $@
 
-$(B)/sv: $(B)/captest.ok
+$(B)/sv: $(B)/captest.ok $(B)/ringtest.ok
+
+# On occasion (docs/sv_plan.md, A5): the ring test's harness under
+# libFuzzer, which Homebrew LLVM has and Apple's clang has not, for
+# FUZZ_SECONDS. The corpus starts as the build's own streams, of which the
+# fuzzer reads the first 4 KiB, some 300 steps, and stays in
+# $(B)/fuzz/ring from run to run. A failing input is written as
+# $(B)/fuzz/crash-<hash>: replay it with $(B)/ringtest <file>.
+FUZZ_SECONDS ?= 300
+$(B)/ringfuzz: $(SV_CORE) sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefile
+	@echo "build $@"
+	@mkdir -p $(@D)
+	@$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=fuzzer,address,undefined \
+	    -fno-sanitize-recover=all -DRING_FUZZ -I. $(filter %.c,$^) -o $@ || { \
+	  echo "Makefile: $(CC) built no fuzzer: libFuzzer comes with LLVM (brew install llvm)" >&2; \
+	  exit 1; \
+	}
+
+.PHONY: fuzz
+fuzz: $(B)/ringfuzz $(B)/ringtest
+	@mkdir -p $(B)/fuzz/ring
+	@$(B)/ringtest seeds $(B)/fuzz/ring
+	$(B)/ringfuzz -max_len=4096 -max_total_time=$(FUZZ_SECONDS) -artifact_prefix=$(B)/fuzz/ $(B)/fuzz/ring
 
 $(SV_C_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o: $(B)/obj/%.o: %.c Makefile
 	$(call compile,$(SV_FLAGS))
@@ -617,7 +659,8 @@ $(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile
 
 test: test-host
 test-host: $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
-    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok
+    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
+    $(B)/captest.ok $(B)/ringtest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
 
 # The trusted Linux launcher executes the flat Garden binary after confinement.

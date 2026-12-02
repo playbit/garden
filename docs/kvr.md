@@ -333,6 +333,88 @@ present only on one side, raw-space leases, pushed deltas, journaled
 pulls and multi-peer scheduling remain open. If a link drops with an
 unsent hint, the peer can wait until the next change.
 
+### One selected replica
+
+The proposed [same-account protocol](sharing.md#account-sync-for-one-selected-store)
+binds a conversation to one local grant. The owner supplies a committed,
+cell-created `PRIVATE` child containing only the selected KVT at root 0.
+This gives the owner a whole replica it can retire. The existing general
+scan skips it and `sv` refuses id-only opens of private spaces.
+
+The owner keeps WRITE. Extend `CAP_CLONE` on a Space to let a holder of
+READ and DUPLICATE substitute SNAPSHOT for READ when making a clone.
+Require SNAPSHOT as the clone's only access right and allow only delegation
+rights the source already has. The owner creates SNAPSHOT | DUPLICATE |
+TRANSFER and moves it on the selection Channel with the delivered rights
+SNAPSHOT | DUPLICATE. KVR can clone a watch and a session handle. Neither
+can acquire READ or WRITE by cloning, opening a child or sending a handle.
+The existing map check requires a snapshot on every such handle. Test
+that both clones see the last commit while the owner has an uncommitted
+edit, that a live map returns `SYS_E_RIGHTS`, and that aborting the edit
+leaves the exported root intact. [Space rights](../cell/sys.h) ·
+[Clone rules](../sv/cell.c) · [Space maps](../sv/space.c) ·
+[Local retirement contract](store.md#object-0-the-records)
+
+Bind the local account generation, logical store ID, snapshot grant and
+owner apply Channel together. In this mode route outgoing hints and both
+sides of `OPEN` through that binding. Answer an unselected `OPEN` with
+`NONE` before looking up a space. Neither a wire ID nor a matching tree
+fingerprint grants access. Each owner initializes even an empty replica
+with `kvt_init` at root 0 and `KVT_BRANCH_FACTOR`. Use the hash-key
+output of `cell_space_tree_key(logicalID, …)`. For the diagnostic KVT
+replica ID draw a fresh nonzero 64-bit value at replica creation and
+persist it in the tree metadata. A re-open keeps it. Bundle installs can
+share a disk identity. The account round uses the two admitted AP peer
+IDs for election. A tree with incompatible hash key or branch factor
+refuses the session. [Tree metadata](kvt.md#the-meta-entry)
+
+Use the existing block-0 revision watch, consistent session snapshots,
+KVTS server and collect-mode puller on clones of the grant. Give this
+selection its own batch Memory object, visible only to its live owner and
+the replicator. Keep one batch outstanding on the bound Channel.
+Today's runtime calls `cell_store()` and commits the default store handle.
+For this caller it must validate the leaves, recheck each winner against
+the current tree, and commit the **bound** store handle. Defer a busy batch
+until the writer yields. A failed batch or owner exit leaves catch-up
+pending. Report a quota refusal at the end of the round. Drop the binding
+when the owner exits and resume after a new grant. The direct writer
+already handles unheld stores on the explicit
+link in one transaction. The account path has only a snapshot grant and waits
+for its owner. [Runtime apply](../cell/kv.c) · [KVR scheduling](../apps/replicator.c)
+
+**Smallest first change.** Exercise the owner binding locally with the
+existing `SYNC_HELLO`, `APPLY` and `ACK` batch format. Parameterize the
+runtime's apply and deferred retry by the selected open KV and its space
+handle. Give a test owner a populated default tree and a selected private
+child. Apply one fixture leaf while the child's writer is busy, then release
+the writer. Require a successful ACK naming the child's commit generation,
+the leaf in the child and the original root in the default tree. Closing
+the binding must invalidate a deferred retry before another store can bind.
+Then exercise one selected tree in both directions on the test link.
+[Batch contract](../cell/sync.h)
+
+**Booting the packaged pair.** Today init's staged-root parser refuses
+`gardenap=` with `replicator=`, and both QUIC and the raw-link replicator
+use slot 2. Admit that combination as the account topology. First place
+every other role exactly as for the same AP root with the replicator
+omitted, including the vault. Keep QUIC in 2, AP in 6, and assign the
+replicator the lowest remaining free slot. Refuse a full table at stage.
+Size the boot binary limit and grant queues for the fully populated
+desktop (eight existing roles, vault and replicator). Existing stored
+AP-only and raw-link roots keep their role slots, bytes and hashes.
+
+In the combined topology, init assigns the profile port to AP and UDP to
+QUIC. Start KVR as an ordinary cell with the selection Channel and a
+control Channel to AP. It needs neither a raw peer port, the privileged
+`SYS_CELL_REPLICATOR` flag, SYSTEM inspection nor the general OWNER fanout.
+Handle this case in both role validation and startup wiring. In the
+packager, stage and activate the combined root using the updated init.
+An upgrade from an init that rejects the new combination first stages
+that init in a root with the old roles and boots it. Keep a bootable
+good root through the transition.
+[Boot wiring](../apps/init.c) · [Packaged root](../host/macos/package.sh) ·
+[Stored root contract](store.md#the-boot-space)
+
 ## 10) Decisions
 
 What else was considered is in parentheses.
