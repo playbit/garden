@@ -681,6 +681,19 @@ static void paired(int64_t bootstrap) {
     CHECK(hints > 0);
     expect_frame(104, 8);
     control_frame(104, NULL, 0);
+    /* A later edit at the peer must restart the idle Pair. */
+    write_row(&remote_tree, 89);
+    CHECK(cell_commit(&remote_db.host, 1, 0) > 0);
+    memcpy(hint, logical_id, 16);
+    root_hash(&remote_tree, hint + 16);
+    control_frame(105, hint, sizeof hint);
+    expect_frame(101, 24);
+    remote_serves();
+    expect_frame(104, 8);
+    control_frame(104, NULL, 0);
+    expect_frame(104, 8);
+    control_frame(104, NULL, 0);
+    check_row(&selected, 89, 1);
     check_row(&selected, 77, 0);
     root_hash(&selected, root);
     root_hash(&remote_tree, other);

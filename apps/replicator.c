@@ -111,7 +111,6 @@ static uint64_t     batch_bytes;
 static int          owner_path;    /* the pull in progress goes through an owner */
 static uint32_t     owner_cell;    /* which */
 static int          waiting_ack;   /* an APPLY is out */
-static int          leaf_waiting;  /* a leaf the batch had no room for waits in the engine */
 static int64_t      owner_applied; /* applied count, or the first refused batch's error */
 static uint64_t     session_t0;    /* the pull's OPEN, in ticks */
 
@@ -832,7 +831,6 @@ static void pull_start(void) {
         batch_bytes = 0;
         owner_applied = 0;
         waiting_ack = 0;
-        leaf_waiting = 0;
         struct owner* o = owner_of(owner_cell); /* NULL when it ended since the OPEN */
         if (o != NULL && !o->hello) {
             owner_say_hello(o);
@@ -867,17 +865,22 @@ static void pull_start(void) {
  * the end, after the last batch's ACK on the owner path. */
 static void pull_drain(void) {
     for (;;) { /* Bound: the frame's leaves */
-        flush_engine();
         int64_t status = kvts_pull_status(&pull);
+        if (account.enabled && status < 0) {
+            account.failed = 1;
+            return;
+        }
+        flush_engine();
         if (status == KVTS_LEAF) {
             if (account.stale_ack)
                 return;             /* The previous Pair still owns the batch bytes. */
             if (!leaf_to_batch()) { /* no room: the batch goes first, the leaf waits */
-                leaf_waiting = 1;
                 batch_send();
                 return;
             }
-            EXPECT(kvts_pull_resume(&pull) == 0, "the pull resumes");
+            /* Resume validates the rest of this frame. Its status at the
+             * top of the loop covers errors after a winning leaf too. */
+            (void)kvts_pull_resume(&pull);
             continue;
         }
         if (status == KVTS_WORKING) {
@@ -902,8 +905,13 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
         "an ACK for the APPLY out");
     waiting_ack = 0;
     if (m.applied < 0) {
-        if (account.enabled && (m.applied == SYS_E_FULL || m.applied == KV_E_FULL))
+        if (account.enabled) {
+            if (m.applied != SYS_E_FULL && m.applied != KV_E_FULL) {
+                account.failed = 1;
+                return;
+            }
             account.full = 1;
+        }
         if (owner_applied >= 0)
             owner_applied = m.applied;
         SAY("replicator: cell ");
@@ -916,14 +924,8 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
     }
     batch_count = 0;
     batch_bytes = 0;
-    if (leaf_waiting) {
-        leaf_waiting = 0;
-        EXPECT(leaf_to_batch(), "the waiting leaf fits an empty batch");
-        EXPECT(kvts_pull_resume(&pull) == 0, "the pull resumes after the ACK");
-        pull_drain();
-        return;
-    }
-    pull_end();
+    /* The engine either holds the next leaf or has sent its final BYE. */
+    pull_drain();
 }
 
 /* My turn: the next store wanted and not held is OPENed; none left: OVER. */
@@ -1161,10 +1163,7 @@ static void frame(const uint8_t* f, uint32_t size) {
                 bad_frame("unexpected engine frame");
                 return;
             }
-            if (kvts_pull_in(&pull, f, size) == KVTS_E_FRAME && account.enabled) {
-                account.failed = 1;
-                return;
-            }
+            (void)kvts_pull_in(&pull, f, size);
             pull_drain();
         } else if (serving) {
             if (account.enabled && type != KVTS_ERROR
@@ -1183,7 +1182,7 @@ static void frame(const uint8_t* f, uint32_t size) {
                 }
             }
             account.served_pull = 1;
-            if (kvts_serve_in(&serve, f, size) == KVTS_E_FRAME && account.enabled) {
+            if (kvts_serve_in(&serve, f, size) < 0 && account.enabled) {
                 account.failed = 1;
                 return;
             }
@@ -1335,7 +1334,7 @@ static void pair_end(void) {
     /* The owner may not yet have copied the bytes. Its ACK still owns
      * this binding's batch, even if several more Pairs come and go. */
     account.stale_ack |= waiting_ack;
-    waiting_ack = pulling = serving = owner_path = leaf_waiting = 0;
+    waiting_ack = pulling = serving = owner_path = 0;
     batch_count = batch_bytes = 0;
     account.full = account.failed = 0;
     said_hello = heard_hello = leader = round_wanted = 0;
