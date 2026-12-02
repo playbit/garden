@@ -3,7 +3,9 @@
  * per purpose. The agent port, port 1, carries the agent's records to the
  * gateway; the peer port, port 2, carries another Garden's bytes to the
  * cell peer= names; the GPU port, port 3, which vzrun serves itself,
- * carries the knocks that wake a side of the GPU ring (cell/gpu.h). sv
+ * carries the knocks that wake a side of the GPU ring (cell/gpu.h); the
+ * vault port, port 9, carries the device secret to the cell vault= names
+ * and that cell's answers back (docs/vault.md). sv
  * copies bytes and parses none: what comes in is messages queued at the
  * port's cell-side endpoint for whoever holds RECV on it, what is sent on
  * that endpoint goes out. The port lives as long as a capability with
@@ -19,10 +21,14 @@
 #define PORT_PEER  1 /* /dev/vport<n>p2: the other Garden's bytes (docs/kvts.md 5) */
 #define PORT_GPU   2 /* /dev/vport<n>p3: the GPU ring's knocks (docs/m7.md 3) */
 #define PORT_BUILD 3 /* /dev/vport<n>p8: checked source to the host SDK */
-#define PORT_COUNT 4
+#define PORT_VAULT 4 /* /dev/vport<n>p9: the vault's unlock source (docs/vault.md) */
+#define PORT_COUNT 5
 #define PORT_OUT_MAX                                                         \
     0x400000 /* bytes kept for a port while it is not writable: a whole tree \
               */
+/* The same for the vault port, whose cell answers a record with 8 bytes:
+ * a page, since sv's static data is memory no cell gets (sv/room.c). */
+#define PORT_VAULT_OUT_MAX 0x1000
 
 #define PORT_NODE_SIZE 14 /* "/dev/vport0p0" and its NUL */
 
@@ -57,8 +63,9 @@ int port_readable(int64_t fd, uint32_t events);
 /* The port whose end is this endpoint: its index, or PORT_COUNT for none. */
 uint32_t port_of_endpoint(uint32_t endpoint);
 /* n bytes sent on the port's end, which port_of_endpoint named: written
- * now, or kept until the port is writable. 0, or SYS_E_FULL when
- * PORT_OUT_MAX would not hold them. Under the lock. */
+ * now, or kept until the port is writable. 0, or SYS_E_FULL when the
+ * port's ring, PORT_OUT_MAX or the vault port's PORT_VAULT_OUT_MAX, would
+ * not hold them. Under the lock. */
 int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n);
 /* Messages were taken: a port whose full queue paused its reading resumes
  * when the queue has room again, whichever cell took. */

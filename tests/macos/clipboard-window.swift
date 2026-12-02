@@ -9,9 +9,20 @@ func testClipboardBoard() -> NSPasteboard {
     return NSPasteboard(name: .init("garden.test.clipboard." + clipboardFixture))
 }
 
-private func deliver(_ command: String, to window: NSWindow) -> String {
-    guard window.isKeyWindow && NSApp.isActive else { return "the requested window lost focus" }
-    if command == "focus" { return "ok" }
+// The private fixture supplies key-window state while macOS keeps delivering
+// real keyboard events to the application the user is working in.
+final class ClipboardTestWindow: NSWindow {
+    var testKey = false
+    override var isKeyWindow: Bool { testKey }
+}
+
+private func deliver(_ command: String, to window: ClipboardTestWindow) -> String {
+    if command == "blur" {
+        window.testKey = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        return "ok"
+    }
+    window.testKey = true
     guard window.firstResponder is EventView else { return "the Garden input view has no keyboard focus" }
     let paste = command == "paste"
     let code: UInt16 = paste ? 9 : 36
@@ -38,24 +49,14 @@ private func deliver(_ command: String, to window: NSWindow) -> String {
     return handled ? "ok" : "the Garden window did not handle Command-V"
 }
 
-func testClipboardKeyboard(_ window: NSWindow) {
+func testClipboardKeyboard(_ window: ClipboardTestWindow) {
     let channel = "garden.test.clipboard." + clipboardFixture + ".key." + String(getpid())
     let center = DistributedNotificationCenter.default()
     _ = center.addObserver(forName: .init(channel), object: nil, queue: .main) { note in
-        guard let command = note.object as? String, ["focus", "paste", "enter"].contains(command),
+        guard let command = note.object as? String, ["blur", "paste", "enter"].contains(command),
               let id = note.userInfo?["request"] as? String, UUID(uuidString: id) != nil else { return }
         let reply = Notification.Name(channel + "." + id)
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        let deadline = Date(timeIntervalSinceNow: 3)
-        let timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { timer in
-            let focused = window.isKeyWindow && NSApp.isActive
-            guard focused || Date() >= deadline else { return }
-            timer.invalidate()
-            let result = focused ? deliver(command, to: window) :
-                "the requested window did not become key (active \(NSApp.isActive), key \(window.isKeyWindow), visible \(window.isVisible))"
-            center.postNotificationName(reply, object: result, userInfo: nil, deliverImmediately: true)
-        }
-        timer.fire()
+        let result = deliver(command, to: window)
+        center.postNotificationName(reply, object: result, userInfo: nil, deliverImmediately: true)
     }
 }

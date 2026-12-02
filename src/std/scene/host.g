@@ -140,7 +140,7 @@ fn fail what str = {
 type Boot = rec
   kind u32,
   cell u32,
-  code int,
+  clientincarnation u64,
   flags u32,
   incarnation u32,
   path arr 232 byte,
@@ -250,7 +250,8 @@ type TreeNode = rec
   scrolly i32,
   reserved u32,
   node scene.Node,
-  text arr 256 byte
+  text arr 256 byte,
+  incarnation u64
 
 -- ---- The state: globals, but for the handles, which are main's ----
 
@@ -320,6 +321,7 @@ type Client = rec
   told opt Info,
   goneno int,
   cell u32,
+  incarnation u64,
   gen int,
   tail u64,
   held u64,
@@ -417,7 +419,7 @@ fn attach c ref PeerCaps, m ref Boot = {
     if let t = m.send then c.txs[k] = Some t else fail "a client without its Channel's end, as a SEND and a RECV handle"
     if m.flags & (0xFFFFFFFF ^ BOOT_CLIENT_HOME) != 0 then fail "a CLIENT message of a flag that is not one"
     if m.flags & BOOT_CLIENT_HOME != 0 && home >= 0 then fail "a second home: init names one"
-    clients[k] = Client { used = true, cell = m.cell, gen = clients[k].gen + 1 }
+    clients[k] = Client { used = true, cell = m.cell, incarnation = m.clientincarnation, gen = clients[k].gen + 1 }
     if m.flags & BOOT_CLIENT_HOME != 0 then home = k
     let stx, srx = channel bool 1
     c.stops[k] = Some stx
@@ -1297,7 +1299,7 @@ fn placeclient f ref Snapshot, k int, tile canvas.Clip, tileno u32 = {
     let y = e.oy + int nodes[i].cury
     let w = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hitw i else int nodes[i].n.w
     let h = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hith i else int nodes[i].n.h
-    var tr = TreeNode { cell = clients[e.slot].cell, tile = tileno, x = wrap x, y = wrap y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
+    var tr = TreeNode { cell = clients[e.slot].cell, incarnation = clients[e.slot].incarnation, tile = tileno, x = wrap x, y = wrap y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
     let vx0 = max x e.k.x0
     let vy0 = max y e.k.y0
     let vx1 = min (x + w) e.k.x1

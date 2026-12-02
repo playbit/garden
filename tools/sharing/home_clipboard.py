@@ -11,7 +11,7 @@ class Clipboard:
     def __init__(self, build, native):
         self.build = build
         self.native = native
-        self.options = [] if native else ["offscreen=1"]
+        self.options = ["background=1"] if native else ["offscreen=1"]
         self.cli = build / "garden"
         self.helper = build / "test-clipboard-native"
         self.board = str(uuid.uuid4())

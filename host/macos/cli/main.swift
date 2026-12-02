@@ -10,7 +10,7 @@
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [discard] [ram=<MiB>]
 //   garden push [-n <name>] <binary>
-//   garden start [-n <name>] [-w <seconds>] <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]
+//   garden start [-n <name>] [-w <seconds>] <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]
 //   garden binaries|collect [-n <name>]
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
@@ -18,7 +18,7 @@
 //   garden pause|resume [-n <name>] <cell>
 //   garden build [-n <name>] <app> [<where>]
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
-//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
+//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import <directory> | export [<where>] <directory>
@@ -230,11 +230,15 @@ func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: B
 
 // A started cell, for a client its first frame, and with -w its end if it
 // comes within the seconds.
-func followStart(_ c: Connection, cell: UInt32, client: Bool) throws {
+func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool) throws {
     if client {
-        if let f = try firstFrame(c, seconds: 2, cell: cell) { say("garden: " + f.line) } else { say("garden: no frame with cell \(cell) in it within 2 s") }
+        if let f = try firstFrame(c, seconds: 2, cell: cell, incarnation: incarnation) { say("garden: " + f.line) } else { say("garden: no frame with cell \(cell) in it within 2 s") }
     }
-    if watchSeconds > 0, let x = try watchExited(c, seconds: watchSeconds, cell: cell) { say("garden: " + x.line) }
+    // START and TREE print unsolicited exits as they arrive.
+    if watchSeconds > 0 && c.startEnd == nil,
+       let x = try watchExited(c, seconds: watchSeconds, cell: cell, incarnation: incarnation) {
+        say("garden: " + x.line)
+    }
 }
 
 // garden load <binary> [client] [clipboard] [discard] [ram=<MiB>]: a push and a start under
@@ -246,18 +250,18 @@ func loadCommand(_ instance: Instance) throws {
     defer { close(c.fd) }
     let r = try load(c, binary: path, client: w.client, discard: w.discard, clipboard: w.clipboard, ramMiB: w.ramMiB)
     say("garden: " + r.line)
-    try followStart(c, cell: r.cell, client: w.client)
+    try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
-// garden start <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]: a cell from the cache.
+// garden start <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]: a cell from the cache.
 func startCommand(_ instance: Instance) throws {
-    guard rest.count >= 2 else { throw Failure("garden start <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]") }
+    guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]") }
     let w = try startWords(rest.dropFirst(2))
     let c = try connect(instance)
     defer { close(c.fd) }
     let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard, clipboard: w.clipboard, ramMiB: w.ramMiB)
     say("garden: " + r.line)
-    try followStart(c, cell: r.cell, client: w.client)
+    try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
 // garden stop <cell>: the cell ends as if it had exited; its EXITED is
@@ -298,16 +302,16 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 // ---- The boot space (docs/store.md, "The boot space") ------------------------
 
 // garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
-// [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]: each <x> a hash in the cache or a binary
+// [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]: each <x> a hash in the cache or a binary
 // file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
-    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient"]
+    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault"]
     var parts: [String: String] = [:]
     for a in rest {
         guard let eq = a.firstIndex(of: "="), (["sv", "init"] + roleKeys).contains(String(a[..<eq])),
             parts[String(a[..<eq])] == nil
-        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]], each once") }
+        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]], each once") }
         parts[String(a[..<eq])] = String(a[a.index(after: eq)...])
     }
     guard let sv = parts["sv"], let initBinary = parts["init"], parts["gateway"] != nil else {
@@ -521,7 +525,7 @@ do {
         let r = try runAt(c, program: words[0], at: words.count == 2 ? words[1] : "main", client: client)
         say("garden: " + r.build.line)
         say("garden: " + r.start.line)
-        try followStart(c, cell: r.start.cell, client: client)
+        try followStart(c, cell: r.start.cell, incarnation: r.start.incarnation, client: client)
     case "stop": try stopCommand(instance)
     case "pause": try pauseCommand(instance, resume: false)
     case "resume": try pauseCommand(instance, resume: true)

@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-Garden can build and run a graph revision. Init builds on a code-hash cache miss (G2). Remaining work replaces a running app by label (G3), and
-boots from a G root function (G4).
+Garden builds graph revisions on a cache miss (G2) and replaces a running
+app under its label (G3). Booting from a G root function remains (G4).
 
 ## Where it stands
 
@@ -57,30 +57,13 @@ without a compiler. [Cache contract](store.md#the-binary-cache) ·
 
 ### G3 The loop, end to end
 
-- **Available today.** `garden src apps <ref>` reads the instance's app
-  index. In standalone and graph-only MCP sessions, `garden_apps` reads
-  the index at `main`. In ordinary repository sessions it lists the
-  checkout. A thread can edit, check and commit a definition, run a G
-  program at its session or ref under `<program>@<where>`, and merge.
-  [Home's threads](home.md#3-threads)
-- **Remaining.** Resolve an app-index code hash or full name in
-  `garden start` and `garden_start`, including C binary entries. Replace
-  the running build under its label and pin its hash as `app/<label>`.
-  In the repository MCP server, let `garden_apps` with an explicit
-  `instance` select that graph. Update the server instructions for the
-  completed workflow. S3 already supplies try, activate and fallback.
-  Exercise them with the graph-built compositor, then verify collection
-  after 100 edits and measure the full loop.
-- **Observable:** acceptance 7, 8 and 11, by an agent editing the graph
-  through `garden mcp`: a definition of
-  an app found in `garden_apps`' list of the instance, started by the
-  hash listed, changed, listed with its new hash and running under its
-  label; a program with no record and a C program started by their
-  full names (acceptance 11); a root whose line names a
-  rebuilt compositor tried, activated, and the root before it staged
-  and activated again; the cache after 100 such edits and a collection.
-- **Measured:** acceptance 10's numbers that the steps above did not
-  give, and the whole loop for a one-line change.
+An agent can list an instance’s app index, edit a definition, commit to
+`main` and start the new hash at the same label. Init keeps the label’s
+state and pins the last requested hash. Full names start unlisted G programs
+and C binary entries. The Mac acceptance run exercised 100 edits, collection
+and S3 trial, activation and return to the previous root with a graph-built
+compositor. [Launch contract](source.md#9-the-binary-cache-boot-and-the-way-back) ·
+[VM test](../tests/label-replacement.py) · [Measurements](measurements/g3-label-replacement.md)
 
 ### G4 The root function in the language
 

@@ -520,6 +520,17 @@ static bool image_admits(const uint8_t* image, uint64_t size, struct cell_entry 
     return (access.reads & ~1u) == entry.bindings && !(access.writes & ~1u);
 }
 
+static bool image_assets_fit(const uint8_t* image, uint64_t size, uint32_t bundle) {
+    struct cell_asset_manifest m;
+    if (!cell_assets(image, size, &m) || !!m.count != !!bundle)
+        return false;
+    if (!bundle)
+        return true;
+    const struct object* assets = object_at(bundle - 1);
+    return assets->kind == SYS_OBJ_MEMORY && !assets->writers
+        && assets->size == cell_asset_memory_size(m.bytes);
+}
+
 int64_t cell_prepare(
     struct cell*      c,
     uint32_t          index,
@@ -537,16 +548,10 @@ int64_t cell_prepare(
     if (slot_ram(c, &why) < 0)
         return start_refused(cause_of(why.part), why.call, why.err);
     memcpy(c->ram, object_at(binary_object)->host, binary_size);
-    int64_t                    r = SYS_E_INVALID;
-    struct cell_asset_manifest manifest;
-    bool                       admitted =
-        cell_assets(c->ram, binary_size, &manifest) && !!manifest.count == !!entry.assets;
-    if (admitted && entry.assets) {
-        const struct object* assets = object_at(entry.assets - 1);
-        admitted = assets->kind == SYS_OBJ_MEMORY && !assets->writers
-                && assets->size == cell_asset_memory_size(manifest.bytes);
-    }
-    if (admitted && image_admits(c->ram, binary_size, entry)) {
+    int64_t r = SYS_E_INVALID;
+    if (image_assets_fit(c->ram, binary_size, entry.assets)
+        && image_admits(c->ram, binary_size, entry))
+    {
         r = slot_vm(c, blocks, &why);
         if (r < 0)
             r = start_refused(cause_of(why.part), why.call, why.err);
@@ -1607,7 +1612,9 @@ static int64_t op_program_publish(struct cell* c, const struct sys_slot* s) {
 /* Check the size before reading the starter's struct. Resolve every input
  * in its table before the private binary check and the grant moves. */
 static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
-    if (s->c != sizeof(struct sys_cell_start) || (s->e | s->f) != 0) {
+    if (s->c != sizeof(struct sys_cell_start) || (s->e != 0 && s->e != SYS_START_CHECK_IMAGE)
+        || s->f)
+    {
         return SYS_E_INVALID;
     }
     struct cap* sys = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
@@ -1672,6 +1679,15 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
         if (asset < 0)
             return asset;
         assets = (uint32_t)asset;
+    }
+    if (s->e == SYS_START_CHECK_IMAGE) {
+        uint32_t blocks = cell_binary_blocks(mem->object, a.size, NULL);
+        if (!blocks || !image_assets_fit(object_at(mem->object)->host, a.size, assets))
+            return SYS_E_INVALID;
+        uint32_t limit = a.ram_share ? (uint32_t)(a.ram_share / SYS_BLOCK_SIZE) : cell_ram_share;
+        uint64_t charge = assets ? object_memory_charge(object_at(assets - 1)) : 0;
+        uint64_t bytes;
+        return cell_ram_start_room(blocks, NULL, limit, charge, &bytes);
     }
     int64_t r = sv_cell_start(c, mem->object, &a, boot, sync, heap, store, assets);
     if (r >= 0) { /* the out field, in the range checked above */

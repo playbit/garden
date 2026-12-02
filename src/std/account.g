@@ -1,4 +1,7 @@
--- The private Home-to-account Channel. Every reply echoes the request generation.
+-- The private Home-to-account Channel. Every reply echoes the request
+-- generation. A BEGIN's body is the attempt's key slot and the email. Home
+-- deposits the account key with the vault under that slot's name first, so
+-- the key itself never crosses this Channel (docs/vault.md).
 const BEGIN byte = 1
 
 const CANCEL byte = 2
@@ -40,3 +43,12 @@ fn seed text str -> opt arr 16 byte = {
   }
   Some value
 }
+
+-- An attempt's two key items in the account's compartment: the deposited
+-- account key and the signing seed expanded from it. Two slots, so that a
+-- new attempt never names the pair in use and the AP client can forget
+-- every pair its identity does not name.
+const KEYSLOTS int = 2
+
+fn keyname slot byte -> str = if slot == 1 then "account-key.1" else "account-key.2"
+fn signername slot byte -> str = if slot == 1 then "signing-key.1" else "signing-key.2"

@@ -22,17 +22,20 @@
  * and commits it with SYNC, with its own store, at every change. A
  * root's line is words one space apart, each a role and a binary's hash,
  * 64 lowercase hexadecimal digits: compositor=, gateway=, replicator=,
- * source=, gpu=, home=, clipboard=, quic= and gardenap=, each at most once. A root
- * requires a gateway. The AP pair requires source and shares a slot with
- * the alternative replicator. The line fits below SYS_BOOT_LINE_MAX
- * bytes (docs/store.md, "The boot space").
+ * source=, gpu=, home=, clipboard=, quic=, gardenap=, vault=, fs= and
+ * fsclient=, each at most once. A root requires a gateway. The AP pair
+ * requires source and the vault, which no other root names, and shares a
+ * slot with the alternative replicator. A filesystem client requires the
+ * filesystem. The line fits below SYS_BOOT_LINE_MAX bytes (docs/store.md,
+ * "The boot space").
  *
  * A root's home is the one cell beside the gateway that reaches what the
  * gateway serves: init makes a Channel between the two, the gateway's end
  * in a CLIENT naming the home after INIT and SOURCE, the home's in the
  * second message on the home's boot endpoint. The first carries display-owner
  * control or the remote compositor Channel. Init then sends the clipboard
- * Channel if configured, followed by the account Channel if configured.
+ * Channel if configured, followed by the account Channel and the vault's
+ * control Channel if configured.
  * It queues these grants before starting Home (apps/init.c, make_home_boot). */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H
@@ -60,7 +63,8 @@ _Static_assert(
 #define INIT_START 1    /* CELL_START of the cached binary hash under name, a client of */
                         /* the compositor with SYS_CELL_CLIENT, a development start with */
                         /* SYS_CELL_DISCARD, an owner under a replicator, */
-                        /* as at boot; it pins nothing. The cell's index; SYS_E_INVALID */
+                        /* as at boot. Replaces the cell at name and pins app/<name> */
+                        /* to the requested hash. The cell's index and incarnation; SYS_E_INVALID */
                         /* for a system cell's name or one with '#', KV_E_CORRUPT for an */
                         /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
                         /* no slot, every binary object in use, or as many cells of init's */
@@ -80,7 +84,6 @@ _Static_assert(
                         /* have made room (COLLECT) */
 #define INIT_PIN 5      /* name pinned to hash, which need not be cached: 0; SYS_E_FULL for */
                         /* a 65th pin or at the cache's cap, or that collection's refusal. */
-                        /* Pins are only PIN's */
 #define INIT_UNPIN 6    /* the pin name deleted: 0, or INIT_E_NOBINARY for no such pin; never */
                         /* refused by the cap */
 #define INIT_BINARIES 7 /* the listing into init's object: the count of binaries */
@@ -162,8 +165,17 @@ struct init_reply {
     uint32_t kind; /* the request's */
     uint32_t reserved;
     int64_t  result;            /* the op's result, as each request says, or a negative error */
+    uint64_t incarnation;       /* START success: the exact cell started */
     uint8_t  hash[SHA256_SIZE]; /* PUSH: the binary's; STAGE: the root's */
 };
+
+/* Init forwards EXITED to the gateway with the full incarnation of a cell
+ * it started. A spawned cell has no launch record in init. */
+struct init_exited {
+    struct sys_boot_message event;
+    uint64_t                incarnation; /* zero when init has no matching record */
+};
+_Static_assert(sizeof(struct init_exited) <= SYS_MSG_MAX, "one gateway exit notice");
 
 /* A failed checked START may append diagnostic bytes to the fixed reply. */
 struct init_start_error {
@@ -201,7 +213,7 @@ _Static_assert(sizeof(struct init_request) == 1120, "a request to init is 1,120 
 _Static_assert(sizeof(struct init_request) <= SYS_MSG_MAX, "a request to init is one message");
 _Static_assert(INIT_PIN_NAME_MAX < SYS_BOOT_LINE_MAX, "a pin's name fits a request's name");
 _Static_assert(sizeof(struct init_roots) <= INIT_TRANSFER_SIZE, "the roots fit the listing");
-_Static_assert(sizeof(struct init_reply) == 48, "init's reply is 48 bytes");
+_Static_assert(sizeof(struct init_reply) == 56, "init's reply is 56 bytes");
 _Static_assert(sizeof(struct init_binary) == 48, "a listed binary is 48 bytes");
 _Static_assert(sizeof(struct init_pin) == 280, "a listed pin is 280 bytes");
 _Static_assert(1 + INIT_PIN_NAME_MAX <= KV_KEY_MAX, "a pin's key fits the store's");

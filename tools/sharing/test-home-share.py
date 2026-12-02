@@ -33,7 +33,8 @@ def base58(data):
 def run(host, native):
     os.umask(0o077)
     tag = secrets.token_hex(3)
-    author, friend = "shareauthor" + tag, "sharefriend" + tag
+    # Short: an instance's sockets are paths, and a worktree's _build is deep.
+    author, friend = "sha" + tag, "shf" + tag
     private = Path(tempfile.mkdtemp(prefix="garden-home-share-"))
     clipboard = Clipboard(pong.BUILD, native)
     pong.CLI = clipboard.cli
@@ -48,8 +49,8 @@ def run(host, native):
         cells = ["compositor.g", "gateway", "source", "home.g", "gpu"]
         if online:
             mac = bytes.fromhex("024a" + tag + ("01" if instance == author else "02"))
-            roles += ["quic=5", "quic_client=6", "peer=6", "mac=" + mac.hex(":")]
-            cells += ["quicprovider.g", "gardenap.g"]
+            roles += ["quic=5", "quic_client=6", "peer=6", "vault=7", "mac=" + mac.hex(":")]
+            cells += ["quicprovider.g", "gardenap.g", "vault.g"]
         roles += [f"clipboard={len(cells)}"]
         cells += ["clipboard.g"]
         live.append(instance)
