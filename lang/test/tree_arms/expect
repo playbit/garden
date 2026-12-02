@@ -1,16 +1,16 @@
 $ check t.near
 = 1
 E008 t.near:1 Type Two does not name lib.Two here
-E007 t.near:1 Unresolved n
+E007 t.near:1 Unresolved n (pending)
 E012 t.near:1 NonExhaustive Kind missing Two
 $ check u.none
 = 1
 E008 u.none:1 Type Two does not name lib.Two here
-E007 u.none:1 Unresolved n
+E007 u.none:1 Unresolved n (pending)
 E012 u.none:1 NonExhaustive Kind missing Two
 $ check u.some
 = 1
-E007 u.some:1 Unresolved lib.Some
+E007 u.some:1 Unresolved lib.Some (final)
 $ cc u.main
 = 0
 $ fmt

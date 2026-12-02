@@ -1474,7 +1474,7 @@ failures use the function’s bare name and statement index.
 | E004 | Limit | A bounded compiler table, source unit, layout or app index exceeded its limit. |
 | E005 | UnknownType | Type name does not resolve to a type. |
 | E006 | Duplicate | Duplicate or reserved definition, constructor or binding. |
-| E007 | Unresolved | Unresolved value, constructor or qualified reference. |
+| E007 | Unresolved | Unresolved value, constructor or qualified reference, ending in `(pending)` or `(final)` (below). |
 | E008 | Type | Type mismatch or invalid operation, declaration, field annotation or boot message type. |
 | E009 | Arity | Wrong number of arguments, results, fields or bindings, or a missing field without a zero value. |
 | E010 | Literal | Literal, count, constant expression, string field or spawn word is invalid or out of range. |
@@ -1505,6 +1505,55 @@ failures use the function’s bare name and statement index.
 | E036 | Prog | Program reads a record constant as executable code. |
 | E037 | Deprecated | Write, mutable borrow or construction sets a deprecated field. |
 | E038 | Unused | A named local is never used. |
+
+An E007 line ends in what the name waits for. The label is relative to N,
+the namespace of the definition the line names before its colon, or the
+root for a line that names none (`?`).
+
+- **`(pending)`:** a definition of N, or of a namespace under N, can still
+  supply the name. That covers:
+  - a name with no qualifier, unless it is `it` or the name of a namespace
+    directly under N, which no definition there may take
+  - a name whose qualifier reaches N or a namespace under N, as far as its
+    namespaces exist, as lookup resolves it today
+  - a name whose first word names no namespace yet, unless a definition of
+    N has that name; for a full name, only when it is written in the root
+  - a text's missing `fn main`
+- **`(final)`:** no definition of N can supply it. That covers:
+  - a name of another namespace
+  - a qualified name one of whose words names a definition of the
+    namespace it would have to be made in, a unit or a declared builtin
+    among them, which can take no namespace (E028), or whose last word
+    names a namespace, which no definition can take
+  - a `use` path whose first word is a local, or whose last word names a
+    definition
+  - a qualified name or a `use` path in a standalone text, which can make
+    no namespace
+  - a full name after `cap`, which no kind has
+  - a missing asset revision
+  - a printer that `print` expands to
+
+  A local does not hide a namespace in a type or a unit, so `sub.T` there
+  stays pending. A namespace the writer could add under N to shadow what
+  the name's first word reaches today, a namespace or a definition, is not
+  counted: by that reading nearly every qualified name would be pending,
+  and an invented name could not be told from a missing one.
+
+A model writing N can put off the `(pending)` lines of its own definitions
+until N is complete, and must fix the `(final)` ones. A line naming
+another namespace's definition is that namespace's to fix. The label reads
+one check, and it assumes the writer adds only to N or below.
+
+- **A stale label:** a name that resolves outward today, to a definition
+  of an enclosing namespace, is checked against that definition. A later
+  definition of the same name in N makes such an error stale.
+- **No label:** an unknown type written with no qualifier is E005, which
+  has none.
+- **Known mislabels:** a bare name that a block's `use` binds to a
+  namespace, and a name in the root whose first word is `prelude`, read as
+  `(pending)`, though nothing can supply them: no definition is found for
+  the first, and the tree reader keeps the second's namespace name for the
+  root's file.
 
 For checkable examples, search by code in the [compiler fixtures](../lang/test).
 

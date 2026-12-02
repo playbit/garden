@@ -50,7 +50,7 @@ $ full lib.weigh
 fn weigh lib int -> int = @lib.scale lib
 $ check helper
 = 1
-E007 helper:1 Unresolved nothere
+E007 helper:1 Unresolved nothere (pending)
 $ build lib.FACTOR
 = 1
 E008 lib.FACTOR:0 Type a program's root is a function with no parameters, no result and a body

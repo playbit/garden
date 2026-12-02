@@ -830,7 +830,7 @@ static uint32_t prog_fn(struct checker* ck, uint32_t args) {
         check_error(
             ck, 8, "Type", "prog takes a function of the tree, and %.*s is a builtin", len, text);
     } else if (f == 0) {
-        check_error(ck, 7, "Unresolved", "%.*s", len, text);
+        check_unresolved(ck, pending_name(ck, a->tok), "%.*s", len, text);
     } else if (ck->defs[f].kind != D_FN) {
         check_error(
             ck,
@@ -1272,7 +1272,7 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
         }
         uint32_t d = names_lookup(ck, tok);
         if (d == 0) {
-            check_error(ck, 7, "Unresolved", "%.*s", len, text);
+            check_unresolved(ck, pending_name(ck, tok), "%.*s", len, text);
         } else if (ck->defs[d].kind == D_VARIANT) {
             check_error(ck, 8, "Type", "%.*s is constructed with { }", len, text);
         } else {
@@ -1300,7 +1300,7 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
         check_error(ck, 8, "Type", "%.*s is not a function", len, text);
         return TY_ERR;
     }
-    check_error(ck, 7, "Unresolved", "%.*s", len, text);
+    check_unresolved(ck, pending_name(ck, tok), "%.*s", len, text);
     return TY_ERR;
 }
 
@@ -1431,7 +1431,7 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
     uint32_t           fields;
     uint32_t           result;
     if (d == 0) {
-        check_error(ck, 7, "Unresolved", "%.*s", len, text);
+        check_unresolved(ck, pending_name(ck, e->tok), "%.*s", len, text);
         return TY_ERR;
     }
     if (ck->defs[d].kind == D_VARIANT) {

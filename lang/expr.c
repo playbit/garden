@@ -286,7 +286,7 @@ static uint32_t check_name(
         }
         uint32_t d = names_lookup(ck, tok);
         if (d == 0) {
-            check_error(ck, 7, "Unresolved", "%.*s", len, text);
+            check_unresolved(ck, pending_name(ck, tok), "%.*s", len, text);
             return TY_ERR;
         }
         if (ck->defs[d].kind == D_VARIANT) {
@@ -365,7 +365,7 @@ static uint32_t check_name(
         check_error(ck, 15, "Escape", "%.*s is a function, not a value", len, text);
         return TY_ERR;
     }
-    check_error(ck, 7, "Unresolved", "%.*s", len, text);
+    check_unresolved(ck, pending_name(ck, tok), "%.*s", len, text);
     return TY_ERR;
 }
 

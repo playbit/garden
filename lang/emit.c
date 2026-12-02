@@ -1915,7 +1915,7 @@ uint32_t emit(
     uint32_t d = ck->root;
     if (d == 0) {
         ck->def = 0;
-        check_error(ck, 7, "Unresolved", "fn main");
+        check_unresolved(ck, true, "fn main");
         return ck->errors - errors;
     }
     const struct node* fn = at(em, ck->defs[d].node);

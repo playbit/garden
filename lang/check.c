@@ -47,7 +47,13 @@ int tok_eq(const struct checker* ck, uint32_t a, uint32_t b) {
     return x->len == y->len && memcmp(ck->u->src + x->off, ck->u->src + y->off, x->len) == 0;
 }
 
-void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...) {
+static void check_line(
+    struct checker* ck,
+    int             code,
+    const char*     kind,
+    const char*     after,
+    const char*     fmt,
+    va_list         ap) {
     struct out* err = ck->u->err;
     char        name[DEF_STR_MAX];
     ck->errors++;
@@ -58,11 +64,31 @@ void check_error(struct checker* ck, int code, const char* kind, const char* fmt
         ck->def != 0 ? def_str(ck, ck->def, name) : "?",
         ck->stmt,
         kind);
+    out_vprintf(err, fmt, ap);
+    out_put(err, after);
+    out_char(err, '\n');
+}
+
+bool pending_name(const struct checker* ck, uint32_t tok) {
+    if (ck->u->toks[tok].qual || ck->u->toks[tok].full || tok_is(ck, tok, "it")) {
+        return false;
+    }
+    uint32_t ns = ck->def != 0 ? ck->defs[ck->def].ns : NS_ROOT;
+    return ns_child(ck->u, ns, tok_text(ck, tok), ck->u->toks[tok].len) == 0;
+}
+
+void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    out_vprintf(err, fmt, ap);
+    check_line(ck, code, kind, "", fmt, ap);
     va_end(ap);
-    out_char(err, '\n');
+}
+
+void check_unresolved(struct checker* ck, bool pending, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    check_line(ck, 7, "Unresolved", pending ? " (pending)" : " (final)", fmt, ap);
+    va_end(ap);
 }
 
 /* ---- definitions ------------------------------------------------------ */
@@ -430,7 +456,7 @@ void check_def(struct checker* ck, uint32_t d) {
         case D_RESOURCE:
             def->type = type_new(ck, TY_SLICE, TY_BYTE, 0);
             if (!ck->u->assets[ck->u->nodes[def->node].b].bound)
-                check_error(ck, 7, "Unresolved", "asset needs a bound file revision");
+                check_unresolved(ck, false, "asset needs a bound file revision");
             break;
         case D_FN: {
             /* Decision: a function with type variables or block parameters

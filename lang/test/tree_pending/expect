@@ -1,0 +1,87 @@
+$ check probe.bare
+= 1
+E007 probe.bare:1 Unresolved nope (pending)
+$ check probe.child
+= 1
+E007 probe.child:1 Unresolved sub.nope (pending)
+$ check probe.full
+= 1
+E007 probe.full:1 Unresolved @probe.nope (pending)
+$ check probe.deeper
+= 1
+E007 probe.deeper:1 Unresolved probe.sub.deeper (pending)
+$ check probe.alias
+= 1
+E007 probe.alias:1 Unresolved @probe.sub.gone (pending)
+$ check probe.sibling
+= 1
+E007 probe.sibling:1 Unresolved other.nope (final)
+$ check probe.space
+= 1
+E007 probe.space:1 Unresolved sub (final)
+$ check probe.param
+= 1
+E007 probe.param:1 Unresolved it (final)
+$ check probe.sub.up
+= 1
+E007 probe.sub.up:1 Unresolved probe.nope (final)
+$ check top
+= 1
+E007 top:1 Unresolved @newtop (pending)
+$ check probe.fullnew
+= 1
+E007 probe.fullnew:1 Unresolved @newtop (final)
+$ check toptype
+= 1
+E007 toptype:0 Unresolved @newtop.Item (pending)
+$ check probe.fulltype
+= 1
+E007 probe.fulltype:0 Unresolved @newtop.Item (final)
+$ check probe.deftype
+= 1
+E007 probe.deftype:0 Unresolved maker.T (final)
+$ check probe.defuse
+= 1
+E007 probe.defuse:1 Unresolved maker.zz (final)
+$ check probe.localuse
+= 1
+E007 probe.localuse:2 Unresolved y (final)
+$ check probe.typelocal
+= 1
+E007 probe.typelocal:0 Unresolved sub.T (pending)
+$ check probe.newlocal
+= 1
+E007 probe.newlocal:0 Unresolved yy.T (pending)
+$ check probe.unitlocal
+= 1
+E007 probe.unitlocal:2 Unresolved sub.ms (pending)
+$ check probe.midtype
+= 1
+E007 probe.midtype:0 Unresolved probe.sub.one.T (final)
+$ check probe.usedef
+= 1
+E007 probe.usedef:1 Unresolved probe.sub.one (final)
+$ check probe.slotuse
+= 1
+E007 probe.slotuse:1 Unresolved it (pending)
+$ check probe.unitq
+= 1
+E007 probe.unitq:0 Unresolved ms.T (final)
+$ check probe.unitfull
+= 1
+E007 probe.unitfull:0 Unresolved probe.ms.T (final)
+$ check probe.usems
+= 1
+E007 probe.usems:1 Unresolved ms (final)
+$ check probe.nsval
+= 1
+E007 probe.nsval:1 Unresolved probe.sub (final)
+$ check fulldef
+= 1
+E007 fulldef:0 Unresolved @rootdef.T (final)
+$ check fullns
+= 1
+E007 fullns:1 Unresolved @probe (final)
+$ check capk
+= 1
+E007 capk:0 Unresolved @Memory (final)
