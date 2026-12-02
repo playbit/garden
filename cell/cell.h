@@ -331,9 +331,11 @@ int64_t cell_sync_endpoint(void);
  * KV. On success the runtime owns the endpoint and borrows the KV. Close
  * discards any pending APPLY, drops the HELLO mapping and closes the endpoint.
  * Closing the KV also closes its binding. Close removes unread sync messages
- * from the CQ, invalidating pointers returned by cell_event_next/peek. */
+ * from the CQ, invalidating pointers returned by cell_event_next/peek.
+ * The boot binding lives until cell exit. Closing it or its KV returns
+ * SYS_E_BUSY. Closing without a binding returns SYS_E_INVALID. */
 int64_t cell_sync_bind(int64_t endpoint, struct kv* store);
-void    cell_sync_close(void);
+int64_t cell_sync_close(void);
 
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
  * id kvt_init takes, the key from the store's space id, which names the

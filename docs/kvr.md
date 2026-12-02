@@ -242,7 +242,8 @@ frame give `KVTS_E_STATE`.
   the oldest event before the program does. A message on the sync endpoint
   is the runtime's. The boot Channel selects the default store, opened at
   the first APPLY if needed. An owner can instead bind a fresh Channel to
-  an open writable KV with `cell_sync_bind`. APPLY uses root 0 of that KV,
+  an open writable KV with `cell_sync_bind`. The boot binding lives until
+  the cell exits. APPLY uses root 0 of the bound KV,
   checks every entry with `kvt_leaf_check` against the tree's key, begins
   a merge transaction at the batch's highest clock (`kvt_begin_merge`),
   and for every entry reads the local leaf and writes the remote one when
@@ -257,7 +258,7 @@ frame give `KVTS_E_STATE`.
   the one pending batch, releases the event, and retries at the next
   `cell_event_next` or `cell_event_wait` with that KV's writer closed, with no
   notice to the program. The object's content stands until the ACK,
-  and the replicator sends nothing before it. Closing the binding drops
+  and the replicator sends nothing before it. Closing an explicit binding drops
   its endpoint and batch Memory and cancels the pending APPLY. Closing
   the bound KV also closes the binding.
 - **The store alone.** The runtime's commit is of the store's space only.

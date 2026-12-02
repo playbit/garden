@@ -13,7 +13,7 @@
         }                                        \
     } while (0)
 
-static struct kv      child;
+static struct kv      child, committed;
 static struct kvt     selected, original;
 static const uint64_t logical_id[2] = { 1, 2 };
 static int64_t        sender, memory;
@@ -58,7 +58,7 @@ static uint64_t bind_child(void) {
 
     int64_t  endpoint;
     uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
-    sender = cell_channel_create(1, rights, rights, &endpoint);
+    sender = cell_channel_create(0, rights, rights, &endpoint);
     CHECK(sender > 0 && cell_sync_bind(endpoint, &child) == 0);
     memory = cell_mem_create(SYNC_BATCH_SIZE);
     CHECK(memory > 0);
@@ -89,7 +89,7 @@ static uint64_t snapshot(int64_t space, struct kv* db) {
     return info.generation;
 }
 
-static void check_ack(uint64_t key, int deferred) {
+static struct sync_message receive_ack(int deferred) {
     int                 notices = 0;
     struct sync_message ack;
     for (;;) {
@@ -106,9 +106,14 @@ static void check_ack(uint64_t key, int deferred) {
         }
         cell_event_done();
     }
-    CHECK(notices == !deferred && ack.kind == SYNC_ACK && ack.applied == 1);
-    static struct kv committed;
-    struct kvt       tree;
+    CHECK(notices == !deferred && ack.kind == SYNC_ACK);
+    return ack;
+}
+
+static void check_ack(uint64_t key, int deferred) {
+    struct sync_message ack = receive_ack(deferred);
+    struct kvt          tree;
+    CHECK(ack.applied == 1);
     CHECK(ack.generation > 0 && snapshot(child.host, &committed) == ack.generation);
     kvt_attach(&tree, &committed);
     check_row(&tree, key, 1);
@@ -122,27 +127,52 @@ static void no_message(void) {
 
 /* Make a valid wire leaf in the uncommitted writer. Aborting it leaves
  * APPLY as the only way the leaf can reach the committed child. */
-static int64_t send_while_busy(uint64_t key) {
+static int64_t defer_leaf(uint64_t key, const uint8_t* value, uint32_t size) {
     int64_t w = kvt_begin_write(&selected, 0, kvt_now_ms(cell_time()));
     CHECK(w == KV_WRITER);
-    CHECK(
-        kvt_put(&selected, w, (const uint8_t*)&key, sizeof key, (const uint8_t*)&key, sizeof key)
-        == 0);
+    CHECK(kvt_put(&selected, w, (const uint8_t*)&key, sizeof key, value, size) == 0);
     struct kvt_entry e;
-    CHECK(kvt_get(&selected, w, (const uint8_t*)&key, sizeof key, &e) == sizeof key);
+    CHECK(kvt_get(&selected, w, (const uint8_t*)&key, sizeof key, &e) == size);
     send_leaf((const uint8_t*)&key, sizeof key, e.hash, KVT_HEADER + e.value_len);
     no_message(); /* HELLO and APPLY consumed, no ACK or notice */
     return w;
 }
 
+static int64_t send_while_busy(uint64_t key) {
+    return defer_leaf(key, (const uint8_t*)&key, sizeof key);
+}
+
+/* A one-block KV fits either large leaf alone. The local writer takes
+ * the space the incoming leaf needs before the deferred APPLY retries. */
+static void full_child(void) {
+    static const uint8_t large[KVT_VALUE_MAX];
+    CHECK(child.blocks == 1);
+    child.capacity = 1;
+    int64_t w = defer_leaf(4, large, sizeof large);
+    CHECK(kvt_abort(&selected, w) == 0);
+    w = kvt_begin_write(&selected, 0, kvt_now_ms(cell_time()));
+    uint64_t local = 5;
+    CHECK(w == KV_WRITER);
+    CHECK(kvt_put(&selected, w, (const uint8_t*)&local, sizeof local, large, sizeof large) == 0);
+    CHECK(kvt_commit(&selected, w) > 0);
+    struct sync_message ack = receive_ack(1);
+    CHECK(ack.applied == KV_E_FULL && ack.generation == 0 && !child.writer.open);
+    check_row(&selected, 4, 0);
+    SAY("kvrowner: full child refused the batch\n");
+}
+
 static void retry_and_rebind(void) {
     int64_t w = send_while_busy(1);
+    /* No credit on a depth-zero Channel: the successful ACK queues. */
+    CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, sender, 0, 0, 0, 0, 0) == 0);
     CHECK(kvt_abort(&selected, w) == 0);
+    no_message();
+    cell_msg_recv(sender, 1);
     check_ack(1, 1);
     SAY("kvrowner: deferred leaf and ACK verified against the committed child\n");
 
     w = send_while_busy(2);
-    cell_sync_close();
+    CHECK(cell_sync_close() == 0);
     CHECK(kvt_abort(&selected, w) == 0);
     check_row(&selected, 2, 0);
     CHECK(cell_kv_close(&child) == 0);
@@ -157,8 +187,13 @@ static void retry_and_rebind(void) {
     check_row(&selected, 2, 0);
     SAY("kvrowner: rebind discarded the stale leaf and accepted a fresh one\n");
 
-    CHECK(cell_kv_close(&child) == 0);
-    CHECK(cell_cap_drop(sender) == 0 && cell_cap_drop(memory) == 0);
+    full_child();
+    w = send_while_busy(6);
+    CHECK(cell_cap_drop(sender) == 0); /* the ACK recipient exits before retry */
+    CHECK(kvt_abort(&selected, w) == 0);
+    no_message();
+    check_row(&selected, 6, 1);
+    CHECK(cell_kv_close(&child) == 0 && cell_cap_drop(memory) == 0);
     bind_child(); /* Close with HELLO delivered but still unread. */
     const struct sys_event* hello = NULL;
     for (uint32_t i = 0; (hello = cell_event_peek(i)) != NULL; i++) {
@@ -167,7 +202,7 @@ static void retry_and_rebind(void) {
     }
     CHECK(hello && hello->ncaps == 1);
     int64_t received = (int64_t)hello->caps[0];
-    cell_sync_close();
+    CHECK(cell_sync_close() == 0);
     CHECK(cell_mem_map(received, NULL) == NULL);
     no_message();
 }
@@ -261,11 +296,19 @@ static void linked(int64_t peer, uint64_t mine) {
 void cell_main(const struct sys_boot_info* boot) {
     uint8_t  hash_key[SHA256_SIZE], before[SHA256_SIZE], after[SHA256_SIZE];
     uint64_t replica;
+    if (boot->sync) {
+        CHECK(cell_sync_close() == SYS_E_BUSY && cell_kv_close(cell_store()) == SYS_E_BUSY);
+        CHECK(cell_sync_endpoint() == (int64_t)boot->sync);
+        SAY("kvrowner: boot binding retained until exit\n");
+        return;
+    }
     cell_store_tree_key(hash_key, &replica);
     kvt_attach(&original, cell_store());
     CHECK(kvt_init(&original, 0, hash_key, replica, KVT_BRANCH_FACTOR) == 0);
     write_row(&original, 0);
-    CHECK(cell_commit(&original.s->host, 1, 0) > 0);
+    int64_t generation = cell_commit(&original.s->host, 1, 0);
+    CHECK(generation > 0);
+    write_row(&original, 1); /* live default edit, deliberately unpublished */
     root_hash(&original, before);
     uint64_t mine = bind_child();
     if (boot->boot_cap)
@@ -276,5 +319,11 @@ void cell_main(const struct sys_boot_info* boot) {
     CHECK(cell_cap_drop(sender) == 0 && cell_cap_drop(memory) == 0);
     root_hash(&original, after);
     CHECK(memcmp(before, after, sizeof before) == 0);
-    SAY("kvrowner: default root unchanged\n");
+    CHECK(snapshot(original.s->host, &committed) == (uint64_t)generation);
+    struct kvt disk;
+    kvt_attach(&disk, &committed);
+    check_row(&disk, 0, 1);
+    check_row(&disk, 1, 0);
+    CHECK(cell_kv_close(&committed) == 0);
+    SAY("kvrowner: default root unchanged, local edit still unpublished\n");
 }

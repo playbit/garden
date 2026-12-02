@@ -74,6 +74,7 @@ int64_t cell_store_handle(void) {
  * borrowed until close. For the boot endpoint it opens on the first APPLY. */
 static struct {
     int64_t             endpoint;
+    int                 boot; /* init keeps its owner Channel until the cell exits */
     struct kv*          store;
     int64_t             space; /* handle at bind, including its reuse generation */
     int64_t             memory;
@@ -87,6 +88,7 @@ static struct kvt sync_tree;
 void cell_sync_init(int64_t handle) {
     cell_assert(handle >= 0 && sync.endpoint == 0);
     sync.endpoint = handle;
+    sync.boot = handle != 0;
     sync.store = &default_store;
     sync.space = store_handle;
 }
@@ -102,8 +104,11 @@ int64_t cell_sync_bind(int64_t endpoint, struct kv* store) {
     return 0;
 }
 
-void cell_sync_close(void) {
-    cell_assert(sync.endpoint > 0);
+int64_t cell_sync_close(void) {
+    if (!sync.endpoint)
+        return SYS_E_INVALID;
+    if (sync.boot)
+        return SYS_E_BUSY;
     cell_assert(cell_cap_drop(sync.endpoint) == 0);
     /* Dropping the endpoint stops delivery. A HELLO already in the CQ owns a
      * received Memory handle even if the runtime has yet to see it. Leave an
@@ -126,6 +131,7 @@ void cell_sync_close(void) {
     if (sync.memory)
         cell_assert(cell_cap_drop(sync.memory) == 0);
     memset(&sync, 0, sizeof sync);
+    return 0;
 }
 
 int64_t cell_sync_endpoint(void) {
@@ -138,7 +144,10 @@ static void sync_ack(int64_t applied, uint64_t generation) {
     m.kind = SYNC_ACK;
     m.applied = applied;
     m.generation = generation;
-    cell_assert(cell_msg_send(sync.endpoint, &m, sizeof m, NULL, 0, 0) == 0);
+    /* A positive seq means the ACK is queued. A peer may have exited while
+     * its APPLY waited for the writer. The commit stands in either case. */
+    int64_t r = cell_msg_send(sync.endpoint, &m, sizeof m, NULL, 0, 0);
+    cell_assert(r >= 0 || r == SYS_E_CLOSED);
 }
 
 /* Entry i of the batch at *at: its key and entry bytes checked against
@@ -236,17 +245,20 @@ static int64_t sync_apply(struct kv* s, const struct sync_message* m, uint64_t* 
                 continue;
             }
         }
-        cell_assert(
-            kvt_put_clocked(
-                &sync_tree,
-                w,
-                key,
-                klen,
-                remote.value,
-                remote.value_len,
-                remote.clock,
-                remote.tombstone)
-            == 0);
+        r = kvt_put_clocked(
+            &sync_tree,
+            w,
+            key,
+            klen,
+            remote.value,
+            remote.value_len,
+            remote.clock,
+            remote.tombstone);
+        if (r < 0) {
+            if (sync_tree.w.open)
+                cell_assert(kvt_abort(&sync_tree, w) == 0);
+            return r;
+        }
         applied++;
     }
     r = kvt_commit(&sync_tree, w);
@@ -399,8 +411,11 @@ int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_inf
 
 int64_t cell_kv_close(struct kv* s) {
     cell_assert(s->host > 0 && !s->writer.open && s->readers_open == 0);
-    if (sync.endpoint && sync.store == s)
-        cell_sync_close();
+    if (sync.endpoint && sync.store == s) {
+        int64_t r = cell_sync_close();
+        if (r < 0)
+            return r;
+    }
     int64_t handle = s->host;
     s->base = NULL;
     s->blocks = 0;
