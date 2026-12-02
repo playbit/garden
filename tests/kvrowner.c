@@ -18,6 +18,7 @@ static struct kvt     selected, original;
 static const uint64_t logical_id[2] = { 1, 2 };
 static int64_t        sender, memory;
 static uint8_t*       batch;
+static uint8_t        large[KVT_VALUE_MAX];
 
 static void write_row(struct kvt* tree, uint64_t key) {
     int64_t w = kvt_begin_write(tree, 0, kvt_now_ms(cell_time()));
@@ -46,16 +47,7 @@ static void root_hash(struct kvt* tree, uint8_t out[SHA256_SIZE]) {
     CHECK(kv_end_read(tree->s, r) == 0);
 }
 
-static uint64_t bind_child(void) {
-    uint64_t id[2], replica;
-    uint8_t  hash_key[SHA256_SIZE];
-    int64_t  space = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, id);
-    CHECK(space > 0 && cell_kv_open(space, &child) == 0);
-    cell_space_tree_key(logical_id, hash_key, &replica);
-    kvt_attach(&selected, &child);
-    CHECK(kvt_init(&selected, 0, hash_key, id[0], KVT_BRANCH_FACTOR) == 0);
-    CHECK(cell_commit(&space, 1, 0) > 0);
-
+static void connect_child(void) {
     sender = cell_sync_bind(&child);
     CHECK(sender > 0);
     memory = cell_mem_create(SYNC_BATCH_SIZE);
@@ -65,7 +57,56 @@ static uint64_t bind_child(void) {
     int64_t             ro = cell_cap_clone(memory, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
     struct sync_message hello = { .kind = SYNC_HELLO };
     CHECK(ro > 0 && cell_msg_send(sender, &hello, sizeof hello, &ro, 1, 0) == 0);
+}
+
+static uint64_t bind_child(void) {
+    uint64_t id[2], replica;
+    uint8_t  hash_key[SHA256_SIZE];
+    int64_t  space = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, id);
+    CHECK(space > 0 && cell_kv_open(space, &child) == 0);
+    cell_space_tree_key(logical_id, hash_key, &replica);
+    kvt_attach(&selected, &child);
+    CHECK(kvt_init(&selected, 0, hash_key, id[0], KVT_BRANCH_FACTOR) == 0);
+    CHECK(cell_commit(&space, 1, 0) > 0);
+    int64_t alias = cell_space_open(cell_store_handle(), id);
+    CHECK(alias > 0 && cell_kv_open(alias, &committed) == 0);
+    CHECK(cell_sync_bind(&child) == SYS_E_BUSY);
+    CHECK(cell_kv_close(&committed) == 0);
+    connect_child();
+    alias = cell_space_open(cell_store_handle(), id);
+    CHECK(alias > 0 && cell_kv_open(alias, &committed) == SYS_E_BUSY);
+    CHECK(cell_space_close(alias) == 0);
     return id[0];
+}
+
+/* A caller may open the boot handle directly before using cell_store.
+ * Its close leaves the handle available. Binding another Space leaves
+ * the default KV lazy, including when an old view has to be reopened. */
+static void lazy_default(void) {
+    int64_t h = cell_store_handle();
+    CHECK(cell_kv_open(h, &child) == 0);
+    CHECK(cell_sync_bind(&child) == SYS_E_BUSY);
+    CHECK(cell_kv_close(&child) == 0);
+    uint64_t id[2];
+    h = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, id);
+    CHECK(h > 0 && cell_kv_open(h, &child) == 0);
+    int64_t alias = cell_space_open(cell_store_handle(), id);
+    CHECK(alias > 0 && cell_kv_open(alias, &committed) == 0);
+    uint64_t key = 0;
+    while (committed.blocks == 1 && key < 4) {
+        int64_t w = kv_begin_write(&committed, 0);
+        CHECK(
+            w >= 0 && kv_put(&committed, w, (uint8_t*)&key, sizeof key, large, sizeof large) == 0);
+        CHECK(kv_commit(&committed, w) >= 0);
+        key++;
+    }
+    CHECK(committed.blocks > child.blocks && cell_kv_close(&committed) == 0);
+    CHECK(cell_sync_bind(&child) == SYS_E_BUSY);
+    CHECK(cell_commit(&h, 1, 0) > 0 && cell_kv_close(&child) == 0);
+    h = cell_space_open(cell_store_handle(), id);
+    CHECK(h > 0 && cell_kv_open(h, &child) == 0);
+    int64_t peer = cell_sync_bind(&child);
+    CHECK(peer > 0 && cell_kv_close(&child) == 0 && cell_cap_drop(peer) == 0);
 }
 
 static void send_leaf(const uint8_t* key, uint32_t klen, const uint8_t* entry, uint32_t elen) {
@@ -143,7 +184,6 @@ static int64_t send_while_busy(uint64_t key) {
 /* A one-block KV fits either large leaf alone. The local writer takes
  * the space the incoming leaf needs before the deferred APPLY retries. */
 static void full_child(void) {
-    static uint8_t large[KVT_VALUE_MAX];
     CHECK(child.blocks == 1);
     child.capacity = 1;
     int64_t w = defer_leaf(4, large, sizeof large);
@@ -164,6 +204,7 @@ static void full_child(void) {
  * ACK. The peer must be able to take it without another owner event poll. */
 static void deferred_ack(void) {
     int64_t w = send_while_busy(1);
+    memset(batch, 0, sizeof(struct sync_entry)); /* retry owns the accepted bytes */
     CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, sender, 0, 0, 0, 0, 0) == 0);
     int64_t receivers[SYS_SENDS_PENDING_MAX / SYS_CHANNEL_DEPTH];
     for (size_t i = 0; i < sizeof receivers / sizeof receivers[0]; i++) {
@@ -229,6 +270,74 @@ static void retry_and_rebind(void) {
     CHECK(cell_sync_close() == 0);
     CHECK(cell_mem_map(received, NULL) == NULL);
     no_message();
+}
+
+/* The child allocates past block zero. Clean its allocation block, then
+ * let a different Space use the cell's dirty allowance for large blocks. */
+static void dirty_quota(void) {
+    for (uint64_t key = 10; child.blocks == 1 && key < 14; key++) {
+        int64_t w = kvt_begin_write(&selected, 0, kvt_now_ms(cell_time()));
+        CHECK(w == KV_WRITER);
+        CHECK(kvt_put(&selected, w, (const uint8_t*)&key, sizeof key, large, sizeof large) == 0);
+        CHECK(kvt_commit(&selected, w) > 0);
+    }
+    CHECK(child.blocks > 1);
+    int64_t w = send_while_busy(9);
+    CHECK(kvt_abort(&selected, w) == 0);
+    CHECK(cell_commit(&child.host, 1, 0) > 0);
+    uint64_t id[2];
+    int64_t  pressure = cell_space_create(
+        cell_store_handle(), SYS_DIRTY_SHARE + 1, SYS_SPACE_PRIVATE, id);
+    uint8_t* blocks = cell_space_map(pressure, 0, SYS_DIRTY_SHARE + 1);
+    CHECK(blocks != NULL);
+    for (uint64_t i = 1; i <= SYS_DIRTY_SHARE; i++)
+        CHECK(cell_space_prepare(blocks + i * SYS_BLOCK_SIZE) == 0);
+    struct sync_message ack = receive_ack(1);
+    CHECK(ack.applied == SYS_E_FULL && !ack.generation && !child.writer.open);
+    check_row(&selected, 9, 0);
+    CHECK(cell_space_close(pressure) == 0);
+    w = send_while_busy(9);
+    CHECK(kvt_abort(&selected, w) == 0);
+    check_ack(9, 1);
+    SAY("kvrowner: dirty quota refused a leaf and retry committed it\n");
+}
+
+/* Space publication refuses a child whose parent has yet to be born.
+ * Publishing both later must still expose the root preceding the refusal. */
+static void refused_publication(void) {
+    uint64_t id[2], replica;
+    uint8_t  key[SHA256_SIZE], before[SHA256_SIZE], after[SHA256_SIZE];
+    int64_t  parent = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, id);
+    CHECK(parent > 0);
+    int64_t space = cell_space_create(parent, 1, SYS_SPACE_PRIVATE, id);
+    CHECK(space > 0 && cell_kv_open(space, &child) == 0);
+    cell_space_tree_key(logical_id, key, &replica);
+    kvt_attach(&selected, &child);
+    CHECK(kvt_init(&selected, 0, key, replica, KVT_BRANCH_FACTOR) == 0);
+    write_row(&selected, 7);
+    root_hash(&selected, before);
+    connect_child();
+    int64_t w = send_while_busy(8);
+    CHECK(kvt_abort(&selected, w) == 0);
+    struct sync_message ack = receive_ack(1);
+    CHECK(ack.applied == SYS_E_INVALID && !ack.generation);
+    root_hash(&selected, after);
+    CHECK(!memcmp(before, after, sizeof before));
+    int64_t handles[] = { parent, space };
+    CHECK(cell_commit(handles, 2, 0) > 0);
+    snapshot(space, &committed);
+    struct kvt disk;
+    kvt_attach(&disk, &committed);
+    check_row(&disk, 7, 1);
+    check_row(&disk, 8, 0);
+    CHECK(cell_kv_close(&committed) == 0);
+    w = send_while_busy(8);
+    CHECK(kvt_abort(&selected, w) == 0);
+    check_ack(8, 1);
+    dirty_quota();
+    CHECK(cell_kv_close(&child) == 0 && cell_space_close(parent) == 0);
+    CHECK(cell_cap_drop(sender) == 0 && cell_cap_drop(memory) == 0);
+    SAY("kvrowner: refused publication preserved the prior root; retry committed\n");
 }
 
 /* Read exactly n stream bytes. A peer message may split or join frames. */
@@ -326,6 +435,8 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("kvrowner: boot binding retained until exit\n");
         return;
     }
+    if (!boot->boot_cap)
+        lazy_default();
     cell_store_tree_key(hash_key, &replica);
     kvt_attach(&original, cell_store());
     CHECK(kvt_init(&original, 0, hash_key, replica, KVT_BRANCH_FACTOR) == 0);
@@ -341,6 +452,13 @@ void cell_main(const struct sys_boot_info* boot) {
         retry_and_rebind();
     CHECK(cell_kv_close(&child) == 0 && cell_sync_endpoint() == 0);
     CHECK(cell_cap_drop(sender) == 0 && cell_cap_drop(memory) == 0);
+    if (!boot->boot_cap) {
+        refused_publication();
+        int64_t peer = cell_sync_bind(cell_store());
+        CHECK(peer > 0 && cell_kv_close(cell_store()) == SYS_E_BUSY);
+        CHECK(cell_sync_close() == 0 && cell_cap_drop(peer) == 0);
+        check_row(&original, 0, 1);
+    }
     root_hash(&original, after);
     CHECK(memcmp(before, after, sizeof before) == 0);
     CHECK(snapshot(original.s->host, &committed) == (uint64_t)generation);

@@ -327,14 +327,16 @@ void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store 
  * applied at a later call, with no notice. The boot endpoint selects the
  * default store. cell_sync_endpoint returns 0 when no Channel is bound. */
 int64_t cell_sync_endpoint(void);
-/* Bind a fresh one-slot Channel to root 0 of an open writable KV. Return
- * the SEND | RECV | TRANSFER endpoint for the replicator, or an error. The
- * runtime keeps the owner endpoint and borrows the KV. Close
- * discards any pending APPLY, drops the HELLO mapping and closes the endpoint.
- * Closing the KV also closes its binding. Close removes unread sync messages
- * from the CQ, invalidating pointers returned by cell_event_next/peek.
- * The boot binding lives until cell exit. Closing it or its KV returns
- * SYS_E_BUSY. Closing without a binding returns SYS_E_INVALID. */
+/* Bind root 0 of an open writable KV and return the peer endpoint with SEND,
+ * RECV and TRANSFER. The owner keeps the other end of the one-slot Channel.
+ * Bind the default Space with cell_store(). A second writable view prevents
+ * binding. If it grew the Space, reopen the shorter view before binding it.
+ * Closing an explicit binding drops its batch Memory and cancels pending work.
+ * Closing its KV also closes the binding. The default KV and boot binding live
+ * until cell exit and return SYS_E_BUSY on close. Use cell_sync_close to detach
+ * an explicit binding from the default KV. Closing without a binding returns
+ * SYS_E_INVALID. Close removes unread sync messages from the CQ and can
+ * invalidate pointers returned by cell_event_next/peek. */
 int64_t cell_sync_bind(struct kv* store);
 int64_t cell_sync_close(void);
 

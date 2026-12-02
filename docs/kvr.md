@@ -228,7 +228,8 @@ frame give `KVTS_E_STATE`.
   the replicator gets the other end in the OWNER message init sends.
   The first message on it, from the replicator, is SYNC_HELLO with a
   Memory object of 2 MiB, READ, which carries the batches from then on;
-  the runtime maps it when the HELLO arrives.
+  the runtime keeps its read handle. On APPLY it copies the declared bytes
+  into private batch Memory before processing or deferring the batch.
 - **APPLY.** A batch is in the object: `count` entries, each `u32
   key_len, u32 entry_len`, the key and the leaf's entry bytes as they are
   in a tree (docs/kvt.md 2), 8-aligned. The message, cell/sync.h's
@@ -243,7 +244,9 @@ frame give `KVTS_E_STATE`.
   is the runtime's. The boot Channel selects the default store, opened at
   the first APPLY if needed. For a selected store, `cell_sync_bind` takes
   an open writable KV and returns the peer endpoint of a fresh Channel.
-  Its one buffered slot holds the outstanding ACK even when the owner has
+  Another writable KV view of the Space prevents binding. While bound,
+  another writable view cannot open. Read-only snapshots can still open.
+  The Channel's buffered slot holds the outstanding ACK even when the owner has
   used every pending send and the peer has yet to grant receive credit.
   The boot binding lives until cell exit. APPLY uses root 0 of the bound KV,
   checks every entry with `kvt_leaf_check` against the tree's key, begins
@@ -262,7 +265,9 @@ frame give `KVTS_E_STATE`.
   notice to the program. The object's content stands until the ACK,
   and the replicator sends nothing before it. Closing an explicit binding drops
   its endpoint and batch Memory and cancels the pending APPLY. Closing
-  the bound KV also closes the binding.
+  the bound KV also closes the binding, except for the default KV. Its boot
+  handle stays live. Use `cell_sync_close` to detach an explicit default binding.
+  An invalid message shape or sequence closes the Channel and releases its grants.
 - **The store alone.** The runtime's commit is of the store's space only.
   A program whose heap mirrors its store already lives with the store
   changing under it, since that is what sync is; one that commits heap
