@@ -19,3 +19,21 @@ interval runs from the app-index marker to the documentation-examples
 marker in both scripts. Other tests run in parallel. On this shared Mac
 the fixture reduced average host-test time from 39.77 s to 29.32 s.
 The starting one-minute load averages were 4.17, 10.53, 11.07 and 10.37.
+
+## GitHub Actions
+
+Two manual Tests runs exercised both Garden runner slots on the same physical
+Mac. They ran one at a time. The baseline uses the original `dc2b964` tests
+with the same workflow as the fixture. Both jobs passed the installed-tool
+check and skipped Homebrew installation and cache restoration.
+
+| Actions job | Runner | App-index section | Host tests | Whole job |
+|---|---|---:|---:|---:|
+| [Original tests](https://github.com/playbit/garden/actions/runs/46950100740/job/143708628643) | pbmini2-garden-2 | 19.83 s | 40.55 s | 61 s |
+| [Two-app fixture](https://github.com/playbit/garden/actions/runs/46949445383/job/143706392266) | pbmini2-garden-1 | 0.85 s | 29.79 s | 51 s |
+
+The app-index section finished 18.98 seconds sooner. The host-test step
+finished 10.76 seconds sooner (27%) with the full-tree check enabled.
+Both jobs spent another 11 seconds building the host compiler and checking
+formatting. Host-test and app-index times come from log timestamps. Whole-job
+times use GitHub's job start and completion timestamps and exclude queue time.
