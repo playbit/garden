@@ -1604,14 +1604,19 @@ static int64_t vault_grant(int64_t kind, int64_t end, const char* label, int acc
 }
 
 /* Home's control Channel to the vault: Home's end in home_vault until its
- * boot carries it (make_home_boot). A vault that has ended gives none. */
+ * boot carries it (make_home_boot). A vault that has ended gives none, and
+ * neither does one that takes no grant: its cell ended and its EXITED is
+ * still queued. The run goes on without it, as after role_ended. */
 static void vault_control(void) {
     int64_t end;
     if (to_vault == 0)
         return;
     pair_or_fail(&home_vault, &end);
-    if (vault_grant(VAULT_GRANT_CONTROL, end, NULL, 0) < 0)
-        fail("the vault's control grant");
+    if (vault_grant(VAULT_GRANT_CONTROL, end, NULL, 0) < 0) {
+        SAY("init: the vault took no control Channel: Home has none\n");
+        drop(home_vault);
+        home_vault = 0;
+    }
 }
 
 /* The vault, before the AP client: its first message is the unlock source's
