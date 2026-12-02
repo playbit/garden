@@ -409,6 +409,45 @@ load `tests/hello` on the leader to trigger another round. Both owners
 must recover both rows with the extra capacity.
 [Batch contract](../cell/sync.h)
 
+#### Local selection and AP handoff
+
+The ordinary KVR cell receives one empty bootstrap message from init with
+two RECV Channel ends, selection first and AP control second. The owner
+and AP each keep SEND on their respective Channel. All integers below are
+little endian. IDs are opaque 16-byte strings in AP byte order. Each
+control message begins with a 16-byte header: kind u32, reserved u32
+(zero), generation u64 (nonzero). Generations increase on their own
+Channel for its lifetime.
+
+| Channel | Message | Bytes after header | Moved capabilities, in order |
+|---|---|---|---|
+| Selection | Select (1) | logical store ID | private Space SNAPSHOT + DUPLICATE, owner APPLY endpoint SEND + RECV |
+| AP control | Pair (2) | local peer ID, remote peer ID | new data endpoint SEND + RECV |
+| AP control | End (3) | none | none |
+
+End names the Pair it retires. A replacement Pair retires its predecessor.
+Both data ends need SEND + RECV; create the end to be moved with TRANSFER
+and attenuate on delivery. Local selection and Pair may arrive in either
+order. Replacing a selection retires its Pair. Closing the owner's APPLY
+Channel withdraws the selection.
+
+One data message carries exactly one complete KVR or KVTS frame. For 8
+through 4,000 bytes the message is the frame itself, with no attachment.
+For 4,001 through 1,050,118 bytes (`KVTS_FRAME_MAX`) the payload is just
+the frame length u32; move one READ Memory containing the complete frame
+at offset zero. The receiver copies that many bytes before parsing and
+drops the Memory. Both forms include the usual eight-byte frame header
+and its size must match. Paired HELLO is type 100, flags zero, sender AP
+peer ID followed by version 2 u16. Raw-link HELLO uses version 1.
+
+Fixture bytes, with the new endpoint attached only to Pair:
+
+```text
+Pair  02000000 00000000 0700000000000000 000102030405060708090a0b0c0d0e0f 101112131415161718191a1b1c1d1e1f
+HELLO 1a000000 6400 0000 000102030405060708090a0b0c0d0e0f 0200
+End   03000000 00000000 0700000000000000
+```
+
 **Booting the packaged pair.** Today init's staged-root parser refuses
 `gardenap=` with `replicator=`, and both QUIC and the raw-link replicator
 use slot 2. Admit that combination as the account topology. First place
