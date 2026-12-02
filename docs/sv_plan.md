@@ -142,10 +142,12 @@ flowchart LR
 - **The thread is a step.** `cell_step` is one turn of a slot's thread
   and says when to sleep. The shell's loop calls it for good
   ([`sv/host.c`](../sv/host.c)). The test calls it in the order the
-  bytes say, and lets a thread go on as the real one does under one hold
-  of the lock, until it sleeps or is inside a task again. So no other
-  thread steps between a cell's doorbell and what its own thread makes
-  of it.
+  bytes say, and lets a thread go on as the real one does in one hold of
+  the lock, until it sleeps or is at a task's door. The task then runs
+  while other threads step. So in the test no other thread steps between
+  a cell's doorbell and what its own thread makes of it. The core gives
+  the lock up inside an op in two places, a task's reap and a large
+  mapping's end, and the test takes no step there (A4).
 
 Sixteen bugs planted in `cell.c` one at a time, among them a dropped
 bounds check, a hold not taken, a clone that gives WRITE, an unchecked

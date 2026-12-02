@@ -91,12 +91,12 @@ before, with the same four answers as on main.
 
 Line coverage of the core by the 32 streams, measured with a build of the
 same four files under `-fprofile-instr-generate -fcoverage-mapping`:
-`sv/cell.c` 72.6% of lines and 67.4% of branches, `sv/cap.c` 67.8% and
-60.9%. Of `cell.c`'s 188 functions 23 are not entered: the boot's own
+`sv/cell.c` 72.7% of lines and 67.7% of branches, `sv/cap.c` 67.8% and
+60.6%. Of `cell.c`'s 188 functions 22 are not entered: the boot's own
 loaders and reports, the program catalog's, a device's completion and
 offer, a recount of RAM, a delivery queued behind another, a spawn's
-bound namespace, a start's sync endpoint and its frozen resources, and
-a table too full for a message's capabilities. The figure moves by a
+bound namespace, a development start's mark, a start's frozen
+resources, and a table too full for a message's capabilities. The figure moves by a
 point or two with any change to how the streams are read, 71.6% to
 74.7% over this change's revisions. The eviction of stack aliases in `cell_share_fits` is not
 reached either. Nor are four of the places a wake is made, found by an
@@ -132,10 +132,10 @@ them came from those.
 | A thread the host refused is taken as made | a thread `sv` counts that the host did not make |
 | `op_wait` parks without its note of the parked drain | a cell that ran before its WAIT was served |
 
-Fuzzing found no failure in the core. On the test as it is, two and a
-half minutes of `gmake fuzz` from the streams, with inputs to 4 KiB,
-ran 35,364 inputs at 234 a second. On earlier versions of it, with
-fewer checks or a looser model of which tasks run: 65,162, 27,403 and
+Fuzzing found no failure in the core. On the test as it is, three
+minutes of `gmake fuzz` from the streams, with inputs to 4 KiB, ran
+41,222 inputs at 228 a second. On earlier versions of it, with fewer
+checks or a looser model of which tasks run: 65,162, 35,364, 27,403 and
 19,558 inputs in sessions of five minutes and less at the same length;
 two sessions of ten minutes with inputs to 16 KiB, 18,576 and 43,675
 inputs at 49 to 72 a second, the first ending in a fault of the model's

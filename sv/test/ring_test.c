@@ -9,8 +9,9 @@
  * written, so an access by sv past what cell_in_ram admits is a fault
  * here. The threads are steps taken one at a time, in the order the bytes
  * say: a step serves the exit of the task the thread was inside and goes
- * on, as the real loop does under one hold of the lock, until the thread
- * sleeps or is inside a task again (thread_step).
+ * on, as the real loop does in that hold of the lock, until the thread
+ * sleeps or is at a task's door, and the task runs while other threads
+ * step (thread_step).
  *
  * A run reads its bytes in order; past the end every byte is 0 and the
  * run ends at the next step. A boot takes one byte first, at the run's
@@ -25,8 +26,8 @@
  *            thread's and the next byte an event no cell's op made
  *            (device_event)
  *   then     nothing more for a thread that was not inside a task (one
- *            woken to end its cell or to finish a parked drain); else
- *            what the task did before it left (task_runs): the low
+ *            woken, which goes on to a task's door or back to sleep);
+ *            else what the task did before it left (task_runs): the low
  *            nibble of a byte selects a
  *            doorbell (0..9, 12..15; 9 a longer batch, 15 one that ends
  *            in a WAIT; 1 + bits 4..5 slots), a fault (10), a call from the
@@ -67,11 +68,11 @@
  * nothing behind it), the ports, UDP and the clipboard, the inspector's
  * records, the program catalog (SPAWN_PROG, PROGRAM_ASSETS), init and its
  * EXITED messages, RAM past the first GiB, and every interleaving finer
- * than a step. A thread here always steps again, so a kick that is not
- * sent to a thread in its task goes unseen (cell_wake of a lender,
- * cell_kick). A named cell's table and the one-writer rule are the
- * spaces' and the shell's, and not modelled. The model's starts and
- * spawns are its own, smaller than sv/main.c's.
+ * than a step: no thread steps where the core gives the lock up inside
+ * an op, around a task's reap and a large mapping's end (A4). A thread here always steps again, so
+ * a kick that is not sent to a thread in its task goes unseen (cell_wake of a lender, cell_kick). A
+ * named cell's table and the one-writer rule are the spaces' and the shell's, and not modelled. The
+ * model's starts and spawns are its own, smaller than sv/main.c's.
  *
  * A run's answer is a hash, FNV-1a-64, of every result sv wrote into a
  * slot, a pending send's seq relative to the run's first, and of each
@@ -1814,11 +1815,6 @@ static void threads_check(void) {
         parked += c->pause_parked;
         CHECK(!c->pause_parked || (c->paused && c->state == CELL_RUNNABLE));
         CHECK(c->has_thread == m.threads[i]);
-        /* A cell that waits is at the WAIT its drain stopped at, the slot
-         * at its tail, and does not run before that WAIT is served
-         * (task_runs asks). By its state, not by sv's own note of the
-         * parked drain, which is what a resume goes by. */
-        m.wait_at[i] = !live(c) ? 0 : c->state == CELL_WAITING ? c->ring_tail + 1 : m.wait_at[i];
         if (!live(c))
             continue;
         CHECK(c->has_thread);
@@ -1866,18 +1862,38 @@ static void device_event(uint8_t b) {
     }
 }
 
+/* A cell that waits is at the WAIT its drain stopped at, the slot at its
+ * tail, and does not run before that WAIT is served (vm_run and task_runs
+ * ask). By its state, not by sv's own note of the parked drain, which is
+ * what a resume goes by. After every turn of a thread. */
+static void waits_note(void) {
+    for (uint32_t i = 0; i < CELLS; i++) {
+        const struct cell* c = sv_cell(i);
+        if (!live(c))
+            m.wait_at[i] = 0;
+        else if (c->state == CELL_WAITING)
+            m.wait_at[i] = c->ring_tail + 1;
+    }
+}
+
 /* One step of slot i's thread, as the real loop takes it (sv/host.c,
- * thread_entry): the exit of the task it was inside, served; and then, in
- * the same hold of the lock, whatever follows without a task: its cell
- * ended for a stop, a lend ended, a parked drain finished, a pause
- * parked. It ends where the thread lets go of the lock: asleep, or
- * inside a task again, its own cell's or the one it lends itself to,
- * which runs from here while other threads step. So no other thread
- * steps between a cell's doorbell and what its own thread makes of it.
- * Bound: a turn without a task ends a cell or a lend, parks, or finishes
- * one drain. */
+ * thread_entry). A thread that was inside a task begins with that task's
+ * exit: what the task did, then the exit served. Then, or at once for a
+ * thread that was not inside one, the thread goes on as the real one does
+ * in the same hold of the lock, to whatever follows without a task: its
+ * cell ended for a stop, a lend ended, a parked drain finished, a pause
+ * parked. The step ends where the thread sleeps or is at a task's door,
+ * its own cell's or the one it lends itself to; that task runs from there
+ * while other threads step, and its exit is the thread's next step. So no
+ * other thread steps between a cell's doorbell and what its own thread
+ * makes of it, but where the core gives the lock up inside an op (a
+ * task's reap, a large mapping's end), where the model takes no step.
+ * Bound: a turn without a task ends a cell or a lend, parks for a pause,
+ * or serves at least the WAIT of a parked drain, its cell's or the lent
+ * cell's, of which two rings hold fewer than twice their slots. */
 static void thread_step(uint32_t i) {
     struct cell* c = sv_cell(i);
+    m.entering = m.task[i] == 0;
     if (m.task[i] != 0) { /* the task is out: stopped, as vm_run leaves it */
         struct cell* in = sv_cell(m.task[i] - 1);
         if (in->vm_made && !in->vm.reaped)
@@ -1887,11 +1903,12 @@ static void thread_step(uint32_t i) {
     if (m.writes != 0)
         shared_gather();
     m.thread = i;
-    m.asleep[i] = cell_step(c);
-    m.entering = true;
+    m.asleep[i] = false;
     for (uint32_t turns = 0; !m.asleep[i] && m.task[i] == 0; turns++) {
-        CHECK(turns < 8);
+        CHECK(turns < 2 * SYS_RING_SLOT_COUNT + 2 * CELLS);
         m.asleep[i] = cell_step(c);
+        waits_note();
+        m.entering = true;
     }
     m.entering = false;
     m.seen[i] = c->wake;
