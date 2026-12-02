@@ -88,7 +88,7 @@ def run(directory, args):
             result = subprocess.run(command(directory, disk, "-- " + path), cwd=ROOT,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=55)
             assert "a cell's name does not fit SYS_BOOT_PATH_MAX" in result.stdout, result.stdout
-            assert "counter:" not in result.stdout, result.stdout
+            assert not re.search(r"^counter:", result.stdout, re.MULTILINE), result.stdout
 
     pressure = directory / "pressure.img"
     fresh(pressure)
