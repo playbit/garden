@@ -36,7 +36,7 @@ epoch can be admitted after revocation and how a person recovers refused
 offline work. Transport encryption alone leaves a relay able to read the
 contents. Exercise E2EE through a relay holding only ciphertext. Apply
 the same namespace resolver inside the authorized endpoints.
-[Account custody](../ap/guest.md#account-custody-and-vault-direction) ·
+[Account custody](../ap/guest.md#account-custody) ·
 [Filesystem authority](file_system.md#1-identities-sharing-and-authority)
 
 **Accept** Anne and another account sharing one filesystem, plus a third

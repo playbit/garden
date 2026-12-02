@@ -170,7 +170,7 @@ def check_boot_options(tmp, disk, epochs, filesystem):
 
     log = boot("peer=0 first=1", "/apps/fspeer.bin")
     assert "fspeer= needs a peer, a filesystem and disjoint writer intervals" in log, log[-4000:]
-    assert "holds the peer Channel" not in log and "sv: cell 8: exit 1:" in log, log[-4000:]
+    assert "holds the peer Channel" not in log and "sv: cell 11: exit 1:" in log, log[-4000:]
     # The cross-mount fixture used request (17, 1) in both filesystems.
     # Damage the seeded filesystem's record, including any older disk copies.
     record = b"GRDNFIL7" + struct.pack("<QQ", 17, 1) + filesystem

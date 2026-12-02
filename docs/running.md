@@ -61,7 +61,8 @@ A personal program such as `rsms.pong.main` builds to
 `_build/programs/rsms/pong.g.bin`. The full build includes it in the image.
 Existing `apps.paint.main` and `tests.hello.main` keep their paths in
 `_build/apps` and `_build/tests`. A binary’s path supplies its default cell
-name and private store when loaded. The four renamed system programs
+name and private store when loaded. The vault, `sys.vault.main`, builds
+to `_build/apps/vault.g.bin`. The four renamed system programs
 (Home, compositor, Garden AP client and native QUIC provider) keep their
 original paths too. If a tree defines both the new and old name of one of
 these four, the system program uses the original path and the other uses
@@ -453,6 +454,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | G data and channels | `tree`, `grow`, `names`, `recordappend`, `fetch`, `actors`, `pingpong`, `cogrow`. Run `ask` with `answer`. `panic`, `closed`, `stacksout` and `startfail` have expected faults in their headers. |
 | Coroutine stack reuse and quota | `cocache` measures repeated workers, `coshare` checks a sibling's quota, and `cotail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. Pass `--help` for the historical-disk checks. |
+| The vault | Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vaultbench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`, `snaproots`. The C test `spawnbinding` exercises the snapshot Space and supervisor refusals. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G program spawn | Build `tests.progreader.main` and `tests.progspawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has resource slots, init enrolls its public resources. Resource-free runs keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/progreader.g.bin _build/tests/progspawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |

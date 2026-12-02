@@ -173,13 +173,23 @@ static void interrupt_open(const struct sys_boot_info* boot) {
 }
 
 static void no_room(void) {
-    /* With cells=9, init at slot eight has already made the last slot. */
+    /* With cells= one more than init's slot, init has already made the last slot. */
     char label[] = "no room A";
     for (char i = 'A'; i <= 'Z'; i++) {
         label[sizeof label - 2] = i;
         uint32_t inc = 0;
         cell_assert(
-            cell_start(9, 0, binaries[0].mem, binaries[0].size, label, 0, 0, 0, &inc, NULL)
+            cell_start(
+                SYS_BOOT_BINARIES_MAX + 1,
+                0,
+                binaries[0].mem,
+                binaries[0].size,
+                label,
+                0,
+                0,
+                0,
+                &inc,
+                NULL)
                 == SYS_E_FULL
             && !inc);
         check_new(root(label, SYS_SPACE_OPEN_HEAP));
