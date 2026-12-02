@@ -410,14 +410,14 @@ fn conversation t ref Transfer, p ref Profile, s ref std.quic.Stream, r ref std.
     if p.email.len == 0 then return
     let nonce = ap.emailchallenge r s p.email
     if nonce.len != 32 || epoch != version then return
-    let signed = std.vault.sign v (std.account.signername p.slot) (ap.transcript p.name[0..p.namesize] p.email ap.EmailLogin nonce)
-    if signed.status != std.vault.Ok || epoch != version then return
-    if !writecurrent s (ap.proofframe signed.data) version r.deadline || ap.signedin r s state != ap.Admitted || epoch != version || !ap.equal state.account p.account then return
+    let signature = std.vault.sign v (std.account.signername p.slot) (ap.transcript p.name[0..p.namesize] p.email ap.EmailLogin nonce)
+    if signature.len != 64 || epoch != version then return
+    if !writecurrent s (ap.proofframe signature) version r.deadline || ap.signedin r s state != ap.Admitted || epoch != version || !ap.equal state.account p.account then return
     active.token = state.token
     if ap.equal p.scope (arr 32 byte) then {
       let scope = std.vault.derive v (std.account.keyname p.slot) state.token
-      if scope.status != std.vault.Ok || epoch != version then return
-      for i in 0..32 { active.scope[i] = scope.data[i] }
+      if scope.len != 32 || epoch != version then return
+      for i in 0..32 { active.scope[i] = scope[i] }
     }
   } else {
     let n, op = ap.prefix r s
@@ -576,9 +576,9 @@ fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open 
         if !writecurrent stream (ap.identify p.account) version r.deadline then return false
         let nonce = ap.challenge r stream
         if nonce.len != 32 || epoch != version then return false
-        let signed = std.vault.sign v (std.account.signername p.slot) (ap.transcript name p.account ap.BlobLogin nonce)
-        if signed.status != std.vault.Ok || epoch != version then return false
-        if !writecurrent stream (ap.proofframe signed.data) version r.deadline then return false
+        let signature = std.vault.sign v (std.account.signername p.slot) (ap.transcript name p.account ap.BlobLogin nonce)
+        if signature.len != 64 || epoch != version then return false
+        if !writecurrent stream (ap.proofframe signature) version r.deadline then return false
         var state = ap.Session { }
         if ap.welcome r stream state != ap.Admitted || epoch != version then return false
         uploadconnection = Some conn

@@ -12,7 +12,7 @@ type Candidate = rec
 -- in use: one data item, so that confirming a sign-in is one put.
 const IDENTITY str = "identity"
 
-fn identity p ref Profile -> buffer 528 byte = {
+fn identity p ref Profile -> arr byte = {
   var value = buffer 528 byte
   push value 1
   push value p.slot
@@ -21,7 +21,7 @@ fn identity p ref Profile -> buffer 528 byte = {
   for b in p.display { push value b }
   push value (byte p.email.len)
   for b in p.email { push value b }
-  value
+  copy value[0..value.len]
 }
 
 fn held value str, p ref Profile -> bool = {
@@ -56,28 +56,39 @@ fn retire v ref std.vault.Link, slot byte = if slot != 0 && slot != active.slot 
 -- caller advances the epoch when the account changed under a session.
 fn reload v ref std.vault.Link, changed ref bool, sparing byte -> std.vault.Status = {
   use std.vault
-  let reply = vault.get v IDENTITY
-  var kept = Profile { }
-  if reply.status == vault.Ok && !held reply.data kept then return vault.Damaged
-  if reply.status != vault.Ok && reply.status != vault.Absent then return reply.status
-  if kept.enrolled != active.enrolled || kept.slot != active.slot || !std.ap.equal kept.account active.account then {
-    active.account = kept.account
-    active.slot = kept.slot
-    active.display = kept.display
-    active.email = kept.email
-    active.enrolled = kept.enrolled
-    active.token = arr 32 byte
-    active.scope = arr 32 byte
+  let status, kept = vault.get v IDENTITY
+  if status != vault.Ok && status != vault.Absent then return status
+  if status == vault.Ok then {
+    if kept.len < 20 then return vault.Damaged
+    let moved = !active.enrolled || active.slot != kept[1] || !std.ap.equal active.account kept[2..18]
+    if !held kept active then return vault.Damaged
+    if moved then {
+      active.token = arr 32 byte
+      active.scope = arr 32 byte
+      changed = true
+    }
+  } else if active.enrolled then {
+    forgotten ()
     changed = true
   }
   for slot in 1..std.account.KEYSLOTS + 1 { if byte slot != sparing then retire v (byte slot) }
-  reply.status
+  status
+}
+
+fn forgotten = {
+  active.account = arr 16 byte
+  active.slot = 0
+  trim active.display
+  trim active.email
+  active.token = arr 32 byte
+  active.scope = arr 32 byte
+  active.enrolled = false
 }
 
 -- One sign-in with the key deposited under the attempt's slot. The vault
 -- expands that key into the signing seed and signs the challenge.
 fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, email str, serial u64 -> Candidate = {
-  use std.ap std.vault std.account
+  use std.ap std.account std.vault
   var answer = Candidate { serial = serial, status = account.OFFLINE }
   let signer = account.signername slot
   let _ = vault.forget v signer
@@ -95,20 +106,20 @@ fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, e
         var session = ap.Session { }
         let nonce = ap.emailchallenge reader s email
         if nonce.len == 32 then {
-          let signed = vault.sign v signer (ap.transcript p.name[0..p.namesize] email ap.EmailLogin nonce)
-          if signed.status == vault.Ok && ap.writebytes s (ap.proofframe signed.data) then {
+          let signature = vault.sign v signer (ap.transcript p.name[0..p.namesize] email ap.EmailLogin nonce)
+          if signature.len == 64 && ap.writebytes s (ap.proofframe signature) then {
             let admission = ap.signedin reader s session
             if admission == ap.Refused then answer.status = account.REFUSED
             if admission == ap.Admitted then {
               let scope = vault.derive v (account.keyname slot) session.token
-              if scope.status == vault.Ok then {
+              if scope.len == 32 then {
                 answer.profile = p
                 answer.profile.slot = slot
                 answer.profile.enrolled = true
                 answer.profile.account = session.account
                 answer.profile.display = session.display
                 answer.profile.token = session.token
-                for i in 0..32 { answer.profile.scope[i] = scope.data[i] }
+                for i in 0..32 { answer.profile.scope[i] = scope[i] }
                 trim answer.profile.email
                 for b in email { push answer.profile.email b }
                 answer.peer = session.id
@@ -151,13 +162,7 @@ fn signout v ref std.vault.Link -> bool = {
   let status = std.vault.forget v IDENTITY
   if status != std.vault.Ok && status != std.vault.Absent then return false
   let slot = active.slot
-  active.account = arr 16 byte
-  active.slot = 0
-  trim active.display
-  trim active.email
-  active.token = arr 32 byte
-  active.scope = arr 32 byte
-  active.enrolled = false
+  forgotten ()
   if slot != 0 then discard v slot
   accountchanged ()
   true

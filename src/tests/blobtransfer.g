@@ -29,8 +29,8 @@ fn exchange q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile, 
         if !ap.writebytes stream (ap.identify p.account) then return blobs.Unavailable
         let nonce = ap.challenge r stream
         if nonce.len != 32 then return blobs.Unavailable
-        let signed = std.vault.sign v (std.account.signername p.slot) (ap.transcript name p.account ap.BlobLogin nonce)
-        if signed.status != std.vault.Ok || !ap.writebytes stream (ap.proofframe signed.data) then return blobs.Unavailable
+        let signature = std.vault.sign v (std.account.signername p.slot) (ap.transcript name p.account ap.BlobLogin nonce)
+        if signature.len != 64 || !ap.writebytes stream (ap.proofframe signature) then return blobs.Unavailable
         var state = ap.Session { }
         if ap.welcome r stream state != ap.Admitted then return blobs.Unavailable
       }
@@ -67,12 +67,13 @@ fn retry q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile, wor
 -- the account in. The vault still makes the signing seed from the key the
 -- host deposited, and keeps both across boots.
 fn enlist v ref std.vault.Link, e ref sys.ap.Enrollment = {
-  assert std.vault.expand v (std.account.keyname e.slot) "app.playbit.account-key.v1" "app.playbit.account.signing.v1" (std.account.signername e.slot) std.vault.Signs == std.vault.Ok
-  var c = sys.ap.account.Candidate { profile = sys.ap.active }
-  c.profile.slot = e.slot
-  c.profile.account = e.account
-  c.profile.email = e.email
-  assert sys.ap.account.confirm v c
+  use sys.ap std.vault
+  assert vault.expand v (std.account.keyname e.slot) "app.playbit.account-key.v1" "app.playbit.account.signing.v1" (std.account.signername e.slot) vault.Signs == vault.Ok
+  ap.active.slot = e.slot
+  ap.active.account = e.account
+  ap.active.email = e.email
+  ap.active.enrolled = true
+  assert vault.put v ap.account.IDENTITY (ap.account.identity ap.active) == vault.Ok
 }
 
 fn main = {
@@ -92,11 +93,12 @@ fn main = {
   var carry = buffer 8000 byte
   let profile = try ap.portrecord (clone port) closed carry
   var enrolling = ap.Enrollment { }
-  ap.active = try ap.profile profile enrolling
+  var p = try ap.profile profile enrolling
   var changed = false
+  ap.active = p
   let _ = ap.account.reload v changed enrolling.slot
   if enrolling.slot != 0 && !ap.active.enrolled then enlist v enrolling
-  var p = ap.active
+  p = ap.active
   print "blob profile enrolled=" (if p.enrolled then 1 else 0) "\n"
   if uploads.jobs.len == 1 && uploads.jobs[0].state == uploads.Retained then {
     var job = uploads.jobs[0]

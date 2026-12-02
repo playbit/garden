@@ -77,21 +77,21 @@ fn main = {
     let t0 = cpuTicks ()
     let signed = vault.sign link "signer" message
     if i > 0 then samples[i - 1] = ns (cpuTicks () - t0) freq
-    assert signed.status == vault.Ok && signed.data.len == 64
+    assert signed.len == 64
   }
   report "sign through the vault" samples
   for i in 0..SAMPLES + 1 {
     let t0 = cpuTicks ()
     let derived = vault.derive link "key" message[0..32]
     if i > 0 then samples[i - 1] = ns (cpuTicks () - t0) freq
-    assert derived.status == vault.Ok
+    assert derived.len == 32
   }
   report "derive through the vault" samples
   for i in 0..SAMPLES + 1 {
     let t0 = cpuTicks ()
-    let absent = vault.get link "nothing"
+    let absent, _ = vault.get link "nothing"
     if i > 0 then samples[i - 1] = ns (cpuTicks () - t0) freq
-    assert absent.status == vault.Absent
+    assert absent == vault.Absent
   }
   report "get of an absent name" samples
   for i in 0..SAMPLES + 1 {

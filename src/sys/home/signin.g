@@ -70,18 +70,18 @@ fn unavailable = {
   std.ui.again ()
 }
 
-fn ask q std.vault.Request = {
-  var r = q
+fn ask request arr byte = {
+  var packet = request
   asked = asked + 1
   if asked == 0 then asked = 1
-  r.serial = asked
+  store packet 0 asked
   trim outgoing
-  for b in encode r { push outgoing b }
+  for b in packet { push outgoing b }
 }
 
 fn deposit = {
   depositing = true
-  if let q = std.vault.deposit (std.account.keyname slot) secret then ask q
+  ask (std.vault.deposit (std.account.keyname slot) secret)
 }
 
 -- Asked for by the person, from the Locked notice alone.

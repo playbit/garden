@@ -236,17 +236,18 @@ fn channels secret str = {
   assert opened.len == 8 && opened[1] == 6 && opened[2] == sys.vault.PORT_DEVICE && opened[3] == 0 && sys.vault.same opened[4..8] "tag1"
   assert try await early
   assert vault.put link "wire" "over a Channel" == vault.Ok
-  assert sys.vault.same (vault.get link "wire").data "over a Channel"
+  let _, wire = vault.get link "wire"
+  assert sys.vault.same wire "over a Channel"
   assert vault.forget link "wire" == vault.Ok
-  var deposit = try vault.deposit "wired" (accountkey ())
-  assert (vault.call admin deposit).status == vault.Ok
-  assert (vault.call admin deposit).status == vault.Exists
+  assert vault.status (vault.call admin (vault.deposit "wired" (accountkey ()))) == vault.Ok
+  assert vault.status (vault.call admin (vault.deposit "wired" (accountkey ()))) == vault.Exists
   assert vault.expand link "wired" "salt" "info" "wiredseed" vault.Signs == vault.Ok
-  assert (vault.sign link "wiredseed" "message").data.len == 64
-  assert (vault.derive link "wired" "context").data.len == 32
+  assert (vault.sign link "wiredseed" "message").len == 64
+  assert (vault.derive link "wired" "context").len == 32
+  assert (vault.sign link "wired" "message").len == 0
+  assert vault.put link "a name longer than sixty-four bytes is no name the vault will ever keep" "x" == vault.Invalid
   assert vault.forget link "wired" == vault.Ok && vault.forget link "wiredseed" == vault.Ok
-  var put = try vault.request vault.Put "wire" "refused"
-  assert (vault.call admin put).status == vault.Invalid
+  assert vault.status (vault.call admin (vault.packet vault.Put vault.Plain "wire" "" "refused" "")) == vault.Invalid
   try send tovault (copy "not a request")
   let refused = try decode vault.Reply (try recv fromvault)
   assert refused.status == vault.Invalid
@@ -263,13 +264,14 @@ fn channels secret str = {
   assert stored[2] == sys.vault.PORT_DEPOSIT && stored[3] == byte (u32 vault.Ok) && sys.vault.same stored[4..8] "tag2"
   try send toport (copy headless[0..headless.len])
   assert (try recv fromport)[3] == byte (u32 vault.Exists)
-  assert (vault.derive link "port" "context").status == vault.Ok
+  assert (vault.derive link "port" "context").len == 32
   assert vault.forget link "port" == vault.Ok
 }
 
 fn waits v std.vault.Link -> bool = {
   var link = v
-  (std.vault.get link "note").status == std.vault.Ok
+  let status, _ = std.vault.get link "note"
+  status == std.vault.Ok
 }
 
 fn first = {
@@ -299,7 +301,7 @@ fn second = {
   assert sys.vault.same (ask 1 vault.Get "note" "").data "theirs"
   let signed = ask 0 vault.Sign "seed" (transcript ())
   assert signed.status == vault.Ok && hexsame signed.data PROOF
-  var q = vault.reset ()
+  var q = vault.Request { op = vault.Reset }
   assert (sys.vault.govern q).status == vault.Ok
   assert sys.vault.state == sys.vault.Open
   assert status 0 vault.Get "note" "" == vault.Absent

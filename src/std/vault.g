@@ -45,6 +45,7 @@ type Request = rec
 -- data is a get's value, a sign's 64-byte signature or a derive's 32 bytes.
 type Reply = rec serial u32, status Status, data buffer VALUE_MAX byte
 
+-- A request's record, for a caller that serves or encodes it itself.
 fn request op Op, name str, data str -> opt Request = {
   if name.len > NAME_MAX || data.len > VALUE_MAX then return None
   var r = Request { op = op }
@@ -53,8 +54,34 @@ fn request op Op, name str, data str -> opt Request = {
   Some r
 }
 
-fn deposit name str, secret str -> opt Request = request Deposit name secret
-fn reset -> Request = Request { op = Reset }
+-- A request's bytes, or none when a part is longer than its limit. This
+-- and the readers below do not suspend, so their records stay out of a
+-- coroutine's frame: a caller carries bytes on its data stacks instead.
+fn packet op Op, purpose Use, name str, to str, data str, info str -> arr byte = {
+  if name.len > NAME_MAX || to.len > NAME_MAX || data.len > VALUE_MAX || info.len > INFO_MAX then return copy ""
+  var r = Request { op = op, purpose = purpose }
+  for b in name { push r.name b }
+  for b in to { push r.to b }
+  for b in data { push r.data b }
+  for b in info { push r.info b }
+  encode r
+}
+
+fn deposit name str, secret str -> arr byte = packet Deposit Plain name "" secret ""
+fn reset -> arr byte = packet Reset Plain "" "" "" ""
+
+-- A reply's status. No reply at all is the vault's Channel gone.
+fn status reply str -> Status = {
+  if let r = decode Reply reply then return r.status
+  Closed
+}
+
+-- What a reply carries: a value, a signature or derived bytes. None
+-- unless the status is Ok.
+fn value reply str -> arr byte = {
+  if let r = decode Reply reply then { if r.status == Ok then return copy r.data[0..r.data.len] }
+  copy ""
+}
 
 -- A cell's ends of its compartment Channel. The token admits one request
 -- at a time, since every coroutine of the cell shares the one Channel.
@@ -74,23 +101,24 @@ fn link out wchan arr byte, inbox rchan arr byte -> Link = {
 
 fn share v ref Link -> Link = Link { clone v.out, clone v.inbox, clone v.give, clone v.take }
 
--- A canceled caller gives the token back before its reply arrives. The
--- next caller meets that reply first and passes it by its serial.
-fn call v ref Link, request ref Request -> Reply = {
-  var answer = Reply { status = Closed }
+-- The reply to a request's bytes, or none. A canceled caller gives the
+-- token back before its reply arrives. The next caller meets that reply
+-- first and passes it by its serial.
+fn call v ref Link, request arr byte -> arr byte = {
+  var p = request
+  var answer = copy ""
+  if p.len < 4 then return answer
   if let _ = recv v.take then {
     serial = serial + 1
     if serial == 0 then serial = 1
     let id = serial
-    request.serial = id
-    if send v.out (encode (copy request)) then {
+    store p 0 id
+    if send v.out p then {
       loop {
-        if let packet = recv v.inbox then {
-          if let reply = decode Reply packet then {
-            if reply.serial == id then {
-              answer = reply
-              break
-            }
+        if let reply = recv v.inbox then {
+          if reply.len >= 4 && load u32 reply 0 == id then {
+            answer = reply
+            break
           }
         } else break
       }
@@ -100,39 +128,26 @@ fn call v ref Link, request ref Request -> Reply = {
   answer
 }
 
-fn ask v ref Link, op Op, name str, data str -> Reply = {
-  if let made = request op name data then {
-    var r = made
-    return call v r
-  }
-  Reply { status = Invalid }
+-- A request with a part too long is Invalid here, before the vault hears of it.
+fn outcome v ref Link, request arr byte -> Status = if request.len == 0 then Invalid else status (call v request)
+
+fn put v ref Link, name str, data str -> Status = outcome v (packet Put Plain name "" data "")
+fn forget v ref Link, name str -> Status = outcome v (packet Forget Plain name "" "" "")
+fn keep v ref Link, name str, secret str, purpose Use -> Status = outcome v (packet Keep purpose name "" secret "")
+
+fn get v ref Link, name str -> Status, arr byte = {
+  let request = packet Get Plain name "" "" ""
+  if request.len == 0 then return Invalid, copy ""
+  let reply = call v request
+  status reply, value reply
 }
 
-fn put v ref Link, name str, value str -> Status = (ask v Put name value).status
-fn get v ref Link, name str -> Reply = ask v Get name ""
-fn sign v ref Link, name str, message str -> Reply = ask v Sign name message
-fn derive v ref Link, name str, context str -> Reply = ask v Derive name context
-fn forget v ref Link, name str -> Status = (ask v Forget name "").status
+-- A 64-byte Ed25519 signature by the key item, or none.
+fn sign v ref Link, name str, message str -> arr byte = value (call v (packet Sign Plain name "" message ""))
 
-fn keep v ref Link, name str, secret str, purpose Use -> Status = {
-  if let made = request Keep name secret then {
-    var r = made
-    r.purpose = purpose
-    return (call v r).status
-  }
-  Invalid
-}
+-- HMAC-SHA256 of the context under the key item, 32 bytes, or none.
+fn derive v ref Link, name str, context str -> arr byte = value (call v (packet Derive Plain name "" context ""))
 
 -- HKDF-SHA256 (RFC 5869) of the key item source, kept to derive, as a new
 -- key item to.
-fn expand v ref Link, source str, salt str, info str, to str, purpose Use -> Status = {
-  if to.len > NAME_MAX || info.len > INFO_MAX then return Invalid
-  if let made = request Expand source salt then {
-    var r = made
-    r.purpose = purpose
-    for b in to { push r.to b }
-    for b in info { push r.info b }
-    return (call v r).status
-  }
-  Invalid
-}
+fn expand v ref Link, source str, salt str, info str, to str, purpose Use -> Status = outcome v (packet Expand purpose source to salt info)
